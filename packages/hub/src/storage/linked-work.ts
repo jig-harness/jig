@@ -1,6 +1,5 @@
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "./connection.ts";
-import type { publicationLinks } from "./publication-links.ts";
+import type { PublicationLinks } from "./publication-links.ts";
 import {
   decodeItem,
   type FacetedRow,
@@ -9,6 +8,7 @@ import {
 import { type AssertedEdge, collapseItemLinks } from "./source-links.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import type { LinkedItems, PublishedLink } from "./work-items.ts";
+import type { WorkReadRows } from "./work-read-rows.ts";
 
 type Ref = SourceItemRef & { readonly workId: string };
 const key = ({ partition, item }: SourceItemRef) =>
@@ -24,15 +24,40 @@ interface PeerRow {
   readonly source_rev: string;
 }
 
+function linksForWork(
+  workId: string,
+  asserted: readonly AssertedEdge[],
+  peers: ReadonlyMap<string, SourceItemView>,
+  managed: PublicationLinks,
+): LinkedItems {
+  const links = [];
+  let unseenBlocker = false;
+  for (const link of collapseItemLinks(asserted)) {
+    const peer = peers.get(key(link.peer));
+    if (peer) links.push({ ...link, peer });
+    else if (link.relation === "blocked-by" && link.direction !== "incoming")
+      unseenBlocker = true;
+  }
+  const published = (managed.get(workId) ?? []).flatMap(
+    ({ peer: ref, pullId: _pullId, ...publication }): PublishedLink[] => {
+      const peer = peers.get(key(ref));
+      return peer ? [{ ...publication, peer }] : [];
+    },
+  );
+  return { links, unseenBlocker, published };
+}
+
 /** Read both ends of each asserted edge and the authorized facts of all peers.
  * A missing or unreadable blocker still suppresses the complete blocker list. */
-export function linkedWork(
-  db: Queries,
+export function* linkedWork(
+  readRows: WorkReadRows,
   refs: readonly Ref[],
-  managed: ReturnType<typeof publicationLinks>,
+  managed: PublicationLinks,
   repositoryIds: readonly string[],
-): ReadonlyMap<string, LinkedItems> {
-  const rows = db.all<PeerRow & FacetedRow>(sql`WITH requested AS MATERIALIZED (
+): Generator<void, ReadonlyMap<string, LinkedItems>> {
+  const rows = readRows<
+    PeerRow & FacetedRow
+  >(sql`WITH requested AS MATERIALIZED (
       SELECT json_extract(value,'$[0]') AS work_id,json_extract(value,'$[1]') AS p,
         json_extract(value,'$[2]') AS item FROM json_each(
           ${JSON.stringify(refs.map(({ workId, partition, item }) => [workId, partition, item]))})
@@ -54,6 +79,7 @@ export function linkedWork(
   const peers = new Map<string, SourceItemView>();
   const asserted = new Map<string, AssertedEdge[]>();
   for (const { work_id, peer_item, ...row } of rows) {
+    yield;
     const ref = { partition: row.partition, item: peer_item };
     const peerKey = key(ref);
     if (row.p !== null && !peers.has(peerKey))
@@ -64,26 +90,13 @@ export function linkedWork(
       asserted.set(work_id, edges);
     }
   }
-  return new Map(
-    refs.map(({ workId }) => {
-      const links = [];
-      let unseenBlocker = false;
-      for (const link of collapseItemLinks(asserted.get(workId) ?? [])) {
-        const peer = peers.get(key(link.peer));
-        if (peer) links.push({ ...link, peer });
-        else if (
-          link.relation === "blocked-by" &&
-          link.direction !== "incoming"
-        )
-          unseenBlocker = true;
-      }
-      const published = (managed.get(workId) ?? []).flatMap(
-        ({ peer: ref, pullId: _pullId, ...publication }): PublishedLink[] => {
-          const peer = peers.get(key(ref));
-          return peer ? [{ ...publication, peer }] : [];
-        },
-      );
-      return [workId, { links, unseenBlocker, published }];
-    }),
-  );
+  const byWork = new Map<string, LinkedItems>();
+  for (const { workId } of refs) {
+    yield;
+    byWork.set(
+      workId,
+      linksForWork(workId, asserted.get(workId) ?? [], peers, managed),
+    );
+  }
+  return byWork;
 }

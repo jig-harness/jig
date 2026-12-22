@@ -8,7 +8,7 @@ import type {
 import { createRecoveredWorkList } from "../adapters/viewer/recovered-work-list.ts";
 import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
-import type { ViewerAccess } from "../core/viewer/ports.ts";
+import { refuse, type ViewerAccess } from "../core/viewer/ports.ts";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
@@ -97,7 +97,24 @@ export function workReadHandlers({
       const message = request.message as WorkListRequest;
       await checkAuthority(hub, request.signal);
       context(request, access, "grant-changed");
-      const page = viewerValue(list(message.payload, access));
+      const read = viewerValue(
+        await list.inSlices(
+          message.payload,
+          access,
+          hub.readViewer,
+          request.signal,
+        ),
+      );
+      await checkAuthority(hub, request.signal);
+      context(request, access, "grant-changed");
+      if (
+        hub.workLeftSince(read.position.serial, read.repositoryIds) ||
+        hub.feedPurgeChanged(read.position, read.repositoryIds)
+      )
+        viewerValue(
+          refuse("hub-busy", "The work changed while the Hub read it."),
+        );
+      const page = viewerValue(read.page);
       const items = rounds(request, access, page.items);
       return answer("work.list", message, { ...page, items }, access);
     },

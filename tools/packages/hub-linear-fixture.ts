@@ -411,6 +411,13 @@ export async function openLinearHub(
 
   let inFlight = 0;
   let requestsDone = 0;
+  // Storing what a request brought goes on after it, a slice at a time, so a
+  // decision of the Hub counts as activity as well.
+  let decisions = 0;
+  hub.hub.onDecision(() => {
+    decisions += 1;
+  });
+  const activity = () => requestsDone + decisions;
   const routedFetch = async (url: string, init: RequestInit) => {
     inFlight += 1;
     try {
@@ -432,12 +439,12 @@ export async function openLinearHub(
   };
 
   async function waitForNetworkQuiet(idleTicks = 15, maxTicks = 1_500) {
-    let seen = requestsDone;
+    let seen = activity();
     let quietTicks = 0;
     for (let tick = 0; tick < maxTicks; tick += 1) {
       await Bun.sleep(10);
-      if (inFlight > 0 || requestsDone !== seen) {
-        seen = requestsDone;
+      if (inFlight > 0 || activity() !== seen) {
+        seen = activity();
         quietTicks = 0;
       } else {
         quietTicks += 1;
@@ -483,10 +490,10 @@ export async function openLinearHub(
       await waitForNetworkQuiet();
       for (let elapsed = 0; elapsed < limitMs; elapsed += 1_000) {
         if (check()) return elapsed;
-        const before = requestsDone;
+        const before = activity();
         await clock.advance(1_000);
         await Bun.sleep(0);
-        if (inFlight > 0 || requestsDone !== before) {
+        if (inFlight > 0 || activity() !== before) {
           await waitForNetworkQuiet();
         }
       }

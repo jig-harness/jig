@@ -12,7 +12,11 @@ import { type SkippedRunner, hostWord } from "./host.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
 import { type FollowupState, followupState } from "./followup.ts";
 import { linkedWork } from "./linked-work.ts";
-import { publicationLinks } from "./publication-links.ts";
+import {
+  type PublicationLinks,
+  publicationLinks,
+} from "./publication-links.ts";
+import { completeWorkRead, type WorkReadRows } from "./work-read-rows.ts";
 import {
   type AgentRun,
   agentRunOf,
@@ -233,7 +237,11 @@ function refusalMessage(code: string | null): string {
   return UNKNOWN_PUBLICATION_REFUSAL;
 }
 
-export function workItemOperations(db: Queries, now: () => number) {
+export function workItemOperations(
+  db: Queries,
+  now: () => number,
+  readRows: WorkReadRows = (query) => db.all(query),
+) {
   const { sourceItem } = sourceItemOperations(db);
 
   function newestAttempt(workId: string) {
@@ -588,7 +596,7 @@ export function workItemOperations(db: Queries, now: () => number) {
     sourceChangedMs: number,
     sourceOpen: boolean,
     records?: RecordedWork,
-    managed?: ReturnType<typeof publicationLinks>,
+    managed?: PublicationLinks,
   ): WorkItem | undefined {
     const item = sourceItem(ref.partition, ref.item);
     if (!item) return undefined;
@@ -630,7 +638,7 @@ export function workItemOperations(db: Queries, now: () => number) {
     item: SourceItemView,
     nowMs: number,
     published: boolean,
-    managed: ReturnType<typeof publicationLinks> | undefined,
+    managed: PublicationLinks | undefined,
   ) {
     const links = managed ? (managed.get(workId) ?? []) : undefined;
     const opened = links?.at(-1);
@@ -767,7 +775,6 @@ export function workItemOperations(db: Queries, now: () => number) {
   }
 
   type Candidate = ReturnType<typeof candidates>["matching"][number];
-
   /** Latest attempt number supplies the projected time. The newest page in
    * storage instead starts from the maximum grant time of any attempt. */
   function selection(
@@ -831,7 +838,6 @@ export function workItemOperations(db: Queries, now: () => number) {
         : undefined;
     const shown = overflow ? [] : (selected?.items ?? matching.slice(0, limit));
     const workIds = shown.map(({ workId }) => workId);
-    const records = shown.length ? recordedWork(workIds, !options) : undefined;
     return {
       count: shown.length,
       fields: {
@@ -839,25 +845,26 @@ export function workItemOperations(db: Queries, now: () => number) {
         revision,
         ...(selected ? { remaining: selected.remaining } : {}),
       },
-      publications() {
-        return shown.length && options
-          ? publicationLinks(db, workIds)
-          : undefined;
-      },
-      links(managed: ReturnType<typeof publicationLinks> | undefined) {
-        return managed && options
+      records: () =>
+        shown.length ? recordedWork(workIds, !options) : undefined,
+      publications: () =>
+        shown.length && options
+          ? publicationLinks(readRows, workIds)
+          : undefined,
+      links: (managed: PublicationLinks | undefined) =>
+        managed && options
           ? linkedWork(
-              db,
+              readRows,
               shown.map(({ ref, workId }) => ({ ...ref, workId })),
               managed,
               options.linkedRepositories,
             )
-          : undefined;
-      },
+          : undefined,
       items(
         start: number,
         end: number,
-        managed: ReturnType<typeof publicationLinks> | undefined,
+        managed: PublicationLinks | undefined,
+        records: ReturnType<typeof recordedWork> | undefined,
       ) {
         return shown
           .slice(start, end)
@@ -896,8 +903,6 @@ export function workItemOperations(db: Queries, now: () => number) {
       });
     },
 
-    /** The newest open work of these repositories, with what closed at its
-     * source since `closedSinceMs` if that is given. */
     openWorkItems(
       repositoryIds: readonly string[],
       limit: number,
@@ -913,12 +918,12 @@ export function workItemOperations(db: Queries, now: () => number) {
           search,
           options,
         );
-        const managed = found.publications();
-        const links = found.links(managed);
+        const managed = completeWorkRead(found.publications());
+        const links = completeWorkRead(found.links(managed));
         return {
           ...found.fields,
           ...(links ? { links } : {}),
-          items: found.items(0, found.count, managed),
+          items: found.items(0, found.count, managed, found.records()),
         };
       });
     },

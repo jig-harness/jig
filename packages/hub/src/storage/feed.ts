@@ -258,7 +258,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
       .map(({ delta }) => parseStoredJson(delta) as unknown as FeedChange);
   }
 
-  function collect(
+  function* collect(
     since: FeedPosition,
     nowMs: number,
     repositoryIds: readonly string[],
@@ -290,11 +290,12 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     const unlinked = gathered(
       entries.flatMap((entry) => Object.entries(entry.unlinked)),
     );
-    const linked = [...items].flatMap((workId) =>
-      shows(db, workId, left.get(workId) ?? [], repositoryIds)
-        ? [...linkedIds(db, workId), ...(unlinked.get(workId) ?? [])]
-        : [],
-    );
+    const linked: string[] = [];
+    for (const workId of items) {
+      yield;
+      if (shows(db, workId, left.get(workId) ?? [], repositoryIds))
+        linked.push(...linkedIds(db, workId), ...(unlinked.get(workId) ?? []));
+    }
     const work = new Map(
       [
         ...items,
@@ -306,6 +307,20 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
       ].map((workId) => [workId, left.get(workId) ?? []]),
     );
     return { work, canWait: waiting.length > 0 && ordinary === 0 };
+  }
+
+  function* changesAt(
+    since: FeedPosition,
+    nowMs: number,
+    repositoryIds: readonly string[],
+    includeRounds = false,
+  ): Generator<void, FeedChanges | undefined> {
+    const serial = serialNow();
+    if (!reaches(since.serial, serial)) return undefined;
+    return {
+      position: { ...since, serial, atMs: Math.max(since.atMs, nowMs) },
+      ...(yield* collect(since, nowMs, repositoryIds, includeRounds)),
+    };
   }
 
   return {
@@ -341,13 +356,21 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
       includeRounds = false,
     ): FeedChanges | undefined {
       return readQuery(() => {
-        const serial = serialNow();
-        if (!reaches(since.serial, serial)) return undefined;
-        return {
-          position: { ...since, serial, atMs: Math.max(since.atMs, nowMs) },
-          ...collect(since, nowMs, repositoryIds, includeRounds),
-        };
+        const scan = changesAt(since, nowMs, repositoryIds, includeRounds);
+        for (let next = scan.next(); ; next = scan.next())
+          if (next.done) return next.value;
       });
+    },
+
+    async feedChangesInSlices(
+      turn: () => Promise<void>,
+      ...args: Parameters<typeof changesAt>
+    ) {
+      const scan = changesAt(...args);
+      for (let next = scan.next(); ; next = scan.next()) {
+        if (next.done) return next.value;
+        await turn();
+      }
     },
 
     /** Whether something these repositories showed at a position was deleted
@@ -561,12 +584,24 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             .map(workIdOf)
             .filter((id): id is string => id !== undefined);
         };
+        // A pull needs readiness, review, a repair attempt or a settlement
+        // before it makes a card. Pending approvals and explicit holds are
+        // collected separately below.
+        const pullId = sql`'pull:' || json_extract(substr(i.p,6),'$[0]') ||
+          ':' || json_extract(substr(i.p,6),'$[1]') || ':' || json_extract(i.item,'$[1]')`;
         const openPulls = db
           .all<{ partition: string; item: string }>(
-            sql`SELECT p AS partition, item FROM source_item
-                WHERE p>='repo:' AND p<'repo;' AND source_kind='pull'
-                  AND closed_ms IS NULL AND source_state IS NOT 'closed' AND source_state IS NOT 'merged'
-                  AND repo IN (SELECT value FROM json_each(${repos}))`,
+            sql`SELECT i.p AS partition,i.item FROM source_item AS i
+                WHERE i.p>='repo:' AND i.p<'repo;' AND i.source_kind='pull'
+                  AND i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND i.source_state IS NOT 'merged'
+                  AND i.repo IN (SELECT value FROM json_each(${repos}))
+                  AND (i.readiness_expires IS NOT NULL OR i.forge_decision='changes-requested'
+                    OR EXISTS (SELECT 1 FROM event_record e WHERE e.p=i.p AND e.entity=i.item
+                      AND e.family IN ('pull-readiness','pull-settlement'))
+                    OR EXISTS (SELECT 1 FROM attempt a WHERE a.p='work' AND a.work_id=${pullId})
+                    OR EXISTS (SELECT 1 FROM partition_head h CROSS JOIN event_record e
+                      WHERE h.p>='repo:' AND h.p<'repo;' AND e.p=h.p
+                        AND e.family='pull-takeover' AND e.binding=${pullId}))`,
           )
           .map(workIdOf)
           .filter((id): id is string => id !== undefined);

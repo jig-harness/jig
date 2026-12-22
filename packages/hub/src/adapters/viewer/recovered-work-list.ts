@@ -14,7 +14,8 @@ import {
   type ViewerAccess,
   type ViewerResult,
 } from "../../core/viewer/ports.ts";
-import type { RecoveredHubStorage } from "../../storage/index.ts";
+import type { RecoveredHubStorage, WorkItems } from "../../storage/index.ts";
+import { scanWork } from "../../storage/viewer-read.ts";
 import type { WorkCandidate } from "../../storage/work-items.ts";
 import {
   type CursorOwner,
@@ -108,23 +109,21 @@ export function createRecoveredWorkList({
       : refuse("grant-changed", "The grant changed between the pages.");
   }
 
-  /** Every row of the query in its order, or undefined when there is too much
-   * to judge. Only the newest few are read when the query leaves none out. */
-  function rowsOf(
+  function planRows(
     { filter = {}, sort, pageCursor, limit = PAGE }: Query,
     order: readonly WorkListSortSpec[],
     access: ViewerAccess,
+    nowMs: number,
     after?: SortKey,
   ) {
     const { repoIds, ...others } = filter;
-    const nowMs = now();
     const whole = sort || pageCursor || Object.keys(others).length;
     const search = searchFilter(others);
     const canSelect =
       whole &&
       Object.keys(others).every((field) => field === "includeRecentlyDone") &&
       order.every(({ field }) => field !== "driveState");
-    const found = storage.openWorkItems(
+    const args: Parameters<RecoveredHubStorage["openWorkItems"]> = [
       visible(access, repoIds),
       whole ? MAX_ITEMS : limit,
       filter.includeRecentlyDone ? nowMs - RECENTLY_DONE_MS : undefined,
@@ -147,23 +146,23 @@ export function createRecoveredWorkList({
             }
           : {}),
       },
-    );
-    if (whole && found.total > MAX_ITEMS) return undefined;
-    const rows = found.items.flatMap((work) => {
-      const row = rowOf(work, access, nowMs, "", found.links?.get(work.workId));
-      return row && matches(others, row, work)
-        ? [{ row, key: sortKey(row, order) }]
-        : [];
-    });
+    ];
+    const rows: { row: ViewerRowUpdate; key: SortKey }[] = [];
     return {
-      rows: rows.sort((a, b) => compareKeys(a.key, b.key, order)),
-      total: whole && found.remaining === undefined ? rows.length : found.total,
-      revision: found.revision,
-      remaining: found.remaining,
+      args,
+      rows,
+      whole: Boolean(whole),
+      visit(items: WorkItems["items"], links: WorkItems["links"]) {
+        for (const work of items) {
+          const row = rowOf(work, access, nowMs, "", links?.get(work.workId));
+          if (row && matches(others, row, work))
+            rows.push({ row, key: sortKey(row, order) });
+        }
+      },
     };
   }
 
-  return (query: Query, access: ViewerAccess): ViewerResult<WorkPage> => {
+  function plan(query: Query, access: ViewerAccess, nowMs: number) {
     const { filter = {}, sort, pageCursor, limit = PAGE } = query;
     const order = orderOf(sort);
     const digest = createHash("sha256")
@@ -173,17 +172,45 @@ export function createRecoveredWorkList({
       pageCursor === undefined ? undefined : opened(pageCursor, digest, access);
     if (cursor && !cursor.ok) return cursor;
     const after = cursor?.value.after;
-    const found = rowsOf(query, order, access, after);
-    if (!found) return refuse("hub-busy", "There is too much work to filter.");
-    const { total, revision } = found;
+    return succeed({
+      work: planRows(query, order, access, nowMs, after),
+      order,
+      after,
+      limit,
+      digest,
+      watermark: cursor?.value.watermark,
+    });
+  }
+
+  function page(
+    {
+      work,
+      order,
+      after,
+      limit,
+      digest,
+      watermark: prior,
+    }: Extract<ReturnType<typeof plan>, { ok: true }>["value"],
+    {
+      total: candidates,
+      revision,
+      remaining,
+    }: Omit<WorkItems, "items" | "links">,
+    access: ViewerAccess,
+  ): ViewerResult<WorkPage> {
+    if (work.whole && candidates > MAX_ITEMS)
+      return refuse("hub-busy", "There is too much work to filter.");
+    work.rows.sort((a, b) => compareKeys(a.key, b.key, order));
+    const total =
+      work.whole && remaining === undefined ? work.rows.length : candidates;
     const rest =
-      after && found.remaining === undefined
-        ? found.rows.filter(({ key }) => compareKeys(key, after, order) > 0)
-        : found.rows;
+      after && remaining === undefined
+        ? work.rows.filter(({ key }) => compareKeys(key, after, order) > 0)
+        : work.rows;
     const shown = rest.slice(0, limit);
     const last = shown.at(-1);
-    const hasMore = (found.remaining ?? (after ? rest.length : total)) > limit;
-    const watermark = cursor?.value.watermark ?? revision;
+    const hasMore = (remaining ?? (after ? rest.length : total)) > limit;
+    const watermark = prior ?? revision;
     return succeed({
       items: shown.map(({ row }): ViewerRowUpdate => row),
       page: {
@@ -202,5 +229,41 @@ export function createRecoveredWorkList({
         totalEstimate: total,
       },
     });
+  }
+
+  function list(query: Query, access: ViewerAccess): ViewerResult<WorkPage> {
+    const wanted = plan(query, access, now());
+    if (!wanted.ok) return wanted;
+    const { work } = wanted.value;
+    const found = storage.openWorkItems(...work.args);
+    work.visit(found.items, found.links);
+    return page(wanted.value, found, access);
+  }
+
+  list.inSlices = async (
+    query: Query,
+    access: ViewerAccess,
+    readViewer: RecoveredHubStorage["readViewer"],
+    signal: AbortSignal,
+  ) => {
+    let nowMs = 0;
+    return await readViewer(
+      () => (nowMs = now()),
+      async (read, turn) => {
+        const wanted = plan(query, access, nowMs);
+        if (!wanted.ok) return wanted;
+        const { work } = wanted.value;
+        const position = read.feedPosition(nowMs, visible(access));
+        const found = await scanWork(read, turn, work.args, work.visit);
+        await turn();
+        return succeed({
+          position,
+          page: page(wanted.value, found, access),
+          repositoryIds: visible(access),
+        });
+      },
+      signal,
+    );
   };
+  return list;
 }

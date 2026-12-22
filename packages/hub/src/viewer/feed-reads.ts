@@ -160,22 +160,29 @@ export function feedReads({
       let since: Exclude<ReturnType<typeof feed.quietSince>, "can-wait">;
       while (!over.aborted && viewers.verifyAccess(access).ok) {
         woken = Promise.withResolvers<void>();
-        const inbox = feed.inboxForWake();
+        const reading = { ...access, workRounds };
+        const prepared = await feed.prepareChanges(payload, reading, over, {
+          quiet: true,
+          ...(since ? { since } : {}),
+        });
         const next = feed.quietSince(
           payload,
-          { ...access, workRounds },
+          reading,
           since,
           allowIcons,
-          inbox,
+          undefined,
+          prepared,
         );
         if (next === "can-wait") {
           await clock.sleep(ROUND_BATCH_MS, over);
           return;
         }
-        if (!next) return inbox;
+        if (!next) return prepared;
         since = next;
         await woken.promise;
       }
+    } catch (error) {
+      if (!over.aborted || error !== over.reason || signal.aborted) throw error;
     } finally {
       unsubscribe();
       unsubscribeIcons?.();
@@ -209,18 +216,24 @@ export function feedReads({
         try {
           const message = request.message as ViewerSnapshotRequest;
           const { payload } = message;
-          let watermark: number | undefined;
-          for (;;) {
-            const reader = await current(access, request.signal);
-            const found = feed.snapshot(payload, reader, watermark, allowIcons);
-            if (found) {
-              const page = viewerValue(found);
-              const rows = rounds(request, reader, page.rows);
-              const shown = { ...page, rows };
-              return answer("viewer.snapshot", message, shown, reader);
-            }
-            watermark = viewerValue(await feed.keep(payload, reader));
-          }
+          let reader = await current(access, request.signal);
+          const found =
+            payload.pageCursor === undefined
+              ? await feed.snapshotInSlices(
+                  payload,
+                  reader,
+                  allowIcons,
+                  request.signal,
+                  async () => {
+                    reader = await current(access, request.signal);
+                    return reader;
+                  },
+                )
+              : feed.snapshot(payload, reader, undefined, allowIcons);
+          if (!found) throw new RequestRefusal("cursor-invalid");
+          const page = viewerValue(found);
+          const rows = rounds(request, reader, page.rows);
+          return answer("viewer.snapshot", message, { ...page, rows }, reader);
         } finally {
           leave();
         }
@@ -233,22 +246,38 @@ export function feedReads({
         try {
           const message = request.message as ViewerChangesRequest;
           const { payload } = message;
-          const inbox = await settled(payload, access, allowIcons, request);
+          const wake = await settled(payload, access, allowIcons, request);
           const reader = await current(access, request.signal);
+          const reading = {
+            ...reader,
+            workRounds: request.workRounds,
+            inboxReplaced: request.inboxReplaced,
+          };
+          const prepared = await feed.prepareChanges(
+            payload,
+            reading,
+            request.signal,
+            wake ? { reuse: wake } : {},
+          );
+          const verified = prepared
+            ? await current(reader, request.signal)
+            : reader;
           const batch = viewerValue(
             feed.changes(
               payload,
-              {
-                ...reader,
-                workRounds: request.workRounds,
-                inboxReplaced: request.inboxReplaced,
-              },
+              { ...reading, ...verified },
               allowIcons,
-              inbox,
+              undefined,
+              prepared,
             ),
           );
-          const updates = rounds(request, reader, batch.updates);
-          return answer("viewer.batch", message, { ...batch, updates }, reader);
+          const updates = rounds(request, verified, batch.updates);
+          return answer(
+            "viewer.batch",
+            message,
+            { ...batch, updates },
+            verified,
+          );
         } finally {
           leave();
         }

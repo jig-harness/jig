@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
+import type { ReadTurn } from "../../storage/viewer-read.ts";
 import {
   holdIdOf,
   inboxSubjectId,
@@ -30,7 +31,16 @@ import type { BoundRepository } from "./work-rows.ts";
 const MAX_INBOX = 200;
 
 /** Degraded-source marker emitted when more than `MAX_INBOX` items wait. */
-export const INBOX_TRUNCATED = "inbox:truncated";
+const INBOX_TRUNCATED = "inbox:truncated";
+
+export function withInboxTruncation(
+  degradedSources: readonly string[],
+  truncated: boolean | undefined,
+): string[] {
+  if (!truncated || degradedSources.includes(INBOX_TRUNCATED))
+    return [...degradedSources];
+  return [...degradedSources.slice(0, 63), INBOX_TRUNCATED];
+}
 
 export interface InboxSnapshot {
   readonly items: readonly ViewerInboxItem[];
@@ -424,13 +434,14 @@ export function createInboxItems({
     return works.get(workId);
   }
 
-  function escalatedEffectEntries(
+  function* escalatedEffectEntries(
     access: ViewerAccess,
     repositoryIds: readonly string[],
     works: Map<string, WorkItem | undefined>,
-  ): RankedItem[] {
+  ) {
     const entries: RankedItem[] = [];
     for (const reservationId of storage.escalatedEffects()) {
+      yield;
       const described = storage.describedEffect(reservationId);
       if (!effectVisible(access, described)) continue;
       const work = loadWork(works, repositoryIds, described.workId);
@@ -459,13 +470,14 @@ export function createInboxItems({
     return entries;
   }
 
-  function escalatedMergeEntries(
+  function* escalatedMergeEntries(
     repositoryIds: readonly string[],
     works: Map<string, WorkItem | undefined>,
-  ): { readonly entries: RankedItem[]; readonly pullIds: ReadonlySet<string> } {
+  ) {
     const entries: RankedItem[] = [];
     const pullIds = new Set<string>();
     for (const stored of storage.needsPersonMergeWishes()) {
+      yield;
       const work = loadWork(works, repositoryIds, stored.pullId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
@@ -516,48 +528,59 @@ export function createInboxItems({
     ].filter((entry): entry is RankedItem => entry !== undefined);
   }
 
+  /** All visible Inbox items for `access` within `repositoryIds`, sorted by
+   * urgency rank, then oldest first. */
+  function* scan(
+    access: ViewerAccess,
+    repositoryIds: readonly string[],
+    nowMs: number,
+  ): Generator<void, InboxSnapshot> {
+    if (!repositoryIds.length) return { items: [], truncated: false };
+    const works = new Map<string, WorkItem | undefined>();
+    const entries: RankedItem[] = [
+      ...(yield* escalatedEffectEntries(access, repositoryIds, works)),
+    ];
+    const merges = yield* escalatedMergeEntries(repositoryIds, works);
+    entries.push(...merges.entries);
+    for (const workId of storage.inboxCandidateWorkIds(repositoryIds, nowMs)) {
+      yield;
+      const work = works.has(workId)
+        ? works.get(workId)
+        : storage.workItem(workId, repositoryIds);
+      works.set(workId, work);
+      const repoId = work && repoOf(work);
+      if (!work || !repoId) continue;
+      entries.push(...workEntries(work, repoId, access, nowMs, merges.pullIds));
+    }
+    entries.sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        a.item.createdAtMs - b.item.createdAtMs ||
+        (a.item.inboxId < b.item.inboxId ? -1 : 1),
+    );
+    return {
+      items: boundedQuestions(
+        entries.slice(0, MAX_INBOX).map(({ item }) => item),
+      ),
+      truncated: entries.length > MAX_INBOX,
+    };
+  }
+
   return {
-    /** All visible Inbox items for `access` within `repositoryIds`, sorted by
-     * urgency rank, then oldest first, bounded to the protocol limit with an
-     * explicit `truncated` flag when more items exist. */
-    items(
-      access: ViewerAccess,
-      repositoryIds: readonly string[],
-      nowMs: number,
-    ): InboxSnapshot {
-      if (!repositoryIds.length) return { items: [], truncated: false };
-      const works = new Map<string, WorkItem | undefined>();
-      const entries: RankedItem[] = [
-        ...escalatedEffectEntries(access, repositoryIds, works),
-      ];
-      const merges = escalatedMergeEntries(repositoryIds, works);
-      entries.push(...merges.entries);
-      for (const workId of storage.inboxCandidateWorkIds(
-        repositoryIds,
-        nowMs,
-      )) {
-        const work = works.has(workId)
-          ? works.get(workId)
-          : storage.workItem(workId, repositoryIds);
-        works.set(workId, work);
-        const repoId = work && repoOf(work);
-        if (!work || !repoId) continue;
-        entries.push(
-          ...workEntries(work, repoId, access, nowMs, merges.pullIds),
-        );
+    items(...args: Parameters<typeof scan>): InboxSnapshot {
+      const reading = scan(...args);
+      for (let next = reading.next(); ; next = reading.next())
+        if (next.done) return next.value;
+    },
+    async itemsInSlices(
+      turn: ReadTurn,
+      ...args: Parameters<typeof scan>
+    ): Promise<InboxSnapshot> {
+      const reading = scan(...args);
+      for (let next = reading.next(); ; next = reading.next()) {
+        if (next.done) return next.value;
+        await turn();
       }
-      entries.sort(
-        (a, b) =>
-          a.rank - b.rank ||
-          a.item.createdAtMs - b.item.createdAtMs ||
-          (a.item.inboxId < b.item.inboxId ? -1 : 1),
-      );
-      return {
-        items: boundedQuestions(
-          entries.slice(0, MAX_INBOX).map(({ item }) => item),
-        ),
-        truncated: entries.length > MAX_INBOX,
-      };
     },
   };
 }
