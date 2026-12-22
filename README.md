@@ -77,7 +77,7 @@ Every term of art in this repository has a plain definition in
 3. **Reference** — cherry-pick a single pattern (e.g., generated-artifact
    freshness gates) from its module.
 4. **Shared tooling** — use Jig's agent skills in any repository without
-   copying them: install the `jig` plugin once per machine for Claude
+   copying them. Install the `jig` plugin once per machine user for Claude
    Code or Codex and commit only your repository's values. See
    [plugin/README.md](plugin/README.md).
 
