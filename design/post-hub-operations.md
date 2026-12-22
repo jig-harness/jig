@@ -6,7 +6,7 @@ publication could open a duplicate pull request or spend the user's budget
 twice. Operators need to know which work can move and how to prove a safe
 recovery before expanding beyond the first repository.
 
-This proposal extends [plan items 33, 42 and 49](plan.md) and the
+This proposal extends [the hub](control-plane.md) (retired plan item 49), the retired standalone dispatcher (retired plan item 33), [plan item 42](plan.md) and the
 [hosted Hub](hosted-hub.md). The [existing process adapter](control-plane.md)
 and the [replacement design](hub-storage/README.md) have different storage
 and authority boundaries. Integration tests on the replacement branch do
