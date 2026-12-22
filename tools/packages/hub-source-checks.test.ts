@@ -1,8 +1,12 @@
 // Scope: the failed checks of a commit's newest completed run, from the
 // observations the Hub keeps for the commit.
 import { describe, expect, test } from "bun:test";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { commitTarget } from "../../packages/hub/src/intake/targets.ts";
-import { connect } from "../../packages/hub/src/storage/connection.ts";
+import {
+  connect,
+  type Queries,
+} from "../../packages/hub/src/storage/connection.ts";
 import { failedCommitChecks } from "../../packages/hub/src/storage/source-checks.ts";
 import type { HubStorage } from "../../packages/hub/src/storage/index.ts";
 import { CLOCK_MS } from "./hub-server-data.ts";
@@ -60,6 +64,37 @@ function record(
 const GATES = { provider: "github-actions", name: "gates" };
 
 describe("the failed checks of a base commit", () => {
+  test("both check reads seek to the commit within its repository", () => {
+    using open = openIntakeStorage();
+    const { db, sqlite } = connect(open.config);
+    try {
+      record(open.storage, [check("gates", "failed")]);
+      const searches: string[] = [];
+      const queries: Queries = {
+        run: db.run.bind(db),
+        all<T>(query: SQL): T[] {
+          for (const { detail } of db.all<{ detail: string }>(
+            sql`EXPLAIN QUERY PLAN ${query}`,
+          )) {
+            if (/^(SEARCH|SCAN) observation\b/.test(detail))
+              searches.push(detail);
+          }
+          return db.all<T>(query);
+        },
+      };
+      expect(failedCommitChecks(queries, REPO_PARTITION, HEAD)).toEqual([
+        GATES,
+      ]);
+      expect(searches).toHaveLength(2);
+      for (const search of searches)
+        expect(search).toMatch(
+          /^SEARCH observation .+\(p=\? AND binding=\?\)$/,
+        );
+    } finally {
+      sqlite.close();
+    }
+  });
+
   test("a failed check counts, and a green run afterwards clears it", () => {
     using open = openIntakeStorage();
     const connection = connect(open.config);
