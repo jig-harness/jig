@@ -3111,7 +3111,8 @@ access and recovery using generated counterexamples.
 
 To compare two ways of working later, the Hub has to record the facts now. It
 keeps what its hosts and sources report about runs, reviews, checks, merges and
-cost, and stores daily and monthly totals of them. No view shows them yet. The
+cost, and stores daily and monthly totals of them. The dashboard shows the
+[rounds of a pull request](#review-rounds) from them, and no totals yet. The
 [fact matrix](../../design/hub-storage/fact-matrix.md) names every fact and
 the ones that nobody reports.
 
@@ -3120,13 +3121,42 @@ the ones that nobody reports.
 | Workflow steps, required pull requests, reviews, merges and check states | The [source intake](#signed-source-intake), with the read that found them |
 | Runs, with their tokens, applied context, learning signals, check receipts and reported charges | `recordWorkResult`, with the [report of an attempt](#publish-what-an-attempt-made) |
 | Confirmed charges | `confirmCharge`, for a caller that has verified the account and the work |
-| Findings and threads of a review | `recordReviewPage` |
+| Review threads: who wrote each comment and when, and whether the thread is resolved | The [source intake](#signed-source-intake), with the [read of the pull request](#review-rounds) |
+| Findings in the summary of a review | `recordReviewPage`, which nothing calls yet |
 | What a worker proposed for each finding and thread | `recordReviewResponse` |
 
 The same report again adds nothing and keeps the time of the first. A report
 that contradicts an earlier one at the same revision leaves the fact disputed:
 it counts as missing until a higher revision settles it. Review comments and
 the free text of a result are not kept, only a digest of each comment.
+
+### Review rounds
+
+A round lasts from the first read that finds a commit at the head of a pull
+request until the next head, the merge or the close. This holds for pull
+requests that the Hub opened, that it took over and that people opened.
+
+The Hub reads the review threads with the request that already reads the pull
+request after a delivery and at each check for changes. It costs no further
+request and no further points. Threads and pull request are stored together,
+so a restart keeps both or neither. An unchanged thread is not stored again.
+
+| Count of a round | Meaning |
+| --- | --- |
+| New comments | Comments written during the round by the person or App that opened the thread. A reply by anybody else is an answer and is not counted. A comment that a read has seen stays counted after it is deleted. |
+| Open threads | The unresolved threads at the last read during the round. |
+
+A count is unread, never zero, when GitHub's answer was not complete: a thread
+with more than 50 comments, or a page that did not arrive.
+
+After an update the Hub reads each pull request that it knows and whose review
+it has not read: those merged in the last seven days, and open ones. It reads at
+most ten per repository every five minutes, one request each, from what
+deliveries leave of the [request budget](#signed-source-intake). Rounds that
+ended before this read are marked `readLater`. Their new comments come from the
+times GitHub states, without comments deleted before. Their open threads stay
+unread, because GitHub does not say when a thread was resolved. The mark is sent
+only to an app that asks for it with `X-Jig-Round-Reads: 1`.
 
 ### How long measurements are kept
 
@@ -3188,8 +3218,8 @@ facts once it is restored.
 
 ### Limits of the measurements
 
-- Nothing calls the recording operations for reviews yet. A running Hub measures
-  what its sources report and the runs that its hosts report.
+- Nothing records the findings in the summary of a review yet. A running Hub
+  measures what its sources report and the runs that its hosts report.
 - No producer of bills exists, so confirmed spend stays withheld. Reported
   charges are a measure of their own.
 - A source account is not mapped to a Hub principal. The fact keeps the account

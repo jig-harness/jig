@@ -204,14 +204,21 @@ export function createSourceRefresher(
       return unlessOvertaken(await leaveGap(captured, code, holdUntilAtMs));
     }
     if (answer.value.kind === "absent") return await settleAbsence(captured);
-    const { sourceUpdatedAtMs, coverage, reads, links, pullReadiness } =
-      answer.value;
+    const {
+      sourceUpdatedAtMs,
+      coverage,
+      reads,
+      links,
+      pullReadiness,
+      reviewThreads,
+    } = answer.value;
     const decision = await storage.recordTrustedRead({
       captured,
       sourceUpdatedAtMs,
       coverage,
       reads,
       ...(pullReadiness ? { pullReadiness } : {}),
+      ...(reviewThreads === undefined ? {} : { reviewThreads }),
       ...(links.length === 0 ? {} : { links }),
     });
     if (decision.ok) {

@@ -10,14 +10,18 @@ import {
 import { PRIORITIES_RECORD } from "./github-priorities-record.ts";
 import { ISSUE_FIELD_VALUES, PRIORITY_POLICY } from "./github-priority.ts";
 
+/** What the Hub reads of a comment beyond the shared query. `ownFields` in
+ * github-readiness.ts keeps each of these out of the shared fingerprint. */
+const THREAD_COMMENT =
+  " id createdAt updatedAt reviewActor: author { __typename login ... on User { databaseId } }";
+
 /** The branch and the text say which Hub opened the pull request. */
 export const PULL_QUERY = pullQuery(
   "JigPull",
   "createdAt headRefName headRepository { databaseId } body",
+  THREAD_COMMENT,
 );
-export const PULL_READINESS_QUERY = pullReadinessQuery(
-  " reviewActor: author { __typename login ... on User { databaseId } }",
-);
+export const PULL_READINESS_QUERY = pullReadinessQuery(THREAD_COMMENT);
 
 export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {

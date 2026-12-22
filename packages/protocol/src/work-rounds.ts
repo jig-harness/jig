@@ -19,6 +19,13 @@
 // - `absent`: no complete evidence was read for this round (a gap, never 0).
 // - `withheld`: rests on work outside the viewer's current grant.
 // - `withdrawn`: evidence for this round was purged/withdrawn at `atMs`.
+//
+// `newComments` counts the comments that opened a review thread in the round, and
+// what their author added to one. A reply by anybody else is an answer, not a new
+// comment. `openThreads` is what the last read inside the round showed.
+// A round that was only read once it was over has `readLater`: comments deleted
+// before that read are missing. A Hub sends it to a client that asks with
+// `ROUND_READS_HEADER: 1`, because older clients refuse a field they do not know.
 import type { RouteBinding } from "./contract/binding-runtime.ts";
 import {
   bool,
@@ -36,6 +43,7 @@ import {
 
 export const WORK_ROUNDS_PATH = "/feed/work/rounds";
 export const MAX_WORK_ROUNDS = 500;
+export const ROUND_READS_HEADER = "x-jig-round-reads";
 
 const id = text(IDENTIFIER_PATTERN);
 const digest = text(DIGEST_PATTERN);
@@ -88,16 +96,19 @@ export type RoundMeasuredCount =
   | ReadShape<typeof WITHHELD_COUNT>
   | ReadShape<typeof WITHDRAWN_COUNT>;
 
-const WORK_ROUND = closed({
-  round: safeInt(1),
-  headSha: sha40,
-  startedAtMs: safeInt(0),
-  endedAtMs: nullable(safeInt(0)),
-  newComments: roundMeasuredCount,
-  openThreads: roundMeasuredCount,
-  failures: roundMeasuredCount,
-  conflicts: roundMeasuredCount,
-});
+const WORK_ROUND = closed(
+  {
+    round: safeInt(1),
+    headSha: sha40,
+    startedAtMs: safeInt(0),
+    endedAtMs: nullable(safeInt(0)),
+    newComments: roundMeasuredCount,
+    openThreads: roundMeasuredCount,
+    failures: roundMeasuredCount,
+    conflicts: roundMeasuredCount,
+  },
+  { readLater: literal(true) },
+);
 export type WorkRound = ReadShape<typeof WORK_ROUND>;
 
 const WORK_ROUNDS_REQUEST = closed({

@@ -67,7 +67,10 @@ export function workRoundsHandler({
             totalRounds: answer.totalRounds,
             truncated: answer.truncated,
             keptFromMs: answer.keptFromMs,
-            rounds: [...answer.rounds],
+            rounds: answer.rounds.map(({ readLater, ...round }) => ({
+              ...round,
+              ...(readLater && request.roundReads ? { readLater } : {}),
+            })),
           },
         },
       };

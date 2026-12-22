@@ -32,6 +32,8 @@ export interface ScheduleOptions extends WorkNotice {
   /** Lists the open issues of a Linear team, when a source is one. */
   readonly linearLister?: IssueLister;
   readonly pulls?: IssueLister;
+  /** Reads the reviews of pull requests known before reviews were recorded. */
+  readonly reviews?: IssueLister;
   /** Refreshes each GitHub repository's visual icon when unseen or moved. */
   readonly icons?: IssueLister | undefined;
   /** Let each held dependency try its recovery check, if that is due. */
@@ -280,6 +282,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
         ? [
             listLoop(source, options.lister, LIST_MS),
             listLoop(source, options.pulls, PULL_MS),
+            listLoop(source, options.reviews, LIST_MS),
             listLoop(source, options.icons, LIST_MS),
           ]
         : [listLoop(source, options.linearLister, LIST_MS)]),

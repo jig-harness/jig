@@ -63,6 +63,20 @@ export type TrustedRead =
       readonly observation: Omit<CiObservation, "sourceRevision">;
     };
 
+/** One review thread as a pull's read shows it. No text of it is kept. */
+export interface ReadThread {
+  readonly threadId: string;
+  readonly resolved: boolean;
+  /** Oldest first. The first one opened the thread. */
+  readonly comments: readonly {
+    readonly commentId: string;
+    readonly author: string;
+    readonly createdAtMs: number;
+    /** An edit moves it. */
+    readonly changedAtMs: number;
+  }[];
+}
+
 /** Every answer about one target, committed together. */
 export interface TrustedReadCommit {
   readonly captured: CapturedTarget;
@@ -76,6 +90,8 @@ export interface TrustedReadCommit {
   readonly reads: readonly TrustedRead[];
   readonly links?: readonly LinkAssertion[];
   readonly pullReadiness?: PullReadinessFacts;
+  /** Every review thread of the pull, or null when the read missed a part. */
+  readonly reviewThreads?: readonly ReadThread[] | null;
   /** When the first thing this read rests on expires. An approval it confirms
    * lives no longer than that, nor than ten minutes from its observation. */
   readonly evidenceExpiresAtMs?: number;

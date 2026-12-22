@@ -328,7 +328,10 @@ export async function reviewEvidence(
   };
 }
 
-/** Keep the same fingerprint as publishers that do not request the extra author. */
+/** The fields of a comment that only the Hub asks for. */
+const ownFields = new Set(["id", "createdAt", "updatedAt", "reviewActor"]);
+
+/** Keep the same fingerprint as publishers that do not request them. */
 function fingerprint(pull: Json) {
   const threads = object(pull.reviewThreads);
   if (!Array.isArray(threads?.nodes)) return mergeReadFingerprint(pull);
@@ -343,8 +346,9 @@ function fingerprint(pull: Json) {
         nodes: comments.nodes.map((value: unknown) => {
           const comment = object(value);
           if (!comment) return value;
-          const { reviewActor: _permissionActor, ...shared } = comment;
-          return shared;
+          return Object.fromEntries(
+            Object.entries(comment).filter(([name]) => !ownFields.has(name)),
+          );
         }),
       },
     };

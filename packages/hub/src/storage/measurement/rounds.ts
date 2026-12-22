@@ -47,11 +47,17 @@ interface ReviewPageFact {
   readonly threadIds: ReadonlySet<string> | null;
 }
 
+interface ThreadComment {
+  readonly id: string;
+  readonly author: string;
+  readonly createdAtMs: number;
+}
+
 interface ThreadFact {
   readonly threadId: string;
   readonly resolved: boolean;
   readonly observedAtMs: number;
-  readonly commentTimes: readonly number[];
+  readonly comments: readonly ThreadComment[];
 }
 
 interface WorkRoundsAnswer {
@@ -275,15 +281,19 @@ function readThreads(tx: Queries, ref: SourceItemRef): readonly ThreadFact[] {
       const rawComments = Array.isArray(thread?.comments)
         ? thread.comments
         : [];
-      const commentTimes = rawComments
-        .map((c) => fields(c)?.createdAtMs)
-        .filter((t): t is number => typeof t === "number");
+      const comments = rawComments.flatMap((value): ThreadComment[] => {
+        const { commentId, author, createdAtMs } = fields(value) ?? {};
+        if (typeof createdAtMs !== "number") return [];
+        const by = String(author);
+        const id = commentId ?? canonicalJson([by, createdAtMs]);
+        return [{ id: String(id), author: by, createdAtMs }];
+      });
       return {
         threadId:
           typeof thread?.threadId === "string" ? thread.threadId : row.eventId,
         resolved: thread?.resolved === true,
         observedAtMs: row.observedAtMs,
-        commentTimes,
+        comments,
       };
     });
 }
@@ -372,30 +382,64 @@ function coveringReviewPage(
   pages: readonly ReviewPageFact[],
   span: RoundSpan,
 ): ReviewPageFact | undefined {
+  // The last read of a round decides. One that missed a part leaves the round
+  // unread, because an earlier whole one says nothing of what came after it.
   let matched: ReviewPageFact | undefined;
   for (const page of pages) {
-    if (!page.complete) continue;
     if (page.headSha !== null && page.headSha !== span.headSha) continue;
     const within =
       page.observedAtMs >= span.startedAtMs &&
       (span.endedAtMs === null || page.observedAtMs <= span.endedAtMs);
     if (within) matched = page;
   }
-  return matched;
+  return matched?.complete ? matched : undefined;
 }
 
 function latestThreadsInSpan(
   threads: readonly ThreadFact[],
   span: RoundSpan,
-  memberIds: ReadonlySet<string> | null,
+  { threadIds: memberIds, observedAtMs }: ReviewPageFact,
 ): readonly ThreadFact[] {
   const latest = new Map<string, ThreadFact>();
   for (const thread of threads) {
-    if (span.endedAtMs === null || thread.observedAtMs <= span.endedAtMs)
+    // The read that ends a round already shows what the next commit changed.
+    if (
+      span.endedAtMs === null ||
+      thread.observedAtMs < span.endedAtMs ||
+      thread.observedAtMs <= observedAtMs
+    )
       latest.set(thread.threadId, thread);
   }
   const all = [...latest.values()];
   return memberIds ? all.filter((t) => memberIds.has(t.threadId)) : all;
+}
+
+/** The reads made once a round was over. */
+const pagesAfter = (
+  pages: readonly ReviewPageFact[],
+  { endedAtMs }: RoundSpan,
+) =>
+  endedAtMs === null
+    ? []
+    : pages.filter(({ observedAtMs }) => observedAtMs >= endedAtMs);
+
+/** The comments of a round in these reads of its threads, each counted once. A
+ * reply by somebody other than who opened the thread is an answer and no new
+ * comment. */
+function newCommentsIn(
+  shown: readonly ThreadFact[],
+  all: readonly ThreadFact[],
+  span: RoundSpan,
+): number {
+  const openers = new Map<string, string | undefined>();
+  for (const { threadId, comments } of all)
+    if (!openers.has(threadId)) openers.set(threadId, comments[0]?.author);
+  const found = new Set<string>();
+  for (const { threadId, comments } of shown)
+    for (const { id, author, createdAtMs } of comments)
+      if (inSpan(createdAtMs, span) && author === openers.get(threadId))
+        found.add(canonicalJson([threadId, id]));
+  return found.size;
 }
 
 function reviewMeasures(
@@ -406,19 +450,33 @@ function reviewMeasures(
 ): {
   readonly newComments: RoundMeasuredCount;
   readonly openThreads: RoundMeasuredCount;
+  readonly readLater?: true;
 } {
   const page = coveringReviewPage(pages, span);
-  if (!page) return { newComments: ABSENT, openThreads: ABSENT };
-  const active = latestThreadsInSpan(threads, span, page.threadIds);
-  const commentCount = active.reduce(
-    (sum, t) => sum + t.commentTimes.filter((ms) => inSpan(ms, span)).length,
-    0,
-  );
+  const later = pagesAfter(pages, span);
+  const isReadLater = later.some(({ complete }) => complete);
+  // Comments can arrive between the last read of a round and its end. A later
+  // read shows them, and one that missed a part leaves the round open to doubt.
+  if (!isReadLater && (!page || later.length > 0))
+    return {
+      newComments: ABSENT,
+      openThreads: ABSENT,
+    };
+  const active = page ? latestThreadsInSpan(threads, span, page) : [];
+  const after = isReadLater
+    ? threads.filter(
+        ({ observedAtMs }) => observedAtMs >= (span.endedAtMs ?? 0),
+      )
+    : [];
+  const commentCount = newCommentsIn([...active, ...after], threads, span);
   const findingCount = findingTimes.filter((ms) => inSpan(ms, span)).length;
-  const openThreads = active.filter((t) => !t.resolved).length;
   return {
     newComments: { kind: "measured", count: commentCount + findingCount },
-    openThreads: { kind: "measured", count: openThreads },
+    // Nothing says later when a thread was resolved.
+    openThreads: page
+      ? { kind: "measured", count: active.filter((t) => !t.resolved).length }
+      : ABSENT,
+    ...(page ? {} : { readLater: true }),
   };
 }
 
@@ -458,7 +516,7 @@ function toWorkRound(
       conflicts: WITHHELD,
     };
   }
-  const { newComments, openThreads } = reviewMeasures(
+  const { newComments, openThreads, readLater } = reviewMeasures(
     span,
     pages,
     threads,
@@ -480,6 +538,7 @@ function toWorkRound(
     openThreads,
     failures,
     conflicts,
+    ...(readLater ? { readLater } : {}),
   };
 }
 
