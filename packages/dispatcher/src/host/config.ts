@@ -13,6 +13,7 @@ import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
 import { defaultStateDirectory } from "../enrollment/state.ts";
 import type { HarnessRelease } from "./harness.ts";
 import type { MemorySettings } from "./memory.ts";
+import type { AgentLimits } from "./process.ts";
 import { isPausedBy } from "./pause.ts";
 
 const EFFORTS = ["low", "medium", "high", "max"] as const;
@@ -94,6 +95,8 @@ export interface HostConfig {
   readonly limit: number;
   /** Without it the host's memory limits nothing. */
   readonly memory?: MemorySettings;
+  /** Without it nothing limits one agent but the unit. */
+  readonly agentLimits?: AgentLimits;
   readonly git: string;
   readonly gh: string;
   /** Where each attempt gets a directory of its own. */
@@ -474,6 +477,19 @@ function readMemorySettings(value: unknown): MemorySettings {
   };
 }
 
+function readAgentLimits(value: unknown): AgentLimits {
+  const limits = fields(value, "agentLimits", ["memoryMiB", "tasks"]);
+  const { memoryMiB, tasks } = limits;
+  if (memoryMiB === undefined && tasks === undefined)
+    throw invalid('"agentLimits" names "memoryMiB", "tasks" or both');
+  return {
+    ...(memoryMiB === undefined
+      ? {}
+      : { memoryMiB: count(limits, "memoryMiB", MOST_MIB) }),
+    ...(tasks === undefined ? {} : { tasks: count(limits, "tasks", 1 << 20) }),
+  };
+}
+
 export function parseHostConfig(value: unknown): HostConfig {
   const config = fields(value, "The configuration", [
     "instance",
@@ -486,6 +502,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     "runners",
     "limit",
     "memory",
+    "agentLimits",
     "git",
     "gh",
   ]);
@@ -514,6 +531,9 @@ export function parseHostConfig(value: unknown): HostConfig {
     ...(config.memory === undefined
       ? {}
       : { memory: readMemorySettings(config.memory) }),
+    ...(config.agentLimits === undefined
+      ? {}
+      : { agentLimits: readAgentLimits(config.agentLimits) }),
     git: path(config, "git"),
     gh: path(config, "gh"),
     attempts: join(state, "attempts"),

@@ -602,6 +602,7 @@ fi`
 }
 cat > "$OUT/patch.diff" <<'PATCH'
 diff --git a/a b/a
+new file mode 100644
 --- /dev/null
 +++ b/a
 @@ -0,0 +1 @@

@@ -1,0 +1,10 @@
+{"type":"thread.started"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"id-69","type":"collab_tool_call","tool":"spawn_agent","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"id-69","type":"collab_tool_call","tool":"spawn_agent","status":"completed"}}
+{"type":"item.started","item":{"id":"id-70","type":"collab_tool_call","tool":"wait","status":"in_progress"}}
+{"type":"item.started","item":{"id":"id-71","type":"sub_agent_activity"}}
+{"type":"item.completed","item":{"id":"id-71","type":"sub_agent_activity"}}
+{"type":"item.completed","item":{"id":"id-70","type":"collab_tool_call","tool":"wait","status":"completed"}}
+{"type":"item.completed","item":{"id":"id-72","type":"agent_message"}}
+{"type":"turn.completed","usage":{"input_tokens":24954,"cached_input_tokens":23848,"cache_write_input_tokens":0,"output_tokens":76,"reasoning_output_tokens":0}}

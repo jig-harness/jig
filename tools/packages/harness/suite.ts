@@ -107,11 +107,13 @@ function startModel(dir: string) {
     if (fromCodex) model.asked.push(Object.fromEntries(request.headers));
     const what = fromCodex ? request.headers.get("x-codex-suite") : pathname;
     if (what === "/log") model.log.push(JSON.parse(body));
-    if (what === "/answer")
-      return Response.json(model.answer.body, {
-        status: model.answer.status,
-        headers: model.answer.headers,
-      });
+    if (what === "/answer") {
+      const { body: said, status, headers } = model.answer;
+      // Text is an answer in events, as Codex's service gives it.
+      return typeof said === "string"
+        ? new Response(said, { status, headers })
+        : Response.json(said, { status, headers });
+    }
     return new Response(model.plan);
   };
   const server = Bun.serve({

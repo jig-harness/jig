@@ -128,6 +128,29 @@ export function withoutHostCapacityReason(reply: HubReply): HubReply {
   };
 }
 
+/** Older viewers use a closed schema for the accounts in Health. */
+export function withoutAccountReasons(reply: HubReply): HubReply {
+  const message = object(reply.message);
+  const payload = object(message?.payload);
+  const section =
+    typeof message?.kind === "string" && hostCapacityRows.get(message.kind);
+  const health = section && object(payload?.[section]);
+  if (!section || !health || !Array.isArray(health.accounts)) return reply;
+  const accounts = health.accounts.map((value: unknown) => {
+    const account = object(value);
+    if (!account) return value;
+    const { noReading: _noReading, ...rest } = account;
+    return rest;
+  });
+  return {
+    ...reply,
+    message: {
+      ...message,
+      payload: { ...payload, [section]: { ...health, accounts } },
+    },
+  };
+}
+
 /** Older viewers use a closed schema for `work.show`. */
 export function withoutWorkRanOn(reply: HubReply): HubReply {
   const message = object(reply.message);
@@ -141,6 +164,21 @@ export function withoutWorkRanOn(reply: HubReply): HubReply {
     return reply;
   const { ranOn: _ranOn, ...rest } = payload;
   return { ...reply, message: { ...message, payload: rest } };
+}
+
+/** Older viewers use a closed schema for `viewerHealthSummary`. */
+export function withoutTokenRenewals(reply: HubReply): HubReply {
+  const message = object(reply.message);
+  const payload = object(message?.payload);
+  if (!message || !payload || typeof message.kind !== "string") return reply;
+  const section = hostCapacityRows.get(message.kind);
+  const container = section ? object(payload[section]) : undefined;
+  if (!section || !container || !("tokenRenewals" in container)) return reply;
+  const { tokenRenewals: _tokenRenewals, ...rest } = container;
+  return {
+    ...reply,
+    message: { ...message, payload: { ...payload, [section]: rest } },
+  };
 }
 
 export function checkReply(

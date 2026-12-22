@@ -2,14 +2,18 @@
 import { previewOf, requireUnguarded } from "./dashboard-preview.ts";
 import type { AppliedProof } from "./effects.ts";
 import type { githubForge } from "./forge.ts";
-import type { gitRepository } from "./git.ts";
-import { requireRoundPush } from "./prepare-round.ts";
+import { type gitRepository, workflowPaths } from "./git.ts";
+import { requireRoundComparison, requireRoundPush } from "./prepare-round.ts";
 import { isDriven } from "@jig/protocol/earlier-line";
+import { publicationRefusals } from "@jig/protocol/publication-preview";
 import { PublicationProblem, Unanswered } from "./problem.ts";
+import { MOVED as BRANCH_MOVED } from "./git.ts";
 import type { PublicationClaim } from "./proposal.ts";
 import type { Prepared } from "./publications.ts";
 import { pushEffect } from "./recovery.ts";
+import type { PublisherSettings } from "./settings.ts";
 import { carryOut, person, type Work } from "./work.ts";
+import { workflowPushRefusal, workflowPushRight } from "./workflow-right.ts";
 
 type Git = ReturnType<typeof gitRepository>;
 type Forge = ReturnType<typeof githubForge>;
@@ -84,6 +88,71 @@ async function checkApprovedBase(
     throw person("The protected files changed after the proposal was prepared");
 }
 
+/** Unasked replies also check policy at handover. */
+export function unaskedRecheck(
+  prepared: Prepared,
+  headSha: string,
+  services: { git: Git; forge: Forge },
+  alone: Alone,
+) {
+  return async () => {
+    await alone(() => requireUnguarded(services.git, prepared));
+    await requireRoundComparison(prepared, headSha, services);
+  };
+}
+
+/** Check that an approved branch still points to the prepared commit on the expected base. */
+export async function requireApprovedHead(
+  claim: PublicationClaim,
+  prepared: Prepared,
+  { git, forge }: { git: Git; forge: Forge },
+) {
+  const defaultBranch = await forge.defaultBranch();
+  if (
+    prepared.branch === defaultBranch ||
+    prepared.baseBranch !== (claim.baseBranch ?? defaultBranch) ||
+    !(await git.head(prepared.baseBranch))
+  )
+    throw person(publicationRefusals["base-changed"]);
+  const head = await git.head(prepared.branch);
+  if (!head) throw person(publicationRefusals["branch-absent"]);
+  if (head !== prepared.commit)
+    throw person(publicationRefusals["branch-moved"]);
+}
+
+/** Why pushing `prepared` would be refused by GitHub for missing the `workflows`
+ * right, or undefined when no workflow file changes or the right is present. */
+export async function workflowPushProblem(
+  claim: Pick<PublicationClaim, "leaseId" | "baseSha">,
+  prepared: Prepared,
+  settings: PublisherSettings | undefined,
+  git: Git,
+): Promise<string | undefined> {
+  if (!settings || !prepared.patchDigest) return undefined;
+  // GitHub takes a workflow file without the right when another branch holds
+  // the same one, so a merge needs it only for a version of its own.
+  const { merges } = prepared.round ?? {};
+  const changed = merges
+    ? await git.joinedFiles(prepared.baseSha, merges, prepared.commit)
+    : prepared.files;
+  const workflows = workflowPaths(changed);
+  if (workflows.length === 0) return undefined;
+  const right = workflowPushRight(settings, prepared.repo);
+  if (right.state !== "missing") return undefined;
+  return workflowPushRefusal(workflows, right.kind, claim, prepared.branch);
+}
+
+/** Refuse a workflow-file push before reserving or sending it. */
+async function requireWorkflowPushRight(
+  claim: Pick<PublicationClaim, "leaseId" | "baseSha">,
+  prepared: Prepared,
+  settings: PublisherSettings | undefined,
+  git: Git,
+): Promise<void> {
+  const blocked = await workflowPushProblem(claim, prepared, settings, git);
+  if (blocked !== undefined) throw person(blocked);
+}
+
 export async function pushPrepared(
   work: Work,
   prepared: Prepared,
@@ -95,17 +164,20 @@ export async function pushPrepared(
     now: () => number;
     checkUnguarded: boolean;
     decision: string | undefined;
+    settings?: PublisherSettings;
   },
 ) {
   const { claim } = work.request;
   const { branch, commit, baseSha, round } = prepared;
-  const { git, forge, now, decision } = options;
+  const { git, forge, now, decision, settings } = options;
+  await requireWorkflowPushRight(claim, prepared, settings, git);
   const comparisonBase =
     round?.comparisonBaseSha ??
     prepared.preview?.round?.baseSha ??
     claim.round?.comparisonBaseSha ??
     round?.merges;
   const check = async () => {
+    await requireWorkflowPushRight(claim, prepared, settings, git);
     if (claim.round?.takenOver)
       await requireTakenOver(
         forge,
@@ -133,7 +205,10 @@ export async function pushPrepared(
     async () => {
       if ((round && sent) || (await observePush(git, prepared, now))) return;
       if (round) await check();
-      else if (decision) await checkApprovedBase(claim, prepared, options);
+      else {
+        await requireWorkflowPushRight(claim, prepared, settings, git);
+        if (decision) await checkApprovedBase(claim, prepared, options);
+      }
     },
     async () => {
       sent = true;
@@ -153,8 +228,22 @@ export async function pushPrepared(
     },
     round
       ? check
-      : options.checkUnguarded
-        ? () => options.alone(() => requireUnguarded(git, prepared))
-        : undefined,
+      : async () => {
+          await requireWorkflowPushRight(claim, prepared, settings, git);
+          if (options.checkUnguarded)
+            await options.alone(() => requireUnguarded(git, prepared));
+        },
   );
+}
+
+/** Whoever moved the branch while this host was away keeps it as it is. The
+ * round then says why it ends, before the Hub stops it without a reason. */
+export async function requireRoundHead(
+  git: Git,
+  prepared: Prepared,
+  now: () => number,
+) {
+  if ((await git.head(prepared.branch)) === prepared.baseSha) return;
+  if (prepared.patchDigest && (await observePush(git, prepared, now))) return;
+  throw new PublicationProblem("failed", BRANCH_MOVED);
 }

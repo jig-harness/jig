@@ -1596,6 +1596,61 @@
           },
           "maxItems": 64
         },
+        "tokenRenewals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "ownerId",
+              "owner",
+              "state",
+              "checkedAtMs",
+              "endsAtMs",
+              "reason"
+            ],
+            "properties": {
+              "ownerId": {
+                "$ref": "common.schema.json#/$defs/subjectId"
+              },
+              "owner": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "state": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "ok"
+                  },
+                  {
+                    "type": "string",
+                    "const": "failed"
+                  },
+                  {
+                    "type": "string",
+                    "const": "stale"
+                  },
+                  {
+                    "type": "string",
+                    "const": "expired"
+                  }
+                ]
+              },
+              "checkedAtMs": {
+                "$ref": "common.schema.json#/$defs/nullableEpochMs"
+              },
+              "endsAtMs": {
+                "$ref": "common.schema.json#/$defs/nullableEpochMs"
+              },
+              "reason": {
+                "$ref": "common.schema.json#/$defs/nullableString"
+              }
+            },
+            "additionalProperties": false
+          },
+          "maxItems": 64
+        },
         "sourceBudgetWaits": {
           "type": "array",
           "items": {
@@ -2845,6 +2900,9 @@
               "$ref": "common.schema.json#/$defs/posSeq"
             },
             "idempotencyKey": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "expectedInboxId": {
               "$ref": "common.schema.json#/$defs/subjectId"
             },
             "reason": {

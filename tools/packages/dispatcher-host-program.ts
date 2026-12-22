@@ -9,9 +9,12 @@ import {
   effectLedger,
   type LedgerOptions,
 } from "../../packages/dispatcher/src/effects/ledger.ts";
+import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
 import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
 import type { LaunchLedger } from "../../packages/dispatcher/src/host/attempt.ts";
 import { follow } from "../../packages/dispatcher/src/host/cli.ts";
+import type { Grant } from "../../packages/dispatcher/src/host/hub.ts";
+import type { Measured } from "../../packages/dispatcher/src/host/usage.ts";
 import { readHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import { isInUnit } from "../../packages/dispatcher/src/host/process.ts";
 
@@ -123,7 +126,13 @@ await follow(config, (hub, { now }) => {
   };
   return {
     ledger,
-    async finish({ answer, offer, grant, executionMeta }) {
+    async measure({ workId, attempt }: Grant, measured: Measured) {
+      note("measure", { workId, attempt, measured });
+      // While this file exists, the Hub fails on every such report.
+      if (existsSync(join(dirname(file), "measure-fails")))
+        throw new HubRefusal("internal-defect", "the report failed");
+    },
+    async finish({ answer, offer, grant, executionMeta, measured }) {
       const { workId, attempt } = grant;
       note("finish", {
         answer,
@@ -131,6 +140,7 @@ await follow(config, (hub, { now }) => {
         workId,
         attempt,
         executionMeta,
+        measured,
       });
     },
   };

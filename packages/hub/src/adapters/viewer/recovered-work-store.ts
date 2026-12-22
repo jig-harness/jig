@@ -42,6 +42,11 @@ const verbs = {
 
 function failure(code: StorageRefusal): ViewerFailure {
   switch (code) {
+    case "stale-revision":
+      return refuse(
+        "stale-revision",
+        "The attempt changed. Open the current Inbox item.",
+      );
     case "already-claimed":
       return refuse("budget-exhausted", "An attempt is still running.");
     case "publication-unsettled":

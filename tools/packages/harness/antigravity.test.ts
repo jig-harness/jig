@@ -47,7 +47,8 @@ import {
 
 const MODEL = { model: "gemini-4-neon-high", effort: "high" };
 const SIGN_IN = "sign-in-of-the-runner";
-const PATCH = "diff --git a/x b/x\n";
+const PATCH =
+  "diff --git a/x b/x\nnew file mode 100644\n--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+x\n";
 
 type Fields = Record<string, unknown>;
 const payloadOf = (answer: { payload?: unknown } | undefined): Fields =>

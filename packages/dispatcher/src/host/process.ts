@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { HostClock } from "@jig/protocol/hub-client";
+import { DISPATCHER_SUBGROUP } from "../effects/runtime.ts";
 
 const OUTPUT_LIMIT = 4 << 20;
 
@@ -69,10 +70,81 @@ const GROUPS = "/sys/fs/cgroup";
 const LEAVING_MS = 5_000;
 const KILLED_MS = 5_000;
 
+/** What one agent with all it starts may use. */
+export interface AgentLimits {
+  readonly memoryMiB?: number;
+  /** Processes and threads. */
+  readonly tasks?: number;
+}
+
+/** Only what is limited: the host may not pass the other one on. */
+const controllers = ({ memoryMiB, tasks }: AgentLimits) =>
+  [
+    ...(memoryMiB === undefined ? [] : ["+memory"]),
+    ...(tasks === undefined ? [] : ["+pids"]),
+  ].join(" ");
+
+/** Set once the unit's group can pass the limits on. */
+let limited:
+  | { readonly root: string; readonly limits: AgentLimits }
+  | undefined;
+
+function ownGroup(): string {
+  const own = /^0::(\/.+)$/m.exec(readFileSync("/proc/self/cgroup", "utf8"));
+  if (!own?.[1]) throw new ProgramFailed("This host has no control groups v2");
+  return join(GROUPS, own[1]);
+}
+
+/** Let the unit's group pass limits on, which it can only while it holds no
+ * process itself. So this one moves, before it starts any other. A host that
+ * cannot do this works on without limits and says so. */
+export function limitAgents(
+  limits: AgentLimits | undefined,
+  log: (event: string, details: object) => void,
+): void {
+  if (!limits || !isInUnit()) return;
+  try {
+    const root = ownGroup();
+    const leaf = join(root, DISPATCHER_SUBGROUP);
+    const control = join(root, "cgroup.subtree_control");
+    mkdirSync(leaf, { recursive: true });
+    writeFileSync(join(leaf, "cgroup.procs"), String(process.pid));
+    try {
+      writeFileSync(control, controllers(limits));
+    } catch (error) {
+      writeFileSync(join(root, "cgroup.procs"), String(process.pid));
+      rmdirSync(leaf);
+      throw error;
+    }
+    limited = { root, limits };
+    // Every step of an attempt's group is tried now, before one needs it.
+    openGroup("limits")?.discard();
+    log("agent-limits", limits);
+  } catch (error) {
+    limited = undefined;
+    log("agent-limits-unavailable", { reason: String(error) });
+  }
+}
+
+/** At the memory limit the kernel ends one process, most often the largest. */
+function setLimits(at: string, { memoryMiB, tasks }: AgentLimits): void {
+  if (memoryMiB !== undefined) {
+    writeFileSync(join(at, "memory.max"), String(memoryMiB * 1024 * 1024));
+    writeFileSync(join(at, "memory.swap.max"), "0");
+  }
+  if (tasks !== undefined) writeFileSync(join(at, "pids.max"), String(tasks));
+}
+
 /** The harness of one attempt with all it starts, apart from the others. */
 export interface Group {
+  /** Where the harness puts its agent, when agents have limits. */
+  readonly agentPath?: string;
+  /** The limit this attempt met, if any. */
+  readonly limitMet: () => "memory" | "tasks" | undefined;
   /** The command that runs `program` in this group from its first moment. */
   readonly within: (program: string, args: readonly string[]) => string[];
+  /** Remove it while nothing runs in it. */
+  readonly discard: () => void;
   /** Make sure that nothing is left in it, by force if it must be. */
   readonly clear: (clock: HostClock) => Promise<void>;
 }
@@ -82,11 +154,27 @@ export interface Group {
  * environment, but that process cannot leave this one. */
 export function openGroup(name: string): Group | undefined {
   if (!isInUnit()) return undefined;
-  const own = /^0::(\/.+)$/m.exec(readFileSync("/proc/self/cgroup", "utf8"));
-  if (!own) throw new ProgramFailed("This host has no control groups v2");
-  const at = join(GROUPS, own[1] ?? "", name);
+  const at = join(limited?.root ?? ownGroup(), name);
+  // With limits the harness stays beside its agent, so that it can end it.
+  const harness = limited ? join(at, "harness") : at;
+  const agent = limited && join(at, "agent");
   try {
     mkdirSync(at, { recursive: true });
+    if (limited && agent) {
+      const { memoryMiB, tasks } = limited.limits;
+      // An older harness leaves its agent beside itself: this holds both.
+      setLimits(at, {
+        ...(memoryMiB === undefined ? {} : { memoryMiB: memoryMiB + 512 }),
+        ...(tasks === undefined ? {} : { tasks: tasks + 64 }),
+      });
+      writeFileSync(
+        join(at, "cgroup.subtree_control"),
+        controllers(limited.limits),
+      );
+      mkdirSync(harness, { recursive: true });
+      mkdirSync(agent, { recursive: true });
+      setLimits(agent, limited.limits);
+    }
   } catch (error) {
     throw new ProgramFailed(
       `The unit gives this process no control group of its own: ${error}`,
@@ -99,13 +187,32 @@ export function openGroup(name: string): Group | undefined {
       await clock.sleep(100);
     return isEmpty();
   }
+  const discard = () => {
+    for (const group of [agent, harness, at])
+      if (group && existsSync(group)) rmdirSync(group);
+  };
+  const counted = (group: string, file: string, line: RegExp) =>
+    existsSync(join(group, file)) &&
+    line.test(readFileSync(join(group, file), "utf8"));
   return {
+    ...(agent ? { agentPath: agent } : {}),
+    discard,
+    limitMet() {
+      if (!agent || !existsSync(at)) return undefined;
+      const groups = [agent, at];
+      // Reaching the limit is ordinary, as cache then makes room. An `oom` is not.
+      if (groups.some((g) => counted(g, "memory.events.local", /^oom [1-9]/m)))
+        return "memory";
+      if (groups.some((g) => counted(g, "pids.events", /^max [1-9]/m)))
+        return "tasks";
+      return undefined;
+    },
     // The shell becomes the program, so the process keeps its name.
     within: (program, args) => [
       "/bin/sh",
       "-c",
       'echo $$ > "$0" && exec "$@"',
-      join(at, "cgroup.procs"),
+      join(harness, "cgroup.procs"),
       program,
       ...args,
     ],
@@ -116,7 +223,7 @@ export function openGroup(name: string): Group | undefined {
         if (!(await emptyWithin(KILLED_MS, clock)))
           throw new StillRunning("A process of the attempt cannot be killed");
       }
-      rmdirSync(at);
+      discard();
     },
   };
 }

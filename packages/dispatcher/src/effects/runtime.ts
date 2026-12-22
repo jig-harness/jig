@@ -47,6 +47,9 @@ const LINUX = {
   groups: "/sys/fs/cgroup",
 };
 
+/** The dispatcher moves here to leave the service's cgroup free of processes. */
+export const DISPATCHER_SUBGROUP = "dispatcher";
+
 /** This process, and the run of the service that systemd started it in. */
 const SELF = { pid: process.pid, invocation: process.env.INVOCATION_ID };
 
@@ -57,8 +60,15 @@ export function linuxRuntime(files = LINUX, self = SELF): Runtime {
   function unitHere(): Place["unit"] {
     const { invocation } = self;
     if (!invocation || !existsSync(files.group)) return undefined;
-    const group = /^0::(\/.+\.service)$/m.exec(read(files.group))?.[1];
-    return group ? { group, invocation } : undefined;
+    const group = /^0::(\/.+)$/m.exec(read(files.group))?.[1];
+    const suffix = `/${DISPATCHER_SUBGROUP}`;
+    const service = group?.endsWith(suffix)
+      ? group.slice(0, -suffix.length)
+      : group;
+    // Journal the entire unit, so recovery still checks every sibling group.
+    return service?.endsWith(".service")
+      ? { group: service, invocation }
+      : undefined;
   }
 
   function here(): Place | undefined {

@@ -33,7 +33,9 @@ import {
   type ReplyContext,
   type ReplyCorrelation,
   replyTraceId,
+  withoutAccountReasons,
   withoutHostCapacityReason,
+  withoutTokenRenewals,
   viewerRowFields,
   withoutWorkRanOn,
 } from "./reply.ts";
@@ -327,7 +329,15 @@ async function dispatchMessage(
   const withReason = request.hostCapacityReason
     ? withFields
     : withoutHostCapacityReason(withFields);
-  const reply = request.workRanOn ? withReason : withoutWorkRanOn(withReason);
+  const withPlace = request.workRanOn
+    ? withReason
+    : withoutWorkRanOn(withReason);
+  const withAccounts = request.accountReasons
+    ? withPlace
+    : withoutAccountReasons(withPlace);
+  const reply = request.tokenRenewals
+    ? withAccounts
+    : withoutTokenRenewals(withAccounts);
   checkReply(reply, route, correlation.replyTo);
   return tool
     ? {
@@ -421,6 +431,8 @@ async function authenticateRequest(
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
     workRanOn: headers.get("x-jig-work-ran-on") === "1",
+    tokenRenewals: headers.get("x-jig-token-renewals") === "1",
+    accountReasons: headers.get("x-jig-account-reasons") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
     ...deliveryHint(listener, headers),
     message: undefined,

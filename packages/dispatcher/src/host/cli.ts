@@ -20,7 +20,13 @@ import { hostHub } from "./hub.ts";
 import { keepReport, measureInstalled } from "./installed.ts";
 import { runHost } from "./loop.ts";
 import { endPauses } from "./pause.ts";
-import { holdAlone, isInUnit, openGroup, StillRunning } from "./process.ts";
+import {
+  holdAlone,
+  isInUnit,
+  limitAgents,
+  openGroup,
+  StillRunning,
+} from "./process.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
 import { reportLimit } from "./quotas.ts";
 import { SIGN_IN_VARS } from "./runners.ts";
@@ -84,6 +90,7 @@ export async function follow(
     : undefined;
   using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
   // Found out now and not by the first attempt, which it would spend.
+  limitAgents(config.agentLimits, log);
   await openGroup("check")?.clear(clock);
   const lifecycle = hostLifecycle(state, digest, clock, installed);
   const hub = hostHub(state, clock, {

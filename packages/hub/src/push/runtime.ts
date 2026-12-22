@@ -5,6 +5,7 @@ import { DEFAULT_PUSH_TERM_DAYS } from "@jig/protocol/web-push";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
+import type { SourcesConfig } from "../program/sources-config.ts";
 import { pushHandlers } from "../viewer/push-handlers.ts";
 import {
   startPushDelivery,
@@ -130,6 +131,7 @@ export function startOptionalPushDelivery(input: {
   readonly recoveryEpoch: number;
   readonly storage: PushDeliveryStorage;
   readonly repositories: readonly BoundRepository[];
+  readonly sources?: SourcesConfig | undefined;
   readonly clock: HubClock;
   readonly config: PushRuntimeConfig | undefined;
   readonly defaultCoalesceMs?: number;
@@ -163,6 +165,7 @@ export function startOptionalPushDelivery(input: {
     store,
     transport,
     repositories: input.repositories,
+    ...(input.sources ? { sources: input.sources } : {}),
     clock: input.clock,
     frontTermMs: (config.frontTermDays ?? DEFAULT_PUSH_TERM_DAYS) * DAY_MS,
     ...(coalesceMs !== undefined ? { coalesceMs } : {}),

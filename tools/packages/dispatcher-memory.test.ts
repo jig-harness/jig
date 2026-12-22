@@ -375,4 +375,23 @@ describe("the memory settings", () => {
   ])("refuse %p", (memory) => {
     expect(() => parseHostConfig({ ...base, memory })).toThrow();
   });
+
+  test("limit an agent only when the host says so", () => {
+    const { agentLimits } = parseHostConfig({
+      ...base,
+      memory: { perAgentMiB: 4096 },
+    });
+    expect(agentLimits).toBeUndefined();
+    expect(
+      parseHostConfig({ ...base, agentLimits: { memoryMiB: 24_576 } })
+        .agentLimits,
+    ).toEqual({ memoryMiB: 24_576 });
+  });
+
+  test.each([{}, { memoryMiB: 0 }, { tasks: 1.5 }, { swap: 1 }])(
+    "refuse the agent limits %p",
+    (agentLimits) => {
+      expect(() => parseHostConfig({ ...base, agentLimits })).toThrow();
+    },
+  );
 });

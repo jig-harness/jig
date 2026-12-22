@@ -153,6 +153,27 @@ async function within<T>(
   }
 }
 
+/** What a lost agent looks like to the harness, which cannot tell the cause. */
+const LOST = ["dependency-unavailable", "proposal-mismatch", "internal-defect"];
+
+/** Name the limit that an attempt without a result met. A limit that the agent
+ * got over, as when only a test run was killed, changes nothing. */
+function nameLimit(answer: Answer, group: Group | undefined): Answer {
+  if (answer.kind === "proposed") return answer;
+  if (answer.kind === "refused" && !LOST.includes(answer.code)) return answer;
+  const met = group?.limitMet();
+  if (!met) return answer;
+  const what =
+    met === "memory"
+      ? "The agent reached its memory limit"
+      : "The agent reached its limit of processes and threads";
+  return {
+    kind: "refused",
+    code: `agent-${met}-limit`,
+    reason: answer.kind === "refused" ? `${what}: ${answer.reason}` : what,
+  };
+}
+
 /** Start the harness in `cwd`. It has no order yet, so it starts nothing.
  * `signIn` is the agent's, which no other program of this host is given. */
 export async function startHarness(
@@ -161,6 +182,7 @@ export async function startHarness(
   signIn: Readonly<Record<string, string>> = {},
   apart?: { readonly group: Group; readonly clock: HostClock },
   checkoutGit = "/usr/bin/git",
+  extraEnv: Readonly<Record<string, string>> = {},
 ) {
   const { program } = release;
   const [command = program, ...args] = apart?.group.within(program, [
@@ -168,7 +190,15 @@ export async function startHarness(
   ]) ?? [program, "stdio"];
   const child = spawn(command, args, {
     cwd,
-    env: { ...process.env, ...signIn, JIG_CHECKOUT_GIT: checkoutGit },
+    env: {
+      ...process.env,
+      ...extraEnv,
+      ...signIn,
+      JIG_CHECKOUT_GIT: checkoutGit,
+      ...(apart?.group.agentPath && {
+        JIG_ATTEMPT_AGENT_GROUP: apart.group.agentPath,
+      }),
+    },
     stdio: ["pipe", "pipe", "inherit"],
   });
   const { pid } = child;
@@ -266,9 +296,9 @@ export async function startHarness(
     },
 
     /** Hand over the one order of the session. From here an agent may run. */
-    run(order: Order, refresh: () => Promise<Delivery>): Promise<Answer> {
+    async run(order: Order, refresh: () => Promise<Delivery>): Promise<Answer> {
       send(order.kind, order.payload);
-      return answer(order, refresh);
+      return nameLimit(await answer(order, refresh), apart?.group);
     },
 
     /** Ask the harness to end its agent. `end` waits for that. */

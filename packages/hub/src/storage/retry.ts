@@ -8,7 +8,7 @@ import { first, type Queries, refuse, storedInteger } from "./connection.ts";
 import { canonicalJson, repoPartition } from "./records.ts";
 import { repoHoldLabels } from "./repo-hold-labels.ts";
 import { readUpToDate } from "./source-reads.ts";
-import { sourceItemOf } from "./work-id.ts";
+import { retryInboxId, sourceItemOf } from "./work-id.ts";
 
 export const HOLD_LABEL = "jig:hold";
 
@@ -132,7 +132,11 @@ export function retrySlotObstacle(tx: Queries, workId: string) {
     : undefined;
 }
 
-export function grantRetrySlot(tx: Queries, workId: string) {
+export function grantRetrySlot(
+  tx: Queries,
+  workId: string,
+  expectedInboxId?: string,
+) {
   const attempt = first<{
     attempt_no: bigint;
     terminal: string | null;
@@ -151,6 +155,12 @@ export function grantRetrySlot(tx: Queries, workId: string) {
   // follow-up of its merge can be asked for again.
   if (isPull && attempt?.isFollowup !== 1n) return refuse("attempts-exhausted");
   if (!attempt) return refuse("retry-no-attempt");
+  const number = storedInteger(attempt.attempt_no, "attempt number", 1);
+  if (
+    expectedInboxId !== undefined &&
+    expectedInboxId !== retryInboxId(workId, number)
+  )
+    return refuse("stale-revision");
   if (attempt.terminal === null) return refuse("already-claimed");
   // A merge is followed up once.
   if (isPull && attempt.terminal === "completed")
@@ -166,6 +176,6 @@ export function grantRetrySlot(tx: Queries, workId: string) {
   );
   return {
     ok: true,
-    attempt: storedInteger(attempt.attempt_no, "attempt number", 1),
+    attempt: number,
   } as const;
 }
