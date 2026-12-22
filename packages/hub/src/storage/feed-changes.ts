@@ -49,8 +49,8 @@ const moved = ({ before, after }: RowWrite, columns: readonly string[]) =>
 /** What a review moves on the row of a pull request. */
 const REVIEW_COLUMNS: ReadonlySet<string> = new Set(["unresolved", "comments"]);
 /** What each read of a pull request moves although it found nothing new. No
- * request about a pull that the Hub does not judge rests on them, and a judgment
- * is an event of its own. */
+ * request about a pull that the Hub does not judge rests on them, and each
+ * judgment has a new deadline. */
 const READ_COLUMNS: ReadonlySet<string> = new Set([
   "evidence_rev",
   "approval_rev",
@@ -150,12 +150,10 @@ export function feedChangeOf(
     unlinked.set(workId, [...(unlinked.get(workId) ?? []), peer]);
   }
 
-  /** A pull request that was handed over links two items as well. A judgment
-   * can change in what no column has, and a read that failed or came back
-   * decides whether the present round is known. */
+  /** A pull request that was handed over links two items as well. A read
+   * that failed or came back decides whether the present round is known. */
   function event(row: StoredCells) {
     if (row.family === "pull-takeover") touch(row.p, row.entity);
-    if (row.family === "pull-readiness") add(waiting, row.p, row.entity);
     const isPull = String(row.entity).startsWith('["pull",');
     if (row.family === "coverage-gap" && isPull) add(rounds, row.p, row.entity);
   }
