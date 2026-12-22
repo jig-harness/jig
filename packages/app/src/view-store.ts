@@ -40,6 +40,8 @@ export interface KeptHead {
   /** The rows' generation, and the page that wrote it. */
   readonly gen: string;
   readonly writer: string;
+  /** The sign-in on this browser that the list belongs to. */
+  readonly signIn: string;
   readonly scope: KeptScope;
   readonly cursor: string;
   readonly streamSeq: number;
@@ -235,12 +237,18 @@ export function keptView(
   };
 }
 
-function headOf(kept: KeptView, gen: string, writer: string): KeptHead {
+function headOf(
+  kept: KeptView,
+  signIn: string,
+  gen: string,
+  writer: string,
+): KeptHead {
   const { view } = kept;
   return {
     format: KEPT_FORMAT,
     gen,
     writer,
+    signIn,
     scope: {
       instanceId: kept.scope.instanceId,
       principalId: kept.scope.principalId,
@@ -280,8 +288,9 @@ interface Written {
 }
 
 export interface ViewStoreOptions {
-  /** Whether the person lets this device keep the list. */
-  readonly allowed?: () => boolean;
+  /** The sign-in whose list this page may keep and show, if any. It is asked
+   * again after every wait: a sign-out in any tab ends it. */
+  readonly signIn?: () => string | undefined;
   /** Called when the browser will not remove the list: from then on the
    * device keeps and shows none. */
   readonly refuse?: () => void;
@@ -298,7 +307,7 @@ export interface ViewStoreOptions {
  */
 export class ViewStore {
   readonly #records: KeptRecords | undefined;
-  readonly #allowed: () => boolean;
+  readonly #signIn: () => string | undefined;
   readonly #refuse: () => void;
   readonly #writeMs: number;
   readonly #clearMs: number;
@@ -315,7 +324,7 @@ export class ViewStore {
     options: ViewStoreOptions = {},
   ) {
     this.#records = records;
-    this.#allowed = options.allowed ?? (() => true);
+    this.#signIn = options.signIn ?? (() => "");
     this.#refuse = options.refuse ?? (() => undefined);
     this.#writeMs = options.writeMs ?? WRITE_MS;
     this.#clearMs = options.clearMs ?? CLEAR_MS;
@@ -325,13 +334,19 @@ export class ViewStore {
   /** The list kept here, if it may be shown. One that may not is removed. */
   async load(): Promise<KeptView | undefined> {
     const records = this.#records;
-    if (!records || !this.#allowed()) return undefined;
+    if (!records || this.#signIn() === undefined) return undefined;
     try {
       const read = await records.read();
       // Another tab may have signed out while this one read.
-      if (!read || !this.#allowed()) return undefined;
-      const kept = keptView(read.head, read.rows, this.#now());
-      if (!kept) await this.clear().catch(() => undefined);
+      const signIn = this.#signIn();
+      if (!read || signIn === undefined) return undefined;
+      // A sign-out marks its end before it can remove the list: a page that
+      // writes may hold the lock. So a list of another sign-in is not shown.
+      const kept =
+        read.head.signIn === signIn
+          ? keptView(read.head, read.rows, this.#now())
+          : undefined;
+      if (!kept) void this.clear().catch(() => undefined);
       return kept;
     } catch (error) {
       void error;
@@ -341,7 +356,7 @@ export class ViewStore {
 
   /** Remembers the newest confirmed list; it is written within a few seconds. */
   keep(kept: KeptView): void {
-    if (!this.#records || this.#broken || !this.#allowed()) return;
+    if (!this.#records || this.#broken || this.#signIn() === undefined) return;
     const last = this.#pending ?? this.#written;
     if (
       last?.view === kept.view ||
@@ -391,13 +406,14 @@ export class ViewStore {
 
   async #write(kept: KeptView): Promise<void> {
     const records = this.#records;
-    if (!records || this.#broken || !this.#allowed()) return;
+    if (!records || this.#broken) return;
     try {
       await records.exclusive(async () => {
         // Another tab may have ended keeping while this one waited.
-        if (!this.#allowed()) return;
-        if (await this.#inPlace(records, kept)) return;
-        await this.#whole(records, kept);
+        const signIn = this.#signIn();
+        if (signIn === undefined) return;
+        if (await this.#inPlace(records, kept, signIn)) return;
+        await this.#whole(records, kept, signIn);
       });
     } catch (error) {
       // A full disk or a database the browser closed: work without it.
@@ -409,25 +425,33 @@ export class ViewStore {
   }
 
   /** A few changes to the generation this page wrote, in one step. */
-  async #inPlace(records: KeptRecords, kept: KeptView): Promise<boolean> {
+  async #inPlace(
+    records: KeptRecords,
+    kept: KeptView,
+    signIn: string,
+  ): Promise<boolean> {
     const written = this.#written;
     if (!written || !sameScope(written.scope, kept.scope)) return false;
     const { put, remove } = changesSince(written.view.rows, kept.view.rows);
     if (put.length + remove.length > IN_PLACE) return false;
     const owner = { gen: written.gen, writer: this.#writer };
-    const head = headOf(kept, written.gen, this.#writer);
+    const head = headOf(kept, signIn, written.gen, this.#writer);
     if (!(await records.apply(head, put, remove, owner))) return false;
     this.#written = { gen: written.gen, scope: kept.scope, view: kept.view };
     return true;
   }
 
   /** A new generation in steps of a few hundred rows; the head names it last. */
-  async #whole(records: KeptRecords, kept: KeptView): Promise<void> {
+  async #whole(
+    records: KeptRecords,
+    kept: KeptView,
+    signIn: string,
+  ): Promise<void> {
     const gen = randomId();
     const rows = [...kept.view.rows.values()];
     for (let at = 0; at < rows.length; at += CHUNK)
       await records.stage(gen, rows.slice(at, at + CHUNK));
-    await records.apply(headOf(kept, gen, this.#writer), [], []);
+    await records.apply(headOf(kept, signIn, gen, this.#writer), [], []);
     this.#written = { gen, scope: kept.scope, view: kept.view };
     await records.sweep(gen);
   }

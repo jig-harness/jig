@@ -118,7 +118,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       new ViewerProtocol(browser),
       undefined,
       new ViewStore(indexedRecords(), {
-        allowed: keepingHere(storage),
+        signIn: keepingHere(storage),
         refuse: () => refuseKeeping(storage),
       }),
     );

@@ -23,16 +23,16 @@ function mark(storage: Flags): void {
   }
 }
 
-/** Whether this page may keep the list: the person lets it, and nobody has
- * signed out in any tab since the page opened. Without a mark whose change
- * would tell it so, it keeps nothing. */
-export function keepingHere(storage: Flags): () => boolean {
+/** The sign-in this page may keep the list of, while the person lets it and
+ * nobody has signed out in any tab since the page opened. Without a mark whose
+ * change would tell it so, it keeps nothing. */
+export function keepingHere(storage: Flags): () => string | undefined {
   if (storage.getItem(ENDED_KEY) === null) mark(storage);
   const ended = storage.getItem(ENDED_KEY);
   return () =>
-    ended !== null &&
-    keepsView(storage) &&
-    storage.getItem(ENDED_KEY) === ended;
+    ended !== null && keepsView(storage) && storage.getItem(ENDED_KEY) === ended
+      ? ended
+      : undefined;
 }
 
 /** Whether a change of `key` in another tab is a sign-out there. Without a key
