@@ -21,7 +21,6 @@ import { snapshotBaseHooks } from "../../../../packages/harness/src/gc/kinds/wor
 import {
   ancestry,
   holderReading,
-  onlyUnrelatedMountWarnings,
   worktreeActivity,
 } from "../../../../packages/harness/src/gc/kinds/worktree-git.ts";
 import {
@@ -29,6 +28,7 @@ import {
   detachedSource,
   worktreeProof,
 } from "../../../../packages/harness/src/gc/kinds/worktree-proof.ts";
+import { onlyUnrelatedMountWarnings } from "../../../../packages/harness/src/shared/lsof-mounts.ts";
 import { HOOKS_DIR } from "../../../../packages/harness/src/shared/worktree-hooks.ts";
 import * as guardedSpawn from "../../../../plugin/shared/guarded-git-spawn.ts";
 
@@ -813,6 +813,11 @@ test("lsof's warnings set aside only mounts that neither hold the worktree nor l
     ),
   ).toBe(true);
   expect(unrelated(warning("/home/dev/trees/application"))).toBe(true);
+  // The line lsof adds where the mount table supplies a device number.
+  const assumed = '      assuming "dev=1000006" from mount table\n';
+  expect(unrelated(warning("/Volumes/Backups") + assumed)).toBe(true);
+  expect(unrelated(warning("/home/dev") + assumed)).toBe(false);
+  expect(unrelated(assumed)).toBe(false);
   // The worktree's own mount, as given or as resolved, or a mount inside it.
   expect(unrelated(warning("/home/dev"))).toBe(false);
   expect(unrelated(warning("/"))).toBe(false);
