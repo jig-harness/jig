@@ -413,12 +413,12 @@
       "model": {
         "path": "formal/quint/hub/publication.qnt",
         "module": "hubPublication",
-        "sha256": "6ab3c32745db51842ce8d50c0880204836a3f6322385019244d0f6a4bdfd942b"
+        "sha256": "8c43001a0cd86b34c6385e2ac2b8a6f9f6dbd4cd1dd2e7334d92ec12e0f25d1a"
       },
       "bounds": {
         "maxSteps": 12,
-        "actors": "two attempts, two releases, two failed runs, one shared branch and one destination",
-        "values": "permissions none, reserved, expired or consumed; run attempts 1 and 2; owner generations 1 and 2; at most two sends in flight"
+        "actors": "two attempts, two releases, two runs that may pass or fail, one shared branch and one destination",
+        "values": "permissions none, reserved, expired or consumed; run attempts 1 and 2; owner generations 1 and 2; two jobs per run; releases ready, held, waiting or tagged; at most two sends in flight"
       },
       "assumptions": [
         {
@@ -438,13 +438,18 @@
         },
         {
           "id": "A-run-attempt",
-          "text": "The source shows a run's current attempt; a run's attempt never moves back, including after a cancelled check's retry or the release workflow's automatic retries.",
+          "text": "The source shows a run's current attempt; a run's attempt never moves back, including after a cancelled check's retry or the release workflow's automatic retries. Release membership and the failed job sets are fixed per trace.",
           "testedAt": "design/hub-parity/cases/release-rerun.json run events; replay owed (#3560)"
         },
         {
           "id": "A-release-offer",
-          "text": "An authorization is counted only for an untagged release whose decision offers a re-run, and the owner host rechecks that the release is still untagged before reserving.",
-          "testedAt": "design/hub-parity/cases/release-rerun.json release observations; replay owed (#3560)"
+          "text": "A gates answer is available only where the release decision offers a re-run. The model combines the host's source recheck and the hub's reservation check in one step.",
+          "testedAt": "planned: release tagging, hold and decision observations in handler replay (#3560)"
+        },
+        {
+          "id": "A-steward-evidence",
+          "text": "For the named run, source evidence identifies which jobs passed in another run on the releasing commit and which jobs the failure log covers, including whether the log identifies an infrastructure failure.",
+          "testedAt": "planned: steward source evidence in handler replay (#3560)"
         }
       ],
       "transitions": [
@@ -452,7 +457,7 @@
           "action": "init",
           "kind": "init",
           "operations": [],
-          "note": "Nobody holds the branch; no permission exists."
+          "note": "Nobody holds the branch, no permission exists, and each run starts with an observed set of failed jobs."
         },
         {
           "action": "acquire",
@@ -534,16 +539,30 @@
           "note": "Source and sender evidence settles the outcome and releases or keeps the branch."
         },
         {
+          "action": "observeReleaseStatus",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-release-offer",
+          "note": "The release can be held, await a decision, return to readiness or become tagged."
+        },
+        {
+          "action": "observeStewardEvidence",
+          "kind": "environment",
+          "operations": [],
+          "assumption": "A-steward-evidence",
+          "note": "Observe the passing history and failure log coverage for the steward submission's named run."
+        },
+        {
           "action": "authorizeGates",
           "kind": "transition",
           "operations": ["OP-HOST-16"],
-          "note": "A person's gates answer counts the release's authorization and pins each covered run to its observed attempt."
+          "note": "A person's gates answer counts the release's authorization and pins only failed runs belonging to that release to their observed attempts."
         },
         {
           "action": "authorizeSteward",
           "kind": "transition",
           "operations": ["OP-HOST-16"],
-          "note": "A steward record counts its named run's authorization at attempt 1, once per repository and run, with evidence."
+          "note": "A steward record counts its named failed run at attempt 1, once per repository and run, if either evidence source covers every failed job."
         },
         {
           "action": "advanceRun",
@@ -562,7 +581,7 @@
           "action": "reserveRerun",
           "kind": "transition",
           "operations": ["OP-HOST-16", "OP-EFF-01"],
-          "note": "The owner host reserves one forge.write rerun-checks for a covered run under its authorization, attempt pin, owner generation and (run, attempt) exclusivity."
+          "note": "The owner host rechecks the tag and run attempt. The hub checks holds, pending decisions, authorization, the attempt pin, owner generation and (run, attempt) exclusivity."
         },
         {
           "action": "rest",
@@ -637,6 +656,36 @@
           "note": "The faulty driver: admits a re-run naming an attempt the run moved past."
         },
         {
+          "action": "gatesIgnoreMembership",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver pins a failed run belonging to another release."
+        },
+        {
+          "action": "gatesIgnoreOutcome",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver pins a run that passed."
+        },
+        {
+          "action": "rerunAfterTag",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver reserves after a tag intervenes."
+        },
+        {
+          "action": "rerunWhileHeld",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver reserves while the release is held."
+        },
+        {
+          "action": "rerunWhileWaiting",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver reserves while a decision is pending."
+        },
+        {
           "action": "stewardScope",
           "kind": "driver",
           "operations": [],
@@ -646,7 +695,7 @@
           "action": "stewardEvidence",
           "kind": "driver",
           "operations": [],
-          "note": "The faulty driver: counts a steward record without its evidence."
+          "note": "The faulty driver counts a steward record with evidence covering only some failed jobs."
         }
       ],
       "safety": [
@@ -658,7 +707,12 @@
         "oneReservationPerRunAttempt",
         "rerunFromCurrentOwner",
         "rerunAtCurrentAttempt",
-        "stewardWithinScope"
+        "stewardWithinScope",
+        "onlyOwnRunsAuthorized",
+        "onlyFailedRunsAuthorized",
+        "rerunOnlyUntagged",
+        "rerunOnlyUnheld",
+        "rerunWithoutPendingDecision"
       ],
       "witness": "notCompleted",
       "faults": [
@@ -723,6 +777,36 @@
           "invariant": "rerunAtCurrentAttempt"
         },
         {
+          "id": "gates-pin-foreign-run",
+          "fault": "Pin a failed run that belongs only to another release.",
+          "step": "gatesIgnoreMembership",
+          "invariant": "onlyOwnRunsAuthorized"
+        },
+        {
+          "id": "gates-pin-successful-run",
+          "fault": "Pin a run that passed.",
+          "step": "gatesIgnoreOutcome",
+          "invariant": "onlyFailedRunsAuthorized"
+        },
+        {
+          "id": "rerun-after-tag",
+          "fault": "Reserve after an authorized release becomes tagged.",
+          "step": "rerunAfterTag",
+          "invariant": "rerunOnlyUntagged"
+        },
+        {
+          "id": "rerun-while-held",
+          "fault": "Reserve while an authorized release is held.",
+          "step": "rerunWhileHeld",
+          "invariant": "rerunOnlyUnheld"
+        },
+        {
+          "id": "rerun-with-decision-pending",
+          "fault": "Reserve while an authorized release waits for a decision.",
+          "step": "rerunWhileWaiting",
+          "invariant": "rerunWithoutPendingDecision"
+        },
+        {
           "id": "steward-out-of-scope",
           "fault": "Count a steward record for a run past its first attempt or after one was already counted.",
           "step": "stewardScope",
@@ -730,7 +814,7 @@
         },
         {
           "id": "steward-without-evidence",
-          "fault": "Count a steward record without evidence for every failed job or an infrastructure failure.",
+          "fault": "Count a steward record with only partial passing history or partial infrastructure failure log coverage.",
           "step": "stewardEvidence",
           "invariant": "stewardWithinScope"
         }
