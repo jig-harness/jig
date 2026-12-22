@@ -52,6 +52,7 @@ import {
   unitProperties,
 } from "./dispatcher-host-fixture.ts";
 import { isAlive } from "./harness/session.ts";
+import { registerPackageTestUnit } from "./package-test-units.ts";
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "jig-unit-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -114,6 +115,7 @@ describe("the unit", () => {
       const properties = unitProperties();
       expect(properties).toContain("KillMode=mixed");
       const name = `jig-unit-test-${crypto.randomUUID()}`;
+      registerPackageTestUnit(`${name}.service`);
       const started = run(
         "systemd-run",
         "--user",

@@ -4,7 +4,8 @@ import { runRooted } from "./child.ts";
 
 export const PACKAGE_UNIT_LOG = "JIG_PACKAGE_TEST_UNITS";
 
-const FIXTURE_UNIT = /^jig-(?:first-run|host-test)-[a-f0-9-]{36}\.service$/;
+const FIXTURE_UNIT =
+  /^jig-(?:first-run|host-test|unit-test|effects-test)-[a-f0-9-]{36}\.service$/;
 
 /** Record ownership before starting a service outside the test's process group. */
 export function registerPackageTestUnit(unit: string): void {
@@ -53,26 +54,30 @@ export async function stopPackageTestUnits(
       .map(([unit, , active]) => [unit, active] as const),
   );
   const failed = units.filter((unit) => states.get(unit) === "failed");
+  const remaining = units.filter(
+    (unit) => states.has(unit) && states.get(unit) !== "failed",
+  );
+  // Both run before either failure is reported, so one cannot strand the other.
+  const problems: string[] = [];
   if (failed.length > 0) {
     const cleared = await runRooted(
       [...command, "reset-failed", "--", ...failed],
       { cwd, timeoutSec: 10 },
     );
     if (!cleared.reported || cleared.code !== 0)
-      throw new Defect(
+      problems.push(
         `Could not clear package test services ${failed.join(", ")}: ${cleared.output.trim()}`,
       );
   }
-  const remaining = units.filter(
-    (unit) => states.has(unit) && states.get(unit) !== "failed",
-  );
-  if (remaining.length === 0) return;
-  const stopped = await runRooted([...command, "stop", "--", ...remaining], {
-    cwd,
-    timeoutSec: 65,
-  });
-  if (!stopped.reported || stopped.code !== 0)
-    throw new Defect(
-      `Could not stop package test services ${remaining.join(", ")}: ${stopped.output.trim()}`,
-    );
+  if (remaining.length > 0) {
+    const stopped = await runRooted([...command, "stop", "--", ...remaining], {
+      cwd,
+      timeoutSec: 65,
+    });
+    if (!stopped.reported || stopped.code !== 0)
+      problems.push(
+        `Could not stop package test services ${remaining.join(", ")}: ${stopped.output.trim()}`,
+      );
+  }
+  if (problems.length > 0) throw new Defect(problems.join("\n"));
 }
