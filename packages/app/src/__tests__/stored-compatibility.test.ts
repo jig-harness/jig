@@ -211,48 +211,40 @@ describe("ADR-0037 stored state and contract compatibility", () => {
   });
 
   test("legacy host and Hub publication refusals still map to their contract codes", () => {
-    expect(
-      publicationRefusalCode("The Hub did not admit a publication write."),
-    ).toBe("hub-unadmitted");
-    expect(
-      publicationRefusalCode(
+    const cases: readonly (readonly [string, string])[] = [
+      ["The Hub did not admit a publication write.", "hub-unadmitted"],
+      [
         "This host's publisher settings do not name the repository.",
-      ),
-    ).toBe("repo-unconfigured");
-    expect(
-      publicationRefusalCode(
+        "repo-unconfigured",
+      ],
+      [
         "The round's branch is not one that a host of Jig made.",
-      ),
-    ).toBe("round-branch-foreign");
-    expect(
-      publicationRefusalCode(
+        "round-branch-foreign",
+      ],
+      [
         "The round's branch is not one that a host of Jig made. Branch main.",
-      ),
-    ).toBe("round-branch-foreign");
-    expect(
-      publicationRefusalCode(
+        "round-branch-foreign",
+      ],
+      [
         "This host's git command failed while preparing publication.",
-      ),
-    ).toBe("git-command-failed");
-    expect(
-      publicationRefusalCode(
+        "git-command-failed",
+      ],
+      [
         "This host's git command failed while preparing publication. exit 128",
-      ),
-    ).toBe("git-command-failed");
-    expect(
-      publicationRefusalCode(
-        "This host's local publication record is damaged.",
-      ),
-    ).toBe("record-damaged");
-    expect(
-      publicationRefusalCode(
+        "git-command-failed",
+      ],
+      ["This host's local publication record is damaged.", "record-damaged"],
+      [
         "This host has no Linear token configured for the issue's organization. org-1",
-      ),
-    ).toBe("linear-token-missing");
-    expect(
-      publicationRefusalCode(
+        "linear-token-missing",
+      ],
+      [
         "This host does not serve the issue's Linear team. team-1",
-      ),
-    ).toBe("linear-team-unserved");
+        "linear-team-unserved",
+      ],
+    ];
+    for (const [summary, code] of cases) {
+      expect(publicationRefusalCode(summary)).toBe(code);
+    }
   });
 });
