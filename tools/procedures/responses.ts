@@ -85,21 +85,67 @@ export interface TextRule {
   rule: string;
 }
 
+/** Before a prose word: not inside a path, dotted/hyphenated/colon identifier, or word. */
+const WORD_START = "(?<![A-Za-z0-9_./\\\\:-])";
+/** After a prose word: not inside a path, identifier, or dotted token like `a.b`, while allowing sentence punctuation and apostrophes. */
+const WORD_END = "(?![A-Za-z0-9_/\\\\:-]|\\.[A-Za-z0-9_])";
+
+const word = (pattern: string, flags = "i"): RegExp =>
+  new RegExp(`${WORD_START}(?:${pattern})${WORD_END}`, flags);
+
+const DETERMINER =
+  "the|a|an|this|that|these|those|its|their|your|my|our|one|each|every|another|other|both|either|neither|such";
+const MODIFIER =
+  "automated|deterministic|static|baseline|assisted|original|initial|first|prior|previous|existing|reported|added|new|further|additional|judge|check|llm|ai|language|review";
+const ACTOR_OR_REPORT =
+  "check|checks|checker|checkers|judge|judges|model|models|llm|llms|ai|assistant|assistants|reviewer|reviewers|report|reports|finding|findings|disposition|dispositions|arm|arms|addition|additions";
+const ARM_NOUN =
+  "arm|arms|check|checks|checker|checkers|report|reports|finding|findings|output|outputs|result|results|claim|claims|recommendation|recommendations|observation|observations|addition|additions|side|version|run|pass";
+const ARM_VERB =
+  "missed|found|reported|flagged|omitted|added|dismissed|confirmed|identified|noted|failed|skipped|caught|produced|gave|says|said|shows|showed|suggests|recommends|lacks";
+
 /**
- * What tells the grader which report or arm a text came from: a pronoun of
- * its author, or a name for the check, the judge, their findings or their
- * arms ([pilot protocol](../../../docs/procedure-pilot.md) § Grade once, then compare).
+ * Common prose clues that tell a grader which report or arm a text came from:
+ * first-person pronouns, and references to the check, the judge, the model,
+ * their reports, their findings or their arms
+ * ([pilot protocol](../../../docs/procedure-pilot.md) § Grade once, then compare).
+ * Checked on prose outside code spans, double-quoted values, paths and compound
+ * identifiers so ordinary repository content passes alongside the judge prompt's
+ * blinding instructions.
  */
 const AUTHORSHIP: readonly RegExp[] = [
-  /\b(?:I|me|my|mine|we|us|our|ours)\b/i,
-  /\b(?:the|a|an|this|that|these|those|its|their|your|my|our|one|each|every|another|other)\s+(?:check|checks|judge|judges|report|reports|finding|findings|disposition|dispositions|arm|arms|addition|additions|baseline|assisted)\b/i,
-  /\b(?:check's|judge's|report's|finding's|baseline's|assisted's)\b/i,
-  /\b(?:baseline|assisted)\b/i,
+  // First-person pronouns: `I` stays uppercase and `US` (country/currency) is left alone.
+  word("I", ""),
+  word("[Uu]s", ""),
+  word("me|my|mine|myself|we|our|ours|ourselves"),
+  // Determiner with up to two modifiers before an actor, report or arm noun.
+  word(
+    `(?:${DETERMINER})(?:\\s+(?:${MODIFIER})){0,2}\\s+(?:${ACTOR_OR_REPORT})`,
+  ),
+  // Possessive references to an actor, report or arm.
+  word(
+    "(?:check|checker|judge|model|llm|assistant|reviewer|report|finding|baseline|assisted)'s",
+  ),
+  // Unprefixed arm/actor compounds that reveal origin without a determiner.
+  word(`(?:baseline|assisted)\\s+(?:${ARM_NOUN})`),
+  word("(?:automated|deterministic)\\s+(?:check|checks|checker|checkers)"),
+  word(
+    "(?:judge\\s+model|llm\\s+judge|ai\\s+judge|check\\s+report|judge\\s+report|check\\s+finding|judge\\s+addition)",
+  ),
+  word(
+    `(?:the|this|its|their|our|another|other)\\s+(?:baseline|assisted)\\s+(?:${ARM_VERB})`,
+  ),
 ];
 
-/** Whether `text` names the check, its report, its findings or an author, so it may not enter a blinded packet. */
-const revealsAuthor = (text: string): boolean =>
-  AUTHORSHIP.some((form) => form.test(text));
+/** Remove backtick code spans and double-quoted literals so quoted repository values do not trip prose rules. */
+const stripQuoted = (text: string): string =>
+  text.replace(/`[^`]*`/g, " ").replace(/"(?:[^"\\]|\\.)*"/g, " ");
+
+/** Whether prose in `text` appears to name the check, judge, model, report, arm or an author. */
+const revealsAuthor = (text: string): boolean => {
+  const prose = stripQuoted(text);
+  return AUTHORSHIP.some((form) => form.test(prose));
+};
 
 /** A name or an identifier. A case's own names follow it too. */
 export const NAME: TextRule = {

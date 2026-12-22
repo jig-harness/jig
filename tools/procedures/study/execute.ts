@@ -33,7 +33,7 @@ import {
 import { digestOf as storedDigest } from "../store/identity.ts";
 import type { StoreCode } from "../store/store.ts";
 import type { StudyHost } from "./host.ts";
-import { KEY_FILE, RUN_FILE } from "./files.ts";
+import { GRADES_FILE, KEY_FILE, RUN_FILE } from "./files.ts";
 import { buildPacket, type PacketKey } from "./packet.ts";
 import {
   attemptsIn,
@@ -50,6 +50,7 @@ import {
 } from "./prepare.ts";
 import { asTheErase, asTheRun, notGraded } from "./running.ts";
 import {
+  readOwn,
   type Sealed,
   type SealedRun,
   type SealedStudy,
@@ -89,23 +90,51 @@ export interface RunLog {
   unclosed: number | null;
 }
 
-/** Erase what the attempts store keeps of the study's frozen responses, once every one of them is settled in the findings store. The rows, their digests and their charges stay, so no request is made twice and the procedure's spend stays counted. How many responses were erased, and whether the write-ahead log was emptied; `walTruncated` is false when another connection kept it from shrinking. */
+/** Whether the study's attempt responses may be erased without breaking a resumed run. */
+function canErase(
+  { sealed, store, directory }: SealedStudy,
+  nowMs: number,
+): Outcome<void, "damaged" | "unfinished"> {
+  const graded = readOwn(directory, GRADES_FILE);
+  if (!graded.ok) return graded;
+  if (graded.value !== null) return ok(undefined);
+  const facts = store.facts(nowMs);
+  if (hasExpiredWords(facts, sealed.id)) return ok(undefined);
+  const logs = readOwn<RunLog[]>(directory, RUN_FILE);
+  if (!logs.ok) return logs;
+  const open = sealed.runs.flatMap((run) => {
+    const attempts = attemptsIn(facts, sealed.id, run.instance);
+    const log = logs.value?.find((one) => one.instance === run.instance);
+    const left = unfinishedCases(run, attempts, log?.reasons ?? []);
+    return left.length === 0 ? [] : [`${run.instance} (${left.length})`];
+  });
+  return open.length === 0
+    ? ok(undefined)
+    : failed(
+        "unfinished",
+        `the study still has unfinished cases: ${open.join(", ")}. Finish running it, grade it, or expire the store before erasing its responses`,
+      );
+}
+
+/** Erase what the attempts store keeps of the study's frozen responses, once the study is finished, graded or expired and every ended response is settled in the findings store. The rows, their digests and their charges stay, so no request is made twice and the procedure's spend stays counted. How many responses were erased, and whether the write-ahead log was emptied; `walTruncated` is false when another connection kept it from shrinking. */
 export function eraseStudy(
   study: SealedStudy,
   host: StudyHost,
 ): Outcome<
   { erased: number; walTruncated: boolean },
-  StoreCode | "unrecorded" | "running" | "graded" | "damaged"
+  StoreCode | "unrecorded" | "running" | "graded" | "damaged" | "unfinished"
 > {
   return asTheErase(
     study,
     (): Outcome<
       { erased: number; walTruncated: boolean },
-      StoreCode | "unrecorded"
+      StoreCode | "unrecorded" | "damaged" | "unfinished"
     > => {
       // A response not yet settled in the store would be lost: copy every ended one first.
       const copied = copyEnded(study, host);
       if (!copied.ok) return copied;
+      const open = canErase(study, host.now());
+      if (!open.ok) return open;
       const path = attemptsPath(host);
       if (!existsSync(path)) return ok({ erased: 0, walTruncated: true });
       const attempts = openAttempts(path);
@@ -243,7 +272,7 @@ function logOf(
   };
 }
 
-/** Make the packet from the store again and write it, with the key that stays. The key is written first and under the same lock, so a packet never lies beside an older key. */
+/** Make the packet from the store again and write it, with the key that stays. The key is written first and under the same lock, so a packet never lies beside an older key, and left untouched while the packet digest is unchanged. */
 export function writeStudyPacket(
   { store, sealed, record, directory }: SealedStudy,
   nowMs: number,
@@ -256,9 +285,16 @@ export function writeStudyPacket(
     const pairs = completePairs(facts, sealed.id, record);
     if (!pairs.ok) return pairs;
     const made = buildPacket(sealed.id, pairs.value);
-    const kept = writeOwn(directory, KEY_FILE, made.key);
-    if (!kept.ok) return kept;
-    key = made.key;
+    const existing = readOwn<PacketKey>(directory, KEY_FILE);
+    if (!existing.ok) return failed("write-failed", existing.failure.reason);
+    if (existing.value?.packet === made.key.packet) {
+      key = existing.value;
+    } else {
+      const stamped: PacketKey = { ...made.key, created_at: isoFromMs(nowMs) };
+      const kept = writeOwn(directory, KEY_FILE, stamped);
+      if (!kept.ok) return kept;
+      key = stamped;
+    }
     return ok(`${JSON.stringify(made.packet, null, 2)}\n`);
   });
   if (!path.ok) return path;

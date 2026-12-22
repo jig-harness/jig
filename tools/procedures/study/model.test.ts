@@ -321,12 +321,27 @@ describe("a study's report", () => {
     expect(only(report()).remembered).toEqual(["D", "F"]);
   });
 
-  test("gives the grader a week from the last attempt", () => {
-    const { store, id, report } = bed([studyCase("D")]);
+  test("gives the grader a week from the last scheduled case or a stop", () => {
+    const { store, id, report } = bed([studyCase("D"), studyCase("F")]);
     expect(report().grading).toMatchObject({
       state: "nothing-to-grade",
       due: null,
       in_time: null,
+    });
+    // A run that stopped before any attempt settled still starts the week from the stop.
+    const earlyStop: RunLog = {
+      instance: INSTANCE,
+      started_at: "2026-12-16T01:00:00.000Z",
+      finished_at: "2026-12-16T02:00:00.000Z",
+      reasons: [{ case: "D", code: "denied", reason: "grant revoked" }],
+      unclosed: 0,
+    };
+    expect(
+      report({ logs: [earlyStop], nowMs: parseMs("2026-12-23T02:00:00.000Z") })
+        .grading,
+    ).toMatchObject({
+      due: "2026-12-23T02:00:00.000Z",
+      in_time: true,
     });
     ran(store, id, "D");
     const due = "2026-12-23T01:04:00.000Z";
@@ -339,6 +354,24 @@ describe("a study's report", () => {
       state: "waiting",
       due,
       in_time: false,
+    });
+    // When the run stops later than its last settled attempt, the week starts at the stop.
+    const laterStop: RunLog = {
+      instance: INSTANCE,
+      started_at: "2026-12-16T01:00:00.000Z",
+      finished_at: "2026-12-17T06:00:00.000Z",
+      reasons: [{ case: "F", code: "cancelled", reason: "stopped" }],
+      unclosed: 0,
+    };
+    expect(
+      report({
+        logs: [laterStop],
+        nowMs: parseMs("2026-12-24T06:00:00.000Z"),
+      }).grading,
+    ).toMatchObject({
+      state: "waiting",
+      due: "2026-12-24T06:00:00.000Z",
+      in_time: true,
     });
   });
 

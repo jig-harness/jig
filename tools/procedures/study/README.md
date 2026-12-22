@@ -75,12 +75,13 @@ money.
    is recorded in the [findings store](../store/README.md) as a historical replay,
    which never closes a finding.
 8. **`erase`** erases the frozen check and judge responses of one study from
-   `attempts.sqlite`, once each is settled in the findings store. The attempts,
-   their digests, charges and tokens stay, so no request is made twice and the
-   spend stays counted against each procedure's ceiling. It then checkpoints
-   and truncates the write-ahead log and prints `walTruncated`; when that is
-   `false`, another connection kept the log from shrinking and may still hold
-   the text, so run it again.
+   `attempts.sqlite`, once the study has finished running (or is graded or
+   expired) and each ended response is settled in the findings store. The
+   attempts, their digests, charges and tokens stay, so no request is made twice
+   and the spend stays counted against each procedure's ceiling. It then
+   checkpoints and truncates the write-ahead log and prints `walTruncated`; when
+   that is `false`, another connection kept the log from shrinking and may still
+   hold the text, so run it again.
 
 ## What the host must grant
 
@@ -134,8 +135,8 @@ says what is missing.
 ```
 
 `same_as` is for advice that asks for the same as another item about the same
-cause in other words. Grading is due a week after the last attempt. The report
-says whether it was in time.
+cause in other words. Grading is due a week after the last scheduled case or a
+stop. The report says whether it was in time.
 
 ## What stays private
 
@@ -154,14 +155,15 @@ beside them.
 | `grades-text.json` | The sanitized evidence and reasons of the grades; expiry removes it, and the verdicts stay |
 | `report.json`, `report.md` | What the study came to. They quote no claim |
 | the store's `state.sqlite` | The evidence and the claims of every study of the repository |
-| `procedures/attempts.sqlite` | Both reports of every attempt on this host, as they were first given |
+| `procedures/attempts.sqlite` | Every attempt on this host (its row, digest, charge and tokens) and, until `erase` clears them, both reports as they were first given |
 
 The store's [`expire`](../store/README.md#expiry) clears the evidence and the
 claims in the store and removes the packet and the grader's text of every study
 of the repository, also of one whose words are still kept. It has no dry run
-and cannot be undone. Grade before that: a packet whose words have expired
-cannot be made again, and such a study takes no more attempts. The counts, the
-digests and the verdicts stay.
+and cannot be undone. Grade before that, or keep a copy of `packet.json`: a
+packet whose words have expired cannot be made again, though a saved copy can
+still be graded against its `key.json`, and such a study takes no more attempts.
+The counts, the digests and the verdicts stay.
 
 `expire` does not reach `attempts.sqlite`, which keeps the reports so that no
 request is made twice. Erase one study's responses there with `erase`, which

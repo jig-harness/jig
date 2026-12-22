@@ -96,7 +96,7 @@ export interface StudyReport {
     /** `no-packet` when its words expired before it was graded, so only a copy can be. */
     state: "nothing-to-grade" | "waiting" | "no-packet" | "graded";
     grader: string | null;
-    /** A week after the last attempt; `null` before there is one. */
+    /** A week after the last scheduled case or a stop; `null` before any run or attempt. */
     due: string | null;
     finished_at: string | null;
     /** Whether it was graded by then, or still can be. */
@@ -328,18 +328,21 @@ function procedureReport(
   };
 }
 
-/** Who grades, by when, and whether that was or can still be in time. The week starts with the last attempt. */
+/** Who grades, by when, and whether that was or can still be in time. The week starts with the last scheduled case or a stop. */
 function gradingOf({
   sealed,
   facts,
+  logs,
   key,
   grades,
   packet,
   nowMs,
 }: ReportInput): StudyReport["grading"] {
-  const ended = facts.settlements
-    .filter(({ study }) => study === sealed.id)
+  const settled = facts.settlements
+    .filter(({ study, number }) => study === sealed.id && number === 1)
     .map(({ finishedAt }) => parseMs(finishedAt));
+  const logged = logs.map(({ finished_at }) => parseMs(finished_at));
+  const ended = [...settled, ...logged].filter(Number.isFinite);
   const due = ended.length === 0 ? null : Math.max(...ended) + WEEK_MS;
   const items =
     (key?.observations.length ?? 0) + (key?.recommendations.length ?? 0);
