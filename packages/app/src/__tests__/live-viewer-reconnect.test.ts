@@ -415,6 +415,7 @@ function followed(
         hellos += 1;
         return respond(message, "viewer.hello", {
           ...hello,
+          csrfToken: "c".repeat(43),
           serverTimeMs: hubNow(),
         });
       }
@@ -560,3 +561,56 @@ test("consecutive old replies reuse the calibrated grant", async () => {
     viewer.dispose();
   }
 });
+
+test("a silent feed stops confirming rows within six seconds and retries", async () => {
+  const { viewer } = followed(({ nth, reply }) =>
+    nth === 2
+      ? undefined
+      : reply({ cursor: `fresh-${nth}`, streamSeq: heartbeat.streamSeq + nth }),
+  );
+  try {
+    viewer.setActive(true);
+    const live = await until(viewer, (state) => state.phase === "live");
+    const stale = await until(viewer, (state) => state.phase !== "live", 6_750);
+    expect(stale.current).toBe(false);
+    expect(stale.confirmedAtMs).toBe(live.confirmedAtMs);
+    await expect(
+      viewer.change(
+        "work.retry",
+        { workId: ready.workId } as never,
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow("offline");
+    const recovered = await until(viewer, (state) => state.phase === "live");
+    expect(recovered.view?.cursor).toBe("fresh-3");
+  } finally {
+    viewer.dispose();
+  }
+}, 12_000);
+
+test("a Hub taking 2.5 seconds to answer makes and keeps the feed live", async () => {
+  const phases: string[] = [];
+  const { viewer } = followed(({ nth, waitMs, reply }) => {
+    // When there is no news the Hub holds the poll before answering.
+    if (nth > 2) return undefined;
+    return Bun.sleep(2_500 + Math.min(waitMs, 6_000)).then(() =>
+      reply({ cursor: `slow-${nth}`, streamSeq: heartbeat.streamSeq + nth }),
+    );
+  });
+  const unsubscribe = viewer.subscribe(({ phase }) => phases.push(phase));
+  try {
+    viewer.setActive(true);
+    await until(viewer, ({ phase }) => phase === "live", 3_500);
+    phases.length = 0;
+    const second = await until(
+      viewer,
+      ({ view }) => view?.cursor === "slow-2",
+      6_500,
+    );
+    expect(second.current).toBe(true);
+    expect(phases).toEqual(["live"]);
+  } finally {
+    unsubscribe();
+    viewer.dispose();
+  }
+}, 12_000);

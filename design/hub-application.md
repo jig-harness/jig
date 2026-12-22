@@ -76,8 +76,8 @@ from its tested app build, including the installable
    [ADR-0016 v1.15](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-21--the-dashboard-keeps-its-last-list-on-the-device-v115)
    allows: shown at a start as of its time, never evidence for an act,
    resumed from its cursor after hello confirms the same scope.
-2. Hold one 30-second poll with a longer request deadline. On a split
-   revision retain the last committed cursor and request consecutive
+2. Hold one poll for up to three seconds with a six-second request deadline.
+   On a split revision retain the last committed cursor and request consecutive
    parts by batch identifier and index. Check scope, grant, sequence and
    part totals throughout. Bound staging memory and lifetime. Publish
    rows, removals, Inbox, Health and final cursor in one immutable cache

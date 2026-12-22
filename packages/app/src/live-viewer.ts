@@ -2,7 +2,6 @@ import type {
   FeedReceiptGetRequest,
   FeedThreadGetRequest,
   HostCapacityRequest,
-  ViewerChangesRequest,
   ViewerHelloReply,
   ViewerInboxItem,
   ViewerSnapshotRequest,
@@ -19,11 +18,7 @@ import {
   ViewerRefusal,
   type ViewerProtocol,
 } from "./protocol.ts";
-import {
-  BatchAssembly,
-  type CommittedView,
-  SnapshotAssembly,
-} from "./viewer-state.ts";
+import { type CommittedView, SnapshotAssembly } from "./viewer-state.ts";
 import {
   KeptStart,
   type Staged,
@@ -52,6 +47,7 @@ import {
   healthPages,
 } from "./viewer-rules.ts";
 import { AnswerAge, isFresh } from "./answer-age.ts";
+import { type ChangeRequest, readViewerBatch } from "./viewer-batch.ts";
 import { expiryDelay } from "./viewer-expiry.ts";
 import { deviceNow } from "./wall-time.ts";
 
@@ -711,7 +707,9 @@ export class LiveViewer {
       const previous = this.#view;
       if (!previous) throw new ViewerError("cursor-expired");
       const started = this.#clock.mark();
-      const next = await this.#batch(previous, capabilities, fresh, signal);
+      const next = await readViewerBatch(previous, fresh, (payload) =>
+        this.#readChange(payload, capabilities, signal),
+      );
       signal.throwIfAborted();
       const merged = this.#mergeHealth(next, previous);
       const dataChanged = this.#changed(merged);
@@ -841,45 +839,35 @@ export class LiveViewer {
     return this.#readSnapshot(views, authority, signal, undefined, true);
   }
 
-  async #batch(
-    previous: CommittedView,
+  async #readChange(
+    payload: ChangeRequest,
     capabilities: readonly string[],
-    wait: boolean,
     signal: AbortSignal,
-  ): Promise<CommittedView> {
-    const parts = new BatchAssembly(previous);
-    let payload: ViewerChangesRequest["payload"] = {
-      cursor: previous.cursor,
-      waitMs: wait ? 30_000 : 0,
-    };
-    while (true) {
-      this.#assertRetryReady();
-      const held = payload.waitMs !== 0;
-      const asked = this.#age.ask();
-      const reply = await this.#protocol.read(
-        "viewer.changes",
-        payload,
-        capabilities,
-        signal,
-      );
-      signal.throwIfAborted();
-      const sent = held ? undefined : asked.mark;
-      this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, sent);
-      const part = reply.payload;
-      if (
-        part.scopeInvalidation &&
-        part.scopeInvalidation.reason !== "cursor-expired"
-      ) {
-        throw new ViewerError("grant-changed");
-      }
-      if (part.reset || part.scopeInvalidation)
-        throw new ViewerError("cursor-expired");
-      const next = parts.add(part, this.#age.date(part, asked, held));
-      if ("rows" in next) return next;
+  ) {
+    this.#assertRetryReady();
+    const held = payload.waitMs !== 0;
+    if (payload.batchId !== undefined) {
       this.#phase = "catching-up";
+      this.#current = false;
       this.#emit();
-      payload = { cursor: previous.cursor, waitMs: 0, ...next };
     }
+    const asked = this.#age.ask();
+    const reply = await this.#protocol.read(
+      "viewer.changes",
+      payload,
+      capabilities,
+      signal,
+    );
+    signal.throwIfAborted();
+    this.#checkStamp(
+      reply.payload,
+      reply.meta?.serverTimeMs,
+      held ? undefined : asked.mark,
+    );
+    return {
+      part: reply.payload,
+      made: this.#age.date(reply.payload, asked, held),
+    };
   }
 
   #checkStamp(

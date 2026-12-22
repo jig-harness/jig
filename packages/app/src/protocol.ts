@@ -136,7 +136,7 @@ const limits: Record<
 > = {
   "viewer.hello": [5_000, 16_384],
   "viewer.snapshot": [5_000, 4_194_304],
-  "viewer.changes": [40_000, 4_194_304],
+  "viewer.changes": [6_000, 4_194_304],
   "work.list": [5_000, 1_048_576],
   "work.show": [5_000, 1_048_576],
   "merge.show": [5_000, 1_048_576],
