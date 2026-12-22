@@ -76,6 +76,18 @@ describe("how an agent is told to work", () => {
     },
   );
 
+  test("a ci.repair order says a failing check outside the change is answered, not repaired", () => {
+    const prompt = told("ci.repair");
+    expect(prompt).toContain(
+      "A failing check outside the pull request's change is to be answered, not repaired",
+    );
+    expect(prompt).toContain("unrelatedChecks");
+    expect(prompt).toContain(
+      "change no file the pull request did not already change for that purpose",
+    );
+    expect(told("pickup.execute")).not.toContain("unrelatedChecks");
+  });
+
   test("unavailable verification can still yield an honest proposal", () => {
     const prompt = told("ci.repair", "fix-ci", { isIsolated: true });
     expect(prompt).toContain("report the limitation and keep working");
@@ -105,11 +117,6 @@ describe("how an agent is told to work", () => {
         ].map((part) => prompt.includes(part));
       const changes = CHANGES.includes(kind);
       expect(asks(told(kind))).toEqual([changes, changes, changes]);
-      expect(asks(told(kind, "do-item", { readOnly: true }))).toEqual([
-        false,
-        false,
-        false,
-      ]);
     },
   );
 

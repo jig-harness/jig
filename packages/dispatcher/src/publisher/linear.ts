@@ -49,9 +49,15 @@ export interface LinearWorkflowState {
   readonly type: string;
 }
 
+export const isOpenLinearState = ({ type }: LinearWorkflowState): boolean =>
+  OPEN_TYPES.has(type);
+
 interface ReadLinearIssue {
   readonly issue: SnapshotTracker;
   readonly issueKey: string;
+  readonly fullBody: string;
+  readonly fullLabels: readonly string[];
+  readonly labelsIncomplete: boolean;
   readonly stateId: string;
   readonly stateName: string;
   readonly stateType: string;
@@ -202,7 +208,7 @@ const HOST_ISSUE_QUERY = `query JigHostLinearIssue($team: String!, $issue: ID!) 
         updatedAt
         state { id name type }
         assignee { id displayName }
-        labels(first: 64) { nodes { name } }
+        labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
         comments(first: ${MAX_SNAPSHOT_COMMENTS}) {
           nodes { id body createdAt updatedAt user { displayName name } }
           pageInfo { hasNextPage endCursor }
@@ -547,11 +553,10 @@ export function linearClient(
     itemId: string,
     stateName: string,
     comments: SnapshotComment[],
+    fullLabels: readonly string[],
   ): { readonly issue: SnapshotTracker; readonly issueKey: string } {
     const issueKey = str(node.identifier).trim() || itemId;
-    const labels = nodesOf(node.labels)
-      .map((l) => str(l.name).trim())
-      .filter(Boolean)
+    const labels = fullLabels
       .map((name) => clip(name, LABEL_LIMIT))
       .sort((a, b) => (a < b ? -1 : 1))
       .slice(0, 64);
@@ -605,16 +610,28 @@ export function linearClient(
       raw: rawComments,
       pageInfo: commentsPageInfo,
     } = parseComments(node.comments);
+    const labelPage = obj(node.labels);
+    const labelNodes = nodesOf(labelPage);
+    const fullLabels = labelNodes
+      .map((l) => str(l.name).trim())
+      .filter(Boolean);
     const { issue, issueKey } = buildSnapshotIssue(
       node,
       itemId,
       stateName,
       comments,
+      fullLabels,
     );
     const assignee = obj(node.assignee);
     return {
       issue,
       issueKey,
+      fullBody: str(node.description),
+      fullLabels,
+      labelsIncomplete:
+        !Array.isArray(labelPage.nodes) ||
+        labelPage.nodes.length !== fullLabels.length ||
+        obj(labelPage.pageInfo).hasNextPage !== false,
       stateId,
       stateName,
       stateType,
@@ -711,17 +728,35 @@ export function linearClient(
   return {
     readIssue,
 
-    async isClosed(teamId: string, itemId: string, settleState?: string) {
+    async canPark(teamId: string, itemId: string, state: string) {
       const read = await readIssue(teamId, itemId, { openOnly: false });
+      return (
+        !read.isClosed &&
+        isOpenLinearState(resolveLinearState(read.teamStates, state))
+      );
+    },
+
+    async isClosed(
+      teamId: string,
+      itemId: string,
+      settleState?: string,
+      signal?: AbortSignal,
+    ) {
+      const read = await readIssue(teamId, itemId, {
+        openOnly: false,
+        ...(signal && { signal }),
+      });
       const target = resolveLinearState(read.teamStates, settleState);
       return {
-        isClosed:
-          read.stateId === target.id || CLOSED_TYPES.has(read.stateType),
+        isClosed: read.isClosed,
         inTargetState: read.stateId === target.id,
         targetStateName: target.name,
         revision: read.updatedAtMs,
         url: read.issue.url,
         issueKey: read.issueKey,
+        labels: read.fullLabels,
+        body: read.fullBody,
+        labelsIncomplete: read.labelsIncomplete,
       };
     },
 
@@ -837,23 +872,52 @@ export function linearClient(
       before: ClaimedFields,
       claimed: Partial<ClaimedFields>,
       revision: number,
-      mayWrite: () => boolean,
+      mayWrite: () => boolean | Promise<boolean>,
+      mayStillWrite: () => boolean = () => true,
     ): Promise<"undone" | ReadLinearIssue> {
-      const read = await readIssue(teamId, itemId, {
-        openOnly: false,
-        timeoutMs: UNDO_READ_MS,
-      });
-      if (
-        read.stateId === before.stateId &&
-        read.assigneeId === before.assigneeId
-      )
-        return "undone";
       const { stateId, assigneeId } = before;
-      const isOurs =
-        [stateId, claimed.stateId].includes(read.stateId) &&
-        [assigneeId, claimed.assigneeId].includes(read.assigneeId);
-      if (!isOurs || read.updatedAtMs !== revision) return read;
-      if (!mayWrite())
+      const compare = (read: ReadLinearIssue) => {
+        if (
+          read.stateId === before.stateId &&
+          read.assigneeId === before.assigneeId
+        )
+          return "undone" as const;
+        const isOurs =
+          [stateId, claimed.stateId].includes(read.stateId) &&
+          [assigneeId, claimed.assigneeId].includes(read.assigneeId);
+        return !isOurs || read.updatedAtMs !== revision ? read : undefined;
+      };
+      const first = compare(
+        await readIssue(teamId, itemId, {
+          openOnly: false,
+          timeoutMs: UNDO_READ_MS,
+        }),
+      );
+      if (first !== undefined) return first;
+      if (!(await mayWrite()))
+        throw new ProgramFailed("The attempt no longer holds the issue");
+      // A person may have changed the issue while the Hub answered. Compare
+      // Linear once more before the lease is asked about again.
+      const next = compare(
+        await readIssue(teamId, itemId, {
+          openOnly: false,
+          timeoutMs: UNDO_READ_MS,
+        }),
+      );
+      if (next !== undefined) return next;
+      // The lease may have run out while the issue was read. Ask the Hub
+      // again, and read the issue once more, so a person's change during that
+      // answer still stops the write.
+      if (!(await mayWrite()))
+        throw new ProgramFailed("The attempt no longer holds the issue");
+      const last = compare(
+        await readIssue(teamId, itemId, {
+          openOnly: false,
+          timeoutMs: UNDO_READ_MS,
+        }),
+      );
+      if (last !== undefined) return last;
+      if (!mayStillWrite())
         throw new ProgramFailed("The attempt no longer holds the issue");
       const written = await mutate(
         UNDO_MUTATION,

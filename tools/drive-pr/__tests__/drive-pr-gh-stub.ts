@@ -791,7 +791,7 @@ if [ "\${1:-}" = "pr" ] && [ "\${2:-}" = "edit" ]; then
     jq '.labels = ((.labels + [{name:"ci:hold"}]) | unique_by(.name))' "$F/pr-view.json" > "$F/pr-view.json.tmp"
   else
     jq '.labels = [.labels[] | select(.name != "ci:hold")]' "$F/pr-view.json" > "$F/pr-view.json.tmp"
-    jq '(.check_runs[] | select(.name == "code-quality-and-build" or .name == "tests" or .name == "Schema gate")) |= (.id += 20000 | .created_at = "2026-09-10T10:02:00Z" | .started_at = "2026-09-10T10:02:00Z")' "$F/check-runs.json" > "$F/check-runs.json.tmp"
+    jq '(.check_runs[] | select(.keep_held != true and (.name == "code-quality-and-build" or .name == "tests" or .name == "Schema gate"))) |= (.id += 20000 | .created_at = "2026-09-10T10:02:00Z" | .started_at = "2026-09-10T10:02:00Z")' "$F/check-runs.json" > "$F/check-runs.json.tmp"
     mv "$F/check-runs.json.tmp" "$F/check-runs.json"
   fi
   mv "$F/pr-view.json.tmp" "$F/pr-view.json"
@@ -967,14 +967,14 @@ for a in "$@"; do
       emit "$F/check-runs.json"; exit 0 ;;
     *actions/runs*)
       [ -f "$F/hold-read-seen" ] && fail_counted "$F/runs-read-fails"
-      emit "$F/workflow-runs.json"; exit 0 ;;
+      emit "$F/workflow-runs.json"; mv -f "$F/check-runs-next.json" "$F/check-runs.json" 2> /dev/null || true; exit 0 ;;
     */status|*/status'?'*)
       if [ "$paginate" -eq 1 ] && [ -f "$F/status-all.json" ]; then
         emit "$F/status-all.json"
       else
         emit "$F/status.json"
       fi
-      exit 0 ;;
+      mv -f "$F/status-next.json" "$F/status.json" 2> /dev/null || true; exit 0 ;;
     */collaborators/*/permission)
       login="\${a%/permission}"
       login="\${login##*/}"

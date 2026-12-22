@@ -22,6 +22,7 @@ import { blockingControls } from "./controls-in-force.ts";
 import { holdsWork } from "./lapse.ts";
 import { madeEffect, matchesOpeningBase, opensPull } from "./publication.ts";
 import { pullJudgment, readinessFacts } from "./pull-readiness.ts";
+import { failedCommitChecks } from "./source-checks.ts";
 import {
   earlierLineHold,
   type Takeover,
@@ -46,9 +47,22 @@ const UNSETTLED = sql.raw(
 interface EarlierRound {
   readonly attempt: number;
   readonly round: DriveRound;
+  readonly unrelatedChecks: readonly string[];
   readonly comparisonRefused: boolean;
   /** Pre-launch refusal because GitHub showed the pull held or closed. */
   readonly ineligible: boolean;
+}
+
+function storedUnrelatedChecks(value: unknown): readonly string[] {
+  const parsed = typeof value === "string" ? parseStoredJson(value) : value;
+  return Array.isArray(parsed)
+    ? parsed
+        .filter(
+          (name): name is string =>
+            typeof name === "string" && name.length > 0 && name.length <= 128,
+        )
+        .slice(0, 64)
+    : [];
 }
 
 function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
@@ -57,10 +71,12 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
       attempt_no: bigint;
       round: string;
       moved: bigint | null;
+      unrelated: string | null;
       ineligible: bigint;
     }>(
       sql`SELECT r.attempt_no,json_extract(o.payload,'$.round') AS round,
         json_extract(a.proposal,'$.roundComparisonMoved') AS moved,
+        json_extract(a.proposal,'$.unrelatedChecks') AS unrelated,
         (a.terminal='released:source-ineligible' AND NOT EXISTS (
           SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
             AND e.attempt_no=a.attempt_no AND e.effect_kind='launch'
@@ -71,9 +87,10 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
         WHERE r.p='work' AND r.work_id=${workId} AND json_extract(o.payload,'$.round') IS NOT NULL
         ORDER BY r.attempt_no`,
     )
-    .map(({ attempt_no, round, moved, ineligible }) => ({
+    .map(({ attempt_no, round, moved, unrelated, ineligible }) => ({
       attempt: Number(attempt_no),
       round: parseStoredJson(round) as DriveRound,
+      unrelatedChecks: storedUnrelatedChecks(unrelated),
       comparisonRefused: Number(moved) === 1,
       ineligible: ineligible === 1n,
     }));
@@ -228,7 +245,11 @@ export function roundState(
   const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
   const rounds = earlierRounds(db, workId);
   const counted = rounds.filter(({ ineligible }) => !ineligible);
-  const bound = counted.map(({ round }) => round);
+  const bound = counted.map(({ round, unrelatedChecks }) => ({
+    ...round,
+    ...(unrelatedChecks.length ? { unrelatedChecks } : {}),
+  }));
+  const baseFailedChecks = failedCommitChecks(db, ref.partition, pull.baseSha);
   const facts: RoundFacts = {
     pull,
     isOpen: item.state === "open",
@@ -251,6 +272,7 @@ export function roundState(
       sql`SELECT 1 FROM effect WHERE ${among} AND ${holdsWork}`,
     ),
     ...(readiness ? { readiness } : {}),
+    baseFailedChecks,
     answered: answeredPoints(db, workId),
     rounds: bound,
   };

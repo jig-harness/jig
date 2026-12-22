@@ -15,6 +15,7 @@ const LOCAL_MS = 60_000;
 const REMOTE_MS = 300_000;
 const OUTPUT_BYTES = 64 << 20;
 const BASE = "refs/jig/base";
+const CONFIG = ".config/jig.yaml";
 /** Where a branch is read to find a push in it. Never a source of policy. */
 const PUSHED = "refs/jig/pushed";
 /** Why a round publishes nothing once somebody else pushed. */
@@ -540,6 +541,20 @@ export function gitRepository(
         return undefined;
       const config = await git(["show", `${at}:.config/jig.yaml`]);
       return config.code === 0 ? config.stdout : undefined;
+    },
+
+    /** The fetched base commit and the repository's configuration in it:
+     * undefined where it has none, null for one that is no regular file. */
+    async baseConfiguration() {
+      const listed = await done(["ls-tree", "-z", BASE, "--", CONFIG]);
+      return {
+        sha: await done(["rev-parse", BASE]),
+        text: !listed
+          ? undefined
+          : /^100(644|755) blob /.test(listed)
+            ? await done(["show", `${BASE}:${CONFIG}`])
+            : null,
+      };
     },
 
     /** The paths changed from the head the person is reviewing. */

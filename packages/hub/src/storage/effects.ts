@@ -492,7 +492,6 @@ function claimedTargets(
   );
 }
 
-/** An attempt writes only to a branch it claimed. */
 function withinClaim(
   claimed: readonly ClaimedTarget[],
   target: EffectTarget,
@@ -731,6 +730,7 @@ export function effectOperations(
     reserveEffect(
       request: EffectReservation,
       verifiedHosts: readonly string[] = [],
+      authorizedParking?: Parameters<typeof withinFollowup>[4],
     ) {
       validateAttempt(request);
       const {
@@ -818,7 +818,7 @@ export function effectOperations(
             !withinClaim(claimed, target) ||
             !withinOffer(tx, request) ||
             !withinRound(tx, request) ||
-            !withinFollowup(tx, workId, attempt, target)
+            !withinFollowup(tx, workId, attempt, target, authorizedParking)
           )
             return conflict("effect-forbidden");
           const targets = asked ?? claimed;

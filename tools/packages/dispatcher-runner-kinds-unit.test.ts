@@ -431,7 +431,13 @@ describe("runner kinds configuration validation", () => {
       parseHostConfig({ ...BASE_CONFIG, execution: gemini }),
     ).toMatchObject({
       runners: [
-        { name: "antigravity", kind: "antigravity", slots: 1, ...gemini },
+        {
+          name: "antigravity",
+          kind: "antigravity",
+          slots: 1,
+          stages: ["pickup", "review"],
+          ...gemini,
+        },
       ],
       limit: 1,
     });
@@ -524,6 +530,27 @@ describe("runner kinds configuration validation", () => {
     expect(runners).toHaveLength(3);
   });
 
+  test.each(["fix-ci", "resolve-conflicts"])(
+    "admits an Antigravity runner explicitly configured for %s",
+    (procedure) => {
+      const { runners } = parse({
+        runners: [
+          {
+            ...antigravity,
+            procedure,
+            stages: ["repair"],
+            repositoryStages: { "acme/app": ["repair"] },
+          },
+        ],
+      })();
+      expect(runners[0]).toMatchObject({
+        procedure,
+        stages: ["repair"],
+        repositoryStages: { "acme/app": ["repair"] },
+      });
+    },
+  );
+
   type Edit = Readonly<Record<string, unknown>>;
   test.each<[string, Runner, Edit, string]>([
     ["wrong", antigravity, { model: "claude-sonnet-5-5" }, "model"],
@@ -533,7 +560,8 @@ describe("runner kinds configuration validation", () => {
     ["person's own", antigravity, { signIn: `${home}/.` }, "signIn"],
     ["person's own", antigravity, { signIn: `/${home}` }, "signIn"],
     ["foreign", antigravity, { baseUrl: opencode.baseUrl }, "baseUrl"],
-    ["unsupported", antigravity, { procedure: "fix-ci" }, "procedure"],
+    ["unsupported", antigravity, { procedure: "followup" }, "procedure"],
+    ["unsupported", antigravity, { stages: ["followup"] }, "stages"],
     ["wrong", opencode, { model: "claude-sonnet-5-5" }, "model"],
     ["missing", opencode, { signIn: undefined }, "signIn"],
     ["relative", opencode, { signIn: "opencode/key" }, "signIn"],

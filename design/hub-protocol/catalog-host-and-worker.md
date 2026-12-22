@@ -701,7 +701,7 @@ of occurrences does not imply resolution or approval.
 - **Hub instance / Subject:** Managed `workId`, `attempt`, `authorityGeneration`, `evidenceRevision` · `(forgeId, repoId, pullId, headSha, provider, runId, runAttempt)`
 - **Permission:** Dispatcher holds `work.claim` + consumed `launch` receipt; **no `leaseId` passed to worker**
 - **Preconditions:** `workId`, `attempt`, `authorityGeneration`, `repo`, `prNumber`, `branch`, `headSha`, confirmed failing `failedChecks[]`, `snapshot`, `execution`, `publicationMode: "proposal-only"`
-- **State transition / Durable decision point:** Worker returns `ci.proposed` (`expectedHeadSha`, `patchDigest`, `artifacts[]`, `localChecksPassed`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
+- **State transition / Durable decision point:** Worker returns `ci.proposed` (`expectedHeadSha`, optional `patchDigest` (absent only when `unrelatedChecks[]` names every failed check of the order), `artifacts[]`, `localChecksPassed`, optional `unrelatedChecks[]`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
 - **Allowed effects:** Produces local repair patch and verification output; trusted host publisher publishes via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`

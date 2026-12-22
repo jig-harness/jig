@@ -75,7 +75,9 @@
  *
  * `transition … --post-merge` marks the post-merge rule's move: a move to
  * `done` is refused (exit 3, nothing written) when `do_item.post_merge_state`
- * is not `done`. Without the flag, a person's direct move still works.
+ * is not `done`, or while the open issue owes an operator step
+ * (`operator-steps.ts`); that refusal names `moveTo`, the state to park it in,
+ * and the open `steps`. Without the flag, a person's direct move still works.
  * `post-merge` prints that policy: `{ state, closer, closing }`, `closing`
  * being the closing comment's sentence on who closes the item, or `null`.
  *
@@ -231,6 +233,7 @@ import {
   policySnapshot,
 } from "../../../../../plugin/shared/repo-command.ts";
 import { reviewedBranchOf } from "../../shared/drive/default-branch.ts";
+import { owedBeforeClosing } from "./lib/owed-before-closing.ts";
 
 const USAGE = `usage:
   jig skill do-item tracker children <issue-key>
@@ -613,6 +616,28 @@ async function startRules(
   });
 }
 
+/** Resolve the tracker's native state and send a permitted transition. */
+async function moveIssue(
+  tracker: ReturnType<typeof openTracker>,
+  key: string,
+  state: CanonicalState,
+) {
+  const issue = tracker.adapter === "jira" ? await tracker.getIssue(key) : null;
+  if (tracker.adapter === "jira" && issue === null)
+    throw new TrackerRequestError("unresolved", `issue ${key} does not exist`);
+  const name =
+    issue === null ? tracker.stateName(state) : tracker.stateName(state, issue);
+  if (name === null)
+    return {
+      issue: key,
+      state,
+      name,
+      skipped: `${issue?.nativeType == null ? "issue_tracker.states" : `issue_tracker.jira.states_by_type.${issue.nativeType}`}.${state} is not set`,
+    };
+  await tracker.transition(key, state);
+  return { issue: key, state, name };
+}
+
 const OPERATIONS: Record<string, Operation> = {
   states: {
     arity: 0,
@@ -668,28 +693,19 @@ const OPERATIONS: Record<string, Operation> = {
         }
       }
       const tracker = openTracker();
-      const issue =
-        tracker.adapter === "jira"
-          ? await tracker.getIssue(key as string)
-          : null;
-      if (tracker.adapter === "jira" && issue === null)
-        throw new TrackerRequestError(
-          "unresolved",
-          `issue ${key} does not exist`,
+      if (flags.has("--post-merge") && state === "done") {
+        const owed = await owedBeforeClosing(
+          tracker,
+          key as string,
+          readOverlay(),
+          ownTrackerConfig().labels.manualOps,
         );
-      const name =
-        issue === null
-          ? tracker.stateName(state as CanonicalState)
-          : tracker.stateName(state as CanonicalState, issue);
-      if (name === null)
-        return {
-          issue: key,
-          state,
-          name,
-          skipped: `${issue?.nativeType == null ? "issue_tracker.states" : `issue_tracker.jira.states_by_type.${issue.nativeType}`}.${state} is not set`,
-        };
-      await tracker.transition(key as string, state as CanonicalState);
-      return { issue: key, state, name };
+        if (owed) {
+          console.error(owed.refused);
+          return { issue: key, state, ...owed };
+        }
+      }
+      return await moveIssue(tracker, key as string, state as CanonicalState);
     },
     exitOf: (out) =>
       typeof out === "object" && out !== null && "refused" in out ? 3 : 0,

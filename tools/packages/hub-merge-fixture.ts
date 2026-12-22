@@ -24,6 +24,22 @@ import { ISSUE, keepPull, PULL, WIDGETS } from "./hub-work-fixture.ts";
 export const HEAD = "a".repeat(40);
 export const BASE = "b".repeat(40);
 export const EVIDENCE = `sha256:${"f".repeat(64)}`;
+const NONE = {
+  nodes: [],
+  pageInfo: { hasNextPage: false, endCursor: null },
+};
+/** A pull request into the default branch without a label, a review thread or
+ * an issue that it closes. */
+export const CLOSES_NOTHING = {
+  labels: NONE,
+  reviewThreads: { ...NONE, totalCount: 0 },
+  baseRepository: {
+    url: "https://github.com/sample/widgets",
+    defaultBranchRef: { name: "main" },
+  },
+  closingIssuesReferences: NONE,
+  commits: NONE,
+};
 export const PROTECTED = ".github/workflows/build.yml";
 export const DESKTOP = {
   "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/140",

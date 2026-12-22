@@ -105,7 +105,7 @@ with the review.
 | [A follow-up skill for every repository](followup.md) | Backlog: #305 |
 | [Overlap-aware admission, each item's footprint weighed against all work in flight](overlap-aware-admission.md) | 57 |
 | [Carrying a delivery goal to an outcome check, a study for a change with a measurable goal](outcome-check-study.md) | Backlog: #3317 |
-| [Review capacity and new pickups, a study before any start limit](review-capacity-study.md) | Backlog: #3315 |
+| [Review capacity and new pickups](review-capacity-study.md): a study before any [start limit](../GLOSSARY.md#start-limit) | Backlog: #3315 |
 | [Provider accounts and an agent-harness interface, a host's own model providers and a choice of agent program](provider-accounts.md) | 59 |
 | [Blind reading of the diff, and misleading pull request descriptions](blind-reading-study.md) | Backlog: #3316 |
 | [Pre-PR simplification and fresh-reader comprehension, a study before any live lens](pre-pr-simplification-study.md) | Backlog: #3335 |

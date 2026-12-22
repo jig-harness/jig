@@ -14,7 +14,7 @@ export function launchSelection(
   seat: Seat,
   signIn: Readonly<Record<string, string>>,
 ): Pick<LaunchTarget, "model" | "route" | "runnerChoice"> {
-  const { name, kind, model, effort, supplier } = seat.runner();
+  const { name, kind, model, effort, supplier, account } = seat.runner();
   const { tier } = seat.route;
   const runnerChoice = seat.reason();
   const custom = signIn.ANTHROPIC_BASE_URL || signIn.OPENCODE_BASE_URL;
@@ -23,6 +23,7 @@ export function launchSelection(
     ...(runnerChoice ? { runnerChoice } : {}),
     route: {
       runner: name,
+      ...(account === undefined ? {} : { account: account.name }),
       ...(effort === undefined ? {} : { effort }),
       ...(tier === undefined ? {} : { tier }),
       supplier: supplier ?? (custom ? "custom" : DEFAULT_SUPPLIERS[kind]),
@@ -32,18 +33,33 @@ export function launchSelection(
 
 /** The attempts whose Hub refused the route. */
 const withoutRoute = new WeakSet<object>();
+const withoutAccount = new WeakSet<object>();
 
-/** The ledger for one attempt's launch. A Hub from before the route was
- * recorded refuses the whole request, so it is asked again without the route.
- * The next attempt asks with it, because the Hub may be newer by then. */
+/** Retry with the fields an older Hub understands. The next attempt tries
+ * the complete route again in case the Hub has been upgraded. */
 export function routedLaunch(
   ledger: LaunchLedger,
   attempt: object,
 ): Pick<LaunchLedger, "perform"> {
   return {
     async perform(lease, effect, ...steps) {
-      if (!withoutRoute.has(attempt)) {
-        const outcome = await ledger.perform(lease, effect, ...steps);
+      const { route, ...target } = effect.target;
+      if (route && !withoutRoute.has(attempt)) {
+        const { account, ...earlierRoute } = route;
+        if (account !== undefined && !withoutAccount.has(attempt)) {
+          const outcome = await ledger.perform(lease, effect, ...steps);
+          if (
+            outcome.state !== "not-started" ||
+            outcome.code !== "invalid-request"
+          )
+            return outcome;
+          withoutAccount.add(attempt);
+        }
+        const outcome = await ledger.perform(
+          lease,
+          { ...effect, target: { ...target, route: earlierRoute } },
+          ...steps,
+        );
         if (
           outcome.state !== "not-started" ||
           outcome.code !== "invalid-request"
@@ -51,7 +67,6 @@ export function routedLaunch(
           return outcome;
         withoutRoute.add(attempt);
       }
-      const { route: _route, ...target } = effect.target;
       return await ledger.perform(lease, { ...effect, target }, ...steps);
     },
   };

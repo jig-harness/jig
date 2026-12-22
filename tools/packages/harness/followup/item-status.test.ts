@@ -370,6 +370,47 @@ describe("followup.ts item", () => {
     });
   });
 
+  test("replans a refused close before the merge's steps are filed", () => {
+    const root = started("");
+    const issue = issueFile(root, []);
+    const initial = runScript(root, ["item", issue]);
+    expectSpawnExit(initial, 0);
+    expect(JSON.parse(initial.stdout)[0]).toMatchObject({
+      state: "done",
+      fileSteps: true,
+    });
+
+    const refusal = join(root, "refusal.json");
+    writeFileSync(
+      refusal,
+      JSON.stringify({
+        issue: "ENG-12",
+        state: "done",
+        refused: "The issue still owes an operator step",
+        moveTo: "ops_pending",
+        steps: ["Rotate the key"],
+      }),
+    );
+    const revised = runScript(root, [
+      "item",
+      issue,
+      "--operator-refusal",
+      refusal,
+    ]);
+    expectSpawnExit(revised, 0);
+    const plan = JSON.parse(revised.stdout)[0];
+    expect(plan).toMatchObject({
+      state: "ops_pending",
+      open: true,
+      stepsHome: "item",
+      fileSteps: false,
+      waitsOn: [LIVE_CHECK, "Rotate the key"],
+      closing: expect.stringContaining("every step"),
+    });
+    const kept = readRun(root, 7);
+    expect(kept.ok && kept.value.items?.["ENG-12"]).toEqual(plan);
+  });
+
   test("an issue file with no label list is refused", () => {
     const root = started("");
     const path = join(root, "issue.json");

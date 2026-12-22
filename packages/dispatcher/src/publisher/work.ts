@@ -253,6 +253,7 @@ async function handOff(
   effect: PublishEffect,
   write: Parameters<PublisherEffects["perform"]>[2],
   check?: () => Promise<void>,
+  beforeReserve?: () => Promise<void>,
 ) {
   const { signal } = request;
   const before = async () => {
@@ -268,7 +269,9 @@ async function handOff(
     if (request.obstacle()) throw new Obstructed();
   };
   return await pause
-    .answered(() => effects.perform(request.lease(), effect, write, before))
+    .answered(() =>
+      effects.perform(request.lease(), effect, write, before, beforeReserve),
+    )
     .catch((error: unknown) => {
       if (error instanceof Obstructed) return undefined;
       throw error;
@@ -287,6 +290,7 @@ export async function carryOut(
   look: () => Promise<unknown>,
   handOver: Parameters<PublisherEffects["perform"]>[2],
   check?: () => Promise<void>,
+  beforeReserve?: () => Promise<void>,
 ): Promise<object> {
   const { request, pause } = work;
   const { signal } = request;
@@ -296,7 +300,7 @@ export async function carryOut(
       await look();
       work.token.lasts();
     });
-    const outcome = await handOff(work, effect, handOver, check);
+    const outcome = await handOff(work, effect, handOver, check, beforeReserve);
     if (!outcome) continue;
     if (signal.aborted) throw new Interrupted();
     if (outcome.state === "applied" && outcome.reported) {

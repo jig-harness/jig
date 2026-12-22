@@ -209,6 +209,12 @@ export const viewerPart1 = {
         Type.Ref("common.schema.json#/$defs/epochMs"),
       ),
       agentModel: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+      agentAccount: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/accountBudgetName"),
+      ),
+      lastContactAtMs: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/epochMs"),
+      ),
       ...viewerRowParts,
       priority: Type.Optional(
         OneOf([Type.Integer({ minimum: 0, maximum: 4 }), Type.Null()]),

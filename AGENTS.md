@@ -44,7 +44,9 @@ Read in order when starting a session:
   Jig's default. Maintainer process belongs in CONTRIBUTING.md, `AGENTS.md`,
   `design/` and code comments.
 - **Voice.** Visitor pages (`README.md`, `FACTORY.md`, `FEATURES.md`,
-  `ROADMAP.md`, site copy) follow [docs/VOICE.md](docs/VOICE.md).
+  `ROADMAP.md`, site copy) follow [docs/VOICE.md](docs/VOICE.md). The names
+  users read (Jig, the hub, machine) are
+  [ADR-0037](docs/adr/ADR-0037-users-read-jig-the-hub-and-machine.md)'s.
 - **Values vs mechanisms.** Split material from working repos on entry:
   repo-agnostic mechanism in `reference/` or a skill; repo values as
   placeholders, config or neutral examples.

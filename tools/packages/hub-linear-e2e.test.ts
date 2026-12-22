@@ -825,7 +825,7 @@ describe("Linear end-to-end host lifecycle", () => {
   }, 60_000);
 
   // The settlement reads the issue this often between its comment and its move.
-  test.each([1, 2, 3])(
+  test.each([1, 2, 3, 4])(
     "a person who closes the issue in another state before read %i of the settlement's move keeps that state",
     async (last) => {
       await using world = await openE2eWorld(false);
@@ -858,7 +858,7 @@ describe("Linear end-to-end host lifecycle", () => {
       expectSpawnExit(followup, 0, "followup child");
       expect(world.linear.mutations.commentCreates).toBe(1);
       expect(world.linear.mutations.settleStateUpdates).toBe(0);
-      expect(reads).toBe(3);
+      expect(reads).toBe(4);
       expect(issue.state.name).toBe("Canceled");
     },
     60_000,

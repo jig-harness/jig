@@ -1,7 +1,19 @@
 // Scope: the effects definitions of the hosted hub contract, part 1 of
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/effects.schema.json.
-import { Type } from "typebox";
+import { type TSchema, Type } from "typebox";
 import { OneOf } from "../portable.ts";
+
+const trackerWrite = <Fields extends Record<string, TSchema>>(fields: Fields) =>
+  Type.Object(
+    {
+      sourceInstanceId: Type.Ref("common.schema.json#/$defs/subjectId"),
+      itemId: Type.Ref("common.schema.json#/$defs/subjectId"),
+      ...fields,
+      bodyDigest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
+      bindingAuthorityGeneration: Type.Ref("common.schema.json#/$defs/posSeq"),
+    },
+    { additionalProperties: false },
+  );
 
 export const effectsPart1 = {
   effectKind: Type.Enum(
@@ -29,6 +41,9 @@ export const effectsPart1 = {
         Type.Object(
           {
             runner: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+            account: Type.Optional(
+              Type.Ref("common.schema.json#/$defs/accountBudgetName"),
+            ),
             effort: Type.Optional(
               Type.Enum(["low", "medium", "high", "max"], { type: "string" }),
             ),
@@ -168,80 +183,43 @@ export const effectsPart1 = {
     Type.Ref("#/$defs/forgeRerunChecksTarget"),
   ]),
   trackerWriteTarget: OneOf([
-    Type.Object(
-      {
-        sourceInstanceId: Type.Ref("common.schema.json#/$defs/subjectId"),
-        itemId: Type.Ref("common.schema.json#/$defs/subjectId"),
-        action: Type.Literal("assign"),
-        assignee: Type.Ref("common.schema.json#/$defs/nullableString"),
-        bodyDigest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
-        bindingAuthorityGeneration: Type.Ref(
-          "common.schema.json#/$defs/posSeq",
-        ),
-      },
-      { additionalProperties: false },
-    ),
-    Type.Object(
-      {
-        sourceInstanceId: Type.Ref("common.schema.json#/$defs/subjectId"),
-        itemId: Type.Ref("common.schema.json#/$defs/subjectId"),
-        action: Type.Literal("state-transition"),
-        targetState: Type.String({ minLength: 1, maxLength: 64 }),
-        bodyDigest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
-        bindingAuthorityGeneration: Type.Ref(
-          "common.schema.json#/$defs/posSeq",
-        ),
-      },
-      { additionalProperties: false },
-    ),
-    Type.Object(
-      {
-        sourceInstanceId: Type.Ref("common.schema.json#/$defs/subjectId"),
-        itemId: Type.Ref("common.schema.json#/$defs/subjectId"),
-        action: Type.Literal("label-set"),
-        labels: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), {
+    trackerWrite({
+      action: Type.Literal("assign"),
+      assignee: Type.Ref("common.schema.json#/$defs/nullableString"),
+    }),
+    trackerWrite({
+      action: Type.Literal("state-transition"),
+      targetState: Type.String({ minLength: 1, maxLength: 64 }),
+    }),
+    trackerWrite({
+      action: Type.Literal("park-issue"),
+      targetState: Type.String({ minLength: 1, maxLength: 64 }),
+      removeLabels: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), {
+        maxItems: 64,
+        uniqueItems: true,
+      }),
+    }),
+    trackerWrite({
+      action: Type.Literal("label-set"),
+      labels: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), {
+        maxItems: 64,
+      }),
+    }),
+    trackerWrite({
+      action: Type.Enum(["comment", "operator-comment"], { type: "string" }),
+    }),
+    trackerWrite({
+      action: Type.Literal("create-followup"),
+      titleDigest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
+      assignee: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/nullableString"),
+      ),
+      labels: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 64 }), {
           maxItems: 64,
         }),
-        bodyDigest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
-        bindingAuthorityGeneration: Type.Ref(
-          "common.schema.json#/$defs/posSeq",
-        ),
-      },
-      { additionalProperties: false },
-    ),
-    Type.Object(
-      {
-        sourceInstanceId: Type.Ref("common.schema.json#/$defs/subjectId"),
-        itemId: Type.Ref("common.schema.json#/$defs/subjectId"),
-        action: Type.Literal("comment"),
-        bodyDigest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
-        bindingAuthorityGeneration: Type.Ref(
-          "common.schema.json#/$defs/posSeq",
-        ),
-      },
-      { additionalProperties: false },
-    ),
-    Type.Object(
-      {
-        sourceInstanceId: Type.Ref("common.schema.json#/$defs/subjectId"),
-        itemId: Type.Ref("common.schema.json#/$defs/subjectId"),
-        action: Type.Literal("create-followup"),
-        titleDigest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
-        bodyDigest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
-        assignee: Type.Optional(
-          Type.Ref("common.schema.json#/$defs/nullableString"),
-        ),
-        labels: Type.Optional(
-          Type.Array(Type.String({ minLength: 1, maxLength: 64 }), {
-            maxItems: 64,
-          }),
-        ),
-        bindingAuthorityGeneration: Type.Ref(
-          "common.schema.json#/$defs/posSeq",
-        ),
-      },
-      { additionalProperties: false },
-    ),
+      ),
+    }),
   ]),
   prMergeTarget: Type.Object(
     {

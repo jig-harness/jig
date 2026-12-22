@@ -218,17 +218,16 @@ reconciliation.
    name every item the merge closes once, or a configuration it cannot read.
    An item `do-item get_issue` cannot find or read cannot be planned: record the
    tracker arm `unread`, naming it, which ends the run failed for a person.
-   An archived manual-operations item cannot receive its checklist: record the tracker arm `unread` and let `settle` fail for a person.
-   For every archived closing link, record an outstanding required move as `unread`, skip writes, and continue checking its epic.
+   For an archived item needing a checklist or a closing move, record the tracker arm `unread`, skip writes and continue checking its epic.
 3. **Status**: move each writable item to its plan's `state` with
-   `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker transition <KEY> <state> --post-merge`,
-   which refuses a move to done the setting forbids; report a refusal and
-   leave the item where it is. Never reopen an item the merge closed to
-   park it in `ops_pending` when the plan's `state` is `done`. When the move
-   to `ops_pending` prints `skipped` (the tracker names no such state),
-   hold the item in `in_review` instead, as `do-item`'s `manual-ops` rule
-   says. An item that
-   is itself an epic is closed only by the epic rule below.
+   `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker transition <KEY> <state> --post-merge`.
+   Report a refused close and leave the item where it is. If exit 3 includes
+   `moveTo: "ops_pending"`, save the refusal JSON and park the issue there.
+   Move to `in_review` if parking prints `skipped`. Before commenting or filing
+   steps, rerun `item` with every issue file and a `--operator-refusal <file>`
+   for each saved refusal. For each fallback also pass `--park-in-review <KEY>`.
+   Use the revised plan for both arms and include the refusal in the closing
+   comment. Leave already closed issues closed. Use the epic rule below for epics.
 4. **Closing comment** (writable items only): the merge commit; for an item left open, the steps
    it waits on as unchecked boxes and the plan's `closing`, which names who
    closes it; for one that ends done, each owed step's own item, so post it

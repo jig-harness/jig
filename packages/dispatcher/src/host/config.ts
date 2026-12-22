@@ -30,16 +30,13 @@ const KINDS = {
 /** A provider's own model name for a `claude` runner with a custom `baseUrl`. */
 const CUSTOM_CLAUDE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
 const ANTIGRAVITY_FORBIDDEN_PROCEDURES = new Set([
-  "resolve-conflicts",
-  "conflict.resolve",
-  "fix-ci",
-  "ci.repair",
   "followup",
   "followup.execute",
   "owner.duty",
 ]);
 /** The harness takes no other order for it, so no other work may reach it. */
-const ANTIGRAVITY_STAGES = ["pickup", "review"] as const;
+const ANTIGRAVITY_STAGES = ["pickup", "review", "repair"] as const;
+const ANTIGRAVITY_DEFAULT_STAGES = ["pickup", "review"] as const;
 const UNSAFE_DIR = /[()*\p{Cc}]/u;
 type Kind = keyof typeof KINDS;
 const isKind = (value: unknown): value is Kind =>
@@ -314,7 +311,7 @@ function routingOf(
 > {
   const served = kind === "antigravity" ? ANTIGRAVITY_STAGES : STAGES;
   const {
-    stages = kind === "antigravity" ? served : undefined,
+    stages = kind === "antigravity" ? ANTIGRAVITY_DEFAULT_STAGES : undefined,
     tiers,
     weight,
     stageCaps,
@@ -351,7 +348,7 @@ function routingOf(
 function checkAntigravity(procedure: string, signIn?: string) {
   if (ANTIGRAVITY_FORBIDDEN_PROCEDURES.has(procedure))
     throw invalid(
-      `"procedure" (${procedure}) is not supported by antigravity; use pickup or review`,
+      `"procedure" (${procedure}) is not supported by antigravity; use pickup, review or repair`,
     );
   if (signIn === undefined) return;
   if (

@@ -7,6 +7,7 @@ import { digestBytes } from "../recovery-log/integrity.ts";
 import type { ParkedDecision } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { stripVTControlCharacters } from "node:util";
+import { recordAttemptContact } from "./attempt-contact.ts";
 import {
   changed,
   first,
@@ -87,6 +88,19 @@ function replayedReceipt(value: unknown): WorkResultReceipt {
   };
 }
 
+/** The failed checks a round's agent found outside the change: this report's,
+ * else what an earlier report of the attempt said. */
+function unrelatedChecksOf(
+  result: Extract<WorkResult, { resultKind: "proposal" }>,
+  previous: ReturnType<typeof proposalRecord>,
+): { readonly unrelatedChecks?: readonly string[] } {
+  const unrelatedChecks =
+    "unrelatedChecks" in result && Array.isArray(result.unrelatedChecks)
+      ? result.unrelatedChecks.slice(0, 64)
+      : previous?.unrelatedChecks;
+  return unrelatedChecks?.length ? { unrelatedChecks } : {};
+}
+
 function recordProposal(
   tx: Queries,
   result: Extract<WorkResult, { resultKind: "proposal" }>,
@@ -115,6 +129,7 @@ function recordProposal(
     recordedAtMs: nowMs,
     ...(validPreview && approvalId ? { publicationPreview: preview } : {}),
     ...(approvalId ? { approvalId } : {}),
+    ...unrelatedChecksOf(result, previous),
   });
   tx.run(sql`UPDATE attempt SET patch_digest=${result.patchDigest ?? null},proposal=${proposal}
     WHERE p='work' AND work_id=${result.workId} AND attempt_no=${result.attempt}`);
@@ -172,6 +187,21 @@ const oneLine = (text: string) =>
     .replace(/[\p{Cc}\p{Cf}]/gu, " ")
     .slice(0, 512);
 
+/** How a host words an agent's refusal: its code, then its reason. The
+ * publisher's own refusals begin with a sentence. */
+const WORKER_REFUSAL = /^[a-z][a-z0-9-]*: /;
+
+/** What is kept of a refusal: an agent's words, or the publisher's code. */
+function refusedAs({ outcome, summary = "" }: TerminalResult): {
+  readonly workerRefusal?: string;
+  readonly refusal?: ReturnType<typeof publicationRefusalCode>;
+} {
+  if (outcome !== "refused") return {};
+  return WORKER_REFUSAL.test(summary)
+    ? { workerRefusal: oneLine(summary) }
+    : { refusal: publicationRefusalCode(summary) };
+}
+
 /** Close the attempt. An effect that may still act keeps the attempt's targets
  * until it is settled, so no other attempt can act on them meanwhile. */
 function closeAttempt(
@@ -194,7 +224,9 @@ function closeAttempt(
     result.roundComparisonMoved &&
     workId.startsWith("pull:");
   const followupSummary = summaryOfFollowup(tx, result);
+  const { refusal, ...agentRefusal } = refusedAs(result);
   const details = {
+    ...agentRefusal,
     ...(checkoutRefusal ? { checkoutRefusal } : {}),
     ...(roundComparisonMoved
       ? {
@@ -226,7 +258,6 @@ function closeAttempt(
   if ("question" in result) holdForAnswer(tx, opId, result, nowMs);
   // Only a person can decide what follows a refusal, and a release ends the hold.
   if (outcome === "refused") {
-    const refusal = publicationRefusalCode(result.summary);
     tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments)
       VALUES ('work',${`refused:${opId}`},${workId},'hold','hub',1,
         ${canonicalJson(refusal ? { attempt, refusal } : { attempt })})`);
@@ -306,6 +337,7 @@ export function resultOperations(mutate: RecoveryMutation, now: () => number) {
               request.result.evidenceRevision
           )
             return refuse("stale-evidence");
+          recordAttemptContact(tx, workId, attempt, nowMs);
           const { result, unasked } = acceptedResult(tx, request);
           foldWorkResult(tx, {
             hostId,

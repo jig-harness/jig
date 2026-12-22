@@ -902,13 +902,13 @@ agent, with a number of slots:
 | --- | --- |
 | `name` | What the journal and Work call the runner. |
 | `kind` | The agent's program: `claude`, `codex`, `antigravity` or `opencode`. |
-| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind (`<provider>/<model>` for `opencode`), except on a `claude` runner with `baseUrl`, which takes the provider's own model name. An `antigravity` runner takes pickup and review procedures only. |
+| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind (`<provider>/<model>` for `opencode`), except on a `claude` runner with `baseUrl`, which takes the provider's own model name. An `antigravity` runner takes pickup, review response, CI repair and conflict resolution procedures. |
 | `baseUrl` | The provider's HTTPS base address (required for `opencode`, optional for `claude` against an Anthropic-compatible endpoint, refused for `codex` and `antigravity`). Passed to that runner's harness alone. |
 | `signIn` | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a required `0700` directory of the host's own where `agy login` ran (never your own home); with `execution` alone, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
 | `reserve` | Percentages kept for other consumers in the `short` and `weekly` windows. For example, `{"weekly": 40}` stops new launches at 60% used, until that window resets. |
 | `quotaSource` | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. Refused with `baseUrl`. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
-| `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`, which takes no other. |
+| `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`. Include `repair` explicitly to route CI and conflict repairs to Antigravity. |
 | `tiers` | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`. |
 | `weight` | Relative share of eligible launches. When any runner names a weight, omitted weights count as 1. A weight of 0 holds the runner out, and at least one runner needs more. |
 | `stageCaps` | Maximum occupied slots for each named stage, for example `{"repair": 2}`. Other stages can use the runner's remaining slots. |
@@ -1253,6 +1253,25 @@ A dispatcher that leaves an offered merge waiting tells the Hub why with the
 and what a person can do. The reason stays until the merge goes on. The Hub,
 the page and the dispatchers can be updated in any order: until all have it,
 the page says In line.
+
+GitHub closes an issue together with the merge, before a follow-up can read
+what it still owes. So before a merge into the default branch, and again just
+before the write, the publisher reads every open issue that the merge would
+close: those linked to the pull request, and those that a closing keyword
+names in a commit message that lands. The merge waits with `operator-steps`
+when such an issue has the manual-operations label or an unticked operator
+checklist, when `plan_epic.ops_check_command` is configured, or when the
+configuration can't be read. That configuration is the base branch's, and for
+an issue of another repository the one on that repository's default branch.
+Replace the closing link with `Refs` to let the merge go on and leave the
+issue open.
+
+The merge App needs no access to issues for this. The publisher's own token
+reads them, so it needs read access to issues on a host that sends merges,
+and for an issue of another repository read access to that repository's issues
+and contents. The merge waits with `issue-unread` for an issue that the token
+can't read. A number in a commit message holds nothing when GitHub says that
+the issue was deleted, or when it is above the repository's newest number.
 
 Each press stays valid until its turn. When an earlier merge moves the base
 branch, a waiting press is pinned to the new base and judged again there: its
@@ -1655,6 +1674,17 @@ replies wait for `approve <id>` together.
   request, keeps the round from pushing and replying until it is released. A stop
   of either one ends the round.
 - A round that only repairs checks ends when they pass without it.
+- Before a round for failed checks, the Hub sets aside a check that also fails on
+  the base branch's tip, and a check that a round's agent reported in
+  `unrelatedChecks` as outside the pull request's change on the same head. The
+  read of the pull request brings the base's checks with it, so this needs no
+  delivery for the base. Only a check of the same name from the same app counts,
+  by its newest completed run; one that may be another check stays for a round.
+  When nothing is left, the pull request waits with that reason in Work until a
+  new head, a green base run or a failed retry of the check. A retry is a new
+  check run, or a commit status set again.
+- A round whose agent finds every failed check outside the change hands over no
+  patch. It ends without a push, and the Hub keeps its answer.
 - Each reply is made at most once, also when the Hub, the host or the publisher
   stops at any point. It carries a hidden mark by which the publisher finds it
   again.
@@ -1769,6 +1799,39 @@ releases them. The publisher makes these writes in order:
    the issue blocked. It leaves the issue open when the pull request says only
    `Part of` it, was merged into another branch than the recorded base, or when
    somebody reopened the issue after the merge.
+
+An issue that still owes a step outside the code doesn't close. The publisher
+moves it to the repository's `ops_pending` state, and the comment lists what is
+owed. It reads the rules from `.config/jig.yaml` on the managed base branch:
+
+- For a proposed close, a configured
+  [`plan_epic.ops_check_command`](../../plugin/CONFIGURATION.md) decides
+  whether the issue may close. A complete answer with evidence permits the
+  close. The publisher checks again before handing over the write and revises
+  the proposal if the issue now needs to wait. It reports the answer's status
+  and discards the raw output, including evidence and diagnostics. The host
+  runs the command in an isolated checkout of the managed branch without
+  network access.
+- When no command is configured, the label `issue_tracker.labels.manual_ops`
+  or an unticked box under the issue's `Operator Checklist` or `Manual Steps`
+  heading keeps it open. The publisher reads both again before closing.
+- When the agent already asks to park the issue, the publisher can park it
+  directly and explain what is owed.
+
+On GitHub, the Hub authorizes the parking labels from its own read of the
+managed branch. The publisher adds the destination label, removes the other
+configured state labels and checks that the issue shows the whole move. On
+a Projects board the issue stays where it is, open and with the comment.
+Linear issues move to an open `ops_pending` state or fall back to an open
+`in_review` state. When the configuration can't be read, the issue stays
+open. Update the Hub before its hosts so it can admit the parking and
+explanation effects.
+
+GitHub honors closing keywords in pull request descriptions when the pull
+request targets the default branch. The follow-up leaves already closed
+issues as it finds them, so use `Refs` for an issue that still owes a step.
+A merge from the dashboard waits while it would close such an issue
+([dashboard merges](#send-dashboard-merges-from-this-host)).
 
 The agent has read text of strangers. So in what it writes, a mention notifies
 nobody, only links and references into the repository itself work, and hidden
@@ -2238,8 +2301,14 @@ the Hub reads only the other.
   `claim-left` with the state it left. Such an end costs no attempt, but the
   third in a row does, and the issue then waits for a person. A host that is
   killed during a claim keeps what the claim wrote on disk, so the next host
-  puts it back too; the attempt is not spent either, and the next offer
-  claims the issue again.
+  puts it back too while the claim's lease is still live; the attempt is not
+  spent either, and the next offer claims the issue again. An agent that
+  refuses the work has the claim taken back in the same way. The attempt then
+  ends as `refused`, and the Hub keeps
+  the reason and holds the issue until a person releases it, also when its team
+  has no `claim`. A refusal because the runner's budget is used up holds nothing
+  and costs no attempt. The host keeps a refusal on disk until the Hub has it,
+  so the next host finishes it after a kill.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
 
@@ -3423,8 +3492,9 @@ and the same applied effect is never reserved again. A repair round gets one
 launch, one push to the branch of its pull request and one reply to each thread
 it was offered, which it may also resolve after the reply. The follow-up of a
 merge gets one launch, and pushes nothing. With a recorded proposal it may write
-to the issue of that merge: comment once, close it once, and file one issue for
-each title. The Hub refuses every other kind of effect. A pull request needs a settled push of its
+to the issue of that merge: comment once, explain an owed operator step once,
+close or park the issue, and file one issue for each title. The Hub refuses
+every other kind of effect. A pull request needs a settled push of its
 branch. Its proof names the repository, both branches and the head commit, and
 the Hub compares them with the reservation and that push. An attempt pushes to, and opens a pull request
 from, only a branch that it claimed. The Hub does not yet store the repository

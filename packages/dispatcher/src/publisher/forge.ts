@@ -112,7 +112,10 @@ export function githubApi(api: string, repo: string, token: () => string) {
       const text = Buffer.concat(chunks).toString("utf8");
       return {
         status: response.status,
-        body: response.status < 300 ? JSON.parse(text) : undefined,
+        body:
+          response.status < 300 && response.status !== 204
+            ? JSON.parse(text)
+            : undefined,
       };
     } catch {
       throw new Unanswered("GitHub did not answer");

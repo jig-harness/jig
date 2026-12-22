@@ -55,10 +55,10 @@ export const pullQuery = (
   }
 }`;
 
-export const pullReadinessQuery = (extraThreadComment = "") =>
+export const pullReadinessQuery = (extraThreadComment = "", extraPull = "") =>
   pullQuery(
     "JigPullReadiness",
-    `mergeable headRefName headRepository { databaseId }
+    `${extraPull}mergeable headRefName headRepository { databaseId }
     witnessComments: comments(first: 100) {
       nodes { body updatedAt author { __typename login } }
       pageInfo { hasNextPage }

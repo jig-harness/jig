@@ -6,7 +6,8 @@ import type { HostPorts } from "./attempt.ts";
 import type { Answer, Order } from "./harness.ts";
 import type { Grant, HostHub, ReleaseReason } from "./hub.ts";
 import type { KeptLease } from "./lease.ts";
-import type { Offer } from "./slot.ts";
+import type { ClaimRecord, Holds } from "./linear-claim.ts";
+import type { Offer, Refused, Slot } from "./slot.ts";
 import { type Measured, measuredIn } from "./usage.ts";
 import { OUTPUT } from "./workspace.ts";
 
@@ -44,6 +45,13 @@ export interface FinishPorts {
     held: Pick<Finished, "offer" | "grant">,
     answer: Extract<Answer, { kind: "asked" }>,
   ) => void;
+  /** Tell the Hub of a refusal that an earlier process left in its slot. False
+   * when the Hub does not take it. */
+  readonly refused?: (
+    held: Pick<Finished, "offer" | "grant">,
+    refused: Refused,
+    signal: AbortSignal,
+  ) => Promise<boolean>;
   /** Whether the next process of this host can publish a result that this one
    * leaves behind. */
   readonly outlives?: (held: Pick<Finished, "offer" | "grant">) => boolean;
@@ -75,6 +83,36 @@ export function executionDetails(
   };
 }
 
+/** Take a claim back. Only a worker's refusal takes back that of an attempt
+ * whose worker started, and `refusedHolds` then says whether the attempt still
+ * has its lease. `liveHolds` answers the same without waiting, for the final
+ * check after the last read of the issue. */
+export type UndoClaim = (
+  ended: AbortSignal,
+  refusedHolds?: Holds,
+  liveHolds?: () => boolean,
+) => Promise<void>;
+
+/** Keep a question, or the refusal of a claimed issue, on disk before anything
+ * else is done. The slot goes on naming the process, which may still run. */
+export function keepAnswer(
+  ports: Pick<FinishPorts, "asked">,
+  slot: Slot,
+  { offer, grant }: Pick<Finished, "offer" | "grant">,
+  answer: Answer,
+  claim: ClaimRecord | undefined,
+) {
+  if (answer.kind === "asked") ports.asked?.({ offer, grant }, answer);
+  const held = slot.read();
+  if (answer.kind !== "refused" || !claim || held?.phase !== "launched") return;
+  const { code, reason } = answer;
+  slot.write({ ...held, claim, refused: { code, reason } });
+}
+
+/** Whether the work was refused because the runner had no budget left. */
+export const isBudgetRefusal = ({ code }: Refused) =>
+  code === "budget-exhausted";
+
 /** Hand the answer to publication, or release a pickup whose account refused it. */
 export async function finishExecution(
   ports: Pick<HostPorts, "config" | "finish" | "outlives">,
@@ -83,17 +121,14 @@ export async function finishExecution(
     "offer" | "grant" | "answer" | "signal" | "executionMeta"
   >,
   lease: KeptLease,
-  undoClaim: ((signal: AbortSignal) => Promise<void>) | undefined,
+  undoClaim: UndoClaim | undefined,
 ): Promise<ReleaseReason | undefined> {
   const { offer, grant, answer, signal } = result;
   const { config } = ports;
-  if (
-    offer.target.targetKind === "pickup" &&
-    answer.kind === "refused" &&
-    answer.code === "budget-exhausted"
-  ) {
-    await undoClaim?.(signal);
-    return "runner-budget-exhausted";
+  if (offer.target.targetKind === "pickup" && answer.kind === "refused") {
+    // Without a worker the lease can run out here while the signal stays open.
+    await undoClaim?.(signal, lease.live, lease.live);
+    if (isBudgetRefusal(answer)) return "runner-budget-exhausted";
   }
   const root = join(config.attempts, grant.leaseId);
   const measured = measuredIn(root, grant);
@@ -114,5 +149,10 @@ export async function finishExecution(
     });
   if (!signal.aborted) return "completed";
   if (signal.reason !== "host-shutdown") return "stopped";
-  return ports.outlives?.({ offer, grant }) ? undefined : "host-shutdown";
+  // The next process of this host finds the refusal of a claimed issue in the
+  // slot.
+  const isKept = answer.kind === "refused" && undoClaim !== undefined;
+  return isKept || ports.outlives?.({ offer, grant })
+    ? undefined
+    : "host-shutdown";
 }

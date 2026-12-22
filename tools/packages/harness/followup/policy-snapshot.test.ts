@@ -4,7 +4,7 @@
  * that branch, cannot fetch it, or the pull request is retargeted meanwhile.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -97,5 +97,101 @@ describe("the settings a merged pull request is followed up under", () => {
     expectSpawnExit(out, 1);
     expect(out.stderr).toContain("retargeted from next to main");
     expect(readRun(root, 7).ok).toBe(false);
+  });
+
+  test("verifies Part of candidates against the GitHub tracker and notes unchecked keys", () => {
+    const config = [
+      "issue_tracker:",
+      "  adapter: github",
+      "  github: { repository: acme/app }",
+      "  facets:",
+      "    type: { store: label }",
+      "    priority: { store: label }",
+      "",
+    ].join("\n");
+    const root = repository({ ".config/jig.yaml": config });
+    gitRun(root, "checkout", "-q", "-b", "work");
+    write(root, "change.txt", "hello\n");
+    gitRun(root, "add", "change.txt");
+    gitRun(root, "commit", "-qm", "change (#1720)");
+    gitRun(root, "push", "-q", "origin", "HEAD:refs/heads/main");
+    const merge = gitRun(root, "rev-parse", "HEAD");
+    const dir = mkdtempSync(join(tmpdir(), "jig-followup-epic-gh-"));
+    try {
+      const body = [
+        "**Supersedes the forecast part of #1715.**",
+        "",
+        "Closes #1720",
+        "Part of #1615",
+        "Part of #1716",
+        "Part of #1717",
+        "Part of #1718",
+      ].join("\n");
+      writeFakeProgram(
+        join(dir, "gh"),
+        `#!/usr/bin/env bun
+const args = process.argv.slice(2);
+const say = (value) => console.log(JSON.stringify(value));
+const reply = (value) => process.stdout.write("HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.stringify(value));
+if (args[0] === "pr") {
+  say({
+    number: 1720, url: "https://github.com/acme/app/pull/1720", title: "change",
+    state: "MERGED", mergeCommit: { oid: ${JSON.stringify(merge)} },
+    baseRefName: "main", headRefName: "topic", headRefOid: ${JSON.stringify(merge)},
+    body: ${JSON.stringify(body)}, labels: [], files: ["change.txt"],
+    commits: [${JSON.stringify(merge)}], closingIssuesReferences: [],
+  });
+} else if (args[0] === "api" && args[1] === "graphql") {
+  const payload = JSON.parse(await Bun.stdin.text());
+  const num = Number(payload.variables?.number);
+  const issue = (number, labels) => ({
+    id: "I_" + number, number, title: "Issue " + number, body: "",
+    url: "https://github.com/acme/app/issues/" + number,
+    createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+    closedAt: null, state: "OPEN", stateReason: null,
+    repository: { nameWithOwner: "acme/app" },
+    labels: { pageInfo: { hasNextPage: false }, nodes: labels.map((name) => ({ name })) },
+    assignees: { totalCount: 0, nodes: [] },
+    milestone: null, parent: null,
+    subIssues: { pageInfo: { hasNextPage: false }, nodes: [] },
+  });
+  if (num === 1615) reply({ data: { repository: { issue: issue(1615, ["epic"]) } } });
+  else if (num === 1716) {
+    reply({
+      data: { repository: { issue: null } },
+      errors: [{ type: "NOT_FOUND", message: "Could not resolve to an Issue with the number of 1716." }],
+    });
+  } else if (num === 1717) reply({ data: { repository: { issue: issue(1717, ["bug"]) } } });
+  else if (num === 1718) { process.stdout.write("HTTP/2.0 403 Forbidden\\r\\n\\r\\n" + JSON.stringify({ message: "forbidden" })); process.exit(1); }
+  else { console.error("unexpected issue " + num); process.exit(1); }
+} else {
+  console.error("unexpected gh " + args.join(" "));
+  process.exit(1);
+}
+`,
+      );
+      const out = runScript(root, ["facts", "1720"], {
+        PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
+        JIG_GH_CACHE: "off",
+        JIG_FORGE_BUDGET: "off",
+        GH_TOKEN: "test-token",
+      });
+      expectSpawnExit(out, 0);
+      const parsed = JSON.parse(out.stdout) as {
+        epics: string[];
+        links: Array<{ key: string; kind: string }>;
+        notes: string[];
+      };
+      expect(parsed.epics).toEqual(["#1615", "#1718"]);
+      expect(parsed.links.map((l) => [l.key, l.kind])).toEqual([
+        ["#1720", "closes"],
+        ["#1717", "contributes"],
+      ]);
+      expect(parsed.notes).toContainEqual(
+        expect.stringMatching(/#1718.*not checked/i),
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

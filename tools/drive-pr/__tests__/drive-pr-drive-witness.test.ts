@@ -89,21 +89,20 @@ describe("drive.ts loop control", () => {
   )(
     "gives up with exit 4 when a fresh required-check witness can never arrive",
     async () => {
-      // The unwitnessed shape no fall-through can decide: every required check's
-      // fresh run completed `skipped`. That is PASSING to the aggregate verdict
-      // (`PASSING_CONCLUSIONS` includes `skipped` — a skipped job is not a
-      // failure) and NO WITNESS to `completedRequiredCi`, which wants a success.
-      // Nothing red, nothing pending, and nothing that will ever become a witness
-      // — so the wait cannot resolve by waiting, however long.
+      // The unwitnessed shape the bound decides: every required check's run
+      // since the release stays queued, so nothing is red and nothing has
+      // become a witness. (Runs since the release that are all completed skips
+      // stop under `skipped-required-run` instead; see
+      // drive-pr-drive-skipped-only.test.ts.)
       //
       // The bound is set to 1 poll so the test observes the give-up rather than
       // the 30-minute default.
-      const skipped = (name: string): CheckRunFixture => ({
+      const queued = (name: string): CheckRunFixture => ({
         name,
-        status: "completed",
-        conclusion: "skipped",
+        status: "queued",
+        conclusion: null,
         app: "github-actions",
-        started: "2026-09-10T10:01:00Z",
+        started: null,
       });
       const { dir, stateDir } = writeFixture({
         threads: [],
@@ -114,9 +113,9 @@ describe("drive.ts loop control", () => {
         checkRuns: [
           REVIEWER_RUN,
           DORMANT_ARM,
-          skipped("code-quality-and-build"),
-          skipped("tests"),
-          skipped("Schema gate"),
+          queued("code-quality-and-build"),
+          queued("tests"),
+          queued("Schema gate"),
         ],
       });
       const seeded = await seedHeldCiHold(dir, stateDir);

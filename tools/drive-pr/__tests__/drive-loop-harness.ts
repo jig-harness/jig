@@ -56,8 +56,12 @@ export async function awaitFixtureMarker(marker: string): Promise<boolean> {
   return existsSync(marker);
 }
 
-/** Wait until a fixture marker contains the spawned process's numeric id. */
-export async function awaitFixturePidMarker(marker: string): Promise<boolean> {
+/**
+ * Wait until a fixture marker publishes the spawned process's numeric id, and
+ * return it. Writers publish the marker atomically, so a present marker is
+ * complete; the grammar still rejects an empty or malformed value.
+ */
+export async function awaitFixturePid(marker: string): Promise<number | null> {
   const budgetMs = Number(
     byPlatform(
       "native Windows must launch the CLI and Git Bash fixture chain before a pass can announce itself",
@@ -67,14 +71,12 @@ export async function awaitFixturePidMarker(marker: string): Promise<boolean> {
   const deadline = Date.now() + budgetMs;
   while (Date.now() < deadline) {
     if (existsSync(marker)) {
-      // A writer creates the marker before it writes the process id. Do not
-      // let a reader race that write and use an empty or partial identity.
       const pid = readFileSync(marker, "utf8").trim();
-      if (/^[1-9][0-9]*$/.test(pid)) return true;
+      if (/^[1-9][0-9]*$/.test(pid)) return Number(pid);
     }
     await Bun.sleep(25);
   }
-  return false;
+  return null;
 }
 
 /**

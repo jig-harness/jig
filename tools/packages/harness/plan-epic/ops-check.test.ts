@@ -10,7 +10,7 @@ import {
   OPS_CHECK_TIMEOUT_SEC,
   type OpsRunner,
   runOpsCheck,
-} from "../../../../packages/harness/src/skills/plan-epic/lib/ops-check.ts";
+} from "../../../../plugin/shared/ops-check.ts";
 
 const result = (over: Partial<RunResult> = {}): RunResult => ({
   code: 0,

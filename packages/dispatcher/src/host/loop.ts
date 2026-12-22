@@ -6,13 +6,13 @@ import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { SettingsProblem } from "../publisher/settings.ts";
 import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
+import { isBudgetRefusal } from "./finished.ts";
 import {
   type CancelReason,
   CLEANUP_MS,
   harnessTakesQuestions,
 } from "./harness.ts";
 import {
-  type Grant,
   isDisowned,
   mayAnswerLater,
   type ReleaseReason,
@@ -20,7 +20,6 @@ import {
   signatureRetries,
 } from "./hub.ts";
 import { keepLease, pause, untilAnswered } from "./lease.ts";
-import type { ClaimRecord } from "./linear-claim.ts";
 import { endLeftover } from "./process.ts";
 import type { ResumePublication } from "./publication.ts";
 import { type MemoryReading, memoryRoom, readMemory } from "./memory.ts";
@@ -34,8 +33,23 @@ const RETRY_MS = 5_000;
 const RECOVER_MS = 60_000;
 /** When a harness that did not say whether it takes questions is asked again. */
 const PROBE_MS = 600_000;
-/** What a renewal says once an attempt is no longer its host's. */
-const GONE = new Set<Renewal["status"]>(["lease-lost", "attempt-closed"]);
+/** What a renewal says while no other attempt may take the work. The Hub fences
+ * the lease of an earlier process only while the lease is unexpired. */
+const STILL_OURS = new Set<Renewal["status"]>([
+  "renewed",
+  "work-stopped",
+  "incarnation-fenced",
+]);
+
+/** Whether a renewal still keeps another attempt from the work now that its
+ * lease may have run out. A stop ends the lease without another attempt taking
+ * it; the other answers hold it only until the lease ends. */
+const stillOurs = (renewal: Renewal, nowMs: number) => {
+  if (!STILL_OURS.has(renewal.status)) return false;
+  if (renewal.status === "work-stopped" && renewal.stopReason !== "hold")
+    return true;
+  return nowMs < renewal.endsAtMs;
+};
 
 type Feed = Awaited<ReturnType<HostPorts["hub"]["feed"]>>;
 
@@ -52,7 +66,10 @@ export interface LoopPorts extends HostPorts {
  * on with a claim that was cut off. */
 const reasonOf = (held: Exclude<Held, { phase: "claiming" }>) => {
   if (held.phase === "ending") return held.reason;
-  if (held.phase === "launched") return "host-shutdown";
+  if (held.phase === "launched")
+    return held.refused && isBudgetRefusal(held.refused)
+      ? "runner-budget-exhausted"
+      : "host-shutdown";
   return held.grant.workId.startsWith("issue:")
     ? "source-ineligible"
     : "refused-before-launch";
@@ -126,19 +143,50 @@ export async function runHost(
       }
   }
 
-  /** Take back a claim that an earlier process left without an agent, but
-   * only while the Hub still counts the attempt as this host's: until it is
-   * released or lapses, no other attempt may take the issue. The lease of the
-   * earlier process is fenced and cannot be renewed, so the Hub's answer to a
-   * renewal is what says so, and not the grant's first end. */
-  async function giveBack(grant: Grant, claim: ClaimRecord | undefined) {
+  /** Take back a claim that an earlier process left without an agent, or whose
+   * agent refused the work. Only while the Hub still counts the attempt as this
+   * host's: until it is released or lapses, no other attempt may take the issue.
+   * The lease of the earlier process is fenced and cannot be renewed, so the
+   * Hub's answer to a renewal is what says so, and not the grant's first end. */
+  async function giveBack(
+    held: Extract<Held, { phase: "granted" | "launched" }>,
+  ) {
+    const { grant, claim } = held;
     const linear = ports.linear;
     if (!claim || !linear) return;
-    const renewal = await untilAnswered(() => hub.renew(grant), ending).catch(
-      () => undefined,
+    let last: Renewal | undefined;
+    const holds = async () => {
+      last = await untilAnswered(() => hub.renew(grant), ending).catch(
+        () => undefined,
+      );
+      return last !== undefined && stillOurs(last, clock.now());
+    };
+    const live = () => last !== undefined && stillOurs(last, clock.now());
+    if (!(await holds())) return;
+    const isRefused = held.phase === "launched" && held.refused;
+    await linear.undoClaim(
+      grant,
+      claim,
+      ending,
+      isRefused ? holds : undefined,
+      isRefused ? live : undefined,
     );
-    if (!renewal || GONE.has(renewal.status)) return;
-    await linear.undoClaim(grant, claim, ending);
+  }
+
+  /** Finish what an earlier process left of an attempt, and say how its lease
+   * ends. Undefined when this process is cut short during a refusal, which then
+   * stays in the slot for the next one. */
+  async function settle(
+    held: Exclude<Held, { phase: "claiming" }>,
+  ): Promise<ReleaseReason | undefined> {
+    if (held.phase !== "ending") await giveBack(held);
+    const refused = held.phase === "launched" ? held.refused : undefined;
+    if (!refused) return reasonOf(held);
+    const isTold =
+      !isBudgetRefusal(refused) &&
+      (await ports.refused?.(held, refused, ending));
+    if (ending.aborted) return undefined;
+    return isTold ? "completed" : reasonOf(held);
   }
 
   /** End the attempts an earlier process held, except those whose saved result
@@ -169,8 +217,9 @@ export async function runHost(
       const resume = held.phase === "launched" && ports.resume?.(held);
       if (resume) resumePublication(slot, held, resume);
       else {
-        if (held.phase !== "ending") await giveBack(held.grant, held.claim);
-        await attempts.release(slot, held.offer, held.grant, reasonOf(held));
+        const reason = await settle(held);
+        if (reason)
+          await attempts.release(slot, held.offer, held.grant, reason);
       }
     }
   }

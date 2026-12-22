@@ -1359,7 +1359,8 @@ make, use the entry's term instead.
 - **Ops check** — the command a repository may declare
   (`plan_epic.ops_check_command`) to say whether the operator step a child is
   waiting on is complete. Only a complete answer with evidence lets the *epic
-  planner* propose closing the child; without the command it never does
+  planner* propose closing the child; without the command it never does. A
+  merged issue closes only on the same answer where the command is set
   ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
 - **Relation statement** — a hold or an order stated as data rather than a
   sentence: subject references, a relation word from a closed list (such as
@@ -3461,15 +3462,23 @@ make, use the entry's term instead.
   workspace in one *workspace runtime*. Providers differ only in that last
   step, so adding one does not change the rest of the launcher; which exist
   and which are planned is in the launcher's README on `main`.
-- **Dispatcher** — on `main`'s retired release (`v0.442.5`), the standalone
-  program that started the stages of the execution line with nobody at the
-  keyboard: a pickup for an item assigned to the *factory identity*, a
-  restart of a stopped review drive, and the follow-up after a merge. It ran
-  as a *tick* on a timer, started sessions through a *session runtime*, and
-  never answered a parked question. It was Jig's first *control plane*. On
-  `hub-1.0` branch, the [host dispatcher](packages/hub/README.md#run-work-on-a-host)
-  claims offers from the Hub, runs them and publishes their results.
-- **Tick** — one run of the standalone *dispatcher* in `v0.442.5`: read the tracker, the pull
+- **Dispatcher** — in the retired standalone release line (up to `v0.442.6`),
+  the standalone program that started the stages of the execution line with
+  nobody at the keyboard: a pickup for an item assigned to the *factory
+  identity*, a restart of a stopped review drive, and the follow-up after a
+  merge. It ran as a *tick* on a timer, started sessions through a *session
+  runtime*, and never answered a parked question. It was Jig's first *control
+  plane*. On `main`, the
+  [dispatcher](packages/hub/README.md#run-work-on-a-host) is the program on
+  each *machine* that claims offers from the *hub*, runs them and publishes
+  their results. It stays a separate process, designed to run under its own
+  system user because it holds the machine's accounts and credentials; running
+  the hub and dispatcher as user units of one account shares that account's
+  access to those credentials (see [the hub guide](packages/hub/README.md)).
+  Texts for users say *machine* instead
+  ([ADR-0037](docs/adr/ADR-0037-users-read-jig-the-hub-and-machine.md)).
+- **Tick** — one run of the standalone *dispatcher* in the retired standalone
+  release line (up to `v0.442.6`): read the tracker, the pull
   requests' drive ledgers and the running sessions, work out which stages
   are wanted and not running, report them, and start them only when told
   to. What is wanted comes from those records alone; the dispatcher keeps
@@ -3659,12 +3668,13 @@ make, use the entry's term instead.
   An item already in the tracker's pull-request-open state, or with a move
   to it still to make, keeps its existing handling and is not reported as
   carried.
-- **Dispatch dashboard** — on `main`'s retired release (`v0.442.5`), the
-  page a person watched and steered the standalone execution line from, and
-  the process that served it (`jig dispatch dashboard`). Its source and
-  command remain only on `main`'s release and have left the `hub-1.0`
-  branch, where Relay replaces it. The retired page showed one host's
-  *dispatcher*: what was safe to merge, what waited on the person, what ran,
+- **Dispatch dashboard** — in the retired standalone release line (up to
+  `v0.442.6`), the page a person watched and steered the standalone execution
+  line from, and the process that served it (`jig dispatch dashboard`). Its
+  source and command remain only in that release line; on `main`, Jig's
+  dashboard (*Relay* in the code) replaces it. The retired page showed one
+  *machine*'s *dispatcher*: what was safe to merge, what waited on the person,
+  what ran,
   what was queued, and (in its Capacity view) account quota and roles. Each
   machine served its own read-only loopback dashboard, and its page's Send
   posted a parked decision's answer from the person's browser with a token
@@ -3742,25 +3752,45 @@ make, use the entry's term instead.
   encryption scheme that also detects changed ciphertext. Each encryption
   under a key needs a fresh nonce, a value used only once.
   See [the unlock design](design/priorities-and-overview.md#phone-unlock-and-browser-evidence).
-- <a id="hub"></a>**Hub** — Jig's *shared control plane*. It reconciles source facts,
-  schedules managed work and records authority for launches and writes.
-  Outside managed scope the local harness runs independently. See
-  [Hub architecture and access](docs/architecture/hub.md).
+- <a id="hub"></a>**Hub** — the server a team runs so that Jig runs the work
+  by itself, on one *machine* or many: Jig's *shared control plane*. It
+  reconciles source facts, schedules managed work and records authority for
+  launches and writes. Jig comes in two steps: in your session, where a
+  person starts the skills without a hub for work outside *managed mode*, and
+  with a hub. Where the hub runs (a person's machine or a team's server) and
+  how it hears of changes for each source (*webhooks* at once, or looking on
+  a schedule) are two settings of the second step, not levels; a private hub
+  can take webhooks
+  ([ADR-0016 § v1.17](docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-22--two-steps-in-your-session-and-with-a-hub-v117)).
+  Texts for users write "the hub" in lower case, only in texts for whoever
+  installs, operates or evaluates deploying Jig; a person using the dashboard
+  reads "Jig" ([ADR-0037](docs/adr/ADR-0037-users-read-jig-the-hub-and-machine.md)).
+  The hub on `main` that schedules managed work has no public release;
+  `v0.442.6` ships only the earlier optional hub (`jig hub serve`), which
+  does not schedule work.
+  See [Hub architecture and access](docs/architecture/hub.md).
+- <a id="machine"></a>**Machine** — a computer where agents work, whether a
+  person starts them in a session or a *hub* offers them the work. Code, designs and maintainers' documents
+  call it a host, and the program on it the *dispatcher*; a runner is one of
+  the agent configurations it runs. Texts for users say machine
+  ([ADR-0037](docs/adr/ADR-0037-users-read-jig-the-hub-and-machine.md)).
+  *Avoid* in texts for users: host, dispatcher, runner.
 - <a id="hub-instance"></a>**Hub instance** — one independently trusted
   *hub* with a stable identity, its own keys, permissions and data.
   A **deployment** is the infrastructure running it. Moving a hub to
   another machine can preserve the instance. See the [proposed
   boundary](design/hub-data.md#instance-boundaries).
 - <a id="managed-mode"></a>**Managed mode** — the Hub's way to automate
-  dispatch. One *hub* schedules the work. The host decides whether
+  dispatch, the second of Jig's two steps. One *hub* schedules the work. The host decides whether
   it can run each task. The host needs current authority to admit a new
   launch or write. See [the hosted hub](design/hosted-hub.md).
 - <a id="attached-dispatcher"></a>**Attached dispatcher** — a dispatcher
-  installed alongside the [proposed hosted hub](design/hosted-hub.md)
-  on one machine. It runs under a separate account and follows the same
+  installed alongside the [hub](design/hosted-hub.md) on one machine. It runs under a separate account and follows the same
   rules as a remote execution host.
 - <a id="integration-runtime"></a>**Integration runtime** — a separately
-  installed connector for a [private hub](design/hosted-hub.md#what-each-installation-includes).
+  installed connector for a [hub](design/hosted-hub.md#what-each-installation-includes)
+  that polls an assigned source scope on a schedule; a private hub can take
+  *webhooks* too, and a deployment can choose webhooks or polling per source.
   It reads changes from approved sources and reports observations to the
   hub. It has no authority to run tasks or change those sources.
 - <a id="authority-generation"></a>**Authority generation** — the increasing
@@ -3806,8 +3836,13 @@ make, use the entry's term instead.
   the last verified revocation check against its operator-configured bound
   in the [rolling upgrade proposal](design/hub-rolling-upgrades.md). When
   it runs out, managed authorization expires until a fresh check succeeds.
-- <a id="relay"></a>**Relay** — the hosted Hub dashboard. It shows work,
-  decisions, merge evidence and fleet health within the viewer's grant.
+- <a id="relay"></a>**Relay** — the name the code and the designs give
+  Jig's dashboard and installed app. It shows work, decisions, merge
+  evidence and fleet health within the viewer's grant. Users read "Jig":
+  Relay was a design's name. Stored values that carry it, such as the
+  browser's `jig-relay-…` keys and `/relay.html`, keep it
+  ([ADR-0037](docs/adr/ADR-0037-users-read-jig-the-hub-and-machine.md)).
+  *Avoid* in texts for users: Relay, Jig Relay.
 - <a id="effect-admission"></a>**Effect admission** — the Hub's durable
   decision to permit a specific launch or write. See [admission and
   handoff](docs/architecture/hub.md#admission-for-each-launch-or-write).

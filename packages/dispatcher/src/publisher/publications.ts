@@ -59,11 +59,21 @@ export type TrackerWrite =
       readonly action: "comment";
       readonly body: string;
       readonly mark: string;
+      readonly operatorSteps?: true;
     }
-  | { readonly action: "state-transition"; readonly state: string };
+  | {
+      readonly action: "state-transition";
+      readonly state: string;
+      /** The issue stays open in `state`, because an operator step is owed.
+       * The names are those of the tracker's other open states, which it
+       * leaves. Absent when the issue closes. */
+      readonly parks?: readonly string[];
+    };
 
 export interface FollowupReceipt {
   readonly action: TrackerWrite["action"];
+  /** The state that an issue was left open in. */
+  readonly parkedIn?: string;
   readonly url?: string;
 }
 
@@ -263,7 +273,8 @@ const isFollowupReceipt = (value: unknown): value is FollowupReceipt =>
   (value.action === "create-followup" ||
     value.action === "comment" ||
     value.action === "state-transition") &&
-  (!has(value, "url") || typeof value.url === "string");
+  (!has(value, "url") || typeof value.url === "string") &&
+  (!has(value, "parkedIn") || typeof value.parkedIn === "string");
 
 const isEnded = (value: unknown): value is EndedAt =>
   has(value, "end", "endedAtMs") &&

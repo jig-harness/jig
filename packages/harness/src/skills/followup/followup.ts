@@ -5,7 +5,7 @@
  * Usage:
  *   jig skill followup followup facts <PR>
  *   jig skill followup followup arms [--pr <n>] [--json]
- *   jig skill followup followup item <issue.json>... [--pr <n>]
+ *   jig skill followup followup item <issue.json>... [--operator-refusal <file>] [--park-in-review <KEY>] [--pr <n>]
  *   jig skill followup followup references [--pr <n>]
  *   jig skill followup followup record <arm> <owed|not-owed|pending|unread> --evidence <text> [--item <ref>]... [--pr <n>]
  *   jig skill followup followup check <arm> [--pr <n>]
@@ -67,7 +67,6 @@
  * tracker failure exits, including 10 for a missing Linear reference.
  */
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
-import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { fail, failFrom, isDigits } from "../../../../../plugin/shared/cli.ts";
 import {
@@ -135,8 +134,10 @@ import {
   remoteDefaultBranch,
   PR_VIEW_FIELDS,
   prViewOf,
+  repositoryFromPullRequestUrl,
   type PrView,
 } from "./lib/facts.ts";
+import { trackerEpicChecker } from "./lib/epic-check.ts";
 import { guard } from "./lib/guard.ts";
 import {
   readRun,
@@ -156,7 +157,6 @@ import { renderSettled, settle } from "./lib/settle.ts";
 import {
   type ArchiveReferenceError,
   type ArchiveReferenceCheck,
-  issueOf,
   referencedItems,
   withItemPlans,
 } from "./lib/item-status.ts";
@@ -164,6 +164,7 @@ import {
   clearArchiveReferenceEvidence,
   readArchiveReferences,
 } from "./lib/archive-reference-read.ts";
+import { itemArguments } from "./lib/item-arguments.ts";
 import { parsePostMerge } from "../../shared/pickup/post-merge.ts";
 import { runSibling } from "../self.ts";
 import { fetchedCommit, settlingBranch, showFile } from "./lib/integration.ts";
@@ -180,7 +181,7 @@ import {
 const USAGE = [
   "usage: jig skill followup followup facts <PR>",
   "       jig skill followup followup arms [--pr <n>] [--json]",
-  "       jig skill followup followup item <issue.json>... [--pr <n>]",
+  "       jig skill followup followup item <issue.json>... [--operator-refusal <file>] [--park-in-review <KEY>] [--pr <n>]",
   "       jig skill followup followup references [--pr <n>]",
   "       jig skill followup followup record <arm> <owed|not-owed|pending|unread> --evidence <text> [--item <ref>]... [--pr <n>]",
   "       jig skill followup followup check <arm> [--pr <n>]",
@@ -416,6 +417,11 @@ async function factsCommand(args: string[]): Promise<number> {
     git: local,
     fetch: gitIn(dir, FETCH_TIMEOUT_SEC),
     areas: (files) => changeAreasOf(dir, files),
+    checkEpic: trackerEpicChecker(
+      read.values,
+      dir,
+      repositoryFromPullRequestUrl(viewed.value.url),
+    ),
     values: read.values,
     remote,
     policyCommit: read.commit,
@@ -533,22 +539,7 @@ async function recordCommand(args: string[]): Promise<number> {
 }
 
 async function itemCommand(args: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args,
-    options: { pr: { type: "string" } },
-    allowPositionals: true,
-    strict: true,
-  });
-  if (positionals.length === 0)
-    usage(
-      "item takes the get_issue.ts JSON file of every item the merge closes",
-    );
-  const issues = positionals.map((path) => {
-    const read = attempt("unreadable", `${path} is not readable JSON`, () =>
-      JSON.parse(readFileSync(path, "utf8")),
-    );
-    return must(issueOf(must(read, 2), path), 2);
-  });
+  const { pr, issues, refusals, parkedInReview } = itemArguments(args, usage);
   // The working tree's layers, as tracker.ts reads them for the transition
   // this plan feeds; a repository with no configuration file has the defaults.
   const config = must(
@@ -561,9 +552,16 @@ async function itemCommand(args: string[]): Promise<number> {
     }),
     2,
   );
-  const { dir, run: loaded } = loadRun(values.pr);
+  const { dir, run: loaded } = loadRun(pr);
   const planned = must(
-    withItemPlans(loaded, issues, config.manualOps, config.policy),
+    withItemPlans(
+      loaded,
+      issues,
+      config.manualOps,
+      config.policy,
+      refusals,
+      parkedInReview,
+    ),
     2,
   );
   writeRun(dir, planned.run);

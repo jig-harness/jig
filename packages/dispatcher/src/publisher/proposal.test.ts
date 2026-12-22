@@ -56,6 +56,26 @@ function round(dispositions: Readonly<Record<string, string>>): Proposal {
   } as unknown as Proposal;
 }
 
+test.each([[["gates"]], [[]], [undefined]])(
+  "a repair without a patch is a round only when it names an unrelated check: %j",
+  (unrelatedChecks) => {
+    const proposal = {
+      workId: claim.workId,
+      attempt: 1,
+      evidenceRevision: 1,
+      expectedHeadSha: claim.baseSha,
+      localChecksPassed: false,
+      ...(unrelatedChecks ? { unrelatedChecks } : {}),
+      artifacts: [measured("log-summary", "The base fails too.")],
+      summary: "Not the change's own.",
+    } as unknown as Proposal;
+    const read = () => readRound(claim, proposal, directory);
+    if (unrelatedChecks?.length)
+      expect(read()).toEqual({ patch: undefined, replies: [] });
+    else expect(read).toThrow("The round has no patch");
+  },
+);
+
 test("only a thread that the round fixed is resolved, whatever it asks for", () => {
   const { replies } = readRound(
     claim,

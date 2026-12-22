@@ -508,6 +508,11 @@ export const hostPart2 = {
       publicationPreview: Type.Optional(
         Type.Ref("common.schema.json#/$defs/publicationPreview"),
       ),
+      unrelatedChecks: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 128 }), {
+          maxItems: 64,
+        }),
+      ),
       ...resultDetails,
     },
     { additionalProperties: false },

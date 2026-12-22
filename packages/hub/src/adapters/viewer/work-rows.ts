@@ -276,14 +276,18 @@ function runFactsOf(
   repoId: string,
   hostVisible: boolean,
 ): Partial<Row> {
-  const agentModel = hostVisible ? attempt?.agentRun?.model : undefined;
-  return {
-    ...(agentModel ? { agentModel } : {}),
-    // A pull request of another repository may have the same number.
-    ...(repairRounds?.repoIds.includes(repoId)
-      ? { repairRounds: repairRounds.count }
-      : {}),
-  };
+  const fields: Partial<Row> = {};
+  if (hostVisible && attempt) {
+    const { model, account } = attempt.agentRun ?? {};
+    if (model) fields.agentModel = model;
+    if (account) fields.agentAccount = account;
+    if (attempt.lastContactAtMs !== undefined)
+      fields.lastContactAtMs = attempt.lastContactAtMs;
+  }
+  // A pull request of another repository may have the same number.
+  if (repairRounds?.repoIds.includes(repoId))
+    fields.repairRounds = repairRounds.count;
+  return fields;
 }
 
 export interface WorkRowOptions {

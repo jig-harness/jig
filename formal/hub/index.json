@@ -1304,10 +1304,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "136917510c6d89742160ebe31a0789360f4b647390c69f2a753245d82f8e6081",
+      "specSha256": "dbe143770a99a6252c017fe694fa5dc8db559a84c16738df431f0963e9c274fa",
       "disposition": "modeled",
       "rules": ["access", "publication", "recovery", "review-pages"],
-      "unchangedReason": "The route fields carry optional measurements. The model binds the abstract effect to the same attempt, lease and target and uses the same admission and recovery transitions."
+      "unchangedReason": "The route fields, including the configured account alias, carry optional measurements. The model binds the abstract effect to the same attempt, lease and target and uses the same admission and recovery transitions."
     },
     {
       "id": "OP-EFF-02",
@@ -2089,10 +2089,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "910607f0ddfcf6b6a15761ad80cae121cb74f63e9a14af691c850a43bbdfcd8e",
+      "specSha256": "e7360e800e6e18ba8b48b898fa013a6abfed0a0df866d29ddc4585ba5a25ccf6",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Viewer row timing, model, repair rounds, review rounds, newest attempt and named holds are optional and their HTTP opt-ins leave source-binding models unchanged. The Inbox opt-in for agent questions is viewer presentation and leaves source intake unchanged."
+      "unchangedReason": "Viewer row timing, model, account, last contact, repair rounds, review rounds, newest attempt and named holds are optional and their HTTP opt-ins leave source-binding models unchanged. The Inbox opt-in for agent questions is viewer presentation and leaves source intake unchanged."
     },
     {
       "id": "OP-VIEW-01",
@@ -2393,9 +2393,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "c9f828aa53bcee296e2f50db362eb3c075a7479c84cc080175b5975be2412768",
+      "specSha256": "60a14ecdbbff804e6e85f0f03948b044ab1b4299ffcf80873c1a75b495a59fa9",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": ["publication"],
+      "unchangedReason": "The publication model covers admission and serialization of effects. A repair proposal that reports only unrelated checks uses the existing consumed launch and reports its result without entering the reserve, consume or transport transitions for a forge write. A proposal with a patch is still bound to that patch before those transitions."
     },
     {
       "id": "OP-WORK-06",

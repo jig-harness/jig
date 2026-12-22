@@ -1,3 +1,4 @@
+import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 import type { ListedIssue } from "../storage/source-listing.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
 import type { FollowupThreads } from "./github-followup-threads.ts";
@@ -50,6 +51,8 @@ export interface ListedIssues {
 }
 
 export interface ManagedBase {
+  /** The managed branch authorizes changing these workflow labels to park an issue. */
+  readonly githubParking?: GitHubParking;
   readonly baseBranch: string;
   readonly baseSha: string;
   /** Hold labels parsed from `.config/jig.yaml` on the base branch, or `null` when invalid. */

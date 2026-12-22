@@ -23,6 +23,11 @@ import {
   run,
   type RunResult,
 } from "../../../../../plugin/shared/proc.ts";
+import { onlyUnrelatedMountWarnings } from "../../shared/lsof-mounts.ts";
+import {
+  setAsideHolder,
+  type AsyncProbeRun,
+} from "../../shared/process-cwd.ts";
 import { gcGit as git, gitEnvironment, refStore } from "../git.ts";
 import type { WorktreeRequest } from "./worktree-evidence.ts";
 import { unlessVanished } from "../vanished.ts";
@@ -389,47 +394,6 @@ export async function requestsForCommit(
   return ok(matched);
 }
 
-/** The warning `lsof` prints for each mount it cannot stat, whatever it was asked about. */
-const UNSTATTABLE_MOUNT =
-  /^lsof: WARNING: can't stat\(\) \S+ file system (\/.*)$/;
-const INCOMPLETE = "Output information may be incomplete.";
-
-/** Whether `inner` is `outer` or lies under it. */
-function within(inner: string, outer: string): boolean {
-  return (
-    inner === outer ||
-    inner.startsWith(outer.endsWith("/") ? outer : `${outer}/`)
-  );
-}
-
-/**
- * Whether `lsof`'s standard error holds nothing but warnings about mounts it
- * could not stat that neither hold the worktree nor lie inside it, each
- * optionally followed by its "may be incomplete" line. A warning about the
- * worktree's own mount, or one inside it, could hide a holder; so could any
- * other line, and a mount name `lsof` printed escaped cannot be compared.
- * `paths` are the worktree as given and as resolved.
- */
-export function onlyUnrelatedMountWarnings(
-  stderr: string,
-  paths: readonly string[],
-): boolean {
-  let afterWarning = false;
-  for (const line of stderr.split("\n").map((one) => one.replace(/\r$/, ""))) {
-    if (line === "") continue;
-    if (afterWarning && line.trim() === INCOMPLETE) {
-      afterWarning = false;
-      continue;
-    }
-    const mount = UNSTATTABLE_MOUNT.exec(line)?.[1];
-    if (mount === undefined || mount.includes("\\")) return false;
-    if (paths.some((path) => within(path, mount) || within(mount, path)))
-      return false;
-    afterWarning = true;
-  }
-  return true;
-}
-
 /** What the holder check made of one `lsof` run: a finding, or why it cannot say. */
 export type HolderReading = { held: boolean } | { held: null; unknown: string };
 
@@ -480,26 +444,51 @@ export function holderReading(
   );
 }
 
+/** Runs one command of the working-directory probe for gc; a run cut short is no listing. */
+const cwdProbe: AsyncProbeRun = async (argv, cwd, timeoutSec = 30) => {
+  const done = await run(argv, {
+    timeoutSec,
+    env: gitEnvironment(),
+    ...(cwd === undefined ? {} : { cwd }),
+  });
+  const cut = done.signal !== undefined || done.bufferExceeded;
+  return {
+    status: cut ? -1 : done.code,
+    stdout: done.stdout,
+    stderr: done.stderr,
+  };
+};
+
+/**
+ * Whether a process holds the worktree. `lsof` passes over a process it
+ * cannot read, so its "not held" stands only when no container process whose
+ * working directory is hidden mounts the worktree, and none is left that
+ * cannot be told from one (`setAsideHolder`).
+ */
 export async function holderOf(
   path: string,
   timeoutSec = 30,
 ): Promise<HolderReading> {
+  const seconds = Math.min(30, timeoutSec);
   const result = await run(["lsof", "-nP", "-F", "pfn", "+D", path], {
-    timeoutSec: Math.min(30, timeoutSec),
+    timeoutSec: seconds,
     env: gitEnvironment(),
   });
-  return holderReading(
-    result,
-    () => {
-      const resolved = attempt(
-        "unreadable",
-        "Cannot resolve the worktree",
-        () => realpathSync.native(path),
-      );
-      return resolved.ok ? resolved.value : null;
-    },
-    path,
-  );
+  const resolve = (): string | null => {
+    const resolved = attempt("unreadable", "Cannot resolve the worktree", () =>
+      realpathSync.native(path),
+    );
+    return resolved.ok ? resolved.value : null;
+  };
+  const reading = holderReading(result, resolve, path);
+  if (reading.held !== false) return reading;
+  const resolved = resolve();
+  if (resolved === null)
+    return { held: null, unknown: "the worktree path could not be resolved" };
+  const hidden = await setAsideHolder(cwdProbe, [path, resolved], {
+    deadlineMs: seconds * 1000,
+  });
+  return hidden === null ? reading : { held: null, unknown: hidden };
 }
 
 /**

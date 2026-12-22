@@ -3214,6 +3214,15 @@
         "publicationPreview": {
           "$ref": "common.schema.json#/$defs/publicationPreview"
         },
+        "unrelatedChecks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "maxItems": 64
+        },
         "artifactDigests": {
           "type": "array",
           "items": {

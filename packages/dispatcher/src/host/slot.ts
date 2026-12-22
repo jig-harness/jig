@@ -13,6 +13,12 @@ import type { Measured } from "./usage.ts";
 
 export type Offer = WorkOfferedEvent["payload"];
 
+/** What a worker said when it refused its order. */
+export interface Refused {
+  readonly code: string;
+  readonly reason: string;
+}
+
 export type Held =
   /** The hub was asked, or is about to be. */
   | { readonly phase: "claiming"; readonly offer: Offer; readonly claim: Claim }
@@ -32,8 +38,11 @@ export type Held =
       readonly grant: Grant;
       readonly process?: ProcessName;
       /** The claim, kept until a worker is known to have started: the launch
-       * ledger says whether one did. */
+       * ledger says whether one did. A refusal brings it back. */
       readonly claim?: ClaimRecord;
+      /** The worker's refusal of a claimed issue, until the claim is taken back
+       * and the Hub told, so that the next host can finish both. */
+      readonly refused?: Refused;
     }
   /** Nothing of the attempt runs any more, and the hub is to be told. */
   | {

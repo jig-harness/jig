@@ -4,6 +4,7 @@ import {
   type Target,
 } from "../../packages/dispatcher/src/publisher/merge-github.ts";
 import { mergeReadFingerprint } from "../../packages/protocol/src/merge-readiness.ts";
+import { CLOSES_NOTHING } from "./hub-merge-fixture.ts";
 
 const target: Target = {
   actionKind: "merge.send",
@@ -29,8 +30,7 @@ const fixturePull = () => ({
   baseRefName: target.baseRef,
   baseRef: { target: { oid: target.baseSha, file: null } },
   headRef: { target: { oid: target.headSha, statusCheckRollup: null } },
-  labels: empty,
-  reviewThreads: { ...empty, totalCount: 0 },
+  ...CLOSES_NOTHING,
 });
 
 test("publisher mode requires the exact GitHub CLEAN comparison and requester write access", async () => {
@@ -140,7 +140,8 @@ test("the dedicated App merges under rulesets it cannot bypass, and under nothin
   let rulesets: Record<string, object> = {};
   const asked: string[] = [];
   let classic: object | undefined = { checks: [] };
-  let query = "";
+  /** What each token asks GitHub for. */
+  const queries: Record<string, string> = {};
   const request = async (url: string, init?: RequestInit) => {
     const path = url.slice(origin.length);
     asked.push(path);
@@ -159,7 +160,8 @@ test("the dedicated App merges under rulesets it cannot bypass, and under nothin
       return Response.json({ protection: { required_status_checks: classic } });
     // This App has no access to Administration.
     if (path.endsWith("/protection")) return Response.json({}, { status: 403 });
-    query = String(init?.body);
+    const bearer = new Headers(init?.headers).get("authorization") ?? "";
+    queries[bearer] = `${queries[bearer] ?? ""}${String(init?.body)}`;
     return Response.json({
       data: {
         repository: {
@@ -175,6 +177,7 @@ test("the dedicated App merges under rulesets it cannot bypass, and under nothin
   const forge = mergeGithub({
     api: origin,
     token: () => "fake",
+    issueToken: () => "publisher",
     identity: "app",
     fetch: request as typeof fetch,
   });
@@ -185,10 +188,11 @@ test("the dedicated App merges under rulesets it cannot bypass, and under nothin
   };
   const both = [pullRequest, checks];
   expect(await kind(both, { 5: held, 6: held })).toBe("ready");
-  // Neither Administration nor Issues is asked for.
+  // The App is asked for neither Administration nor Issues.
   expect(asked.some((path) => path.endsWith("/protection"))).toBe(false);
-  expect(query).toContain("reviewThreads");
-  expect(query).not.toContain("closingIssuesReferences");
+  expect(queries["Bearer fake"]).toContain("reviewThreads");
+  expect(queries["Bearer fake"]).not.toContain("closingIssuesReferences");
+  expect(queries["Bearer publisher"]).toContain("closingIssuesReferences");
   for (const bypass of ["always", "pull_requests_only", "exempt", undefined])
     expect(
       await kind(both, {

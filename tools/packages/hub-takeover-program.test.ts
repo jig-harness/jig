@@ -182,7 +182,7 @@ const repairs = ({ forge }: World, text: string, stays = false) =>
   plan(
     suite,
     { patch: forge.patchOf(text, BRANCH) },
-    { checksPassed: true },
+    { checksPassed: true, unrelatedChecks: [] },
     stays,
   );
 
