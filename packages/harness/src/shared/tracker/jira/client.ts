@@ -33,6 +33,7 @@ import {
   resolveFacetFields,
   type SiteField,
 } from "./facets.ts";
+import { resolveFieldLabels } from "./field-labels.ts";
 import {
   FIELDS,
   type FieldLabel,
@@ -166,6 +167,8 @@ export interface Client {
    * read other callers may be waiting on.
    */
   fieldLabels(signal?: AbortSignal): Promise<FieldLabel[]>;
+  /** The site's fields (`GET field`), read once and shared across resolvers. */
+  siteFields(signal?: AbortSignal): Promise<SiteField[]>;
   /**
    * The custom fields `issue_tracker.facets` keeps a facet in, each resolved
    * to exactly one field of the site; read once, and without a request when
@@ -223,57 +226,6 @@ function allowedOf(meta: unknown): string[] | null {
 
 /** An Atlassian account id: the 24-hex form or the `<n>:<uuid>` form. */
 const ACCOUNT_ID = /^(?:[0-9a-f]{24}|\d+:[0-9a-f-]{36})$/;
-
-/** A field's JQL clause name: `cf[10050]` for `customfield_10050`, else its id. */
-function clauseOf(id: string): string {
-  const custom = /^customfield_(\d+)$/.exec(id);
-  return custom === null ? id : `cf[${custom[1]}]`;
-}
-
-/** Whether the schema is a multiline custom field, the description or the environment: Jira returns them as ADF documents. */
-function holdsRichText(schema: unknown): boolean {
-  if (!isRecord(schema)) return false;
-  const { custom, system } = schema;
-  return (
-    (typeof custom === "string" && custom.endsWith(":textarea")) ||
-    system === "description" ||
-    system === "environment"
-  );
-}
-
-/**
- * How JQL matches one value of a field of this schema exactly, or a refusal
- * for a type whose values do not read as labels (a user, a date, a
- * cascading select).
- */
-function matchOf(
-  schema: unknown,
-  at: string,
-  name: string,
-): FieldLabel["match"] {
-  const type = isRecord(schema) ? schema.type : undefined;
-  const items = isRecord(schema) ? schema.items : undefined;
-  if (holdsRichText(schema))
-    throw new TrackerConfigError(
-      at,
-      `${at}: the field '${name}' holds rich text, which does not read as a label; only single-line text, number, select, checkbox, labels and version fields do`,
-    );
-  if (type === "string") return null;
-  if (type === "number") return "number";
-  if (type === "option") return "string";
-  // A version field (Fix versions, Affects versions, a version picker): each
-  // version by its name, which JQL matches as a quoted string.
-  if (type === "version") return "string";
-  if (
-    type === "array" &&
-    (items === "option" || items === "string" || items === "version")
-  )
-    return "string";
-  throw new TrackerConfigError(
-    at,
-    `${at}: the field '${name}' is of type ${JSON.stringify(type)}${items === undefined ? "" : ` of ${JSON.stringify(items)}`}; only single-line text, number, select, checkbox, labels and version fields read as labels`,
-  );
-}
 
 export interface ClientOptions {
   project: string;
@@ -762,37 +714,18 @@ export function jiraClient(opts: ClientOptions): Client {
       const configured = Object.entries(settings.fieldLabels);
       if (configured.length === 0) return Promise.resolve([]);
       if (signal?.aborted === true) return Promise.reject(abortedError(signal));
-      labelFields ??= (async () => {
-        const all = await siteFields();
-        return configured.map(([name, prefix]) => {
-          const at = `issue_tracker.jira.field_labels.${name}`;
-          const byId = all.filter((f) => f.id === name);
-          const matches =
-            byId.length > 0 ? byId : all.filter((f) => same(f.name, name));
-          if (matches.length !== 1)
-            throw new TrackerConfigError(
-              at,
-              `${at}: '${name}' matches ${matches.length} fields of the site${matches.length > 1 ? ` (${matches.map((f) => f.id).join(", ")}); name the field by its id` : ""}, expected exactly 1`,
-            );
-          const f = matches[0] as (typeof all)[number];
-          return {
-            configured: name,
-            id: f.id,
-            name: f.name,
-            // A system field's JQL name can differ from its id
-            // (`fixVersion` for `fixVersions`); a custom field's is cf[n].
-            clause: f.id.startsWith("customfield_")
-              ? clauseOf(f.id)
-              : (f.clauseNames?.[0] ?? f.id),
-            prefix,
-            match: matchOf(f.schema, at, f.name),
-          };
-        });
-      })();
+      labelFields ??= (async () =>
+        resolveFieldLabels(configured, await siteFields()))();
       labelFields.catch(() => {
         labelFields = undefined;
       });
       return signal === undefined ? labelFields : until(labelFields, signal);
+    },
+
+    siteFields(signal) {
+      if (signal?.aborted === true) return Promise.reject(abortedError(signal));
+      const read = siteFields();
+      return signal === undefined ? read : until(read, signal);
     },
 
     facetFields(signal) {

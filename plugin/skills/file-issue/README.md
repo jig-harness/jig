@@ -79,14 +79,18 @@ issue keys already created and the outstanding links.
    whose header documents the schema, and keep only the labels the tracker
    uses. Commit it as `label-taxonomy.yaml` at the root, or anywhere with
    `issue_tracker.taxonomy` pointing at it.
-2. Make sure every label in it exists in the tracker, once and under exactly
-   that name: compare the taxonomy with what the `available-labels` operation of `do-item tracker`
-   (in the `do-item` skill) lists. the `--check-tracker` mode of `validate-labels.ts`
-   checks only the labels of the set it is given, so it finds a missing
-   label when an issue first uses it, not before. A value of an open
-   category cannot be listed in advance: each is created in the tracker at
-   its first use, by a person, when the check first names it, and filing
-   waits for that label to exist.
+2. Make sure every label outside `field_only: true` categories exists in the
+   tracker, once and under exactly that name: compare the taxonomy with what
+   the `available-labels` operation of `do-item tracker` (in the `do-item`
+   skill) lists. Values of a `field_only: true` category live in a tracker
+   field rather than in tracker labels and never appear in `available-labels`;
+   `--check-tracker` verifies instead that each field-only category maps to
+   one non-facet tracker field of a supported type. For ordinary labels, the
+   `--check-tracker` mode of `validate-labels.ts` checks only the labels of
+   the set it is given, so it finds a missing label when an issue first uses
+   it, not before. A value of an open category cannot be listed in advance:
+   each is created in the tracker at its first use, by a person, when the
+   check first names it, and filing waits for that label to exist.
 3. Optionally set `issue_tracker.file_command: /jig:file-issue`, so the
    other skills that file issues (`do-item`, `decide`, `reflect`, …) tell
    the agent to file through this one.
@@ -189,10 +193,12 @@ the issue's type or size is met by that facet. It warns, without
 failing, above a category's `max` and when
 a recommended category is absent. A label of a field-only category is
 known, not rejected: it warns that the value is set on the tracker field
-after filing, and is left out of the labels to write. `--check-tracker` also rejects a label
-the tracker does not have and a name the tracker has more than one label
-of, matching names exactly, case included, as the tracker scripts do when
-they write. Exit `1` means the taxonomy is missing or fails
+after filing, and is left out of the labels to write. `--check-tracker` also rejects a label the tracker does not have, a name the
+tracker has more than one label of (matching names exactly, case included, as
+the tracker scripts do when they write), and any `field_only: true` category
+(used or not) whose prefix maps to no field, to a field keeping an issue
+facet, or to a field the tracker cannot resolve to one field of a supported
+type. Exit `1` means the taxonomy is missing or fails
 the lint, the tracker could not be read, or, given a type, the label roles
 in `issue_tracker.labels` could not be read; `2` is a usage error. `--json`
 prints `{ valid, labels, fieldOnly, errors, warnings, parsed, missing }`:

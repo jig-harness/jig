@@ -115,8 +115,10 @@ field afterwards and never as labels.
 | Jira | a field whose values the adapter reads as prefixed labels, such as Fix versions as `fixversion:2.4` | `issue_tracker.jira.field_labels: { "Fix versions": "fixversion:" }`, with the category's `prefix` equal to the mapped prefix |
 | GitHub issues, GitLab issues, Linear, Dart | none read this way | no category is field-only; every value is a label |
 
-`validate-labels.ts --check-tracker` refuses a field-only category whose
-prefix the configured tracker maps to no field.
+`validate-labels.ts --check-tracker` refuses every field-only category (used or
+not) whose prefix maps to no field, to a field that keeps an issue facet, or to
+a field the tracker cannot resolve to one field of a supported type; the audit
+reports a field-only category with no non-facet field behind it.
 
 ## Issue trackers — the work-item rules
 

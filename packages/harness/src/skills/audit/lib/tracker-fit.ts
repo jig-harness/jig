@@ -13,6 +13,7 @@
 import { JIRA_TIMEOUT_MS } from "../../../shared/tracker/jira/transport.ts";
 import type { Tracker } from "../../../../../../plugin/shared/tracker/port.ts";
 import type { Finding } from "./schema.ts";
+import { liveFieldOnlyCategories } from "./taxonomy-fit.ts";
 
 /**
  * How long one question to the tracker may take: longer than one request's
@@ -179,10 +180,66 @@ export async function poolScopeFindings(
   }
 }
 
-/** Store health and default selection, followed by the adapter's population counts. */
-export async function trackerFindings(tracker: Tracker): Promise<Finding[]> {
+/** Live-site verification of field-only taxonomy categories against the tracker. */
+export async function fieldOnlyTrackerFindings(
+  tracker: Tracker,
+  categories: ReadonlyArray<{ id: string; prefix: string; path?: string }>,
+): Promise<Finding[]> {
+  if (categories.length === 0 || tracker.fieldLabelProblems === undefined)
+    return [];
+  const check = tracker.fieldLabelProblems.bind(tracker);
+  let problems: ReadonlyMap<string, string>;
+  try {
+    problems = await within((signal) =>
+      check(
+        categories.map((c) => c.prefix),
+        signal,
+      ),
+    );
+  } catch (e) {
+    return [
+      {
+        id: "unchecked:taxonomy.field_only",
+        severity: "warning",
+        message: `whether field-only taxonomy categories have non-facet tracker fields behind them is unchecked: ${e instanceof Error ? e.message : String(e)}`,
+      },
+    ];
+  }
+  return categories.flatMap((c): Finding[] => {
+    const problem = problems.get(c.prefix);
+    if (problem === undefined) return [];
+    const where = c.path === undefined ? "" : ` in ${c.path}`;
+    return [
+      {
+        id: `derivation:taxonomy.field_only:${c.id}`,
+        severity: "error",
+        message: `category '${c.id}'${where} is 'field_only: true', but ${problem}; validate-labels --check-tracker refuses filings until 'field_only' is dropped or the mapping is fixed`,
+      },
+    ];
+  });
+}
+
+/** Store health, field-only taxonomy backing, and the adapter's population counts. */
+export async function trackerFindings(
+  tracker: Tracker,
+  context?: {
+    config: Record<string, unknown>;
+    root: string;
+    tracked: readonly string[];
+  },
+): Promise<Finding[]> {
   return [
     ...(await facetFindings(tracker)),
+    ...(context === undefined
+      ? []
+      : await fieldOnlyTrackerFindings(
+          tracker,
+          liveFieldOnlyCategories(
+            context.config,
+            context.root,
+            context.tracked,
+          ),
+        )),
     ...(await poolScopeFindings(tracker)),
   ];
 }

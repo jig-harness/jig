@@ -13,6 +13,22 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, posix } from "node:path";
 import { isMapping } from "../../../../../../plugin/shared/config-layers.ts";
+import { swallow } from "../../../../../../plugin/shared/errors.ts";
+import {
+  facetsOf,
+  parseTrackerConfig,
+  type TrackerConfig,
+} from "../../../../../../plugin/shared/tracker/config.ts";
+import {
+  type FacetEntries,
+  type Facets,
+  usable,
+} from "../../../../../../plugin/shared/tracker/facets/config.ts";
+import { fold } from "../../../../../../plugin/shared/tracker/facets/values.ts";
+import {
+  FACETS,
+  type Facet,
+} from "../../../../../../plugin/shared/tracker/port.ts";
 import { load } from "../../../../../../plugin/shared/yaml.ts";
 import {
   taxonomyAt,
@@ -52,8 +68,13 @@ interface Taxonomy {
   labels: Set<string>;
   /** The group labels alone: the only labels a size can be. */
   groupLabels: Set<string>;
-  /** The categories' prefixes, each with its open pattern; `null` = closed. */
-  categories: { prefix: string; open: RegExp | null }[];
+  /** The categories, each with its id, prefix, open pattern (`null` = closed), and whether it is field-only. */
+  categories: {
+    id: string;
+    prefix: string;
+    open: RegExp | null;
+    fieldOnly: boolean;
+  }[];
   hasGroups: boolean;
 }
 
@@ -130,7 +151,16 @@ function parseTaxonomy(root: string, path: string): Taxonomy {
   for (const category of categories) {
     const prefix = typeof category.prefix === "string" ? category.prefix : "";
     if (!prefix) unreadable("a category has no prefix");
-    prefixed.push({ prefix, open: openPattern(category.open, prefix) });
+    const id =
+      typeof category.id === "string" && category.id.trim() !== ""
+        ? category.id.trim()
+        : prefix;
+    prefixed.push({
+      id,
+      prefix,
+      open: openPattern(category.open, prefix),
+      fieldOnly: category.field_only === true,
+    });
     for (const id of ids(category.labels, "categories.labels"))
       labels.add(`${prefix}${id}`);
   }
@@ -351,6 +381,155 @@ function typeCopyFindings(
   ];
 }
 
+/** Whether a configured Jira `field_labels` field name keeps an issue facet offline. */
+function offlineFacetOfJiraField(
+  fieldName: string,
+  entries: FacetEntries,
+  facets: Facets | null,
+): Facet | null {
+  const key = fold(fieldName);
+  for (const f of FACETS) {
+    const entry = entries[f];
+    if (entry?.store === "field" && fold(entry.field ?? "") === key) return f;
+    const slot = facets?.[f];
+    if (
+      slot !== undefined &&
+      usable(slot) &&
+      slot.store === "field" &&
+      fold(slot.field ?? "") === key
+    )
+      return f;
+  }
+  const prioStore =
+    facets?.priority.store ?? entries.priority?.store ?? "native";
+  if (key === "priority" && prioStore === "native") return "priority";
+  const typeStore =
+    (facets !== null && usable(facets.type) ? facets.type.store : undefined) ??
+    entries.type?.store ??
+    "label";
+  if ((key === "issuetype" || key === "issue type") && typeStore === "native")
+    return "type";
+  return null;
+}
+
+/**
+ * Offline findings for `field_only: true` taxonomy categories: every one must
+ * have a non-facet tracker field mapped to its prefix, or `validate-labels
+ * --check-tracker` refuses every filing.
+ */
+function fieldOnlyFindings(
+  config: Record<string, unknown>,
+  taxonomy: Taxonomy,
+  root: string,
+  file: string,
+  path: string,
+): Finding[] {
+  const fieldOnly = taxonomy.categories.filter((c) => c.fieldOnly);
+  if (fieldOnly.length === 0) return [];
+  let tracker: TrackerConfig;
+  try {
+    tracker = parseTrackerConfig(config);
+  } catch (err) {
+    swallow(
+      err,
+      "tracker configuration errors are reported by skillValidation",
+    );
+    return [];
+  }
+  if (tracker.adapter !== "jira")
+    return fieldOnly.map((c) => ({
+      id: `taxonomy:field_only:${c.id}`,
+      severity: "warning",
+      message: `category '${c.id}' in ${path} is 'field_only: true', but the ${tracker.adapter} adapter has no tracker field read as labels behind '${c.prefix}', so validate-labels --check-tracker refuses filings; drop 'field_only'`,
+    }));
+  let facets: Facets | null = null;
+  try {
+    facets = facetsOf({ ...tracker, taxonomy: file }, root);
+  } catch (err) {
+    swallow(err, "facet configuration errors are reported by skillValidation");
+  }
+  const byPrefix = new Map<string, string>();
+  for (const [name, prefix] of Object.entries(tracker.jira.fieldLabels))
+    byPrefix.set(prefix, name);
+  return fieldOnly.flatMap((c): Finding[] => {
+    const fieldName = byPrefix.get(c.prefix);
+    if (fieldName === undefined)
+      return [
+        {
+          id: `taxonomy:field_only:${c.id}`,
+          severity: "warning",
+          message: `category '${c.id}' in ${path} is 'field_only: true', but issue_tracker.jira.field_labels maps no field to the prefix '${c.prefix}', so validate-labels --check-tracker refuses filings; map a non-facet field to '${c.prefix}' or drop 'field_only'`,
+        },
+      ];
+    const facet = offlineFacetOfJiraField(fieldName, tracker.facets, facets);
+    if (facet !== null)
+      return [
+        {
+          id: `taxonomy:field_only:${c.id}`,
+          severity: "warning",
+          message: `category '${c.id}' in ${path} is 'field_only: true', but issue_tracker.jira.field_labels.${fieldName} ('${c.prefix}') keeps the ${facet} facet, which the adapter writes itself, so validate-labels --check-tracker refuses filings; drop 'field_only' or map another field`,
+        },
+      ];
+    return [];
+  });
+}
+
+/** Locate the repository's label taxonomy file (`issue_tracker.taxonomy` or one discovered file). */
+function locateTaxonomy(
+  config: Record<string, unknown>,
+  root: string,
+  tracked: readonly string[],
+): { file: string; path: string } | { multiple: string[] } | null {
+  const configured = at(config, "issue_tracker.taxonomy");
+  if (typeof configured === "string" && configured.trim() !== "") {
+    if (!existsSync(taxonomyAt(root, configured))) return null;
+    // Read the file the file-issue skill reads; only its name in a finding is
+    // spelled with forward slashes. A backslash separates only on Windows,
+    // elsewhere it is part of a name, and normalizing the path that is read
+    // would turn a Windows network or extended-length path into another one.
+    const named =
+      process.platform === "win32"
+        ? configured.replaceAll("\\", "/")
+        : configured;
+    return { file: configured, path: posix.normalize(named) };
+  }
+  const found = probedFiles(tracked).filter((f) =>
+    TAXONOMY_NAMES.has(basename(f)),
+  );
+  const path = found[0];
+  if (path === undefined) return null;
+  if (found.length > 1) return { multiple: found };
+  return { file: path, path };
+}
+
+/**
+ * Field-only taxonomy categories that passed offline checks and still need
+ * live-site verification (e.g. a field name that aliases a facet field's id).
+ */
+export function liveFieldOnlyCategories(
+  config: Record<string, unknown>,
+  root: string,
+  tracked: readonly string[],
+): { id: string; prefix: string; path: string }[] {
+  const located = locateTaxonomy(config, root, tracked);
+  if (located === null || "multiple" in located) return [];
+  let taxonomy: Taxonomy;
+  try {
+    taxonomy = parseTaxonomy(root, located.file);
+  } catch (err) {
+    swallow(err, "unreadable taxonomy is reported by taxonomyFindings");
+    return [];
+  }
+  const flagged = new Set(
+    fieldOnlyFindings(config, taxonomy, root, located.file, located.path).map(
+      (f) => f.id,
+    ),
+  );
+  return taxonomy.categories
+    .filter((c) => c.fieldOnly && !flagged.has(`taxonomy:field_only:${c.id}`))
+    .map((c) => ({ id: c.id, prefix: c.prefix, path: located.path }));
+}
+
 /** Every finding about the configuration against the repository's label taxonomy. */
 export function taxonomyFindings(
   config: Record<string, unknown>,
@@ -369,33 +548,17 @@ function labelTaxonomyFindings(
   root: string,
   tracked: readonly string[],
 ): Finding[] {
-  const configured = at(config, "issue_tracker.taxonomy");
-  if (typeof configured === "string" && configured.trim() !== "") {
-    if (!existsSync(taxonomyAt(root, configured))) return [];
-    // Read the file the file-issue skill reads; only its name in a finding is
-    // spelled with forward slashes. A backslash separates only on Windows,
-    // elsewhere it is part of a name, and normalizing the path that is read
-    // would turn a Windows network or extended-length path into another one.
-    const named =
-      process.platform === "win32"
-        ? configured.replaceAll("\\", "/")
-        : configured;
-    return checkAgainst(config, root, configured, posix.normalize(named));
-  }
-  const found = probedFiles(tracked).filter((f) =>
-    TAXONOMY_NAMES.has(basename(f)),
-  );
-  const path = found[0];
-  if (path === undefined) return [];
-  if (found.length > 1)
+  const located = locateTaxonomy(config, root, tracked);
+  if (located === null) return [];
+  if ("multiple" in located)
     return [
       {
         id: "unchecked:label-taxonomy",
         severity: "info",
-        message: `more than one label taxonomy (${found.join(", ")}); the configured labels are unchecked`,
+        message: `more than one label taxonomy (${located.multiple.join(", ")}); the configured labels are unchecked`,
       },
     ];
-  return checkAgainst(config, root, path);
+  return checkAgainst(config, root, located.file, located.path);
 }
 
 /**
@@ -423,5 +586,6 @@ function checkAgainst(
   return [
     ...labelFindings(config, taxonomy, path),
     ...typeCopyFindings(config, taxonomy, path),
+    ...fieldOnlyFindings(config, taxonomy, root, file, path),
   ];
 }

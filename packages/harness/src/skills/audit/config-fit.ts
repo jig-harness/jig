@@ -1006,20 +1006,20 @@ async function forgeChecks(
  * the default adapter, which derives its repository from `root`'s `origin`.
  */
 async function trackerCheck(
-  file: string,
+  opts: { file: string; root: string },
   configured: boolean,
-  root: string,
+  tracked: readonly string[],
 ): Promise<Finding[]> {
   if (!configured) return [];
   let config: Config | undefined;
   try {
-    const text = readFileSync(file, "utf8");
-    config = layeredConfig(root, process.env, text).values;
+    const text = readFileSync(opts.file, "utf8");
+    config = layeredConfig(opts.root, process.env, text).values;
     const trackerConfig = parseTrackerConfig(config);
     if (!trackerProbeable(trackerConfig)) return [];
-    const tracker = openTracker(trackerConfig, root);
+    const tracker = openTracker(trackerConfig, opts.root);
     await reachTracker(tracker);
-    return await trackerFindings(tracker);
+    return await trackerFindings(tracker, { config, root: opts.root, tracked });
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
     return [
@@ -2202,7 +2202,7 @@ export async function configFit(opts: {
       ...(await forgeChecks(config, opts.root, report, state)),
     );
     report.findings.push(
-      ...(await trackerCheck(opts.file, report.configured, opts.root)),
+      ...(await trackerCheck(opts, report.configured, files)),
     );
   } else
     report.findings.push({
