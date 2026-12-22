@@ -94,10 +94,13 @@ CREATE TABLE study_tokens (
 );`,
   },
   {
+    // Older connections that are already open must also stop reading or
+    // restoring bundle bytes without the availability timestamp.
     additive: false,
     sql: `
-ALTER TABLE bundles ADD COLUMN content_first_at TEXT;
-UPDATE bundles
+ALTER TABLE bundles RENAME TO bundle_contents;
+ALTER TABLE bundle_contents ADD COLUMN content_first_at TEXT;
+UPDATE bundle_contents
 SET content_first_at = ${V2_CONTENT_FIRST_AT_SQL}
 WHERE content IS NOT NULL;`,
   },

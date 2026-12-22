@@ -52,7 +52,7 @@ export function clearExpired(
   const now = isoFromMs(asOfMs);
   const cleared = db
     .query(
-      "UPDATE bundles SET content = NULL, content_first_at = NULL, expired_at = ? WHERE content IS NOT NULL AND at <= ?",
+      "UPDATE bundle_contents SET content = NULL, content_first_at = NULL, expired_at = ? WHERE content IS NOT NULL AND at <= ?",
     )
     .run(now, cutoff).changes;
   const advanced = db

@@ -147,19 +147,19 @@ interface BundleRow {
 }
 
 /**
- * The SQL expression for when a bundle's current bytes count as live. A v3
- * database stores `content_first_at` (with NULL failing closed as expired). An
- * unmigrated v2 database opened through `openReader` or `openReadOnly` lacks
- * that column and applies the same conservative policy on read.
+ * Read availability from v3's table or apply the migration's conservative
+ * policy when a read-only connection still sees the v2 table.
  */
-function bundleAvailabilityExpr(db: Database): string {
-  const hasColumn =
+function bundleSource(db: Database) {
+  const migrated =
     db
       .query(
-        "SELECT 1 FROM pragma_table_info('bundles') WHERE name = 'content_first_at'",
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'bundle_contents'",
       )
       .get() !== null;
-  return hasColumn ? "content_first_at" : V2_CONTENT_FIRST_AT_SQL;
+  return migrated
+    ? { table: "bundle_contents", availability: "content_first_at" }
+    : { table: "bundles", availability: V2_CONTENT_FIRST_AT_SQL };
 }
 
 /**
@@ -172,13 +172,13 @@ function bundleAvailabilityExpr(db: Database): string {
 function bundleFacts(
   db: Database,
   asOf: string,
-  availabilityExpr: string,
+  { table, availability }: ReturnType<typeof bundleSource>,
 ): BundleFact[] {
   const facts: BundleFact[] = [];
   const rows = db
     .query(
-      `SELECT study, digest, content, (${availabilityExpr}) AS content_first_at
-       FROM bundles
+      `SELECT study, digest, content, (${availability}) AS content_first_at
+       FROM ${table}
        WHERE first_at <= ?
        ORDER BY study, digest`,
     )
@@ -203,15 +203,14 @@ function bundleText(
   study: string,
   digest: string,
   asOf: string,
-  availabilityExpr: string,
+  { table, availability }: ReturnType<typeof bundleSource>,
 ): string | null {
   const row = db
     .query(
-      `SELECT content FROM bundles
+      `SELECT content FROM ${table}
        WHERE study = ? AND digest = ?
          AND first_at <= ?
-         AND (${availabilityExpr}) IS NOT NULL
-         AND (${availabilityExpr}) <= ?`,
+         AND (${availability}) <= ?`,
     )
     .get(study, digest, asOf, asOf) as { content: string | null } | null;
   const content = row?.content ?? null;
@@ -221,7 +220,7 @@ function bundleText(
 /** Read every fact that had happened by `asOfMs`. */
 export function loadFacts(db: Database, asOfMs: number): Facts {
   const asOf = isoFromMs(asOfMs);
-  const availabilityExpr = bundleAvailabilityExpr(db);
+  const source = bundleSource(db);
   const meta = db
     .query("SELECT repository, revision FROM store_meta")
     .get() as {
@@ -267,8 +266,14 @@ export function loadFacts(db: Database, asOfMs: number): Facts {
     rechecks: eventsOf<RecheckRecord>(db, "recheck").filter((item) =>
       before(item.at),
     ),
-    bundles: bundleFacts(db, asOf, availabilityExpr),
+    bundles: bundleFacts(db, asOf, source),
     text: (study, digest) =>
-      bundleText(db, study, digest, asOf, availabilityExpr),
+      source.table === "bundle_contents"
+        ? bundleText(db, study, digest, asOf, source)
+        : db
+            .transaction(() =>
+              bundleText(db, study, digest, asOf, bundleSource(db)),
+            )
+            .deferred(),
   };
 }

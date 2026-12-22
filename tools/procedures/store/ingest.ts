@@ -152,7 +152,7 @@ function writeFreshBundle(
   damaged: boolean,
 ): true {
   if (damaged)
-    db.query("DELETE FROM bundles WHERE study = ? AND digest = ?").run(
+    db.query("DELETE FROM bundle_contents WHERE study = ? AND digest = ?").run(
       text.study,
       text.digest,
     );
@@ -161,7 +161,7 @@ function writeFreshBundle(
     held !== null && held.first_at < text.at ? held.first_at : text.at;
   const stale = isStaleAt(horizon, at);
   db.query(
-    `INSERT INTO bundles (study, digest, at, first_at, size, content, expired_at, content_first_at)
+    `INSERT INTO bundle_contents (study, digest, at, first_at, size, content, expired_at, content_first_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     text.study,
@@ -227,7 +227,7 @@ function updateHeldBundle(
   )
     return false;
   db.query(
-    `UPDATE bundles
+    `UPDATE bundle_contents
      SET at = ?, first_at = ?, content = ?, expired_at = ?, content_first_at = ?
      WHERE study = ? AND digest = ?`,
   ).run(
@@ -253,7 +253,7 @@ function updateHeldBundle(
 function keepText(db: Database, text: BundleText): boolean {
   const held = db
     .query(
-      "SELECT at, first_at, content, expired_at, content_first_at FROM bundles WHERE study = ? AND digest = ?",
+      "SELECT at, first_at, content, expired_at, content_first_at FROM bundle_contents WHERE study = ? AND digest = ?",
     )
     .get(text.study, text.digest) as HeldBundle | null;
   const horizon = db

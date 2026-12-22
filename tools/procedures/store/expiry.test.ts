@@ -176,7 +176,7 @@ describe("expired text recorded again later", () => {
     expect(store.expire(AS_OF, 0).ok).toBe(true);
     put(store, bundle(studyId, text, { at: "2027-01-05T00:00:00.000Z" }));
     const db = new Database(join(store.directory, "state.sqlite"));
-    db.run("UPDATE bundles SET content = 'altered'");
+    db.run("UPDATE bundle_contents SET content = 'altered'");
     db.close();
     // Even repairing with a pre-cutoff replay keeps the post-cutoff live instant.
     expect(
@@ -367,6 +367,37 @@ describe("v2 to v3 migration and mixed-version access", () => {
     closeDatabase(dbPath);
   });
 
+  it("fences a v2 connection that was already open when another connection migrated", () => {
+    const text = "expired bytes held by a v2 writer";
+    const { home, dbPath } = seedV2Store("2026-12-20T00:00:00.000Z", [
+      {
+        text,
+        firstAt: "2026-12-16T00:30:00.000Z",
+        at: "2026-12-16T00:30:00.000Z",
+        expired: true,
+      },
+    ]);
+    using legacy = new Database(dbPath);
+    const read = legacy.query("SELECT content FROM bundles");
+    const restore = legacy.query(
+      "UPDATE bundles SET content = ?, at = ?, expired_at = NULL",
+    );
+    expect(read.get()).toEqual({ content: null });
+
+    const migrated = openExample(home);
+    expect(() => restore.run(text, "2027-01-05T00:00:00.000Z")).toThrow(
+      "no such table: bundles",
+    );
+    expect(() => read.get()).toThrow("no such table: bundles");
+    expect(
+      bundleState(migrated, sha(text), "2027-01-05T00:00:00.000Z"),
+    ).toEqual({
+      state: "expired",
+      text: null,
+    });
+    migrated.close();
+  });
+
   it("reads an unmigrated v2 store through openReader without migrating it and applies the conservative policy", () => {
     const restoredText = "restored before v3 reader";
     const postCutoffText = "post-cutoff before v3 reader";
@@ -428,7 +459,7 @@ describe("v2 to v3 migration and mixed-version access", () => {
     const digest = sha(text);
     put(store, bundle(studyId, text, { at: "2026-12-16T00:30:00.000Z" }));
     const db = new Database(join(store.directory, "state.sqlite"));
-    db.run("UPDATE bundles SET content_first_at = NULL");
+    db.run("UPDATE bundle_contents SET content_first_at = NULL");
     db.close();
     expect(bundleState(store, digest, "2026-12-25T00:00:00.000Z")).toEqual({
       state: "expired",
