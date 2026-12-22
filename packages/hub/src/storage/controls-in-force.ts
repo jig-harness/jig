@@ -87,7 +87,7 @@ export function workHolds(
   return controlsAimedAt(tx, workId, nowMs)
     .slice(0, HOLDS_SHOWN)
     .map(({ request_id, action, actor, arguments: body, placed, until }) => ({
-      holdId: holdIdOf(request_id),
+      holdId: holdIdOf(request_id, actor),
       kind: action,
       placedBy: placedBy(actor, body),
       ...(placed === null ? {} : { placedAtMs: placed }),
@@ -110,7 +110,9 @@ export function liftHold(
   const lifted =
     holdId === undefined
       ? aimed[0]
-      : aimed.find(({ request_id }) => holdIdOf(request_id) === holdId);
+      : aimed.find(
+          ({ request_id, actor }) => holdIdOf(request_id, actor) === holdId,
+        );
   if (!lifted) return holdId === undefined ? undefined : refuse("hold-ended");
   // An administrator's control keeps its empty body. The empty prefix keeps
   // the JSON function's subtype out of the row capture.

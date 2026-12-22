@@ -21,6 +21,7 @@ import {
 import { createWorkRequests } from "../../packages/hub/src/core/viewer/work-requests.ts";
 import { initial } from "../design/hub-storage-recovery-fixture.ts";
 import { openFixture, send } from "./hub-viewer-fixture.ts";
+import { holdNamed } from "./hub-viewer-requests.ts";
 
 const now = 1_800_000_000_000;
 const team = "T0123456789";
@@ -241,7 +242,7 @@ test("a press gets the refusals of a viewer command and the same limits on its e
             workId: "work-7",
             expectedEvidenceRevision: 42,
             idempotencyKey: holdId,
-            holdId,
+            holdId: holdNamed(holdId),
           })
         ).status,
       ).toBe(200);

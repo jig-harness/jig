@@ -98,10 +98,17 @@ export function mergeReadyInboxId(
   return inboxSubjectId("merge-ready", `${pullId}:${ref}`);
 }
 
-/** The name a viewer reads and releases a hold or stop by: its request ID, or
- * a digest of one that an administrator wrote in another form. */
-export function holdIdOf(requestId: string): string {
-  if (requestId.length <= MAX_LENGTH && SUBJECT_ID.test(requestId))
+/** The name a viewer reads and releases a hold or stop by. The hold of a refused
+ * result keeps its request ID, which its Inbox item carries too. Any other gets
+ * a digest: a person or an administrator may have written its request ID, and
+ * that text is not for every viewer. The two forms never share a prefix. */
+export function holdIdOf(requestId: string, actor: string): string {
+  if (
+    actor === "hub" &&
+    requestId.startsWith("refused:") &&
+    requestId.length <= MAX_LENGTH &&
+    SUBJECT_ID.test(requestId)
+  )
     return requestId;
   const digest = createHash("sha256").update(requestId).digest("hex");
   return `hold:${digest.slice(0, 32)}`;

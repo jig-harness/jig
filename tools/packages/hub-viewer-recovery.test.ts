@@ -22,6 +22,7 @@ import {
   reserveLaunch,
 } from "../design/hub-storage-recovery-fixture.ts";
 import { openFixture, send } from "./hub-viewer-fixture.ts";
+import { holdNamed } from "./hub-viewer-requests.ts";
 
 type Fixture = Awaited<ReturnType<typeof openFixture>>;
 
@@ -526,7 +527,9 @@ test("a restore brings back a release of a person's and an administrator's contr
       .recordWorkControl({ ...adminHold("admin"), target: "work-7" });
     const stopped = await send(fetch, "stop", stop);
     expect(stopped.status).toBe(200);
-    for (const holdId of ["admin", stopped.body.payload.requestId]) {
+    for (const holdId of ["admin", stopped.body.payload.requestId].map(
+      holdNamed,
+    )) {
       const released = await send(fetch, "release", {
         workId: "work-7",
         expectedEvidenceRevision: 42,
