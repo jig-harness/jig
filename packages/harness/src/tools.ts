@@ -18,7 +18,6 @@ import {
   opencodeModelArg,
   opencodeUsage,
 } from "./opencode.ts";
-import type { OrderName } from "./protocol.ts";
 import { type Parsed, parseJson, whole, type Fields, fields } from "./shape.ts";
 
 /** What one model used, as the tool reported it. */
@@ -79,8 +78,6 @@ interface Tool {
   readonly managed: Managed;
   /** Whether the prompt is passed on standard input (default true) or as a CLI flag. */
   readonly promptOnStdin?: boolean | undefined;
-  /** The kinds of managed work the tool only reads for: no patch, no edit of the workspace. */
-  readonly readOnly?: readonly OrderName[] | undefined;
   readonly order: (launch: OrderLaunch) => readonly string[];
   /** A person's own run of a skill from the plugin at `pluginRoot`; absent when the tool cannot be held to that plugin. */
   readonly skill?: (launch: SkillLaunch) => readonly string[];
@@ -335,7 +332,6 @@ const TABLE = {
       settings: { AGY_CA_CERT: GATEWAY_CERTIFICATE },
     },
     promptOnStdin: false,
-    readOnly: ["review.respond"],
     // Its own terminal sandbox needs a namespace inside the isolation, which
     // allows none, so the isolation is the boundary, as for Codex.
     order: (launch) => [
@@ -406,10 +402,6 @@ export function isolatedTool(id: ToolId) {
   const { managed } = TOOLS[id];
   return managed.on === "isolation" ? managed : undefined;
 }
-
-/** Whether `tool` only reads for work of `kind`. */
-export const readsOnly = (tool: ToolId, kind: OrderName): boolean =>
-  TOOLS[tool].readOnly?.includes(kind) === true;
 
 /** A provider's model name when `claude-code` targets a custom `ANTHROPIC_BASE_URL`. */
 const CUSTOM_CLAUDE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;

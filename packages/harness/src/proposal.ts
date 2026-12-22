@@ -32,7 +32,7 @@ import {
   type RefusedHandIn,
 } from "./refused-handin.ts";
 import { now } from "./time.ts";
-import { type ModelUsage, readsOnly, TOOLS } from "./tools.ts";
+import { type ModelUsage, TOOLS } from "./tools.ts";
 import { startingCommit } from "./working-rules.ts";
 
 /** The tokens the tool reported, in the protocol's form. */
@@ -102,33 +102,6 @@ function endProblem(toolId: InstalledTool["id"], end: AgentEnd) {
     return refuse(
       "dependency-unavailable",
       `${toolId} ended with ${end.signal ?? `exit code ${end.code}`}`,
-    );
-  return undefined;
-}
-
-/** Reject patch artifacts or code-fix claims produced by a read-only tool. */
-function readOnlyArtifactProblem(
-  toolId: InstalledTool["id"],
-  kind: Order["kind"],
-  proposal: {
-    readonly artifacts: readonly { readonly kind: string }[];
-    readonly threadOutcomes?: readonly { readonly disposition: string }[];
-    readonly summaryOutcomes?: readonly { readonly disposition: string }[];
-  },
-) {
-  if (!readsOnly(toolId, kind)) return undefined;
-  if (proposal.artifacts.some((a) => a.kind === "patch"))
-    return refuse(
-      "effect-forbidden",
-      `read-only ${toolId} attempts may not propose code patches`,
-    );
-  const claimedFix =
-    proposal.threadOutcomes?.some((t) => t.disposition === "fixed") === true ||
-    proposal.summaryOutcomes?.some((s) => s.disposition === "fixed") === true;
-  if (claimedFix)
-    return refuse(
-      "effect-forbidden",
-      `read-only ${toolId} attempts may not claim fixed code dispositions`,
     );
   return undefined;
 }
@@ -229,12 +202,6 @@ export function proposalOf(
     );
   }
   const { proposal, made } = handIn.value;
-  const readOnly = readOnlyArtifactProblem(
-    prepared.tool.id,
-    order.kind,
-    proposal,
-  );
-  if (readOnly !== undefined) return readOnly;
   const commit = startingCommit(order);
   const patchProblem =
     gitCommonDir && commit

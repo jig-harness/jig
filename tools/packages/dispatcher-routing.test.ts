@@ -295,7 +295,7 @@ test("a runner's repositories and their stages are read from the configuration",
         kind: "antigravity",
         model: "gemini-4-neon-high",
         signIn: "/srv/jig/antigravity",
-        repositoryStages: { "acme/lib": ["repair"] },
+        repositoryStages: { "acme/lib": ["followup"] },
       }),
     ]),
   ).toThrow("repositoryStages");
@@ -310,7 +310,7 @@ test("a host whose runners all have weight 0 is refused, for it would take nothi
   ).toHaveLength(2);
 });
 
-test("Antigravity gets only the pickups and reviews that its harness takes", () => {
+test("Antigravity routes repair rounds only when configured", () => {
   const gemini = {
     kind: "antigravity",
     model: "gemini-4-neon-high",
@@ -329,9 +329,15 @@ test("Antigravity gets only the pickups and reviews that its harness takes", () 
     seats.take(undefined, { stage })?.runner().name;
   expect([on("pickup"), on("review")]).toEqual(["agy", "agy"]);
   expect([on("repair"), on("followup")]).toEqual(["claude", "claude"]);
-  expect(() =>
-    hostOf([written({ ...gemini, stages: ["pickup", "repair"] })]),
-  ).toThrow("stages");
+  const repairHost = hostOf([written({ ...gemini, stages: ["repair"] })]);
+  const repairSeats = openSeats(
+    repairHost,
+    () => true,
+    () => undefined,
+  );
+  expect(repairSeats.take(undefined, { stage: "repair" })?.runner().kind).toBe(
+    "antigravity",
+  );
 });
 
 test("why nobody takes the work fits in Work, what may pass first", () => {
