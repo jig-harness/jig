@@ -77,7 +77,7 @@ export interface PriorityOrder {
   readonly policyOf: (repo: string) => RankingPolicy;
   /** How those of all repositories go together. */
   readonly overall: RankingPolicy;
-  readonly placeOf: (issue: SourceItemRef, repo: string) => Place | undefined;
+  readonly placeOf: (issue: SourceItemRef, repo: string) => Place;
 }
 
 /** What each lane counts from. A lane that had nothing to start claims no
@@ -131,13 +131,6 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
   let turns: Turns | undefined;
   let withoutParent = new Set<string>();
 
-  function repositoryOf(issue: SourceItemRef) {
-    const repository = names
-      .find(({ partition }) => partition === issue.partition)
-      ?.find(issue.item);
-    return repository ? repoName(repository) : null;
-  }
-
   const recordsNow = () =>
     priorityRecords(
       storage.ownerPriorities(),
@@ -171,6 +164,7 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
     records: PriorityRecords,
     since: number,
     notedFrom = since,
+    classify = true,
   ): Charge[] {
     const past = storage.ownerWeights().map(({ fromMs, weights }) => ({
       fromMs,
@@ -181,10 +175,14 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
       past.findLast(({ fromMs }) => fromMs <= atMs)?.share ?? byDefault;
     return storage.issueStarts(since).map((start) => {
       const { workId, atMs, pending, ...issue } = start;
-      const repo = repositoryOf(issue);
-      const { lane, objectiveId = null } = repo
-        ? placeIssue(records, issue, repo, atMs >= notedFrom)
-        : { lane: "unallocated" as const };
+      const repository = names
+        .find(({ partition }) => partition === issue.partition)
+        ?.find(issue.item);
+      const repo = repository ? repoName(repository) : null;
+      const { lane, objectiveId = null } =
+        repo && classify
+          ? placeIssue(records, issue, repo, atMs >= notedFrom)
+          : { lane: "unallocated" as const };
       return {
         repo,
         claimId: workId,
@@ -220,7 +218,7 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
       const weekStartMs = weekStart(clock.wallMs());
       // Every start as the records and issues place it now, so what was read
       // late also corrects the debt the week opened with.
-      const all = enforce ? chargesOf(records, 0, weekStartMs) : [];
+      const all = chargesOf(records, 0, weekStartMs, enforce);
       const charges = all.filter(({ atMs }) => atMs >= weekStartMs);
       const { startN = {} } = turns?.week === weekStartMs ? turns : {};
       const common = {
@@ -230,12 +228,6 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
         epochs: { startN },
       };
       const repos = source.repositories.map(repoName);
-      const starts = enforce
-        ? all
-        : storage.issueStarts(0).map((start) => ({
-            repo: repositoryOf(start),
-            atMs: start.atMs,
-          }));
       return {
         policyOf: (repo) =>
           heldPolicy(
@@ -245,10 +237,9 @@ export function createPriorities({ storage, clock, source }: PriorityOptions) {
         overall: {
           ...common,
           objectives: allObjectives(records),
-          startsWaited: startsWaited(starts, repos),
+          startsWaited: startsWaited(all, repos),
         },
-        placeOf: (issue, repo) =>
-          enforce ? placeIssue(records, issue, repo) : undefined,
+        placeOf: (issue, repo) => placeIssue(records, issue, repo),
       };
     },
 

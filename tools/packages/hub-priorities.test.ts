@@ -406,6 +406,17 @@ test("an issue that is only offered keeps its lane in the count", async () => {
   expect((await hub.offered()).slice(-2)).toEqual([62, 57]);
 });
 
+test("a pending offer keeps its original start time after a restart", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  await hub.put(100, { labels: [] });
+  await hub.put(61, { parent: 100 });
+  expect(await hub.offered()).toEqual([61]);
+  const offeredAtMs = hub.scratch.clock.now();
+  hub.scratch.advance(1_000);
+  await hub.restart();
+  expect(hub.overall()?.week.charges).toMatchObject([{ atMs: offeredAtMs }]);
+});
+
 test("other weights leave alone what earlier starts earned the peripheral lane", async () => {
   await using hub = await openPriorities(file(REPOSITORY_RECORD));
   await hub.put(100, { labels: [] });

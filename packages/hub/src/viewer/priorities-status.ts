@@ -41,8 +41,7 @@ function statusOf(overview: PrioritiesOverview) {
     omitted ||= list.length > MAX_PRIORITY_LIST;
     return list.slice(0, MAX_PRIORITY_LIST);
   };
-  // Leave room for the reply envelope, counts and omission notice. Reserve
-  // space for problems and holds before listing objectives.
+  // Reserve space for the envelope, counts and omission notice.
   let remaining = MAX_PRIORITIES_STATUS_BYTES - 4_096;
   const fits = (value: unknown) => {
     const bytes = Buffer.byteLength(JSON.stringify(value)) + 1;
@@ -64,16 +63,13 @@ function statusOf(overview: PrioritiesOverview) {
       held: held.map(short),
     }))
     .filter(fits);
-  const shown = bounded(records).flatMap(({ objectives, scope, ...record }) => {
+  const shown = bounded(records).flatMap(({ objectives, ...record }) => {
     const header = {
       ...record,
-      scope: short(scope),
-      repositories: bounded(record.repositories).map((repo) =>
-        repo.slice(0, 256),
-      ),
-      objectives: [],
+      scope: short(record.scope),
+      repositories: bounded(record.repositories),
     };
-    if (!fits(header)) return [];
+    if (!fits({ ...header, objectives: [] })) return [];
     return [
       {
         ...header,
