@@ -77,6 +77,39 @@
 .inbox-stage.inbox-stage[data-stage="Recorded"] {
   color: var(--blue);
 }
+.inbox-stage.inbox-stage[data-stage="Acted"] {
+  color: var(--accent);
+}
+.inbox-stage.inbox-stage[data-stage="Ended"] {
+  color: var(--muted);
+}
+
+/* A question that the Hub passes on: the agent's words as they are. */
+.question-panel {
+  display: grid;
+  gap: 14px;
+}
+.question-panel :is(small, strong, li, p),
+.inbox-plain :is(li, p) {
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  white-space: pre-wrap;
+}
+.question-panel p,
+.question-panel h3 {
+  margin: 0;
+}
+.question-panel h3 {
+  font-size: 17px;
+}
+.question-steps ul {
+  margin: 6px 0 0;
+  padding-inline-start: 20px;
+  color: var(--muted);
+}
+.answer-option.answer-read {
+  cursor: auto;
+}
 
 @media (max-width: 760px) {
   .inbox-why {

@@ -3,6 +3,7 @@
 // shown as it came, so an older or newer Hub is still readable.
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { words } from "./dom.ts";
+import { asksHub, issueOf } from "./hub-question.ts";
 
 /** Each kind of item, told apart by its category, its ID and its summary. */
 type Kind =
@@ -175,19 +176,24 @@ export function titleOf(item: ViewerInboxItem): string {
     : item.summary;
 }
 
+const LABEL_MAX = 60;
+
 export function labelOf(item: ViewerInboxItem): string {
   const kind = kindOf(item);
-  return kind === "question"
-    ? words(item.decision?.framing.class ?? "Decision")
-    : texts[kind].label;
+  if (kind !== "question") return texts[kind].label;
+  const label = words(item.decision?.framing.class ?? "Decision");
+  // An agent may name the kind of its question as it likes.
+  return label.length > LABEL_MAX ? `${label.slice(0, LABEL_MAX)}…` : label;
 }
 
 /** What the item is called beside its label: its question's name, or the
  * number of its work. */
 export function refOf(item: ViewerInboxItem): string | undefined {
-  return item.category === "needs-decision"
-    ? item.decision?.key
-    : parts(item.summary)?.ref;
+  if (item.category !== "needs-decision") return parts(item.summary)?.ref;
+  // The Hub names a question after its attempt; a person knows the issue.
+  return item.decision && asksHub(item)
+    ? issueOf(item.decision)
+    : item.decision?.key;
 }
 
 export function whyOf(item: ViewerInboxItem): string | undefined {

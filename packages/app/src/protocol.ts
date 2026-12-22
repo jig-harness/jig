@@ -119,6 +119,7 @@ export type Mutation =
   | "merge.wish"
   | "merge.withdraw"
   | "work.publication.decide"
+  | "work.answer"
   | "work.retry"
   | "work.hold"
   | "work.release"
@@ -144,6 +145,7 @@ const limits: Record<
   "merge.withdraw": [5_000, 16_384],
   "work.publication.show": [2_000, 1_048_576],
   "work.publication.decide": [5_000, 16_384],
+  "work.answer": [5_000, 16_384],
   "work.dispatch": [10_000, 16_384],
   "host.capacity": [2_000, 1_048_576],
   "receipt.get": [2_000, 524_288],
@@ -327,6 +329,7 @@ export class ViewerProtocol {
       "x-jig-work-ran-on": "1",
       "x-jig-work-rounds": "1",
       "x-jig-shown-occurrence": "1",
+      "x-jig-hub-questions": "1",
       "x-jig-inbox-replaced": "1",
       "x-jig-work-run-facts": "1",
       "x-jig-merge-wait-reason": "1",

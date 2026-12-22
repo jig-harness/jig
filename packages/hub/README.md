@@ -1322,6 +1322,16 @@ kept. The list does not expire: remove a dispatcher whose isolation you no
 longer trust. A dispatcher and a dashboard of an earlier release neither send
 nor show questions.
 
+A person answers on the question's Inbox card, which says what each option does
+before it is sent. The Hub takes the answer once, and an answer to a question
+that ended is refused. To let agents ask, update the Hub and its front, then the
+dashboard, then the dispatcher and harness of each host. Only then add every
+active dispatcher to the list and restart the Hub. The same entry allows
+**Publish** from Relay, so there is no list for questions alone. To stop
+questions, take the list out and restart the Hub: agents are no longer told that
+they may ask, and a question that waits cannot be answered until the list is
+back. **Release** in Work frees such an issue without an answer.
+
 You can publish a result that changes protected paths from Work on a phone or
 computer. The paths appear above **Publish result that changes protected
 paths**. A result with too many files or too much title or body text still

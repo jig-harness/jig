@@ -10,13 +10,17 @@ import { age } from "./health-model.ts";
 import { icon } from "./icons.ts";
 import { prose, proseLine, revealProse } from "./prose.ts";
 import { recordLinks } from "./record-presentation.ts";
+import { asksHub, holdsWork } from "./hub-question.ts";
 import { labelOf, refOf, titleOf } from "./inbox-words.ts";
 import { type RepoIcons, repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
+import type { SentAnswer } from "./sent-answers.ts";
 
 export type Stage =
   | "Open"
   | "Answered"
+  | "Acted"
+  | "Ended"
   | "Recorded"
   | "Outcome unknown"
   | "Needs check"
@@ -69,7 +73,7 @@ export function stageOf({ category }: ViewerInboxItem): Stage {
 /** The name of an item, then its label; one word when they agree. */
 function nameOf(item: ViewerInboxItem, between: string): string {
   const ref = refOf(item);
-  const label = labelOf(item);
+  const label = revealProse(labelOf(item));
   return !ref || words(ref) === label
     ? label
     : `${revealProse(ref)}${between}${label}`;
@@ -178,6 +182,34 @@ export function originOf(
   ];
 }
 
+/** The same for a question that the Hub passes on: every word stands as the
+ * characters it is, and none of them is a link. */
+function plainEvidence(
+  item: ViewerInboxItem,
+  summary: HTMLElement,
+): HTMLElement {
+  const {
+    alreadyDone,
+    facts = [],
+    interplay = [],
+    sheet,
+  } = item.decision?.framing ?? {};
+  const lines = [
+    ...facts.map(({ text, source }) => `${text} (${source})`),
+    ...interplay.map(({ from, to, text }) => `${from} and ${to}: ${text}`),
+    ...(sheet ? [`Sheet: ${sheet}`] : []),
+  ];
+  return h(
+    "details",
+    "detail-fold inbox-evidence inbox-plain",
+    summary,
+    lines.length > 0 &&
+      h("ul", "", ...lines.map((text) => h("li", "", revealProse(text)))),
+    alreadyDone && h("p", "", `Done so far: ${revealProse(alreadyDone)}`),
+    h("p", "", "Asked ", timestamp(item.createdAtMs)),
+  );
+}
+
 /** What an agent gave as the facts behind its question. An action's evidence
  * stands with its control, so only its age is told here. */
 export function evidence(item: ViewerInboxItem): HTMLElement {
@@ -188,9 +220,10 @@ export function evidence(item: ViewerInboxItem): HTMLElement {
       "Waiting since ",
       timestamp(item.createdAtMs),
     );
-  const { alreadyDone, facts = [] } = item.decision?.framing ?? {};
   const summary = h("summary", "", "Evidence");
   summary.dataset.focus = "evidence";
+  if (asksHub(item)) return plainEvidence(item, summary);
+  const { alreadyDone, facts = [] } = item.decision?.framing ?? {};
   return h(
     "details",
     "detail-fold inbox-evidence",
@@ -252,12 +285,43 @@ export function optionField(
   );
 }
 
+/** What became of an answer that the Hub recorded. */
+export function answerReceipt(
+  { option, note, fate }: SentAnswer,
+  row: ViewerRowUpdate | undefined,
+): HTMLElement[] {
+  if (fate.state !== "recorded") return [];
+  const { attempt, recordedAtMs } = fate;
+  const next =
+    attempt !== undefined
+      ? h(
+          "p",
+          "good send-step",
+          icon("ready", 17),
+          `Acted · Attempt ${attempt} started after your answer`,
+        )
+      : h(
+          "p",
+          "muted",
+          holdsWork(option)
+            ? "The work stays on hold in your name until someone releases it in Work."
+            : "Waiting for the next attempt to start with your answer.",
+        );
+  return receipt(revealProse(option.name), recordedAtMs, row, [
+    ...(note
+      ? [h("p", "inbox-reported", `Your note: ${revealProse(note)}`)]
+      : []),
+    next,
+  ]);
+}
+
 /** What a person pressed here and that the Hub has recorded it, then what the
  * Hub reports about the work now. The record alone is no proof of an effect. */
 export function receipt(
   press: string,
   atMs: number,
   row: ViewerRowUpdate | undefined,
+  more: readonly HTMLElement[] = [],
 ): HTMLElement[] {
   return [
     h("h3", "", "Decision receipt"),
@@ -268,6 +332,7 @@ export function receipt(
       icon("ready", 17),
       h("span", "", "Recorded by the Hub · ", timestamp(atMs)),
     ),
+    ...more,
     row?.reason
       ? h(
           "div",
