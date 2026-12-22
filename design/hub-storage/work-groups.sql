@@ -6,7 +6,7 @@ CREATE INDEX open_work_groups ON source_item(repo,source_kind,workflow,p,item,ev
 ALTER TABLE source_item ADD COLUMN assignee_id TEXT;
 
 -- Older projections recover the ID from the trusted observation of their current assignee.
-CREATE INDEX work_legacy_assignee ON observation(p,json_extract(details,'$.observation.assigneeId'),binding,revision)
+CREATE INDEX work_legacy_assignee ON observation(p,CASE WHEN json_valid(details) THEN json_extract(details,'$.observation.assigneeId') END,binding,revision)
   WHERE source='tracker' AND event_id LIKE 'trusted:%';
 
 CREATE INDEX work_tracker_assignee ON source_item(p,assignee_id,repo);

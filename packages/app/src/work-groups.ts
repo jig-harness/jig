@@ -117,7 +117,7 @@ export function makeWorkGroups(
   const panel = h(
     "div",
     "work-choices",
-    h("div", "work-scope-line", note, selector),
+    h("div", "work-owner-choice", note, selector),
     root,
   );
   return {
