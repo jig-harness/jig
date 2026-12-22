@@ -149,6 +149,8 @@ export const LABEL = {
   levelsChanged: "Levels that changed",
   prior: "Before",
   now: "Now",
+  nowPriorCriteria: "Now (prior criteria)",
+  nowTodayCriteria: "Now (today's criteria)",
   declinedHead: "Declined recommendations",
   declinedStatus: {
     held: "held",

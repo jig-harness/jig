@@ -284,12 +284,24 @@ function levelLines(input: ReportInput, c: Comparison): string[] {
   if (trend) return trendLines(trend);
   const levels = levelChanges(c, input.modules);
   if (levels.length === 0) return [];
+  const split = levels.some((l) => l.differsToday);
   return [
     `### ${LABEL.levelsChanged}`,
     "",
-    `| ${LABEL.module} | ${LABEL.prior} | ${LABEL.now} |`,
-    "|--------|-------|-----|",
-    ...levels.map((l) => `| ${l.module} | ${l.prior} | ${l.current} |`),
+    ...(split
+      ? [
+          `| ${LABEL.module} | ${LABEL.prior} | ${LABEL.nowPriorCriteria} | ${LABEL.nowTodayCriteria} |`,
+          "|--------|-------|----------------------|------------------------|",
+          ...levels.map(
+            (l) =>
+              `| ${l.module} | ${l.prior} | ${l.current} | ${l.currentCatalog} |`,
+          ),
+        ]
+      : [
+          `| ${LABEL.module} | ${LABEL.prior} | ${LABEL.now} |`,
+          "|--------|-------|-----|",
+          ...levels.map((l) => `| ${l.module} | ${l.prior} | ${l.current} |`),
+        ]),
     "",
   ];
 }
