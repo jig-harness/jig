@@ -179,8 +179,9 @@ export async function runHost(
   async function settle(
     held: Exclude<Held, { phase: "claiming" }>,
   ): Promise<ReleaseReason | undefined> {
-    if (held.phase !== "ending") await giveBack(held);
     const refused = held.phase === "launched" ? held.refused : undefined;
+    if (refused) runners.learnSaved(refused);
+    if (held.phase !== "ending") await giveBack(held);
     if (!refused) return reasonOf(held);
     const isTold =
       !isBudgetRefusal(refused) &&
