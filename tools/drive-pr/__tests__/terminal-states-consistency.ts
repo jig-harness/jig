@@ -47,7 +47,21 @@
  *     only a source seam.
  */
 
-import { driverSourceFiles } from "./terminal-state-source-files.ts";
+import {
+  type BareLiteralExit,
+  checkBareLiteralFiles,
+  DRIVE_STATUS_BARE_LITERAL_HINTS,
+  DRIVER_BARE_LITERAL_HINTS,
+  FAIL_MODULE_SPECIFIER,
+  isFailImportBinding,
+  LEASE_BARE_LITERAL_HINTS,
+  reportBareLiteralExits,
+} from "./terminal-state-bare-literals.ts";
+import {
+  driverSourceFiles,
+  leaseSourceFiles,
+} from "./terminal-state-source-files.ts";
+export type { BareLiteralExit };
 import {
   CORPUS_FILES,
   type CorpusFile,
@@ -882,33 +896,6 @@ const OUT_OF_BAND_BARE_LITERAL_EXIT_CODES = buildReservedExitCodes(
   OUT_OF_BAND_EXIT_NAMES.map(({ stateName }) => outOfBandExitCode(stateName)),
 );
 
-export interface BareLiteralExit {
-  readonly line: number;
-  readonly value: number;
-  /** Which of the three code-bound shapes this occurrence is: `return` for a
-   * bare-literal return, `comparison` for a bare literal compared against
-   * a `.code` property (`bump.code === 11`), `call` for a bare literal passed
-   * to `emit(...)`. All three bypass the named constant identically — a
-   * scan that only caught `return` would miss a comparison or `emit` call
-   * reverted to a bare literal while the function's own final `return` still
-   * read the real constant. */
-  readonly kind: "return" | "comparison" | "call";
-}
-
-/** Renders a `BareLiteralExit` back to the shape it was found in, for error
- * output — a `comparison`/`call` occurrence is not itself a `return`, and
- * reporting it as one would misdirect a reader at the wrong line's syntax. */
-function describeBareLiteralExit({ value, kind }: BareLiteralExit): string {
-  switch (kind) {
-    case "return":
-      return `return ${value};`;
-    case "comparison":
-      return `.code === ${value}`;
-    case "call":
-      return `emit(${value})`;
-  }
-}
-
 /**
  * Unwraps every transparent wrapper around a numeric literal so `(6)` / `6 as
  * number` / `6 satisfies number` / `6!` / `+6` — and any nesting of these —
@@ -1239,9 +1226,8 @@ function matchesReporterSignature(
  * than silently disabling this scan. What survives the pin is an ADDED
  * second, delegated reporter carrying a hand-written literal beside the
  * intact real one — an execution-classification residual ("is this call a
- * reporter dispatch" is not a syntactic property), the same class as the
- * `fail(11, ...)` sites this file's own header already carves out (see top
- * of file) — closable only by a scope decision, which this is.
+ * reporter dispatch" is not a syntactic property) — closable only by a scope
+ * decision, which this is.
  */
 function resolvesToLocalReporter(
   expr: ts.Expression,
@@ -1435,6 +1421,7 @@ export async function findBareLiteralExits(
   sourceText: string,
   fileName = "drive.ts",
   exitCodes: ReadonlySet<number> = BARE_LITERAL_EXIT_CODES,
+  failModuleSpecifier?: string,
 ): Promise<BareLiteralExit[]> {
   const { checker, sourceFile } = await createSingleFileProgram(
     fileName,
@@ -1480,14 +1467,30 @@ export async function findBareLiteralExits(
           record(literalSide, literal, "comparison");
         }
       }
-    } else if (
-      ts.isCallExpression(node) &&
-      resolvesToLocalReporter(node.expression, checker, sourceFile)
-    ) {
-      for (const arg of node.arguments) {
-        const literal = resolveLiteral(arg, checker);
-        if (literal !== undefined && exitCodes.has(Number(literal.text))) {
-          record(arg, literal, "call");
+    } else if (ts.isCallExpression(node)) {
+      if (resolvesToLocalReporter(node.expression, checker, sourceFile)) {
+        for (const arg of node.arguments) {
+          const literal = resolveLiteral(arg, checker);
+          if (literal !== undefined && exitCodes.has(Number(literal.text))) {
+            record(arg, literal, "call");
+          }
+        }
+      } else if (
+        failModuleSpecifier !== undefined &&
+        node.arguments[0] !== undefined
+      ) {
+        const callee = unwrapTransparentExpression(node.expression);
+        if (
+          ts.isIdentifier(callee) &&
+          isFailImportBinding(
+            resolveIdentifierImportBinding(callee, checker),
+            failModuleSpecifier,
+          )
+        ) {
+          const literal = resolveLiteral(node.arguments[0], checker);
+          if (literal !== undefined && exitCodes.has(Number(literal.text))) {
+            record(node.arguments[0], literal, "fail");
+          }
         }
       }
     }
@@ -3730,32 +3733,14 @@ async function checkDriverBindings(): Promise<
     process.env.DRIVE_PR_TERMINAL_STATES_TEST_DRIVE_TS_SOURCE === undefined
       ? driverSourceFiles(SCRIPTS_ROOT)
       : [sourcePath];
-  const bareLiterals: Array<BareLiteralExit & { path: string }> = [];
-  for (const path of driverSources) {
-    const exits = await findBareLiteralExits(readFileSync(path, "utf8"), path);
-    bareLiterals.push(...exits.map((exit) => ({ ...exit, path })));
-  }
-  if (bareLiterals.length > 0) {
-    console.error(
-      `${relative(REPO_ROOT, sourcePath)} uses a bare exit-code literal instead of`,
-    );
-    console.error("its named TERMINAL_STATES-derived constant:\n");
-    for (const exit of bareLiterals) {
-      console.error(
-        `  ${relative(REPO_ROOT, exit.path)}:${exit.line}  ${describeBareLiteralExit(exit)}`,
-      );
-    }
-    console.error(
-      "\nUse the matching exported constant instead (MAX_ROUNDS_EXIT / ",
-    );
-    console.error(
-      "SINGLE_INSTANCE_LOCK_EXIT / WORKTREE_UNCLEAN_EXIT / STALLED_EXIT /",
-    );
-    console.error("PASS_DEADLINE_EXIT / QUOTA_PARKED_EXIT) — see");
-    console.error("skills/drive-pr/lib/status/terminal-states.ts for why this");
-    console.error("binding exists.");
-    return 1;
-  }
+  const driverClean = await checkBareLiteralFiles(
+    driverSources,
+    REPO_ROOT,
+    relative(REPO_ROOT, sourcePath),
+    DRIVER_BARE_LITERAL_HINTS,
+    (source, path) => findBareLiteralExits(source, path),
+  );
+  if (!driverClean) return 1;
 
   return bindings;
 }
@@ -3832,6 +3817,25 @@ async function checkLeaseBindings(): Promise<
     return 1;
   }
 
+  const leaseSources =
+    process.env.DRIVE_PR_TERMINAL_STATES_TEST_LEASE_TS_SOURCE === undefined
+      ? leaseSourceFiles(SCRIPTS_ROOT)
+      : [leaseSourcePath];
+  const leaseClean = await checkBareLiteralFiles(
+    leaseSources,
+    REPO_ROOT,
+    relative(REPO_ROOT, leaseSourcePath),
+    LEASE_BARE_LITERAL_HINTS,
+    (source, path) =>
+      findBareLiteralExits(
+        source,
+        path,
+        OUT_OF_BAND_BARE_LITERAL_EXIT_CODES,
+        FAIL_MODULE_SPECIFIER,
+      ),
+  );
+  if (!leaseClean) return 1;
+
   return leaseBindings;
 }
 
@@ -3849,23 +3853,17 @@ export async function checkDriveStatusBindings(
     driveStatusSourcePath,
     OUT_OF_BAND_BARE_LITERAL_EXIT_CODES,
   );
-  if (driveStatusBareLiterals.length > 0) {
-    reportError(
-      `${relative(REPO_ROOT, driveStatusSourcePath)} uses a bare exit-code literal`,
-    );
-    reportError("instead of its named TERMINAL_STATES-derived constant:\n");
-    for (const exit of driveStatusBareLiterals) {
-      reportError(
-        `  ${relative(REPO_ROOT, driveStatusSourcePath)}:${exit.line}  ${describeBareLiteralExit(exit)}`,
-      );
-    }
-    reportError(
-      "\nUse the matching exported constant instead (SESSION_LEASE_HELD_EXIT /",
-    );
-    reportError("DRIVE_HELD_ELSEWHERE_EXIT) — see skills/drive-pr/lib/");
-    reportError("state/lease.ts for why this binding exists.");
-    return 1;
-  }
+  const statusClean = reportBareLiteralExits(
+    driveStatusBareLiterals.map((exit) => ({
+      ...exit,
+      path: driveStatusSourcePath,
+    })),
+    REPO_ROOT,
+    relative(REPO_ROOT, driveStatusSourcePath),
+    DRIVE_STATUS_BARE_LITERAL_HINTS,
+    reportError,
+  );
+  if (!statusClean) return 1;
 
   // ── drive-status.ts's own outOfBand NAME pairing check — the gap
   // `outOfBand` alone leaves: a call site can still name

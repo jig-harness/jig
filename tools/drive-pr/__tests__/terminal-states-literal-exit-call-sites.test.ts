@@ -16,7 +16,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
 
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
+import { FAIL_MODULE_SPECIFIER } from "./terminal-state-bare-literals.ts";
 import {
   closeTypeScriptService,
   driveStatusTsSourcePath,
@@ -609,5 +611,130 @@ describe("findOutOfBandNamePairingMismatches — outOfBand call sites picking th
           m.actualStateName === "SESSION_LEASE_HELD",
       ),
     ).toBe(true);
+  });
+});
+
+describe("findBareLiteralExits — fail(<literal>, ...) calls in lease modules", () => {
+  const FAIL_IMPORT = `import { fail } from "${FAIL_MODULE_SPECIFIER}";`;
+  const EXIT_CODES = new Set([11, 13]);
+  const LEASE_DIR = resolve(
+    import.meta.dir,
+    "../../../packages/harness/src/skills/drive-pr/lib/state",
+  );
+
+  test('catches direct, wrapped, and aliased fail(11/13, ...) calls with kind "fail"', async () => {
+    const source = [
+      FAIL_IMPORT,
+      "function refuse(): never {",
+      '  fail(11, "held");',
+      '  fail((13 as number), "elsewhere");',
+      "  const code = 11;",
+      '  fail(code, "aliased code");',
+      '  return fail(11, "returned");',
+      "}",
+    ].join("\n");
+    expect(
+      await findBareLiteralExits(
+        source,
+        "lease-admission.ts",
+        EXIT_CODES,
+        FAIL_MODULE_SPECIFIER,
+      ),
+    ).toEqual([
+      { line: 3, value: 11, kind: "fail" },
+      { line: 4, value: 13, kind: "fail" },
+      { line: 6, value: 11, kind: "fail" },
+      { line: 7, value: 11, kind: "fail" },
+    ]);
+  });
+
+  test("catches renamed fail imports and const aliases of fail", async () => {
+    const source = [
+      `import { fail as stop } from "${FAIL_MODULE_SPECIFIER}";`,
+      "const halt = stop;",
+      'stop(11, "renamed");',
+      'halt(13, "aliased");',
+    ].join("\n");
+    expect(
+      await findBareLiteralExits(
+        source,
+        "lease-fence.ts",
+        EXIT_CODES,
+        FAIL_MODULE_SPECIFIER,
+      ),
+    ).toEqual([
+      { line: 3, value: 11, kind: "fail" },
+      { line: 4, value: 13, kind: "fail" },
+    ]);
+  });
+
+  test("does not scan fail calls unless a fail module specifier is given", async () => {
+    const source = [FAIL_IMPORT, 'fail(11, "held");'].join("\n");
+    expect(
+      await findBareLiteralExits(source, "driver-file.ts", EXIT_CODES),
+    ).toEqual([]);
+  });
+
+  test("ignores named constants, other exit codes, non-first arguments, and decoy fail imports", async () => {
+    const source = [
+      FAIL_IMPORT,
+      'import { SESSION_LEASE_HELD_EXIT } from "./lease-model.ts";',
+      'fail(SESSION_LEASE_HELD_EXIT, "clean");',
+      'fail(2, "usage");',
+      "fail(SESSION_LEASE_HELD_EXIT, 11 as unknown as string);",
+    ].join("\n");
+    expect(
+      await findBareLiteralExits(
+        source,
+        "lease-tree.ts",
+        EXIT_CODES,
+        FAIL_MODULE_SPECIFIER,
+      ),
+    ).toEqual([]);
+
+    const decoy = [
+      'import { fail } from "./other-cli.ts";',
+      'fail(11, "decoy");',
+    ].join("\n");
+    expect(
+      await findBareLiteralExits(
+        decoy,
+        "lease-tree.ts",
+        EXIT_CODES,
+        FAIL_MODULE_SPECIFIER,
+      ),
+    ).toEqual([]);
+  });
+
+  test("real lease modules pass and reintroducing fail(11, ...) in each is caught", async () => {
+    for (const file of [
+      "lease-admission.ts",
+      "lease-fence.ts",
+      "lease-tree.ts",
+    ]) {
+      const path = resolve(LEASE_DIR, file);
+      const source = readFileSync(path, "utf8");
+      expect(
+        await findBareLiteralExits(
+          source,
+          path,
+          EXIT_CODES,
+          FAIL_MODULE_SPECIFIER,
+        ),
+      ).toEqual([]);
+      expect(source).toContain("fail(\n");
+      const mutated = source.replace(
+        /fail\(\s*SESSION_LEASE_HELD_EXIT,/,
+        "fail(\n    11,",
+      );
+      expect(mutated).not.toBe(source);
+      const found = await findBareLiteralExits(
+        mutated,
+        path,
+        EXIT_CODES,
+        FAIL_MODULE_SPECIFIER,
+      );
+      expect(found.some((e) => e.kind === "fail" && e.value === 11)).toBe(true);
+    }
   });
 });

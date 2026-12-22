@@ -12,3 +12,12 @@ export function driverSourceFiles(scriptsDir: string): string[] {
       .map((path) => join(directory, path)),
   ];
 }
+
+/** Discover lease modules instead of keeping a list that can silently omit an extraction. */
+export function leaseSourceFiles(scriptsDir: string): string[] {
+  const directory = join(scriptsDir, "lib", "state");
+  return readdirSync(directory, { encoding: "utf8" })
+    .filter((path) => path === "lease.ts" || /^lease-.+\.ts$/.test(path))
+    .sort()
+    .map((path) => join(directory, path));
+}
