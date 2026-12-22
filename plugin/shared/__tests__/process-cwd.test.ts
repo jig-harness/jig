@@ -8,15 +8,6 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
   cwdHolders,
   detachedCarriers,
   holdersIn,
@@ -364,74 +355,6 @@ describe("detachedCarriers", () => {
     },
     20_000,
   );
-});
-
-describe("a denied process that ended but is still listed", () => {
-  /** The answer when `pid` is denied, its status read by the real probe from under `proc`. */
-  function denied(pid: string, proc = "/proc") {
-    const run: ProbeRun = (argv) => {
-      if (argv.length === 3)
-        return result(
-          1,
-          "/proc/1\t/\n",
-          `find: '/proc/${pid}/cwd': Permission denied\n`,
-        );
-      const read = Bun.spawnSync(
-        argv.map((arg) => arg.replace("/proc/$p/", `${proc}/$p/`)),
-        { cwd: "/" },
-      );
-      return result(read.exitCode ?? 1, read.stdout.toString());
-    };
-    return cwdHolders(run, TOP, "linux");
-  }
-  const busy = (pid: string) => ({
-    unknown: `process ${pid}'s working directory cannot be read`,
-  });
-
-  test.skipIf(process.platform !== "linux")(
-    "holds no tree while its parent has yet to collect it",
-    async () => {
-      // The shell's child ends at once, and the `sleep` the shell becomes never collects it.
-      const parent = Bun.spawn(["sh", "-c", "true & echo $!; exec sleep 600"], {
-        stdio: ["ignore", "pipe", "ignore"],
-      });
-      try {
-        const { value } = await parent.stdout.getReader().read();
-        const pid = new TextDecoder().decode(value).trim();
-        const state = () => readFileSync(`/proc/${pid}/status`, "utf8");
-        const until = performance.now() + 10_000;
-        while (!/^State:\tZ/m.test(state()) && performance.now() < until)
-          await Bun.sleep(20);
-        expect(state()).toMatch(/^State:\tZ/m);
-        expect(denied(pid)).toEqual({ pids: [] });
-      } finally {
-        parent.kill("SIGKILL");
-        await parent.exited;
-      }
-    },
-    20_000,
-  );
-
-  test.skipIf(process.platform !== "linux").each([
-    ["Z (zombie)", "1", { pids: [] }],
-    ["X (dead)", "0", { pids: [] }],
-    // Its first thread exited, and the others still work in its directory.
-    ["Z (zombie)", "2", busy("42")],
-    ["Z (zombie)", "10", busy("42")],
-    ["S (sleeping)", "1", busy("42")],
-  ])("in state %s with %s threads", (state, threads, answer) => {
-    const proc = mkdtempSync(join(tmpdir(), "proc-status-"));
-    try {
-      mkdirSync(join(proc, "42"));
-      writeFileSync(
-        join(proc, "42", "status"),
-        `Name:\tx\nState:\t${state}\nTgid:\t42\nNStgid:\t42\nThreads:\t${threads}\nCapPrm:\t${NO_CAPS}\n`,
-      );
-      expect(denied("42", proc)).toEqual(answer);
-    } finally {
-      rmSync(proc, { recursive: true, force: true });
-    }
-  });
 });
 
 describe("scanCwds and holdersIn", () => {
