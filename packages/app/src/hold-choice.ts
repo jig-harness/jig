@@ -10,7 +10,7 @@ export interface NamedHold {
 }
 
 const placers: Record<Hold["placedBy"], string> = {
-  hub: "the Hub’s",
+  hub: "Jig’s",
   administrator: "an administrator’s",
   viewer: "a person’s",
 };
@@ -44,7 +44,7 @@ export function namedHolds(holds: readonly Hold[]): readonly NamedHold[] {
 /** Why nothing here can be released on an older Hub, which names no holds: a
  * Release that names none could lift another person's. */
 export const UNNAMED_HOLDS =
-  "This Hub does not say which holds or stops are in force, so none can be released from here. Update the Hub first.";
+  "Jig does not say which holds or stops are in force, so none can be released from here. Ask whoever runs the hub to update it first.";
 
 /** The field that names the hold to release. It never picks one by itself, so
  * a hold that ends while the form is open is not replaced by another. */

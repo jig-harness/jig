@@ -257,7 +257,7 @@ test("WorkRoundsSection names withheld rounds and degrades cleanly on older Hubs
     section.update(state, "pull:github.com:123:8");
     await until(() =>
       (section.root.textContent ?? "").includes(
-        "The Hub does not report per-round review history yet.",
+        "Jig does not report per-round review history yet.",
       ),
     );
     expect(section.root.querySelector("svg.wr-svg")).toBeNull();

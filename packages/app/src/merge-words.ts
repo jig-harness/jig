@@ -24,7 +24,7 @@ export const waits = {
 
 export const unavailable = {
   "not-permitted": "Merging needs permission. Ask the owner for access.",
-  "no-merge-identity": "This Hub is not set up to merge. Merge on GitHub.",
+  "no-merge-identity": "Jig is not set up to merge here. Merge on GitHub.",
   held: "A person must lift the hold before this can merge.",
   "failed-check": "Fix these problems, then check the next commit.",
   "needs-computer": "Use a computer to merge.",
@@ -65,13 +65,13 @@ export const ends = {
   "forge-refused":
     "GitHub refused the merge. Open the pull request to see what is in the way.",
   "hub-restored":
-    "The Hub was restored from a backup. Review it again if you still want to merge.",
+    "Jig was restored from a backup. Review it again if you still want to merge.",
 } satisfies Record<NonNullable<MergeWish["endReason"]>, string>;
 
 export const stages = {
-  waiting: "In line",
+  waiting: "Queued",
   checking: "Checking",
-  sending: "In line",
+  sending: "Queued",
   verifying: "Checking GitHub",
   "needs-person": "Needs a person",
   merged: "Merged",
@@ -81,10 +81,10 @@ export const stages = {
 export const changedConfirmation =
   "This request changed. Close this window and review it again.";
 
-const tryAgain = "The Hub could not take this. Nothing merged. Try again.";
+const tryAgain = "Jig could not take this. Nothing merged. Try again.";
 const noAccess =
   "You can no longer merge here. Nothing merged. Ask the owner for access.";
-const busy = "The Hub is busy. Nothing merged. Try again soon.";
+const busy = "Jig is busy. Nothing merged. Try again soon.";
 
 const refusals: Readonly<Record<string, string>> = {
   "stale-revision": changedConfirmation,
@@ -105,11 +105,11 @@ const refusals: Readonly<Record<string, string>> = {
   "rate-limited": busy,
   "hub-busy": busy,
   "recovery-paused":
-    "The Hub is recovering. Wait for it to reconnect before checking this request.",
+    "Jig is recovering. Wait for it to reconnect before checking this request.",
   "internal-defect":
-    "The Hub could not confirm what happened. Check the request here before trying again.",
+    "Jig could not confirm what happened. Check the request here before trying again.",
   "deadline-passed":
-    "The Hub could not confirm what happened. Check the request here before trying again.",
+    "Jig could not confirm what happened. Check the request here before trying again.",
   "invalid-request": tryAgain,
   "key-reused": tryAgain,
 };
@@ -124,32 +124,32 @@ export function refusalText(code: string): string {
  * can do. The publisher names each with a wait code. */
 const hostWaits: Readonly<Record<string, string>> = {
   "github-unread":
-    "The host could not read this pull request on GitHub. It tries again.",
+    "The machine could not read this pull request on GitHub. It tries again.",
   "permission-unread":
     "GitHub did not confirm that the requester may merge here. Check their access on GitHub.",
   "rules-unread":
-    "The host could not read the branch rules on GitHub. Check what its merge sign-in may read.",
+    "The machine could not read the branch rules on GitHub. Check what its merge sign-in may read.",
   "not-open": "GitHub shows this pull request as closed. Open it on GitHub.",
   draft: "GitHub shows this as a draft. Mark it ready on GitHub.",
   conflict: "GitHub reports a merge conflict. Fix it on the branch.",
   "github-computing":
-    "GitHub is still working out whether this can merge. The host tries again.",
+    "GitHub is still working out whether this can merge. The machine tries again.",
   "rules-blocked":
     "A branch rule on GitHub is not met yet: a review, a check or an update from the base. Open the pull request on GitHub to see which.",
   moved:
-    "GitHub shows a newer commit or base than the Hub. Waiting for fresh facts from GitHub.",
+    "GitHub shows a newer commit or base than Jig. Waiting for fresh facts from GitHub.",
   "threads-open": "A review thread is still open on GitHub. Resolve it there.",
   "hold-label": "A hold label is on the pull request. Remove it to merge.",
   "method-unreadable":
     "The merge method in .config/jig.yaml on the base branch can’t be read. Fix `pull_requests.merge.method`.",
   "methods-unknown":
-    "GitHub did not say which merge methods this repository allows. The host tries again.",
+    "GitHub did not say which merge methods this repository allows. The machine tries again.",
   "method-not-allowed":
     "The repository or a branch rule doesn’t allow the merge method in .config/jig.yaml. Change one of them.",
   "no-method":
     "Neither a merge commit nor a squash is allowed here, by the repository’s settings or by a branch rule on GitHub. Allow one of them.",
   "issue-unread":
-    "The host could not read the issues that this merge would close. Check that its publisher sign-in may read issues.",
+    "The machine could not read the issues that this merge would close. Check that its publisher sign-in may read issues.",
   "operator-steps":
     "Merging would close an issue that may still owe a step outside the code. Say `Refs` in place of `Closes` for it in the pull request and its commits, or finish the step.",
 };
@@ -160,5 +160,5 @@ export function hostWaitText({
 }: NonNullable<MergeWish["waitReason"]>): string {
   return Object.hasOwn(hostWaits, reason)
     ? (hostWaits[reason] ?? "")
-    : `The host ${host} holds this back for a reason this page doesn’t know (${reason}). Ask the host’s owner.`;
+    : `The machine ${host} holds this back for a reason this page doesn’t know (${reason}). Ask the machine’s owner.`;
 }

@@ -54,7 +54,9 @@ export const readsFleet = ({ capabilities }: ViewerAccess) =>
 
 function displayName(hostId: string, label: string) {
   const name = cleanHostName(label);
-  return name && !isAddressHostName(name) ? name : `Host ${hostId.slice(0, 8)}`;
+  return name && !isAddressHostName(name)
+    ? name
+    : `Machine ${hostId.slice(0, 8)}`;
 }
 
 /** A dispatcher may report only what changed. Its feed requests show that it is
@@ -289,7 +291,7 @@ export function createHostCapacity({
       )
         return refuse(
           "cursor-invalid",
-          "No such host page belongs to this viewer.",
+          "No such machine page belongs to this viewer.",
         );
       if (saved && !sameGrant(saved.owner, owner))
         return refuse(

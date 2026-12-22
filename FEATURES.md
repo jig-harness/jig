@@ -4,7 +4,7 @@ The [modules](modules/README.md) state Jig's practices as rules that name no
 tool. This page is the other view: what a team can run, install or copy from
 Jig, and the practice each one carries out. The
 [skills and commands](plugin/README.md) come from one plugin, installed once
-per machine. The [quality gates](GLOSSARY.md) (checks a change must pass),
+per machine user. The [quality gates](GLOSSARY.md) (checks a change must pass),
 templates and reference tools ship with their modules. A team's own values,
 such as its gate command, reviewers and issue-tracker labels, live in one
 [configuration](plugin/CONFIGURATION.md) file the skills read when they run.
@@ -303,7 +303,7 @@ environment, is supported the same way. The
 [Orca workspace tool](tools/orca/README.md) opens an issue's branch as an
 Orca worktree, on this machine or on a paired Orca server. It names the
 worktree as the repository names its branches, runs the create hook and
-starts the agent, once. On a machine with the plugin installed, a workspace
+starts the agent, once. Once a machine user installs the plugin, a workspace
 needs no setup of its own. That holds in Herdr, Orca, Conductor or any tool
 that creates worktrees and starts sessions with the user's agent
 configuration. A remote machine, a container or an isolated configuration

@@ -36,7 +36,7 @@ function setCurrent(node: HTMLAnchorElement, current: boolean): void {
 
 /** Why Health carries its sign. */
 const healthSays = ({ hostSilent, capacityWaiting }: FrameState) => [
-  ...(hostSilent ? ["A host is silent"] : []),
+  ...(hostSilent ? ["A machine is silent"] : []),
   ...(capacityWaiting ? ["Work waits for account capacity"] : []),
 ];
 
@@ -84,9 +84,9 @@ export class Frame {
   constructor(profile: HTMLElement, shortcut: string) {
     const brand = h("a", "brand", logo());
     brand.href = "#work";
-    brand.setAttribute("aria-label", "Jig Relay home");
+    brand.setAttribute("aria-label", "Jig home");
     const nav = h("nav", "relay-nav");
-    nav.setAttribute("aria-label", "Relay");
+    nav.setAttribute("aria-label", "Jig");
     for (const [section, label] of tabs) {
       const count = h("b", `count ${section}`);
       if (section === "health") count.hidden = true;

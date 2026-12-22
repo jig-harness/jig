@@ -27,6 +27,9 @@ import {
 import { issueAnswer, list, outage } from "./hub-read-fixture.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
+import { signedBy } from "./hub-enrollment-fixture.ts";
+import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
+import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
 
 const LABEL = "pickup";
 const MARKED = list([{ name: LABEL }]);
@@ -574,6 +577,61 @@ test("a stalled binding check is waited on by each evaluation and replaced after
   await pickups.evaluate();
   expect(await pickups.offered()).toEqual([]);
   expect(checks).toHaveLength(2);
+});
+
+test("an issue that no host has room to pick up says so, and is offered once one has", async () => {
+  await using pickups = await openPickups();
+  const { hub, host, scratch } = pickups;
+  await pickups.change(12);
+  const report = async (hostSampleSeq: number, pickup: number) =>
+    expect(
+      await signedBy(
+        host.state.current(),
+        hub.pin,
+        scratch.clock,
+        "/v1/status",
+        {
+          kind: "host.status",
+          v: 1,
+          id: `status-${hostSampleSeq}`,
+          payload: {
+            hostSampleSeq,
+            sampledAtMs: scratch.clock.now(),
+            availableSlots: 1,
+            activeAttempts: 0,
+            degraded: false,
+            usableSlots: 1,
+            stageSlots: { pickup, repair: 1, followup: 1, review: 1 },
+          },
+        },
+      )(),
+    ).toMatchObject({ status: 200 });
+  await report(1, 0);
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([]);
+  expect(pickups.reasons(12)).toEqual(["capacity-limit"]);
+  const reads = createRecoveredWorkProjection({
+    storage: hub.hub,
+    repositories: [{ repositoryId: String(REPO_ID), repoId: ISSUE.repo }],
+    now: scratch.clock.now,
+  });
+  expect(
+    await reads["work.show"]({ workId: WORK_ID }, {
+      access: { repositories: [ISSUE.repo], visibleHostIds: [] },
+      signal,
+    } as unknown as ViewerReadContext),
+  ).toMatchObject({
+    ok: true,
+    value: {
+      row: {
+        state: "waiting",
+        reason: expect.stringContaining("no machine has room for a pickup"),
+      },
+    },
+  });
+  await report(2, 1);
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([WORK_ID]);
 });
 
 test("an issue that loses its label keeps no record", async () => {

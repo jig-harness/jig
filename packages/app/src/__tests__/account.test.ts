@@ -162,7 +162,7 @@ test("the card says how long and what for, and stays as a person left it", () =>
   expect(said().slice(0, 4)).toEqual([
     "Access gateway",
     "Managed externally",
-    "View work, answer and steer it and see hosts",
+    "View work, answer and steer it and see machines",
     "All",
   ]);
   expect(said()[4]).toContain("2027");

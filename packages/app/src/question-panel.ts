@@ -22,14 +22,14 @@ const NOTE_MAX = 1_000;
 const NO_RIGHT =
   "Your access does not allow an answer here. Someone who may act on this repository has to give it.";
 const NOT_LIVE =
-  "This page is not live now, so an answer cannot be sent. It can again once the Hub is reached.";
+  "This page is not live now, so an answer cannot be sent. It can again once Jig is reached.";
 const OUTDATED =
-  "The Hub did not take this answer: the question was answered elsewhere, replaced, or ended since this page showed it. Nothing was recorded.";
+  "Jig did not take this answer: the question was answered elsewhere, replaced, or ended since this page showed it. Nothing was recorded.";
 const UNKNOWN =
-  "The Hub’s reply did not arrive, so your answer may or may not be recorded. Sending it again is safe: the Hub never records it twice.";
+  "Jig’s reply did not arrive, so your answer may or may not be recorded. Sending it again is safe: Jig never records it twice.";
 
 const WHOSE =
-  "The words beside a bar are the agent’s. Before you send, the preview says what the Hub does with your answer.";
+  "The words beside a bar are the agent’s. Before you send, the preview says what Jig does with your answer.";
 
 /** An agent's words as the characters they are. */
 const said = (label: string, text: string, style = "") =>

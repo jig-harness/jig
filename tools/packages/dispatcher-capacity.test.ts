@@ -925,7 +925,7 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         const capped = {
           workId: workIdOf(22),
           reason:
-            "No runner is available for pickup because claude reached its pickup cap of 1, repairs does not serve pickup.",
+            "No agent is available for pickup because claude reached its pickup cap of 1, repairs does not serve pickup.",
         };
         await eventually("the cap", () => unplaced().length === 1);
         expect(unplaced()).toEqual([capped]);

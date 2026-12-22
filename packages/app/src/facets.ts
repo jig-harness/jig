@@ -216,7 +216,7 @@ export function makeFacets(
   repos.rows = 2;
   repos.placeholder = "One owner/repo per line";
   const hosts = multiple();
-  const hostField = field("Hosts", hosts);
+  const hostField = field("Machines", hosts);
   hostField.hidden = true;
   const unclaimed = checkbox("Unclaimed only");
   const unassigned = checkbox("Unassigned only");
@@ -389,7 +389,7 @@ export function makeFacets(
       throw new FilterError("Enter repositories as owner/repo.");
     }
     const hostIds = [...hosts.selectedOptions].map(({ value }) => value);
-    if (hostIds.length > 20) throw new FilterError("Select up to 20 hosts.");
+    if (hostIds.length > 20) throw new FilterError("Select up to 20 machines.");
     if (repoIds.length) filter.repoIds = repoIds;
     if (hostIds.length && !hostField.hidden) filter.hostIds = hostIds;
     if (unclaimed.control.checked) filter.unclaimedOnly = true;

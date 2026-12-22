@@ -1,4 +1,5 @@
 import type { PublicationPreview } from "./contract/entry.ts";
+import { WIRE_PUBLICATION_REFUSALS } from "./publication-refusal-wire.ts";
 
 /** The bytes the publisher, Hub and browser agree the person reviewed. */
 export function publicationPreviewBytes({
@@ -48,7 +49,7 @@ export function publicationPreviewBytes({
 
 /** Fallback shown when a host sends a refusal summary outside `publicationRefusals`. */
 export const UNKNOWN_PUBLICATION_REFUSAL =
-  "The host refused to publish this attempt.";
+  "The machine refused to publish this attempt.";
 
 /** Fixed messages that can be shown in Work and recorded in recovery state. */
 export const publicationRefusals = {
@@ -69,18 +70,18 @@ export const publicationRefusals = {
   "workflow-push-right":
     "This installation lacks permission to push workflow file changes.",
   "repo-unconfigured":
-    "This host's publisher settings do not name the repository.",
+    "This machine's publisher settings do not name the repository.",
   "branch-is-base": "The attempt's branch is a base branch.",
   "round-branch-is-base": "The round's branch is a base branch.",
   "round-branch-foreign":
-    "The round's branch is not one that a host of Jig made.",
+    "The round's branch is not one that a Jig machine made.",
   "approval-unavailable":
     "Dashboard approval became unavailable during the round.",
   "destination-unconfigured":
     "The publication's destination is no longer configured.",
   "patch-changed": "The attempt already proposed another patch.",
   "missing-patch": "The proposal has no patch.",
-  "hub-unadmitted": "The Hub did not admit a publication write.",
+  "hub-unadmitted": "Jig did not admit a publication write.",
   "write-refused": "A publication write was refused by the destination.",
   "write-failed": "A publication write did not succeed.",
   "issue-changed": "The issue changed while the attempt worked on it.",
@@ -97,18 +98,20 @@ export const publicationRefusals = {
   "base-missing-commit":
     "The base branch does not contain the commit the attempt started from.",
   "git-command-failed":
-    "This host's git command failed while preparing publication.",
+    "This machine's git command failed while preparing publication.",
   "git-attributes-failed":
-    "This host's git could not read the attributes of the files in conflict.",
+    "This machine's git could not read the attributes of the files in conflict.",
   "git-conflict-markers-failed":
-    "This host's git could not look for conflict markers.",
-  "git-merge-failed": "This host's git could not merge the base branch itself.",
-  "record-damaged": "This host's local publication record is damaged.",
-  "record-missing": "This host's local publication record is missing.",
+    "This machine's git could not look for conflict markers.",
+  "git-merge-failed":
+    "This machine's git could not merge the base branch itself.",
+  "record-damaged": "This machine's local publication record is damaged.",
+  "record-missing": "This machine's local publication record is missing.",
   "linear-work-invalid": "Not a Linear issue work ID.",
   "linear-token-missing":
-    "This host has no Linear token configured for the issue's organization.",
-  "linear-team-unserved": "This host does not serve the issue's Linear team.",
+    "This machine has no Linear token configured for the issue's organization.",
+  "linear-team-unserved":
+    "This machine does not serve the issue's Linear team.",
   "linear-team-mismatch":
     "The issue's Linear team maps to a different repository.",
   "linear-state-ambiguous":
@@ -125,19 +128,31 @@ export const publicationRefusals = {
 
 export type PublicationRefusalCode = keyof typeof publicationRefusals;
 
-/** Format a publisher refusal message carrying its fixed catalog sentence first. */
+/** Format a publisher refusal message carrying its wire-compatible catalog sentence first. */
 export function formatPublicationRefusal(
   code: PublicationRefusalCode,
   detail?: string,
 ): string {
-  const base = publicationRefusals[code];
+  const base =
+    (
+      WIRE_PUBLICATION_REFUSALS as Partial<
+        Record<PublicationRefusalCode, string>
+      >
+    )[code] ?? publicationRefusals[code];
   const extra = detail?.trim();
   return extra ? `${base} ${extra}` : base;
 }
 
-const REFUSAL_ENTRIES = (
-  Object.entries(publicationRefusals) as [PublicationRefusalCode, string][]
-).sort((a, b) => b[1].length - a[1].length);
+const REFUSAL_ENTRIES = [
+  ...(Object.entries(publicationRefusals) as [
+    PublicationRefusalCode,
+    string,
+  ][]),
+  ...(Object.entries(WIRE_PUBLICATION_REFUSALS) as [
+    PublicationRefusalCode,
+    string,
+  ][]),
+].sort((a, b) => b[1].length - a[1].length);
 
 /** Patterns emitted by older hosts before parameterized refusals carried their fixed catalog prefix. */
 const LEGACY_REFUSAL_PATTERNS: readonly (readonly [

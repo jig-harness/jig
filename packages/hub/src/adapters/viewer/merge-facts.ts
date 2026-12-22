@@ -154,7 +154,7 @@ export function mergeSentences(
     ...(threads > 0 ? [`Unresolved review threads: ${threads}.`] : []),
     ...(needsReview(item) ? ["Needs a review."] : []),
     ...(readiness === "checking"
-      ? ["The Hub has no current proof that it can be merged."]
+      ? ["Jig has no current proof that it can be merged."]
       : []),
   ];
 }

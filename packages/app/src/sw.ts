@@ -289,14 +289,14 @@ function notificationCopy(
         }
       : {
           title: "GitHub token renewal alarm",
-          body: "Open Relay Health to check token renewal.",
+          body: "Open Jig Health to check token renewal.",
         };
   }
   return {
     title: target.hash.includes("/")
       ? PUSH_TITLES[payload.kind]
       : "Work needs your attention",
-    body: "Open Relay to review.",
+    body: "Open Jig to review.",
   };
 }
 

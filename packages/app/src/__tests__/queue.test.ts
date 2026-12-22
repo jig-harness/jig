@@ -333,7 +333,7 @@ test("an empty queue is told apart from one nobody reports", () => {
   const waiting = new QueueView(
     stateOf([], LABEL, { view: undefined } as Partial<LiveState>),
   );
-  expect(said(waiting, ".rq-empty h3")).toEqual(["Waiting for the Hub feed."]);
+  expect(said(waiting, ".rq-empty h3")).toEqual(["Waiting for Jig."]);
 });
 
 test("a long queue says how much of it is shown", () => {

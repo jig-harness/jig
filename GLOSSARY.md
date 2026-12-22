@@ -3423,7 +3423,7 @@ make, use the entry's term instead.
   closed by one pull request, with one commit for each issue, so the review
   is paid once instead of once per issue
   ([work-batch](plugin/skills/work-batch/README.md)).
-- **Batch anchor** — what a batch is drawn from: an area of the
+- <a id="batch-anchor"></a>**Batch anchor** — what a batch is drawn from: an area of the
   *change-area catalog*, a path in the repository, an epic, or one issue
   whose area's other open issues join it.
 - **In-flight compatibility bucket** — one of four classes a *dispatcher*

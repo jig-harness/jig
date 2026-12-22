@@ -164,11 +164,11 @@ async function createHandle(signal: AbortSignal): Promise<UnlockHandle> {
     navigator.credentials.create({
       signal,
       publicKey: {
-        rp: { name: "Jig Relay" },
+        rp: { name: "Jig" },
         user: {
           id: random(16),
-          name: "Relay on this browser",
-          displayName: "Relay on this browser",
+          name: "Jig on this browser",
+          displayName: "Jig on this browser",
         },
         challenge: random(32),
         timeout: PROMPT_MS,

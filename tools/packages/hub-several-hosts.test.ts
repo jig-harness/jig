@@ -30,7 +30,11 @@ import { PARTITION } from "./hub-offers-fixture.ts";
 
 const LEASE_MS = 60_000;
 
-async function twoHosts(secondScope: HostScope = SCOPE, firstSlots = 1) {
+async function twoHosts(
+  secondScope: HostScope = SCOPE,
+  firstSlots = 1,
+  secondSlots = 1,
+) {
   const offers = await openOffers();
   const { hub, scratch, reads } = offers;
   reads.answer("JigIssue", ({ variables }) =>
@@ -41,7 +45,11 @@ async function twoHosts(secondScope: HostScope = SCOPE, firstSlots = 1) {
   );
   const second = openHost(scratch, hub, "second");
   await offers.host.join({ ...request, scope: SCOPE, totalSlots: firstSlots });
-  await second.join({ ...request, scope: secondScope, totalSlots: 1 });
+  await second.join({
+    ...request,
+    scope: secondScope,
+    totalSlots: secondSlots,
+  });
   const hosts = [
     { host: offers.host, feed: offers.feed },
     { host: second, feed: feedOf(second, hub, scratch) },
@@ -538,6 +546,85 @@ test("a refusal to end lapsed attempts is reported", async () => {
   });
   await eventually("the defect", () => defects || undefined);
   await loop[Symbol.asyncDispose]();
+});
+
+test("a pickup is offered to a host with pickup room before one with more free slots", async () => {
+  const { offers, hosts, idOf } = await twoHosts(SCOPE, 3);
+  await using _offers = offers;
+  const [first, second] = hosts;
+  if (!first || !second) throw new Error("two hosts");
+  for (const { feed } of hosts) await feed.poll(null);
+  await reportCapacity({ ...offers, host: first.host }, 3, [], 1, {
+    usableSlots: 3,
+    stageSlots: { pickup: 0, repair: 3, followup: 3, review: 3 },
+  });
+  await reportCapacity({ ...offers, host: second.host }, 1, [], 1, {
+    usableSlots: 1,
+    stageSlots: { pickup: 1, repair: 1, followup: 1, review: 1 },
+  });
+  const offered = await offers.dispatch(ISSUE);
+  expect(offered.hostId).toBe(idOf(second));
+});
+
+test("a pickup waits when every host has reached its pickup cap, and starts once one ends", async () => {
+  const { offers, hosts, idOf } = await twoHosts(SCOPE, 3, 3);
+  await using _offers = offers;
+  for (const [index, side] of hosts.entries()) {
+    await side.feed.poll(null);
+    await reportCapacity({ ...offers, host: side.host }, 3, [], 1, {
+      usableSlots: 3,
+      stageSlots: { pickup: 1, repair: 3, followup: 3, review: 3 },
+    });
+    const issue = { repo: REPO, number: String(12 + index) };
+    expect(await offers.dispatch(issue)).toMatchObject({ hostId: idOf(side) });
+    expect(
+      await claim(
+        { ...offers, host: side.host },
+        await side.feed.poll(null),
+        `stage-lease-${index}`,
+      ),
+    ).toMatchObject({ ok: true });
+  }
+  const waiting = { repo: REPO, number: "14" };
+  await expect(offers.dispatch(waiting)).rejects.toMatchObject({
+    code: "hosts-busy",
+    message: "no host can take a pickup now",
+  });
+  const [first] = hosts;
+  if (!first) throw new Error("two hosts");
+  expect(
+    await offers.hub.hub.releaseLease({
+      hostId: idOf(first),
+      authorityGeneration: 1,
+      workId: WORK_ID,
+      attempt: 1,
+      leaseId: "stage-lease-0",
+      reason: "completed",
+      nowMs: offers.scratch.clock.now(),
+      id: "released-stage-lease",
+    }),
+  ).toMatchObject({ ok: true });
+  expect(await offers.dispatch(waiting)).toMatchObject({ hostId: idOf(first) });
+});
+
+test("an offer a host may still claim takes the room of its stage", async () => {
+  const { offers, hosts, idOf } = await twoHosts(SCOPE, 3);
+  await using _offers = offers;
+  const [first, second] = hosts;
+  if (!first || !second) throw new Error("two hosts");
+  for (const { feed } of hosts) await feed.poll(null);
+  await reportCapacity({ ...offers, host: first.host }, 3, [], 1, {
+    usableSlots: 3,
+    stageSlots: { pickup: 1, repair: 3, followup: 3, review: 3 },
+  });
+  await reportCapacity({ ...offers, host: second.host }, 0, [], 1, {
+    usableSlots: 0,
+    stageSlots: { pickup: 0, repair: 0, followup: 0, review: 0 },
+  });
+  expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId: idOf(first) });
+  await expect(
+    offers.dispatch({ repo: REPO, number: "13" }),
+  ).rejects.toMatchObject({ code: "hosts-busy" });
 });
 
 async function reportCapacity(

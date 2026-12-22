@@ -55,6 +55,7 @@ async function offerFollowups(
           workId,
           prefer: storage.lastHostOf(workId),
           takenOver: storage.isTakenOver(workId),
+          stage: "followup",
         },
         ({ hostId, boot, grantRevision }, lifetimeMs) =>
           storage.offerFollowup({

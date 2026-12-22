@@ -2029,6 +2029,32 @@
               "minimum": 0,
               "maximum": 200
             },
+            "stageSlots": {
+              "type": "object",
+              "properties": {
+                "pickup": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 200
+                },
+                "repair": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 200
+                },
+                "followup": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 200
+                },
+                "review": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 200
+                }
+              },
+              "additionalProperties": false
+            },
             "limitedBy": {
               "type": "string",
               "minLength": 2,

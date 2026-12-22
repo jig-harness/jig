@@ -123,7 +123,7 @@ test("a runner limited to one repository takes no work of another, even when it 
   for (const stage of ["pickup", "repair", "followup", "review"] as const)
     expect(seats.take(undefined, { stage, repo: "acme/lib" })).toBeUndefined();
   expect(seats.explain(undefined, { stage: "repair", repo: "acme/lib" })).toBe(
-    "No runner is available for repair because busy has no free slot, ours does not serve acme/lib.",
+    "No agent is available for repair because busy has no free slot, ours does not serve acme/lib.",
   );
   expect(
     seats.take("ours", { stage: "pickup", repo: "acme/lib" }),
@@ -153,7 +153,7 @@ test("a runner's stages may differ by repository", () => {
   expect(on("repair", "acme/lib")).toBe("mixed");
   expect(on("pickup", "acme/lib")).toBeUndefined();
   expect(seats.explain(undefined, { stage: "pickup", repo: "acme/lib" })).toBe(
-    "No runner is available for pickup because mixed does not serve pickup in acme/lib.",
+    "No agent is available for pickup because mixed does not serve pickup in acme/lib.",
   );
 });
 
@@ -357,7 +357,7 @@ test("why nobody takes the work fits in Work, what may pass first", () => {
   const reason = seats.explain(undefined, { stage: "repair" }) ?? "";
   expect(reason.length).toBeLessThanOrEqual(180);
   expect(reason).toStartWith(
-    "No runner is available for repair because provider is temporarily unavailable",
+    "No agent is available for repair because provider is temporarily unavailable",
   );
 });
 

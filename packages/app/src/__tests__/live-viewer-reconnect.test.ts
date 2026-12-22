@@ -129,7 +129,7 @@ test("a busy Hub is called busy, and its feed goes on from the same cursor", asy
   );
   viewer.setActive(true);
   const busy = await until(viewer, (state) => state.phase === "busy");
-  expect(busy.problem).toContain("The Hub is busy");
+  expect(busy.problem).toContain("Jig is busy");
   expect([busy.current, busy.view?.rows.size]).toEqual([false, 1]);
   const again = await until(viewer, (state) => state.phase === "live");
   expect([again.current, again.problem]).toEqual([true, undefined]);

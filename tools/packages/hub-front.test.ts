@@ -365,7 +365,7 @@ test("a Hub that is down gives a short answer", async () => {
   const reply = await front.get("/");
   expect([reply.status, await reply.text()]).toEqual([
     502,
-    "The Hub does not answer.\n",
+    "Can’t reach Jig. Try again in a moment.\n",
   ]);
 });
 
@@ -381,7 +381,7 @@ test("the first dashboard visit retries a front failure and logs only its path",
   });
   expect(reply.status).toBe(502);
   expect(reply.headers.get("refresh")).toBe("3");
-  expect(await reply.text()).toContain("The Hub does not answer.");
+  expect(await reply.text()).toContain("Can’t reach Jig.");
   expect(log.mock.calls).toEqual([
     [
       expect.stringMatching(
@@ -414,7 +414,7 @@ test(
     });
     expect([reply.status, await reply.text()]).toEqual([
       504,
-      "The Hub took too long to answer.\n",
+      "Jig took too long to answer. Try again in a moment.\n",
     ]);
     expect(await within(closed.promise, 10_000)).toBe("closed");
     expect(log.mock.calls).toEqual([

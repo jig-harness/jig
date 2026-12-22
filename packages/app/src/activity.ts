@@ -240,7 +240,7 @@ export class Activity {
   readonly #toggleText = h("span");
   readonly #panels = h("div", "act-panels");
   readonly #hosts = h("section");
-  readonly #metric = picker("Host metric");
+  readonly #metric = picker("Machine metric");
   readonly #chart = h("div", "act-chart");
   readonly #chartKey = h("div", "act-key");
   readonly #reports = h("ul");

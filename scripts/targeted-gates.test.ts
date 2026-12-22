@@ -11,8 +11,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import { CARRIED_PASS_KEYS } from "../lib/test-helpers/pass-env-keys.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 import { CATALOG } from "./change-areas.ts";
 import {
@@ -121,6 +122,17 @@ describe("the session condition", () => {
       PATH: "/bin",
     });
     expect(Object.keys(env).sort()).toEqual(["LOCK_RUN_COST", "PATH"]);
+  });
+
+  test("removes pass variables while preserving command routing", () => {
+    const shims = join(tmpdir(), "jig-pass-guard-probe");
+    const path = [shims, "/bin"].join(delimiter);
+    const env = dispatchTestEnv({
+      ...Object.fromEntries(CARRIED_PASS_KEYS.map((name) => [name, "1"])),
+      JIG_DRIVE_PASS_SHIM_DIR: shims,
+      PATH: path,
+    });
+    expect(env).toEqual({ LOCK_RUN_COST: "1", PATH: path });
   });
 });
 

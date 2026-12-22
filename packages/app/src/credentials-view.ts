@@ -11,15 +11,15 @@ import { MAX_MINUTES } from "./credential-vault.ts";
 import { button, h, notice, replaceWithFocus, sourceLink } from "./dom.ts";
 
 const NEW_TOKEN =
-  "https://github.com/settings/personal-access-tokens/new?name=Jig%20Relay&description=Answers%20and%20assignments%20sent%20from%20Relay&expires_in=30&issues=write&pull_requests=write";
+  "https://github.com/settings/personal-access-tokens/new?name=Jig&description=Answers%20and%20assignments%20sent%20from%20Jig&expires_in=30&issues=write&pull_requests=write";
 
 const statusText: Record<VaultStatus, string> = {
-  unavailable: "Connect to the Hub to manage your tokens.",
+  unavailable: "Connect to Jig to manage your tokens.",
   empty: "No GitHub token is kept in this browser.",
   locked: "Your tokens are kept encrypted and are locked.",
   open: "Your tokens are ready to use.",
   "other-viewer":
-    "The tokens here belong to another person or Hub. Forget them to add yours.",
+    "The tokens here belong to another person or Jig installation. Forget them to add yours.",
   damaged: "The kept tokens cannot be read. Forget them to start again.",
 };
 
@@ -60,7 +60,7 @@ export class CredentialsView {
   readonly #signInHint = h(
     "p",
     "muted",
-    "Sign in through the Hub's GitHub App: GitHub shows you as the author, and the sign-in renews itself.",
+    "Sign in through Jig’s GitHub App: GitHub shows you as the author, and the sign-in renews itself.",
   );
   readonly #tokenLead = h("span", "");
   #key = "";
@@ -96,7 +96,7 @@ export class CredentialsView {
       field(
         "Assign dispatched issues to",
         this.#dispatchTo,
-        "The account your factory picks work up as. Leave empty to turn dispatch off.",
+        "The account Jig picks work up as. Leave empty to turn dispatch off.",
       ),
       this.#signInHint,
       this.#signIn,
@@ -105,7 +105,7 @@ export class CredentialsView {
         "p",
         "muted",
         this.#tokenLead,
-        " with write access to issues and pull requests only. It goes to GitHub and never to the Hub. ",
+        " with write access to issues and pull requests only. It goes to GitHub and never to Jig. ",
         sourceLink("Create one on GitHub", NEW_TOKEN),
       ),
       field("GitHub token", this.#token),

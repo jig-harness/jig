@@ -62,9 +62,8 @@ const STOPPED =
 const RECORDED_NOTES: Record<SlackWorkAction["kind"], string> = {
   "work.hold": `The hold blocks new work until someone releases it. ${HELD}`,
   "work.stop": `The stop blocks new work until a person releases it. ${STOPPED}`,
-  "work.release":
-    "The Hub may consider this work again. It may not start at once.",
-  "work.retry": "The Hub checks this work again. It may not start at once.",
+  "work.release": "Jig may consider this work again. It may not start at once.",
+  "work.retry": "Jig checks this work again. It may not start at once.",
 };
 
 /** The private reply to a person whose action the Hub recorded. */
@@ -306,7 +305,7 @@ export function validateActionShape(
     return {
       ok: false,
       code: "invalid-request",
-      reason: "A release must name its hold as the Hub lists it.",
+      reason: "A release must name its hold as Jig lists it.",
     };
   }
   if (
@@ -337,7 +336,7 @@ export function checkGrantPrincipal(
     return {
       ok: false,
       code: "grant-stale",
-      reason: "Your Hub access grant has expired.",
+      reason: "Your Jig access grant has expired.",
     };
   }
   if (grant.principalKind !== "human") {

@@ -41,6 +41,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { cli } from "../lib/cli.ts";
+import { withoutPassEnv } from "../lib/test-env.ts";
 import { swallow } from "../plugin/shared/errors.ts";
 import { main as withResourceLock } from "../plugin/shared/resource-lock.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
@@ -380,7 +381,9 @@ export function lockEnv(
     ? effectiveWorkers(extra, platform)
     : runCost(extra, platform, cwd, env);
   const scrubbed = withoutSelectionAuditEnv(
-    withoutLeakyGitEnv(withoutDurationEnv(withoutNightlyEnv(env))),
+    withoutLeakyGitEnv(
+      withoutPassEnv(withoutDurationEnv(withoutNightlyEnv(env))),
+    ),
   );
   delete scrubbed[JUNIT_COPY_ENV];
   return {

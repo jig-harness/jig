@@ -432,7 +432,7 @@ async function browserMerge(standing: boolean) {
     await page.reload();
     await recover.click({ timeout: 8_000 });
     await page
-      .getByText("In line", { exact: true })
+      .locator("[data-merge-status]", { hasText: "Queued" })
       .waitFor({ timeout: 8_000 });
     // A silent host turns new merges off. The waiting one can still be cancelled.
     await ask({ ...POLL, isolated: false });

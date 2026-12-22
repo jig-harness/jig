@@ -28,7 +28,7 @@ export function hubDecision(
   if (!decision)
     return {
       fault:
-        "Many questions wait, so the Hub sends only the oldest in full. This one follows once some of those are answered.",
+        "Many questions wait, so Jig sends only the oldest in full. This one follows once some of those are answered.",
     };
   const { options, recommended } = decision.framing.call;
   const ids = new Set(options.map(({ id }) => id));
@@ -84,12 +84,12 @@ export function consequences(
   if (holdsWork(option))
     return [
       option.next === "person"
-        ? `The Hub records your answer and leaves the next step on ${work} to a person.`
-        : `The Hub records your answer and keeps ${work} on hold.`,
+        ? `Jig records your answer and leaves the next step on ${work} to a person.`
+        : `Jig records your answer and keeps ${work} on hold.`,
       "The hold is in your name. No attempt starts until someone releases it in Work, and the next one then gets your answer.",
     ];
   return [
-    `The Hub records your answer and ends this question’s hold. Another attempt on ${work} gets it once a host is free and nothing else keeps the work back.`,
+    `Jig records your answer and ends this question’s hold. Another attempt on ${work} gets it once a machine is free and nothing else keeps the work back.`,
     others
       ? "Another hold or stop on this work stays, so nothing starts until that is released too."
       : "Nothing else on the work is released.",

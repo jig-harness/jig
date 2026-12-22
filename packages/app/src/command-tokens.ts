@@ -78,7 +78,7 @@ export class CommandTokens {
   #notice: string | undefined;
   readonly #task = new OneTask(
     () => this.#paint(),
-    (error) => diagnostic(error, "Hub tokens unavailable."),
+    (error) => diagnostic(error, "Jig tokens unavailable."),
   );
   #epoch: number;
   #live = false;
@@ -107,11 +107,11 @@ export class CommandTokens {
       this.#task.run((signal) => this.#create(signal));
     });
     this.root.append(
-      h("h2", "", "Hub tokens"),
+      h("h2", "", "Jig tokens"),
       h(
         "p",
         "muted",
-        "Let the jig command line or a private tool read this Hub as you.",
+        "Let the jig command line or a private tool read Jig as you.",
       ),
       form,
       this.#status,
@@ -242,7 +242,7 @@ export class CommandTokens {
     }
     if (!revoked) return tokens;
     this.#notice =
-      "A Hub token whose answer was lost was revoked, so you can try again.";
+      "A token whose answer was lost was revoked, so you can try again.";
     return await this.#fetchTokens(signal);
   }
 
@@ -312,7 +312,7 @@ export class CommandTokens {
         throw error;
       }
       signal.throwIfAborted();
-      const lost = diagnostic(error, "The Hub's answer was lost.");
+      const lost = diagnostic(error, "Jig’s answer was lost.");
       this.#notice = `${lost} If a token you did not see appears here, revoke it.`;
       if (await this.#revokeOrphan(clientCorrelationId, signal))
         this.#notice = `${lost} The token it made was revoked, so you can try again.`;
@@ -404,7 +404,7 @@ export class CommandTokens {
           ...active.map((token) => this.#row(token, enabled)),
         ),
       );
-    else if (this.#tokens) content.push(notice("No active Hub tokens."));
+    else if (this.#tokens) content.push(notice("No active tokens."));
     replaceWithFocus(this.#status, ...content);
   }
 }

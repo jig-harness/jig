@@ -882,6 +882,25 @@ export const hostPart1 = {
           usableSlots: Type.Optional(
             Type.Integer({ minimum: 0, maximum: 200 }),
           ),
+          stageSlots: Type.Optional(
+            Type.Object(
+              {
+                pickup: Type.Optional(
+                  Type.Integer({ minimum: 0, maximum: 200 }),
+                ),
+                repair: Type.Optional(
+                  Type.Integer({ minimum: 0, maximum: 200 }),
+                ),
+                followup: Type.Optional(
+                  Type.Integer({ minimum: 0, maximum: 200 }),
+                ),
+                review: Type.Optional(
+                  Type.Integer({ minimum: 0, maximum: 200 }),
+                ),
+              },
+              { additionalProperties: false },
+            ),
+          ),
           limitedBy: Type.Optional(BoundedCode),
           totalSlots: Type.Optional(Type.Integer({ minimum: 0, maximum: 200 })),
           hostKind: Type.Optional(

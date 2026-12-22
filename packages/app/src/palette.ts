@@ -103,7 +103,7 @@ export class SearchPalette {
     this.#paint(this.#pageResults(text));
     const live = this.#viewer.state.phase === "live";
     this.#status.textContent = !live
-      ? "Search is unavailable until Relay reconnects."
+      ? "Search is unavailable until Jig reconnects."
       : text
         ? "Searching…"
         : "";
