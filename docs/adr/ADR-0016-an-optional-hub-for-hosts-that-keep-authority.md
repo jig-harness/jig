@@ -499,6 +499,16 @@ shows it at once and asks the Hub only for what changed since.
   same gateway would see each other's last list until hello, so they use
   _Forget this device_.
 
+**After the hub restarts** its change log is still there, but not its memory
+of which Inbox a cursor stands for. A page that asks for it
+(`X-Jig-Inbox-Replaced: 1`) then gets the changed rows and the whole Inbox,
+at most 200 items, marked `inboxReplaced: true`, and drops the Inbox it had.
+So an update of the hub alone costs no new snapshot, as long as the change
+log still covers the cursor (see below), and a question that was settled or
+withdrawn meanwhile does not stay on the device. An older page
+does not ask and reads a new snapshot, as before; an older hub or front
+ignores the header, and the page does the same.
+
 The Hub keeps changes for a cursor as long as its last 20,000 decisions and
 2,000 changed items reach. On a day of reading in repositories, 2,000 items
 changed within about 8,000 decisions, about 4 hours, so a night away needs a

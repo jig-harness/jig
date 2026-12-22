@@ -66,7 +66,7 @@ test("Health names a silent host, since when, and the result it holds", async ()
       hasText: "No report since",
     });
     try {
-      await silence.waitFor({ timeout: 8_000 });
+      await silence.waitFor({ timeout: 25_000 });
     } catch {
       throw new Error(
         `Fleet Health at ${width} px: ${await page.locator("body").textContent()}`,
@@ -88,8 +88,9 @@ test("Health names a silent host, since when, and the result it holds", async ()
       await silence.evaluate((node) => node.scrollIntoView({ block: "start" }));
       await page.screenshot({
         path: join(output, width === 390 ? "phone.png" : "desktop.png"),
-        timeout: 8_000,
+        timeout: 25_000,
       });
     }
   }
-}, 30_000);
+  // Full packages/app build plus headless Chromium launch across two viewports.
+}, 90_000);

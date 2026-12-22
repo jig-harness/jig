@@ -851,6 +851,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       registryOf: (subject) =>
         priorityRegistries.named.find((registry) => registry.covers(subject)),
       onChange: () => schedule?.rebind(),
+      nowMs,
     }),
     confirmMissing: (scan) => schedule?.confirmMissing(scan),
     ...(github && githubReader

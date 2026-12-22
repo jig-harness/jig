@@ -478,12 +478,14 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `another-hub` | Another Hub [opened a pull request there](#binding-a-source), so the two may be working on the same issues. |
 | `registry-required` | The owner's bindings are [in a registry](#tighten-security-later) that the configuration no longer names. |
 | `binding-unverified` | The registry of the owner could not be read, or cannot be trusted now. |
+| `recovery-paused` | The repository is [being given back](#give-a-repository-back), or its binding ended meanwhile. |
 | `no-host`, `outside-scope` | No host is enrolled, or no host's grant names the repository. |
 | `grant-unavailable` | No host whose grant names the repository has connected with its current grant, or, with several hosts, asked for its feed in the last two minutes. |
 | `hosts-busy` | With several hosts, each host that may serve the repository has no free slot; or each one reported that none of its runners can start an agent. |
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
 | `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
+| `pull-open` | A pull request that GitHub says closes the issue is open or a draft, or was not read since it changed. |
 | `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
 
 `host.feed` returns the host's open offers after the position in its cursor,
@@ -2195,8 +2197,9 @@ The Hub reads the source within half a minute, without a restart. A second
 `bind` changes nothing. A team that `teamRepositories` maps to a repository is
 bound for that repository. When you map it to another one, the Hub stops working
 the team until you `remove` the binding and `bind` it again. `list` shows each
-configured source: `served`, `not-bound`, `restore-unconfirmed`, `another-hub`,
-`registry-required` or why a registry gave no answer, and whether
+configured source: `served`, `not-bound`, `giving-back` or `given-back`
+([to another dispatcher](#give-a-repository-back)), `restore-unconfirmed`,
+`another-hub`, `registry-required` or why a registry gave no answer, and whether
 the binding is in the `hub` or in a `registry`.
 
 `bind-source hub.json remove example-owner/sample` ends a binding. It is refused
@@ -2232,6 +2235,57 @@ clear answer, `bind` is refused and changes nothing. GitHub also says "not found
 about a private repository that the token may not see, so the first `bind` says so
 in its `note`. If the owner has a registry, name it in `registries`: it then
 decides instead of the binding you made.
+
+### Give a repository back
+
+One command hands a repository to another dispatcher, such as the one that worked
+it before:
+
+```sh
+bun main.js give-back hub.json example-owner/sample
+```
+
+From that moment the Hub offers nothing of the repository, refuses a claim of an
+offer made before, takes over no pull request and sends no merge that it has not
+sent already. An attempt that runs goes on and may still publish. The command says
+on standard error what it waits for, and returns once every lease is released,
+every effect is settled and the binding has ended. Start the other dispatcher
+only when it prints the state `given-back`, never while it waits.
+
+- **`--stop`** does not let running attempts end by themselves but stops them. A
+  write that is already on its way still has to settle, and one that nothing
+  settles waits for [your decision](#decide-an-effect-that-nothing-settles).
+- **Interrupted?** The repository stays `giving-back` and gets no new work. Run
+  the command again to go on. A Hub of the release before does not know this
+  state and offers work again, so finish first. Once it is given back, another
+  run changes nothing and prints the same.
+- **`leftOpen`** lists what stays open on GitHub, as the Hub last read it: the pull
+  requests it opened or took over, and the issues that it worked on or that have
+  the [pickup label](#offers-without-the-command). The Hub changes none of them.
+  The pull requests that it opened keep the hidden comment that names it.
+  While one is open, a local run of Jig without a registry takes the repository
+  for a Hub's and refuses to work it, so merge or close them, or remove that
+  comment.
+
+Stop the other dispatcher and let its work end before you take the repository
+again. The Hub cannot see whether it still runs, so you say so:
+
+```sh
+bun main.js take-back hub.json example-owner/sample --other-stopped
+```
+
+The Hub offers the repository's items again. An issue whose attempt `--stop` ended
+has spent that attempt: the stop is lifted, and `jig hub work retry` grants one
+more. `bind-source … bind` is refused as `giving-back` or `given-back`, because it asks
+nothing about the other dispatcher. `take-back` during a give-back that still
+waits calls it off, and needs no `--other-stopped`. The `give-back` command that
+waited then ends with `called-off`, and never prints `given-back`.
+
+A Linear team has a binding of its own. While its repository is given back, the
+Hub starts none of the team's issues there; end the team's binding with
+`bind-source hub.json remove`. An owner with a [registry](#tighten-security-later)
+keeps its bindings there, so both commands are refused as `registry-in-use`:
+let the work end and change the binding in the registry.
 
 ### Tighten security later
 
@@ -3111,7 +3165,8 @@ access and recovery using generated counterexamples.
 
 To compare two ways of working later, the Hub has to record the facts now. It
 keeps what its hosts and sources report about runs, reviews, checks, merges and
-cost, and stores daily and monthly totals of them. No view shows them yet. The
+cost, and stores daily and monthly totals of them. The dashboard shows the
+[rounds of a pull request](#review-rounds) from them, and no totals yet. The
 [fact matrix](../../design/hub-storage/fact-matrix.md) names every fact and
 the ones that nobody reports.
 
@@ -3120,13 +3175,53 @@ the ones that nobody reports.
 | Workflow steps, required pull requests, reviews, merges and check states | The [source intake](#signed-source-intake), with the read that found them |
 | Runs, with their tokens, applied context, learning signals, check receipts and reported charges | `recordWorkResult`, with the [report of an attempt](#publish-what-an-attempt-made) |
 | Confirmed charges | `confirmCharge`, for a caller that has verified the account and the work |
-| Findings and threads of a review | `recordReviewPage` |
+| Review threads: who wrote each comment and when, and whether the thread is resolved | The [source intake](#signed-source-intake), with the [read of the pull request](#review-rounds) |
+| Findings in the summary of a review | `recordReviewPage`, which nothing calls yet |
 | What a worker proposed for each finding and thread | `recordReviewResponse` |
 
 The same report again adds nothing and keeps the time of the first. A report
 that contradicts an earlier one at the same revision leaves the fact disputed:
 it counts as missing until a higher revision settles it. Review comments and
 the free text of a result are not kept, only a digest of each comment.
+
+### Review rounds
+
+A round lasts from the first read that finds a commit at the head of a pull
+request until the next head, the merge or the close. This holds for pull
+requests that the Hub opened, that it took over and that people opened.
+
+The Hub reads the review threads with the request that already reads the pull
+request after a delivery and at each check for changes. It costs no further
+request and no further points. Threads and pull request are stored together,
+so a restart keeps both or neither. An unchanged thread is not stored again.
+
+| Count of a round | Meaning |
+| --- | --- |
+| New comments | Comments that the person or App that opened a thread wrote on the round's commit. GitHub's review of the comment names that commit, so it does not matter when the Hub read it. A reply by anybody else is an answer: it is neither counted nor kept. A comment that a read has seen stays counted after it is deleted. |
+| Open threads | The unresolved threads at the last read during the round. |
+
+A count is unread, never zero, when no whole read stands behind it:
+
+- GitHub's answer missed a part: a thread with more than 50 comments, or a page
+  that did not arrive.
+- A review is still being written, as far as the Hub's account can see it.
+- The newest read of the pull request failed. The present round is unread until
+  a read succeeds; the rounds before it keep their counts.
+- GitHub names no commit for a comment, or one that the Hub never saw at the
+  head. The round during which it was written is then unread.
+
+The counts start with the update. The Hub asks GitHub for nothing about the
+time before it. An open pull request comes with its next ordinary read, and its
+earlier rounds with it, marked `readLater`: their new comments leave out those
+deleted before, and their open threads stay unread, because GitHub does not say
+when a thread was resolved. A pull request that merged before the update stays
+unread. The mark is sent only to an app that asks for it with
+`X-Jig-Round-Reads: 1`.
+
+An open page is told of a read only when something it shows changed. A changed
+thread or count, a new deadline of a judgment or approval, and a gap wait half a
+second and go out together. "Last update" alone sends nothing, so an open page
+can show it a little late.
 
 ### How long measurements are kept
 
@@ -3188,8 +3283,8 @@ facts once it is restored.
 
 ### Limits of the measurements
 
-- Nothing calls the recording operations for reviews yet. A running Hub measures
-  what its sources report and the runs that its hosts report.
+- Nothing records the findings in the summary of a review yet. A running Hub
+  measures what its sources report and the runs that its hosts report.
 - No producer of bills exists, so confirmed spend stays withheld. Reported
   charges are a measure of their own.
 - A source account is not mapped to a Hub principal. The fact keeps the account

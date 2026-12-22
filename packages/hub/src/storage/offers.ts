@@ -1,5 +1,6 @@
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
+import { linkedPullOpen } from "./linked-pulls.ts";
 import { madeEffect } from "./publication.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
@@ -218,6 +219,7 @@ function obstacle(
     )
       return refuse("already-published");
   }
+  if (linkedPullOpen(tx, workId)) return refuse("pull-open");
   if (
     first(
       tx,

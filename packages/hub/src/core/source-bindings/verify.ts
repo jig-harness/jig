@@ -639,7 +639,7 @@ export async function readSubject(
     modeHistory.latest,
     modeHistory.everManaged,
     declaration.latest !== null,
-    { head: loaded.head, verifiedAtMs: registry.nowMs() },
+    { head: loaded.head, verifiedAtMs: pass.startedAtMs },
   );
   await continuity.record(pass, loaded.head, loaded.chain, atCommit);
   return {

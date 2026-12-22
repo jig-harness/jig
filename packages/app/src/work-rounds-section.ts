@@ -497,6 +497,9 @@ export class WorkRoundsSection {
       hasKind("withdrawn")
         ? "Some rounds were withdrawn after evidence retention or purge."
         : undefined,
+      rounds.some(({ readLater }) => readLater)
+        ? "Some rounds were read from GitHub after they ended. Comments deleted before then are missing."
+        : undefined,
     ].filter((line): line is string => line !== undefined);
     const note = notes.length > 0 ? notes.join(" ") : undefined;
 

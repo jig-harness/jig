@@ -142,7 +142,7 @@ export const isErased = (tx: Queries, fact: Fact) =>
   );
 
 /** The newest revision known of a fact, stored or trimmed. */
-function newestOf(tx: Queries, boundaries: BoundaryReader, fact: Fact) {
+export function newestOf(tx: Queries, boundaries: BoundaryReader, fact: Named) {
   const [stored] = storedFacts(tx, fact);
   const [trimmed] = trimmedFacts(tx, fact);
   if (stored && stored.revision >= (trimmed?.revision ?? 0))

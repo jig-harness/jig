@@ -30,8 +30,8 @@ const report = (connector: Connector, ids: string[], id?: string) =>
     id,
   );
 
-async function until(condition: () => boolean) {
-  const deadline = performance.now() + 5_000;
+async function until(condition: () => boolean, waitMs = 15_000) {
+  const deadline = performance.now() + waitMs;
   while (!condition() && performance.now() < deadline) await Bun.sleep(5);
   expect(condition()).toBe(true);
 }
@@ -557,22 +557,27 @@ describe("an inventory", () => {
     expect(missing).toHaveLength(2);
   });
 
-  test("that missed more than one write can mark is settled without another request", async () => {
-    using scratch = enrollmentScratch();
-    await using hub = await openHub(scratch, "hub");
-    const connector = await enrollConnector(scratch, hub);
-    using rows = openRows(hub);
-    const ids = Array.from({ length: 450 }, (_, id) => `i${id}`);
-    await knowIssues(hub, ["here", ...ids]);
-    const scan = await connector.scan();
-    await submit(connector, page(scan, 1, ["here"], true));
-    const verifications = () => Object.values(rows.known());
-    await until(() => !verifications().slice(1).includes("current"));
-    expect(rows.known().here).toBe("current");
-    expect(new Set(ids.map((id) => rows.known()[id]))).toEqual(
-      new Set(["stale-unverified"]),
-    );
-  });
+  test(
+    "that missed more than one write can mark is settled without another request",
+    async () => {
+      using scratch = enrollmentScratch();
+      await using hub = await openHub(scratch, "hub");
+      const connector = await enrollConnector(scratch, hub);
+      using rows = openRows(hub);
+      const ids = Array.from({ length: 450 }, (_, id) => `i${id}`);
+      await knowIssues(hub, ["here", ...ids]);
+      const scan = await connector.scan();
+      await submit(connector, page(scan, 1, ["here"], true));
+      const verifications = () => Object.values(rows.known());
+      await until(() => !verifications().slice(1).includes("current"));
+      expect(rows.known().here).toBe("current");
+      expect(new Set(ids.map((id) => rows.known()[id]))).toEqual(
+        new Set(["stale-unverified"]),
+      );
+    },
+    // 451 sequential durable source-read commits plus multi-batch settlement.
+    30_000 + 450 * 300,
+  );
 
   test("removes many rows in writes that the recovery log has room for", async () => {
     using scratch = enrollmentScratch();

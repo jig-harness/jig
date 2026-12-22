@@ -4,6 +4,7 @@ import {
   VIEWER_ICONS_ACCEPT,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
+import { ROUND_READS_HEADER } from "@jig/protocol/work-rounds";
 import type { IncomingMessage } from "node:http";
 import {
   type AuthContext,
@@ -428,7 +429,9 @@ async function authenticateRequest(
       headers.get("accept") === WORK_TIMING_ACCEPT ||
       headers.get("accept") === VIEWER_ICONS_ACCEPT,
     workRunFacts: headers.get("x-jig-work-run-facts") === "1",
+    roundReads: headers.get(ROUND_READS_HEADER) === "1",
     workRounds: headers.get("x-jig-work-rounds") === "1",
+    inboxReplaced: headers.get("x-jig-inbox-replaced") === "1",
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
     workRanOn: headers.get("x-jig-work-ran-on") === "1",
