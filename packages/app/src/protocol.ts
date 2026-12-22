@@ -1,4 +1,5 @@
 import {
+  ACTIVE_WORK_HEADER,
   type ErrorEnvelope,
   VIEWER_ICONS_ACCEPT,
   WORK_TIMING_ACCEPT,
@@ -300,6 +301,7 @@ const acceptOf = (kind: Route) =>
     : WORK_TIMING_ACCEPT;
 
 export class ViewerProtocol {
+  #activeWork = false;
   readonly #transport: ViewerTransport;
   readonly #binding: AudienceBinding<ViewerCalls>;
 
@@ -309,6 +311,30 @@ export class ViewerProtocol {
   ) {
     this.#binding = withExtensions(binding);
     this.#transport = transport;
+  }
+
+  get activeWork(): boolean {
+    return this.#activeWork;
+  }
+
+  async snapshot(
+    payload: ViewerCalls["viewer.snapshot"]["request"]["payload"],
+    capabilities: readonly string[],
+    signal: AbortSignal,
+  ) {
+    let current = false;
+    const reply = await this.read(
+      "viewer.snapshot",
+      payload,
+      capabilities,
+      signal,
+      undefined,
+      (headers) => {
+        current =
+          this.#activeWork && headers.get(ACTIVE_WORK_HEADER) === "current";
+      },
+    );
+    return { reply, current };
   }
 
   async read<N extends Route>(
@@ -340,6 +366,11 @@ export class ViewerProtocol {
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });
+    if (
+      this.#activeWork &&
+      (kind === "viewer.snapshot" || kind === "viewer.changes")
+    )
+      headers.set(ACTIVE_WORK_HEADER, "1");
     if (csrfToken !== undefined) headers.set("x-jig-csrf", csrfToken);
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     let status: number | undefined;
@@ -372,6 +403,8 @@ export class ViewerProtocol {
       throw refusalOf(answer, unauthorized && csrfToken === undefined);
     if (status === undefined || status < 200 || status >= 300)
       throw new ViewerError(unauthorized ? "unauthorized" : "invalid-reply");
+    if (kind === "viewer.hello")
+      this.#activeWork = answerHeaders?.get(ACTIVE_WORK_HEADER) === "1";
     if (answerHeaders) onHeaders?.(answerHeaders);
     return answer as Reply<N>;
   }

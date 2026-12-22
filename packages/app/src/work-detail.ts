@@ -330,10 +330,6 @@ export class WorkDetail {
     this.#updateReads(id, changed, connected);
     this.#render();
     const committed = id ? state.view?.rows.get(id) : undefined;
-    this.#actions.update(
-      state,
-      route.section !== "merge" ? committed : undefined,
-    );
     this.#publication.update(state, route, committed?.workId);
   }
 
@@ -352,12 +348,18 @@ export class WorkDetail {
     // disappears, wait for that row to return before asking again.
     // Merge follows its pull request after a merge takes it out of the feed.
     this.#leftFeed =
+      !state.view?.activeWork &&
       !follow &&
       !moved &&
       !row &&
       (this.#leftFeed || previous !== undefined || withdrawn === true);
     const shown = this.#show?.row;
-    if (moved || this.#leftFeed || detailsChanged(row, previous, shown))
+    if (
+      moved ||
+      this.#leftFeed ||
+      withdrawn ||
+      detailsChanged(row, previous, shown)
+    )
       this.#show = undefined;
     if (changed) {
       this.#extra = undefined;
@@ -659,14 +661,22 @@ export class WorkDetail {
   #render(): void {
     const id = this.#id;
     this.root.hidden = !id;
+    const state = this.#state;
+    const fromFeed = id ? state.view?.rows.get(id) : undefined;
+    const onDemand =
+      id && state.current && state.view?.activeWork
+        ? this.#show?.row
+        : undefined;
+    this.#actions.update(
+      state,
+      this.#route.section !== "merge" ? (fromFeed ?? onDemand) : undefined,
+    );
     if (!id) {
       this.#syncPanels(this.#state, undefined);
       this.#body.replaceChildren();
       this.#key = "";
       return;
     }
-    const state = this.#state;
-    const fromFeed = state.view?.rows.get(id);
     const row = fromFeed ?? (state.view ? this.#show?.row : undefined);
     const status = row ? mergeStatus(row, state.now) : undefined;
     this.#syncPanels(state, row);

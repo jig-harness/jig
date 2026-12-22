@@ -850,6 +850,20 @@ export function workItemOperations(
 
   return {
     prepareWorkItems,
+    dashboardGroups(
+      repositories: readonly string[],
+      linkedRepositories: readonly string[],
+      scope: WorkGroupScope,
+    ) {
+      return readWorkGroups(
+        db,
+        readRows,
+        now(),
+        repositories,
+        linkedRepositories,
+        scope,
+      );
+    },
     /** One item as work, while it belongs to one of these repositories. */
     workItem(
       workId: string,

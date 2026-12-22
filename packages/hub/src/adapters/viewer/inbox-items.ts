@@ -45,6 +45,7 @@ export function withInboxTruncation(
 export interface InboxSnapshot {
   readonly items: readonly ViewerInboxItem[];
   readonly truncated: boolean;
+  readonly candidates?: ReadonlyMap<string, WorkItem | undefined>;
 }
 
 const MAX_SUMMARY = 256;
@@ -534,6 +535,7 @@ export function createInboxItems({
     access: ViewerAccess,
     repositoryIds: readonly string[],
     nowMs: number,
+    keepCandidates = false,
   ): Generator<void, InboxSnapshot> {
     if (!repositoryIds.length) return { items: [], truncated: false };
     const works = new Map<string, WorkItem | undefined>();
@@ -563,6 +565,7 @@ export function createInboxItems({
         entries.slice(0, MAX_INBOX).map(({ item }) => item),
       ),
       truncated: entries.length > MAX_INBOX,
+      ...(keepCandidates ? { candidates: works } : {}),
     };
   }
 

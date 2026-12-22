@@ -293,8 +293,10 @@ async function serve(
   };
   const inTurn = takeTurns();
   const priorities = connectPriorities(authority, clock, issueSource);
+  const pickupLabels = viewerPickupLabels(issueSource);
   const feed = feedReads({
     ...views,
+    pickupLabels,
     budgetHealth,
     sourceHealth,
     repoIcons,
@@ -302,7 +304,7 @@ async function serve(
   const viewReads = {
     ...workReadHandlers({
       ...views,
-      pickupLabels: viewerPickupLabels(issueSource),
+      pickupLabels,
     }),
     ...rolloutStatusHandler({ ...views, rollout }),
     ...healthTotalsHandler(views),

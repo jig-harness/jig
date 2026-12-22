@@ -71,6 +71,7 @@ function withId(ref: Omit<Ref, "workId">): Ref[] {
 export interface WorkGroups {
   readonly active: ReadonlyMap<string, SourceItemRef>;
   readonly pulls: ReadonlyMap<string, SourceItemRef>;
+  readonly openPulls: readonly string[];
   readonly queue: ReadonlyMap<string, SourceItemRef>;
   readonly representedByPull: ReadonlySet<string>;
   readonly counts: WorkGroupCounts;
@@ -341,7 +342,8 @@ export function* readWorkGroups(
         : queue.has(workId)
           ? "queue"
           : "outside";
-  const result = () => ({
+  const result = (openPulls: readonly string[] = []) => ({
+    openPulls,
     active,
     pulls,
     queue,
@@ -444,5 +446,5 @@ export function* readWorkGroups(
     yield;
     putIssue(ref, mine, ownership, byId, hasOpenPull, active, queue);
   }
-  return result();
+  return result(pullIds);
 }

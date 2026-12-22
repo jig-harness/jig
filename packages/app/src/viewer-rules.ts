@@ -131,6 +131,14 @@ export const noHealth: CommittedView["health"] = {
   escalatedEffects: 0,
 };
 
+export function snapshotViews(
+  capabilities: readonly string[],
+): ViewerSnapshotRequest["payload"]["views"] {
+  return hasHealth(capabilities)
+    ? ["work", "merge", "inbox", "health"]
+    : ["work", "merge", "inbox"];
+}
+
 export function hasHealth(capabilities: readonly string[]): boolean {
   return capabilities.some(
     (name) => name === "health.read" || name === "fleet.read",

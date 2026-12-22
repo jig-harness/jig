@@ -1,3 +1,4 @@
+import { ACTIVE_WORK_HEADER } from "@jig/protocol/contract";
 import { randomUUID } from "node:crypto";
 import {
   isEffectAdmittedReply,
@@ -335,6 +336,9 @@ export function frameReply(
     }),
     bytes,
   };
+  if (reply.currentActiveWork) frame.headers.set(ACTIVE_WORK_HEADER, "current");
+  if (replyKind(reply.message).kind === "viewer.hello")
+    frame.headers.set(ACTIVE_WORK_HEADER, "1");
   if (reply.linearPickupLabel)
     frame.headers.set("X-Jig-Linear-Pickup-Label", reply.linearPickupLabel);
   if (reply.clearSession)

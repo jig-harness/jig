@@ -36,6 +36,7 @@ import {
   noInbox,
   noHealth,
   hasHealth,
+  snapshotViews,
   scopeMatches,
   checkPage,
   pause,
@@ -300,7 +301,7 @@ export class LiveViewer {
     };
     let cursor = resumed?.cursor;
     for (let page = 0; page < pageLimit; page += 1) {
-      const { reply, asked } = await this.#snapshotPage(load, cursor);
+      const { reply, asked, current } = await this.#snapshotPage(load, cursor);
       signal.throwIfAborted();
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
       this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, asked.mark);
@@ -308,7 +309,15 @@ export class LiveViewer {
       const result = pages.add(reply.payload, made);
       if (typeof result !== "string") {
         if (resumable) this.#staged = undefined;
-        return result;
+        return resumable && this.#protocol.activeWork
+          ? {
+              ...result,
+              activeWork: true,
+              ...(current && cursor === undefined
+                ? { currentActiveWork: true }
+                : {}),
+            }
+          : result;
       }
       cursor = result;
       if (resumable) {
@@ -319,7 +328,6 @@ export class LiveViewer {
     throw new ViewerError("snapshot-sequence");
   }
 
-  /** The pages already read of this snapshot, while the Hub still keeps it. */
   #resumable(views: string): Staged | undefined {
     if (stillStaged(this.#staged, this.#scopeEpoch, views)) return this.#staged;
     this.#staged = undefined;
@@ -355,8 +363,7 @@ export class LiveViewer {
       try {
         this.#assertRetryReady();
         const asked = this.#age.ask();
-        const reply = await this.#protocol.read(
-          "viewer.snapshot",
+        const { reply, current } = await this.#protocol.snapshot(
           {
             views,
             limit: load.size,
@@ -366,7 +373,7 @@ export class LiveViewer {
           signal,
         );
         load.waits = 0;
-        return { reply, asked };
+        return { reply, asked, current };
       } catch (error) {
         const failure = pageFailure(error, load, cursor);
         if (!failure) throw error;
@@ -704,7 +711,7 @@ export class LiveViewer {
     if (!this.#resumes && !(await this.#replace(authority, signal)))
       return await this.#followList(capabilities, signal, onCommit);
     // An old answer confirms nothing and leaves the next poll unheld.
-    let fresh = false;
+    let fresh = this.#phase === "live";
     const opened = this.#clock.mark();
     while (!signal.aborted) {
       const previous = this.#view;
@@ -739,13 +746,24 @@ export class LiveViewer {
 
   /** Whether the Hub can say what changed since the rows here. */
   get #resumes(): boolean {
-    return !!this.#view && !this.#superseded && this.#view.listed === undefined;
+    return (
+      !!this.#view &&
+      !this.#superseded &&
+      this.#view.listed === undefined &&
+      Boolean(this.#view.activeWork) === this.#protocol.activeWork
+    );
   }
 
-  /** Reads a new snapshot in place of the rows here. False where the Hub
-   * serves no feed. */
   async #replace(authority: Authority, signal: AbortSignal): Promise<boolean> {
-    const snapshot = await ifServed(this.#snapshot(authority, signal));
+    const snapshot = await ifServed(
+      this.#readSnapshot(
+        snapshotViews(authority.capabilities),
+        authority,
+        signal,
+        undefined,
+        true,
+      ),
+    );
     signal.throwIfAborted();
     if (!snapshot) return false;
     this.#healthSeq = snapshot.streamSeq;
@@ -755,7 +773,8 @@ export class LiveViewer {
     this.#start.replaced();
     // What changed since is still to come: they are as of when they were made.
     this.#confirmedAtMs = snapshot.madeAtMs;
-    this.#commit(snapshot, "catching-up");
+    if (snapshot.currentActiveWork) this.#show(snapshot);
+    else this.#commit(snapshot, "catching-up");
     return true;
   }
 
@@ -829,21 +848,6 @@ export class LiveViewer {
     this.#diagnostic = undefined;
     this.#emit();
     return next;
-  }
-
-  async #snapshot(
-    authority: Authority,
-    signal: AbortSignal,
-  ): Promise<CommittedView> {
-    const views: ViewerSnapshotRequest["payload"]["views"] = [
-      "work",
-      "merge",
-      "inbox",
-    ];
-    if (hasHealth(authority.capabilities)) {
-      views.push("health");
-    }
-    return this.#readSnapshot(views, authority, signal, undefined, true);
   }
 
   async #readChange(

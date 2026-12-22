@@ -44,6 +44,7 @@ export interface KeptHead {
   readonly signIn: string;
   readonly scope: KeptScope;
   readonly cursor: string;
+  readonly activeWork?: boolean;
   readonly streamSeq: number;
   readonly rowCount: number;
   readonly inbox: readonly ViewerInboxItem[];
@@ -228,6 +229,7 @@ export function keptView(
     scope: head.scope,
     view: {
       cursor: head.cursor,
+      ...(head.activeWork === true ? { activeWork: true } : {}),
       streamSeq: head.streamSeq,
       rows: sorted,
       inbox: new Map(head.inbox.map((item) => [item.inboxId, item])),
@@ -259,6 +261,7 @@ function headOf(
       grantExpiresAtMs: kept.scope.grantExpiresAtMs,
     },
     cursor: view.cursor,
+    ...(view.activeWork ? { activeWork: true } : {}),
     streamSeq: view.streamSeq,
     rowCount: view.rows.size,
     inbox: [...view.inbox.values()],

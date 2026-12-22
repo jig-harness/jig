@@ -12,6 +12,7 @@ import type {
 import type { SnapshotContent } from "../../storage/feed.ts";
 import { scanWork } from "../../storage/viewer-read.ts";
 import { createInboxItems, inboxStampOf } from "./inbox-items.ts";
+import type { DashboardReader } from "./dashboard-roster.ts";
 import { inConflict, isOpenPull } from "./merge-facts.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
@@ -131,6 +132,7 @@ export function readWorkSnapshot(
   maxRows: number,
   moment: () => number,
   signal: AbortSignal,
+  dashboard?: DashboardReader,
 ) {
   let nowMs = 0;
   return storage.readViewer(
@@ -143,10 +145,38 @@ export function readWorkSnapshot(
             access,
             within,
             nowMs,
+            dashboard !== undefined,
           )
         : undefined;
       const rows: SnapshotRow[] = [];
-      if (view.views.includes("work") || view.views.includes("merge")) {
+      if (dashboard) {
+        const roster = await dashboard(
+          read,
+          turn,
+          access,
+          within,
+          repositoryIds,
+          inbox,
+          view.views.includes("merge"),
+          view.views.includes("health"),
+          nowMs,
+        );
+        if (roster.rows.size > maxRows) return undefined;
+        for (const row of roster.rows.values()) {
+          rows.push({
+            sort: String(Number.MAX_SAFE_INTEGER - row.updatedAtMs).padStart(
+              16,
+              "0",
+            ),
+            workId: row.workId,
+            body: JSON.stringify(row),
+          });
+        }
+        rows.sort(
+          (a, b) =>
+            a.sort.localeCompare(b.sort) || (a.workId < b.workId ? -1 : 1),
+        );
+      } else if (view.views.includes("work") || view.views.includes("merge")) {
         await turn(true);
         const { rowOf } = workRows({ storage: read, repositories });
         const mergeOnly = !view.views.includes("work");
