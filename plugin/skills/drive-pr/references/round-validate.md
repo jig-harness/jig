@@ -575,19 +575,19 @@ reverse it, in one line each. A provisional reply is recorded by
 bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/decision.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state record-decision [PR]
 ```
 
-If the base policy is unreadable, `record-decision` returns exit 3 with
-`POLICY_UNREADABLE`. Park a new decision under `human-decision`. Recovery
+For a new decision, an unreadable base policy makes `record-decision` return
+exit 3 with `POLICY_UNREADABLE`. Park that decision under `human-decision`. Recovery
 (`recovered: true`) is supported only for `provisional-reply`, to finish
 recording an existing trusted provisional reply already posted on a thread of
 this pull request in this repository (`decide-provisional` must be recorded
 under the policy in force). Pass the thread's `key` and the reply's `record`
 URL; any `outcome` supplied must match the posted reply, whose verified
 outcome is recorded idempotently (reconciling any mismatched stored outcome
-while preserving reversal state). `provisional-reply.ts` passes
-`recovered: true` whenever it finds an existing trusted provisional reply on
-the thread — whether or not that reply still stands, so the boundary sweep can
-still record a reversal while leaving a superseded or commented-on thread
-unresolved.
+while preserving reversal state). When `provisional-reply.ts` records or
+reconciles an existing trusted provisional reply, it passes `recovered: true`
+even if the reply no longer stands. It skips resolving the thread in that
+case, and the boundary sweep can record a person's later comment as a
+reversal.
 
 The level is recorded with it: the level in force when the command runs, or
 the one the object's optional `level` names. Capture the effective level at

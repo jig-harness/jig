@@ -333,7 +333,7 @@ async function recoveredReply(
   if (input.outcome !== undefined && input.outcome !== verified.outcome)
     fail(
       3,
-      `record-decision: recovery outcome '${String(input.outcome)}' does not match the provisional reply's outcome '${verified.outcome}'.`,
+      `record-decision: the supplied recovery outcome does not match the provisional reply's outcome '${verified.outcome}'.`,
     );
   return { at: reply.at, outcome: verified.outcome };
 }

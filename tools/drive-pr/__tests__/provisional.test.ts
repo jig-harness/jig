@@ -303,9 +303,25 @@ describe("provisional-reply.ts", () => {
     expect((await decisions(forge)).decisions).toEqual([]);
   });
 
+  it("refuses a malformed recovery outcome without coercing it", async () => {
+    const forge = fakeForge(UNATTENDED);
+    forge.thread("PRRT_p", [FINDING, PROVISIONAL]);
+    const r = await recordRecoveredReply(forge, { outcome: { toString: 1 } });
+    expectSpawnExit(r, 3);
+    expect(r.stderr).toContain("does not match");
+    expect((await decisions(forge)).decisions).toEqual([]);
+  });
+
   it("preserves the verified outcome from the posted reply when recovery omits outcome", async () => {
     const forge = fakeForge(UNATTENDED);
     forge.thread("PRRT_p", [FINDING, PROVISIONAL]);
+    forge.write(
+      "thread-PRRT_p-pr.json",
+      JSON.stringify({
+        number: 12,
+        repository: { nameWithOwner: "Example-Org/Example-Repo" },
+      }),
+    );
     const r = await recordRecoveredReply(forge, { outcome: undefined });
     expectSpawnExit(r, 0);
     const { decisions: d } = await decisions(forge);
