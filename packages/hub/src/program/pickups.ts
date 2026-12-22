@@ -13,11 +13,7 @@ import {
   evaluateEligibility,
   type WaitingItem,
 } from "../core/eligibility/index.ts";
-import type {
-  GithubRepository,
-  ManagedBase,
-  ScopeAnswer,
-} from "../intake/index.ts";
+import type { GithubRepository, ManagedBase } from "../intake/index.ts";
 import type {
   PickupIssue,
   PickupWork,
@@ -31,11 +27,9 @@ import {
   type IssueSource,
   pickupTerms,
   repoName,
-  repositorySubject,
-  trackerBindingMatchesRepository,
-  trackerSubject,
 } from "./issue-offers.ts";
 import type { Priorities, PriorityOrder } from "./priorities.ts";
+import { BINDING_WAIT_MS, createPickupBindings } from "./pickup-bindings.ts";
 import {
   type Answers,
   eligibilityInput,
@@ -69,8 +63,6 @@ const LOOK_MS = 1_000;
 /** When a source or an offer that failed is tried again. */
 const RETRY_MS = 60_000;
 const READ_MS = 20_000;
-/** How long one evaluation waits for binding checks; the rest stay with a later one. */
-const BINDING_WAIT_MS = 5_000;
 /** The most unknown dependencies read for one evaluation. */
 const MAX_READS = 100;
 
@@ -163,6 +155,11 @@ export function decidePickups(
 export function createPickups(options: PickupOptions) {
   const { storage, clock, random, source, priorities } = options;
   const bindingWaitMs = options.bindingWaitMs ?? BINDING_WAIT_MS;
+  const bindings = createPickupBindings({
+    source,
+    clock,
+    waitMs: bindingWaitMs,
+  });
   const { repositories, linear } = source;
   const githubLabel = options.label;
   let lastOfferedRepo: string | undefined;
@@ -278,96 +275,6 @@ export function createPickups(options: PickupOptions) {
         looked.linearIssues,
         signal,
       );
-  }
-
-  /** The repositories and Linear teams with a marked issue that are bound to
-   * this Hub, whether a binding could not be verified now, and whether a
-   * binding check is still running for a later evaluation. */
-  async function bindings({ candidates }: Looked, signal: AbortSignal) {
-    const wantedRepos = new Set(
-      candidates.map(
-        ({ names, issue }) => names.resolve(issue.item.item).repository,
-      ),
-    );
-    const wantedTeams = linear
-      ? new Set(
-          candidates.flatMap(({ teamId }) =>
-            teamId === undefined ? [] : [teamId],
-          ),
-        )
-      : new Set<string>();
-    const targetByTeam = linear
-      ? new Map(linear.teams.map((t) => [t.teamId, t.repository]))
-      : new Map<string, GithubRepository>();
-    const repoAnswers = new Map<GithubRepository, ScopeAnswer>();
-    const teamAnswers = new Map<string, ScopeAnswer>();
-    const checks: Promise<void>[] = [];
-    const check = (
-      subject: Parameters<IssueSource["scope"]["check"]>[0],
-      record: (answer: ScopeAnswer) => void,
-    ) => {
-      checks.push(
-        source.scope
-          .check(subject, true, signal)
-          .then(record, () =>
-            record({ kind: "unavailable", cause: "binding-check-failed" }),
-          ),
-      );
-    };
-    for (const repository of wantedRepos)
-      check(repositorySubject(source, repository), (answer) =>
-        repoAnswers.set(repository, answer),
-      );
-    if (linear)
-      for (const teamId of wantedTeams)
-        check(trackerSubject(linear.organizationId, teamId), (answer) =>
-          teamAnswers.set(teamId, answer),
-        );
-    // Side by side and bounded: checks whose answers came decide now, and a
-    // slow registry leaves its sources to a later evaluation.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
-      Promise.all(checks),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, bindingWaitMs);
-      }),
-    ]);
-    if (timer !== undefined) clearTimeout(timer);
-    const served = new Set<GithubRepository>();
-    const servedTeams = new Set<string>();
-    let unsure = false;
-    let pending = false;
-    for (const repository of wantedRepos) {
-      const answer = repoAnswers.get(repository);
-      if (answer === undefined) {
-        pending = true;
-        unsure = true;
-        continue;
-      }
-      if (answer.kind === "served") served.add(repository);
-      unsure ||= answer.kind === "unavailable";
-    }
-    for (const teamId of wantedTeams) {
-      const answer = teamAnswers.get(teamId);
-      if (answer === undefined) {
-        pending = true;
-        unsure = true;
-        continue;
-      }
-      const targetRepo = targetByTeam.get(teamId);
-      if (
-        answer.kind === "served" &&
-        targetRepo !== undefined &&
-        trackerBindingMatchesRepository(
-          answer.trackerBinding,
-          source.forgeId,
-          targetRepo,
-        )
-      )
-        servedTeams.add(teamId);
-      unsure ||= answer.kind === "unavailable";
-    }
-    return { served, servedTeams, unsure, pending };
   }
 
   async function persistBaseHolds(
@@ -519,7 +426,7 @@ export function createPickups(options: PickupOptions) {
     await readBlockers(look(choice), signal);
     const looked = look(choice);
     const { served, servedTeams, unsure, pending } = await bindings(
-      looked,
+      looked.candidates,
       signal,
     );
     const scope = choice.servedRepositories();

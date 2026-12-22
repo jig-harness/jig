@@ -9,7 +9,10 @@ import {
   startPickups,
 } from "../../packages/hub/src/program/pickups.ts";
 import { notifyWork } from "../../packages/hub/src/intake/drain.ts";
-import { issueTarget } from "../../packages/hub/src/intake/index.ts";
+import {
+  issueTarget,
+  type ScopeAnswer,
+} from "../../packages/hub/src/intake/index.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import {
   claim,
@@ -493,6 +496,69 @@ test("a slow registry does not hold the pickups of repositories whose bindings a
   );
   await evaluation;
   expect(offered).toEqual([`${firstName}#12`]);
+});
+
+/** A Hub with one marked issue whose binding check answers when a test says so. */
+async function openHeldCheck() {
+  const pickups = await openPickups();
+  await pickups.change(12);
+  const checks: {
+    readonly signal: AbortSignal | undefined;
+    readonly answer: (answer: ScopeAnswer) => void;
+  }[] = [];
+  const options = pickups.options();
+  const { evaluate } = createPickups({
+    ...options,
+    bindingWaitMs: 1,
+    source: {
+      ...options.source,
+      scope: {
+        check: (_subject, _priority, stop) => {
+          const { promise, resolve } = Promise.withResolvers<ScopeAnswer>();
+          checks.push({ signal: stop, answer: resolve });
+          return promise;
+        },
+      },
+    },
+  });
+  return { ...pickups, checks, evaluate: () => evaluate(signal) };
+}
+
+test("a binding check that outlasts its evaluation serves a later one", async () => {
+  await using pickups = await openHeldCheck();
+  const { checks, scratch } = pickups;
+  expect(await pickups.evaluate()).toBe(scratch.clock.now() + 1);
+  expect(await pickups.offered()).toEqual([]);
+
+  checks[0]?.answer({ kind: "served", authorityGeneration: 1 });
+  scratch.advance(59_999);
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([WORK_ID]);
+  expect(checks).toHaveLength(1);
+
+  // An answer is used once, so the next evaluation asks again.
+  await pickups.evaluate();
+  expect(checks).toHaveLength(2);
+});
+
+test("a stalled binding check is waited on by each evaluation and replaced after a minute", async () => {
+  await using pickups = await openHeldCheck();
+  const { checks, scratch } = pickups;
+  for (let round = 0; round < 3; round += 1) await pickups.evaluate();
+  expect(checks).toHaveLength(1);
+  expect(checks[0]?.signal?.aborted).toBe(false);
+
+  scratch.advance(60_000);
+  await pickups.evaluate();
+  expect(checks).toHaveLength(2);
+  expect(checks[0]?.signal?.aborted).toBe(true);
+  expect(checks[1]?.signal?.aborted).toBe(false);
+
+  // What the replaced check says late counts for nothing.
+  checks[0]?.answer({ kind: "served", authorityGeneration: 1 });
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([]);
+  expect(checks).toHaveLength(2);
 });
 
 test("an issue that loses its label keeps no record", async () => {
