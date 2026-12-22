@@ -2,7 +2,8 @@
  * process-cwd.ts: a process listing is an answer only when it is complete.
  * Errors that name a process which ended are accepted, and so is one whose
  * working directory its owner cannot read because it holds privileges its
- * owner lacks or runs in a nested PID namespace (a container's); any other
+ * owner lacks or runs in a nested PID namespace (a container's) that does
+ * not mount the tree (nested-mounts.test.ts has one that does); any other
  * error, an ordinary process of the probe's own PID namespace whose
  * directory cannot be read included, makes the listing no answer.
  */
@@ -52,7 +53,8 @@ function statusSection(entry: RunResult): string {
 /**
  * A runner answering the listing with `listing`, batched status probes from
  * `statuses`, and the probe resolving a tree's symbolic links from `resolved`
- * (each tree resolving to itself when absent there).
+ * (each tree resolving to itself when absent there). A process whose mounts
+ * are asked for is in a container that mounts none of the host's trees.
  */
 function runner(
   listing: RunResult,
@@ -70,6 +72,16 @@ function runner(
     if (argv[0] === "sh" && argv.length === 3) {
       expect(cwd).toBe("/");
       return listing;
+    }
+    if (argv[0] === "sh" && argv[3] === "mounts") {
+      expect(cwd).toBe("/");
+      const sections = argv
+        .slice(4)
+        .map((pid) => `==pid:${pid}==\n90 80 0:50 / /\n==rc:0==\n`);
+      return result(
+        0,
+        `==self==\n20 1 8:1 / /\n==rc:0==\n${sections.join("")}`,
+      );
     }
     if (argv[0] === "sh" && argv[3] === "sh") {
       expect(cwd).toBe("/");
