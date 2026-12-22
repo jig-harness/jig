@@ -345,7 +345,8 @@ export function blankCode(content: string): string {
 export type MarkdownInline =
   | { kind: "text"; text: string }
   | { kind: "code"; text: string }
-  | { kind: "link"; href: string; children: MarkdownInline[] };
+  | { kind: "link"; href: string; children: MarkdownInline[] }
+  | { kind: "image"; src: string; children: MarkdownInline[] };
 
 /** One block of Markdown as the gate reads it: its text on one line and where it starts. */
 export interface MarkdownBlock {
@@ -472,6 +473,27 @@ function collectLink(node: MdNode): MarkdownInline {
   return { kind: "link", href, children: inner };
 }
 
+function collectImage(node: MdNode): MarkdownInline {
+  const inner: MarkdownInline[] = [];
+  collectInlines(node.children, inner);
+  const src =
+    typeof node.meta?.src === "string"
+      ? unescapeDestination(node.meta.src)
+      : "";
+  return { kind: "image", src, children: inner };
+}
+
+/** Link and image destinations referenced inside `inlines`, in document order. */
+export function inlineTargets(inlines: MarkdownInline[]): string[] {
+  return inlines.flatMap((item) => {
+    if (item.kind === "link")
+      return [item.href, ...inlineTargets(item.children)];
+    if (item.kind === "image")
+      return [item.src, ...inlineTargets(item.children)];
+    return [];
+  });
+}
+
 function collectInlines(nodes: MdNode[], out: MarkdownInline[]): void {
   for (const node of nodes) collectInlineNode(node, out);
 }
@@ -488,6 +510,10 @@ function collectInlineNode(node: MdNode, out: MarkdownInline[]): void {
   }
   if (node.kind === "link") {
     out.push(collectLink(node));
+    return;
+  }
+  if (node.kind === "image") {
+    out.push(collectImage(node));
     return;
   }
   if (node.kind === "th" || node.kind === "td") {
@@ -513,7 +539,8 @@ function pushInlineBlock(nodes: MdNode[], out: ParsedBlock[]): void {
   const inlines: MarkdownInline[] = [];
   collectInlines(nodes, inlines);
   const text = normalizeText(inlinesToText(inlines));
-  if (text) out.push({ code: false, text, inlines });
+  if (text || inlineTargets(inlines).some(Boolean))
+    out.push({ code: false, text, inlines });
 }
 
 function collectListItem(node: MdNode, out: ParsedBlock[]): void {
@@ -573,8 +600,10 @@ function parseBlocks(markdown: string): ParsedBlock[] {
   return out;
 }
 
-const blockKey = (block: ParsedBlock): string =>
-  `${block.code ? "c" : "p"}:${block.text}`;
+const blockKey = (block: ParsedBlock): string => {
+  const targets = block.inlines ? inlineTargets(block.inlines).join("\0") : "";
+  return `${block.code ? "c" : "p"}:${block.text}\0${targets}`;
+};
 
 function frontmatterLineCount(lines: string[]): number {
   if (lines[0] !== "---") return 0;
@@ -613,12 +642,17 @@ function candidateSplits(
 }
 
 function locateBlockLines(lines: string[], whole: ParsedBlock[]): number[] {
+  let fence: string | undefined;
   const definitions = lines
-    .filter(
-      (line) =>
+    .filter((line) => {
+      const before = fence;
+      fence = fenceAfter(before, line);
+      if (before !== undefined || fence !== undefined) return false;
+      return (
         DEF_LINE.test(line) &&
-        Bun.markdown.html(line, MARKDOWN_OPTIONS).trim() === "",
-    )
+        Bun.markdown.html(line, MARKDOWN_OPTIONS).trim() === ""
+      );
+    })
     .join("\n");
   const slice = (a: number, b: number): string => {
     const body = lines.slice(a, b).join("\n");

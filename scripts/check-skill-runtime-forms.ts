@@ -24,6 +24,7 @@ import { cli } from "../lib/cli.ts";
 import {
   EOL,
   fenceAfter,
+  inlineTargets,
   type MarkdownBlock,
   type MarkdownInline,
   markdownBlocks,
@@ -285,9 +286,13 @@ function explainsDirectory(text: string, isSkillPage: boolean): boolean {
   );
 }
 
+function blockTargets(block: MarkdownBlock): string[] {
+  return block.inlines ? inlineTargets(block.inlines) : [];
+}
+
 function skillDirFindings(
   file: string,
-  blocks: Paragraph[],
+  blocks: MarkdownBlock[],
   isSkillPage: boolean,
 ): Finding[] {
   const out: Finding[] = [];
@@ -295,7 +300,11 @@ function skillDirFindings(
     ["skill directory", SKILL_DIR],
     ["plugin root", PLUGIN_ROOT],
   ] as const) {
-    const uses = blocks.find(({ text }) => text.includes(variable));
+    const uses = blocks.find(
+      (block) =>
+        block.text.includes(variable) ||
+        blockTargets(block).some((target) => target.includes(variable)),
+    );
     if (!uses) continue;
     const explained = blocks.some(
       ({ text }) =>
@@ -374,6 +383,7 @@ function recipientTextFromInlines(inlines: MarkdownInline[]): string {
     .map((item) => {
       if (item.kind === "text") return item.text;
       if (item.kind === "code") return item.text;
+      if (item.kind === "image") return recipientTextFromInlines(item.children);
       return namesAgentFile(item.href)
         ? "review-arbiter.md"
         : recipientTextFromInlines(item.children);
@@ -426,16 +436,23 @@ export function skillDirPathsIn(text: string): string[] {
   });
 }
 
-function skillDirPaths(blocks: Paragraph[]): { path: string; line: number }[] {
-  return blocks.flatMap(({ text, line }) =>
-    skillDirPathsIn(text).map((path) => ({ path, line })),
-  );
+function skillDirPaths(
+  blocks: MarkdownBlock[],
+): { path: string; line: number }[] {
+  return blocks.flatMap((block) => {
+    const dests = blockTargets(block).map((t) => t.split(/[#?]/)[0] ?? "");
+    const paths = new Set([
+      ...skillDirPathsIn(block.text),
+      ...dests.flatMap(skillDirPathsIn),
+    ]);
+    return [...paths].map((path) => ({ path, line: block.line }));
+  });
 }
 
 function pathFindings(
   file: string,
   skillDir: string,
-  blocks: Paragraph[],
+  blocks: MarkdownBlock[],
 ): Finding[] {
   return skillDirPaths(blocks)
     .filter(({ path }) => !existsSync(resolve(skillDir, `.${path}`)))

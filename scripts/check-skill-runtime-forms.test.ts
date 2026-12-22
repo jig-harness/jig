@@ -7,6 +7,7 @@ import {
   checkSkillRuntimeForms,
   formFindings,
   skillDirPathsIn,
+  visibleSkillDirPaths,
   withoutFrontmatter,
 } from "./check-skill-runtime-forms.ts";
 
@@ -557,7 +558,7 @@ test("HTML comments inside code spans and container fences stay literal text", (
   expect(rules(`Use ${q}. \`<!-- ${fallback} -->\`\n`)).toEqual([]);
   expect(
     rules(
-      `- item\n\n    \`\`\`\n    <!-- Use ${q}. -->\n    \`\`\`\n\n${fallback}\n`,
+      `- item\n\n    \`\`\`\n\n    <!-- Use ${q}. -->\n    \`\`\`\n\n${fallback}\n`,
     ),
   ).toEqual(["question-form"]);
 });
@@ -625,4 +626,32 @@ test("CommonMark block precedence handles empty items, spaced breaks, comments, 
   const started = performance.now();
   rules(`Use ${q} \`tick\n${"<!-- x\n".repeat(4000)}`);
   expect(performance.now() - started).toBeLessThan(2000);
+});
+
+test("visible link and image destinations are checked for skill-directory paths and forms, and fenced definitions stay literal", () => {
+  const dir = mkdtempSync(join(tmpdir(), "skill-forms-links-"));
+  try {
+    mkdirSync(join(dir, "scripts"));
+    writeFileSync(join(dir, "scripts", "run.ts"), "");
+    const linked = `${explained}\n\n[run](${DIR}/scripts/missing.ts) ![](${DIR}/scripts/img.png)\n\n[ref][r]\n\n[r]: ${DIR}/scripts/ref-missing.ts#top\n`;
+    expect(visibleSkillDirPaths(linked)).toEqual([
+      "/scripts/missing.ts",
+      "/scripts/img.png",
+      "/scripts/ref-missing.ts",
+    ]);
+    expect(
+      formFindings("plugin/skills/x/SKILL.md", linked, true, dir).map(
+        (f) => f.rule,
+      ),
+    ).toEqual(["skill-dir-path", "skill-dir-path", "skill-dir-path"]);
+    expect(rules(`See [run](${DIR}/scripts/run.ts).\n`)).toEqual([
+      "skill-dir-form",
+    ]);
+    expect(rules(`![](${DIR}/scripts/img.png)\n`)).toEqual(["skill-dir-form"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const fencedDef =
+    "Delegate to [the arbiter][ra].\n\n```\n[ra]: ../../agents/review-arbiter.md\n```\n";
+  expect(markdownBlocks(fencedDef).map((b) => b.line)).toEqual([1, 3]);
 });
