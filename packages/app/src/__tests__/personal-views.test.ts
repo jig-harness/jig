@@ -396,7 +396,9 @@ test("a lost Hub request keeps its key and never asks twice", async () => {
   await until(() => !!find(actions.root, "Repeat the same request"));
   // The Hub finds a recorded key before it compares revisions.
   press(actions.root, "Repeat the same request");
-  await until(() => !!actions.root.textContent?.includes("stale-revision"));
+  await until(
+    () => !!actions.root.textContent?.includes("the work changed since"),
+  );
   expect(find(actions.root, "Repeat the same request")).toBeUndefined();
   expect(find(actions.root, "Ask the Hub")?.disabled).toBe(false);
   submit(actions.root);

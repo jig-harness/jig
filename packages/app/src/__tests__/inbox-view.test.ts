@@ -321,7 +321,7 @@ test("an answer with no reply from GitHub is not called answered", async () => {
   view.dispose();
 });
 
-test("a question reads as the Markdown it is", async () => {
+test("a question displays its title and reason as plain text", async () => {
   const { decision } = question;
   if (!decision) throw new Error("No decision");
   const { call } = decision.framing;
@@ -334,7 +334,7 @@ test("a question reads as the Markdown it is", async () => {
       alreadyDone: "**Both** drafts",
       call: {
         ...call,
-        question: "Keep `draft.md`?",
+        question: "Keep `draft.md`\u202e?",
         why: "- one\n- two",
         options: [
           { ...yes, summary: "Adds `a.md`", pay: ["*Slow*"] },
@@ -343,9 +343,14 @@ test("a question reads as the Markdown it is", async () => {
       },
     }),
   ]);
-  expect(said(view.root, ".record-title code")).toEqual(["draft.md"]);
-  expect(said(view.detail, "h2 code")).toEqual(["draft.md"]);
-  expect(said(view.detail, ".inbox-question li")).toEqual(["one", "two"]);
+  expect(said(view.root, ".record-title")).toContain(
+    "Keep `draft.md`‹U+202E›?",
+  );
+  expect(said(view.detail, "h2")).toEqual(["Keep `draft.md`‹U+202E›?"]);
+  expect(said(view.detail, ".inbox-question li")).toEqual([]);
+  expect(view.detail.querySelector(".inbox-question")?.textContent).toContain(
+    "- one\n- two",
+  );
   expect(said(view.detail, ".inbox-evidence :is(code, strong)")).toEqual([
     "main",
     "Both",
@@ -431,11 +436,11 @@ test("action items appear in priority order with plain-language labels and direc
     "Recent outcomes · 0",
   ]);
   expect(said(view.root, ".inbox-row .record-title")).toEqual([
-    "Branch push outcome unknown for #2 · Auth fix",
-    "Draft pull request waits for approval: #3 · Export guide",
-    "Two repair rounds made no progress: PR #4 · Fix cache",
-    "Ready to merge: PR #5 · Add theme",
-    "No attempts remain: #9 · Retry loop",
+    "Did the branch push for “Auth fix” arrive?",
+    "Publish “Export guide”?",
+    "Take over “Fix cache”?",
+    "Merge “Add theme”?",
+    "Try “Retry loop” again?",
   ]);
   // Plain-language category labels (no raw enum strings).
   const firstRowText = view.root.querySelector(".inbox-row")?.textContent ?? "";
@@ -520,7 +525,7 @@ test("escalated merge, agent launch, and write each give their accurate next ste
   // Agent launch names its host-reconnect / revoke path rather than a plain write check.
   show(true, "effect:launch-1");
   expect(view.detail.querySelector(".eyebrow")?.textContent).toBe(
-    "Unknown launch",
+    "#13 / Unknown launch",
   );
   expect(view.detail.querySelector(".inbox-guidance")?.textContent).toContain(
     "reconnect",
@@ -645,5 +650,34 @@ test("human-blocked pull review item renders plain-language kind and links to Me
   expect(view.detail.querySelector(".open-work")?.textContent).toContain(
     "Open in Merge",
   );
+  view.dispose();
+});
+
+test("an action says why it waits before the evidence, and an unknown summary stays whole", async () => {
+  const ready: ViewerInboxItem = {
+    inboxId: "merge-ready:x",
+    workId: "pull:github.com:1:5",
+    repoId: REPO,
+    category: "merge-ready",
+    summary: "Ready to merge: PR #5 · Fix: keep the theme",
+    createdAtMs: NOW - 60_000,
+  };
+  const { view, show, said } = await open([
+    ready,
+    { ...ready, inboxId: "merge-ready:y", summary: "A later wording" },
+  ]);
+  expect(said(view.detail, "h2")).toEqual(["Merge “Fix: keep the theme”?"]);
+  expect(view.detail.querySelector(".inbox-why")?.textContent).toBe(
+    "Its checks and review requirements are met for this commit.",
+  );
+  const text = view.detail.textContent ?? "";
+  expect(text.indexOf("requirements are met")).toBeLessThan(
+    text.indexOf("Waiting since"),
+  );
+  // The bar beside a quotation belongs to an agent's words only.
+  expect(view.detail.querySelector("blockquote")).toBeNull();
+  expect(view.detail.querySelector("details")).toBeNull();
+  show(true, "merge-ready:y");
+  expect(said(view.detail, "h2")).toEqual(["A later wording"]);
   view.dispose();
 });

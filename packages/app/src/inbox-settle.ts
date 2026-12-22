@@ -1,0 +1,174 @@
+// Scope: settling an Inbox item on its own card, with the controls Work and
+// Merge use: Publish, Retry and Merge. Each is bound to what the item showed.
+import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
+import { HubActions } from "./hub-actions.ts";
+import { kindOf } from "./inbox-words.ts";
+import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { MergeActions } from "./merge-actions.ts";
+import { PublicationReview } from "./publication-review.ts";
+import { relayHref } from "./routes.ts";
+
+export type Press = "Publish" | "Retry" | "Release" | "Merge";
+
+type RowRead = {
+  key: string;
+  controller: AbortController;
+  row?: ViewerRowUpdate;
+};
+
+/** The press that settles this item here, where the Hub has one for it. */
+export function pressOf(item: ViewerInboxItem | undefined): Press | undefined {
+  switch (item && kindOf(item)) {
+    case "publication":
+      return item?.inboxId.startsWith("publication:") ? "Publish" : undefined;
+    case "followup":
+    case "exhausted":
+      return item && /^(exhausted|followup):/.test(item.inboxId)
+        ? "Retry"
+        : undefined;
+    case "refused":
+      return "Release";
+    case "merge-ready":
+      return "Merge";
+    default:
+      return undefined;
+  }
+}
+
+export function mayPress(state: LiveState, press: Press): boolean {
+  const { authority } = state;
+  if (!authority) return false;
+  const { capabilities, principalKind } = authority;
+  if (press === "Merge") return capabilities.includes("work.merge");
+  return (
+    capabilities.includes("work.operate") &&
+    (press === "Retry" || principalKind === "human") &&
+    (press !== "Publish" || capabilities.includes("work.read"))
+  );
+}
+
+/** The request that settles the item, bound to what the item stands for. */
+function settles(item: ViewerInboxItem) {
+  const { inboxId, occurrenceId } = item;
+  return pressOf(item) === "Release"
+    ? ({
+        verb: "release",
+        inboxId,
+        ...(occurrenceId === undefined ? {} : { holdId: occurrenceId }),
+      } as const)
+    : ({ verb: "retry", inboxId } as const);
+}
+
+export class InboxSettlement {
+  readonly #viewer: LiveViewer;
+  readonly #publication: PublicationReview;
+  readonly #actions: HubActions;
+  readonly #merge: MergeActions;
+  #rowRead: RowRead | undefined;
+
+  /** `recorded` hears of each press the Hub has recorded. */
+  constructor(
+    viewer: LiveViewer,
+    recorded: (workId: string, press: Press) => void,
+  ) {
+    this.#viewer = viewer;
+    this.#publication = new PublicationReview(viewer, (workId) =>
+      recorded(workId, "Publish"),
+    );
+    this.#actions = new HubActions(viewer, (workId, verb) =>
+      recorded(workId, verb === "release" ? "Release" : "Retry"),
+    );
+    this.#merge = new MergeActions(viewer, (workId) =>
+      recorded(workId, "Merge"),
+    );
+  }
+
+  controls(press: Press): HTMLElement[] {
+    switch (press) {
+      case "Publish":
+        return [this.#publication.root];
+      case "Retry":
+      case "Release":
+        return [this.#actions.root];
+      case "Merge":
+        return [this.#merge.root, this.#merge.dialog];
+    }
+  }
+
+  /** A press on the open card waits for the Hub's reply. */
+  get busy(): boolean {
+    return this.#publication.busy || this.#actions.busy || this.#merge.busy;
+  }
+
+  /** `item` is the open one while it waits and the Hub has confirmed it. */
+  update(state: LiveState, item: ViewerInboxItem | undefined): void {
+    const press = pressOf(item);
+    const on = (wanted: Press) => (press === wanted ? item : undefined);
+    const publication = on("Publish");
+    const publish = publication?.workId;
+    this.#publication.update(
+      state,
+      { section: "inbox", ...(publish ? { workId: publish } : {}) },
+      publish,
+      publication?.occurrenceId ?? publication?.inboxId,
+    );
+    const asked = on("Retry") ?? on("Release");
+    this.#actions.update(
+      state,
+      this.#rowOf(state, asked),
+      asked && settles(asked),
+    );
+    const merge = on("Merge");
+    const row = merge && state.view?.rows.get(merge.workId);
+    this.#merge.update(
+      state,
+      merge && row?.prNumber !== undefined
+        ? {
+            workId: row.workId,
+            prNumber: row.prNumber,
+            repoId: row.repoId,
+            url: row.url ?? null,
+            at: relayHref("inbox", merge.inboxId),
+            occurrenceId: merge.occurrenceId ?? merge.inboxId,
+          }
+        : undefined,
+    );
+  }
+
+  dispose(): void {
+    this.#publication.dispose();
+    this.#actions.dispose();
+    this.#merge.dispose();
+    this.#rowRead?.controller.abort();
+  }
+
+  /** A closed follow-up can have an Inbox card without an open Work row. */
+  #rowOf(
+    state: LiveState,
+    item: ViewerInboxItem | undefined,
+  ): ViewerRowUpdate | undefined {
+    const { view, phase, scopeEpoch } = state;
+    const row = item && view?.rows.get(item.workId);
+    const key =
+      item && !row && phase === "live" && mayPress(state, "Retry")
+        ? JSON.stringify([scopeEpoch, item.inboxId, item.createdAtMs])
+        : undefined;
+    if (this.#rowRead?.key === key) return row ?? this.#rowRead?.row;
+    this.#rowRead?.controller.abort();
+    this.#rowRead = undefined;
+    if (key && item) {
+      const read: RowRead = { key, controller: new AbortController() };
+      this.#rowRead = read;
+      const { signal } = read.controller;
+      void this.#viewer
+        .show(item.workId, signal)
+        .then(({ row: current }) => {
+          if (signal.aborted) return;
+          read.row = current;
+          this.#actions.update(this.#viewer.state, current, settles(item));
+        })
+        .catch(() => undefined);
+    }
+    return row;
+  }
+}

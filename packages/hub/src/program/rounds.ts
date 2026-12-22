@@ -1,6 +1,7 @@
 // Scope: offers of the next repair round of each pull request that the Hub's
 // own work opened. The storage decides whether there is one; this looks after
-// every decision of the Hub and offers it to a host that may take it.
+// every decision of the Hub, and when a host announces itself, and offers it to
+// a host that may take it.
 import type { HubClock } from "../core/clock.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { hostChoice, offerToHost } from "./host-choice.ts";
@@ -11,7 +12,7 @@ import {
   repositorySubject,
 } from "./issue-offers.ts";
 
-/** How soon a decision is noticed. A look reads one number. */
+/** How soon a decision or a host is noticed. A look reads two numbers. */
 const LOOK_MS = 1_000;
 /** Time alone can end a hold, and a refused offer is made again. */
 const AGAIN_MS = 60_000;
@@ -79,10 +80,10 @@ export function startRounds(
     let dueAtMs = 0;
     while (!signal.aborted) {
       try {
-        const decisions = storage.decisions();
-        if (decisions !== seen || dueAtMs <= clock.wallMs()) {
+        const changes = storage.decisions() + storage.hostsAnnounced();
+        if (changes !== seen || dueAtMs <= clock.wallMs()) {
           // Read before the offers, so one made meanwhile counts as new.
-          seen = decisions;
+          seen = changes;
           dueAtMs = clock.wallMs() + AGAIN_MS;
           await offerRounds(signal, options, from);
         }

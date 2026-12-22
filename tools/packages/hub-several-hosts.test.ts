@@ -394,6 +394,63 @@ test("rounds and follow-ups go to the host of the work's last attempt", async ()
   }
 });
 
+test.each([
+  ["round", startRounds, "roundsToOffer", "offerRound"],
+  ["follow-up", startFollowups, "followupsToOffer", "offerFollowup"],
+] as const)(
+  "a taken-over pull request's %s is offered as soon as its host asks for the feed after a restart",
+  async (_name, start, due, offer) => {
+    await using offers = await openOffers();
+    const { hub, scratch, host, feed, source, inTurn } = offers;
+    await host.join({ ...request, scope: SCOPE, totalSlots: 1 });
+    await feed.poll(null, { takenOverPulls: true });
+    // Only the running Hub knows what its hosts can do.
+    await hub.restart(0);
+    const pull = "pull:github.com:1001:41";
+    const asked: string[] = [];
+    let looks = 0;
+    const storage = {
+      ...hub.hub,
+      [due]: () => (asked.length ? [] : [pull]),
+      [offer]: async ({ workId }: { workId: string }) => {
+        asked.push(workId);
+        return { ok: true, changed: true } as const;
+      },
+      isTakenOver: () => true,
+    };
+    const loop = start({
+      storage: storage as typeof hub.hub,
+      clock: {
+        // Time stands still, so nothing is offered because a minute passed.
+        wallMs: scratch.clock.now,
+        sleep: async () => {
+          looks += 1;
+          await Bun.sleep(1);
+          return "elapsed" as const;
+        },
+      },
+      random: randomBytes,
+      source,
+      inTurn,
+      onDefect: () => {
+        throw new Error("a defect");
+      },
+    });
+    await eventually("a look without the host", () => looks > 1 || undefined);
+    expect(asked).toEqual([]);
+    const decisions = hub.hub.decisions();
+    await feed.poll(null, { takenOverPulls: true });
+    expect(hub.hub.decisions()).toBe(decisions);
+    const before = looks;
+    await eventually(
+      "the offer, or enough looks without one",
+      () => asked.length > 0 || looks > before + 20 || undefined,
+    );
+    await loop?.[Symbol.asyncDispose]();
+    expect(asked).toEqual([pull]);
+  },
+);
+
 /** The pickup of issues with the label, of which the Hub has read these. */
 async function pickupsOf(
   {

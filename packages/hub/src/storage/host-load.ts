@@ -99,6 +99,7 @@ export function hostLoadOperations(read: Queries, now: () => number) {
   const askedAt = new Map<string, number>();
   const takesOver = new Set<string>();
   const carries = new Set<string>();
+  let announced = 0;
   return {
     /** Each host's load, read at one moment. */
     hostLoads(hosts: readonly Host[]): ReadonlyMap<string, HostLoad> {
@@ -164,12 +165,19 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       takesOverPulls = false,
       carriesQuestions = false,
     ): void {
+      if (!askedAt.has(hostId) || takesOver.has(hostId) !== takesOverPulls)
+        announced += 1;
       askedAt.set(hostId, safeInteger(now(), "Hub clock"));
       if (takesOverPulls) takesOver.add(hostId);
       else takesOver.delete(hostId);
       if (carriesQuestions) carries.add(hostId);
       else carries.delete(hostId);
     },
+
+    /** Grows when a host first asks this running Hub for its feed, and when it
+     * changes what it takes over. That is no decision, yet it can give waiting
+     * work its host. */
+    hostsAnnounced: (): number => announced,
 
     /** Whether the host said so in its last feed request. An older host cannot
      * read such an offer, and says nothing. */
