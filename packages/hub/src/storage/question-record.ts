@@ -4,30 +4,11 @@
 // the text says.
 import { createHash } from "node:crypto";
 import type { ParkedDecision } from "@jig/protocol/contract";
-import {
-  checkParkedDecision,
-  DECISION_BYTE_LIMIT,
-} from "../../../../plugin/shared/decisions/park.ts";
+import { questionProblems } from "../../../../plugin/shared/decisions/question.ts";
 import { canonicalJson } from "./records.ts";
 
-/** Control characters, except a tab or a line break, and every character that
- * changes the order or hides a part of the text around it. */
-const MISLEADING =
-  /[^\P{Cc}\t\n]|[\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]/u;
-
-function misleads(value: unknown): boolean {
-  if (typeof value === "string") return MISLEADING.test(value);
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    Object.values(value).some(misleads)
-  );
-}
-
 export const questionFits = (question: ParkedDecision): boolean =>
-  Buffer.byteLength(JSON.stringify(question), "utf8") <= DECISION_BYTE_LIMIT &&
-  !misleads(question) &&
-  checkParkedDecision(question, question.class).length === 0;
+  questionProblems(question).length === 0;
 
 /** What a person's answer names, so that it fits only the text they read. */
 export const questionDigest = (question: ParkedDecision): string =>

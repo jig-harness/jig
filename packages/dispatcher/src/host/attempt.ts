@@ -13,8 +13,9 @@ import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import type { HostConfig, Runner } from "./config.ts";
 import {
   executionDetails,
-  type Finished,
+  type FinishPorts,
   finishExecution,
+  questionsOf,
 } from "./finished.ts";
 import {
   type Answer,
@@ -164,7 +165,7 @@ export interface LaunchLedger {
   recover(): Promise<unknown>;
 }
 
-export interface HostPorts {
+export interface HostPorts extends FinishPorts {
   readonly mergeTick?: (signal: AbortSignal) => Promise<void>;
   readonly publicationApproved?: (
     event: import("@jig/protocol/contract").WorkPublicationApprovedEvent,
@@ -174,16 +175,10 @@ export interface HostPorts {
   readonly slots: Slots;
   /** Without one nothing can be started, so nothing is claimed. */
   readonly ledger?: LaunchLedger;
-  /** Publish what an attempt proposed and tell the hub its result. Returns
-   * early when the attempt's signal ends. */
-  readonly finish: (finished: Finished) => Promise<void>;
   /** Tell the hub what an attempt used that ended without a report. */
   readonly measure?: (grant: Grant, measured: Measured) => Promise<void>;
   /** Why this host could not publish the work of an offer, or undefined. */
   readonly refuses?: (offer: Offer) => string | undefined;
-  /** Whether the next process of this host can publish a result that this one
-   * leaves behind. */
-  readonly outlives?: (held: Pick<Finished, "offer" | "grant">) => boolean;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
   /** A refused conflict can be reported once any admitted launch is burned. */
@@ -528,6 +523,7 @@ export function hostAttempts(
           snapshot: delivery,
           execution: execution(runner, runner.procedure),
           publicationMode: "proposal-only",
+          ...questionsOf(offer),
         },
       }),
     };
@@ -872,6 +868,7 @@ export function hostAttempts(
       mismatch || signal.aborted
         ? { kind: "ended" }
         : await answerOrHalt(session, order, refresh, halt, clock.now);
+    if (answer.kind === "asked") ports.asked?.({ offer, grant }, answer);
     const exitCode = await session.end();
     const elapsedMs = clock.now() - beganAtMs;
     runners.learn(runner, answer);

@@ -28,9 +28,12 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 type StatusPayload = Parameters<LoopPorts["hub"]["status"]>[0];
 
+/** `body` runs for a reading of the limits, and not when the host greets. */
 function writeHarness(name: string, body: string): HostConfig["harness"] {
   const program = join(scratch, `${name}.sh`);
-  writeFileSync(program, `#!/bin/sh\n${body}\n`, { mode: 0o700 });
+  writeFileSync(program, `#!/bin/sh\n[ "$1" != stdio ] || exit 1\n${body}\n`, {
+    mode: 0o700,
+  });
   return {
     program,
     manifestDigest: `sha256:${"a".repeat(64)}`,
