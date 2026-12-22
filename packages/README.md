@@ -934,8 +934,8 @@ checks cannot be turned off. GitHub Enterprise is not supported.
 
 **Proven again at launch.** Immediately before the tool starts, the whole proof
 is made again on fresh reads. The run refuses if anything differs: a
-repository's ID, owner or default branch, or the repository a fork was made
-from. What a moved script publishes later is proven
+repository's ID, owner or default branch, the repository a fork was made
+from, or the commit a named pull request's head is at. What a moved script publishes later is proven
 [once more, before each write](#the-skills-scripts). The scripts still in the
 plugin make
 no such check, and neither does a command the agent runs by itself.
@@ -944,6 +944,19 @@ The run hands what it proved to the scripts it leads to (`JIG_LOCAL_RUN_PROOF`),
 so a repository whose owner, name, registry, default branch or parent changed
 since then refuses even if it is unmanaged again, and so does one whose pull
 request now comes from another repository.
+
+**The drive begins at the proven commit.** The same proof carries the head
+commit each named pull request was admitted at. Until the drive has begun,
+`drive-pr`'s placement, its attach and `drive.ts` refuse with
+`authority-unverified` (exit `2`) when the pull request's head is another
+commit, or when the worktree is: with commits of its own on top, or with a
+`.config/jig.yaml` that is not the commit's. Placement then creates no
+tree, no pass starts and nothing is pushed. `DRIVE_PR_ATTACH=off` attaches nothing and
+is held to the same check; `--dry-run`, which starts no pass, is not. A drive
+armed in an Orca tab is handed the proof with its command. Once the drive has
+begun, its own pushes move the head, so its passes and a later arm in the same
+run go on; a new run proves the head it finds. A pull request the run opened
+itself was not there to admit and is not held to a commit.
 
 **Stopping.** A stop signal sent to the harness (`SIGINT`, `SIGTERM`, `SIGHUP`),
 or the deadline, ends the tool and everything that still carries the run's

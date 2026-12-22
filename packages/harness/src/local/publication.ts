@@ -23,14 +23,12 @@ import { now } from "../time.ts";
 import {
   type Admission,
   identityOf,
-  LAUNCH_PROOF,
-  launchProof,
-  type LaunchRepository,
   type Proof,
   provenTargets,
   type VerifierMemory,
 } from "./admission.ts";
 import { GITHUB, GITHUB_API } from "./github.ts";
+import { LAUNCH_PROOF, launchProof, type LaunchProof } from "./launch-proof.ts";
 import { pushRemotes, type Remote } from "./remotes.ts";
 import { checkoutTargets, type RunTargets } from "./run-targets.ts";
 
@@ -114,7 +112,7 @@ export interface GuardPlace {
 class Publisher {
   readonly #at: GuardPlace;
   readonly #memory: VerifierMemory = new Map();
-  readonly #launch: Outcome<readonly LaunchRepository[]>;
+  readonly #launch: Outcome<LaunchProof | undefined>;
   readonly #known = new Map<number, string>();
   readonly #idsBySlug = new Map<string, number>();
   readonly #launchPulls: readonly Remote[];
@@ -124,7 +122,9 @@ class Publisher {
   constructor(at: GuardPlace) {
     this.#at = at;
     this.#launch = launchProof(at.env[LAUNCH_PROOF]);
-    const repositories = this.#launch.ok ? this.#launch.value : [];
+    const repositories = this.#launch.ok
+      ? (this.#launch.value?.repositories ?? [])
+      : [];
     this.#launchPulls = repositories.flatMap(({ owner, name, heads }) =>
       heads.map(({ pull }) => ({ host: GITHUB, owner, name, pull })),
     );
@@ -211,11 +211,13 @@ class Publisher {
   }
 
   /** Compares fresh evidence with the launch and earlier writes. A local run writes only where its launch proof, which every child inherits, says; otherwise a newly proven repository is remembered. */
+  // A head's commit is not compared: the drive's own pushes move it, and the attach held the drive's worktree to the admitted one.
   #changed(proofs: readonly Proof[]): Refusal | undefined {
     if (!this.#launch.ok) return this.#launch;
     const fromLaunch = this.#at.env[LAUNCH_PROOF] !== undefined;
     const byId = new Map(proofs.map((proof) => [proof.id, proof]));
-    for (const { id, owner, name, heads } of this.#launch.value) {
+    for (const { id, owner, name, heads } of this.#launch.value?.repositories ??
+      []) {
       const fresh = byId.get(id)?.heads ?? [];
       if (
         heads.some(

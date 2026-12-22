@@ -7,5 +7,8 @@
   the `JIG__` environment overrides) in addition to the start configuration,
   refusing with `authority-unverified` when the head configuration names a
   managed repository, another tracker, a project board, a symlink or an
-  unreadable file, or when `JIG_HOME` or `JIG_OVERLAY` is a relative path
+  unreadable file, or when `JIG_HOME` or `JIG_OVERLAY` is a relative path.
+  `drive-pr` then begins only at that commit: placement, the attach and the
+  driver refuse with `authority-unverified` when the pull request's head or the
+  drive's worktree is at another one
   ([Without a hub](../packages/README.md#without-a-hub)).

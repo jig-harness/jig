@@ -5,6 +5,7 @@
 // checkpoints. Every error and every doubt refuses, and so does a namespace
 // default, which this harness does not accept as a proof.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import {
   type ConfiguredRegistry,
   createSourceBindings,
@@ -17,15 +18,7 @@ import { hubOfPull } from "@jig/protocol/hub-mark";
 import { Defect } from "../../../../plugin/shared/errors.ts";
 import type { Environment } from "../agent-env.ts";
 import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
-import {
-  closed,
-  fields,
-  listOf,
-  parseJson,
-  type Read,
-  text,
-  whole,
-} from "../shape.ts";
+import { fields } from "../shape.ts";
 import { now } from "../time.ts";
 import {
   discoverRegistry,
@@ -33,6 +26,7 @@ import {
   type Repository,
 } from "./discovery.ts";
 import { GITHUB, type GitHub } from "./github.ts";
+import { GIT_OID, type LaunchProof, type PullHead } from "./launch-proof.ts";
 import { pullHeadConfigTargets } from "./pull-config.ts";
 import type { Remote } from "./remotes.ts";
 
@@ -174,18 +168,9 @@ async function hubProblem(
 /** A repository proven unmanaged, with the registry that proved it: a second proof must find the same one. */
 export type Proof = Repository & {
   readonly registry: string;
-  /** For each pull request of it the run is about, the repository its head was in. */
+  /** For each pull request of it the run is about, the repository and the commit its head was at. */
   readonly heads?: readonly PullHead[];
 };
-
-const PULL_HEAD = closed({
-  pull: whole(1),
-  repository: text(/^github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/),
-});
-type PullHead = Read<typeof PULL_HEAD>;
-
-/** What a local run gives the tool it starts: what was proven of each repository, by its ID. */
-export const LAUNCH_PROOF = "JIG_LOCAL_RUN_PROOF";
 
 /** What must stay the same of a repository while a run goes on. */
 export const identityOf = ({
@@ -211,33 +196,20 @@ export const identityOf = ({
           },
   });
 
-const SNAPSHOT = closed({
-  id: whole(1),
-  owner: text(/^[A-Za-z0-9._-]+$/),
-  name: text(/^[A-Za-z0-9._-]+$/),
-  identity: text(/^\P{Cc}+$/u),
-  heads: listOf(PULL_HEAD),
-});
-export type LaunchRepository = Read<typeof SNAPSHOT>;
-
-export const writtenProof = (proof: readonly Proof[]): string =>
-  JSON.stringify(
-    proof.map((repo) => ({
+/** What was proven, for everything the run starts; each call writes a launch of its own. */
+export const writtenProof = (proof: readonly Proof[]): string => {
+  const written: LaunchProof = {
+    launch: randomUUID(),
+    repositories: proof.map((repo) => ({
       id: repo.id,
       owner: repo.owner,
       name: repo.name,
       heads: repo.heads ?? [],
       identity: identityOf(repo),
     })),
-  );
-
-export function launchProof(
-  written: string | undefined,
-): Outcome<readonly LaunchRepository[]> {
-  if (written === undefined) return ok([]);
-  const read = parseJson(written, listOf(SNAPSHOT), LAUNCH_PROOF);
-  return read.ok ? ok(read.value) : unverified(LAUNCH_PROOF, "cannot be read");
-}
+  };
+  return JSON.stringify(written);
+};
 
 /** One repository proven unmanaged, with what it was forked from; or the refusal. */
 async function proven(
@@ -284,8 +256,6 @@ async function proven(
 
 /** A repository to prove, optionally carrying a pull request, issue or head commit whose configuration must also be proven. */
 type Target = Remote & { readonly commit?: string };
-
-const GIT_OID = /^[0-9a-f]{40}$/;
 
 /** The repository and commit a pull request's head is at, or the refusal when either cannot be established: GitHub answers 404 for what a token cannot read, a deleted fork's head included. */
 async function headOf(
@@ -394,11 +364,15 @@ async function proveOne(
   if (!more.ok) return more;
   const [head] = more.value;
   const heads =
-    target.pull === undefined || head === undefined
+    target.pull === undefined || head?.commit === undefined
       ? read.value.heads
       : [
           ...(read.value.heads ?? []),
-          { pull: target.pull, repository: nameOf(head).toLowerCase() },
+          {
+            pull: target.pull,
+            repository: nameOf(head).toLowerCase(),
+            commit: head.commit,
+          },
         ];
   evidence.set(where.toLowerCase(), {
     ...read.value,

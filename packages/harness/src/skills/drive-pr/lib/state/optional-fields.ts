@@ -1,3 +1,4 @@
+import { isLaunchId } from "../../../../local/launch-proof.ts";
 import { isOptionalDrivenBranch } from "./driven-branch.ts";
 import { isOptionalTakeovers } from "./takeover.ts";
 import { isOptionalDecisions } from "./decisions.ts";
@@ -19,6 +20,7 @@ import { isOptionalLedgerRoundEvidence } from "./ledger-round-evidence.ts";
 export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
   return [
     isOptionalDrivenBranch(s.drivenBranch),
+    s.admittedLaunch === undefined || isLaunchId(s.admittedLaunch),
     isOptionalTakeovers(s.takeovers),
     isOptionalRetryCount(s.deadlineRetries),
     isOptionalRetryCount(s.transportRetries),

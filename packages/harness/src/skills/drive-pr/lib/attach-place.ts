@@ -28,15 +28,19 @@ import {
   writeDrivenTree,
 } from "../../../../../../plugin/shared/driven-tree.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
+import { commitProblem, launchedHead, pendingHead } from "./admitted-head.ts";
 import {
+  admitted,
   canonical,
   driveRemote,
   g,
   headRepository,
   out,
   refuse,
+  refuseFor,
   requireOrigin,
 } from "./attach.ts";
+import type { AdmittedHead } from "../../../local/launch-proof.ts";
 import { fetchTimeoutSeconds } from "../../../../../../plugin/shared/drive/base-drift.ts";
 import { peekCloneKey } from "./state/clone-key.ts";
 import { defaultStateRoot } from "./state/store.ts";
@@ -210,13 +214,18 @@ async function headBranch(
   return meta.headRefName;
 }
 
-/** Create a detached tree for `pr` under the clone's first worktree root. */
+/**
+ * Create a detached tree for `pr` under the clone's first worktree root, and
+ * nothing when the fetched branch is not at `held`, the commit a local run is
+ * still held to.
+ */
 async function createTree(
   primary: string,
   pr: string,
   branch: string,
   remote: string,
   env: EnvChange,
+  held: AdmittedHead | undefined,
 ): Promise<string> {
   // The destination clone's configuration, not the one this session selects.
   const gc = layeredConfig(primary, applyEnv(process.env, env)).values.gc;
@@ -253,19 +262,20 @@ async function createTree(
   );
   if (fetched.code !== 0)
     refuse(1, `cannot fetch '${branch}': ${fetched.stderr.trim()}`);
+  // One commit from here on: the ref may move before the tree is added.
+  const tip = await out(
+    primary,
+    ["rev-parse", "--verify", `refs/remotes/${remote}/${branch}^{commit}`],
+    `the fetched '${branch}'`,
+  );
+  if (held !== undefined)
+    refuseFor(commitProblem(pr, held, tip, "its branch now"));
   mkdirSync(dir, { recursive: true });
   // Checking out a large repository can outlast a local git call's deadline;
   // it is bounded like the fetch before it.
   const added = await g(
     primary,
-    [
-      "worktree",
-      "add",
-      "--quiet",
-      "--detach",
-      path,
-      `refs/remotes/${remote}/${branch}`,
-    ],
+    ["worktree", "add", "--quiet", "--detach", path, tip],
     timeout.seconds,
   );
   if (added.code !== 0)
@@ -351,8 +361,12 @@ export async function placePr(ref: PrRef, cwd: string): Promise<Placement> {
   if (holder !== undefined) return placed(holder.path, false);
   const recorded = await recordedTree(all, ref.pr);
   if (recorded !== null) return placed(recorded, false);
+  // Another clone's drive state is not this process's to read.
+  const held = admitted(
+    otherClone ? launchedHead(ref.pr) : await pendingHead(ref.pr),
+  );
   return placed(
-    await createTree(primary, ref.pr, branch, remote, primaryEnv),
+    await createTree(primary, ref.pr, branch, remote, primaryEnv, held),
     true,
   );
 }

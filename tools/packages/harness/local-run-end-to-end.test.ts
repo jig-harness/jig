@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import {
   LAUNCH_PROOF,
   launchProof,
-} from "../../../packages/harness/src/local/admission.ts";
+} from "../../../packages/harness/src/local/launch-proof.ts";
 import { git } from "../../plugin/artifact.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
@@ -186,7 +186,9 @@ describe.skipIf(
       );
       expect(proof).toMatchObject({
         ok: true,
-        value: [{ id: APP.id, owner: APP.owner, name: APP.name }],
+        value: {
+          repositories: [{ id: APP.id, owner: APP.owner, name: APP.name }],
+        },
       });
       expect(estate.fake.requests.length).toBeGreaterThan(0);
       expectOnlyReads();
@@ -723,7 +725,9 @@ describe.skipIf(
       expect(proof.ok).toBe(true);
       if (proof.ok)
         expect(
-          proof.value.map(({ owner, name }) => `${owner}/${name}`),
+          proof.value?.repositories.map(
+            ({ owner, name }) => `${owner}/${name}`,
+          ),
         ).toEqual(["acme/app", "acme/start-issues", "acme/head-issues"]);
       expectOnlyReads();
     });

@@ -21,7 +21,9 @@
  * (`attach-pr.ts --place` creates a tree for the drive instead); when the
  * pull request comes from a fork, whose head the drive cannot push to; and
  * when the drive's remote is not the repository `gh` read the pull request
- * from.
+ * from. Under `jig run`, it also refuses until the drive begins when the pull
+ * request's head, or the tree it would leave, is not the commit the run was
+ * admitted at (`lib/admitted-head.ts`).
  *
  * Nothing moves without ownership. `drive.ts` attaches once it holds the
  * tree's driver lock and the pull request's; on its own the attach moves
@@ -35,6 +37,12 @@
  */
 import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
+import {
+  commitProblem,
+  pendingHead,
+  recordAdmittedLaunch,
+  treeProblem,
+} from "./admitted-head.ts";
 import { ignoreDriveContext } from "./context-ignore.ts";
 import {
   type DrivenTree,
@@ -48,6 +56,7 @@ import {
   remoteName,
 } from "../../../../../../plugin/shared/consumer.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
+import type { Outcome } from "../../../refusal.ts";
 import { errnoCode } from "../../../../../../plugin/shared/errors.ts";
 import { fetchTimeoutSeconds } from "../../../../../../plugin/shared/drive/base-drift.ts";
 import { ownParentDriver } from "./claim.ts";
@@ -138,6 +147,16 @@ interface PrHead {
 
 export function refuse(code: 1 | 2 | 5, message: string): never {
   throw new AttachRefusal(code, message);
+}
+
+/** The value of `read`, or its refusal as the attach's. */
+export function admitted<T>(read: Outcome<T>): T {
+  return read.ok ? read.value : refuse(2, `${read.code}: ${read.reason}`);
+}
+
+/** Refuse for `problem`, if there is one. */
+export function refuseFor(problem: string | null): void {
+  if (problem !== null) refuse(2, problem);
 }
 
 /** Bounded local git in `cwd`, scrubbed of an inherited GIT_DIR. */
@@ -698,6 +717,9 @@ export async function attachPr(
     const symbolic = await g(tree, ["symbolic-ref", "--quiet", "HEAD"]);
     return { ...base, detached: symbolic.code !== 0, skipped: live };
   }
+  const held = admitted(await pendingHead(number));
+  if (held !== undefined)
+    refuseFor(commitProblem(number, held, head.head, "its head now"));
   const locks = locksHeld ? [] : await takeDriverLocks(number);
   try {
     // Before any clean-tree check: the drive's own `.context/` files are
@@ -732,6 +754,7 @@ export async function attachPr(
         await requireSettled(tree, "this working tree");
       const old = readDrivenTree(current.gitDir);
       detached = await move(tree, target, current, holder);
+      if (held !== undefined) refuseFor(await treeProblem(number, held, tree));
       created =
         opts.created === true ||
         (old?.pr === Number(number) && old.created === true);
@@ -755,6 +778,9 @@ export async function attachPr(
       detached,
       created,
     });
+    // Only the drive's own attach begins the drive: a placement alone leaves it held.
+    if (held !== undefined && opts.locksHeld === true)
+      await recordAdmittedLaunch(number, held);
     return { ...base, detached, created };
   } finally {
     for (const lock of locks.reverse()) release(lock);
@@ -862,6 +888,27 @@ export function attachOff(script: string): boolean {
   return mode === "off";
 }
 
+/**
+ * `DRIVE_PR_ATTACH=off` drives the tree as it stands, which must then be at
+ * the commit the local run was admitted at, if one started this drive.
+ */
+async function admitAsItStands(pr: string): Promise<void> {
+  try {
+    const held = admitted(await pendingHead(pr));
+    if (held === undefined) return;
+    const tree = await out(
+      process.cwd(),
+      ["rev-parse", "--show-toplevel"],
+      "this working tree",
+    );
+    refuseFor(await treeProblem(pr, held, tree));
+    await recordAdmittedLaunch(pr, held);
+  } catch (e) {
+    if (!(e instanceof AttachRefusal)) throw e;
+    fail(e.code, `drive.ts: ${e.message}`);
+  }
+}
+
 /** How many resets the attach waits for before it stops on the limit: a limit spent again at every reset is not waited out for good (`LIMIT_WAITS` between rounds). */
 const ATTACH_LIMIT_WAITS = 3;
 
@@ -910,7 +957,8 @@ export async function attachThroughLimits<T>(
  * `drive.ts`'s attach, once it holds the tree's driver lock and the pull
  * request's. Skipped by a dry run, which moves nothing, and by
  * `DRIVE_PR_ATTACH=off`, which drives the tree as it stands (a harness that
- * prepares its trees itself). `onNotOpen` runs before a PR that is not open
+ * prepares its trees itself) once it is at the commit a local run was
+ * admitted at. `onNotOpen` runs before a PR that is not open
  * ends the drive with exit 5, so the drive's end-of-drive cleanup runs on that
  * exit as it does when the round loop finds the PR closed. `onLimit` answers
  * a read the forge's spent rate limit refused, told whether the attach may
@@ -923,7 +971,8 @@ export async function attachForDrive(
   onNotOpen?: () => Promise<void>,
   onLimit?: (limit: ForgeLimit, mayWait: boolean) => Promise<true | number>,
 ): Promise<void> {
-  if (dryRun || attachOff("drive.ts")) return;
+  if (dryRun) return;
+  if (attachOff("drive.ts")) return admitAsItStands(pr);
   const attached = await attachThroughLimits(
     () => attachPr(pr, { locksHeld: true }),
     onNotOpen,
