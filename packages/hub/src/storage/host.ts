@@ -25,6 +25,29 @@ import {
   parseStoredJson,
 } from "./records.ts";
 
+type StatusPayload = HostStatusRequest["payload"];
+
+/** A whole percent. A used share is never shown full before it is. */
+const whole = (value: number | null, round: (value: number) => number) =>
+  value === null ? null : round(value);
+
+/** A host may report a fractional percent, and stored JSON holds integers
+ * only, so its account windows keep whole percents. */
+function storedStatus(payload: StatusPayload): StatusPayload {
+  if (!payload.accountBudgets) return payload;
+  return {
+    ...payload,
+    accountBudgets: payload.accountBudgets.map((account) => ({
+      ...account,
+      windows: account.windows.map((window) => ({
+        ...window,
+        usedPercent: whole(window.usedPercent, Math.floor),
+        reservePercent: whole(window.reservePercent, Math.round),
+      })),
+    })),
+  };
+}
+
 function recordHostObservation<Result>(
   mutate: Mutate<Result>,
   now: (() => number) | undefined,
@@ -142,7 +165,7 @@ export function hostOperations<Result>(
         host,
         "host-status",
         request.payload.hostSampleSeq,
-        request.payload,
+        storedStatus(request.payload),
       );
     },
 
