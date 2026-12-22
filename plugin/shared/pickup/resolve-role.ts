@@ -2,7 +2,7 @@
 import { runEntry } from "./cli.ts";
 import { readOverlay } from "../consumer.ts";
 import { ciRepairPolicySource } from "../ci-repair-policy.ts";
-import { runtimeModel } from "../model-families.ts";
+import { delegationModel } from "../model-families.ts";
 import { oneOf, RoutingError, runtimeKey } from "./routing-fields.ts";
 import {
   STAGES,
@@ -59,7 +59,7 @@ export async function main([
           );
     console.log(
       JSON.stringify({
-        model: cell === undefined ? null : runtimeModel(runtime, cell.model),
+        model: cell === undefined ? null : delegationModel(runtime, cell.model),
       }),
     );
     return 0;

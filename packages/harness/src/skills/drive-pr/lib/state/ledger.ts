@@ -446,7 +446,8 @@ function ledgerBody(l: Ledger, writer: Writer): string {
     );
   if (d.personStop !== undefined)
     lines.push("", stopSummary(d.personStop, d.state));
-  for (const s of stopSummaries(l.events, d)) lines.push("", summaryText(s));
+  for (const s of stopSummaries(l.events, d, l.pr))
+    lines.push("", summaryText(s));
   lines.push(...ciEventLines(l.ciActions));
   if (!l.cut.includes(PARKED_LIST_CUT) && l.parked.length > 0) {
     lines.push("", "Parked, awaiting a person:");

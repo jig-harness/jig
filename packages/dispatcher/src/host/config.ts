@@ -648,7 +648,7 @@ export function readHostConfig(file: string): HostConfig {
 }
 
 const QUOTA_WINDOWS = ["short", "weekly"] as const;
-export type QuotaWindow = (typeof QUOTA_WINDOWS)[number];
+type QuotaWindow = (typeof QUOTA_WINDOWS)[number];
 
 interface RunnerQuota {
   /** A full Claude login for quota reads, kept outside every agent mount. */

@@ -481,7 +481,8 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `recovery-paused` | The repository is [being given back](#give-a-repository-back), or its binding ended meanwhile. |
 | `no-host`, `outside-scope` | No host is enrolled, or no host's grant names the repository. |
 | `grant-unavailable` | No host whose grant names the repository has connected with its current grant, or, with several hosts, asked for its feed in the last two minutes. |
-| `hosts-busy` | With several hosts, each host that may serve the repository has no free slot; or each one reported that none of its runners can start an agent. |
+| `provider-not-allowed` | No host that can serve the work reports a runner on a provider permitted by the repository. |
+| `hosts-busy` | With several hosts, each host that may serve the repository has no free room for the work's stage; or each one reported that none of its runners can start an agent. |
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
 | `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
@@ -549,9 +550,9 @@ host ([Several hosts](#several-hosts)) unless one of these holds it:
   starts an issue once;
 - the recovery quarantine, a binding that is not verified, or no connected host
   with a grant for the repository;
-- with several hosts, no such host with a free slot (`capacity-limit`). The
-  Hub looks again within a minute, since a slot frees or a host returns without
-  a decision of its own.
+- with several hosts, no such host with a free slot for the issue's stage
+  (`capacity-limit`). The Hub looks again within a minute, since a slot or a
+  stage's room frees or a host returns without a decision of its own.
 
 [Declared priorities](#start-work-by-declared-priorities) decide which eligible
 issue goes first. Without any, the tracker's priority does, then the older
@@ -583,16 +584,20 @@ issue or pull request, so two hosts never work on the same one. The Hub
 chooses, for each offer, among the hosts whose grant has not ended and names the
 repository and that have connected with that grant. A host whose process
 reported that none of its runners can start an agent gets nothing until it
-reports otherwise. With more than one host, a host must also have a free slot:
-the slots approved at its enrollment, less the attempts it holds (one whose
-result waits for its owner too) and the offers it may still claim. These slots
+reports otherwise. With more than one host, a host must also have a free slot
+for the work's stage: the slots approved at its enrollment and the room its
+process reports for that stage, less the attempts it holds for that stage, the
+attempts it holds (one whose result waits for its owner too) and the offers it
+may still claim. A host whose process does not report room by stage keeps its
+reported total room for every stage. These slots
 are the most attempts the Hub gives such a host at once; a host that should
 take more joins again with more. A host that has not asked for its feed in the
 last two minutes is passed over too, so work does not wait on a host that went
-away. A single host is offered every issue and claims each as it can. Among
-the rest the Hub prefers, for a repair round or a follow-up, the host of the
+away. A single host whose process does not report its room is offered every
+issue and claims each as it can; a single host that reports its room needs a
+free slot for the work's stage as well. Among the rest the Hub prefers, for a repair round or a follow-up, the host of the
 pull request's last attempt, or of the attempt that opened it, and otherwise
-the host with the most free slots. It chooses in the same turn as it records
+the host with the most free room for that stage. It chooses in the same turn as it records
 the offer, so two offers never take one slot.
 
 A host can stop in the middle of an attempt. Every 30 seconds the Hub ends each
@@ -925,6 +930,25 @@ runner. The host looks again at the offers beyond the slots as soon as a slot is
 free. An offer ends after ten minutes. The Hub then replaces the offer of an
 issue with the [pickup label](#offers-without-the-command), so that issue keeps
 waiting. An issue that you offered with `dispatch` needs the command again.
+
+To restrict which model providers receive a repository's code and issue text,
+set `dispatch.allowed_providers` in `.config/jig.yaml` on its managed base
+branch. The Hub reads that branch when it offers work, when a host claims
+it and before it admits the agent launch. It stops new pickups, rounds and
+follow-ups if the policy is unreadable or invalid. An omitted or null list
+leaves routing unrestricted. An empty list permits no runners.
+
+The list takes the names `anthropic`, `openai`, `google`, `gemini`,
+`openscale`, `melious`, `openrouter`, `opencode-go`, `opencode` and `other`.
+The Hub stops the work when the list has any other name. The dispatcher
+matches the list against each runner's `account.provider`. When a runner has
+no explicit account, it uses the runner's `baseUrl`, or its `kind` without one.
+An `account.provider` of `opencode` or `other` covers several providers, so a
+known `baseUrl` decides there too: `https://opencode.ai/zen/go` is
+`opencode-go`, any other address of OpenCode is `opencode`, and neither name
+permits the other. Account budget reports keep the name `opencode` for both.
+Only hosts that report a compatible runner can receive restricted work. Work
+explains when no runner is permitted.
 
 For a Claude subscription, sign into Claude Code with `CLAUDE_CONFIG_DIR`
 pointing to the private quota directory on this host. The dispatcher reads the

@@ -484,11 +484,33 @@ test("a line says how long the work runs or took, and how long it waits", () => 
   ).toBe("1 hour 12 minutes");
 });
 
+test("a Work row shows the known run facts and leaves unknown ones out", () => {
+  const row = {
+    ...issue,
+    agentModel: "sample-model",
+    agentAccount: "Cedar",
+    repairRounds: 2,
+    lastContactAtMs: NOW - 3 * MINUTE,
+  };
+  expect(report(row)).toEqual([
+    "Model sample-model",
+    "Account Cedar",
+    "Repair rounds 2",
+    "Last contact 3m",
+    "Last update 17m",
+  ]);
+  expect(report(issue)).toEqual(["Last update 17m"]);
+  expect(report({ ...issue, repairRounds: 0 })).toEqual([
+    "Repair rounds 0",
+    "Last update 17m",
+  ]);
+});
+
 test("the line below the columns holds only what the Hub reports", () => {
   expect(report(issue)).toEqual(["Last update 17m"]);
   const checked = { ...issue, ciStatus: "failed" } as const;
   expect(report(checked, new Map([["host-1", "Cedar"]]))).toEqual([
-    "Host Cedar",
+    "Machine Cedar",
     "Checks Failed",
     "Last update 17m",
   ]);

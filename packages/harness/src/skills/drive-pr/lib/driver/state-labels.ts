@@ -6,7 +6,7 @@
  * (`../status/exit-classes.ts`): `converged` for
  * `CONVERGED` while the pull request's head is still the head the drive
  * verified, `parked` for a park, a stop only a person settles, a person's
- * stop and a stop that could be re-driven. A stop on a pull request no longer open, and a drive
+ * stop and a stop that could be re-driven or re-armed. A stop on a pull request no longer open, and a drive
  * with no ledger (a dry run, `$DRIVE_PR_LEDGER=off`), leave the labels. A
  * ledger write the guards refused (a lost acquisition, a newer takeover
  * claim) is not this drive's, so no label follows it.
@@ -21,11 +21,13 @@
  * a label: the repository's one-time label setup does.
  *
  * The same write carries the projection's tracker output where the
- * repository names `issue_tracker.states.blocked`: a stop with only parked
- * work left moves the items the pull request links to `blocked`, and the
- * arm returns them to the state they left (`shared/pickup/blocked-move.ts`),
- * under the same rules: best effort, only where the tracker disagrees,
- * never on a pull request carrying `hold` or `held`.
+ * repository names `issue_tracker.states.blocked`: a stop whose canonical
+ * ledger class projects to `parked` (not the drive's `stale`/`re-armable`
+ * label override) moves the items the pull request links to `blocked`, and
+ * `driving`, `converged` or `stale` returns them to the state they left
+ * (`shared/pickup/blocked-move.ts`), under the same rules: best effort,
+ * only where the tracker disagrees, never on a pull request carrying `hold`
+ * or `held`.
  */
 import {
   attempt,
@@ -61,7 +63,7 @@ import { issueKeysOf } from "../../../../../../../plugin/shared/tracker/keys.ts"
 import { openTracker } from "../../../../shared/tracker/index.ts";
 import { ownTrackerConfig } from "../../../../../../../plugin/shared/tracker/config.ts";
 import { forge } from "../state/ledger-forge.ts";
-import { driveStopClass } from "../status/exit-classes.ts";
+import { driveStopClass, exitClass } from "../status/exit-classes.ts";
 import { DRIVE_EXIT, driveExitName } from "../status/terminal-states.ts";
 
 const DONE_EXITS: DoneExits = {
@@ -85,12 +87,23 @@ export type DriveMoment =
       parks?: ParkLike[];
     };
 
-/** How the ledger this moment writes reads, as the drive labels it; `null` for a stop with no exit and no person's stop. */
+/** How the ledger this moment writes reads canonically; `null` for a stop with no exit and no person's stop. */
 function ledgerAt(moment: DriveMoment): LedgerReading | null {
   if ("armed" in moment) return { class: "driven" };
   // A stop from outside the drive (`drives.ts --stop`) names no exit; a person's recorded stop still reads as theirs.
   if (moment.stopped === null)
     return moment.byPerson ? { class: "stopped-by-person" } : null;
+  if (moment.byPerson)
+    return { class: "stopped-by-person", exit: moment.stopped };
+  return { class: exitClass(moment.stopped).class, exit: moment.stopped };
+}
+
+/** How the drive labels `moment`: its own stop override maps `stale` and `re-armable` to `needs-person` (`parked`). */
+function labelLedgerAt(
+  moment: DriveMoment,
+  canonical: LedgerReading,
+): LedgerReading {
+  if ("armed" in moment || moment.stopped === null) return canonical;
   return driveStopClass(moment.stopped, moment.byPerson);
 }
 
@@ -218,9 +231,10 @@ function blockedInput(
 }
 
 /**
- * Move the items the pull request links as the projection says: to
- * `blocked` on a park, back out of it on the arm. Says what it did on
- * stderr; never throws.
+ * Move the items the pull request links as the canonical projection says: to
+ * `blocked` on a canonical `parked` stop (never from the drive's
+ * `stale`/`re-armable` label override), back out of it on `driving`,
+ * `converged` or `stale`. Says what it did on stderr; never throws.
  */
 async function itemsFollow(
   pr: number,
@@ -278,7 +292,7 @@ export async function labelDrive(
     const moment = typeof momentOf === "function" ? await momentOf() : momentOf;
     const ledger = ledgerAt(moment);
     if (ledger === null) return null;
-    const projected = ledgerState(ledger, DONE_EXITS);
+    const projected = ledgerState(labelLedgerAt(moment, ledger), DONE_EXITS);
     const converged =
       "stopped" in moment &&
       projected !== "unknown" &&

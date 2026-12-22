@@ -1,8 +1,10 @@
 // Scope: browser-side registration, server kill-switch sync, update and
 // revocation cache-purge helpers for `/sw.js`.
 import {
+  BUILD_QUERY_MESSAGE,
   CLEAR_CACHE_MESSAGE,
   SERVICE_WORKER_OFF_HEADER,
+  SKIP_WAITING_MESSAGE,
   canRegisterServiceWorker,
   isRelayBuildCache,
   isRelayCacheName,
@@ -11,6 +13,10 @@ import { deviceNow } from "./wall-time.ts";
 
 interface ServiceWorkerLike {
   readonly scriptURL?: string;
+  readonly state?: string;
+  postMessage?(message: unknown, transfer?: Transferable[]): void;
+  addEventListener?(type: "statechange", listener: () => void): void;
+  removeEventListener?(type: "statechange", listener: () => void): void;
 }
 
 interface ServiceWorkerRegistrationLike {
@@ -19,12 +25,17 @@ interface ServiceWorkerRegistrationLike {
   readonly installing?: ServiceWorkerLike | null;
   unregister(): Promise<boolean>;
   update?(): Promise<unknown>;
+  addEventListener?(type: "updatefound", listener: () => void): void;
 }
 
 interface ServiceWorkerContainerLike {
-  readonly controller: { postMessage(message: unknown): void } | null;
+  readonly controller: ServiceWorkerLike | null;
   register(scriptURL: string, options?: RegistrationOptions): Promise<unknown>;
   getRegistrations(): Promise<readonly ServiceWorkerRegistrationLike[]>;
+  getRegistration?(
+    scope?: string,
+  ): Promise<ServiceWorkerRegistrationLike | undefined>;
+  addEventListener?(type: "controllerchange", listener: () => void): void;
 }
 
 interface CacheStorageClearLike {
@@ -105,14 +116,88 @@ export async function syncServiceWorker(
     return;
   }
   if (!response.ok) return;
-  await env.serviceWorker
+  const registration = await env.serviceWorker
     .register("/sw.js", { scope: "/", updateViaCache: "none" })
     .catch(() => undefined);
+  if (isRegistrationObject(registration)) watchRegistration(registration);
 }
 
 /** A home-screen page can stay in memory for days without a new opening. */
 const LONG_ABSENCE_MS = 60 * 60_000;
 const ADOPT_MS = 10_000;
+const WAITING_NUDGE_MS = 250;
+const MAX_WAITING_NUDGES = 20;
+
+const watchedRegistrations = new WeakSet<ServiceWorkerRegistrationLike>();
+const watchedWorkers = new WeakSet<ServiceWorkerLike>();
+
+function isRegistrationObject(
+  value: unknown,
+): value is ServiceWorkerRegistrationLike {
+  return typeof value === "object" && value !== null && "unregister" in value;
+}
+
+function nudgeInstalled(worker: ServiceWorkerLike): void {
+  if (!worker.postMessage || worker.state !== "installed") return;
+  worker.postMessage({ type: SKIP_WAITING_MESSAGE });
+  if (worker.state !== "installed") return;
+  let remaining = MAX_WAITING_NUDGES;
+  const stop = () => {
+    clearInterval(timer);
+    worker.removeEventListener?.("statechange", onState);
+  };
+  const onState = () => {
+    if (worker.state !== "installed") stop();
+  };
+  const timer = setInterval(() => {
+    if (worker.state !== "installed" || remaining <= 0) {
+      stop();
+      return;
+    }
+    remaining -= 1;
+    worker.postMessage?.({ type: SKIP_WAITING_MESSAGE });
+  }, WAITING_NUDGE_MS);
+  worker.addEventListener?.("statechange", onState);
+}
+
+/** Ensures a waiting worker activates even when live traffic wakes the old one. */
+function activateWaiting(worker: ServiceWorkerLike | null | undefined): void {
+  if (!worker?.postMessage || watchedWorkers.has(worker)) return;
+  watchedWorkers.add(worker);
+  if (worker.state === "installed") {
+    nudgeInstalled(worker);
+    return;
+  }
+  if (worker.state !== "installing") return;
+  const onState = () => {
+    if (worker.state === "installed") {
+      worker.removeEventListener?.("statechange", onState);
+      nudgeInstalled(worker);
+    } else if (worker.state !== "installing") {
+      worker.removeEventListener?.("statechange", onState);
+    }
+  };
+  worker.addEventListener?.("statechange", onState);
+}
+
+function watchRegistration(registration: ServiceWorkerRegistrationLike): void {
+  activateWaiting(registration.waiting);
+  activateWaiting(registration.installing);
+  if (watchedRegistrations.has(registration)) return;
+  watchedRegistrations.add(registration);
+  registration.addEventListener?.("updatefound", () => {
+    activateWaiting(registration.installing ?? registration.waiting);
+  });
+}
+
+function deviceBuildName(
+  page: Pick<Document, "documentElement" | "querySelector">,
+): string | undefined {
+  const attr = page.documentElement.getAttribute("data-device-build")?.trim();
+  if (attr && isRelayBuildCache(attr)) return attr;
+  const src = page.querySelector("script[src]")?.getAttribute("src") ?? "";
+  return /^\/relay-build\/(jig-relay-[a-f0-9]{24})\/relay\.js$/.exec(src)?.[1];
+}
 
 const WRITTEN_IN = "textarea, input:not([type=checkbox], [type=radio])";
 
@@ -126,35 +211,99 @@ export function busyHere(page: Pick<Document, "querySelectorAll">): boolean {
   ].some(({ value, defaultValue }) => value !== defaultValue);
 }
 
+export interface AdoptReleasesEnv {
+  readonly page: Pick<
+    Document,
+    | "documentElement"
+    | "querySelector"
+    | "querySelectorAll"
+    | "visibilityState"
+    | "addEventListener"
+  >;
+  readonly serviceWorker: Pick<
+    ServiceWorkerContainerLike,
+    "controller" | "addEventListener" | "getRegistration"
+  >;
+  readonly reload: () => void;
+  readonly update: () => Promise<void>;
+}
+
 /** Reloads a page whose worker was replaced by a newer release, for a short
  * while after it opened from the device or after a person came back to it.
  * Otherwise the release waits for the next opening. */
-function adoptReleases(fromDevice: boolean): void {
-  const container = navigator.serviceWorker;
+export function adoptDashboardReleases(env: AdoptReleasesEnv): void {
+  const { page, serviceWorker: container } = env;
+  const fromDevice = page.documentElement.hasAttribute("data-device-build");
+  const pageBuild = fromDevice ? deviceBuildName(page) : undefined;
   let own = container.controller;
   let adoptUntilMs = fromDevice ? deviceNow() + ADOPT_MS : 0;
   let hiddenAtMs = deviceNow();
+  let staleBuild = false;
+  let reloading = false;
+  const triggerReload = () => {
+    if (reloading || deviceNow() > adoptUntilMs || busyHere(page)) return;
+    reloading = true;
+    env.reload();
+  };
   const adopt = () => {
     // A first worker came with the page it takes over.
     own ??= container.controller;
-    if (container.controller === own || deviceNow() > adoptUntilMs) return;
-    if (!busyHere(document)) location.reload();
+    if (!staleBuild && container.controller === own) return;
+    triggerReload();
   };
-  container.addEventListener("controllerchange", adopt);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") {
+  container.addEventListener?.("controllerchange", adopt);
+  void container
+    .getRegistration?.("/")
+    .then((reg) => {
+      if (reg) watchRegistration(reg);
+    })
+    .catch(() => undefined);
+  // If a newer worker already claimed this tab before relay.js ran, detect it.
+  if (pageBuild && own?.postMessage && typeof MessageChannel === "function") {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = (event) => {
+      channel.port1.close();
+      const activeBuild = (event.data as { build?: unknown } | null)?.build;
+      if (
+        typeof activeBuild === "string" &&
+        isRelayBuildCache(activeBuild) &&
+        activeBuild !== pageBuild
+      ) {
+        staleBuild = true;
+        triggerReload();
+      }
+    };
+    try {
+      own.postMessage({ type: BUILD_QUERY_MESSAGE }, [channel.port2]);
+    } catch {
+      // Already redundant: its successor's `controllerchange` reloads.
+      channel.port1.close();
+    }
+  }
+  page.addEventListener("visibilitychange", () => {
+    if (page.visibilityState === "hidden") {
       hiddenAtMs = deviceNow();
       return;
     }
     if (deviceNow() - hiddenAtMs < LONG_ABSENCE_MS) return;
     adoptUntilMs = deviceNow() + ADOPT_MS;
     adopt();
-    void updateDashboardServiceWorker();
+    void env.update();
   });
 }
 
-/** Syncs `/sw.js` once when the page runs in a tokenless secure context. */
+/** Syncs `/sw.js` once when the page runs in a tokenless secure context.
+ * It runs before the dashboard mounts, so it never throws: a browser that
+ * refuses the worker still opens the page from the network. */
 export function registerDashboardServiceWorker(): void {
+  try {
+    registerOnce();
+  } catch {
+    // The page opens without a worker.
+  }
+}
+
+function registerOnce(): void {
   if (typeof window === "undefined" || typeof navigator === "undefined") return;
   if (
     !canRegisterServiceWorker({
@@ -165,7 +314,12 @@ export function registerDashboardServiceWorker(): void {
   ) {
     return;
   }
-  adoptReleases(document.documentElement.hasAttribute("data-device-build"));
+  adoptDashboardReleases({
+    page: document,
+    serviceWorker: navigator.serviceWorker,
+    reload: () => location.reload(),
+    update: updateDashboardServiceWorker,
+  });
   const run = () => {
     void syncServiceWorker({
       fetch: (url, init) => fetch(url, init),
@@ -187,7 +341,10 @@ export async function updateDashboardServiceWorker(): Promise<void> {
   const registration = await navigator.serviceWorker
     .getRegistration("/")
     .catch(() => undefined);
-  await registration?.update().catch(() => undefined);
+  if (!registration) return;
+  watchRegistration(registration);
+  await registration.update().catch(() => undefined);
+  watchRegistration(registration);
 }
 
 /**

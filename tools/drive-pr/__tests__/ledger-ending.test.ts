@@ -20,10 +20,13 @@ import { driveDb } from "../../../packages/harness/src/skills/drive-pr/lib/state
 import { cloneId } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger-mirror.ts";
 import { recordPersonStop } from "../../../packages/harness/src/skills/drive-pr/lib/state/person-stop.ts";
 import {
+  HELD_CI,
   type Stage,
   deadPid,
   driverOf,
   drives,
+  holdCi,
+  ledgerOf,
   plantLock,
   stage,
 } from "./ledger-stop-fixtures.ts";
@@ -116,6 +119,70 @@ describe("a stop whose ledger could not be written", () => {
       expectSpawnExit(await drives(s, ["--doctor"]), 0);
       expect(driverOf(s)).toMatchObject({ state: "stopped", exit });
     }, 60_000);
+});
+
+describe("a drive that keeps its locks while it holds CI", () => {
+  for (const [how, body, cause] of [
+    ["returns", "held.length = 0; await settlement.done(18);", "18"],
+    [
+      "is signalled",
+      "beginShutdown(); await driverRuntime.settleOnSignal(false);",
+      "unknown",
+    ],
+  ] as const)
+    it(`leaves the reason and release command on its running ledger when it ${how}`, async () => {
+      const s = driving();
+      holdCi(s);
+      const overlay = join(s.forge.dir, "overlay.yaml");
+      writeFileSync(
+        overlay,
+        "ci:\n  hold_label: ci:hold\n  required_checks: [build]\n",
+      );
+      const r = await asDriver(s, body, { JIG_OVERLAY: overlay });
+      expectSpawnExit(r, 0);
+      expect(driverOf(s)).toMatchObject({
+        state: "running",
+        retained: expect.stringContaining("may still act"),
+      });
+      expect(ledgerOf(s)?.events?.at(-1)).toMatchObject({
+        kind: "stop",
+        cause,
+        ciHold: {
+          reason: expect.stringContaining("could not be witnessed"),
+          ...HELD_CI,
+        },
+      });
+      const comment = s.forge.comments()[0]?.body ?? "";
+      expect(comment).toContain("CI hold kept: a pass whose termination");
+      expect(comment).toContain(
+        `jig skill drive-pr ci-hold release 999 --expect-head ${HELD_CI.head} --expect-transition LE_1`,
+      );
+      expect(comment).not.toContain(SCRIPTS);
+      expect(ledgerOf(s)?.events?.at(-1)?.ciHold).not.toHaveProperty("command");
+    }, 60_000);
+
+  it("publishes the retained warning when saving the CI hold throws", async () => {
+    const s = driving();
+    holdCi(s);
+    const overlay = join(s.forge.dir, "overlay.yaml");
+    writeFileSync(
+      overlay,
+      "ci:\n  hold_label: ci:hold\n  required_checks: [build]\n",
+    );
+    const r = await asDriver(
+      s,
+      `
+const { spyOn } = await import("bun:test");
+spyOn(await import(${module("driver", "rearm.ts")}), "recordDriveEvent")
+  .mockRejectedValue(new Error("cannot save the stop"));
+held.length = 0;
+await settlement.done(18);`,
+      { JIG_OVERLAY: overlay },
+    );
+    expectSpawnExit(r, 0);
+    expect(r.stderr).toContain("cannot save the stop");
+    expect(driverOf(s)?.retained).toContain("may still act");
+  }, 60_000);
 });
 
 describe("a drive a signal ends", () => {

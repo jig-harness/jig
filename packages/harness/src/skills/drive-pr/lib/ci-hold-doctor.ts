@@ -7,6 +7,7 @@ import type { ProcessRow } from "../../../../../../plugin/shared/process-table.t
 import { askedOnce, type LoginAsk, readDriverRecord } from "./ledger-stop.ts";
 import type { DoctorRow } from "./doctor.ts";
 import { readStateSnapshot } from "./state/snapshot.ts";
+import { stopCiHold } from "./state/events.ts";
 import { worktreePathKey } from "./state/actor.ts";
 import { judge } from "../../../../../../plugin/shared/liveness.ts";
 import { processTable } from "../../../../../../plugin/shared/process-table.ts";
@@ -375,6 +376,8 @@ export async function attachCiHold(
   if (state === null) return;
   doctor.ciHold = await ciHoldDoctor(stateDir, pr, state, lock, ask);
   doctor.reason += `; ${doctor.ciHold.reason}`;
+  if (doctor.ciHold.kept !== undefined)
+    doctor.reason += `; CI hold kept: ${doctor.ciHold.kept.reason}`;
   if (doctor.ciHold.recovery !== null) doctor.recovery = doctor.ciHold.recovery;
 }
 
@@ -402,6 +405,7 @@ export async function ciHoldDoctor(
     pr,
     releaseScript: driveScript("ci-hold"),
   };
+  let openHold = true;
   try {
     const ledger = await currentLedger(pr, ask);
     e.ledgerGeneration = ledger.generation;
@@ -409,19 +413,27 @@ export async function ciHoldDoctor(
     await readLedgerDriver(e, stateDir, lock, ledger);
     requirePassTermination(e, stateDir, ledger);
     const live = await readHold(e, state);
-    if (live === null || e.worktree === null) return diagnoseCiHold(e);
-    const unsafe = await cleanTree(
-      e.worktree,
-      live.branch,
-      live.head,
-      stateDir,
-    );
-    e.worktreeSafe = unsafe === null;
-    if (unsafe !== null) e.worktreeReason = unsafe;
-    else await readReview(e, live.head);
+    if (live === null) {
+      openHold = false;
+    } else if (e.worktree !== null) {
+      const unsafe = await cleanTree(
+        e.worktree,
+        live.branch,
+        live.head,
+        stateDir,
+      );
+      e.worktreeSafe = unsafe === null;
+      if (unsafe !== null) e.worktreeReason = unsafe;
+      else await readReview(e, live.head);
+    }
   } catch (error) {
     e.readFailure = error instanceof Error ? error.message : String(error);
     e.ownership = false;
   }
-  return diagnoseCiHold(e);
+  const diagnosis = diagnoseCiHold(e);
+  const kept =
+    openHold && lock !== "live" && e.driver !== "alive" && e.held !== false
+      ? stopCiHold(state.events)
+      : null;
+  return kept === null ? diagnosis : { ...diagnosis, kept };
 }

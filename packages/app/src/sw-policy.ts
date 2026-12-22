@@ -53,6 +53,12 @@ const HASHED_ASSET_PATH =
 /** Message sent from the page to purge all Cache Storage buckets on sign-out or revocation. */
 export const CLEAR_CACHE_MESSAGE = "JIG_SW_CLEAR_CACHE";
 
+/** Message sent from the page to nudge a waiting worker to activate immediately. */
+export const SKIP_WAITING_MESSAGE = "JIG_SW_SKIP_WAITING";
+
+/** Message sent from a device-built page to read the active worker's build name. */
+export const BUILD_QUERY_MESSAGE = "JIG_SW_BUILD";
+
 /** Response header sent on `/sw.js` when the Hub switches the worker off. */
 export const SERVICE_WORKER_OFF_HEADER = "x-jig-service-worker";
 
@@ -65,7 +71,7 @@ export const OFFLINE_NAVIGATION_HTML = [
   '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
   '<meta name="referrer" content="no-referrer">',
   '<meta http-equiv="refresh" content="3">',
-  "<title>Relay · Offline</title>",
+  "<title>Jig · Offline</title>",
   "<style>",
   ":root{color-scheme:light dark}",
   "body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:calc(24px + env(safe-area-inset-top,0px)) max(24px,env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) max(24px,env(safe-area-inset-left,0px));font:400 16px/1.5 system-ui,-apple-system,sans-serif;background:Canvas;color:CanvasText}",
@@ -77,7 +83,7 @@ export const OFFLINE_NAVIGATION_HTML = [
   "</head>",
   "<body><main>",
   "<h1>Can&#39;t reach Jig</h1>",
-  "<p>No connection to the private front. This page will try again automatically.</p>",
+  "<p>No connection right now. This page will try again automatically.</p>",
   '<a href="">Reload</a>',
   "</main></body>",
   "</html>",
@@ -85,8 +91,8 @@ export const OFFLINE_NAVIGATION_HTML = [
 ].join("\n");
 
 export const HUB_UNREACHABLE_HTML = OFFLINE_NAVIGATION_HTML.replace(
-  "No connection to the private front.",
-  "The private front answered, but the Hub is slow or unavailable.",
+  "No connection right now.",
+  "Jig is slow or unavailable.",
 );
 
 /** Whether `pathname` is a content-hashed immutable static asset path. */

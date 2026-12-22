@@ -10,6 +10,7 @@ import {
   preciseLinuxIdentity,
   preciseLinuxSubtree,
   processTable,
+  processTableSync,
   type ProcessRow,
 } from "../process-table.ts";
 import { identityPrecisionUnavailable } from "../process-uncertainty.ts";
@@ -296,5 +297,64 @@ test.skipIf(process.platform !== "linux")(
     expect(enriched.find((row) => row.pid === 12)?.start).toBe(
       "s12 [linux-start:1200]",
     );
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "processTableSync ignores a decoy ps on PATH",
+  () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-ps-path-"));
+    const marker = join(dir, "hijacked");
+    try {
+      writeFakeProgram(
+        join(dir, "ps"),
+        `#!/bin/sh\necho hijacked > ${JSON.stringify(marker)}\nexit 1\n`,
+      );
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          "-e",
+          `import { processTableSync } from ${JSON.stringify(join(import.meta.dir, "../process-table.ts"))};
+const rows = processTableSync();
+console.log(JSON.stringify({ hasSelf: Boolean(rows?.some((r) => r.pid === process.pid)) }));`,
+        ],
+        {
+          env: {
+            ...process.env,
+            PATH: `${dir}${delimiter}${process.env.PATH}`,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      expectSpawnExit(result, 0);
+      const parsed = JSON.parse(result.stdout.toString()) as {
+        hasSelf: boolean;
+      };
+      expect(parsed.hasSelf).toBe(true);
+      expect(Bun.file(marker).size).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "processTableSync rejects relative probe paths and force-kills a SIGTERM-ignoring probe",
+  () => {
+    expect(processTableSync(1, "ps")).toBeNull();
+    const dir = mkdtempSync(join(tmpdir(), "jig-ps-stuck-"));
+    const stuckPs = join(dir, "stuck-ps");
+    try {
+      writeFakeProgram(
+        stuckPs,
+        `#!${process.execPath}\nprocess.on("SIGTERM", () => {});\nsetInterval(() => {}, 1000);\n`,
+      );
+      const started = Date.now();
+      expect(processTableSync(0.2, stuckPs)).toBeNull();
+      expect(Date.now() - started).toBeLessThan(3_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   },
 );

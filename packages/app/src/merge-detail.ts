@@ -132,7 +132,7 @@ export function mergeImpact(
       h(
         "p",
         "",
-        "Unknown. The Hub does not report which pickups wait for a merge yet.",
+        "Unknown. Jig does not report which pickups wait for a merge yet.",
       ),
       h("h3", "", "Possible overlap"),
       others.length
@@ -148,7 +148,7 @@ export function mergeImpact(
         ? h(
             "p",
             "",
-            `${gap ? `${gap}, so there may be more. ` : ""}Recheck ${branch} of ${row.repoId} after the merge. The Hub does not report which files a change touches yet.`,
+            `${gap ? `${gap}, so there may be more. ` : ""}Recheck ${branch} of ${row.repoId} after the merge. Jig does not report which files a change touches yet.`,
           )
         : undefined,
     ),

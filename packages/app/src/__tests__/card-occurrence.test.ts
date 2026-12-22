@@ -100,7 +100,7 @@ test("Release on a card names its hold and leaves another person's alone", async
   });
   await push("Release");
   expect(view.detail.querySelector(".quick-actions")?.textContent).toContain(
-    "the Hub’s hold",
+    "Jig’s hold",
   );
   await push("Release it");
   await until(() => sent.length > 0);
@@ -183,7 +183,7 @@ test("Work releases one hold at a time and keeps a question to its hold", async 
   if (!quick) throw new Error("No quick actions");
   const shown = labels(quick);
   expect(shown).toHaveLength(2);
-  expect(shown[0]).toStartWith("Release the Hub’s hold");
+  expect(shown[0]).toStartWith("Release Jig’s hold");
   expect(shown[1]).toStartWith("Release a person’s stop");
   press(quick, shown[1] ?? "");
   const confirm = quick.querySelector<HTMLButtonElement>(".primary");
@@ -290,7 +290,9 @@ test("Work offers no Release where only a label holds, nor where a Hub names no 
   const quick = older.root.querySelector<HTMLElement>(".quick-actions");
   expect(quick?.hidden).toBe(false);
   expect(labels(quick as HTMLElement)).toEqual([]);
-  expect(quick?.textContent).toContain("Update the Hub first");
+  expect(quick?.textContent).toContain(
+    "Ask whoever runs the hub to update it first",
+  );
   const verb = older.root.querySelector("select");
   if (!verb) throw new Error("No form");
   verb.value = "release";
@@ -617,7 +619,12 @@ test("Merge lifts each hold by its name", async () => {
     repoId: pull.repoId,
     prNumber: 7,
   });
-  await until(() => !!older.root.textContent?.includes("Update the Hub first"));
+  await until(
+    () =>
+      !!older.root.textContent?.includes(
+        "Ask whoever runs the hub to update it first",
+      ),
+  );
   expect(labels(older.root)).toEqual([]);
   older.dispose();
 });
@@ -682,5 +689,7 @@ test("the form in Work does not blame the Hub where nothing holds the work", asy
     "No hold or stop is in force on this work.",
   );
   actions.update(state, { ...row, blockerKinds: ["hold"] });
-  expect(actions.root.textContent).toContain("Update the Hub first");
+  expect(actions.root.textContent).toContain(
+    "Ask whoever runs the hub to update it first",
+  );
 });

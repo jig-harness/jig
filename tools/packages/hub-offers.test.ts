@@ -26,9 +26,11 @@ import {
   TARGET,
   WORK_ID,
 } from "./hub-offers-fixture.ts";
-import { openHost, request } from "./hub-enrollment-fixture.ts";
+import { openHost, request, signedBy } from "./hub-enrollment-fixture.ts";
 import { BASE, FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import {
+  launch,
+  launched,
   opened,
   openLedger,
   PATCH,
@@ -828,4 +830,86 @@ test("a cursor is worth something only to its own host and grant", async () => {
     resetReason: "restore-resync",
     events: [],
   });
+});
+
+test("an unclaimed offer cannot start after the repository restricts its providers", async () => {
+  await using offers = await openOffers({ checkProviderPolicy: true });
+  const { hub, host, feed, scratch, reads } = offers;
+  await offers.join();
+  await offers.dispatch(ISSUE);
+  const [event] = (await feed.poll(null)).events;
+  if (event?.kind !== "work.offered") throw new Error("no offer");
+  reads.answer("JigBase", () =>
+    baseAnswer(undefined, {
+      isTruncated: false,
+      text: "dispatch: {allowed_providers: [openai]}",
+    }),
+  );
+  const {
+    offerId,
+    workId,
+    evidenceRevision,
+    evaluationGeneration,
+    grantRevision,
+  } = event.payload;
+  const send = signedBy(
+    host.state.current(),
+    hub.pin,
+    scratch.clock,
+    "/v1/work/claim",
+    {
+      kind: "work.claim",
+      v: 1,
+      id: "provider-change",
+      payload: {
+        offerId,
+        workId,
+        expectedEvidenceRevision: evidenceRevision,
+        evaluationGeneration,
+        grantRevision,
+        idempotencyKey: "claim-provider-change",
+      },
+    },
+  );
+  expect(await send()).toMatchObject({
+    kind: "error",
+    payload: { code: "offer-expired" },
+  });
+  expect((await feed.poll(null)).events).toEqual([]);
+  expect(hub.hub.declinedDispatches()).toHaveLength(1);
+});
+
+test("a claimed attempt cannot launch if its provider policy changes before admission", async () => {
+  await using offers = await openOffers({ checkProviderPolicy: true });
+  const { feed, scratch, reads } = offers;
+  await offers.join();
+  await offers.dispatch(ISSUE);
+  const served = await feed.poll(null);
+  const [event] = served.events;
+  if (event?.kind !== "work.offered") throw new Error("no offer");
+  expect(await claim(offers, served, LEASE)).toMatchObject({ ok: true });
+
+  reads.answer("JigBase", () =>
+    baseAnswer(undefined, {
+      isTruncated: false,
+      text: "dispatch: {allowed_providers: []}",
+    }),
+  );
+  using ledger = openLedger(
+    join(scratch.directory, "host"),
+    INSTANCE_ID,
+    scratch.clock.now,
+  );
+  let starts = 0;
+  const { workId, grantRevision, evidenceRevision } = event.payload;
+  const result = await ledger.perform(
+    { workId, attempt: 1, leaseId: LEASE, grantRevision, evidenceRevision },
+    launch,
+    async () => {
+      starts += 1;
+      return { applied: launched };
+    },
+  );
+  expect(result.state).toBe("not-started");
+  expect(starts).toBe(0);
 });

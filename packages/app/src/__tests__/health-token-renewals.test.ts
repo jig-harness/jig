@@ -147,7 +147,7 @@ test("service worker renders lock-screen-safe token renewal alarm and all-clear 
     {
       title: "GitHub token renewal alarm",
       options: {
-        body: "Open Relay Health to check token renewal.",
+        body: "Open Jig Health to check token renewal.",
         tag: "token-alarm-1",
         icon: "/icon-192.png",
         badge: "/icon-192.png",

@@ -75,20 +75,21 @@ function accountDriverFixture() {
   const bin = mkdtempSync(join(tmpdir(), "drive-pr-claude-stub-"));
   const login = loginEnv("before@example.com");
   const config = login.CLAUDE_CONFIG_DIR;
+  const writePass = (body: string) =>
+    writeFakeProgram(
+      join(bin, "claude"),
+      `#!/bin/sh\n[ "$1" != --version ] || exit 0\n${body}\n`,
+    );
   return {
     bin,
     login,
     config,
     path: join(config, ".claude.json"),
-    writePass: (script: string) =>
-      writeFakeProgram(join(bin, "claude"), script),
+    writePass,
     blockUntilReleased: (dir: string) => {
       const startedMarker = join(dir, "claude-pass-started");
       const releaseMarker = join(dir, "claude-pass-release");
-      writeFakeProgram(
-        join(bin, "claude"),
-        `#!/bin/sh\n${blockedPassScript(startedMarker, releaseMarker)}\n`,
-      );
+      writePass(blockedPassScript(startedMarker, releaseMarker));
       return { startedMarker, releaseMarker };
     },
     spawn: (
@@ -672,7 +673,7 @@ describe("drive.ts loop control", () => {
       const account = accountDriverFixture();
       const startedMarker = join(dir, "claude-pass-started");
       account.writePass(
-        `#!/bin/sh\n: > ${JSON.stringify(startedMarker)}\nsleep 1\nexit 0\n`,
+        `: > ${JSON.stringify(startedMarker)}\nsleep 1\nexit 0\n`,
       );
 
       const proc = account.spawn(dir, stateDir, 1, {
@@ -755,7 +756,7 @@ describe("drive.ts loop control", () => {
       // second pass was actually dispatched, not merely that the script ran
       // twice for some other reason.
       account.writePass(
-        `#!/bin/sh\nif [ -e ${JSON.stringify(firstMarker)} ]; then : > ${JSON.stringify(secondMarker)}; else : > ${JSON.stringify(firstMarker)}; fi\nsleep 1\nexit 0\n`,
+        `if [ -e ${JSON.stringify(firstMarker)} ]; then : > ${JSON.stringify(secondMarker)}; else : > ${JSON.stringify(firstMarker)}; fi\nsleep 1\nexit 0\n`,
       );
 
       const proc = Bun.spawn(
@@ -943,8 +944,7 @@ describe("drive.ts loop control", () => {
       // the test to refuse the rewrites before it exits; round 2 announces
       // itself.
       account.writePass(
-        `#!/bin/sh
-n=$(( $(cat ${JSON.stringify(passCountFile)} 2>/dev/null || echo 0) + 1 ))
+        `n=$(( $(cat ${JSON.stringify(passCountFile)} 2>/dev/null || echo 0) + 1 ))
 echo "$n" > ${JSON.stringify(passCountFile)}
 if [ "$n" = "1" ]; then
   printf '%s' '{"oauthAccount":{"emailAddress":"after@example.com"}}' > ${JSON.stringify(account.path)}
@@ -1069,7 +1069,7 @@ exit 0
       const account = accountDriverFixture();
       const startedMarker = join(dir, "claude-pass-started");
       account.writePass(
-        `#!/bin/sh\n: > ${JSON.stringify(startedMarker)}\nsleep 1\nexit 0\n`,
+        `: > ${JSON.stringify(startedMarker)}\nsleep 1\nexit 0\n`,
       );
 
       const proc = account.spawn(dir, stateDir, 1, {

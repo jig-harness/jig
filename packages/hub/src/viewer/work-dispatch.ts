@@ -1,15 +1,21 @@
 // Scope: direct dashboard dispatch (`OP-VIEW-21`, POST /feed/work/dispatch).
 // Authenticated browser sessions with `work.operate` reach the Hub's offer
-// machinery directly without waiting on the five-minute GitHub listing. When
-// the Hub already holds trusted up-to-date issue evidence and a known base
-// commit, dispatch completes even with the Hub's GitHub read budget exhausted.
+// machinery directly without waiting on the five-minute GitHub listing. Each
+// dispatch reads the base branch and its provider policy from GitHub. When that
+// read fails, for example with the Hub's GitHub read budget exhausted, the Hub
+// makes no offer, keeps the reason for Work and answers 503.
 import type { WorkDispatchRequest } from "@jig/protocol/contract";
 import type { HubClock } from "../core/clock.ts";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import type { GithubRepository, ManagedBase } from "../intake/index.ts";
-import { hostChoice } from "../program/host-choice.ts";
+import { UNREAD_PROVIDER_POLICY } from "../intake/github-provider-policy.ts";
+import {
+  choosePickupHost,
+  type HostChoice,
+  hostChoice,
+} from "../program/host-choice.ts";
 import {
   type InTurn,
   type IssueSource,
@@ -234,12 +240,18 @@ function accessFor(request: HubRequest) {
   return access;
 }
 
+export function requireDispatchHost({ host }: HostChoice) {
+  if (!host) throw new RequestRefusal("dependency-unavailable");
+  return host;
+}
+
 export async function resolveBase(
   hub: RecoveredHubStorage,
   source: IssueSource,
   repository: GithubRepository,
   signal: AbortSignal,
   nowMs: number,
+  waiting: Pick<DispatchTarget, "issue"> & { readonly watermark: number },
 ): Promise<ManagedBase> {
   const base = await source.reader.base(repository, signal);
   if (base.ok) return base.value;
@@ -249,16 +261,12 @@ export async function resolveBase(
       null,
       source.reader.holdLabelsObservedAtMs?.(repository.repositoryId) ?? nowMs,
     );
-  if (base.failure.code === "budget-exhausted") {
-    const known =
-      source.reader.knownBase?.(repository) ??
-      hub.knownRepoBase(
-        source.forgeId,
-        repository.repositoryId,
-        repository.baseBranch,
-      );
-    if (known) return known;
-  }
+  await hub.keepDispatchBaseRefusal(
+    waiting.issue.work,
+    waiting.issue.source,
+    waiting.watermark,
+    base.failure.cause ?? UNREAD_PROVIDER_POLICY,
+  );
   throw new RequestRefusal("dependency-unavailable");
 }
 
@@ -340,12 +348,13 @@ export function workDispatchActions(
         await boundTarget(source, target);
         const free = hub.offerObstacle(issue.work);
         if (!free.ok) throw mapDispatchRefusal(free.code);
-        const { host } = hostChoice(hub, clock.wallMs()).pick(
-          repo,
-          undefined,
-          issue.work.workId,
+        requireDispatchHost(
+          hostChoice(hub, clock.wallMs()).pick(
+            repo,
+            undefined,
+            issue.work.workId,
+          ),
         );
-        if (!host) throw new RequestRefusal("dependency-unavailable");
         const signal = AbortSignal.any([
           request.signal,
           AbortSignal.timeout(READ_MS),
@@ -360,6 +369,17 @@ export function workDispatchActions(
           repository,
           signal,
           clock.wallMs(),
+          { issue, watermark },
+        );
+        const host = requireDispatchHost(
+          await choosePickupHost(
+            hub,
+            repo,
+            issue,
+            watermark,
+            clock.wallMs(),
+            base.allowedProviders,
+          ),
         );
         if (base.holdLabels !== undefined)
           await hub.recordRepoHoldLabels(

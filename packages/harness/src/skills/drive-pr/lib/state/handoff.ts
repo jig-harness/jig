@@ -23,6 +23,8 @@
  */
 
 import { driveScript, scriptCommand } from "../scripts.ts";
+import { stopCiHold } from "./events.ts";
+import { releaseHoldCommand } from "./stop-ci-hold-record.ts";
 import { framedDecisionLines } from "./park-frame.ts";
 import { decisionsSection } from "./decisions.ts";
 import {
@@ -500,6 +502,33 @@ function parkedSection(parked: DriveState["parked"]): string[] {
   return lines;
 }
 
+/** The recorded CI hold, and why the last stop kept it while it is still active. */
+function ciHoldLines(pr: string, s: DriveState): string[] {
+  const line = `- **CI hold**: ${ciHoldSummary(s.ciHold)}`;
+  if (s.ciHold === null || s.ciHold.phase === "released") return [line];
+  const kept = stopCiHold(s.events);
+  return kept === null
+    ? [line]
+    : [
+        line,
+        `- **CI hold kept**: ${kept.reason} — release with \`${releaseHoldCommand(pr, kept)}\``,
+      ];
+}
+
+function ciHoldSummary(hold: DriveState["ciHold"]): string {
+  if (hold === null) return "(none)";
+  switch (hold.phase) {
+    case "acquiring":
+      return `acquiring on \`${hold.head}\` (after timeline event ${hold.previousEventId ?? "(none)"})`;
+    case "held":
+      return `held on \`${hold.addedAtHead}\` (timeline event ${hold.eventId})`;
+    case "releasing":
+      return `releasing on \`${hold.head}\` (held timeline event ${hold.heldEventId})`;
+    case "released":
+      return `released on \`${hold.head}\` (timeline event ${hold.eventId}, ${hold.source})`;
+  }
+}
+
 export async function renderHandoff(
   pr: string,
   s: DriveState,
@@ -547,20 +576,7 @@ export async function renderHandoff(
   lines.push(
     `- **Last green-verified SHA**: ${s.verifiedSha === "" ? "(none — next round validates cumulatively)" : s.verifiedSha}`,
   );
-  const ciHoldSummary = (() => {
-    if (s.ciHold === null) return "(none)";
-    switch (s.ciHold.phase) {
-      case "acquiring":
-        return `acquiring on \`${s.ciHold.head}\` (after timeline event ${s.ciHold.previousEventId ?? "(none)"})`;
-      case "held":
-        return `held on \`${s.ciHold.addedAtHead}\` (timeline event ${s.ciHold.eventId})`;
-      case "releasing":
-        return `releasing on \`${s.ciHold.head}\` (held timeline event ${s.ciHold.heldEventId})`;
-      case "released":
-        return `released on \`${s.ciHold.head}\` (timeline event ${s.ciHold.eventId}, ${s.ciHold.source})`;
-    }
-  })();
-  lines.push(`- **CI hold**: ${ciHoldSummary}`);
+  lines.push(...ciHoldLines(pr, s));
   lines.push(...drivenFromLine(s));
   lines.push(
     ...(await intentChainSection(

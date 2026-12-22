@@ -2,8 +2,10 @@
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/host.schema.json.
 import { Type } from "typebox";
 import { BoundedCode, OneOf } from "../portable.ts";
+import { providerRouting } from "./provider-routing.ts";
 
 export const hostPart1 = {
+  ...providerRouting,
   workOfferTarget: OneOf([
     Type.Object(
       {
@@ -257,6 +259,7 @@ export const hostPart1 = {
             { type: "string" },
           ),
           target: Type.Ref("#/$defs/workOfferTarget"),
+          allowedProviders: Type.Optional(Type.Ref("#/$defs/allowedProviders")),
           evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
           evaluationGeneration: Type.Ref("common.schema.json#/$defs/posSeq"),
           grantRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
@@ -877,6 +880,25 @@ export const hostPart1 = {
           usableSlots: Type.Optional(
             Type.Integer({ minimum: 0, maximum: 200 }),
           ),
+          stageSlots: Type.Optional(
+            Type.Object(
+              {
+                pickup: Type.Optional(
+                  Type.Integer({ minimum: 0, maximum: 200 }),
+                ),
+                repair: Type.Optional(
+                  Type.Integer({ minimum: 0, maximum: 200 }),
+                ),
+                followup: Type.Optional(
+                  Type.Integer({ minimum: 0, maximum: 200 }),
+                ),
+                review: Type.Optional(
+                  Type.Integer({ minimum: 0, maximum: 200 }),
+                ),
+              },
+              { additionalProperties: false },
+            ),
+          ),
           limitedBy: Type.Optional(BoundedCode),
           totalSlots: Type.Optional(Type.Integer({ minimum: 0, maximum: 200 })),
           hostKind: Type.Optional(
@@ -886,6 +908,9 @@ export const hostPart1 = {
           degraded: Type.Boolean(),
           accountWalls: Type.Optional(
             Type.Array(Type.Ref("#/$defs/accountWallSample"), { maxItems: 32 }),
+          ),
+          runnerProviderRoutes: Type.Optional(
+            Type.Ref("#/$defs/runnerProviderRoutes"),
           ),
           accountBudgets: Type.Optional(
             Type.Array(Type.Ref("common.schema.json#/$defs/accountBudget"), {

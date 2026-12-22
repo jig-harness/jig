@@ -603,6 +603,7 @@ async function historyEvidence(
   const holders = await holderOf(path);
   facts.held = holders.held;
   if (holders.held === null) facts.heldUnknown = holders.unknown;
+  else if (holders.shells !== undefined) facts.heldByShells = holders.shells;
   const idle = await verifiedWorktreeActivity(path, identity.admin);
   if (!idle.ok) return idle;
   facts.idleMs = idle.value.idleMs;

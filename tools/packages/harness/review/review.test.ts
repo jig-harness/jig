@@ -4,18 +4,26 @@ import {
   mkdtempSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { requireUnshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { byPlatform } from "../../../../lib/test-helpers/windows-skip.ts";
 
+import { currentMs } from "../../../../plugin/shared/time.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import {
   cleanupFixtures,
+  expireSession,
+  interruptSetup,
+  setupInRemovedCheckout,
   cli,
   fixture,
   git,
@@ -385,6 +393,505 @@ test("catalog membership matches literal whole records instead of prefixes or gl
   expectSpawnExit(presentResult, 0);
   expect(presentResult.stderr).toBe("catalog_changed\n");
 });
+
+test("setup keeps an earlier review between commands", () => {
+  const root = fixture();
+  const first = setup(root, "kept.ts");
+  setup(root, "kept.ts");
+  const files = run(root, process.execPath, [
+    ...launch,
+    "files",
+    first.session,
+  ]);
+  expectSpawnExit(files, 0);
+  expect(JSON.parse(files.stdout)).toEqual(["kept.ts"]);
+  expect(git(root, "worktree", "list")).toContain(first.baseTree);
+});
+
+test("review commands renew a session's lease", () => {
+  const root = fixture();
+  const state = setup(root, "kept.ts");
+  const earlier = (currentMs() - 60_000) / 1000;
+  utimesSync(state.session, earlier, earlier);
+  const previous = statSync(state.session).mtimeMs;
+  const files = run(root, process.execPath, [
+    ...launch,
+    "files",
+    state.session,
+  ]);
+  expectSpawnExit(files, 0);
+  expect(statSync(state.session).mtimeMs).toBeGreaterThan(previous);
+});
+
+test("cleanup refuses while concurrent review commands use the base snapshot", async () => {
+  const root = fixture();
+  writeFileSync(
+    join(root, "pause.ts"),
+    `import { existsSync } from "node:fs";
+import { join } from "node:path";
+const [ready, resume] = process.argv.slice(2);
+await Bun.write(ready, "");
+const deadline = Date.now() + 15000;
+while (!existsSync(resume)) {
+  if (Date.now() >= deadline) throw new Error("review operation was not resumed");
+  await Bun.sleep(10);
+}
+console.log(await Bun.file(join(import.meta.dir, "kept.ts")).text());`,
+  );
+  git(root, "add", "pause.ts");
+  git(root, "commit", "-m", "add pausing policy");
+  git(root, "branch", "-f", "main", "HEAD");
+  const state = setup(root, "kept.ts");
+
+  function startOperation(name: string) {
+    const ready = join(root, `${name}-ready`);
+    const resume = join(root, `${name}-resume`);
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        ...launch,
+        "run",
+        state.session,
+        "reviewed",
+        "pause.ts",
+        ready,
+        resume,
+      ],
+      { cwd: root, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+    );
+    const result = Promise.all([
+      child.exited,
+      child.stdout.text(),
+      child.stderr.text(),
+    ]).then(([exitCode, stdout, stderr]) => ({ exitCode, stdout, stderr }));
+    return { ready, resume, result };
+  }
+
+  const operations = [startOperation("first"), startOperation("second")];
+  const cleanup = () =>
+    run(root, process.execPath, [...launch, "cleanup", state.session]);
+  function expectBusy() {
+    const refused = cleanup();
+    expectSpawnExit(refused, 1);
+    expect(refused.stderr).toContain("the review session is busy");
+    expect(existsSync(state.session)).toBe(true);
+    expect(git(root, "worktree", "list")).toContain(state.baseTree);
+  }
+  try {
+    const deadline = Date.now() + 5000;
+    while (operations.some(({ ready }) => !existsSync(ready))) {
+      if (Date.now() >= deadline)
+        throw new Error("both review operations did not start");
+      await Bun.sleep(10);
+    }
+
+    for (const operation of operations) {
+      expectBusy();
+      writeFileSync(operation.resume, "");
+      const completed = await operation.result;
+      expectSpawnExit(completed, 0);
+      expect(completed.stdout.trim()).toBe("base");
+    }
+    expectSpawnExit(cleanup(), 0);
+    expect(existsSync(dirname(state.session))).toBe(false);
+    expect(git(root, "worktree", "list")).not.toContain(state.baseTree);
+  } finally {
+    for (const { resume } of operations) writeFileSync(resume, "");
+    await Promise.all(operations.map(({ result }) => result));
+  }
+});
+
+test.skipIf(process.platform === "win32")(
+  "setup removes an expired session abandoned without cleanup",
+  () => {
+    const root = fixture();
+    const first = setup(root, "kept.ts");
+    const directory = dirname(first.session);
+    expireSession(first);
+    const files = run(root, process.execPath, [
+      ...launch,
+      "files",
+      first.session,
+    ]);
+    expectSpawnExit(files, 1);
+    expect(files.stderr).toContain("the review session expired");
+    expect(git(root, "worktree", "list")).toContain(first.baseTree);
+    setup(root, "kept.ts");
+    expect(existsSync(first.baseTree)).toBe(false);
+    expect(existsSync(directory)).toBe(false);
+    expect(git(root, "worktree", "list")).not.toContain(first.baseTree);
+  },
+);
+
+test
+  .skipIf(process.platform === "win32")
+  .each([
+    "removed checkout",
+    "no owner file",
+    "no session file",
+    "locked by an interrupted add",
+  ])("setup removes an expired session of the clone (%s)", (left) => {
+  const root = fixture();
+  const first =
+    left === "removed checkout" || left === "no owner file"
+      ? setupInRemovedCheckout(root)
+      : setup(root, "kept.ts");
+  if (left === "removed checkout" || left === "no owner file")
+    expireSession(first);
+  else interruptSetup(first);
+  if (left === "no owner file")
+    rmSync(join(dirname(first.session), "owner.json"));
+  if (left === "locked by an interrupted add")
+    git(root, "worktree", "lock", "--reason", "initializing", first.baseTree);
+  expect(git(root, "worktree", "list")).toContain(first.baseTree);
+  setup(root, "kept.ts");
+  expect(existsSync(dirname(first.session))).toBe(false);
+  expect(git(root, "worktree", "list")).not.toContain(first.baseTree);
+});
+
+test.skipIf(process.platform === "win32")(
+  "setup keeps another clone's expired session and one still being set up",
+  () => {
+    const root = fixture();
+    const starting = setup(root, "kept.ts");
+    rmSync(starting.session);
+    const other = fixture();
+    const foreign = setup(other, "kept.ts");
+    expireSession(foreign);
+    setup(root, "kept.ts");
+    expect(git(root, "worktree", "list")).toContain(starting.baseTree);
+    expect(existsSync(starting.baseTree)).toBe(true);
+    expect(git(other, "worktree", "list")).toContain(foreign.baseTree);
+    expect(existsSync(foreign.session)).toBe(true);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "setup publishes the owner before Git registers the base, and holds it open",
+  () => {
+    const root = fixture();
+    const bin = mkdtempSync(join(tmpdir(), "review tools "));
+    roots.push(bin);
+    const seen = join(bin, "seen");
+    writeFakeProgram(
+      join(bin, "git"),
+      `#!/bin/sh
+if [ "$1" = worktree ] && [ "$2" = add ]; then
+  owner="$(dirname "$4")/owner.json"
+  cat "$owner" > "${seen}"
+  lsof -t "$owner" > "${seen}-holders"
+fi
+exec "${requireUnshimmedGit()}" "$@"
+`,
+    );
+    const result = run(
+      root,
+      process.execPath,
+      [...launch, "setup", "--files", "kept.ts"],
+      {
+        ...process.env,
+        PATH: [bin, process.env.PATH ?? ""].join(delimiter),
+      },
+    );
+    expectSpawnExit(result, 0);
+    const state = JSON.parse(result.stdout);
+    sessions.push(state.session);
+    expect(JSON.parse(readFileSync(seen, "utf8"))).toEqual({
+      clone: realpathSync(join(root, ".git")),
+      baseTree: state.baseTree,
+    });
+    expect(readFileSync(`${seen}-holders`, "utf8").trim()).not.toBe("");
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "the sweep's holder check never runs a program of the reviewed tree",
+  () => {
+    const root = fixture();
+    const first = setup(root, "kept.ts");
+    expireSession(first);
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    const marker = join(root, "planted-ran");
+    writeFakeProgram(
+      join(bin, "lsof"),
+      `#!/bin/sh\ntouch "${marker}"\nexit 1\n`,
+    );
+    const result = run(
+      root,
+      process.execPath,
+      [...launch, "setup", "--files", "kept.ts"],
+      {
+        ...process.env,
+        PATH: [bin, process.env.PATH ?? ""].join(delimiter),
+      },
+    );
+    expectSpawnExit(result, 0);
+    sessions.push(JSON.parse(result.stdout).session);
+    expect(existsSync(marker)).toBe(false);
+    expect(existsSync(first.baseTree)).toBe(false);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "setup removes the Git registration of an already missing session",
+  () => {
+    const root = fixture();
+    const first = setup(root, "kept.ts");
+    rmSync(dirname(first.session), { recursive: true });
+    expect(git(root, "worktree", "list")).toContain(first.baseTree);
+    setup(root, "kept.ts");
+    expect(git(root, "worktree", "list")).not.toContain(first.baseTree);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "setup keeps an expired session with an open file held from outside it",
+  async () => {
+    const root = fixture();
+    const first = setup(root, "kept.ts");
+    expireSession(first);
+    const marker = join(root, "live-process-started");
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `const fs = require("node:fs"); fs.openSync(${JSON.stringify(first.files)}, "r"); fs.writeFileSync(${JSON.stringify(marker)}, ""); setInterval(() => {}, 1000);`,
+      ],
+      { cwd: root, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+    );
+    try {
+      const deadline = Date.now() + 10_000;
+      while (!existsSync(marker)) {
+        if (Date.now() >= deadline) throw new Error("the holder did not start");
+        await Bun.sleep(10);
+      }
+      setup(root, "kept.ts");
+      expect(existsSync(first.files)).toBe(true);
+      expect(git(root, "worktree", "list")).toContain(first.baseTree);
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "setup and cleanup surface a registered worktree removal failure and retain the session",
+  () => {
+    const root = fixture();
+    const first = setup(root, "kept.ts");
+    expireSession(first);
+    const bin = mkdtempSync(join(dirname(root), "review tools "));
+    roots.push(bin);
+    writeFakeProgram(
+      join(bin, "git"),
+      `#!/bin/sh
+if [ "$1" = worktree ] && { [ "$2" = remove ] || [ "$2" = prune ]; }; then
+  echo "cannot update worktree registration" >&2
+  exit 1
+fi
+exec "${requireUnshimmedGit()}" "$@"
+`,
+    );
+    const env = {
+      ...process.env,
+      PATH: [bin, process.env.PATH ?? ""].join(delimiter),
+    };
+    for (const args of [["setup"], ["cleanup", first.session]]) {
+      const result = run(root, process.execPath, [...launch, ...args], env);
+      expectSpawnExit(result, 1);
+      expect(result.stderr).toContain("cannot update worktree registration");
+      expect(existsSync(first.session)).toBe(true);
+      expect(existsSync(first.baseTree)).toBe(true);
+      expect(git(root, "worktree", "list")).toContain(first.baseTree);
+    }
+    const retried = run(root, process.execPath, [
+      ...launch,
+      "cleanup",
+      first.session,
+    ]);
+    expectSpawnExit(retried, 0);
+    expect(git(root, "worktree", "list")).not.toContain(first.baseTree);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "setup keeps a review base a person locked, and collects it once unlocked",
+  () => {
+    for (const reason of [
+      "hold for inspection",
+      "initializing soon",
+      "initializing",
+    ])
+      withPersonLockedBase(reason);
+  },
+);
+
+/** A locked, expired session survives the next setup; unlocking it lets a later one collect it. */
+function withPersonLockedBase(reason: string): void {
+  const root = fixture();
+  const first = setup(root, "kept.ts");
+  expireSession(first);
+  git(root, "worktree", "lock", "--reason", reason, first.baseTree);
+  setup(root, "kept.ts");
+  expect(existsSync(first.baseTree)).toBe(true);
+  expect(existsSync(first.session)).toBe(true);
+  expect(git(root, "worktree", "list")).toContain(first.baseTree);
+
+  git(root, "worktree", "unlock", first.baseTree);
+  setup(root, "kept.ts");
+  expect(existsSync(first.baseTree)).toBe(false);
+  expect(existsSync(dirname(first.session))).toBe(false);
+}
+
+test.skipIf(process.platform === "win32")(
+  "cleanup reports a person-locked review base instead of removing it",
+  () => {
+    const root = fixture();
+    const state = setup(root, "kept.ts");
+    git(
+      root,
+      "worktree",
+      "lock",
+      "--reason",
+      "hold for inspection",
+      state.baseTree,
+    );
+    const refused = run(root, process.execPath, [
+      ...launch,
+      "cleanup",
+      state.session,
+    ]);
+    expectSpawnExit(refused, 1);
+    expect(refused.stderr).toContain("locked: hold for inspection");
+    expect(existsSync(state.baseTree)).toBe(true);
+    expect(existsSync(state.session)).toBe(true);
+
+    git(root, "worktree", "unlock", state.baseTree);
+    const cleaned = run(root, process.execPath, [
+      ...launch,
+      "cleanup",
+      state.session,
+    ]);
+    expectSpawnExit(cleaned, 0);
+    expect(existsSync(state.baseTree)).toBe(false);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "setup keeps an expired session while a command holds its fence",
+  async () => {
+    const root = fixture();
+    const first = setup(root, "kept.ts");
+    expireSession(first);
+    const directory = dirname(first.session);
+    const holder = holdFence(root, directory);
+    try {
+      await holder.ready;
+      setup(root, "kept.ts");
+      expect(existsSync(first.baseTree)).toBe(true);
+      expect(existsSync(first.session)).toBe(true);
+      expect(git(root, "worktree", "list")).toContain(first.baseTree);
+    } finally {
+      await holder.stop();
+    }
+
+    const again = run(root, process.execPath, [
+      ...launch,
+      "setup",
+      "--files",
+      "kept.ts",
+    ]);
+    sessions.push(JSON.parse(again.stdout).session);
+    expect(existsSync(first.baseTree)).toBe(false);
+    expect(existsSync(directory)).toBe(false);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "a review command neither reads nor renews a session a collection holds",
+  async () => {
+    const root = fixture();
+    const state = setup(root, "kept.ts");
+    const earlier = (currentMs() - 60_000) / 1000;
+    utimesSync(state.session, earlier, earlier);
+    const previous = statSync(state.session).mtimeMs;
+    const holder = holdFence(root, dirname(state.session));
+    try {
+      await holder.ready;
+      const files = run(root, process.execPath, [
+        ...launch,
+        "files",
+        state.session,
+      ]);
+      expectSpawnExit(files, 1);
+      expect(files.stderr).toContain("holds the review session");
+      expect(statSync(state.session).mtimeMs).toBe(previous);
+    } finally {
+      await holder.stop();
+    }
+
+    const files = run(root, process.execPath, [
+      ...launch,
+      "files",
+      state.session,
+    ]);
+    expectSpawnExit(files, 0);
+    expect(statSync(state.session).mtimeMs).toBeGreaterThan(previous);
+  },
+);
+
+/** A child that holds the session's collection fence until `stop`. */
+function holdFence(
+  root: string,
+  directory: string,
+): { ready: Promise<void>; stop: () => Promise<void> } {
+  const marker = join(root, `fence-held-${process.pid}-${directory.length}`);
+  const module = resolve(
+    import.meta.dir,
+    "../../../../packages/harness/src/shared/review-session.ts",
+  );
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      "-e",
+      `
+import { writeFileSync } from "node:fs";
+import { withReviewSessionFence } from ${JSON.stringify(module)};
+const held = await withReviewSessionFence(${JSON.stringify(directory)}, async () => {
+  writeFileSync(${JSON.stringify(marker)}, "");
+  await new Promise((done) => setTimeout(done, 60000));
+});
+if (held === null) process.exit(3);
+`,
+    ],
+    // Both commands must find the fence beside the session even when they
+    // use different temporary directories for their own files.
+    {
+      cwd: root,
+      env: { ...process.env, TMPDIR: root, TMP: root, TEMP: root },
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    },
+  );
+  return {
+    ready: (async () => {
+      const deadline = Date.now() + 10_000;
+      while (!existsSync(marker)) {
+        if (Date.now() >= deadline)
+          throw new Error("the fence holder did not start");
+        await Bun.sleep(10);
+      }
+    })(),
+    stop: () => {
+      child.kill("SIGKILL");
+      return child.exited.then(() => undefined);
+    },
+  };
+}
 
 test("policy checks do not run when all selected files have been deleted", () => {
   const root = fixture();

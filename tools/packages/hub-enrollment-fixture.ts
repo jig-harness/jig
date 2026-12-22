@@ -181,6 +181,7 @@ export async function openHub(
     readonly repositories?: WorkReadOptions["repositories"];
     /** What the Hub reads of GitHub when an owner decides an effect. */
     readonly forge?: HubIdentityOptions["forge"];
+    readonly providerRefusal?: HubIdentityOptions["providerRefusal"];
     /** The address people open, when a test needs another than `ORIGIN`. */
     readonly dashboardOrigin?: string;
     readonly merge?: Omit<
@@ -297,6 +298,7 @@ export async function openHub(
         : {}),
       ...(options.repositories ? { repositoryOf } : {}),
       offeredTarget: options.offeredTarget ?? hub.offeredTarget,
+      providerRefusal: options.providerRefusal,
       merge: {
         repositories,
         ...options.merge,

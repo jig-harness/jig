@@ -107,16 +107,21 @@ view, an API query) can be gated — the export is the only per-tracker adapter.
 ## Field-only label categories
 
 A taxonomy category marked `field_only: true` holds values the tracker keeps
-in a field it reads as labels but never writes, so a filing sets them on that
-field afterwards and never as labels.
+in a field it reads as labels and does not write through labels: `field_only`
+keeps its values out of label writes and does not itself set that field, so
+values not written through another filing field are set on that field
+afterwards and never as labels.
 
 | Tracker | Such a field | Mapping |
 |---------|--------------|---------|
 | Jira | a field whose values the adapter reads as prefixed labels, such as Fix versions as `fixversion:2.4` | `issue_tracker.jira.field_labels: { "Fix versions": "fixversion:" }`, with the category's `prefix` equal to the mapped prefix |
 | GitHub issues, GitLab issues, Linear, Dart | none read this way | no category is field-only; every value is a label |
 
-`validate-labels.ts --check-tracker` refuses a field-only category whose
-prefix the configured tracker maps to no field.
+Once local taxonomy validation (and any filing placement check) passes,
+`validate-labels.ts --check-tracker` refuses every field-only category (used or
+not) whose prefix maps to no field, to a field that keeps an issue facet, or to
+a field the tracker cannot resolve to one field of a supported type; the audit
+reports a field-only category with no non-facet field behind it.
 
 ## Issue trackers — the work-item rules
 

@@ -3,6 +3,55 @@
   "$id": "https://jig-harness.dev/design/hub-protocol/schemas/host.schema.json",
   "title": "Hosted Hub Protocol Boundary 4: Host Feed, Resync, Claims, Leases, Results and Owner Duties",
   "$defs": {
+    "dispatchProvider": {
+      "enum": [
+        "anthropic",
+        "openai",
+        "google",
+        "gemini",
+        "openscale",
+        "melious",
+        "openrouter",
+        "opencode",
+        "opencode-go",
+        "other"
+      ],
+      "type": "string"
+    },
+    "allowedProviders": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/dispatchProvider"
+      },
+      "maxItems": 10,
+      "uniqueItems": true
+    },
+    "runnerProviderRoutes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["repo", "pickup", "repair", "followup", "review"],
+        "properties": {
+          "repo": {
+            "$ref": "common.schema.json#/$defs/repoSlug"
+          },
+          "pickup": {
+            "$ref": "#/$defs/allowedProviders"
+          },
+          "repair": {
+            "$ref": "#/$defs/allowedProviders"
+          },
+          "followup": {
+            "$ref": "#/$defs/allowedProviders"
+          },
+          "review": {
+            "$ref": "#/$defs/allowedProviders"
+          }
+        },
+        "additionalProperties": false
+      },
+      "maxItems": 500
+    },
     "workOfferTarget": {
       "oneOf": [
         {
@@ -573,6 +622,9 @@
             },
             "target": {
               "$ref": "#/$defs/workOfferTarget"
+            },
+            "allowedProviders": {
+              "$ref": "#/$defs/allowedProviders"
             },
             "evidenceRevision": {
               "$ref": "common.schema.json#/$defs/posSeq"
@@ -2024,6 +2076,32 @@
               "minimum": 0,
               "maximum": 200
             },
+            "stageSlots": {
+              "type": "object",
+              "properties": {
+                "pickup": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 200
+                },
+                "repair": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 200
+                },
+                "followup": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 200
+                },
+                "review": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 200
+                }
+              },
+              "additionalProperties": false
+            },
             "limitedBy": {
               "type": "string",
               "minLength": 2,
@@ -2053,6 +2131,9 @@
                 "$ref": "#/$defs/accountWallSample"
               },
               "maxItems": 32
+            },
+            "runnerProviderRoutes": {
+              "$ref": "#/$defs/runnerProviderRoutes"
             },
             "accountBudgets": {
               "type": "array",

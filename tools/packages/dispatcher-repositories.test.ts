@@ -70,7 +70,7 @@ describe.skipIf(skipsIsolation("runner repositories"))(
           {
             workId: workIdOf(21),
             reason:
-              "No runner is available for pickup because lib does not serve acme/app.",
+              "No agent is available for pickup because lib does not serve acme/app.",
           },
         ]);
         expect(query(world, "SELECT work_id FROM effect")).toEqual([]);
@@ -89,7 +89,7 @@ test("a runner limited to another repository takes no review round or follow-up"
     },
   });
   const reason = (stage: string) =>
-    `No runner is available for ${stage} because only does not serve example-owner/sample.`;
+    `No agent is available for ${stage} because only does not serve example-owner/sample.`;
   const thread = {
     id: "thread-1",
     isResolved: false,

@@ -67,7 +67,7 @@ test("an omitted usage field reads as not reported beside an explicit zero", asy
     expect(fresh.textContent).toContain("24-hour results unavailable");
     expect(fact(fresh, "Input tokens")).toBeUndefined();
     expect(fresh.textContent).toContain("Account limits not reported");
-    expect(fresh.textContent).toContain("Host hold state not reported");
+    expect(fresh.textContent).toContain("Machine hold state not reported");
   } finally {
     view.fleet.dispose();
   }
@@ -173,7 +173,7 @@ test("a fleet-wide viewer sees a peer's card without its owner or a filter", asy
     const named = [...view.fleet.root.querySelectorAll("option")].map(
       (option) => option.textContent,
     );
-    expect(named).toEqual(["All visible hosts", mine.displayName]);
+    expect(named).toEqual(["All visible machines", mine.displayName]);
     expect(
       view.fleet.root.querySelector(`a[href='${hostHref(peer.hostId)}']`),
     ).toBeNull();
@@ -209,7 +209,7 @@ test("a host filter answers an unknown, a peer and an unauthorized host alike", 
       view.fleet.dispose();
     }
   }
-  expect(answers[0]).toContain("No matching host.");
+  expect(answers[0]).toContain("No matching machine.");
   expect(new Set(answers).size).toBe(1);
   expect(new Set(reads).size).toBe(1);
 });
@@ -235,7 +235,9 @@ test("a viewer with no fleet scope asks for no hosts and gets no picker", async 
   try {
     await view.settled();
     expect(view.asked).toEqual([]);
-    expect(view.text()).toContain("Your access does not include host details.");
+    expect(view.text()).toContain(
+      "Your access does not include machine details.",
+    );
     expect(view.text()).not.toContain(mine.displayName);
     expect(
       view.fleet.root.querySelector<HTMLElement>(".host-filter")?.hidden,
@@ -296,7 +298,7 @@ test("a failed capacity read keeps the feed's hosts and waits before retrying", 
     },
   });
   try {
-    await until(() => view.text().includes("Host capacity unavailable."));
+    await until(() => view.text().includes("Machine capacity unavailable."));
     expect(view.text()).toContain(mine.displayName);
     view.change({ now: NOW + 1_000 });
     expect(view.asked).toHaveLength(1);
@@ -334,7 +336,7 @@ test("a host that enrolls after an empty page appears", async () => {
   const view = setup({ reply: () => ({ items }) });
   try {
     await view.settled();
-    expect(view.text()).toContain("No hosts to show.");
+    expect(view.text()).toContain("No machines to show.");
     items = [mine];
     view.change({ now: NOW + 5_000 }, { activeHosts: 1 });
     await until(() => view.text().includes(mine.displayName));
@@ -350,12 +352,12 @@ test("health changes and filters never outrun the Hub's retry delay", async () =
     },
   });
   try {
-    await until(() => view.text().includes("Host capacity unavailable."));
+    await until(() => view.text().includes("Machine capacity unavailable."));
     for (let step = 1; step <= 5; step += 1)
       view.change({ now: NOW + step * 1_000 }, { activeHosts: step });
     view.change({ now: NOW + 40_000 }, {}, mine.hostId);
     expect(view.asked).toHaveLength(1);
-    expect(view.text()).toContain("Host capacity unavailable.");
+    expect(view.text()).toContain("Machine capacity unavailable.");
     view.change({ now: NOW + 300_000 }, {}, mine.hostId);
     expect(view.asked).toHaveLength(2);
   } finally {
@@ -371,10 +373,10 @@ test("a failed filter read clears once the feed supplies the host", async () => 
     },
   });
   try {
-    await until(() => view.text().includes("Host capacity unavailable."));
+    await until(() => view.text().includes("Machine capacity unavailable."));
     view.change({}, { hosts: [mine] });
     expect(view.text()).toContain(mine.displayName);
-    expect(view.text()).not.toContain("Host capacity unavailable.");
+    expect(view.text()).not.toContain("Machine capacity unavailable.");
   } finally {
     view.fleet.dispose();
   }
@@ -395,7 +397,7 @@ test("after a failed read a host the feed dropped is only last reported", async 
     const last = { ...shared, usedSlots: 40, status: "offline" as const };
     view.change({}, { hosts: [mine, last] });
     view.change({ now: NOW + 5_000 }, { hosts: [mine] });
-    await until(() => view.text().includes("Host capacity unavailable."));
+    await until(() => view.text().includes("Machine capacity unavailable."));
     const tags = [...view.fleet.root.querySelectorAll(".host-card")].map(
       (card) => card.querySelector(".tag")?.textContent,
     );
@@ -419,7 +421,7 @@ test("a quiet feed's old clock never shortens the Hub's retry delay", async () =
     [...view.fleet.root.querySelectorAll("button")]
       .find((item) => item.textContent === "Next")
       ?.click();
-    await until(() => view.text().includes("Host capacity unavailable."));
+    await until(() => view.text().includes("Machine capacity unavailable."));
     view.change({ now: NOW + 58_000 });
     expect(view.asked).toHaveLength(2);
     view.change({ now: NOW + 59_000 });
@@ -432,7 +434,7 @@ test("a quiet feed's old clock never shortens the Hub's retry delay", async () =
 test("a rebuilt view keeps an earlier view's wait and says why", () => {
   const view = setup({ capacityFrom: NOW + 60_000 });
   try {
-    expect(view.text()).toContain("Host capacity unavailable.");
+    expect(view.text()).toContain("Machine capacity unavailable.");
     view.change({ now: NOW + 59_999 });
     expect(view.asked).toEqual([]);
     view.change({ now: NOW + 60_000 });
@@ -455,14 +457,14 @@ test("a filter the feed answers hides a failed read without losing it", async ()
     await view.settled();
     fail = true;
     view.change({ now: NOW + 30_000 });
-    await until(() => view.text().includes("Host capacity unavailable."));
+    await until(() => view.text().includes("Machine capacity unavailable."));
     view.change({}, {}, mine.hostId);
-    expect(view.text()).not.toContain("Host capacity unavailable.");
+    expect(view.text()).not.toContain("Machine capacity unavailable.");
     view.change({}, {}, shared.hostId);
-    expect(view.text()).toContain("Host capacity unavailable.");
-    expect(view.text()).not.toContain("Loading hosts…");
+    expect(view.text()).toContain("Machine capacity unavailable.");
+    expect(view.text()).not.toContain("Loading machines…");
     view.change({}, {}, undefined);
-    expect(view.text()).toContain("Host capacity unavailable.");
+    expect(view.text()).toContain("Machine capacity unavailable.");
     expect(view.fleet.root.querySelectorAll(".host-card")).toHaveLength(2);
     expect(view.asked).toHaveLength(2);
   } finally {
@@ -485,7 +487,7 @@ test("fleet totals say when a failed read leaves them behind", async () => {
     expect(view.text()).not.toContain("older report");
     fail = true;
     view.change({ now: NOW + 30_000 });
-    await until(() => view.text().includes("Host capacity unavailable."));
+    await until(() => view.text().includes("Machine capacity unavailable."));
     expect(view.text()).not.toContain("13 / 101");
     expect(view.text()).toContain("Older reports left out");
     view.change({}, { hosts: [mine, shared] });
@@ -567,10 +569,10 @@ test("a host the feed adds joins the list and totals before the next read", asyn
     await view.settled();
     wait = true;
     view.change({ now: NOW + 5_000 }, { hosts: [mine, shared] });
-    await until(() => view.text().includes("Host capacity unavailable."));
+    await until(() => view.text().includes("Machine capacity unavailable."));
     expect(view.fleet.root.querySelectorAll(".host-card")).toHaveLength(2);
     expect(view.text()).toContain("13 / 101");
-    expect(view.text()).toContain("Across 2 hosts");
+    expect(view.text()).toContain("Across 2 machines");
   } finally {
     view.fleet.dispose();
   }
@@ -632,7 +634,7 @@ test("an unknown grant reads as waiting, not as refused access", () => {
   const view = setup();
   try {
     view.change({ authority: undefined, phase: "connecting", scopeEpoch: 1 });
-    expect(view.text()).toContain("Waiting for the Hub feed.");
+    expect(view.text()).toContain("Waiting for Jig.");
     expect(view.text()).not.toContain("Your access does not include");
   } finally {
     view.fleet.dispose();
@@ -654,7 +656,7 @@ test("a kept summary shows as last reported before the Hub answers, without a ri
   try {
     const asked = view.asked.length;
     view.change(beforeHello);
-    expect(view.text()).not.toContain("Waiting for the Hub feed.");
+    expect(view.text()).not.toContain("Waiting for Jig.");
     expect(view.text()).toContain("Values are from the last report.");
     expect(view.tags()).toEqual([
       "Last reported online",
@@ -673,7 +675,7 @@ test("a kept summary without hosts shows nothing of Health before the Hub answer
   const view = setup({ health: { quarantineActive: true } });
   try {
     view.change(beforeHello);
-    expect(view.text()).toContain("Waiting for the Hub feed.");
+    expect(view.text()).toContain("Waiting for Jig.");
     expect(view.text()).not.toContain("quarantine and");
     expect(view.tags()).toEqual([]);
   } finally {
@@ -699,12 +701,12 @@ test("alarms of a kept summary are said as the last report's", () => {
     },
   });
   try {
-    expect(view.text()).toContain("The Hub is in quarantine.");
+    expect(view.text()).toContain("Jig is in quarantine.");
     view.change(beforeHello);
-    expect(view.text()).toContain("At the last report the Hub was in quaran");
+    expect(view.text()).toContain("At the last report Jig was in quaran");
     expect(view.text()).toContain("renewal needed attention for example");
     expect(view.text()).toContain("1 owner needed attention");
-    expect(view.text()).not.toMatch(/Hub is in|needs attention/);
+    expect(view.text()).not.toMatch(/Jig is in|needs attention/);
   } finally {
     view.fleet.dispose();
   }
@@ -827,7 +829,9 @@ test("fleet totals leave out lost capacity and count who reported tokens", () =>
     totalSlots: 101,
   });
   expect(totals.tokens.inputTokens).toEqual({ sum: 20, hosts: 2 });
-  expect(tallyText(totals.tokens.inputTokens, 3)).toBe("20 from 2 of 3 hosts");
+  expect(tallyText(totals.tokens.inputTokens, 3)).toBe(
+    "20 from 2 of 3 machines",
+  );
   expect(tallyText(totals.tokens.cacheReadTokens, 2)).toBe("0");
   expect(tallyText(totals.tokens.cacheWriteTokens, 3)).toBe("Not reported");
   expect(reported(0)).toBe("0");
@@ -844,7 +848,7 @@ test("a fleet-wide view marks totals partial and an offline load unknown", async
   });
   try {
     await view.settled();
-    expect(view.text()).toContain("Covers only the hosts listed below");
+    expect(view.text()).toContain("Covers only the machines listed below");
     expect(view.fleet.root.querySelectorAll(".host-card")).toHaveLength(1);
     const card = view.fleet.root.querySelector(".host-card");
     if (!card) throw new Error("Missing host card");
@@ -891,6 +895,48 @@ test("an enrolled host without a slot report shows not reported", async () => {
     expect(fact(card, "Slots in use")).toBe("Not reported");
     expect(fact(card, "Slots available")).toBe("Not reported");
     expect(card?.textContent).toContain("No report yet");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("machine cards omit the Fleet ownership badge and keep meaningful ownership badges", async () => {
+  const team = {
+    ...shared,
+    hostId: "44444444444444444444444444444444",
+    displayName: "Team machine",
+    ownership: "team" as const,
+  };
+  const view = setup({
+    fleetScope: "all",
+    health: { hosts: [shared, team, mine, peer] },
+  });
+  try {
+    await view.settled();
+    const badgesByHost = new Map(
+      [...view.fleet.root.querySelectorAll(".host-card")].map((card) => [
+        card.querySelector(".record-title")?.textContent ?? "",
+        [...card.querySelectorAll(".badges .tag")].map(
+          (tag) => tag.textContent,
+        ),
+      ]),
+    );
+    expect(badgesByHost.get(shared.displayName)).toEqual(["Online", "Shared"]);
+    expect(badgesByHost.get(team.displayName)).toEqual([
+      "Online",
+      "Shared",
+      "Team",
+    ]);
+    expect(badgesByHost.get(mine.displayName)).toEqual([
+      "Online",
+      "Personal",
+      "Yours",
+    ]);
+    expect(badgesByHost.get(peer.displayName)).toEqual([
+      "Online",
+      "Personal",
+      "Another member's",
+    ]);
   } finally {
     view.fleet.dispose();
   }

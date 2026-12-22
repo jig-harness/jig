@@ -111,9 +111,12 @@ before launching a session that sends repository text to a model provider.
 That gate belongs to [M1 — Gates & enforcement ladder](https://github.com/jig-harness/jig/blob/main/modules/M1-gates-enforcement-ladder/README.md).
 Configuration fit checks the list's format through the dispatch configuration parser.
 No maturity criterion scores the list because its presence depends on the accounts
-the repository chooses to use. Omitting it or setting it to `null` admits only
-Claude and OpenAI subscription accounts. Provider accounts require the list to
-name their provider, and an empty list refuses every account.
+the repository chooses to use. Under the local dispatcher, omitting it or
+setting it to `null` admits only Claude and OpenAI subscription accounts, and
+provider accounts require the list to name their provider. Under a
+[hosted Hub](https://github.com/jig-harness/jig/blob/main/packages/hub/README.md#several-agents-at-once),
+omitting it or setting it to `null` restricts no provider. An empty list
+refuses every account under both.
 
 ## Run it
 

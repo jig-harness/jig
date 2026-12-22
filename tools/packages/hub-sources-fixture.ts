@@ -253,6 +253,7 @@ const ANSWERS: Readonly<
         ref && branches?.[ref.replace(/^refs\/heads\//, "")]
           ? { target: { oid: branches[ref.replace(/^refs\/heads\//, "")] } }
           : null,
+      priorityPolicy: null,
     }),
   JigOpenIssues: ({ issue }) =>
     repositoryAnswer({

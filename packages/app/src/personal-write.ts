@@ -536,7 +536,7 @@ export class PersonalWrites {
     const transport = transportFault(this.#page.address(), this.#page.phone());
     if (transport) return transport;
     if (state.phase !== "live" || !this.#page.present())
-      return "Wait for a live connection to the Hub.";
+      return "Wait for a live connection to Jig.";
     return state.authority?.principalKind === "human"
       ? undefined
       : "Only a person can send from here.";
@@ -670,7 +670,7 @@ export class PersonalWrites {
       live.number !== place.number ||
       live.repo.toLowerCase() !== place.repo.toLowerCase()
     )
-      refuse("GitHub's item does not match the one the Hub verified.");
+      refuse("GitHub's item does not match the one Jig verified.");
     return live;
   }
 
@@ -1103,9 +1103,9 @@ export class PersonalWrites {
     if (state === "unknown")
       refuse("Check whether the earlier attempt was received first.");
     if (state === "hub-unknown")
-      refuse("Repeat or check the earlier Hub dispatch first.");
+      refuse("Repeat or check the earlier Jig dispatch first.");
     if (state === "unlabelled")
-      refuse("Already dispatched by the Hub. Check the pickup label status.");
+      refuse("Already dispatched by Jig. Check the pickup label status.");
     if (state === "sending" || state === "writing") refuse("Already sending.");
     if (state === "refused") this.#record(subject, undefined);
   }

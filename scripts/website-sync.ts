@@ -61,6 +61,8 @@ const MAIN = "refs/remotes/origin/main";
 const SITE_AREA = "website";
 const CONTENT_CATEGORIES = ["docs", "skill"];
 const DEFAULT_MAX_LINES = 5000;
+// Long backlog ranges exceed Node/Bun's 1 MiB default spawnSync buffer.
+const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
 const UNCOUNTED = [
   /(^|\/)(bun\.lock|package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/,
   /(^|\/)fixtures?\//,
@@ -98,24 +100,34 @@ function git(root: string, args: string[]) {
         !(LEAKY_GIT_ENV as readonly string[]).includes(key.toUpperCase()),
     ),
   );
-  return spawnSync("git", ["-C", root, ...args], { env });
+  return spawnSync("git", ["-C", root, ...args], {
+    env,
+    maxBuffer: MAX_GIT_OUTPUT_BYTES,
+  });
+}
+
+function gitErrorDetail(result: ReturnType<typeof git>): string {
+  const parts = [
+    result.error?.message,
+    result.stderr?.toString().trim(),
+  ].filter(Boolean);
+  return parts.join("; ") || result.signal || `exit ${result.status}`;
 }
 
 function gitOut(root: string, args: string[]): string {
   const result = git(root, args);
-  if (result.status !== 0)
-    throw new Error(
-      `git ${args.join(" ")} failed: ${result.stderr.toString().trim()}`,
-    );
+  if (result.error || result.status !== 0)
+    throw new Error(`git ${args.join(" ")} failed: ${gitErrorDetail(result)}`);
   return result.stdout.toString();
 }
 
 /** Whether `a` is an ancestor of `b`; throws when git cannot tell (an unknown commit). */
 function isAncestor(root: string, a: string, b: string): boolean {
   const result = git(root, ["merge-base", "--is-ancestor", a, b]);
-  if (result.status === 0 || result.status === 1) return result.status === 0;
+  if (!result.error && (result.status === 0 || result.status === 1))
+    return result.status === 0;
   throw new Error(
-    `git merge-base --is-ancestor ${a} ${b} failed: ${result.stderr.toString().trim()}`,
+    `git merge-base --is-ancestor ${a} ${b} failed: ${gitErrorDetail(result)}`,
   );
 }
 

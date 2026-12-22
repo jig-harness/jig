@@ -40,8 +40,8 @@ export type Held =
       /** The claim, kept until a worker is known to have started: the launch
        * ledger says whether one did. A refusal brings it back. */
       readonly claim?: ClaimRecord;
-      /** The worker's refusal of a claimed issue, until the claim is taken back
-       * and the Hub told, so that the next host can finish both. */
+      /** A pickup's budget refusal or a claimed issue's refusal, kept so the
+       * next host can take back any claim and tell the Hub. */
       readonly refused?: Refused;
     }
   /** Nothing of the attempt runs any more, and the hub is to be told. */

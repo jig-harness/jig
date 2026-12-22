@@ -41,12 +41,14 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { cli } from "../lib/cli.ts";
+import { withoutPassEnv } from "../lib/test-env.ts";
 import { swallow } from "../plugin/shared/errors.ts";
 import { main as withResourceLock } from "../plugin/shared/resource-lock.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 import {
-  checkTestsExecuted,
-  parseReport,
+  checkReports,
+  type Report,
+  readReportInput,
 } from "../modules/M14-testing-strategy/reference/tests-executed/check-tests-executed.ts";
 import {
   BASELINE_ENV,
@@ -379,7 +381,9 @@ export function lockEnv(
     ? effectiveWorkers(extra, platform)
     : runCost(extra, platform, cwd, env);
   const scrubbed = withoutSelectionAuditEnv(
-    withoutLeakyGitEnv(withoutDurationEnv(withoutNightlyEnv(env))),
+    withoutLeakyGitEnv(
+      withoutPassEnv(withoutDurationEnv(withoutNightlyEnv(env))),
+    ),
   );
   delete scrubbed[JUNIT_COPY_ENV];
   return {
@@ -407,20 +411,13 @@ function splitArgs(extra: readonly string[]): {
 }
 
 /**
- * The selected test cases `report` skipped when it executed none, as their
+ * The selected test cases `parsed` skipped when it executed none, as their
  * count and the top-level suites that hold them, or null when the report ran
- * a case, skipped none, or could not be read (the tripwire reports those).
+ * a case or skipped none.
  */
 function allSkipped(
-  report: string,
+  parsed: Report,
 ): { skipped: number; suites: string[] } | null {
-  let parsed: ReturnType<typeof parseReport>;
-  try {
-    parsed = parseReport(readFileSync(report, "utf8"), report);
-  } catch (error: unknown) {
-    swallow(error, `${report} is unreadable; the tripwire reports it`);
-    return null;
-  }
   if (parsed.executed || !parsed.skipped) return null;
   const suites = parsed.suites
     .filter((suite) => suite.depth === 0 && suite.skipped > 0)
@@ -468,18 +465,21 @@ function suiteStatus(
       checkTestDurations({ reportPath: report });
     return status;
   }
-  const skipped = targeted ? allSkipped(report) : null;
+  const input = readReportInput(report);
+  const parsed = "report" in input ? input : null;
+  const skipped = targeted && parsed ? allSkipped(parsed.report) : null;
+  const checkDurations = () =>
+    durations
+      ? checkTestDurations({ reportPath: report, report: parsed?.junit })
+      : 0;
   if (skipped) {
     const total = skipped.skipped;
     console.log(
       `tests-executed: targeted run: 0 of ${total} test case(s) executed (${total} skipped); left to CI: ${skipped.suites.join(" ")}`,
     );
-    return durations ? checkTestDurations({ reportPath: report }) : 0;
+    return checkDurations();
   }
-  return (
-    checkTestsExecuted([report]) ||
-    (durations ? checkTestDurations({ reportPath: report }) : 0)
-  );
+  return checkReports([input]) || checkDurations();
 }
 
 /** The end of bun's output the capture script kept, or nothing when it never wrote it. */

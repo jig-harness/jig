@@ -4,7 +4,7 @@
 ask why a row changed and return to the answer after the agent has gone.
 They also need to leave a note without starting paid work.
 
-This proposal extends [plan items 42 and 49](plan.md) after scoped
+This proposal extends [the hub](control-plane.md) (retired plan item 49) and [plan item 42](plan.md) after scoped
 activation ([#3844](https://github.com/jig-harness/jig/issues/3844)).
 The [Relay study](prototypes/relay-dashboard/README.md) supplies the
 navigation context. The [orchestration notebook](../GLOSSARY.md) remains

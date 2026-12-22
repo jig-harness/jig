@@ -23,8 +23,15 @@ import {
 /** Who runs a station: a skill, the arbiter agent, a tool, a person, or work on the roadmap. */
 export type Actor =
   | { kind: "skill" | "agent"; name: string; note?: string }
-  | { kind: "tool"; name: string; note: string; href?: string }
-  | { kind: "person"; note?: string }
+  | {
+      kind: "tool";
+      name: string;
+      note: string;
+      href?: string;
+      /** Whether the tool runs by default or only under an approved opt-in policy. */
+      mode?: "default" | "opt-in";
+    }
+  | { kind: "person"; note?: string; mode?: "default" | "opt-in" }
   | { kind: "todo"; item: string; text: string; note?: string };
 
 export interface Station {
@@ -169,7 +176,7 @@ export const NOT_BUILT: Record<string, Actor[]> = {
       kind: "todo",
       item: "9",
       text: "hardening delegated merge against branch edits and settling merge labels",
-      note: "main's standalone dispatcher supports certified-head opt-in; item 9 binds policy and labels at the forge",
+      note: "the hub and release v0.442.6 support certified-head opt-in; item 9 binds policy and labels at the forge",
     },
   ],
 };
@@ -285,8 +292,59 @@ export const VERIFY_WHEN: Record<string, { at: number[]; what: string }> = {
   M10: { at: [3], what: "verification before deployment" },
 };
 
+/** Whether `m`'s semicolon-delimited clause before the match marks an opt-in policy. */
+function isOptInClause(cell: string, index = 0): boolean {
+  const before = cell.slice(0, index);
+  const clause = before.slice(before.lastIndexOf(";") + 1);
+  return /\bopt-in\b/i.test(clause);
+}
+
+/** The hub a "Run by" cell names, opt-in when its clause says so. */
+function hubActor(optIn: boolean, isMerge: boolean): Actor {
+  if (!optIn) return { kind: "tool", name: "hub", note: "runs the station" };
+  return {
+    kind: "tool",
+    name: "hub",
+    note: isMerge
+      ? "merges an eligible certified head under an approved opt-in policy"
+      : "runs under an approved opt-in policy",
+    mode: "opt-in",
+  };
+}
+
+/** The dispatcher a "Run by" cell names, opt-in when its clause says so. */
+function dispatcherActor(optIn: boolean, isMerge: boolean): Actor {
+  if (!optIn)
+    return {
+      kind: "tool",
+      name: "dispatcher",
+      note: "starts the repository's follow-up command",
+      href: "/adopt/plugin/#the-dispatcher",
+    };
+  return {
+    kind: "tool",
+    name: "dispatcher",
+    note: isMerge
+      ? "in release v0.442.6, merges an eligible certified head under an approved opt-in policy"
+      : "runs under an approved opt-in policy",
+    href: "/adopt/plugin/#the-dispatcher",
+    mode: "opt-in",
+  };
+}
+
 /** One actor a "Run by" cell's match names. */
-function actorFromMatch(m: RegExpMatchArray): Actor {
+function actorFromMatch(
+  m: RegExpMatchArray,
+  cell: string,
+  stationId?: string,
+): Actor {
+  const isMerge = stationId === "b6";
+  if (m[0] === "a person by default")
+    return {
+      kind: "person",
+      note: isMerge ? "merges by default" : "acts by default",
+      mode: "default",
+    };
   if (m[0] === "a person") return { kind: "person" };
   if (m[0] === "The repository's follow-up command")
     return {
@@ -295,13 +353,9 @@ function actorFromMatch(m: RegExpMatchArray): Actor {
       note: "the plugin's followup skill unless the repository names its own; started by a person or the dispatcher",
       href: "/factory/line/#line",
     };
+  if (m[0] === "[hub]") return hubActor(isOptInClause(cell, m.index), isMerge);
   if (m[0] === "[dispatcher]")
-    return {
-      kind: "tool",
-      name: "dispatcher",
-      note: "starts the repository's follow-up command",
-      href: "/adopt/plugin/#the-dispatcher",
-    };
+    return dispatcherActor(isOptInClause(cell, m.index), isMerge);
   const name = m[1] ?? m[3] ?? "";
   const agent = m[2] === "agents" || name === "review-arbiter";
   return {
@@ -315,10 +369,12 @@ const actorKey = (a: Actor) =>
   a.kind === "person" ? "person" : `${a.kind}:${"name" in a ? a.name : ""}`;
 
 /** The actors a "Run by" cell names, in order, each once. */
-function actorsOf(cell: string): Actor[] {
+function actorsOf(cell: string, stationId?: string): Actor[] {
   const re =
-    /\[`([a-z-]+)`\]\(plugin\/(skills|agents)\/|`([a-z-]+)`('\s*deferral)?|\ba person\b|The repository's follow-up command|\[dispatcher\]/g;
-  const all = [...cell.matchAll(re)].map(actorFromMatch);
+    /\[`([a-z-]+)`\]\(plugin\/(skills|agents)\/|`([a-z-]+)`('\s*deferral)?|\ba person by default\b|\ba person\b|The repository's follow-up command|\[hub\]|\[dispatcher\]/g;
+  const all = [...cell.matchAll(re)].map((m) =>
+    actorFromMatch(m, cell, stationId),
+  );
   return all.filter(
     (a, i) => all.findIndex((b) => actorKey(b) === actorKey(a)) === i,
   );
@@ -376,7 +432,7 @@ function lineStation([
     n: Number(n),
     name,
     what,
-    actors: [...actorsOf(by), ...(NOT_BUILT[id] ?? [])],
+    actors: [...actorsOf(by, id), ...(NOT_BUILT[id] ?? [])],
   };
 }
 

@@ -337,7 +337,7 @@ export const withoutBase = ({
   nextDeadlineMs: null,
 });
 
-/** What an issue waits for while no host that serves it has a free slot. */
+/** What an issue waits for while no host that serves it has room for a pickup. */
 export const withoutHost = ({
   workId,
   repo,
@@ -345,7 +345,7 @@ export const withoutHost = ({
   workId,
   repo,
   status: "waiting",
-  reasons: [{ code: "capacity-limit", scope: "global" }],
+  reasons: [{ code: "capacity-limit", scope: "global", stage: "pickup" }],
   nextDeadlineMs: null,
 });
 

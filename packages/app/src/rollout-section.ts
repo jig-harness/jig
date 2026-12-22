@@ -51,7 +51,7 @@ function hostRow(host: RolloutInstallation, now: number): HTMLElement {
     [
       "Last contact",
       host.lastContactAtMs === null
-        ? "None since the Hub started"
+        ? "None since the hub started"
         : age(host.lastContactAtMs, now),
     ],
     ["Next", host.nextAction],
@@ -75,17 +75,17 @@ function rolloutFacts(status: RolloutStatus, now: number): Fact[] {
   const rows: (Fact | false)[] = [
     ["Next", status.nextAction],
     [
-      "Hub",
+      "The hub",
       `${hub.step ? `${hub.step} · ` : ""}${shortDigest(hub.digest)}`,
       "mono",
     ],
-    status.handover !== null && ["Hub handover", words(status.handover)],
+    status.handover !== null && ["Handover", words(status.handover)],
     status.transitionId !== null && [
-      "Hosts at the last step",
+      "Machines at the last step",
       `${reported(status.upgraded)} of ${reported(installations.length)}`,
     ],
     status.transitionId !== null && [
-      "Hosts out of work",
+      "Machines out of work",
       approval
         ? `${reported(status.unavailable)}, at most ${reported(approval.maxUnavailable)} at a time`
         : reported(status.unavailable),

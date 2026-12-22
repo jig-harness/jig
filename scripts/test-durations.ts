@@ -454,6 +454,8 @@ export function printDurationReport(
 
 export interface CheckDurationsOptions {
   reportPath: string;
+  /** The report at `reportPath`, already parsed; read from it when absent. */
+  report?: JunitReport | undefined;
   baselinePath?: string | undefined;
   cwd?: string | undefined;
   env?: Env | undefined;
@@ -524,7 +526,9 @@ function resolveBaselinePath(
 function readReportDurations(
   reportPath: string,
   cwd?: string,
+  parsed?: JunitReport,
 ): { files: FileDuration[] } | { error: string } {
+  if (parsed) return extractedDurations(reportPath, parsed, cwd);
   const stat = statSync(reportPath, { throwIfNoEntry: false });
   if (!stat?.isFile()) return { error: `report ${reportPath} is not a file` };
   let report: JunitReport;
@@ -535,6 +539,14 @@ function readReportDurations(
       error: `${reportPath}: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
+  return extractedDurations(reportPath, report, cwd);
+}
+
+function extractedDurations(
+  reportPath: string,
+  report: JunitReport,
+  cwd?: string,
+): { files: FileDuration[] } | { error: string } {
   const extracted = extractFileDurations(report, cwd);
   return "problem" in extracted
     ? { error: `${reportPath}: ${extracted.problem}` }
@@ -577,7 +589,7 @@ function loadBaselineForCheck(
 export function checkTestDurations(options: CheckDurationsOptions): number {
   const env = options.env ?? process.env;
   const cwd = resolve(options.cwd ?? process.cwd());
-  const loaded = readReportDurations(options.reportPath, cwd);
+  const loaded = readReportDurations(options.reportPath, cwd, options.report);
   if ("error" in loaded) return couldNotCheck(RULE, loaded.error, env);
 
   const baseline = loadBaselineForCheck({ ...options, cwd });

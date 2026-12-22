@@ -151,6 +151,7 @@ describe("the complexity tiers", () => {
       [
         "agent",
         "declared",
+        "delegation_model",
         "effort",
         "fields",
         "model",

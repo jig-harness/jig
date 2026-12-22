@@ -381,6 +381,17 @@ describe("outcome verdicts", () => {
       }),
     );
     expect(verdict(within, "2026-12-31T00:00:00.000Z")).toBe("inconclusive");
+    const slightlyBetter = withIntervention();
+    put(
+      slightlyBetter,
+      recheck(KEY, {
+        at: "2026-12-26T00:00:00.000Z",
+        measurement: measured(3.8),
+      }),
+    );
+    expect(verdict(slightlyBetter, "2026-12-31T00:00:00.000Z")).toBe(
+      "inconclusive",
+    );
   });
 
   it("is inconclusive when the measurement is not comparable, in another unit or outside the window", () => {

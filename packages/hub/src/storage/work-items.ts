@@ -2,10 +2,6 @@
 // and the holds and stops in force. A read names the repositories it may see
 // first; an item outside them is found no more than one that does not exist.
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
-import {
-  publicationRefusals,
-  UNKNOWN_PUBLICATION_REFUSAL,
-} from "@jig/protocol/publication-preview";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
@@ -24,8 +20,6 @@ import {
   managedPulls,
   openedPullEffect,
   openedPullNumber,
-  type PublicationWithApproval,
-  publicationOf,
   startedRepairRounds,
 } from "./publication.ts";
 import { pullJudgment } from "./pull-readiness.ts";
@@ -43,36 +37,16 @@ import type {
   SourceItemView,
   SourceLink,
 } from "./source-model.ts";
-import { ASKED, openQuestion, type StoredQuestion } from "./questions.ts";
 import { type WorkHold, workHolds } from "./controls-in-force.ts";
 import { blockingControls } from "./work.ts";
+import {
+  newestAttempt,
+  refusalMessage,
+  type WorkAttempt,
+} from "./work-attempt.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
-export interface WorkAttempt {
-  readonly number: number;
-  readonly hostId: string;
-  readonly leaseExpiresAtMs: number;
-  /** How it ended, or null while it is open. */
-  readonly terminal: string | null;
-  /** The model its agent runs. Absent until the agent was started. */
-  readonly model?: string;
-  /** Execution place reported with the result, when known. */
-  readonly executionPlace?: string;
-  readonly runnerChoice?: string;
-  readonly refusal?: string;
-  /** Safe catalog refusal message from a Hub refusal hold (visible to any repository viewer). */
-  readonly publicationRefusal?: string;
-  readonly followupSummary?: string;
-  /** What it asked a person, while the answer is awaited. */
-  readonly question?: {
-    readonly occurrenceId: string;
-    readonly question: StoredQuestion;
-  };
-  /** Absent without proof that its agent started. */
-  readonly agentRun?: AgentRun;
-  /** Absent until it has a result. */
-  readonly publication?: PublicationWithApproval;
-}
+export type { WorkAttempt } from "./work-attempt.ts";
 
 export interface WorkItem {
   readonly workId: string;
@@ -84,6 +58,8 @@ export interface WorkItem {
   /** Absent until the item is first considered for an offer. */
   readonly order?: {
     readonly baseRefusal?: string;
+    /** The stage no serving host had room for when it was last considered. */
+    readonly waitingStage?: string;
     readonly evidenceRevision: number;
     readonly remaining: number;
   };
@@ -232,114 +208,12 @@ const changedMs = sql`(SELECT MAX(COALESCE(NULLIF(json_extract(e.body,'$.sourceU
 const isOpen = sql`(i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND i.source_state IS NOT 'merged'
   AND i.workflow IS NOT 'done' AND i.workflow IS NOT 'cancelled')`;
 
-const BOUNDED_CODE = /^[a-z][a-z0-9-]{0,31}$/;
-
-function refusalMessage(code: string | null): string {
-  if (code && Object.hasOwn(publicationRefusals, code))
-    return publicationRefusals[code as keyof typeof publicationRefusals];
-  return UNKNOWN_PUBLICATION_REFUSAL;
-}
-
 export function workItemOperations(
   db: Queries,
   now: () => number,
   readRows: WorkReadRows = (query) => db.all(query),
 ) {
   const { sourceItem } = sourceItemOperations(db);
-
-  function newestAttempt(workId: string) {
-    const row = first<{
-      attempt_no: bigint;
-      host_id: string;
-      expires_ms: bigint;
-      granted_ms: bigint;
-      terminal: string | null;
-      proposal: string | null;
-      generation: bigint;
-      model: string | null;
-      execution_place: string | null;
-      runner_choice: string | null;
-      refusal_hold_id: string | null;
-      refusal: string | null;
-      host_refusal: string | null;
-      followup_summary: string | null;
-    }>(
-      db,
-      sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal,
-          (SELECT generation FROM instance_root WHERE singleton=1) AS generation,
-          (SELECT json_extract(e.target_body,'$.model') FROM effect AS e
-            WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
-              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS model,
-          (SELECT json_extract(o.details,'$.execution.place') FROM observation AS o
-            WHERE o.p=a.p AND o.work_id=a.work_id AND o.attempt_no=a.attempt_no
-              AND o.event_id LIKE '["result",%'
-              AND json_extract(o.details,'$.execution.place') IS NOT NULL
-            ORDER BY o.observed_ms DESC,o.rowid DESC LIMIT 1) AS execution_place,
-          (SELECT json_extract(e.target_body,'$.runnerChoice') FROM effect AS e
-            WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
-              AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS runner_choice,
-          coalesce(json_extract(a.proposal,'$.checkoutRefusal'),json_extract(a.proposal,'$.roundRefusal'),
-            json_extract(a.proposal,'$.questionRefusal'),json_extract(a.proposal,'$.workerRefusal')) AS host_refusal,
-          json_extract(a.proposal,'$.followupSummary') AS followup_summary,
-          (SELECT c.request_id FROM control_request AS c
-            WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
-            AND c.request_id LIKE 'refused:%'
-            AND (json_extract(c.arguments,'$.attempt')=a.attempt_no
-              OR (c.arguments='{}' AND a.terminal='refused'))
-            ORDER BY c.rowid DESC LIMIT 1) AS refusal_hold_id,
-          (SELECT json_extract(c.arguments,'$.refusal') FROM control_request AS c
-            WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
-            AND c.request_id LIKE 'refused:%'
-            AND (json_extract(c.arguments,'$.attempt')=a.attempt_no
-              OR (c.arguments='{}' AND a.terminal='refused'))
-            ORDER BY c.rowid DESC LIMIT 1) AS refusal
-        FROM attempt AS a
-        WHERE p='work' AND work_id=${workId} ORDER BY attempt_no DESC LIMIT 1`,
-    );
-    if (!row) return undefined;
-    const number = storedInteger(row.attempt_no, "attempt.attempt_no", 1);
-    const publication = publicationOf(
-      db,
-      workId,
-      number,
-      row.proposal,
-      now(),
-      storedInteger(row.generation, "authority generation", 1),
-    );
-    const agentRun = agentRunOf(db, workId, number);
-    const publicationRefusal =
-      row.refusal_hold_id !== null ? refusalMessage(row.refusal) : undefined;
-    const refusal = row.host_refusal ?? publicationRefusal;
-    const question =
-      row.terminal === ASKED ? openQuestion(db, workId) : undefined;
-    const executionPlace =
-      typeof row.execution_place === "string" &&
-      BOUNDED_CODE.test(row.execution_place)
-        ? row.execution_place
-        : undefined;
-    return {
-      grantedAtMs: storedInteger(row.granted_ms, "attempt.granted_ms"),
-      attempt: {
-        number,
-        hostId: row.host_id,
-        leaseExpiresAtMs: storedInteger(row.expires_ms, "attempt.expires_ms"),
-        terminal: row.terminal,
-        ...(row.model === null ? {} : { model: row.model }),
-        ...(executionPlace ? { executionPlace } : {}),
-        ...(row.runner_choice == null
-          ? {}
-          : { runnerChoice: row.runner_choice }),
-        ...(refusal ? { refusal } : {}),
-        ...(publicationRefusal ? { publicationRefusal } : {}),
-        ...(row.followup_summary
-          ? { followupSummary: row.followup_summary }
-          : {}),
-        ...(question ? { question } : {}),
-        ...(agentRun ? { agentRun } : {}),
-        ...(publication ? { publication } : {}),
-      },
-    };
-  }
 
   function openOffer(workId: string, nowMs: number) {
     const row = first<{ expires_ms: bigint; host_id: string }>(
@@ -377,16 +251,19 @@ export function workItemOperations(
       evidence_rev: bigint;
       remaining: bigint;
       base_refusal: string | null;
+      waiting_stage: string | null;
     }>(
       db,
       sql`SELECT target,evidence_rev,remaining,
-        coalesce(json_extract(eligibility,'$.baseRefusal'),json_extract(eligibility,'$.dispatchBaseRefusal')) AS base_refusal FROM work_order WHERE p='work' AND work_id=${workId}`,
+        coalesce(json_extract(eligibility,'$.baseRefusal'),json_extract(eligibility,'$.dispatchBaseRefusal')) AS base_refusal,
+        json_extract(eligibility,'$.waitingStage') AS waiting_stage FROM work_order WHERE p='work' AND work_id=${workId}`,
     );
     if (!row) return undefined;
     return {
       target: row.target,
       order: {
         ...(row.base_refusal ? { baseRefusal: row.base_refusal } : {}),
+        ...(row.waiting_stage ? { waitingStage: row.waiting_stage } : {}),
         evidenceRevision: storedInteger(
           row.evidence_rev,
           "work_order.evidence_rev",
@@ -608,7 +485,9 @@ export function workItemOperations(
       !records || records[kind](workId);
     const ordered = has("ordered") ? orderOf(workId) : undefined;
     const target = ordered?.target ?? workId;
-    const newest = has("attempted") ? newestAttempt(workId) : undefined;
+    const newest = has("attempted")
+      ? newestAttempt(db, workId, nowMs)
+      : undefined;
     const running = newest?.attempt.terminal === null;
     const judgment = pullJudgment(db, item, nowMs);
     const published = managed?.has(workId) ?? has("published");

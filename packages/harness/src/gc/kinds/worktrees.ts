@@ -100,6 +100,13 @@ import {
   checkoutRoots,
   type CheckoutRoots,
 } from "./worktree-roots.ts";
+import {
+  collectReviewBase,
+  isReviewBase,
+  REVIEW_BASE,
+  reviewBaseProof,
+  reviewSessionBases,
+} from "./review-base.ts";
 
 /** Seconds `orca worktree rm` may take: it deletes the checkout's files. */
 const ORCA_REMOVE_TIMEOUT_SEC = 300;
@@ -696,8 +703,16 @@ type Listed = { id: string; details: Record<string, unknown> };
  * derived, not declared: they sit in the primary checkout git lists first
  * (or beside this clone), whatever roots the clone declares.
  */
-function selectWorktrees(entries: Listed[], roots: CheckoutRoots): Listed[] {
+function selectWorktrees(
+  entries: Listed[],
+  roots: CheckoutRoots,
+  reviewBases: ReadonlySet<string>,
+): Listed[] {
   return entries.slice(1).filter((entry) => {
+    if (reviewBases.has(entry.id)) {
+      entry.details.runtime = REVIEW_BASE;
+      return true;
+    }
     if (within(canonicalWorktree(entry.id), roots.process)) {
       entry.details.runtime = "process";
       return true;
@@ -720,6 +735,7 @@ function markManaged(
       if (row !== undefined) entry.details.dualManaged = true;
       continue;
     }
+    if (entry.details.runtime === REVIEW_BASE) continue;
     if (row === undefined) {
       if (entry.details.runtime !== AGENT_TOOL) entry.details.runtime = "none";
       continue;
@@ -821,7 +837,12 @@ export function worktreesKind(
         roots,
         repository,
       );
-      const selected = selectWorktrees(entries, checkout);
+      const reviewBases = await reviewSessionBases(
+        entries.map((entry) => entry.id),
+        repository,
+      );
+      if (!reviewBases.ok) return reviewBases;
+      const selected = selectWorktrees(entries, checkout, reviewBases.value);
       // The declared roots, the primary checkout and both derived roots, and
       // every worktree Git returned, selected or not: a verifier inside any
       // checkout is checkout content, not machine policy, and a linked
@@ -844,6 +865,7 @@ export function worktreesKind(
       ]);
     },
     prove: whileOnDisk(early, async (resource) => {
+      if (isReviewBase(resource)) return reviewBaseProof(resource, repository);
       const resolved =
         policy === undefined ? await worktreePolicy(repository) : ok(policy);
       if (!resolved.ok)
@@ -899,6 +921,8 @@ export function worktreesKind(
       proved.delete(resource.id);
       const processOwned =
         isMapping(resource.details) && resource.details.runtime === "process";
+      if (isReviewBase(resource))
+        return collectReviewBase(resource, repository, gitRemove);
       if (isAgentTool(resource) || processOwned) {
         return collectAgentWorktree(
           resource,

@@ -1454,7 +1454,8 @@
                           "until": true,
                           "probe": true,
                           "finish": true,
-                          "reasons": true
+                          "reasons": true,
+                          "ciHold": true
                         },
                         "required": ["at", "round", "kind", "cause"],
                         "additionalProperties": true
@@ -2388,7 +2389,8 @@
                           "until": true,
                           "probe": true,
                           "finish": true,
-                          "reasons": true
+                          "reasons": true,
+                          "ciHold": true
                         },
                         "required": ["at", "round", "kind", "cause"],
                         "additionalProperties": true
@@ -3266,7 +3268,8 @@
                       "until": true,
                       "probe": true,
                       "finish": true,
-                      "reasons": true
+                      "reasons": true,
+                      "ciHold": true
                     },
                     "required": ["at", "round", "kind", "cause"],
                     "additionalProperties": true
@@ -4140,7 +4143,8 @@
                       "until": true,
                       "probe": true,
                       "finish": true,
-                      "reasons": true
+                      "reasons": true,
+                      "ciHold": true
                     },
                     "required": ["at", "round", "kind", "cause"],
                     "additionalProperties": true

@@ -56,7 +56,7 @@ test("a viewer who may not read health gets none of its figures", async () => {
   const view = setup({ capabilities: ["work.read"] });
   try {
     await view.settled();
-    expect(view.text()).toContain("Your access does not include fleet health.");
+    expect(view.text()).toContain("Your access does not include health.");
     expect(one(view, ".health-merged")?.hidden).toBe(true);
     expect(view.fleet.action.hidden).toBe(true);
     expect(said(view, ".health-fact")).toEqual([]);
@@ -81,7 +81,7 @@ test("the whole fleet's slots are summed, marked and listed by host", async () =
       [2, 4],
     ]);
     expect(view.text()).toContain(
-      "Across 3 hosts. 1 offline, quarantined or revoked left out.",
+      "Across 3 machines. 1 offline, quarantined or revoked left out.",
     );
     expect(said(view, ".host-report")).toEqual([
       "FirstCurrent · 5m ago4 / 6 used",
@@ -204,7 +204,7 @@ test("a host's report opens it, and leads back to all of them", async () => {
     await view.settled();
     expect(said(view, ".host-report")).toHaveLength(1);
     expect(link()).toBe(hostHref(undefined));
-    expect(said(view, ".health-heading .eyebrow")).toEqual(["One host"]);
+    expect(said(view, ".health-heading .eyebrow")).toEqual(["One machine"]);
     expect(said(view, ".capacity-sum")).toEqual(["4 / 6 slots in use"]);
   } finally {
     view.fleet.dispose();
@@ -219,7 +219,7 @@ test("a Hub that does not serve capacity is said in words, and asked again seldo
   try {
     await view.settled();
     expect(said(view, ".health-capacity .notice")).toEqual([
-      "The Hub does not report its hosts’ capacity yet.",
+      "Jig does not report machine capacity yet.",
     ]);
     expect(one(view, ".host-results")?.hidden).toBe(true);
     const asked = view.asked.length;

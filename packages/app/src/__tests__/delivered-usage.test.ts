@@ -100,7 +100,7 @@ test("Health shows tokens per delivered change by stage, with how many were comp
     "1 withheld: they rest on repositories outside your access.",
   );
   expect(view.text()).toContain(
-    "2 left out: an attempt began before the 28 days of evidence the Hub keeps.",
+    "2 left out: an attempt began before the 28 days of evidence Jig keeps.",
   );
   view.fleet.dispose();
 });

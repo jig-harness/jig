@@ -50,7 +50,7 @@ test("the Hub shows one shared budget, keeps unknowns, and excludes account data
       "/v1/status",
       frame("host.status", {
         hostSampleSeq,
-        sampledAtMs: nowMs,
+        sampledAtMs: scratch.clock.now(),
         totalSlots: 4,
         availableSlots: 4,
         activeAttempts: 0,
@@ -86,7 +86,13 @@ test("the Hub shows one shared budget, keeps unknowns, and excludes account data
   });
   // Only a viewer that asks for it gets the reason: older ones refuse the field.
   const why = { ...unknown, noReading: "no-limit-published" };
-  expect((await tell(first, [shared, why], 3)).status).toBe(200);
+  scratch.advance(1_000);
+  const detailed = {
+    ...shared,
+    models: ["claude-sonnet"],
+    noReading: "access-expired",
+  };
+  expect((await tell(first, [detailed, why], 3)).status).toBe(200);
   expect(await read()).toMatchObject({ status: 200 });
   const accountsOf = async (headers: Record<string, string>) =>
     (
@@ -102,9 +108,19 @@ test("the Hub shows one shared budget, keeps unknowns, and excludes account data
     ).health.accounts;
   expect(await accountsOf({})).toEqual([shared, unknown]);
   expect(await accountsOf({ "x-jig-account-reasons": "1" })).toEqual([
-    shared,
+    { ...shared, noReading: "access-expired" },
     why,
   ]);
+  expect(await accountsOf({ "x-jig-account-details": "1" })).toEqual([
+    { ...shared, models: ["claude-sonnet"] },
+    unknown,
+  ]);
+  expect(
+    await accountsOf({
+      "x-jig-account-reasons": "1",
+      "x-jig-account-details": "1",
+    }),
+  ).toEqual([detailed, why]);
   // A scope that shows a shared host for one repository shows no account.
   for (const fleetScope of ["owned", "team-scoped"] as const)
     expect(
@@ -214,6 +230,135 @@ test("only viewers of waiting work get its recovery time, without an account nam
   );
 });
 
+test("capacityWait names what waits and which limited account blocks it, scoped and gated by details header", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const host = await openHost(scratch, hub).join();
+  const nowMs = scratch.clock.now();
+  const untilMs = nowMs + 600_000;
+  storeWork(hub, (db) =>
+    db.run(
+      "INSERT INTO work_order(p,work_id,target,evidence_rev,evaluation,remaining,eligibility) VALUES ('work',?,?,1,1,1,?)",
+      [
+        ISSUE,
+        ISSUE,
+        JSON.stringify({
+          waitingForHost: true,
+          waiting: { status: "waiting", reasons: [{ code: "capacity-limit" }] },
+        }),
+      ],
+    ),
+  );
+  const tell = signedBy(
+    host,
+    hub.pin,
+    scratch.clock,
+    "/v1/status",
+    frame("host.status", {
+      hostSampleSeq: 1,
+      sampledAtMs: nowMs,
+      availableSlots: 2,
+      activeAttempts: 0,
+      degraded: true,
+      quotaWaits: [{ workId: ISSUE, untilMs }],
+      accountBudgets: [
+        {
+          name: "Spent",
+          provider: "openai",
+          shared: false,
+          readAtMs: nowMs,
+          limitUntilMs: untilMs,
+          windows: [
+            {
+              name: "weekly",
+              usedPercent: 100,
+              resetsAtMs: untilMs,
+              reservePercent: null,
+            },
+          ],
+        },
+        {
+          name: "Codex Team",
+          provider: "openai",
+          shared: false,
+          readAtMs: nowMs,
+          limitUntilMs: null,
+          windows: [
+            {
+              name: "weekly",
+              usedPercent: 40,
+              resetsAtMs: untilMs,
+              reservePercent: null,
+            },
+          ],
+        },
+        {
+          name: "Other Spent",
+          provider: "anthropic",
+          shared: false,
+          readAtMs: nowMs,
+          limitUntilMs: untilMs + 3_600_000,
+          windows: [
+            {
+              name: "weekly",
+              usedPercent: 100,
+              resetsAtMs: untilMs + 3_600_000,
+              reservePercent: null,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  expect((await tell()).status).toBe(200);
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+    fleetScope: "all",
+  });
+  const read = (headers: Record<string, string>) =>
+    ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      { ...asAlice, ...headers },
+      frame("viewer.snapshot", { views: ["health"] }),
+    );
+  expect(await read({ "x-jig-account-details": "1" })).toMatchObject({
+    status: 200,
+    payload: {
+      health: {
+        capacityWaitUntilMs: untilMs,
+        capacityWait: {
+          items: 1,
+          repositories: ["sample/widgets"],
+          accounts: ["Spent"],
+        },
+      },
+    },
+  });
+  const legacy = await read({});
+  expect(legacy.status).toBe(200);
+  expect(JSON.stringify(legacy.payload)).not.toContain('capacityWait"');
+
+  await hub.admin.allowViewer({ ...terms, fleetScope: "none" });
+  const narrow = await read({ "x-jig-account-details": "1" });
+  expect(narrow).toMatchObject({
+    status: 200,
+    payload: {
+      health: {
+        capacityWaitUntilMs: untilMs,
+        capacityWait: { items: 1, repositories: ["sample/widgets"] },
+      },
+    },
+  });
+  expect(JSON.stringify(narrow.payload)).not.toContain("Spent");
+  expect(JSON.stringify(narrow.payload)).not.toContain("Codex Team");
+  const narrowLegacy = await read({});
+  expect(narrowLegacy.status).toBe(200);
+  expect(JSON.stringify(narrowLegacy.payload)).not.toContain('capacityWait"');
+});
+
 test("the Hub stops reporting an expired account window even before the host reports again", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "budget-expiry");
@@ -317,6 +462,70 @@ test("the Hub stops reporting an expired account window even before the host rep
                 reservePercent: 15,
               },
             ],
+          },
+        ],
+      },
+    },
+  });
+});
+
+test("the Hub keeps a host's report whose account windows name a fractional percent", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "budget-fraction");
+  const host = await openHost(scratch, hub).join();
+  const nowMs = scratch.clock.now();
+  const tell = signedBy(
+    host,
+    hub.pin,
+    scratch.clock,
+    "/v1/status",
+    frame("host.status", {
+      hostSampleSeq: 1,
+      sampledAtMs: nowMs,
+      totalSlots: 2,
+      availableSlots: 2,
+      activeAttempts: 0,
+      degraded: false,
+      accountBudgets: [
+        {
+          name: "Team Gemini",
+          provider: "openai",
+          shared: false,
+          readAtMs: nowMs,
+          limitUntilMs: null,
+          windows: [
+            {
+              name: "short",
+              usedPercent: 59.800028800964355,
+              resetsAtMs: nowMs + 3_600_000,
+              reservePercent: 12.5,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  expect((await tell()).status).toBe(200);
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+    fleetScope: "all",
+  });
+  const read = await ask(
+    hub,
+    "feed",
+    "/feed/snapshot",
+    asAlice,
+    frame("viewer.snapshot", { views: ["health"] }),
+  );
+  expect(read).toMatchObject({
+    status: 200,
+    payload: {
+      health: {
+        accounts: [
+          {
+            name: "Team Gemini",
+            windows: [{ name: "short", usedPercent: 59, reservePercent: 13 }],
           },
         ],
       },

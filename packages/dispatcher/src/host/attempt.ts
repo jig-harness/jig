@@ -292,11 +292,14 @@ export function hostAttempts(
     repo,
     target,
     actionKind,
+    allowedProviders,
   }: Offer): Promise<{ wish: string | undefined; route: Route }> {
-    if (target.targetKind !== "pickup") {
-      const stage = stageOf(target.targetKind, actionKind);
-      return { wish: undefined, route: { stage, repo } };
-    }
+    const route = {
+      stage: stageOf(target.targetKind, actionKind),
+      repo,
+      ...(allowedProviders ? { allowedProviders } : {}),
+    };
+    if (target.targetKind !== "pickup") return { wish: undefined, route };
     const previous = wishes.get(offerId);
     if (previous) return previous;
     const limits = { signal: shutdown, timeoutMs: READ_MS };
@@ -326,22 +329,18 @@ export function hostAttempts(
           shutdown,
         )
       : undefined;
-    const route: Route = {
-      stage: "pickup",
-      ...(tier ? { tier } : {}),
-      repo,
-    };
+    const pickup = tier ? { ...route, tier } : route;
     if (wish !== undefined) {
       const runner = config.runners.find(
         (candidate) => candidate.name === wish,
       );
       if (!runner)
         throw new OfferMismatch(`This host has no runner named ${wish}`);
-      const reason = outsideRoute(runner, route);
+      const reason = outsideRoute(runner, pickup);
       if (reason)
         throw new ProgramFailed(`The issue pins ${wish}, but ${reason}`);
     }
-    const result = { wish, route };
+    const result = { wish, route: pickup };
     wishes.set(offerId, result);
     return result;
   }

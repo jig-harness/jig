@@ -103,7 +103,7 @@ function problem(error: unknown) {
     if (error.code === "effect-forbidden")
       return "Publishing is unavailable for this result.";
   }
-  return diagnostic(error, "The Hub could not confirm the decision.");
+  return diagnostic(error, "Jig could not confirm the decision.");
 }
 
 /** How long an item stays chosen before its result is asked for: the keyboard
@@ -224,7 +224,7 @@ export class PublicationReview {
           h(
             "p",
             "",
-            "The prepared change cannot be read now. Relay asks again shortly.",
+            "The prepared change cannot be read now. Jig asks again shortly.",
           ),
         ]
       : [];

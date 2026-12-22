@@ -97,16 +97,49 @@ const ENDED = [
 export const isDisowned = (error: unknown): boolean =>
   error instanceof HubRefusal && ENDED.includes(error.code);
 
+/** The forms of a status to try in turn, each with whether it reports room:
+ * as sampled, then for a Hub before room by stage without it, then for a Hub
+ * before the account reasons without those too. */
+function statusForms(
+  sample: HostStatusRequest["payload"],
+  plain: HostStatusRequest["payload"],
+) {
+  const total = ({
+    stageSlots: _stageSlots,
+    ...payload
+  }: HostStatusRequest["payload"]) => payload;
+  const byStage = sample.stageSlots !== undefined;
+  const forms = [sample];
+  if (byStage) forms.push(total(sample));
+  if (plain !== sample) forms.push(byStage ? total(plain) : plain);
+  return forms.map((payload) => ({
+    payload,
+    capacity:
+      payload.usableSlots !== undefined ||
+      payload.limitedBy !== undefined ||
+      payload.stageSlots !== undefined,
+  }));
+}
+
 /** The sample as a Hub knows it that cannot say why a reading is missing. */
 function withoutReasons(
   sample: HostStatusRequest["payload"],
 ): HostStatusRequest["payload"] {
   const { accountBudgets } = sample;
-  if (!accountBudgets?.some(({ noReading }) => noReading)) return sample;
+  if (
+    !accountBudgets?.some(
+      ({ noReading, models, windows }) =>
+        noReading || models || windows.some(({ group }) => group),
+    )
+  )
+    return sample;
   return {
     ...sample,
     accountBudgets: accountBudgets.map(
-      ({ noReading: _noReading, ...account }) => account,
+      ({ noReading: _noReading, models: _models, windows, ...account }) => ({
+        ...account,
+        windows: windows.filter(({ group }) => group === undefined),
+      }),
     ),
   };
 }
@@ -274,6 +307,15 @@ export function hostHub(
       sample: HostStatusRequest["payload"],
       onLegacy?: () => void,
     ): Promise<void> {
+      if (sample.runnerProviderRoutes) {
+        const { repositories } = state.current().scope;
+        sample = {
+          ...sample,
+          runnerProviderRoutes: sample.runnerProviderRoutes.filter(({ repo }) =>
+            repositories.includes(repo),
+          ),
+        };
+      }
       if (
         !isHostStatusRequest({
           kind: "host.status",
@@ -286,11 +328,15 @@ export function hostHub(
           "invalid-arguments",
           "The host status report is invalid",
         );
-      const plain = withoutReasons(sample);
-      const { usableSlots, limitedBy, ...prior } = plain;
+      const { runnerProviderRoutes, ...known } = sample;
+      const plain = withoutReasons(runnerProviderRoutes ? known : sample);
+      const { usableSlots, limitedBy, stageSlots, ...prior } = plain;
       const { accountBudgets, quotaWaits, quotaBlockedUntilMs, ...legacy } =
         prior;
-      const hadCapacity = usableSlots !== undefined || limitedBy !== undefined;
+      const hadCapacity =
+        usableSlots !== undefined ||
+        limitedBy !== undefined ||
+        stageSlots !== undefined;
       const hadBudgets =
         accountBudgets !== undefined ||
         quotaWaits !== undefined ||
@@ -314,14 +360,18 @@ export function hostHub(
         }
       }
 
-      if (
-        (await send(sample, hadCapacity || hadBudgets)) ||
-        // A Hub before the reasons still takes the accounts and the slots.
-        (plain !== sample && (await send(plain, hadCapacity || hadBudgets)))
-      ) {
+      if (runnerProviderRoutes && (await send(sample, true))) {
         capacityReports = hadCapacity;
         return;
       }
+      for (const form of statusForms(
+        runnerProviderRoutes ? known : sample,
+        plain,
+      ))
+        if (await send(form.payload, hadCapacity || hadBudgets)) {
+          capacityReports = form.capacity;
+          return;
+        }
       capacityReports = false;
       if (!hadCapacity || !(await send(prior, hadBudgets)))
         await send(legacy, false);

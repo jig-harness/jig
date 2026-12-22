@@ -9,8 +9,9 @@ import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { HostPorts } from "./attempt.ts";
 import { mayAnswerLater } from "./hub.ts";
 import { pause } from "./lease.ts";
+import { providerRoutes } from "./provider-routes.ts";
 import type { Runners, Skip } from "./runners.ts";
-import type { Seats } from "./seats.ts";
+import { noStageSlots, type Seats } from "./seats.ts";
 
 const RETRY_MS = 5_000;
 const REPORT_MS = 30_000;
@@ -31,13 +32,19 @@ export function statusReport(
     log,
     config,
   }: Pick<HostPorts, "hub" | "clock" | "log" | "config">,
-  seats: Pick<Seats, "counts" | "capacity">,
+  seats: Pick<Seats, "counts"> & {
+    readonly capacity: () => Omit<ReturnType<Seats["capacity"]>, "stageSlots"> &
+      Partial<Pick<ReturnType<Seats["capacity"]>, "stageSlots">>;
+  } & Partial<Pick<Seats, "stageSlots">>,
   ending: AbortSignal,
   budgets?: {
     accounts: Runners["accountBudgets"];
     blockedUntil: () => number | undefined;
   },
 ) {
+  const routing = budgets
+    ? { runnerProviderRoutes: providerRoutes(config) }
+    : {};
   let paused = config.isPaused();
   let skipped: readonly Skip[] = [];
   /** Why no runner takes an offer, by its work, the newest last. */
@@ -54,9 +61,26 @@ export function statusReport(
   let legacyReported = false;
   let sending: Promise<void> | undefined;
 
+  function activeWaits() {
+    const nowMs = clock.now();
+    const limited = new Set(
+      skipped
+        .filter(({ why, untilMs }) => why === "limit" && untilMs > nowMs)
+        .map(({ runner }) => runner),
+    );
+    return [...waits].flatMap(([workId, untilMs]) => {
+      const accounts = unplaced.get(workId)?.accounts;
+      return untilMs > nowMs &&
+        (!accounts?.length || accounts.every((name) => limited.has(name)))
+        ? [{ workId, untilMs }]
+        : [];
+    });
+  }
+
   function facts(): Omit<Sample, "hostSampleSeq" | "sampledAtMs"> {
     const counts = seats.counts();
     const quotaBlockedUntilMs = budgets?.blockedUntil();
+    const quotaWaits = activeWaits();
     const accountWalls = skipped
       .slice(0, 32)
       .map(({ runner, why, untilMs }) => ({
@@ -65,6 +89,7 @@ export function statusReport(
         // No time ends a failed sign-in. Its owner does.
         resetsAtMs: why === "limit" ? untilMs : null,
       }));
+    const hasStages = seats.stageSlots !== undefined;
     return {
       ...counts,
       ...(paused
@@ -72,19 +97,14 @@ export function statusReport(
             availableSlots: 0,
             usableSlots: 0,
             limitedBy: counts.activeAttempts ? "draining" : "paused",
+            ...(hasStages ? { stageSlots: noStageSlots() } : {}),
           }
         : seats.capacity()),
       degraded: paused || skipped.length > 0,
       ...(budgets ? { accountBudgets: budgets.accounts() } : {}),
+      ...routing,
       ...(quotaBlockedUntilMs === undefined ? {} : { quotaBlockedUntilMs }),
-      ...(waits.size
-        ? {
-            quotaWaits: [...waits].map(([workId, untilMs]) => ({
-              workId,
-              untilMs,
-            })),
-          }
-        : {}),
+      ...(quotaWaits.length ? { quotaWaits } : {}),
       accountWalls,
       ...(unplaced.size
         ? {
@@ -192,9 +212,10 @@ export function statusReport(
       say(skipped);
       return true;
     },
-    /** An ending attempt may change draining to paused. */
+    /** An ending attempt can make room for a different stage. */
     freed() {
-      if (paused || skipped.length > 0) say(skipped);
+      if (seats.stageSlots !== undefined || paused || skipped.length > 0)
+        say(skipped);
     },
     hasCurrentReport: () => reported === JSON.stringify(facts()),
     ended: () => sending,

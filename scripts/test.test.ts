@@ -344,6 +344,57 @@ test.skip("skipped", () => {});
   }
 });
 
+test("a successful local targeted run reads and parses its report once", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-test-report-once-"));
+  try {
+    writeFileSync(
+      join(root, "suite.test.ts"),
+      'import { test, expect } from "bun:test";\ntest("runs", () => expect(true).toBe(true));\n',
+    );
+    const baseline = join(root, "baseline.yaml");
+    writeFileSync(baseline, "version: 1\nfiles: []\n");
+    const preload = join(root, "observe-report.ts");
+    const parser = new URL("../plugin/shared/junit-report.ts", import.meta.url);
+    writeFileSync(
+      preload,
+      `import { spyOn } from "bun:test";
+import * as fs from "node:fs";
+import { basename } from "node:path";
+import * as junit from ${JSON.stringify(parser.href)};
+const read = spyOn(fs, "readFileSync");
+const parse = spyOn(junit, "parseJunitReport");
+process.on("exit", () => {
+  const reads = read.mock.calls.filter(([path]) =>
+    typeof path === "string" && basename(path) === "junit.xml"
+  ).length;
+  console.log("JUnit reads and parses:", reads, parse.mock.calls.length);
+});
+`,
+    );
+    const result = Bun.spawnSync(
+      [process.execPath, "--preload", preload, SCRIPT, "./suite.test.ts"],
+      {
+        cwd: root,
+        env: {
+          ...contended({}),
+          RESOURCE_LOCK_BYPASS: "1",
+          JIG_TEST_DURATION_CHECK: "1",
+          JIG_TEST_DURATION_BASELINE: baseline,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expectSpawnExit(result, 0, "local targeted suite with durations enabled");
+    const output = result.stdout.toString();
+    expect(output).toContain("1 of 1 test case(s) executed");
+    expect(output).toContain("test-durations: 1 test file(s)");
+    expect(output).toMatch(/^JUnit reads and parses: 1 1$/m);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("duration check reports file durations and scrubs its env vars from child tests", () => {
   const root = mkdtempSync(join(tmpdir(), "jig-test-duration-runner-"));
   try {

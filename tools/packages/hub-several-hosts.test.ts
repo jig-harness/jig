@@ -11,7 +11,10 @@ import { issueNames } from "../../packages/hub/src/program/pickup-input.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { startRounds } from "../../packages/hub/src/program/rounds.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
-import type { HostScope } from "../../packages/protocol/src/contract/entry.ts";
+import type {
+  AccountBudgetProvider,
+  HostScope,
+} from "../../packages/protocol/src/contract/entry.ts";
 import { openHost, request, signedBy } from "./hub-enrollment-fixture.ts";
 import {
   claim,
@@ -30,7 +33,11 @@ import { PARTITION } from "./hub-offers-fixture.ts";
 
 const LEASE_MS = 60_000;
 
-async function twoHosts(secondScope: HostScope = SCOPE, firstSlots = 1) {
+async function twoHosts(
+  secondScope: HostScope = SCOPE,
+  firstSlots = 1,
+  secondSlots = 1,
+) {
   const offers = await openOffers();
   const { hub, scratch, reads } = offers;
   reads.answer("JigIssue", ({ variables }) =>
@@ -41,7 +48,11 @@ async function twoHosts(secondScope: HostScope = SCOPE, firstSlots = 1) {
   );
   const second = openHost(scratch, hub, "second");
   await offers.host.join({ ...request, scope: SCOPE, totalSlots: firstSlots });
-  await second.join({ ...request, scope: secondScope, totalSlots: 1 });
+  await second.join({
+    ...request,
+    scope: secondScope,
+    totalSlots: secondSlots,
+  });
   const hosts = [
     { host: offers.host, feed: offers.feed },
     { host: second, feed: feedOf(second, hub, scratch) },
@@ -540,6 +551,85 @@ test("a refusal to end lapsed attempts is reported", async () => {
   await loop[Symbol.asyncDispose]();
 });
 
+test("a pickup is offered to a host with pickup room before one with more free slots", async () => {
+  const { offers, hosts, idOf } = await twoHosts(SCOPE, 3);
+  await using _offers = offers;
+  const [first, second] = hosts;
+  if (!first || !second) throw new Error("two hosts");
+  for (const { feed } of hosts) await feed.poll(null);
+  await reportCapacity({ ...offers, host: first.host }, 3, [], 1, {
+    usableSlots: 3,
+    stageSlots: { pickup: 0, repair: 3, followup: 3, review: 3 },
+  });
+  await reportCapacity({ ...offers, host: second.host }, 1, [], 1, {
+    usableSlots: 1,
+    stageSlots: { pickup: 1, repair: 1, followup: 1, review: 1 },
+  });
+  const offered = await offers.dispatch(ISSUE);
+  expect(offered.hostId).toBe(idOf(second));
+});
+
+test("a pickup waits when every host has reached its pickup cap, and starts once one ends", async () => {
+  const { offers, hosts, idOf } = await twoHosts(SCOPE, 3, 3);
+  await using _offers = offers;
+  for (const [index, side] of hosts.entries()) {
+    await side.feed.poll(null);
+    await reportCapacity({ ...offers, host: side.host }, 3, [], 1, {
+      usableSlots: 3,
+      stageSlots: { pickup: 1, repair: 3, followup: 3, review: 3 },
+    });
+    const issue = { repo: REPO, number: String(12 + index) };
+    expect(await offers.dispatch(issue)).toMatchObject({ hostId: idOf(side) });
+    expect(
+      await claim(
+        { ...offers, host: side.host },
+        await side.feed.poll(null),
+        `stage-lease-${index}`,
+      ),
+    ).toMatchObject({ ok: true });
+  }
+  const waiting = { repo: REPO, number: "14" };
+  await expect(offers.dispatch(waiting)).rejects.toMatchObject({
+    code: "hosts-busy",
+    message: "no host can take a pickup now",
+  });
+  const [first] = hosts;
+  if (!first) throw new Error("two hosts");
+  expect(
+    await offers.hub.hub.releaseLease({
+      hostId: idOf(first),
+      authorityGeneration: 1,
+      workId: WORK_ID,
+      attempt: 1,
+      leaseId: "stage-lease-0",
+      reason: "completed",
+      nowMs: offers.scratch.clock.now(),
+      id: "released-stage-lease",
+    }),
+  ).toMatchObject({ ok: true });
+  expect(await offers.dispatch(waiting)).toMatchObject({ hostId: idOf(first) });
+});
+
+test("an offer a host may still claim takes the room of its stage", async () => {
+  const { offers, hosts, idOf } = await twoHosts(SCOPE, 3);
+  await using _offers = offers;
+  const [first, second] = hosts;
+  if (!first || !second) throw new Error("two hosts");
+  for (const { feed } of hosts) await feed.poll(null);
+  await reportCapacity({ ...offers, host: first.host }, 3, [], 1, {
+    usableSlots: 3,
+    stageSlots: { pickup: 1, repair: 3, followup: 3, review: 3 },
+  });
+  await reportCapacity({ ...offers, host: second.host }, 0, [], 1, {
+    usableSlots: 0,
+    stageSlots: { pickup: 0, repair: 0, followup: 0, review: 0 },
+  });
+  expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId: idOf(first) });
+  await expect(
+    offers.dispatch({ repo: REPO, number: "13" }),
+  ).rejects.toMatchObject({ code: "hosts-busy" });
+});
+
 async function reportCapacity(
   { hub, scratch, host }: Awaited<ReturnType<typeof openOffers>>,
   availableSlots: number,
@@ -713,5 +803,122 @@ test.each([true, false])(
     );
     expect((await first.feed.poll(null)).events).toEqual([]);
     expect((await second.feed.poll(null)).events).toEqual([]);
+  },
+);
+
+function providersFor(
+  stages: Partial<
+    Record<"pickup" | "repair" | "review" | "followup", AccountBudgetProvider[]>
+  >,
+) {
+  return [
+    { repo: REPO, pickup: [], repair: [], review: [], followup: [], ...stages },
+  ];
+}
+
+test("an explicit pickup goes only to a host with a provider the base branch allows", async () => {
+  const { offers, hosts, idOf } = await twoHosts(SCOPE, 3);
+  await using _offers = offers;
+  const [first, second] = hosts;
+  if (!first || !second) throw new Error("two hosts");
+  for (const { feed } of hosts) await feed.poll(null);
+  const { reads } = offers;
+  reads.answer("JigBase", ({ variables }) => {
+    const restricted = variables.policy === "refs/heads/main:.config/jig.yaml";
+    return baseAnswer(
+      undefined,
+      {
+        isTruncated: false,
+        text: restricted
+          ? "dispatch: {allowed_providers: [openai]}"
+          : "dispatch: {}",
+      },
+      { target: { oid: "a".repeat(40) } },
+    );
+  });
+  const [repository] = offers.source.repositories;
+  if (!repository) throw new Error("a configured repository");
+  for (const [side, provider, slots] of [
+    [first, "anthropic", 3],
+    [second, "openai", 1],
+  ] as const)
+    await reportCapacity({ ...offers, host: side.host }, slots, [], 1, {
+      runnerProviderRoutes: providersFor({ pickup: [provider] }),
+    });
+  await expect(
+    offers.dispatch(ISSUE, {
+      repositories: [{ ...repository, baseBranch: "main" }],
+    }),
+  ).resolves.toMatchObject({ hostId: idOf(second) });
+  expect((await first.feed.poll(null)).events).toEqual([]);
+  expect((await second.feed.poll(null)).events).toMatchObject([
+    { kind: "work.offered", payload: { allowedProviders: ["openai"] } },
+  ]);
+});
+
+test.each([
+  ["review", startRounds, "roundsToOffer", "offerRound"],
+  ["followup", startFollowups, "followupsToOffer", "offerFollowup"],
+] as const)(
+  "a %s is offered only to a host with an allowed runner for that stage",
+  async (stage, start, due, offer) => {
+    const { offers, hosts, idOf } = await twoHosts(SCOPE, 3);
+    await using _offers = offers;
+    const [first, second] = hosts;
+    if (!first || !second) throw new Error("two hosts");
+    const { hub, scratch, reads, source, inTurn } = offers;
+    reads.answer("JigBase", () =>
+      baseAnswer(undefined, {
+        isTruncated: false,
+        text: "dispatch: {allowed_providers: [openai]}",
+      }),
+    );
+    for (const { feed } of hosts) await feed.poll(null);
+    await reportCapacity({ ...offers, host: first.host }, 3, [], 1, {
+      runnerProviderRoutes: providersFor({
+        [stage]: ["anthropic"],
+        pickup: ["openai"],
+      }),
+    });
+    await reportCapacity({ ...offers, host: second.host }, 1, [], 1, {
+      runnerProviderRoutes: providersFor({ [stage]: ["openai"] }),
+    });
+
+    const workId = "pull:github.com:1001:41";
+    const asked: { workId: string; hostId: string }[] = [];
+    const storage = {
+      ...hub.hub,
+      [due]: () => (asked.length ? [] : [workId]),
+      [offer]: async (terms: (typeof asked)[number]) => {
+        asked.push(terms);
+        return { ok: true, changed: true } as const;
+      },
+      roundStage: () => "review",
+      lastHostOf: () => idOf(first),
+    } as typeof hub.hub;
+    await using _loop = start({
+      storage,
+      clock: {
+        wallMs: scratch.clock.now,
+        sleep: async (_ms, signal) => {
+          if (!signal?.aborted) await Bun.sleep(1);
+          return "elapsed" as const;
+        },
+      },
+      random: randomBytes,
+      source,
+      inTurn,
+      onDefect: () => {
+        throw new Error("a defect");
+      },
+    });
+    await eventually(`the ${offer}`, () => asked[0]);
+    expect(asked).toEqual([
+      expect.objectContaining({
+        workId,
+        hostId: idOf(second),
+        allowedProviders: ["openai"],
+      }),
+    ]);
   },
 );

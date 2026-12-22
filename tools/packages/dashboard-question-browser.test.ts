@@ -183,7 +183,7 @@ test("a page that is behind, a lost reply and a missing right each say what happ
   const { taken } = await nextAttempt(on);
   await on.report(taken, { outcome: "asked", question: asked(NAME) });
   await press(page, "Send answer");
-  await see(page, "The Hub did not take this answer");
+  await see(page, "Jig did not take this answer");
   expect(answersOf(on)).toEqual([{ option: "A", note: null }]);
   behind.resolve();
   await see(page, "This question no longer waits for an answer.");

@@ -16,19 +16,27 @@ import {
   type RoundFacts,
   roundsLike,
 } from "../drives/round.ts";
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { holdsWork } from "./lapse.ts";
-import { madeEffect, matchesOpeningBase, opensPull } from "./publication.ts";
+import {
+  madeEffect,
+  matchesOpeningBase,
+  openedPullEffect,
+  openedPullNumber,
+  opensPull,
+  opensPullInRepo,
+} from "./publication.ts";
 import { pullJudgment, readinessFacts } from "./pull-readiness.ts";
 import { failedCommitChecks } from "./source-checks.ts";
 import {
   earlierLineHold,
+  takenNumbers,
   type Takeover,
   takeoverOfWork,
 } from "./pull-takeover.ts";
-import { canonicalJson, parseStoredJson } from "./records.ts";
+import { canonicalJson, parseStoredJson, repoPartition } from "./records.ts";
 import {
   lastSourceIneligibleAt,
   pullRepositoryId,
@@ -114,21 +122,63 @@ function answeredPoints(
   );
 }
 
-/** The work behind this pull request, and the branches it was opened or taken
- * over with. */
-function openings(db: Queries, workId: string, assumed?: Takeover) {
+interface Opening {
+  readonly work_id: string;
+  readonly repo: string;
+  readonly branch: string;
+  readonly baseBranch: string;
+}
+
+const openingFields = sql`e.work_id,lower(json_extract(e.target_body,'$.repo')) AS repo,
+  json_extract(e.target_body,'$.headBranch') AS branch,
+  json_extract(e.target_body,'$.baseBranch') AS baseBranch`;
+
+/** Read the openings of a repository's open pulls together. A taken-over
+ * pull may have no opening effect, and its own record takes precedence. */
+export function openRoundCandidates(
+  db: Queries,
+  forge: string,
+  repository: string,
+) {
+  const partition = repoPartition(forge, repository);
+  const open = (number: SQL) => sql`i.p=${partition}
+    AND i.item=json_array('pull',CAST(${number} AS INTEGER)) AND i.source_state='open'`;
+  const result = new Map<string, Opening[]>();
+  const id = (number: string) => `pull:${forge}:${repository}:${number}`;
+  for (const { number, ...opening } of db.all<Opening & { number: string }>(
+    sql`SELECT DISTINCT ${openedPullNumber} AS number,${openingFields}
+      FROM effect AS e CROSS JOIN source_item AS i ON ${open(openedPullNumber)}
+      WHERE ${openedPullEffect} AND ${opensPullInRepo(forge, repository)}`,
+  )) {
+    const key = id(number);
+    const entries = result.get(key);
+    if (entries) entries.push(opening);
+    else result.set(key, [opening]);
+  }
+  for (const { number } of db.all<{ number: string }>(
+    sql`SELECT t.number FROM (${takenNumbers(partition)}) AS t
+      CROSS JOIN source_item AS i ON ${open(sql`t.number`)}`,
+  )) {
+    const key = id(number);
+    if (!result.has(key)) result.set(key, []);
+  }
+  return result;
+}
+
+/** The work behind a pull request and the branches it was opened with. */
+function openings(
+  db: Queries,
+  workId: string,
+  assumed?: Takeover,
+  found?: readonly Opening[],
+) {
   const taken = takeoverOfWork(db, workId) ?? assumed;
   if (taken) return [{ ...taken, work_id: taken.issue }];
-  return db.all<{
-    work_id: string;
-    repo: string;
-    branch: string;
-    baseBranch: string;
-  }>(
-    sql`SELECT DISTINCT e.work_id,lower(json_extract(e.target_body,'$.repo')) AS repo,
-        json_extract(e.target_body,'$.headBranch') AS branch,
-        json_extract(e.target_body,'$.baseBranch') AS baseBranch FROM effect AS e
-      WHERE ${opensPull(workId)}`,
+  return (
+    found ??
+    db.all<Opening>(
+      sql`SELECT DISTINCT ${openingFields} FROM effect AS e WHERE ${opensPull(workId)}`,
+    )
   );
 }
 
@@ -200,8 +250,9 @@ function managedComparison(
   workId: string,
   { partition, item: target }: { partition: string; item: string },
   assumed?: Takeover,
+  found?: readonly Opening[],
 ) {
-  const [opening, ...others] = openings(db, workId, assumed);
+  const [opening, ...others] = openings(db, workId, assumed, found);
   const item = sourceItemOperations(db).sourceItem(partition, target);
   const { prNumber, headSha, baseSha } = item ?? {};
   if (!opening || others.length || !item || !prNumber || !headSha || !baseSha)
@@ -223,10 +274,11 @@ export function roundState(
   workId: string,
   nowMs: number,
   assumed?: Takeover,
+  found?: readonly Opening[],
 ) {
   const ref = sourceItemOf(workId);
   if (!ref || !workId.startsWith("pull:")) return undefined;
-  const managed = managedComparison(db, workId, ref, assumed);
+  const managed = managedComparison(db, workId, ref, assumed, found);
   if (!managed) return undefined;
   const { item, pull, origin } = managed;
   const { headSha } = pull;
@@ -249,7 +301,7 @@ export function roundState(
     ...round,
     ...(unrelatedChecks.length ? { unrelatedChecks } : {}),
   }));
-  const baseFailedChecks = failedCommitChecks(db, ref.partition, pull.baseSha);
+  let baseFailedChecks: ReturnType<typeof failedCommitChecks> | undefined;
   const facts: RoundFacts = {
     pull,
     isOpen: item.state === "open",
@@ -272,7 +324,10 @@ export function roundState(
       sql`SELECT 1 FROM effect WHERE ${among} AND ${holdsWork}`,
     ),
     ...(readiness ? { readiness } : {}),
-    baseFailedChecks,
+    get baseFailedChecks() {
+      baseFailedChecks ??= failedCommitChecks(db, ref.partition, pull.baseSha);
+      return baseFailedChecks;
+    },
     answered: answeredPoints(db, workId),
     rounds: bound,
   };

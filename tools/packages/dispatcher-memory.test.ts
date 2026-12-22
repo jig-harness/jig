@@ -74,7 +74,11 @@ describe("a host that keeps memory free", () => {
     now.ms = WARM_MS;
     now.reading = { freeBytes: 2.5 * GIB };
     expect(seats.take()).toBeUndefined();
-    expect(seats.capacity()).toEqual({ usableSlots: 1, limitedBy: "load" });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 1,
+      stageSlots: { pickup: 1, repair: 0, followup: 0, review: 0 },
+      limitedBy: "load",
+    });
     expect(seats.open()).toBe("");
     expect(seats.counts().availableSlots).toBe(0);
     expect(changes()).toBe(2);
@@ -88,14 +92,22 @@ describe("a host that keeps memory free", () => {
     expect(taken.every(Boolean)).toBe(true);
     for (const seat of taken) seat?.started();
     expect(seats.take()).toBeUndefined();
-    expect(seats.capacity()).toEqual({ usableSlots: 4, limitedBy: "load" });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 4,
+      stageSlots: { pickup: 4, repair: 0, followup: 0, review: 0 },
+      limitedBy: "load",
+    });
     // A later reading that still shows their memory free raises nothing
     // before the room has lasted the whole wait after they warmed up.
     now.ms = 1_000;
     seats.recount();
     now.ms = RAISE_MS + 1_000;
     seats.recount();
-    expect(seats.capacity()).toEqual({ usableSlots: 4, limitedBy: "load" });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 4,
+      stageSlots: { pickup: 4, repair: 0, followup: 0, review: 0 },
+      limitedBy: "load",
+    });
     // They use it now, and an agent that ends gives its memory back.
     now.ms = WARM_MS;
     now.reading = { freeBytes: 1 * GIB };
@@ -109,7 +121,11 @@ describe("a host that keeps memory free", () => {
   test("uses what is left of the service's own limit when that is less", () => {
     const { seats } = sized({ freeBytes: 64 * GIB, leftBytes: 3 * GIB });
     seats.recount();
-    expect(seats.capacity()).toEqual({ usableSlots: 1, limitedBy: "load" });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 1,
+      stageSlots: { pickup: 1, repair: 1, followup: 1, review: 1 },
+      limitedBy: "load",
+    });
   });
 
   test("holds back an agent's share from its seat until it has run a while", () => {
@@ -119,7 +135,11 @@ describe("a host that keeps memory free", () => {
     const slow = seats.take();
     for (now.ms = 0; now.ms <= WARM_MS + RAISE_MS; now.ms += 30_000)
       seats.recount();
-    expect(seats.capacity()).toEqual({ usableSlots: 2, limitedBy: "load" });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 2,
+      stageSlots: { pickup: 2, repair: 1, followup: 1, review: 1 },
+      limitedBy: "load",
+    });
     seats.take()?.started();
     expect(seats.take()).toBeUndefined();
     slow?.started();
@@ -131,7 +151,11 @@ describe("a host that keeps memory free", () => {
     seats.recount();
     now.reading = { freeBytes: 64 * GIB, leftBytes: "unread" };
     for (now.ms = 0; now.ms <= RAISE_MS * 2; now.ms += 30_000) seats.recount();
-    expect(seats.capacity()).toEqual({ usableSlots: 1, limitedBy: "load" });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 1,
+      stageSlots: { pickup: 1, repair: 1, followup: 1, review: 1 },
+      limitedBy: "load",
+    });
   });
 
   test("starts the wait for room again after a reading it could not take", () => {
@@ -186,26 +210,45 @@ describe("a host that keeps memory free", () => {
     now.ms = WARM_MS;
     now.reading = { freeBytes: 0 };
     expect(seats.take()).toBeUndefined();
-    expect(seats.capacity()).toEqual({ usableSlots: 2, limitedBy: "load" });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 2,
+      stageSlots: { pickup: 2, repair: 0, followup: 0, review: 0 },
+      limitedBy: "load",
+    });
     expect(seats.counts().activeAttempts).toBe(2);
     running[0]?.leave();
     seats.recount();
-    expect(seats.capacity()).toEqual({ usableSlots: 1, limitedBy: "load" });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 1,
+      stageSlots: { pickup: 1, repair: 0, followup: 0, review: 0 },
+      limitedBy: "load",
+    });
   });
 
   test("keeps its last number while nothing can be read, and limits nothing before a first reading", () => {
     const { now, seats, events } = sized({});
     seats.take()?.started();
-    expect(seats.capacity()).toEqual({ usableSlots: 8 });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 8,
+      stageSlots: { pickup: 8, repair: 7, followup: 7, review: 7 },
+    });
     now.ms = WARM_MS;
     now.reading = { freeBytes: 3 * GIB };
     seats.recount();
-    expect(seats.capacity()).toEqual({ usableSlots: 2, limitedBy: "load" });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 2,
+      stageSlots: { pickup: 2, repair: 1, followup: 1, review: 1 },
+      limitedBy: "load",
+    });
     now.ms = RAISE_MS * 2;
     now.reading = {};
     seats.recount();
     seats.recount();
-    expect(seats.capacity()).toEqual({ usableSlots: 2, limitedBy: "load" });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 2,
+      stageSlots: { pickup: 2, repair: 1, followup: 1, review: 1 },
+      limitedBy: "load",
+    });
     expect(
       events.filter(({ event }) => event === "memory-unreadable"),
     ).toHaveLength(2);
@@ -219,7 +262,10 @@ describe("a host that keeps memory free", () => {
     );
     seats.recount();
     expect(seats.take()).toBeDefined();
-    expect(seats.capacity()).toEqual({ usableSlots: 4 });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 4,
+      stageSlots: { pickup: 4, repair: 3, followup: 3, review: 3 },
+    });
   });
 });
 

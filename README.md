@@ -25,11 +25,24 @@ request. The review rounds then run with nobody watching, and a bounded
 repair round settles a red build or a conflict with the base. A person
 merges. A follow-up then settles what the merge leaves open.
 
-With nobody at the keyboard, the [dispatcher](GLOSSARY.md) of `main`'s
-release keeps the line moving. It restarts a review that stopped on
-something a machine can settle, and tells a person about each stop only a
-person can settle. This development line ships neither the dispatcher nor a
-hosted hub, so the stations start by hand or from a scheduler of your own.
+Jig comes in two steps. In the first, Jig runs in your session: on a
+repository no hub manages, you start the skills yourself, and no server
+runs. In the second, Jig runs with a [hub](GLOSSARY.md#hub), a server your
+team runs. It starts the work by itself, on one
+[machine](GLOSSARY.md#machine) or many. It restarts a review that stopped on
+something a machine can settle. It tells a person about each stop only a
+person can settle.
+
+Two settings shape the second step, and neither is a level above the other.
+One is where the hub runs: on your machine or on your server. The other is
+how it hears of a change for each source: at once through
+[webhooks](GLOSSARY.md), or by looking on a schedule. A private hub can take
+webhooks too.
+
+The published release is v0.442.6, from the line before the new hub. Its
+skills run in your session, a timer program runs them on one machine, and
+its optional service does not schedule work. The hub on `main` that schedules
+work has no public release.
 
 The line stands on agent [scaffolding](GLOSSARY.md), and building it is most
 of what Jig provides:
@@ -64,7 +77,7 @@ Every term of art in this repository has a plain definition in
 3. **Reference** — cherry-pick a single pattern (e.g., generated-artifact
    freshness gates) from its module.
 4. **Shared tooling** — use Jig's agent skills in any repository without
-   copying them: install the `jig` plugin once per machine for Claude
+   copying them. Install the `jig` plugin once per machine user for Claude
    Code or Codex and commit only your repository's values. See
    [plugin/README.md](plugin/README.md).
 

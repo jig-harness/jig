@@ -39,12 +39,12 @@ const unservedMs = 20 * repaintMs;
 const changeGapMs = 5_000;
 // A host filter follows pages until it finds the host; bound the traversal.
 const lookupPages = 20;
-const unavailable = "Host capacity unavailable.";
-const unserved = "The Hub does not report its hosts’ capacity yet.";
-const healthUnavailable = "Fleet health unavailable.";
+const unavailable = "Machine capacity unavailable.";
+const unserved = "Jig does not report machine capacity yet.";
+const healthUnavailable = "Health unavailable.";
 const incompleteLookup =
-  "Host lookup incomplete; the host was not found in the pages read.";
-const restarted = "The host list restarted from its first page.";
+  "Machine lookup incomplete; the machine was not found in the pages read.";
+const restarted = "The machine list restarted from its first page.";
 
 interface HostLookup {
   readonly hostId: string;
@@ -140,7 +140,7 @@ export class FleetHealth {
     this.#filter = h(
       "label",
       "facet-field host-filter",
-      h("span", "", "Host"),
+      h("span", "", "Machine"),
       this.#picker,
     );
     this.#picker.addEventListener("change", () => {
@@ -154,7 +154,7 @@ export class FleetHealth {
       this.#position,
       this.#next,
     );
-    this.#navigation.setAttribute("aria-label", "Host pages");
+    this.#navigation.setAttribute("aria-label", "Machine pages");
     this.#back.addEventListener("click", () => {
       this.#pages.back();
       this.#restart = undefined;
@@ -173,7 +173,7 @@ export class FleetHealth {
     this.#details = h(
       "div",
       "host-results",
-      h("div", "host-bar", h("h2", "", "Hosts"), this.#filter),
+      h("div", "host-bar", h("h2", "", "Machines"), this.#filter),
       this.#hosts,
       this.#navigation,
     );
@@ -181,6 +181,7 @@ export class FleetHealth {
       "section",
       "fleet-health",
       this.#alerts,
+      this.#accounts,
       this.#use.root,
       h(
         "div",
@@ -198,7 +199,6 @@ export class FleetHealth {
         ),
       ),
       this.#priorities.root,
-      this.#accounts,
       this.#rollout.root,
       this.#details,
       howToRead(),
@@ -576,32 +576,31 @@ export class FleetHealth {
   /** One answer for every host a filter cannot show, whatever the reason. */
   #statusText(empty: boolean): string {
     const { authority, phase } = this.#state;
-    if (!authority && !keptHealth(this.#state))
-      return "Waiting for the Hub feed.";
+    if (!authority && !keptHealth(this.#state)) return "Waiting for Jig.";
     if (!readsHosts(this.#state))
-      return "Your access does not include host details.";
+      return "Your access does not include machine details.";
     if (this.#message && !this.#inFeed()) return this.#message;
     if (!empty) return this.#restart ?? "";
-    if (phase !== "live") return "Waiting for the Hub feed.";
-    if (this.#signal || !this.#page) return "Loading hosts…";
-    return this.#hostId ? "No matching host." : "No hosts to show.";
+    if (phase !== "live") return "Waiting for Jig.";
+    if (this.#signal || !this.#page) return "Loading machines…";
+    return this.#hostId ? "No matching machine." : "No machines to show.";
   }
 
   #renderAlerts(): void {
     const { authority, phase, view } = this.#state;
     const alerts: string[] = [];
     if (!view || !(authority || keptHealth(this.#state)))
-      alerts.push("Waiting for the Hub feed.");
+      alerts.push("Waiting for Jig.");
     else if (!readsHealth(this.#state))
-      alerts.push("Your access does not include fleet health.");
+      alerts.push("Your access does not include health.");
     else {
       if (phase !== "live")
         alerts.push("Not live. Values are from the last report.");
       if (view.health.quarantineActive)
         alerts.push(
           phase === "live"
-            ? "The Hub is in quarantine. It offers no new work."
-            : "At the last report the Hub was in quarantine and offered no new work.",
+            ? "Jig is in quarantine. It offers no new work."
+            : "At the last report Jig was in quarantine and offered no new work.",
         );
       alerts.push(...tokenRenewalAlerts(view.health, phase === "live"));
       if (this.#healthProblem) alerts.push(this.#healthProblem);
@@ -681,8 +680,8 @@ export class FleetHealth {
     this.#filter.hidden = !canPick;
     const selected = canPick ? (this.#hostId ?? "") : "";
     if (selected && !options.some(({ value }) => value === selected))
-      options.push(choice(selected, "Selected host"));
-    const next = [choice("", "All visible hosts"), ...options];
+      options.push(choice(selected, "Selected machine"));
+    const next = [choice("", "All visible machines"), ...options];
     const changed =
       next.length !== this.#picker.options.length ||
       next.some((option, index) => {

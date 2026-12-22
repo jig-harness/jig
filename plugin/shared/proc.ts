@@ -12,6 +12,12 @@ import {
   lastBytes,
 } from "./process-output.ts";
 import { windowsProcessLifecycle } from "./windows-process.ts";
+import {
+  createPosixCancellationTracker,
+  groupAlive,
+  signalProcessGroup,
+  type PosixRootTarget,
+} from "./posix-cancellation.ts";
 import { stopWindowsTree } from "./process-tree.ts";
 import { registerSignalHandler, shutdownRequested } from "./cleanup.ts";
 import { gitIdentityEnv } from "./git-env.ts";
@@ -53,7 +59,7 @@ export { GIT_LOCATION_VARS, gitIdentityEnv } from "./git-env.ts";
 import type { SpawnOptions } from "node:child_process";
 import { fail } from "./cli.ts";
 import { traceEnv, traceGhRunner, traceRunner } from "./trace.ts";
-import { errnoCode, JigError } from "./errors.ts";
+import { JigError } from "./errors.ts";
 import { detachedTreeRecord } from "./driven-tree.ts";
 import { type OutboundFailure, outboundFailure } from "./outbound/failure.ts";
 import {
@@ -309,6 +315,7 @@ interface CancellationRegistry {
   groups: Map<number, Set<symbol>>;
   registryDirs: Map<number, string>;
   cancelWindows: Map<number, () => Promise<boolean>>;
+  cancelPosix?: Map<number, (signal: NodeJS.Signals) => void>;
   inflight?: Promise<boolean>;
 }
 declare global {
@@ -320,29 +327,23 @@ globalThis.__jigProcessCancellation ??= {
   groups: new Map<number, Set<symbol>>(),
   registryDirs: new Map<number, string>(),
   cancelWindows: new Map<number, () => Promise<boolean>>(),
+  cancelPosix: new Map<number, (signal: NodeJS.Signals) => void>(),
 };
 const cancellation = globalThis.__jigProcessCancellation;
 const cancellableGroups = cancellation.groups;
-
-/** Whether any process is left in the group `pgid` leads. */
-function groupAlive(pgid: number | undefined): boolean {
-  if (pgid === undefined) return false;
-  try {
-    process.kill(-pgid, 0);
-    return true;
-  } catch (error) {
-    // EPERM: a member exists that this process may not signal.
-    return errnoCode(error) === "EPERM";
-  }
-}
 
 /** Share cancellation ownership with consumer runners; release on settlement. */
 export function registerCancellationGroup(
   pgid: number,
   registryDir?: string,
   cancelWindows?: () => Promise<boolean>,
+  cancelPosix?: (signal: NodeJS.Signals) => void,
 ): () => void {
   if (cancelWindows) cancellation.cancelWindows.set(pgid, cancelWindows);
+  if (cancelPosix) {
+    cancellation.cancelPosix ??= new Map();
+    cancellation.cancelPosix.set(pgid, cancelPosix);
+  }
   if (registryDir) cancellation.registryDirs.set(pgid, registryDir);
   const token = Symbol();
   let registrations = cancellableGroups.get(pgid);
@@ -360,6 +361,7 @@ export function registerCancellationGroup(
       cancellableGroups.delete(pgid);
       cancellation.registryDirs.delete(pgid);
       cancellation.cancelWindows.delete(pgid);
+      cancellation.cancelPosix?.delete(pgid);
     }
   };
 }
@@ -378,12 +380,16 @@ export function registerRunCancellation(
     child.pid === undefined
   )
     return undefined;
-  return registerCancellationGroup(child.pid, windows.dir, () =>
-    windows.stop(
-      child.pid,
-      CANCEL_ESCALATE_MS,
-      () => child.exitCode === null && child.signalCode === null,
-    ),
+  return registerCancellationGroup(
+    child.pid,
+    windows.dir,
+    () =>
+      windows.stop(
+        child.pid,
+        CANCEL_ESCALATE_MS,
+        () => child.exitCode === null && child.signalCode === null,
+      ),
+    detached ? (signal) => windows.signal(child, true, signal) : undefined,
   );
 }
 
@@ -421,17 +427,9 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/** Signal a whole process GROUP; a gone group is the outcome we wanted anyway. */
-function signalGroup(pgid: number, sig: NodeJS.Signals): void {
-  try {
-    process.kill(-pgid, sig);
-  } catch {
-    // ESRCH — already gone.
-  }
-}
-
 /**
- * SIGTERM every tracked group, then SIGKILL whatever the grace did not end.
+ * SIGTERM every tracked tree — each tracked group and every group nested
+ * under it — then SIGKILL whatever the grace did not end.
  *
  * SYNCHRONOUS, and both halves of that are load-bearing.
  *
@@ -448,6 +446,14 @@ function signalGroup(pgid: number, sig: NodeJS.Signals): void {
  * whose only member had already exited. So the grace is a fixed wait, not a
  * witnessed one, and `CANCEL_ESCALATE_MS` is sized for a blocking cost rather
  * than a free one.
+ *
+ * Descendants are captured before the first signal and refreshed with
+ * creation-identity revalidation on escalation so nested deadlined runs —
+ * including groups created during the grace window — are reached directly
+ * without signalling exited or reused process groups. One such run's middle
+ * process forwards the SIGTERM to its own tracked group, but it runs on the
+ * same 250ms clock and can be SIGKILLed before its handler relays; capturing
+ * the descendants lets this cancellation end every level itself.
  */
 async function cancelTrackedGroups(): Promise<boolean> {
   const groups = [...cancellableGroups.keys()];
@@ -466,9 +472,29 @@ async function cancelTrackedGroups(): Promise<boolean> {
     );
     return results.every(Boolean);
   }
-  for (const pgid of groups) signalGroup(pgid, "SIGTERM");
+  const ownedSignals: Array<(signal: NodeJS.Signals) => void> = [];
+  const bareRoots: PosixRootTarget[] = [];
+  for (const pgid of groups) {
+    const owned = cancellation.cancelPosix?.get(pgid);
+    if (owned) ownedSignals.push(owned);
+    else
+      bareRoots.push({
+        pid: pgid,
+        stillOwned: () => true,
+        fallbackKill: (sig) => {
+          signalProcessGroup(pgid, sig);
+        },
+      });
+  }
+  const bareTracker =
+    bareRoots.length > 0 ? createPosixCancellationTracker() : undefined;
+  const signalAll = (signal: NodeJS.Signals): void => {
+    for (const send of ownedSignals) send(signal);
+    bareTracker?.signal(bareRoots, signal);
+  };
+  signalAll("SIGTERM");
   sleepSync(CANCEL_ESCALATE_MS);
-  for (const pgid of groups) signalGroup(pgid, "SIGKILL");
+  signalAll("SIGKILL");
   return true;
 }
 
@@ -641,7 +667,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     }
     const child = spawned.child;
 
-    windows.bind(child);
+    windows.bind(child, detached);
 
     // Tracked for the whole time it is live, so a signal to this process is
     // forwarded into the group `detached` just put it beyond reach of. Only a
@@ -753,14 +779,12 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
       // tree leaks anyway, while this wrapper reports the wrong outcome
       //. So the kill moves here, where it
       // cannot be raced.
-      if (timedOut || output.bufferExceeded) signalTree("SIGKILL");
-      else if (
-        (opts.reapGroup || opts.signal?.aborted) &&
-        detached &&
-        groupAlive(child.pid)
-      ) {
-        groupSurvived = true;
+      if (timedOut || output.bufferExceeded) {
         signalTree("SIGKILL");
+      } else if (detached) {
+        const survived = Boolean(opts.reapGroup && groupAlive(child.pid));
+        if (survived) groupSurvived = true;
+        if (survived || opts.signal?.aborted) signalTree("SIGKILL");
       }
       settle(timedOut ? 124 : output.bufferExceeded ? 1 : (code ?? 1));
     });

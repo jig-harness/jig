@@ -134,8 +134,10 @@ import {
   remoteDefaultBranch,
   PR_VIEW_FIELDS,
   prViewOf,
+  repositoryFromPullRequestUrl,
   type PrView,
 } from "./lib/facts.ts";
+import { trackerEpicChecker } from "./lib/epic-check.ts";
 import { guard } from "./lib/guard.ts";
 import {
   readRun,
@@ -415,6 +417,11 @@ async function factsCommand(args: string[]): Promise<number> {
     git: local,
     fetch: gitIn(dir, FETCH_TIMEOUT_SEC),
     areas: (files) => changeAreasOf(dir, files),
+    checkEpic: trackerEpicChecker(
+      read.values,
+      dir,
+      repositoryFromPullRequestUrl(viewed.value.url),
+    ),
     values: read.values,
     remote,
     policyCommit: read.commit,

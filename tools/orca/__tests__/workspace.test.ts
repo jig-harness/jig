@@ -193,6 +193,7 @@ describe("a branch no checkout holds", () => {
       ...held,
       [list]: answer({
         worktrees: [{ id: `${RID}::${R}`, path: R, branch: null }, row(B)],
+        truncated: false,
       }),
     });
     expect(openWorkspace(ws, options)).toMatchObject({ reattached: true });
@@ -368,7 +369,10 @@ describe("a branch a checkout already holds", () => {
   });
 
   test("that Orca does not list is refused rather than duplicated", () => {
-    const ws = workspaceOf({ ...held, [list]: answer({ worktrees: [] }) });
+    const ws = workspaceOf({
+      ...held,
+      [list]: answer({ worktrees: [], truncated: false }),
+    });
     expect(() => openWorkspace(ws, options)).toThrow(
       "which Orca does not list",
     );

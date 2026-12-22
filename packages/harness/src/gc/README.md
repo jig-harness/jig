@@ -98,6 +98,17 @@ it, anything else `lsof` reports as an error, a run that was killed, timed
 out or cut off, or an exit status that is no listing leaves the holders
 unknown and the worktree `unverified`; the reason names which.
 
+An idle login shell in an Orca terminal holds its worktree like any other
+process. A shell at its prompt and a shell whose builtin waits for input (such
+as `read`) look the same in the process table, and Orca's reports do not say
+which of the two a terminal is in, so gc never treats such a shell as idle.
+When every listed process is a login shell directly under an Orca terminal
+host, holds only its working directory, sleeps in the foreground of its
+terminal and has no live child process, the reason names them by process ID and
+command line, so a person can check their terminals and close the idle ones.
+The reason names at most five shells and counts the rest. After closing idle
+terminals, run the report again to see which processes still hold the tree.
+
 ### Ignored content
 
 Ignored content is the one part of a worktree git cannot give back: an

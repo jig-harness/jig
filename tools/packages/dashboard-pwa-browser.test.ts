@@ -393,7 +393,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         ["Merge", "Ready to merge"],
         ["Inbox", "Inbox"],
         ["Queue", "Queue"],
-        ["Health", "Factory health"],
+        ["Health", "Health"],
       ] as const) {
         await page
           .locator(".relay-nav")
@@ -462,7 +462,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         .getByText("Fix the widget", { exact: true })
         .waitFor({ timeout: 5_000 });
       await page.getByText(/as of \d\d:\d\d/).waitFor();
-      await page.getByText(/Can’t reach the Hub/).waitFor();
+      await page.getByText(/Can’t reach Jig/).waitFor();
       expect(
         await page
           .getByRole("button", { name: /^(merge|dispatch|approve)$/i })

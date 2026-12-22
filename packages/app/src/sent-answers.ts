@@ -39,13 +39,13 @@ type Sent = SentAnswer & { readonly key: string; fate: Fate };
 
 const refusals: Readonly<Record<string, string>> = {
   "effect-forbidden":
-    "The Hub takes no answers for now: one of its hosts is not verified to keep agents away from this dashboard. The question still waits. Whoever runs the Hub can add that host to dashboardApprovalHosts.",
+    "Jig takes no answers for now: one of its machines is not verified to keep agents away from this dashboard. The question still waits. Whoever runs the hub can add that machine to dashboardApprovalHosts.",
   "outside-scope": "Your access no longer allows an answer here.",
   "not-found":
-    "The Hub does not know this question for you, or it does not take answers yet.",
+    "Jig does not know this question for you, or it does not take answers yet.",
   "hub-busy":
-    "The Hub is busy or still reads a change of the issue. Send your answer again in a moment.",
-  offline: "The page lost the Hub before your answer was sent.",
+    "Jig is busy or still reads a change of the issue. Send your answer again in a moment.",
+  offline: "Lost connection to Jig before your answer was sent.",
 };
 
 const codeOf = (error: unknown) =>
@@ -60,7 +60,7 @@ function fateOf(error: unknown, repeated: boolean): Fate {
   if (code === "stale-revision") return { state: "outdated" };
   if (repeated && code !== "effect-forbidden") return { state: "unknown" };
   const message =
-    refusals[code] ?? diagnostic(error, "The Hub refused this answer.");
+    refusals[code] ?? diagnostic(error, "Jig refused this answer.");
   return { state: "refused", message: `${message} Nothing was recorded.` };
 }
 

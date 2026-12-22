@@ -329,7 +329,7 @@ export function pickupOperations(
           issues: read
             .all<{ item: string }>(
               sql`SELECT i.item FROM item_facet AS f
-                JOIN source_item AS i ON i.p=f.p AND i.item=f.item
+                CROSS JOIN source_item AS i ON i.p=f.p AND i.item=f.item
                 WHERE f.p=${p} AND f.facet='issue-label' AND f.value_text=${label}
                   AND i.source_kind='issue' AND i.closed_ms IS NULL
                   AND i.source_state IS NOT 'closed'

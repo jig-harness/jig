@@ -117,7 +117,7 @@ field.
 In particular, on `main`'s retired standalone release, pickup, re-arm,
 re-drive and follow-up machinery shipped while unattended-operation claims
 stayed **On the roadmap** pending live-host checks; on `hub-1.0`, the
-hosted hub (item 49) replaces that retired standalone dispatcher (retired
+[hosted hub](hosted-hub.md) replaces that retired standalone dispatcher (retired
 item 33). The skills themselves remain independent of Orca.
 
 | Layer | Capability | Status and evidence or open work |
@@ -130,7 +130,7 @@ item 33). The skills themselves remain independent of Orca.
 | What runs by itself | Mechanically held pass boundaries and each need settled at its source | Planned: item 50 (pass trust boundary mechanisms shipped; accepted risks in [MECHANISMS.md](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)) |
 | What runs by itself | Launch guard and a view inside Orca of what waits for a person | Shipped: the [Jig plugin for Orca](orca-integration.md#the-jig-plugin-for-orca) (launch guard, status bar, inbox panel); planned: item 34's answer picks (the panel merge button is retired; Relay covers pinned merges) |
 | What runs by itself | One place to watch and steer the line | Relay serves Work, Merge, Inbox and Health on the Hub. Item 42 tracks the remaining work. |
-| What runs by itself | Hub across machines and dispatchers | The hosted hub is tracked in item 49. |
+| What runs by itself | Hub across machines and dispatchers | Designed in [control-plane.md](control-plane.md) and [hosted-hub.md](hosted-hub.md) (retired plan item 49). |
 | What runs by itself | Delegated merge | Opt-in [policy](../plugin/CONFIGURATION.md#delegated-merge) available. Enabling it on Jig is separate work under item 9 |
 | What runs by itself | Plain-process sessions, independent of a workspace runtime | Shipped on `main`'s frozen standalone dispatcher release (`v0.442.5`, [dispatched-sessions.md](dispatched-sessions.md)); retired on `hub-1.0` where the host dispatcher runs isolated harness attempts directly |
 | What a team gets | An audit of where it stands, and repository code statistics | Shipped: `audit`, `code-stats`; planned additions: items 8 and 20 |

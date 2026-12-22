@@ -206,7 +206,7 @@ async function openLinearDispatch(
 const codeOf = async (response: Response) =>
   ((await response.json()) as { payload: { code?: string } }).payload.code;
 
-test("GitHub dispatch can use the configured base of a claimed Linear pickup", async () => {
+test("a claimed Linear pickup cannot replace a fresh read of GitHub provider policy", async () => {
   const { env, workId, seed } = await openLinearDispatch(true, { capacity: 3 });
   await using _env = env;
   const expectedEvidenceRevision = await env.seedIssue(12);
@@ -219,6 +219,7 @@ test("GitHub dispatch can use the configured base of a claimed Linear pickup", a
         nameWithOwner: "Example-Owner/Sample",
         owner: { databaseId: OWNER_ID },
         ref: { target: { oid: BASE } },
+        priorityPolicy: null,
       },
     }),
   );
@@ -259,19 +260,14 @@ test("GitHub dispatch can use the configured base of a claimed Linear pickup", a
     ok: false,
     failure: { code: "budget-exhausted" },
   });
-  // Hide the reader's in-memory cache to exercise the stored offer fallback.
+  // Leave the stored offer as the only prior observation available to dispatch.
   Object.assign(env.source, {
     reader: { base: env.reads.github.base },
   });
   const response = await env.dispatchRequest({ expectedEvidenceRevision });
-  expect(await response.json()).toMatchObject({ kind: "request.recorded" });
-  const github = await env.feed.poll(served.cursor);
-  expect(github.events).toMatchObject([
-    {
-      kind: "work.offered",
-      payload: { target: { baseBranch: "main", baseSha: BASE } },
-    },
-  ]);
+  expect(response.status).toBe(503);
+  expect(await codeOf(response)).toBe("dependency-unavailable");
+  expect((await env.feed.poll(served.cursor)).events).toEqual([]);
 });
 
 test.each([true, false])(

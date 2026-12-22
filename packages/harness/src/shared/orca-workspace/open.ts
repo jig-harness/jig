@@ -11,6 +11,7 @@
  * agent's start needs; `openBranch` is the whole open for a caller that
  * starts its agent another way.
  */
+import { ORCA_LIST_LIMIT } from "../../../../../plugin/shared/orca.ts";
 import { recordOf, textOf, OrcaError, orcaErrorText } from "./envelope.ts";
 import {
   assertLinkedWorktree,
@@ -142,7 +143,12 @@ function assertWorktreeOf(
     );
 }
 
-/** Orca's row for the checkout at `path`, or null when Orca does not list it. */
+/**
+ * Orca's row for the checkout at `path`, or null when Orca does not list it.
+ * The listing asks for every row through `ORCA_LIST_LIMIT` and refuses a
+ * truncated page, so a checkout past Orca's first page never passes for
+ * unlisted.
+ */
 export function listedWorktree(
   port: OpenPort,
   repo: OrcaRepo,
@@ -150,9 +156,24 @@ export function listedWorktree(
 ): OrcaWorktree | null {
   const what = "orca worktree list";
   const listed = recordOf(
-    orcaResult(port, ["worktree", "list", "--repo", `id:${repo.id}`], what),
+    orcaResult(
+      port,
+      [
+        "worktree",
+        "list",
+        "--repo",
+        `id:${repo.id}`,
+        "--limit",
+        String(ORCA_LIST_LIMIT),
+      ],
+      what,
+    ),
     what,
   );
+  if (listed.truncated !== false)
+    throw new OrcaError(
+      `${what}: the answer is truncated, so it does not list every worktree`,
+    );
   if (!Array.isArray(listed.worktrees))
     throw new OrcaError(`${what}: no worktrees in the answer`);
   for (const row of listed.worktrees) {

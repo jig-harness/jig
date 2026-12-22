@@ -111,6 +111,33 @@ const rounds = (
   }));
 const conflicting = readiness([], { mergeable: "CONFLICTING", points });
 
+test("a review response can carry failed checks without reading base history", () => {
+  let baseReads = 0;
+  const facts: RoundFacts = {
+    ...open,
+    readiness: readiness([check("failed")], { points }),
+    get baseFailedChecks() {
+      baseReads += 1;
+      return baseGates;
+    },
+  };
+  expect(nextRound(facts)).toMatchObject({
+    kind: "round",
+    round: { task: "review.respond", checks: gatesRun },
+  });
+  expect(baseReads).toBe(0);
+});
+
+test("a repair at its limit still waits when all its checks fail on the base", () => {
+  expect(
+    nextRound({
+      ...open,
+      baseFailedChecks: baseGates,
+      rounds: rounds([head], [head], [head], [head], [head]),
+    }),
+  ).toEqual({ kind: "wait", reason: "base-red" });
+});
+
 const cases: [string, Partial<RoundFacts>, object][] = [
   [
     "a red required check asks for a repair",

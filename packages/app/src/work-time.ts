@@ -40,7 +40,7 @@ export function readableTime(text: string, style = ""): HTMLElement {
   return h("span", style, compact, h("span", "sr-only", spokenTime(text)));
 }
 
-function clock(sinceMs: number, now: number): HTMLElement {
+export function clock(sinceMs: number, now: number): HTMLElement {
   const text = readableTime(between(sinceMs, now), "clock");
   text.dataset.since = String(sinceMs);
   return text;
@@ -112,11 +112,11 @@ const NOTES = {
   took: ["Time taken", "From the agent's start to its end."],
   "no-start": [
     "Time since pickup",
-    "The Hub has no proof of when an agent started on it.",
+    "Jig has no proof of when an agent started on it.",
   ],
   "no-end": [
     "Time taken",
-    "An agent started on it. The Hub has no proof of when it ended.",
+    "An agent started on it. Jig has no proof of when it ended.",
   ],
 } as const;
 
@@ -127,7 +127,7 @@ export function timeFacts(row: ViewerRowUpdate, now: number): TimeFact[] {
     facts.push({
       name: "Waiting for approval",
       time: clock(row.approvalAskedAtMs, now),
-      note: "Since the host asked for approval of the result.",
+      note: "Since the machine asked for approval of the result.",
     });
   if (hasAttempt(row) || row.agentStartedAtMs !== undefined) {
     const { kind, time } = agentTime(row, now);

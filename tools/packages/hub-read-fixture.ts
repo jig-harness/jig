@@ -382,10 +382,16 @@ export const issueAnswer = (
 ) => success(repositoryData({ issue: issueData(overrides) }), errors);
 
 /** The head of the default branch, as the source names it. */
-export const baseAnswer = (oid: string | null = BASE) =>
+export const baseAnswer = (
+  oid: string | null = BASE,
+  priorityPolicy: unknown = null,
+  ref?: object,
+) =>
   success(
     repositoryData({
       defaultBranchRef: oid === null ? null : { name: "main", target: { oid } },
+      priorityPolicy,
+      ...(ref ? { ref } : {}),
     }),
   );
 

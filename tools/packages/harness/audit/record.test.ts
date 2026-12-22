@@ -275,6 +275,59 @@ test("a criterion newer than the prior audit's plugin is added by Jig even when 
   ]);
 });
 
+test("a criterion newer than the prior audit's plugin is added by Jig whichever record leaves it not examined", () => {
+  const criterion = (id: string) =>
+    `  - { id: ${id}, level: lite, requires: mechanical, statement: S., observe: [o], since: 0.14.0 }\n`;
+  const m = [
+    parseModule(
+      `module: M1\nname: g\npurpose: P.\ncriteria:\n${["absent-before", "examined-now", "skipped-now", "never"].map(criterion).join("")}`,
+      "M1.yaml",
+    ),
+  ];
+  const prior = record({
+    "M1/examined-now": "not-examined",
+    "M1/skipped-now": "mechanical",
+    "M1/never": "not-examined",
+  });
+  const current = record({
+    "M1/absent-before": "not-examined",
+    "M1/examined-now": "mechanical",
+    "M1/skipped-now": "not-examined",
+    "M1/never": "not-examined",
+  });
+  const result = compare(prior, current, m, schema, "2026-10-12");
+  // The scores stay beside the change, as each record holds them.
+  expect(result.criteria).toEqual([
+    {
+      key: "M1/absent-before",
+      change: "added-by-jig",
+      prior: null,
+      current: "not-examined",
+    },
+    {
+      key: "M1/examined-now",
+      change: "added-by-jig",
+      prior: "not-examined",
+      current: "mechanical",
+    },
+    {
+      key: "M1/skipped-now",
+      change: "added-by-jig",
+      prior: "mechanical",
+      current: "not-examined",
+    },
+    {
+      key: "M1/never",
+      change: "added-by-jig",
+      prior: "not-examined",
+      current: "not-examined",
+    },
+  ]);
+  expect(renderComparison(result, prior, current)).toContain(
+    "## added-by-jig (4)\n\n- M1/absent-before: — → not-examined",
+  );
+});
+
 describe("comparing two audits", () => {
   const prior = record(
     {
@@ -339,7 +392,12 @@ describe("comparing two audits", () => {
 
   test("levels are compared", () => {
     expect(result.levels).toEqual([
-      { module: "M1 gates", prior: "none", current: "none" },
+      {
+        module: "M1 gates",
+        prior: "none",
+        current: "none",
+        currentCatalog: "none",
+      },
     ]);
   });
 
@@ -361,7 +419,12 @@ criteria:
       "2026-10-12",
     ).levels;
     expect(levels).toEqual([
-      { module: "M9 later", prior: null, current: "none" },
+      {
+        module: "M9 later",
+        prior: null,
+        current: null,
+        currentCatalog: "none",
+      },
     ]);
   });
 });
@@ -496,7 +559,7 @@ describe("a criterion left not examined", () => {
   });
 
   test("is reported in groups of its own, and a module none of whose criteria were examined says so", () => {
-    const text = renderComparison(result, prior);
+    const text = renderComparison(result, prior, current);
     expect(text).toContain(
       "## examined since (1)\n\n- M1/a: not-examined → mechanical",
     );
@@ -515,24 +578,36 @@ describe("a criterion left not examined", () => {
       "M1/d": "absent",
       "M2/a": "mechanical",
     });
-    const scoped = record({
+    const scores = {
       "M1/a": "mechanical",
       "M1/b": "not-examined",
       "M1/c": "not-examined",
       "M1/d": "not-examined",
       "M2/a": "not-examined",
-    });
+    };
+    const scoped = record(scores, "profile: solo-lite\n");
     const narrowed = compare(everything, scoped, m, schema, "2026-10-12");
     // The comparison itself, and so --json, still names each one.
     expect(
       narrowed.criteria.filter((c) => c.change === "no-longer-examined"),
     ).toHaveLength(4);
-    const text = renderComparison(narrowed, everything);
+    const text = renderComparison(narrowed, everything, scoped);
     expect(text).not.toContain("## no longer examined");
     expect(text).not.toContain("- M1/b:");
     expect(text).toContain(
       "No longer examined: 4 criteria the prior audit scored lie beyond the new target and were not examined; the prior record keeps their scores (the draft carries each as a comment), and score.ts --draft --examine-all examines them again.",
     );
+    // Without a profile there is no target to lie beyond: each is named.
+    const unscoped = record(scores);
+    const listed = renderComparison(
+      compare(everything, unscoped, m, schema, "2026-10-12"),
+      everything,
+      unscoped,
+    );
+    expect(listed).toContain(
+      "## no longer examined (4)\n\n- M1/b: mechanical → not-examined",
+    );
+    expect(listed).not.toContain("beyond the new target");
   });
 
   describe("under a declared profile", () => {

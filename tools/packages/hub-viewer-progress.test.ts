@@ -3,12 +3,14 @@
 import { strict as assert } from "node:assert";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import type {
-  ViewerBatchReply,
-  ViewerRowUpdate,
-  ViewerSnapshotReply,
-  WorkListReply,
-  WorkShowReply,
+import {
+  isLeaseRenewReply,
+  type LeaseRenewRequest,
+  type ViewerBatchReply,
+  type ViewerRowUpdate,
+  type ViewerSnapshotReply,
+  type WorkListReply,
+  type WorkShowReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import {
@@ -131,7 +133,7 @@ test("a result waits for its owner, is published, and links the pull request to 
   expect(waiting).toMatchObject({
     state: "waiting",
     blockerKinds: ["human-decision"],
-    reason: `Attempt 1 waits for approval. In its dispatcher folder, see \`proposals\`, then run \`bun --no-env-file --no-install main.js approve ${APPROVAL} --state <dir>\`. <dir>: its \`state\`, or ~/.jig/dispatcher.`,
+    reason: `Attempt 1 waits for approval. In its install folder, see \`proposals\`, then run \`bun --no-env-file --no-install main.js approve ${APPROVAL} --state <dir>\`. <dir>: its \`state\`, or ~/.jig/dispatcher.`,
   });
 
   const applied = await ledger.perform(lease, push, branch);
@@ -139,7 +141,7 @@ test("a result waits for its owner, is published, and links the pull request to 
   const publishing = await alice.changed();
   expect(publishing).toMatchObject({
     state: "running",
-    reason: "The host is publishing the result of attempt 1.",
+    reason: "The machine is publishing the result of attempt 1.",
   });
   expect(publishing).not.toHaveProperty("blockerKinds");
 
@@ -234,7 +236,7 @@ test("a pull request whose answer was lost is linked once the owner has found it
   assert(reservationId && invocationId);
   await alice.changed();
   expect(alice.row()).toMatchObject({
-    reason: "The host is publishing the result of attempt 1.",
+    reason: "The machine is publishing the result of attempt 1.",
   });
   const found = await hub.hub.resolveEffect({
     reservationId,
@@ -369,6 +371,83 @@ async function readRows(
     (await follow(hub, headers)).row(workId),
   ];
 }
+
+test("attempt contact and account are visible only to opted-in viewers who can see its host", async () => {
+  using scratch = enrollmentScratch();
+  const { hub, client, signer, report } = await running(scratch);
+  await using _ = hub;
+  using ledger = hostLedger(scratch);
+  const headers = { ...withRunFacts, "x-jig-work-attempt-contact": "1" };
+  const alice = await follow(hub, headers);
+  const bob = await follow(hub, { ...headers, ...asBob });
+  const earlier = await follow(hub, withRunFacts);
+  const absent = (row: ViewerRowUpdate | undefined) => {
+    expect(row).toMatchObject({ workId: WORK });
+    expect(row).not.toHaveProperty("agentAccount");
+    expect(row).not.toHaveProperty("lastContactAtMs");
+  };
+  absent(alice.row());
+
+  const started = scratch.clock.now();
+  await ledger.perform(
+    lease,
+    {
+      ...launch,
+      target: {
+        ...launch.target,
+        route: { runner: "sample", account: "Cedar" },
+      },
+    },
+    async () => ({
+      applied: {
+        kind: "launch-started",
+        workerRunId: RUN,
+        startedAtMs: started,
+      },
+    }),
+  );
+  expect(await alice.changed()).toMatchObject({
+    agentModel: launch.target.model,
+    agentAccount: "Cedar",
+    lastContactAtMs: started,
+  });
+  const oldRow = await earlier.changed();
+  expect(oldRow).toMatchObject({ agentModel: launch.target.model });
+  absent(oldRow);
+  await bob.changed();
+  absent(bob.row());
+
+  scratch.advance(60_000);
+  const renewed = scratch.clock.now();
+  const request: LeaseRenewRequest = {
+    kind: "lease.renew",
+    v: 1,
+    id: "8".repeat(32),
+    payload: { leases: [{ leaseId: LEASE, workId: WORK, attempt: 1 }] },
+  };
+  const renewal = await client.signed(
+    "/v1/lease/renew",
+    request,
+    signer(),
+    isLeaseRenewReply,
+  );
+  expect(renewal.payload.results).toMatchObject([{ status: "renewed" }]);
+  expect(await alice.changed()).toMatchObject({ lastContactAtMs: renewed });
+  for (const row of await readRows(hub, headers))
+    expect(row).toMatchObject({
+      agentAccount: "Cedar",
+      lastContactAtMs: renewed,
+    });
+  for (const row of await readRows(hub, { ...headers, ...asBob })) absent(row);
+  for (const row of await readRows(hub, withRunFacts)) absent(row);
+
+  scratch.advance(60_000);
+  await report();
+  expect(await alice.changed()).toMatchObject({
+    agentAccount: "Cedar",
+    lastContactAtMs: scratch.clock.now(),
+  });
+});
 
 async function readTimes(
   hub: TestHub,
@@ -590,7 +669,7 @@ test("a host that asks nobody is publishing at once", async () => {
   await propose();
   expect(await alice.changed()).toMatchObject({
     state: "running",
-    reason: "The host is publishing the result of attempt 1.",
+    reason: "The machine is publishing the result of attempt 1.",
   });
   await expect(propose({ approvalId: "0; rm -rf ~" })).rejects.toMatchObject({
     code: "invalid-request",
@@ -626,7 +705,7 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
     state: "running",
     blockerKinds: ["hold"],
     reason: expect.stringContaining(
-      "Asked to hold. The host has not confirmed it yet.",
+      "Asked to hold. The machine has not confirmed it yet.",
     ),
   });
   const stopped = await requestOf(
@@ -636,7 +715,7 @@ test("work is asked to stop until its host confirms, and stopped from then on", 
     state: "running",
     blockerKinds: ["stopped", "hold"],
     reason: expect.stringContaining(
-      "Asked to stop. The host has not confirmed it yet.",
+      "Asked to stop. The machine has not confirmed it yet.",
     ),
   };
   expect(await alice.changed()).toMatchObject(asked);

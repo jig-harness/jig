@@ -90,7 +90,7 @@ test("empty slots are explained by limits, approvals and missing work", () => {
   ]);
   expect(
     emptyReasons({ ...payload, waitingForApproval: 0, waitingForHost: 4 }),
-  ).toContain("2 slots free while 4 items wait for a host");
+  ).toContain("2 slots free while 4 items wait for a machine");
 });
 
 test("Health opens with slot use for the whole fleet, by host and model", async () => {
@@ -164,7 +164,7 @@ test("a host without a recent report is left out of the slots busy now", async (
   expect(section?.textContent).toContain(
     "spare: no report in the last 5 minutes, so its slots are not counted",
   );
-  expect(section?.textContent).toContain("3 smaller hosts not listed.");
+  expect(section?.textContent).toContain("3 smaller machines not listed.");
 });
 
 test("when every host is silent the current number is unknown", async () => {

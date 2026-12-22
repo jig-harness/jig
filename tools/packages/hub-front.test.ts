@@ -215,6 +215,7 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "X-Jig-Inbox-Replaced": "1",
     "X-Jig-Work-Rounds": "1",
     "X-Jig-Work-Run-Facts": "1",
+    "X-Jig-Work-Attempt-Contact": "1",
     "X-Jig-Merge-Wait-Reason": "1",
     "X-Jig-Shown-Occurrence": "1",
     "X-Jig-Round-Reads": "1",
@@ -238,6 +239,7 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "x-jig-inbox-replaced": "1",
     "x-jig-work-rounds": "1",
     "x-jig-work-run-facts": "1",
+    "x-jig-work-attempt-contact": "1",
     "x-jig-merge-wait-reason": "1",
     "x-jig-shown-occurrence": "1",
     "x-jig-round-reads": "1",
@@ -363,7 +365,7 @@ test("a Hub that is down gives a short answer", async () => {
   const reply = await front.get("/");
   expect([reply.status, await reply.text()]).toEqual([
     502,
-    "The Hub does not answer.\n",
+    "Can’t reach Jig. Try again in a moment.\n",
   ]);
 });
 
@@ -379,7 +381,7 @@ test("the first dashboard visit retries a front failure and logs only its path",
   });
   expect(reply.status).toBe(502);
   expect(reply.headers.get("refresh")).toBe("3");
-  expect(await reply.text()).toContain("The Hub does not answer.");
+  expect(await reply.text()).toContain("Can’t reach Jig.");
   expect(log.mock.calls).toEqual([
     [
       expect.stringMatching(
@@ -412,7 +414,7 @@ test(
     });
     expect([reply.status, await reply.text()]).toEqual([
       504,
-      "The Hub took too long to answer.\n",
+      "Jig took too long to answer. Try again in a moment.\n",
     ]);
     expect(await within(closed.promise, 10_000)).toBe("closed");
     expect(log.mock.calls).toEqual([

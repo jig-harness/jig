@@ -27,9 +27,9 @@ trusted publisher must refuse the operation before calling `effect.reserve`.
 ### `OP-EFF-01` — `effect.reserve` (`v: 1`)
 
 A launch target may carry a `route` with the runner name, explicit effort,
-assigned pickup complexity tier and supplier. The existing model field is
-the configured launch model. These fields describe the launch and carry no
-authority to change which work the host can take.
+assigned pickup complexity tier, supplier and configured account alias. The
+`model` field holds the configured launch model. These fields describe the
+launch and carry no authority to change which work the host can take.
 
 - **Disposition / Scope:** `new` · `cutover`
 - **Owner:** `hub`

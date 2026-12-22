@@ -332,22 +332,22 @@ export function receipt(
       "p",
       "good send-step",
       icon("ready", 17),
-      h("span", "", "Recorded by the Hub · ", timestamp(atMs)),
+      h("span", "", "Recorded by Jig · ", timestamp(atMs)),
     ),
     ...more,
     row?.reason
       ? h(
           "div",
           "",
-          h("p", "muted", "The Hub reports now"),
+          h("p", "muted", "Jig reports now"),
           h("p", "inbox-reported", revealProse(row.reason)),
         )
       : h(
           "p",
           "muted",
           row
-            ? "The Hub reports nothing further yet."
-            : "The Hub no longer lists this among the open work.",
+            ? "Jig reports nothing further yet."
+            : "Jig no longer lists this among the open work.",
         ),
   ];
 }

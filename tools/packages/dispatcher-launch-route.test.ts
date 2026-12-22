@@ -20,6 +20,22 @@ const seat = {
     slots: 1,
   }),
 } as unknown as Seat;
+const signedInSeat: Seat = {
+  ...seat,
+  runner: () => ({
+    ...seat.runner(),
+    account: { name: "Cedar", provider: "anthropic", shared: false },
+  }),
+};
+
+test("a launch names its configured account alias", () => {
+  expect(launchSelection(signedInSeat, {}).route).toMatchObject({
+    runner: "sample",
+    account: "Cedar",
+  });
+  expect(launchSelection(seat, {}).route).not.toHaveProperty("account");
+});
+
 const lease = {
   workId: "issue:github.com:1:2",
   attempt: 1,
@@ -38,9 +54,11 @@ const unused = () => Promise.reject(new Error("not asked"));
 /** A Hub that answers each launch with the next code, then admits it. */
 function hubAnswering(...codes: string[]) {
   const asked: boolean[] = [];
+  const routes: unknown[] = [];
   const ledger = {
-    perform(_lease: unknown, effect: { target: object }) {
+    perform(_lease: unknown, effect: { target: { route?: unknown } }) {
       asked.push("route" in effect.target);
+      routes.push(effect.target.route);
       const code = codes.shift();
       return Promise.resolve(
         code
@@ -49,7 +67,7 @@ function hubAnswering(...codes: string[]) {
       );
     },
   } as unknown as LaunchLedger;
-  return { asked, ledger };
+  return { asked, routes, ledger };
 }
 
 test("a Hub that does not know the route is asked again without it, once for an attempt", async () => {
@@ -83,4 +101,21 @@ test("any other refusal of a launch stands", async () => {
     ),
   ).toMatchObject({ code: "lease-lost" });
   expect(asked).toEqual([true]);
+});
+
+test("an older Hub can accept the route without the account alias", async () => {
+  const { ledger, routes } = hubAnswering("invalid-request");
+  const launch = routedLaunch(ledger, {});
+  const selection = launchSelection(signedInSeat, {});
+  const effect = {
+    effectKind: "launch" as const,
+    target: { ...target, ...selection },
+  };
+  expect(await launch.perform(lease, effect, unused)).toMatchObject({
+    state: "running",
+  });
+  expect(routes).toEqual([
+    { runner: "sample", supplier: "anthropic", account: "Cedar" },
+    { runner: "sample", supplier: "anthropic" },
+  ]);
 });

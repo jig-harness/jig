@@ -184,7 +184,7 @@ test("connection failures retain a privacy-safe diagnostic separately", async ()
       viewer,
       (next) => next.problem !== undefined && next.phase === "offline",
     );
-    expect(state.problem).toBe("Hub connection interrupted. (invalid-reply)");
+    expect(state.problem).toBe("Can’t reach Jig. (invalid-reply)");
     expect(state.diagnostic).toBe(
       "invalid-reply: viewer.hello: the message is not JSON",
     );
@@ -285,7 +285,7 @@ test("a 403 error envelope on a scoped lookup clears the view", async () => {
       viewer,
       (state) => state.authority === undefined && state.view === undefined,
     );
-    expect(cleared.problem).toBe("Hub authorization changed. (unauthorized)");
+    expect(cleared.problem).toBe("Jig authorization changed. (unauthorized)");
   } finally {
     viewer.dispose();
   }

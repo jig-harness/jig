@@ -1,11 +1,11 @@
 ---
 title: "ADR-0033: The hosted hub replaces code in place on a program branch"
 type: adr
-status: approved
+status: amended
 description: "The hosted hub program lands on its own long-lived branch, hub-1.0, while main stays frozen and hosts keep running main's last release; code with no place in the target architecture is deleted there first, replacements are built reading main, parity is measured against the captured release, and local work keeps a thin local scheduler"
 lifecycle: permanent
-version: "1.0"
-last_updated: 2026-12-18
+version: "1.1"
+last_updated: 2026-12-22
 owner: maintainers
 decision_date: 2026-12-18
 supersedes: ~
@@ -21,7 +21,7 @@ tags: [adr, hub, branches, migration, parity, release, gates]
 
 # ADR-0033: The hosted hub replaces code in place on a program branch
 
-**Status:** Approved · **Date:** 2026-12-18 · **Deciders:** Jig's maintainers
+**Status:** Amended · **Date:** 2026-12-18 · **Deciders:** Jig's maintainers
 
 ## Context
 
@@ -298,3 +298,18 @@ themselves: a change that removes a module they import fails its own run.
 That each change deletes code once kept code no longer imports it is a review judgment, not a text
 pattern, and the repository has no decision-rules catalog, so no rule checks
 it.
+
+## Amendments
+
+### 2026-12-22 · Two steps instead of three ways to run work (v1.1)
+
+Touches [Local work keeps a thin local scheduler](#local-work-keeps-a-thin-local-scheduler),
+which said: _"The three ways to run work are the local loop (no dispatcher, no
+hub, the local harness of ADR-0016), the dispatcher with a private hub, and
+the hosted hub."_ Jig comes in two steps instead
+([ADR-0016 § v1.17](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-22--two-steps-in-your-session-and-with-a-hub-v117)):
+the local loop, in a person's session without a hub for work outside managed
+scope, and the dispatcher with a hub. Whether that hub is private or hosted
+is a setting of the second step, as is whether each source reports changes
+through webhooks or on a schedule. One round implementation serves both
+steps, and only the scheduler that starts a round differs.

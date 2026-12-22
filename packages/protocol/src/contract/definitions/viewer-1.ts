@@ -209,6 +209,12 @@ export const viewerPart1 = {
         Type.Ref("common.schema.json#/$defs/epochMs"),
       ),
       agentModel: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+      agentAccount: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/accountBudgetName"),
+      ),
+      lastContactAtMs: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/epochMs"),
+      ),
       ...viewerRowParts,
       priority: Type.Optional(
         OneOf([Type.Integer({ minimum: 0, maximum: 4 }), Type.Null()]),
@@ -564,6 +570,24 @@ export const viewerPart1 = {
       ),
       capacityWaitUntilMs: Type.Optional(
         Type.Ref("common.schema.json#/$defs/epochMs"),
+      ),
+      capacityWait: Type.Optional(
+        Type.Object(
+          {
+            items: Type.Integer({ minimum: 1, maximum: 10000 }),
+            repositories: Type.Array(
+              Type.Ref("common.schema.json#/$defs/repoSlug"),
+              { maxItems: 8 },
+            ),
+            accounts: Type.Optional(
+              Type.Array(
+                Type.Ref("common.schema.json#/$defs/accountBudgetName"),
+                { maxItems: 8 },
+              ),
+            ),
+          },
+          { additionalProperties: false },
+        ),
       ),
       hosts: Type.Optional(
         Type.Array(Type.Ref("#/$defs/hostCapacityEntry"), { maxItems: 200 }),

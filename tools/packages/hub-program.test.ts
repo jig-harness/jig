@@ -225,7 +225,7 @@ test.skipIf(!postgres)(
           });
           expect(foreign.status).not.toBe(200);
           for (const [path, text] of [
-            ["/", "<title>Relay"],
+            ["/", "<title>Jig</title>"],
             ["/styles.css", "{"],
             ["/favicon.svg", "<svg"],
             ["/license.third-party.txt", "SIL Open Font License"],

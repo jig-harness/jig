@@ -441,9 +441,17 @@ describe("the host's slots", () => {
     const seat = seats.take("a");
     passed.add(first);
     // The Hub takes the running one off again, which leaves the two of "b".
-    expect(seats.capacity()).toEqual({ usableSlots: 3, limitedBy: "accounts" });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 3,
+      stageSlots: { pickup: 3, repair: 2, followup: 2, review: 2 },
+      limitedBy: "accounts",
+    });
     seat?.agentEnded();
-    expect(seats.capacity()).toEqual({ usableSlots: 2, limitedBy: "accounts" });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 2,
+      stageSlots: { pickup: 2, repair: 2, followup: 2, review: 2 },
+      limitedBy: "accounts",
+    });
   });
 });
 
@@ -646,6 +654,7 @@ describe("a runner that cannot work", () => {
     expect(restarted.accountBudgets()).toEqual([
       {
         name: "Team Gateway",
+        models: [gateway.model],
         provider: "openscale",
         shared: true,
         windows: [],

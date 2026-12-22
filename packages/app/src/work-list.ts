@@ -408,9 +408,7 @@ export class WorkList {
         ? "No open pull requests in your repositories."
         : "No pull requests match.";
     }
-    return this.#state.view
-      ? "Work results unavailable."
-      : "Waiting for the Hub feed.";
+    return this.#state.view ? "Work results unavailable." : "Waiting for Jig.";
   }
 
   /** Merge's two lists. The order holds while its page does. */
