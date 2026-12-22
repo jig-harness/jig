@@ -157,7 +157,7 @@ export function feedReads({
     const unsubscribeIcons = allowIcons ? repoIcons?.onChange(wake) : undefined;
     over.addEventListener("abort", wake, { once: true });
     try {
-      let since: Exclude<ReturnType<typeof feed.quietSince>, "review-rounds">;
+      let since: Exclude<ReturnType<typeof feed.quietSince>, "can-wait">;
       while (!over.aborted && viewers.verifyAccess(access).ok) {
         woken = Promise.withResolvers<void>();
         const next = feed.quietSince(
@@ -166,7 +166,7 @@ export function feedReads({
           since,
           allowIcons,
         );
-        if (next === "review-rounds") {
+        if (next === "can-wait") {
           await clock.sleep(ROUND_BATCH_MS, over);
           return;
         }

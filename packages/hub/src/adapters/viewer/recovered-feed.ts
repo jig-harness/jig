@@ -767,10 +767,10 @@ export function createRecoveredFeed({
     const deltas = [...changes.work]
       .map((entry) => deltaOf(access, query, repositoryIds, entry, nowMs))
       .filter((delta) => delta !== undefined);
-    const { position, roundsOnly } = changes;
+    const { position, canWait } = changes;
     return deltas.length > MAX_CHANGES
       ? undefined
-      : { nowMs, position, deltas, roundsOnly };
+      : { nowMs, position, deltas, canWait };
   }
 
   function inboxDiff(
@@ -959,7 +959,7 @@ export function createRecoveredFeed({
       access: FeedAccess,
       since?: FeedPosition,
       allowIcons = true,
-    ): FeedPosition | "review-rounds" | undefined {
+    ): FeedPosition | "can-wait" | undefined {
       const cursor = opened<FeedCursor>("viewer.changes", sent);
       if (!cursor || batchId !== undefined || !follows(cursor.owner, access))
         return undefined;
@@ -968,7 +968,7 @@ export function createRecoveredFeed({
       if (metaChanged(cursor, access, allowIcons)) return undefined;
       const found = read(cursor.query, since ?? cursor.position, access);
       if (found?.deltas.length === 0) return found.position;
-      return found?.roundsOnly ? "review-rounds" : undefined;
+      return found?.canWait ? "can-wait" : undefined;
     },
 
     /** What changed since the cursor, read without waiting. With nothing new
