@@ -92,11 +92,13 @@ export class InboxSettlement {
   update(state: LiveState, item: ViewerInboxItem | undefined): void {
     const press = pressOf(item);
     const on = (wanted: Press) => (press === wanted ? item : undefined);
-    const publish = on("Publish")?.workId;
+    const publication = on("Publish");
+    const publish = publication?.workId;
     this.#publication.update(
       state,
       { section: "inbox", ...(publish ? { workId: publish } : {}) },
       publish,
+      publication?.occurrenceId ?? publication?.inboxId,
     );
     const retry = on("Retry");
     const asked = retry ?? on("Release");

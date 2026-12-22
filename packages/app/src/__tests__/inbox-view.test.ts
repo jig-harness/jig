@@ -321,7 +321,7 @@ test("an answer with no reply from GitHub is not called answered", async () => {
   view.dispose();
 });
 
-test("a question reads as the Markdown it is", async () => {
+test("a question displays its title and reason as plain text", async () => {
   const { decision } = question;
   if (!decision) throw new Error("No decision");
   const { call } = decision.framing;
@@ -334,7 +334,7 @@ test("a question reads as the Markdown it is", async () => {
       alreadyDone: "**Both** drafts",
       call: {
         ...call,
-        question: "Keep `draft.md`?",
+        question: "Keep `draft.md`\u202e?",
         why: "- one\n- two",
         options: [
           { ...yes, summary: "Adds `a.md`", pay: ["*Slow*"] },
@@ -343,9 +343,14 @@ test("a question reads as the Markdown it is", async () => {
       },
     }),
   ]);
-  expect(said(view.root, ".record-title code")).toEqual(["draft.md"]);
-  expect(said(view.detail, "h2 code")).toEqual(["draft.md"]);
-  expect(said(view.detail, ".inbox-question li")).toEqual(["one", "two"]);
+  expect(said(view.root, ".record-title")).toContain(
+    "Keep `draft.md`‹U+202E›?",
+  );
+  expect(said(view.detail, "h2")).toEqual(["Keep `draft.md`‹U+202E›?"]);
+  expect(said(view.detail, ".inbox-question li")).toEqual([]);
+  expect(view.detail.querySelector(".inbox-question")?.textContent).toContain(
+    "- one\n- two",
+  );
   expect(said(view.detail, ".inbox-evidence :is(code, strong)")).toEqual([
     "main",
     "Both",

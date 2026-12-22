@@ -32,7 +32,7 @@ import {
 import { nextOf, titleOf, whyOf } from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { answerRepo, type PersonalWrites } from "./personal-write.ts";
-import { prose, proseLine } from "./prose.ts";
+import { prose, revealProse } from "./prose.ts";
 import { relayHref } from "./routes.ts";
 import { SendPanel } from "./send-panel.ts";
 import { stable } from "./stable.ts";
@@ -517,7 +517,7 @@ export class InboxView {
       ];
     const title = titleOf(item);
     const isDecision = item.category === "needs-decision";
-    const heading = h("h2", "", ...proseLine(title));
+    const heading = h("h2", "", revealProse(title));
     const why = whyOf(item);
     const texts = isDecision ? [why, item.summary] : [why];
     return [
@@ -530,7 +530,9 @@ export class InboxView {
             "inbox-question",
             heading,
             ...texts.flatMap((text) =>
-              text && text !== title ? [prose(text, "muted")] : [],
+              text && text !== title
+                ? [h("p", "muted inbox-why", revealProse(text))]
+                : [],
             ),
           )
         : h("div", "inbox-ask", heading, h("p", "muted inbox-why", why)),

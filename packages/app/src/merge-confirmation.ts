@@ -1,5 +1,6 @@
 import type { MergeControl, MergeWishRequest } from "@jig/protocol/contract";
 import { h } from "./dom.ts";
+import { revealProse } from "./prose.ts";
 import { randomHex } from "./protocol.ts";
 
 export type Confirmation = MergeControl & {
@@ -86,7 +87,7 @@ export function evidence(item: Confirmation): HTMLElement[] {
       ? item.protectedPaths.paths
       : [];
   return [
-    h("strong", "", item.title),
+    h("strong", "", revealProse(item.title)),
     h(
       "p",
       "",
@@ -109,7 +110,11 @@ export function evidence(item: Confirmation): HTMLElement[] {
           h(
             "li",
             "",
-            h("code", "", previousPath ? `${previousPath} → ${path}` : path),
+            h(
+              "code",
+              "",
+              revealProse(previousPath ? `${previousPath} → ${path}` : path),
+            ),
           ),
         ),
       ),
@@ -126,7 +131,7 @@ export function evidence(item: Confirmation): HTMLElement[] {
               h(
                 "li",
                 "",
-                `${name} · ${status}${required ? " · required" : ""}`,
+                `${revealProse(name)} · ${status}${required ? " · required" : ""}`,
               ),
             ),
           )
@@ -135,7 +140,13 @@ export function evidence(item: Confirmation): HTMLElement[] {
     ...(paths.length
       ? [
           h("h3", "", "Protected files"),
-          h("ul", "", ...paths.map((path) => h("li", "", h("code", "", path)))),
+          h(
+            "ul",
+            "",
+            ...paths.map((path) =>
+              h("li", "", h("code", "", revealProse(path))),
+            ),
+          ),
         ]
       : []),
   ];

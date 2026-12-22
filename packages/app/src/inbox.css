@@ -13,12 +13,19 @@
   line-height: 1.55;
 }
 
+.inbox-question,
+.inbox-reported,
+.inbox-record,
+.inbox-ask,
+.inbox-row .record-title,
 .inbox-publication-commit,
 .inbox-publication-patch {
   overflow-wrap: anywhere;
 }
 
-.inbox-publication-patch {
+.inbox-publication-patch,
+.inbox-reported,
+.inbox-why {
   white-space: pre-wrap;
 }
 

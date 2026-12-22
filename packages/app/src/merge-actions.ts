@@ -195,6 +195,7 @@ export class MergeActions {
     this.root.setAttribute("aria-live", "polite");
     this.dialog.setAttribute("aria-label", "Confirm merge");
     this.dialog.addEventListener("close", () => {
+      if (this.dialog.open) return;
       this.#confirmed = undefined;
       this.root.querySelector<HTMLElement>("[data-merge-status]")?.focus();
     });

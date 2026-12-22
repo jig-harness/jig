@@ -70,7 +70,9 @@ export function stageOf({ category }: ViewerInboxItem): Stage {
 function nameOf(item: ViewerInboxItem, between: string): string {
   const ref = refOf(item);
   const label = labelOf(item);
-  return !ref || words(ref) === label ? label : `${ref}${between}${label}`;
+  return !ref || words(ref) === label
+    ? label
+    : `${revealProse(ref)}${between}${label}`;
 }
 
 export function stageText(stage: Stage): HTMLElement {
@@ -92,7 +94,7 @@ export function entryRow(
   { opened, now }: { readonly opened: boolean; readonly now: number },
 ): HTMLElement {
   const title = link("", relayHref("inbox", item.inboxId), "record-title");
-  title.append(...proseLine(titleOf(item), { links: false }));
+  title.append(revealProse(titleOf(item)));
   title.dataset.focus = item.inboxId;
   if (opened) title.setAttribute("aria-current", "true");
   const ageSuffix =
@@ -145,7 +147,7 @@ export function reported(
   { row }: Origin,
 ): HTMLElement[] {
   return category === "budget-exhausted" && row?.reason
-    ? [h("div", "inbox-reported", prose(row.reason))]
+    ? [h("p", "inbox-reported", revealProse(row.reason))]
     : [];
 }
 
@@ -165,11 +167,11 @@ export function originOf(
             "inbox-record",
             icon("from", 16),
             ...recordLinks(row).map(({ text, url }) => {
-              const page = sourceLink(text, url);
+              const page = sourceLink(revealProse(text), url);
               page.dataset.focus = `origin ${text}`;
               return page;
             }),
-            row.title && h("strong", "", row.title),
+            row.title && h("strong", "", revealProse(row.title)),
           ),
         ]
       : []),
@@ -267,7 +269,12 @@ export function receipt(
       h("span", "", "Recorded by the Hub · ", timestamp(atMs)),
     ),
     row?.reason
-      ? h("div", "", h("p", "muted", "The Hub reports now"), prose(row.reason))
+      ? h(
+          "div",
+          "",
+          h("p", "muted", "The Hub reports now"),
+          h("p", "inbox-reported", revealProse(row.reason)),
+        )
       : h(
           "p",
           "muted",

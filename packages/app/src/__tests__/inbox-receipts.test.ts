@@ -354,6 +354,9 @@ test("Retry and Merge end in receipts too, the newest first", async () => {
     await until(() => !!view.root.textContent?.includes("Recent outcomes · 1"));
     set([ready], pull, {}, ready.inboxId);
     await press("Merge");
+    // A close notification from a previously canceled dialog can arrive
+    // after the person opens it again.
+    view.detail.querySelector("dialog")?.dispatchEvent(new Event("close"));
     const answer = holdReply();
     const confirm = view.detail.querySelector<HTMLButtonElement>(
       "[data-confirm-merge]",
@@ -373,5 +376,59 @@ test("Retry and Merge end in receipts too, the newest first", async () => {
   } finally {
     if (original) Object.defineProperty(globalThis, "localStorage", original);
     else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
+
+test("Retry confirmation closes if the evidence revision changes", async () => {
+  const spent: ViewerInboxItem = {
+    ...publication,
+    category: "budget-exhausted",
+    inboxId: "exhausted:abc",
+  };
+  const { view, set, press, asked } = await inbox(
+    ["work.read", "work.operate"],
+    spent,
+  );
+  try {
+    await press("Retry");
+    const confirm = view.detail.querySelector<HTMLButtonElement>(
+      ".quick-actions .primary",
+    );
+    expect(confirm).not.toBeNull();
+    set([spent], { ...row, evidenceRevision: 2 });
+    expect(view.detail.querySelector(".quick-actions .primary")).toBeNull();
+    confirm?.click();
+    expect(asked).toEqual([]);
+    await press("Retry");
+    await press("Retry it");
+    expect(asked).toEqual(["work.retry"]);
+  } finally {
+    view.dispose();
+  }
+});
+
+test("late approval receipt belongs to the old card", async () => {
+  const { view, set, press, asked, holdReply } = await inbox([
+    "work.read",
+    "work.operate",
+  ]);
+  try {
+    const reply = holdReply();
+    await press("Publish");
+    await until(() => asked.includes("work.publication.decide"));
+    const next = {
+      ...publication,
+      inboxId: "publication:another",
+      occurrenceId: "publication:another",
+      summary: "Draft pull request waits for approval: #22 · Different result",
+    };
+    set([next], row, {}, next.inboxId);
+    reply();
+    await Promise.resolve();
+    await Promise.resolve();
+    set([], row, {}, "publication:another");
+    expect(view.detail.textContent).not.toContain("Decision receipt");
+  } finally {
+    view.dispose();
   }
 });

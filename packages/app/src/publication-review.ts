@@ -6,6 +6,7 @@ import type {
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import { button, h, timestamp } from "./dom.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { revealProse } from "./prose.ts";
 import type { Route } from "./routes.ts";
 import {
   diagnostic,
@@ -126,7 +127,12 @@ export class PublicationReview {
     this.#recorded = recorded;
   }
 
-  update(state: LiveState, route: Route, workId: string | undefined): void {
+  update(
+    state: LiveState,
+    route: Route,
+    workId: string | undefined,
+    inboxOccurrence?: string,
+  ): void {
     const { authority } = state;
     const available =
       (route.section === "work" || route.section === "inbox") &&
@@ -136,7 +142,9 @@ export class PublicationReview {
       authority?.principalKind === "human" &&
       authority.capabilities.includes("work.operate") &&
       authority.capabilities.includes("work.read");
-    const key = available ? JSON.stringify([state.scopeEpoch, workId]) : "";
+    const key = available
+      ? JSON.stringify([state.scopeEpoch, workId, inboxOccurrence])
+      : "";
     if (key === this.#key) return;
     this.dispose();
     this.#key = key;
@@ -308,12 +316,18 @@ export class PublicationReview {
               "Commit ",
               h("code", "inbox-publication-commit", preview.commit),
             ),
-            h(
-              "details",
-              "",
-              h("summary", "", "View patch"),
-              h("pre", "inbox-publication-patch", preview.diff),
-            ),
+            status.canApprove && preview.diff
+              ? h(
+                  "details",
+                  "",
+                  h("summary", "", "View patch"),
+                  h(
+                    "pre",
+                    "inbox-publication-patch",
+                    revealProse(preview.diff),
+                  ),
+                )
+              : undefined,
             ...changedFiles(preview),
           ]
         : []),

@@ -221,6 +221,7 @@ export class HubActions {
       this.#quickReason.value = "";
       this.#asking = undefined;
     }
+    this.#refreshConfirmation(row, settles);
     const asked = row && this.#intents.get(row.workId);
     if (asked && asked.state !== "sending" && isShown(asked, row))
       this.#intents.delete(row.workId);
@@ -239,6 +240,16 @@ export class HubActions {
       this.#follow();
     this.#version = state.dataVersion;
     this.#paint();
+  }
+
+  #refreshConfirmation(
+    row: ViewerRowUpdate | undefined,
+    settles: Settles | undefined,
+  ): void {
+    if (settles && row?.evidenceRevision !== this.#row?.evidenceRevision) {
+      this.#asking = undefined;
+      this.#quickReason.value = "";
+    }
   }
 
   get busy(): boolean {
@@ -325,6 +336,7 @@ export class HubActions {
     this.#task.run(async (signal) => {
       try {
         const reply = await intent.send(signal);
+        if (signal.aborted) return;
         intent.requestId = reply.requestId;
         intent.state = reply.state;
         this.#recorded?.(intent.workId, intent.verb);
@@ -393,7 +405,11 @@ export class HubActions {
     const issueRetry = settles?.inboxId.startsWith("exhausted:");
     if (this.#asking && !verbs.includes(this.#asking)) this.#asking = undefined;
     const asking = this.#asking;
-    const key = JSON.stringify([verbs, asking, ready, issueRetry]);
+    const revision = settles && this.#row?.evidenceRevision;
+    const key = JSON.stringify([verbs, asking, ready, issueRetry, revision]);
+    const moved = () =>
+      settles?.inboxId !== this.#settles?.inboxId ||
+      (settles && revision !== this.#row?.evidenceRevision);
     if (key === this.#quickKey) return;
     this.#quickKey = key;
     this.#quick.hidden = verbs.length === 0;
@@ -416,6 +432,7 @@ export class HubActions {
             verb === "retry" && issueRetry ? "Retry" : quick[verb].open,
             "button",
             () => {
+              if (moved()) return;
               turn(verb);
               // The question's way out, so a second press sends nothing.
               this.#quick.querySelector<HTMLElement>("button.subtle")?.focus();
@@ -436,7 +453,7 @@ export class HubActions {
       ),
       h("label", "facet-field", "Reason", this.#quickReason),
       act(quick[asking].send, "button primary", () => {
-        if (settles?.inboxId !== this.#settles?.inboxId) return;
+        if (moved()) return;
         const reason = this.#quickReason.value.trim() || NO_REASON;
         this.#asking = undefined;
         this.#ask(asking, reason, "attempt");
