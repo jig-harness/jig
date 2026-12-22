@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runShell, timeoutSec } from "./bounded-shell.ts";
+import { expectSpawnExit } from "./test-helpers/expect-spawn-exit.ts";
 
 const cwd = tmpdir();
 
@@ -94,20 +95,35 @@ test("output past what is kept is reported as truncated", async () => {
   expect(short.stderrTruncated).toBe(false);
 });
 
-// Windows runs the command inside the child, which keeps its output.
-test.skipIf(process.platform === "win32")(
-  "the child holds a command's output no longer than it takes to pass it on",
-  () => {
-    const peak = (command: string) =>
-      Bun.spawnSync(
-        [process.execPath, join(import.meta.dir, "bounded-shell.ts"), command],
-        { cwd, stdout: "ignore", stderr: "ignore" },
-      ).resourceUsage.maxRSS;
-    // Compared with a command that prints nothing, so the unit cancels out.
-    expect(peak("yes | head -c 200000000")).toBeLessThan(3 * peak("true"));
-  },
-  60_000,
-);
+test("the child holds a command's output no longer than it takes to pass it on", () => {
+  const peak = (command: string, stream: "stdout" | "stderr" = "stdout") => {
+    const result = Bun.spawnSync(
+      [process.execPath, join(import.meta.dir, "bounded-shell.ts"), command],
+      {
+        cwd,
+        stdout: stream === "stdout" ? "ignore" : "pipe",
+        stderr: stream === "stderr" ? "ignore" : "pipe",
+      },
+    );
+    expectSpawnExit(
+      {
+        exitCode: result.exitCode,
+        stdout: result.stdout ?? null,
+        stderr: result.stderr ?? null,
+      },
+      0,
+    );
+    return result.resourceUsage.maxRSS;
+  };
+  const emit = (fd: 1 | 2) =>
+    bun(
+      `const fs = require('node:fs'); const chunk = Buffer.alloc(65536, 120); for (let i = 0; i < 3200; i++) fs.writeSync(${fd}, chunk)`,
+    );
+  // Compared with a command that prints nothing, so the unit cancels out.
+  const baseline = peak(bun(""));
+  expect(peak(emit(1), "stdout")).toBeLessThan(3 * baseline);
+  expect(peak(emit(2), "stderr")).toBeLessThan(3 * baseline);
+}, 60_000);
 
 test("the deadline comes from the environment and refuses nonsense", () => {
   expect(timeoutSec({})).toBe(1800);

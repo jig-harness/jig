@@ -10,10 +10,10 @@
  * `spawnRooted` also owns the deadline, which it validates before it spawns
  * the tree, and `readWithin` says whether a stream was read to its end.
  * A command that cannot be parsed exits `CANNOT_PARSE` with
- * `CANNOT_PARSE_MARK` on stderr. On POSIX the child runs the command
+ * `CANNOT_PARSE_MARK` on stderr. On every platform the child runs the command
  * through `bun exec`, which streams its output rather than keeping it, so no
- * process holds more of it than the caller keeps; on Windows the child runs
- * it in-process and keeps all of it.
+ * process holds more of it than the caller keeps while `spawnRooted` stays the
+ * process-tree root.
  */
 import { $ } from "bun";
 import { cli } from "./cli.ts";
@@ -62,8 +62,6 @@ export interface ShellResult {
   /** The shell could not parse the command, so it never started. */
   cannotParse: boolean;
 }
-
-const POSIX = process.platform !== "win32";
 
 /** A stream read to its end, or to the bound after its command ended: its last `KEEP_BYTES`. */
 export interface Drained {
@@ -169,16 +167,13 @@ async function main(command: string): Promise<number> {
   let code: number;
   try {
     // Building the shell promise parses the command without running it.
-    const shell = $`${{ raw: command }}`.nothrow();
-    // Bun's shell API keeps all of a command's output in memory until it
-    // ends; `bun exec` runs the same shell and streams the output instead.
-    // On Windows the descendants of the exited `bun exec` would escape
-    // `taskkill /T`, so the command runs in this process there.
-    code = POSIX
-      ? await Bun.spawn([process.execPath, "exec", command], {
-          stdio: ["ignore", "inherit", "inherit"],
-        }).exited
-      : (await shell).exitCode;
+    void $`${{ raw: command }}`.nothrow();
+    // Bun's `$` API keeps all of a command's output in memory until it ends;
+    // `bun exec` runs the same shell and streams stdout and stderr instead
+    // while `spawnRooted` (`lib/tree-root.ts`) stays the process-tree root.
+    code = await Bun.spawn([process.execPath, "exec", command], {
+      stdio: ["ignore", "inherit", "inherit"],
+    }).exited;
   } catch (error) {
     console.error(
       `${CANNOT_PARSE_MARK}${error instanceof Error ? error.message : String(error)}`,

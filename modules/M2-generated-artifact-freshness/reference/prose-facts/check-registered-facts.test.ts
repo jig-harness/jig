@@ -323,6 +323,8 @@ test("a code span stays within its block", () => {
     "a `b\n***\n7 guides total `\n",
     "a `b\n| 7 guides total ` |\n| --- |\n",
     "| a |\n| --- |\n| `b |\n| 7 guides total ` |\n",
+    "| a |\n| --- |\n| `b |\n- 7 guides total `\n",
+    "- # `Heading\n  7 guides total `\n",
     "- a `b\n- 7 guides total `\n",
     "a `b\n1. 7 guides total `\n",
     "- a `b\n2. 7 guides total `\n",
@@ -338,6 +340,10 @@ test("a code span stays within its block", () => {
   }
   const within = [
     "- a `b\n  7 guides total `\n",
+    "- a `b\n  2. 7 guides total `\n",
+    "| a |\n| --- |\n| b |\n- `7 guides\n  total`\n",
+    "a `b\n| 7 guides total ` |\n| --- | --- |\n",
+    "a `b\n| 7 guides total ` | c |\n| --- |\n",
     "> a `b\n> 7 guides total `\n",
     "> a `b\n7 guides total `\n",
     "Example: `sample\n2. 7 guides total\nend`\n",
