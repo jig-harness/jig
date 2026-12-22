@@ -32,6 +32,7 @@ import { reserveListeners } from "./ports.ts";
 import { provisionHub } from "./provision.ts";
 import { connectRecovery } from "./recovery.ts";
 import { armShutdownDeadline, listenerDrainMs } from "./shutdown.ts";
+import { connectPriorities } from "./priorities-command.ts";
 import { createTakeOver } from "./take-over.ts";
 import { connectSources } from "./sources.ts";
 import { mergeRepositories } from "./sources-config.ts";
@@ -273,6 +274,7 @@ async function serve(
     now: clock.wallMs,
   };
   const inTurn = takeTurns();
+  const priorities = connectPriorities(authority, clock, issueSource);
   const feed = feedReads({
     ...views,
     budgetHealth,
@@ -393,6 +395,7 @@ async function serve(
         source: issueSource,
       }),
       takeOver,
+      priorities: priorities.command,
     },
     () =>
       logger.log({
@@ -413,7 +416,10 @@ async function serve(
     onDefect: () =>
       logger.log({ level: "error", event: "hub.defect", fields: { phase } }),
   });
-  await using _pickups = startPickups(offering("pickups"));
+  await using _pickups = startPickups({
+    ...offering("pickups"),
+    priorities: priorities.order,
+  });
   await using _adoptions = startAdoptions({
     storage: authority,
     clock,

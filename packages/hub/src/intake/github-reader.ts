@@ -36,6 +36,11 @@ import {
   locateHoldLabels,
   readBase,
 } from "./github-base.ts";
+import {
+  createPrioritiesCache,
+  type KeepPriorities,
+  prioritiesRef,
+} from "./github-priorities-record.ts";
 import { authorOf, readEarlierLine } from "./github-earlier-line.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
 import { readRepositoryIcon } from "./github-repo-icon.ts";
@@ -227,6 +232,7 @@ interface Session {
     labels: readonly string[] | null,
     observedAtMs: number,
   ) => void;
+  readonly keepPriorities: KeepPriorities;
   /** Whether another line may have opened this pull request. */
   readonly isTakenOver: (number: number) => boolean;
   readonly comparisons: Map<string, ChangedFiles>;
@@ -735,7 +741,7 @@ async function listItems(
 }
 
 async function listOpenIssues(
-  { pages, repository, rememberHoldLabels }: Session,
+  { pages, repository, rememberHoldLabels, keepPriorities }: Session,
   cursor: string | null,
   onBase?: (base: ManagedBase) => void,
 ): Promise<ReadOutcome<ListedIssues>> {
@@ -746,13 +752,14 @@ async function listOpenIssues(
       ...address(repository),
       cursor,
       policy: issuePolicyRef(repository),
+      priorities: prioritiesRef(repository.baseBranch),
       ref: `refs/heads/${repository.baseBranch ?? "HEAD"}`,
     },
   });
   if (!answer.ok) return answer;
   const enclosing = visible(answer.value, repository);
   if (!enclosing) return unread("not-visible");
-  const errors = answerErrors(answer.value);
+  const errors = keepPriorities(enclosing, answerErrors(answer.value), pages);
   const holdLabels = locateHoldLabels(enclosing, errors);
   const observedAtMs = pages.startedAtMs;
   const base = baseAt(enclosing, repository.baseBranch);
@@ -855,6 +862,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     rememberHoldLabels(labels: readonly string[] | null, observedAtMs: number) {
       holdCache.remember(repository.repositoryId, labels, observedAtMs);
     },
+    keepPriorities: priorities.keep(baseKey(repository)),
     isTakenOver: (number: number) =>
       isTakenOver(repository.repositoryId, number),
     comparisons,
@@ -867,6 +875,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const rememberBase = (repository: GithubRepository, value: ManagedBase) => {
     lastBase.set(baseKey(repository), value);
   };
+  const priorities = createPrioritiesCache();
 
   return {
     async followupThreads(repositoryId, number, mergeSha, signal) {
@@ -967,6 +976,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       return answer;
     },
     knownBase: (repository) => lastBase.get(baseKey(repository)),
+    knownPriorities: (repository) => priorities.get(baseKey(repository)),
     holdLabels: holdCache.get,
     holdLabelsObservedAtMs: holdCache.observedAtMs,
     async repoIcon(repositoryId, signal) {

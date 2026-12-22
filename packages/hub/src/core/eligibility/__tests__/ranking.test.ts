@@ -7,7 +7,7 @@ import {
   rankItems,
   weightedWalk,
 } from "../ranking.ts";
-import type { RankingPolicy, WeightedLane } from "../types.ts";
+import type { RankingPolicy, WeekCharge, WeightedLane } from "../types.ts";
 
 function candidate(
   id: string,
@@ -193,7 +193,10 @@ describe("priority lane ranking", () => {
   });
 
   test("weightedWalk accounts for multi-member batch charges", () => {
-    const queues = new Map<WeightedLane, Array<{ id: string; count: number }>>([
+    const queues = new Map<
+      WeightedLane,
+      Array<{ id: string; count: number; objectiveId?: string }>
+    >([
       [
         "core",
         [
@@ -233,6 +236,43 @@ describe("priority lane ranking", () => {
     });
   });
 
+  test("weightedWalk gives each objective its share, whichever repository its work is in", () => {
+    const core = (id: string, objectiveId: string) => ({ id, objectiveId });
+    // The repositories took turns, but the objectives have 75 and 25 per cent.
+    const queues = new Map([
+      [
+        "core" as const,
+        [
+          core("a1", "a"),
+          core("b1", "b"),
+          core("a2", "a"),
+          core("b2", "b"),
+          core("a3", "a"),
+          core("a4", "a"),
+        ],
+      ],
+    ]);
+    const objectives = [
+      { id: "a", lane: "core" as const, share: 0.75 },
+      { id: "b", lane: "core" as const, share: 0.25 },
+    ];
+    const walk = (charges: WeekCharge[]) =>
+      weightedWalk(
+        queues,
+        policy({ objectives, week: { d0: 0, charges } }),
+      ).map(({ id }) => id);
+    expect(walk([])).toEqual(["a1", "a2", "b1", "a3", "a4", "b2"]);
+    // What started before in this week counts too.
+    const started = {
+      claimId: "c",
+      lane: "core" as const,
+      objective: "a",
+      peripheralShare: 0.1,
+      atMs: 0,
+    };
+    expect(walk([started, started, started])[0]).toBe("b1");
+  });
+
   test("clamps negative and non-finite lane weights to 0 (paused)", () => {
     const shares = laneShares({
       core: 50,
@@ -266,6 +306,14 @@ describe("priority lane ranking", () => {
     expect(ranked.pausedLanes.has("peripheral")).toBe(true);
   });
 
+  test("compareIds puts the older of two keys first", () => {
+    expect(["KEY-100", "KEY-9", "KEY-20"].sort(compareIds)).toEqual([
+      "KEY-9",
+      "KEY-20",
+      "KEY-100",
+    ]);
+  });
+
   test("compareIds defines a strict total order across mixed numeric and non-numeric IDs", () => {
     const ids = ["10a", "2", "10", "01", "1", "a2"];
     // Verify antisymmetry and transitivity across every triple.
@@ -289,5 +337,40 @@ describe("priority lane ranking", () => {
       "10a",
       "a2",
     ]);
+  });
+});
+
+describe("work in no objective that an owner holds", () => {
+  test("only what carries a named label and the priority starts, and the reason names the way past", () => {
+    const result = rankItems(
+      [
+        candidate("1", {
+          lane: "unallocated",
+          priority: 2,
+          labels: ["safety"],
+        }),
+        candidate("2", {
+          lane: "unallocated",
+          priority: 3,
+          labels: ["safety"],
+        }),
+        candidate("3", { lane: "unallocated", priority: 1, labels: ["docs"] }),
+        candidate("4", { lane: "unallocated", labels: ["safety"] }),
+        candidate("5", { lane: "core", priority: 4 }),
+      ],
+      policy({ unallocatedPolicy: { labels: ["safety"], priority: 2 } }),
+    );
+    expect(result.ordered.map((r) => r.workId)).toEqual([
+      "acme/app#5",
+      "acme/app#1",
+    ]);
+    expect(result.withheld.map((w) => w.workId)).toEqual([
+      "acme/app#2",
+      "acme/app#3",
+      "acme/app#4",
+    ]);
+    expect(result.withheld[0]?.detail).toBe(
+      "unallocated work starts here only with a label of safety and priority High or higher; a dispatch of the issue still starts it",
+    );
   });
 });

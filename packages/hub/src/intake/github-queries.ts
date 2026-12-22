@@ -7,6 +7,7 @@ import {
   pullQuery,
   pullReadinessQuery,
 } from "@jig/protocol/merge-readiness";
+import { PRIORITIES_RECORD } from "./github-priorities-record.ts";
 import { ISSUE_FIELD_VALUES, PRIORITY_POLICY } from "./github-priority.ts";
 
 /** The branch and the text say which Hub opened the pull request. */
@@ -71,14 +72,16 @@ export const COMMIT_QUERY = `query JigCommit($owner: String!, $name: String!, $s
   }
 }`;
 
-/** The commit a new branch starts from, along with `.config/jig.yaml`. */
-export const BASE_QUERY = `query JigBase($owner: String!, $name: String!, $ref: String!, $policy: String!) {
+/** The commit a new branch starts from, along with `.config/jig.yaml` and
+ * the priorities record. */
+export const BASE_QUERY = `query JigBase($owner: String!, $name: String!, $ref: String!, $policy: String!, $priorities: String!) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
     owner { ... on User { databaseId } ... on Organization { databaseId } }
     defaultBranchRef { name target { oid } }
     ref(qualifiedName: $ref) { target { oid } }
     ${PRIORITY_POLICY}
+    ${PRIORITIES_RECORD}
   }
 }`;
 
@@ -108,13 +111,14 @@ export const ISSUES_QUERY = listQuery(
 );
 /** The open issues only, with the newest change first, and the base commit
  * so direct dispatch needs no extra read when the hourly budget is spent. */
-export const OPEN_ISSUES_QUERY = `query JigOpenIssues($owner: String!, $name: String!, $cursor: String, $ref: String!, $policy: String!) {
+export const OPEN_ISSUES_QUERY = `query JigOpenIssues($owner: String!, $name: String!, $cursor: String, $ref: String!, $policy: String!, $priorities: String!) {
   repository(owner: $owner, name: $name) {
     databaseId
     owner { ... on User { databaseId } ... on Organization { databaseId } }
     defaultBranchRef { name target { oid } }
     ref(qualifiedName: $ref) { target { oid } }
     ${PRIORITY_POLICY}
+    ${PRIORITIES_RECORD}
     issues(first: 100, after: $cursor, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
         number updatedAt

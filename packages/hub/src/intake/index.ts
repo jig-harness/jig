@@ -91,3 +91,4 @@ export {
   type ScanStorage,
 } from "./inventory-scan.ts";
 export type { HubMark } from "./github-hub-mark.ts";
+export type { PrioritiesFile } from "./github-priorities-record.ts";
