@@ -226,7 +226,17 @@ describe("ADR-0037 stored state and contract compatibility", () => {
     ).toBe("round-branch-foreign");
     expect(
       publicationRefusalCode(
+        "The round's branch is not one that a host of Jig made. Branch main.",
+      ),
+    ).toBe("round-branch-foreign");
+    expect(
+      publicationRefusalCode(
         "This host's git command failed while preparing publication.",
+      ),
+    ).toBe("git-command-failed");
+    expect(
+      publicationRefusalCode(
+        "This host's git command failed while preparing publication. exit 128",
       ),
     ).toBe("git-command-failed");
     expect(
@@ -236,12 +246,12 @@ describe("ADR-0037 stored state and contract compatibility", () => {
     ).toBe("record-damaged");
     expect(
       publicationRefusalCode(
-        "This host has no Linear token configured for the issue's organization.",
+        "This host has no Linear token configured for the issue's organization. org-1",
       ),
     ).toBe("linear-token-missing");
     expect(
       publicationRefusalCode(
-        "This host does not serve the issue's Linear team.",
+        "This host does not serve the issue's Linear team. team-1",
       ),
     ).toBe("linear-team-unserved");
   });

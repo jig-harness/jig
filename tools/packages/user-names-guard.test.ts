@@ -6,23 +6,52 @@ import { parseSync } from "oxc-parser";
 const REPO_ROOT = resolve(import.meta.dir, "../..");
 const APP_SRC = join(REPO_ROOT, "packages/app/src");
 
-/** Server, front, protocol, and dispatcher files whose strings reach dashboard screens,
- * push notifications, browser error pages, or chat replies. */
+/** Directories discovered recursively so new dashboard, push, chat, viewer,
+ * rollout, and front files are automatically guarded. */
+const SCANNED_DIRS = [
+  "packages/app/src",
+  "packages/hub/src/push",
+  "packages/hub/src/core/chat",
+  "packages/hub/src/adapters/viewer",
+  "packages/hub/src/rollout",
+  "packages/front/src",
+] as const;
+
+/** Additional user-facing text producers outside the recursive directories. */
 const EXTRA_USER_TEXT_FILES = [
-  "packages/hub/src/push/events.ts",
-  "packages/hub/src/adapters/viewer/attempt-facts.ts",
-  "packages/hub/src/adapters/viewer/work-rows.ts",
-  "packages/hub/src/adapters/viewer/merge-facts.ts",
-  "packages/hub/src/adapters/viewer/host-capacity.ts",
-  "packages/hub/src/rollout/status.ts",
   "packages/hub/src/program/priorities-overview.ts",
   "packages/hub/src/core/viewer/shown-target.ts",
-  "packages/hub/src/core/chat/bridge.ts",
-  "packages/hub/src/core/chat/bridge-validate.ts",
-  "packages/front/src/front.ts",
   "packages/protocol/src/publication-preview.ts",
   "packages/dispatcher/src/host/runner-choice.ts",
 ] as const;
+
+/** Non-user-facing files inside `SCANNED_DIRS`, excluded with reasons so new
+ * files are scanned by default. */
+const SKIPPED_NON_USER_FILES: Readonly<Record<string, string>> = {
+  "packages/front/src/certificate.ts":
+    "CLI startup and TLS logs for jig-front.",
+  "packages/front/src/config.ts": "Operator config-file validation errors.",
+  "packages/front/src/github-sign-in.ts": "Internal jig-front HTTP User-Agent.",
+  "packages/front/src/main.ts": "CLI usage and stderr prefix for jig-front.",
+  "packages/front/src/tailscale.ts": "Operator stderr log for Tailscale.",
+  "packages/hub/src/adapters/viewer/cursor.ts":
+    "Internal wire error reason (not displayed in dashboard UI).",
+  "packages/hub/src/adapters/viewer/recovered-directory.ts":
+    "Internal wire error reasons (not displayed in dashboard UI).",
+  "packages/hub/src/adapters/viewer/recovered-feed.ts":
+    "Internal wire error reasons (not displayed in dashboard UI).",
+  "packages/hub/src/adapters/viewer/recovered-work-list.ts":
+    "Internal wire error reasons (not displayed in dashboard UI).",
+  "packages/hub/src/adapters/viewer/recovered-work-store.ts":
+    "Internal wire error reasons (not displayed in dashboard UI).",
+  "packages/hub/src/adapters/viewer/work-snapshot.ts":
+    "Internal wire error reasons (not displayed in dashboard UI).",
+  "packages/hub/src/core/chat/notify-types.ts":
+    "Internal retirement metadata (never rendered to users).",
+  "packages/hub/src/push/transport.ts": "Internal HTTP User-Agent (jig-hub).",
+  "packages/hub/src/rollout/host-handlers.ts":
+    "Machine-to-hub wire protocol handlers (not viewer UI).",
+};
 
 const BANNED_WORD =
   /\b(relay|hub|hosts?|dispatchers?|runners?|front|stations?|lines?|harness)\b/i;
@@ -188,9 +217,14 @@ function scanTextLines(rel: string, text: string, out: Finding[]): void {
 describe("ADR-0037 user-facing names guard", () => {
   test("dashboard, notification, and user-facing strings avoid banned internal names", () => {
     const files = [
-      ...walkAppSource(APP_SRC),
+      ...SCANNED_DIRS.flatMap((dir) => walkAppSource(join(REPO_ROOT, dir))),
       ...EXTRA_USER_TEXT_FILES.map((rel) => join(REPO_ROOT, rel)),
-    ].sort();
+    ]
+      .filter(
+        (file) =>
+          !Object.hasOwn(SKIPPED_NON_USER_FILES, relative(REPO_ROOT, file)),
+      )
+      .sort();
     const findings: Finding[] = [];
     for (const file of files) {
       const rel = relative(REPO_ROOT, file);

@@ -150,46 +150,46 @@ const LEGACY_REFUSAL_PATTERNS: readonly (readonly [
   ["repo-unconfigured", /^This host's publisher settings do not name /],
   [
     "round-branch-foreign",
-    /^The round's branch is not one that a host of Jig made$/,
+    /^The round's branch is not one that a host of Jig made(?:\.(?: .*)?|$)/,
   ],
   [
     "hub-unadmitted",
-    /^(?:The hub does not admit it:|The Hub did not admit a publication write)/,
+    /^(?:The hub does not admit it:|The Hub did not admit a publication write(?:\.(?: .*)?|$))/,
   ],
   ["write-refused", / was refused:/],
   ["write-failed", / did not succeed$/],
   ["forge-repo-mismatch", /^GitHub answers for another repository than /],
   [
     "git-command-failed",
-    /^This host's git (?:could not \S+ \(exit code -?\d+\)|command failed while preparing publication)$/,
+    /^This host's git (?:could not \S+ \(exit code -?\d+\)|command failed while preparing publication(?:\.(?: .*)?|$))/,
   ],
   [
     "git-attributes-failed",
-    /^This host's git could not read the attributes of the files in conflict$/,
+    /^This host's git could not read the attributes of the files in conflict(?:\.(?: .*)?|$)/,
   ],
   [
     "git-conflict-markers-failed",
-    /^This host's git could not look for conflict markers$/,
+    /^This host's git could not look for conflict markers(?:\.(?: .*)?|$)/,
   ],
   [
     "git-merge-failed",
-    /^This host's git could not merge the base branch itself$/,
+    /^This host's git could not merge the base branch itself(?:\.(?: .*)?|$)/,
   ],
   [
     "record-damaged",
-    /^This host's (?:local publication record is damaged|record of the publication is damaged at )/,
+    /^This host's (?:local publication record is damaged(?:\.(?: .*)?|$)|record of the publication is damaged at )/,
   ],
   [
     "record-missing",
-    /^This host's (?:local publication record is missing|record of the publication is missing at )/,
+    /^This host's (?:local publication record is missing(?:\.(?: .*)?|$)|record of the publication is missing at )/,
   ],
   [
     "linear-token-missing",
-    /^This host has no Linear token configured for (?:organization |the issue's organization$)/,
+    /^This host has no Linear token configured for (?:organization |the issue's organization(?:\.(?: .*)?|$))/,
   ],
   [
     "linear-team-unserved",
-    /^This host does not serve (?:Linear team |the issue's Linear team$)/,
+    /^This host does not serve (?:Linear team |the issue's Linear team(?:\.(?: .*)?|$))/,
   ],
   ["linear-team-mismatch", /^Linear team \S+ maps to .+, not /],
   [
