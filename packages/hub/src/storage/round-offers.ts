@@ -157,6 +157,19 @@ export function roundOfferOperations(
       });
     },
 
+    /** The stage of the next round of a pull request, when one is due. */
+    roundStage(workId: string): "review" | "repair" | undefined {
+      return readQuery(() => {
+        const decision = roundState(
+          read,
+          workId,
+          safeInteger(now(), "Hub clock"),
+        )?.decision;
+        if (decision?.kind !== "round") return undefined;
+        return decision.round.task === "review.respond" ? "review" : "repair";
+      });
+    },
+
     /** Offer the next round of a pull request, if there is one now. */
     offerRound(terms: RoundTerms) {
       const { workId, offerId, hostId, boot } = terms;

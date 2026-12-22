@@ -391,7 +391,11 @@ export type WaitReason =
       readonly cost: number;
       readonly patienceEndsAtMs: number | null;
     }
-  | { readonly code: "capacity-limit"; readonly scope: "repo" | "global" }
+  | {
+      readonly code: "capacity-limit";
+      readonly scope: "repo" | "global";
+      readonly stage?: "pickup" | "repair" | "followup" | "review";
+    }
   | { readonly code: "batched-with"; readonly leadWorkId: string };
 
 /** One eligible work offer produced by the evaluator. */

@@ -1655,10 +1655,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "381757d8875305c383370b8aebbd1ca4646e826901d0ba2ca408abf12d4aa577",
+      "specSha256": "296b2a5a3fa0c62436a1ea449c8e781662e9b8c1f29168789126fcf0b524d2d9",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "The dependency recovery model governs enrollment and incarnation checks for status reports. Account display fields are read-only metadata."
+      "unchangedReason": "The dependency recovery model checks enrollment and incarnation for status reports. Stage capacity guides offer selection, and account details are display metadata. The hub uses the same rules to authorize, replace and acknowledge status samples."
     },
     {
       "id": "OP-HOST-04",
@@ -1845,10 +1845,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "c33a2dc2bd3eca218fe4ec6aec93fd1bd2c14dd39b51564751a30547f9be65d5",
+      "specSha256": "2d4c624b48d87d05f6407fd2131f8af789937e38854034eda95e6bf1aa27926e",
       "disposition": "modeled",
       "rules": ["scheduling"],
-      "unchangedReason": "The scheduling model abstracts host eligibility as an input. Recording the reason and refining when a host is eligible leaves its evaluation generation and single-claim transitions intact."
+      "unchangedReason": "Stage room refines when a host can receive a stage again. The scheduling model abstracts host eligibility as an input, so its evaluation generation and single-claim transitions are unchanged."
     },
     {
       "id": "OP-ID-01",

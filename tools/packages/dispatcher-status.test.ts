@@ -2,9 +2,15 @@
 // and the form its results take for a Hub that is older than the host.
 import { describe, expect, test } from "bun:test";
 import type { HostConfig } from "../../packages/dispatcher/src/host/config.ts";
-import type { HostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
+import {
+  type HostHub,
+  hostHub,
+} from "../../packages/dispatcher/src/host/hub.ts";
 import { statusReport } from "../../packages/dispatcher/src/host/status.ts";
 import { hubResults } from "../../packages/dispatcher/src/publisher/results.ts";
+import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
+import { isHostStatusRequest } from "../../packages/protocol/src/contract/entry.ts";
 import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
 import type {
   HostClock,
@@ -12,6 +18,11 @@ import type {
   HubClient,
 } from "../../packages/protocol/src/hub-client.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+} from "./hub-enrollment-fixture.ts";
 
 describe("what the host says of its slots", () => {
   test("is said again when the Hub refused it while the grant changed", async () => {
@@ -95,6 +106,198 @@ describe("what the host says of its slots", () => {
     await eventually("the word that holds", () => said[2] === 1);
     ending.abort();
   }, 15_000);
+});
+
+test("a host reports usable room for every stage after stages, caps and its limit", async () => {
+  const said: Record<string, unknown>[] = [];
+  const ending = new AbortController();
+  const seats = openSeats(
+    {
+      runners: [
+        {
+          name: "claude",
+          kind: "claude",
+          model: "claude-sonnet",
+          procedure: "do-item",
+          minutes: 45,
+          slots: 2,
+          stages: ["pickup", "repair"],
+          stageCaps: { pickup: 1 },
+        },
+        {
+          name: "reviewer",
+          kind: "codex",
+          model: "gpt-6",
+          procedure: "do-item",
+          minutes: 45,
+          slots: 1,
+          stages: ["review"],
+        },
+      ],
+      limit: 6,
+    },
+    () => true,
+    () => undefined,
+  );
+  const status = statusReport(
+    {
+      hub: {
+        status: async (sample: Record<string, unknown>) => {
+          said.push(sample);
+        },
+      } as unknown as HostHub,
+      clock: { now: () => 0 } as HostClock,
+      config: { isPaused: () => false } as HostConfig,
+      log: () => undefined,
+    },
+    seats,
+    ending.signal,
+  );
+  status.say([]);
+  await status.ended();
+  expect(said.at(-1)).toMatchObject({
+    usableSlots: 3,
+    stageSlots: { pickup: 1, repair: 2, followup: 0, review: 1 },
+  });
+  const saidBefore = said.length;
+  const paused = statusReport(
+    {
+      hub: {
+        status: async (sample: Record<string, unknown>) => {
+          said.push(sample);
+        },
+      } as unknown as HostHub,
+      clock: { now: () => 0 } as HostClock,
+      config: { isPaused: () => true } as HostConfig,
+      log: () => undefined,
+    },
+    seats,
+    ending.signal,
+  );
+  paused.say([]);
+  await paused.ended();
+  expect(said.length).toBe(saidBefore + 1);
+  expect(said.at(-1)).toMatchObject({
+    usableSlots: 0,
+    stageSlots: { pickup: 0, repair: 0, followup: 0, review: 0 },
+  });
+  ending.abort();
+});
+
+test("a stage has no room while other stages fill the runners that serve it", () => {
+  const runner = {
+    name: "claude",
+    kind: "claude",
+    model: "claude-sonnet",
+    procedure: "do-item",
+    minutes: 45,
+    slots: 1,
+  } as const;
+  const seats = openSeats(
+    {
+      runners: [
+        { ...runner, stages: ["pickup", "repair"] },
+        { ...runner, name: "reviewer", stages: ["review"] },
+      ],
+      limit: 9,
+    },
+    () => true,
+    () => undefined,
+  );
+  expect(seats.take(undefined, { stage: "repair" })?.runner().name).toBe(
+    "claude",
+  );
+  expect(seats.take(undefined, { stage: "pickup" })).toBeUndefined();
+  // The repair counts in its own room, and leaves none for a pickup.
+  expect(seats.stageSlots()).toEqual({
+    pickup: 0,
+    repair: 1,
+    followup: 0,
+    review: 1,
+  });
+});
+
+test("freeing a review seat reports newly available repair room", async () => {
+  const reported: number[] = [];
+  const ending = new AbortController();
+  const seats = openSeats(
+    {
+      limit: 1,
+      runners: [
+        {
+          name: "shared",
+          kind: "claude",
+          model: "claude-sonnet-5-5",
+          procedure: "do-item",
+          minutes: 45,
+          slots: 1,
+          stages: ["review", "repair"],
+        },
+      ],
+    },
+    () => true,
+    () => undefined,
+  );
+  const review = seats.take(undefined, { stage: "review" });
+  expect(review).toBeDefined();
+  const status = statusReport(
+    {
+      hub: {
+        status: async (sample: Parameters<HostHub["status"]>[0]) => {
+          reported.push(sample.stageSlots?.repair ?? -1);
+        },
+      } as HostHub,
+      clock: { now: () => 0 } as HostClock,
+      config: { isPaused: () => false } as HostConfig,
+      log: () => undefined,
+    },
+    seats,
+    ending.signal,
+  );
+  try {
+    status.say([]);
+    await status.ended();
+    expect(reported).toEqual([0]);
+    review?.agentEnded();
+    status.freed();
+    await status.ended();
+    expect(reported).toEqual([0, 1]);
+  } finally {
+    ending.abort();
+  }
+});
+
+test("a Hub before the room by stage still gets the total room", async () => {
+  using scratch = enrollmentScratch();
+  const tried: object[] = [];
+  await using hub = await openHub(scratch, "old-stage-room", {
+    status: (handle) => (input) => {
+      if (!isHostStatusRequest(input.message))
+        throw new Error("invalid sample");
+      const { payload } = input.message;
+      tried.push(payload);
+      if ("stageSlots" in payload) throw new RequestRefusal("invalid-request");
+      return handle(input);
+    },
+  });
+  const host = openHost(scratch, hub);
+  await host.join();
+  const client = hostHub(host.state, scratch.clock);
+  await client.status({
+    hostSampleSeq: 1,
+    sampledAtMs: scratch.clock.now(),
+    availableSlots: 1,
+    activeAttempts: 0,
+    degraded: false,
+    usableSlots: 1,
+    limitedBy: "accounts",
+    stageSlots: { pickup: 1, repair: 1, followup: 0, review: 0 },
+    accountBudgets: [],
+  });
+  expect(tried).toHaveLength(2);
+  expect(tried.at(-1)).not.toHaveProperty("stageSlots");
+  expect(tried.at(-1)).toMatchObject({ usableSlots: 1, limitedBy: "accounts" });
+  expect(client.acceptsExecutionPlace()).toBe(true);
 });
 
 test.each(["refused", "held already"])(

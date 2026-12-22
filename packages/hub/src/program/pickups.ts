@@ -87,7 +87,14 @@ function keptOf(
   const kept = keptPickup(candidate.issue, item, wait, refusal);
   return [
     waitingForHost
-      ? { ...kept, record: { ...kept.record, waitingForHost: true as const } }
+      ? {
+          ...kept,
+          record: {
+            ...kept.record,
+            waitingForHost: true as const,
+            waitingStage: "pickup" as const,
+          },
+        }
       : kept,
   ];
 }
@@ -325,7 +332,7 @@ export function createPickups(options: PickupOptions) {
     const repo = repoName(repository);
     return offerToHost(
       options,
-      { repo, workId: issue.workId },
+      { repo, workId: issue.workId, stage: "pickup" },
       (host, lifetimeMs) =>
         storage.offerWork({
           ...pickupTerms(own, host, {
