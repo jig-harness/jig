@@ -69,7 +69,7 @@ const occurrenceOf = ({ occurrenceId, inboxId }: ViewerInboxItem) =>
 
 export class SentAnswers {
   readonly #viewer: LiveViewer;
-  readonly #sent = new Map<string, Sent>();
+  readonly #answers = new Map<string, Sent>();
   readonly #listeners = new Set<() => void>();
   #scopeEpoch: number;
 
@@ -83,11 +83,17 @@ export class SentAnswers {
     return () => this.#listeners.delete(listener);
   }
 
-  /** Another person's scope sees none, and an answer is acted on once a later
-   * attempt than the one that asked is there. */
-  sync({ scopeEpoch, view }: LiveState): void {
-    if (scopeEpoch !== this.#scopeEpoch) this.#sent.clear();
+  /** The answers of the scope that is open now. Another person's sees none. */
+  get #sent(): Map<string, Sent> {
+    const { scopeEpoch } = this.#viewer.state;
+    if (scopeEpoch !== this.#scopeEpoch) this.#answers.clear();
     this.#scopeEpoch = scopeEpoch;
+    return this.#answers;
+  }
+
+  /** An answer is acted on once a later attempt than the one that asked is
+   * there. */
+  sync({ view }: LiveState): void {
     for (const { item, fate, key } of this.#sent.values()) {
       if (fate.state !== "recorded" || fate.attempt !== undefined) continue;
       const attempt = view?.rows.get(item.workId)?.attempt;

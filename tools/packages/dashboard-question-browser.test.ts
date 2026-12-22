@@ -118,7 +118,7 @@ async function answerByKeyboard(page: Page, text: string) {
   expect(await focused(page)).toBe("Preview answer");
   await page.keyboard.press("Enter");
   await see(page, "Confirm your answer");
-  await see(page, "starts another attempt on #12 with it");
+  await see(page, "Another attempt on #12 gets it");
   // A second press of the same key would go back, and sends nothing.
   expect(await focused(page)).toBe("Edit answer");
   await page.keyboard.press("Tab");

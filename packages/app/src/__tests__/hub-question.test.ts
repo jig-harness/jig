@@ -3,7 +3,9 @@
 // question ends or the Hub's reply does not come.
 import { expect, test } from "bun:test";
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
+import type { LiveViewer } from "../live-viewer.ts";
 import { ViewerError, ViewerRefusal } from "../protocol.ts";
+import { SentAnswers } from "../sent-answers.ts";
 import { until, useDocument } from "./dom.ts";
 import { hello, NOW } from "./fixtures.ts";
 import { inbox } from "./inbox-fixture.ts";
@@ -87,6 +89,8 @@ const waiting: ViewerRowUpdate = {
   reason: "On hold. Attempt 1 asked a person and waits for the answer.",
 };
 
+const live = { phase: "live", current: true, kept: false };
+
 async function card(
   item = asked(),
   row = waiting,
@@ -144,7 +148,7 @@ test("an answer goes to the Hub with what the card shows, and leaves a receipt t
   expect(on.answers()).toEqual([]);
   expect(on.text()).toContain("Confirm your answer");
   expect(on.text()).toContain(
-    "The Hub records your answer and starts another attempt on #12 with it once a host is free.",
+    "The Hub records your answer and ends this question’s hold. Another attempt on #12 gets it once a host is free and nothing else keeps the work back.",
   );
   expect(on.text()).toContain("Nothing else on the work is released.");
   expect(on.text()).toContain("Your note: Keep the header row.");
@@ -188,7 +192,7 @@ test("an option that keeps the work held says so before it is sent, and after", 
   await on.press("Preview answer");
   expect(on.text()).toContain("leaves the next step on #12 to a person");
   expect(on.text()).toContain("The hold is in your name.");
-  expect(on.text()).not.toContain("starts another attempt");
+  expect(on.text()).not.toContain("Another attempt");
   await on.press("Send answer");
   await until(() => on.text().includes("Decision receipt"));
   expect(on.text()).toContain("stays on hold in your name");
@@ -328,6 +332,33 @@ test("an open card says that its question ended, and does not give way to anothe
   on.view.dispose();
 });
 
+test("a question that a cut list leaves out stays open while its hold is in force", async () => {
+  const on = await card();
+  const cut = (row: ViewerRowUpdate) => {
+    on.show([], row, {
+      view: {
+        cursor: "c",
+        streamSeq: 1,
+        rows: new Map([[WORK, row]]),
+        inbox: new Map(),
+        health: {
+          quarantineActive: false,
+          activeHosts: 1,
+          degradedSources: ["inbox:truncated"],
+          escalatedEffects: 0,
+        },
+      },
+    });
+  };
+  on.choose("B");
+  cut(waiting);
+  expect(on.text()).not.toContain("no longer waits");
+  expect(on.named("Preview answer")?.disabled).toBe(false);
+  cut({ ...waiting, holds: [] });
+  expect(on.text()).toContain("no longer waits");
+  on.view.dispose();
+});
+
 test("a viewer without the right reads the question and gets no button", async () => {
   for (const [rights, over] of [
     [["work.read"], {}],
@@ -357,6 +388,25 @@ test("another person's scope sees no answer of the one before", async () => {
   on.show([], waiting, { scopeEpoch: 7 });
   expect(on.list()).toContain("Recent outcomes · 0");
   on.view.dispose();
+});
+
+test("the count beside Inbox takes no answer of another scope into account, with no Inbox open", async () => {
+  const state = { ...live, scopeEpoch: 1 };
+  const viewer = {
+    get state() {
+      return state;
+    },
+    change: async () => ({ recordedAtMs: NOW }),
+  } as unknown as LiveViewer;
+  const answers = new SentAnswers(viewer);
+  const item = asked();
+  const [option] = item.decision?.framing.call.options ?? [];
+  if (!option) throw new Error("No option");
+  answers.send(item, option, "");
+  await until(() => answers.settled(item));
+  state.scopeEpoch = 2;
+  expect(answers.settled(item)).toBe(false);
+  expect(answers.all()).toEqual([]);
 });
 
 test("hostile text in every field of a question stands as text", async () => {

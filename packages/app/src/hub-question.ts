@@ -89,12 +89,18 @@ export function consequences(
       "The hold is in your name. No attempt starts until someone releases it in Work, and the next one then gets your answer.",
     ];
   return [
-    `The Hub records your answer and starts another attempt on ${work} with it once a host is free.`,
+    `The Hub records your answer and ends this question’s hold. Another attempt on ${work} gets it once a host is free and nothing else keeps the work back.`,
     others
       ? "Another hold or stop on this work stays, so nothing starts until that is released too."
-      : "Only this question’s hold ends. Nothing else on the work is released.",
+      : "Nothing else on the work is released.",
   ];
 }
+
+/** Whether the question's own hold is in force, as the work's row says. */
+export const stillHeld = (
+  { occurrenceId }: ViewerInboxItem,
+  row: ViewerRowUpdate | undefined,
+): boolean => (row?.holds ?? []).some(({ holdId }) => holdId === occurrenceId);
 
 const settled = new Set(["closed", "merged"]);
 

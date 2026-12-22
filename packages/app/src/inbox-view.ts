@@ -9,7 +9,7 @@ import type {
 } from "@jig/protocol/contract";
 import { h, link, notice, paint, replaceWithFocus } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
-import { asksHub, endedText, mayAnswer } from "./hub-question.ts";
+import { asksHub, endedText, mayAnswer, stillHeld } from "./hub-question.ts";
 import {
   answerReceipt,
   cardHead,
@@ -399,12 +399,23 @@ export class InboxView {
       : undefined;
   }
 
+  /** An open question that the feed left out although it waits: its answer is
+   * under way, or the Hub's list is cut short while its hold is in force. */
+  #unlisted(item: ViewerInboxItem): boolean {
+    const { view } = this.#state;
+    if (!view || view.inbox.has(item.inboxId)) return false;
+    return (
+      this.#answers?.of(item)?.fate.state === "sending" ||
+      (view.health.degradedSources.includes(INBOX_TRUNCATED) &&
+        stillHeld(item, view.rows.get(item.workId)))
+    );
+  }
+
   /** The open item, if the feed dropped it while its press waits for the
    * Hub's reply. Closing its card now would abandon the press. */
   #sending(): ViewerInboxItem | undefined {
     const item = this.#item;
-    if (item && this.#answers?.of(item)?.fate.state === "sending")
-      return this.#state.view?.inbox.has(item.inboxId) ? undefined : item;
+    if (item && asksHub(item)) return this.#unlisted(item) ? item : undefined;
     return item &&
       this.#settlement?.busy &&
       !this.#pressed.has(item.inboxId) &&
