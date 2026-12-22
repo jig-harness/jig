@@ -115,7 +115,6 @@ async function readUsage(
     env,
     join(scratch, "isolation"),
     deadlineAtMs,
-    true,
   );
   if (!isolated.ok)
     return isolated.code === "credential-revoked"

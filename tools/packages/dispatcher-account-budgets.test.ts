@@ -22,6 +22,7 @@ import {
 } from "../../packages/dispatcher/src/host/loop.ts";
 import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
+import { statusReport } from "../../packages/dispatcher/src/host/status.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "jig-account-budgets-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -904,4 +905,80 @@ test("Antigravity models sharing a sign-in use their own quota groups", async ()
       ],
     },
   ]);
+});
+
+test("status drops quotaWaits as soon as an eligible account recovers", async () => {
+  const dir = join(scratch, "waits-clear");
+  const config = makeConfig(
+    dir,
+    "waits",
+    writeHarness("waits-noop", "exit 1"),
+    [],
+  );
+  const statuses: StatusPayload[] = [];
+  const clock = {
+    now: () => 1_766_340_000_000,
+    sleep: () => Promise.resolve(),
+  };
+  const stop = new AbortController();
+  const report = statusReport(
+    {
+      hub: {
+        status: async (payload: StatusPayload) => {
+          statuses.push(payload);
+        },
+      } as unknown as LoopPorts["hub"],
+      clock,
+      log: () => undefined,
+      config,
+    },
+    {
+      counts: () => ({ totalSlots: 1, availableSlots: 1, activeAttempts: 0 }),
+      capacity: () => ({ usableSlots: 1 }),
+    },
+    stop.signal,
+  );
+  const untilMs = clock.now() + 3_600_000;
+  report.say([{ runner: "Spent", why: "limit", untilMs }]);
+  report.place("issue:github.com:1001:12", "Limit reached", untilMs, ["Spent"]);
+  await report.ended();
+  expect(statuses.at(-1)?.quotaWaits).toEqual([
+    { workId: "issue:github.com:1001:12", untilMs },
+  ]);
+  report.say([]);
+  await report.ended();
+  expect(statuses.at(-1)?.quotaWaits).toBeUndefined();
+});
+
+test("Antigravity limits cache unexpected probe output so back-to-back claims do not re-run it", async () => {
+  const dir = join(scratch, "agy-cache");
+  const profile = join(dir, "agy-home");
+  mkdirSync(profile, { recursive: true, mode: 0o700 });
+  const callsFile = join(dir, "calls");
+  writeFileSync(callsFile, "");
+  const harness = writeHarness(
+    "agy-weird",
+    `echo read >> '${callsFile}'; printf 'unexpected non-json output\\n'`,
+  );
+  const runner = baseRunner({
+    name: "Gemini",
+    kind: "antigravity",
+    model: "gemini-flash",
+    signIn: profile,
+  });
+  const runners = openRunners({
+    config: makeConfig(dir, "agy-cache", harness, [runner]),
+    unitSignIn: {},
+    clock: { now: () => 1_766_340_000_000, sleep: () => Promise.resolve() },
+    log: () => undefined,
+    changed: () => undefined,
+  });
+  const signal = new AbortController().signal;
+  expect(await runners.refreshBudgets(signal)).toBe(false);
+  expect(await runners.ready(runner, signal)).toEqual({
+    JIG_ANTIGRAVITY_HOME: profile,
+  });
+  expect(
+    readFileSync(callsFile, "utf8").trim().split("\n").filter(Boolean),
+  ).toHaveLength(1);
 });

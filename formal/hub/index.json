@@ -2111,10 +2111,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "847548b88845649ac364996684e9c14cd96d5db36d825cdd073bff9c6b136a1a",
+      "specSha256": "7350fdc868a819ea56d6b36667f433aeded7c6c35a7ad7c0ed8f15568b7cb8fa",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "Troubled sources, also those the Hub cannot read, and held-back calls are named only for the repositories of the viewer's grant, the intersection already represented in the viewer model. They add no transition."
+      "unchangedReason": "The capacity wait details summarize only the repositories and accounts already within the viewer grant and add no transition."
     },
     {
       "id": "OP-VIEW-03",

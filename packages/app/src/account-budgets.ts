@@ -288,22 +288,47 @@ function budgetRow(
   return detail;
 }
 
+function repoPhrase(repositories: readonly string[]): string {
+  if (repositories.length === 1) return ` in ${repositories[0]}`;
+  if (repositories.length === 2)
+    return ` in ${repositories[0]} and ${repositories[1]}`;
+  return repositories.length > 2
+    ? ` in ${repositories.length} repositories`
+    : "";
+}
+
+function accountPhrase(accounts: readonly string[] | undefined): string {
+  if (!accounts?.length) return "account limits";
+  if (accounts.length === 1) return accounts[0] ?? "account limits";
+  if (accounts.length === 2) return `${accounts[0]} and ${accounts[1]}`;
+  return `${accounts[0]} and ${accounts.length - 1} other accounts`;
+}
+
+function waitBanner(
+  health: ViewerHealthSummary | undefined,
+  now: number,
+): string | undefined {
+  const until = health?.capacityWaitUntilMs ?? 0;
+  if (until <= now) return undefined;
+  const when = timeUntil(until, now);
+  const detail = health?.capacityWait;
+  if (!detail) return `Work waits for capacity. Earliest reset ${when}.`;
+  const { items, repositories, accounts } = detail;
+  const count = `${items} ${items === 1 ? "item" : "items"}`;
+  const verb = items === 1 ? "waits" : "wait";
+  const timing = accounts?.length === 1 ? when : `earliest ${when}`;
+  return `${count}${repoPhrase(repositories)} ${verb} for ${accountPhrase(accounts)} to reset (${timing}).`;
+}
+
 export function paintAccountBudgets(
   node: HTMLElement,
   health: ViewerHealthSummary | undefined,
   showAccounts: boolean,
   now: number,
 ) {
-  const until = health?.capacityWaitUntilMs ?? 0;
   const accounts = showAccounts ? health?.accounts : undefined;
-  const waiting =
-    until > now
-      ? h(
-          "p",
-          "notice",
-          `Work waits for capacity. Earliest reset ${timeUntil(until, now)}.`,
-        )
-      : undefined;
+  const banner = waitBanner(health, now);
+  const waiting = banner ? h("p", "notice", banner) : undefined;
   if (!accounts?.length) {
     paint(node, waiting ? [waiting] : []);
     node.hidden = !waiting;

@@ -188,3 +188,58 @@ test("viewers without fleet scope see only when work waits for capacity", async 
     view.fleet.dispose();
   }
 });
+
+test("capacity wait banner names what waits and what account or limit it waits for", async () => {
+  const view = setup({
+    fleetScope: "all",
+    health: {
+      accounts: [gateway, subscription],
+      capacityWaitUntilMs: NOW + 2 * 3_600_000,
+      capacityWait: {
+        items: 1,
+        repositories: ["sample/widgets"],
+        accounts: ["Spent"],
+      },
+    },
+  });
+  try {
+    await view.settled();
+    expect(view.text()).toContain(
+      "1 item in sample/widgets waits for Spent to reset (in 2 hours).",
+    );
+    view.change(
+      {},
+      {
+        capacityWaitUntilMs: NOW + 2 * 3_600_000,
+        capacityWait: {
+          items: 2,
+          repositories: ["sample/widgets"],
+          accounts: ["Spent", "Team Claude"],
+        },
+      },
+    );
+    expect(view.text()).toContain(
+      "2 items in sample/widgets wait for Spent and Team Claude to reset (earliest in 2 hours).",
+    );
+  } finally {
+    view.fleet.dispose();
+  }
+  const narrow = setup({
+    fleetScope: "none",
+    health: {
+      accounts: [gateway, subscription],
+      capacityWaitUntilMs: NOW + 2 * 3_600_000,
+      capacityWait: { items: 1, repositories: ["sample/widgets"] },
+    },
+  });
+  try {
+    await narrow.settled();
+    expect(narrow.text()).toContain(
+      "1 item in sample/widgets waits for account limits to reset (earliest in 2 hours).",
+    );
+    expect(narrow.text()).not.toContain("Team Claude");
+    expect(narrow.text()).not.toContain("Gateway");
+  } finally {
+    narrow.fleet.dispose();
+  }
+});

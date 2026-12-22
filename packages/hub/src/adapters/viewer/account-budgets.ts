@@ -121,10 +121,79 @@ function waitsByWork(reports: Reports, nowMs: number) {
   return blocked;
 }
 
+function blockedAccounts(
+  reports: Reports,
+  hostTimes: ReadonlyMap<string, number>,
+  nowMs: number,
+  into: Set<string>,
+) {
+  for (const { hostId, accounts } of reports) {
+    const until = hostTimes.get(hostId);
+    if (until === undefined) continue;
+    for (const { name, limitUntilMs } of accounts)
+      if (
+        limitUntilMs !== null &&
+        limitUntilMs > nowMs &&
+        limitUntilMs >= until
+      )
+        into.add(name);
+  }
+}
+
+function workWait(
+  workId: string,
+  context: {
+    readonly storage: Storage;
+    readonly repositories: readonly BoundRepository[];
+    readonly repositoryIds: readonly string[];
+    readonly eligible: ReturnType<typeof grantedHosts>;
+    readonly waits: ReturnType<typeof waitsByWork>;
+    readonly blocked: ReadonlyMap<string, number>;
+    readonly unoffered: ReadonlySet<string>;
+    readonly nowMs: number;
+  },
+) {
+  const {
+    storage,
+    repositories,
+    repositoryIds,
+    eligible,
+    waits,
+    blocked,
+    unoffered,
+    nowMs,
+  } = context;
+  const work = storage.workItem(workId, repositoryIds);
+  if (!work?.open || work.controls.length || work.attempt?.terminal === null)
+    return undefined;
+  const offers = storage.pendingOfferHosts(workId, nowMs);
+  if (offers.length === 0 && !unoffered.has(workId)) return undefined;
+  const repo = repositories.find(
+    ({ repositoryId }) => repositoryId === work.item.repositoryId,
+  )?.repoId;
+  const hosts = new Set([
+    ...offers,
+    ...eligible
+      .filter(
+        ({ scope }) => repo !== undefined && scope.repositories.includes(repo),
+      )
+      .map(({ hostId }) => hostId),
+  ]);
+  if (!hosts.size) return undefined;
+  const hostTimes = new Map<string, number>();
+  for (const host of hosts) {
+    const until = waits.get(workId)?.get(host) ?? blocked.get(host);
+    if (until === undefined) return undefined;
+    hostTimes.set(host, until);
+  }
+  return { until: Math.min(...hostTimes.values()), repo, hostTimes };
+}
+
 function visibleWait(
   storage: Storage,
   repositories: readonly BoundRepository[],
   reports: Reports,
+  canSeeAccounts: boolean,
   nowMs: number,
 ) {
   const repositoryIds = repositories.map(({ repositoryId }) => repositoryId);
@@ -140,37 +209,45 @@ function visibleWait(
   );
   const eligible = grantedHosts(storage.enrollments(), nowMs);
   const unoffered = new Set(
-    blocked.size ? storage.evaluatedCapacityWaits() : [],
+    blocked.size || waits.size ? storage.evaluatedCapacityWaits() : [],
   );
+  const context = {
+    storage,
+    repositories,
+    repositoryIds,
+    eligible,
+    waits,
+    blocked,
+    unoffered,
+    nowMs,
+  };
   let earliest: number | undefined;
+  let items = 0;
+  const waitingRepos = new Set<string>();
+  const blockingAccounts = new Set<string>();
 
   for (const workId of new Set([...waits.keys(), ...unoffered])) {
-    const work = storage.workItem(workId, repositoryIds);
-    if (!work?.open || work.controls.length || work.attempt?.terminal === null)
-      continue;
-    const offers = storage.pendingOfferHosts(workId, nowMs);
-    if (offers.length === 0 && !unoffered.has(workId)) continue;
-    const repo = repositories.find(
-      ({ repositoryId }) => repositoryId === work.item.repositoryId,
-    )?.repoId;
-    const hosts = new Set([
-      ...offers,
-      ...eligible
-        .filter(
-          ({ scope }) =>
-            repo !== undefined && scope.repositories.includes(repo),
-        )
-        .map(({ hostId }) => hostId),
-    ]);
-    if (!hosts.size) continue;
-    const times = [...hosts].map(
-      (host) => waits.get(workId)?.get(host) ?? blocked.get(host),
-    );
-    if (times.some((until) => until === undefined)) continue;
-    const until = Math.min(...times.filter((value) => value !== undefined));
-    earliest = Math.min(earliest ?? until, until);
+    const found = workWait(workId, context);
+    if (!found) continue;
+    earliest = Math.min(earliest ?? found.until, found.until);
+    items += 1;
+    if (found.repo) waitingRepos.add(found.repo);
+    if (canSeeAccounts)
+      blockedAccounts(reports, found.hostTimes, nowMs, blockingAccounts);
   }
-  return earliest;
+  if (earliest === undefined) return undefined;
+  const sorted = (values: ReadonlySet<string>) =>
+    [...values].sort((a, b) => a.localeCompare(b)).slice(0, 8);
+  return {
+    untilMs: earliest,
+    wait: {
+      items,
+      repositories: sorted(waitingRepos),
+      ...(canSeeAccounts && blockingAccounts.size
+        ? { accounts: sorted(blockingAccounts) }
+        : {}),
+    },
+  };
 }
 
 export function accountHealth(
@@ -179,24 +256,30 @@ export function accountHealth(
   repositories: readonly BoundRepository[],
   showHealth: boolean,
   nowMs: number,
-): Pick<ViewerHealthSummary, "accounts" | "capacityWaitUntilMs"> {
+): Pick<
+  ViewerHealthSummary,
+  "accounts" | "capacityWaitUntilMs" | "capacityWait"
+> {
   const reports = storage.accountReports(nowMs);
-  const capacityWaitUntilMs = visibleWait(
-    storage,
-    repositories,
-    reports,
-    nowMs,
-  );
   // A narrower scope may show a shared host, never whose accounts it uses.
   const canSeeAccounts =
     showHealth &&
     access.fleetScope === "all" &&
     (access.capabilities.includes("health.read") ||
       access.capabilities.includes("fleet.read"));
+  const wait = visibleWait(
+    storage,
+    repositories,
+    reports,
+    canSeeAccounts,
+    nowMs,
+  );
   return {
     ...(canSeeAccounts
       ? { accounts: budgets(reports, access.visibleHostIds, nowMs) }
       : {}),
-    ...(capacityWaitUntilMs === undefined ? {} : { capacityWaitUntilMs }),
+    ...(wait
+      ? { capacityWaitUntilMs: wait.untilMs, capacityWait: wait.wait }
+      : {}),
   };
 }

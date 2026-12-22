@@ -16,7 +16,7 @@ import { ISSUE, openWork, storeWork } from "./hub-work-fixture.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 
-function budgets(nowMs: number): AccountBudget[] {
+function budgets(nowMs: number, spentUntilMs: number): AccountBudget[] {
   const account = (
     name: string,
     extra: Partial<AccountBudget> = {},
@@ -57,8 +57,8 @@ function budgets(nowMs: number): AccountBudget[] {
     account("Spent", {
       provider: "openai",
       readAtMs: nowMs - 60_000,
-      limitUntilMs: nowMs + hour,
-      windows: [window(100, nowMs + hour)],
+      limitUntilMs: spentUntilMs,
+      windows: [window(100, spentUntilMs)],
     }),
     account("Ended", { noReading: "sign-in-ended" }),
     account("Antigravity", {
@@ -117,11 +117,11 @@ test("Jig Health puts accounts first at desktop and phone widths with keyboard d
       hostSampleSeq: 1,
       sampledAtMs: nowMs,
       totalSlots: 4,
-      availableSlots: 0,
+      availableSlots: 2,
       activeAttempts: 0,
       degraded: true,
-      accountBudgets: budgets(nowMs),
-      quotaBlockedUntilMs: untilMs,
+      accountBudgets: budgets(nowMs, untilMs),
+      quotaWaits: [{ workId: ISSUE, untilMs }],
     }),
   );
   expect((await tell()).status).toBe(200);
@@ -131,6 +131,9 @@ test("Jig Health puts accounts first at desktop and phone widths with keyboard d
   const rows = list.locator("summary");
   await rows.first().waitFor({ timeout: 8_000 });
   expect(await rows.count()).toBe(9);
+  expect(await list.locator(".notice").textContent()).toContain(
+    "1 item in sample/widgets waits for Spent to reset",
+  );
   expect(
     await page
       .locator(".fleet-health > :visible:not(.health-alerts)")
