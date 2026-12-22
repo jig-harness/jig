@@ -9,7 +9,11 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeCode } from "../agent-harness/claude-code.ts";
+import {
+  CLAUDE_MODEL_ID_MIN_VERSION,
+  claudeCode,
+  claudeModelIds,
+} from "../agent-harness/claude-code.ts";
 import { CODEX_BYPASS, codex } from "../agent-harness/codex.ts";
 import {
   type AgentHarness,
@@ -288,5 +292,35 @@ describe("Claude Code's and Codex's commands", () => {
       "gpt-x",
       "x",
     ]);
+  });
+
+  it("recognises a compatible subscription client by its version and keeps alias-only launchers", () => {
+    expect(CLAUDE_MODEL_ID_MIN_VERSION).toBe("2.1.285");
+    expect(
+      claudeModelIds("claude", {
+        CLAUDE_CODE_EXECPATH: "/home/me/.local/share/claude/versions/2.1.354",
+      }),
+    ).toBe(true);
+    expect(claudeModelIds("/opt/claude/versions/2.1.400/claude", {})).toBe(
+      true,
+    );
+    expect(
+      claudeModelIds("claude", {
+        CLAUDE_CODE_EXECPATH: "/home/me/.local/share/claude/versions/2.1.200",
+      }),
+    ).toBe(false);
+    expect(claudeModelIds("claude", {})).toBe(false);
+    expect(
+      claudeModelIds("claude", {
+        CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+        ANTHROPIC_BASE_URL: "https://gateway.example.test",
+      }),
+    ).toBe(false);
+    expect(
+      claudeModelIds("claude", {
+        CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+        JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
+      }),
+    ).toBe(false);
   });
 });

@@ -4,9 +4,13 @@ release: patch
 
 ### Fixed
 
-- A Claude Code review pass keeps the command's model spelling, including
-  aliases and dated snapshots, unless `--pass-model` overrides the choice.
-  Claude Code provider pins stay in place during automated CI repair. The
-  Agent tool receives the configured family alias for an open model field, and
-  compatible command-line launches can use an explicit model ID.
-  **Consumer action:** none.
+- A compatible subscription Claude Code CLI receives the catalog model ID
+  for Jig's own pass and route defaults (`claude-sonnet-5-5` for `sonnet`),
+  so a client update cannot move a route to a model nobody measured; an
+  alias-only launcher keeps the family alias. A pinned model ID passes as
+  written, and Claude Code provider pins stay in place during automated CI
+  repair. A drive compares a pass model with a pass command's `--model` as
+  models, so an alias and the catalog ID it names count as one selection
+  and different releases stay different. Claude Code's Agent tool and
+  subagent roles keep family aliases for open model fields, and Codex still
+  receives catalog IDs. **Consumer action:** none.

@@ -372,6 +372,9 @@ export function gitCleanEnv(): Record<string, string> {
       k.startsWith("GIT_") ||
       k.startsWith("DRIVE_PR_") ||
       k === "CLAUDE_PID" ||
+      k === "CLAUDE_CODE_EXECPATH" ||
+      k === "CLAUDE_CODE_VERSION" ||
+      k === "ANTHROPIC_BASE_URL" ||
       k === "JIG_PROVIDER_IDENTITY" ||
       v === undefined
     ) {

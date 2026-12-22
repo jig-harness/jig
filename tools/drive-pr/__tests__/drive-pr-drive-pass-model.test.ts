@@ -54,7 +54,12 @@ const PASS_MODEL = join(
   "../../../packages/harness/src/skills/drive-pr/lib/pass-model.ts",
 );
 
-/** This process's environment without a provider account's launch variables. */
+/** A compatible subscription client's versioned executable path. */
+const COMPATIBLE_CLAUDE = {
+  CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+};
+
+/** This process's environment without a provider account's launch variables, on a compatible client. */
 function subscriptionEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env))
@@ -63,10 +68,12 @@ function subscriptionEnv(): Record<string, string> {
       key !== "JIG_PROVIDER_IDENTITY" &&
       key !== "JIG_PROVIDER_MODEL" &&
       key !== "CLAUDE_CODE_MAX_CONTEXT_TOKENS" &&
-      key !== "ANTHROPIC_BASE_URL"
+      key !== "ANTHROPIC_BASE_URL" &&
+      key !== "CLAUDE_CODE_EXECPATH" &&
+      key !== "CLAUDE_CODE_VERSION"
     )
       env[key] = value;
-  return env;
+  return { ...env, ...COMPATIBLE_CLAUDE };
 }
 
 /**
@@ -113,8 +120,13 @@ describe("the CI repair pass model", () => {
     );
     expect(out).toEqual({
       noRole: argv,
-      pickup: ["claude", "--model", "sonnet", ...CLAUDE_PASS.slice(1)],
-      rearm: ["claude", "--model", "opus", ...CLAUDE_PASS.slice(1)],
+      pickup: [
+        "claude",
+        "--model",
+        "claude-sonnet-5-5",
+        ...CLAUDE_PASS.slice(1),
+      ],
+      rearm: ["claude", "--model", "claude-opus-5-5", ...CLAUDE_PASS.slice(1)],
     });
   });
 
@@ -356,7 +368,13 @@ async function dryRun(flags: string[], env: Record<string, string> = {}) {
       ...CLAUDE_PASS,
     ],
     undefined,
-    { env: { DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1", ...env } },
+    {
+      env: {
+        DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1",
+        ...COMPATIBLE_CLAUDE,
+        ...env,
+      },
+    },
   );
 }
 
@@ -366,23 +384,35 @@ function wouldRun(stderr: string): string {
 }
 
 describe("the pass model", () => {
-  it("uses the Sonnet alias with no setting, added after claude and named in the driver log", async () => {
+  it("uses the Sonnet model id with no setting on a compatible client, added after claude and named in the driver log", async () => {
     const r = await dryRun([]);
+    expect(wouldRun(r.stderr)).toBe(
+      "claude --model claude-sonnet-5-5 -p /jig:drive-pr --bots-only 999",
+    );
+    expect(r.stderr).toContain(
+      "pass model: claude-sonnet-5-5 (the default; drive.pass_model is not set)",
+    );
+    const log = /driver log → (\S+)/.exec(r.stderr)?.[1] ?? "";
+    expect(readFileSync(log, "utf8")).toContain(
+      "pass model: claude-sonnet-5-5",
+    );
+  });
+
+  it("keeps the Sonnet alias on an alias-only launcher", async () => {
+    const r = await dryRun([], { CLAUDE_CODE_EXECPATH: "" });
     expect(wouldRun(r.stderr)).toBe(
       "claude --model sonnet -p /jig:drive-pr --bots-only 999",
     );
     expect(r.stderr).toContain(
       "pass model: sonnet (the default; drive.pass_model is not set)",
     );
-    const log = /driver log → (\S+)/.exec(r.stderr)?.[1] ?? "";
-    expect(readFileSync(log, "utf8")).toContain("pass model: sonnet");
   });
 
   it("is drive.pass_model when set, a tier resolved through routing.models", async () => {
     const r = await dryRun([], { JIG__DRIVE__PASS_MODEL: "strategic" });
-    expect(wouldRun(r.stderr)).toStartWith("claude --model opus -p");
+    expect(wouldRun(r.stderr)).toStartWith("claude --model claude-opus-5-5 -p");
     expect(r.stderr).toContain(
-      "pass model: opus (drive.pass_model: the complex tier (strategic), routing.models.claude-code.complex)",
+      "pass model: claude-opus-5-5 (drive.pass_model: the complex tier (strategic), routing.models.claude-code.complex (opus))",
     );
   });
 
@@ -402,13 +432,18 @@ describe("the pass model", () => {
         "/jig:drive-pr 999",
       ],
       undefined,
-      { env: { DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1" } },
+      {
+        env: {
+          DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1",
+          ...COMPATIBLE_CLAUDE,
+        },
+      },
     );
     expect(wouldRun(r.stderr)).toBe(
-      "claude --model haiku -p /jig:drive-pr 999",
+      "claude --model claude-haiku-5-5 -p /jig:drive-pr 999",
     );
     expect(r.stderr).toContain(
-      "pass model: haiku (--pass-model, replacing the pass command's --model opus)",
+      "pass model: claude-haiku-5-5 (--pass-model: the model haiku names, replacing the pass command's --model opus)",
     );
   });
 
@@ -428,23 +463,29 @@ describe("the pass model", () => {
           "/jig:drive-pr 999",
         ],
         undefined,
-        { env: { DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1", ...env } },
+        {
+          env: {
+            DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1",
+            ...COMPATIBLE_CLAUDE,
+            ...env,
+          },
+        },
       );
     const setting = await armed([], "opus", {
       JIG__DRIVE__PASS_MODEL: "strategic",
     });
     expect(setting.stderr).toContain(
-      "pass model: opus (drive.pass_model: the complex tier (strategic), routing.models.claude-code.complex, as the pass command's --model)",
+      "pass model: claude-opus-5-5 (drive.pass_model: the complex tier (strategic), routing.models.claude-code.complex (opus), as the pass command's --model)",
     );
     expect(wouldRun(setting.stderr)).toContain(
-      "claude --model opus -p /jig:drive-pr 999",
+      "claude --model claude-opus-5-5 -p /jig:drive-pr 999",
     );
     const flag = await armed(["--pass-model", "complex"], "opus");
     expect(wouldRun(flag.stderr)).toBe(
-      "claude --model opus -p /jig:drive-pr 999",
+      "claude --model claude-opus-5-5 -p /jig:drive-pr 999",
     );
     expect(flag.stderr).toContain(
-      "pass model: opus (--pass-model: the complex tier, routing.models.claude-code.complex)",
+      "pass model: claude-opus-5-5 (--pass-model: the complex tier, routing.models.claude-code.complex (opus))",
     );
   });
 
@@ -464,7 +505,12 @@ describe("the pass model", () => {
         "/jig:drive-pr 999",
       ],
       undefined,
-      { env: { DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1" } },
+      {
+        env: {
+          DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1",
+          ...COMPATIBLE_CLAUDE,
+        },
+      },
     );
     expect(wouldRun(r.stderr)).toBe(
       "claude --model claude-opus-5-6 -p /jig:drive-pr 999",
@@ -472,6 +518,36 @@ describe("the pass model", () => {
     expect(r.stderr).toContain(
       "pass model: claude-opus-5-6 (--pass-model, replacing the pass command's --model opus)",
     );
+  });
+
+  it("treats an alias and the catalog id of the same model as an equivalent --pass-model selection", async () => {
+    const r = await runDrive(
+      ROUND_READY,
+      [
+        "--dry-run",
+        "--no-head-sync",
+        "--pass-model",
+        "claude-opus-5-5",
+        "--",
+        "claude",
+        "--model",
+        "opus",
+        "-p",
+        "/jig:drive-pr 999",
+      ],
+      undefined,
+      {
+        env: {
+          DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1",
+          ...COMPATIBLE_CLAUDE,
+        },
+      },
+    );
+    expect(wouldRun(r.stderr)).toBe(
+      "claude --model claude-opus-5-5 -p /jig:drive-pr 999",
+    );
+    expect(r.stderr).toContain("pass model: claude-opus-5-5 (--pass-model)");
+    expect(r.stderr).not.toContain("replacing the pass command's --model opus");
   });
 
   it("refuses --pass-model for a pass command that chooses its own model", async () => {
@@ -548,7 +624,7 @@ function claudeStub(): { bin: string; claude: string; log: string } {
       "  console.error('context window changed before launch');",
       "  process.exit(3);",
       "}",
-      "if (process.env.CLAUDE_SETTINGS_MARKER) {",
+      "if (process.env.CLAUDE_SETTINGS_MARKER && !model.startsWith('claude-')) {",
       "  const settings = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR, 'settings.json'), 'utf8'));",
       "  const chosen = settings.env['ANTHROPIC_DEFAULT_' + model.toUpperCase() + '_MODEL'];",
       "  if (chosen !== process.env.CLAUDE_SETTINGS_MARKER) process.exit(3);",
@@ -621,6 +697,7 @@ async function runRedCiDrive(
           CLEAN_FIXTURE: clean.dir,
           GREEN_FIXTURE: clean.dir,
           JIG__routing__subagents__ci_repair: '{"claude-code":"opus"}',
+          ...COMPATIBLE_CLAUDE,
           ...env,
         },
       },
@@ -698,10 +775,28 @@ describe("Claude model choices at launch", () => {
   });
 
   it.each(["opus", "sonnet"])(
-    "runs %s on an alias-only launcher",
+    "runs the catalog id %s on a compatible subscription client",
+    async (alias) => {
+      const model = `claude-${alias}-5-5`;
+      const { argv, log } = await runRedCiDrive([], {
+        JIG_PROVIDER_IDENTITY: "",
+        ...(alias === "opus" ? rearm : {}),
+        EXPECTED_CLAUDE_MODELS: model,
+        JIG__routing__subagents__ci_repair: JSON.stringify({
+          "claude-code": alias,
+        }),
+      });
+      expect(launchedModels(argv)).toEqual([model, model]);
+      expect(log).toContain(`pass model: ${model} (`);
+    },
+  );
+
+  it.each(["opus", "sonnet"])(
+    "runs the family alias %s on an alias-only launcher",
     async (model) => {
       const { argv, log } = await runRedCiDrive([], {
         JIG_PROVIDER_IDENTITY: "",
+        CLAUDE_CODE_EXECPATH: "",
         ...(model === "opus" ? rearm : {}),
         EXPECTED_CLAUDE_MODELS: model,
         JIG__routing__subagents__ci_repair: JSON.stringify({
@@ -713,7 +808,7 @@ describe("Claude model choices at launch", () => {
     },
   );
 
-  it("lets client settings map the alias and logs the argument passed to the client", async () => {
+  it("gives the compatible client the catalog id rather than an alias the client settings map", async () => {
     const marker = "settings-model-marker";
     const { argv, log } = await runRedCiDrive(
       ["--model", "opus"],
@@ -724,10 +819,12 @@ describe("Claude model choices at launch", () => {
       },
       { ANTHROPIC_DEFAULT_OPUS_MODEL: marker },
     );
-    expect(launchedModels(argv)).toEqual(["opus", "opus"]);
-    expect(log).toContain("pass model: opus (");
-    expect(log).toContain("CI repair pass model: opus (");
-    expect(log).not.toContain("claude-opus-5-5");
+    expect(launchedModels(argv)).toEqual([
+      "claude-opus-5-5",
+      "claude-opus-5-5",
+    ]);
+    expect(log).toContain("pass model: claude-opus-5-5 (");
+    expect(log).toContain("CI repair pass model: claude-opus-5-5 (");
   });
 
   it("launches a caller's dated snapshot as written", async () => {

@@ -5,8 +5,13 @@
  * Jig repository). This is the one place a release updates when a vendor
  * ships a new model under a family.
  *
- * The catalog holds model IDs for comparison and for targets that take IDs.
- * Newer models can be classified with a family before its alias points at them.
+ * A compatible CLI is given the model the alias names here, never the alias:
+ * a client update cannot move a route to a model nobody measured. An
+ * alias-only launcher keeps the alias. Delegation through Claude's Agent
+ * tool, which takes family aliases for open model fields, keeps the alias
+ * too. A family's newer models are classified with it before its alias
+ * points at them, so a configuration may pin one to compare it with the
+ * model in use.
  */
 
 /** M0's model tiers, cheapest first. */
@@ -31,7 +36,7 @@ export interface ModelFamily {
 }
 
 export interface RuntimeFamilies {
-  /** Whether delegation to this runtime passes the family alias. */
+  /** Whether delegation to this runtime passes the family alias rather than its model id. */
   takesAlias: boolean;
   families: readonly ModelFamily[];
 }
@@ -116,14 +121,25 @@ export function familyOfModel(
 }
 
 /**
- * The model spelling proposed for delegation. Claude's Agent tool takes
- * family aliases for open model fields. An explicitly configured ID passes
- * through for the caller to validate against the target tool.
+ * The model `runtime` is given for `family` or `model`: the model id the
+ * family names when `modelIds` says the client takes one, the family alias
+ * where delegation keeps it, and a name outside the list as written. Codex
+ * always receives its model id.
  */
-export function runtimeModel(runtime: string, alias: string): string {
+export function runtimeModel(
+  runtime: string,
+  alias: string,
+  modelIds = true,
+): string {
   const known = familiesOf(runtime);
-  if (known === undefined || known.takesAlias) return alias;
+  if (known === undefined) return alias;
+  if (known.takesAlias && !modelIds) return alias;
   return familyOf(runtime, alias)?.model ?? alias;
+}
+
+/** The model spelling an Agent-tool or subagent delegation is given: Claude's family alias, Codex's model id. */
+export function delegationModel(runtime: string, alias: string): string {
+  return runtimeModel(runtime, alias, false);
 }
 
 /** Resolve catalog aliases for comparison. An ID is opaque, including any snapshot date. */

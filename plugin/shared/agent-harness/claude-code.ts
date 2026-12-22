@@ -37,6 +37,71 @@ import { CLAUDE_CODE_RUNTIME } from "./port.ts";
 
 const NAME = "claude";
 
+/**
+ * The first Claude Code release whose CLI takes Jig's catalog model ids, and
+ * therefore the one whose subscription passes can be given them for Jig's own
+ * defaults. An older client, or a launcher that does not identify its
+ * version, keeps the family alias.
+ */
+export const CLAUDE_MODEL_ID_MIN_VERSION = "2.1.285";
+
+/** A plain `major.minor.patch` version found in a path segment or version text. */
+function versionOf(text: string): [number, number, number] | null {
+  for (const part of text.split(/[\\/]+/)) {
+    const match = /\bv?(\d+)\.(\d+)\.(\d+)(?:[-+][^\s/\\]*)?/.exec(part);
+    if (match !== null)
+      return [Number(match[1]), Number(match[2]), Number(match[3])];
+  }
+  return null;
+}
+
+/** Whether `version` is at least `minimum`. */
+function versionAtLeast(
+  version: readonly [number, number, number],
+  minimum: readonly [number, number, number],
+): boolean {
+  for (let i = 0; i < 3; i++) {
+    const a = version[i] as number;
+    const b = minimum[i] as number;
+    if (a !== b) return a > b;
+  }
+  return true;
+}
+
+/**
+ * Whether a Claude Code subscription client's CLI takes catalog model ids:
+ * its executable path (`CLAUDE_CODE_EXECPATH`) or the pass command's own
+ * program names a supported release, and no provider account or custom
+ * endpoint takes the pass. A provider account pins its own model or resolves
+ * its alias itself; an alias-only launcher keeps the existing alias.
+ */
+export function claudeModelIds(
+  program = "",
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  if (
+    (env.JIG_PROVIDER_IDENTITY ?? "") !== "" ||
+    (env.JIG_PROVIDER_MODEL ?? "") !== "" ||
+    (env.ANTHROPIC_BASE_URL ?? "") !== ""
+  )
+    return false;
+  const minimum = CLAUDE_MODEL_ID_MIN_VERSION.split(".").map(Number) as [
+    number,
+    number,
+    number,
+  ];
+  for (const candidate of [
+    env.CLAUDE_CODE_EXECPATH ?? "",
+    env.CLAUDE_CODE_VERSION ?? "",
+    program,
+  ]) {
+    if (candidate === "") continue;
+    const version = versionOf(candidate);
+    if (version !== null) return versionAtLeast(version, minimum);
+  }
+  return false;
+}
+
 type Env = Record<string, string | undefined>;
 
 /** The most project directories a transcript search reads. */

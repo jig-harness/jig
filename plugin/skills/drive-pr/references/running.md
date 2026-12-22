@@ -72,9 +72,10 @@ and keeps its spelling. If the command leaves the choice open, the driver
 adds `drive.pass_model`, the rearm stage's standard cell where configured,
 or the `sonnet` alias, in that order. A tier (`simple`, `standard`,
 `complex`, with `execution` and `strategic` read as `standard` and
-`complex`) resolves through `routing.models.claude-code`. An explicit
-model ID pins the release on a CLI that supports it. Claude Code or its
-provider resolves an alias. The driver log's `pass model:` line names the
+`complex`) resolves through `routing.models.claude-code`. A compatible subscription Claude Code client receives the catalog model
+ID for Jig's own defaults, while an alias-only launcher keeps the alias.
+A model ID pinned in the command passes as written, and a provider
+account's pin or custom endpoint keeps its spelling. The driver log's `pass model:` line names the
 argument and its source. If the command spells the model the same way as
 the configuration, the log credits that setting. The `drives.ts` row names
 the argument, and every re-arm or takeover command the driver prints

@@ -68,10 +68,18 @@ describe("the known families", () => {
 });
 
 describe("runtimeModel", () => {
-  it("preserves Claude aliases and resolves Codex aliases for delegation", () => {
-    for (const { alias } of familiesOf("claude-code")?.families ?? [])
-      expect(runtimeModel("claude-code", alias)).toBe(alias);
+  it("gives a compatible client both runtimes' model id for a family alias", () => {
+    for (const { alias, model } of familiesOf("claude-code")?.families ?? [])
+      expect(runtimeModel("claude-code", alias, true)).toBe(model);
+    expect(runtimeModel("claude-code", "opus")).toBe("claude-opus-5-5");
+    expect(runtimeModel("claude-code", "sonnet")).toBe("claude-sonnet-5-5");
     expect(runtimeModel("codex", "sol")).toBe("gpt-6.2-sol");
+  });
+
+  it("keeps Claude's family alias for an alias-only launcher or delegation", () => {
+    for (const { alias } of familiesOf("claude-code")?.families ?? [])
+      expect(runtimeModel("claude-code", alias, false)).toBe(alias);
+    expect(runtimeModel("codex", "sol", false)).toBe("gpt-6.2-sol");
   });
 
   it("passes a pinned id or a name outside the list, or a runtime with none, as written", () => {

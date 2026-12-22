@@ -499,7 +499,14 @@ function cleanEnv(extra: Record<string, string>): Record<string, string> {
       !/^(GIT_|DRIVE_PR_|ORCA_|CONDUCTOR_|CODEX_|JIG__|JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_TARGETED_CHECKS$)/.test(
         k,
       ) &&
-      !["CLAUDECODE", "HERDR_ENV", "CLAUDE_CODE_ENTRYPOINT"].includes(k)
+      ![
+        "CLAUDECODE",
+        "HERDR_ENV",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_CODE_EXECPATH",
+        "CLAUDE_CODE_VERSION",
+        "ANTHROPIC_BASE_URL",
+      ].includes(k)
     )
       env[k] = v;
   return { ...env, ...extra };
@@ -574,6 +581,21 @@ describe("arm-drive.ts", () => {
     });
     expect(readBack(answer.command ?? "")).toEqual(answer.argv.slice(1));
     expect(answer.argv.slice(1, 3)).toEqual(["--cwd", answer.tree ?? ""]);
+  });
+
+  it("gives a compatible subscription client the catalog id for the default model", async () => {
+    const tree = scratchTree();
+    const run = await runArm(tree, ["42", "--mode", "print"], {
+      ...CLAUDE,
+      CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354",
+    });
+    expectSpawnExit(run, 0);
+    const answer = report(run);
+    expect(answer).toMatchObject({
+      status: "print",
+      model: "claude-sonnet-5-5",
+    });
+    expect(answer.command).toContain("claude --model claude-sonnet-5-5 -p");
   });
 
   it("in an OpenCode session arms OpenCode's pass in the background, on the model OpenCode chooses, never in a tab", async () => {
