@@ -873,6 +873,7 @@ export function hostAttempts(
     runners.learn(runner, answer);
     seat.agentEnded();
     log("ended", { workId, attempt, answer: answer.kind, exitCode });
+    lease.workerEnded();
     await ledger.exited(workId, attempt, {
       kind: "launch-exited",
       workerRunId: runId,
@@ -881,7 +882,6 @@ export function hostAttempts(
       exitedAtMs: clock.now(),
     });
     if (mismatch) throw new ProgramFailed(mismatch);
-    lease.workerEnded();
     const { obstacle, renewNow: recheck } = lease;
     const measured = measuredIn(rootOf(grant), grant);
     const files = join(config.unpublished, grant.leaseId);
@@ -979,7 +979,7 @@ export function hostAttempts(
         if (problem) return refuse(offer, "tool-mismatch", problem);
         if (shutdown.aborted) return "refused";
         if (config.isPaused())
-          return refuse(offer, "draining", "The host is paused", "no-runner");
+          return refuse(offer, "draining", "The host is paused", "interrupted");
         const slot = slots.open();
         const grant = await claim(slot, offer);
         if (typeof grant === "string") return grant;

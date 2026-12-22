@@ -408,6 +408,7 @@ describe("private reporting poller", () => {
       expect(
         await poll({
           ...options,
+          clock: undefined,
           limits: { ...options.limits, timeoutMs: 100 },
           source: {
             kind: "observations",
@@ -546,7 +547,7 @@ describe("private reporting poller", () => {
 
   test("refuses an expired inventory boundary before reading a page", async () => {
     await fixture(async (options) => {
-      const now = Date.now();
+      const now = options.clock?.wallMs() ?? Date.now();
       const run: PollOptions = {
         ...options,
         source: {
@@ -618,7 +619,7 @@ describe("private reporting poller", () => {
               id: string;
             };
             starts += 1;
-            const now = Date.now();
+            const now = options.clock?.wallMs() ?? Date.now();
             const reply: IntakeInventoryBoundaryReply = {
               kind: "intake.inventory.boundary",
               v: 1,
