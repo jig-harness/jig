@@ -288,7 +288,7 @@ active hold while the driver still owns the pull request:
 - **Released on stop** through `ci-hold.ts`'s guarded `release` against the live
   pull request head and its recorded transition (when the label is already
   absent, an ordinary `held` record invokes nothing and an interrupted
-  `releasing` record is reconciled without removing any newly added label):
+  `releasing` record is reconciled without removing a replacement label):
   parks ([`HITL_PARKED`](../../../protocol/drive-exits.md),
   [`QUOTA_PARKED`](../../../protocol/drive-exits.md)), error stops
   ([`INDETERMINATE`](../../../protocol/drive-exits.md),
