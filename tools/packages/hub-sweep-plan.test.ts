@@ -4,6 +4,7 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import { blockingControls } from "../../packages/hub/src/storage/controls-in-force.ts";
+import { offerOperations } from "../../packages/hub/src/storage/offers.ts";
 import { pickupOperations } from "../../packages/hub/src/storage/pickups.ts";
 import { roundOfferOperations } from "../../packages/hub/src/storage/round-offers.ts";
 import {
@@ -86,4 +87,24 @@ test("the pickup sweep starts with the pickup label", () => {
   expect(candidates[0]).toMatch(
     /^SEARCH f .*\(p=\? AND facet=\? AND value_text=\?\)$/,
   );
+});
+
+test("dispatch retries qualify offers before reading their feed events", () => {
+  using on = openIntakeStorage();
+  using sqlite = new Database(on.config.databasePath, {
+    readonly: true,
+    safeIntegers: true,
+  });
+  const { plans, queries } = trace(sqlite);
+  const offers = offerOperations(
+    async () => ({ ok: false, code: "recovery-paused" }),
+    queries,
+    () => 1,
+    () => false,
+  );
+  expect(offers.declinedDispatches()).toEqual([]);
+  const offer = plans.findIndex((line) => /^(SEARCH|SCAN) o\s/.test(line));
+  const event = plans.findIndex((line) => /^(SEARCH|SCAN) s\s/.test(line));
+  expect(offer).toBeGreaterThanOrEqual(0);
+  expect(event).toBeGreaterThan(offer);
 });

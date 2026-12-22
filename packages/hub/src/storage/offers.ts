@@ -580,7 +580,7 @@ export function offerOperations(
           }>(
             sql`SELECT s.delta,s.stream_seq,o.status,o.expires_ms,o.payload FROM offer o
             JOIN work_order w USING (p,work_id)
-            JOIN stream_delta s ON s.p=o.p AND s.audience='dispatcher'
+            CROSS JOIN stream_delta s ON s.p=o.p AND s.audience='dispatcher'
               AND s.binding=o.host_id AND s.revision=o.evaluation
               AND json_extract(s.delta,'$.offerId')=o.offer_id
             WHERE o.p='work' AND (${waitingDispatch} OR ${askedDispatch}) ORDER BY s.stream_seq`,
