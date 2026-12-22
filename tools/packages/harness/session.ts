@@ -156,7 +156,10 @@ export function bindCheckout(
   writeFileSync(join(workspace, ".git"), `gitdir: ${gitDir}\n`);
 }
 
-export function newAttempt(suite: Suite, name: string): Attempt {
+export function newAttempt(
+  suite: Pick<Suite, "scratch">,
+  name: string,
+): Attempt {
   const root = join(suite.scratch, "attempts", name);
   const outputDir = join(root, "artifacts", "w7-a3");
   mkdirSync(join(root, "snapshots"), { recursive: true });

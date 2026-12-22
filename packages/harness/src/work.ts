@@ -417,7 +417,9 @@ async function answerOf(
   if (!body.ok) return body;
   // A question changes nothing, and the Hub checks whether its issue still
   // stands, also when a person answers.
-  const ending = asks ? undefined : await confirm(order, prepared, session);
+  const ending = asks
+    ? undefined
+    : await confirm(order, prepared, session, gitCommonDir);
   if (ending !== undefined) return ending;
   return order.payload.execution.deadlineAtMs <= now()
     ? LATE
