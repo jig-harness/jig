@@ -630,14 +630,10 @@ test("a quiet Work page makes at most 125 feed requests in 20 minutes", async ()
   const started = mark();
   let elapsed = 0;
   let polls = 0;
-  const finished = Promise.withResolvers<void>();
   const phases: string[] = [];
   const { viewer, hellos } = followed(({ waitMs, reply }) => {
     if (!waitMs) return reply();
-    if (elapsed >= duration) {
-      finished.resolve();
-      return undefined;
-    }
+    if (elapsed >= duration) return undefined;
     polls += 1;
     // The quiet Hub advances both clocks by its requested hold before replying.
     elapsed += waitMs;
@@ -648,7 +644,10 @@ test("a quiet Work page makes at most 125 feed requests in 20 minutes", async ()
   const unsubscribe = viewer.subscribe(({ phase }) => phases.push(phase));
   try {
     viewer.setActive(true);
-    await finished.promise;
+    await until(
+      viewer,
+      (state) => elapsed >= duration && state.phase === "live",
+    );
     expect(polls).toBeLessThanOrEqual(125);
     expect(phases.slice(phases.indexOf("live"))).toEqual(
       Array(polls + 1).fill("live"),
