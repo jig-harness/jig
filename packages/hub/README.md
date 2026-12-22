@@ -2938,13 +2938,14 @@ leading codes of a refusal.
   through.
 - The check of the bindings before a restore has no storage yet. It counts its
   requests by itself and does not see an open hold.
-- Nothing lists the open pull requests of a repository for a read, so one the
-  Hub has never read waits for its next delivery. So does a pull request whose
-  approval has expired.
+- Only the hourly scan reads every open pull request of a repository, so one
+  the Hub has never read waits for that scan or its next delivery, up to an
+  hour. So does a pull request whose approval has expired.
 - The queries have run against scripted answers only, never against GitHub or
   Linear themselves.
-- A lost delivery of a pull request is not repaired by itself without
-  `sources.github.app`. A scan does not queue the items it lists for a read.
+- Without `sources.github.app`, a lost delivery of a pull request waits for
+  the hourly scan, which reads every open pull request once all its pages have
+  arrived.
 - A listing holds the 1,000 open issues that changed last. In a repository or
   Linear team with more, an older issue stays unknown until it changes, and one
   that was closed without a delivery stays open in the Hub.
