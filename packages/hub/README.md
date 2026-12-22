@@ -2943,8 +2943,9 @@ leading codes of a refusal.
   holds and failed scans can delay discovery.
 - The queries have run against scripted answers only, never against GitHub or
   Linear themselves.
-- Without `sources.github.app`, inventory scans and scheduled reads can
-  reconcile pull request state after a lost delivery.
+- Without `sources.github.app`, scheduled reads reconcile managed pull requests
+  and hourly scans read open pull requests, but an unmanaged pull request
+  closed or merged without a delivery stays open until a later read.
 - A listing holds the 1,000 open issues that changed last. In a repository or
   Linear team with more, an older issue stays unknown until it changes, and one
   that was closed without a delivery stays open in the Hub.
