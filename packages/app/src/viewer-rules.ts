@@ -201,7 +201,7 @@ export async function retryPause(
 ): Promise<void> {
   const backoff = Math.min(RETRY_MAX_MS, 500 * 2 ** Math.min(failures - 1, 6));
   const asked = Math.max(0, askedMs);
-  const own = backoff * (0.5 + Math.random() / 2) - asked;
+  const own = backoff * (0.75 + Math.random() / 4) - asked;
   if (asked > 0) await pause(asked, signal);
   if (own > 0) await pause(own, AbortSignal.any([signal, nudged]));
 }
