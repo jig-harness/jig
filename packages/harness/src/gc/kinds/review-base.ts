@@ -1,20 +1,24 @@
 /**
- * The base worktree of a review session left without cleanup: its session
+ * The base worktree of a review session left without cleanup: its owner
  * file names it and this clone, its lease has expired, and its directory
- * has no holders. The base snapshot is disposable without the usual
- * worktree idle period.
+ * has no holders. A session without an owner file belongs to the clone that
+ * registers its base worktree. The base snapshot is disposable without the
+ * usual worktree idle period.
  */
-import { rmSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { rmSync } from "node:fs";
+import { dirname } from "node:path";
 import { isMapping } from "../../../../../plugin/shared/config-layers.ts";
-import type { Outcome } from "../../../../../plugin/shared/outcome.ts";
+import { ok, type Outcome } from "../../../../../plugin/shared/outcome.ts";
 import {
+  commonDirectory,
   isReviewBasePath,
-  reviewLeaseExpired,
   readReviewSession,
+  reviewLeaseExpired,
+  reviewLeaseRenewedMs,
   samePath,
   type ReviewSession,
 } from "../../shared/review-session.ts";
+import { gcGit, type GitOutcome } from "../git.ts";
 import type { Collected } from "./worktree-guard.ts";
 import { holderOf } from "./worktree-git.ts";
 import type { Proof, Resource } from "../types.ts";
@@ -22,19 +26,33 @@ import type { Proof, Resource } from "../types.ts";
 /** The `runtime` of the base snapshot of a review session left without cleanup. */
 export const REVIEW_BASE = "review-base";
 
-function sessionFor(path: string, repository: string): ReviewSession | null {
+/** The session of `clone` whose base worktree is the registered worktree `path`. */
+function sessionFor(path: string, clone: string): ReviewSession | null {
   if (!isReviewBasePath(path)) return null;
   const session = readReviewSession(dirname(path));
-  return session !== null &&
-    samePath(session.root, repository) &&
-    samePath(session.baseTree, path)
+  if (session === null) return null;
+  return session.clone === null || samePath(session.clone, clone)
     ? session
     : null;
 }
 
-/** Whether `path` is the base worktree named by a review session of `repository`. */
-export function isReviewSessionBase(path: string, repository: string): boolean {
-  return sessionFor(path, repository) !== null;
+async function cloneOf(repository: string): Promise<GitOutcome<string>> {
+  const printed = await gcGit(repository, ["rev-parse", "--git-common-dir"]);
+  return printed.ok ? ok(commonDirectory(repository, printed.value)) : printed;
+}
+
+/** Those of `worktrees`, registered in the clone of `repository`, that are base worktrees of its review sessions. */
+export async function reviewSessionBases(
+  worktrees: readonly string[],
+  repository: string,
+): Promise<GitOutcome<Set<string>>> {
+  const candidates = worktrees.filter(isReviewBasePath);
+  if (candidates.length === 0) return ok(new Set());
+  const clone = await cloneOf(repository);
+  if (!clone.ok) return clone;
+  return ok(
+    new Set(candidates.filter((path) => sessionFor(path, clone.value))),
+  );
 }
 
 export function isReviewBase(resource: Resource): boolean {
@@ -45,11 +63,7 @@ export function isReviewBase(resource: Resource): boolean {
 
 function readLease(session: ReviewSession): Proof | undefined {
   try {
-    if (
-      reviewLeaseExpired(
-        statSync(join(session.directory, "session.json")).mtimeMs,
-      )
-    )
+    if (reviewLeaseExpired(reviewLeaseRenewedMs(session.directory)))
       return undefined;
     return { state: "live", reason: "the review session's lease is current" };
   } catch (error) {
@@ -63,12 +77,11 @@ function readLease(session: ReviewSession): Proof | undefined {
 /** Why a session must be kept, or the evidence that it can be collected. */
 export async function reviewSessionProof(
   session: ReviewSession,
-  env?: NodeJS.ProcessEnv,
 ): Promise<Proof> {
   const lease = readLease(session);
   if (lease !== undefined) return lease;
 
-  const holders = await holderOf(session.directory, 30, env);
+  const holders = await holderOf(session.directory);
   if (holders.held === true)
     return {
       state: "live",
@@ -90,13 +103,15 @@ export async function reviewSessionProof(
 }
 
 const MISSING_SESSION =
-  "the review session's session file no longer names its base worktree";
+  "no file of the review session names its base worktree and this clone";
 
 export async function reviewBaseProof(
   resource: Resource,
   repository: string,
 ): Promise<Proof> {
-  const session = sessionFor(resource.id, repository);
+  const clone = await cloneOf(repository);
+  if (!clone.ok) return { state: "unverified", reason: clone.failure.reason };
+  const session = sessionFor(resource.id, clone.value);
   return session === null
     ? { state: "unverified", reason: MISSING_SESSION }
     : reviewSessionProof(session);
@@ -108,7 +123,9 @@ export async function collectReviewBase(
   repository: string,
   remove: (repository: string, path: string) => Promise<Outcome<undefined>>,
 ): Promise<Collected> {
-  const session = sessionFor(resource.id, repository);
+  const clone = await cloneOf(repository);
+  if (!clone.ok) return { outcome: "refused", reason: clone.failure.reason };
+  const session = sessionFor(resource.id, clone.value);
   if (session === null) return { outcome: "refused", reason: MISSING_SESSION };
   const proof = await reviewSessionProof(session);
   if (proof.state !== "dead")

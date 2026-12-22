@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -20,6 +21,8 @@ import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import {
   cleanupFixtures,
   expireSession,
+  interruptSetup,
+  setupInRemovedCheckout,
   cli,
   fixture,
   git,
@@ -438,6 +441,116 @@ test.skipIf(process.platform === "win32")(
     expect(existsSync(first.baseTree)).toBe(false);
     expect(existsSync(directory)).toBe(false);
     expect(git(root, "worktree", "list")).not.toContain(first.baseTree);
+  },
+);
+
+test
+  .skipIf(process.platform === "win32")
+  .each([
+    "removed checkout",
+    "no owner file",
+    "no session file",
+    "locked by an interrupted add",
+  ])("setup removes an expired session of the clone (%s)", (left) => {
+  const root = fixture();
+  const first =
+    left === "removed checkout" || left === "no owner file"
+      ? setupInRemovedCheckout(root)
+      : setup(root, "kept.ts");
+  if (left === "removed checkout" || left === "no owner file")
+    expireSession(first);
+  else interruptSetup(first);
+  if (left === "no owner file")
+    rmSync(join(dirname(first.session), "owner.json"));
+  if (left === "locked by an interrupted add")
+    git(root, "worktree", "lock", "--reason", "initializing", first.baseTree);
+  expect(git(root, "worktree", "list")).toContain(first.baseTree);
+  setup(root, "kept.ts");
+  expect(existsSync(dirname(first.session))).toBe(false);
+  expect(git(root, "worktree", "list")).not.toContain(first.baseTree);
+});
+
+test.skipIf(process.platform === "win32")(
+  "setup keeps another clone's expired session and one still being set up",
+  () => {
+    const root = fixture();
+    const starting = setup(root, "kept.ts");
+    rmSync(starting.session);
+    const other = fixture();
+    const foreign = setup(other, "kept.ts");
+    expireSession(foreign);
+    setup(root, "kept.ts");
+    expect(git(root, "worktree", "list")).toContain(starting.baseTree);
+    expect(existsSync(starting.baseTree)).toBe(true);
+    expect(git(other, "worktree", "list")).toContain(foreign.baseTree);
+    expect(existsSync(foreign.session)).toBe(true);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "setup publishes the owner before Git registers the base, and holds it open",
+  () => {
+    const root = fixture();
+    const bin = mkdtempSync(join(tmpdir(), "review tools "));
+    roots.push(bin);
+    const seen = join(bin, "seen");
+    writeFakeProgram(
+      join(bin, "git"),
+      `#!/bin/sh
+if [ "$1" = worktree ] && [ "$2" = add ]; then
+  owner="$(dirname "$4")/owner.json"
+  cat "$owner" > "${seen}"
+  lsof -t "$owner" > "${seen}-holders"
+fi
+exec "${Bun.which("git")}" "$@"
+`,
+    );
+    const result = run(
+      root,
+      process.execPath,
+      [...launch, "setup", "--files", "kept.ts"],
+      {
+        ...process.env,
+        PATH: [bin, process.env.PATH ?? ""].join(delimiter),
+      },
+    );
+    expectSpawnExit(result, 0);
+    const state = JSON.parse(result.stdout);
+    sessions.push(state.session);
+    expect(JSON.parse(readFileSync(seen, "utf8"))).toEqual({
+      clone: realpathSync(join(root, ".git")),
+      baseTree: state.baseTree,
+    });
+    expect(readFileSync(`${seen}-holders`, "utf8").trim()).not.toBe("");
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "the sweep's holder check never runs a program of the reviewed tree",
+  () => {
+    const root = fixture();
+    const first = setup(root, "kept.ts");
+    expireSession(first);
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    const marker = join(root, "planted-ran");
+    writeFakeProgram(
+      join(bin, "lsof"),
+      `#!/bin/sh\ntouch "${marker}"\nexit 1\n`,
+    );
+    const result = run(
+      root,
+      process.execPath,
+      [...launch, "setup", "--files", "kept.ts"],
+      {
+        ...process.env,
+        PATH: [bin, process.env.PATH ?? ""].join(delimiter),
+      },
+    );
+    expectSpawnExit(result, 0);
+    sessions.push(JSON.parse(result.stdout).session);
+    expect(existsSync(marker)).toBe(false);
+    expect(existsSync(first.baseTree)).toBe(false);
   },
 );
 

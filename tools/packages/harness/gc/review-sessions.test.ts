@@ -9,7 +9,9 @@ import {
   expireSession,
   fixture,
   git,
+  interruptSetup,
   setup,
+  setupInRemovedCheckout,
 } from "../review/review-fixture.ts";
 
 const kind = resolve(
@@ -24,10 +26,16 @@ test.skipIf(process.platform === "win32").each([
   { lease: "expired", holder: "session", proof: "live", result: "refused" },
   { lease: "expired", holder: "late", proof: "dead", result: "refused" },
   { lease: "expired", holder: "none", proof: "dead", result: "collected" },
+  { lease: "removed", holder: "none", proof: "dead", result: "collected" },
+  { lease: "interrupted", holder: "none", proof: "dead", result: "collected" },
 ])("gc checks the review lease and session holders (%j)", (scenario) => {
   const root = fixture();
-  const state = setup(root, "kept.ts");
-  if (scenario.lease === "expired") expireSession(state);
+  const state =
+    scenario.lease === "removed"
+      ? setupInRemovedCheckout(root)
+      : setup(root, "kept.ts");
+  if (scenario.lease === "interrupted") interruptSetup(state);
+  else if (scenario.lease !== "current") expireSession(state);
   const bin = join(root, "bin");
   const marker = join(root, "holder-started");
   mkdirSync(bin);

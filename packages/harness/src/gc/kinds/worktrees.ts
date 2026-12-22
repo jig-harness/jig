@@ -103,9 +103,9 @@ import {
 import {
   collectReviewBase,
   isReviewBase,
-  isReviewSessionBase,
   REVIEW_BASE,
   reviewBaseProof,
+  reviewSessionBases,
 } from "./review-base.ts";
 
 /** Seconds `orca worktree rm` may take: it deletes the checkout's files. */
@@ -706,10 +706,10 @@ type Listed = { id: string; details: Record<string, unknown> };
 function selectWorktrees(
   entries: Listed[],
   roots: CheckoutRoots,
-  repository: string,
+  reviewBases: ReadonlySet<string>,
 ): Listed[] {
   return entries.slice(1).filter((entry) => {
-    if (isReviewSessionBase(entry.id, repository)) {
+    if (reviewBases.has(entry.id)) {
       entry.details.runtime = REVIEW_BASE;
       return true;
     }
@@ -837,7 +837,12 @@ export function worktreesKind(
         roots,
         repository,
       );
-      const selected = selectWorktrees(entries, checkout, repository);
+      const reviewBases = await reviewSessionBases(
+        entries.map((entry) => entry.id),
+        repository,
+      );
+      if (!reviewBases.ok) return reviewBases;
+      const selected = selectWorktrees(entries, checkout, reviewBases.value);
       // The declared roots, the primary checkout and both derived roots, and
       // every worktree Git returned, selected or not: a verifier inside any
       // checkout is checkout content, not machine policy, and a linked

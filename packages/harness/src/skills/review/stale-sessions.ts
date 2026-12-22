@@ -3,14 +3,7 @@ import { existsSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize } from "node:path";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
-import { run } from "../../../../../plugin/shared/proc.ts";
 import { reviewSessionProof } from "../../gc/kinds/review-base.ts";
-import {
-  holdersIn,
-  scanCwds,
-  type AsyncProbeRun,
-  type CwdAnswer,
-} from "../../shared/process-cwd.ts";
 import {
   isReviewBasePath,
   isSessionDirectory,
@@ -19,8 +12,6 @@ import {
   samePath,
   type ReviewSession,
 } from "../../shared/review-session.ts";
-
-const PROBE_TIMEOUT_MS = 30_000;
 
 type ReviewGit = (root: string, ...args: string[]) => Promise<string>;
 
@@ -63,7 +54,8 @@ export async function removeReviewSession(
   baseTree: string,
 ): Promise<void> {
   try {
-    await git(root, "worktree", "remove", "--force", baseTree);
+    // The second --force removes a worktree still locked by an interrupted add.
+    await git(root, "worktree", "remove", "--force", "--force", baseTree);
   } catch (error) {
     // A setup may fail before Git registers the worktree. Only clear the
     // session files once Git confirms the registration is absent.
@@ -73,79 +65,44 @@ export async function removeReviewSession(
   rmSync(directory, { recursive: true, force: true });
 }
 
-function heldIn(
-  scan: Awaited<ReturnType<typeof scanCwds>>,
-  directory: string,
-): boolean {
-  const answer: CwdAnswer = holdersIn(scan, directory);
-  if ("unknown" in answer) {
-    swallow(
-      new Error(answer.unknown),
-      "a review session's holders could not be read",
-    );
-    return true;
-  }
-  return answer.pids.length > 0;
-}
-
-async function holderScan(
-  env: Record<string, string>,
-): Promise<Awaited<ReturnType<typeof scanCwds>>> {
-  const probe: AsyncProbeRun = async (argv, cwd, timeoutSec) => {
-    const result = await run(argv, {
-      ...(cwd === undefined ? {} : { cwd }),
-      timeoutSec: timeoutSec ?? PROBE_TIMEOUT_MS / 1000,
-      env,
-    });
-    return {
-      status: result.code,
-      stdout: result.stdout,
-      stderr: result.stderr,
-    };
-  };
-  return scanCwds(probe, { deadlineMs: PROBE_TIMEOUT_MS });
-}
-
-function sessionsIn(root: string): ReviewSession[] {
+/** The review sessions of `clone`; one that names no clone counts when the clone registers its base worktree. */
+function sessionsOf(
+  clone: string,
+  registered: readonly string[],
+): ReviewSession[] {
   const found: ReviewSession[] = [];
   for (const directory of sessionDirectories()) {
     if (!isSessionDirectory(directory)) continue;
     const session = readReviewSession(directory);
-    if (session !== null && samePath(session.root, root)) found.push(session);
+    if (session === null) continue;
+    const owned =
+      session.clone === null
+        ? registered.some((path) => samePath(path, session.baseTree))
+        : samePath(session.clone, clone);
+    if (owned) found.push(session);
   }
   return found;
 }
 
+/** Sweep the sessions of `clone`, whichever of its checkouts set them up; `root` is the checkout Git runs in. */
 export async function sweepStaleSessions(
   git: ReviewGit,
   root: string,
-  env: Record<string, string>,
+  clone: string,
 ): Promise<void> {
-  const sessions = sessionsIn(root);
-  if (sessions.length > 0) {
-    const scan = await holderScan(env);
-    for (const session of sessions) {
-      if (heldIn(scan, session.directory)) continue;
-      const proof = await reviewSessionProof(session, env);
-      if (proof.state === "dead")
-        await removeReviewSession(
-          git,
-          root,
-          session.directory,
-          session.baseTree,
-        );
-      else if (proof.state === "unverified")
-        swallow(
-          new Error(proof.reason),
-          "a review session could not be checked",
-        );
-    }
+  const registered = await registeredWorktrees(git, root);
+  for (const session of sessionsOf(clone, registered)) {
+    const proof = await reviewSessionProof(session);
+    if (proof.state === "dead")
+      await removeReviewSession(git, root, session.directory, session.baseTree);
+    else if (proof.state === "unverified")
+      swallow(new Error(proof.reason), "a review session could not be checked");
   }
 
   for (const worktree of await registeredWorktrees(git, root)) {
     if (!isReviewBasePath(worktree)) continue;
     const directory = dirname(worktree);
-    // A session with an unreadable or still unwritten session file stays.
+    // A session whose files do not prove its owner stays.
     if (!existsSync(directory))
       await removeReviewSession(git, root, directory, worktree);
   }

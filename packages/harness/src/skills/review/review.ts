@@ -58,8 +58,11 @@ import {
 } from "../../shared/review-lenses/lens-selection.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 import {
+  commonDirectory,
+  publishReviewOwner,
   reviewLeaseExpired,
   REVIEW_SESSION_PREFIX,
+  SESSION_FILE,
 } from "../../shared/review-session.ts";
 import { removeReviewSession, sweepStaleSessions } from "./stale-sessions.ts";
 
@@ -618,7 +621,7 @@ function saveSession(
       : files.emptyConfig,
   };
   policyEnvironment(state);
-  const session = join(files.directory, "session.json");
+  const session = join(files.directory, SESSION_FILE);
   writeFileSync(session, `${JSON.stringify(state)}\n`);
   console.log(JSON.stringify({ session, ...state }));
 }
@@ -627,32 +630,50 @@ async function requireGitVersion(root: string): Promise<void> {
   const problem = gitVersionProblem(await git(root, "--version"));
   if (problem) throw new ReviewError(problem);
 }
+/** Fetch the base, register its worktree and write the session. */
+async function prepareSession(
+  root: string,
+  options: SetupOptions,
+  files: SessionFiles,
+): Promise<void> {
+  const remote = options.remote ?? "origin";
+  const base = options.base ?? (await resolveBase(root, remote, options.pr));
+  await git(root, "fetch", remote, base);
+  await git(
+    root,
+    "worktree",
+    "add",
+    "--detach",
+    files.baseTree,
+    `${remote}/${base}`,
+  );
+  saveSession(
+    root,
+    remote,
+    base,
+    files,
+    await collectChange(root, remote, base, options.files, files),
+  );
+}
 async function setup(args: string[]): Promise<void> {
   const options = setupOptions(args);
   const root = reviewedRoot();
-  const env = checkedHostEnvironment(root);
+  // The sweep's holder check runs programs from this process's PATH.
+  process.env.PATH = checkedHostEnvironment(root).PATH;
   await requireGitVersion(root);
-  await sweepStaleSessions(git, root, env);
+  const clone = commonDirectory(
+    root,
+    await git(root, "rev-parse", "--git-common-dir"),
+  );
+  await sweepStaleSessions(git, root, clone);
   const files = createSessionFiles(root);
   try {
-    const remote = options.remote ?? "origin";
-    const base = options.base ?? (await resolveBase(root, remote, options.pr));
-    await git(root, "fetch", remote, base);
-    await git(
-      root,
-      "worktree",
-      "add",
-      "--detach",
-      files.baseTree,
-      `${remote}/${base}`,
-    );
-    saveSession(
-      root,
-      remote,
-      base,
-      files,
-      await collectChange(root, remote, base, options.files, files),
-    );
+    const owner = publishReviewOwner(files.directory, clone);
+    try {
+      await prepareSession(root, options, files);
+    } finally {
+      closeSync(owner);
+    }
   } catch (error) {
     try {
       await removeReviewSession(git, root, files.directory, files.baseTree);
