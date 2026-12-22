@@ -25,7 +25,7 @@
  * The transport keeps nothing itself: the platform's `fetch`, the token,
  * the budget's store, the held bodies and the ledger are all injected.
  */
-import { isRecord } from "../guards.ts";
+import { isRecord, valueAt } from "../guards.ts";
 import { Defect, ok } from "../outcome.ts";
 import { currentMs } from "../time.ts";
 import type { BudgetGovernor } from "./budget-governor.ts";
@@ -138,6 +138,12 @@ export interface GraphQLRequest extends GitHubCall {
   beforeSend?: () => OutboundFailure | null;
 }
 
+/** A query for one connection using `after: $endCursor` and selecting `pageInfo { hasNextPage endCursor }`. */
+export interface GraphQLPagesRequest extends GraphQLRequest {
+  /** Response keys from `data` to the connection, including any aliases. */
+  connectionPath: readonly string[];
+}
+
 /** A REST answer that succeeded. */
 export interface GitHubAnswer {
   status: number;
@@ -152,6 +158,32 @@ export interface GitHubAnswer {
 export type Called<T> =
   | { ok: true; value: T }
   | { ok: false; failure: OutboundFailure };
+
+/** Read the selected connection's continuation. A missing cursor cannot end a listing. */
+function nextGraphQLCursor(
+  data: unknown,
+  connectionPath: readonly string[],
+): Called<string | null> {
+  const info = valueAt(data, ...connectionPath, "pageInfo");
+  if (!isRecord(info) || typeof info.hasNextPage !== "boolean")
+    return {
+      ok: false,
+      failure: outboundFailure(
+        "invalid",
+        "the GraphQL connection has no valid pageInfo",
+      ),
+    };
+  if (!info.hasNextPage) return ok(null);
+  if (typeof info.endCursor === "string" && info.endCursor !== "")
+    return ok(info.endCursor);
+  return {
+    ok: false,
+    failure: outboundFailure(
+      "invalid",
+      "the GraphQL connection has no endCursor for its next page",
+    ),
+  };
+}
 
 /** One request as the transport sends it. */
 interface Sending {
@@ -829,5 +861,58 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     return ok(items);
   }
 
-  return { rest, graphql, pages };
+  /**
+   * The `data` from each page, in order. A failure ends the whole read
+   * with its failure class. All pages share the original call's deadline.
+   */
+  async function graphqlPages(
+    request: GraphQLPagesRequest,
+  ): Promise<Called<unknown[]>> {
+    if (writesOrStreams(request.query))
+      return {
+        ok: false,
+        failure: outboundFailure(
+          "invalid",
+          "only GraphQL queries can be paged",
+        ),
+      };
+
+    const results: unknown[] = [];
+    let next = request;
+    const seen = new Set<unknown>([request.variables?.endCursor]);
+    for (let page = 0; page < MOST_PAGES; page += 1) {
+      const answered = await graphql(next);
+      if (!answered.ok) return answered;
+      const continuation = nextGraphQLCursor(
+        answered.value,
+        request.connectionPath,
+      );
+      if (!continuation.ok) return continuation;
+      const cursor = continuation.value;
+      results.push(answered.value);
+      if (cursor === null) return ok(results);
+      if (seen.has(cursor))
+        return {
+          ok: false,
+          failure: outboundFailure(
+            "invalid",
+            "the GraphQL connection repeated an endCursor",
+          ),
+        };
+      seen.add(cursor);
+      next = {
+        ...request,
+        variables: { ...request.variables, endCursor: cursor },
+      };
+    }
+    return {
+      ok: false,
+      failure: outboundFailure(
+        "too-costly",
+        `the GraphQL connection has more than ${MOST_PAGES} pages`,
+      ),
+    };
+  }
+
+  return { rest, graphql, pages, graphqlPages };
 }
