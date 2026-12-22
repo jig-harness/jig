@@ -7,9 +7,12 @@
  * hides from its owner because the process holds privileges its owner lacks
  * (a service manager, say) or runs in a nested PID namespace (a container
  * whose runtime started it as root and dropped to the owner's uid), which
- * no session started in a worktree does. Any other error, a process of the
- * probe's own PID namespace whose directory cannot be read for another
- * reason included, means a process in the tree could have been missed.
+ * no session started in a worktree does. `lsof`'s warning about a mount it
+ * cannot stat is judged for each tree (`lsof-mounts.ts`): it is set aside
+ * unless the mount holds the tree or lies inside it. Any other error, a
+ * process of the probe's own PID namespace whose directory cannot be read
+ * for another reason included, means a process in the tree could have been
+ * missed.
  *
  * The nested-namespace boundary: `NStgid:` lists a process's pid in each
  * PID namespace from the probe's own down to the process's, so more than
@@ -33,6 +36,7 @@
  */
 import type { RunResult } from "./orca-workspace/runner.ts";
 import { currentMs } from "../../../../plugin/shared/time.ts";
+import { inside, readMountWarnings, relatedMount } from "./lsof-mounts.ts";
 import {
   insideWindows,
   readWindowsCwdListing,
@@ -68,11 +72,6 @@ export type ScanBounds = {
   /** The whole scan's allowance in milliseconds, shared by the listing and every status read. */
   deadlineMs?: number | undefined;
 };
-
-/** Whether `cwd` is `top` or under it. */
-function inside(cwd: string, top: string): boolean {
-  return cwd === top || cwd.startsWith(top.endsWith("/") ? top : `${top}/`);
-}
 
 const LSOF_C_ESCAPES: Record<string, number> = {
   a: 0x07,
@@ -198,15 +197,16 @@ export function parseCwdListing(
 
 /**
  * Sort the probe's error lines: a process that vanished is nothing, one
- * denied is a pid to look at, anything else is the line that makes the
- * listing incomplete.
+ * denied is a pid to look at, a mount `lsof` could not stat is one to compare
+ * with the tree asked about, anything else is the line that makes the listing
+ * incomplete.
  */
 function sortCwdErrors(
   stderr: string,
-): { denied: string[] } | { unknown: string } {
+): { denied: string[]; mounts: string[] } | { unknown: string } {
   const denied: string[] = [];
-  for (const line of stderr.split("\n")) {
-    if (line.trim() === "") continue;
+  const { mounts, rest } = readMountWarnings(stderr);
+  for (const line of rest) {
     const pid = /\/proc\/(\d+)/.exec(line)?.[1];
     if (pid !== undefined && /No such (?:file or directory|process)/.test(line))
       continue;
@@ -216,7 +216,7 @@ function sortCwdErrors(
     }
     return { unknown: line.trim() };
   }
-  return { denied };
+  return { denied, mounts };
 }
 
 /**
@@ -344,10 +344,12 @@ function statusChunks(unreadable: Set<string>): string[][] {
   return chunks;
 }
 
-/** The probe's listing, or why it is no answer, with the pids its errors say it could not read. */
+/** The probe's listing, or why it is no answer, with the pids and mounts its errors say it could not read. */
 function readProbe(
   listed: RunResult,
-): { unknown: string } | { listing: string; denied: string[] } {
+):
+  | { unknown: string }
+  | { listing: string; denied: string[]; mounts: string[] } {
   // An empty listing is no answer: it always holds the probe's own process.
   if ((listed.status !== 0 && listed.status !== 1) || listed.stdout === "")
     return {
@@ -355,12 +357,23 @@ function readProbe(
     };
   const errors = sortCwdErrors(listed.stderr);
   if ("unknown" in errors) return { unknown: errors.unknown };
-  return { listing: listed.stdout, denied: errors.denied };
+  return { listing: listed.stdout, ...errors };
 }
 
 const partialAnswer = (name: string): CwdAnswer => ({
   unknown: `lsof gave only part of a working directory's name (${name})`,
 });
+
+/** Why `top` has no answer when `lsof` could not stat one of `mounts` that holds it or lies inside it. */
+function mountAnswer(
+  mounts: readonly string[],
+  top: string,
+): { unknown: string } | null {
+  const mount = relatedMount(mounts, [top]);
+  return mount === undefined
+    ? null
+    : { unknown: `lsof could not stat the file system at ${mount}` };
+}
 
 /** The scan a Windows listing makes: its entries compared as Windows compares paths. */
 function windowsScan(listing: WindowsCwdListing): CwdScan {
@@ -372,6 +385,7 @@ function windowsScan(listing: WindowsCwdListing): CwdScan {
       unread: false,
       partial: false,
     })),
+    mounts: [],
     blocked: listing.blocked,
     windows: true,
   };
@@ -392,6 +406,8 @@ export function cwdHolders(
     );
   const probed = readProbe(run(["sh", "-c", CWD_PROBE], "/"));
   if ("unknown" in probed) return probed;
+  const hidden = mountAnswer(probed.mounts, top);
+  if (hidden !== null) return hidden;
   const { pids, unread, partial } = parseCwdListing(probed.listing, top);
   if (partial.length > 0) return partialAnswer(partial[0] as string);
   const unreadable = new Set([...probed.denied, ...unread]);
@@ -481,13 +497,19 @@ export async function detachedCarriers(
 
 /**
  * One scan of this user's processes' working directories, read once and
- * asked about any number of trees with `holdersIn`: the parsed listing and
- * the first reason a process whose directory could not be read may still be
- * in a tree, or why the scan is no answer. `windows` marks a Windows listing,
- * whose paths compare as Windows compares them.
+ * asked about any number of trees with `holdersIn`: the parsed listing, the
+ * mounts `lsof` could not stat and the first reason a process whose directory
+ * could not be read may still be in a tree, or why the scan is no answer.
+ * `windows` marks a Windows listing, whose paths compare as Windows compares
+ * them.
  */
 export type CwdScan =
-  | { entries: CwdEntry[]; blocked: string | null; windows?: true }
+  | {
+      entries: CwdEntry[];
+      mounts: string[];
+      blocked: string | null;
+      windows?: true;
+    }
   | { unknown: string };
 
 /** Why an unreadable process blocks the scan, if it does: `/proc/self/status` and every denied pid read in batched shell probes. */
@@ -578,12 +600,14 @@ export async function scanCwds(
   // A read that finished past the allowance is no answer inside it.
   const last = stopped();
   if (last !== null) return { unknown: last };
-  return { entries, blocked };
+  return { entries, mounts: probed.mounts, blocked };
 }
 
 /** What `cwdHolders` answers for `top`, from a scan made once. */
 export function holdersIn(scan: CwdScan, top: string): CwdAnswer {
   if ("unknown" in scan) return scan;
+  const hidden = mountAnswer(scan.mounts, top);
+  if (hidden !== null) return hidden;
   const { pids, partial } =
     scan.windows === true
       ? readEntries(scan.entries, windowsTreeName(top), insideWindows)

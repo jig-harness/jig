@@ -254,6 +254,58 @@ describe("cwdHolders", () => {
   });
 });
 
+describe("lsof's warnings about mounts it cannot stat", () => {
+  const warning = (mount: string) =>
+    `lsof: WARNING: can't stat() nfs file system ${mount}\n      Output information may be incomplete.\n`;
+  const assumed = '      assuming "dev=1000006" from mount table\n';
+  const listing = "p1\nfcwd\nn/\np7\nfcwd\nn/w/holder/a\n";
+  const unrelated =
+    warning("/Volumes/Backups") + assumed + warning("/w/holder-2");
+  /** The one listing's answer for `top`, asked both ways. */
+  const answers = async (stderr: string, top: string) => {
+    const { run } = runner(result(1, listing, stderr));
+    const scan = await scanCwds(
+      async (argv, cwd) => run(argv, cwd),
+      {},
+      "darwin",
+    );
+    return [cwdHolders(run, top, "darwin"), holdersIn(scan, top)];
+  };
+
+  test("a mount that neither holds the tree nor lies inside it is set aside", async () => {
+    const held = { pids: ["7"] };
+    expect(await answers(unrelated, TOP)).toEqual([held, held]);
+    const free = { pids: [] };
+    expect(await answers(unrelated, "/w/other")).toEqual([free, free]);
+  });
+
+  test.each(["/", "/w", TOP, `${TOP}/cache`])(
+    "the tree's own mount, or one inside it, is no answer: %s",
+    async (mount) => {
+      const unknown = {
+        unknown: `lsof could not stat the file system at ${mount}`,
+      };
+      expect(await answers(unrelated + warning(mount), TOP)).toEqual([
+        unknown,
+        unknown,
+      ]);
+    },
+  );
+
+  test("an escaped mount name, or any other line beside a warning, is no answer", async () => {
+    for (const line of [
+      "lsof: WARNING: can't stat() nfs file system /Volumes/a\\x01b",
+      "lsof: no pwd entry for UID 1001",
+    ]) {
+      const unknown = { unknown: line };
+      expect(await answers(`${unrelated}${line}\n`, TOP)).toEqual([
+        unknown,
+        unknown,
+      ]);
+    }
+  });
+});
+
 describe("detachedCarriers", () => {
   const ENTRY = "JIG_HOOK_WORKTREE=/w/a";
   const LATEST = 4_000_000_000;
