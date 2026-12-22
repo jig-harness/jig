@@ -3766,7 +3766,8 @@ make, use the entry's term instead.
   installs, operates or evaluates deploying Jig; a person using the dashboard
   reads "Jig" ([ADR-0037](docs/adr/ADR-0037-users-read-jig-the-hub-and-machine.md)).
   The hub on `main` that schedules managed work has no public release;
-  `v0.442.6` ships only the earlier optional reporting hub (`jig hub serve`).
+  `v0.442.6` ships only the earlier optional hub (`jig hub serve`), which
+  does not schedule work.
   See [Hub architecture and access](docs/architecture/hub.md).
 - <a id="machine"></a>**Machine** — a computer where agents work, whether a
   person starts them in a session or a *hub* offers them the work. Code, designs and maintainers' documents

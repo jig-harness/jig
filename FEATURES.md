@@ -118,7 +118,7 @@ team's server. For each source, it hears of a change through
 schedules work has no public release.
 
 The published release, v0.442.6, starts the same stages from a timer program
-on one machine, with an optional service that only shares reports. Without
+on one machine, with an optional service that does not schedule work. Without
 either, on a repository no hub manages, a person or a scheduler of their own
 runs the same stages. `do-item` picks up an item, `drive-pr` drives its pull
 request, and `followup` settles what the merge owes.

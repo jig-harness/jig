@@ -84,7 +84,7 @@ how to [run work on a machine](packages/hub/README.md#run-work-on-a-host).
 The hub on `main` that schedules work has no public release.
 
 The published release is v0.442.6, from the line before the new hub. Its
-optional service only shares reports. The sections below describe its
+optional service does not schedule work. The sections below describe its
 [dispatcher](GLOSSARY.md), a small program on the machine that runs the agent
 sessions. A timer runs it every few minutes, and each run, a
 [tick](GLOSSARY.md), starts the stations that should be running and are not.

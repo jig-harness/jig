@@ -41,7 +41,7 @@ webhooks too.
 
 The published release is v0.442.6, from the line before the new hub. Its
 skills run in your session, a timer program runs them on one machine, and
-its optional service only shares reports. The hub on `main` that schedules
+its optional service does not schedule work. The hub on `main` that schedules
 work has no public release.
 
 The line stands on agent [scaffolding](GLOSSARY.md), and building it is most

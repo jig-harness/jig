@@ -230,8 +230,8 @@ with room to run it.
 
 The new hub that schedules work is on `main`, and it has no public release.
 The published release is v0.442.6, from the line before this hub. Its timer
-program schedules on one machine, and its optional service only shares
-reports. Moving from it to the hub requires a planned outage. If the hub
+program schedules on one machine, and its optional service does not schedule
+work. Moving from it to the hub requires a planned outage. If the hub
 goes offline, it can grant no new permission to start work or publish
 changes. The team must account for writes already approved.
 
