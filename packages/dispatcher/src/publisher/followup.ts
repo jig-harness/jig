@@ -782,6 +782,32 @@ export class FollowupChanged extends Error {
   override name = "FollowupChanged";
 }
 
+async function currentRules(readRules: Places["rules"]) {
+  const current = await readRules();
+  if ("unreadable" in current)
+    throw new FollowupChanged(
+      "The managed base no longer gives readable closing rules",
+    );
+  return current;
+}
+
+/** The labels a close removes must still be the managed workflow state labels
+ * at handover: a base change since preparation can make one a hold label or
+ * drop it from the state mapping. */
+function sameStateLabels(
+  { clearLabels = [] }: TrackerWrite & { action: "state-transition" },
+  { stateLabels }: { readonly stateLabels: readonly string[] },
+) {
+  const lower = (names: readonly string[]) =>
+    JSON.stringify(
+      [...new Set(names.map((name) => name.toLowerCase()))].sort(),
+    );
+  if (lower(clearLabels) !== lower(stateLabels))
+    throw new FollowupChanged(
+      "The managed workflow state labels changed before the close",
+    );
+}
+
 /** Run a command before reserving the write so checkout, setup and execution
  * do not spend the admission deadline. After admission, check that the answer
  * is still for the managed tip and the same issue. The label/checklist path
@@ -791,16 +817,10 @@ function closeCheck(
   { issue }: PreparedFollowup,
   readRules: Places["rules"],
   signal: AbortSignal,
+  write: TrackerWrite & { action: "state-transition" },
 ) {
   let checked: { baseSha: string; key: string } | undefined;
-  const rules = async () => {
-    const current = await readRules();
-    if ("unreadable" in current)
-      throw new FollowupChanged(
-        "The managed base no longer gives readable closing rules",
-      );
-    return current;
-  };
+  const rules = () => currentRules(readRules);
   return {
     async beforeReserve() {
       checked = undefined;
@@ -816,6 +836,7 @@ function closeCheck(
     },
     async beforeHandOver() {
       const current = await rules();
+      sameStateLabels(write, current);
       const shown = await tracker.issue(issue, undefined, signal);
       if (shown.isClosed) return;
       if (current.ask) {
@@ -876,8 +897,14 @@ async function carryTrackerWrite(
   };
   const move = write.action === "state-transition";
   const guard =
-    move && !write.parks && !write.alreadyClosed
-      ? closeCheck(tracker, followup, rules, signal)
+    move && !write.parks
+      ? write.alreadyClosed
+        ? {
+            beforeReserve: undefined,
+            beforeHandOver: async () =>
+              sameStateLabels(write, await currentRules(rules)),
+          }
+        : closeCheck(tracker, followup, rules, signal, write)
       : undefined;
   const stillMayMove = () =>
     move ? stillClose(isReverted, tracker, followup) : undefined;

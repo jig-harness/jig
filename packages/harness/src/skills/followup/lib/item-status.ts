@@ -28,7 +28,6 @@ import {
   failureOf,
   OutboundError,
 } from "../../../../../../plugin/shared/outbound/failure.ts";
-import { CLOSED_STATE_TYPES } from "../../../../../../plugin/shared/tracker/port.ts";
 import type { PostMergeState } from "../../../shared/pickup/post-merge.ts";
 import type { Facts } from "./facts.ts";
 import type { ItemLink, LinkKind } from "./links.ts";
@@ -53,7 +52,7 @@ export interface ItemPlan {
   stepsHome: StepsHome;
   /** A read-only operator checklist needs a person even if the state matches. */
   archivedChecklist?: true;
-  /** The item is already closed; still transition to `done` to clear leftover state labels. */
+  /** The item is already closed as done; still transition to `done` to clear leftover state labels. */
   clearStateLabels?: true;
   /** Whether the out-of-tree arm files the unchecked steps as items of their own. */
   fileSteps: boolean;
@@ -68,7 +67,7 @@ export interface ItemPlan {
 export interface ItemInput {
   key: string;
   archived?: boolean;
-  /** Whether the tracker already reports the item in a closed state. */
+  /** Whether the tracker already reports the item closed as done. */
   closed?: boolean;
   /** The item's label names. */
   labels: readonly string[];
@@ -143,7 +142,7 @@ export function planItem(input: ItemInput): ItemPlan {
   const owed = unchecked.length > 0;
   const clearStateLabels = input.closed === true && state === "done";
   const doneMove = clearStateLabels
-    ? `${input.key} is already closed, so transition it to done to clear any leftover workflow state labels without reopening it`
+    ? `${input.key} is already closed as done, so transition it to done to clear any leftover workflow state labels without reopening it`
     : `it moves to ${state}${owed && state === "done" ? " and is never reopened" : ""}`;
   return {
     key: input.key,
@@ -277,10 +276,10 @@ export function issueOf(
       "not-an-issue",
       `${source}: ${key} carries no readable label list, so whether it is the steps' home cannot be told`,
     );
-  const closed =
-    isMapping(value.state) &&
-    typeof value.state.type === "string" &&
-    (CLOSED_STATE_TYPES as readonly string[]).includes(value.state.type);
+  // Only an item closed as done may take the `done` transition that clears
+  // its state labels: on one closed as canceled or duplicate, that transition
+  // would replace the person's disposition with done.
+  const closed = isMapping(value.state) && value.state.type === "completed";
   const { archivedAt } = value;
   const base: IssueRead = { key, labels, ...(closed ? { closed: true } : {}) };
   if (archivedAt === null) return ok(base);

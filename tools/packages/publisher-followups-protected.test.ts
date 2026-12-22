@@ -428,6 +428,36 @@ test("a forge-closed issue clears state:in-progress without reopening or patchin
   ).toEqual([]);
 });
 
+test("a base change at handover re-prepares a forge-closed issue's label cleanup", async () => {
+  await using host = publisherScratch();
+  const policy = `issue_tracker:
+  states: { in_progress: "state:in-progress", in_review: "state:in-review" }
+`;
+  const { request } = followupRequest(host, { policy });
+  const [issue] = host.forge.issues;
+  Object.assign(issue ?? {}, {
+    state: "closed",
+    labels: [{ name: "area:tracker" }, { name: "state:in-progress" }],
+  });
+  host.effects.beforeHandOver = () => {
+    if (host.effects.slots.length !== 2) return;
+    host.effects.beforeHandOver = undefined;
+    host.remote.commit(
+      POLICY,
+      `issue_tracker:
+  states: { in_review: "state:in-review" }
+`,
+    );
+    host.remote.git("push", "--quiet", "origin", "main");
+  };
+  expect(await host.start().publish(request)).toMatchObject(published);
+  expect(issue?.state).toBe("closed");
+  expect(issue?.labels).toEqual([
+    { name: "area:tracker" },
+    { name: "state:in-progress" },
+  ]);
+});
+
 test("clearing labels on a forge-closed issue stops if the issue was reopened", async () => {
   await using host = publisherScratch();
   const policy = `issue_tracker:

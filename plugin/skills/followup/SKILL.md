@@ -225,9 +225,9 @@ reconciliation.
    `moveTo: "ops_pending"`, save the refusal JSON and park it there (or
    `in_review` if parking prints `skipped`); rerun `item` with every issue file,
    `--operator-refusal <file>` and any `--park-in-review <KEY>`, then use the
-   revised plan and note the refusal in the closing comment. For an already
-   closed item ending `done`, still transition it to `done` to clear leftover
-   state labels without reopening; never reopen closed items. Epics follow step 5.
+   revised plan and note the refusal in the closing comment. Transition an item
+   whose plan sets `clearStateLabels` (closed as done) to `done` to clear its
+   state labels; never reopen or re-close other closed items. Epics: step 5.
 4. **Closing comment** (writable items only): the merge commit; for an item left open, the steps
    it waits on as unchecked boxes and the plan's `closing`, which names who
    closes it; for one that ends done, each owed step's own item, so post it

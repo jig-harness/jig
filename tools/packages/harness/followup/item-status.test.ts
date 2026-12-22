@@ -468,3 +468,22 @@ test("an already-closed item ending done plans to clear leftover workflow state 
   expect(plan.reason).toContain("leftover workflow state labels");
   expect(plan.reason).toContain("without reopening");
 });
+
+test("an item closed as canceled or duplicate is not planned for the label-clearing done transition", () => {
+  for (const type of ["canceled", "duplicate"]) {
+    const read = issueOf(
+      {
+        found: true,
+        identifier: "#2081",
+        state: { name: "Closed", type },
+        labels: ["state:in-progress"],
+        archivedAt: null,
+      },
+      "issue.json",
+    );
+    expect(read).toEqual({
+      ok: true,
+      value: { key: "#2081", labels: ["state:in-progress"] },
+    });
+  }
+});

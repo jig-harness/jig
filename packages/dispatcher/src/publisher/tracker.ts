@@ -246,6 +246,36 @@ export function githubTracker(
     return shown;
   }
 
+  /** Close an issue found open, unless it was forge-closed before and has
+   * been reopened since. */
+  async function closeOpen(
+    number: string,
+    alreadyClosed: boolean,
+    stop: AbortSignal,
+    deadline: AbortSignal,
+  ): Promise<
+    | { readonly written: ObservedWrite; readonly labels: string[] }
+    | { readonly refused: number }
+  > {
+    if (alreadyClosed)
+      throw new StateStays(
+        "The issue was reopened meanwhile, so it stays open",
+      );
+    if (stop.aborted) throw new Unanswered("The closing move was stopped");
+    const patched = await ask(
+      `/issues/${number}`,
+      { state: "closed", state_reason: "completed" },
+      "PATCH",
+      deadline,
+    );
+    if (patched.status >= 400 && patched.status < 500 && patched.status !== 408)
+      return { refused: patched.status };
+    if (patched.status !== 200)
+      throw new Unanswered(`GitHub answered ${patched.status} to the issue`);
+    const body = object(patched.body);
+    return { written: observed(body), labels: labelsOf(body) };
+  }
+
   /** Close an open issue (or keep a forge-closed one closed) and clear any
    * leftover workflow state labels. */
   async function close(
@@ -264,34 +294,12 @@ export function githubTracker(
     const deadline = AbortSignal.timeout(PARK_MS);
     const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const before = await issue(number, undefined, stop);
-    let closedResult: ObservedWrite = before;
-    let currentLabels = before.labels;
-    if (!before.isClosed) {
-      if (alreadyClosed)
-        throw new StateStays(
-          "The issue was reopened meanwhile, so it stays open",
-        );
-      if (stop.aborted) throw new Unanswered("The closing move was stopped");
-      const patched = await ask(
-        `/issues/${number}`,
-        { state: "closed", state_reason: "completed" },
-        "PATCH",
-        deadline,
-      );
-      if (
-        patched.status >= 400 &&
-        patched.status < 500 &&
-        patched.status !== 408
-      )
-        return { refused: patched.status };
-      if (patched.status !== 200)
-        throw new Unanswered(`GitHub answered ${patched.status} to the issue`);
-      const body = object(patched.body);
-      closedResult = observed(body);
-      currentLabels = labelsOf(body);
-    }
-    const leftover = remainingStateLabels(currentLabels, null, clearLabels);
-    if (leftover.length === 0) return closedResult;
+    const closed = before.isClosed
+      ? { written: before as ObservedWrite, labels: before.labels }
+      : await closeOpen(number, alreadyClosed, stop, deadline);
+    if ("refused" in closed) return closed;
+    const leftover = remainingStateLabels(closed.labels, null, clearLabels);
+    if (leftover.length === 0) return closed.written;
     await removeStateLabels(
       number,
       leftover,

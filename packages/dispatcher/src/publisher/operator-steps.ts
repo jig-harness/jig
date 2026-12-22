@@ -39,6 +39,35 @@ export interface ClosingRules {
   readonly ask?: (key: string) => Promise<OpsCheck>;
 }
 
+/** Where a GitHub issue waits, the labels parking replaces, and the workflow
+ * state labels a close may clear: never a hold label. */
+function gitHubClosing(
+  isGitHub: boolean,
+  states: ReturnType<typeof parseTrackerConfig>["states"],
+  github: ReturnType<typeof parseTrackerConfig>["github"],
+  text: string | undefined,
+) {
+  const model = isGitHub ? gitHubModel(states, github) : undefined;
+  const parking = model ? githubParking(model) : undefined;
+  return {
+    waitsIn: parking ? [parking.targetState] : [],
+    replaces: parking?.removeLabels ?? [],
+    stateLabels: clearableStateLabels(model?.stateLabels ?? [], text),
+  };
+}
+
+/** The workflow state labels a close may clear: never a hold label. */
+function clearableStateLabels(
+  stateLabels: readonly string[],
+  text: string | undefined,
+): string[] {
+  const holdLabels = parseHoldLabels(text ?? "") ?? DEFAULT_HOLD_LABELS;
+  return stateLabels.filter(
+    (name) =>
+      !holdLabels.some((hold) => hold.toLowerCase() === name.toLowerCase()),
+  );
+}
+
 /** The rules, or why the configuration gives none. `text` is null for a
  * configuration that is no regular file. */
 export function closingRules(
@@ -60,25 +89,15 @@ export function closingRules(
     if (!words.ok) return { unreadable: words.failure.reason };
     const command = words.value;
     const { adapter, states, labels, github } = parseTrackerConfig(values);
-    const model =
-      !isLinear && adapter === "github"
-        ? gitHubModel(states, github)
-        : undefined;
-    const parking = model ? githubParking(model) : undefined;
-    const holdLabels = parseHoldLabels(text ?? "") ?? DEFAULT_HOLD_LABELS;
-    const stateLabels = (model?.stateLabels ?? []).filter(
-      (name) =>
-        !holdLabels.some((hold) => hold.toLowerCase() === name.toLowerCase()),
-    );
     return {
       manualOpsLabel: labels.manualOps,
-      waitsIn: isLinear
-        ? [states.ops_pending, states.in_review]
-        : parking
-          ? [parking.targetState]
-          : [],
-      replaces: isLinear ? [] : (parking?.removeLabels ?? []),
-      stateLabels,
+      ...(isLinear
+        ? {
+            waitsIn: [states.ops_pending, states.in_review],
+            replaces: [],
+            stateLabels: [],
+          }
+        : gitHubClosing(adapter === "github", states, github, text)),
       ...(command ? { ask: (key: string) => ask(command, key) } : {}),
     };
   } catch (error) {
