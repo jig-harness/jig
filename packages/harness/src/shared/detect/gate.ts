@@ -6,13 +6,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
-import { type CiLine, ciJobs } from "./ci-jobs.ts";
-import {
-  beforeComment,
-  commandText,
-  commandWords,
-  scan,
-} from "./command-line.ts";
+import { type CiJob, type CiLine, ciJobs } from "./ci-jobs.ts";
+import { beforeComment, commandWords, scan } from "./command-line.ts";
 import type { Fact } from "./fact.ts";
 import { detectPackageManager } from "./package-manager.ts";
 import { packageScripts, runsDirectly } from "./read.ts";
@@ -88,10 +83,10 @@ type CiRun = { written: string; env: string; command: string | null };
  * differently pasted elsewhere.
  */
 function ciRuns(line: CiLine, file: string): CiRun[] {
-  const { segments, requoted } = scan(beforeComment(line.text));
+  const { parts, requoted } = scan(beforeComment(line.text));
   if (requoted) return [];
-  return segments.flatMap((segment) => {
-    const words = commandWords(segment);
+  return parts.flatMap((part) => {
+    const words = commandWords(part.words);
     if (typeof words === "string") return [];
     const shell = words[0] === "bash" || words[0] === "sh" ? words[0] : null;
     const at = shell === null ? 0 : 1;
@@ -99,13 +94,13 @@ function ciRuns(line: CiLine, file: string): CiRun[] {
     const args = words.slice(at + 1);
     const repeatable =
       line.env.length === 0 &&
-      words.length === segment.length &&
+      words.length === part.words.length &&
       args.every((a) => PLAIN_ARGUMENT.test(a));
     const base = shell === null ? `./${file}` : `${shell} ${file}`;
     const env = line.env.length === 0 ? "" : ` with ${line.env.join(", ")} set`;
     return [
       {
-        written: commandText(segment),
+        written: part.raw,
         env,
         command: repeatable ? [base, ...args].join(" ") : null,
       },
@@ -121,15 +116,16 @@ const PLAIN_ARGUMENT = /^[\w.,=:/@+%-]+$/;
  * executable one as `./<path>`, a shell script without the executable bit
  * through `bash`. One a CI job's `run` step invokes comes first, with the
  * workflow named in its evidence. When every CI run of it is the same
- * repeatable command, that command is the one found, so it runs what CI
- * runs; otherwise the one found is the bare script, marked `unsettled`
- * with the runs CI makes, for a reader to choose from.
+ * repeatable command and no workflow or PR job step was left unread, that
+ * command is the one found; otherwise the one found is the bare script,
+ * marked `unsettled` with the runs CI makes and what could not be read.
  */
 function scriptFileGates(
   root: string,
   files: string[],
+  jobs: CiJob[],
+  unreadNotes: string[],
 ): (Gate & { ci: boolean })[] {
-  const { jobs } = ciJobs(root, files);
   const gates = files.flatMap((file) => {
     const match = GATE_SCRIPT.exec(file);
     if (match === null) return [];
@@ -148,6 +144,7 @@ function scriptFileGates(
           ciRuns(line, file).map((run) => ({ ...run, file: job.file })),
         ),
       ),
+      unreadNotes,
     );
     const base = executable ? `./${file}` : `bash ${file}`;
     const kind = executable ? "an executable script" : "a shell script";
@@ -169,19 +166,30 @@ function scriptFileGates(
 
 /**
  * What a gate script's CI runs settle: the workflows that run it, the one
- * command every run is when there is one, and otherwise how CI runs it.
+ * command every run is when there is one and no workflow/job was left unread,
+ * and otherwise how CI runs it (plus any unread workflows or steps).
  */
-function ciSettlement(runs: (CiRun & { file: string })[]): {
+function ciSettlement(
+  runs: (CiRun & { file: string })[],
+  unreadNotes: string[],
+): {
   runBy: string[];
   settled: string | null;
   unsettled?: string;
 } {
   const runBy = [...new Set(runs.map((r) => r.file))];
+  if (runs.length === 0) return { runBy, settled: null };
   const commands = [...new Set(runs.map((r) => r.command))];
-  const settled = commands.length === 1 ? (commands[0] ?? null) : null;
-  if (runs.length === 0 || settled !== null) return { runBy, settled };
+  const settled =
+    unreadNotes.length === 0 && commands.length === 1
+      ? (commands[0] ?? null)
+      : null;
+  if (settled !== null) return { runBy, settled };
   const written = [...new Set(runs.map((r) => `\`${r.written}\`${r.env}`))];
-  return { runBy, settled, unsettled: `CI runs it as ${written.join(", ")}` };
+  const base = `CI runs it as ${written.join(", ")}`;
+  const unsettled =
+    unreadNotes.length === 0 ? base : `${base}, and ${unreadNotes.join("; ")}`;
+  return { runBy, settled: null, unsettled };
 }
 
 /**
@@ -195,18 +203,32 @@ export function gateCommand(
   root: string,
   files: string[],
 ): (Fact & { value: string; unsettled?: string }) | null {
-  const scripts = scriptFileGates(root, files);
+  const { jobs, unread } = ciJobs(root, files);
+  const unreadWorkflows = unread.map(({ file, reason }) => `${file} ${reason}`);
+  const unreadPrJobs = jobs
+    .filter((job) => job.pullRequest && job.unread > 0)
+    .map((job) => `${job.file}, job ${job.id} has unread \`run\` steps`);
+  const scripts = scriptFileGates(root, files, jobs, [
+    ...unreadWorkflows,
+    ...unreadPrJobs,
+  ]);
+  const ciScript = scripts.find((g) => g.ci);
   const gate =
-    scripts.find((g) => g.ci) ??
-    scriptGate(root) ??
-    makeGate(root) ??
-    scripts[0] ??
-    null;
+    ciScript ?? scriptGate(root) ?? makeGate(root) ?? scripts[0] ?? null;
   if (gate === null) return null;
+  const fallbackNote =
+    ciScript === undefined && unreadWorkflows.length > 0
+      ? unreadWorkflows.join("; ")
+      : undefined;
+  const unsettled = gate.unsettled ?? fallbackNote;
+  const evidence =
+    fallbackNote === undefined
+      ? gate.evidence
+      : `${gate.evidence}; ${fallbackNote}`;
   return {
     field: "gates.command",
     value: gate.command,
-    evidence: [gate.evidence],
-    ...(gate.unsettled === undefined ? {} : { unsettled: gate.unsettled }),
+    evidence: [evidence],
+    ...(unsettled === undefined ? {} : { unsettled }),
   };
 }

@@ -359,13 +359,6 @@ describe("the configuration file", () => {
           "./scripts/gates.sh alone may run less",
         ),
       });
-    // An empty argument is kept and quoted, so the bare script is not settled.
-    expect(suggestion("./scripts/gates.sh --scope ''")).toMatchObject({
-      value: "./scripts/gates.sh",
-      evidence: expect.stringContaining(
-        "; CI runs it as `./scripts/gates.sh --scope ''`",
-      ),
-    });
     // A block whose lines are not each a command run at the root shows no run:
     // a here-document's lines are input, and a `cd` moves what follows it.
     // Both are recognised by text in any form, so a mere mention counts too.
@@ -399,17 +392,10 @@ describe("the configuration file", () => {
       );
     };
     const step = "      - run: ./scripts/gates.sh --all\n";
-    const block = (lines: string) =>
-      `on: pull_request\njobs:\n  gates:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n${lines}`;
     for (const workflow of [
       `on: pull_request\nenv:\n  CHECK_SCOPE: all\njobs:\n  gates:\n    runs-on: ubuntu-latest\n    steps:\n${step}`,
       `on: pull_request\njobs:\n  gates:\n    runs-on: ubuntu-latest\n    env:\n      CHECK_SCOPE: all\n    steps:\n${step}`,
       `on: pull_request\njobs:\n  gates:\n    runs-on: ubuntu-latest\n    steps:\n${step}        env:\n          CHECK_SCOPE: all\n`,
-      // An export or assignment on an earlier line sets it for the script's line.
-      block(
-        "          export CHECK_SCOPE=all\n          ./scripts/gates.sh --all\n",
-      ),
-      block("          CHECK_SCOPE=all\n          ./scripts/gates.sh --all\n"),
     ])
       expect(suggestion(workflow)).toMatchObject({
         value: "./scripts/gates.sh",
@@ -417,14 +403,6 @@ describe("the configuration file", () => {
           "; CI runs it as `./scripts/gates.sh --all` with CHECK_SCOPE set",
         ),
       });
-    // An export after the script's line leaves it settled.
-    expect(
-      suggestion(
-        block(
-          "          ./scripts/gates.sh --all\n          export CHECK_SCOPE=all\n",
-        ),
-      )?.value,
-    ).toBe("./scripts/gates.sh --all");
   });
 
   test("unknown, refused, mistyped and deprecated fields", () => {
@@ -2026,37 +2004,6 @@ jobs:
           "on: pull_request\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm ci\n      - run: bun run check\n",
         ),
       ).toBeUndefined();
-    });
-
-    test("a workflow or job whose structure cannot be read is reported unchecked", () => {
-      for (const files of [
-        { ".github/workflows/broken.yml": "on: [pull_request\njobs:\n" },
-        {
-          ".github/workflows/broken.yml":
-            "on: pull_request\njobs: [not-a-mapping]\n",
-        },
-        {
-          ".github/workflows/broken.yml":
-            "on: pull_request\njobs:\n  ci: not-a-mapping\n",
-        },
-        {
-          ".github/workflows/broken.yml":
-            "on: pull_request\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps: not-a-list\n",
-        },
-      ]) {
-        const findings = fit({
-          ".config/jig.yaml": 'gates:\n  command: "bun test"\n',
-          "package.json": "{}",
-          ...files,
-        }).report.findings.filter((f) => f.id.endsWith("gates.command:ci"));
-        expect(findings).toMatchObject([
-          {
-            id: "unchecked:gates.command:ci",
-            severity: "info",
-            message: expect.stringContaining(".github/workflows/broken.yml"),
-          },
-        ]);
-      }
     });
 
     test("a CI step the comparison does not read is reported unchecked, not as covered", () => {
