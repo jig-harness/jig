@@ -42,6 +42,9 @@ export interface GithubContext {
 
 type Found = Extract<TargetAnswer, { readonly kind: "found" }>;
 const MAX_MEMBERS = 64;
+/** A pull's closing references are gathered over up to 20 pages of 64, and
+ * every one of them is kept: a link left out would let its issue start. */
+const MAX_CLOSING = 20 * 64;
 /** Observations are checked as the contract states them, with a revision. */
 const anyRevision = { sourceRevision: 1 } as const;
 
@@ -118,7 +121,7 @@ function closingLinks(
         peer && { partition, item: issueTarget(peer.namespace, peer.itemId) }
       );
     },
-    MAX_MEMBERS,
+    MAX_CLOSING,
   );
   return {
     links:

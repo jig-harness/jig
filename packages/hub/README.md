@@ -489,9 +489,10 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
 
 Before it decides that a pull request closes an issue, the Hub reads every
-page of the pull request's closing references. A cut list still blocks with
-the issues it showed, and a read it cannot finish never retracts links an
-earlier read recorded. A closing list that cannot be read at all leaves the
+page of the pull request's closing references and keeps every one it read. A
+list cut by a failed later page or by the read's page limit still blocks the
+issues it showed, keeps the pull request due for another read, and never
+retracts links an earlier read recorded. A closing list that cannot be read at all leaves the
 pull request unread and due for another read, rather than taking it to close
 nothing; one unreadable pull request does not stop offers for every issue of
 the repository.

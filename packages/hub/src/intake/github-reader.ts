@@ -106,7 +106,13 @@ import {
   type TargetAnswer,
   unread,
 } from "./read.ts";
-import { ClosingRead, comparison } from "./github-pull-pages.ts";
+import {
+  ClosingRead,
+  comparison,
+  pullReadFailure,
+  stillCompares,
+  type Unread,
+} from "./github-pull-pages.ts";
 import {
   type ParsedTarget,
   parseTarget,
@@ -262,7 +268,7 @@ function factContext(
 class PullRead {
   readonly threads = new Gathered();
   readonly timeline = new Gathered();
-  readonly closing = new ClosingRead(MAX_PAGES);
+  readonly closing = new ClosingRead();
   #compared: string | undefined;
   #partial = false;
   #multiplePages = false;
@@ -318,6 +324,20 @@ class PullRead {
       : "incomplete-read";
   }
 
+  /** A read that stopped short on the same comparison after it saw closing
+   * references keeps them: its facts count as partial, it publishes no
+   * readiness, and its failure stays as a gap so the pull is read again. */
+  short(session: Session, last: Found | undefined, failed: Unread) {
+    if (!last || !this.closing.nodes.length) return failed;
+    if (failed.failure.code === "source-moved") return failed;
+    this.#readiness = undefined;
+    this.#partial = true;
+    const answer = this.finish(session, last);
+    return answer.ok && answer.value.kind === "found"
+      ? ok({ ...answer.value, gap: failed.failure })
+      : failed;
+  }
+
   finish(session: Session, found: Found): ReadOutcome<TargetAnswer> {
     const facts = pullFacts(
       {
@@ -352,16 +372,6 @@ class PullRead {
   get done(): boolean {
     return this.threads.done && this.timeline.done && this.closing.done;
   }
-}
-
-function pullReadFailure(reason: CoverageGapReason, managed: boolean) {
-  const answer = unread(reason);
-  return reason === "source-moved" && managed
-    ? {
-        ...answer,
-        failure: { ...answer.failure, retireReadiness: true as const },
-      }
-    : answer;
 }
 
 async function withFileModes(
@@ -406,18 +416,6 @@ async function withFileModes(
     ...inventory,
     regularPaths: regularPaths(candidates, before.modes, after.modes),
   };
-}
-
-/** Whether a later look at an open pull still shows the comparison read. */
-function stillCompares(current: ReadOutcome<Located>, found: Found): boolean {
-  if (!current.ok || current.value.kind !== "item" || current.value.partial)
-    return false;
-  const now = againstBaseTip(current.value.item);
-  return (
-    now.state === "OPEN" &&
-    !comparisonMoved(now) &&
-    comparison(now) === comparison(found.item)
-  );
 }
 
 async function withChangedFiles(
@@ -539,6 +537,7 @@ async function readPull(
   const query = managed ? PULL_READINESS_QUERY : PULL_QUERY;
   const read = new PullRead(managed);
   const { threads, timeline, closing } = read;
+  let last: Found | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const variables = {
       number,
@@ -554,7 +553,7 @@ async function readPull(
         { field: "pullRequest", id: "number", value: number },
       ));
     firstPage = undefined;
-    if (!located.ok) return located;
+    if (!located.ok) return read.short(session, last, located);
     // A pull that disappears between two pages settles nothing.
     if (located.value.kind === "absent")
       return page === 0
@@ -562,10 +561,12 @@ async function readPull(
         : pullReadFailure("source-moved", managed);
     const found = read.compared(located.value);
     const broken = read.take(found);
-    if (broken) return pullReadFailure(broken, managed);
+    if (broken)
+      return read.short(session, last, pullReadFailure(broken, managed));
     if (read.done) return finishPull(session, number, found, read);
+    last = found;
   }
-  return unread("incomplete-read");
+  return read.short(session, last, unread("incomplete-read"));
 }
 
 async function readPullBatch(

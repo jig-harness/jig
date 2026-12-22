@@ -205,6 +205,57 @@ test("a cut closing list is read over its pages before the issue can start", asy
   await expect(on.dispatch()).rejects.toEqual(refusal("pull-open"));
 });
 
+test("an issue past the first 64 closing references still waits for the open pull request", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  const others = Array.from({ length: 64 }, (_, index) => ({
+    number: 100 + index,
+    repository: { databaseId: REPO_ID },
+  }));
+  on.reads.answer("JigPull", ({ variables }) =>
+    pullAnswer({
+      closingIssuesReferences: !variables.closing
+        ? list(others, "more")
+        : list([{ number: 12, repository: { databaseId: REPO_ID } }]),
+    }),
+  );
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  await expect(on.dispatch()).rejects.toEqual(refusal("pull-open"));
+});
+
+test("a closing list whose next page breaks keeps the issue it showed and stays due", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  on.reads.answer("JigPull", ({ variables }) =>
+    variables.closing
+      ? { kind: "refused", code: "invalid-reply" }
+      : pullAnswer(CUT_CLOSES),
+  );
+  expect(await on.reads.refresher.refresh(PULL)).toMatchObject({
+    kind: "unread",
+    reason: "invalid-reply",
+  });
+  await expect(on.dispatch()).rejects.toEqual(refusal("pull-open"));
+});
+
+test("a closing list longer than the pages one read takes keeps the issues it showed and stays due", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  on.reads.answer("JigPull", ({ variables }) =>
+    pullAnswer({
+      closingIssuesReferences: list(
+        [{ number: 12, repository: { databaseId: REPO_ID } }],
+        `${String(variables.closing ?? "")}more`,
+      ),
+    }),
+  );
+  expect(await on.reads.refresher.refresh(PULL)).toMatchObject({
+    kind: "unread",
+    reason: "incomplete-read",
+  });
+  await expect(on.dispatch()).rejects.toEqual(refusal("pull-open"));
+});
+
 test("a host cannot claim an offer while a cut closing list names its issue", async () => {
   await using on = await openTakeover();
   await on.seedIssue();
