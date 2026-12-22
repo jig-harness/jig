@@ -3,9 +3,16 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import { isRecord, isString } from "../../../../plugin/shared/guards.ts";
+import { SESSION_LEASE_MIN } from "../../../../plugin/shared/liveness.ts";
+import { currentMs } from "../../../../plugin/shared/time.ts";
 
 /** The prefix of a review session's temporary directory. */
 export const REVIEW_SESSION_PREFIX = "jig-review-";
+
+/** The session file's modification time records its most recent lease renewal. */
+export function reviewLeaseExpired(renewedMs: number): boolean {
+  return currentMs() - renewedMs >= SESSION_LEASE_MIN * 60_000;
+}
 
 export interface ReviewSession {
   directory: string;
@@ -14,7 +21,7 @@ export interface ReviewSession {
   root: string;
 }
 
-export function canonicalPath(path: string): string {
+function canonicalPath(path: string): string {
   try {
     return realpathSync(path);
   } catch {

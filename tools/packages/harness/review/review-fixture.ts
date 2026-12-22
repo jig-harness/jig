@@ -1,6 +1,12 @@
 /** A scratch consumer repository and the review helper's commands, for the review skill's suites. */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -114,6 +120,11 @@ export function setup(root: string, ...files: string[]): SetupState {
   const state: SetupState = JSON.parse(result.stdout);
   sessions.push(state.session);
   return state;
+}
+
+/** Age a session past the review lease without waiting for it to expire. */
+export function expireSession(state: SetupState): void {
+  utimesSync(state.session, 1, 1);
 }
 
 /** Create each file (and its folders) in `root` with one line of content. */

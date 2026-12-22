@@ -1,7 +1,8 @@
 ### Fixed
 
-- A review session's base worktree no longer outlives the session when
-  cleanup does not run: the next review setup removes earlier sessions of that
-  clone that no process uses, from Git's worktree registration and the disk,
-  with their session directories, and `jig gc` collects such a base worktree
-  without the worktree idle guard while no process holds it.
+- Review setup and `jig gc` preserve a review session between commands.
+  Commands that use the session renew its six-hour lease. After it expires,
+  cleanup can collect the base worktree and session directory once it can
+  confirm that no process holds them. Setup also removes Git registrations
+  for missing review sessions and reports Git removal errors so cleanup can
+  be retried.
