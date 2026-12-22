@@ -139,7 +139,7 @@ bun test --timeout 60000 plugin/skills/<skill>/__tests__/<file>.test.ts
 ```
 
 Inside a drive, run affected files with `bun run test --timeout 60000 <file>`.
-CI runs the full `drive-pr` suite.
+CI runs the full `drive-pr` suite for changes that select it.
 
 ## Changing `drive-pr`
 

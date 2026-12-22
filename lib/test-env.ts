@@ -32,9 +32,10 @@ export function normalizePathKey(
  * `JIG_DRIVE_PASS_TOKEN`, `JIG_DRIVE_PASS_SHIM_DIR` and the rest), and
  * `JIG_TURN_BUDGET_*` holds the pass's turn-budget knobs. `JIG_LAUNCH`,
  * `JIG_DISPATCHED_FROM` and `JIG_TARGETED_CHECKS` name the launch the
- * process came from; `JIG_TURN_BUDGET` is the budget itself, and
- * `JIG_OUTBOUND_CALLER` names the drive or pass that makes an outbound
- * call.
+ * process came from. `JIG_SESSION_ID` identifies the pass, and
+ * `JIG_DRIVER_REPORT` names the enclosing driver's report.
+ * `JIG_TURN_BUDGET` is the budget itself, and `JIG_OUTBOUND_CALLER` names
+ * the drive or pass making an outbound call.
  *
  * The test preload, the suite runner and a dispatched run's targeted tests
  * all remove this list, so a new pass variable is added here once, and to the
@@ -47,11 +48,13 @@ export const PASS_ENV_PREFIXES = [
 ] as const;
 
 export const PASS_ENV_VARIABLES = [
-  "JIG_LAUNCH",
   "JIG_DISPATCHED_FROM",
+  "JIG_DRIVER_REPORT",
+  "JIG_LAUNCH",
+  "JIG_OUTBOUND_CALLER",
+  "JIG_SESSION_ID",
   "JIG_TARGETED_CHECKS",
   "JIG_TURN_BUDGET",
-  "JIG_OUTBOUND_CALLER",
 ] as const;
 
 function isPassEnv(name: string): boolean {
