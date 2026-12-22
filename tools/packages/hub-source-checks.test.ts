@@ -17,12 +17,13 @@ import {
 const check = (
   name: string,
   status: "failed" | "passed" | "running",
-  more: { runId?: string; at?: number } = {},
+  more: { runId?: string; at?: number; provider?: "custom" } = {},
 ) => ({
   name,
   status,
   runId: more.runId ?? "1",
   at: more.at ?? CLOCK_MS,
+  provider: more.provider ?? ("github-actions" as const),
 });
 
 function record(
@@ -37,13 +38,13 @@ function record(
     captured,
     sourceUpdatedAtMs: Math.max(...checks.map(({ at }) => at)),
     coverage: "complete",
-    reads: checks.map(({ name, status, runId, at }) => ({
+    reads: checks.map(({ name, status, runId, at, provider }) => ({
       kind: "ci",
       repositoryId: String(REPO_ID),
       observation: {
         sourceInstanceId: FORGE,
         repo: "example-owner/sample",
-        provider: "github-actions",
+        provider,
         runId,
         runAttempt: 1,
         headSha: HEAD,
@@ -56,6 +57,8 @@ function record(
   if (!decision.ok) throw new TypeError(decision.code);
 }
 
+const GATES = { provider: "github-actions", name: "gates" };
+
 describe("the failed checks of a base commit", () => {
   test("a failed check counts, and a green run afterwards clears it", () => {
     using open = openIntakeStorage();
@@ -64,7 +67,7 @@ describe("the failed checks of a base commit", () => {
       record(open.storage, [check("gates", "failed")]);
       expect([
         ...failedCommitChecks(connection.db, REPO_PARTITION, HEAD),
-      ]).toEqual(["gates"]);
+      ]).toEqual([GATES]);
       record(open.storage, [check("gates", "passed", { at: CLOCK_MS + 1 })]);
       expect([
         ...failedCommitChecks(connection.db, REPO_PARTITION, HEAD),
@@ -84,13 +87,52 @@ describe("the failed checks of a base commit", () => {
       ]);
       expect([
         ...failedCommitChecks(connection.db, REPO_PARTITION, HEAD),
-      ]).toEqual(["gates"]);
+      ]).toEqual([GATES]);
       record(open.storage, [
         check("gates", "passed", { runId: "2", at: CLOCK_MS + 2 }),
       ]);
       expect([
         ...failedCommitChecks(connection.db, REPO_PARTITION, HEAD),
       ]).toEqual([]);
+    } finally {
+      connection.sqlite.close();
+    }
+  });
+
+  test("of two completed runs in one read, the later run decides", () => {
+    using open = openIntakeStorage();
+    const connection = connect(open.config);
+    try {
+      record(open.storage, [
+        check("gates", "failed", { runId: "9" }),
+        check("gates", "passed", { runId: "10" }),
+      ]);
+      expect([
+        ...failedCommitChecks(connection.db, REPO_PARTITION, HEAD),
+      ]).toEqual([]);
+      record(open.storage, [
+        check("gates", "passed", { runId: "11", at: CLOCK_MS + 1 }),
+        check("gates", "failed", { runId: "12", at: CLOCK_MS + 1 }),
+      ]);
+      expect([
+        ...failedCommitChecks(connection.db, REPO_PARTITION, HEAD),
+      ]).toEqual([GATES]);
+    } finally {
+      connection.sqlite.close();
+    }
+  });
+
+  test("each failed check keeps the provider that ran it", () => {
+    using open = openIntakeStorage();
+    const connection = connect(open.config);
+    try {
+      record(open.storage, [
+        check("gates", "failed", { runId: "status-1", provider: "custom" }),
+        check("gates", "passed", { runId: "2" }),
+      ]);
+      expect([
+        ...failedCommitChecks(connection.db, REPO_PARTITION, HEAD),
+      ]).toEqual([{ provider: "custom", name: "gates" }]);
     } finally {
       connection.sqlite.close();
     }

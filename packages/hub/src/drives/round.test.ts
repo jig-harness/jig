@@ -19,6 +19,8 @@ const check = (
   reviewSkipped: false,
   ...more,
 });
+const baseGates = [{ provider: "github-actions", name: "gates" }];
+const gatesRun = [{ id: "12", name: "gates", app: "github-actions" }];
 const reviewer = (status: PullCheck["status"]) =>
   check(status, {
     id: "13",
@@ -100,12 +102,20 @@ const cases: [string, Partial<RoundFacts>, object][] = [
   ],
   [
     "a check red on the base branch waits instead",
-    { baseFailedChecks: new Set(["gates"]) },
+    { baseFailedChecks: baseGates },
     { kind: "wait", reason: "base-red" },
   ],
   [
+    "a check of the same name from another provider on the base does not",
+    { baseFailedChecks: [{ provider: "custom", name: "gates" }] },
+    {
+      kind: "round",
+      round: { task: "ci.repair", checks: [{ name: "gates" }] },
+    },
+  ],
+  [
     "a green base run afterwards asks for a round",
-    { baseFailedChecks: new Set() },
+    { baseFailedChecks: [] },
     { kind: "round", round: { task: "ci.repair", headSha: head } },
   ],
   [
@@ -115,7 +125,7 @@ const cases: [string, Partial<RoundFacts>, object][] = [
         check("failed"),
         check("failed", { id: "14", name: "other" }),
       ]),
-      baseFailedChecks: new Set(["gates"]),
+      baseFailedChecks: baseGates,
     },
     {
       kind: "round",
@@ -130,11 +140,31 @@ const cases: [string, Partial<RoundFacts>, object][] = [
           task: "ci.repair",
           headSha: head,
           baseSha: other,
+          checks: gatesRun,
           unrelatedChecks: ["gates"],
         },
       ],
     },
     { kind: "wait", reason: "unrelated-check" },
+  ],
+  [
+    "a retry of a check declared outside the change that fails again asks for a round",
+    {
+      readiness: readiness([check("failed", { id: "15" })]),
+      rounds: [
+        {
+          task: "ci.repair",
+          headSha: head,
+          baseSha: other,
+          checks: gatesRun,
+          unrelatedChecks: ["gates"],
+        },
+      ],
+    },
+    {
+      kind: "round",
+      round: { task: "ci.repair", checks: [{ id: "15", name: "gates" }] },
+    },
   ],
   [
     "a declaration on another head does not answer this head",
@@ -145,6 +175,7 @@ const cases: [string, Partial<RoundFacts>, object][] = [
           task: "ci.repair",
           headSha: head,
           baseSha: other,
+          checks: gatesRun,
           unrelatedChecks: ["gates"],
         },
       ],

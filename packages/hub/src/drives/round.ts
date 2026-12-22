@@ -1,6 +1,7 @@
 // Scope: whether a pull request that the Hub looks after gets another round of
 // repair, and what that one round answers. The facts come from one moment of
 // the database, so the offer and the claim can each decide it again.
+import { checkProvider } from "../core/check-provider.ts";
 import {
   headChecks,
   type PullCheck,
@@ -50,14 +51,18 @@ export interface RoundFacts {
   readonly readiness?: PullReadinessFacts;
   /** The highest revision of each point that a reply of Jig's answers. */
   readonly answered: ReadonlyMap<string, number>;
-  /** The failed checks of the base branch's newest completed run. */
-  readonly baseFailedChecks?: ReadonlySet<string>;
+  /** The failed checks of the base branch's newest completed run, each with
+   * the provider that ran it. */
+  readonly baseFailedChecks?: readonly {
+    readonly provider: string;
+    readonly name: string;
+  }[];
   /** What each earlier round was bound to, oldest first, and the failed
    * checks its agent found outside the change. */
-  readonly rounds: readonly (Pick<
-    DriveRound,
-    "task" | "headSha" | "baseSha"
-  > & { readonly unrelatedChecks?: readonly string[] })[];
+  readonly rounds: readonly (Pick<DriveRound, "task" | "headSha" | "baseSha"> &
+    Partial<Pick<DriveRound, "checks">> & {
+      readonly unrelatedChecks?: readonly string[];
+    })[];
 }
 
 export type RoundWait =
@@ -129,6 +134,19 @@ const failedChecks = ({
     (check) => check.status === "failed" && !reviewers.includes(check),
   );
 
+/** The check runs on the head that an earlier round's agent found outside the
+ * change. A retry is a new run, so it is judged again. */
+function declaredRuns({ pull, rounds }: RoundFacts): ReadonlySet<string> {
+  return new Set(
+    rounds
+      .filter(({ headSha }) => headSha === pull.headSha)
+      .flatMap(({ checks = [], unrelatedChecks = [] }) =>
+        checks.filter(({ name }) => unrelatedChecks.includes(name)),
+      )
+      .map(({ id }) => id),
+  );
+}
+
 /** How many of these rounds do the same kind of work as `task`. A busy base
  * then cannot use up the rounds that a review still needs. */
 export const roundsLike = (
@@ -167,6 +185,52 @@ function occupied({
   return elsewhere ? "earlier-line" : undefined;
 }
 
+/** A round that resolves the conflict, unless the rounds for it are used up. */
+function conflictRound(facts: RoundFacts): RoundDecision {
+  const limit = limitOf(facts, "conflict.resolve");
+  return limit
+    ? { kind: "person", reason: limit }
+    : {
+        kind: "round",
+        round: {
+          task: "conflict.resolve",
+          ...facts.pull,
+          points: [],
+          checks: [],
+        },
+      };
+}
+
+/** The points that no reply of Jig's answers at their revision yet. */
+const openPoints = (
+  points: readonly ReviewPoint[],
+  answered: RoundFacts["answered"],
+) =>
+  points
+    .filter(({ id, revision }) => revision > (answered.get(id) ?? 0))
+    .slice(0, MAX_POINTS);
+
+/** The failed checks that a round can repair, leaving out those red on the
+ * base and the runs declared outside the change, and why a round waits when
+ * none is left. */
+function repairableChecks(
+  facts: RoundFacts,
+  failed: readonly PullCheck[],
+): { readonly checks: DriveRound["checks"]; readonly excluded: RoundWait } {
+  const baseRed = ({ name, app }: PullCheck) =>
+    (facts.baseFailedChecks ?? []).some(
+      (base) => base.name === name && base.provider === checkProvider(app),
+    );
+  const declared = declaredRuns(facts);
+  return {
+    checks: failed
+      .filter((check) => !baseRed(check) && !declared.has(check.id))
+      .slice(0, MAX_CHECKS)
+      .map(({ id, name, app }) => ({ id, name, app })),
+    excluded: failed.some(baseRed) ? "base-red" : "unrelated-check",
+  };
+}
+
 export function nextRound(facts: RoundFacts): RoundDecision {
   const { isOpen, held, readiness, answered } = facts;
   if (!isOpen || held) return NONE;
@@ -176,47 +240,17 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   if (!readiness?.policy) return { kind: "wait", reason: "evidence" };
   // The forge runs no checks for a pull request that it cannot merge, so this
   // comes first and waits for none.
-  if (readiness.mergeable === "CONFLICTING") {
-    const limit = limitOf(facts, "conflict.resolve");
-    return limit
-      ? { kind: "person", reason: limit }
-      : {
-          kind: "round",
-          round: {
-            task: "conflict.resolve",
-            ...facts.pull,
-            points: [],
-            checks: [],
-          },
-        };
-  }
+  if (readiness.mergeable === "CONFLICTING") return conflictRound(facts);
   const head = headChecks(readiness);
   if (!readiness.points || !head) return { kind: "wait", reason: "evidence" };
-  const points = readiness.points
-    .filter(({ id, revision }) => revision > (answered.get(id) ?? 0))
-    .slice(0, MAX_POINTS);
-  const baseFailed = facts.baseFailedChecks ?? new Set<string>();
-  const declared = new Set(
-    facts.rounds
-      .filter(({ headSha }) => headSha === facts.pull.headSha)
-      .flatMap(({ unrelatedChecks = [] }) => unrelatedChecks),
-  );
+  const points = openPoints(readiness.points, answered);
   const failed = failedChecks(head);
-  const actionable = failed.filter(
-    ({ name }) => !baseFailed.has(name) && !declared.has(name),
-  );
-  const checks = actionable
-    .slice(0, MAX_CHECKS)
-    .map(({ id, name, app }) => ({ id, name, app }));
   if (!points.length && !failed.length) return NONE;
   const reason = unfinished(head, facts.isDraft);
   if (reason) return { kind: "wait", reason };
-  if (!points.length && !checks.length) {
-    const excluded = failed.some(({ name }) => baseFailed.has(name))
-      ? ("base-red" as const)
-      : ("unrelated-check" as const);
+  const { checks, excluded } = repairableChecks(facts, failed);
+  if (!points.length && !checks.length)
     return { kind: "wait", reason: excluded };
-  }
   const task = points.length ? "review.respond" : "ci.repair";
   const limit = limitOf(facts, task);
   if (limit) return { kind: "person", reason: limit };

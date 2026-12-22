@@ -1655,12 +1655,12 @@ replies wait for `approve <id>` together.
   request, keeps the round from pushing and replying until it is released. A stop
   of either one ends the round.
 - A round that only repairs checks ends when they pass without it.
-- Before a round for failed checks, the Hub sets aside a check that also failed
-  on the base branch's newest completed run, and one that a round's agent
-  reported in `unrelatedChecks` as outside the pull request's change on the
-  same head. When nothing is left, the pull request waits with that reason in
-  Work until a new head, a green base run or your retry of the check clears
-  it.
+- Before a round for failed checks, the Hub sets aside a check that also failed,
+  from the same provider, on the base branch's newest completed run, and a check
+  run that a round's agent reported in `unrelatedChecks` as outside the pull
+  request's change on the same head. When nothing is left, the pull request
+  waits with that reason in Work until a new head, a green base run or your
+  retry of the check clears it.
 - Each reply is made at most once, also when the Hub, the host or the publisher
   stops at any point. It carries a hidden mark by which the publisher finds it
   again.
