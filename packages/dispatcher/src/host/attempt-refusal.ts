@@ -10,7 +10,9 @@ import type { Offer } from "./slot.ts";
 
 export type Decline = {
   readonly reason: DeclineReason;
-  readonly legacy: "refused" | "no-runner";
+  /** What the answer means when no decline is recorded. `interrupted` sends
+   * none: a pause came before the claim, and the offer stays open. */
+  readonly legacy: "refused" | "no-runner" | "interrupted";
 };
 
 export class OfferMismatch extends ProgramFailed {}
