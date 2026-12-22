@@ -85,6 +85,7 @@ async function waitForBuild(
 async function waitForWorkerRemoved(
   page: Page,
   timeout = 25_000,
+  fromDevice = false,
 ): Promise<void> {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
@@ -98,7 +99,12 @@ async function waitForWorkerRemoved(
         ).length,
         caches: (await caches.keys()).length,
       }));
-      if (!state.deviceBuild && state.regs === 0 && state.caches === 0) return;
+      if (
+        state.deviceBuild === fromDevice &&
+        state.regs === 0 &&
+        state.caches === 0
+      )
+        return;
     } catch {
       // Reload navigation can briefly interrupt evaluate; retry until deadline.
     }
@@ -252,7 +258,12 @@ async function runNewBuildOutage(browser: Browser): Promise<void> {
   }
 }
 
-async function runWorkerOffOutage(browser: Browser): Promise<void> {
+async function runWorkerOffOutage(
+  browser: Browser,
+  mode: "with-feed" | "without-feed" | "with-draft" = "with-feed",
+): Promise<void> {
+  const keepFeedDown = mode !== "with-feed";
+  const hasDraft = mode === "with-draft";
   const context: BrowserContext = await browser.newContext(
     devices["iPhone 13"],
   );
@@ -261,17 +272,33 @@ async function runWorkerOffOutage(browser: Browser): Promise<void> {
   let stack: Awaited<ReturnType<typeof openRelayStack>> | undefined;
   let assetsSocket = "";
   let feedSocket = "";
+  let frontOff = false;
+  let delayedOff = 0;
   let swRequests = 0;
   let swScriptRequests = 0;
   const proxy = await openServeProxy(
     () => assetsSocket,
     () => feedSocket,
-    () => true,
+    () => !(keepFeedDown && frontOff),
     (path, headers) => {
       if (path === "/sw.js") {
         swRequests += 1;
         if (headers["service-worker"] === "script") swScriptRequests += 1;
       }
+    },
+    {
+      responseDelay(path, headers) {
+        if (
+          keepFeedDown &&
+          frontOff &&
+          path === "/sw.js" &&
+          headers["service-worker"] !== "script"
+        ) {
+          delayedOff += 1;
+          return 1_500;
+        }
+        return 0;
+      },
     },
   );
   const stop = async () => {
@@ -292,7 +319,8 @@ async function runWorkerOffOutage(browser: Browser): Promise<void> {
       serviceWorker,
     );
     assetsSocket = stack.assets.socketPath;
-    feedSocket = stack.feed.socketPath;
+    feedSocket = keepFeedDown && !serviceWorker ? "" : stack.feed.socketPath;
+    frontOff = !serviceWorker;
   };
   try {
     const startBuild = relayBuildName(baseRelay);
@@ -302,28 +330,56 @@ async function runWorkerOffOutage(browser: Browser): Promise<void> {
     await page.getByText("Live", { exact: true }).waitFor({ timeout: 20_000 });
     await waitForActiveWorker(page);
 
-    await stop();
+    if (keepFeedDown) await serve(disabledScratch, false);
+    else await stop();
     await page.goto("about:blank");
+    if (hasDraft) {
+      await page.addInitScript(() =>
+        document.addEventListener("DOMContentLoaded", () => {
+          const draft = document.createElement("textarea");
+          draft.id = "off-draft";
+          draft.value = "unsaved";
+          document.body.append(draft);
+        }),
+      );
+    }
+    let loads = 0;
+    page.on("framenavigated", (frame) => {
+      if (frame === page.mainFrame() && frame.url() === `${proxy.origin}/`)
+        loads += 1;
+    });
     const cached = await page.goto(`${proxy.origin}/`, {
       waitUntil: "domcontentloaded",
     });
     assert(cached?.fromServiceWorker());
     await waitForBuild(page, startBuild);
-    await Bun.sleep(OUTAGE_MS);
+    if (!keepFeedDown) {
+      await Bun.sleep(OUTAGE_MS);
+      swRequests = 0;
+      swScriptRequests = 0;
+      await serve(disabledScratch, false);
+    }
 
-    swRequests = 0;
-    swScriptRequests = 0;
-    await serve(disabledScratch, false);
-
-    // Without manual reopen, the page unregisters, clears caches, and loads
-    // the network shell once the feed returns to Live.
-    await waitForWorkerRemoved(page, 25_000);
-    await page.getByText("Live", { exact: true }).waitFor({ timeout: 20_000 });
+    await waitForWorkerRemoved(page, 25_000, hasDraft);
+    if (keepFeedDown) {
+      await page.waitForLoadState("domcontentloaded");
+      expect(delayedOff).toBeGreaterThan(0);
+      expect(await page.getByText("Live", { exact: true }).count()).toBe(0);
+      expect(loads).toBe(hasDraft ? 1 : 2);
+      if (hasDraft) {
+        expect(await page.locator("#off-draft").inputValue()).toBe("unsaved");
+        return;
+      }
+    } else {
+      await page
+        .getByText("Live", { exact: true })
+        .waitFor({ timeout: 20_000 });
+      expect(swScriptRequests).toBe(0);
+      expect(swRequests).toBeLessThanOrEqual(2);
+    }
     expect(await page.locator("script[src]").getAttribute("src")).toBe(
       "./relay.js",
     );
-    expect(swScriptRequests).toBe(0);
-    expect(swRequests).toBeLessThanOrEqual(2);
   } finally {
     await context.close();
     await stop();
@@ -367,4 +423,39 @@ test.skipIf(
     }
   },
   60_000,
+);
+
+test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
+  "Chromium honors delayed worker-off while the feed stays down",
+  async () => {
+    const browser = await chromium.launch(browserLaunchOptions());
+    try {
+      await runWorkerOffOutage(browser, "without-feed");
+      await runWorkerOffOutage(browser, "with-draft");
+    } finally {
+      await browser.close();
+    }
+  },
+  45_000,
+);
+
+test.skipIf(
+  skipsOnWindows("file-system", "front uses a Unix socket") ||
+    (!webkitPath && !REQUIRE_WEBKIT),
+)(
+  "WebKit honors delayed worker-off while the feed stays down",
+  async () => {
+    assert(
+      webkitPath,
+      "JIG_REQUIRE_WEBKIT=1 is set but no Playwright WebKit binary was found",
+    );
+    const browser = await webkit.launch({ executablePath: webkitPath });
+    try {
+      await runWorkerOffOutage(browser, "without-feed");
+      await runWorkerOffOutage(browser, "with-draft");
+    } finally {
+      await browser.close();
+    }
+  },
+  45_000,
 );

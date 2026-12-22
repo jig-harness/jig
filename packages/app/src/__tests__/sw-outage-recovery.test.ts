@@ -244,6 +244,34 @@ describe("post-outage feed recovery and loop guards", () => {
     expect(h.reloads()).toBe(0);
   });
 
+  test("bounds checks across five minutes of returns to Live and looks again when the budget opens", async () => {
+    const start = Date.now();
+    const h = makeRecoveryHarness();
+    const live = { phase: "live", relayBuild: BUILD_NEW };
+    const offline = { phase: "offline", problem: "Can’t reach Jig." };
+    try {
+      for (let flap = 0; flap <= 28; flap += 1) {
+        setSystemTime(new Date(start + flap * 10_500));
+        h.adopter.onFeedState(live, offline);
+        h.adopter.onFeedState(offline, live);
+        await flushMicrotasks();
+      }
+      expect(h.updates()).toBe(6);
+      expect(h.reloads()).toBe(0);
+
+      setSystemTime(new Date(start + 300_100));
+      h.adopter.onFeedState(live, offline);
+      h.adopter.onFeedState(offline, live);
+      await flushMicrotasks();
+      expect(h.updates()).toBe(7);
+      h.fireControllerChange();
+      await flushMicrotasks();
+      expect(h.reloads()).toBe(1);
+    } finally {
+      setSystemTime();
+    }
+  });
+
   test("accepts a matching controller after the last look and past thirteen seconds", async () => {
     const t0 = Date.now();
     try {

@@ -2,6 +2,7 @@ import { describe, expect, setSystemTime, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
   BUILD_QUERY_MESSAGE,
+  RECOVERY_READY_MESSAGE,
   SERVICE_WORKER_OFF_HEADER,
   SKIP_WAITING_MESSAGE,
 } from "../sw-policy.ts";
@@ -269,7 +270,7 @@ describe("service worker update and recovery races", () => {
     ]);
   });
 
-  test("a cached page that starts running owns its own recovery", async () => {
+  test("a cached page ready to recover owns its own reload", async () => {
     const id = "opening-page";
     const off = Promise.withResolvers<Response>();
     const harness = workerHarness(async () => off.promise);
@@ -308,7 +309,7 @@ describe("service worker update and recovery races", () => {
       resultingClientId: id,
     });
     await harness.dispatch("message", {
-      data: { type: BUILD_QUERY_MESSAGE },
+      data: { type: RECOVERY_READY_MESSAGE },
       source: { id },
     });
     off.resolve(

@@ -3,8 +3,10 @@
 import {
   BUILD_QUERY_MESSAGE,
   CLEAR_CACHE_MESSAGE,
+  RECOVERY_READY_MESSAGE,
   SERVICE_WORKER_OFF_HEADER,
   SKIP_WAITING_MESSAGE,
+  WORKER_OFF_MESSAGE,
   canRegisterServiceWorker,
   isRelayBuildCache,
   isRelayCacheName,
@@ -80,6 +82,7 @@ export interface FeedReleaseState {
 
 export interface DashboardReleaseAdopter {
   onFeedState(prior: FeedReleaseState, next: FeedReleaseState): void;
+  noteWorkerOff(): void;
   start(): void;
 }
 
@@ -179,6 +182,8 @@ export async function syncServiceWorker(
 const LONG_ABSENCE_MS = 60 * 60_000;
 const OUTAGE_MIN_MS = 5_000;
 const RECOVERY_CHECK_COOLDOWN_MS = 10_000;
+const LOOK_BUDGET_WINDOW_MS = 5 * 60_000;
+const LOOK_BUDGET_LIMIT = 6;
 const RELOAD_COOLDOWN_MS = 10_000;
 const STAGGERED_RETRY_MS = [15_000, 60_000, 300_000] as const;
 const WAITING_NUDGE_MS = 250;
@@ -384,6 +389,34 @@ interface LookSeries {
   nextAt: number;
 }
 
+function signalRecoveryReady(
+  worker: ServiceWorkerLike | null,
+  reloadOnly = false,
+): void {
+  try {
+    worker?.postMessage?.({ type: RECOVERY_READY_MESSAGE, reloadOnly });
+  } catch {
+    // The controller can be replaced while the page starts or returns to Live.
+  }
+}
+
+function spendLook(
+  looksByBuild: Map<string, number[]>,
+  target: string | null,
+  now: number,
+): boolean {
+  if (target === null) return true;
+  const cutoff = now - LOOK_BUDGET_WINDOW_MS;
+  for (const [build, looks] of looksByBuild) {
+    if ((looks.at(-1) ?? -Infinity) <= cutoff) looksByBuild.delete(build);
+  }
+  const recent = looksByBuild.get(target)?.filter((at) => at > cutoff) ?? [];
+  if (recent.length >= LOOK_BUDGET_LIMIT) return false;
+  recent.push(now);
+  looksByBuild.set(target, recent);
+  return true;
+}
+
 /** Looks for the hub's release and reloads only when the controller serves it. */
 export function adoptDashboardReleases(
   env: AdoptReleasesEnv,
@@ -408,6 +441,7 @@ export function adoptDashboardReleases(
   const isOnline =
     env.isOnline ??
     (() => typeof navigator === "undefined" || navigator.onLine !== false);
+  const looksByBuild = new Map<string, number[]>();
   let series: LookSeries | undefined;
   let controllerProof: { worker: ServiceWorkerLike; build: string } | undefined;
   let probing:
@@ -489,12 +523,13 @@ export function adoptDashboardReleases(
     )
       return;
     const askAfter = target === "off" ? 0 : (probing?.askAfter ?? 0);
-    const delay =
-      Math.max(current.nextAt, lastLook + cooldown, askAfter) - deviceNow();
+    const now = deviceNow();
+    const delay = Math.max(current.nextAt, lastLook + cooldown, askAfter) - now;
     if (delay > 0) {
       schedule(delay);
       return;
     }
+    if (!spendLook(looksByBuild, target, now)) return;
     current.looks += 1;
     void look(current);
   }
@@ -614,6 +649,7 @@ export function adoptDashboardReleases(
       return;
     }
     if (prior.phase === "live" && prior.relayBuild === next.relayBuild) return;
+    signalRecoveryReady(container.controller);
     const legacyRecovery =
       (!wasLive && fromDevice) ||
       (outageAt !== undefined && deviceNow() - outageAt >= OUTAGE_MIN_MS);
@@ -643,11 +679,17 @@ export function adoptDashboardReleases(
       hiddenAt = deviceNow();
     } else if (deviceNow() - hiddenAt >= LONG_ABSENCE_MS) {
       queryController();
-      drive();
+      if (offConfirmed && !series) adopt("off");
+      else drive();
     }
   });
   return {
     onFeedState,
+    noteWorkerOff() {
+      if (wasLive && series?.target !== "off") return;
+      offConfirmed = true;
+      adopt("off");
+    },
     start() {
       if (!container.controller && !series && !looking && !busyHere(page))
         void look();
@@ -704,6 +746,14 @@ function registerOnce(): void {
     sync,
   });
   activeAdopter = adopter;
+  const openingWorker = navigator.serviceWorker.controller;
+  if (openingWorker) {
+    navigator.serviceWorker.addEventListener("message", ({ source, data }) => {
+      if (source === openingWorker && data?.type === WORKER_OFF_MESSAGE)
+        adopter.noteWorkerOff();
+    });
+    signalRecoveryReady(openingWorker, true);
+  }
   if (document.readyState === "complete") {
     adopter.start();
   } else {

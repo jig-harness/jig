@@ -59,6 +59,12 @@ export const SKIP_WAITING_MESSAGE = "JIG_SW_SKIP_WAITING";
 /** Message sent from a device-built page to read the active worker's build name. */
 export const BUILD_QUERY_MESSAGE = "JIG_SW_BUILD";
 
+/** Announces that the page can handle the reload or, after Live, the off check too. */
+export const RECOVERY_READY_MESSAGE = "JIG_SW_RECOVERY_READY";
+
+/** Sent by the worker after it verified off and removed the saved worker state. */
+export const WORKER_OFF_MESSAGE = "JIG_SW_OFF";
+
 /** Response header sent on `/sw.js` when the Hub switches the worker off. */
 export const SERVICE_WORKER_OFF_HEADER = "x-jig-service-worker";
 

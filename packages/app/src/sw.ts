@@ -13,6 +13,7 @@ import {
 import { applyAppBadge, type AppBadgeHost } from "./ready-badge.ts";
 import {
   BUILD_QUERY_MESSAGE,
+  RECOVERY_READY_MESSAGE,
   CLEAR_CACHE_MESSAGE,
   HUB_UNREACHABLE_HTML,
   isRelayBuildCache,
@@ -22,6 +23,7 @@ import {
   SERVICE_WORKER_OFF_HEADER,
   SKIP_WAITING_MESSAGE,
   STATIC_ICON_PATHS,
+  WORKER_OFF_MESSAGE,
   shouldCacheAsset,
   shouldServeOfflineNavigation,
   shouldStoreResponse,
@@ -113,6 +115,7 @@ interface WindowClientLike {
   readonly url: string;
   focus(): Promise<unknown>;
   navigate?(url: string): Promise<unknown>;
+  postMessage?(message: unknown): void;
 }
 
 interface ClientsLike {
@@ -427,6 +430,10 @@ function unrefTimer(timer: ReturnType<typeof setInterval>): void {
   }
 }
 
+interface OpeningPage {
+  pageReloads: boolean;
+}
+
 /** Binds lifecycle, allowlisted static caching, offline fallback and purge handlers. */
 export function attachServiceWorker(
   worker: WorkerGlobalLike,
@@ -434,7 +441,7 @@ export function attachServiceWorker(
   files?: ShellFiles,
   skipRetryMs = SKIP_RETRY_MS,
 ): void {
-  const openingPages = new Map<string, object>();
+  const openingPages = new Map<string, OpeningPage>();
   let activated = false;
   let retryTimer: ReturnType<typeof setInterval> | undefined;
   const stopSkipRetries = () => {
@@ -514,19 +521,23 @@ export function attachServiceWorker(
   });
 
   worker.addEventListener("message", (event) => {
-    const type =
+    const message =
       typeof event.data === "object" && event.data !== null
-        ? (event.data as { type?: unknown }).type
+        ? (event.data as { type?: unknown; reloadOnly?: unknown })
         : undefined;
+    const type = message?.type;
     if (type === CLEAR_CACHE_MESSAGE) {
       event.waitUntil(deleteCaches(worker, [], true));
     } else if (type === SKIP_WAITING_MESSAGE) {
       event.waitUntil(worker.skipWaiting());
     } else if (type === BUILD_QUERY_MESSAGE) {
-      // The page script is running and can decide when it is safe to reload.
-      const id = event.source?.id;
-      if (id) openingPages.delete(id);
       event.ports?.[0]?.postMessage({ build: cacheName });
+    } else if (type === RECOVERY_READY_MESSAGE) {
+      const id = event.source?.id;
+      if (!id) return;
+      const opening = openingPages.get(id);
+      if (opening && message?.reloadOnly === true) opening.pageReloads = true;
+      else openingPages.delete(id);
     }
   });
 
@@ -558,18 +569,18 @@ function navigate(
   worker: WorkerGlobalLike,
   event: FetchEventLike,
   url: URL,
-  openingPages: Map<string, object>,
+  openingPages: Map<string, OpeningPage>,
   build?: string,
 ) {
   if (url.searchParams.has("token")) return;
   const cached = build && isDashboardPage(url);
   if (cached) {
     const id = event.resultingClientId;
-    const opening = {};
+    const opening: OpeningPage = { pageReloads: false };
     if (id) openingPages.set(id, opening);
     const mayRecover = () => !id || openingPages.get(id) === opening;
     event.waitUntil(
-      checkRecovery(worker, id, mayRecover)
+      checkRecovery(worker, id, opening, mayRecover)
         .catch(() => undefined)
         .finally(() => {
           if (id && mayRecover()) openingPages.delete(id);
@@ -661,6 +672,7 @@ async function reopenFromNetwork(
 async function checkRecovery(
   worker: WorkerGlobalLike,
   id: string | undefined,
+  opening: OpeningPage,
   mayRecover: () => boolean,
 ): Promise<void> {
   const registration = worker.registration;
@@ -684,7 +696,11 @@ async function checkRecovery(
   await deleteCaches(worker);
   await registration.unregister();
   const target = page ?? (await resolveClient(worker, id));
-  if (!target) return;
+  if (!target || !mayRecover()) return;
+  if (opening.pageReloads && target.postMessage) {
+    target.postMessage({ type: WORKER_OFF_MESSAGE });
+    return;
+  }
   await reopenFromNetwork(target, worker.location.origin, id, mayRecover);
 }
 
