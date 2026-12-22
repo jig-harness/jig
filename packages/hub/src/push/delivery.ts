@@ -42,6 +42,7 @@ const DELTA_BATCH_LIMIT = 500;
 const MAX_DELTA_BATCHES_PER_DRAIN = 20;
 const DEFAULT_TRANSIENT_RETRY_MS = 60_000;
 const YIELD_EVERY_ITEMS = 32;
+const INSPECT_SLICE_MS = 8;
 
 export interface PushDeliveryStorage
   extends Pick<
@@ -679,8 +680,14 @@ export function startPushDelivery(
     }
 
     const rawEvents: PushCandidateEvent[] = [];
+    let sliceEnds = performance.now() + INSPECT_SLICE_MS;
     for (const [workId, serial] of drained.work) {
       rawEvents.push(...inspectOneWork(env, workId, serial, nowMs));
+      if (performance.now() >= sliceEnds) {
+        await yieldTurn();
+        if (stopping.signal.aborted) return;
+        sliceEnds = performance.now() + INSPECT_SLICE_MS;
+      }
     }
     const firstSerials = store.recordTransitionSerials(
       rawEvents.map(({ dedupKey, serial }) => ({ dedupKey, serial })),

@@ -274,16 +274,10 @@ export function workItemOperations(
     };
   }
 
-  function settledPull(
-    ref: SourceItemRef,
-    nowMs: number,
-    managed?: { readonly pullId: string },
-  ): SettledPull | undefined {
-    const pullId = (managed ?? managedPulls(db, ref).at(-1))?.pullId;
-    const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
+  function settledPull(pullId: string, nowMs: number): SettledPull | undefined {
+    const pull = sourceItemOf(pullId);
     const settlement = pull && settlementOf(db, pull);
-    if (!pullId || !settlement || settlement.outcome === "reopened")
-      return undefined;
+    if (!settlement || settlement.outcome === "reopened") return undefined;
     const followup = followupState(db, pullId, nowMs)?.kind;
     return {
       prNumber: Number(pullId.split(":").at(-1)),
@@ -298,18 +292,14 @@ export function workItemOperations(
     ref: SourceItemRef,
     { approval }: SourceItemView,
     nowMs: number,
-    managed?: readonly { readonly hostId?: string; readonly repoId: string }[],
+    managed: readonly { readonly hostId?: string; readonly repoId: string }[],
   ): Pick<WorkItem, "autoMergeUntilMs" | "baseChanged" | "repairRounds"> {
     const autoMergeUntilMs = standingUntil(db, workId, nowMs);
     const baseChanged =
       approval && !matchesOpeningBase(db, ref, approval.baseRef);
-    const repoIds = managed
-      ? managed.flatMap(({ hostId, repoId }) =>
-          hostId === undefined ? [] : [repoId],
-        )
-      : managedPulls(db, ref).flatMap(({ attempt, repoId }) =>
-          attempt === undefined ? [] : [repoId],
-        );
+    const repoIds = managed.flatMap(({ hostId, repoId }) =>
+      hostId === undefined ? [] : [repoId],
+    );
     return {
       ...(autoMergeUntilMs === undefined ? {} : { autoMergeUntilMs }),
       ...(baseChanged ? { baseChanged: true } : {}),
@@ -519,11 +509,13 @@ export function workItemOperations(
     published: boolean,
     managed: PublicationLinks | undefined,
   ) {
-    const links = managed ? (managed.get(workId) ?? []) : undefined;
-    const opened = links?.at(-1);
-    const settled = (links ? opened !== undefined : published)
-      ? settledPull(item, nowMs, opened)
-      : undefined;
+    const links = managed
+      ? (managed.get(workId) ?? [])
+      : item.kind === "pull" || published
+        ? managedPulls(db, item)
+        : [];
+    const opened = published ? links.at(-1) : undefined;
+    const settled = opened && settledPull(opened.pullId, nowMs);
     return {
       ...(item.kind === "pull"
         ? pullState(workId, item, item, nowMs, links)
