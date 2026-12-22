@@ -669,3 +669,18 @@ test.each([
     one.view.dispose();
   },
 );
+
+test("the form in Work does not blame the Hub where nothing holds the work", async () => {
+  const { state, viewer } = await writesFixture();
+  const actions = new HubActions(viewer);
+  const [verb] = actions.root.querySelectorAll("select");
+  if (!verb) throw new Error("No form");
+  actions.update(state, row);
+  verb.value = "release";
+  verb.dispatchEvent(new window.Event("change") as unknown as Event);
+  expect(actions.root.textContent).toContain(
+    "No hold or stop is in force on this work.",
+  );
+  actions.update(state, { ...row, blockerKinds: ["hold"] });
+  expect(actions.root.textContent).toContain("Update the Hub first");
+});

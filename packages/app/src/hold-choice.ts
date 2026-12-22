@@ -53,9 +53,16 @@ export class HoldChoice {
   readonly field = h("label", "facet-field", "Hold or stop", this.#select);
   #holds: readonly NamedHold[] | undefined;
   #key = "";
+  #held = false;
 
-  /** `holds` is undefined where the Hub does not name them. */
-  update(release: boolean, holds: ViewerRowUpdate["holds"]): void {
+  /** `holds` is undefined where nothing holds the work, and where `held` work
+   * is shown by a Hub that does not name what holds it. */
+  update(
+    release: boolean,
+    holds: ViewerRowUpdate["holds"],
+    held: boolean,
+  ): void {
+    this.#held = held;
     this.#holds = holds && namedHolds(holds);
     const shown = release && !!holds?.length;
     this.field.hidden = !shown;
@@ -77,6 +84,7 @@ export class HoldChoice {
   /** Why no Release can name a hold here. */
   get none(): string | undefined {
     if (this.#holds?.length) return undefined;
+    if (!this.#held) return "No hold or stop is in force on this work.";
     return this.#holds
       ? "No hold or stop here can be released from the dashboard."
       : UNNAMED_HOLDS;

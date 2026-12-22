@@ -415,7 +415,8 @@ export class HubActions {
     this.#scope.required = verb === "stop";
     this.#reason.required = verb === "hold" || verb === "stop";
     this.#reason.maxLength = verb === "retry" || verb === "stop" ? 256 : 512;
-    this.#hold.update(verb === "release", this.#row?.holds);
+    const row = this.#row;
+    this.#hold.update(verb === "release", row?.holds, !!row && blocked(row));
     this.#note.textContent = this.#reasked
       ? OTHER_ATTEMPT
       : (this.#unnamed ?? (verb ? this.#noteOf(verb) : ""));
