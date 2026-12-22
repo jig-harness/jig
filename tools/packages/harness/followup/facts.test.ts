@@ -363,6 +363,36 @@ describe("epics in follow-up facts", () => {
     ]);
   });
 
+  test("a pull request that Part of names is no link, whatever else names it", async () => {
+    const gathered = await gatherFacts(
+      1720,
+      "main",
+      depsOf("Part of #12\nCloses #12\nCloses #13", {
+        view: async () =>
+          ok({
+            ...viewOf("Part of #12\nCloses #12\nCloses #13"),
+            title: "Fix forecast, refs #12",
+            headRefName: "feature/12-forecast",
+            closing: [{ number: 12, repository: "code-org/application" }],
+          }),
+        values: {
+          ...values,
+          pull_requests: { branch_name: "feature/{key}-{slug}" },
+        },
+        checkEpic: async () => ({ status: "not-issue" }),
+      }),
+    );
+    expect(gathered.ok).toBe(true);
+    if (!gathered.ok) return;
+    expect(gathered.value.epics).toEqual([]);
+    expect(gathered.value.links?.map((l) => [l.key, l.kind])).toEqual([
+      ["#13", "closes"],
+    ]);
+    expect(gathered.value.items).toEqual([
+      { key: "#13", source: "description" },
+    ]);
+  });
+
   test("keeps a candidate epic and notes it when the tracker check is unavailable or throws", async () => {
     const thrown = await gatherFacts(
       1720,

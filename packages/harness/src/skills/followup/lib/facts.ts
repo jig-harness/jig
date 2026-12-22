@@ -40,7 +40,7 @@ import {
   referencedKeys,
   referencingKeys,
 } from "./work-links.ts";
-import { markdownVisibleTextLines } from "../../../shared/owed-steps.ts";
+import { markdownVisibleTextLines } from "../../../../../../plugin/shared/markdown-text.ts";
 import { trackerConfigFrom } from "../../../../../../plugin/shared/tracker/config.ts";
 import {
   type IssueKeys,
@@ -468,8 +468,38 @@ export interface LinkInputs {
   forgeClosing?: readonly ForgeClosing[] | null;
   /** Verified epics from the tracker; when given, replaces raw `partOfKeys`. */
   epics?: readonly string[];
-  /** Candidate `Part of` keys the tracker confirmed are not issues (e.g. pull requests). */
+  /** Candidate `Part of` keys the tracker confirmed are not issues (e.g. pull requests): no link, whatever names them. */
   nonIssues?: ReadonlySet<string>;
+}
+
+/** The keys a description closes: after a closing keyword, on a `Refs` line where the repository links its items so, or in a work-batch inventory. */
+function descriptionClosingKeys(
+  values: Record<string, unknown>,
+  body: string,
+  keys: IssueKeys,
+  qualifiedRepository: string | undefined,
+  readBareLinks: boolean,
+): string[] {
+  const issueLink = isMapping(values.pull_requests)
+    ? values.pull_requests.issue_link
+    : undefined;
+  return [
+    ...new Set([
+      ...(readBareLinks ? closingKeys(body, keys) : []),
+      ...(qualifiedRepository === undefined
+        ? []
+        : qualifiedClosingKeys(body, keys, qualifiedRepository)),
+      ...(issueLink === "refs"
+        ? referencedKeys(body, keys, qualifiedRepository, readBareLinks)
+        : []),
+      ...batchInventoryReferenceKeys(
+        body,
+        keys,
+        qualifiedRepository,
+        readBareLinks,
+      ),
+    ]),
+  ];
 }
 
 /** The items the merge names, how it links each, the ones it closes and the epics it is part of. */
@@ -509,26 +539,13 @@ export function itemOf(
     ? (tracker.github.repository ?? undefined)
     : undefined;
   const readBareLinks = !externalGitHubIssues;
-  const issueLink = isMapping(values.pull_requests)
-    ? values.pull_requests.issue_link
-    : undefined;
-  const closing = [
-    ...new Set([
-      ...(readBareLinks ? closingKeys(body, keys) : []),
-      ...(qualifiedRepository === undefined
-        ? []
-        : qualifiedClosingKeys(body, keys, qualifiedRepository)),
-      ...(issueLink === "refs"
-        ? referencedKeys(body, keys, qualifiedRepository, readBareLinks)
-        : []),
-      ...batchInventoryReferenceKeys(
-        body,
-        keys,
-        qualifiedRepository,
-        readBareLinks,
-      ),
-    ]),
-  ];
+  const closing = descriptionClosingKeys(
+    values,
+    body,
+    keys,
+    qualifiedRepository,
+    readBareLinks,
+  );
   const title = inputs.title ?? "";
   const parsedEpics = [
     ...new Set([
@@ -539,24 +556,16 @@ export function itemOf(
     ]),
   ];
   const epics = inputs.epics === undefined ? parsedEpics : [...inputs.epics];
-  const dropNonIssues = (list: string[]) =>
-    inputs.nonIssues === undefined
-      ? list
-      : list.filter((k) => !inputs.nonIssues?.has(k));
   const links = classifyLinks({
     descriptionCloses: closing,
-    descriptionNames: dropNonIssues(
-      namedKeys(body, keys, qualifiedRepository, readBareLinks),
-    ),
+    descriptionNames: namedKeys(body, keys, qualifiedRepository, readBareLinks),
     // Of the trackers, only Linear's integration reads a closing keyword in
     // a pull request's title; GitHub and Jira read none there.
     titleCloses:
       tracker.adapter === "linear"
         ? closingKeys(titleSummary(title), keys)
         : [],
-    titleNames: dropNonIssues(
-      namedKeys(title, keys, qualifiedRepository, readBareLinks),
-    ),
+    titleNames: namedKeys(title, keys, qualifiedRepository, readBareLinks),
     branch: keyFromBranch(branch, keys, branchPattern(values)),
     forgeCloses: github
       ? forgeClosingKeys(
@@ -566,7 +575,7 @@ export function itemOf(
         )
       : undefined,
     epics,
-  });
+  }).filter((link) => !inputs.nonIssues?.has(link.key));
   const items: Facts["items"] = links.flatMap((link) => {
     const source = link.closedBy[0];
     return link.kind === "closes" && source !== undefined && source !== "branch"
@@ -814,6 +823,22 @@ function baseCheck(
   );
 }
 
+/** What the tracker says about one candidate epic; a check that is absent or throws leaves it unchecked. */
+async function epicStatus(
+  key: string,
+  checkEpic: EpicChecker | undefined,
+): Promise<EpicStatus> {
+  if (checkEpic === undefined)
+    return { status: "unchecked", reason: "no tracker check was available" };
+  try {
+    return await checkEpic(key);
+  } catch (error) {
+    swallow(error, `epic check for ${key} failed`);
+    const message = error instanceof Error ? error.message.trim() : "";
+    return { status: "unchecked", reason: message || String(error) };
+  }
+}
+
 /** Check candidate `Part of` keys against the tracker, keeping unchecked ones with a note. */
 async function verifyEpics(
   candidates: readonly string[],
@@ -823,34 +848,14 @@ async function verifyEpics(
   const epics: string[] = [];
   const nonIssues = new Set<string>();
   for (const key of candidates) {
-    let answer: EpicStatus;
-    if (checkEpic === undefined) {
-      answer = {
-        status: "unchecked",
-        reason: "no tracker check was available",
-      };
-    } else {
-      try {
-        answer = await checkEpic(key);
-      } catch (error) {
-        const message =
-          error instanceof Error && error.message.trim() !== ""
-            ? error.message
-            : String(error);
-        swallow(error, `epic check for ${key} failed`);
-        answer = { status: "unchecked", reason: message };
-      }
-    }
-    if (answer.status === "epic") {
+    const answer = await epicStatus(key, checkEpic);
+    if (answer.status === "not-issue") nonIssues.add(key);
+    if (answer.status === "epic" || answer.status === "unchecked")
       epics.push(key);
-    } else if (answer.status === "not-issue") {
-      nonIssues.add(key);
-    } else if (answer.status === "unchecked") {
-      epics.push(key);
+    if (answer.status === "unchecked")
       notes.push(
         `${key} from Part of was not checked against the tracker (${answer.reason}), so it is kept in epics`,
       );
-    }
   }
   return { epics, nonIssues };
 }
