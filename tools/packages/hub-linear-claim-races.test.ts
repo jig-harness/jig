@@ -549,7 +549,9 @@ test("an issue left In Progress starts by itself after a retry, and not while it
   expect(world.linear.mutations.stateUpdates).toBe(0);
 }, 40_000);
 
-/** Pause the host as its `nth` harness check ends, which is before the claim. */
+/** Pause the host as its `nth` harness check ends, which is before the claim.
+ * The first start of the harness is not one: the host asks it then whether an
+ * agent may ask a person. */
 function pauseAfterCheck(world: ClaimWorld, nth: number) {
   const { harness, pauseFile } = world.host.config;
   const real = `${harness.program}.real`;
@@ -562,7 +564,7 @@ function pauseAfterCheck(world: ClaimWorld, nth: number) {
 '${real}' "$@"
 code=$?
 echo >> '${checks}'
-[ "$(wc -l < '${checks}')" -ne ${nth} ] || : > '${pauseFile}'
+[ "$(wc -l < '${checks}')" -ne ${nth + 1} ] || : > '${pauseFile}'
 exit $code
 `,
     { mode: 0o755 },
