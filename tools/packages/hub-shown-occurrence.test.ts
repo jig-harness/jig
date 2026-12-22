@@ -269,6 +269,17 @@ test("naming a hold gives nobody a right they lack", async () => {
   expect(inForce(hub)).toEqual([holdId]);
 });
 
+test("a row that only a label holds has nothing to release", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  await keep(hub, scratch.clock.now(), { hold: true });
+  const alice = { ...(await browser(hub)), ...ASKS };
+  const pull = (await snapshot(hub, alice)).rows.find(
+    ({ workId }) => workId === PULL,
+  );
+  expect(pull).toMatchObject({ blockerKinds: ["hold"], holds: [] });
+});
+
 test("a viewer that does not ask reads rows without the names", async () => {
   using scratch = enrollmentScratch();
   const { hub, alice } = await open(scratch);

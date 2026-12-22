@@ -688,14 +688,14 @@ and disables the corresponding action. Never infer permission from a field.
   started. For other items the count is omitted. Clients with the updated row
   schema request both fields with `X-Jig-Work-Run-Facts: 1`.
 - **Holds and stops.** `holds` names up to 20 holds and stops in force that
-  are aimed at the row's own work, oldest first. It is present while anything
-  the Hub recorded blocks the work, and empty when only a control of related
-  work does. Each entry has a `holdId`, its `kind` (`hold` or `stop`),
-  whether the Hub, an administrator or a viewer placed it (`placedBy`), and
-  when it was placed and ends by itself, where recorded. It never says which
-  person placed it. `work.release` takes the `holdId`. Clients with the updated
-  row schema request the field with `X-Jig-Shown-Occurrence: 1`, and MCP
-  replies always carry it.
+  are aimed at the row's own work, oldest first. It is present while
+  `blockerKinds` has `hold` or `stopped`, and empty when only a label or a
+  control of related work holds the row. Each entry has a `holdId`, its `kind`
+  (`hold` or `stop`), whether the Hub, an administrator or a viewer placed it
+  (`placedBy`), and when it was placed and ends by itself, where recorded. It
+  never says which person placed it. `work.release` takes the `holdId`. Clients
+  with the updated row schema request the field with
+  `X-Jig-Shown-Occurrence: 1`, and MCP replies always carry it.
 - **Review rounds.** `reviewRounds` describes the review rounds of a row's
   pull request: a pull row's own, or the last one the Hub opened for an issue
   row, when the row also links it. `count` is the number of rounds.

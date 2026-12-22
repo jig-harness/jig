@@ -2088,7 +2088,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "45c4b354c879d4b65c0ed02219d0e89a6c8eea1519cbad6a009870fab1c59c70",
+      "specSha256": "11d25fb5c5eea8f7ccaa6592eb24a5c89f789daed7de7e7909608eedacd6a40a",
       "disposition": "modeled",
       "rules": ["source-intake"],
       "unchangedReason": "Viewer row timing, model, repair rounds, review rounds and named holds are optional and their HTTP opt-ins leave source-binding models unchanged"
