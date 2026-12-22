@@ -63,6 +63,7 @@ export interface SourceRefresher {
     read: (
       targets: readonly SourceTarget[],
     ) => Promise<readonly ReadOutcome<TargetAnswer>[]>,
+    signal?: AbortSignal,
   ): Promise<readonly RefreshResult[]>;
   /** Read a target once, if `captured` is still its newest evidence, and keep
    * the answer only while that holds. Undefined when it moved. */
@@ -86,7 +87,8 @@ export interface SourceRefresher {
 }
 
 const MAX_READS = 3;
-const MAX_PENDING = 500;
+/** The storage's largest page of pending targets. */
+const PENDING_PAGE = 500;
 /** The longest a target waits before it is read again, whatever was named. */
 const MAX_HOLD_MS = 3_600_000;
 
@@ -101,6 +103,7 @@ const HOLD_MS: Partial<Record<CoverageGapReason, number>> = {
   "not-visible": MAX_HOLD_MS,
   "outside-scope": MAX_HOLD_MS,
   "quota-wait": 300_000,
+  "server-fault": 300_000,
 };
 
 function holdFor(
@@ -128,10 +131,12 @@ const OVERTAKEN: RefreshResult = {
   holdUntilAtMs: null,
 };
 
+const waitsForQuota = (reason: CoverageGapReason) =>
+  reason === "quota-wait" || reason === "budget-exhausted";
+
 /** One more read with the same credential would only meet the same spent quota. */
 const isSpent = (result: RefreshResult) =>
-  result.kind === "unread" &&
-  (result.reason === "quota-wait" || result.reason === "budget-exhausted");
+  result.kind === "unread" && waitsForQuota(result.reason);
 
 export function createSourceRefresher(
   options: RefreshOptions,
@@ -350,9 +355,27 @@ export function createSourceRefresher(
     );
   }
 
+  async function settleBackground(
+    captured: CapturedTarget,
+    answer: ReadOutcome<TargetAnswer>,
+  ): Promise<RefreshResult | undefined> {
+    if (answer.ok || !waitsForQuota(answer.failure.code))
+      return settle(captured, answer);
+    // The poll takes this hold, but a delivery can still use the reserve.
+    const current = await storage.captureSourceTarget(captured);
+    if (current.watermark !== captured.watermark) return undefined;
+    const { code: reason, holdUntilAtMs } = answer.failure;
+    return {
+      kind: "unread",
+      reason,
+      holdUntilAtMs: holdFor(reason, holdUntilAtMs, nowMs()),
+    };
+  }
+
   async function refreshBatch(
     targets: readonly SourceTarget[],
     read: Parameters<SourceRefresher["refreshBatch"]>[1],
+    signal?: AbortSignal,
   ) {
     const idle = targets.filter((target) => !inFlight.has(keyOf(target)));
     if (idle.length === 0) return [];
@@ -369,7 +392,19 @@ export function createSourceRefresher(
           if (!known) return OVERTAKEN;
           began(known);
           const answer = (await answers)[index];
-          return (answer && (await settle(known, answer))) ?? OVERTAKEN;
+          if (!answer) return OVERTAKEN;
+          const result = await settleBackground(known, answer);
+          if (signal?.aborted) return result ?? OVERTAKEN;
+          if (!result)
+            return readAndSettle(
+              target,
+              signal,
+              began,
+              laneOf(target).priority,
+            );
+          if (result.kind === "unread" && result.reason === "source-moved")
+            return readAndSettle(target, signal, began);
+          return result;
         }),
       ),
     );
@@ -395,31 +430,36 @@ export function createSourceRefresher(
     settle,
     async refreshPending(partition, { limit, signal }) {
       const results: RefreshPass[number][] = [];
-      const passed = new Set<string>();
       const spent = new Set<string>();
-      /** Those that are due and that this pass has not come to yet. */
-      async function due(size: number) {
+      // Collect the whole due set before reading any target, so a read that
+      // records an attempt or a gap does not shift a later page under us.
+      const now = nowMs();
+      const targets: string[] = [];
+      for (let offset = 0; !signal?.aborted; offset += PENDING_PAGE) {
         const page = await storage.pendingSourceRefreshes(
           partition,
-          Math.min(size, MAX_PENDING),
-          nowMs(),
+          PENDING_PAGE,
+          now,
+          offset,
         );
-        return page.filter(({ target }) => !passed.has(target));
+        for (const { target } of page) targets.push(target);
+        if (page.length < PENDING_PAGE) break;
       }
-      for (let page = await due(limit); page.length > 0; ) {
-        for (const { target } of page) {
-          if (signal?.aborted || results.length === limit) return results;
-          passed.add(target);
-          const pending = { partition, target };
-          const { priority, quota } = laneOf(pending);
-          // It would only meet the same spent quota as the one before it.
-          if (spent.has(quota)) continue;
-          const result = await refresh(pending, signal, priority);
-          results.push({ ...pending, result });
-          if (isSpent(result)) spent.add(quota);
-        }
-        // Another owner's may stand behind those of a spent quota.
-        page = spent.size > 0 ? await due(limit + passed.size) : [];
+      // Read repairs and pickups before background work, wherever they sit in
+      // the storage order.
+      const ready = targets
+        .map((target) => ({ target, ...laneOf({ partition, target }) }))
+        .sort(
+          (a, b) => Number(Boolean(b.priority)) - Number(Boolean(a.priority)),
+        );
+      for (const { target, priority, quota } of ready) {
+        if (signal?.aborted || results.length === limit) break;
+        // It would only meet the same spent quota as the one before it.
+        if (spent.has(quota)) continue;
+        const pending = { partition, target };
+        const result = await refresh(pending, signal, priority);
+        results.push({ ...pending, result });
+        if (isSpent(result)) spent.add(quota);
       }
       return results;
     },

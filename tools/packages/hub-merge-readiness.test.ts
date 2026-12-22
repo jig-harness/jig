@@ -256,8 +256,8 @@ async function setup(compareFiles = false) {
         hub.hub.tracksPullReadiness(repo, number),
     });
   let reader = newReader();
-  const read = () => {
-    scratch.advance(1_000);
+  const read = (elapsedMs = 1_000) => {
+    scratch.advance(elapsedMs);
     const refresher = createSourceRefresher({
       storage: hub.hub,
       readers: [reader],
@@ -349,8 +349,11 @@ async function setup(compareFiles = false) {
   };
 }
 
-async function establishReady(run: Awaited<ReturnType<typeof setup>>) {
-  await run.read();
+async function establishReady(
+  run: Awaited<ReturnType<typeof setup>>,
+  elapsedMs?: number,
+) {
+  await run.read(elapsedMs);
   expect(run.row()).toMatchObject({
     mergeReadiness: "ready",
     mergeTarget: { headSha: HEAD, baseSha: BASE },
@@ -586,6 +589,24 @@ for (const missing of ["403", "null"] as const) {
 }
 
 test.skipIf(!postgresAddress)(
+  "a pull waiting for approval says so between its slower polls",
+  async () => {
+    await using run = await setup();
+    run.setReply(() => answer(pull({ reviewDecision: "REVIEW_REQUIRED" })));
+    await run.read();
+    // Six and a half minutes of passes: one slower poll and the wait for it.
+    for (let pass = 0; pass < 13; pass += 1) {
+      await run.read(30_000);
+      expect(run.row()).toMatchObject({
+        mergeReadiness: "blocked",
+        blockerKinds: ["review-needed"],
+      });
+    }
+    expect(run.requests).toBe(2);
+  },
+);
+
+test.skipIf(!postgresAddress)(
   "a green reviewer check needs a witness for this head",
   async () => {
     await using run = await setup();
@@ -629,7 +650,8 @@ test.skipIf(!postgresAddress)(
       blockerKinds: ["review-needed"],
     });
     run.setReply(() => config(HEAD));
-    await establishReady(run);
+    // The review witness changed without a delivery. Let the quiet poll run.
+    await establishReady(run, 300_000);
     run.setReply(() => config(HEAD, true));
     await run.read();
     expect(run.row()).toMatchObject({

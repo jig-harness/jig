@@ -4,6 +4,24 @@ import { strict as assert } from "node:assert";
 import { randomBytes } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import {
+  createHarness,
+  uniqueRequestId,
+} from "../../packages/hub/src/core/__tests__/harness.ts";
+import { startDeadline } from "../../packages/hub/src/core/clock.ts";
+import {
+  createGithubReader,
+  createPullLister,
+  createSourceRefresher,
+} from "../../packages/hub/src/intake/index.ts";
+import { governedCall } from "../../packages/hub/src/core/governed-call.ts";
+import { governance } from "../../packages/hub/src/program/sources.ts";
+import {
+  GITHUB_READS,
+  repositoryBudgetKey,
+  reserveBudgetKey,
+} from "../../packages/hub/src/program/github-source-budget.ts";
+import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
@@ -17,6 +35,7 @@ import type { PublishEffect } from "../../packages/dispatcher/src/publisher/effe
 import { openHost, request, scope } from "./hub-enrollment-fixture.ts";
 import {
   attemptOnHub,
+  claimed,
   launch,
   launched,
   opened,
@@ -112,6 +131,16 @@ const checked = (conclusion: string) => ({
   },
 });
 
+function openingEffects(repo: string) {
+  return [
+    [{ ...push, target: { ...push.target, repo } }, pushed],
+    [
+      { ...pullRequest, target: { ...pullRequest.target, repo } },
+      { ...opened, pullRequest: { ...opened.pullRequest, repo } },
+    ],
+  ] as const;
+}
+
 async function pullOnHub(workId = ISSUE, isOpeningKnown = true) {
   const on = await attemptOnHub({
     repositories,
@@ -121,15 +150,7 @@ async function pullOnHub(workId = ISSUE, isOpeningKnown = true) {
   const { hub, scratch, lease, enrollment } = on;
   const store = hub.hub;
   const ledger = on.open();
-  const own = { repo: REPO };
-  const work = [
-    [{ ...push, target: { ...push.target, ...own } }, pushed],
-    [
-      { ...pullRequest, target: { ...pullRequest.target, ...own } },
-      { ...opened, pullRequest: { ...opened.pullRequest, ...own } },
-    ],
-  ] as const;
-  for (const [effect, proof] of work)
+  for (const [effect, proof] of openingEffects(REPO))
     if (isOpeningKnown || proof === pushed)
       expect(
         await ledger.perform(lease, effect, async () => ({ applied: proof })),
@@ -780,4 +801,181 @@ test("a pull request that the Hub opened, or may have opened, cannot be handed o
   expect(await lost.hub.hub.takeOverPull(terms)).toMatchObject({
     value: { refused: "publication-unsettled" },
   });
+});
+
+test("a busy and a quiet repository of one owner can both offer a repair round before the hour ends", async () => {
+  const quietId = String(REPO_ID + 1);
+  const githubRepositories = [
+    {
+      owner: "example-owner",
+      name: "sample",
+      repositoryId: String(REPO_ID),
+      ownerId: String(OWNER_ID),
+    },
+    {
+      owner: "example-owner",
+      name: "quiet",
+      repositoryId: quietId,
+      ownerId: String(OWNER_ID),
+    },
+  ];
+  const repoOf = ({ owner, name }: (typeof githubRepositories)[number]) =>
+    `${owner}/${name}`;
+  const forge = { sourceInstanceId: FORGE, repositoryId: String(REPO_ID) };
+  await using world = await attemptOnHub({
+    repositories: githubRepositories.map((repository) => ({
+      repositoryId: repository.repositoryId,
+      repoId: repoOf(repository),
+    })),
+    workId: ISSUE,
+    forge,
+  });
+  const { hub, scratch, enrollment } = world;
+  const store = hub.hub;
+  const quietLease = await claimed(
+    hub,
+    enrollment,
+    scratch.clock.now(),
+    `issue:${FORGE}:${quietId}:13`,
+    undefined,
+    { ...forge, repositoryId: quietId },
+  );
+  recordProposal(hub, quietLease);
+  using ledger = world.open();
+  const host = {
+    hostId: enrollment.hostId,
+    boot: enrollment.incarnation,
+    grantRevision: enrollment.grantRevision,
+  };
+  for (const [index, repository] of githubRepositories.entries()) {
+    const lease = index === 0 ? world.lease : quietLease;
+    const repo = repoOf(repository);
+    for (const [effect, proof] of openingEffects(repo))
+      expect(
+        await ledger.perform(lease, effect, async () => ({ applied: proof })),
+      ).toMatchObject({ state: "applied" });
+    expect(
+      await store.releaseLease({
+        ...lease,
+        hostId: host.hostId,
+        authorityGeneration: 1,
+        reason: "completed",
+        nowMs: scratch.clock.now(),
+        id: `release-${lease.leaseId}`,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(
+      await store.addPartition(repoPartition(FORGE, repository.repositoryId)),
+    ).toMatchObject({ ok: true });
+  }
+  scratch.advance(1_000);
+
+  const baseClock = createHarness().clock;
+  const clock = { ...baseClock, wallMs: scratch.clock.now };
+  const key = `${GITHUB_READS}.${OWNER_ID}`;
+  const governed = governance({
+    clock,
+    config: {
+      registries: [],
+      checkpointKeys: [],
+      github: {
+        callsPerHour: 12,
+        webhookSecretFiles: [],
+        owners: [{ ownerId: String(OWNER_ID), tokenFile: "/token" }],
+        repositories: githubRepositories,
+      },
+    },
+  });
+  for (let call = 0; call <= 4; call++) {
+    const result = await governedCall(governed, {
+      key,
+      budgetKey: repositoryBudgetKey(key, String(REPO_ID)),
+      cost: 1,
+      deadline: startDeadline(clock, { allowancesMs: [1_000] }),
+      requestId: uniqueRequestId("busy-background"),
+      send: async () => ({ kind: "success", value: null }),
+    });
+    if (call < 4) expect(result.ok).toBe(true);
+    else
+      expect(result).toMatchObject({
+        ok: false,
+        failure: { code: "budget-exhausted" },
+      });
+  }
+  const reader = createGithubReader({
+    forgeId: FORGE,
+    repositories: githubRepositories,
+    scope: { check: async () => ({ kind: "served", authorityGeneration: 1 }) },
+    governed,
+    key,
+    budgetFor: (id, priority) =>
+      priority ? reserveBudgetKey(key) : repositoryBudgetKey(key, id),
+    requestId: () => uniqueRequestId("round-read"),
+    tracksReadiness: (repo, number) => store.tracksPullReadiness(repo, number),
+    async transport({ variables }) {
+      const repository = githubRepositories.find(
+        ({ name }) => variables.name === name,
+      );
+      assert(repository);
+      return success({
+        repository: {
+          databaseId: Number(repository.repositoryId),
+          nameWithOwner: repoOf(repository),
+          owner: { databaseId: OWNER_ID },
+          pullRequest: pullData(review({}, checked("FAILURE"))),
+        },
+      });
+    },
+  });
+  const refresher = createSourceRefresher({
+    storage: store,
+    readers: [reader],
+    nowMs: clock.wallMs,
+  });
+  const lister = createPullLister({
+    reader,
+    refresher,
+    targets: (id) => {
+      const repository = githubRepositories.find(
+        ({ repositoryId }) => repositoryId === id,
+      );
+      assert(repository);
+      return store.pullsToRead(
+        repoPartition(FORGE, id),
+        repoOf(repository),
+        clock.wallMs(),
+      );
+    },
+    onDefect: ({ cause }) => {
+      throw new Error(cause);
+    },
+  });
+  const signal = new AbortController().signal;
+  expect(await lister.list(String(REPO_ID), signal)).toMatchObject({
+    short: true,
+  });
+  expect(
+    await store.recordWebhookDelivery({
+      ...PULL,
+      authenticatedIdentity: "busy-pull-check",
+      bodyDigest: digest,
+      receivedAtMs: clock.wallMs(),
+    }),
+  ).toMatchObject({ ok: true });
+  expect(
+    await refresher.refreshPending(PULL.partition, { limit: 1 }),
+  ).toMatchObject([{ target: PULL.target, result: { kind: "refreshed" } }]);
+  expect(await lister.list(quietId, signal)).toMatchObject({ read: 1 });
+  for (const { repositoryId } of githubRepositories) {
+    const workId = `pull:${FORGE}:${repositoryId}:7`;
+    expect(store.roundsToOffer(FORGE, repositoryId)).toEqual([workId]);
+    expect(
+      await store.offerRound({
+        ...host,
+        workId,
+        offerId: `offer-${repositoryId}`,
+        lifetimeMs: 60_000,
+      }),
+    ).toMatchObject({ ok: true });
+  }
 });
