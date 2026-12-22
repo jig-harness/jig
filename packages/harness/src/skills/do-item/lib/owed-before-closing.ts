@@ -4,6 +4,7 @@
  * issue through `tracker transition <KEY> done --post-merge`, so all of them
  * keep the Hub's rule (`plugin/shared/operator-steps.ts`).
  */
+import { run } from "../../../../../../plugin/shared/proc.ts";
 import { closingAnswer } from "../../../../../../plugin/shared/operator-steps.ts";
 import {
   opsCheckFrom,
@@ -40,7 +41,7 @@ export async function owedBeforeClosing(
   key: string,
   overlay: Record<string, unknown>,
   manualOpsLabel: string,
-  runner?: OpsRunner,
+  runner: OpsRunner = run,
 ): Promise<RefusedClose | null> {
   const words = opsCheckFrom(overlay.plan_epic);
   if (!words.ok) throw new OpsCheckConfigError(words.failure.reason);

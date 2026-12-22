@@ -30,3 +30,16 @@ test("Linear settlement reads the full description and treats a partial label li
   expect(partial.labels).toHaveLength(64);
   expect(owedStep(partial, "manual-ops")?.why).toContain("all its labels");
 });
+
+test("observing an applied parking move shows its target and that the issue is open", async () => {
+  await using linear = startStandInLinearServer();
+  const issue = makeLinearIssue("lin-123");
+  linear.issues.set(issue.id, issue);
+  const target = "In Progress";
+  const client = linearClient(ORG_A, linear.url, () => LINEAR_WRITE_KEY_A);
+  await client.applyState(TEAM_A, issue.id, target);
+  expect(await client.isClosed(TEAM_A, issue.id, target)).toMatchObject({
+    inTargetState: true,
+    isClosed: false,
+  });
+});

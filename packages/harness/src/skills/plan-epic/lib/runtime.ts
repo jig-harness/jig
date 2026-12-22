@@ -5,6 +5,7 @@
  * (`shared/consumer.ts`) and opens its tracker through the port.
  */
 
+import { run } from "../../../../../../plugin/shared/proc.ts";
 import { currentMs } from "../../../../../../plugin/shared/time.ts";
 import { trackerConfig } from "../../../../../../plugin/shared/tracker/config.ts";
 import { openTracker } from "../../../shared/tracker/index.ts";
@@ -77,7 +78,8 @@ function readContextOf(
   const checkOps =
     command === null
       ? undefined
-      : (key: string): Promise<OpsCheck> => runOpsCheck(command, key, runner);
+      : (key: string): Promise<OpsCheck> =>
+          runOpsCheck(command, key, runner ?? run);
   return {
     settings: snapshotSettings(tracker, config.labels, block),
     epicTypes: config.labels.epicTypes,

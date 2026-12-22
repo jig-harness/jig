@@ -146,6 +146,58 @@ test("a check that cannot run gives no answer, and one that is stopped is asked 
   );
 });
 
+test.skipIf(process.platform === "win32")(
+  "loading the host's ops check leaves its SIGTERM shutdown handler in charge",
+  async () => {
+    const entry = join(
+      import.meta.dir,
+      "../../packages/dispatcher/src/host/ops-check.ts",
+    );
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        "-e",
+        `import { askOpsCheck } from ${JSON.stringify(entry)};
+        const watchdog = setTimeout(() => process.exit(2), 5000);
+        const shutdown = Promise.withResolvers();
+        process.once("SIGTERM", shutdown.resolve);
+        console.log(typeof askOpsCheck);
+        await shutdown.promise;
+        console.log("stopping");
+        await new Promise((resolve) => setImmediate(resolve));
+        console.log("stopped");
+        clearTimeout(watchdog);`,
+      ],
+      { stdout: "pipe", stderr: "pipe", timeout: 10_000 },
+    );
+    const reader = child.stdout.getReader();
+    try {
+      const first = await reader.read();
+      expect(new TextDecoder().decode(first.value).trim()).toBe("function");
+      child.kill("SIGTERM");
+      const lines: string[] = [];
+      const decoder = new TextDecoder();
+      for (
+        let chunk = await reader.read();
+        !chunk.done;
+        chunk = await reader.read()
+      )
+        lines.push(decoder.decode(chunk.value, { stream: true }));
+      const stdout = lines.join("") + decoder.decode();
+      const [exitCode, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stderr).text(),
+      ]);
+      expectSpawnExit({ exitCode, stdout, stderr }, 0, "ops-check host");
+      expect(stdout.trim().split("\n")).toEqual(["stopping", "stopped"]);
+    } finally {
+      if (child.exitCode === null) child.kill("SIGKILL");
+      await child.exited;
+    }
+  },
+);
+
 describe.skipIf(skipsIsolation("the ops check"))("in its isolation", () => {
   test("the checkout cannot use host credentials, Git metadata or either network path", async () => {
     let requests = 0;

@@ -747,7 +747,7 @@ export function linearClient(
       });
       const target = resolveLinearState(read.teamStates, settleState);
       return {
-        isClosed: read.isClosed || read.stateId === target.id,
+        isClosed: read.isClosed,
         inTargetState: read.stateId === target.id,
         targetStateName: target.name,
         revision: read.updatedAtMs,

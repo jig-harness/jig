@@ -162,9 +162,35 @@ describe("do-item pr-plan base-commit templates and pull_requests.instructions",
     const res = runOpen(["--issue", "#2", "--json"]);
     expectSpawnExit(res, 0);
     const plan = JSON.parse(res.stdout);
-    expect(plan.body).toEqual({ templates: [], issueLink: "Closes #2" });
+    expect(plan.body).toEqual({ templates: [], issueLink: "Refs #2" });
     expect(plan.warnings).toEqual([]);
   });
+
+  it.each([
+    { labels: ["manual-ops"], description: "", link: "Refs #12" },
+    {
+      labels: [],
+      description: "## Operator checklist\n\n- [ ] Verify rollout",
+      link: "Refs #12",
+    },
+    {
+      labels: [],
+      description: "## Operator checklist\n\n- [x] Verify rollout",
+      link: "Closes #12",
+    },
+  ])(
+    "applies the operator-step close rule to the issue snapshot ($link)",
+    ({ labels, description, link }) => {
+      const file = join(repo, "issue.json");
+      writeFileSync(
+        file,
+        JSON.stringify({ identifier: "#12", labels, description }),
+      );
+      const r = runOpen(["--issue", "#12", "--issue-json", file, "--json"]);
+      expectSpawnExit(r, 0, "pr-plan open");
+      expect(JSON.parse(r.stdout).body.issueLink).toBe(link);
+    },
+  );
 
   it("refuses symlinked templates and symlinked or oversized instructions and templates", () => {
     writeFiles(repo, {

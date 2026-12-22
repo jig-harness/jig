@@ -6,6 +6,7 @@ import { previewOf, requireUnguarded } from "./dashboard-preview.ts";
 import type { AppliedProof } from "./effects.ts";
 import type { githubForge, ShownPull } from "./forge.ts";
 import { type gitRepository, workflowPaths } from "./git.ts";
+import type { guardPickupBody } from "./pickup-close.ts";
 import { pullMark } from "./marks.ts";
 import { requireRoundComparison, requireRoundPush } from "./prepare-round.ts";
 import { isDriven } from "@jig/protocol/earlier-line";
@@ -308,6 +309,7 @@ export async function openPreparedPull(
     now,
     opened,
     openedAs,
+    guardedBody,
     recovering = false,
   }: {
     git: Git;
@@ -317,6 +319,7 @@ export async function openPreparedPull(
     now: () => number;
     opened: (prepared: Prepared) => Promise<AppliedProof | undefined>;
     openedAs: (shown: ShownPull) => AppliedProof;
+    guardedBody: ReturnType<typeof guardPickupBody>;
     recovering?: boolean;
   },
 ): Promise<number> {
@@ -337,6 +340,23 @@ export async function openPreparedPull(
     }
     await requireApprovedHead(request.claim, prepared, { git, forge });
   };
+  let alreadyOpened: AppliedProof | undefined;
+  const look = async () => {
+    if (recovering) await check();
+    else alreadyOpened = await opened(prepared);
+  };
+  const checkBeforeOpen = async () => {
+    if (recovering) await check();
+    if (
+      !existing &&
+      !alreadyOpened &&
+      (await guardedBody(request, prepared)) !== body
+    )
+      throw person(
+        "issue-changed",
+        "The draft would close an issue that may still owe operator steps",
+      );
+  };
   const proof = await carryOut(
     work,
     {
@@ -352,7 +372,7 @@ export async function openPreparedPull(
       },
     },
     `Opening the pull request of ${branch}`,
-    recovering ? check : () => opened(prepared),
+    look,
     async () => {
       if (recovering && existing) return { applied: openedAs(existing) };
       const result = recovering
@@ -369,7 +389,7 @@ export async function openPreparedPull(
             },
           };
     },
-    recovering ? check : undefined,
+    checkBeforeOpen,
   );
   return Number((proof as { forgeRecordId?: string }).forgeRecordId);
 }

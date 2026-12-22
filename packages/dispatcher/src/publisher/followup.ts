@@ -319,8 +319,11 @@ async function selectUpdates(
   tracker: FollowupTracker,
   readRules: Places["rules"],
 ) {
+  // The initial read targets the configured settlement state, which may be
+  // open in Linear. Reaching it already settles this follow-up.
+  const settledState = state.isClosed || state.inTargetState === true;
   const closeOf = (updates: readonly Update[]) =>
-    closing(updates, found.arms, state.isClosed, isReverted, partial);
+    closing(updates, found.arms, settledState, isReverted, partial);
   const couldMove = closeOf(
     found.updates.filter(
       (update) =>

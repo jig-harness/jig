@@ -18,6 +18,7 @@ import type {
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import { prepareGuarded } from "./dashboard-preview.ts";
+import { guardPickupBody } from "./pickup-close.ts";
 import { prepareFollowup, shownWrite, writeOf } from "./followup.ts";
 import {
   type AskOpsCheck,
@@ -183,6 +184,8 @@ export function createPublisher(options: PublisherOptions) {
     publication: Publication,
   ) => createPauses(request, publication, options);
 
+  const guardedBody = guardPickupBody(settings, onBase);
+
   async function prepare(
     request: PublishRequest,
     publication: Publication,
@@ -230,7 +233,7 @@ export function createPublisher(options: PublisherOptions) {
       });
     }
     const draft = readProposal(claim, proposal, files);
-    const { patch, patchDigest, body } = draft;
+    const { patch, patchDigest } = draft;
     const title = await linearPickupTitle(settings, workId, repo, draft.title);
     const branch = attemptBranch(workId, attempt);
     if (branch === baseBranch || branch === defaultBranch)
@@ -238,6 +241,12 @@ export function createPublisher(options: PublisherOptions) {
     const policy = await onBase(repo, baseBranch, baseSha, (copy) =>
       copy.publicationPolicy(),
     );
+    const body = await guardedBody(request, {
+      body: draft.body,
+      branch,
+      baseBranch,
+      baseSha,
+    });
     const preparedAtMs = now();
     const made = await git.commit({
       baseSha,
@@ -361,6 +370,7 @@ export function createPublisher(options: PublisherOptions) {
       opened,
       openedAs,
       recovering,
+      guardedBody,
     });
 
   /** One answer to a thread, or false when GitHub or the hub refuses it. The

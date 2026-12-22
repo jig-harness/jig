@@ -19,4 +19,7 @@ release: minor
   checklist now stays open and moves to `ops_pending` where the tracker
   supports it. A comment explains what is owed. `do-item tracker transition <KEY> done --post-merge`, which `do-item`,
   `followup` and `work-batch` close through, refuses such an issue and names
-  the state to move it to.
+  the state to move it to. The hosted publisher and standalone `do-item`
+  pull-request planner use a GitHub issue reference when an automatic close
+  would skip an owed step or a configured post-merge check. The standalone
+  planner also uses a reference when it has no issue facts.

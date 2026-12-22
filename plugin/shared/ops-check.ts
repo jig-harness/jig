@@ -17,7 +17,6 @@
 import { splitCommandWords } from "./command-words.ts";
 import { isRecord } from "./guards.ts";
 import { failed, ok, type Outcome } from "./outcome.ts";
-import { run } from "./proc.ts";
 import type { RunOptions, RunResult } from "./proc.ts";
 import {
   OPS_CHECK_TIMEOUT_SEC,
@@ -181,7 +180,7 @@ function answerOf(stdout: string): OpsCheck {
 export async function runOpsCheck(
   command: readonly string[],
   key: string,
-  runner: OpsRunner = run,
+  runner: OpsRunner,
 ): Promise<OpsCheck> {
   if (command.length === 0) return unchecked("the ops check command is empty");
   let result: RunResult;
