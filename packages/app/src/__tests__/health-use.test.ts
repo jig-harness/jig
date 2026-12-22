@@ -94,7 +94,7 @@ test("empty slots are explained by limits, approvals and missing work", () => {
 });
 
 test("Health opens with slot use for the whole fleet, by host and model", async () => {
-  const view = setup({ fleetScope: "all", healthUse: async () => payload });
+  using view = setup({ fleetScope: "all", healthUse: async () => payload });
   await view.settled();
   view.change({});
   await view.settled();
@@ -119,12 +119,12 @@ test("Health opens with slot use for the whole fleet, by host and model", async 
 });
 
 test("a narrower scope and an older Hub show no slot use", async () => {
-  const narrow = setup({ fleetScope: "owned", healthUse: async () => payload });
+  using narrow = setup({ fleetScope: "owned", healthUse: async () => payload });
   await narrow.settled();
   expect(
     narrow.fleet.root.querySelector<HTMLElement>(".health-use")?.hidden,
   ).toBe(true);
-  const partial = setup({
+  using partial = setup({
     fleetScope: "all",
     healthUse: async () => ({ ...payload, hosts: [], withheld: true }),
   });
@@ -134,7 +134,7 @@ test("a narrower scope and an older Hub show no slot use", async () => {
   expect(
     partial.fleet.root.querySelector<HTMLElement>(".health-use")?.hidden,
   ).toBe(true);
-  const older = setup({ fleetScope: "all" });
+  using older = setup({ fleetScope: "all" });
   await older.settled();
   older.change({});
   await older.settled();
@@ -146,7 +146,7 @@ test("a narrower scope and an older Hub show no slot use", async () => {
 test("a host without a recent report is left out of the slots busy now", async () => {
   const [studio, spare] = payload.hosts;
   if (!studio || !spare) throw new Error("Missing test hosts");
-  const view = setup({
+  using view = setup({
     fleetScope: "all",
     healthUse: async () => ({
       ...payload,
@@ -168,7 +168,7 @@ test("a host without a recent report is left out of the slots busy now", async (
 });
 
 test("when every host is silent the current number is unknown", async () => {
-  const view = setup({
+  using view = setup({
     fleetScope: "all",
     healthUse: async () => ({
       ...payload,
