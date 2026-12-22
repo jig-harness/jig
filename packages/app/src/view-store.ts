@@ -8,6 +8,7 @@ import { readReply } from "@jig/protocol/binding-runtime";
 import { browser } from "@jig/protocol/bindings/browser";
 import type {
   ViewerHealthSummary,
+  ViewerHelloReply,
   ViewerInboxItem,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
@@ -25,8 +26,16 @@ export interface KeptScope {
   readonly grantExpiresAtMs: number;
 }
 
+/** What of the grant decides which hosts and figures are shown. */
+export type KeptReads = Pick<
+  ViewerHelloReply["payload"],
+  "capabilities" | "fleetScope"
+>;
+
 export interface KeptView {
   readonly scope: KeptScope;
+  /** Absent in a list that an earlier release kept. */
+  readonly reads?: KeptReads;
   readonly view: CommittedView;
   /** When the Hub last confirmed these rows, by this device's clock. */
   readonly confirmedAtMs: number;
@@ -41,6 +50,7 @@ export interface KeptHead {
   readonly gen: string;
   readonly writer: string;
   readonly scope: KeptScope;
+  readonly reads?: KeptReads;
   readonly cursor: string;
   readonly streamSeq: number;
   readonly rowCount: number;
@@ -207,6 +217,12 @@ function icons(
   return kept;
 }
 
+/** The kept reads, or undefined for any other shape, which shows no health. */
+function readsOf({ reads }: KeptHead): KeptReads | undefined {
+  if (!Array.isArray(reads?.capabilities)) return undefined;
+  return typeof reads.fleetScope === "string" ? reads : undefined;
+}
+
 /** The kept list as a view, or undefined when it may not be shown. */
 export function keptView(
   head: KeptHead,
@@ -220,8 +236,10 @@ export function keptView(
   );
   if (sorted.size !== rows.length) return undefined;
   const repoIcons = icons(head.repoIcons);
+  const reads = readsOf(head);
   return {
     scope: head.scope,
+    ...(reads ? { reads } : {}),
     view: {
       cursor: head.cursor,
       streamSeq: head.streamSeq,
@@ -248,6 +266,7 @@ function headOf(kept: KeptView, gen: string, writer: string): KeptHead {
       scopeDigest: kept.scope.scopeDigest,
       grantExpiresAtMs: kept.scope.grantExpiresAtMs,
     },
+    ...(kept.reads ? { reads: kept.reads } : {}),
     cursor: view.cursor,
     streamSeq: view.streamSeq,
     rowCount: view.rows.size,

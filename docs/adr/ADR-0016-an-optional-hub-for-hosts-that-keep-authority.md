@@ -466,7 +466,9 @@ shows it at once and asks the Hub only for what changed since.
 
 - **What it holds.** The rows, questions and health summary the list shows,
   the feed cursor, and whose they are (instance, principal, grant revision,
-  scope digest, grant expiry). No credential, synchronizer token, thread,
+  scope digest, grant expiry) with the fleet scope and capabilities of that
+  grant, which decide what Health shows of the list before the hub answers:
+  the hosts and figures as last reported, and no control. No credential, synchronizer token, thread,
   receipt or comment body. The titles of private repositories are in it, so
   it is cleared at sign-out, when the Hub refuses or narrows the grant, when
   the person, Hub or scope differs at hello, on `version-incompatible`, and

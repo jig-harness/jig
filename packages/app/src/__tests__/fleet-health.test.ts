@@ -8,6 +8,7 @@ import {
   reported,
   tallyText,
 } from "../health-model.ts";
+import type { LiveState } from "../live-viewer.ts";
 import { ViewerError } from "../protocol.ts";
 import { hostHref, relayRoute } from "../routes.ts";
 import { until, useDocument } from "./dom.ts";
@@ -634,6 +635,58 @@ test("an unknown grant reads as waiting, not as refused access", () => {
     view.change({ authority: undefined, phase: "connecting", scopeEpoch: 1 });
     expect(view.text()).toContain("Waiting for the Hub feed.");
     expect(view.text()).not.toContain("Your access does not include");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+const beforeHello = {
+  authority: undefined,
+  kept: true,
+  phase: "connecting",
+  current: false,
+} as const;
+
+test("a kept list shows its hosts as last reported before the Hub answers", () => {
+  const view = setup({ health: { hosts: [mine, shared, peer] } });
+  try {
+    const asked = view.asked.length;
+    view.change({
+      ...beforeHello,
+      scopeEpoch: 1,
+      keptReads: { capabilities: ["health.read"], fleetScope: "owned" },
+    });
+    expect(view.text()).not.toContain("Waiting for the Hub feed.");
+    expect(view.text()).toContain("Values are from the last report.");
+    // The kept scope decides, as the Hub's would: nobody else's laptop.
+    expect(view.tags()).toEqual([
+      "Last reported online",
+      "Last reported online",
+    ]);
+    expect(view.text()).not.toContain(peer.displayName);
+    expect(view.text()).not.toContain("No active holds.");
+    // Nothing is read, and what only the Hub can tell stays away.
+    expect(view.asked).toHaveLength(asked);
+    expect(view.fleet.action.hidden).toBe(true);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("a kept list shows no more of Health than its grant could read", () => {
+  const view = setup({ health: { hosts: [mine] } });
+  try {
+    const shows = (keptReads: LiveState["keptReads"]) => {
+      view.change({ ...beforeHello, scopeEpoch: 1, keptReads });
+      return view.tags().length;
+    };
+    expect(shows({ capabilities: ["work.read"], fleetScope: "all" })).toBe(0);
+    expect(shows({ capabilities: ["health.read"], fleetScope: "none" })).toBe(
+      0,
+    );
+    // A list that an earlier release kept does not say.
+    expect(shows(undefined)).toBe(0);
+    expect(view.text()).toContain("Waiting for the Hub feed.");
   } finally {
     view.fleet.dispose();
   }

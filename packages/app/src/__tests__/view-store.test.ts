@@ -1,3 +1,4 @@
+import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import {
@@ -142,6 +143,29 @@ test("a kept list comes back newest first with its cursor", async () => {
   expect([...(kept?.view.rows.keys() ?? [])]).toEqual(["w0", "w1", "w2"]);
   expect(kept?.view.rows.get("w1")).toEqual(rows.get("w1") ?? ready);
   expect(kept?.scope.principalId).toBe(hello.principalId);
+});
+
+test("a kept list says what its grant could read, or nothing", async () => {
+  const device = memoryRecords();
+  const reads = {
+    capabilities: ["work.read", "health.read"],
+    fleetScope: "owned",
+  } satisfies KeptView["reads"];
+  const first = store(device.records);
+  first.keep({ ...keptOf(viewOf(rowsOf(1))), reads });
+  await first.flush();
+  expect((await store(device.records).load())?.reads).toEqual(reads);
+  for (const odd of [
+    undefined,
+    {},
+    { ...reads, capabilities: "health.read" },
+  ]) {
+    assert(device.head);
+    device.head = { ...device.head, reads: odd as typeof reads };
+    const kept = await store(device.records).load();
+    expect(kept?.view.rows.size).toBe(1);
+    expect(kept?.reads).toBeUndefined();
+  }
 });
 
 test("a whole list is written in bounded steps, and a few changes in one", async () => {

@@ -30,6 +30,7 @@ function keptList(principalId = hello.principalId): KeptView {
       scopeDigest: hello.scopeDigest,
       grantExpiresAtMs: hello.grantExpiresAtMs,
     },
+    reads: { capabilities: ["work.read", "health.read"], fleetScope: "owned" },
     view: {
       cursor: "feed-kept",
       streamSeq: 15,
@@ -107,6 +108,7 @@ test("a start shows the kept list before hello and goes on from its cursor", asy
     expect(shown.kept).toBe(true);
     expect(shown.current).toBe(false);
     expect(shown.authority).toBeUndefined();
+    expect(shown.keptReads).toEqual(keptList().reads);
     expect(shown.view?.rows.size).toBe(2);
     // Kept evidence never says a pull request may merge now.
     for (const row of shown.view?.rows.values() ?? [])
@@ -115,12 +117,17 @@ test("a start shows the kept list before hello and goes on from its cursor", asy
     const live = await until(viewer, (state) => state.phase === "live");
     expect(reads.some((read) => read.kind === "viewer.snapshot")).toBe(false);
     expect(live.kept).toBe(false);
+    expect(live.keptReads).toBeUndefined();
     expect(live.view?.rows.get(ready.workId)).toEqual(ready);
     expect(mergeStatus(live.view?.rows.get(ready.workId) ?? ready, NOW)).toBe(
       "ready",
     );
     expect(keptViews.at(-1)?.view.cursor).toBe(heartbeat.cursor ?? "");
     expect(keptViews.at(-1)?.scope.principalId).toBe(hello.principalId);
+    expect(keptViews.at(-1)?.reads).toEqual({
+      capabilities: hello.capabilities,
+      fleetScope: hello.fleetScope,
+    });
   } finally {
     viewer.dispose();
   }
@@ -465,6 +472,7 @@ test("forgetting the device takes a kept list off the screen before hello", asyn
     await until(viewer, (state) => state.kept === true);
     await viewer.forgetDevice();
     expect(viewer.state.view).toBeUndefined();
+    expect(viewer.state.keptReads).toBeUndefined();
     expect(viewer.state.kept).toBeFalsy();
   } finally {
     viewer.dispose();

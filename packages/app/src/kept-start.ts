@@ -3,7 +3,7 @@
 // way as soon as the Hub says what changed since; a confirmed list is kept
 // again for the next start.
 import type { ViewerHelloReply, ViewerRowUpdate } from "@jig/protocol/contract";
-import type { KeptView, ViewStore } from "./view-store.ts";
+import type { KeptReads, KeptView, ViewStore } from "./view-store.ts";
 import type { CommittedView, SnapshotAssembly } from "./viewer-state.ts";
 import { deviceNow } from "./wall-time.ts";
 
@@ -72,6 +72,11 @@ export class KeptStart {
   /** Whether the rows shown are the kept ones, not yet confirmed. */
   get kept(): boolean {
     return this.#kept !== undefined;
+  }
+
+  /** What the kept list's grant could read, while it is shown. */
+  get reads(): KeptReads | undefined {
+    return this.#kept?.reads;
   }
 
   /** The Hub's time as the kept list last knew it, for a start before hello. */
@@ -171,6 +176,10 @@ export class KeptStart {
         grantRevision: authority.grantRevision,
         scopeDigest: authority.scopeDigest,
         grantExpiresAtMs,
+      },
+      reads: {
+        capabilities: authority.capabilities,
+        fleetScope: authority.fleetScope,
       },
       view,
       confirmedAtMs,

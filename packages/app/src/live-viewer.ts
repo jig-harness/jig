@@ -138,6 +138,7 @@ export class LiveViewer {
       authority: expired ? undefined : this.#authority,
       view: expired ? undefined : this.#view,
       kept: this.#start.kept,
+      keptReads: this.#start.reads,
       progress: this.#progress,
       confirmedAtMs: this.#confirmedAtMs,
       current: !expired && this.#current,
