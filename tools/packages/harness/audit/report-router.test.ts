@@ -33,25 +33,51 @@ interface Arrival {
 function createRouterHarness(options?: {
   initialUrl?: string;
   initialState?: unknown;
+  initialEntries?: HistoryEntry[];
+  initialIndex?: number;
   initialScrollY?: number;
   throwOnReplaceState?: boolean;
+  throwOnPushState?: boolean;
+  keyPrefix?: string;
+  maxHistory?: number;
   factory?: typeof createScrollRouter;
 }) {
   const base = "file:///audit.html";
-  const entries: HistoryEntry[] = [
-    {
-      url: options?.initialUrl ?? base,
-      state: options?.initialState ?? null,
-    },
-  ];
-  let idx = 0;
+  let navSeq = 0;
+  const navIds: string[] = [];
+  const entries: HistoryEntry[] = options?.initialEntries
+    ? options.initialEntries.map((entry) => {
+        navIds.push(`n${++navSeq}`);
+        return { ...entry };
+      })
+    : [
+        {
+          url: options?.initialUrl ?? base,
+          state: options?.initialState ?? null,
+        },
+      ];
+  if (!options?.initialEntries) navIds.push(`n${++navSeq}`);
+  const maxHistory = options?.maxHistory;
+  const liveEnabled = maxHistory !== undefined;
+  let idx = options?.initialIndex ?? 0;
   let scrollY = options?.initialScrollY ?? 0;
   let manualScrollRestoration = false;
   let throwOnReplaceState = options?.throwOnReplaceState ?? false;
+  let throwOnPushState = options?.throwOnPushState ?? false;
+  const keyPrefix = options?.keyPrefix ?? "k";
   let keySeq = 0;
   let timerSeq = 1;
   const timers = new Map<number, () => void>();
   const arrivals: Arrival[] = [];
+
+  function trimHistory() {
+    if (maxHistory === undefined) return;
+    while (entries.length > maxHistory) {
+      entries.shift();
+      navIds.shift();
+      idx--;
+    }
+  }
 
   const host: ScrollRouterHost = {
     href: () => entries[idx]?.url ?? base,
@@ -67,10 +93,14 @@ function createRouterHarness(options?: {
       if (cur) cur.state = state;
     },
     pushState: (state: ScrollHistoryState, url: string) => {
+      if (throwOnPushState) throw new Error("pushState blocked");
       entries.splice(idx + 1);
+      navIds.splice(idx + 1);
       const nextUrl = url.startsWith("#") ? base + url : base;
       entries.push({ url: nextUrl, state });
+      navIds.push(`n${++navSeq}`);
       idx = entries.length - 1;
+      trimHistory();
     },
     setTimeout: (fn: () => void) => {
       const id = timerSeq++;
@@ -89,7 +119,10 @@ function createRouterHarness(options?: {
       arrivals.push({ hash, oldHash, first, restoreY });
       if (restoreY !== null) scrollY = restoreY;
     },
-    nextKey: () => `k${++keySeq}`,
+    nextKey: () => `${keyPrefix}${++keySeq}`,
+    ...(liveEnabled
+      ? { liveHistory: () => ({ ids: [...navIds], index: idx }) }
+      : {}),
   };
 
   const factory = options?.factory ?? createScrollRouter;
@@ -117,6 +150,9 @@ function createRouterHarness(options?: {
     setThrowOnReplaceState(value: boolean) {
       throwOnReplaceState = value;
     },
+    setThrowOnPushState(value: boolean) {
+      throwOnPushState = value;
+    },
     /** Move scrollY synchronously without firing a scroll event (e.g. instant scroll + Back). */
     setScrollInstant(y: number) {
       scrollY = y;
@@ -135,10 +171,14 @@ function createRouterHarness(options?: {
     /** Simulate clicking an `<a href="#hash">` link (capture click persists current entry, then browser pushes fragment entry). */
     followLink(hash: string) {
       router.keepY();
+      router.beforeLinkPush(hash);
       const oldUrl = entries[idx]?.url ?? base;
       entries.splice(idx + 1);
+      navIds.splice(idx + 1);
       entries.push({ url: `${base}#${hash}`, state: null });
+      navIds.push(`n${++navSeq}`);
       idx = entries.length - 1;
+      trimHistory();
       router.onPopstate(null);
       router.onHashchange(oldUrl);
     },
@@ -146,8 +186,11 @@ function createRouterHarness(options?: {
     setLocationHash(hash: string) {
       const oldUrl = entries[idx]?.url ?? base;
       entries.splice(idx + 1);
+      navIds.splice(idx + 1);
       entries.push({ url: hash ? `${base}#${hash}` : base, state: null });
+      navIds.push(`n${++navSeq}`);
       idx = entries.length - 1;
+      trimHistory();
       router.onPopstate(null);
       if ((entries[idx]?.url ?? base) !== oldUrl) router.onHashchange(oldUrl);
     },
@@ -167,12 +210,13 @@ function createRouterHarness(options?: {
       router.onPopstate(target.state);
       if (target.url !== oldUrl) router.onHashchange(oldUrl);
     },
-    /** Simulate navigating to an unseen pre-reload entry (as happens after a reload). */
-    traversePreReload(url: string, state: unknown) {
+    /** Simulate a traversal that delivers only `hashchange` (without `popstate`). */
+    goHashOnly(delta: number) {
       const oldUrl = entries[idx]?.url ?? base;
-      entries[idx] = { url, state };
-      router.onPopstate(state);
-      if (url !== oldUrl) router.onHashchange(oldUrl);
+      idx += delta;
+      const target = entries[idx];
+      if (!target) throw new Error(`history index ${idx} out of bounds`);
+      router.onHashchange(oldUrl);
     },
   };
 }
@@ -379,6 +423,7 @@ function runEmbeddedScript() {
 
   function clickHashLink(hash: string) {
     emit(docListeners, "click", {
+      button: 0,
       target: {
         closest: (q: string) =>
           q === 'a[href^="#"]' ? { getAttribute: () => `#${hash}` } : null,
@@ -600,22 +645,183 @@ describe("scroll router module", () => {
     expect(h.scrollY).toBe(1234);
 
     // Following a new link while replaceState throws must mint only one key
-    // across popstate + hashchange.
+    // across popstate + hashchange, and Forward back to that unkeyed entry
+    // must keep its key and restore its in-memory scroll position.
     const countBefore = h.router.keys().length;
     h.followLink("d-M2");
     expect(h.router.keys()).toHaveLength(countBefore + 1);
+    const unkeyedKey = h.router.currentKey();
+    h.scroll(500);
+    h.flushTimers();
+    expect(h.historyEntries[h.historyIndex]?.state).toBeNull();
+    h.go(-1);
+    expect(h.scrollY).toBe(1234);
+    h.go(1);
+    expect(h.router.keys()).toHaveLength(countBefore + 1);
+    expect(h.router.currentKey()).toBe(unkeyedKey);
+    expect(h.scrollY).toBe(500);
+
+    // A confirmed push to the same hash still mints a distinct key.
+    h.go(-1);
+    h.followLink("d-M2");
+    expect(h.router.currentKey()).not.toBe(unkeyedKey);
+
+    // Initial fragment entry whose replaceState fails stays reachable on Back,
+    // including via hashchange without a prior popstate.
+    const init = createRouterHarness({
+      initialUrl: "file:///audit.html#d-M1",
+      throwOnReplaceState: true,
+    });
+    init.scroll(310);
+    init.setThrowOnReplaceState(false);
+    init.followLink("d-M2");
+    init.scroll(90);
+    init.flushTimers();
+    init.goHashOnly(-1);
+    expect(init.scrollY).toBe(310);
+  });
+
+  test("reconciles live history eviction, legacy direction, and unkeyed identity", () => {
+    const ev = createRouterHarness({ maxHistory: 5 });
+    for (let i = 0; i < 8; i++) {
+      ev.followLink(i % 2 === 0 ? "d-M1" : "d-M2");
+      ev.setScrollInstant(100 + i);
+      ev.go(-1);
+      ev.setScrollInstant(200 + i);
+      ev.go(1);
+      // Leave current unsaved while pushing past the 5-entry browser limit.
+      ev.scroll(300 + i);
+    }
+    expect(ev.router.keys()).toHaveLength(5);
+    expect(ev.router.unsaved()).not.toHaveProperty("k1");
+    expect(ev.router.unsaved()).not.toHaveProperty("k2");
+
+    const legFwd = createRouterHarness({
+      initialEntries: [
+        { url: "file:///audit.html", state: { k: "a", y: 80 } },
+        { url: "file:///audit.html#d-M1", state: { k: "b", y: 200 } },
+      ],
+      initialIndex: 0,
+      maxHistory: 10,
+      keyPrefix: "new-",
+    });
+    legFwd.setScrollInstant(320);
+    legFwd.go(1);
+    legFwd.followLink("guide");
+    expect(legFwd.router.keys()).toEqual(["a", "b", "new-1"]);
+    expect(legFwd.router.unsaved()).toEqual({ a: 320 });
+
+    const legBack = createRouterHarness({
+      initialEntries: [
+        { url: "file:///audit.html", state: { k: "a", y: 80 } },
+        { url: "file:///audit.html#d-M1", state: { k: "b", y: 200 } },
+      ],
+      initialIndex: 1,
+      maxHistory: 10,
+      keyPrefix: "new-",
+    });
+    legBack.setScrollInstant(320);
+    legBack.go(-1);
+    legBack.followLink("guide");
+    expect(legBack.router.keys()).toEqual(["a", "new-1"]);
+    expect(legBack.router.unsaved()).toEqual({});
+
+    const unk = createRouterHarness({ maxHistory: 10 });
+    unk.scroll(50);
+    unk.flushTimers();
+    unk.setThrowOnReplaceState(true);
+    unk.followLink("d-M2");
+    const origKey = unk.router.currentKey();
+    unk.scroll(500);
+    unk.go(-1);
+    unk.go(1);
+    expect(unk.router.currentKey()).toBe(origKey);
+    expect(unk.scrollY).toBe(500);
+    unk.go(-1);
+    unk.setLocationHash("d-M2");
+    expect(unk.router.currentKey()).not.toBe(origKey);
+  });
+
+  test("preserves forward unsaved offsets when leave() pushState throws", () => {
+    const h = createRouterHarness();
+    h.followLink("guide"); // k2
+    h.scroll(600);
+    h.followLink("guide-levels"); // k3
+    h.setScrollInstant(900);
+    h.go(-1); // back to k2; k3 is unsaved at 900
+    expect(h.router.unsaved()).toEqual({ k3: 900 });
+
+    h.setThrowOnPushState(true);
+    expect(() => h.router.leave("")).toThrow("pushState blocked");
+    expect(h.router.currentKey()).toBe("k2");
+    expect(h.router.keys()).toEqual(["k1", "k2", "k3"]);
+    expect(h.router.unsaved()).toEqual({ k3: 900 });
+    h.go(1);
+    expect(h.scrollY).toBe(900);
+  });
+
+  test("rejects non-finite offsets and non-safe-integer orders in history.state", () => {
+    const infOrder = createRouterHarness({
+      initialUrl: "file:///audit.html#d-M1",
+      initialState: {
+        k: "a",
+        y: Number.POSITIVE_INFINITY,
+        i: Number.POSITIVE_INFINITY,
+      },
+      keyPrefix: "new-",
+    });
+    expect(infOrder.arrivals[0]?.restoreY).toBeNull();
+    infOrder.setScrollInstant(120);
+    infOrder.followLink("guide");
+    expect(infOrder.historyEntries[1]?.state).toEqual({
+      k: "new-1",
+      y: null,
+      i: null,
+    });
+
+    const nanState = createRouterHarness({
+      initialEntries: [
+        { url: "file:///audit.html", state: { k: "neg", y: 40, i: -2 } },
+        {
+          url: "file:///audit.html#d-M1",
+          state: { k: "cur", y: Number.NaN, i: 1.5 },
+        },
+      ],
+      initialIndex: 1,
+      keyPrefix: "new-",
+    });
+    expect(nanState.arrivals[0]?.restoreY).toBeNull();
+    nanState.go(-1);
+    expect(nanState.scrollY).toBe(40);
+
+    const maxSafe = createRouterHarness({
+      initialUrl: "file:///audit.html#d-M1",
+      initialState: { k: "max", y: 10, i: Number.MAX_SAFE_INTEGER },
+      keyPrefix: "new-",
+    });
+    maxSafe.followLink("guide");
+    expect(maxSafe.historyEntries[1]?.state).toEqual({
+      k: "new-1",
+      y: null,
+      i: null,
+    });
   });
 
   test("places unseen pre-reload keys on the right side of the stack by persisted order", () => {
     // Reload at entry k2 (i = 2), then step Back through unseen k1 (i = 1) and k0 (i = 0).
     const h = createRouterHarness({
-      initialUrl: "file:///audit.html#d-M2",
-      initialState: { k: "k2", y: 200, i: 2 },
+      initialEntries: [
+        { url: "file:///audit.html", state: { k: "k0", y: 50, i: 0 } },
+        { url: "file:///audit.html#d-M1", state: { k: "k1", y: 100, i: 1 } },
+        { url: "file:///audit.html#d-M2", state: { k: "k2", y: 200, i: 2 } },
+      ],
+      initialIndex: 2,
+      keyPrefix: "new-",
     });
     h.setScrollInstant(250);
-    h.traversePreReload("file:///audit.html#d-M1", { k: "k1", y: 100, i: 1 });
+    h.go(-1);
     h.setScrollInstant(150);
-    h.traversePreReload("file:///audit.html", { k: "k0", y: 50, i: 0 });
+    h.go(-1);
 
     expect(h.router.keys()).toEqual(["k0", "k1", "k2"]);
     expect(h.router.index()).toBe(0);
@@ -623,34 +829,46 @@ describe("scroll router module", () => {
 
     // A new navigation from k0 discards both k1 and k2 (and their unsaved positions).
     h.followLink("guide");
-    expect(h.router.keys()).toEqual(["k0", "k1"]);
+    expect(h.router.keys()).toEqual(["k0", "new-1"]);
     expect(h.router.unsaved()).toEqual({});
 
     // Reload at k1 (i = 1) and go Forward to unseen k2 (i = 2): k1 stays behind cursor.
     const fwd = createRouterHarness({
-      initialUrl: "file:///audit.html#d-M1",
-      initialState: { k: "k1", y: 100, i: 1 },
+      initialEntries: [
+        { url: "file:///audit.html#d-M1", state: { k: "k1", y: 100, i: 1 } },
+        { url: "file:///audit.html#d-M2", state: { k: "k2", y: 200, i: 2 } },
+      ],
+      initialIndex: 0,
+      keyPrefix: "new-",
     });
     fwd.setScrollInstant(175);
-    fwd.traversePreReload("file:///audit.html#d-M2", { k: "k2", y: 200, i: 2 });
+    fwd.go(1);
     expect(fwd.router.keys()).toEqual(["k1", "k2"]);
     expect(fwd.router.index()).toBe(1);
     fwd.followLink("guide");
+    expect(fwd.router.keys()).toEqual(["k1", "k2", "new-1"]);
     // k1 is behind k2, so pushing from k2 must NOT drop k1's unsaved position.
     expect(fwd.router.unsaved()).toEqual({ k1: 175 });
   });
 
   test("handles legacy pre-reload states without order, same-hash popstate, and rapid popstate", () => {
-    // Legacy state without numeric `i`: unseen entry slots before cursor so
-    // the entry being left stays reachable on Forward.
+    // Legacy state without numeric `i`: without a direction signal, pushing
+    // after traversing Forward must not prune the earlier legacy entry.
     const legacy = createRouterHarness({
-      initialUrl: "file:///audit.html#d-M1",
-      initialState: { k: "new-entry", y: 200 },
+      initialEntries: [
+        { url: "file:///audit.html", state: { k: "legacy-a", y: 80 } },
+        { url: "file:///audit.html#d-M1", state: { k: "legacy-b", y: 200 } },
+      ],
+      initialIndex: 0,
+      keyPrefix: "new-",
     });
     legacy.setScrollInstant(320);
-    legacy.traversePreReload("file:///audit.html", { k: "old-entry", y: 80 });
-    expect(legacy.router.keys()).toEqual(["old-entry", "new-entry"]);
-    expect(legacy.router.unsaved()).toEqual({ "new-entry": 320 });
+    legacy.go(1); // Forward to unseen legacy-b
+    expect(legacy.router.unsaved()).toEqual({ "legacy-a": 320 });
+    legacy.followLink("guide");
+    expect(legacy.router.unsaved()).toEqual({ "legacy-a": 320 });
+    legacy.go(-2);
+    expect(legacy.scrollY).toBe(320);
 
     // Same-hash popstate (e.g. jumping over #guide from "" back to "") calls arrive directly.
     const sameHash = createRouterHarness();
@@ -663,18 +881,22 @@ describe("scroll router module", () => {
     expect(sameHash.scrollY).toBe(400);
 
     // Rapid back-to-back popstate before hashchange/arrive does not overwrite
-    // the skipped entry's saved position with the previous entry's scrollY.
+    // the skipped entry's position even when that entry has y: null.
     const rapid = createRouterHarness();
     rapid.scroll(100);
-    rapid.followLink("d-M1"); // k2
-    rapid.scroll(200);
+    rapid.followLink("d-M1"); // k2 with y: null
     rapid.followLink("d-M2"); // k3
     rapid.scroll(300);
     rapid.flushTimers();
-    // Simulate popstate to k2 (without hashchange yet), immediately followed by popstate to k1.
+    rapid.historyEntries[1] = {
+      url: "file:///audit.html#d-M1",
+      state: { k: "k2", y: null, i: 1 },
+    };
     rapid.popOnly(-1);
+    rapid.router.keepY(); // must not persist source scrollY under pending y: null
     rapid.popOnly(-1);
     rapid.router.onHashchange("file:///audit.html#d-M2");
+    expect(rapid.historyEntries[1]?.state).toEqual({ k: "k2", y: null, i: 1 });
     expect(rapid.router.unsaved()).toEqual({});
     expect(rapid.scrollY).toBe(100);
   });

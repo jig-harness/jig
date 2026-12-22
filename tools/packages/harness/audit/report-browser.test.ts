@@ -1006,43 +1006,88 @@ describe("the guide", () => {
   run(
     "restores every unsaved position left by more than twenty immediate Backs on Forward",
     async () => {
-      const { page } = await open(true);
+      const ctx = await (browser as Browser).newContext({
+        viewport: { width: 1440, height: 900 },
+      });
+      // Hold the router's delayed save while Back and Forward run so a slow
+      // tick cannot persist the fresh offsets before the traversal completes.
+      await ctx.addInitScript(`(() => {
+        const origSet = window.setTimeout.bind(window);
+        const origClear = window.clearTimeout.bind(window);
+        let nextId = 1;
+        const held = new Map();
+        window.__holdSaveTimer = false;
+        window.setTimeout = function (fn, ms, ...args) {
+          if (window.__holdSaveTimer && ms === 150) {
+            const id = -nextId++;
+            held.set(id, () => fn(...args));
+            return id;
+          }
+          return origSet(fn, ms, ...args);
+        };
+        window.clearTimeout = function (id) {
+          if (held.delete(id)) return;
+          return origClear(id);
+        };
+      })()`);
+      const { page } = await open(true, 1440, ctx);
       const result = await page.evaluate(`(async () => {
         const all = [...document.querySelectorAll('a[href^="#d-"]')];
         const links = all.filter((l, i) => all.findIndex((m) => m.getAttribute('href') === l.getAttribute('href')) === i).slice(0, 2);
         if (links.length < 2) throw new Error('two distinct links needed');
         const count = 25;
+        const stale = [];
         for (let i = 0; i < count; i++) {
+          stale[i] = 100 + i;
           const moved = new Promise((r) => addEventListener('hashchange', r, { once: true }));
           links[i % links.length].click();
           await moved;
-          window.scrollTo({ top: 100 + i, left: 0, behavior: 'instant' });
+          window.scrollTo({ top: stale[i], left: 0, behavior: 'instant' });
         }
-        await new Promise((r) => setTimeout(r, 300));
-        // Scroll each entry to a fresh position and go Back immediately, before the 150 ms delayed save runs.
+        // Wait for the last entry's initial offset to commit to history.state.
+        const deadline = Date.now() + 2000;
+        while ((history.state && history.state.y) !== stale[count - 1]) {
+          if (Date.now() > deadline) throw new Error('initial history.state did not save');
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        window.__holdSaveTimer = true;
+        // Scroll each entry to a fresh position and go Back immediately; held
+        // save timers keep the stale history.state offsets intact.
         const expected = [];
+        const backStateY = [];
         for (let i = count - 1; i >= 0; i--) {
           const y = 1200 + i * 10;
           expected[i] = y;
+          backStateY[i] = history.state && history.state.y;
           const moved = new Promise((r) => addEventListener('hashchange', r, { once: true }));
           window.scrollTo({ top: y, left: 0, behavior: 'instant' });
           history.back();
           await moved;
         }
+        const forwardStateY = [];
         const restored = [];
         for (let i = 0; i < count; i++) {
           const moved = new Promise((r) => addEventListener('hashchange', r, { once: true }));
           history.forward();
           await moved;
+          forwardStateY.push(history.state && history.state.y);
           await new Promise((r) => requestAnimationFrame(r));
           restored.push(window.scrollY);
         }
-        return { expected, restored };
+        window.__holdSaveTimer = false;
+        return { stale, backStateY, forwardStateY, expected, restored };
       })()`);
-      expect((result as { restored: number[] }).restored).toEqual(
-        (result as { expected: number[] }).expected,
-      );
-      await page.context().close();
+      const out = result as {
+        stale: number[];
+        backStateY: (number | null)[];
+        forwardStateY: (number | null)[];
+        expected: number[];
+        restored: number[];
+      };
+      expect(out.backStateY).toEqual(out.stale);
+      expect(out.forwardStateY).toEqual(out.stale);
+      expect(out.restored).toEqual(out.expected);
+      await ctx.close();
     },
   );
 

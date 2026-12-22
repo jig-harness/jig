@@ -136,7 +136,7 @@ function show(h,old,first){var on=!!G&&isGuide(h),was=root.classList.contains('g
  if(on){if(h==='guide'||!el)jump(0);else el.scrollIntoView(NOW);return}
  if(was&&(h===from||!el)){jump(back);return}
  if(el&&(was||first)){openTo(el);el.scrollIntoView(NOW)}}
-// The view router restores scroll itself via scroll-router.ts: mirrors the session-history key stack so unsaved positions stay reachable until their state catches up or a new entry discards them.
+// The view router restores scroll itself via scroll-router.ts: mirrors the session-history key stack so unsaved positions stay reachable until their state catches up, a new entry discards them, or live history reports them disposed.
 var router=createScrollRouter({
  href:function(){return W.location.href},
  baseUrl:function(){return W.location.pathname+W.location.search},
@@ -147,11 +147,13 @@ var router=createScrollRouter({
  pushState:function(s,u){W.history.pushState(s,'',u)},
  setTimeout:function(fn,ms){return setTimeout(fn,ms)},
  clearTimeout:function(h){clearTimeout(h)},
+ liveHistory:function(){try{var nav=W.navigation;if(!nav||typeof nav.entries!=='function'||!nav.currentEntry)return null;var es=nav.entries();if(!es||!es.length)return null;var ids=[],cur=nav.currentEntry.key,at=-1;for(var i=0;i<es.length;i++){ids.push(es[i].key);if(es[i].key===cur)at=i}return at>=0?{ids:ids,index:at}:null}catch(e){return null}},
  arrive:function(h,old,first,y){show(h,old,first);if(y!==null)jump(y)}
 });
 function leave(){router.leave(from)}
 W.addEventListener('scroll',router.onScroll,{passive:true});
 d.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('a[href^="#"]'))router.keepY()},true);
+d.addEventListener('click',function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;var a=e.target.closest&&e.target.closest('a[href^="#"]');if(a)router.beforeLinkPush(a.getAttribute('href').slice(1))});
 W.addEventListener('beforeunload',router.keepY);
 W.addEventListener('popstate',function(e){router.onPopstate(e.state)});
 W.addEventListener('hashchange',function(e){router.onHashchange(e.oldURL||'')});

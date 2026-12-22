@@ -22,7 +22,15 @@
 export interface ScrollHistoryState {
   k: string;
   y: number | null;
-  i: number;
+  i: number | null;
+}
+
+/** Snapshot of currently live browser session-history entry identities. */
+export interface LiveHistorySnapshot {
+  /** Entry identities in oldest-to-newest order. */
+  ids: string[];
+  /** Index of the active entry inside `ids`. */
+  index: number;
 }
 
 /** Browser (or test-double) primitives the scroll router drives. */
@@ -59,6 +67,12 @@ export interface ScrollRouterHost {
   nextKey?: () => string;
   /** Optional delayed-save interval in milliseconds (defaults to 150). */
   saveDelayMs?: number;
+  /**
+   * Optional snapshot of currently live session-history entry identities
+   * (oldest first) and active index, e.g. from the Navigation API. Return
+   * `null` when live history cannot be exposed.
+   */
+  liveHistory?: () => LiveHistorySnapshot | null;
 }
 
 /** Control surface of a scroll router instance. */
@@ -69,6 +83,8 @@ export interface ScrollRouter {
   onScroll(): void;
   /** Persist the active entry's scroll position into `history.state` now. */
   keepY(): void;
+  /** Record that the reader activated an in-page fragment link (a confirmed push). */
+  beforeLinkPush(targetHash: string): void;
   /** Handle a `popstate` event with its `event.state`. */
   onPopstate(state: unknown): void;
   /** Handle a `hashchange` event with its `event.oldURL`. */
@@ -102,15 +118,18 @@ export function createScrollRouter(host: ScrollRouterHost): ScrollRouter {
     return `${head}.${String(++seq)}.${tail}`;
   }
 
-  function hashOf(url: string): string {
-    const pos = url.indexOf("#");
-    if (pos < 0) return "";
-    const raw = url.slice(pos + 1);
+  function decodeHash(raw: string): string {
     try {
       return decodeURIComponent(raw);
     } catch {
       return raw;
     }
+  }
+
+  function hashOf(url: string): string {
+    const pos = url.indexOf("#");
+    if (pos < 0) return "";
+    return decodeHash(url.slice(pos + 1));
   }
 
   function stateOf(raw: unknown): {
@@ -122,29 +141,58 @@ export function createScrollRouter(host: ScrollRouterHost): ScrollRouter {
     const rec = raw as { k?: unknown; y?: unknown; i?: unknown };
     return {
       k: typeof rec.k === "string" && rec.k.length > 0 ? rec.k : null,
-      y: typeof rec.y === "number" ? rec.y : null,
-      i: typeof rec.i === "number" ? rec.i : null,
+      y: typeof rec.y === "number" && Number.isFinite(rec.y) ? rec.y : null,
+      i:
+        typeof rec.i === "number" && Number.isSafeInteger(rec.i) ? rec.i : null,
     };
   }
 
-  // Mirrored session-history key stack (oldest first) and cursor index.
-  // Each entry carries a strictly increasing order `i` persisted in
-  // `history.state`, so pre-reload entries visited by Back or Forward slot
-  // onto their true side of the cursor.
-  const stack: { k: string; i: number }[] = [];
+  function readLive(): LiveHistorySnapshot | null {
+    if (!host.liveHistory) return null;
+    const snap = host.liveHistory();
+    if (!snap || !Array.isArray(snap.ids) || snap.ids.length === 0) {
+      return null;
+    }
+    if (
+      !Number.isSafeInteger(snap.index) ||
+      snap.index < 0 ||
+      snap.index >= snap.ids.length
+    ) {
+      return null;
+    }
+    return snap;
+  }
+
+  // Mirrored session-history stack (oldest first) and cursor index.
+  // Entries sharing a `group` have an established relative order (group 0 is
+  // the persisted safe-integer `i` sequence; unseen legacy entries without `i`
+  // or a live-history direction signal get their own group so pushes never
+  // prune entries whose side of the cursor cannot be established).
+  interface StackEntry {
+    k: string;
+    i: number | null;
+    h: string;
+    unkeyed: boolean;
+    navId: string | null;
+    group: number;
+  }
+  const stack: StackEntry[] = [];
   let idx = -1;
+  let nextGroup = 1;
 
   // Scroll positions that differ from what their entry's `history.state` holds.
-  // Dropped only when `history.state` catches up or when a new entry discards
-  // the key from the forward stack.
+  // Dropped only when `history.state` catches up, when a new entry discards
+  // the key from the forward stack, or when live history reports it disposed.
   const unsaved = new Map<string, number>();
 
   let currentKey = "";
   let persistedY: number | null = null;
   let timer: unknown = null;
   let want: number | null = null;
+  let pendingArrival = false;
   let currentHash = hashOf(host.href());
   let handledHash: string | null = null;
+  let pendingPushHash: string | null = null;
 
   function clearTimer(): void {
     if (timer !== null) {
@@ -153,9 +201,15 @@ export function createScrollRouter(host: ScrollRouterHost): ScrollRouter {
     }
   }
 
-  function currentOrder(): number {
-    const entry = idx >= 0 ? stack[idx] : undefined;
-    return entry ? entry.i : 0;
+  function currentEntry(): StackEntry | undefined {
+    return idx >= 0 ? stack[idx] : undefined;
+  }
+
+  function nextOrder(): number | null {
+    const entry = currentEntry();
+    if (!entry) return 0;
+    if (entry.i === null) return null;
+    return entry.i < Number.MAX_SAFE_INTEGER ? entry.i + 1 : null;
   }
 
   function note(key: string, y: number): void {
@@ -168,87 +222,283 @@ export function createScrollRouter(host: ScrollRouterHost): ScrollRouter {
     return held !== undefined ? held : stateY;
   }
 
-  function pushKey(key: string, order: number): void {
-    const discarded = stack.splice(idx + 1);
-    for (const entry of discarded) {
-      unsaved.delete(entry.k);
+  function reconcileLive(
+    live: LiveHistorySnapshot | null,
+  ): Map<string, number> | null {
+    if (!live) return null;
+    const pos = new Map<string, number>();
+    for (let j = 0; j < live.ids.length; j++) {
+      const id = live.ids[j];
+      if (id !== undefined) pos.set(id, j);
     }
-    stack.push({ k: key, i: order });
-    idx = stack.length - 1;
+    let write = 0;
+    let nextIdx = idx;
+    for (let read = 0; read < stack.length; read++) {
+      const entry = stack[read];
+      if (!entry) continue;
+      if (entry.navId !== null && !pos.has(entry.navId)) {
+        unsaved.delete(entry.k);
+        if (read < idx) nextIdx--;
+        else if (read === idx) nextIdx = -1;
+        continue;
+      }
+      if (read === idx) nextIdx = write;
+      stack[write++] = entry;
+    }
+    stack.length = write;
+    idx = nextIdx >= 0 ? Math.min(nextIdx, stack.length - 1) : -1;
+    return pos;
   }
 
-  function moveTo(key: string, order: number | null): void {
+  function findLiveInsertIndex(
+    targetIndex: number,
+    pos: Map<string, number>,
+  ): number {
+    for (let j = 0; j < stack.length; j++) {
+      const entry = stack[j];
+      if (!entry || entry.navId === null) continue;
+      const entryPos = pos.get(entry.navId);
+      if (entryPos !== undefined && entryPos > targetIndex) return j;
+    }
+    return stack.length;
+  }
+
+  function pushKey(
+    key: string,
+    order: number | null,
+    hash: string,
+    unkeyed: boolean,
+    live: LiveHistorySnapshot | null,
+  ): void {
+    const cur = currentEntry();
+    const group = cur ? cur.group : 0;
+    const pos = reconcileLive(live);
+    if (live && pos) {
+      if (idx >= 0) {
+        let write = idx + 1;
+        for (let read = idx + 1; read < stack.length; read++) {
+          const entry = stack[read];
+          if (!entry) continue;
+          if (entry.navId === null && entry.group === group) {
+            unsaved.delete(entry.k);
+            continue;
+          }
+          stack[write++] = entry;
+        }
+        stack.length = write;
+      }
+      const at = findLiveInsertIndex(live.index, pos);
+      stack.splice(at, 0, {
+        k: key,
+        i: order,
+        h: hash,
+        unkeyed,
+        navId: live.ids[live.index] ?? null,
+        group,
+      });
+      idx = at;
+      return;
+    }
+    const start = idx >= 0 ? idx + 1 : stack.length;
+    let write = start;
+    for (let read = start; read < stack.length; read++) {
+      const entry = stack[read];
+      if (!entry) continue;
+      if (entry.group === group) {
+        unsaved.delete(entry.k);
+        continue;
+      }
+      stack[write++] = entry;
+    }
+    stack.length = write;
+    const at = idx >= 0 ? idx + 1 : stack.length;
+    stack.splice(at, 0, {
+      k: key,
+      i: order,
+      h: hash,
+      unkeyed,
+      navId: null,
+      group,
+    });
+    idx = at;
+  }
+
+  function moveTo(
+    key: string,
+    order: number | null,
+    hash: string,
+    unkeyed: boolean,
+    live: LiveHistorySnapshot | null,
+  ): void {
+    const pos = reconcileLive(live);
+    const activeNavId = live ? (live.ids[live.index] ?? null) : null;
     for (let j = 0; j < stack.length; j++) {
       const entry = stack[j];
       if (entry && entry.k === key) {
+        if (entry.navId === null && activeNavId !== null) {
+          entry.navId = activeNavId;
+        }
+        entry.h = hash;
+        entry.unkeyed = unkeyed;
+        if (entry.group === 0 && entry.i === null && order !== null) {
+          entry.i = order;
+        }
         idx = j;
         return;
       }
     }
-    // Unseen key from before a reload: place it on the side its persisted
-    // order indicates. Without an order (legacy state), place it ahead of the
-    // cursor so forward entries stay reachable until a new entry discards them.
+    // Unseen key from before a reload: place by live-history position when
+    // available, else by persisted safe-integer order, else isolate in its own
+    // group so later pushes do not prune entries whose direction is unknown.
+    if (live && pos) {
+      const at = findLiveInsertIndex(live.index, pos);
+      const neighbor =
+        at > 0 && stack[at - 1]?.navId !== null
+          ? stack[at - 1]
+          : at < stack.length && stack[at]?.navId !== null
+            ? stack[at]
+            : undefined;
+      const group =
+        order !== null ? 0 : neighbor ? neighbor.group : nextGroup++;
+      stack.splice(at, 0, {
+        k: key,
+        i: order,
+        h: hash,
+        unkeyed,
+        navId: activeNavId,
+        group,
+      });
+      idx = at;
+      return;
+    }
     if (order !== null) {
       let at = stack.length;
       for (let j = 0; j < stack.length; j++) {
         const entry = stack[j];
-        if (entry && entry.i >= order) {
+        if (
+          entry &&
+          entry.group === 0 &&
+          entry.i !== null &&
+          entry.i >= order
+        ) {
           at = j;
           break;
         }
       }
-      stack.splice(at, 0, { k: key, i: order });
+      stack.splice(at, 0, {
+        k: key,
+        i: order,
+        h: hash,
+        unkeyed,
+        navId: activeNavId,
+        group: 0,
+      });
       idx = at;
       return;
     }
     const at = Math.max(idx, 0);
-    const fallbackOrder = idx >= 0 ? currentOrder() - 1 : 0;
-    stack.splice(at, 0, { k: key, i: fallbackOrder });
+    stack.splice(at, 0, {
+      k: key,
+      i: null,
+      h: hash,
+      unkeyed,
+      navId: activeNavId,
+      group: nextGroup++,
+    });
     idx = at;
+  }
+
+  function findUnkeyedEntry(
+    hash: string,
+    live: LiveHistorySnapshot | null,
+  ): number {
+    const activeNavId = live ? (live.ids[live.index] ?? null) : null;
+    if (activeNavId !== null) {
+      for (let j = 0; j < stack.length; j++) {
+        const entry = stack[j];
+        if (entry && entry.navId === activeNavId) return j;
+      }
+      return -1;
+    }
+    let best = -1;
+    let bestDist = Infinity;
+    for (let j = 0; j < stack.length; j++) {
+      if (j === idx) continue;
+      const entry = stack[j];
+      if (!entry?.unkeyed || entry.h !== hash) continue;
+      const dist = Math.abs(j - idx);
+      if (dist < bestDist) {
+        best = j;
+        bestDist = dist;
+      }
+    }
+    return best;
   }
 
   function mintInitial(): string {
     const parsed = stateOf(host.state());
+    const live = readLive();
+    const activeNavId = live ? (live.ids[live.index] ?? null) : null;
     persistedY = parsed.y;
     if (parsed.k !== null) {
-      const order = parsed.i !== null ? parsed.i : 0;
-      stack.push({ k: parsed.k, i: order });
+      stack.push({
+        k: parsed.k,
+        i: parsed.i,
+        h: currentHash,
+        unkeyed: false,
+        navId: activeNavId,
+        group: parsed.i !== null ? 0 : nextGroup++,
+      });
       idx = 0;
       return parsed.k;
     }
     const key = makeKey();
-    stack.push({ k: key, i: 0 });
-    idx = 0;
+    let unkeyed = false;
     try {
       host.replaceState({ k: key, y: persistedY, i: 0 });
     } catch {
       persistedY = null;
+      unkeyed = true;
     }
+    stack.push({
+      k: key,
+      i: 0,
+      h: currentHash,
+      unkeyed,
+      navId: activeNavId,
+      group: 0,
+    });
+    idx = 0;
     return key;
   }
 
-  function mintNew(): string {
+  function mintNew(hash: string, live: LiveHistorySnapshot | null): string {
     const key = makeKey();
-    const order = idx >= 0 ? currentOrder() + 1 : 0;
-    pushKey(key, order);
+    const order = nextOrder();
+    let unkeyed = false;
     persistedY = null;
     try {
       host.replaceState({ k: key, y: null, i: order });
     } catch {
       persistedY = null;
+      unkeyed = true;
     }
+    pushKey(key, order, hash, unkeyed, live);
     return key;
   }
 
   function keepY(): void {
     clearTimer();
-    const y = want !== null ? want : host.scrollY();
+    if (pendingArrival && want === null) return;
+    const y = pendingArrival && want !== null ? want : host.scrollY();
     note(currentKey, y);
-    const order = currentOrder();
+    const cur = currentEntry();
+    const order = cur ? cur.i : null;
     try {
       host.replaceState({ k: currentKey, y, i: order });
       persistedY = y;
       unsaved.delete(currentKey);
+      if (cur) cur.unkeyed = false;
     } catch {
       // History state could not be updated; keep the position in memory.
     }
@@ -257,20 +507,53 @@ export function createScrollRouter(host: ScrollRouterHost): ScrollRouter {
   function arrive(hash: string, oldHash: string, first: boolean): void {
     const y = want;
     want = null;
+    pendingArrival = false;
     currentHash = hash;
     host.arrive(hash, oldHash, first, y);
   }
 
-  function traverseTo(parsed: {
-    k: string;
-    y: number | null;
-    i: number | null;
-  }): void {
-    if (want === null) note(currentKey, host.scrollY());
-    moveTo(parsed.k, parsed.i);
+  function traverseTo(
+    parsed: {
+      k: string;
+      y: number | null;
+      i: number | null;
+    },
+    hash: string,
+    live: LiveHistorySnapshot | null,
+  ): void {
+    if (!pendingArrival) note(currentKey, host.scrollY());
+    moveTo(parsed.k, parsed.i, hash, false, live);
     currentKey = parsed.k;
     persistedY = parsed.y;
     want = saved(currentKey, parsed.y);
+    pendingArrival = true;
+  }
+
+  function handleUnkeyed(hash: string): void {
+    const live = readLive();
+    const isConfirmedPush =
+      pendingPushHash !== null && pendingPushHash === hash;
+    pendingPushHash = null;
+    if (!isConfirmedPush) {
+      reconcileLive(live);
+      const matchIdx = findUnkeyedEntry(hash, live);
+      const match = matchIdx >= 0 ? stack[matchIdx] : undefined;
+      if (match) {
+        if (!pendingArrival) note(currentKey, host.scrollY());
+        if (match.navId === null && live) {
+          match.navId = live.ids[live.index] ?? null;
+        }
+        idx = matchIdx;
+        currentKey = match.k;
+        persistedY = null;
+        want = saved(currentKey, null);
+        pendingArrival = true;
+        return;
+      }
+    }
+    currentKey = mintNew(hash, live);
+    want = null;
+    pendingArrival = true;
   }
 
   host.setManualScrollRestoration();
@@ -279,6 +562,7 @@ export function createScrollRouter(host: ScrollRouterHost): ScrollRouter {
   return {
     start(): void {
       want = saved(currentKey, stateOf(host.state()).y);
+      pendingArrival = true;
       arrive(hashOf(host.href()), "", true);
     },
 
@@ -291,16 +575,20 @@ export function createScrollRouter(host: ScrollRouterHost): ScrollRouter {
 
     keepY,
 
+    beforeLinkPush(targetHash: string): void {
+      pendingPushHash = decodeHash(targetHash);
+    },
+
     onPopstate(rawState: unknown): void {
       clearTimer();
       const parsed = stateOf(rawState);
-      if (parsed.k !== null) {
-        traverseTo({ k: parsed.k, y: parsed.y, i: parsed.i });
-      } else {
-        currentKey = mintNew();
-        want = null;
-      }
       const h = hashOf(host.href());
+      if (parsed.k !== null) {
+        pendingPushHash = null;
+        traverseTo({ k: parsed.k, y: parsed.y, i: parsed.i }, h, readLive());
+      } else {
+        handleUnkeyed(h);
+      }
       if (h === currentHash) {
         handledHash = null;
         arrive(h, currentHash, false);
@@ -317,10 +605,10 @@ export function createScrollRouter(host: ScrollRouterHost): ScrollRouter {
       } else if (parsed.k !== currentKey) {
         clearTimer();
         if (parsed.k !== null) {
-          traverseTo({ k: parsed.k, y: parsed.y, i: parsed.i });
+          pendingPushHash = null;
+          traverseTo({ k: parsed.k, y: parsed.y, i: parsed.i }, h, readLive());
         } else {
-          currentKey = mintNew();
-          want = null;
+          handleUnkeyed(h);
         }
       }
       arrive(h, hashOf(oldUrl || ""), false);
@@ -329,14 +617,16 @@ export function createScrollRouter(host: ScrollRouterHost): ScrollRouter {
     leave(targetHash: string): void {
       keepY();
       const key = makeKey();
-      const order = idx >= 0 ? currentOrder() + 1 : 0;
-      pushKey(key, order);
+      const order = nextOrder();
+      const url = targetHash ? `#${targetHash}` : host.baseUrl();
+      host.pushState({ k: key, y: null, i: order }, url);
+      pushKey(key, order, targetHash, false, readLive());
       currentKey = key;
       persistedY = null;
       want = null;
+      pendingArrival = false;
       handledHash = null;
-      const url = targetHash ? `#${targetHash}` : host.baseUrl();
-      host.pushState({ k: key, y: null, i: order }, url);
+      pendingPushHash = null;
       currentHash = targetHash;
       host.arrive(targetHash, "", false, null);
     },
