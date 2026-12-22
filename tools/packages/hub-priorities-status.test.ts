@@ -129,6 +129,32 @@ test("a record too long for the reply is cut and says so", async () => {
   expect(body.payload.problems[0]).toContain("leaves out");
 });
 
+test("large valid records leave room for the omission and hold messages", async () => {
+  const [record] = OVERVIEW.records;
+  const [objective] = record?.objectives ?? [];
+  if (!record || !objective) throw new Error("Missing test objective");
+  const overview: PrioritiesOverview = {
+    ...OVERVIEW,
+    records: Array.from({ length: 3 }, (_, i) => ({
+      ...record,
+      level: "repository",
+      scope: `sample/scope-${i}`,
+      objectives: Array.from({ length: MAX_PRIORITY_LIST }, (_, j) => ({
+        ...objective,
+        name: `${j}-${"界".repeat(350)}`,
+      })),
+    })),
+  };
+  await using hub = await openStatus("priorities-bytes", overview);
+  await hub.allow();
+  const { status, body } = await hub.read();
+  expect(status).toBe(200);
+  expect(isPrioritiesStatusReply(body)).toBe(true);
+  expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThan(1_048_576);
+  expect(body.payload.problems[0]).toContain("leaves out");
+  expect(body.payload.holds).toEqual(OVERVIEW.holds);
+});
+
 test("a narrower viewer gets the answer of a Hub without priorities", async () => {
   await using hub = await openStatus("priorities-narrow", OVERVIEW);
   for (const narrower of [

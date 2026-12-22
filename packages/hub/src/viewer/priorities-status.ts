@@ -4,6 +4,7 @@
 // them gets an answer. To anyone else, and without a source of issues, the Hub
 // answers as one that never heard of it.
 import {
+  MAX_PRIORITIES_STATUS_BYTES,
   MAX_PRIORITY_LIST,
   MAX_PRIORITY_PROBLEMS,
   MAX_PRIORITY_TEXT,
@@ -40,16 +41,52 @@ function statusOf(overview: PrioritiesOverview) {
     omitted ||= list.length > MAX_PRIORITY_LIST;
     return list.slice(0, MAX_PRIORITY_LIST);
   };
-  const shown = bounded(records).map(({ objectives, scope, ...record }) => ({
-    ...record,
-    scope: short(scope),
-    repositories: bounded(record.repositories),
-    objectives: bounded(objectives).map(({ name, share, ...objective }) => ({
-      ...objective,
-      name: short(name),
-      sharePercent: percent(share),
-    })),
-  }));
+  // Leave room for the reply envelope, counts and omission notice. Reserve
+  // space for problems and holds before listing objectives.
+  let remaining = MAX_PRIORITIES_STATUS_BYTES - 4_096;
+  const fits = (value: unknown) => {
+    const bytes = Buffer.byteLength(JSON.stringify(value)) + 1;
+    if (bytes > remaining) {
+      omitted = true;
+      return false;
+    }
+    remaining -= bytes;
+    return true;
+  };
+  omitted ||= problems.length > MAX_PRIORITY_PROBLEMS;
+  const shownProblems = problems
+    .slice(0, MAX_PRIORITY_PROBLEMS)
+    .map(short)
+    .filter(fits);
+  const shownHolds = bounded(holds)
+    .map(({ repository, held }) => ({
+      repository: repository.slice(0, 256),
+      held: held.map(short),
+    }))
+    .filter(fits);
+  const shown = bounded(records).flatMap(({ objectives, scope, ...record }) => {
+    const header = {
+      ...record,
+      scope: short(scope),
+      repositories: bounded(record.repositories).map((repo) =>
+        repo.slice(0, 256),
+      ),
+      objectives: [],
+    };
+    if (!fits(header)) return [];
+    return [
+      {
+        ...header,
+        objectives: bounded(objectives)
+          .map(({ name, share, ...objective }) => ({
+            ...objective,
+            name: short(name),
+            sharePercent: percent(share),
+          }))
+          .filter(fits),
+      },
+    ];
+  });
   return {
     ...counts,
     individualRevision: individual?.revision ?? null,
@@ -58,13 +95,11 @@ function statusOf(overview: PrioritiesOverview) {
       ...lane,
       sharePercent: percent(share),
     })),
-    holds: bounded(holds).map(({ repository, held }) => ({
-      repository: short(repository),
-      held: held.map(short),
-    })),
-    problems: [...(omitted ? [OMITTED] : []), ...problems]
-      .slice(0, MAX_PRIORITY_PROBLEMS)
-      .map(short),
+    holds: shownHolds,
+    problems: [...(omitted ? [OMITTED] : []), ...shownProblems].slice(
+      0,
+      MAX_PRIORITY_PROBLEMS,
+    ),
   };
 }
 

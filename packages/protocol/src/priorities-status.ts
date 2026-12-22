@@ -18,6 +18,7 @@ import {
 } from "./rolling-upgrade/shape.ts";
 
 export const PRIORITIES_STATUS_PATH = "/feed/priorities/status";
+export const MAX_PRIORITIES_STATUS_BYTES = 1_048_576;
 /** The newest work of an objective that a reply names. The rest is counted. */
 export const MAX_OBJECTIVE_WORK = 20;
 export const MAX_PRIORITY_PROBLEMS = 100;
