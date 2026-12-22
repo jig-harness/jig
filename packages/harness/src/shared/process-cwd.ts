@@ -9,7 +9,9 @@
  * whose runtime started it as root and dropped to the owner's uid), which
  * no session started in a worktree does. `lsof`'s warning about a mount it
  * cannot stat is judged for each tree (`lsof-mounts.ts`): it is set aside
- * unless the mount holds the tree or lies inside it. Any other error, a
+ * unless the mount holds the tree or lies inside it, the tree named both as
+ * given and as resolved on the probed host; a tree that cannot be resolved
+ * there is no answer while such a warning stands. Any other error, a
  * process of the probe's own PID namespace whose directory cannot be read
  * for another reason included, means a process in the tree could have been
  * missed.
@@ -364,12 +366,43 @@ const partialAnswer = (name: string): CwdAnswer => ({
   unknown: `lsof gave only part of a working directory's name (${name})`,
 });
 
-/** Why `top` has no answer when `lsof` could not stat one of `mounts` that holds it or lies inside it. */
+/** Prints its argument with every symbolic link in it resolved, as the host's own `cd -P` resolves it. */
+const RESOLVE_PROBE = 'cd -P -- "$1" && pwd -P';
+
+/**
+ * `top` as given and as resolved on the host the probe runs on, or why it
+ * cannot be resolved: a mount `lsof` names is the mount's real name, while
+ * `top` may reach it through a symbolic link.
+ */
+function treeNames(
+  run: ProbeRun,
+  top: string,
+): { names: string[] } | { unknown: string } {
+  const resolved = run(["sh", "-c", RESOLVE_PROBE, "resolve", top], "/");
+  const name = resolved.stdout.replace(/\r?\n$/, "");
+  if (resolved.status !== 0 || !name.startsWith("/") || name.includes("\n"))
+    return {
+      unknown: `lsof could not stat a file system and ${top} cannot be resolved to compare with it: ${resolved.stderr.trim() || `exit ${resolved.status}`}`,
+    };
+  return { names: name === top ? [top] : [top, name] };
+}
+
+/**
+ * Why the tree has no answer when `lsof` could not stat one of `mounts` that
+ * holds it or lies inside it. `names` are the tree as given and as resolved
+ * on the probed host; with none, any warning is no answer, since a mount
+ * cannot be compared with the tree's real name.
+ */
 function mountAnswer(
   mounts: readonly string[],
-  top: string,
+  names: readonly string[] | null,
 ): { unknown: string } | null {
-  const mount = relatedMount(mounts, [top]);
+  if (mounts.length === 0) return null;
+  if (names === null)
+    return {
+      unknown: `lsof could not stat the file system at ${mounts[0] as string} and the tree's resolved name is unknown`,
+    };
+  const mount = relatedMount(mounts, names);
   return mount === undefined
     ? null
     : { unknown: `lsof could not stat the file system at ${mount}` };
@@ -406,8 +439,12 @@ export function cwdHolders(
     );
   const probed = readProbe(run(["sh", "-c", CWD_PROBE], "/"));
   if ("unknown" in probed) return probed;
-  const hidden = mountAnswer(probed.mounts, top);
-  if (hidden !== null) return hidden;
+  if (probed.mounts.length > 0) {
+    const names = treeNames(run, top);
+    if ("unknown" in names) return names;
+    const hidden = mountAnswer(probed.mounts, names.names);
+    if (hidden !== null) return hidden;
+  }
   const { pids, unread, partial } = parseCwdListing(probed.listing, top);
   if (partial.length > 0) return partialAnswer(partial[0] as string);
   const unreadable = new Set([...probed.denied, ...unread]);
@@ -603,10 +640,22 @@ export async function scanCwds(
   return { entries, mounts: probed.mounts, blocked };
 }
 
-/** What `cwdHolders` answers for `top`, from a scan made once. */
-export function holdersIn(scan: CwdScan, top: string): CwdAnswer {
+/**
+ * What `cwdHolders` answers for `top`, from a scan made once. `resolved` is
+ * `top` with its symbolic links resolved on the scanned host; without it, a
+ * warning about any mount `lsof` could not stat leaves `top` without an
+ * answer.
+ */
+export function holdersIn(
+  scan: CwdScan,
+  top: string,
+  resolved?: string,
+): CwdAnswer {
   if ("unknown" in scan) return scan;
-  const hidden = mountAnswer(scan.mounts, top);
+  const hidden = mountAnswer(
+    scan.mounts,
+    resolved === undefined ? null : [top, resolved],
+  );
   if (hidden !== null) return hidden;
   const { pids, partial } =
     scan.windows === true
