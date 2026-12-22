@@ -3,10 +3,7 @@ import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { createRecoveredWorkList } from "../../packages/hub/src/adapters/viewer/recovered-work-list.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
-import type {
-  LinkedItems,
-  WorkItems,
-} from "../../packages/hub/src/storage/index.ts";
+import type { LinkedItems } from "../../packages/hub/src/storage/index.ts";
 import { workItemOperations } from "../../packages/hub/src/storage/work-items.ts";
 import type { WorkListRequest } from "../../packages/protocol/src/contract/entry.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
@@ -213,12 +210,12 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
       limit: 1,
     },
   ];
+  using fixtureDb = new Database(hub.config.databasePath, { readonly: true });
+  const dataVersion = fixtureDb.query("PRAGMA data_version");
+  const beforeReads = dataVersion.get();
   for (const viewer of viewers) {
     const links = new Map<string, LinkedItems>();
     for (const query of queries) {
-      // The fixture stands still. Reuse the base reader's unpaged input and
-      // single-row links so the reference can walk every cursor economically.
-      const candidates = new Map<number, WorkItems>();
       const singleRowList = createRecoveredWorkList({
         ...settings,
         storage: {
@@ -228,13 +225,10 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
             links.set(key, found);
             return found;
           },
-          openWorkItems: (ids, limit, since, search) => {
-            const found =
-              candidates.get(limit) ??
-              hub.hub.openWorkItems(ids, limit, since, search);
-            candidates.set(limit, found);
-            return found;
-          },
+          // Omitting the batch options selects candidates and resolves links
+          // via the single-row path above.
+          openWorkItems: (ids, limit, since, search) =>
+            hub.hub.openWorkItems(ids, limit, since, search),
         },
       });
       // Read the whole list once through single-row reads, then check that the
@@ -243,6 +237,7 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
       // Reading the reference page by page rebuilt all 5,000 rows per page.
       const whole = singleRowList({ ...query, limit: MAX_PAGE }, viewer);
       if (!whole.ok) throw new Error(whole.code);
+      expect(whole.value.page.hasMore).toBe(false);
       const size = query.limit ?? DEFAULT_PAGE;
       let payload = query;
       let offset = 0;
@@ -260,7 +255,8 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
           watermarkRevision: whole.value.page.watermarkRevision,
         });
         const { nextCursor } = page;
-        if (!nextCursor) break;
+        expect(nextCursor).toEqual(page.hasMore ? expect.any(String) : null);
+        if (nextCursor === null) break;
         expect(seen.has(nextCursor)).toBe(false);
         seen.add(nextCursor);
         payload = { ...query, pageCursor: nextCursor };
@@ -268,4 +264,17 @@ test("the 5,000-item list matches single-row reads for each viewer and page", as
       expect(offset).toBe(whole.value.items.length);
     }
   }
+  const first = publicList({ sort, limit: 1 }, access);
+  if (!first.ok) throw new Error(first.code);
+  const { nextCursor: pageCursor } = first.value.page;
+  if (!pageCursor) throw new Error("Expected a second page");
+  expect(
+    publicList(
+      { sort, limit: 1, pageCursor },
+      { ...access, principalId: "another-viewer" },
+    ),
+  ).toMatchObject({ ok: false, code: "cursor-invalid" });
+  // Both readers run synchronously after seeding. The separate read-only
+  // connection detects any committed write during these comparisons.
+  expect(dataVersion.get()).toEqual(beforeReads);
 }, 60_000);
