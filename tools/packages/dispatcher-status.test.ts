@@ -217,6 +217,56 @@ test("a stage has no room while other stages fill the runners that serve it", ()
   });
 });
 
+test("freeing a review seat reports newly available repair room", async () => {
+  const reported: number[] = [];
+  const ending = new AbortController();
+  const seats = openSeats(
+    {
+      limit: 1,
+      runners: [
+        {
+          name: "shared",
+          kind: "claude",
+          model: "claude-sonnet-5-5",
+          procedure: "do-item",
+          minutes: 45,
+          slots: 1,
+          stages: ["review", "repair"],
+        },
+      ],
+    },
+    () => true,
+    () => undefined,
+  );
+  const review = seats.take(undefined, { stage: "review" });
+  expect(review).toBeDefined();
+  const status = statusReport(
+    {
+      hub: {
+        status: async (sample: Parameters<HostHub["status"]>[0]) => {
+          reported.push(sample.stageSlots?.repair ?? -1);
+        },
+      } as HostHub,
+      clock: { now: () => 0 } as HostClock,
+      config: { isPaused: () => false } as HostConfig,
+      log: () => undefined,
+    },
+    seats,
+    ending.signal,
+  );
+  try {
+    status.say([]);
+    await status.ended();
+    expect(reported).toEqual([0]);
+    review?.agentEnded();
+    status.freed();
+    await status.ended();
+    expect(reported).toEqual([0, 1]);
+  } finally {
+    ending.abort();
+  }
+});
+
 test("a Hub before the room by stage still gets the total room", async () => {
   using scratch = enrollmentScratch();
   const tried: object[] = [];

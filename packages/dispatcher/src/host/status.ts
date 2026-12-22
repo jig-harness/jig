@@ -207,9 +207,10 @@ export function statusReport(
       say(skipped);
       return true;
     },
-    /** An ending attempt may change draining to paused. */
+    /** An ending attempt can make room for a different stage. */
     freed() {
-      if (paused || skipped.length > 0) say(skipped);
+      if (seats.stageSlots !== undefined || paused || skipped.length > 0)
+        say(skipped);
     },
     hasCurrentReport: () => reported === JSON.stringify(facts()),
     ended: () => sending,
