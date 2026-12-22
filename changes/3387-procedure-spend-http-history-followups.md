@@ -12,9 +12,10 @@ release: patch
   recovery retries it, a correction made after its hourly row was removed
   adjusts the surviving repository breakdown instead of counting the request
   twice, and a correction whose aggregate or repository identity does not match
-  the original record (or cannot be proved from it or a historical procedure
-  pass row) is refused as retryable without clearing another launch's unknown
-  charge. **Consumer action:** none.
+  the original record is refused as retryable without clearing another launch's
+  unknown charge. A historical record that kept no row identity is corrected
+  only when its procedure pass row matches and its hour holds no other
+  operation. **Consumer action:** none.
 - The governed HTTP transport now accepts a pre-send refusal hook (`beforeSend`)
   so a request refused after admission never enters `fetch`, records zero
   requests in the shared outbound ledger, and does not place the destination on
