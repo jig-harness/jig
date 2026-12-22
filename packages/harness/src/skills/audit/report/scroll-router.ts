@@ -334,7 +334,11 @@ export function createScrollRouter(host: ScrollRouterHost): ScrollRouter {
     const prev = at > 0 ? stack[at - 1] : undefined;
     const next = at < stack.length ? stack[at] : undefined;
     const neighbor =
-      prev?.navId !== null ? prev : next?.navId !== null ? next : undefined;
+      prev && prev.navId !== null
+        ? prev
+        : next && next.navId !== null
+          ? next
+          : undefined;
     const group = order !== null ? 0 : neighbor ? neighbor.group : nextGroup++;
     insertEntry(at, {
       k: key,
