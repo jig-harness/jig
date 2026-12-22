@@ -17,6 +17,7 @@ import type { PacketKey } from "./packet.ts";
 import {
   attemptsIn,
   incompletePairs,
+  refusedCases,
   settledReport,
   unfinishedCases,
 } from "./pairs.ts";
@@ -328,7 +329,7 @@ function procedureReport(
   };
 }
 
-/** Who grades, by when, and whether that was or can still be in time. The week starts with the last scheduled case or a stop. */
+/** Who grades, by when, and whether that was or can still be in time. The week starts with the last scheduled case, a stop, or a case the run log alone ends. */
 function gradingOf({
   sealed,
   facts,
@@ -345,9 +346,10 @@ function gradingOf({
     const run = sealed.runs.find((one) => one.instance === log.instance);
     if (run === undefined) return [];
     const attempts = attemptsIn(facts, sealed.id, log.instance);
-    return stopOf(run, attempts, log) === null
-      ? []
-      : [parseMs(log.finished_at)];
+    const ends =
+      stopOf(run, attempts, log) !== null ||
+      refusedCases(run, attempts, log.reasons).length > 0;
+    return ends ? [parseMs(log.finished_at)] : [];
   });
   const ended = [...settled, ...stopped].filter(Number.isFinite);
   const due = ended.length === 0 ? null : Math.max(...ended) + WEEK_MS;

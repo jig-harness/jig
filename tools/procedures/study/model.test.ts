@@ -394,6 +394,34 @@ describe("a study's report", () => {
     });
   });
 
+  test("starts the week at a case whose judge the run log alone says was never asked", () => {
+    const { store, id, report } = bed([studyCase("D"), studyCase("F")]);
+    ran(store, id, "D");
+    settle(
+      store,
+      settlement(id, "check", checkReport("F", [finding("A")]), {
+        case: "F",
+        chargeMicroUsd: 0,
+      }),
+    );
+    const refused: RunLog = {
+      instance: INSTANCE,
+      started_at: "2026-12-16T01:00:00.000Z",
+      finished_at: "2026-12-17T06:00:00.000Z",
+      reasons: [{ case: "F", code: "too-large", reason: "it is too large" }],
+      unclosed: 0,
+    };
+    const made = report({
+      logs: [refused],
+      nowMs: parseMs("2026-12-24T05:00:00.000Z"),
+    });
+    expect(only(made).stopped).toBeNull();
+    expect(made.grading).toMatchObject({
+      due: "2026-12-24T06:00:00.000Z",
+      in_time: true,
+    });
+  });
+
   test("holds the grader to that week by when they finished, however late it is made", () => {
     const { store, id, report, keyAt } = bed([studyCase("D")]);
     ran(store, id, "D");
