@@ -25,6 +25,16 @@ import { seedWorkList } from "./hub-work-list-scale-fixture.ts";
 const sort: NonNullable<WorkListRequest["payload"]["sort"]> = [
   { field: "priority", direction: "asc" },
 ];
+const wallTime = process.env.JIG_HUB_SCALE_WALL_TIME === "1";
+
+/** CI measures work on the Hub thread. The isolated listener probe and the
+ * wall-clock mode also measure time spent descheduled or waiting on disk. */
+function elapsedMs() {
+  if (wallTime) return performance.now();
+  const { user, system } = process.threadCpuUsage();
+  return (user + system) / 1_000;
+}
+
 const access: ViewerAccess = {
   instanceId: "hub",
   principalId: "viewer",
@@ -83,7 +93,7 @@ for (const [kind, path, payload] of [
     { views: ["work", "merge", "inbox"], limit: 50 },
   ],
 ] as const) {
-  test(`${kind} serves its first page within 100 ms at 5,000 open items`, async () => {
+  test(`${kind} serves its first page within 100 ms of ${wallTime ? "wall time" : "thread CPU time"} at 5,000 open items`, async () => {
     using scratch = enrollmentScratch();
     await using hub = await openWork(scratch);
     seedWorkList(hub);
@@ -92,9 +102,9 @@ for (const [kind, path, payload] of [
       repositories: access.repositories,
     });
     let longest = 0;
-    let last = performance.now();
+    let last = elapsedMs();
     const sample = () => {
-      const current = performance.now();
+      const current = elapsedMs();
       longest = Math.max(longest, current - last);
       last = current;
     };
