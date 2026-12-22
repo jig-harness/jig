@@ -39,7 +39,6 @@ import {
   clearDashboardServiceWorkerCache,
   notifyDashboardFeedState,
   registerDashboardServiceWorker,
-  updateDashboardServiceWorker,
 } from "./sw-register.ts";
 import { onWake } from "./wake.ts";
 import { WorkActions } from "./work-actions.ts";
@@ -690,11 +689,6 @@ function syncWorkerAfterState(
   if (new URLSearchParams(location.search).has("token")) return;
   const dropped = next.phase === "unavailable" && prior.phase !== "unavailable";
   if (scopeChanged || dropped) void clearDashboardServiceWorkerCache();
-  if (
-    next.phase === "unavailable" &&
-    next.problem?.includes("(version-incompatible)")
-  )
-    void updateDashboardServiceWorker();
   notifyDashboardFeedState(prior, next);
 }
 

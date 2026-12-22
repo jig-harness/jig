@@ -22,6 +22,7 @@ import {
   browserLaunchOptions,
   type BrowserNavigator,
   changedRelay,
+  newPwaPage,
   openRelayStack,
   openServeProxy,
   relayBuildName,
@@ -153,12 +154,17 @@ async function cycleFeed(
  * Live. The idle tab looks again on the staggered timer and adopts B once; a
  * busy tab with an open dialog stays on A with its dialog intact.
  */
-async function runHubAheadOfFront(browser: Browser): Promise<void> {
+async function runHubAheadOfFront(
+  browser: Browser,
+  intermediate = false,
+): Promise<void> {
   const context: BrowserContext = await browser.newContext(
     devices["iPhone 13"],
   );
   using scratchA = enrollmentScratch({ realTime: true });
   using scratchB = enrollmentScratch({ realTime: true });
+  using scratchMiddle = enrollmentScratch({ realTime: true });
+  let middle: Awaited<ReturnType<typeof openRelayStack>> | undefined;
   let stackA: Awaited<ReturnType<typeof openRelayStack>> | undefined;
   let stackB: Awaited<ReturnType<typeof openRelayStack>> | undefined;
   let assetsSocket = "";
@@ -184,11 +190,18 @@ async function runHubAheadOfFront(browser: Browser): Promise<void> {
 
     stackA = await openRelayStack(scratchA, proxy.origin, baseRelay, true);
     stackB = await openRelayStack(scratchB, proxy.origin, nextRelay, true);
+    const middleRelay = changedRelay(
+      baseRelay,
+      'document.body.dataset.relayVersion = "intermediate";',
+    );
+    if (intermediate) {
+      middle = await openRelayStack(scratchMiddle, proxy.origin, middleRelay);
+    }
     assetsSocket = stackA.assets.socketPath;
     feedSocket = stackA.feed.socketPath;
 
-    const idlePage = await context.newPage();
-    const busyPage = await context.newPage();
+    const idlePage = await newPwaPage(context);
+    const busyPage = await newPwaPage(context);
     let idleLoads = 0;
     idlePage.on("domcontentloaded", () => {
       idleLoads += 1;
@@ -223,7 +236,7 @@ async function runHubAheadOfFront(browser: Browser): Promise<void> {
     // Restore feed from Hub B while assets still serve A.
     const loadsBefore = idleLoads;
     swScriptRequests = 0;
-    assetsSocket = stackA.assets.socketPath;
+    assetsSocket = middle?.assets.socketPath ?? stackA.assets.socketPath;
     feedSocket = stackB.feed.socketPath;
     await idlePage
       .getByText("Live", { exact: true })
@@ -234,7 +247,33 @@ async function runHubAheadOfFront(browser: Browser): Promise<void> {
       15_000,
     );
     // Keep front behind Hub strictly longer than the first look.
-    await Bun.sleep(2_000);
+    if (intermediate) {
+      await idlePage.waitForFunction(
+        async (build) => {
+          const channel = new MessageChannel();
+          const reply = new Promise((resolve) => {
+            channel.port1.onmessage = ({ data }) => resolve(data);
+            setTimeout(() => resolve(undefined), 250);
+          });
+          (
+            navigator as unknown as BrowserNavigator
+          ).serviceWorker.controller?.postMessage({ type: "JIG_SW_BUILD" }, [
+            channel.port2,
+          ]);
+          try {
+            return (
+              ((await reply) as { build?: string } | undefined)?.build === build
+            );
+          } finally {
+            channel.port1.close();
+          }
+        },
+        relayBuildName(middleRelay),
+        { timeout: 10_000 },
+      );
+    } else {
+      await Bun.sleep(2_000);
+    }
     const scriptsBeforeCatchup = swScriptRequests;
     expect(
       await idlePage.evaluate(() =>
@@ -272,6 +311,8 @@ async function runHubAheadOfFront(browser: Browser): Promise<void> {
     ).toEqual({ build: startBuild, dialogOpen: true });
   } finally {
     await context.close();
+    middle?.close();
+    await middle?.stopHub();
     stackA?.close();
     stackB?.close();
     await stackA?.stopHub();
@@ -297,6 +338,7 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
   let assetsSocket = "";
   let feedSocket = "";
   let swRequests = 0;
+  let headerless = false;
   let swScriptRequests = 0;
   const proxy = await openServeProxy(
     () => assetsSocket,
@@ -308,6 +350,7 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
         if (headers["service-worker"] === "script") swScriptRequests += 1;
       }
     },
+    { omitBuildHeader: () => headerless },
   );
   try {
     const startBuild = relayBuildName(baseRelay);
@@ -322,7 +365,7 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
     assetsSocket = stackA.assets.socketPath;
     feedSocket = stackA.feed.socketPath;
 
-    const page = await context.newPage();
+    const page = await newPwaPage(context);
     let loads = 0;
     page.on("domcontentloaded", () => {
       loads += 1;
@@ -376,6 +419,21 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
     expect(loads - loadsBefore).toBe(1);
     expect(swScriptRequests).toBeGreaterThanOrEqual(1);
     expect(swScriptRequests).toBeLessThanOrEqual(2);
+
+    // Roll back across a sustained outage to a hub without a build header.
+    const loadsBeforeRollback = loads;
+    feedSocket = "";
+    proxy.closeFeed();
+    await page
+      .getByText("Live", { exact: true })
+      .waitFor({ state: "hidden", timeout: 10_000 });
+    await Bun.sleep(6_000);
+    headerless = true;
+    assetsSocket = stackA.assets.socketPath;
+    feedSocket = stackA.feed.socketPath;
+    await waitForBuild(page, startBuild);
+    await page.getByText("Live", { exact: true }).waitFor({ timeout: 20_000 });
+    expect(loads).toBe(loadsBeforeRollback + 1);
   } finally {
     await context.close();
     stackA?.close();
@@ -387,13 +445,12 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
 }
 
 /**
- * 3. Front never catching up:
- * Hub announces B while assets keep serving A forever. The page checks once on
- * Live, again on the first timed retry (15 s), and again on later returns to
- * Live past cooldown up to the hard cap of 4 looks, then stops with zero
- * further `/sw.js` requests and zero reloads.
+ * 3. Front catches up after the first series ends:
+ * The open page stays on A until the next return to Live starts a new series.
  */
-async function runFrontNeverCatchesUp(browser: Browser): Promise<void> {
+async function runFrontCatchesUpAfterExhaustion(
+  browser: Browser,
+): Promise<void> {
   const context: BrowserContext = await browser.newContext(
     devices["iPhone 13"],
   );
@@ -426,7 +483,7 @@ async function runFrontNeverCatchesUp(browser: Browser): Promise<void> {
     assetsSocket = stackA.assets.socketPath;
     feedSocket = stackA.feed.socketPath;
 
-    const page = await context.newPage();
+    const page = await newPwaPage(context);
     let loads = 0;
     page.on("domcontentloaded", () => {
       loads += 1;
@@ -436,19 +493,23 @@ async function runFrontNeverCatchesUp(browser: Browser): Promise<void> {
     await page.getByText("Live", { exact: true }).waitFor({ timeout: 20_000 });
     await waitForActiveWorker(page);
 
-    // Reopen from cache during a brief outage and let the browser's
-    // post-navigation soft-update check fail offline before restoring assets.
-    assetsSocket = "";
-    feedSocket = "";
-    proxy.closeFeed();
-    await openCachedPage(page, proxy.origin, startBuild);
-    await Bun.sleep(2_500);
-
+    // Keep the installed page open so a browser's own navigation update
+    // cannot add requests to the page's four recovery looks.
+    await page.waitForFunction(() =>
+      Boolean(
+        (navigator as unknown as BrowserNavigator).serviceWorker.controller,
+      ),
+    );
     const loadsBefore = loads;
     swScriptRequests = 0;
-    assetsSocket = stackA.assets.socketPath;
-    feedSocket = stackB.feed.socketPath;
-    await page.getByText("Live", { exact: true }).waitFor({ timeout: 20_000 });
+    await cycleFeed(
+      page,
+      proxy,
+      (socket) => {
+        feedSocket = socket;
+      },
+      stackB.feed.socketPath,
+    );
 
     // Look 1 immediately on Live.
     await waitForCondition(() => swScriptRequests === 1, "look 1", 15_000);
@@ -486,24 +547,27 @@ async function runFrontNeverCatchesUp(browser: Browser): Promise<void> {
     );
     await waitForCondition(() => swScriptRequests === 4, "look 4", 10_000);
 
-    // Budget exhausted: another return to Live past cooldown makes 0 requests.
+    // The series ends while Live. A front that catches up afterward needs a fresh Live transition.
     await Bun.sleep(10_500);
-    await cycleFeed(
-      page,
-      proxy,
-      (s) => {
-        feedSocket = s;
-      },
-      stackB.feed.socketPath,
-    );
+    assetsSocket = stackB.assets.socketPath;
     await Bun.sleep(1_500);
     expect(swScriptRequests).toBe(4);
     expect(loads).toBe(loadsBefore);
     expect(
       await page.evaluate(() =>
-        document.documentElement.getAttribute("data-device-build"),
+        document.documentElement.getAttribute("data-dashboard-build"),
       ),
     ).toBe(startBuild);
+    await cycleFeed(
+      page,
+      proxy,
+      (socket) => {
+        feedSocket = socket;
+      },
+      stackB.feed.socketPath,
+    );
+    await waitForBuild(page, relayBuildName(nextRelay));
+    expect(loads).toBe(loadsBefore + 1);
   } finally {
     await context.close();
     stackA?.close();
@@ -547,8 +611,8 @@ async function runWorkerOffTwoSteps(browser: Browser): Promise<void> {
     assetsSocket = stackOn.assets.socketPath;
     feedSocket = stackOn.feed.socketPath;
 
-    const idlePage = await context.newPage();
-    const busyPage = await context.newPage();
+    const idlePage = await newPwaPage(context);
+    const busyPage = await newPwaPage(context);
     let idleLoads = 0;
     idlePage.on("domcontentloaded", () => {
       idleLoads += 1;
@@ -643,14 +707,15 @@ async function runWorkerOffTwoSteps(browser: Browser): Promise<void> {
 async function verifyStaggeredReleases(browser: Browser): Promise<void> {
   await Promise.all([
     runHubAheadOfFront(browser),
+    runHubAheadOfFront(browser, true),
     runFrontAheadOfHub(browser),
-    runFrontNeverCatchesUp(browser),
+    runFrontCatchesUpAfterExhaustion(browser),
     runWorkerOffTwoSteps(browser),
   ]);
 }
 
 test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
-  "Chromium handles staggered releases: Hub ahead, front ahead, front never catching up, and split worker-off",
+  "Chromium handles staggered releases: Hub ahead, front ahead, late front catch-up, and split worker-off",
   async () => {
     const browser = await chromium.launch(browserLaunchOptions());
     try {
@@ -667,7 +732,7 @@ test.skipIf(
   skipsOnWindows("file-system", "front uses a Unix socket") ||
     (!webkitPath && !REQUIRE_WEBKIT),
 )(
-  "WebKit handles staggered releases: Hub ahead, front ahead, front never catching up, and split worker-off",
+  "WebKit handles staggered releases: Hub ahead, front ahead, late front catch-up, and split worker-off",
   async () => {
     assert(
       webkitPath,

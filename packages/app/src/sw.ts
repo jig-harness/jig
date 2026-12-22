@@ -79,6 +79,7 @@ interface MessagePortLike {
 interface MessageEventLike extends ExtendableEventLike {
   readonly data: unknown;
   readonly ports?: readonly MessagePortLike[];
+  readonly source?: { readonly id?: string } | null;
 }
 
 interface PushMessageDataLike {
@@ -433,6 +434,7 @@ export function attachServiceWorker(
   files?: ShellFiles,
   skipRetryMs = SKIP_RETRY_MS,
 ): void {
+  const openingPages = new Map<string, object>();
   let activated = false;
   let retryTimer: ReturnType<typeof setInterval> | undefined;
   const stopSkipRetries = () => {
@@ -490,7 +492,7 @@ export function attachServiceWorker(
     if (url.origin !== worker.location.origin || event.request.method !== "GET")
       return;
     if (event.request.mode === "navigate") {
-      navigate(worker, event, url, files ? cacheName : undefined);
+      navigate(worker, event, url, openingPages, files ? cacheName : undefined);
       return;
     }
     const build = shellAsset(url);
@@ -521,6 +523,9 @@ export function attachServiceWorker(
     } else if (type === SKIP_WAITING_MESSAGE) {
       event.waitUntil(worker.skipWaiting());
     } else if (type === BUILD_QUERY_MESSAGE) {
+      // The page script is running and can decide when it is safe to reload.
+      const id = event.source?.id;
+      if (id) openingPages.delete(id);
       event.ports?.[0]?.postMessage({ build: cacheName });
     }
   });
@@ -553,14 +558,24 @@ function navigate(
   worker: WorkerGlobalLike,
   event: FetchEventLike,
   url: URL,
+  openingPages: Map<string, object>,
   build?: string,
 ) {
   if (url.searchParams.has("token")) return;
   const cached = build && isDashboardPage(url);
-  if (cached)
+  if (cached) {
+    const id = event.resultingClientId;
+    const opening = {};
+    if (id) openingPages.set(id, opening);
+    const mayRecover = () => !id || openingPages.get(id) === opening;
     event.waitUntil(
-      checkRecovery(worker, event.resultingClientId).catch(() => undefined),
+      checkRecovery(worker, id, mayRecover)
+        .catch(() => undefined)
+        .finally(() => {
+          if (id && mayRecover()) openingPages.delete(id);
+        }),
     );
+  }
   event.respondWith(
     openNavigation(worker, event.request, cached ? build : undefined),
   );
@@ -609,9 +624,14 @@ async function reopenFromNetwork(
   page: WindowClientLike,
   origin: string,
   id: string | undefined,
+  mayRecover: () => boolean,
 ): Promise<void> {
   let current: WindowClientLike | undefined = page;
-  for (let attempt = 0; attempt < RECOVERY_NAVIGATE_ATTEMPTS; attempt++) {
+  for (
+    let attempt = 0;
+    mayRecover() && attempt < RECOVERY_NAVIGATE_ATTEMPTS;
+    attempt++
+  ) {
     if (
       !current?.navigate ||
       !sameOriginClient(current, origin) ||
@@ -641,6 +661,7 @@ async function reopenFromNetwork(
 async function checkRecovery(
   worker: WorkerGlobalLike,
   id: string | undefined,
+  mayRecover: () => boolean,
 ): Promise<void> {
   const registration = worker.registration;
   if (!registration?.unregister) return;
@@ -656,14 +677,15 @@ async function checkRecovery(
     response.status === 404 ||
     (response.ok && response.headers.get(SERVICE_WORKER_OFF_HEADER) === "off");
   await response.body?.cancel();
-  if (!disabled) return;
+  if (!disabled || !mayRecover()) return;
   // A browser that names no page opens the network's one the next time.
   const page = id ? await worker.clients.get?.(id) : undefined;
+  if (!mayRecover()) return;
   await deleteCaches(worker);
   await registration.unregister();
   const target = page ?? (await resolveClient(worker, id));
   if (!target) return;
-  await reopenFromNetwork(target, worker.location.origin, id);
+  await reopenFromNetwork(target, worker.location.origin, id, mayRecover);
 }
 
 async function activate(

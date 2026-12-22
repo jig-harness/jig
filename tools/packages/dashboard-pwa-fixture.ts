@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { join } from "node:path";
-import { chromium, webkit } from "playwright-core";
+import { type BrowserContext, chromium, webkit } from "playwright-core";
 import { createFront } from "../../packages/front/src/front.ts";
 import type { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { FRONT_SECRET } from "./hub-enrollment-fixture.ts";
@@ -20,11 +20,26 @@ export interface BrowserServiceWorker {
 
 export interface BrowserNavigator {
   readonly serviceWorker: {
+    readonly controller: {
+      postMessage(message: unknown, transfer: MessagePort[]): void;
+    } | null;
     readonly ready: Promise<{
       readonly active: BrowserServiceWorker | null;
     }>;
     getRegistrations(): Promise<readonly unknown[]>;
   };
+}
+
+export async function newPwaPage(context: BrowserContext) {
+  const page = await context.newPage();
+  if (
+    process.env.JIG_PWA_SLOW_CPU === "1" &&
+    context.browser()?.browserType().name() === "chromium"
+  ) {
+    const session = await context.newCDPSession(page);
+    await session.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  }
+  return page;
 }
 
 export function browserLaunchOptions() {
@@ -69,6 +84,13 @@ export async function openServeProxy(
   feedSocket: () => string,
   mayUpdateWorker: () => boolean,
   onRequest?: (path: string, headers: Readonly<Record<string, string>>) => void,
+  options: {
+    readonly responseDelay?: (
+      path: string,
+      headers: Readonly<Record<string, string>>,
+    ) => number;
+    readonly omitBuildHeader?: () => boolean;
+  } = {},
 ) {
   const feedSockets = new Set<{ destroy(): void }>();
   const destroyFeed = () => {
@@ -111,8 +133,22 @@ export async function openServeProxy(
         headers,
       },
       (res) => {
-        reply.writeHead(res.statusCode ?? 502, res.headers);
-        res.pipe(reply);
+        if (options.omitBuildHeader?.())
+          delete res.headers["x-jig-dashboard-build"];
+        const send = () => {
+          reply.writeHead(res.statusCode ?? 502, res.headers);
+          res.pipe(reply);
+        };
+        const delay = options.responseDelay?.(path, headers) ?? 0;
+        if (delay === 0) {
+          send();
+          return;
+        }
+        const timer = setTimeout(send, delay);
+        reply.once("close", () => {
+          clearTimeout(timer);
+          res.destroy();
+        });
       },
     );
     trackFeed(isFeed, out, out);
@@ -168,12 +204,18 @@ export function changedRelay(
   const oldApp = file("/relay.js");
   const oldPage = file("/relay.html");
   const app = `${oldApp}\n${script}\n`;
-  const page = oldPage.replace(integrity(oldApp), integrity(app));
   const digest = createHash("sha256").update(app).digest("hex").slice(0, 24);
+  const build = `jig-relay-${digest}`;
+  const page = oldPage
+    .replace(integrity(oldApp), integrity(app))
+    .replace(
+      /data-dashboard-build="jig-relay-[a-f0-9]{24}"/,
+      `data-dashboard-build="${build}"`,
+    );
   const worker = file("/sw.js")
     .replaceAll(integrity(oldApp), integrity(app))
     .replaceAll(integrity(oldPage), integrity(page))
-    .replace(/jig-relay-[a-f0-9]{24}/, `jig-relay-${digest}`);
+    .replace(/jig-relay-[a-f0-9]{24}/, build);
   return new Map(relay)
     .set("/relay.js", Buffer.from(app))
     .set("/relay.html", Buffer.from(page))

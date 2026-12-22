@@ -14,6 +14,20 @@ import { SW_ORIGIN as ORIGIN } from "./sw-fixture.ts";
 
 const BUILD_OLD = "jig-relay-111111111111111111111111";
 const BUILD_NEW = "jig-relay-222222222222222222222222";
+const BUILD_MIDDLE = "jig-relay-333333333333333333333333";
+
+function buildController(build: string | null) {
+  return {
+    state: "activated",
+    postMessage(_message: unknown, transfer?: Transferable[]) {
+      const port = transfer?.[0];
+      if (port instanceof MessagePort) {
+        port.postMessage({ build });
+        port.close();
+      }
+    },
+  };
+}
 
 function memorySessionStorage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
@@ -60,9 +74,8 @@ function makeRecoveryHarness(
   }
   const listeners = new Map<string, (() => void)[]>();
   const regListeners = new Map<string, (() => void)[]>();
-  let controller: { state?: string; postMessage?: () => void } | null = {
-    state: "activated",
-  };
+  let controller =
+    options.hasRegistration === false ? null : buildController(build);
   let reloads = 0;
   let updates = 0;
   let syncs = 0;
@@ -130,8 +143,8 @@ function makeRecoveryHarness(
       ? {}
       : { retryScheduleMs: options.retryScheduleMs }),
   });
-  const fireControllerChange = () => {
-    controller = { state: "activated" };
+  const fireControllerChange = (served = BUILD_NEW) => {
+    controller = buildController(served);
     registration.active = controller;
     for (const fn of listeners.get("controllerchange") ?? []) fn();
   };
@@ -153,7 +166,7 @@ function makeRecoveryHarness(
 }
 
 async function flushMicrotasks(): Promise<void> {
-  for (let i = 0; i < 6; i++) await Promise.resolve();
+  await Bun.sleep(1);
 }
 
 describe("post-outage feed recovery and loop guards", () => {
@@ -169,12 +182,92 @@ describe("post-outage feed recovery and loop guards", () => {
     expect(RELAY_BUILD_HEADER).toBe("x-jig-dashboard-build");
   });
 
+  test("an intermediate controller leaves the named release pending", async () => {
+    const h = makeRecoveryHarness();
+    h.adopter.onFeedState(
+      { phase: "connecting" },
+      { phase: "live", relayBuild: BUILD_NEW },
+    );
+    await flushMicrotasks();
+    h.fireControllerChange(BUILD_MIDDLE);
+    await flushMicrotasks();
+    expect(h.reloads()).toBe(0);
+    h.fireControllerChange(BUILD_NEW);
+    await flushMicrotasks();
+    expect(h.reloads()).toBe(1);
+  });
+
+  test("one reload per named build survives loading an intermediate page", async () => {
+    const t0 = Date.now();
+    const storage = memorySessionStorage();
+    try {
+      const first = makeRecoveryHarness({ storage });
+      first.adopter.onFeedState(
+        { phase: "connecting" },
+        { phase: "live", relayBuild: BUILD_NEW },
+      );
+      await flushMicrotasks();
+      first.fireControllerChange();
+      await flushMicrotasks();
+      expect(first.reloads()).toBe(1);
+
+      setSystemTime(new Date(t0 + 30_000));
+      const second = makeRecoveryHarness({
+        build: BUILD_MIDDLE,
+        storage,
+        wasReload: true,
+      });
+      second.adopter.onFeedState(
+        { phase: "connecting" },
+        { phase: "live", relayBuild: BUILD_NEW },
+      );
+      await flushMicrotasks();
+      second.fireControllerChange();
+      await flushMicrotasks();
+      expect(second.reloads()).toBe(0);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("a return to Live starts a fresh bounded series after exhaustion", async () => {
+    const h = makeRecoveryHarness({ retryCooldownMs: 1, retryScheduleMs: [5] });
+    const live = { phase: "live", relayBuild: BUILD_NEW };
+    const offline = { phase: "offline", problem: "Can’t reach Jig." };
+    h.adopter.onFeedState(offline, live);
+    await Bun.sleep(30);
+    expect(h.updates()).toBe(2);
+    h.adopter.onFeedState(live, offline);
+    h.adopter.onFeedState(offline, live);
+    await Bun.sleep(30);
+    expect(h.updates()).toBe(4);
+    expect(h.reloads()).toBe(0);
+  });
+
+  test("accepts a matching controller after the last look and past thirteen seconds", async () => {
+    const t0 = Date.now();
+    try {
+      const h = makeRecoveryHarness({ retryScheduleMs: [] });
+      h.adopter.onFeedState(
+        { phase: "connecting" },
+        { phase: "live", relayBuild: BUILD_NEW },
+      );
+      await flushMicrotasks();
+      expect(h.updates()).toBe(1);
+      setSystemTime(new Date(t0 + 13_500));
+      h.fireControllerChange();
+      await flushMicrotasks();
+      expect(h.reloads()).toBe(1);
+    } finally {
+      setSystemTime();
+    }
+  });
+
   test("asks once and reloads once after an outage longer than every adoption window", async () => {
     const t0 = Date.now();
     setSystemTime(new Date(t0));
     try {
       const h = makeRecoveryHarness();
-      h.adopter.noteSync("unavailable");
       h.adopter.onFeedState(
         { phase: "connecting" },
         { phase: "offline", problem: "Can’t reach Jig." },
@@ -190,6 +283,7 @@ describe("post-outage feed recovery and loop guards", () => {
       expect(h.reloads()).toBe(0);
 
       h.fireControllerChange();
+      await flushMicrotasks();
       expect(h.reloads()).toBe(1);
 
       // A further reconnect for the same build never asks or reloads again.
@@ -216,7 +310,6 @@ describe("post-outage feed recovery and loop guards", () => {
     setSystemTime(new Date(t0));
     try {
       const h = makeRecoveryHarness({ syncOutcome: () => "off" });
-      h.adopter.noteSync("unavailable");
       h.adopter.onFeedState(
         { phase: "connecting" },
         { phase: "offline", problem: "Can’t reach Jig." },
@@ -252,6 +345,7 @@ describe("post-outage feed recovery and loop guards", () => {
         );
         await flushMicrotasks();
         upgrade.fireControllerChange();
+        await flushMicrotasks();
         expect(upgrade.reloads()).toBe(0);
 
         const off = makeRecoveryHarness({ busy, syncOutcome: () => "off" });
@@ -265,7 +359,7 @@ describe("post-outage feed recovery and loop guards", () => {
           { phase: "live", relayBuild: "off" },
         );
         await flushMicrotasks();
-        expect(off.syncs()).toBe(1);
+        expect(off.syncs()).toBe(0);
         expect(off.reloads()).toBe(0);
       }
     } finally {
@@ -308,7 +402,6 @@ describe("post-outage feed recovery and loop guards", () => {
 
       // After cooldown, one retry installs a new worker; further flaps make zero requests.
       ok = true;
-      flapping.registration.installing = { state: "installing" };
       setSystemTime(new Date(t0 + 35_000));
       flapping.adopter.onFeedState(
         { phase: "live", relayBuild: BUILD_NEW },
@@ -321,6 +414,9 @@ describe("post-outage feed recovery and loop guards", () => {
       );
       await flushMicrotasks();
       expect(flapping.updates()).toBe(2);
+      flapping.fireControllerChange();
+      await flushMicrotasks();
+      expect(flapping.reloads()).toBe(1);
 
       setSystemTime(new Date(t0 + 60_000));
       flapping.adopter.onFeedState(
@@ -349,6 +445,7 @@ describe("post-outage feed recovery and loop guards", () => {
       );
       await flushMicrotasks();
       first.fireControllerChange();
+      await flushMicrotasks();
       expect(first.reloads()).toBe(1);
 
       const second = makeRecoveryHarness({
@@ -366,6 +463,7 @@ describe("post-outage feed recovery and loop guards", () => {
       );
       await flushMicrotasks();
       second.fireControllerChange();
+      await flushMicrotasks();
       expect(second.reloads()).toBe(0);
 
       // 3. Even when the page moved to BUILD_NEW, flapping back to BUILD_OLD within 10 s does not loop.
@@ -385,7 +483,8 @@ describe("post-outage feed recovery and loop guards", () => {
         { phase: "live", relayBuild: BUILD_OLD },
       );
       await flushMicrotasks();
-      bounced.fireControllerChange();
+      bounced.fireControllerChange(BUILD_OLD);
+      await flushMicrotasks();
       expect(bounced.reloads()).toBe(0);
     } finally {
       setSystemTime();
@@ -447,6 +546,7 @@ describe("post-outage feed recovery and loop guards", () => {
       expect(h.syncs()).toBe(1);
       expect(h.updates()).toBe(1);
       h.fireControllerChange();
+      await flushMicrotasks();
       expect(h.reloads()).toBe(1);
     } finally {
       setSystemTime();
@@ -465,6 +565,7 @@ describe("post-outage feed recovery and loop guards", () => {
       // Outage lasts past ADOPT_MS; another tab updates the worker first.
       setSystemTime(new Date(t0 + 20_000));
       h.fireControllerChange();
+      await flushMicrotasks();
       expect(h.reloads()).toBe(0);
 
       // Now this tab's feed recovers: adopts immediately with zero /sw.js calls.
@@ -499,7 +600,7 @@ describe("post-outage feed recovery and loop guards", () => {
         { phase: "live", relayBuild: "off" },
       );
       await flushMicrotasks();
-      expect(h.syncs()).toBe(1);
+      expect(h.syncs()).toBe(0);
       expect(h.reloads()).toBe(0);
 
       // Once the dialog closes and the person returns after a long absence, reload proceeds.
@@ -515,6 +616,8 @@ describe("post-outage feed recovery and loop guards", () => {
         value: "visible",
       });
       h.win.document.dispatchEvent(new h.win.Event("visibilitychange"));
+      await flushMicrotasks();
+      expect(h.syncs()).toBe(1);
       expect(h.reloads()).toBe(1);
     } finally {
       setSystemTime();
@@ -655,6 +758,7 @@ describe("post-outage feed recovery and loop guards", () => {
     }
     expect(h.updates()).toBe(2);
     h.fireControllerChange();
+    await flushMicrotasks();
     expect(h.reloads()).toBe(1);
   });
 
@@ -690,18 +794,8 @@ describe("post-outage feed recovery and loop guards", () => {
     expect(d2).toBeGreaterThan(d1);
     expect(d3).toBeGreaterThan(d2);
 
-    // After budget is exhausted, staying Live and reconnecting make zero further requests.
+    // The series ends while the feed stays Live.
     await Bun.sleep(160);
-    h.adopter.onFeedState(
-      { phase: "live", relayBuild: BUILD_NEW },
-      { phase: "offline", problem: "Can’t reach Jig." },
-    );
-    h.adopter.onFeedState(
-      { phase: "offline", problem: "Can’t reach Jig." },
-      { phase: "live", relayBuild: BUILD_NEW },
-    );
-    await flushMicrotasks();
-    await Bun.sleep(50);
     expect(h.updates()).toBe(4);
     expect(h.reloads()).toBe(0);
   });
@@ -736,9 +830,10 @@ describe("post-outage feed recovery and loop guards", () => {
     }
     expect(idle.updates()).toBe(2);
     idle.fireControllerChange();
+    await flushMicrotasks();
     expect(idle.reloads()).toBe(1);
 
-    // Busy tab adopts worker without reloading and cancels further staggered checks.
+    // A busy tab neither checks the front nor reloads after another tab finds the build.
     const busy = makeRecoveryHarness({
       busy: "dialog",
       retryCooldownMs: 10,
@@ -753,11 +848,12 @@ describe("post-outage feed recovery and loop guards", () => {
       { phase: "live", relayBuild: BUILD_NEW },
     );
     await flushMicrotasks();
-    expect(busy.updates()).toBe(1);
+    expect(busy.updates()).toBe(0);
     busy.fireControllerChange();
+    await flushMicrotasks();
     expect(busy.reloads()).toBe(0);
     await Bun.sleep(80);
-    expect(busy.updates()).toBe(1);
+    expect(busy.updates()).toBe(0);
   });
 
   test("split worker-off retries while staying Live until front switches off, or stops at cap", async () => {
@@ -810,24 +906,19 @@ describe("post-outage feed recovery and loop guards", () => {
     expect(stuck.reloads()).toBe(0);
   });
 
-  test("startup sync seeing old build during staggered release schedules follow-up without immediate duplicate check", async () => {
+  test("startup leaves a controlled page alone until the hub names a different build", async () => {
     const h = makeRecoveryHarness({
       retryCooldownMs: 10,
       retryScheduleMs: [35, 100, 200],
     });
-    h.adopter.noteSync("registered");
+    h.adopter.start();
+    await flushMicrotasks();
+    expect(h.syncs()).toBe(0);
     h.adopter.onFeedState(
       { phase: "connecting" },
       { phase: "live", relayBuild: BUILD_NEW },
     );
     await flushMicrotasks();
-    // Startup sync counts as Look 1; no immediate duplicate check.
-    expect(h.updates()).toBe(0);
-
-    const deadline = Date.now() + 1_500;
-    while (h.updates() < 1 && Date.now() < deadline) {
-      await Bun.sleep(10);
-    }
     expect(h.updates()).toBe(1);
   });
 

@@ -24,6 +24,7 @@ import {
   browserLaunchOptions,
   type BrowserNavigator,
   changedRelay,
+  newPwaPage,
   openRelayStack,
   openServeProxy,
   relayBuildName,
@@ -157,8 +158,8 @@ async function runNewBuildOutage(browser: Browser): Promise<void> {
     const nextBuild = relayBuildName(nextRelay);
 
     await serve(initialScratch, baseRelay);
-    const idlePage = await context.newPage();
-    const busyPage = await context.newPage();
+    const idlePage = await newPwaPage(context);
+    const busyPage = await newPwaPage(context);
     let idleLoads = 0;
     idlePage.on("domcontentloaded", () => {
       idleLoads += 1;
@@ -296,7 +297,7 @@ async function runWorkerOffOutage(browser: Browser): Promise<void> {
   try {
     const startBuild = relayBuildName(baseRelay);
     await serve(initialScratch, true);
-    const page = await context.newPage();
+    const page = await newPwaPage(context);
     await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
     await page.getByText("Live", { exact: true }).waitFor({ timeout: 20_000 });
     await waitForActiveWorker(page);

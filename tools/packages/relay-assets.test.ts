@@ -184,6 +184,7 @@ test("turning the service worker off on the Hub serves a self-unregistering work
     expect(script).toContain("caches.delete");
     expect(script).toContain("jig-relay-");
     expect(script).not.toContain("fetch");
+    expect(script).not.toContain(".navigate(");
     // The page itself still loads normally with the worker switched off.
     const page = await fetch("http://localhost/", {
       unix,

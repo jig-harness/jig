@@ -1,5 +1,5 @@
 ### Fixed
 
-- A cached dashboard opened while the Hub is unavailable during a release outage now learns the Hub's served dashboard build (or worker off-switch) from `viewer.hello`, checks `/sw.js` when the feed returns to Live, and adopts it without interrupting open dialogs or unsaved input, reloading twice in a row, looping on a flapping Hub, or fetching `/sw.js` on short feed hiccups.
-- During a staggered release where the Hub names a new build or worker off-switch before the asset front serves it, an open dashboard now looks again at growing intervals (15 s, 1 min, 5 min) and on later returns to Live within a hard 4-look cap per named build, then stops cleanly if the front never catches up.
-- When the Hub returns from an outage with service workers disabled (including two-step rollouts), an open cached dashboard now unregisters its service worker, clears Relay caches, and reloads from the network once idle.
+- A dashboard can stay open through a release outage, return to Live on its old build, and reload once the worker serving it confirms the build named by the hub. A slow installation can still take over after the last check. Writing and open dialogs keep their page.
+- When the front trails the hub, the dashboard checks again after 15 seconds, one minute, and five minutes. A later return to Live starts a short new series after those checks end. If the front catches up after the last check and the feed stays Live, reopen the dashboard.
+- When the hub and front both switch workers off, an idle dashboard removes the registration and clears its saved files, then a cached page reloads from the network.

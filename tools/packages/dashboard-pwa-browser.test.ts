@@ -93,10 +93,25 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
     let assetsSocket = "";
     let feedSocket = "";
     let mayUpdateWorker = true;
+    let delayInstall = false;
+    const slowShellFiles = new Set<string>();
     const proxy = await openServeProxy(
       () => assetsSocket,
       () => feedSocket,
       () => mayUpdateWorker,
+      undefined,
+      {
+        responseDelay(path, headers) {
+          if (
+            !delayInstall ||
+            headers["x-jig-relay-shell"] !== "1" ||
+            (path !== "/relay.html" && path !== "/relay.js")
+          )
+            return 0;
+          slowShellFiles.add(path);
+          return 6_400;
+        },
+      },
     );
     const serve = async (
       target: typeof scratch,
@@ -364,16 +379,24 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await context.setOffline(false);
 
       await page.goto("about:blank");
+      delayInstall = true;
       await replace(
         upgrade,
         changedRelay(relay, 'document.body.dataset.relayVersion = "updated";'),
       );
+      const openedAt = Date.now();
       await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
+      expect(
+        await page.locator("body").getAttribute("data-relay-version"),
+      ).toBeNull();
       await page.waitForFunction(
         () => document.body.getAttribute("data-relay-version") === "updated",
         undefined,
-        { timeout: 10_000 },
+        { timeout: 28_000 },
       );
+      expect(Date.now() - openedAt).toBeGreaterThanOrEqual(12_800);
+      delayInstall = false;
+      expect([...slowShellFiles].sort()).toEqual(["/relay.html", "/relay.js"]);
       const scriptSrc = await page.locator("script[src]").getAttribute("src");
       const styleHref = await page
         .locator('link[rel="stylesheet"]')
@@ -479,5 +502,5 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       proxy.close();
     }
   },
-  60_000,
+  90_000,
 );

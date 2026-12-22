@@ -269,6 +269,58 @@ describe("service worker update and recovery races", () => {
     ]);
   });
 
+  test("a cached page that starts running owns its own recovery", async () => {
+    const id = "opening-page";
+    const off = Promise.withResolvers<Response>();
+    const harness = workerHarness(async () => off.promise);
+    let unregistered = false;
+    let navigated = false;
+    attachServiceWorker(
+      {
+        ...harness.worker,
+        registration: {
+          showNotification: async () => undefined,
+          async unregister() {
+            unregistered = true;
+            return true;
+          },
+        },
+        clients: {
+          ...harness.worker.clients,
+          get: async () => ({
+            id,
+            url: `${ORIGIN}/`,
+            focus: async () => undefined,
+            navigate: async () => {
+              navigated = true;
+            },
+          }),
+        },
+      },
+      BUILD_OLD,
+      {},
+      0,
+    );
+    const opening = harness.dispatch("fetch", {
+      request: Object.defineProperty(new Request(`${ORIGIN}/`), "mode", {
+        value: "navigate",
+      }),
+      resultingClientId: id,
+    });
+    await harness.dispatch("message", {
+      data: { type: BUILD_QUERY_MESSAGE },
+      source: { id },
+    });
+    off.resolve(
+      new Response("", { headers: { [SERVICE_WORKER_OFF_HEADER]: "off" } }),
+    );
+    await opening;
+    expect({ navigated, unregistered }).toEqual({
+      navigated: false,
+      unregistered: false,
+    });
+  });
+
   test("a controller replaced before the page script ran never stops the page from opening", () => {
     const win = new Window({ url: `${ORIGIN}/` });
     const page = win.document as unknown as Document;
@@ -364,7 +416,7 @@ describe("service worker update and recovery races", () => {
           queueMicrotask(() => done.resolve());
         },
       };
-      adoptDashboardReleases({
+      const adopter = adoptDashboardReleases({
         page,
         serviceWorker: {
           controller,
@@ -379,7 +431,12 @@ describe("service worker update and recovery races", () => {
           reloads += 1;
         },
         update: () => Promise.resolve(),
+        storage: win.sessionStorage,
       });
+      adopter.onFeedState(
+        { phase: "connecting" },
+        { phase: "live", relayBuild: BUILD_NEW },
+      );
       return { win, page, queries, done, reloads: () => reloads };
     };
 
