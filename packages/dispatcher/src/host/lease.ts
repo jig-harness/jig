@@ -15,6 +15,8 @@ import {
 
 const RENEW_MS = 60_000;
 const RETRY_MS = 5_000;
+/** The longest a timer can wait. */
+const UNTIL_WOKEN_MS = 2 ** 31 - 1;
 /** The end of a harness that has to be killed still fits in this. */
 const MARGIN_MS = CLEANUP_MS + 15_000;
 
@@ -163,6 +165,8 @@ export async function untilRead<Outcome extends Asked>(
   }
 }
 
+/** `recovering` keeps the lease of an earlier process, whose worker has ended.
+ * The Hub is first asked when `renewNow` says that it holds the result. */
 export function keepLease(
   hub: Pick<HostHub, "renew">,
   clock: HostClock,
@@ -240,7 +244,7 @@ export function keepLease(
   }
 
   async function keep() {
-    let waitMs: number | undefined = RENEW_MS;
+    let waitMs: number | undefined = recovering ? UNTIL_WOKEN_MS : RENEW_MS;
     while (waitMs !== undefined) {
       await pause(waitMs, AbortSignal.any([over.signal, wake.signal]));
       if (over.signal.aborted) return;

@@ -9,7 +9,6 @@ import type {
   WorkResultRequest,
 } from "@jig/protocol/contract";
 import { DECIDED, type EffectTry } from "../effects/journal.ts";
-import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { hubMark } from "@jig/protocol/hub-mark";
 import { publicationRefusals } from "@jig/protocol/publication-preview";
 import type {
@@ -61,25 +60,26 @@ import {
 import { proposalResult, type Reported, terminalResult } from "./results.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
-import { neverPushed, savedApproval } from "./recovery.ts";
+import { keptResult, neverPushed, savedApproval } from "./recovery.ts";
 import {
   checkRoundBase,
   observePush,
   pushPrepared,
   requireApprovedHead,
+  requireRoundHead,
   unaskedRecheck,
   workflowPushProblem,
 } from "./push.ts";
 import {
   ApprovalEnded,
   carryOut,
-  causeOf,
   codeOf,
   createPauses,
   Interrupted,
+  look,
   OVER,
+  outcome,
   person,
-  Stopped,
   unobstructed,
   type Work,
 } from "./work.ts";
@@ -126,6 +126,9 @@ export interface ResumeRequest extends Reported {
   readonly signal: AbortSignal;
   /** Aborts when a renewal clears a local obstacle. */
   readonly leaseWake?: () => AbortSignal;
+  /** Told once the Hub holds the proposal. It renews no lease of an earlier
+   * process before that. */
+  readonly proposed?: () => void;
 }
 
 export interface PublishRequest extends ResumeRequest {
@@ -134,10 +137,6 @@ export interface PublishRequest extends ResumeRequest {
   /** Where the harness left the files the proposal names. */
   readonly files: string;
 }
-
-const RETRY_MS = 5_000;
-/** How often to look for an effect whose answer was lost. */
-const LOOKS = 5;
 
 type CloseRequest = Pick<ResumeRequest, "claim" | "signal" | "measured"> &
   Pick<PublishRequest, "executionMeta">;
@@ -333,23 +332,6 @@ export function createPublisher(options: PublisherOptions) {
     );
     const observed = await shownWrite(tracker, followup, write);
     return observed ? wroteAt(observed.revision) : undefined;
-  }
-
-  /** Look for an effect whose answer was lost. It may still be on its way, so
-   * finding nothing proves nothing. */
-  async function look(
-    seen: () => Promise<AppliedProof | undefined>,
-  ): Promise<AppliedProof | undefined> {
-    for (let looks = 1; ; looks += 1) {
-      try {
-        const proof = await seen();
-        if (proof) return proof;
-      } catch (error) {
-        if (!causeOf(error)) throw error;
-      }
-      if (looks === LOOKS) return undefined;
-      await sleep(RETRY_MS);
-    }
   }
 
   /** Unasked replies also check policy at handover. */
@@ -615,6 +597,7 @@ export function createPublisher(options: PublisherOptions) {
       settings.dashboardApproval,
     );
     await pause.answered(() => options.report(result));
+    request.proposed?.();
     if (blocked) throw person(blocked);
   }
 
@@ -631,6 +614,13 @@ export function createPublisher(options: PublisherOptions) {
         : `approve ${id}`,
     } as const;
     while (asks(prepared) && !publication.approved(id)) {
+      // An earlier process may have begun to write under it. The Hub checks it
+      // again before each write.
+      const saved = publication.dashboardApproval(id);
+      if (saved && saved !== previousDecision) {
+        pause.goOn();
+        return saved;
+      }
       const decision =
         settings.dashboardApproval &&
         preview &&
@@ -671,21 +661,6 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
-  async function outcome(run: () => Promise<Ended>): Promise<Ended> {
-    try {
-      return await run();
-    } catch (error) {
-      if (error instanceof PublicationProblem)
-        return { state: error.ends, reason: error.message };
-      if (error instanceof Stopped || OVER.has(codeOf(error)))
-        return {
-          state: "stopped",
-          reason: error instanceof HubRefusal ? error.code : String(error),
-        };
-      throw error;
-    }
-  }
-
   async function carryRound(
     work: Work,
     request: PublishRequest,
@@ -718,9 +693,16 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
-  async function carry(work: Work, request: PublishRequest): Promise<Ended> {
+  async function carry(
+    work: Work,
+    request: PublishRequest,
+    resumed: boolean,
+  ): Promise<Ended> {
     const { publication, pause } = work;
+    const { claim } = request;
     return outcome(async () => {
+      if (!resumed && (claim.round || claim.followup))
+        publication.keep(request);
       const prepared =
         publication.prepared() ??
         (await pause.answered(() => prepare(request, publication)));
@@ -729,6 +711,10 @@ export function createPublisher(options: PublisherOptions) {
       if (prepared.patchDigest !== patchDigestOf(request.proposal))
         throw person("The attempt already proposed another patch");
       const { round, followup, patchDigest } = prepared;
+      if (round && resumed)
+        await pause.answered(() =>
+          requireRoundHead(places(prepared.repo).git, prepared, now),
+        );
       if (round) return await carryRound(work, request, prepared, round);
       await propose(request, pause, prepared);
       publication.propose(prepared.id);
@@ -792,12 +778,30 @@ export function createPublisher(options: PublisherOptions) {
     }
   }
 
+  const publish = (request: PublishRequest, resumed = false) =>
+    finish(request, (publication, pause) =>
+      carry(
+        {
+          request,
+          publication,
+          pause,
+          effects,
+          token: tokenOf(request.claim.repo),
+        },
+        request,
+        resumed,
+      ),
+    );
+
   async function resume(
     request: ResumeRequest,
     history: () => readonly EffectTry[],
     recover: () => Promise<void>,
   ) {
     const { claim } = request;
+    const kept = keptResult(claim, publications.of(instanceId, claim));
+    if (kept) return publish({ ...request, ...kept }, true);
+    request.proposed?.();
     return finish(
       request,
       (publication, pause) =>
@@ -869,19 +873,7 @@ export function createPublisher(options: PublisherOptions) {
      * request after a crash: it goes on where it was and publishes nothing
      * twice. `undefined` means the signal ended it before the attempt did.
      */
-    publish: (request: PublishRequest) =>
-      finish(request, (publication, pause) =>
-        carry(
-          {
-            request,
-            publication,
-            pause,
-            effects,
-            token: tokenOf(request.claim.repo),
-          },
-          request,
-        ),
-      ),
+    publish: (request: PublishRequest) => publish(request),
 
     canResume(
       request: Pick<ResumeRequest, "claim">,
@@ -890,6 +882,7 @@ export function createPublisher(options: PublisherOptions) {
       const publication = publications.of(instanceId, request.claim);
       try {
         return !!(
+          keptResult(request.claim, publication) ??
           neverPushed(request.claim, publication, history) ??
           savedApproval(request.claim, publication, history)
         );
@@ -987,7 +980,7 @@ export function createPublisher(options: PublisherOptions) {
         return proof && { applied: proof };
       }
       const { followup } = prepared;
-      const proof = await look(async () => {
+      const proof = await look(sleep, async () => {
         if (request.effectKind === "tracker.write")
           return written(
             prepared,

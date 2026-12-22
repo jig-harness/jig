@@ -9,7 +9,12 @@ import { dirname, join } from "node:path";
 import { isRecord } from "../../plugin/shared/guards.ts";
 import { openTracker, type Tracker } from "./after-merge-forge.ts";
 import { eventually, hasUserManager } from "./dispatcher-host-fixture.ts";
-import { type FirstRun, openFirstRun, REPO } from "./first-run-fixture.ts";
+import {
+  cutsOf,
+  type FirstRun,
+  openFirstRun,
+  REPO,
+} from "./first-run-fixture.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
 import {
   agentEvent,
@@ -404,8 +409,9 @@ test.skipIf(isSkipped)(
       const { forge, tracker } = world;
       const kill = () => process.kill(world.mainPid(), "SIGKILL");
       await serve(async () => {
-        // The host dies while the agent works, and again when the comment is
-        // there and nobody knows. The third try only does what is left.
+        // The host dies while the agent works, and the next try begins anew. It
+        // dies again when the comment is there and nobody knows, and the same
+        // try goes on with what is left.
         expect(await world.publish(12)).toBe(41);
         const first = tracker.merge(41, "merge");
         planFollowup(first, 12, { stays: true });
@@ -418,17 +424,8 @@ test.skipIf(isSkipped)(
         tracker.afterComment = () => void kill();
         await world.approveFollowup(41);
         await world.event("released", pullId(41), 2);
-        planFollowup(first, 12, { files: ["Different title on retry"] });
         tracker.afterComment = () => undefined;
-        expect(tracker.writes).toBe(2);
-        const left = await world.waiting(pullId(41), "approval");
-        expect(left).toMatchObject({
-          followup: { writes: [{ action: "state-transition" }] },
-        });
-        world.approve(left);
-        await world.event("released", pullId(41), 3);
         expect(world.attempts(pullId(41))).toEqual([
-          "released:host-shutdown",
           "released:host-shutdown",
           "completed",
         ]);
@@ -496,6 +493,57 @@ test.skipIf(isSkipped)(
   SLOW,
 );
 
+test.skipIf(isSkipped).each(["reserve", "consume"] as const)(
+  "a follow-up killed at every step after its agent files, comments and closes once (%s)",
+  async (admission) => {
+    await withMerges(
+      async (world, serve) => {
+        const { tracker } = world;
+        await serve(async () => {
+          expect(await world.publish(12)).toBe(41);
+          planFollowup(tracker.merge(41, "squash"), 12, { stays: true });
+          await world.told(41, "was merged as");
+          await agentEvent(suite, "staying");
+          const kill = () => void process.kill(world.mainPid(), "SIGKILL");
+          tracker.afterFiling = kill;
+          tracker.afterComment = kill;
+          tracker.afterClose = kill;
+          world.killAt(
+            cutsOf(
+              [
+                ["create-followup", "tracker-write-applied"],
+                ['"action":"comment"', "tracker-write-applied"],
+                ["state-transition", "tracker-write-applied"],
+              ],
+              admission,
+            ),
+          );
+          signalIsolatedAgent(suite);
+          await world.event("recovered", pullId(41));
+          await world.event("released", pullId(41));
+          expect(world.cutsLeft()).toEqual([]);
+          expect(world.attempts(pullId(41))).toEqual(["completed"]);
+          expect(tracker.filed()).toEqual([FILED]);
+          expect(tracker.issue(12)).toEqual({
+            state: "closed",
+            comments: ["Merged for #12."],
+          });
+          expect(tracker.writes).toBe(3);
+          expect(
+            world
+              .effects(pullId(41))
+              .filter((effect) => effect.endsWith("confirmed-applied")),
+          ).toEqual(Array(3).fill("1 tracker.write confirmed-applied"));
+          expect(world.locks(pullId(41))).toEqual([]);
+        });
+      },
+      "main",
+      {},
+    );
+  },
+  SLOW,
+);
+
 test.skipIf(isSkipped)(
   "an upgrade writes a follow-up that waited for approval once, and a reopened issue stays open",
   async () => {
@@ -516,11 +564,8 @@ test.skipIf(isSkipped)(
         expect(followupApproval).toBe(true);
         writeFileSync(file, JSON.stringify({ ...settings, approval: true }));
         world.restartUnit();
-        await world.event("released", pullId(41), 2);
-        expect(world.attempts(pullId(41))).toEqual([
-          "released:host-shutdown",
-          "completed",
-        ]);
+        await world.event("released", pullId(41));
+        expect(world.attempts(pullId(41))).toEqual(["completed"]);
         expect(tracker.issue(12)).toEqual({
           state: "closed",
           comments: ["Merged for #12."],

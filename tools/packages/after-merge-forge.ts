@@ -55,6 +55,9 @@ export function openTracker(forge: Forge, repo: string) {
   const state = {
     /** What happens after a comment is there and before the forge says so. */
     afterComment: (() => undefined) as () => Promise<void> | void,
+    /** What happens after an issue is filed, and after one is closed. */
+    afterFiling: (() => undefined) as () => Promise<void> | void,
+    afterClose: (() => undefined) as () => Promise<void> | void,
     /** How many requests wrote something. */
     writes: 0,
     /** What the description of every pull request says. */
@@ -89,15 +92,16 @@ export function openTracker(forge: Forge, repo: string) {
     const given: unknown = await request.json();
     const { title, body } = isRecord(given) ? given : {};
     state.writes += 1;
-    if (!issue)
-      return Response.json(
-        open(200 + issues.length, String(title), String(body)),
-        { status: 201 },
-      );
+    if (!issue) {
+      const filed = open(200 + issues.length, String(title), String(body));
+      await state.afterFiling();
+      return Response.json(filed, { status: 201 });
+    }
     const at = now();
     issue.updated_at = at;
     if (request.method === "PATCH") {
       issue.state = "closed";
+      await state.afterClose();
       return Response.json(issue);
     }
     const comment = {
