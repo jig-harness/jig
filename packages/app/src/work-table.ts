@@ -132,9 +132,11 @@ export function paintWorkTable(
   panel: HTMLElement,
   table: HTMLUListElement,
   preceding: HTMLElement[],
+  steady = false,
 ): void {
   const scroller = document.scrollingElement;
-  const anchor = scroller?.scrollTop ? workAnchor(panel, table) : undefined;
+  const anchor =
+    scroller?.scrollTop || steady ? workAnchor(panel, table) : undefined;
   replaceWithFocus(panel, ...preceding, table);
   if (anchor && scroller) {
     scroller.scrollTop += anchor.next.getBoundingClientRect().top - anchor.top;

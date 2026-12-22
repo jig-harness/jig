@@ -6,7 +6,7 @@ import type {
 import { spreadText } from "../delivered-usage-section.ts";
 import { until, useDocument } from "./dom.ts";
 import { scope } from "./fixtures.ts";
-import { setup } from "./health-case.ts";
+import { minute, setup } from "./health-case.ts";
 
 useDocument();
 
@@ -116,6 +116,44 @@ test("a Hub that does not count delivered changes shows no card", async () => {
   );
   expect(view.healthDeliveries).toHaveBeenCalledTimes(1);
   view.fleet.dispose();
+});
+
+test("Health keeps the reader's place when delivered figures change", async () => {
+  let latest = payload;
+  const view = setup({ healthDeliveries: async () => latest });
+  document.body.append(view.fleet.root);
+  try {
+    const region = () =>
+      view.fleet.root.querySelector<HTMLElement>(".deliveries-scroll");
+    await until(() => !!region()?.querySelector("table"));
+    const scroller = region();
+    if (!scroller) throw new Error("Missing delivered figures");
+    scroller.focus();
+    scroller.scrollLeft = 120;
+    latest = {
+      ...payload,
+      stages: payload.stages.map((figures) =>
+        figures.stage === "all"
+          ? {
+              ...figures,
+              totalTokens: {
+                min: 2_500_000,
+                median: 2_500_000,
+                max: 2_500_000,
+              },
+            }
+          : figures,
+      ),
+    };
+    view.elapse(minute);
+    view.change({});
+    await until(() => view.text().includes("2.5M tokens per delivered change"));
+    expect(region()).toBe(scroller);
+    expect(document.activeElement).toBe(scroller);
+    expect(scroller.scrollLeft).toBe(120);
+  } finally {
+    view.fleet.dispose();
+  }
 });
 
 test("a viewer without Health access is not asked for delivered changes", async () => {

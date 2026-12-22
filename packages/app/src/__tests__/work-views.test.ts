@@ -549,3 +549,174 @@ test("Work drops a pull request that becomes a draft when drafts are excluded", 
     work.dispose();
   }
 });
+
+async function changedOrder() {
+  const fixture = setup(() => ({ items: [first, second] }));
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  await until(() => workTitles(work).length === 2);
+  work.update(
+    fixture.feed([
+      {
+        ...second,
+        updatedAtMs: second.updatedAtMs + 1,
+        evidenceRevision: second.evidenceRevision + 1,
+      },
+    ]),
+    undefined,
+  );
+  return { fixture, work };
+}
+
+test("Work offers to restore the chosen order and keeps rows still until pressed", async () => {
+  const { fixture, work } = await changedOrder();
+  try {
+    expect(workTitles(work)).toEqual([first.title, second.title]);
+    expect(work.root.querySelector(".work-order-note")?.textContent).toContain(
+      "chosen order",
+    );
+    control(work.root, "Sort rows").click();
+    expect(workTitles(work)).toEqual([second.title, first.title]);
+    expect(work.root.querySelector(".work-order-note")).toBeNull();
+    expect(fixture.starts).toHaveLength(1);
+  } finally {
+    work.dispose();
+  }
+});
+
+test("Work restores the chosen order on a safe return", async () => {
+  const { fixture, work } = await changedOrder();
+  try {
+    work.update(
+      { ...fixture.state, phase: "offline", current: false },
+      undefined,
+    );
+    work.restoreOnReturn();
+    expect(workTitles(work)).toEqual([first.title, second.title]);
+    work.update(fixture.state, undefined);
+    expect(workTitles(work)).toEqual([second.title, first.title]);
+    expect(fixture.starts).toHaveLength(1);
+  } finally {
+    work.dispose();
+  }
+});
+
+test("Work waits for a successful page reading before restoring an uncertain order", async () => {
+  const { fixture, work } = await changedOrder();
+  try {
+    spyOn(fixture.viewer, "list").mockRejectedValueOnce(new Error("No reply"));
+    work.update(
+      fixture.feed([{ ...first, workId: "new-work", evidenceRevision: 20 }]),
+      undefined,
+    );
+    await until(
+      () => !!work.root.textContent?.includes("Work results unavailable."),
+    );
+    expect(control(work.root, "Sort rows").disabled).toBe(true);
+    work.restoreOnReturn();
+    expect(workTitles(work)).toEqual([first.title, second.title]);
+  } finally {
+    work.dispose();
+  }
+});
+
+test("Work keeps the display order after a return when the reader is in the list or starts interacting", async () => {
+  for (const reason of ["scrolled", "interacting"]) {
+    const { fixture, work } = await changedOrder();
+    try {
+      const panel = work.root.querySelector<HTMLElement>(".results-panel");
+      if (!panel) throw new Error("Missing results panel");
+      work.update(
+        { ...fixture.state, phase: "offline", current: false },
+        undefined,
+      );
+      work.restoreOnReturn();
+      if (reason === "scrolled") {
+        spyOn(panel, "getBoundingClientRect").mockReturnValue({
+          ...panel.getBoundingClientRect(),
+          top: -70,
+        });
+      } else {
+        work.keepCurrentOrder();
+      }
+      work.update(fixture.state, undefined);
+      expect(workTitles(work)).toEqual([first.title, second.title]);
+      expect(work.root.querySelector(".work-order-note")).not.toBeNull();
+    } finally {
+      work.dispose();
+    }
+  }
+});
+
+test("Work keeps the display order after a return while a row or dialog is open", async () => {
+  for (const open of ["row", "dialog", "filters"]) {
+    const { fixture, work } = await changedOrder();
+    const layer =
+      open === "dialog"
+        ? document.createElement("dialog")
+        : document.createElement("button");
+    if (open === "dialog") layer.setAttribute("open", "");
+    else {
+      layer.className = "filter-toggle";
+      layer.setAttribute("aria-expanded", "true");
+    }
+    if (open !== "row") document.body.append(layer);
+    try {
+      work.update(
+        { ...fixture.state, phase: "offline", current: false },
+        undefined,
+      );
+      work.restoreOnReturn();
+      work.update(fixture.state, open === "row" ? first.workId : undefined);
+      expect(workTitles(work)).toEqual([first.title, second.title]);
+    } finally {
+      layer.remove();
+      work.dispose();
+    }
+  }
+});
+
+test("Work keeps rows in place when the order line appears at the top", async () => {
+  const fixture = setup(() => ({ items: [first, second] }));
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  document.body.append(work.root);
+  const scroller = document.scrollingElement as HTMLElement;
+  let scrollTop = 0;
+  const scroll = spyOn(scroller, "scrollTop", "get").mockImplementation(
+    () => scrollTop,
+  );
+  const setScroll = spyOn(scroller, "scrollTop", "set").mockImplementation(
+    (value: number) => {
+      scrollTop = value;
+    },
+  );
+  const rect = spyOn(
+    HTMLElement.prototype,
+    "getBoundingClientRect",
+  ).mockImplementation(function (this: HTMLElement) {
+    const pushed =
+      !!this.closest(".results-panel")?.querySelector(".work-order-note");
+    const top = (pushed ? 128 : 100) - scrollTop;
+    return { top, bottom: top + 40, left: 0, right: 300 } as DOMRect;
+  });
+  try {
+    await until(() => workTitles(work).length === 2);
+    work.update(
+      fixture.feed([
+        {
+          ...second,
+          updatedAtMs: second.updatedAtMs + 1,
+          evidenceRevision: second.evidenceRevision + 1,
+        },
+      ]),
+      undefined,
+    );
+    expect(work.root.querySelector(".work-order-note")).not.toBeNull();
+    expect(scrollTop).toBe(28);
+  } finally {
+    rect.mockRestore();
+    scroll.mockRestore();
+    setScroll.mockRestore();
+    work.root.remove();
+    work.dispose();
+  }
+});
