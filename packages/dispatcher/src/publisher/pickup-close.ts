@@ -11,6 +11,28 @@ import { githubTracker } from "./tracker.ts";
 const CLOSING_LINK =
   /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(\s*:\s*|\s+)((?:https?:\/\/[^\s/]+\/[\w.-]+\/[\w.-]+\/issues\/\d+)|(?:[\w.-]+\/[\w.-]+)?#\d+)/gi;
 
+export interface IssueRef {
+  /** `owner/name` in lower case. */
+  readonly repo: string;
+  readonly number: number;
+}
+
+/** The issues that a text closes once it lands on the default branch of `repo`
+ * at the forge `origin`. */
+export const closingRefs = (
+  text: string,
+  repo: string,
+  origin: string,
+): IssueRef[] =>
+  [...text.matchAll(CLOSING_LINK)].flatMap(([, , named = ""]) => {
+    const path = named.toLowerCase().startsWith(`${origin}/`.toLowerCase())
+      ? named.slice(origin.length + 1).replace("/issues/", "#")
+      : named;
+    if (path.includes("://")) return [];
+    const [place, number] = path.split("#");
+    return [{ repo: (place || repo).toLowerCase(), number: Number(number) }];
+  });
+
 /** Replace GitHub closing keywords for the issue this pickup is delivering. */
 async function pickupBody(
   body: string,

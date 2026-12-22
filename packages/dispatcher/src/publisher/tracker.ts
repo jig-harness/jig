@@ -35,7 +35,7 @@ const CLOSED = "closed";
 /** GitHub compares label names in any case. */
 const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-const labelsOf = ({ labels }: Json): string[] =>
+export const labelsOf = ({ labels }: Json): string[] =>
   Array.isArray(labels)
     ? labels.flatMap((label) => {
         const name = typeof label === "string" ? label : object(label).name;
@@ -158,6 +158,10 @@ export function githubTracker(
       isClosed,
       labels,
       body: typeof shown.body === "string" ? shown.body : "",
+      // GitHub shows an empty description as null.
+      ...(typeof shown.body === "string" || shown.body === null
+        ? {}
+        : { bodyIncomplete: true }),
       ...(targetState === undefined || targetState === CLOSED
         ? {}
         : {

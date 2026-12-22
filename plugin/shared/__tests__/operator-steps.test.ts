@@ -62,6 +62,8 @@ describe("closingAnswer", () => {
     expect(await closingAnswer(plain, "ops")).toEqual({ closes: true });
     expect(await closingAnswer(owing, "ops")).toMatchObject({ closes: false });
     expect(owedStep(owing, "manual-ops")).toBeUndefined();
+    const unread = { labels: [], body: "", bodyIncomplete: true };
+    expect(owedStep(unread, "ops")?.why).toContain("its description");
   });
 
   test("only a complete answer of the ops check closes", async () => {

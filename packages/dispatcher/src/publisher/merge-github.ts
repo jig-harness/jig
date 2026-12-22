@@ -7,6 +7,8 @@ import type {
   PublisherMergeReply,
   PublisherMergeRequest,
 } from "@jig/protocol/contract";
+import { type Answer, type Json, nodes, record } from "./merge-answers.ts";
+import { closingWait } from "./merge-closes.ts";
 
 export type Target = Extract<
   PublisherMergeReply["payload"],
@@ -16,16 +18,14 @@ type Settlement = Extract<
   PublisherMergeRequest["payload"],
   { step: "settle" }
 >["outcome"];
-type Json = Record<string, unknown>;
-interface Answer {
-  readonly status: number;
-  readonly body: unknown;
-}
 interface Github {
   readonly api: string;
   /** The token of a repository's owner. Each request about a target sends the
    * one for the target's own repository. */
   readonly token: (repo: string) => string;
+  /** Reads the issues that a merge closes, which the merge App may not. The
+   * publisher's own token when `identity` is `publisher`. */
+  readonly issueToken?: (repo: string) => string;
   readonly identity: "app" | "publisher";
   readonly fetch?: typeof fetch;
   /** Methods already sent in this publisher process, preserved across ticks. */
@@ -74,7 +74,9 @@ type MergeWaitCode =
   | "method-unreadable"
   | "methods-unknown"
   | "method-not-allowed"
-  | "no-method";
+  | "no-method"
+  | "issue-unread"
+  | "operator-steps";
 
 const waiting = (code: MergeWaitCode, reason?: string): Inspection => ({
   kind: "waiting",
@@ -82,10 +84,6 @@ const waiting = (code: MergeWaitCode, reason?: string): Inspection => ({
   ...(reason === undefined ? {} : { reason }),
 });
 
-const record = (value: unknown): Json =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Json)
-    : {};
 const sha = (value: unknown): value is string =>
   typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 const branchPath = (name: string) =>
@@ -148,14 +146,6 @@ function githubRequest(options: Github, repo: string) {
       return { status: 0, body: undefined };
     }
   };
-}
-
-function nodes(value: unknown): readonly unknown[] | undefined {
-  const connection = record(value);
-  return record(connection.pageInfo).hasNextPage === false &&
-    Array.isArray(connection.nodes)
-    ? connection.nodes
-    : undefined;
 }
 
 const mergeStateAllowed = (state: unknown, identity: Github["identity"]) =>
@@ -278,6 +268,14 @@ function configuredMethod(
   )
     return { ok: false };
   return methodFromYaml(blob.text);
+}
+
+/** The text of that file in a comparison that is ready, undefined without one. */
+function policyText(body: unknown): string | undefined {
+  const { pullRequest } = record(record(record(body).data).repository);
+  const { file } = record(record(record(pullRequest).baseRef).target);
+  const { text } = record(record(file).object);
+  return typeof text === "string" ? text : undefined;
 }
 
 const METHOD =
@@ -631,9 +629,26 @@ export function mergeGithub(options: Github) {
         },
         signal,
       );
-      return answer.status === 200
-        ? readyInspection(answer.body, target, options.identity, ruleset)
-        : waiting("github-unread");
+      if (answer.status !== 200) return waiting("github-unread");
+      const read = readyInspection(
+        answer.body,
+        target,
+        options.identity,
+        ruleset,
+      );
+      if (read.kind !== "ready") return read;
+      const held = await closingWait(
+        githubRequest(
+          { ...options, token: options.issueToken ?? options.token },
+          target.repo,
+        ),
+        { api: options.api, graphql },
+        target,
+        read,
+        policyText(answer.body),
+        signal,
+      );
+      return held ? waiting(held.code, held.reason) : read;
     },
 
     async send(

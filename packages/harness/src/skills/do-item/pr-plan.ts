@@ -802,6 +802,7 @@ interface IssueJson {
   labels: string[];
   body: string;
   labelsIncomplete: boolean;
+  bodyIncomplete: boolean;
   /** `null` when the JSON has no title. */
   title: string | null;
   /** The issue's key as the JSON carries it; `null` when it has none. */
@@ -827,12 +828,11 @@ function readIssueJson(
   }
   const labels = issueLabelsOf(data, file, issue, labelsRequired);
   const title = isRecord(data) ? data.title : undefined;
+  const body = isRecord(data) ? data.description : undefined;
   return {
     labels,
-    body:
-      isRecord(data) && typeof data.description === "string"
-        ? data.description
-        : "",
+    body: typeof body === "string" ? body : "",
+    bodyIncomplete: typeof body !== "string",
     labelsIncomplete: isRecord(data) && !Array.isArray(data.labels),
     title: typeof title === "string" && title.trim() !== "" ? title : null,
     identifier:

@@ -22,4 +22,10 @@ release: minor
   the state to move it to. The hosted publisher and standalone `do-item`
   pull-request planner use a GitHub issue reference when an automatic close
   would skip an owed step or a configured post-merge check. The standalone
-  planner also uses a reference when it has no issue facts.
+  planner also uses a reference when it has no issue facts or when the
+  issue's description is missing from them. A merge from the dashboard into
+  the default branch waits while it would close an issue that may still owe a
+  step, also for a pull request opened earlier, and the Merge page says what to
+  change. The host reads those issues with its publisher token, so give that
+  token read access to issues before you update a host that sends merges:
+  without it, these merges wait.

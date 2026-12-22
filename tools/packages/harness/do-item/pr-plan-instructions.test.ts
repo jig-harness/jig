@@ -178,6 +178,10 @@ describe("do-item pr-plan base-commit templates and pull_requests.instructions",
       description: "## Operator checklist\n\n- [x] Verify rollout",
       link: "Closes #12",
     },
+    { labels: [], description: "", link: "Closes #12" },
+    { labels: [], description: undefined, link: "Refs #12" },
+    { labels: [], description: null, link: "Refs #12" },
+    { labels: [], description: ["- [ ] Verify"], link: "Refs #12" },
   ])(
     "applies the operator-step close rule to the issue snapshot ($link)",
     ({ labels, description, link }) => {

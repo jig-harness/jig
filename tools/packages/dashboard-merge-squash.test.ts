@@ -35,6 +35,7 @@ import {
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import {
   BASE,
+  CLOSES_NOTHING,
   configuredPublisher,
   firstControl,
   HEAD,
@@ -45,10 +46,6 @@ import { keepPull, openWork, PULL } from "./hub-work-fixture.ts";
 
 const SQUASH_SHA = "c".repeat(40);
 const OTHER_BASE = "d".repeat(40);
-const EMPTY = {
-  nodes: [],
-  pageInfo: { hasNextPage: false, endCursor: null },
-};
 const ORIGIN = "https://forge.example.test";
 
 const policyBlob = (text: string) => ({
@@ -92,8 +89,7 @@ function makePull(
     isDraft: false,
     mergeable: "MERGEABLE",
     mergeStateStatus: "CLEAN",
-    labels: EMPTY,
-    reviewThreads: { ...EMPTY, totalCount: 0 },
+    ...CLOSES_NOTHING,
     baseRef: { target },
     headRef: { target: { oid: HEAD, statusCheckRollup: null } },
   };

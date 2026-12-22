@@ -1237,6 +1237,20 @@ and what a person can do. The reason stays until the merge goes on. The Hub,
 the page and the dispatchers can be updated in any order: until all have it,
 the page says In line.
 
+GitHub closes an issue together with the merge, before a follow-up can read
+what it still owes. So before a merge into the default branch, and again just
+before the write, the publisher reads every open issue that the merge would
+close: those linked to the pull request, and those that a closing keyword
+names in a commit message that lands. The merge waits with `operator-steps`
+when such an issue has the manual-operations label or an unticked operator
+checklist, when `plan_epic.ops_check_command` is configured, or when the base
+branch's configuration can't be read. Replace the closing link with `Refs` to
+let the merge go on and leave the issue open.
+
+The merge App needs no access to issues for this. The publisher's own token
+reads them, so it needs read access to issues on a host that sends merges.
+Without it the merge waits with `issue-unread`.
+
 Each press stays valid until its turn. When an earlier merge moves the base
 branch, a waiting press is pinned to the new base and judged again there: its
 head unchanged, checks green, review current and no hold. Until then it is not
@@ -1783,6 +1797,8 @@ explanation effects.
 GitHub honors closing keywords in pull request descriptions when the pull
 request targets the default branch. The follow-up leaves already closed
 issues as it finds them, so use `Refs` for an issue that still owes a step.
+A merge from the dashboard waits while it would close such an issue
+([dashboard merges](#send-dashboard-merges-from-this-host)).
 
 The agent has read text of strangers. So in what it writes, a mention notifies
 nobody, only links and references into the repository itself work, and hidden

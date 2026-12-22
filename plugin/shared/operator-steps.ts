@@ -47,6 +47,8 @@ export interface MergedIssue {
   readonly labels: readonly string[];
   readonly body: string;
   readonly labelsIncomplete?: boolean;
+  /** The description could not be read, which is not an empty one. */
+  readonly bodyIncomplete?: boolean;
 }
 
 /** Why an issue may not close, and the steps its checklist still lists. */
@@ -81,12 +83,14 @@ export function untickedSteps(body: string): string[] {
 
 /** The step that the issue itself says is owed, if it says so. */
 export function owedStep(
-  { labels, body, labelsIncomplete }: MergedIssue,
+  { labels, body, labelsIncomplete, bodyIncomplete }: MergedIssue,
   manualOpsLabel: string,
 ): OwedStep | undefined {
   const steps = untickedSteps(body);
   if (labelsIncomplete)
     return { why: "the tracker did not show all its labels", steps };
+  if (bodyIncomplete)
+    return { why: "the tracker did not show its description", steps };
   const want = manualOpsLabel.trim().toLowerCase();
   if (labels.some((label) => label.trim().toLowerCase() === want))
     return {
