@@ -22,8 +22,8 @@
 //
 // Removes the variables a drive or one of its passes carries from every test
 // process: the drive's `DRIVE_PR_*` family, the pass's `JIG_DRIVE_PASS_*`
-// family and the launch, turn-budget and outbound-caller variables, and the
-// pass's command shims from `PATH`. A test that needs one sets it itself.
+// family and the launch, turn-budget and outbound-caller variables. A test
+// that needs one sets it itself. Inherited command shims stay on `PATH`.
 // scripts/test.ts also scrubs before launching Bun: Bun's implicit child
 // environment retains startup values.
 // Removes the repository-routing variables a git hook may export from the

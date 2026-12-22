@@ -7,7 +7,7 @@
     "build": "bun --bun astro build && bun scripts/markdown-twins.ts && bun scripts/check-links.ts",
     "check": "bun --bun astro check",
     "preview": "bun --bun astro preview",
-    "jig-still": "bun scripts/jig-still.ts",
+    "jig-still": "bun ../scripts/jig-still.ts",
     "deploy": "bun run build && bunx --bun wrangler deploy"
   },
   "dependencies": {

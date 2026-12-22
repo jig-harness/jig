@@ -136,38 +136,33 @@ test("every entry of the shared pass list has a real key the tests seed", () => 
   ).toEqual([]);
 });
 
-test("the pass's shim directory leaves the search path, and nothing else does", () => {
+test("pass sanitization keeps the command search path intact", () => {
   const shims = join(tmpdir(), "jig-pass-guard-probe");
-  const path = [`${shims}/`, "/a", "", `${shims}-other`, shims, "/b"];
+  const path = [shims, "/a", "", `${shims}-other`, "/b"].join(delimiter);
   const env: Record<string, string | undefined> = {
-    PATH: path.join(delimiter),
+    PATH: path,
     JIG_DRIVE_PASS_SHIM_DIR: shims,
   };
-  const clean = { PATH: ["/a", "", `${shims}-other`, "/b"].join(delimiter) };
-  expect(withoutPassEnv(env)).toEqual(clean);
+  expect(withoutPassEnv(env)).toEqual({ PATH: path });
   expect(env.JIG_DRIVE_PASS_SHIM_DIR).toBe(shims);
   deletePassEnv(env);
-  expect(env).toEqual(clean);
-  const unmarked = { PATH: path.join(delimiter), JIG_DRIVE_PASS_SHIM_DIR: "" };
-  expect(withoutPassEnv(unmarked)).toEqual({ PATH: path.join(delimiter) });
+  expect(env).toEqual({ PATH: path });
 });
 
-/** A scratch test that fails on any carried pass key or a shimmed `git`, and
- * the environment of a pass to run it under. */
+/** A scratch test that checks pass keys and inherited command routing. */
 function passProbe(scratch: string) {
   const shims = join(scratch, "shims");
   mkdirSync(shims);
-  writeFileSync(join(shims, "git"), "#!/bin/sh\necho pass shim\n", {
-    mode: 0o755,
-  });
+  const shim = join(shims, process.platform === "win32" ? "git.exe" : "git");
+  writeFileSync(shim, "", { mode: 0o755 });
   const childProbe = join(scratch, "pass-env-child.ts");
   writeFileSync(
     childProbe,
     `const names = ${JSON.stringify(CARRIED_PASS_KEYS)};
-const git = Bun.spawnSync(["git", "--version"], { env: { ...process.env } });
+const git = Bun.which("git");
 console.log(JSON.stringify({
   leaked: Object.keys(process.env).filter((key) => names.includes(key.toUpperCase())),
-  git: git.stdout.toString().split(" ").slice(0, 2).join(" "),
+  git,
 }));
 `,
   );
@@ -178,13 +173,13 @@ console.log(JSON.stringify({
       import { expect, test } from "bun:test";
       import { expectSpawnExit } from ${JSON.stringify(join(import.meta.dir, "test-helpers/expect-spawn-exit.ts"))};
       const names = ${JSON.stringify(CARRIED_PASS_KEYS)};
-      test("nothing of the drive or pass reaches the test process", () => {
+      test("pass variables are gone and git still resolves to the shim", () => {
         expect(Object.keys(process.env).filter((key) => names.includes(key.toUpperCase()))).toEqual([]);
         const result = Bun.spawnSync(
           [process.execPath, ${JSON.stringify(childProbe)}],
           process.env.PROBE_EXPLICIT_ENV === "1" ? { env: { ...process.env } } : {});
         expectSpawnExit(result, 0);
-        expect(JSON.parse(result.stdout.toString())).toEqual({ leaked: [], git: "git version" });
+        expect(JSON.parse(result.stdout.toString())).toEqual({ leaked: [], git: ${JSON.stringify(shim)} });
       });
     `,
   );
@@ -202,18 +197,18 @@ console.log(JSON.stringify({
   return { fixture, env };
 }
 
-test("the runner and preload isolate what a drive or pass carries", () => {
-  const scratch = mkdtempSync(join(tmpdir(), "jig-preload-pass-"));
-  try {
-    const { fixture, env } = passProbe(scratch);
-    for (const mixedCase of [false, true]) {
-      // The preload cleans JavaScript's environment. Bun's implicit spawn
-      // environment retains startup values, so the runner also starts the
-      // test process with an explicitly clean environment.
-      for (const runner of [false, true]) {
-        const command = runner
-          ? [process.execPath, join(import.meta.dir, "../scripts/test.ts")]
-          : [process.execPath, "test"];
+// A bare test uses an explicit child environment because Bun retains startup
+// values for implicit spawns. The runner can also sanitize that startup state.
+test.each([false, true])(
+  "the pass probe isolates variables and preserves routing (runner: %s)",
+  (runner) => {
+    const scratch = mkdtempSync(join(tmpdir(), "jig-preload-pass-"));
+    try {
+      const { fixture, env } = passProbe(scratch);
+      const command = runner
+        ? [process.execPath, join(import.meta.dir, "../scripts/test.ts")]
+        : [process.execPath, "test"];
+      for (const mixedCase of [false, true]) {
         const result = Bun.spawnSync(
           [
             ...command,
@@ -233,11 +228,12 @@ test("the runner and preload isolate what a drive or pass carries", () => {
           mixedCase ? "mixed-case pass variables" : "pass variables",
         );
       }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
     }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-}, 130_000);
+  },
+  65_000,
+);
 
 test("every directory whose bunfig.toml scopes ad hoc tests isolates them too", () => {
   const root = join(import.meta.dir, "..");

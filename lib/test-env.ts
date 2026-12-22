@@ -1,5 +1,3 @@
-import { delimiter, resolve } from "node:path";
-
 // Windows spells the search path variable `Path`, and Bun's `process.env` keeps
 // that spelling when it is spread into an object. A test that builds a child's
 // environment as `{ ...process.env, PATH: stubDir + delimiter + ... }` then
@@ -64,33 +62,8 @@ function isPassEnv(name: string): boolean {
   );
 }
 
-/**
- * Take the pass's shim directory off the search path. A pass puts wrappers of
- * `git` and the forge commands there, and they refuse whatever the pass may
- * not do even when no pass variable is set.
- */
-function dropPassShims(env: Record<string, string | undefined>): void {
-  const keys = Object.keys(env);
-  const marker = keys.find(
-    (name) => name.toUpperCase() === "JIG_DRIVE_PASS_SHIM_DIR",
-  );
-  const shimDir = marker === undefined ? undefined : env[marker];
-  if (!shimDir) return;
-  const shims = resolve(shimDir);
-  for (const key of keys)
-    if (key.toUpperCase() === "PATH")
-      env[key] = env[key]
-        ?.split(delimiter)
-        .filter((entry) => entry === "" || resolve(entry) !== shims)
-        .join(delimiter);
-}
-
-/**
- * Remove from `env`, in place, the variables a drive or pass carries and the
- * search path entry of the pass's command shims.
- */
+/** Remove drive and pass variables while preserving command routing. */
 export function deletePassEnv(env: Record<string, string | undefined>): void {
-  dropPassShims(env);
   for (const name of Object.keys(env)) if (isPassEnv(name)) delete env[name];
 }
 

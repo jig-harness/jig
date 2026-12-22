@@ -1,6 +1,6 @@
 /**
  * Draws the still that stands in for the home page's jig model
- * (public/plates/jig-still.webp): the model's own first frame, captured
+ * (website/public/plates/jig-still.webp): the model's own first frame, captured
  * from a running site, so the still and the model's first frame are one
  * picture and the model takes over unseen.
  *
@@ -21,7 +21,7 @@ import { chromium } from "playwright-core";
 
 const url = process.argv[2] ?? "http://127.0.0.1:4321/";
 const out = fileURLToPath(
-  new URL("../public/plates/jig-still.webp", import.meta.url),
+  new URL("../website/public/plates/jig-still.webp", import.meta.url),
 );
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -40,8 +40,8 @@ try {
       header, .hero > :not(.hero-plate) { visibility: hidden !important; }`,
   });
   // The model re-reads its colors when the theme attribute changes.
-  await page.evaluate(() => {
-    document.documentElement.dataset.theme = "light";
+  await page.locator("html").evaluate((root) => {
+    root.dataset.theme = "light";
   });
   await page.waitForTimeout(400);
   const canvas = host.locator("canvas");
@@ -51,7 +51,7 @@ try {
     await canvas.screenshot({ path: png, omitBackground: false });
     // Black ink on white to a mask: the darkness becomes the alpha.
     const mask = join(dir, "mask.png");
-    const steps = [
+    const steps: [string, ...string[]][] = [
       [
         "magick",
         png,

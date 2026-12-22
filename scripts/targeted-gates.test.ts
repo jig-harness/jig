@@ -124,14 +124,15 @@ describe("the session condition", () => {
     expect(Object.keys(env).sort()).toEqual(["LOCK_RUN_COST", "PATH"]);
   });
 
-  test("removes what a drive's pass carries, its command shims included", () => {
+  test("removes pass variables while preserving command routing", () => {
     const shims = join(tmpdir(), "jig-pass-guard-probe");
+    const path = [shims, "/bin"].join(delimiter);
     const env = dispatchTestEnv({
       ...Object.fromEntries(CARRIED_PASS_KEYS.map((name) => [name, "1"])),
       JIG_DRIVE_PASS_SHIM_DIR: shims,
-      PATH: [shims, "/bin"].join(delimiter),
+      PATH: path,
     });
-    expect(env).toEqual({ LOCK_RUN_COST: "1", PATH: "/bin" });
+    expect(env).toEqual({ LOCK_RUN_COST: "1", PATH: path });
   });
 });
 

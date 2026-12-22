@@ -617,10 +617,11 @@ reported. The website's tests join only where `website/` has its dependencies
 installed. These tests run through the suite's runner with bounded parallelism
 (up to four workers on POSIX, one on Windows, never more than the selected
 files), holding a share of the shared `heavy` lock sized to those workers
-(`LOCK_RUN_COST`), and without the variables and command shims a drive or pass
-carries (`withoutPassEnv` in `lib/test-env.ts`). When
-full suites hold the lock, the targeted run waits for a share, naming the holder; a wait that
-outlasts `LOCK_TIMEOUT` (an hour by default) exits 3, and the gates report
+(`LOCK_RUN_COST`), and without the variables a drive or pass carries
+(`withoutPassEnv` in `lib/test-env.ts`). The pass's command shims stay on
+`PATH`. When full suites hold the lock, the targeted run waits for a share
+and names the holder. A wait that outlasts `LOCK_TIMEOUT` (an hour by
+default) exits 3, and the gates report
 the stage as not passed (exit 2) rather than a failure of the change. The
 gates runner also bounds every command stage at `JIG_COMMAND_TIMEOUT_SEC`
 (30 minutes by default), so with default settings that shorter deadline stops

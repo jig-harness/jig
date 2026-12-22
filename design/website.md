@@ -339,7 +339,7 @@ existing plates and model. They remain relevant to its maintenance.
   follows the theme like a plate; the first stretch of scrolling
   (`--seq-len`, from the top of the document) scrubs its `close` clip, and
   a fine pointer swivels it a few degrees. The still `jig-still` plate, the
-  model's own first frame captured by `website/scripts/jig-still.ts`,
+  model's own first frame captured by `scripts/jig-still.ts`,
   stands in its place until the first frame is drawn, so the model takes
   over unseen, and stays under reduced motion, without WebGL or JavaScript,
   and in a window narrower than 1000 pixels, where the script does not
@@ -409,7 +409,7 @@ subjects:
 
 | Plate | Where | Subject |
 |-------|-------|---------|
-| `jig-still` | the home page's hero, the still in the model's place, 9:10 | not drawn by the image model: the jig model's own first frame, captured from the running site by `website/scripts/jig-still.ts` (`bun run jig-still <url>` in `website/`, after any change to the model, its camera or its engraving) and converted as a plate |
+| `jig-still` | the home page's hero, the still in the model's place, 9:10 | not drawn by the image model: the jig model's own first frame, captured from the running site by `scripts/jig-still.ts` (`bun run jig-still <url>` in `website/` with the root dependencies installed, after any change to the model, its camera or its engraving) and converted as a plate |
 | `hall` | the factory page's intro, 16:9 | a side-elevation cross-section of a small industrial hall: seven identical workbenches on a mezzanine, the mezzanine on a lattice of scaffolding, a foundation slab with pipes below |
 | `map` | the Context job, 1:1 | a surveyor's map unrolled on a table, held flat by two brass weights, a compass rose on the map and a folding ruler beside it |
 | `gauge` | the Verification job, 16:9 | a pair of steel vernier calipers measuring a small machined part, next to a cylindrical go/no-go plug gauge standing upright |
