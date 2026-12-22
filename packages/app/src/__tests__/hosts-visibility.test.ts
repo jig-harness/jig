@@ -162,6 +162,7 @@ describe("hosts-4 view visibility for users and administrators", () => {
     expect(sentHeaders?.get("x-jig-work-run-facts")).toBe("1");
     expect(sentHeaders?.get("x-jig-work-rounds")).toBe("1");
     expect(sentHeaders?.get("x-jig-merge-wait-reason")).toBe("1");
+    expect(sentHeaders?.get("x-jig-round-reads")).toBe("1");
   });
 
   test("Work list shows host below columns for admin and hides host and filter for user", async () => {

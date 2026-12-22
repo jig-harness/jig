@@ -17,6 +17,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import { canonicalJson } from "./records.ts";
+import { foldReviewRead } from "./measurement/review.ts";
 import { commitOf } from "./source-checks.ts";
 import {
   appendEvent,
@@ -356,6 +357,7 @@ function commitRead(
     links,
   );
   recordPullReadiness(tx, input, now);
+  foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);
   addInvalidation(tx, partition, target, delta);
 }
