@@ -273,8 +273,9 @@ the home filesystem below it collects instead of only reporting, and a
 machine sets the threshold to `0` for weekday-only collection. Nothing in
 this design sweeps on every run of anything. A dispatched process checkout's
 loose ignored working files under `.context/` are set aside by the
-`process-context` rule, while `.context/unfiled/`, `.context/facet-move/`
-and `.context/scout-findings.md` keep the checkout
+`process-context` rule, while `.context/unfiled/`, `.context/facet-move/`,
+`.context/scout-findings.md`, `.context/decide/`, `.context/explain/`,
+`.context/intent-chain/` and `.context/red-team/` keep the checkout
 ([the collector's ignored content
 rules](../packages/harness/src/gc/README.md#ignored-content)).
 
