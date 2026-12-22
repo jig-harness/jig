@@ -338,7 +338,7 @@ export class ViewerProtocol {
       "x-jig-merge-wait-reason": "1",
       [ROUND_READS_HEADER]: "1",
       [OPEN_COMMENTS_HEADER]: "1",
-      "x-jig-partial-host-metrics": "1",
+      "x-jig-partial-machine-metrics": "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });

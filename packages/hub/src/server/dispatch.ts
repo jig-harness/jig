@@ -444,7 +444,7 @@ async function authenticateRequest(
     workAttemptContact: headers.get("x-jig-work-attempt-contact") === "1",
     roundReads: headers.get(ROUND_READS_HEADER) === "1",
     reviewOpenComments: headers.get(OPEN_COMMENTS_HEADER) === "1",
-    partialHostMetrics: headers.get("x-jig-partial-host-metrics") === "1",
+    partialHostMetrics: headers.get("x-jig-partial-machine-metrics") === "1",
     workRounds: headers.get("x-jig-work-rounds") === "1",
     inboxReplaced: headers.get("x-jig-inbox-replaced") === "1",
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
