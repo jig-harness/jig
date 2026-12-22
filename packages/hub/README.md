@@ -501,8 +501,9 @@ organization, the team and its binding to the mapped repository, and Linear's
 own answer whether the issue may start. It refuses with Work's codes, such as
 `not-found` for a team that maps to no repository here, `effect-forbidden` for
 an issue in Triage, `exclusivity-held` for one already offered, started or
-assigned, and `attempt-closed` for one that is done. Like Work, it then adds
-the pickup label and prints whether Linear confirmed it.
+assigned, `attempt-closed` for one that is done, and `dependency-unavailable`
+when no host can take the work. On success it tries to add the configured
+pickup label and prints whether Linear confirmed it.
 
 `host.feed` returns the host's open offers after the position in its cursor,
 oldest first, and waits up to 30 seconds for one. An offer keeps its position

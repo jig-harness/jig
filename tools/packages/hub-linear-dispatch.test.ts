@@ -287,6 +287,7 @@ test.each([true, false])(
     state.boundRepo = OTHER_REPO.repositoryId;
     expect((await env.dispatchRequest(payload)).status).toBe(404);
     state.boundRepo = String(REPO_ID);
+    const dispatch = command(env);
     for (const [type, facts, code] of [
       ["started", {}, "exclusivity-held"],
       [
@@ -308,6 +309,7 @@ test.each([true, false])(
         expectedEvidenceRevision,
       });
       expect([type, await codeOf(answer)]).toEqual([type, code]);
+      expect(await refusalOf(dispatch({ key: "ENG-42" })), type).toBe(code);
     }
     payload.expectedEvidenceRevision = await seed("backlog");
     // Linear knows more than the Hub until its webhook arrives.
@@ -323,6 +325,10 @@ test.each([true, false])(
         now,
         code,
       ]);
+      expect(
+        await refusalOf(dispatch({ key: "ENG-42" })),
+        JSON.stringify(now),
+      ).toBe(code);
       Object.assign(state, { type: "backlog", assignee: null });
     }
     state.linearAnswers = false;
@@ -594,6 +600,43 @@ test("the dispatch command shares its deadline across both Linear binding checks
   expect(repository?.[1]).toBeInstanceOf(AbortSignal);
   expect(tracker?.[0]).toBe("tracker");
   expect(tracker?.[1]).toBe(repository?.[1]);
+});
+
+test.each(["dependency-unavailable", "recovery-paused", "quarantine-active"])(
+  "the dispatch command refuses %s as Work does",
+  async (code) => {
+    const { env, workId, seed } = await openLinearDispatch(true, {
+      joinHost: code === "recovery-paused",
+      quarantine: code === "quarantine-active",
+    });
+    await using _env = env;
+    const expectedEvidenceRevision = await seed("backlog");
+    if (code === "recovery-paused")
+      Object.assign(env.hub.hub, { ready: async () => false });
+    expect(
+      await codeOf(
+        await env.dispatchRequest({ workId, expectedEvidenceRevision }),
+      ),
+    ).toBe(code);
+    expect(await refusalOf(command(env)({ key: "ENG-42" }))).toBe(code);
+  },
+);
+
+test("the dispatch command refuses an offer if its deadline passes before storage admits it", async () => {
+  const { env, state, seed } = await openLinearDispatch();
+  await using _env = env;
+  await seed("backlog");
+  const offerWork = env.storage.offerWork;
+  Object.assign(env.hub.hub, {
+    offerWork(terms: Parameters<typeof offerWork>[0], signal?: AbortSignal) {
+      return offerWork(terms, signal && AbortSignal.abort());
+    },
+  });
+  expect(await refusalOf(command(env)({ key: "ENG-42" }))).toBe(
+    "deadline-passed",
+  );
+  expect((await env.feed.poll(null)).events).toEqual([]);
+  expect(state.labelWrites).toBe(0);
 });
 
 test("the dispatch command refuses a Linear key that changed on refresh", async () => {

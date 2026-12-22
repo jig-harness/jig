@@ -10,6 +10,7 @@ import {
   REGISTRY_REQUIRED,
   UNCONFIRMED,
 } from "../intake/index.ts";
+import { RequestRefusal } from "../server/refusal.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import {
   type OfferedWork,
@@ -17,6 +18,7 @@ import {
   type RepoHoldLabels,
   trackerPartition,
 } from "../storage/index.ts";
+import { checkAuthority } from "../viewer/recovery-authority.ts";
 import { RefusedCommand } from "./administration-input.ts";
 import { hostChoice, type NoHost, offerToHost } from "./host-choice.ts";
 import {
@@ -319,6 +321,8 @@ export function createDispatch(options: DispatchOptions) {
 
   /** A Linear issue goes through the checks that Work makes. */
   async function offerLinear(key: string) {
+    const signal = AbortSignal.timeout(READ_MS);
+    await checkAuthority(storage, signal);
     const source = options.source;
     const linear = source?.linear;
     const items = linear
@@ -342,11 +346,17 @@ export function createDispatch(options: DispatchOptions) {
       );
     const { repository, number, issue, label } = target;
     const repo = repoName(repository);
-    const signal = AbortSignal.timeout(READ_MS);
+    if (storage.quarantine().active)
+      throw new RequestRefusal("quarantine-active");
     await boundTarget(source, target, signal);
     const free = storage.offerObstacle(issue.work);
     if (!free.ok) throw mapDispatchRefusal(free.code);
-    const host = chosenHost(storage, repo, clock.wallMs(), issue.work.workId);
+    const { host } = hostChoice(storage, clock.wallMs()).pick(
+      repo,
+      undefined,
+      issue.work.workId,
+    );
+    if (!host) throw new RequestRefusal("dependency-unavailable");
     await ensureFresh(storage, source, issue.source, signal);
     const { partition, target: item } = issue.source;
     if (storage.sourceItem(partition, item)?.issueKey !== key)
@@ -369,7 +379,7 @@ export function createDispatch(options: DispatchOptions) {
       );
     const { baseBranch, baseSha } = base;
     const offerId = random(16).toString("hex");
-    const offered = await storage.offerWork({
+    const terms = {
       ...pickupTerms(issue, host, {
         offerId,
         watermark,
@@ -378,9 +388,10 @@ export function createDispatch(options: DispatchOptions) {
         baseBranch,
         baseSha,
       }),
-      checkTrackerQueue: true,
+      checkTrackerQueue: true as const,
       ...(label ? { addedLabel: label } : {}),
-    });
+    };
+    const offered = await storage.offerWork(terms, signal);
     if (!offered.ok) throw mapDispatchRefusal(offered.code);
     return {
       workId: issue.work.workId,
