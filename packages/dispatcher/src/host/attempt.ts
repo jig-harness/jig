@@ -15,7 +15,7 @@ import {
   executionDetails,
   type FinishPorts,
   finishExecution,
-  keepAnswer,
+  workerEnd,
   questionsOf,
   type UndoClaim,
 } from "./finished.ts";
@@ -251,6 +251,7 @@ export function hostAttempts(
   ) => boolean = () => true,
 ) {
   const { config, hub, slots, clock, log } = ports;
+  const end = workerEnd(ports, runners);
   const { refuse, unfit, unroutable, unavailableRunner } = offerRefusals(
     ports,
     seats,
@@ -691,6 +692,8 @@ export function hostAttempts(
         async () => {
           // The ledger may have been busy with another attempt meanwhile.
           if (signal.aborted) return notLaunched("The attempt ended first");
+          if (!runners.start(seat.runner(), leaseId))
+            return notLaunched("The account is waiting for its trial");
           slot.write(launchedHeld(offer, grant, claim));
           let group: Group | undefined;
           try {
@@ -871,10 +874,7 @@ export function hostAttempts(
       mismatch || signal.aborted
         ? { kind: "ended" }
         : await answerOrHalt(session, order, refresh, halt, clock.now);
-    const saved = runners.savedRefusal(runner);
-    keepAnswer(ports, slot, { offer, grant }, answer, assignment.claim, saved);
-    runners.learn(runner, answer);
-    const exitCode = await session.end();
+    const exitCode = await end(claimed, session, answer, assignment.claim);
     const elapsedMs = clock.now() - beganAtMs;
     seat.agentEnded();
     log("ended", { workId, attempt, answer: answer.kind, exitCode });
@@ -929,6 +929,7 @@ export function hostAttempts(
             reason = signal.reason === "work-stopped" ? "stopped" : free;
           log("not-started", { workId: grant.workId, reason: error.message });
         } finally {
+          runners.ended(seat.runner(), grant.leaseId);
           shutdown.removeEventListener("abort", onShutdown);
         }
       }

@@ -515,6 +515,7 @@ export async function runHost(
 
   try {
     await recover();
+    runners.recovered();
     // It also ends what the last process said of its runners.
     runners.lookAgain();
     status.checkPause();

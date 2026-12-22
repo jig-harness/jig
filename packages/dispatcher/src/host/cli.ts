@@ -14,6 +14,7 @@ import { hostLifecycle } from "../enrollment/lifecycle.ts";
 import { openEnrollmentState } from "../enrollment/state.ts";
 import { SettingsProblem } from "../publisher/settings.ts";
 import { writePrivate } from "../private-file.ts";
+import { accountWaits } from "./account-waits.ts";
 import type { HostPorts } from "./attempt.ts";
 import { type HostConfig, readHostConfig } from "./config.ts";
 import { hostHub } from "./hub.ts";
@@ -28,7 +29,7 @@ import {
   StillRunning,
 } from "./process.ts";
 import { hostEffects, type ResumePublication } from "./publication.ts";
-import { reportLimit, storedLimits } from "./quotas.ts";
+import { accountWaitKey, quotaWindows, reportLimit } from "./quotas.ts";
 import { SIGN_IN_VARS, signInFile } from "./runners.ts";
 import { openSlots } from "./slot.ts";
 import { hostUnit, REPLACED } from "./unit.ts";
@@ -163,29 +164,26 @@ function namedRunner(config: HostConfig, name?: string) {
 function clearLimit(config: HostConfig, name?: string) {
   const runner = namedRunner(config, name);
   using _alone = holdAlone(join(config.state, `${config.instance}.lock`));
-  const limits = storedLimits(config);
+  const waits = accountWaits(config);
   const unitSignIn = takeSignIn();
-  const credential = signInFile(runner, unitSignIn);
-  const file = limits.fileOf(runner, credential);
-  const unsettled = hostSlots(config)
-    .held()
-    .some((slot) => {
-      const held = slot.read();
-      if (held?.phase !== "launched" || !held.refused?.runner) return false;
-      const owner = config.runners.find(
-        ({ name }) => name === held.refused?.runner,
-      );
-      return (
-        owner && limits.fileOf(owner, signInFile(owner, unitSignIn)) === file
-      );
-    });
-  if (unsettled)
-    throw new EnrollmentFailure(
-      "invalid-arguments",
-      "Let the dispatcher settle the saved refusal before clearing this limit",
-    );
-  limits.clear(runner, credential);
-  log("runner-limit-cleared", { runner: runner.name });
+  const keyOf = (each: typeof runner) =>
+    accountWaitKey(each, signInFile(each, unitSignIn));
+  const key = keyOf(runner);
+  const members = config.runners.filter((each) => keyOf(each) === key);
+  waits.migrate(
+    key,
+    members.map((each) => ({
+      runner: each,
+      credential: signInFile(each, unitSignIn),
+      windows: quotaWindows(each),
+    })),
+    clock.now(),
+  );
+  waits.clear(key);
+  log("account-limit-cleared", {
+    runner: runner.name,
+    runners: members.map(({ name }) => name).sort(),
+  });
 }
 
 function report(

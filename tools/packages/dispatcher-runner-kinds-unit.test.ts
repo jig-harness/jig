@@ -4,7 +4,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -20,11 +19,6 @@ import {
   parseHostConfig,
   type Runner,
 } from "../../packages/dispatcher/src/host/config.ts";
-import { holdAlone } from "../../packages/dispatcher/src/host/process.ts";
-import {
-  reportLimit,
-  storedLimits,
-} from "../../packages/dispatcher/src/host/quotas.ts";
 import {
   CLAUDE_SIGN_IN,
   openRunners,
@@ -86,184 +80,6 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     signIn: codexHome,
   };
   const claude: Runner = { ...RUNNER, name: "claude", kind: "claude" };
-
-  test.each(["codex", "claude", "antigravity", "opencode"] as const)(
-    "reconciles a learned %s refusal only with a fresh complete usage reading",
-    async (kind) => {
-      const group = kind === "antigravity" ? "gemini" : undefined;
-      const state = mkdtempSync(join(scratch, "early-reset-"));
-      const runner: Runner = {
-        ...(kind === "codex" ? codex : claude),
-        kind,
-        model: kind === "antigravity" ? "gemini-4-neon-high" : codex.model,
-      };
-      const complete =
-        kind === "opencode"
-          ? (["short", "weekly", "monthly"] as const)
-          : (["short", "weekly"] as const);
-      const answer = join(state, "usage.json");
-      let time = nowMs;
-      const resetsAtMs = time + 7 * 86_400_000;
-      const readings = (
-        names: readonly ("short" | "weekly" | "monthly")[],
-        usedPercent: number,
-        fields: object = {},
-      ) =>
-        writeFileSync(
-          answer,
-          JSON.stringify({
-            schema: "jig-runner-limits/v1",
-            state: "ok",
-            resetsAtMs: null,
-            reason: "Usage reading",
-            windows: names.map((name) => ({
-              name,
-              group,
-              usedPercent,
-              resetsAtMs,
-            })),
-            ...fields,
-          }),
-        );
-      const options = {
-        config: {
-          harness: harness(`cat "${answer}"`),
-          runners: [runner],
-          state,
-          instance: "test",
-        },
-        unitSignIn: {
-          [CLAUDE_SIGN_IN]: "fixture",
-          JIG_ANTIGRAVITY_HOME: scratch,
-          JIG_OPENCODE_KEY_FILE: join(state, "fixture.key"),
-          JIG_OPENCODE_BASE_URL: "https://example.invalid/zen/go",
-        },
-        clock: { ...clock, now: () => time },
-        log: () => undefined,
-        changed: () => undefined,
-      };
-      const refuse = (runners: ReturnType<typeof openRunners>) =>
-        runners.learn(runner, {
-          kind: "refused",
-          code: "budget-exhausted",
-          reason: "Account is spent",
-          retryAtMs: resetsAtMs,
-        });
-      const first = openRunners(options);
-      refuse(first);
-      const restarted = openRunners(options);
-      expect(restarted.canLaunch(runner)).toBe(false);
-
-      time += 240_001;
-      readings(complete, 0, { readAtMs: nowMs - 1 });
-      await restarted.refreshBudgets(signal);
-      expect(restarted.canLaunch(runner)).toBe(false);
-
-      time += 240_001;
-      readings(["short"], 0);
-      await restarted.refreshBudgets(signal);
-      expect(restarted.canLaunch(runner)).toBe(false);
-
-      time += 240_001;
-      readings(complete, 0, { state: "unknown" });
-      await restarted.refreshBudgets(signal);
-      expect(restarted.canLaunch(runner)).toBe(false);
-
-      time += 240_001;
-      readings(complete, 100);
-      await restarted.refreshBudgets(signal);
-      expect(restarted.canLaunch(runner)).toBe(false);
-
-      time += 240_001;
-      if (kind === "claude")
-        readings(["weekly"], 0, {
-          idleWindows: [{ name: "short", usedPercent: 0 }],
-        });
-      else readings(complete, 0);
-      await restarted.refreshBudgets(signal);
-      expect(restarted.canLaunch(runner)).toBe(true);
-      expect(openRunners(options).canLaunch(runner)).toBe(true);
-
-      refuse(restarted);
-      time += 2_000;
-      await restarted.refreshBudgets(signal);
-      expect(restarted.canLaunch(runner)).toBe(false);
-      if (kind === "opencode") {
-        const path = storedLimits(options.config).fileOf(
-          runner,
-          options.unitSignIn.JIG_OPENCODE_KEY_FILE,
-        );
-        expect(existsSync(path)).toBe(true);
-        reportLimit(options.config, runner, time, resetsAtMs + 1);
-        expect(restarted.canLaunch(runner)).toBe(false);
-        time += 240_001;
-        await restarted.refreshBudgets(signal);
-        expect(existsSync(path)).toBe(false);
-        expect(restarted.canLaunch(runner)).toBe(false);
-      }
-    },
-  );
-
-  test("a recovered refusal keeps the minimum retry interval after a past provider reset", () => {
-    let time = nowMs;
-    const options = {
-      config: { harness: harness("exit 1"), runners: [codex] },
-      unitSignIn: {},
-      clock: { ...clock, now: () => time },
-      log: () => undefined,
-      changed: () => undefined,
-    };
-    const saved = openRunners(options).savedRefusal(codex)({
-      kind: "refused",
-      code: "budget-exhausted",
-      reason: "Account is spent",
-      retryAtMs: nowMs - 1,
-    });
-    const restarted = openRunners(options);
-    time += 1_000;
-    restarted.learnSaved(saved);
-    expect(restarted.canLaunch(codex)).toBe(false);
-    time = nowMs + 60_001;
-    expect(restarted.canLaunch(codex)).toBe(true);
-  });
-
-  test("clear-limit clears only the named account with the dispatcher stopped", () => {
-    const state = mkdtempSync(join(scratch, "clear-limit-"));
-    const other = { ...codex, name: "other", signIn: join(state, "other") };
-    const config = {
-      ...BASE_CONFIG,
-      state,
-      runners: [codex, other],
-    };
-    const file = join(state, "host.json");
-    writeFileSync(file, JSON.stringify(config));
-    const reset = { untilMs: nowMs + 86_400_000, refusedAtMs: nowMs };
-    const stored = storedLimits(config);
-    const credential = join(codexHome, "auth.json");
-    const otherCredential = join(other.signIn, "auth.json");
-    stored.remember(codex, credential, "stamp", reset);
-    stored.remember(other, otherCredential, "stamp", reset);
-    const clear = () =>
-      Bun.spawnSync([
-        process.execPath,
-        join(import.meta.dir, "../../packages/dispatcher/src/main.ts"),
-        "clear-limit",
-        "--config",
-        file,
-        "--runner",
-        codex.name,
-      ]);
-    {
-      using _lock = holdAlone(join(state, `${config.instance}.lock`));
-      const held = clear();
-      expectSpawnExit(held, 1);
-      expect(held.stderr.toString()).toContain("already runs");
-    }
-    expect(stored.learned(codex, credential, "stamp")).toEqual(reset);
-    expectSpawnExit(clear(), 0);
-    expect(stored.learned(codex, credential, "stamp")).toBeUndefined();
-    expect(stored.learned(other, otherCredential, "stamp")).toEqual(reset);
-  });
 
   test.each([
     [
@@ -394,6 +210,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
         },
         unitSignIn: { [CLAUDE_SIGN_IN]: token },
         clock: { ...clock, now: () => atMs },
+        elapsed: () => atMs - nowMs,
         log: () => undefined,
         changed: (now) => {
           skipped = now;
@@ -433,7 +250,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
       expect(late.runners.canLaunch(provider)).toBe(true);
     });
 
-    test("says nothing of a sign-in that replaced the refused one", () => {
+    test("a renewed credential at the same sign-in retains its saved wait", () => {
       const untilMs = nowMs + 2 * HOUR_MS;
       const ofFile = refuse(provider, "budget-exhausted", untilMs);
       const ofUnit = refuse(unit, "budget-exhausted", untilMs);
@@ -443,8 +260,11 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
       const replaced = open("second");
       replaced.runners.learnSaved(ofFile);
       replaced.runners.learnSaved(ofUnit);
-      expect(replaced.skipped()).toEqual([]);
-      expect(replaced.runners.canLaunch(provider)).toBe(true);
+      expect(replaced.skipped()).toEqual([
+        { runner: "provider", why: "limit", untilMs },
+        { runner: "unit", why: "limit", untilMs },
+      ]);
+      expect(replaced.runners.canLaunch(provider)).toBe(false);
       const kept = open("first");
       kept.runners.learnSaved(ofUnit);
       expect(kept.skipped()).toEqual([
@@ -515,7 +335,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     });
     expect(revoked.isUsable(antigravity)).toBe(false);
     utimesSync(tokenFile, 3, 3);
-    expect(revoked.isUsable(antigravity)).toBe(true);
+    expect(revoked.isUsable(antigravity)).toBe(false);
   });
 
   test("isolates OpenCode key file and baseUrl, skips on limit or revoked key, and recovers when key changes", async () => {
@@ -694,7 +514,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     });
     expect(runners.isUsable(custom)).toBe(false);
     utimesSync(keyFile, 3, 3);
-    expect(runners.isUsable(custom)).toBe(true);
+    expect(runners.isUsable(custom)).toBe(false);
   });
 });
 

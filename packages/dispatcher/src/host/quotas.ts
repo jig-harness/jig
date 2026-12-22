@@ -1,15 +1,9 @@
 // The host reads quotas without an agent. The credential used for a Claude
 // usage read belongs to the limits command alone.
 import { createHash } from "node:crypto";
-import {
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-} from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { readPrivate, removePrivate, writePrivate } from "../private-file.ts";
+import { readPrivate, writePrivate } from "../private-file.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import { holdAlone } from "./process.ts";
 
@@ -266,12 +260,7 @@ export function reportLimit(
   return until;
 }
 
-export interface LearnedLimit {
-  readonly untilMs: number;
-  readonly refusedAtMs: number;
-  readonly windows?: readonly Window["name"][];
-}
-
+export type QuotaWindow = Pick<Window, "name" | "group">;
 type IdleWindow = Pick<Window, "name" | "usedPercent">;
 
 function isIdleWindow(value: unknown): value is IdleWindow {
@@ -285,102 +274,85 @@ function isIdleWindow(value: unknown): value is IdleWindow {
   );
 }
 
-/** A reset without a known window needs evidence for every applicable window. */
-export function hasQuotaRoom(
+export function quotaWindows(runner: Runner): QuotaWindow[] {
+  const group = quotaGroup(runner);
+  const names: Window["name"][] = ["short", "weekly"];
+  if (runner.kind === "opencode") names.push("monthly");
+  return names.map((name) => ({ name, ...(group && { group }) }));
+}
+
+const sameWindow = (a: QuotaWindow, b: QuotaWindow) =>
+  a.name === b.name && a.group === b.group;
+
+function quotaEvidence(seen: Look, nowMs: number) {
+  const idle = Array.isArray(seen.idleWindows)
+    ? seen.idleWindows.filter(isIdleWindow)
+    : [];
+  return [...activeWindows(seen.windows, nowMs), ...idle];
+}
+
+/** A reset time is evidence for a particular window only when the reading
+ * from which it came covered all the account's relevant windows. */
+export function refusedWindows(
   runner: Runner,
+  seen: Look | undefined,
+  reset: number | undefined,
+  nowMs: number,
+) {
+  const needed = quotaWindows(runner);
+  if (!seen || seen.cause || !seen.readAtMs || seen.readAtMs > nowMs)
+    return needed;
+  if (seen.state !== "ok" && seen.state !== "rate-limited") return needed;
+  const coverage = quotaEvidence(seen, nowMs);
+  if (
+    !needed.every(
+      (key) =>
+        coverage.filter((window) => sameWindow(key, window)).length === 1,
+    )
+  )
+    return needed;
+  const active = activeWindows(seen.windows, nowMs);
+  const matching = needed.filter((key) =>
+    active.some(
+      (window) => sameWindow(key, window) && window.resetsAtMs === reset,
+    ),
+  );
+  return matching.length ? matching : needed;
+}
+
+export function hasQuotaRoom(
   seen: Look,
-  limit: LearnedLimit,
+  needed: readonly QuotaWindow[],
   nowMs: number,
 ): boolean {
-  if (
-    seen.state !== "ok" ||
-    seen.cause !== undefined ||
-    seen.readAtMs === undefined ||
-    seen.readAtMs <= limit.refusedAtMs
-  )
-    return false;
-  const group = quotaGroup(runner);
-  const active = activeWindows(seen.windows, nowMs).filter(
-    (window) => window.group === group,
-  );
-  const idle =
-    group === undefined && Array.isArray(seen.idleWindows)
-      ? seen.idleWindows.filter(isIdleWindow)
-      : [];
-  const windows = [...active, ...idle];
-  const needed =
-    limit.windows ??
-    (runner.kind === "opencode"
-      ? ["short", "weekly", "monthly"]
-      : ["short", "weekly"]);
-  return (
-    needed.every((name) => windows.some((window) => window.name === name)) &&
-    windows.every(
-      ({ name, usedPercent }) =>
-        usedPercent <
-        100 - (name === "monthly" ? 0 : (runner.reserve?.[name] ?? 0)),
-    )
-  );
+  if (seen.state !== "ok" || seen.cause !== undefined) return false;
+  const evidence = quotaEvidence(seen, nowMs);
+  return needed.every((key) => {
+    const [match, duplicate] = evidence.filter((window) =>
+      sameWindow(key, window),
+    );
+    return (
+      match !== undefined && duplicate === undefined && match.usedPercent < 100
+    );
+  });
 }
 
-/** Learned limits and outside reports keep separate records. The dispatcher
- * writes learned limits while it holds its host lock. */
-export function storedLimits(config: ReportsConfig) {
-  function fileOf(runner: Runner, credential: string | undefined) {
-    const digest = createHash("sha256")
-      .update(accountKey(runner, credential))
-      .update(quotaGroup(runner) ?? "")
-      .digest("hex");
-    return join(config.state, `${config.instance}.learned-limit-${digest}`);
-  }
-
-  function read(file: string, stamp: string): LearnedLimit | undefined {
-    try {
-      const [saved, raw, readAt, ...names] =
-        readPrivate(file)?.trimEnd().split("\n") ?? [];
-      const untilMs = Number(raw);
-      if (saved !== stamp || !isResetTime(untilMs)) return undefined;
-      // The old two-line record was written when the dispatcher learned it.
-      const refusedAtMs =
-        readAt === undefined ? statSync(file).mtimeMs : Number(readAt);
-      if (!Number.isFinite(refusedAtMs) || refusedAtMs < 0) return undefined;
-      const windows = names.filter(isWindowName);
-      return { untilMs, refusedAtMs, ...(windows.length ? { windows } : {}) };
-    } catch (error) {
-      if (fileError(error)) return undefined;
-      throw error;
-    }
-  }
-
-  return {
-    fileOf,
-    outside: (runner: Runner) => outsideLimit(config, runner) ?? 0,
-    learned(runner: Runner, credential: string | undefined, stamp: string) {
-      return read(fileOf(runner, credential), stamp);
-    },
-    clear(runner: Runner, credential: string | undefined) {
-      removePrivate(fileOf(runner, credential));
-    },
-    remember(
-      runner: Runner,
-      credential: string | undefined,
-      stamp: string,
-      next: LearnedLimit,
-    ): LearnedLimit {
-      const file = fileOf(runner, credential);
-      const old = read(file, stamp);
-      if (old && old.refusedAtMs > next.refusedAtMs) return old;
-      const kept =
-        old && old.untilMs > next.untilMs
-          ? { untilMs: old.untilMs, refusedAtMs: next.refusedAtMs }
-          : next;
-      writePrivate(
-        file,
-        [stamp, kept.untilMs, kept.refusedAtMs, ...(kept.windows ?? [])].join(
-          "\n",
-        ),
-      );
-      return kept;
-    },
-  };
+export function accountWaitKey(runner: Runner, credential: string | undefined) {
+  return createHash("sha256")
+    .update(accountKey(runner, credential))
+    .digest("hex");
 }
+
+export function legacyLimitFile(
+  config: ReportsConfig,
+  runner: Runner,
+  credential: string | undefined,
+) {
+  const digest = createHash("sha256")
+    .update(accountKey(runner, credential))
+    .update(quotaGroup(runner) ?? "")
+    .digest("hex");
+  return join(config.state, `${config.instance}.learned-limit-${digest}`);
+}
+
+export const outsideReportedLimit = outsideLimit;

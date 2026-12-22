@@ -7,6 +7,7 @@ import { lookAtCodex } from "./codex-sign-in.ts";
 import { type Installed, toolSetDrift } from "./installed.ts";
 import { lookAtOpencode } from "./opencode.ts";
 import { errorName } from "./refusal.ts";
+import { now } from "./time.ts";
 
 const SCHEMA = "jig-runner-limits/v1";
 
@@ -71,6 +72,7 @@ export async function limitsLine(
   env: Readonly<Record<string, string | undefined>>,
   fetchImpl?: typeof fetch,
 ): Promise<string> {
+  const startedAtMs = now();
   const {
     state,
     resetsAtMs = null,
@@ -87,7 +89,7 @@ export async function limitsLine(
     reason,
     windows,
     ...(idleWindows === undefined ? {} : { idleWindows }),
-    ...(readAtMs === undefined ? {} : { readAtMs }),
+    readAtMs: readAtMs ?? startedAtMs,
     ...(cause ? { cause } : {}),
   });
 }

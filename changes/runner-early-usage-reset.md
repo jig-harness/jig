@@ -1,3 +1,3 @@
 ### Fixed
 
-- A fresh usage reading that shows room in a runner's quota windows can end the wait learned from a usage-limit refusal. When usage is unavailable, stop the dispatcher and run `dispatcher clear-limit --config PATH --runner NAME` with its sign-in settings. Start it again after the command succeeds. Runners that share the same sign-in and quota group share the learned wait.
+- A successful reading taken after a quota refusal can end the wait for every runner sharing the sign-in when it shows room in the affected windows. The dispatcher tries the account with one run and backs off on repeated refusals. When usage is unavailable, stop the dispatcher and run `dispatcher clear-limit --config PATH --runner NAME` with its sign-in settings. The command lists the runners whose account wait it cleared.

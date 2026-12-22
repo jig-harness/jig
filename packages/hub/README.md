@@ -982,16 +982,22 @@ sign-in changes. When nobody says how long, the host tries again after an hour.
 The journal says `runner-skipped` with the reason, and Work names the runner
 beside an issue that is offered. The host asks `jig limits` before each claim
 and again just before the start. An answer it cannot read stops nothing: then
-the host learns of the limit when an agent ends. Fresh usage can end that
-wait early when it shows room in the affected quota windows. If the affected
-window is unknown, the reading must show room in every quota window for
-the runner's account and model group.
+the host learns of the limit when an agent ends. All runners that share a
+sign-in share the learned wait. A successful reading taken after the refusal
+can end the wait when it covers the affected windows and shows capacity in
+each. When the dispatcher cannot identify the affected window, the reading
+must cover every window in the relevant quota group.
+
+After a wait ends, one trial runs for the account before normal concurrency
+resumes. The first retry is at least one minute after the refusal. Continued
+refusals space trials by at least 15, 30 and then 60 minutes. These intervals
+use elapsed time and survive dispatcher restarts and credential refreshes.
 
 When usage cannot be read, pause and drain the dispatcher, stop it, and run
 `clear-limit --config <file> --runner <name>` with the dispatcher's sign-in
-settings. Start the dispatcher and resume claims. The command clears the
-learned wait for the runner's sign-in and quota group. Check Health after the
-dispatcher sends its next report. An outside consumer's report still applies.
+settings. The command names every runner sharing the account whose wait it
+cleared. Start the dispatcher and resume claims. The trial interval and any
+outside consumer's report still apply.
 
 An attempt moves to another runner only while no agent was started for it. When
 no runner can work, a claimed attempt keeps its lease and waits. An agent that
