@@ -1436,8 +1436,8 @@ make, use the entry's term instead.
   [outbound calls](design/outbound-calls.md#probes-in-the-budget)).
 - **Load admission** — letting one more heavy run start on a machine only
   while it has room for it: the predicted load (the recent load average plus
-  the cost of runs started too recently to show in it) is at most a share
-  of the cores and the available memory at least a floor, and the first run is
+  the cost of runs started too recently to show in it) stays under a share
+  of the cores and the available memory above a floor, and the first run is
   always admitted. M12's resource lock admits runs into its *slots* this way
   ([M12](modules/M12-parallel-agent-ergonomics/README.md)).
 - **Slot** (of a resource lock) — one of the numbered locks a run may hold

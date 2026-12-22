@@ -773,11 +773,16 @@ function admitOneMore(
 }
 // Under the admission lock: a slot beyond the first, if one more run fits.
 function admittedSlot(a: Acquisition, full: boolean): string | undefined {
-  const ceiling = Array.from({ length: a.settings.slots }, (_, n) => a.slot(n));
+  // A larger caller can hold higher slots that still contribute to host load.
+  const slots = a.settings.slots;
+  const paths = Array.from(
+    { length: a.settings.adaptive ? MAX_SLOTS : slots },
+    (_, n) => a.slot(n),
+  );
   // A full sweep judges identities first, so a slot whose pid was reused
   // after its holder died neither counts as running nor blocks admission.
-  if (full) for (const path of ceiling) a.locks.reclaim(path);
-  const holders = a.locks.holders(ceiling);
+  if (full) for (const path of paths) a.locks.reclaim(path);
+  const holders = a.locks.holders(paths);
   const decision = admitOneMore(a, holders);
   if (!decision.admit) {
     a.say(
@@ -786,7 +791,9 @@ function admittedSlot(a: Acquisition, full: boolean): string | undefined {
     );
     return undefined;
   }
-  const free = ceiling.slice(1).find((path) => a.locks.attempt(path, full));
+  const free = paths
+    .slice(1, slots)
+    .find((path) => a.locks.attempt(path, full));
   if (free === undefined)
     a.say(
       keyOf("full", holders),

@@ -77,7 +77,8 @@ first asks whether the machine has room for one more run:
   cost, such as one an earlier version started, counts conservatively as the
   greater of the default `4` and the arriving run's `LOCK_RUN_COST`), plus
   the arriving run's own `LOCK_RUN_COST`, must be at or below the cores times
-  `LOCK_TARGET_UTIL`;
+  `LOCK_TARGET_UTIL`. Holders above the arriving run's `LOCK_SLOTS` still
+  contribute to the predicted load;
 - the **available memory** must be at or above `LOCK_MIN_MEM_GB`;
 - the **first run** is always admitted, so the queue always moves.
 

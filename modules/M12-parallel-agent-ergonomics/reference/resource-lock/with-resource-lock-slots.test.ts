@@ -324,6 +324,49 @@ test(
   ADMISSION_TEST_MS,
 );
 
+test(
+  "admission counts a fresh holder above the arriving run's slot ceiling",
+  async () => {
+    const name = "mixed-ceilings";
+    const first = lockFile(name);
+    const second = `${first}-slot-1`;
+    const log = `${first}.log`;
+    const gateFile = `${first}.gate`;
+    hold(first);
+    hold(second);
+    appendFileSync(log, "");
+    const heavy = spawn([process.execPath, "-e", barrier, "heavy"], {
+      LOCK_NAME: name,
+      LOCK_SLOTS: "4",
+      LOCK_RUN_COST: "8",
+      LOG: log,
+      GATE: gateFile,
+    });
+    try {
+      await until(
+        () => readFileSync(log, "utf8").includes("ENTER heavy"),
+        "heavy holder",
+      );
+      rmSync(second);
+      const arriving = await run([process.execPath, "-e", ""], {
+        LOCK_NAME: name,
+        LOCK_SLOTS: "2",
+        LOCK_RUN_COST: "0.25",
+        LOCK_TIMEOUT: "0",
+        PROBE: idleCores(8),
+      });
+      expectSpawnExit(arriving, 3);
+      expect(arriving.stderr).toContain("predicted load 12.0 + 0.25");
+    } finally {
+      appendFileSync(gateFile, "");
+      rmSync(first, { force: true });
+      rmSync(second, { force: true });
+      await expectSpawnExited(heavy, 0, "heavy holder");
+    }
+  },
+  ADMISSION_TEST_MS,
+);
+
 // The probed lock with `node:fs` patched by `patch` before the lock loads it.
 const patched = (file: string, patch: string) => {
   const path = join(scratch, file);
