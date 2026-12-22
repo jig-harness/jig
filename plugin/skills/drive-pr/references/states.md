@@ -295,12 +295,14 @@ A `ci-repair` pass that stood down because review work appeared (§ 0) is
 not charged when the driver's own read of the unchanged head finds that work
 too (`ROUND_READY`): the next round is the review round.
 A `ci-repair` pass that ends with a non-zero exit, a deadline kill included,
-is charged, and the driver then reads the pull request's head. When the pass
-moved it, the driver gates the new head as after an exit `0`. When the head did
-not move, or cannot be read, the drive stops with
+is charged, and the driver then reads the pull request. When it is no longer
+open, the drive stops with [`PR_NOT_OPEN`](../../../protocol/drive-exits.md).
+When the pass moved its head, the driver gates the new head as after an exit
+`0`. When the head did not move, or cannot be read, the drive stops with
 [`INDETERMINATE`](../../../protocol/drive-exits.md) for `/jig:fix-ci` by hand;
 once the budget is spent on that head, the diagnosing session below runs
-instead. A pass whose termination could not be confirmed always stops the drive.
+instead. A pass whose termination or cleanup could not be confirmed always stops
+the drive with `INDETERMINATE`, without that read.
 Once each failing check's repair budget is spent, the drive starts one
 `ci-diagnose` session on that head (§ 0); it stops with
 [`CI_REPAIR_SPENT`](../../../protocol/drive-exits.md) when that session could not complete the repair; the handoff

@@ -162,14 +162,23 @@ async function restartChargedTransportReset(
     : stopFinalCi("CI repair pass", decision.detail, "tool");
 }
 
+/** End the drive on a pull request that merged or closed during the pass. */
+function stoppedBeingOpen(context: DriveRoundContext): number {
+  console.error(
+    `PR #${context.pr} stopped being open during the CI-repair pass; stopping.`,
+  );
+  return 5;
+}
+
 /**
  * The step after a charged pass that ended with a non-zero exit, a deadline
- * kill included. The pass may have pushed its fix before it ended: a head
- * that moved away from `head` goes back to the top of the loop, as after an
- * exit 0. An unmoved head stops for a person, and so does one that could not
- * be read, which is never taken as moved. A pass whose termination could not
- * be witnessed stops whatever the head says: its locks are dropped and a
- * descendant may still be writing to the tree. `readHead` reads the pull
+ * kill included. A pull request that is no longer open ends the drive as
+ * such, wherever its head is. The pass may have pushed its fix before it
+ * ended: a head that moved away from `head` goes back to the top of the loop,
+ * as after an exit 0. An unmoved head stops for a person, and so does one that
+ * could not be read, which is never taken as moved. A pass whose termination
+ * could not be witnessed stops whatever the head says: its locks are dropped
+ * and a descendant may still be writing to the tree. `readHead` reads the pull
  * request.
  */
 export async function settleFailedRepair(
@@ -192,6 +201,7 @@ export async function settleFailedRepair(
     return stop(
       ` and the pull request's head could not be read (${redactReportText(current.failure.reason)})`,
     );
+  if (current.value.state !== "OPEN") return stoppedBeingOpen(context);
   if (current.value.head === head) return stop("");
   console.error(
     `  The CI-repair pass ended with exit ${repair.code}, but the pull request moved from ${head} to ${current.value.head}; gating the new head.`,
@@ -252,12 +262,7 @@ export async function runChargedRepair(
   if (repair.postPassMailboxExit !== null) return repair.postPassMailboxExit;
   // `guarded-push.ts` exits 5 inside the pass when the pull request merged or
   // closed: report that, not a CI stop nobody can push a fix to.
-  if (repair.code === 5) {
-    console.error(
-      `PR #${context.pr} stopped being open during the CI-repair pass; stopping.`,
-    );
-    return 5;
-  }
+  if (repair.code === 5) return stoppedBeingOpen(context);
   if (repair.providerWall != null)
     return await handleRepairProviderWall(
       repair.providerWall,

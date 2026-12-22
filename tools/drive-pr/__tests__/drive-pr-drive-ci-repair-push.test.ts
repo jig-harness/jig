@@ -1,7 +1,8 @@
 /**
  * drive-pr suite: drive.ts after a CI-repair pass that ended with a non-zero
  * exit. A pass that moved the pull request's head first is gated on that head;
- * an unmoved or unreadable head, or an unwitnessed kill, stops the drive.
+ * an unmoved or unreadable head, or an unwitnessed kill, stops the drive, and
+ * a pull request that is no longer open ends it as such.
  * Shared fixtures live in drive-pr-harness.ts and drive-loop-harness.ts.
  */
 
@@ -119,6 +120,21 @@ describe("drive.ts after a failed CI-repair pass", () => {
       expect(result.stderr.match(/Charged CI repair/g)?.length).toBe(1);
     });
   }
+
+  for (const state of ["CLOSED", "MERGED"] as const)
+    for (const [where, live] of [
+      ["the same head", "a".repeat(40)],
+      ["a moved head", "b".repeat(40)],
+    ] as const)
+      it(`reports the pull request ${state} on ${where}, not a CI stop`, async () => {
+        const outcome = await settleFailedRepair(
+          { pr: "999", held: [] } as unknown as DriveRoundContext,
+          "a".repeat(40),
+          { code: 7 },
+          () => Promise.resolve(ok({ state, head: live, held: false })),
+        );
+        expect(outcome).toBe(5);
+      });
 
   it("stops without reading the head when the kill was not witnessed", async () => {
     let reads = 0;
