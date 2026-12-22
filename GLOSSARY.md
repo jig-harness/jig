@@ -3395,6 +3395,31 @@ make, use the entry's term instead.
   account*, the *dispatcher* reads how much of each is used, and parks the
   account until the reset of any that is spent
   ([design/provider-accounts.md](design/provider-accounts.md#usage-windows)).
+- <a id="outside-consumer"></a>**Outside consumer** — anything outside the
+  *dispatcher* that spends a subscription login one of its accounts uses, so
+  that it spends the account's *usage windows* without holding a *slot*: a
+  service such as an automated pull-request reviewer, a manual session, a host
+  without enrollment or an old client. A host names the services among them
+  in `accounts[].outside_consumers`. On `main`, the machine-file reader
+  validates those names only; in `v0.442.5`, the standalone dispatcher treated
+  an account declaring them as shared, held it closed when a readable usage
+  source could not be read, kept any configured
+  [shared-account reserve](#shared-account-reserve), and accepted
+  quota-failure reports for it. Not a *consumer repository*, which is a
+  repository that uses Jig.
+- <a id="shared-account-reserve"></a>**Shared-account reserve** — the share
+  of each *usage window* a subscription account keeps free for work outside
+  the dispatcher, such as an *outside consumer*, declared per window as
+  `accounts[].reserve`. On `main`, the machine-file reader validates that
+  mapping only; the hosted-Hub dispatcher enforces its separate per-runner
+  `reserve` (`short` and `weekly` windows in `host.json`) without raising a
+  `shared-account-quota` need. In `v0.442.5`, the standalone dispatcher
+  admitted no new launch on an account once a reserved window reached
+  `100% - reserve`, left passes already running to finish, resumed once the
+  window reset, and raised an urgent `shared-account-quota` need per account
+  and window
+  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file),
+  [design/hub-slot-pools.md](design/hub-slot-pools.md)).
 - **Harness profile** — the configuration a stage's *agent harness* runs
   with, kept apart from the host's own configuration of that harness: its
   instructions, system-prompt text, skills and the extensions it may load.
