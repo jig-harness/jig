@@ -138,7 +138,6 @@ export class LiveViewer {
       authority: expired ? undefined : this.#authority,
       view: expired ? undefined : this.#view,
       kept: this.#start.kept,
-      keptReads: this.#authority ? undefined : this.#start.reads,
       progress: this.#progress,
       confirmedAtMs: this.#confirmedAtMs,
       current: !expired && this.#current,
@@ -201,6 +200,13 @@ export class LiveViewer {
       else this.#emit();
     }
     return cleared;
+  }
+
+  /** The person signed out in another tab: nothing of them stays here, and
+   * what comes next is for whoever the Hub names. */
+  signedOutElsewhere(): void {
+    void this.#start.forgetDevice(true).catch(() => undefined);
+    this.reauthenticate();
   }
 
   async list(payload: WorkListRequest["payload"], signal: AbortSignal) {

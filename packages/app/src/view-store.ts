@@ -8,7 +8,6 @@ import { readReply } from "@jig/protocol/binding-runtime";
 import { browser } from "@jig/protocol/bindings/browser";
 import type {
   ViewerHealthSummary,
-  ViewerHelloReply,
   ViewerInboxItem,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
@@ -26,16 +25,8 @@ export interface KeptScope {
   readonly grantExpiresAtMs: number;
 }
 
-/** What of the grant decides which hosts and figures are shown. */
-export type KeptReads = Pick<
-  ViewerHelloReply["payload"],
-  "capabilities" | "fleetScope"
->;
-
 export interface KeptView {
   readonly scope: KeptScope;
-  /** Absent in a list that an earlier release kept. */
-  readonly reads?: KeptReads;
   readonly view: CommittedView;
   /** When the Hub last confirmed these rows, by this device's clock. */
   readonly confirmedAtMs: number;
@@ -50,7 +41,6 @@ export interface KeptHead {
   readonly gen: string;
   readonly writer: string;
   readonly scope: KeptScope;
-  readonly reads?: KeptReads;
   readonly cursor: string;
   readonly streamSeq: number;
   readonly rowCount: number;
@@ -86,7 +76,7 @@ export interface KeptRecords {
 }
 
 /** Bump when what a head or row means changes; the contract checks the rest. */
-const KEPT_FORMAT = 1;
+const KEPT_FORMAT = 2;
 /** Rows one write step carries. */
 const CHUNK = 250;
 /** Changes one step applies in place; more are written as a new generation. */
@@ -217,24 +207,6 @@ function icons(
   return kept;
 }
 
-const FLEET_SCOPES: Record<KeptReads["fleetScope"], true> = {
-  none: true,
-  owned: true,
-  "team-scoped": true,
-  all: true,
-};
-
-/** The kept reads, or undefined for any other shape, which shows no health. */
-function readsOf({ reads }: KeptHead): KeptReads | undefined {
-  if (!Array.isArray(reads?.capabilities)) return undefined;
-  if (!reads.capabilities.every((name: unknown) => typeof name === "string"))
-    return undefined;
-  return typeof reads.fleetScope === "string" &&
-    Object.hasOwn(FLEET_SCOPES, reads.fleetScope)
-    ? reads
-    : undefined;
-}
-
 /** The kept list as a view, or undefined when it may not be shown. */
 export function keptView(
   head: KeptHead,
@@ -248,10 +220,8 @@ export function keptView(
   );
   if (sorted.size !== rows.length) return undefined;
   const repoIcons = icons(head.repoIcons);
-  const reads = readsOf(head);
   return {
     scope: head.scope,
-    ...(reads ? { reads } : {}),
     view: {
       cursor: head.cursor,
       streamSeq: head.streamSeq,
@@ -278,7 +248,6 @@ function headOf(kept: KeptView, gen: string, writer: string): KeptHead {
       scopeDigest: kept.scope.scopeDigest,
       grantExpiresAtMs: kept.scope.grantExpiresAtMs,
     },
-    ...(kept.reads ? { reads: kept.reads } : {}),
     cursor: view.cursor,
     streamSeq: view.streamSeq,
     rowCount: view.rows.size,

@@ -35,6 +35,12 @@ export function keepingHere(storage: Flags): () => boolean {
     storage.getItem(ENDED_KEY) === ended;
 }
 
+/** Whether a change of `key` in another tab is a sign-out there. Without a key
+ * the site's whole storage went. */
+export function endedBy(key: string | null): boolean {
+  return key === ENDED_KEY || key === null;
+}
+
 /** A sign-out: no open tab keeps the list from now on. */
 export function endKeeping(storage: Flags): void {
   mark(storage);

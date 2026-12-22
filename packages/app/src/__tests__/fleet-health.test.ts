@@ -8,7 +8,6 @@ import {
   reported,
   tallyText,
 } from "../health-model.ts";
-import type { LiveState } from "../live-viewer.ts";
 import { ViewerError } from "../protocol.ts";
 import { hostHref, relayRoute } from "../routes.ts";
 import { until, useDocument } from "./dom.ts";
@@ -645,27 +644,24 @@ const beforeHello = {
   kept: true,
   phase: "connecting",
   current: false,
+  scopeEpoch: 1,
 } as const;
 
-test("a kept list shows its hosts as last reported before the Hub answers", () => {
-  const view = setup({ health: { hosts: [mine, shared, peer] } });
+test("a kept summary shows as last reported before the Hub answers, without a right looked up", () => {
+  const view = setup({
+    health: { hosts: [mine, shared], escalatedEffects: 3 },
+  });
   try {
     const asked = view.asked.length;
-    view.change({
-      ...beforeHello,
-      scopeEpoch: 1,
-      keptReads: { capabilities: ["health.read"], fleetScope: "owned" },
-    });
+    view.change(beforeHello);
     expect(view.text()).not.toContain("Waiting for the Hub feed.");
     expect(view.text()).toContain("Values are from the last report.");
-    // The kept scope decides, as the Hub's would: nobody else's laptop.
     expect(view.tags()).toEqual([
       "Last reported online",
       "Last reported online",
     ]);
-    expect(view.text()).not.toContain(peer.displayName);
     expect(view.text()).not.toContain("No active holds.");
-    // Nothing is read, and what only the Hub can tell stays away.
+    // Nothing is read, and no control waits there.
     expect(view.asked).toHaveLength(asked);
     expect(view.fleet.action.hidden).toBe(true);
   } finally {
@@ -673,9 +669,22 @@ test("a kept list shows its hosts as last reported before the Hub answers", () =
   }
 });
 
-test("alarms of a kept list are said as the last report's", () => {
+test("a kept summary without hosts shows nothing of Health before the Hub answers", () => {
+  const view = setup({ health: { quarantineActive: true } });
+  try {
+    view.change(beforeHello);
+    expect(view.text()).toContain("Waiting for the Hub feed.");
+    expect(view.text()).not.toContain("quarantine and");
+    expect(view.tags()).toEqual([]);
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
+test("alarms of a kept summary are said as the last report's", () => {
   const view = setup({
     health: {
+      hosts: [mine],
       quarantineActive: true,
       tokenRenewals: [
         {
@@ -691,34 +700,11 @@ test("alarms of a kept list are said as the last report's", () => {
   });
   try {
     expect(view.text()).toContain("The Hub is in quarantine.");
-    view.change({
-      ...beforeHello,
-      scopeEpoch: 1,
-      keptReads: { capabilities: ["health.read"], fleetScope: "all" },
-    });
+    view.change(beforeHello);
     expect(view.text()).toContain("At the last report the Hub was in quaran");
     expect(view.text()).toContain("renewal needed attention for example");
     expect(view.text()).toContain("1 owner needed attention");
     expect(view.text()).not.toMatch(/Hub is in|needs attention/);
-  } finally {
-    view.fleet.dispose();
-  }
-});
-
-test("a kept list shows no more of Health than its grant could read", () => {
-  const view = setup({ health: { hosts: [mine] } });
-  try {
-    const shows = (keptReads: LiveState["keptReads"]) => {
-      view.change({ ...beforeHello, scopeEpoch: 1, keptReads });
-      return view.tags().length;
-    };
-    expect(shows({ capabilities: ["work.read"], fleetScope: "all" })).toBe(0);
-    expect(shows({ capabilities: ["health.read"], fleetScope: "none" })).toBe(
-      0,
-    );
-    // A list that an earlier release kept does not say.
-    expect(shows(undefined)).toBe(0);
-    expect(view.text()).toContain("Waiting for the Hub feed.");
   } finally {
     view.fleet.dispose();
   }

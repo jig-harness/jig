@@ -26,7 +26,6 @@ import { PrioritiesSection } from "./priorities-section.ts";
 import { hostFilterable, hostInScope, KeysetPages } from "./query.ts";
 import { RolloutSection } from "./rollout-section.ts";
 import { hostHref } from "./routes.ts";
-import type { KeptReads } from "./view-store.ts";
 
 type CapacityPage = HostCapacityReply["payload"];
 
@@ -53,20 +52,26 @@ interface HostLookup {
   readonly seen: Set<string>;
 }
 
-/** The grant as the Hub named it or, until it does, as the list this device
- * kept knew it. */
-function reader(state: LiveState): KeptReads | undefined {
-  return state.authority ?? state.keptReads;
+/** Before the Hub answers, Health shows what this device kept: only what the
+ * person could see then, so nothing here asks for a right. */
+function keptHealth({ authority, kept, view }: LiveState): boolean {
+  return !authority && !!kept && !!view?.health.hosts;
+}
+
+/** The hosts to show. All that were kept were in scope. */
+function scopeOf(state: LiveState) {
+  return keptHealth(state) ? "all" : state.authority?.fleetScope;
 }
 
 function readsHealth(state: LiveState): boolean {
-  return !!reader(state)?.capabilities.some(
+  if (keptHealth(state)) return true;
+  return !!state.authority?.capabilities.some(
     (name) => name === "health.read" || name === "fleet.read",
   );
 }
 
 function readsHosts(state: LiveState): boolean {
-  return readsHealth(state) && reader(state)?.fleetScope !== "none";
+  return readsHealth(state) && scopeOf(state) !== "none";
 }
 
 export class FleetHealth {
@@ -498,7 +503,7 @@ export class FleetHealth {
    * may not name never matches, so it loads and answers as an unknown one does.
    */
   #matches(hosts: readonly HostCapacityEntry[]): boolean {
-    const scope = reader(this.#state)?.fleetScope;
+    const scope = scopeOf(this.#state);
     return hosts.some(
       (host) => host.hostId === this.#hostId && hostFilterable(host, scope),
     );
@@ -516,7 +521,7 @@ export class FleetHealth {
     feed: ReadonlyMap<string, HostCapacityEntry>,
     dropped: ReadonlyMap<string, HostCapacityEntry>,
   ): HostCapacityEntry[] {
-    const scope = reader(this.#state)?.fleetScope;
+    const scope = scopeOf(this.#state);
     if (this.#hostId) {
       const host =
         feed.get(this.#hostId) ??
@@ -570,8 +575,9 @@ export class FleetHealth {
 
   /** One answer for every host a filter cannot show, whatever the reason. */
   #statusText(empty: boolean): string {
-    const { phase } = this.#state;
-    if (!reader(this.#state)) return "Waiting for the Hub feed.";
+    const { authority, phase } = this.#state;
+    if (!authority && !keptHealth(this.#state))
+      return "Waiting for the Hub feed.";
     if (!readsHosts(this.#state))
       return "Your access does not include host details.";
     if (this.#message && !this.#inFeed()) return this.#message;
@@ -582,9 +588,10 @@ export class FleetHealth {
   }
 
   #renderAlerts(): void {
-    const { phase, view } = this.#state;
+    const { authority, phase, view } = this.#state;
     const alerts: string[] = [];
-    if (!reader(this.#state) || !view) alerts.push("Waiting for the Hub feed.");
+    if (!view || !(authority || keptHealth(this.#state)))
+      alerts.push("Waiting for the Hub feed.");
     else if (!readsHealth(this.#state))
       alerts.push("Your access does not include fleet health.");
     else {
@@ -604,10 +611,9 @@ export class FleetHealth {
 
   #renderSummary(hosts: readonly HostCapacityEntry[]): void {
     this.#renderAlerts();
-    const { now, phase, view } = this.#state;
-    const authority = reader(this.#state);
+    const { authority, now, phase, view } = this.#state;
     const shown = view && readsHealth(this.#state) ? view.health : undefined;
-    this.#totals.show(!!shown && !!this.#state.authority);
+    this.#totals.show(!!shown && !!authority);
     this.#facts.hidden = !shown;
     const wholeFleet = authority?.fleetScope === "all";
     const first = this.#pages.index === 1;
@@ -617,7 +623,7 @@ export class FleetHealth {
       complete: first && this.#page?.page.hasMore === false,
       current: (hostId: string) => this.#current(hostId),
       filterable: (host: HostCapacityEntry) =>
-        hostFilterable(host, authority?.fleetScope),
+        hostFilterable(host, scopeOf(this.#state)),
       now,
     };
     paint(
@@ -635,8 +641,7 @@ export class FleetHealth {
   }
 
   #renderHosts(hosts: readonly HostCapacityEntry[]): void {
-    const { now } = this.#state;
-    const authority = reader(this.#state);
+    const { authority, now } = this.#state;
     const text = this.#statusText(!hosts.length);
     if (this.#notice.textContent !== text) this.#notice.textContent = text;
     this.#hosts.setAttribute("aria-busy", String(!!this.#signal));
@@ -645,7 +650,7 @@ export class FleetHealth {
         now,
         live: this.#current(host.hostId),
         wholeFleet: authority?.fleetScope === "all",
-        filterable: hostFilterable(host, authority?.fleetScope),
+        filterable: hostFilterable(host, scopeOf(this.#state)),
         selected: host.hostId === this.#hostId,
         held: heldResults(this.#state.view?.rows.values() ?? [], host.hostId),
       }),
@@ -663,7 +668,7 @@ export class FleetHealth {
   }
 
   #renderPicker(): void {
-    const scope = reader(this.#state)?.fleetScope;
+    const scope = scopeOf(this.#state);
     const known = this.#feed();
     for (const [hostId, entry] of this.#dropped)
       if (!known.has(hostId)) known.set(hostId, entry.host);

@@ -6,6 +6,7 @@ import { CredentialVault } from "./credential-vault.ts";
 import { CredentialsView } from "./credentials-view.ts";
 import {
   DeviceKeep,
+  endedBy,
   endKeeping,
   keepingHere,
   refuseKeeping,
@@ -564,7 +565,9 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   window.addEventListener(
     "storage",
     (event) => {
-      if (event.storageArea === storage) vault.storageChanged(event.key);
+      if (event.storageArea !== storage) return;
+      vault.storageChanged(event.key);
+      if (endedBy(event.key)) viewer.signedOutElsewhere();
     },
     { signal },
   );

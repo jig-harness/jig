@@ -1,4 +1,3 @@
-import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import {
@@ -145,32 +144,6 @@ test("a kept list comes back newest first with its cursor", async () => {
   expect(kept?.scope.principalId).toBe(hello.principalId);
 });
 
-test("a kept list says what its grant could read, or nothing", async () => {
-  const device = memoryRecords();
-  const reads = {
-    capabilities: ["work.read", "health.read"],
-    fleetScope: "owned",
-  } satisfies KeptView["reads"];
-  const first = store(device.records);
-  first.keep({ ...keptOf(viewOf(rowsOf(1))), reads });
-  await first.flush();
-  expect((await store(device.records).load())?.reads).toEqual(reads);
-  for (const odd of [
-    undefined,
-    {},
-    { ...reads, capabilities: "health.read" },
-    { ...reads, capabilities: ["health.read", 1] },
-    { ...reads, fleetScope: "everything" },
-    { ...reads, fleetScope: "toString" },
-  ]) {
-    assert(device.head);
-    device.head = { ...device.head, reads: odd as typeof reads };
-    const kept = await store(device.records).load();
-    expect(kept?.view.rows.size).toBe(1);
-    expect(kept?.reads).toBeUndefined();
-  }
-});
-
 test("a whole list is written in bounded steps, and a few changes in one", async () => {
   const db = memoryRecords();
   const rows = rowsOf(600);
@@ -244,6 +217,18 @@ test("a head without all of its rows is removed, not shown", async () => {
   expect(db.head).toBeUndefined();
 });
 
+test("a list an earlier release kept, whole Health and all, is removed unread", async () => {
+  const db = memoryRecords();
+  const page = store(db.records);
+  page.keep(keptOf(viewOf(rowsOf(2))));
+  await page.flush();
+  if (!db.head) throw new Error("Nothing was kept");
+  db.head = { ...db.head, format: 1 };
+  expect(await store(db.records).load()).toBeUndefined();
+  expect(db.head).toBeUndefined();
+  expect(db.rows.size).toBe(0);
+});
+
 test("a row in another release's shape is refused", async () => {
   const db = memoryRecords();
   const page = store(db.records);
@@ -265,7 +250,7 @@ test("a row in another release's shape is refused", async () => {
 
 test("a list too old, past its grant, or from a clock set back is not shown", () => {
   const head: KeptHead = {
-    format: 1,
+    format: 2,
     gen: "g",
     writer: "p",
     scope: keptOf(viewOf(new Map())).scope,

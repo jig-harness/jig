@@ -6,7 +6,6 @@ import type {
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
 import { ViewerError } from "./protocol.ts";
-import type { KeptReads } from "./view-store.ts";
 import type { CommittedView } from "./viewer-state.ts";
 
 type Authority = ViewerHelloReply["payload"];
@@ -23,9 +22,6 @@ export interface LiveState {
   /** The rows are the ones this device kept, and the Hub has not yet said
    * what changed since. */
   readonly kept?: boolean;
-  /** What the kept rows' grant could read. It decides what is shown before
-   * the Hub names the grant, and allows nothing. */
-  readonly keptReads?: KeptReads | undefined;
   /** Rows of a new snapshot read so far, while it is read. */
   readonly progress?:
     | { readonly received: number; readonly total: number | undefined }
