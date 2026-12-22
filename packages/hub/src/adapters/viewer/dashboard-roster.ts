@@ -151,7 +151,7 @@ export function dashboardRosters() {
       return ids ? this.remember(ids) : previous;
     },
     remember(ids: Iterable<string>): string {
-      const keys = [...ids].sort();
+      const keys = [...ids].sort((a, b) => a.localeCompare(b, "en"));
       const stamp = createHash("sha256")
         .update(JSON.stringify(keys))
         .digest("base64url");
