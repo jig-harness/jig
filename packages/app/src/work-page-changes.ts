@@ -36,7 +36,7 @@ const inputs: Record<keyof WorkListFilter, readonly (keyof Row)[] | null> = {
   driveStates: ["driveState"],
   blockerKinds: ["blockerKinds"],
   mergeReadiness: ["mergeReadiness"],
-  includeRecentlyDone: null,
+  includeRecentlyDone: ["closedAtMs", "state", "workflowState"],
   assignees: ["assignee", "assignees"],
   unassigned: ["assignee"],
   authors: ["author"],
@@ -51,7 +51,11 @@ const inputs: Record<keyof WorkListFilter, readonly (keyof Row)[] | null> = {
   closedAfterMs: ["closedAtMs"],
 };
 
-function sameFilter(filter: WorkListFilter, before: Row, after: Row): boolean {
+export function sameWorkFilter(
+  filter: WorkListFilter,
+  before: Row,
+  after: Row,
+): boolean {
   return (Object.keys(filter) as (keyof WorkListFilter)[]).every((key) => {
     const value = filter[key];
     const fields = inputs[key];
@@ -117,7 +121,7 @@ function reconcileOverlap(
     const row = after?.rows.get(item.workId);
     if (!row) return before?.rows.has(item.workId) ? [] : [item];
     if (!page.readPosition) return [item];
-    return sameFilter(query.filter, item, row) ? [row] : [];
+    return sameWorkFilter(query.filter, item, row) ? [row] : [];
   });
   const refresh =
     items.length !== page.items.length ||
@@ -177,7 +181,7 @@ function applyWorkPageDelta(
     if (
       !row ||
       row.evidenceRevision < item.evidenceRevision ||
-      !sameFilter(query.filter, item, row)
+      !sameWorkFilter(query.filter, item, row)
     ) {
       // Membership needs a fresh scoped list. Clear the old entry meanwhile.
       refresh = true;
@@ -190,7 +194,7 @@ function applyWorkPageDelta(
     if (visible.has(id)) continue;
     const old = before?.rows.get(id);
     const row = after?.rows.get(id);
-    if (!old || !row || !sameFilter(query.filter, old, row)) {
+    if (!old || !row || !sameWorkFilter(query.filter, old, row)) {
       refresh = true;
     } else if (query.sort.some(({ field }) => old[field] !== row[field])) {
       refresh ||=

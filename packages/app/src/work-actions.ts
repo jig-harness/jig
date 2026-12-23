@@ -64,6 +64,7 @@ export class WorkActions {
       offered
         ? {
             subject,
+            ...(hosted ? { workId: row.workId } : {}),
             key: JSON.stringify([
               row.evidenceRevision,
               state.scopeEpoch,

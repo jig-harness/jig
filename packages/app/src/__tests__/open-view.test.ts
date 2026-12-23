@@ -2,6 +2,10 @@ import { expect, spyOn, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { EpicView } from "../epic-view.ts";
 import type { LiveState } from "../viewer-rules.ts";
+import type { PersonalWrites } from "../personal-write.ts";
+import { SendPanel, type SendOffer } from "../send-panel.ts";
+import type { WorkActions } from "../work-actions.ts";
+import { WorkDetail } from "../work-detail.ts";
 import { WorkList } from "../work-list.ts";
 import { until as untilDom, useDocument } from "./dom.ts";
 import { LiveViewer } from "../live-viewer.ts";
@@ -112,7 +116,7 @@ test("a confirmed work detail permits only writes pinned to that item and eviden
 
 useDocument();
 
-function delayedWork() {
+function delayedWork(savesWork = false) {
   let state: LiveState = {
     authority: hello,
     phase: "catching-up",
@@ -137,6 +141,9 @@ function delayedWork() {
             ...scope,
             items: [row],
             page: snapshot.page,
+            ...(savesWork
+              ? { groupCounts: { active: 1, pulls: 0, queue: 0 } }
+              : {}),
             readPosition: { serial, atMs: state.now },
           }),
         ),
@@ -162,13 +169,15 @@ function delayedWork() {
           readPosition: { serial, atMs: state.now },
           health: snapshot.health,
           inbox: new Map(),
-          rowChanges: previous
+          ...(previous
             ? {
-                from: previous.cursor,
-                updated: new Set(row ? [row.workId] : []),
-                removed: new Set(row ? [] : previous.rows.keys()),
+                rowChanges: {
+                  from: previous.cursor,
+                  updated: new Set(row ? [row.workId] : []),
+                  removed: new Set(row ? [] : previous.rows.keys()),
+                },
               }
-            : undefined,
+            : {}),
         },
       };
       return state;
@@ -290,6 +299,27 @@ test("a replacement snapshot at the page's storage position does not reread it",
   }
 });
 
+test("Work saves an independently confirmed page in the existing format once Live", async () => {
+  const work = delayedWork(true);
+  const saved = spyOn(work.viewer, "keepWork").mockImplementation(
+    () => undefined,
+  );
+  const list = new WorkList(work.viewer, "work", () => undefined);
+  try {
+    work.calls[0]?.(ready, 20);
+    await untilDom(() => list.root.dataset.workConfirmed !== undefined);
+    expect(saved).toHaveBeenCalledTimes(0);
+    const state = work.feed(20, ready);
+    list.update({ ...state, phase: "live", current: true }, undefined);
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(saved.mock.calls[0]?.[0].page).not.toHaveProperty("readPosition");
+    expect(work.calls).toHaveLength(1);
+  } finally {
+    list.dispose();
+    work.viewer.dispose();
+  }
+});
+
 test("a hidden Work list makes no read and a late answer cannot follow navigation", async () => {
   const work = delayedWork();
   const list = new WorkList(
@@ -331,5 +361,125 @@ test("an older hub still waits for the feed before asking for Work", async () =>
     ).rejects.toMatchObject({ code: "offline" });
   } finally {
     viewer.dispose();
+  }
+});
+
+test("a confirmed hosted dispatch offer passes the selected issue to both session checks", () => {
+  const calls: (string | undefined)[] = [];
+  const writes = {
+    vault: { accountFor: () => undefined, state: { status: "locked" } },
+    sessionFault: (id?: string) => {
+      calls.push(id);
+      return id === "work-7" ? undefined : "Wait for a live connection to Jig.";
+    },
+    outcome: () => undefined,
+  } as unknown as PersonalWrites;
+  const panel = new SendPanel(writes);
+  const offer = {
+    subject: "dispatch-7",
+    key: "evidence-1",
+    workId: "work-7",
+    repo: "example/app",
+    fault: undefined,
+    action: "Dispatch",
+    prepare: () => Promise.reject(new Error("No write in this test")),
+    pending: "Offered",
+    hideWhenBlocked: true,
+    needsToken: false,
+  } satisfies SendOffer;
+  panel.update(offer);
+  expect(calls).toEqual(["work-7", "work-7"]);
+  expect(panel.root.querySelector("button")?.disabled).toBe(false);
+});
+
+test("a newer feed row during work.show schedules one replacement read", async () => {
+  const work = delayedWork();
+  const fixed = {
+    ...ready,
+    workId: "work-7",
+    title: "Current detail",
+    evidenceRevision: 31,
+  };
+  const old = { ...fixed, title: "Earlier detail", evidenceRevision: 20 };
+  const responses: ((row: ViewerRowUpdate, serial: number) => void)[] = [];
+  spyOn(work.viewer, "show").mockImplementation(
+    () =>
+      new Promise((resolve) =>
+        responses.push((row, serial) =>
+          resolve({
+            ...scope,
+            row,
+            activeAttempt: null,
+            readPosition: { serial, atMs: work.state.now },
+          }),
+        ),
+      ),
+  );
+  const view = new WorkDetail(work.viewer, {
+    root: document.createElement("section"),
+    update: () => undefined,
+    dispose: () => undefined,
+  } as unknown as WorkActions);
+  const route = { section: "work", workId: fixed.workId } as const;
+  try {
+    view.update(work.state, route);
+    await untilDom(() => responses.length === 1);
+    view.update(work.feed(31, fixed), route);
+    responses[0]?.(old, 20);
+    await untilDom(() => responses.length === 2, 1000);
+    responses[1]?.(fixed, 32);
+    await untilDom(() => view.root.dataset.workConfirmed !== undefined);
+    expect(view.root.textContent).toContain(fixed.title);
+    expect(view.root.textContent).not.toContain(old.title);
+  } finally {
+    view.dispose();
+    work.viewer.dispose();
+  }
+});
+
+test("an epic withdraws a child whose linked issue moved to another epic", async () => {
+  const work = delayedWork();
+  const child = {
+    epicId: "epic",
+    trackerInstanceId: "github.com",
+    namespace: "12345",
+    issueId: "12",
+    issueKey: "12",
+    linkSource: "pr-body" as const,
+  };
+  const row = {
+    ...ready,
+    title: "Work linked to this epic",
+    linkedIssues: [child],
+  };
+  const moved = { ...row, linkedIssues: [{ ...child, epicId: "another" }] };
+  const epic = new EpicView(work.viewer, "epic");
+  try {
+    work.calls[0]?.(row, 20);
+    await untilDom(() => epic.root.textContent?.includes(row.title) === true);
+    epic.updateEpic(work.feed(30, moved));
+    expect(epic.root.textContent).not.toContain(row.title);
+    expect(work.calls).toHaveLength(2);
+  } finally {
+    epic.dispose();
+    work.viewer.dispose();
+  }
+});
+
+test("a newer replacement snapshot with a new epic child rereads the open epic", async () => {
+  const work = delayedWork();
+  const first = { ...ready, epicId: "epic", title: "First child" };
+  const added = { ...first, workId: "epic-new-child", title: "A new child" };
+  const epic = new EpicView(work.viewer, "epic");
+  try {
+    work.calls[0]?.(first, 20);
+    await untilDom(() => epic.root.textContent?.includes(first.title) === true);
+    epic.updateEpic(work.feed(30, added));
+    expect(work.calls).toHaveLength(2);
+    work.calls[1]?.(added, 31);
+    await untilDom(() => epic.root.textContent?.includes(added.title) === true);
+  } finally {
+    epic.dispose();
+    work.viewer.dispose();
   }
 });

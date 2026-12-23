@@ -227,6 +227,7 @@ export class WorkList {
     visible = true,
   ): void => {
     const resumed = visible && !this.#visible;
+    const caughtUp = state.current && !this.#state.current;
     this.#visible = visible;
     this.#opensFirst = opensFirst;
     const rowsChanged = state.view?.rows !== this.#state.view?.rows;
@@ -256,6 +257,7 @@ export class WorkList {
     ) {
       this.#request(true);
     }
+    if (caughtUp && visible) this.#keepDefaultPage();
     this.#render();
   };
 
@@ -475,25 +477,16 @@ export class WorkList {
           this.#section === "work" && query.filter.group !== "queue"
             ? keepWorkOrder(page, this.#workOrder)
             : page;
-        if (
-          group &&
-          group !== "outside" &&
-          page.groupCounts &&
-          this.#defaultPage()
-        ) {
-          this.#viewer.keepWork({
-            group,
-            scope: this.#scope,
-            page: this.#page,
-          });
-        }
         this.#workOrder =
           this.#section === "work"
             ? this.#page.items.map(({ workId }) => workId)
             : [];
         this.#outdated = false;
         if (this.#needsRefresh) this.#request(true);
-        else this.#render();
+        else {
+          this.#keepDefaultPage();
+          this.#render();
+        }
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
@@ -554,6 +547,22 @@ export class WorkList {
     );
     this.#needsRefresh = reconciled.refresh;
     return reconciled.page;
+  }
+
+  #keepDefaultPage(): void {
+    const group = this.#pageQuery?.filter.group;
+    const page = this.#page;
+    if (
+      !this.#state.current ||
+      this.#outdated ||
+      this.#signal ||
+      !this.#defaultPage()
+    )
+      return;
+    if (!group || group === "outside" || !page?.groupCounts) return;
+    // The device validates the saved page against the existing reply contract.
+    const { readPosition: _position, ...saved } = page;
+    this.#viewer.keepWork({ group, scope: this.#scope, page: saved });
   }
 
   #defaultPage(): boolean {

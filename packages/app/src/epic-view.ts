@@ -1,4 +1,8 @@
-import type { PageInfo, ViewerRowUpdate } from "@jig/protocol/contract";
+import type {
+  PageInfo,
+  ViewerRowUpdate,
+  WorkListFilter,
+} from "@jig/protocol/contract";
 import {
   button,
   choice,
@@ -46,6 +50,7 @@ import {
 } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
+import { sameWorkFilter } from "./work-page-changes.ts";
 
 function diagram(
   layers: readonly EpicIssue[][],
@@ -213,6 +218,8 @@ function epicIds(state: LiveState): string[] {
   return [...ids].sort((a, b) => a.localeCompare(b));
 }
 
+type EpicEntries = Map<string, Positioned<{ row: ViewerRowUpdate }>>;
+
 export class EpicView {
   readonly root: HTMLElement;
   readonly #viewer: LiveViewer;
@@ -225,7 +232,7 @@ export class EpicView {
   #query: ListQuery = initialQuery;
   #state: LiveState;
   #signal: AbortController | undefined;
-  #entries = new Map<string, Positioned<{ row: ViewerRowUpdate }>>();
+  #entries: EpicEntries = new Map();
   #confirmed: ReadPosition | undefined;
   #pendingRead: PendingWorkRead | undefined;
   #cursors = new Set<string>();
@@ -291,15 +298,9 @@ export class EpicView {
     if (state.scopeEpoch !== this.#state.scopeEpoch) this.#reset();
     if (after && after.rows !== before?.rows) {
       this.#pendingRead?.see(before, after);
-      this.#reconcile(this.#entries, before, after);
+      if (this.#page)
+        this.#reconcile(this.#entries, this.#confirmed, before, after);
       if (!state.parallelWork) this.#needsRefresh = true;
-      const change = rowChangesSince(before, after);
-      if (feedAfter(this.#confirmed, after)) {
-        this.#needsRefresh ||= [...(change?.updated ?? [])].some(
-          (id) =>
-            after.rows.get(id)?.epicId === this.#id && !this.#entries.has(id),
-        );
-      }
     }
     this.#state = state;
     if (!workReadReady(state)) {
@@ -315,12 +316,22 @@ export class EpicView {
     this.#render();
   };
 
+  #filter(): WorkListFilter {
+    return {
+      ...this.#query.filter,
+      epicIds: this.#id ? [this.#id] : [],
+      includeRecentlyDone: true,
+    };
+  }
+
   #reconcile(
-    entries: Map<string, Positioned<{ row: ViewerRowUpdate }>>,
+    entries: EpicEntries,
+    position: ReadPosition | undefined,
     before: CommittedView | undefined,
     after: CommittedView,
   ): void {
     const change = rowChangesSince(before, after);
+    const filter = this.#filter();
     for (const [id, entry] of entries) {
       const row = after.rows.get(id);
       const withdrawn =
@@ -332,10 +343,36 @@ export class EpicView {
         after,
         withdrawn,
       );
-      if (!current) entries.delete(id);
-      else if (current !== entry.row)
-        entries.set(id, { ...entry, row: current });
+      if (current === entry.row) continue;
+      if (!current || !sameWorkFilter(filter, entry.row, current)) {
+        entries.delete(id);
+        this.#needsRefresh = true;
+      } else entries.set(id, { ...entry, row: current });
     }
+    const ids = change?.updated ?? after.rows.keys();
+    this.#needsRefresh ||= this.#newChild(entries, ids, position, after);
+  }
+
+  #newChild(
+    entries: EpicEntries,
+    ids: Iterable<string>,
+    position: ReadPosition | undefined,
+    after: CommittedView,
+  ): boolean {
+    if (
+      !feedAfter(position, after) ||
+      position?.serial === after.readPosition?.serial
+    )
+      return false;
+    return Array.from(ids).some((id) => {
+      if (entries.has(id)) return false;
+      const row = after.rows.get(id);
+      return (
+        row &&
+        (row.epicId === this.#id ||
+          row.linkedIssues?.some(({ epicId }) => epicId === this.#id))
+      );
+    });
   }
 
   dispose(): void {
@@ -356,7 +393,6 @@ export class EpicView {
   }
 
   async #readPages(
-    id: string,
     start: string | undefined,
     count: number,
     signal: AbortSignal,
@@ -369,11 +405,7 @@ export class EpicView {
     for (let index = 0; index < count; index += 1) {
       const response = await this.#viewer.list(
         {
-          filter: {
-            ...this.#query.filter,
-            epicIds: [id],
-            includeRecentlyDone: true,
-          },
+          filter: this.#filter(),
           sort: this.#query.sort,
           limit: this.#query.limit,
           ...(cursor === undefined ? {} : { pageCursor: cursor }),
@@ -407,7 +439,7 @@ export class EpicView {
     const before = completeFeed(this.#state);
     const pending = new PendingWorkRead();
     this.#pendingRead = pending;
-    void this.#readPages(this.#id, cursor, count, controller.signal)
+    void this.#readPages(cursor, count, controller.signal)
       .then(({ entries, starts, page, position }) => {
         if (controller.signal.aborted) return;
         if (position && pending.missed(position)) {
@@ -418,15 +450,17 @@ export class EpicView {
           if (entry.readPosition && pending.withdrew(id, entry.readPosition))
             entries.delete(id);
         const after = completeFeed(this.#state);
-        if (after) this.#reconcile(entries, before, after);
-        this.#entries = entries;
+        this.#needsRefresh = false;
         this.#confirmed = cursor ? (this.#confirmed ?? position) : position;
+        if (after) this.#reconcile(entries, this.#confirmed, before, after);
+        this.#entries = entries;
         this.#cursors = starts;
         this.#page = page;
         this.#requestedPages = starts.size + 1;
         this.#signal = undefined;
         this.#pendingRead = undefined;
         this.#render();
+        if (this.#needsRefresh) this.#request(undefined, this.#requestedPages);
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;

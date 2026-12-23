@@ -246,12 +246,15 @@ const passing = new Set(["hub-busy", "rate-limited", "recovery-paused"]);
 /** How long to wait before a failed read may be asked again, or undefined
  * where the Hub's answer would stay the same or enough was asked. */
 export function passingMs(error: unknown, retries: number): number | undefined {
+  if (retries >= RETRIES_MAX) return undefined;
+  if (error instanceof ViewerError && error.code === "superseded")
+    return Math.min(STEADY_MS * 2 ** retries, RETRY_MS);
   const isPassing =
     error instanceof ViewerError
       ? passing.has(error.code)
       : error instanceof TypeError ||
         (error instanceof DOMException && error.name === "TimeoutError");
-  if (!isPassing || retries >= RETRIES_MAX) return undefined;
+  if (!isPassing) return undefined;
   return Math.max(
     Math.min(RETRY_MS * 2 ** retries, RETRY_MAX_MS),
     hubWaitMs(error),
@@ -267,6 +270,7 @@ function sameVersion(row: ViewerRowUpdate, other: ViewerRowUpdate): boolean {
     row.repoId === other.repoId &&
     row.evidenceRevision === other.evidenceRevision &&
     row.state === other.state &&
+    row.attempt === other.attempt &&
     row.updatedAtMs === other.updatedAtMs &&
     row.closedAtMs === other.closedAtMs
   );
@@ -458,6 +462,7 @@ export class WorkDetail {
   }
 
   #request(id: string): void {
+    clearTimeout(this.#again);
     this.#askedAt = this.#state.now;
     const controller = new AbortController();
     this.#showSignal = controller;
@@ -478,7 +483,6 @@ export class WorkDetail {
         if (controller.signal.aborted) return;
         this.#showSignal = undefined;
         this.#message = undefined;
-        this.#retries = 0;
         const feed = completeFeed(this.#state);
         const row = feed?.rows.get(id);
         const withdrawn =
@@ -494,6 +498,7 @@ export class WorkDetail {
         if (shown === show.row || (shown && sameVersion(shown, show.row))) {
           this.#show = show;
           this.#confirmed = true;
+          this.#retries = 0;
         } else if (shown) this.#askLater(id, new ViewerError("superseded"));
         this.#render();
         if (this.#openConfirmed(id))

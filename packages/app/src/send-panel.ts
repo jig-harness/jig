@@ -16,6 +16,7 @@ import { relayHref } from "./routes.ts";
 
 export interface SendOffer {
   readonly subject: string;
+  readonly workId?: string;
   /** Everything the confirmation depends on, beside the account. */
   readonly key: string;
   readonly repo: string | undefined;
@@ -74,7 +75,7 @@ export class SendPanel {
       offer?.key,
       offer?.fault,
       account?.revision,
-      this.#writes.sessionFault(),
+      this.#writes.sessionFault(offer?.workId),
     ]);
     if (pinned !== this.#pinned) this.cancel();
     this.#pinned = pinned;
@@ -307,7 +308,7 @@ export class SendPanel {
   }
 
   #idle(offer: SendOffer): HTMLElement[] {
-    const fault = this.#writes.sessionFault() ?? offer.fault;
+    const fault = this.#writes.sessionFault(offer.workId) ?? offer.fault;
     const needsToken = offer.needsToken !== false && offer.repo !== undefined;
     const access = needsToken ? this.#access(offer.repo as string) : undefined;
     const notice = fault ? h("p", "muted", fault) : access;
