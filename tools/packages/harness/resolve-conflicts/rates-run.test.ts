@@ -5,7 +5,13 @@
  */
 import { afterAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -18,6 +24,7 @@ import {
   firstParents,
   integrationRef,
   unavailable,
+  writeWhole,
 } from "../../../../packages/harness/src/skills/resolve-conflicts/lib/rates-run.ts";
 import type { CohortPr } from "../../../../packages/harness/src/skills/resolve-conflicts/lib/cohort.ts";
 
@@ -95,6 +102,20 @@ describe("the first-parent walk over dates that run backwards", () => {
     const since = Date.parse("2026-11-01T00:00:00Z") / 1000;
     const walked = firstParents(repo, "refs/heads/skew", since, null);
     expect(walked.map((c) => c.commit)).toEqual([tip, recent]);
+  });
+});
+
+describe("writing a file whole", () => {
+  it("removes temporary files a killed write left beside it", () => {
+    const path = join(dir, "rates.json");
+    const half = `${path}.${crypto.randomUUID()}.tmp`;
+    const next = `${path}.next.${crypto.randomUUID()}.tmp`;
+    writeFileSync(half, "half");
+    writeFileSync(next, "half");
+    writeWhole(path, "whole\n");
+    expect(existsSync(half)).toBe(false);
+    expect(existsSync(next)).toBe(false);
+    expect(readFileSync(path, "utf8")).toBe("whole\n");
   });
 });
 

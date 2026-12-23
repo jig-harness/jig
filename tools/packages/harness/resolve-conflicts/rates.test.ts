@@ -135,6 +135,34 @@ describe("the first-parent commits of the integration branch", () => {
     expect(mapped.unknown).toEqual([oid("e")]);
   });
 
+  it("matches a rebase commit whose first paragraph spans several lines to the forge's first-line headline", () => {
+    const authored = NOW - 5 * DAY;
+    const multiline = pr(20, {
+      mergeCommit: oid("a"),
+      commitCount: 1,
+      commits: [
+        {
+          subject: "first line",
+          authoredAt: at(authored),
+          committedAt: at(authored),
+        },
+      ],
+    });
+    const mapped = mapFirstParents(
+      [multiline],
+      [
+        parent(
+          oid("a"),
+          [oid("0")],
+          "first line second line third line",
+          authored,
+        ),
+      ],
+    );
+    expect(mapped.byPr.get(20)).toEqual([oid("a")]);
+    expect(mapped.unknown).toEqual([]);
+  });
+
   it("never takes another pull request's merge commit into a rebase run", () => {
     const greedy = pr(4, {
       mergeCommit: oid("b"),

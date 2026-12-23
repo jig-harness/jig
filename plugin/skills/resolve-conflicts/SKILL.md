@@ -946,9 +946,9 @@ lies in its own history, and as clean only when the replay reached its head,
 replayed every merge of that history and the forge records no force-push of
 its branch. `--out <file>` writes the rates there whole instead of printing
 them. When the listing fails or reaches its bound of 1,000 pull requests, it
-writes nothing, keeps a file already at `--out`, says why, and exits 3. The
-dispatcher refreshes these rates itself once a day; run it by hand to see
-which files conflict most often per pull request.
+writes no rates, keeps `--out`, says why, exits 3, and keeps a cut listing's
+progress in `--cohort-cache` for the next run; one ending at the bound is not
+cut. Run it by hand to see which files conflict most often per pull request.
 
 A bare date (`YYYY-MM-DD`) is a day in UTC: `--since` starts at its
 midnight, and `--until` ends after it. A time carries its offset from UTC

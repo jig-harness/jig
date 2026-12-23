@@ -121,8 +121,8 @@ in alone, as the `serialize: true` lines a person would add so the
 at a time; it writes nothing. With `--rates` it prints, for each path, how
 many merged pull requests of the range changed it and how many of those met
 a conflict before they merged (`merge-conflict-rates/v1` JSON), taking the
-merged pull requests from the forge in one bounded listing; the dispatcher
-refreshes them once a day for each repository it starts pickups in.
+merged pull requests from the forge in one bounded listing, which keeps a
+partial listing at its bound so the next run continues it.
 The
 [agent procedure](SKILL.md#where-past-merges-conflicted-the-history-report)
 has the flags and the causes, and

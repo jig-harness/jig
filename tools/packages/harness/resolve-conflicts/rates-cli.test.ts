@@ -212,11 +212,40 @@ describe("history.ts --rates", () => {
     expectSpawnExit(r, 3, "a cut listing");
     expect(r.stderr).toContain("bound of 1000 pull requests");
     expect(readFileSync(out, "utf8")).toBe("previous\n");
-    expect(existsSync(cache)).toBe(false);
-    // One listing, bounded: twenty pages of fifty.
+    expect(existsSync(cache)).toBe(true);
+    expect(JSON.parse(readFileSync(cache, "utf8")).cursor).toEqual({
+      after: "1000",
+      listed: 1000,
+      pages: 21,
+      cost: 21,
+    });
+    // One listing, bounded: twenty pages of fifty and one pull request to see whether it ends.
     expect(
       readFileSync(`${forgeFile}.calls`, "utf8").trim().split("\n"),
-    ).toHaveLength(20);
+    ).toHaveLength(21);
+  });
+
+  it("continues a cut listing on the next run and writes the rates", () => {
+    const [template] = history();
+    const nodes = Array.from({ length: 1001 }, (_, i) => ({
+      ...template,
+      number: i + 1,
+    }));
+    writeFileSync(forgeFile, JSON.stringify({ nodes }));
+    const out = join(s.home, "rates.json");
+    const cache = join(s.home, "cohort.json");
+    const first = run(["--out", out, "--cohort-cache", cache]);
+    expectSpawnExit(first, 3, "a cut listing");
+    expect(existsSync(out)).toBe(false);
+    expect(JSON.parse(readFileSync(cache, "utf8")).cursor.after).toBe("1000");
+    const second = run(["--out", out, "--cohort-cache", cache]);
+    expectSpawnExit(second, 0, "a continued listing");
+    const rates = JSON.parse(readFileSync(out, "utf8"));
+    expect(rates.cohort.pullRequests).toBe(1001);
+    expect(rates.cohort.listing).toMatchObject({
+      listed: 1001,
+      reused: 1000,
+    });
   });
 
   it("refuses --out without --rates, and --rates beside --propose-serialize", () => {

@@ -17,7 +17,11 @@
  * the kept listing began, less `RELIST_MARGIN_MS`, and takes the rest from
  * what was kept. A listing that reaches `COHORT_LIMIT` pull requests before
  * it stops is cut, and does not read: a cohort read in part would count too
- * few pull requests for the paths it missed.
+ * few pull requests for the paths it missed. A cut listing keeps what it read
+ * and where it stopped in its cache, and the next run continues from there,
+ * so a repository past the bound reaches its rates within a bounded number of
+ * runs. A listing read exactly to the bound reads one more pull request to
+ * tell whether it ends there.
  */
 import {
   isRecord,
@@ -26,6 +30,7 @@ import {
 } from "../../../../../../plugin/shared/guards.ts";
 import {
   failed,
+  type Failure,
   ok,
   type Outcome,
 } from "../../../../../../plugin/shared/outcome.ts";
@@ -103,7 +108,17 @@ export interface CohortPr {
   forcePushed: boolean;
 }
 
-/** What a complete listing read, kept for the next one. */
+/** Where a listing cut at its bound stopped: the cursor of the next page, and what it read so far. */
+export interface CohortCursor {
+  after: string;
+  /** Pull requests the cut listing returned, those merged before the window included. */
+  listed?: number;
+  pages?: number;
+  /** The forge's points its pages cost so far; null when it reported none. */
+  cost?: number | null;
+}
+
+/** What a listing read, kept for the next one. */
 export interface CohortCache {
   schema: typeof COHORT_SCHEMA;
   repository: string;
@@ -112,6 +127,8 @@ export interface CohortCache {
   /** When the listing began. */
   listedAt: string;
   prs: CohortPr[];
+  /** Where a listing cut at its bound stopped, to continue next run; null or absent when it reached the end. */
+  cursor?: CohortCursor | null;
 }
 
 export interface CohortListing {
@@ -137,6 +154,17 @@ export interface Cohort {
 }
 
 export type CohortCode = "unreadable" | "cut";
+
+/** A listing cut at its bound, carrying the partial listing to continue on the next run. */
+export interface CohortCutFailure extends Failure<"cut"> {
+  cache?: CohortCache;
+}
+
+export type CohortFailure = Failure<CohortCode> & { cache?: CohortCache };
+
+export type CohortRead =
+  | { ok: true; value: Cohort }
+  | { ok: false; failure: CohortFailure };
 
 /** One page of the listing, `size` pull requests after the cursor `after`. */
 export type AskCohortPage = (
@@ -261,6 +289,30 @@ function cachedPr(value: unknown): CohortPr | null {
   };
 }
 
+const nonNegative = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
+/** A kept cursor as it reads, `null` when absent, or undefined when it does not read. */
+function cursorOf(value: unknown): CohortCursor | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (text(value)) return value === "" ? undefined : { after: value };
+  if (!isRecord(value) || !text(value.after) || value.after === "")
+    return undefined;
+  const listed = value.listed ?? 0;
+  const pages = value.pages ?? 0;
+  const cost = value.cost ?? null;
+  if (
+    !nonNegative(listed) ||
+    !nonNegative(pages) ||
+    !(
+      cost === null ||
+      (typeof cost === "number" && Number.isFinite(cost) && cost >= 0)
+    )
+  )
+    return undefined;
+  return { after: value.after, listed, pages, cost };
+}
+
 /** A kept listing, or null when it does not read: a listing that is not reused. */
 export function parseCohortCache(value: unknown): CohortCache | null {
   if (
@@ -274,24 +326,42 @@ export function parseCohortCache(value: unknown): CohortCache | null {
     return null;
   const prs = value.prs.map(cachedPr);
   if (prs.some((p) => p === null)) return null;
+  const rawCursor =
+    value.cursor !== undefined
+      ? value.cursor
+      : value.next !== undefined
+        ? value.next
+        : value.after;
+  const cursor = cursorOf(rawCursor);
+  if (cursor === undefined) return null;
   return {
     schema: COHORT_SCHEMA,
     repository: value.repository,
     since: value.since,
     listedAt: value.listedAt,
     prs: prs as CohortPr[],
+    cursor,
   };
 }
 
-/** Whether a kept listing covers the window: the same repository, reaching back at least as far. */
+/** Whether a kept listing reached back at least as far as the window's start. */
+function reachesWindow(
+  keptSince: string | null,
+  since: number | null,
+): boolean {
+  if (keptSince === null) return true;
+  return since !== null && parseMs(keptSince) <= since;
+}
+
+/** Whether a complete kept listing covers the window: the same repository, reaching back at least as far. */
 function covers(
   kept: CohortCache | null,
   repository: string,
   since: number | null,
 ): kept is CohortCache {
   if (kept === null || kept.repository !== repository) return false;
-  if (kept.since === null) return true;
-  return since !== null && parseMs(kept.since) <= since;
+  if (kept.cursor != null) return false;
+  return reachesWindow(kept.since, since);
 }
 
 interface Page {
@@ -319,9 +389,28 @@ function nextCursor(listing: unknown): Outcome<string | null, "unreadable"> {
     : failed("unreadable", "the listing has another page and no cursor to it");
 }
 
+/** The forge's own error text from a GraphQL answer's `errors`. */
+function graphqlErrors(errors: unknown): string {
+  const list = Array.isArray(errors) ? errors : [errors];
+  return list
+    .flatMap((item) =>
+      text(item)
+        ? [item]
+        : isRecord(item) && text(item.message) && item.message !== ""
+          ? [item.message]
+          : [],
+    )
+    .join("; ");
+}
+
 function pageOf(answer: unknown, size: number): Outcome<Page, "unreadable"> {
-  if (isRecord(answer) && answer.errors !== undefined)
-    return failed("unreadable", "the forge answered the listing with errors");
+  if (isRecord(answer) && answer.errors !== undefined) {
+    const said = graphqlErrors(answer.errors);
+    return failed(
+      "unreadable",
+      `the forge answered the listing with errors${said === "" ? "" : `: ${said}`}`,
+    );
+  }
   const repository = field(answer, "data", "repository");
   const name = field(repository, "nameWithOwner");
   const listing = field(repository, "pullRequests");
@@ -360,12 +449,21 @@ export interface CohortInput {
 interface Walk {
   repository: string | null;
   defaultBranch: string | null;
+  /** Pull requests this run listed. */
   listed: Map<number, CohortPr>;
+  /** Pull requests taken from the kept listing rather than listed again. */
+  carried: CohortPr[];
+  /** Pull requests this run listed. */
   count: number;
+  /** Pull requests the whole listing listed, the kept ones before this run included. */
+  totalListed: number;
   pages: number;
   cost: number | null;
   stopAt: number;
   reusing: boolean;
+  continuing: boolean;
+  /** When the whole listing began. */
+  listedAt: number;
 }
 
 /** Read one page into `walk`; whether the listing is done. */
@@ -378,10 +476,12 @@ function takePage(
   if (walk.repository === null) {
     walk.repository = page.repository;
     walk.defaultBranch = page.defaultBranch;
-    walk.reusing = covers(kept, page.repository, since);
+    walk.reusing = !walk.continuing && covers(kept, page.repository, since);
+    if (walk.reusing && kept !== null) walk.carried = kept.prs;
     const floor = since ?? Number.NEGATIVE_INFINITY;
-    walk.stopAt =
-      walk.reusing && kept !== null
+    walk.stopAt = walk.continuing
+      ? floor
+      : walk.reusing && kept !== null
         ? Math.max(floor, parseMs(kept.listedAt) - RELIST_MARGIN_MS)
         : floor;
   }
@@ -399,6 +499,7 @@ function takePage(
         `merged pull request ${String(field(node, "number"))} of the listing does not read`,
       );
     walk.count += 1;
+    walk.totalListed += 1;
     walk.listed.set(pr.number, pr);
   }
   return ok(page.next === null);
@@ -434,34 +535,94 @@ const inWindow = (pr: CohortPr, since: number | null, until: number | null) => {
 };
 
 /** A fresh walk of the listing. */
-function startWalk(): Walk {
+function startWalk(now: number): Walk {
   return {
     repository: null,
     defaultBranch: null,
     listed: new Map(),
+    carried: [],
     count: 0,
+    totalListed: 0,
     pages: 0,
     cost: null,
     stopAt: Number.NEGATIVE_INFINITY,
     reusing: false,
+    continuing: false,
+    listedAt: now,
   };
 }
+
+/** Whether the listing ends at the bound: reads one more pull request after a full walk. */
+async function pastBound(
+  walk: Walk,
+  ask: AskCohortPage,
+  after: string | null,
+): Promise<Outcome<boolean, "unreadable">> {
+  if (after === null) return ok(true);
+  const page = await askPage(ask, after, 1);
+  if (!page.ok) return page;
+  walk.pages += 1;
+  if (page.value.cost !== null) walk.cost = (walk.cost ?? 0) + page.value.cost;
+  if (page.value.repository !== walk.repository)
+    return failed(
+      "unreadable",
+      "the merged pull request listing changed repository",
+    );
+  const first = page.value.nodes[0];
+  if (first === undefined) return ok(page.value.next === null);
+  const updated = field(first, "updatedAt");
+  if (!instant(updated))
+    return failed("unreadable", "a merged pull request has no update time");
+  return ok(parseMs(updated) < walk.stopAt);
+}
+
+type Walked =
+  | { ok: true; value: Walk }
+  | { ok: false; failure: Failure<"unreadable"> }
+  | {
+      ok: false;
+      failure: Failure<"cut">;
+      cut: { walk: Walk; after: string | null };
+    };
 
 /** Page through the listing until it stops; `cut` at the bound, `unreadable` when a page does not read. */
 async function walkListing(
   input: CohortInput,
   kept: CohortCache | null,
-): Promise<Outcome<Walk, CohortCode>> {
-  let size = input.pageSize ?? COHORT_PAGE;
+): Promise<Walked> {
+  const started = input.pageSize ?? COHORT_PAGE;
+  let size = started;
   const limit = input.limit ?? COHORT_LIMIT;
-  const walk = startWalk();
-  let after: string | null = null;
+  const partial =
+    kept !== null &&
+    kept.cursor != null &&
+    reachesWindow(kept.since, input.since)
+      ? kept
+      : null;
+  const walk = startWalk(input.now);
+  if (partial !== null && partial.cursor != null) {
+    walk.continuing = true;
+    walk.carried = partial.prs;
+    walk.listedAt = parseMs(partial.listedAt);
+    walk.totalListed = partial.cursor.listed ?? 0;
+    walk.pages = partial.cursor.pages ?? 0;
+    walk.cost = partial.cursor.cost ?? null;
+  }
+  let after: string | null = partial?.cursor?.after ?? null;
+  const cut = (): Walked => ({
+    ok: false,
+    failure: {
+      code: "cut",
+      reason: `the merged pull request listing reached its bound of ${limit} pull requests before it reached the window's start`,
+    },
+    cut: { walk, after },
+  });
   for (;;) {
-    if (walk.count >= limit)
-      return failed(
-        "cut",
-        `the merged pull request listing reached its bound of ${limit} pull requests before it reached the window's start`,
-      );
+    if (walk.count >= limit) {
+      const done = await pastBound(walk, input.ask, after);
+      if (!done.ok) return done;
+      return done.value ? ok(walk) : cut();
+    }
     const page = await askPage(
       input.ask,
       after,
@@ -469,6 +630,23 @@ async function walkListing(
     );
     if (!page.ok) return page;
     size = Math.min(size, page.value.size);
+    if (
+      walk.repository === null &&
+      walk.continuing &&
+      kept !== null &&
+      page.value.repository !== kept.repository
+    ) {
+      walk.continuing = false;
+      walk.carried = [];
+      walk.listedAt = input.now;
+      walk.totalListed = 0;
+      walk.pages = 0;
+      walk.cost = null;
+      walk.stopAt = Number.NEGATIVE_INFINITY;
+      after = null;
+      size = started;
+      continue;
+    }
     const done = takePage(walk, page.value, kept, input.since);
     if (!done.ok) return done;
     if (done.value) return ok(walk);
@@ -476,52 +654,75 @@ async function walkListing(
   }
 }
 
-/** The cohort a complete walk and the kept listing give together. */
-function cohortOf(
-  walk: Walk,
-  kept: CohortCache | null,
-  input: CohortInput,
-): Cohort {
-  const { since, until } = input;
-  const repository = walk.repository as string;
+/** The pull requests the kept listing and the walk give together, merged inside the window. */
+function keptPrs(walk: Walk, since: number | null): CohortPr[] {
   const all = new Map<number, CohortPr>();
-  const sources = walk.reusing && kept !== null ? [kept.prs] : [];
-  for (const pr of [...sources.flat(), ...walk.listed.values()])
+  for (const pr of [...walk.carried, ...walk.listed.values()])
     if (inWindow(pr, since, null)) all.set(pr.number, pr);
-  const keep = [...all.values()].sort((a, b) => a.number - b.number);
+  return [...all.values()].sort((a, b) => a.number - b.number);
+}
+
+/** What to keep for the next run: the kept pull requests, and where a cut listing stopped. */
+function cacheOf(
+  walk: Walk,
+  since: number | null,
+  cursor: CohortCursor | null,
+): CohortCache {
+  return {
+    schema: COHORT_SCHEMA,
+    repository: walk.repository as string,
+    since: since === null ? null : isoFromMs(since),
+    listedAt: isoFromMs(walk.listedAt),
+    prs: keptPrs(walk, since),
+    cursor,
+  };
+}
+
+/** The cohort a complete walk and the kept listing give together. */
+function cohortOf(walk: Walk, input: CohortInput): Cohort {
+  const { since, until } = input;
+  const keep = keptPrs(walk, since);
   const prs = keep.filter((pr) => inWindow(pr, since, until));
   return {
-    repository,
+    repository: walk.repository as string,
     defaultBranch: walk.defaultBranch,
     prs,
     listing: {
       pages: walk.pages,
-      listed: walk.count,
+      listed: walk.totalListed,
       reused: prs.filter((pr) => !walk.listed.has(pr.number)).length,
       cost: walk.cost,
       from: walk.reusing ? "previous listing" : "window",
     },
-    cache: {
-      schema: COHORT_SCHEMA,
-      repository,
-      since: since === null ? null : isoFromMs(since),
-      listedAt: isoFromMs(input.now),
-      prs: keep,
-    },
+    cache: cacheOf(walk, since, null),
   };
 }
 
 /**
  * The cohort of the window `[since, until)`: what the listing reads, and what
  * the kept listing holds where this one did not reach. `cut` when the listing
- * reaches its bound first, `unreadable` when a page does not read.
+ * reaches its bound first, carrying the partial listing for the next run;
+ * `unreadable` when a page does not read.
  */
-export async function readCohort(
-  input: CohortInput,
-): Promise<Outcome<Cohort, CohortCode>> {
+export async function readCohort(input: CohortInput): Promise<CohortRead> {
   const kept = parseCohortCache(input.cache);
   const walk = await walkListing(input, kept);
-  return walk.ok ? ok(cohortOf(walk.value, kept, input)) : walk;
+  if (!walk.ok) {
+    if ("cut" in walk) {
+      if (walk.cut.after !== null) {
+        const cache = cacheOf(walk.cut.walk, input.since, {
+          after: walk.cut.after,
+          listed: walk.cut.walk.totalListed,
+          pages: walk.cut.walk.pages,
+          cost: walk.cut.walk.cost,
+        });
+        return { ok: false, failure: { ...walk.failure, cache } };
+      }
+      return { ok: false, failure: walk.failure };
+    }
+    return walk;
+  }
+  return ok(cohortOf(walk.value, input));
 }
 
 /**

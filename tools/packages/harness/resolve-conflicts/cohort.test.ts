@@ -235,10 +235,111 @@ describe("the merged-pull-request cohort", () => {
     if (read.ok) return;
     expect(read.failure.code).toBe("cut");
     expect(read.failure.reason).toContain("4");
+    expect(read.failure.cache?.cursor).toEqual({
+      after: "4",
+      listed: 4,
+      pages: 3,
+      cost: 3,
+    });
+  });
+
+  it("is not cut when the listing ends exactly at its bound, even with a next page", async () => {
+    const nodes = [
+      ...Array.from({ length: 4 }, (_, i) =>
+        node(4 - i, { merged: NOW - (i + 1) * DAY }),
+      ),
+      node(9, { merged: SINCE - 2 * DAY }),
+      node(8, { merged: SINCE - 3 * DAY }),
+    ];
+    const { ask, asked } = forge(nodes);
+    const read = await readCohort({
+      since: SINCE,
+      until: null,
+      now: NOW,
+      cache: null,
+      ask,
+      pageSize: 2,
+      limit: 4,
+    });
+    if (!read.ok) throw new Error(read.failure.reason);
+    expect(read.value.prs.map((p) => p.number)).toEqual([1, 2, 3, 4]);
+    expect(read.value.listing).toMatchObject({ pages: 3, listed: 4 });
+    expect(asked.map((a) => a.size)).toEqual([2, 2, 1]);
+  });
+
+  it("continues a cut listing from where it stopped on the next run", async () => {
+    const nodes = Array.from({ length: 6 }, (_, i) =>
+      node(6 - i, { merged: NOW - (i + 1) * DAY }),
+    );
+    const first = forge(nodes);
+    const cut = await readCohort({
+      since: SINCE,
+      until: null,
+      now: NOW - DAY,
+      cache: null,
+      ask: first.ask,
+      pageSize: 2,
+      limit: 4,
+    });
+    expect(cut.ok).toBe(false);
+    if (cut.ok) return;
+    expect(cut.failure.code).toBe("cut");
+    const cache = cut.failure.cache;
+    expect(cache?.cursor).toEqual({
+      after: "4",
+      listed: 4,
+      pages: 3,
+      cost: 3,
+    });
+    const second = forge(nodes);
+    const read = await readCohort({
+      since: SINCE,
+      until: null,
+      now: NOW,
+      cache: JSON.parse(JSON.stringify(cache)) as unknown,
+      ask: second.ask,
+      pageSize: 2,
+      limit: 4,
+    });
+    if (!read.ok) throw new Error(read.failure.reason);
+    expect(read.value.prs.map((p) => p.number)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(second.asked).toEqual([{ after: "4", size: 2 }]);
+    expect(read.value.listing).toMatchObject({
+      pages: 4,
+      listed: 6,
+      reused: 4,
+      cost: 4,
+      from: "window",
+    });
+    expect(read.value.cache.cursor).toBeNull();
+    expect(read.value.cache.listedAt).toBe(at(NOW - DAY));
   });
 
   it("bounds the listing at the forge's own count by default", () => {
     expect(COHORT_LIMIT).toBe(1000);
+  });
+
+  it("keeps the forge's own error text when a page answers with errors", async () => {
+    const ask: AskCohortPage = async () =>
+      ok({
+        errors: [
+          { message: "Could not resolve to a Repository with the name." },
+        ],
+        data: { repository: null },
+      });
+    const read = await readCohort({
+      since: SINCE,
+      until: null,
+      now: NOW,
+      cache: null,
+      ask,
+    });
+    expect(read.ok).toBe(false);
+    if (read.ok) return;
+    expect(read.failure.code).toBe("unreadable");
+    expect(read.failure.reason).toContain(
+      "Could not resolve to a Repository with the name.",
+    );
   });
 
   it("does not read when a page does not", async () => {

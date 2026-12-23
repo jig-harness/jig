@@ -2,17 +2,19 @@
  * `history.ts --rates`: the merged-pull-request cohort read from the forge
  * (`cohort.ts`), the merges replayed and the live conflict record read, as
  * the report reads them, and the rates (`rates.ts`) built from them and
- * written. A cohort that does not read in full writes nothing, so a rates
- * file already at `--out` stays as it was.
+ * written. A cohort that does not read in full writes no rates, so a rates
+ * file already at `--out` stays as it was; a listing cut at its bound keeps
+ * its partial progress in `--cohort-cache` so the next run continues it.
  */
 import {
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { errnoCode, swallow } from "../../../../../../plugin/shared/errors.ts";
 import { isoFromMs, parseMs } from "../../../../../../plugin/shared/time.ts";
 import {
@@ -225,9 +227,19 @@ function replayStart(
   return Math.max(earliest, since - REPLAY_LOOKBACK_MS);
 }
 
-/** Write `text` to `path` through a temporary file renamed into place, so a reader never sees half of it. */
-function writeWhole(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
+/**
+ * Write `text` to `path` through a temporary file renamed into place, so a
+ * reader never sees half of it. A temporary file left by a killed write is
+ * removed before the next one.
+ */
+export function writeWhole(path: string, text: string): void {
+  const dir = dirname(path);
+  const prefix = `${basename(path)}.`;
+  mkdirSync(dir, { recursive: true });
+  for (const name of readdirSync(dir)) {
+    if (name.startsWith(prefix) && name.endsWith(".tmp"))
+      rmSync(join(dir, name), { force: true });
+  }
   const temporary = `${path}.${crypto.randomUUID()}.tmp`;
   try {
     writeFileSync(temporary, text);
@@ -289,12 +301,19 @@ export async function runRates(run: RatesRun): Promise<RatesResult> {
     cache: readJson(run.cachePath),
     ask: run.ask,
   });
-  if (!cohort.ok)
+  if (!cohort.ok) {
+    if (
+      cohort.failure.code === "cut" &&
+      cohort.failure.cache !== undefined &&
+      run.cachePath !== null
+    )
+      writeWhole(run.cachePath, `${JSON.stringify(cohort.failure.cache)}\n`);
     return {
       ok: false,
       code: COHORT_UNREAD_EXIT,
       reason: `the merged pull requests did not read in full (${cohort.failure.reason}); ${run.out === null ? "nothing was written" : `${run.out} is kept as it was`}`,
     };
+  }
   if (run.cachePath !== null)
     writeWhole(run.cachePath, `${JSON.stringify(cohort.value.cache)}\n`);
   const { prs } = cohort.value;

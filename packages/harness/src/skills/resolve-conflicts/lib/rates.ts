@@ -105,10 +105,12 @@ const RATES_LIMITS = [
   "A rate counts pull requests, not conflicts: one that met a conflict on any path counts as conflicted for every path it changed.",
 ];
 
-/** Whether a forge headline is a git subject, the forge's cut-short form included. */
+/** Whether a forge headline is a git subject: exact, cut short by the forge, or the first line of a subject several lines long. */
 function sameSubject(subject: string, headline: string): boolean {
   if (headline === subject) return true;
-  return headline.endsWith("…") && subject.startsWith(headline.slice(0, -1));
+  if (headline.endsWith("…") && subject.startsWith(headline.slice(0, -1)))
+    return true;
+  return headline !== "" && subject.startsWith(`${headline} `);
 }
 
 /** Whether `commit` is one of `pr`'s branch commits, by subject and author date. */
