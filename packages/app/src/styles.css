@@ -76,7 +76,7 @@ body {
 
 h1, h2, h3, p { margin: 0; }
 h1, h2, h3 { line-height: 1.2; letter-spacing: -0.03em; font-weight: 630; }
-h1 { font-size: 36px; font-weight: 580; letter-spacing: -0.045em; }
+h1 { font-size: 2.25rem; font-weight: 580; letter-spacing: -0.045em; }
 h2 { font-size: 21px; }
 h3 { font-size: 17px; }
 a { color: var(--accent); text-decoration: none; }
@@ -959,7 +959,7 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
   .count { position: absolute; inset-block-start: 0.2rem; inset-inline-start: 50%; translate: -50% 0; font-size: 0.625rem; }
   .app-main { padding: 18px max(16px, env(safe-area-inset-right, 0px)) calc(5.5rem + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
   .work-row { scroll-margin-block-end: calc(86px + env(safe-area-inset-bottom, 0px)); }
-  h1 { font-size: 30px; }
+  h1 { font-size: 1.875rem; }
 }
 
 @media (max-width: 760px), (pointer: coarse) and (hover: none) {

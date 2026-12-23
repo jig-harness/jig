@@ -18,15 +18,15 @@ test("dashboard counts stay on one line and inside their controls", async () => 
     const quick = new QuickLinks();
     const main = document.createElement("main");
     main.className = "app-main";
+    main.dataset.section = "work";
     const heading = document.createElement("div");
     heading.className = "page-heading";
-    const title = document.createElement("h1");
-    title.textContent = "Work";
-    heading.append(title, quick.root);
+    heading.innerHTML = '<div><h1><span>Work</span> <span class="heading-count" hidden></span></h1><p class="view-hint">What is open and what is moving</p></div><div class="page-action"></div>';
+    heading.insertBefore(quick.root, heading.lastElementChild);
     main.append(heading);
     document.body.append(frame.root, main);
-    window.showCounts = (count, partial) => {
-      frame.update({ section: "work", listed: false, ready: count,
+    window.showCounts = (count, partial, section = "work") => {
+      frame.update({ section, listed: false, ready: count,
         decisions: count, decisionsPartial: partial,
         connection: { text: "Live", mark: "live" } });
       quick.update(count, count, "#inbox", partial);
@@ -64,6 +64,25 @@ test("dashboard counts stay on one line and inside their controls", async () => 
   const failures: string[] = [];
   for (const width of [320, 360, 390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
+    const headingScales = await page
+      .locator(".page-heading h1")
+      .evaluate((heading) => {
+        const view = globalThis as unknown as Window;
+        const root = view.document.documentElement;
+        root.style.fontSize = "100%";
+        const base = Number.parseFloat(
+          view.getComputedStyle(heading as never).fontSize,
+        );
+        root.style.fontSize = "200%";
+        return (
+          Number.parseFloat(
+            view.getComputedStyle(heading as never).fontSize,
+          ) ===
+          2 * base
+        );
+      });
+    if (!headingScales)
+      failures.push(`${width}px: 200% text did not double the heading size`);
     for (const theme of ["light", "dark"])
       for (const scale of [100, 200])
         for (const [count, partial] of [
@@ -162,16 +181,17 @@ test("dashboard counts stay on one line and inside their controls", async () => 
                       const range = document.createRange();
                       range.setStart(child as never, start);
                       range.setEnd(child as never, start + match[0].length);
+                      const rects = Array.from(range.getClientRects());
                       const lines = new Set(
-                        Array.from(range.getClientRects(), ({ top }) =>
-                          Math.round(top),
-                        ),
+                        rects.map(({ top }) => Math.round(top)),
                       );
+                      if (rects.length === 0)
+                        errors.push(`${text}: "${match[0]}" is hidden`);
                       if (lines.size > 1)
                         errors.push(
                           `${text}: "${match[0]}" breaks inside the word`,
                         );
-                      for (const rect of range.getClientRects())
+                      for (const rect of rects)
                         if (
                           rect.left < box.left - 1 ||
                           rect.right > box.right + 1 ||
@@ -206,5 +226,25 @@ test("dashboard counts stay on one line and inside their controls", async () => 
             });
         }
   }
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.evaluate(() => {
+    const demo = globalThis as unknown as Window & {
+      showCounts(n: number, p: boolean, section: "health"): void;
+    };
+    demo.showCounts(0, false, "health");
+  });
+  const selected = page.locator('.relay-nav a[aria-current="page"]');
+  expect(await selected.textContent()).toBe("Health");
+  const tab = await selected.boundingBox();
+  const bar = await page.locator(".relay-nav").boundingBox();
+  if (
+    !tab ||
+    !bar ||
+    tab.x < bar.x - 1 ||
+    tab.x + tab.width > bar.x + bar.width + 1
+  )
+    failures.push(
+      "320px 200%: selected Health tab exceeds the visible navigation",
+    );
   expect(failures).toEqual([]);
 }, 75_000);
