@@ -1,3 +1,3 @@
 ### Fixed
 
-- Measurement upkeep reads retained merge evidence once when checking settled cycle times.
+- Measurement upkeep reuses retained merge evidence when comparing settled cycle times.

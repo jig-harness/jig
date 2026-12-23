@@ -96,7 +96,7 @@ function changedCycleBoundaries(
 
 /** Reconcile settled `cycle-time-ms` totals in a repository partition when late
  * launch or PR-opening proofs in `work` change what a merge's cycle time is. It
- * reads each kept merge once per reconciliation. */
+ * reuses the first read of each retained merge to find changed totals. */
 export function reconcileCycleTimes(
   tx: Queries,
   partition: string,
