@@ -4,7 +4,11 @@
 // who may see that host.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { WorkItem } from "../../storage/index.ts";
-import { MAX_ROUNDS, type RoundDecision } from "../../drives/round.ts";
+import {
+  MAX_ROUNDS,
+  type RepairPlace,
+  type RoundDecision,
+} from "../../drives/round.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
 
 /** How an attempt ended is shown only while it is a short code. */
@@ -92,14 +96,24 @@ const ROUND_WAITS: Record<
     "Machines keep finding this pull request held or closed on GitHub, but Jig does not, so a person takes over. To go on, push a commit, or set a hold label until Jig shows it and take it off.",
 };
 
+/** Why a taken-over pull request holds one of the bounded repair places. */
+const PLACE_TEXT: Record<RepairPlace, string> = {
+  attempt: "Its running attempt holds one of the repair places.",
+  checks:
+    "The checks of its head hold one of the repair places while they run.",
+  round: "Its due repair round holds one of the repair places.",
+  read: "Its last read is recent enough to still show a due round, so it holds one of the repair places.",
+};
+
 /** Why a pull request gets no repair round now, although something asks for
- * one. */
+ * one, and why a taken-over one holds a repair place. */
 export function repairText({ repair }: WorkItem): string[] {
   const decision = repair?.decision;
   const text =
     decision && "reason" in decision ? ROUND_WAITS[decision.reason] : undefined;
   return [
     ...(text ? [text] : []),
+    ...(repair?.place ? [PLACE_TEXT[repair.place]] : []),
     ...(repair?.reviewPermissionSkipped
       ? [
           "A review comment was skipped because its author’s repository write access could not be verified.",

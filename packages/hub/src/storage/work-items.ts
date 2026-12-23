@@ -440,6 +440,7 @@ export function workItemOperations(
   ): NonNullable<WorkItem["repair"]> => ({
     rounds: repair.rounds,
     decision: repair.decision,
+    ...(repair.place ? { place: repair.place } : {}),
     ...(repair.reviewExpiresAtMs === undefined
       ? {}
       : { reviewExpiresAtMs: repair.reviewExpiresAtMs }),

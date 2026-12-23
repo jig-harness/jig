@@ -10,7 +10,7 @@ import {
   type PullReadinessFacts,
 } from "../core/pull-readiness.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
-import { decidedNow } from "./records.ts";
+import { canonicalJson, decidedNow } from "./records.ts";
 import { recordReviewerHealth, reviewerReadFields } from "./reviewer-health.ts";
 import { APPROVAL_FAMILY } from "./source-facts.ts";
 import { readRow } from "./source-row.ts";
@@ -30,7 +30,12 @@ import {
   takenNumbers,
   takeoverOfWork,
 } from "./pull-takeover.ts";
-import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
+import {
+  appendEvent,
+  decidingRevision,
+  eventBody,
+  latestEvent,
+} from "./source-events.ts";
 import { pullItem } from "./source-facts.ts";
 import {
   noteReadinessAttempt,
@@ -221,6 +226,51 @@ function lastRead(db: Queries, item: SourceItemView, nowMs: number) {
     expiresAtMs > nowMs &&
     event.occurredAtMs <= nowMs;
   return { event, isCurrent };
+}
+
+/** When the latest governed read of a pull happened, current or not. */
+export function lastReadAtMs(db: Queries, item: SourceItemView): number {
+  return latestEvent(db, item.partition, FAMILY, item.item)?.occurredAtMs ?? 0;
+}
+
+/** Whether the pull's newest verdict, with its reasons, checks, head and base,
+ * has stood on every read for at least `boundMs`. */
+export function sameVerdictForAtLeast(
+  db: Queries,
+  item: SourceItemView,
+  nowMs: number,
+  boundMs: number,
+): boolean {
+  const latest = latestEvent(db, item.partition, FAMILY, item.item);
+  if (!latest) return false;
+  const signature = (body: Readonly<Record<string, unknown>>) => {
+    const verdict = body.verdict as
+      | { readonly reasons?: unknown; readonly checks?: unknown }
+      | undefined;
+    return canonicalJson([
+      body.headSha,
+      body.baseSha,
+      verdict?.reasons,
+      verdict?.checks,
+    ]);
+  };
+  const wanted = signature(latest.body);
+  const cutoff = nowMs - boundMs;
+  const since = db.all<{ body: string }>(
+    sql`SELECT body FROM event_record
+      WHERE p=${item.partition} AND family=${FAMILY} AND entity=${item.item}
+        AND occurred_ms>${cutoff}`,
+  );
+  if (since.some(({ body }) => signature(eventBody(body)) !== wanted))
+    return false;
+  const before = first<{ body: string }>(
+    db,
+    sql`SELECT body FROM event_record
+      WHERE p=${item.partition} AND family=${FAMILY} AND entity=${item.item}
+        AND occurred_ms<=${cutoff}
+      ORDER BY occurred_ms DESC, revision DESC LIMIT 1`,
+  );
+  return before !== undefined && signature(eventBody(before.body)) === wanted;
 }
 
 /** What that read found about checks and reviewers. Work that already runs may

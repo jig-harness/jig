@@ -506,11 +506,19 @@ async function serve(
     clock,
     source: issueSource,
     takeOver,
-    onAnswer: (workId, refused) =>
+    onAnswer: (workId, refused, holders) =>
       logger.log({
         level: refused ? "warn" : "info",
         event: refused ? "hub.pull-not-taken-over" : "hub.pull-taken-over",
-        fields: { workId, ...(refused ? { code: refused.code } : {}) },
+        fields: {
+          workId,
+          ...(refused ? { code: refused.code } : {}),
+          ...Object.fromEntries(
+            (holders ?? [])
+              .slice(0, 3)
+              .map((holder, index) => [`holder${index + 1}`, holder]),
+          ),
+        },
       }),
     onDefect: () =>
       logger.log({
@@ -645,7 +653,13 @@ export async function run(command: "start" | "provision", args: string[]) {
           listener: { labels: ["host", "webhooks", "feed", "auth"] },
         },
         "hub.pull-taken-over": { workId: "identifier" },
-        "hub.pull-not-taken-over": { workId: "identifier", code: "identifier" },
+        "hub.pull-not-taken-over": {
+          workId: "identifier",
+          code: "identifier",
+          holder1: "identifier",
+          holder2: "identifier",
+          holder3: "identifier",
+        },
         "hub.attempt-lapsed": {
           hostId: "identifier",
           attempt: "finite",

@@ -10,9 +10,11 @@ import type {
 } from "../core/pull-readiness.ts";
 import {
   type DriveRound,
-  inRepair,
   nextRound,
+  REPAIR_READ_BOUND_MS,
   repairedItself,
+  type RepairPlace,
+  repairPlace,
   reviewEvidenceAt,
   type RoundDecision,
   type RoundFacts,
@@ -31,8 +33,10 @@ import {
   opensPullInRepo,
 } from "./publication.ts";
 import {
+  lastReadAtMs,
   pullJudgment,
   readinessFacts,
+  sameVerdictForAtLeast,
   wasSeenStoppedSince,
 } from "./pull-readiness.ts";
 import { failedCommitChecks } from "./source-checks.ts";
@@ -42,7 +46,13 @@ import {
   type Takeover,
   takeoverOfWork,
 } from "./pull-takeover.ts";
-import { canonicalJson, parseStoredJson, repoPartition } from "./records.ts";
+import { readEnrollments } from "./enrollment-records.ts";
+import {
+  canonicalJson,
+  hostGrantMatches,
+  parseStoredJson,
+  repoPartition,
+} from "./records.ts";
 import {
   lastSourceIneligibleAt,
   pullRepositoryId,
@@ -384,6 +394,20 @@ function decideRound(
   return next;
 }
 
+/** Whether a connected dispatcher host's unexpired grant names the repository,
+ * so a due round there can be claimed. */
+function grantServes(db: Queries, repo: string, nowMs: number): boolean {
+  const wanted = repo.toLowerCase();
+  return readEnrollments(db).some(
+    ({ role, status, grantExpiresAtMs, scope, hostId, boot, grantRevision }) =>
+      role === "dispatcher" &&
+      status === "active" &&
+      grantExpiresAtMs > nowMs &&
+      scope.repositories.some((name) => name.toLowerCase() === wanted) &&
+      hostGrantMatches(db, "work", { hostId, boot, grantRevision, nowMs }),
+  );
+}
+
 /** Where the rounds of a pull request stand, or undefined when it is not one
  * that this Hub looks after. With `assumed`, as if it had been taken over. */
 export function roundState(
@@ -451,12 +475,32 @@ export function roundState(
   const decision = decideRound(db, ref, facts, rounds, counted);
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
+  const lastReadMs = lastReadAtMs(db, item);
+  const takenOver = !!takeoverOfWork(db, workId);
+  let place = takenOver
+    ? repairPlace(facts, decision, lastReadMs, nowMs, false)
+    : undefined;
+  if (
+    !place &&
+    takenOver &&
+    (decision.kind === "round" || decision.kind === "wait") &&
+    grantServes(db, pull.repo, nowMs)
+  ) {
+    // A wait keeps its place while its read is recent and its verdict is young.
+    const waitSinceMs =
+      decision.kind === "wait" &&
+      lastReadMs > 0 &&
+      !sameVerdictForAtLeast(db, item, nowMs, REPAIR_READ_BOUND_MS)
+        ? lastReadMs
+        : 0;
+    place = repairPlace(facts, decision, waitSinceMs, nowMs, true);
+  }
   return {
     ref,
     rounds: rounds.length,
     ...reviewPermissionFields(read, readiness, nowMs),
     decision,
-    inRepair: inRepair(facts, decision),
+    ...(place ? { place } : {}),
     ...(newest ? { newest } : {}),
   };
 }
@@ -467,6 +511,8 @@ export interface RoundView {
   readonly decision: RoundDecision;
   readonly reviewPermissionSkipped?: true;
   readonly reviewExpiresAtMs?: number;
+  /** Why a taken-over pull request holds one of the bounded repair places. */
+  readonly place?: RepairPlace;
   /** What the newest of them does, and its number among those of its kind. */
   readonly newest?: {
     readonly task: DriveRound["task"];

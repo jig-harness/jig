@@ -43,13 +43,19 @@ export const byListedAuthor =
 export interface AdoptionOptions {
   readonly storage: Pick<
     RecoveredHubStorage,
-    "decisions" | "pullsInRepair" | "pullsToAdopt" | "quarantine"
+    "decisions" | "pullsHoldingPlaces" | "pullsToAdopt" | "quarantine"
   >;
   readonly clock: Pick<HubClock, "wallMs" | "sleep">;
   readonly source: IssueSource | undefined;
   readonly takeOver: TakeOver;
-  /** What became of a pull request. A refusal is told when its reason changes. */
-  readonly onAnswer: (workId: string, refused?: RefusedCommand) => void;
+  /** What became of a pull request. A refusal is told when its reason changes,
+   * and one because the repair places are full names the pull requests that
+   * hold them. */
+  readonly onAnswer: (
+    workId: string,
+    refused?: RefusedCommand,
+    holders?: readonly string[],
+  ) => void;
   readonly onDefect: () => void;
 }
 
@@ -108,25 +114,60 @@ export function createAdoptions({
     }
   }
 
+  /** The pull requests whose places keep a due one from being taken over, and
+   * the last full set told, so a full limit is logged once per change. */
+  let full: string | undefined;
+
   return async (stopping: AbortSignal): Promise<void> => {
     if (!source || storage.quarantine().active) return;
     const { forgeId, repositories } = source;
-    const inRepair = repositories.map(({ repositoryId }) =>
-      storage.pullsInRepair(forgeId, repositoryId),
+    const holders = repositories.flatMap(({ repositoryId }) =>
+      storage.pullsHoldingPlaces(forgeId, repositoryId),
     );
     // A refused one uses up a place in this look, since it was read as well.
-    let room = MAX_IN_REPAIR - inRepair.reduce((sum, count) => sum + count, 0);
+    let room = MAX_IN_REPAIR - holders.length;
+    let blocked: string | undefined;
     for (const repository of repositories) {
       const { takeOverAuthors: authors = [] } = repository;
       const repo = repoName(repository);
       const due = authors.length ? dueOf(repository, authors) : [];
       for (const { number, workId } of due) {
-        if (stopping.aborted || room <= 0) return;
+        if (stopping.aborted) return;
+        if (room <= 0) {
+          blocked ??= workId;
+          continue;
+        }
         room -= 1;
         const request = { repo, number: String(number), actor: ACTOR, authors };
         await adopt(workId, request, stopping);
       }
     }
+    if (blocked === undefined) {
+      full = undefined;
+      return;
+    }
+    // Those adopted in this look may hold the places that stopped it.
+    const after = repositories.flatMap(({ repositoryId }) =>
+      storage.pullsHoldingPlaces(forgeId, repositoryId),
+    );
+    const holderIds = (after.length ? after : holders).map(
+      ({ workId }) => workId,
+    );
+    if (holderIds.length < MAX_IN_REPAIR) {
+      full = undefined;
+      return;
+    }
+    const key = `${blocked}|${holderIds.join(",")}`;
+    if (key === full) return;
+    full = key;
+    onAnswer(
+      blocked,
+      new RefusedCommand(
+        "repair-full",
+        `${MAX_IN_REPAIR} pull requests that were taken over are under repair`,
+      ),
+      holderIds,
+    );
   };
 }
 

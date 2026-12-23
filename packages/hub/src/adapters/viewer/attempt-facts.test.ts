@@ -2,7 +2,7 @@
 // fits a row's reason.
 import { expect, test } from "bun:test";
 import type { WorkItem } from "../../storage/index.ts";
-import { attemptText } from "./attempt-facts.ts";
+import { attemptText, repairText } from "./attempt-facts.ts";
 
 const round = (
   model: string,
@@ -54,4 +54,32 @@ test("names OpenCode for provider/model slugs", () => {
   expect(attemptText(work, 0, true)).toEqual([
     "Repairing: round 5 of 5 (OpenCode, example-provider/model-1) is running; its lease ends at 1970-01-01T00:01:00Z.",
   ]);
+});
+
+test("a taken-over pull request says why it holds a repair place", () => {
+  const held = (place: NonNullable<WorkItem["repair"]>["place"]) =>
+    repairText({
+      item: { kind: "pull" },
+      controls: [],
+      repair: { rounds: 1, decision: { kind: "none" }, place },
+    } as unknown as WorkItem);
+  expect(held("attempt")).toEqual([
+    "Its running attempt holds one of the repair places.",
+  ]);
+  expect(held("checks")).toEqual([
+    "The checks of its head hold one of the repair places while they run.",
+  ]);
+  expect(held("round")).toEqual([
+    "Its due repair round holds one of the repair places.",
+  ]);
+  expect(held("read")).toEqual([
+    "Its last read is recent enough to still show a due round, so it holds one of the repair places.",
+  ]);
+  expect(
+    repairText({
+      item: { kind: "pull" },
+      controls: [],
+      repair: { rounds: 1, decision: { kind: "none" } },
+    } as unknown as WorkItem),
+  ).toEqual([]);
 });

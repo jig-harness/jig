@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import { createAdoptions } from "../../packages/hub/src/program/adoptions.ts";
+import { REPAIR_READ_BOUND_MS } from "../../packages/hub/src/drives/round.ts";
 import { createTakeOver } from "../../packages/hub/src/program/take-over.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { list, person, PULL, pullAnswer } from "./hub-read-fixture.ts";
@@ -37,8 +38,10 @@ async function openAdoption(takeOverAuthors: readonly string[] = AUTHORS) {
     clock,
     source,
     takeOver: createTakeOver({ storage, clock, source }),
-    onAnswer: (workId, refused) =>
-      told.push(`${workId} ${refused?.code ?? "taken"}`),
+    onAnswer: (workId, refused, holders) =>
+      told.push(
+        `${workId} ${refused?.code ?? "taken"}${holders?.length ? ` by ${holders.join(" ")}` : ""}`,
+      ),
   });
   return Object.assign(on, {
     told,
@@ -239,6 +242,110 @@ test("of forty that need work at once, three are repaired at a time", async () =
   await on.look();
   await on.look();
   expect(taken()).toEqual([1, 2, 3, 4]);
+});
+
+const workOf = (number: number) => `pull:${FORGE}:${REPO_ID}:${number}`;
+
+/** Script the reads of several pull requests of the repository, each read
+ * twice: once for its author, once whole. */
+async function pullNumbers(
+  on: Awaited<ReturnType<typeof openAdoption>>,
+  numbers: readonly number[],
+  shownOf: (number: number) => Shown,
+) {
+  on.reads.answer("JigPull", ({ variables }) => {
+    const number = Number(variables.number);
+    return pullAnswer({ ...BOT, ...shownOf(number).more, number });
+  });
+  on.reads.answer("JigPullReadiness", (request) => {
+    const number = Number(request.variables.number);
+    type Answer = Parameters<typeof on.reads.answer>[1];
+    const answers = new Map<string, Answer>();
+    show(
+      { answer: (operation, answer) => void answers.set(operation, answer) },
+      {
+        ...shownOf(number),
+        more: {
+          ...BOT,
+          ...shownOf(number).more,
+          number,
+          headRefName: `bot/update-${number}`,
+        },
+      },
+    );
+    const answer = answers.get(request.operation);
+    if (!answer) throw new Error("no answer to the read of a pull request");
+    return answer(request);
+  });
+  for (const number of [...numbers, ...numbers]) {
+    on.scratch.advance(10);
+    await on.reads.refresher.refresh({
+      partition: PULL.partition,
+      target: `["pull",${number}]`,
+    });
+  }
+}
+
+test("due rounds in a repository that no host grant names do not hold the repair places", async () => {
+  await using on = await openAdoption();
+  const ungranted = [1, 2, 3];
+  const granted = 4;
+  await pullNumbers(on, [...ungranted, granted], () => ({ check: "FAILURE" }));
+  // Taken over as belonging to a repository that the host's grant does not name.
+  for (const number of ungranted) {
+    const taken = await on.store().takeOverPull({
+      forgeId: FORGE,
+      repositoryId: String(REPO_ID),
+      number,
+      repo: "ungranted/repository",
+      actor: "configured-author",
+      defaultBranch: "main",
+      baseBranch: "main",
+      authors: AUTHORS,
+    });
+    expect(taken).toMatchObject({ ok: true });
+  }
+  expect(on.store().pullsInRepair(FORGE, String(REPO_ID))).toBe(0);
+  await on.look();
+  expect(on.store().isTakenOver(workOf(granted))).toBe(true);
+  expect(on.told).toEqual([`${workOf(granted)} taken`]);
+});
+
+test("a lapsed read gives up its place after the bound, and a fresh due round takes it back", async () => {
+  await using on = await openAdoption();
+  const places = () => on.store().pullsInRepair(FORGE, String(REPO_ID));
+  await on.sees({ check: "FAILURE", more: BOT });
+  expect(places()).toBe(1);
+  // Its last read expired, and more than the bound ago.
+  on.scratch.advance(REPAIR_READ_BOUND_MS + 1);
+  expect(places()).toBe(0);
+  // A fresh read with a due round counts again.
+  await on.sees({ check: "FAILURE", more: BOT });
+  expect(places()).toBe(1);
+});
+
+test("three holders keep a fourth from being taken over, and the full limit is told once", async () => {
+  await using on = await openAdoption();
+  const holders = [1, 2, 3];
+  const fourth = 4;
+  await pullNumbers(on, [...holders, fourth], () => ({ check: "FAILURE" }));
+  await on.look();
+  expect(
+    holders.map((number) => on.store().isTakenOver(workOf(number))),
+  ).toEqual([true, true, true]);
+  expect(on.store().isTakenOver(workOf(fourth))).toBe(false);
+  // Each holds its place for a real reason: an attempt, a due round, pending checks.
+  expect(await on.offer("offerRound", workOf(1))).toMatchObject({ ok: true });
+  const lease = await on.claim(workOf(1));
+  assert(typeof lease === "object", String(lease));
+  await pullNumbers(on, [3], () => ({ check: null }));
+  await on.look();
+  await on.look();
+  expect(on.store().isTakenOver(workOf(fourth))).toBe(false);
+  const full = on.told.filter((line) => line.includes(" repair-full"));
+  expect(full).toHaveLength(1);
+  expect(full[0]).toContain(`${workOf(fourth)} repair-full`);
+  for (const number of holders) expect(full[0]).toContain(workOf(number));
 });
 
 test("a pull request keeps its place while its attempt or its checks run", async () => {

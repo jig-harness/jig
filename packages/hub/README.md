@@ -1810,20 +1810,28 @@ the login.
 The Hub reads the pull request once more before it takes it over, and the checks
 are those of the command. The log says `hub.pull-taken-over`, or
 `hub.pull-not-taken-over` with the reason as `code` when that changes. The codes are
-those of the table above, `held` when the issue behind it is held or stopped, and
+those of the table above, `held` when the issue behind it is held or stopped,
 `no-work` or `other-author` when the last read shows that it needs nothing or
-that somebody else opened it. The Hub tries a refused one again after ten
+that somebody else opened it, and `repair-full` when three taken-over pull
+requests hold the repair places. The Hub tries a refused one again after ten
 minutes. For `several-issues`, run the command with `--issue`. The Hub leaves a
 held pull request alone.
 
 At most three are repaired at once, the oldest first. While three pull requests
-that were taken over, in all repositories together, are under repair, the Hub
-adds none of these authors. One is under repair from its first round until the
-checks of its head are over and nothing asks for another round. It keeps its
-place while a round waits for your approval, and while the Hub has no recent
-read of it. A held one gives up its place once its attempt has ended, and so
-does one that used up its rounds. Those you name with the command are taken over
-at any time.
+that were taken over, in all repositories together, hold a repair place, the Hub
+adds none of these authors. One holds a place while an attempt on it runs, while
+the checks of its head are still running, while a round is due and a connected
+host's grant names its repository, or while it waits and both the wait and its
+last read are less than an hour old so that the next read may show a due round.
+It gives up its place without losing the takeover when no connected host's grant
+names its repository, once its wait or the time since its last read has passed
+an hour, once a held one's attempt has ended, or once it has used up its
+rounds. It takes a place again when a grant is added or
+a fresh read shows a due round. When the limit keeps a due pull request of a
+listed author from being taken over, the log says `hub.pull-not-taken-over` with
+code `repair-full` once per change, naming the pull requests that hold the
+places, and Work says on each holder's row why it holds its place. Those you
+name with the command are taken over at any time.
 
 A Hub of a release that does not know `takeOverAuthors` refuses to start with
 it. Remove the field before you go back.

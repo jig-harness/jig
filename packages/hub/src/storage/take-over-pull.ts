@@ -3,6 +3,7 @@
 // records nothing.
 import { sql } from "drizzle-orm/sql";
 import type { PullReadinessFacts } from "../core/pull-readiness.ts";
+import type { RepairPlace } from "../drives/round.ts";
 import {
   changed,
   first,
@@ -310,6 +311,32 @@ export function takeOverOperations(
   now: () => number,
   held: HeldSources,
 ) {
+  /** The pull requests of a repository that were taken over and hold one of the
+   * bounded repair places now, with why. */
+  const holdingPlaces = (
+    forgeId: string,
+    repositoryId: string,
+  ): readonly { readonly workId: string; readonly place: RepairPlace }[] =>
+    readQuery(() => {
+      const nowMs = now();
+      const partition = repoPartition(forgeId, repositoryId);
+      return read
+        .all<{ number: string }>(takenNumbers(partition))
+        .flatMap(({ number }) => {
+          const workId = `pull:${forgeId}:${repositoryId}:${number}`;
+          // An attempt also counts while nothing can be said of rounds.
+          if (
+            first(
+              read,
+              sql`SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId}
+                AND terminal IS NULL`,
+            )
+          )
+            return [{ workId, place: "attempt" as const }];
+          const place = roundState(read, workId, nowMs)?.place;
+          return place ? [{ workId, place }] : [];
+        });
+    });
   return {
     /** The open pull requests of these authors that would get a round, if the
      * Hub looked after them, the oldest first. */
@@ -349,27 +376,14 @@ export function takeOverOperations(
       });
     },
 
-    /** How many pull requests of a repository that were taken over may still get
-     * work by themselves. A round that waits for a person counts too, since it
-     * keeps its slot. */
+    /** The pull requests of a repository that were taken over and hold one of
+     * the bounded repair places now, with why. */
+    pullsHoldingPlaces: holdingPlaces,
+
+    /** How many pull requests of a repository that were taken over hold one of
+     * the bounded repair places now. */
     pullsInRepair(forgeId: string, repositoryId: string): number {
-      return readQuery(() => {
-        const nowMs = now();
-        const partition = repoPartition(forgeId, repositoryId);
-        return read
-          .all<{ number: string }>(takenNumbers(partition))
-          .filter(({ number }) => {
-            const workId = `pull:${forgeId}:${repositoryId}:${number}`;
-            // An attempt also counts while nothing can be said of rounds.
-            return (
-              !!first(
-                read,
-                sql`SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId}
-                  AND terminal IS NULL`,
-              ) || roundState(read, workId, nowMs)?.inRepair
-            );
-          }).length;
-      });
+      return holdingPlaces(forgeId, repositoryId).length;
     },
 
     /** Hand a pull request over, as it was read right before. Another issue
