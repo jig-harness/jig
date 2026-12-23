@@ -162,14 +162,7 @@ export function ownTestsProblems(catalog: SharedCatalog): string[] {
  */
 function nestedOwnTestsProblems(catalog: SharedCatalog): string[] {
   const entries = Object.entries(catalog.areas);
-  const suites = entries
-    .filter(([, area]) => area.validation?.separateSuite === true)
-    .flatMap(([id, area]) =>
-      ownTestDirs(area).map((dir) => ({
-        id,
-        dir,
-      })),
-    );
+  const suites = separateSuiteDirs(catalog);
   const problems: string[] = [];
   for (const [id, area] of entries) {
     let implied: Set<string> | undefined;
@@ -204,6 +197,18 @@ export function emptyOwnTestDirs(
           `${id}: validation.ownTests names ./${dir}, which holds no test file`,
         );
   return problems;
+}
+
+/**
+ * Each own-test directory of an area marked `validation.separateSuite`, with
+ * that area's id, in catalog order.
+ */
+export function separateSuiteDirs(
+  catalog: SharedCatalog,
+): { id: string; dir: string }[] {
+  return Object.entries(catalog.areas)
+    .filter(([, area]) => area.validation?.separateSuite === true)
+    .flatMap(([id, area]) => ownTestDirs(area).map((dir) => ({ id, dir })));
 }
 
 /**

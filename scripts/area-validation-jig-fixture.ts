@@ -82,18 +82,40 @@ export function leadsTo(
     const ext = /(?<!\.d)\.[cm]?([jt]sx?)$/.exec(file)?.[1];
     if (ext === undefined) continue;
     const text = read(file).replace(/^#!/, "//");
-    const loader = ext as Bun.JavaScriptLoader;
-    for (const { path } of new Bun.Transpiler({ loader }).scanImports(text)) {
-      const imported = posix.join(posix.dirname(file), path);
-      if (path.startsWith(".") && known.has(imported)) reached.add(imported);
-    }
-    if (!TEST_FILE.test(file) && !/\/(?:__tests__|test-helpers)\//.test(file))
-      continue;
-    const spelled = spelledIn(text);
-    for (const path of spelled)
-      for (const named of byName.get(posix.basename(path)) ?? [])
-        if (!TEST_FILE.test(named) && names(file, spelled, named))
-          reached.add(named);
+    for (const imported of importedFiles(file, text, ext, known))
+      reached.add(imported);
+    for (const named of namedFiles(file, text, byName)) reached.add(named);
   }
   return false;
+}
+
+/** The known files `file` imports by a relative specifier, as written. */
+function importedFiles(
+  file: string,
+  text: string,
+  ext: string,
+  known: ReadonlySet<string>,
+): string[] {
+  const loader = ext as Bun.JavaScriptLoader;
+  return new Bun.Transpiler({ loader })
+    .scanImports(text)
+    .filter(({ path }) => path.startsWith("."))
+    .map(({ path }) => posix.join(posix.dirname(file), path))
+    .filter((imported) => known.has(imported));
+}
+
+/** The code files test code in `file` names; none for other code. */
+function namedFiles(
+  file: string,
+  text: string,
+  byName: Map<string, string[]>,
+): string[] {
+  if (!TEST_FILE.test(file) && !/\/(?:__tests__|test-helpers)\//.test(file))
+    return [];
+  const spelled = spelledIn(text);
+  return [...spelled].flatMap((path) =>
+    (byName.get(posix.basename(path)) ?? []).filter(
+      (named) => !TEST_FILE.test(named) && names(file, spelled, named),
+    ),
+  );
 }

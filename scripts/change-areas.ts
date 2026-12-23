@@ -49,9 +49,9 @@ import {
   fullMatrix,
   jigValidation,
   type Matrix,
-  ownTestDirs,
   ownTestsProblems,
   selectsDeepest,
+  separateSuiteDirs,
 } from "./area-validation.ts";
 import { dirsOverlap } from "./gates-narrow.ts";
 import {
@@ -251,9 +251,7 @@ function selectionAreas(
  */
 function narrowedOwnTestsProblems(doc: Document): string[] {
   if (deepestProfile(doc) === undefined) return [];
-  const suites = Object.entries(doc.areas)
-    .filter(([, area]) => area.validation?.separateSuite === true)
-    .flatMap(([id, area]) => ownTestDirs(area).map((dir) => ({ id, dir })));
+  const suites = separateSuiteDirs(doc);
   if (suites.length === 0) return [];
   return Object.entries(NARROWED_ON_BASE).flatMap(([base, paths]) => {
     const narrowed = new Set(paths);
