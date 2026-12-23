@@ -98,7 +98,7 @@ export interface PushDeliveryHandle extends AsyncDisposable {
   cancelViewer(viewer: string): void;
   /** Aborts any in-flight unsent sends for one `subscriptionId` immediately. */
   cancelSubscription(subscriptionId: string): void;
-  /** Stops the worker and aborts in-flight outbound sends. */
+  /** Stops new sends and waits for dispatched sends to settle. */
   stop(): Promise<void>;
 }
 
@@ -433,8 +433,7 @@ function settleOutcome(input: {
   switch (outcome.kind) {
     case "delivered":
     case "uncertain":
-      // At-most-once guarantee: if the POST was already written when a timeout
-      // occurred (`uncertain`), record receipts so we never duplicate notices.
+      // Suppress retries when a dispatched POST timed out and may have arrived.
       store.recordSuccess(sub.subscriptionId, sub.version, keys, nowMs);
       return;
     case "gone":
@@ -745,11 +744,7 @@ export function startPushDelivery(
       return false;
     }
 
-    const tracked = inFlight.track(
-      sub.viewer,
-      sub.subscriptionId,
-      stopping.signal,
-    );
+    const tracked = inFlight.track(sub.viewer, sub.subscriptionId);
     try {
       const outcome = await transport.send({
         endpoint: sub.endpoint,
@@ -757,6 +752,7 @@ export function startPushDelivery(
         authorization: built.authorization,
         topic: built.topic,
         signal: tracked.signal,
+        stopBeforeWrite: stopping.signal,
         authorizeBeforeWrite: async () => {
           if (tracked.signal.aborted || !(await storage.ready())) return false;
           const freshSub = store.findById(sub.subscriptionId);
@@ -781,7 +777,6 @@ export function startPushDelivery(
           );
         },
       });
-      if (stopping.signal.aborted) return false;
       settleOutcome({
         outcome,
         sub,
@@ -789,6 +784,7 @@ export function startPushDelivery(
         store,
         nowMs: clock.wallMs(),
       });
+      if (stopping.signal.aborted) return false;
       return outcome.kind === "delivered" || outcome.kind === "uncertain";
     } finally {
       tracked.release();
@@ -959,7 +955,7 @@ export function startPushDelivery(
   retryTimer.unref?.();
 
   async function stop(): Promise<void> {
-    if (stopping.signal.aborted) return;
+    if (stopping.signal.aborted) return running;
     stopping.abort();
     unsubscribeDecision();
     if (timer !== undefined) {

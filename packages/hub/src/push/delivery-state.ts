@@ -98,7 +98,6 @@ export class InFlightTracker {
   track(
     viewer: string,
     subId: string,
-    parentSignal: AbortSignal,
   ): { readonly signal: AbortSignal; readonly release: () => void } {
     const controller = new AbortController();
     const add = (map: Map<string, Set<AbortController>>, key: string) => {
@@ -112,7 +111,7 @@ export class InFlightTracker {
     add(this.#bySub, subId);
     add(this.#byViewer, viewer);
     return {
-      signal: AbortSignal.any([parentSignal, controller.signal]),
+      signal: controller.signal,
       release: () => {
         this.#bySub.get(subId)?.delete(controller);
         if (this.#bySub.get(subId)?.size === 0) this.#bySub.delete(subId);
