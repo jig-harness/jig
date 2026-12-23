@@ -139,6 +139,49 @@ describe("client check results and adoption", () => {
     if (decision.adopt) expect(decision.result.checkedAtMs).toBe(2_000);
   });
 
+  test("the newest result is the last one recorded, whatever the clock said", () => {
+    const decision = adoptionDecision(
+      [
+        result({ checkedAtMs: 5_000, outcome: "fail", failedCheck: "smoke" }),
+        result({ checkedAtMs: 1_000 }),
+      ],
+      artifact,
+    );
+    expect(decision.adopt).toBe(true);
+  });
+
+  test("a pass that carries a failure, or a failure without its check, is not a result", () => {
+    const home = freshHome("inconsistent");
+    mkdirSync(join(home, "harness", "clients"), { recursive: true });
+    appendFileSync(
+      checkResultsPath(home),
+      `${JSON.stringify(result({ failedCheck: "smoke", reason: "x" }))}\n${JSON.stringify(result({ outcome: "fail" }))}\n`,
+    );
+    expect(readCheckResults(home)).toHaveLength(0);
+    const written = appendCheckResult(home, result({ outcome: "fail" }));
+    expect(written.ok).toBe(false);
+  });
+
+  test("a torn last line does not swallow the next result", () => {
+    const home = freshHome("torn");
+    mkdirSync(join(home, "harness", "clients"), { recursive: true });
+    appendFileSync(checkResultsPath(home), '{"schema":"jig-client-check-res');
+    const written = appendCheckResult(home, result());
+    expect(written.ok).toBe(true);
+    expect(readCheckResults(home)).toHaveLength(1);
+  });
+
+  test("only the log's tail is read", () => {
+    const home = freshHome("tail");
+    mkdirSync(join(home, "harness", "clients"), { recursive: true });
+    const filler = `${"x".repeat(700 * 1024)}\n`;
+    appendFileSync(
+      checkResultsPath(home),
+      `${JSON.stringify(result())}\n${filler}${filler}`,
+    );
+    expect(readCheckResults(home)).toHaveLength(0);
+  });
+
   test("results round-trip through the log and an unreadable line never counts", () => {
     const home = freshHome("round-trip");
     const written = appendCheckResult(home, result());

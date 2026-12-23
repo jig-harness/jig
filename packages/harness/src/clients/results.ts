@@ -3,7 +3,15 @@
 // Jig's client contract, and the rule by which the updater adopts a candidate
 // only through a passing record that applies to that artifact. A missing,
 // unreadable, failing or differently bound record keeps the client in use.
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+} from "node:fs";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import { DIGEST } from "../digest.ts";
 import { ok, type Outcome, refuse } from "../refusal.ts";
@@ -33,8 +41,8 @@ export const CLIENT_CHECK_RESULT_SCHEMA = "jig-client-check-result/v1";
  */
 export const CLIENT_CONTRACT_REVISION = 1;
 
-/** Results read back when deciding; older lines stay in the file for audit. */
-const READ_LIMIT = 2000;
+/** Bytes read from the log's end when deciding; older lines stay in the file for audit. */
+const TAIL_BYTES = 1024 * 1024;
 
 const shortText = text(/^[^\0]{1,512}$/u);
 
@@ -53,6 +61,53 @@ const checkResultRecord = closed(
   { failedCheck: oneOf(CHECK_NAMES), reason: shortText },
 );
 export type ClientCheckResult = Read<typeof checkResultRecord>;
+
+/** A pass names no failure; a failure names the check that failed. */
+const consistent = (r: ClientCheckResult): boolean =>
+  r.outcome === "pass"
+    ? r.failedCheck === undefined && r.reason === undefined
+    : r.failedCheck !== undefined;
+
+/** One log line as a result, or undefined when it is not a whole, consistent one. */
+function readLine(line: string): ClientCheckResult | undefined {
+  const parsed = parseJson(line, checkResultRecord, "client check result");
+  return parsed.ok && consistent(parsed.value) ? parsed.value : undefined;
+}
+
+/** The last `TAIL_BYTES` of the log; a line cut by the window's start is dropped. */
+function readTail(path: string): string {
+  const fd = openSync(path, "r");
+  try {
+    const size = fstatSync(fd).size;
+    const start = Math.max(0, size - TAIL_BYTES);
+    const buffer = Buffer.alloc(size - start);
+    let read = 0;
+    while (read < buffer.length) {
+      const n = readSync(fd, buffer, read, buffer.length - read, start + read);
+      if (n === 0) break;
+      read += n;
+    }
+    const tail = buffer.subarray(0, read).toString("utf8");
+    return start === 0 ? tail : tail.slice(tail.indexOf("\n") + 1);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Whether the log ends inside a line, as an interrupted write leaves it. */
+function endsTorn(path: string): boolean {
+  if (!existsSync(path)) return false;
+  const fd = openSync(path, "r");
+  try {
+    const size = fstatSync(fd).size;
+    if (size === 0) return false;
+    const last = Buffer.alloc(1);
+    readSync(fd, last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /** The exact artifact and machine a result must name to apply. */
 export interface CandidateArtifact {
@@ -77,12 +132,23 @@ export function appendCheckResult(
     checkResultRecord,
     "client check result",
   );
-  if (!checked.ok) return refuse("internal-defect", `malformed ${checked.at}`);
+  if (!checked.ok || !consistent(checked.value))
+    return refuse("internal-defect", "malformed client check result");
+  const path = checkResultsPath(home);
+  const line = JSON.stringify(checked.value);
   try {
     mkdirSync(clientsDir(home), { recursive: true, mode: 0o700 });
-    appendFileSync(checkResultsPath(home), `${JSON.stringify(record)}\n`, {
+    // A line an interrupted write left unfinished is closed first, so it
+    // cannot swallow this one.
+    appendFileSync(path, `${endsTorn(path) ? "\n" : ""}${line}\n`, {
       mode: 0o600,
     });
+    const back = readTail(path).trimEnd().split("\n").at(-1);
+    if (back !== line)
+      return refuse(
+        "dependency-unavailable",
+        "client check result could not be read back",
+      );
   } catch (error) {
     return refuse(
       "dependency-unavailable",
@@ -92,21 +158,15 @@ export function appendCheckResult(
   return ok(record);
 }
 
-/** The newest readable results, oldest first; a line that does not parse is skipped and can never count as a pass. */
-export function readCheckResults(
-  home: string,
-  limit = READ_LIMIT,
-): readonly ClientCheckResult[] {
+/** The results in the log's tail in the order they were recorded; a line that is not a whole, consistent result is skipped and can never count as a pass. */
+export function readCheckResults(home: string): readonly ClientCheckResult[] {
   const path = checkResultsPath(home);
   if (!existsSync(path)) return [];
   try {
     const out: ClientCheckResult[] = [];
-    const lines = readFileSync(path, "utf8")
-      .split("\n")
-      .filter((line) => line.trim() !== "");
-    for (const line of lines.slice(-limit)) {
-      const parsed = parseJson(line, checkResultRecord, "client check result");
-      if (parsed.ok) out.push(parsed.value);
+    for (const line of readTail(path).split("\n")) {
+      const result = line.trim() === "" ? undefined : readLine(line);
+      if (result !== undefined) out.push(result);
     }
     return out;
   } catch (error) {
@@ -120,10 +180,10 @@ export type AdoptionDecision =
   | { readonly adopt: false; readonly reason: string };
 
 /**
- * Whether `artifact` may be adopted: the newest result naming its tool,
- * version, program digest, target and contract revision must be a pass. A
- * missing result, one for another digest, target or revision, and a failure
- * all keep the client in use.
+ * Whether `artifact` may be adopted: the last recorded result naming its
+ * tool, version, program digest, target and contract revision must be a pass.
+ * Order is the order of recording, not the clock's. A missing result, one for
+ * another digest, target or revision, and a failure all keep the client in use.
  */
 export function adoptionDecision(
   results: readonly ClientCheckResult[],
@@ -138,11 +198,7 @@ export function adoptionDecision(
       r.target === artifact.target &&
       r.contractRevision === artifact.contractRevision,
   );
-  const newest = applicable.reduce<ClientCheckResult | undefined>(
-    (best, r) =>
-      best === undefined || r.checkedAtMs >= best.checkedAtMs ? r : best,
-    undefined,
-  );
+  const newest = applicable.at(-1);
   const label = `${artifact.tool} ${artifact.version}`;
   if (newest === undefined) {
     const other = named[named.length - 1];

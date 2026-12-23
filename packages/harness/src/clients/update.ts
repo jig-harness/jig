@@ -21,6 +21,7 @@ import { checkCandidate } from "./check.ts";
 import { fetchClientCandidate, type PublisherSources } from "./fetch.ts";
 import { cleanStagingDirs, withClientLock } from "./lock.ts";
 import {
+  type AdoptionDecision,
   adoptionDecision,
   appendCheckResult,
   CLIENT_CONTRACT_REVISION,
@@ -432,6 +433,59 @@ function isOlder(offered: string, current: string | undefined): boolean {
   return at >= 0 && (a[at] ?? 0) < (b[at] ?? 0);
 }
 
+/**
+ * Records a candidate's check result and decides from the record whether it
+ * may be adopted: only a passing result for this exact artifact, target and
+ * contract revision adopts. A result that cannot be recorded holds it.
+ */
+function recordCheckResult(
+  options: Pick<UpdateClientsOptions, "home" | "platform" | "place">,
+  toolId: ToolId,
+  cand: Pick<KeptVersion, "version" | "programDigest" | "verification">,
+  checked: Awaited<ReturnType<typeof checkCandidate>>,
+): AdoptionDecision {
+  const artifact = {
+    tool: toolId,
+    version: cand.version,
+    programDigest: cand.programDigest,
+    target: options.platform ?? options.place.running.platform,
+    contractRevision: CLIENT_CONTRACT_REVISION,
+  };
+  const recorded = appendCheckResult(options.home, {
+    ...artifact,
+    source: cand.verification.source,
+    checkedAtMs: now(),
+    ...(checked.ok
+      ? { outcome: "pass" as const }
+      : {
+          outcome: "fail" as const,
+          failedCheck: checked.check,
+          reason: checked.reason,
+        }),
+  });
+  return recorded.ok
+    ? adoptionDecision(readCheckResults(options.home), artifact)
+    : {
+        adopt: false,
+        reason: `no check result for ${toolId} ${cand.version}: ${recorded.reason}`,
+      };
+}
+
+/** The answer for a passed candidate held because no applicable passing result is on record; no refusal is kept, so the next run tries again. */
+function heldWithoutResult(
+  toolId: ToolId,
+  version: string,
+  decision: { readonly reason: string },
+): ToolUpdateResult {
+  return {
+    tool: toolId,
+    status: "refused",
+    version,
+    check: "result",
+    reason: decision.reason,
+  };
+}
+
 /** Updates one installed tool: fetch, verify, check, and switch atomically on pass. */
 async function updateOneTool(
   tool: InstalledTool,
@@ -542,14 +596,6 @@ async function updateOneTool(
     });
   }
 
-  const checkedArtifact = {
-    tool: tool.id,
-    version: cand.version,
-    programDigest: cand.programDigest,
-    target: options.platform ?? options.place.running.platform,
-    contractRevision: CLIENT_CONTRACT_REVISION,
-    source: cand.verification.source,
-  };
   const checked = await checkCandidate({
     tool: tool.id,
     version: cand.version,
@@ -562,17 +608,7 @@ async function updateOneTool(
     activeDir,
     timeoutMs: options.timeoutMs,
   });
-  const recorded = appendCheckResult(options.home, {
-    ...checkedArtifact,
-    checkedAtMs: now(),
-    ...(checked.ok
-      ? { outcome: "pass" as const }
-      : {
-          outcome: "fail" as const,
-          failedCheck: checked.check,
-          reason: checked.reason,
-        }),
-  });
+  const decision = recordCheckResult(options, tool.id, cand, checked);
   if (!checked.ok) {
     return await recordFailedCandidate(
       options,
@@ -591,25 +627,10 @@ async function updateOneTool(
       },
     );
   }
-  // A candidate is adopted only through a passing result recorded for this
-  // exact artifact, target and contract; without one the client in use stays
-  // and the next run tries again.
-  const decision = adoptionDecision(
-    recorded.ok ? readCheckResults(options.home) : [],
-    checkedArtifact,
-  );
   if (!decision.adopt) {
     await discard();
     return ok({
-      result: {
-        tool: tool.id,
-        status: "refused",
-        version: cand.version,
-        check: "result",
-        reason: recorded.ok
-          ? decision.reason
-          : `${decision.reason}: ${recorded.reason}`,
-      },
+      result: heldWithoutResult(tool.id, cand.version, decision),
       nextState,
     });
   }
