@@ -212,10 +212,10 @@ async function open(
       const scope = intake.issues?.scope;
       if (!scope) throw new Error("Missing GitHub source for scope checks");
       const check = scope.check.bind(scope);
-      scope.check = async (subject) => {
+      scope.check = async (...asked) => {
         trackStart();
         try {
-          return await check(subject);
+          return await check(...asked);
         } finally {
           trackDone();
         }
@@ -766,20 +766,58 @@ test("Health names a source whose sign-in is missing at the start, though an ear
   expect(shortOf(hub, 9)).toEqual([]);
 });
 
+test("holding the clock for a scope check changes nothing the check is asked", async () => {
+  await using hub = await open();
+  const scope = hub.intake.issues?.scope;
+  if (!scope) throw new Error("Missing GitHub source for scope checks");
+  const seen: Parameters<typeof scope.check>[] = [];
+  scope.check = async (...asked) => {
+    seen.push(asked);
+    return { kind: "outside" };
+  };
+  hub.trackScopeChecks();
+  const { signal } = new AbortController();
+  const subject = {
+    kind: "repository",
+    forgeId: LOCATION.forgeId,
+    ownerId: LOCATION.ownerId,
+    repoId: String(REPO_ID),
+  } as const;
+  expect(await scope.check(subject, true, signal)).toEqual({ kind: "outside" });
+  expect(seen).toEqual([[subject, true, signal]]);
+  expect(seen[0]?.[2]).toBe(signal);
+});
+
 test("Health names a source whose listing is refused, until it is listed again", async () => {
   await using hub = await open((sources) => ({
     ...sources,
     linear: undefined,
   }));
   const { tokenFile } = hub.sources.github;
+  const listings = () =>
+    hub.asked.filter((name) => name === "JigOpenIssues").length;
+  // Hold the clock while the healthy registry check runs, so none of its
+  // requests starts past the deadline of the check.
+  hub.trackScopeChecks();
   await using _running = hub.intake.start();
-  await hub.pass(() => shortOf(hub).length === 0, 120_000);
-  writeFileSync(tokenFile, "");
+  // The first listing and the first scans run side by side, and Health needs
+  // them all.
+  await hub.pass(() => listings() > 0 && shortOf(hub).length === 0, 120_000);
+  expect(hub.refused).toEqual([]);
+  writeFileSync(tokenFile, "not-the-token");
   // The next whole scan is an hour away. The next listing is not.
-  await hub.pass(() => shortOf(hub).length > 0, 600_000);
+  await hub.pass(
+    () => hub.refused.includes("JigOpenIssues") && shortOf(hub).length > 0,
+    600_000,
+  );
   expect(shortOf(hub)).toEqual(["example-owner/sample"]);
+  const before = listings();
   writeFileSync(tokenFile, TOKENS.github);
-  await hub.pass(() => shortOf(hub).length === 0, 1_800_000);
+  await hub.pass(
+    () => shortOf(hub).length === 0 && listings() > before,
+    1_800_000,
+  );
+  expect(shortOf(hub)).toEqual([]);
 });
 
 test("a stop does not wait for a registry that never answers", async () => {
