@@ -100,11 +100,12 @@ export function executionDetails(
   };
 }
 
-/** Take back the attempt's Linear claim while it still has the lease. */
+/** Take back the attempt's Linear claim while it still has the lease.
+ * A shutdown without exit proof leaves recovery to try again. */
 export type UndoClaim = (
   ended: AbortSignal,
   lease?: ClaimUndoLease,
-) => Promise<void>;
+) => Promise<"worker-exit-pending" | undefined>;
 
 /** Keep a question, a pickup's runner refusal, or a claimed issue's refusal on
  * disk before anything else is done. The slot still names the process, which
@@ -291,11 +292,10 @@ export async function finishExecution(
   // slot.
   const isKept = answer.kind === "refused" && undoClaim !== undefined;
   if (isKept || ports.outlives?.({ offer, grant })) return undefined;
-  if (answer.kind === "ended")
-    await undoClaim?.(signal, {
-      holds: lease.live,
-      live: lease.live,
-      afterLaunch: "shutdown",
-    });
-  return "host-shutdown";
+  const undone = await undoClaim?.(signal, {
+    holds: lease.live,
+    live: lease.live,
+    afterLaunch: "shutdown",
+  });
+  return undone === "worker-exit-pending" ? undefined : "host-shutdown";
 }

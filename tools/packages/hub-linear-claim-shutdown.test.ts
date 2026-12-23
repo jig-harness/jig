@@ -2,11 +2,15 @@
 // attempt is offered again only if nobody took the issue.
 import { expect, spyOn, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { finishExecution } from "../../packages/dispatcher/src/host/finished.ts";
+import { keepLease } from "../../packages/dispatcher/src/host/lease.ts";
+import type { ClaimRecord } from "../../packages/dispatcher/src/host/linear-claim.ts";
 import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
+import { OUTPUT } from "../../packages/dispatcher/src/host/workspace.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { dispatchTarget } from "../../packages/hub/src/viewer/work-dispatch.ts";
 import {
@@ -145,37 +149,120 @@ test.each([
   40_000,
 );
 
-test("a restarted host gives back a launched Linear claim after a recorded worker exit", async () => {
-  using gate = workerGate();
-  await using world = await openClaimWorld({}, gate);
-  const { ledger } = world.host.ports;
-  if (!ledger) throw new Error("The host has no effect ledger");
-  const report = ledger.exited.bind(ledger);
-  using lost = spyOn(ledger, "exited").mockImplementation(async (...args) => {
-    await report(...args);
-    throw new Error("Host ended after recording the agent's exit");
-  });
-  await expect(stopAfterLaunch(world, gate)).rejects.toThrow(
-    "Host ended after recording",
-  );
-  lost.mockRestore();
-  expect(world.issue).toMatchObject({
-    state: { name: "In Progress" },
-    assignee: VIEWER_A,
-  });
+test.each([
+  ["returns the claim when publication never began", false],
+  ["keeps the claim when publication can resume", true],
+] as const)(
+  "a host stop at a saved proposal %s",
+  async (_case, resumable) => {
+    await using world = await openClaimWorld();
+    const { host } = world;
+    const { offer, grant } = await host.claimNewest();
+    const claim: ClaimRecord = {};
+    const { linear } = host;
+    if (!linear) throw new Error("The host has no Linear publisher");
+    const stop = new AbortController();
+    await linear.claim(offer, grant, stop.signal, claim);
+    const out = join(host.config.attempts, grant.leaseId, OUTPUT);
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, "patch"), "work the agent saved");
+    await using lease = keepLease(
+      host.hub,
+      host.ports.clock,
+      grant,
+      () => undefined,
+    );
+    lease.workerEnded();
+    const reason = await finishExecution(
+      resumable ? { ...host.ports, outlives: () => true } : host.ports,
+      {
+        offer,
+        grant,
+        answer: {
+          kind: "proposed",
+          proposal: {
+            workId: grant.workId,
+            attempt: grant.attempt,
+            evidenceRevision: grant.evidenceRevision,
+            patchDigest: `sha256:${"a".repeat(64)}`,
+            proposedBranch: "main",
+            summary: "The agent saved a patch",
+            artifacts: [],
+            usage: { inputTokens: 1, outputTokens: 1, tokenBreakdown: [] },
+          },
+        },
+        signal: stop.signal,
+      },
+      lease,
+      (...args) => linear.undoClaim(grant, claim, ...args),
+      async () => stop.abort("host-shutdown"),
+    );
+    expect(reason).toBe(resumable ? undefined : "host-shutdown");
+    expect(world.issue).toMatchObject(
+      resumable
+        ? { state: { name: "In Progress" }, assignee: VIEWER_A }
+        : { state: TODO, assignee: null },
+    );
+    expect(
+      readFileSync(
+        join(host.config.unpublished, grant.leaseId, "patch"),
+        "utf8",
+      ),
+    ).toBe("work the agent saved");
+  },
+  40_000,
+);
 
-  const stop = new AbortController();
-  const loop = runHost(
-    { ...world.host.ports, takeOver: world.host.takeOver },
-    stop.signal,
-  );
-  try {
-    await until(() => released(world) !== undefined);
-  } finally {
-    stop.abort();
-    await loop;
-  }
-  expect(released(world)).toMatchObject({ reason: "host-shutdown" });
-  expect(world.issue).toMatchObject({ state: TODO, assignee: null });
-  expect(world.remaining()).toBe(1);
-}, 40_000);
+test.each([
+  ["the saved exit", true],
+  ["exit proof read on a later pass", false],
+] as const)(
+  "a restarted host gives back a launched Linear claim with %s",
+  async (_case, saved) => {
+    using gate = workerGate();
+    await using world = await openClaimWorld({}, gate);
+    const { ledger } = world.host.ports;
+    if (!ledger) throw new Error("The host has no effect ledger");
+    const report = ledger.exited.bind(ledger);
+    let exit: Parameters<typeof report> | undefined;
+    using lost = spyOn(ledger, "exited").mockImplementation(async (...args) => {
+      if (saved) await report(...args);
+      else exit = args;
+      throw new Error("Host ended after recording the agent's exit");
+    });
+    await expect(stopAfterLaunch(world, gate)).rejects.toThrow(
+      "Host ended after recording",
+    );
+    lost.mockRestore();
+    expect(world.issue).toMatchObject({
+      state: { name: "In Progress" },
+      assignee: VIEWER_A,
+    });
+
+    const recover = ledger.recover.bind(ledger);
+    let passes = 0;
+    using _delayed = spyOn(ledger, "recover").mockImplementation(async () => {
+      if (++passes === 1 && exit) return;
+      if (exit) {
+        await report(...exit);
+        exit = undefined;
+      }
+      await recover();
+    });
+    const stop = new AbortController();
+    const loop = runHost(
+      { ...world.host.ports, takeOver: world.host.takeOver },
+      stop.signal,
+    );
+    try {
+      await until(() => released(world) !== undefined);
+    } finally {
+      stop.abort();
+      await loop;
+    }
+    expect(released(world)).toMatchObject({ reason: "host-shutdown" });
+    expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+    expect(world.remaining()).toBe(1);
+  },
+  40_000,
+);

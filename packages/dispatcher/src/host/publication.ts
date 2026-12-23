@@ -302,8 +302,11 @@ export function hostEffects(
           const { workId, attempt } = grant;
           const tries = ledger.history(workId, attempt);
           const written = writtenClaim(record, tries);
-          if (!written || launchBlocksClaimUndo(tries, lease?.afterLaunch))
-            return;
+          if (!written) return undefined;
+          if (launchBlocksClaimUndo(tries, lease?.afterLaunch))
+            return lease?.afterLaunch === "shutdown"
+              ? "worker-exit-pending"
+              : undefined;
           const traced = await claimToUndo(
             settings,
             grant,
@@ -313,7 +316,7 @@ export function hostEffects(
           );
           if ("reason" in traced) {
             log("claim-left", { workId, attempt, reason: traced.reason });
-            return;
+            return undefined;
           }
           const left = await undoLinearClaim(
             settings,
@@ -328,6 +331,7 @@ export function hostEffects(
             attempt,
             ...left,
           });
+          return undefined;
         },
         claim: (offer, grant, signal, record, save) =>
           claimLinearIssue({

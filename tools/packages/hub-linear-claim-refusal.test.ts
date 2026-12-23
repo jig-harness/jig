@@ -241,6 +241,7 @@ test.each([
         expect(await lease?.holds?.()).toBe(isHeld);
         time = endsAtMs;
         expect(lease?.live()).toBe(false);
+        return undefined;
       },
     );
   },

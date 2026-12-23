@@ -220,7 +220,7 @@ export async function runHost(
   ) {
     const { grant, claim } = held;
     const linear = ports.linear;
-    if (!claim || !linear) return;
+    if (!claim || !linear || ending.aborted) return;
     let last: Renewal | undefined;
     const holds = async () => {
       last = await untilAnswered(() => hub.renew(grant), ending).catch(
@@ -233,24 +233,48 @@ export async function runHost(
     const workerEnd =
       held.phase === "launched" && (held.refused ? "refusal" : "shutdown");
     const afterLaunch = workerEnd || undefined;
-    await linear.undoClaim(grant, claim, ending, { holds, live, afterLaunch });
+    return await linear.undoClaim(grant, claim, ending, {
+      holds,
+      live,
+      afterLaunch,
+    });
   }
 
   /** Finish what an earlier process left of an attempt, and say how its lease
-   * ends. Undefined when this process is cut short during a refusal, which then
-   * stays in the slot for the next one. */
+   * ends. An interrupted or unproved end stays available for recovery. */
   async function settle(
     held: Exclude<Held, { phase: "claiming" }>,
-  ): Promise<ReleaseReason | undefined> {
+  ): Promise<ReleaseReason | "worker-exit-pending" | undefined> {
     const refused = held.phase === "launched" ? held.refused : undefined;
     if (refused) runners.learnSaved(refused);
-    if (held.phase !== "ending") await giveBack(held);
+    if (held.phase !== "ending") {
+      const undone = await giveBack(held);
+      if (ending.aborted) return undefined;
+      if (undone === "worker-exit-pending") return undone;
+    }
     if (!refused) return reasonOf(held);
     const isTold =
       !releaseRefusal(held.offer, refused) &&
       (await ports.refused?.(held, refused, ending));
     if (ending.aborted) return undefined;
     return isTold ? "completed" : reasonOf(held);
+  }
+
+  /** Keep the slot while a stopped worker's exit is still unproved. Each
+   * pass checks the old lease before writing anything back to Linear. */
+  async function waitForWorkerExit(
+    slot: Slot,
+    held: Exclude<Held, { phase: "claiming" }>,
+  ) {
+    for (;;) {
+      await pause(RETRY_MS, ending);
+      if (ending.aborted) return;
+      await recoverNowAndThen(true);
+      const reason = await settle(held);
+      if (reason === "worker-exit-pending") continue;
+      if (reason) await attempts.release(slot, held.offer, held.grant, reason);
+      return;
+    }
   }
 
   let owning: Promise<void> | undefined;
@@ -283,7 +307,13 @@ export async function runHost(
       if (resume) resumePublication(slot, held, resume);
       else {
         const reason = await settle(held);
-        if (reason)
+        if (reason === "worker-exit-pending") {
+          log("claim-waiting-for-exit", { workId, attempt });
+          void keepTrack({
+            renewNow: () => undefined,
+            ended: waitForWorkerExit(slot, held),
+          });
+        } else if (reason)
           await attempts.release(slot, held.offer, held.grant, reason);
       }
     }
@@ -471,9 +501,10 @@ export async function runHost(
   let recovering: Promise<void> | undefined;
   /** Look for the end of every open effect now and then. The feed goes on
    * meanwhile, because a destination may take long to answer. */
-  function recoverNowAndThen() {
+  function recoverNowAndThen(requested = false) {
     const { ledger } = ports;
-    if (!ledger || recovering || clock.now() < nextRecovery) return;
+    if (!ledger || (!requested && clock.now() < nextRecovery)) return;
+    if (recovering !== undefined) return recovering;
     recovering = ledger
       .recover()
       .then(() => undefined, fail)
@@ -481,6 +512,7 @@ export async function runHost(
         nextRecovery = clock.now() + RECOVER_MS;
         recovering = undefined;
       });
+    return recovering;
   }
 
   let nextProbe = 0;
@@ -583,7 +615,7 @@ export async function runHost(
   function preparePoll() {
     if (!taking) reloadIfAsked();
     status.checkPause();
-    recoverNowAndThen();
+    void recoverNowAndThen();
     mergeNowAndThen();
     learnQuestions();
     learnTestPostgres();
