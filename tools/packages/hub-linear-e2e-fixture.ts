@@ -920,6 +920,11 @@ export function startStandInLinearServer(
     dropAnswer(fn: typeof dropAnswer) {
       dropAnswer = fn;
     },
+    /** From now on, `orgId`'s token acts as `viewer`, as after a rotation. */
+    actAs(orgId: string, viewer: OrgConfig["viewer"]) {
+      const org = orgs.find((entry) => entry.orgId === orgId);
+      if (org) Object.assign(org, { viewer });
+    },
     /** From now on, drop HTML comments from posted comments and the follow-up
      * mark from filed issues. */
     dropHiddenText() {

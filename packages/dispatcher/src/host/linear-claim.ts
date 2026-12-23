@@ -344,7 +344,11 @@ function writtenFields(record: ClaimRecord, tries: readonly EffectTry[]) {
     const written = writtenClaim(record, tries, historyDecides);
     return typeof written === "object" ? written : undefined;
   };
-  const confirmed = answered(true);
+  // The history decides only for writes that acted as one Linear user.
+  const users = new Set(
+    Object.values(record.intents ?? {}).map((intent) => intent?.viewerId),
+  );
+  const confirmed = answered(users.size === 1);
   const fields = [
     ...new Set([
       ...(Object.keys(confirmed?.claimed ?? {}) as (keyof ClaimedFields)[]),

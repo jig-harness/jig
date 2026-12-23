@@ -25,6 +25,7 @@ import {
 } from "./hub-linear-claim-world.ts";
 import {
   makeLinearIssue,
+  ORG_A,
   personEdit,
   type StandInLinearIssue,
   VIEWER_A,
@@ -521,6 +522,32 @@ test("claim recovery restores both writes after an unrelated edit between them",
   await restartClaimHost(world);
   expect(world.issue).toMatchObject({ state: TODO, assignee: null });
   expect(logged(world, "claim-undone")).toBe(true);
+}, 40_000);
+
+test("claim recovery keeps a person's state between writes made as two Linear users", async () => {
+  await using world = await openClaimWorld();
+  const { ports } = world.host;
+  const { offer, grant } = await world.host.claimNewest();
+  const slot = ports.slots.open();
+  const record: ClaimRecord = {};
+  const save = () =>
+    slot.write({ phase: "granted", offer, grant, claim: record });
+  after(world, "claim-state", () => {
+    // A person moves the issue away and back, and the token is rotated.
+    personEdit(world.issue, { state: TODO }, "2026-12-20T10:00:01.100Z");
+    personEdit(world.issue, { state: PROGRESS }, "2026-12-20T10:00:01.200Z");
+    world.linear.actAs(ORG_A, { id: "user-bot-a2", displayName: "Hub Bot A2" });
+  });
+  await ports.linear?.claim(
+    offer,
+    grant,
+    new AbortController().signal,
+    record,
+    save,
+  );
+  await restartClaimHost(world);
+  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: null });
+  expect(world.linear.mutations.stateUpdates).toBe(1);
 }, 40_000);
 
 /** Claim as a host that is killed when Linear has `mutation` (or would have
