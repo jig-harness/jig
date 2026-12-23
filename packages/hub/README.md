@@ -2479,14 +2479,20 @@ the Hub reads only the other.
   description or comment does not, and the agent gets it. A claim that ends
   before an agent starts—whether it was deferred, cut short by a rate limit,
   or left by a killed host—gives the issue its earlier state and assignee
-  back when it has a mutation receipt and the issue has stayed at that
-  revision. A matching read can settle the effect journal. Undo requires a
-  mutation receipt. The host logs `claim-undone` or `claim-left` with the
-  reason. The first two consecutive ends of this kind cost no attempt. The
-  third spends the attempt, and the issue waits for a person. The host saves
-  mutation receipts on disk so the next host can undo the claim while its
-  lease is still live. The next offer can claim the issue again. An agent that
-  refuses the work has the claim taken back in the same way. The attempt then
+  back when the claim is shown to have written them and the issue has not
+  changed since. Linear's answer to a write shows that. When the answer was
+  lost, the issue's history decides: before each write the host saves the
+  value it asks for, the Linear user its token acts as and the issue's update
+  time, and an entry by that user since then that set the value counts as the
+  claim's. A change of the state or assignee by anybody else since keeps the
+  issue as it is, and so does a history whose first page does not reach back
+  to the write. A token that people use too makes their edits look like the
+  claim's. The host logs `claim-undone` or `claim-left` with the reason. The
+  first two consecutive ends of this kind cost no attempt. The third spends
+  the attempt, and the issue waits for a person. The host saves the answers
+  and what each write asked for on disk, so the next host can undo the claim
+  while its lease is still live. The next offer can claim the issue again. An
+  agent that refuses the work has the claim taken back in the same way. The attempt then
   ends as `refused`, and the Hub keeps
   the reason and holds the issue until a person releases it, also when its team
   has no `claim`. A refusal because the runner's budget is used up holds nothing
