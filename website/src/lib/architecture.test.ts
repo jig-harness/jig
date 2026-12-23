@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { FIGURES, OUTAGE_EVIDENCE } from "./architecture.ts";
+import { EVIDENCE } from "./architecture.ts";
 
 const repoRoot = join(import.meta.dir, "../../..");
 const flat = (text: string) => text.replace(/\s+/g, " ");
@@ -15,19 +15,16 @@ function declares(file: string, source: string, holds: string): boolean {
     return new RegExp(
       `^\\s*test\\(\\s*(["'\`])([^"'\`]*\\$\\{\\w+\\} )?${literal(holds)}\\1`,
       "m",
-    ).test(source);
+    ).test(source.replace(/^\s*\/\*[\s\S]*?\*\//gm, ""));
   if (file.endsWith(".lean"))
     return new RegExp(`^${literal(holds)}(?![\\w.'])`, "m").test(source);
   return flat(source).includes(flat(holds));
 }
 
 describe("the architecture page's evidence", () => {
-  const all = [
-    ...Object.entries(FIGURES).flatMap(([figure, { evidence }]) =>
-      evidence.map((one) => ({ figure, ...one })),
-    ),
-    ...OUTAGE_EVIDENCE.map((one) => ({ figure: "outages", ...one })),
-  ];
+  const all = Object.entries(EVIDENCE).flatMap(([figure, evidence]) =>
+    evidence.map((one) => ({ figure, ...one })),
+  );
   test("a longer title, a comment or a longer theorem name is no declaration", () => {
     const title = "one offer has one winner";
     const said = (source: string) => declares("a.test.ts", source, title);
@@ -36,6 +33,7 @@ describe("the architecture page's evidence", () => {
     expect(said(`test(\`\${name} ${title}\`, () => {`)).toBe(true);
     expect(said(`test("${title}, sometimes", () => {`)).toBe(false);
     expect(said(`// test("${title}")`)).toBe(false);
+    expect(said(`/*\ntest("${title}")\n*/`)).toBe(false);
     expect(declares("M.lean", "theorem holder' : a", "theorem holder")).toBe(
       false,
     );

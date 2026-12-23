@@ -11,7 +11,7 @@ import TwoSteps from "../../components/architecture/TwoSteps.astro";
 import HubStatus from "../../components/HubStatus.astro";
 import Stepped from "../../components/Stepped.astro";
 import Relay from "../../layouts/Relay.astro";
-import { FIGURES, LOST_CONTACT, OUTAGE_EVIDENCE, ROLES } from "../../lib/architecture.ts";
+import { EVIDENCE, LOST_CONTACT, ROLES, STEPS } from "../../lib/architecture.ts";
 import { REPO_URL } from "../../lib/routes.ts";
 import "../../styles/figures.css";
 
@@ -60,7 +60,7 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
           </tbody>
         </table>
       </div>
-      <Proof evidence={FIGURES.twoSteps.evidence} />
+      <Proof evidence={EVIDENCE.twoSteps} />
     </section>
 
     <section id="journey">
@@ -69,8 +69,8 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
         With a hub, each step leaves a record where the next part looks for it. A machine can stop between two steps,
         and the records say how far the work came.
       </p>
-      <Stepped id="journey-figure" label="One issue's journey, in steps" steps={FIGURES.journey.steps}><Journey /></Stepped>
-      <Proof evidence={FIGURES.journey.evidence} />
+      <Stepped id="journey-figure" label="One issue's journey, in steps" steps={STEPS.journey}><Journey /></Stepped>
+      <Proof evidence={EVIDENCE.journey} />
     </section>
 
     <section id="race">
@@ -79,12 +79,12 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
         A <a href="/glossary/#lease">lease</a> is a right to work that runs out by itself. It settles who works on what, also
         when a machine disappears and comes back.
       </p>
-      <Stepped id="race-figure" label="Two machines claim the same work, in steps" steps={FIGURES.race.steps}><Race /></Stepped>
+      <Stepped id="race-figure" label="Two machines claim the same work, in steps" steps={STEPS.race}><Race /></Stepped>
       <p class="limit">
         <strong>How far this goes.</strong> A mathematical proof covers the rule in a model of the hub: at most one
         attempt holds the work. Tests check the program against the scenes above. Neither one proves every line of the program.
       </p>
-      <Proof evidence={FIGURES.race.evidence} />
+      <Proof evidence={EVIDENCE.race} />
     </section>
 
     <section id="fresh">
@@ -93,11 +93,11 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
         A review speaks about the commit it read. When the branch moves, the hub waits for evidence about the
         new commit before it lets a merge go out.
       </p>
-      <Stepped id="fresh-figure" label="A new commit ends an old merge request, in steps" steps={FIGURES.fresh.steps}><FreshEvidence /></Stepped>
+      <Stepped id="fresh-figure" label="A new commit ends an old merge request, in steps" steps={STEPS.fresh}><FreshEvidence /></Stepped>
       <p class="limit">
         <strong>What counts as evidence</strong> is the repository's own rule: which checks must pass, and whose review a merge needs.
       </p>
-      <Proof evidence={FIGURES.fresh.evidence} />
+      <Proof evidence={EVIDENCE.fresh} />
     </section>
 
     <section id="roles">
@@ -131,7 +131,7 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
         <strong>The limit.</strong> This is no promise to survive every outage. When the log is one file on one disk,
         losing that disk loses the hub's records. In your session, Jig needs no hub and keeps working.
       </p>
-      <Proof evidence={OUTAGE_EVIDENCE} />
+      <Proof evidence={EVIDENCE.outages} />
     </section>
 
     <section id="planned">
