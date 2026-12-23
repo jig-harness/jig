@@ -46,6 +46,7 @@ import { createSourceBindings } from "../core/source-bindings/service.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
 import type { GithubReader } from "../intake/github-reader.ts";
+import { unread } from "../intake/read.ts";
 import {
   configuredSource,
   type BindingScopeOptions,
@@ -687,13 +688,9 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
               relabelled: (target) =>
                 (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
               onHubMark: noteHub,
-              readEpicChildFacts: (repositoryId, numbers, signal, timeoutMs) =>
-                githubReader?.readEpicChildFacts(
-                  repositoryId,
-                  numbers,
-                  signal,
-                  timeoutMs,
-                ) ?? Promise.resolve(undefined),
+              readEpicChildFacts: (...args) =>
+                githubReader?.readEpicChildFacts(...args) ??
+                Promise.resolve(unread("outside-scope")),
             }),
           ];
         }),

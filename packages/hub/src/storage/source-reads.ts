@@ -34,7 +34,11 @@ import {
   type Provenance,
   recordProvenance,
 } from "./source-events.ts";
-import { epicWorkChildRead, keepEpicWork } from "./source-epic-work.ts";
+import {
+  epicWorkChildRead,
+  keepEpicWork,
+  overtakenEpicWork,
+} from "./source-epic-work.ts";
 import { CHECKS_FAMILY, reportedFamilies } from "./source-facts.ts";
 import { pageLimit, sourceItemOperations } from "./source-items.ts";
 import { isLinkRelation, replaceAssertions } from "./source-links.ts";
@@ -93,6 +97,14 @@ export function checkedCapture(captured: CapturedTarget): CapturedTarget {
   return {
     ...checkedTarget(captured),
     watermark: safeInteger(captured.watermark, "captured watermark"),
+    ...(captured.trackerRevision === undefined
+      ? {}
+      : {
+          trackerRevision: safeInteger(
+            captured.trackerRevision,
+            "captured tracker revision",
+          ),
+        }),
     ...(captured.baseRevision === undefined
       ? {}
       : {
@@ -667,6 +679,9 @@ export function sourceReadOperations<Result>(
           ...target,
           watermark: latestWatermark(db, target),
           ...(baseRevision ? { baseRevision } : {}),
+          ...(target.partition.startsWith("tracker:")
+            ? { trackerRevision: readHead(db, target.partition)?.sequence ?? 0 }
+            : {}),
         };
       });
     },
@@ -691,7 +706,8 @@ export function sourceReadOperations<Result>(
           if (
             answeredBefore(tx, read) ||
             overtakenReadiness(tx, read) ||
-            overtakenBase(tx, read)
+            overtakenBase(tx, read) ||
+            overtakenEpicWork(tx, read)
           )
             return refuse("stale-evidence");
           commitRead(tx, read, entities, now);

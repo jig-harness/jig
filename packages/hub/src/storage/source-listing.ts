@@ -132,7 +132,11 @@ export function sourceListingOperations(db: Queries) {
         const { labels, priority } = issue;
         const item = items.sourceItem(p, target);
         if (!item || item.evidenceRevision > since) return false;
-        if (listedStateChanged(item, issue)) return true;
+        if (
+          listedStateChanged(item, issue) ||
+          (!issue.closed && (item.epicWorkRetryAtMs ?? Infinity) <= now)
+        )
+          return true;
         if (
           listing.expectedRepositoryId !== undefined &&
           (item.repositoryId !== listing.expectedRepositoryId ||

@@ -275,26 +275,16 @@ export function createSourceRefresher(
     if (answer.value.kind === "absent")
       return await settleAbsence(captured, readinessRequestAtMs);
     const {
-      sourceUpdatedAtMs,
-      coverage,
-      reads,
-      links,
-      pullReadiness,
-      reviewThreads,
-      epicWork,
+      kind: _kind,
+      repoHoldLabels: _repoHoldLabels,
+      ...facts
     } = answer.value;
     const decision = await storage.recordTrustedRead({
+      ...facts,
       captured,
-      sourceUpdatedAtMs,
-      coverage,
-      reads,
-      ...(pullReadiness ? { pullReadiness } : {}),
       ...(readinessRequestAtMs === undefined || readinessRequestAtMs === false
         ? {}
         : { readinessRequestAtMs }),
-      ...(reviewThreads === undefined ? {} : { reviewThreads }),
-      ...(epicWork === undefined ? {} : { epicWork }),
-      ...(links.length === 0 ? {} : { links }),
     });
     if (decision.ok) {
       failures.delete(keyOf(captured));
@@ -387,7 +377,7 @@ export function createSourceRefresher(
     const now = await storage.captureSourceTarget({ partition, target });
     return now.watermark === captured.watermark
       ? await settle(
-          captured,
+          now.trackerRevision === undefined ? captured : now,
           await reader.read({ partition, target }, signal, priority),
         )
       : undefined;

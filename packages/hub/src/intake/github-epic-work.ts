@@ -7,6 +7,7 @@ import {
 import { gitHubModel } from "../../../../plugin/shared/tracker/github/model.ts";
 import { parseGitHubSettings } from "../../../../plugin/shared/tracker/github/settings.ts";
 import { trackerStateNames } from "../../../../plugin/shared/tracker/state-names.ts";
+import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import type { EpicWorkEvidence } from "../storage/source-model.ts";
 import { visibleRepository } from "./github-base.ts";
@@ -17,12 +18,33 @@ import type {
   GithubRepository,
 } from "./github-reader-types.ts";
 import { answerErrors, Gathered } from "./graphql.ts";
-import type { PageReader } from "./read.ts";
+import { type PageReader, type ReadOutcome, unread } from "./read.ts";
 import { count, itemNumber, type Json, stableId } from "./values.ts";
 
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
 const MAX_CHILDREN = PAGE_SIZE * MAX_PAGES;
+const MIN_RETRY_MS = 60_000;
+const DEFAULT_RETRY_MS = 300_000;
+const MAX_RETRY_MS = 3_600_000;
+
+function retryAt(
+  pages: PageReader,
+  {
+    code,
+    holdUntilAtMs,
+  }: Extract<ReadOutcome<never>, { ok: false }>["failure"],
+) {
+  if (code === "outside-scope") return {};
+  const start = pages.startedAtMs;
+  const named = holdUntilAtMs ?? start + DEFAULT_RETRY_MS;
+  return {
+    retryAtMs: Math.max(
+      start + MIN_RETRY_MS,
+      Math.min(named, start + MAX_RETRY_MS),
+    ),
+  };
+}
 
 const CHILDREN = `query JigEpicChildren(
   $owner: String!, $name: String!, $number: Int!, $cursor: String
@@ -87,22 +109,31 @@ function issueRef(node: unknown) {
   return namespace && number !== undefined ? { namespace, number } : undefined;
 }
 
-function childFinished(child: Json, policy: Policy) {
-  if (child.state === "CLOSED") return true;
-  if (child.state !== "OPEN") return false;
+function childFinished(
+  child: Json,
+  parent: ChildRef,
+  policy: Policy,
+): ReadOutcome<boolean> {
+  const reported = issueRef(child.parent);
+  if (
+    reported?.namespace !== parent.namespace ||
+    reported.number !== parent.number
+  )
+    return unread("source-moved");
+  if (child.state === "CLOSED") return ok(true);
   const labels = issueLabels(child);
-  if (!labels) return false;
-  return (
+  if (child.state !== "OPEN" || !labels) return unread("incomplete-read");
+  return ok(
     policy.model
       .visibleLabels([...labels])
       .some((label) => policy.labels.extractableTails.includes(label)) ||
-    (policy.personCheckLabel &&
-      policy.model.stateOf({
-        open: true,
-        stateReason: null,
-        labels: [...labels],
-        status: null,
-      }) === "ops_pending")
+      (policy.personCheckLabel &&
+        policy.model.stateOf({
+          open: true,
+          stateReason: null,
+          labels: [...labels],
+          status: null,
+        }) === "ops_pending"),
   );
 }
 
@@ -131,7 +162,7 @@ export async function readEpicChildFacts(
   pages: PageReader,
   repository: GithubRepository,
   numbers: readonly number[],
-): Promise<readonly Json[] | undefined> {
+): Promise<ReadOutcome<readonly Json[]>> {
   const variables: Record<string, unknown> = {
     owner: repository.owner,
     name: repository.name,
@@ -160,13 +191,16 @@ export async function readEpicChildFacts(
     },
     "background",
   );
-  if (!answer.ok || answerErrors(answer.value).length) return undefined;
+  if (!answer.ok) return answer;
+  if (answerErrors(answer.value).length) return unread("incomplete-read");
   const enclosing = visibleRepository(answer.value, repository);
   const facts = numbers.flatMap((number, index) => {
     const issue = object(enclosing?.[`i${index}`]);
     return issue?.number === number ? [issue] : [];
   });
-  return facts.length === numbers.length ? facts : undefined;
+  return facts.length === numbers.length
+    ? ok(facts)
+    : unread("incomplete-read");
 }
 
 async function childGroupsFinished(
@@ -174,28 +208,27 @@ async function childGroupsFinished(
   parent: ChildRef,
   policy: Policy,
   read: GithubEpicChildren,
-) {
-  let calls = 0;
-  for (const [namespace, group] of groups) {
+): Promise<ReadOutcome<boolean>> {
+  const batches = [...groups].flatMap(([namespace, group]) => {
     const numbers = [...group];
-    for (let index = 0; index < numbers.length; index += PAGE_SIZE) {
-      if (++calls > MAX_PAGES) return false;
-      const batch = numbers.slice(index, index + PAGE_SIZE);
-      const facts = await read(namespace, batch);
-      if (
-        !facts?.every((child) => {
-          const reported = issueRef(child.parent);
-          return (
-            reported?.namespace === parent.namespace &&
-            reported.number === parent.number &&
-            childFinished(child, policy)
-          );
-        })
-      )
-        return false;
+    return Array.from(
+      { length: Math.ceil(numbers.length / PAGE_SIZE) },
+      (_, index) => {
+        const first = index * PAGE_SIZE;
+        return { namespace, numbers: numbers.slice(first, first + PAGE_SIZE) };
+      },
+    );
+  });
+  if (batches.length > MAX_PAGES) return ok(false);
+  for (const { namespace, numbers } of batches) {
+    const facts = await read(namespace, numbers);
+    if (!facts.ok) return facts;
+    for (const child of facts.value) {
+      const finished = childFinished(child, parent, policy);
+      if (!finished.ok || !finished.value) return finished;
     }
   }
-  return true;
+  return ok(true);
 }
 
 async function childNodes(
@@ -220,7 +253,8 @@ async function childNodes(
       },
       "background",
     );
-    if (!answer.ok || answerErrors(answer.value).length) return undefined;
+    if (!answer.ok) return answer;
+    if (answerErrors(answer.value).length) return unread("incomplete-read");
     const issue = object(visibleRepository(answer.value, repository)?.issue);
     const connection = object(issue?.subIssues);
     if (
@@ -233,13 +267,13 @@ async function childNodes(
       !children.add(connection) ||
       children.nodes.length > summary.total
     )
-      return undefined;
+      return unread("incomplete-read");
     if (children.done)
       return children.nodes.length === summary.total
-        ? children.nodes
-        : undefined;
+        ? ok(children.nodes)
+        : unread("incomplete-read");
   }
-  return undefined;
+  return unread("incomplete-read");
 }
 
 export async function readGithubEpicWork(
@@ -271,16 +305,16 @@ export async function readGithubEpicWork(
     return { ...unproven, children: [] };
   const nodes = await childNodes(pages, repository, issue, summary);
   const number = itemNumber(issue.number);
-  if (!nodes || number === undefined) return unproven;
+  if (!nodes.ok) return { ...unproven, ...retryAt(pages, nodes.failure) };
+  if (number === undefined) return unproven;
   const parent = { namespace: repository.repositoryId, number };
-  const groups = groupChildren(nodes, parent);
+  const groups = groupChildren(nodes.value, parent);
   if (!groups) return unproven;
   const children = [...groups].flatMap(([namespace, numbers]) =>
     [...numbers].map((id) => ({ namespace, issueId: String(id) })),
   );
-  return {
-    summary: summary.key,
-    children,
-    complete: await childGroupsFinished(groups, parent, policy, read),
-  };
+  const answer = await childGroupsFinished(groups, parent, policy, read);
+  return answer.ok
+    ? { summary: summary.key, children, complete: answer.value }
+    : { ...unproven, children, ...retryAt(pages, answer.failure) };
 }

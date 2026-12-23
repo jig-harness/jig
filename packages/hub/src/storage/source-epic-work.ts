@@ -1,12 +1,13 @@
 // Scope: cache the GitHub census with its source item and queue a fresh
 // read when direct evidence about the epic or one of its children changes.
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "./connection.ts";
+import { first, type Queries, safeInteger } from "./connection.ts";
 import { canonicalJson } from "./records.ts";
-import { newestConfirmation } from "./source-events.ts";
+import { decidingRevision, newestConfirmation } from "./source-events.ts";
 import {
   EPIC_CHILD_FACET,
   EPIC_COMPLETE_FACET,
+  EPIC_RETRY_FACET,
   EPIC_SUMMARY_FACET,
   issueItem,
 } from "./source-facts.ts";
@@ -34,6 +35,15 @@ export function keepEpicWork(tx: Queries, input: TrustedReadCommit): void {
       : [],
   );
   if (!epicWork) return;
+  const retryAt = epicWork.retryAtMs;
+  replaceFacet(
+    tx,
+    item,
+    EPIC_RETRY_FACET,
+    retryAt === undefined
+      ? []
+      : [String(safeInteger(retryAt, "epic work retry"))],
+  );
   replaceFacet(
     tx,
     item,
@@ -49,6 +59,40 @@ export function keepEpicWork(tx: Queries, input: TrustedReadCommit): void {
         issueItem(namespace, issueId),
       ),
     );
+}
+
+/** Children may only become known after the read starts. Check their evidence
+ * against the position captured before opening any page, including edits that
+ * have the same timestamp as the read. */
+export function overtakenEpicWork(
+  tx: Queries,
+  input: TrustedReadCommit,
+): boolean {
+  const {
+    captured: { partition, trackerRevision },
+    epicWork,
+  } = input;
+  if (!epicWork?.complete || !epicWork.children?.length) return false;
+  if (trackerRevision === undefined) return true;
+  const children = JSON.stringify(
+    epicWork.children.map(({ namespace, issueId }) =>
+      issueItem(namespace, issueId),
+    ),
+  );
+  return (
+    first(
+      tx,
+      sql`SELECT 1 FROM json_each(${children}) AS child
+        WHERE EXISTS (SELECT 1 FROM invalidation AS d
+           WHERE d.p=${partition} AND d.target=child.value
+             AND json_extract(d.delta,'$.kind')='delivery'
+             AND json_extract(d.delta,'$.evidenceRevision')>${trackerRevision})
+          OR EXISTS (SELECT 1 FROM event_record AS e
+           WHERE e.p=${partition} AND e.family='trusted-confirmation' AND e.entity=child.value
+             AND json_extract(e.body,'$.evidenceRevision')>${trackerRevision})
+        LIMIT 1`,
+    ) !== undefined
+  );
 }
 
 function withdraw(tx: Queries, partition: string, item: string) {
@@ -84,12 +128,13 @@ function invalidateEpicWork(
   }
 }
 
-/** Deliveries can arrive before a child read. Withdraw the old answer at
- * receipt, including a delivery for the epic itself. */
-export function epicWorkDelivery(tx: Queries, item: SourceTarget): void {
-  if (!item.partition.startsWith("tracker:")) return;
+/** Withdraw the old answer at receipt and give the delivery invalidation
+ * its position, so it can also fence reads of children the Hub just found. */
+export function epicWorkDelivery(tx: Queries, item: SourceTarget) {
+  if (!item.partition.startsWith("tracker:")) return {};
   withdraw(tx, item.partition, item.target);
   invalidateEpicWork(tx, item);
+  return { evidenceRevision: decidingRevision(tx, item.partition) };
 }
 
 /** Polls can find an edited, moved or reopened child without a delivery.

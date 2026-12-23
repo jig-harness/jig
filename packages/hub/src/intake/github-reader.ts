@@ -798,7 +798,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     timeoutMs,
   ) => {
     const repository = byId.get(repositoryId);
-    if (!repository) return undefined;
+    if (!repository) return unread("outside-scope");
     const pages = startRead(
       {
         ...options,

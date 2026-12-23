@@ -23,6 +23,8 @@ export interface SourceTarget {
 export interface CapturedTarget extends SourceTarget {
   readonly watermark: number;
   readonly baseRevision?: number;
+  /** Source partition position taken before a tracker read. */
+  readonly trackerRevision?: number;
 }
 
 /** One item, as its own partition and item key name it. */
@@ -83,6 +85,7 @@ export interface ReadThread {
 export interface EpicWorkEvidence {
   readonly summary: string;
   readonly complete: boolean;
+  readonly retryAtMs?: number;
   readonly children?: readonly {
     readonly namespace: string;
     readonly issueId: string;
@@ -249,6 +252,7 @@ export interface SourceItemView extends SourceItemRef {
   readonly priority: number | null;
   readonly epicId: string | null;
   readonly epicWorkSummary?: string;
+  readonly epicWorkRetryAtMs?: number;
   /** All stable repositories whose child facts prove the epic's work complete. */
   readonly epicWorkCompleteIn?: readonly string[];
   readonly parentId: string | null;

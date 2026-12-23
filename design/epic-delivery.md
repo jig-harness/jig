@@ -478,9 +478,11 @@ The governed issue read verifies each page and checks the children's state
 through their own repositories' readers. A missing child, a moved parent,
 a truncated page walk or a spent budget leaves completion unconfirmed. The
 Hub compares child counts on its existing open-issue listing and re-reads the
-children after a change to the epic or a child. Unchanged listings reuse the
-stored reading. A child delivery withdraws the previous result immediately,
-including while a read is in flight.
+children after a change to the epic or a child. Unchanged listings reuse
+conclusive readings and retry unread pages after a bounded wait. A delivery
+from a known child withdraws the previous result immediately. Before saving
+completion, the Hub checks for newer evidence on every child, including
+children discovered during the read.
 
 Acceptance scheduling, re-review requests and Inbox verdicts wait until the
 Hub can verify the acting machine holds the repository owner's current lease.

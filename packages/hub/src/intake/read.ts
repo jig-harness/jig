@@ -129,8 +129,11 @@ export type TargetAnswer =
       readonly coverage: SourceCoverage;
       readonly reads: readonly TrustedRead[];
       readonly links: readonly LinkAssertion[];
-      readonly pullReadiness?: TrustedReadCommit["pullReadiness"];
-      readonly reviewThreads?: TrustedReadCommit["reviewThreads"];
+      readonly pullReadiness?: NonNullable<TrustedReadCommit["pullReadiness"]>;
+      readonly reviewThreads?: Exclude<
+        TrustedReadCommit["reviewThreads"],
+        undefined
+      >;
       readonly epicWork?: EpicWorkEvidence;
       readonly repoHoldLabels?: {
         readonly repositoryId: string;

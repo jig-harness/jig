@@ -15,6 +15,7 @@ import {
   APPROVAL_FAMILY,
   EPIC_CHILD_FACET,
   EPIC_COMPLETE_FACET,
+  EPIC_RETRY_FACET,
   EPIC_SUMMARY_FACET,
   FACT_COLUMNS,
   type FactColumn,
@@ -211,9 +212,15 @@ function viewOf(
 function epicWorkOf(facets: ReadonlyMap<string, readonly string[]>) {
   const summary = facets.get(EPIC_SUMMARY_FACET)?.[0];
   const completeIn = facets.get(EPIC_COMPLETE_FACET);
+  const retryAt = facets.get(EPIC_RETRY_FACET)?.[0];
   return {
     ...(summary === undefined ? {} : { epicWorkSummary: summary }),
     ...(completeIn?.length ? { epicWorkCompleteIn: completeIn } : {}),
+    ...(retryAt === undefined
+      ? {}
+      : {
+          epicWorkRetryAtMs: storedInteger(Number(retryAt), "epic work retry"),
+        }),
   };
 }
 

@@ -911,15 +911,15 @@ export function sourceOperations<Result>(
         }
         tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
           VALUES (${partition},'delivery',${identity},1,${target},${input.receivedAtMs},${body})`);
-        const delta = canonicalJson({
-          version: 1,
-          kind: "delivery",
-          entity: identity,
-        });
         if (input.baseMove)
           invalidateBase(tx, partition, input.baseMove, input.receivedAtMs);
         if (!input.baseOnly) {
-          epicWorkDelivery(tx, { partition, target });
+          const delta = canonicalJson({
+            version: 1,
+            kind: "delivery",
+            entity: identity,
+            ...epicWorkDelivery(tx, { partition, target }),
+          });
           for (const due of [target, ...retireJudgments(tx, partition, target)])
             addInvalidation(tx, partition, due, delta);
         }

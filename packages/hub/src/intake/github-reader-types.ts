@@ -37,7 +37,7 @@ export type GithubEpicChildren = (
   numbers: readonly number[],
   signal?: AbortSignal,
   timeoutMs?: number,
-) => Promise<readonly Json[] | undefined>;
+) => Promise<ReadOutcome<readonly Json[]>>;
 
 export interface GithubReaderOptions extends GovernedSource {
   readonly forgeId: string;

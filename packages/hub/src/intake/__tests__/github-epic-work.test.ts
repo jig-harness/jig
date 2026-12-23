@@ -248,18 +248,33 @@ test("withholds completion when the epic moves between pages", async () => {
   expect(epic.calls.at(-1)?.variables.cursor).toBe("second");
 });
 
-test("withholds completion when the budget refuses a child page", async () => {
-  const children = Array.from({ length: 101 }, (_, index) => child(index + 2));
-  const epic = fixture(children, { budget: 2 });
-  expect(await epic.read()).toMatchObject({
-    ok: true,
-    value: { epicWork: { summary: "101:0", complete: false } },
-  });
-  expect(epic.calls.map(({ operation }) => operation)).toEqual([
-    "JigIssue",
-    "JigEpicChildren",
-  ]);
-});
+test.each([
+  { page: "list", budget: 2, sent: ["JigIssue", "JigEpicChildren"] },
+  {
+    page: "facts",
+    budget: 3,
+    sent: ["JigIssue", "JigEpicChildren", "JigEpicChildren"],
+  },
+])(
+  "schedules a retry when the budget refuses a child $page page",
+  async ({ budget, sent }) => {
+    const children = Array.from({ length: 101 }, (_, index) =>
+      child(index + 2),
+    );
+    const epic = fixture(children, { budget });
+    expect(await epic.read()).toMatchObject({
+      ok: true,
+      value: {
+        epicWork: {
+          summary: "101:0",
+          complete: false,
+          retryAtMs: expect.any(Number),
+        },
+      },
+    });
+    expect(epic.calls.map(({ operation }) => operation)).toEqual([...sent]);
+  },
+);
 
 test("keeps all extra child reads on the background lane even for pickup", async () => {
   const epic = fixture([child(2)]);

@@ -51,7 +51,7 @@ function fixture() {
     repositories,
   });
   const captured = storage.captureSourceTarget(parent);
-  const read: TrustedReadCommit = {
+  const read = {
     captured,
     sourceUpdatedAtMs: WHEN,
     coverage: "complete",
@@ -76,7 +76,7 @@ function fixture() {
       summary: "1:1",
       children: [{ namespace: OTHER, issueId: "2" }],
     },
-  };
+  } satisfies TrustedReadCommit;
   return {
     storage,
     read,
@@ -201,3 +201,94 @@ test("a poll that finds a reopened child withdraws completion even with a partia
   ).toMatchObject({ ok: true });
   expect(world.reason(reader)).not.toContain(message);
 });
+
+test("an unchanged listing retries an unconfirmed epic once its hold ends", () => {
+  using world = fixture();
+  const { storage, read } = world;
+  const retryAtMs = WHEN + 300_000;
+  const due = (nowMs: number) =>
+    storage.issuesToRead({
+      partition,
+      namespace: HOME,
+      since: storage.listingStart(partition),
+      issues: [
+        {
+          itemId: "1",
+          updatedAtMs: WHEN,
+          labels: ["epic"],
+          epicSummary: "1:1",
+        },
+      ],
+      complete: false,
+      nowMs,
+    });
+  const unconfirmed = { summary: "1:1", complete: false, retryAtMs };
+  expect(
+    storage.recordTrustedRead({ ...read, epicWork: unconfirmed }),
+  ).toMatchObject({ ok: true });
+  expect(due(retryAtMs - 1)).toEqual([]);
+  expect(due(retryAtMs)).toEqual([expect.objectContaining(parent)]);
+  const { epicWork, ...issueOnly } = read;
+  expect(
+    storage.recordTrustedRead({
+      ...issueOnly,
+      coverage: "partial",
+      captured: storage.captureSourceTarget(parent),
+    }),
+  ).toMatchObject({ ok: true });
+  expect(due(retryAtMs)).toEqual([expect.objectContaining(parent)]);
+
+  // A conclusive read that finds unfinished work clears the retry as well.
+  expect(
+    storage.recordTrustedRead({
+      ...read,
+      captured: storage.captureSourceTarget(parent),
+      epicWork: { ...epicWork, complete: false },
+    }),
+  ).toMatchObject({ ok: true });
+  expect(due(retryAtMs)).toEqual([]);
+});
+
+test.each(["first", "later"] as const)(
+  "a reopening delivery fences a newly discovered child on the %s read",
+  (reading) => {
+    using world = fixture();
+    const { storage, read } = world;
+    if (reading === "later") {
+      expect(
+        storage.recordTrustedRead({
+          ...read,
+          epicWork: {
+            complete: true,
+            summary: "1:1",
+            children: [{ namespace: HOME, issueId: "3" }],
+          },
+        }),
+      ).toMatchObject({ ok: true });
+    }
+    const inFlight = { ...read, captured: storage.captureSourceTarget(parent) };
+    // Delivery and read can have the same timestamp.
+    expect(
+      storage.recordWebhookDelivery({
+        ...child,
+        authenticatedIdentity: "new-child-reopened",
+        bodyDigest: `sha256:${"b".repeat(64)}`,
+        receivedAtMs: WHEN,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(storage.recordTrustedRead(inFlight)).toMatchObject({
+      ok: false,
+      code: "stale-evidence",
+    });
+    expect(
+      storage.recordTrustedRead({
+        ...inFlight,
+        captured: storage.captureSourceTarget(parent),
+        epicWork: { ...read.epicWork, summary: "1:0", complete: false },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(world.reason(access("example/work", "example/other"))).not.toContain(
+      message,
+    );
+  },
+);
