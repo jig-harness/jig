@@ -45,6 +45,7 @@ test("preserved migration steps match the current schema inputs", () => {
     "rollouts.sql",
     "work-groups.sql",
     "trimmed-lineage.sql",
+    "push-seed.sql",
   ])
     defined.exec(
       readFileSync(

@@ -28,6 +28,7 @@ import workGroups from "./migrations/0009_work_groups.sql" with {
 import trimmedLineage from "./migrations/0010_trimmed_lineage.sql" with {
   type: "text",
 };
+import pushSeed from "./migrations/0011_push_seed.sql" with { type: "text" };
 
 import {
   BACKUP_APPLICATION_ID,
@@ -48,6 +49,7 @@ const migrations = [
   rollouts,
   workGroups,
   trimmedLineage,
+  pushSeed,
 ];
 
 const ROLLOUT_TABLES = [
@@ -79,6 +81,12 @@ export function withoutRollouts(db: Database): string | undefined {
     db.query(`SELECT 1 FROM ${table} LIMIT 1`).get(),
   );
   if (used) return used;
+  const version = Number(db.query("PRAGMA user_version").values()[0]?.[0]);
+  if (
+    version >= 11 &&
+    db.query("SELECT 1 FROM push_seed_boundary LIMIT 1").get()
+  )
+    return "push_seed_boundary";
   db.exec("DROP INDEX IF EXISTS open_work_groups");
   db.exec("DROP INDEX IF EXISTS work_tracker_assignee");
   db.exec("DROP INDEX IF EXISTS work_forge_assignee");
@@ -86,11 +94,12 @@ export function withoutRollouts(db: Database): string | undefined {
   db.exec("DROP INDEX IF EXISTS work_legacy_assignee");
   for (const index of TRIMMED_LINEAGE_INDEXES)
     db.exec(`DROP INDEX IF EXISTS ${index}`);
-  if (Number(db.query("PRAGMA user_version").values()[0]?.[0]) >= 10)
+  if (version >= 10)
     db.exec("ALTER TABLE trimmed_evidence DROP COLUMN lineage");
-  if (Number(db.query("PRAGMA user_version").values()[0]?.[0]) >= 9)
-    db.exec("ALTER TABLE source_item DROP COLUMN assignee_id");
+  if (version >= 9) db.exec("ALTER TABLE source_item DROP COLUMN assignee_id");
   for (const table of ROLLOUT_TABLES) db.exec(`DROP TABLE ${table}`);
+  db.exec("DROP TABLE IF EXISTS push_seed_capture");
+  db.exec("DROP TABLE IF EXISTS push_seed_boundary");
   assert(
     schema(db) === expectedSchemas()[BEFORE_ROLLOUTS - 1],
     "Hub schema mismatch",

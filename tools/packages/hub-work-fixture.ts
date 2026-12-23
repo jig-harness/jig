@@ -33,7 +33,7 @@ type Tracker = Extract<TrustedRead, { kind: "tracker" }>["observation"];
 type Coverage = Parameters<TestHub["hub"]["recordTrustedRead"]>[0]["coverage"];
 
 async function keep(
-  { hub }: TestHub,
+  { hub }: Pick<TestHub, "hub">,
   workId: string,
   sourceUpdatedAtMs: number,
   read: TrustedRead,
@@ -102,7 +102,7 @@ interface PullCase {
 
 /** The pull request as a trusted read found it, with this approval history. */
 export async function keepPull(
-  hub: TestHub,
+  hub: Pick<TestHub, "hub">,
   atMs: number,
   history: Pick<
     NonNullable<Forge["approvalEvidence"]>,
