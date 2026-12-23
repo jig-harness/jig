@@ -465,9 +465,10 @@ export function jiraTracker(client: Client): Tracker {
    * so a label added elsewhere mid-read repeats a name across a page edge:
    * the repeat is dropped, and the pages are Jira's own default size, which
    * leaves few page edges for a shift to land on. A label deleted mid-read
-   * shifts the other way; the pager re-reads the item at the previous offset
-   * and retries the page once when it is new, so a name moved onto the
-   * previous page is not missed.
+   * shifts the other way; the pager walks back one name at a time from the
+   * previous offset to the first name it has not kept (or the previous
+   * page's last), up to a page's worth of probes, and retries the page once
+   * from there, so names moved onto the previous page are not missed.
    */
   async function siteLabels(): Promise<string[]> {
     const values = await offsetPages(

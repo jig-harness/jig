@@ -9,7 +9,7 @@
  * the previous one. Each page after the first therefore re-reads the items
  * before its offset until it reaches one the read already kept; when the
  * listing moved left, the page is read once more from the first offset not
- * yet read.
+ * yet read. A walk-back of more than a page's worth of items fails the read.
  */
 
 import { admitCommentPage } from "../comment-bounds.ts";
@@ -157,8 +157,9 @@ function lastRawKey(
  * from the previous offset while it still finds items it has not kept, so a
  * deletion that moved more than one item onto the page already read is
  * recovered too. An item the read kept, or an addition that repeats one, stops
- * the walk. The probes are not charged to the comment-page bound: the walk is
- * part of reading the one page it corrects.
+ * the walk; a listing that moved further than one page's worth of probes
+ * fails the read rather than probing on. The probes are not charged to the
+ * comment-page bound: the walk is part of reading the one page it corrects.
  */
 async function resumedOffset(
   transport: JiraTransport,
@@ -169,8 +170,16 @@ async function resumedOffset(
   kept: ReadonlySet<string>,
 ): Promise<number> {
   if (startAt === 0 || previousLast === null) return startAt;
+  const maxProbes = opts.pageSize ?? PAGE;
   let offset = startAt;
+  let probes = 0;
   while (offset > 0) {
+    if (probes >= maxProbes)
+      throw shape(
+        opts.where,
+        "the listing moved further than one page under the read",
+      );
+    probes++;
     const page = await transport(
       {
         ...request,

@@ -232,6 +232,37 @@ test("offset comment pages charge the footprint page bound once per page", async
     ),
   ).rejects.toThrow("exceeds ten pages");
 });
+test("offset listing pages fail when the listing moved more than one page under the read", async () => {
+  const ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+  let live = [...ids];
+  const t: JiraTransport = async (req) => {
+    const startAt = Number(req.query?.startAt ?? 0);
+    const maxResults = Number(req.query?.maxResults ?? 100);
+    const values = live
+      .slice(startAt, startAt + maxResults)
+      .map((id) => ({ id }));
+    const answer = {
+      values,
+      startAt,
+      maxResults,
+      isLast: startAt + maxResults >= live.length,
+    };
+    if (startAt === 4 && maxResults === 2) live = live.slice(4);
+    return answer;
+  };
+  await expect(
+    offsetPages(
+      t,
+      { method: "GET", path: "label" },
+      {
+        items: "values",
+        idOf: (v) => v.id,
+        where: "labels",
+        pageSize: 2,
+      },
+    ),
+  ).rejects.toThrow("moved further than one page");
+});
 test("writes record every governed call under footprint and reject malformed paths before sending", async () => {
   const { t, calls } = harness();
   const operations: string[] = [];
