@@ -39,6 +39,7 @@ import { firstRepeat } from "../settings-fields.ts";
 import {
   ADAPTER_FACET_STORES,
   FACET_STORES,
+  PRIORITIES,
   type StoreHold,
 } from "./facet-values.ts";
 import {
@@ -604,7 +605,9 @@ function priorityFacet(inputs: FacetInputs): ResolvedFacet {
       inputs.adapter === "jira"
         ? { ...(inputs.jiraPriorities ?? {}) }
         : inputs.adapter === "linear"
-          ? Object.fromEntries(PRIORITY_NAMES.map((p, i) => [p, String(i + 1)]))
+          ? Object.fromEntries(
+              PRIORITY_NAMES.map((p) => [p, String(PRIORITIES[p].number)]),
+            )
           : {},
   });
 }
