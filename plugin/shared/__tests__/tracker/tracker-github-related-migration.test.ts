@@ -147,12 +147,18 @@ describe("GitHub adapter: migrating related comments to native links", () => {
       ],
       unresolved: [],
       unmarked: [],
+      skipped: [],
     });
     expect(links).toEqual({ 1: [2, 3], 2: [1], 3: [1] });
     expect(comments[1][0]?.body).toContain("jig:related-superseded");
     const written = writes(calls).length;
     const second = await t.migrateRelations?.();
-    expect(second).toMatchObject({ links: [], converted: [], unmarked: [] });
+    expect(second).toMatchObject({
+      links: [],
+      converted: [],
+      unmarked: [],
+      skipped: [],
+    });
     expect(writes(calls).length).toBe(written);
     expect(await t.listRelations("#1")).toEqual([
       { type: "related", issue: "#2" },
@@ -170,6 +176,7 @@ describe("GitHub adapter: migrating related comments to native links", () => {
     expect(report?.converted).toEqual([
       { issue: "#1", related: "#2", comment: "C1" },
     ]);
+    expect(report?.skipped).toEqual([]);
     expect(writes(calls)).toEqual([]);
   });
 
@@ -189,6 +196,16 @@ describe("GitHub adapter: migrating related comments to native links", () => {
             author: { login: "unused", __typename: "User" },
             body: "No marker",
           },
+          {
+            ...legacy("C7", 8, "MEMBER", "helper"),
+            author: { login: "helper", __typename: "Bot" },
+            body: `${legacy("x", 8).body}\n${legacy("x", 8).body}\n${legacy("x", 9).body}`,
+          },
+          {
+            id: "C8",
+            body: legacy("x", 10).body,
+            authorAssociation: "MEMBER",
+          },
         ],
       };
       const { t, calls } = repository(comments, {}, { paginated });
@@ -197,6 +214,23 @@ describe("GitHub adapter: migrating related comments to native links", () => {
         "C2",
         "C4",
         "C5",
+      ]);
+      expect(report?.skipped).toEqual([
+        {
+          issue: "#1",
+          related: "#2",
+          comment: "C1",
+          reason: "no-write-access",
+        },
+        { issue: "#1", related: "#4", comment: "C3", reason: "unverified" },
+        { issue: "#1", related: "#8", comment: "C7", reason: "unverified" },
+        { issue: "#1", related: "#9", comment: "C7", reason: "unverified" },
+        {
+          issue: "#1",
+          related: "#10",
+          comment: "C8",
+          reason: "no-write-access",
+        },
       ]);
       expect(writes(calls)).toEqual([
         "TrackerAddRelatesTo",

@@ -138,14 +138,19 @@ async function commentsOf(
   return nodes.map((c, n) => commentOf(c, `comments of ${key}[${n}]`));
 }
 
+interface TargetDecision {
+  targets: string[];
+  skip?: "no-write-access" | "unverified";
+}
+
 async function verifiedTargets(
   comment: LegacyComment,
   trust: RepositoryAuthorTrust,
   signal?: AbortSignal,
-): Promise<string[]> {
+): Promise<TargetDecision> {
   const targets = legacyTargets(comment.body);
-  if (targets.length === 0 || comment.self) return targets;
-  if (!VOUCHED_ASSOCIATIONS.has(comment.association)) return [];
+  if (targets.length === 0 || comment.self) return { targets };
+  if (!VOUCHED_ASSOCIATIONS.has(comment.association)) return { targets: [] };
   const writer = await trust(
     comment.login,
     comment.association,
@@ -153,7 +158,11 @@ async function verifiedTargets(
     comment.accountType,
   );
   signal?.throwIfAborted();
-  return writer === true ? targets : [];
+  if (writer === true) return { targets };
+  return {
+    targets,
+    skip: writer === null ? "unverified" : "no-write-access",
+  };
 }
 
 /** The keys an issue already has a native related link to. */
@@ -196,6 +205,7 @@ export async function migrateRelations(
     converted: [],
     unresolved: [],
     unmarked: [],
+    skipped: [],
   };
   const nodes = await pageAll(
     client.transport,
@@ -295,11 +305,22 @@ export async function migrateRelations(
     report.scanned++;
     let native: string[] | undefined;
     for (const c of await commentsOf(client, issue, ref, signal)) {
-      const targets = await verifiedTargets(c, trust, signal);
-      if (targets.length === 0) continue;
+      const decision = await verifiedTargets(c, trust, signal);
+      if (decision.targets.length === 0) continue;
+      if (decision.skip !== undefined) {
+        for (const target of new Set(decision.targets)) {
+          report.skipped.push({
+            issue: key,
+            related: keyOf(client.ref(target), home),
+            comment: c.id,
+            reason: decision.skip,
+          });
+        }
+        continue;
+      }
       native ??= nativeLinks(issue, key, home);
       const done: Array<{ target: string; related: string }> = [];
-      for (const target of new Set(targets)) {
+      for (const target of new Set(decision.targets)) {
         const otherKey = keyOf(client.ref(target), home);
         const why = await link(issue, key, otherKey, native);
         if (why === null) done.push({ target, related: otherKey });
