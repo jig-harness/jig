@@ -5,7 +5,11 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { WeightedLane } from "../../core/eligibility/index.ts";
 import type { WorkItem } from "../../storage/index.ts";
-import { MAX_ROUNDS, type RoundDecision } from "../../drives/round.ts";
+import {
+  MAX_ROUNDS,
+  type RepairReadWait,
+  type RoundDecision,
+} from "../../drives/round.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
 
 /** How an attempt ended is shown only while it is a short code. */
@@ -63,13 +67,13 @@ export function settledText({ settled }: WorkItem): string[] {
 }
 
 const ROUND_WAITS: Record<
-  Extract<RoundDecision, { reason: string }>["reason"],
+  Exclude<Extract<RoundDecision, { reason: string }>["reason"], "wait-expired">,
   string | undefined
 > = {
   // The attempt itself says how far it is, and the merge sentences say that
   // the facts are being read again.
   working: undefined,
-  evidence: undefined,
+  evidence: "The next repair round waits for evidence about this commit.",
   unsettled:
     "The next repair round waits until it is known how an earlier change ended.",
   checks:
@@ -93,12 +97,22 @@ const ROUND_WAITS: Record<
     "Machines keep finding this pull request held or closed on GitHub, but Jig does not, so a person takes over. To go on, push a commit, or set a hold label until Jig shows it and take it off.",
 };
 
+export const ROUND_WAIT_EXPIRED: Record<RepairReadWait, string> = {
+  checks: "The checks did not finish in time",
+  reviewer: "The reviewer did not report in time",
+  evidence: "Jig did not get enough evidence in time",
+};
+
 /** Why a pull request gets no repair round now, although something asks for
  * one. */
 export function repairText({ repair }: WorkItem): string[] {
   const decision = repair?.decision;
   const text =
-    decision && "reason" in decision ? ROUND_WAITS[decision.reason] : undefined;
+    decision && "reason" in decision
+      ? decision.reason === "wait-expired"
+        ? `${ROUND_WAIT_EXPIRED[decision.waitingFor]}, so a person takes over.`
+        : ROUND_WAITS[decision.reason]
+      : undefined;
   return [
     ...(text ? [text] : []),
     ...(repair?.reviewPermissionSkipped
