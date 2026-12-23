@@ -365,6 +365,36 @@ function reviewPermissionFields(
   };
 }
 
+function decideRound(
+  db: Queries,
+  ref: SourceItemRef,
+  facts: RoundFacts,
+  rounds: readonly EarlierRound[],
+  counted: readonly EarlierRound[],
+): RoundDecision {
+  const next = nextRound(facts);
+  if (next.kind !== "round") return next;
+  const { pull, readiness } = facts;
+  const refused = counted.some(
+    ({ comparisonRefused, round }) =>
+      comparisonRefused &&
+      round.headSha === pull.headSha &&
+      round.baseSha === pull.baseSha &&
+      (round.baseBranch === undefined || round.baseBranch === pull.baseBranch),
+  );
+  if (refused) return { kind: "wait", reason: "comparison-refused" };
+  if (refusedAtSource(db, ref, rounds, pull.headSha))
+    return { kind: "person", reason: "refused-at-source" };
+  const reviewer = configuredReviewer(readiness?.policy);
+  if (
+    next.round.task !== "conflict.resolve" &&
+    reviewer &&
+    reviewerHold(db, ref.partition)?.key === reviewer.key
+  )
+    return { kind: "wait", reason: "reviewer-silent" };
+  return next;
+}
+
 /** Where the rounds of a pull request stand, or undefined when it is not one
  * that this Hub looks after. With `assumed`, as if it had been taken over. */
 export function roundState(
@@ -429,27 +459,7 @@ export function roundState(
     answered: answeredPoints(db, workId),
     rounds: bound,
   };
-  const next = nextRound(facts);
-  const refused = counted.some(
-    ({ comparisonRefused, round }) =>
-      comparisonRefused &&
-      round.headSha === pull.headSha &&
-      round.baseSha === pull.baseSha &&
-      (round.baseBranch === undefined || round.baseBranch === pull.baseBranch),
-  );
-  const reviewer = configuredReviewer(readiness?.policy);
-  let decision = next;
-  if (next.kind === "round") {
-    if (refused) decision = { kind: "wait", reason: "comparison-refused" };
-    else if (refusedAtSource(db, ref, rounds, headSha))
-      decision = { kind: "person", reason: "refused-at-source" };
-    else if (
-      next.round.task !== "conflict.resolve" &&
-      reviewer &&
-      reviewerHold(db, ref.partition)?.key === reviewer.key
-    )
-      decision = { kind: "wait", reason: "reviewer-silent" };
-  }
+  const decision = decideRound(db, ref, facts, rounds, counted);
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
   return {

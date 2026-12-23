@@ -897,7 +897,7 @@ export function startPushDelivery(
       measureLoopWork(() => {
         ingestTokenAlarms({
           sources: options.sources,
-          store,
+          commit: (...args) => store.commitTokenAlarms(...args),
           subs,
           viewerOf: (id) => activePushViewer(storage, id, nowMs),
           ownerRepos: env.ownerRepos,

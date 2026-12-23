@@ -59,24 +59,31 @@ export function ingestReviewerAlarms(
       GITHUB_FORGE,
       repositoryId,
     )?.silentSinceMs;
-    if (since == null || store.reviewerAlarmSeen(repositoryId, since)) continue;
-    const entries: StoredPendingPush[] = [];
-    for (const sub of subs) {
-      if (!sub.eventKinds.includes("reviewer-silent")) continue;
-      const viewer = viewerOf(sub.viewer);
-      if (!viewer || !canSeeReviewerAlarm(viewer, repoId)) continue;
-      entries.push({
-        subscriptionId: sub.subscriptionId,
-        dedupKey: reviewerAlarmKey(repositoryId, since),
-        workId: `reviewer:${repositoryId}`,
-        repoId,
-        kind: "reviewer-silent",
-        path: "/#health",
-        serial: 0,
-        enqueuedAtMs: nowMs,
-      });
-    }
-    store.commitReviewerAlarm(repositoryId, since, entries, nowMs);
+    if (since == null) continue;
+    store.commitReviewerAlarm(
+      repositoryId,
+      since,
+      () => {
+        const entries: StoredPendingPush[] = [];
+        for (const sub of subs) {
+          if (!sub.eventKinds.includes("reviewer-silent")) continue;
+          const viewer = viewerOf(sub.viewer);
+          if (!viewer || !canSeeReviewerAlarm(viewer, repoId)) continue;
+          entries.push({
+            subscriptionId: sub.subscriptionId,
+            dedupKey: reviewerAlarmKey(repositoryId, since),
+            workId: `reviewer:${repositoryId}`,
+            repoId,
+            kind: "reviewer-silent",
+            path: "/#health",
+            serial: 0,
+            enqueuedAtMs: nowMs,
+          });
+        }
+        return entries;
+      },
+      nowMs,
+    );
   }
 }
 

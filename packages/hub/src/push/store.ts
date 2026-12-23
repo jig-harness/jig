@@ -684,17 +684,15 @@ export class PushStore implements Disposable {
     }
   }
 
-  reviewerAlarmSeen(repoId: string, incidentMs: number): boolean {
-    return hasReviewerAlarm(this.#db, this.#instanceId, repoId, incidentMs);
-  }
-
   /** Record an incident and queue its deliveries in one local transaction. */
   commitReviewerAlarm(
     repoId: string,
     incidentMs: number,
-    entries: readonly StoredPendingPush[],
+    entries: () => readonly StoredPendingPush[],
     nowMs: number,
   ): void {
+    if (hasReviewerAlarm(this.#db, this.#instanceId, repoId, incidentMs))
+      return;
     this.#db
       .transaction(() => {
         const changes = rememberReviewerAlarm(
@@ -703,7 +701,7 @@ export class PushStore implements Disposable {
           repoId,
           incidentMs,
         );
-        if (changes) this.#keepPending(entries, nowMs);
+        if (changes) this.#keepPending(entries(), nowMs);
       })
       .immediate();
   }

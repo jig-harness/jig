@@ -2,7 +2,7 @@ import type { MergePolicy } from "./pull-readiness.ts";
 
 /** How long a head and the reviewer both have to be quiet before an alarm. */
 const GRACE_MS = 30 * 60_000;
-export const DEFAULT_SILENT_PULLS = 3;
+const DEFAULT_SILENT_PULLS = 3;
 
 export interface ReviewerWaiting {
   readonly head: string;
@@ -36,6 +36,25 @@ export function configuredReviewer(policy: MergePolicy | null | undefined) {
   };
 }
 
+function latestReport(previous: number, report: number | null, now: number) {
+  const reported = report !== null && report <= now ? report : 0;
+  return Math.max(previous, reported) || null;
+}
+
+function recoveredFrom(
+  previous: ReviewerHealth | null,
+  lastReportAtMs: number | null,
+) {
+  const since = previous?.silentSinceMs;
+  // A fresh report published just before the alarm can arrive on a later poll.
+  return (
+    since != null &&
+    lastReportAtMs !== null &&
+    lastReportAtMs > since - GRACE_MS &&
+    lastReportAtMs > (previous?.lastReportAtMs ?? 0)
+  );
+}
+
 export function reviewHealth(
   previous: ReviewerHealth | null,
   pulls: readonly ReviewerWaiting[],
@@ -43,16 +62,14 @@ export function reviewHealth(
   now: number,
   threshold: number,
 ): ReviewerHealth {
-  const reported = report !== null && report <= now ? report : 0;
-  const lastReportAtMs =
-    Math.max(previous?.lastReportAtMs ?? 0, reported) || null;
+  const lastReportAtMs = latestReport(
+    previous?.lastReportAtMs ?? 0,
+    report,
+    now,
+  );
   const waitingHeads = new Set(pulls.map(({ head }) => head)).size;
   const since = previous?.silentSinceMs ?? null;
-  const recovered =
-    since !== null &&
-    lastReportAtMs !== null &&
-    lastReportAtMs > since - GRACE_MS &&
-    lastReportAtMs > (previous?.lastReportAtMs ?? 0);
+  const recovered = recoveredFrom(previous, lastReportAtMs);
   const overdue = new Set(
     pulls
       .filter(({ since, fresh }) => fresh && since <= now - GRACE_MS)

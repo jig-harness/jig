@@ -684,7 +684,7 @@ describe("PushStore cap, viewer isolation, and lock-screen payload privacy", () 
       store.commitReviewerAlarm(
         "1001",
         1_000,
-        [
+        () => [
           {
             subscriptionId,
             dedupKey: "reviewer-silent:1001:1000",

@@ -22,13 +22,13 @@ interface Waiting {
   readonly since: number;
 }
 
-export interface StoredReviewerHealth extends ReviewerHealth {
+interface StoredReviewerHealth extends ReviewerHealth {
   readonly key: string;
   readonly reviewer: string;
   readonly base: string;
 }
 
-export function storedReviewerHealth(db: Queries, partition: string) {
+function storedReviewerHealth(db: Queries, partition: string) {
   const event = latestEvent(db, partition, FAMILY, ENTITY);
   return (
     (event?.body.health as StoredReviewerHealth | null | undefined) ?? undefined
@@ -66,7 +66,7 @@ function awaitingReviewer(pull: Pull, facts: PullReadinessFacts): boolean {
 }
 
 /** Keep the beginning of a continuous wait, fenced to the commit and reviewer. */
-export function reviewerWaiting(
+function reviewerWaiting(
   db: Queries,
   partition: string,
   target: string,
@@ -92,6 +92,26 @@ export function reviewerWaiting(
     key: reviewer.key,
     since: continues ? waiting.since : pull.observedAtMs,
   };
+}
+
+export function reviewerReadFields(
+  db: Queries,
+  partition: string,
+  target: string,
+  pull: Pull,
+  facts: PullReadinessFacts,
+  complete: boolean,
+) {
+  const waiting = reviewerWaiting(db, partition, target, pull, facts, complete);
+  return waiting
+    ? {
+        reviewerWaiting: waiting,
+        reviewerReadComplete:
+          complete &&
+          facts.checks !== null &&
+          facts.reviewerWitnessComplete === true,
+      }
+    : {};
 }
 
 function waitingHeads(
@@ -173,7 +193,9 @@ export function recordReviewerHealth(
   pull: Pull,
   facts: PullReadinessFacts,
   now: number,
+  complete: boolean,
 ) {
+  if (!complete) return;
   const base = facts.managedBase;
   if (!base || base !== pull.approvalEvidence?.baseRef || !facts.policy) return;
   const prev = storedReviewerHealth(db, partition);

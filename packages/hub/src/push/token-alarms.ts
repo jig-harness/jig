@@ -215,7 +215,7 @@ export function canSeeTokenAlarm(
 
 /** Current alarm state for every configured GitHub owner, including owners
  * reverted to a static token with no sidecar (`alarmed: false`). */
-export function ownerAlarmStates(
+function ownerAlarmStates(
   sources: SourcesConfig,
   nowMs: number,
 ): readonly { readonly ownerId: string; readonly alarmed: boolean }[] {
@@ -231,7 +231,7 @@ export function ownerAlarmStates(
   }));
 }
 
-export function buildTokenAlarmRows(input: {
+function buildTokenAlarmRows(input: {
   readonly transitions: readonly TokenAlarmTransition[];
   readonly subs: readonly StoredPushSubscription[];
   readonly viewerOf: (viewerId: string) => StoredViewer | undefined;
@@ -267,16 +267,16 @@ export function buildTokenAlarmRows(input: {
 
 export function ingestTokenAlarms({
   sources,
-  store,
+  commit,
   ...input
 }: Omit<Parameters<typeof buildTokenAlarmRows>[0], "transitions"> & {
   readonly sources: SourcesConfig | undefined;
-  readonly store: PushStore;
+  readonly commit: PushStore["commitTokenAlarms"];
 }): void {
   if (!sources) return;
   const states = ownerAlarmStates(sources, input.nowMs);
   if (!states.length) return;
-  store.commitTokenAlarms(
+  commit(
     states,
     (transitions) => buildTokenAlarmRows({ ...input, transitions }),
     input.nowMs,

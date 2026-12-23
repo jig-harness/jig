@@ -11,7 +11,7 @@ import {
 } from "../core/pull-readiness.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { decidedNow } from "./records.ts";
-import { recordReviewerHealth, reviewerWaiting } from "./reviewer-health.ts";
+import { recordReviewerHealth, reviewerReadFields } from "./reviewer-health.ts";
 import { APPROVAL_FAMILY } from "./source-facts.ts";
 import { readRow } from "./source-row.ts";
 import {
@@ -136,14 +136,6 @@ export function recordPullReadiness(
   // The feed wakes at this deadline for both a ready and a waiting verdict.
   const current =
     pull.state === "open" && observedAtMs <= nowMs && nowMs < expiresAtMs;
-  const waiting = reviewerWaiting(
-    db,
-    partition,
-    target,
-    pull,
-    pullReadiness,
-    complete,
-  );
   appendEvent(db, {
     partition,
     family: FAMILY,
@@ -160,15 +152,14 @@ export function recordPullReadiness(
       baseRef: pull.approvalEvidence?.baseRef,
       verdict,
       quiet,
-      ...(waiting
-        ? {
-            reviewerWaiting: waiting,
-            reviewerReadComplete:
-              complete &&
-              pullReadiness.checks !== null &&
-              pullReadiness.reviewerWitnessComplete === true,
-          }
-        : {}),
+      ...reviewerReadFields(
+        db,
+        partition,
+        target,
+        pull,
+        pullReadiness,
+        complete,
+      ),
       ...(standing ? { standing } : {}),
     },
   });
@@ -177,7 +168,7 @@ export function recordPullReadiness(
   if (!sameBase) return withholdPullReadiness(db, { partition, target });
   db.run(sql`UPDATE source_item SET readiness_expires=${current ? expiresAtMs : null}
     WHERE p=${partition} AND item=${target}`);
-  if (complete) recordReviewerHealth(db, partition, pull, pullReadiness, nowMs);
+  recordReviewerHealth(db, partition, pull, pullReadiness, nowMs, complete);
   const ref = { partition, item: target };
   settlePull(db, ref, pull.state, pullReadiness, observedAtMs);
 }
