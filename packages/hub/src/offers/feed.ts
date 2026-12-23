@@ -2,7 +2,9 @@
 // passed offers it remembers, in a poll held until there is one.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
+  type HostAckRequest,
   type HostFeedRequest,
+  isHostAckRequest,
   isHostFeedRequest,
 } from "@jig/protocol/contract";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
@@ -10,6 +12,7 @@ import { derivedKey, type HubIdentityOptions } from "../identity/context.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
+import type { HostCheckpoint } from "../storage/host.ts";
 import type { OfferedWork } from "../storage/index.ts";
 import { parseStoredJson } from "../storage/records.ts";
 
@@ -20,6 +23,7 @@ const MAX_EVENTS = 200;
 /** What a cursor is bound to, and the last position served under it. */
 interface Mark {
   readonly hostId: string;
+  readonly boot?: string;
   readonly recoveryEpoch: number;
   readonly grantRevision: number;
   readonly after: number;
@@ -35,6 +39,7 @@ function cursorCodec(key: Uint8Array) {
   return {
     encode({
       hostId,
+      boot,
       recoveryEpoch,
       grantRevision,
       after,
@@ -49,7 +54,8 @@ function cursorCodec(key: Uint8Array) {
         // An older Hub resumes before the first deferred offer.
         firstDeferred === undefined ? after : firstDeferred - 1,
         publicationAfter ?? 0,
-        ...(deferred.length ? [[after, deferred]] : []),
+        deferred.length ? [after, deferred] : null,
+        boot,
       ]);
       return Buffer.concat([seal(body), Buffer.from(body)]).toString(
         "base64url",
@@ -70,17 +76,20 @@ function cursorCodec(key: Uint8Array) {
         safeAfter,
         publicationAfter = 0,
         scan,
+        boot,
       ] = parseStoredJson(body) as [
         string,
         number,
         number,
         number,
         number?,
-        [number, number[]]?,
+        ([number, number[]] | null)?,
+        string?,
       ];
       const [after, deferred] = scan ?? [safeAfter, []];
       return {
         hostId,
+        ...(boot === undefined ? {} : { boot }),
         recoveryEpoch,
         grantRevision,
         after,
@@ -129,6 +138,8 @@ export function hostFeed(options: HubIdentityOptions) {
     const { credentialId, incarnation } = caller(request);
     const found = hub.findCredential(credentialId);
     if (!found?.live) throw new RequestRefusal("credential-revoked");
+    if (found.enrollment.role !== "dispatcher")
+      throw new RequestRefusal("outside-scope");
     if (found.enrollment.boot !== incarnation)
       throw new RequestRefusal("incarnation-fenced");
     return found.enrollment;
@@ -199,6 +210,7 @@ export function hostFeed(options: HubIdentityOptions) {
       payload: {
         cursor: cursors.encode({
           hostId,
+          boot,
           recoveryEpoch,
           grantRevision,
           after: page.after,
@@ -217,10 +229,74 @@ export function hostFeed(options: HubIdentityOptions) {
     };
   }
 
+  function verifyCheckpoint(cursor: string): HostCheckpoint | undefined {
+    const mark = cursors.decode(cursor);
+    if (!mark?.boot) return undefined;
+    const { hostId, boot, recoveryEpoch, grantRevision, after, deferred } =
+      mark;
+    const [firstDeferred] = deferred;
+    return {
+      hostId,
+      boot,
+      recoveryEpoch,
+      grantRevision,
+      streamSeq: firstDeferred === undefined ? after : firstDeferred - 1,
+    };
+  }
+
+  async function acknowledge(request: HubRequest, message: HostAckRequest) {
+    const { hostId, boot, grantRevision } = enrolled(request);
+    const grant = { hostId, boot, grantRevision };
+    const result = await hub.acknowledgeHostFeed(
+      { ...grant, nowMs: now() },
+      message,
+      verifyCheckpoint,
+    );
+    if (!result.ok) {
+      if (result.code === "invalid-cursor")
+        throw new RequestRefusal(result.code);
+      if (result.code === "grant-unavailable")
+        throw new RequestRefusal("grant-stale");
+      if (result.code === "busy") throw new RequestRefusal("hub-busy", 1_000);
+      throw new RequestRefusal("recovery-paused", 2_000);
+    }
+    return grant;
+  }
+
+  const ack: HubHandler = async (request) => {
+    const { message } = request;
+    if (!isHostAckRequest(message)) throw new RequestRefusal("invalid-request");
+    const grant = await acknowledge(request, message);
+    return {
+      status: 200,
+      grant,
+      message: {
+        kind: "host.acked",
+        v: 1,
+        id: random(16).toString("hex"),
+        replyTo: message.id,
+        payload: {
+          ackedStreamSeq: message.payload.streamSeq,
+          serverTimeMs: now(),
+        },
+      },
+    };
+  };
+
   const handler: HubHandler = async (request) => {
     const { message } = request;
     if (!isHostFeedRequest(message))
       throw new RequestRefusal("invalid-request");
+    const { ackedStreamSeq, cursor } = message.payload;
+    if (ackedStreamSeq) {
+      if (cursor === null) throw new RequestRefusal("invalid-cursor");
+      await acknowledge(request, {
+        kind: "host.ack",
+        v: 1,
+        id: message.id,
+        payload: { streamSeq: ackedStreamSeq, cursor },
+      });
+    }
     const signal = AbortSignal.any([request.signal, stopping.signal]);
     const endsAt = performance.now() + message.payload.waitMs;
     for (;;) {
@@ -245,7 +321,7 @@ export function hostFeed(options: HubIdentityOptions) {
   };
 
   return {
-    handlers: { "host.feed": handler },
+    handlers: { "host.feed": handler, "host.ack": ack },
     /** Answer every held poll now, so a stop does not wait for them. */
     stop: () => stopping.abort(),
   };

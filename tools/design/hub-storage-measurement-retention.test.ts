@@ -24,6 +24,7 @@ import {
   startedHub,
   usageOf,
 } from "./hub-measurement-fixture.ts";
+import { approvedBy } from "./hub-storage-read-fixture.ts";
 import { accepted } from "./hub-storage-fixture.ts";
 import {
   type Fixture,
@@ -612,6 +613,57 @@ test("the history of an open item and its current report outlive 28 days", async
   expect(hub.sourceItem(ALPHA.pull.partition, ALPHA.pull.target)).toMatchObject(
     { ciStatus: "passed" },
   );
+});
+
+test("upkeep removes expired review identities from legacy approval receipts", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reviews = approvedBy(["old"]);
+  await m.readPull(ALPHA, { approvalEvidence: reviews });
+  // A receipt written before the Hub kept a digest of the reviews.
+  f.db.run(
+    `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+    VALUES (?,'approval',?,1,?,?,?)`,
+    [
+      ALPHA.pull.partition,
+      `trusted:${ALPHA.pull.target}`,
+      ALPHA.pull.target,
+      NOON,
+      JSON.stringify({
+        version: 1,
+        decision: "approved",
+        events: reviews.events,
+      }),
+    ],
+  );
+  m.clock.ms += DAY;
+  await m.readPull(ALPHA, { approvalEvidence: approvedBy(["current"]) });
+  const old = () =>
+    f.db
+      .query<{ body: string }, []>(
+        "SELECT body FROM event_record WHERE family='approval' AND revision=1",
+      )
+      .get();
+  const oldReports = () =>
+    count(
+      f,
+      "observation",
+      "source='forge' AND json_extract(details,'$.observation.approvalEvidence.events[0].reviewId')='old'",
+    );
+  m.clock.ms = DAY_ONE + 29 * DAY - 1;
+  await m.settle();
+  expect(oldReports()).toBe(1);
+  expect(old()?.body).toContain("reviewerId");
+  m.clock.ms += 1;
+  await m.settle();
+  expect(oldReports()).toBe(0);
+  const kept = old();
+  expect(kept && JSON.parse(kept.body)).toEqual({
+    version: 1,
+    decision: "approved",
+    reviewDigest: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+  });
 });
 
 test("a check read again is counted once, on the day it was first seen", async () => {

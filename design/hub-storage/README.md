@@ -94,12 +94,13 @@ table leaves out.
 
 | Family | Entity | Binding | Body | Written by | Read by |
 | --- | --- | --- | --- | --- | --- |
-| `approval` | Pull, in its repository partition | The pull | The forge's approval evidence for one source revision: `decision`, `requirementsDigest` and `events` | `OP-SRC-06`, refreshed by `OP-SRC-03` | `OP-SRC-03`, `OP-SRC-06` and the approval columns of `source_item` and merge readiness |
+| `approval` | Pull, in its repository partition | The pull | The forge's `decision`, its `coverage`, the comparison (`baseRef`, `headSha`, `baseSha`), optional `requirementsDigest` and `decisionChangedAtMs`, and `reviewDigest` | `OP-SRC-06`, refreshed by `OP-SRC-03` | `OP-SRC-03`, `OP-SRC-06` and the approval columns of `source_item` and merge readiness |
 | `breaker` | Registered outbound key, in the work partition | Immutable registration | `recoveryEpoch`, `probeGeneration`, `backoffStep` and one `state` [hold state](#outbound-holds) | The hub's governed outbound calls, including `OP-SRC-03`, `OP-SRC-04`, `OP-EXT-01` and `OP-EXT-03` | Health holds in `health.check` (`OP-ID-12`) and the dashboard's Health view |
 | `outbound-budget` | Registered outbound key, in the work partition | Immutable registration | The `windowStartAtMs` of the hour and the `grantedUnits` taken from its allowance so far. Only the latest revision is kept | The hub's governed outbound calls, including `OP-SRC-03`, `OP-SRC-04`, `OP-EXT-01` and `OP-EXT-03` | The hub's governed outbound calls, before they [take another block](#outbound-holds) |
 | `delivery-attempt` | GitHub App, repository and delivery identifier, in the work partition, with the attempt count as the revision | The work partition | Empty | `OP-SRC-01` | `OP-SRC-01` |
 | `delivery-repair` | GitHub App and repository, in the work partition, with the reconciled delivery time as the revision | The work partition | Empty | `OP-SRC-01` | `OP-SRC-01` |
 | `delivery` | Authenticated payload identity, in the source's partition | The source target | The `bodyDigest` and authenticated `authenticatedIdentity` for deduplication, the `pendingRefresh` or `sealedBody`, and the unsigned `providerDeliveryId` retained only as a diagnostic hint | `OP-SRC-01`, `OP-SRC-02` | `OP-SRC-01`, `OP-SRC-02`, authenticated redelivery deduplication and the refresh queue |
+| `delivery-refresh` | Authenticated payload identity, in the source's partition | The source target | The `capturedWatermark` of the trusted read or verified absence covering the receipt | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-01`, `OP-SRC-02` |
 | `issue-offer-clock` | Issue work in the work partition | Latest offer ID | The row time is the time the Hub made that offer | The Hub when it offers an issue | The Hub when it orders issues to offer |
 | `offered-scope` | Acceptance work, in the work partition | The work's evidence revision | The `scope` event identity and `revision`, `criteriaDigest` and `requiredPulls` the offer carried | The hub, when it offers `OP-HOST-15` | `OP-HOST-07` and the scope an acceptance verdict covers |
 | `published-verdict` | Acceptance work, in the work partition | The work's evidence revision | The `disposition` and its `settledAtMs` | The hub, when it settles the `OP-HOST-15` result reported through `OP-HOST-07` | `OP-HOST-07`, `OP-HOST-15` and acceptance in delivery measurement |
@@ -137,6 +138,20 @@ refresh completes and no delivery obligation remains, and its purge marker
 propagates outside the restore set to every sealed copy. Restore replays
 those purge markers, including for a pending refresh, before admitting a
 delivery.
+
+The trusted read or verified absence records completion in `delivery-refresh`
+for each receipt covered by its capture. Applying an invalidation to Work
+leaves this completion to the source read. For older receipts the same rule
+applies on the next read.
+
+### Approval receipts
+
+The report holds the validated source facts and superseded reports expire
+with the evidence retention window. The separate approval receipt holds
+the comparison and a digest of its reviews for readiness checks and
+history. Upkeep compacts older receipts that still hold review identities
+when their evidence window ends. Historical recovery log images remain
+subject to recovery log retention.
 
 ### Request reasons
 
@@ -293,15 +308,11 @@ For `OP-HOST-09` keep one `owner_lease` row per stable forge and
 repository identity. Under the work lock verify owner eligibility and
 the host, incarnation and grant. After release or expiry plus the
 60-second drain margin, check outstanding duties and effects before
-reassignment. Because `attempt` records `(host_id, boot)` without a
-repository or owner-duty column until `OP-HOST-10`–`OP-HOST-16` duty
-offers bind them, `owner.lease.acquire` fails closed across every
-non-terminal attempt of the former owner's `(host_id, boot)`
-incarnation: live work by that incarnation in any repository blocks
-takeover (including reacquisition by the same incarnation) until those
-attempts reach a terminal state. Once duty offers bind attempts to a
-repository and owner lease generation, this check narrows to that
-repository's outstanding duties and unresolved effects. Advance the
+reassignment. An attempt with a recorded
+offer in another repository does not block this drain. An older attempt
+whose repository cannot be read from its offer still blocks reassignment
+until terminal. Owner duties also need a binding to the owner lease
+generation when those offers are introduced. Advance the
 retained generation on each new acquisition, including by the same host.
 Renewal and release require the current lease ID and generation.
 Preserve the generation floor on release. Check it again before policy

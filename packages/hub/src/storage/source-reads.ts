@@ -16,6 +16,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { completeDeliveryRefresh } from "./delivery-receipts.ts";
 import { canonicalJson } from "./records.ts";
 import { foldReviewRead } from "./measurement/review.ts";
 import { commitOf } from "./source-checks.ts";
@@ -360,6 +361,7 @@ function commitRead(
   recordPullReadiness(tx, input, now);
   foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);
+  completeDeliveryRefresh(tx, captured, observedAtMs);
   addInvalidation(tx, partition, target, delta);
 }
 
@@ -514,6 +516,15 @@ export function settleAbsence(
   verifiedAtMs: number,
 ) {
   closeGap(tx, { partition, target }, verifiedAtMs);
+  completeDeliveryRefresh(
+    tx,
+    {
+      partition,
+      target,
+      watermark: latestWatermark(tx, { partition, target }),
+    },
+    verifiedAtMs,
+  );
   addInvalidation(
     tx,
     partition,

@@ -30,6 +30,7 @@ import {
   trackerPartition,
 } from "./records.ts";
 import { checkReported } from "./measurement/checks.ts";
+import { reviewDigest } from "./approval-receipt.ts";
 import { recordProvenance } from "./source-events.ts";
 import { readsClosed, reportedFamilies } from "./source-facts.ts";
 import type { SourceCoverage, SourceTrust } from "./source-model.ts";
@@ -854,7 +855,7 @@ export function sourceOperations<Result>(
             : {
                 requirementsDigest: approval.evidence.requirementsDigest,
               }),
-          events: approval.evidence.events,
+          reviewDigest: reviewDigest(approval.evidence.events),
         });
       const delta = {
         version: 1,
