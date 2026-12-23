@@ -93,7 +93,10 @@ export function viewerRowFields(
     const row = object(value);
     if (!row) return value;
     const fields = { ...row };
-    if (!workIdentity) delete fields.assigneeId;
+    if (!workIdentity) {
+      delete fields.assigneeId;
+      delete fields.assignees;
+    }
     if (!workTiming) {
       delete fields.agentStartedAtMs;
       delete fields.agentEndedAtMs;
