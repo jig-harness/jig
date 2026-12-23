@@ -567,22 +567,15 @@ export function adoptDashboardReleases(
     }
   }
 
-  async function askOff(
-    reg: ServiceWorkerRegistrationLike | undefined,
-    mayApply: () => boolean,
-  ): Promise<SyncOutcome | undefined> {
-    if (!fromDevice && !reg && !container.controller) return "off";
-    return env.sync?.({ mode: "off", mayApply });
-  }
-
   async function askFront(
     target: string | null | undefined,
     mayApply: () => boolean,
   ): Promise<SyncOutcome | undefined> {
+    // Cache Storage can outlive an unregistered worker.
+    if (target === "off") return env.sync?.({ mode: "off", mayApply });
     const reg = await container.getRegistration?.("/");
     if (!mayApply()) return;
     if (reg) watchRegistration(reg);
-    if (target === "off") return await askOff(reg, mayApply);
     if (reg && target) {
       await env.update(reg);
       return;
