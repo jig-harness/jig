@@ -188,15 +188,17 @@ export interface QuotaSnapshot {
  * Every session file that exists right now, across every vendor — the
  * "before" half of the before/after pair that binds evidence to the pass this
  * driver spawned rather than to any session that happens to share its
- * worktree. Call it IMMEDIATELY before the spawn and hand `files` to
+ * worktree. Call it before the final dispatch checkpoint and hand `files` to
  * `detectQuotaBlock` as `preexistingSessions`, and `truncatedByVendor` as
  * that same call's second argument. Pass `transcripts` as
  * `preexistingTranscripts` to identify new appends to a resumed session.
  *
- * The window between this call and the spawn is the residual: a session
- * created inside it is neither in the snapshot nor this pass. Making that
- * window small is the whole mitigation, which is why this is the last thing
- * before `run()` rather than something computed at the top of the round.
+ * The walk is synchronous and can block for seconds, so it must not sit
+ * between that checkpoint and the spawn: a directive or takeover landing
+ * during it would go unseen. `resampleQuotaSession()` then refreshes the
+ * pass's own append positions right before the spawn. The window between this
+ * call and the spawn is the residual: a session created inside it is neither
+ * in the snapshot nor this pass. Keep it to the checkpoint and the charge.
  *
  * `files` is one union across vendors rather than a map keyed by vendor: the
  * adapters scan disjoint state trees, so a path can only have come from one
@@ -234,6 +236,28 @@ export function snapshotQuotaSessions(): QuotaSnapshot {
     }
   }
   return { files, transcripts, truncatedByVendor };
+}
+
+/**
+ * `snapshot` with the append positions of the session `prepared` names
+ * sampled again. Call it immediately before the spawn, after the final
+ * dispatch checkpoint: records appended to a resumed session while the
+ * checkpoint ran then stay outside the pass's evidence. It walks no tree.
+ */
+export function resampleQuotaSession(
+  snapshot: QuotaSnapshot,
+  prepared: PreparedSpawn | null,
+): QuotaSnapshot {
+  const sessionId = prepared?.correlation.sessionId ?? null;
+  if (sessionId === null) return snapshot;
+  const adapter = adapters().find(
+    ({ vendor }) => vendor === prepared?.correlation.vendor,
+  );
+  if (adapter?.resampleSession === undefined) return snapshot;
+  return {
+    ...snapshot,
+    transcripts: adapter.resampleSession(snapshot.transcripts, sessionId),
+  };
 }
 
 /**

@@ -127,8 +127,8 @@ export interface DetectOpts {
   now: Temporal.Instant;
   /**
    * Every session file that ALREADY EXISTED when the pass was spawned —
-   * `snapshotQuotaSessions`, called immediately before the spawn. Evidence
-   * read from one of these is by construction NOT this pass's, because both
+   * `snapshotQuotaSessions`, called before the final dispatch checkpoint.
+   * Evidence read from one of these is by construction NOT this pass's, because both
    * vendors create a session's file when the session starts and append to it
    * for its lifetime.
    *
@@ -172,7 +172,7 @@ export interface DetectOpts {
    * count-based cap enumerates the SAME set on every call given a stable
    * directory order, but the wall-clock cap does not — it stops wherever real
    * elapsed time happened to land, which can differ between the snapshot call
-   * (immediately before spawn) and a later `detect()` call over the identical
+   * (before the spawn) and a later `detect()` call over the identical
    * tree, EVEN BELOW the entry-count cap. Below both caps the two calls agree
    * exactly, which is why this is reported only when a cap actually fired.
    *
@@ -680,6 +680,17 @@ export interface QuotaAdapter {
    * `snapshotQuotaSessions()` propagates it to `detect()`.
    */
   snapshotSessions(): CandidateScan;
+  /**
+   * `transcripts` with the append positions of session `sessionId` sampled
+   * again, without walking the state tree: this runs between a pass's final
+   * dispatch checkpoint and its spawn, where a walk must not block.
+   * Optional: only a vendor whose snapshot records append positions has any.
+   * MUST NOT THROW.
+   */
+  resampleSession?(
+    transcripts: ReadonlyMap<string, TranscriptSnapshot>,
+    sessionId: string,
+  ): ReadonlyMap<string, TranscriptSnapshot>;
   /**
    * Claim an about-to-be-spawned pass and correlate it against an identity —
    * one this driver minted itself, or one the pass command already named —

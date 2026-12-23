@@ -1,14 +1,16 @@
 /**
- * review-dispatch-snapshot.test.ts — the review-pass quota snapshot and spawn
- * time must be captured immediately before dispatch (after state-directory
- * resolution, the spawn mailbox checkpoint, and the attempt charge), not
- * during preparation. Otherwise records appended to a resumed Claude session
- * during that interval pass both the byte boundary and the time cutoff.
+ * review-dispatch-snapshot.test.ts — a pass's quota evidence is bound around
+ * its final dispatch checkpoint. The walk over every vendor's sessions runs
+ * before the checkpoint, so a directive landing during it is still seen. The
+ * resumed session's append position and the spawn time are sampled after it;
+ * otherwise records appended to that session while the checkpoint ran pass
+ * both the byte boundary and the time cutoff.
  */
 
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -19,11 +21,18 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
-import { QUOTA_PARKED_EXIT } from "../../../packages/harness/src/skills/drive-pr/lib/driver/settings.ts";
+import {
+  MAILBOX_STOPPED_EXIT,
+  QUOTA_PARKED_EXIT,
+} from "../../../packages/harness/src/skills/drive-pr/lib/driver/settings.ts";
 
 const FIXTURES = resolve(
   import.meta.dir,
   "../../../plugin/shared/__tests__/fixtures/provider-answers",
+);
+const LIB = resolve(
+  import.meta.dir,
+  "../../../packages/harness/src/skills/drive-pr/lib",
 );
 const REVIEW_PASS = resolve(
   import.meta.dir,
@@ -227,4 +236,92 @@ test("an intervening model turn appended during the spawn mailbox checkpoint doe
   expect(
     runScenario({ checkpointRecord: "work", passWritesRefusal: true }),
   ).toBe(QUOTA_PARKED_EXIT);
+});
+
+/**
+ * Dispatch a pass while a stop lands during the session walk, and say what
+ * the dispatch returned and whether the agent ran.
+ */
+function dispatchWithStopDuringWalk(dispatch: string): {
+  outcome: unknown;
+  ran: boolean;
+} {
+  const root = mkdtempSync(join(tmpdir(), "drive-pr-dispatch-stop-"));
+  roots.push(root);
+  // The attempt charge resolves the clone it runs in.
+  const init = Bun.spawnSync(["git", "init", "-q", "-b", "main"], {
+    cwd: root,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expectSpawnExit(init, 0);
+  const marker = join(root, "ran");
+  const agent = [
+    process.execPath,
+    "-e",
+    `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "")`,
+  ];
+  const script = `
+    import { mock } from "bun:test";
+    const lib = ${JSON.stringify(LIB)};
+    const quota = { ...(await import(lib + "/quota/index.ts")) };
+    let stopped = false;
+    mock.module(lib + "/quota/index.ts", () => ({
+      ...quota,
+      snapshotQuotaSessions: () => {
+        const snapshot = quota.snapshotQuotaSessions();
+        stopped = true;
+        return snapshot;
+      },
+    }));
+    const agent = ${JSON.stringify(agent)};
+    const checkpoint = async () =>
+      stopped ? ${MAILBOX_STOPPED_EXIT} : "clear";
+    ${dispatch}
+    console.log("OUTCOME=" + JSON.stringify(outcome));
+  `;
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("DRIVE_PR_")),
+  );
+  const result = Bun.spawnSync([process.execPath, "--eval", script], {
+    cwd: root,
+    env: {
+      ...env,
+      HOME: root,
+      DRIVE_PR_STATE_DIR: join(root, "state"),
+      DRIVE_PR_CLAUDE_PROJECTS_DIR: join(root, "claude-projects"),
+      DRIVE_PR_CODEX_SESSIONS_DIR: join(root, "codex-sessions"),
+      DRIVE_PR_PASS_TIMEOUT: "30",
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expectSpawnExit(result, 0);
+  const match = /^OUTCOME=(.+)$/m.exec(result.stdout.toString());
+  return {
+    outcome: JSON.parse(match?.[1] ?? "null"),
+    ran: existsSync(marker),
+  };
+}
+
+test("a stop landing during the session walk prevents the review pass", () => {
+  expect(
+    dispatchWithStopDuringWalk(`
+      const { dispatchReviewPass } = await import(lib + "/driver/review-dispatch.ts");
+      const context = { pr: "42", agent, held: [], passes: 0, mailboxCheckpoint: checkpoint };
+      const outcome = await dispatchReviewPass(context, "0".repeat(40), 1, null, process.env);
+    `),
+  ).toEqual({ outcome: MAILBOX_STOPPED_EXIT, ran: false });
+});
+
+test("a stop landing during the session walk prevents the repair pass", () => {
+  expect(
+    dispatchWithStopDuringWalk(`
+      const { runRepairPass } = await import(lib + "/driver/repair.ts");
+      const outcome = await runRepairPass(agent, [], "ci-repair", "gates", checkpoint);
+    `),
+  ).toEqual({
+    outcome: { dispatched: false, resumed: false, code: MAILBOX_STOPPED_EXIT },
+    ran: false,
+  });
 });

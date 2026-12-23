@@ -14,6 +14,7 @@ import {
 import { driverRuntime } from "./runtime.ts";
 
 import {
+  resampleQuotaSession,
   snapshotQuotaSessions,
   prepareQuotaSpawn,
   reportPreparedQuotaSpawn,
@@ -155,8 +156,8 @@ export async function prepareReviewPass(
   }
   // Binding evidence to this pass starts by giving the pass an identity
   // chosen here where the vendor allows it (`prepareQuotaSpawn()`). The
-  // pre-spawn session snapshot and timestamp are taken later in
-  // `dispatchReviewPass()`, immediately before `runRoundPass()`.
+  // session snapshot is taken in `dispatchReviewPass()`, around its final
+  // checkpoint, and the start time immediately before `runRoundPass()`.
   const baseEnv = withPassRound(passEnv(), round);
   // Everything the pass starts inherits it, so a task it leaves running when
   // it exits can be found (`pending-background.ts`).
@@ -310,6 +311,10 @@ export async function dispatchReviewPass(
   let preexistingSnapshot: QuotaSnapshot;
   let passStartedAt: Temporal.Instant;
   try {
+    // Walked before the checkpoint for the same reason as the preparation
+    // above: the walk covers every vendor's session tree synchronously and
+    // can block for seconds.
+    const walkedSnapshot = snapshotQuotaSessions();
     // Several awaited state/account reads separate the earlier round check
     // from this spawn, and a directive sent during one of them must still
     // prevent a new pass — this checkpoint is the LAST await before the
@@ -332,11 +337,11 @@ export async function dispatchReviewPass(
     ancestors = passAncestors();
     passCgroup = pendingPassCgroup();
     passCgroupNamespace = currentCgroupNamespace();
-    // Captured immediately before the spawn — after state-directory resolution,
-    // the spawn mailbox checkpoint, and the attempt charge — so records
-    // appended in that interval fall outside this pass's byte boundary and
-    // time cutoff (matching `repair.ts`).
-    preexistingSnapshot = snapshotQuotaSessions();
+    // Sampled immediately before the spawn, after the checkpoint and the
+    // attempt charge, so records appended to a resumed session in that
+    // interval fall outside this pass's byte boundary and time cutoff
+    // (matching `repair.ts`). Only that session's files are read here.
+    preexistingSnapshot = resampleQuotaSession(walkedSnapshot, prepared);
     passStartedAt = Temporal.Now.instant();
     passRes = await span("pass", { round }, () =>
       runRoundPass(

@@ -69,7 +69,11 @@ import {
   signInBlockOf,
   workLineOfThisPass,
 } from "./sign-in.ts";
-import { candidateFiles, withSessionFiles } from "./claude-transcripts.ts";
+import {
+  candidateFiles,
+  resampleSessionTranscripts,
+  withSessionFiles,
+} from "./claude-transcripts.ts";
 
 // The measured notice (this file's header comment) is a SELF-CONTAINED text
 // block — the phrase, then the reset clause, and nothing else. Every earlier
@@ -337,6 +341,7 @@ export const claudeAdapter: QuotaAdapter = {
     const transcripts = new Map<string, TranscriptSnapshot>();
     return { ...candidateFiles(0, transcripts), transcripts };
   },
+  resampleSession: resampleSessionTranscripts,
   prepareSpawn(
     argv: readonly string[],
     env: NodeJS.ProcessEnv,

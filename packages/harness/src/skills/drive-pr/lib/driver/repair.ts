@@ -22,6 +22,7 @@ import {
   type QuotaBlock,
   type QuotaSnapshot,
   reportPreparedQuotaSpawn,
+  resampleQuotaSession,
   snapshotQuotaSessions,
 } from "../quota/index.ts";
 import { resolveAccountIdentity, type AccountIdentity } from "../identity.ts";
@@ -289,6 +290,9 @@ export async function runRepairPass(
   let preexisting!: ReturnType<typeof snapshotQuotaSessions>;
   let passStartedAt!: ReturnType<typeof Temporal.Now.instant>;
   try {
+    // Walked before the checkpoint, as a review pass's is: the walk covers
+    // every vendor's session tree synchronously and can block for seconds.
+    const walkedSnapshot = snapshotQuotaSessions();
     // Re-checked HERE, after the identity refresh above, not only by the
     // caller before this function was invoked: that refresh is itself an await
     // a mailbox directive can land during, so the caller's own pre-dispatch
@@ -308,13 +312,13 @@ export async function runRepairPass(
       return { dispatched: false, resumed: false, code: await stop };
     const resolvedDeadlineSec =
       typeof deadlineSec === "function" ? deadlineSec() : deadlineSec;
-    // The before half of reading a refused sign-in, taken last before the
-    // spawn as a review pass takes its own (`review-dispatch.ts`), and the
+    // The before half of reading a refused sign-in, resampled last before the
+    // spawn as a review pass resamples its own (`review-dispatch.ts`), and the
     // account the pass bills, as it is spawned — attributing a wall to the
     // credentials that started this pass, not a login that may replace them
     // while it runs.
     identity = resolveAccountIdentity(agent);
-    preexisting = snapshotQuotaSessions();
+    preexisting = resampleQuotaSession(walkedSnapshot, prepared);
     passStartedAt = Temporal.Now.instant();
     res = await span("pass", { kind: "repair" }, () =>
       runRoundPass(

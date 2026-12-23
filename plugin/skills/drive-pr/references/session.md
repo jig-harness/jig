@@ -168,7 +168,7 @@ common while a drive runs: the drive locks exclude other
 weekly wall could park a pass that failed for its own reasons, its short wall
 could sleep the drive for hours, and — the Codex case — its later healthy
 telemetry could clear the failed pass's real wall. So `drive.ts` binds the
-evidence immediately before the spawn:
+evidence before the spawn:
 
 - `snapshotQuotaSessions()` records every session file its walk reaches — the
   Claude adapter's `candidateFiles()` walks through
@@ -184,7 +184,11 @@ evidence immediately before the spawn:
   (cause `unknown`), since "no wall found" was then not a finding; that
   Claude scan's part of that warning is withheld when the by-name lookup read
   the pass's session whole, because the pass's own transcript was then
-  checked; another adapter's truncated scan (Codex) still raises its own.
+  checked. The pre-spawn walk runs before the final mailbox and claim check,
+  so a directive or takeover that lands during it still prevents the pass.
+  After that check, `resampleQuotaSession()` reads only the resumed session's
+  append positions again, right before the spawn. Another
+  adapter's truncated scan (Codex) still raises its own.
   Subagent records carry the parent
   session id and use the same exact-id correlation below. Both vendors
   create a session's file when the session starts, so anything
