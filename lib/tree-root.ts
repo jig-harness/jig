@@ -236,9 +236,15 @@ let forwarding = false;
 function forwardSignals(): void {
   if (forwarding) return;
   forwarding = true;
+  let stopping = false;
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     const handler = () => {
-      process.removeListener(signal, handler);
+      if (stopping) return;
+      stopping = true;
+      const reraise = () => {
+        process.removeListener(signal, handler);
+        process.kill(process.pid, signal);
+      };
       const ended = new Set<OwnedTree>();
       const startPending = (): Promise<void>[] => {
         const pending: Promise<void>[] = [];
@@ -252,7 +258,7 @@ function forwardSignals(): void {
       };
       const first = startPending();
       if (first.length === 0) {
-        process.kill(process.pid, signal);
+        reraise();
         return;
       }
       void (async () => {
@@ -261,9 +267,7 @@ function forwardSignals(): void {
           await Promise.all(pending);
           pending = startPending();
         }
-      })().finally(() => {
-        process.kill(process.pid, signal);
-      });
+      })().finally(reraise);
     };
     process.on(signal, handler);
   }

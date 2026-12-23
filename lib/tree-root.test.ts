@@ -609,10 +609,11 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
-  "a shutdown signal waits for asynchronous cleanup before re-raising",
+  "repeated shutdown signals wait for asynchronous cleanup before re-raising",
   async () => {
     const dir = mkdtempSync(join(cwd, "jig-sigterm-async-"));
     const readyFile = join(dir, "ready");
+    const cleanupStarted = join(dir, "cleanup-started");
     const markerFile = join(dir, "cleaned");
     let rootPid = 0;
     try {
@@ -628,7 +629,8 @@ test.skipIf(process.platform === "win32")(
               stderr: "pipe",
               timeoutSec: 30,
               endTree: async (pid) => {
-                await Bun.sleep(250);
+                fs.writeFileSync(${JSON.stringify(cleanupStarted)}, "");
+                await Bun.sleep(750);
                 fs.writeFileSync(${JSON.stringify(markerFile)}, "cleaned");
                 process.kill(-pid, "SIGKILL");
                 return undefined;
@@ -647,6 +649,11 @@ test.skipIf(process.platform === "win32")(
       rootPid = Number(readFileSync(readyFile, "utf8").trim());
       expect(rootPid).toBeGreaterThan(0);
 
+      child.kill("SIGTERM");
+      const cleanupDeadline = Date.now() + 5_000;
+      while (!existsSync(cleanupStarted) && Date.now() < cleanupDeadline)
+        await Bun.sleep(10);
+      expect(existsSync(cleanupStarted)).toBe(true);
       child.kill("SIGTERM");
       await child.exited;
 
