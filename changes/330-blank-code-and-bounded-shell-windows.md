@@ -8,10 +8,11 @@
   delimiter-shaped line with a mismatched cell count no longer opens a table,
   and list items parse their own leaf blocks so headings and indented
   continuations keep code spans within the right block boundaries.
-  Inline code inside shortcut and collapsed reference link labels (and the
-  matching link reference definitions) stays masked while keeping reference
-  resolution intact, so large sequences of code-labeled references do not
-  exhaust the marked-render budget.
+  Inline code inside shortcut, collapsed, and full reference link labels (and
+  the matching link reference definitions) stays masked while keeping reference
+  resolution intact across Unicode case folding and 999-byte CommonMark labels,
+  so large sequences of code-labeled references do not exhaust the
+  marked-render budget.
   Code the parser recognises but `blankCode` cannot map back to its source
   stays in the scanned text when the bounded number of marked renders runs out.
 - `runShell` in [`lib/bounded-shell.ts`](../lib/bounded-shell.ts) now streams

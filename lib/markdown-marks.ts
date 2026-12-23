@@ -17,6 +17,7 @@ export interface MarkerCodec {
   write: (id: number) => string;
   readStart: (text: string) => number | undefined;
   readEnd: (text: string) => number | undefined;
+  readIds: (text: string) => number[];
   strip: (text: string) => string;
 }
 
@@ -83,9 +84,26 @@ export function markerCodec(
   };
   const readEnd = (text: string): number | undefined =>
     decode([...text.slice(-2 * width)].slice(-width));
+  const readIds = (text: string): number[] => {
+    const ids: number[] = [];
+    const run: string[] = [];
+    for (const ch of text) {
+      if (!values.has(ch)) {
+        run.length = 0;
+        continue;
+      }
+      run.push(ch);
+      if (run.length === width) {
+        const id = decode(run);
+        if (id !== undefined) ids.push(id);
+        run.length = 0;
+      }
+    }
+    return ids;
+  };
   const strip = (text: string): string =>
     [...text].filter((ch) => !values.has(ch)).join("");
-  return { write, readStart, readEnd, strip };
+  return { write, readStart, readEnd, readIds, strip };
 }
 
 /**

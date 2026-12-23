@@ -18,7 +18,27 @@ const ATX_OR_RULE =
   /^[ \t]*(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
 const LABEL_LINE_BREAK = /\r?\n|\r/g;
 const STRIP_LINE_CONTAINERS = new RegExp(`^${CONTAINERS}`);
-const MAX_LABEL_LEN = 999;
+export const MAX_LABEL_LEN = 999;
+/** The CommonMark+GFM options every shared Markdown reader parses with. */
+export const MARKDOWN_OPTIONS: Bun.markdown.Options = {
+  tables: true,
+  strikethrough: true,
+  tasklists: false,
+};
+const UTF8_ENCODER = new TextEncoder();
+const PROBE_HREF_PREFIX = "#jig-ref-";
+const PROBE_HREF_RE = /^#jig-ref-(\d+)$/;
+const PROBE_PARA_RE = /^p(\d+) /;
+
+function hasNonAscii(text: string): boolean {
+  for (let i = 0; i < text.length; i++)
+    if (text.charCodeAt(i) > 0x7f) return true;
+  return false;
+}
+
+export function utf8Bytes(text: string): number {
+  return UTF8_ENCODER.encode(text).length;
+}
 
 export interface SourceLine {
   start: number;
@@ -26,7 +46,7 @@ export interface SourceLine {
   text: string;
 }
 
-interface LinkDef {
+export interface LinkDef {
   rawTail: string;
   labelStart: number;
   labelEnd: number;
@@ -36,12 +56,15 @@ export interface RefLabel {
   labelStart: number;
   labelEnd: number;
   key: string;
+  def: LinkDef;
 }
 
 export interface LinkRefs {
   defs: Map<string, LinkDef>;
+  defList: LinkDef[];
   defLabels: [number, number][];
   labels: RefLabel[];
+  fullRefLabels: RefLabel[];
 }
 
 interface ParsedLinkDef {
@@ -75,9 +98,17 @@ interface LabelCursor {
 
 interface DefScan {
   defs: Map<string, LinkDef>;
+  defList: LinkDef[];
   defLabels: [number, number][];
   fencedRanges: [number, number][];
   defRanges: [number, number][];
+}
+
+interface RefCandidate {
+  labelStart: number;
+  labelEnd: number;
+  key: string;
+  fullRef: boolean;
 }
 
 interface DefScanState {
@@ -91,7 +122,7 @@ interface FenceOpen {
 }
 
 interface RefHit {
-  label?: RefLabel;
+  candidate?: RefCandidate;
   next: number;
 }
 
@@ -470,11 +501,12 @@ function registerDef(
 ): void {
   const label = content.slice(parsed.def.labelStart, parsed.def.labelEnd);
   scan.defRanges.push([
-    parsed.def.labelStart,
+    Math.max(0, parsed.def.labelStart - 1),
     (lines[parsed.endLine] as SourceLine).end,
   ]);
   if (!label.includes("`")) return;
   if (!scan.defs.has(parsed.key)) scan.defs.set(parsed.key, parsed.def);
+  scan.defList.push(parsed.def);
   scan.defLabels.push([parsed.def.labelStart, parsed.def.labelEnd]);
 }
 
@@ -509,6 +541,7 @@ function stepDefLine(
 function scanDefBlocks(content: string, lines: SourceLine[]): DefScan {
   const scan: DefScan = {
     defs: new Map(),
+    defList: [],
     defLabels: [],
     fencedRanges: [],
     defRanges: [],
@@ -550,28 +583,48 @@ function skipRangeEnd(
 function refLabelAt(
   content: string,
   lines: SourceLine[],
-  defs: Map<string, LinkDef>,
   i: number,
 ): RefHit | undefined {
   if (content[i] !== "[" || isEscaped(content, i)) return undefined;
   const close = scanLinkLabel(content, lines, i);
   if (close === undefined) return undefined;
-  const labelStart = i + 1;
-  const key = normalizeLabel(content.slice(labelStart, close));
-  if (!defs.has(key)) return undefined;
   const after = content[close + 1];
   if (after === "(") return undefined;
-  if (after === "[" && content[close + 2] !== "]") return { next: close + 1 };
-  return { label: { labelStart, labelEnd: close, key }, next: close + 1 };
+  if (after === "[" && content[close + 2] !== "]") {
+    const refClose = scanLinkLabel(content, lines, close + 1);
+    if (refClose === undefined) return { next: close + 1 };
+    const refRaw = content.slice(close + 2, refClose);
+    if (!refRaw.includes("`")) return { next: close + 1 };
+    return {
+      candidate: {
+        labelStart: close + 2,
+        labelEnd: refClose,
+        key: normalizeLabel(refRaw),
+        fullRef: true,
+      },
+      next: refClose + 1,
+    };
+  }
+  const labelStart = i + 1;
+  const raw = content.slice(labelStart, close);
+  if (!raw.includes("`")) return undefined;
+  return {
+    candidate: {
+      labelStart,
+      labelEnd: close,
+      key: normalizeLabel(raw),
+      fullRef: false,
+    },
+    next: close + 1,
+  };
 }
 
-function scanRefLabels(
+function scanRefCandidates(
   content: string,
   lines: SourceLine[],
-  defs: Map<string, LinkDef>,
   skip: [number, number][],
-): RefLabel[] {
-  const labels: RefLabel[] = [];
+): RefCandidate[] {
+  const candidates: RefCandidate[] = [];
   const cursor = { index: 0 };
   let i = 0;
   while (i < content.length) {
@@ -580,15 +633,252 @@ function scanRefLabels(
       i = rangeEnd;
       continue;
     }
-    const hit = refLabelAt(content, lines, defs, i);
+    const hit = refLabelAt(content, lines, i);
     if (hit === undefined) {
       i += 1;
       continue;
     }
-    if (hit.label !== undefined) labels.push(hit.label);
+    if (hit.candidate !== undefined) candidates.push(hit.candidate);
     i = hit.next;
   }
-  return labels;
+  return candidates;
+}
+
+/**
+ * Resolve unique flattened candidate labels against `defList` using Bun's own
+ * Markdown parser so CommonMark Unicode case folding (`ß`/`STRASSE`, `ẞ`/`ss`,
+ * `ς`/`Σ`, ligatures, etc.) and first-definition-wins match identically.
+ */
+function resolveFlatsWithBun(
+  content: string,
+  defList: LinkDef[],
+  flats: string[],
+): Map<string, LinkDef> {
+  const resolved = new Map<string, LinkDef>();
+  const uniqueFlats = [...new Set(flats)].filter(
+    (flat) => flat !== "" && utf8Bytes(flat) <= MAX_LABEL_LEN,
+  );
+  if (uniqueFlats.length === 0 || defList.length === 0) return resolved;
+
+  const defLines: string[] = [];
+  const keptDefs: LinkDef[] = [];
+  for (const def of defList) {
+    const flat = flattenLabel(content.slice(def.labelStart, def.labelEnd));
+    if (flat === "" || utf8Bytes(flat) > MAX_LABEL_LEN) continue;
+    const id = keptDefs.length;
+    keptDefs.push(def);
+    defLines.push(`[${flat}]: ${PROBE_HREF_PREFIX}${id}`);
+  }
+  if (keptDefs.length === 0) return resolved;
+
+  const probe = `${defLines.join("\n")}\n\n${uniqueFlats.map((flat, i) => `p${i} [${flat}]`).join("\n\n")}\n`;
+  let matchedDef: number | undefined;
+  const callbacks: Record<string, (...args: unknown[]) => string> = {
+    text: (value) => (typeof value === "string" ? value : ""),
+    link: (_children, meta) => {
+      const href = (meta as { href?: unknown } | undefined)?.href;
+      const hit = typeof href === "string" ? PROBE_HREF_RE.exec(href) : null;
+      if (hit?.[1] !== undefined) matchedDef = Number(hit[1]);
+      return "";
+    },
+    paragraph: (children) => {
+      const hit =
+        typeof children === "string" ? PROBE_PARA_RE.exec(children) : null;
+      if (hit?.[1] !== undefined && matchedDef !== undefined) {
+        const flat = uniqueFlats[Number(hit[1])];
+        const def = keptDefs[matchedDef];
+        if (flat !== undefined && def !== undefined) resolved.set(flat, def);
+      }
+      matchedDef = undefined;
+      return "";
+    },
+  };
+  Bun.markdown.render(
+    probe,
+    callbacks as Parameters<typeof Bun.markdown.render>[1],
+    MARKDOWN_OPTIONS,
+  );
+  return resolved;
+}
+
+function resolveCandidates(
+  content: string,
+  scan: DefScan,
+  candidates: RefCandidate[],
+): { labels: RefLabel[]; fullRefLabels: RefLabel[] } {
+  const labels: RefLabel[] = [];
+  const fullRefLabels: RefLabel[] = [];
+  if (candidates.length === 0) return { labels, fullRefLabels };
+
+  const anyDefNonAscii = scan.defList.some((def) =>
+    hasNonAscii(content.slice(def.labelStart, def.labelEnd)),
+  );
+  const needsBun: { candidate: RefCandidate; flat: string }[] = [];
+  const resolved = new Map<RefCandidate, LinkDef>();
+  for (const candidate of candidates) {
+    const raw = content.slice(candidate.labelStart, candidate.labelEnd);
+    const useBun = anyDefNonAscii || hasNonAscii(raw);
+    if (!useBun) {
+      const def = scan.defs.get(candidate.key);
+      if (def !== undefined) resolved.set(candidate, def);
+      continue;
+    }
+    needsBun.push({ candidate, flat: flattenLabel(raw) });
+  }
+  if (needsBun.length > 0) {
+    const byFlat = resolveFlatsWithBun(
+      content,
+      scan.defList,
+      needsBun.map((item) => item.flat),
+    );
+    for (const { candidate, flat } of needsBun) {
+      const def = byFlat.get(flat);
+      if (def !== undefined) resolved.set(candidate, def);
+    }
+  }
+  for (const candidate of candidates) {
+    const def = resolved.get(candidate);
+    if (def === undefined) continue;
+    const entry: RefLabel = {
+      labelStart: candidate.labelStart,
+      labelEnd: candidate.labelEnd,
+      key: candidate.key,
+      def,
+    };
+    if (candidate.fullRef) fullRefLabels.push(entry);
+    else labels.push(entry);
+  }
+  return { labels, fullRefLabels };
+}
+
+export interface TrimRange {
+  start: number;
+  end: number;
+}
+
+function codePointSpan(text: string, index: number): [number, number] {
+  const cp = text.codePointAt(index) ?? 0;
+  return [index, index + (cp > 0xffff ? 2 : 1)];
+}
+
+function inBacktickSpan(text: string): boolean[] {
+  const inside = new Array<boolean>(text.length).fill(false);
+  const runs = [...text.matchAll(/`+/g)].map((m) => [
+    m.index,
+    m.index + m[0].length,
+  ]);
+  for (let i = 0; i < runs.length; i++) {
+    const [openStart, openEnd] = runs[i] as [number, number];
+    const len = openEnd - openStart;
+    for (let j = i + 1; j < runs.length; j++) {
+      const [closeStart, closeEnd] = runs[j] as [number, number];
+      if (closeEnd - closeStart === len) {
+        for (let k = openEnd; k < closeStart; k++) inside[k] = true;
+        i = j;
+        break;
+      }
+    }
+  }
+  return inside;
+}
+
+function pushInteriorAlnum(
+  text: string,
+  inside: boolean[],
+  tier1: TrimRange[],
+  tier2: TrimRange[],
+  tier3: TrimRange[],
+): void {
+  const alnum = /[A-Za-z0-9]/;
+  for (let i = 0; i < text.length; ) {
+    const [start, end] = codePointSpan(text, i);
+    const ch = text.slice(start, end);
+    const prev = i > 0 ? (text[i - 1] ?? "") : "";
+    const next = end < text.length ? (text[end] ?? "") : "";
+    const safeNeighbor =
+      !/[&;:@<>/.~_*\\`[\]]/.test(prev) && !/[&;:@<>/.~_*\\`[\]]/.test(next);
+    if (!inside[i] && alnum.test(ch) && safeNeighbor) {
+      if (alnum.test(prev) && alnum.test(next)) tier1.push({ start, end });
+      else tier3.push({ start, end });
+    } else if (
+      inside[i] &&
+      ch !== "`" &&
+      !/\s/.test(ch) &&
+      alnum.test(ch) &&
+      alnum.test(prev) &&
+      alnum.test(next)
+    ) {
+      tier2.push({ start, end });
+    }
+    i = end;
+  }
+}
+
+function pushFallbackChars(
+  text: string,
+  inside: boolean[],
+  target: TrimRange[],
+): void {
+  const letter = /\p{L}/u;
+  for (let i = 0; i < text.length; ) {
+    const [start, end] = codePointSpan(text, i);
+    const ch = text.slice(start, end);
+    const prev = i > 0 ? (text[i - 1] ?? "") : "";
+    const next = end < text.length ? (text[end] ?? "") : "";
+    if (
+      !inside[i] &&
+      letter.test(ch) &&
+      !/[&;:@<>/.~_*\\`[\]]/.test(prev) &&
+      !/[&;:@<>/.~_*\\`[\]]/.test(next)
+    )
+      target.push({ start, end });
+    else if (inside[i] && ch !== "`" && !/\s/.test(ch))
+      target.push({ start, end });
+    i = end;
+  }
+}
+
+/**
+ * Choose non-overlapping character ranges inside `[labelStart, labelEnd)` whose
+ * removal frees at least `deficit` UTF-8 bytes so a marked label stays within
+ * CommonMark's 999-byte limit without altering backticks, brackets, escapes,
+ * whitespace, or delimiter neighbors.
+ */
+export function planLabelTrims(
+  content: string,
+  labelStart: number,
+  labelEnd: number,
+  deficit: number,
+): TrimRange[] | undefined {
+  if (deficit <= 0) return [];
+  const text = content.slice(labelStart, labelEnd);
+  const inside = inBacktickSpan(text);
+  const tier1: TrimRange[] = [];
+  const tier2: TrimRange[] = [];
+  const tier3: TrimRange[] = [];
+  pushInteriorAlnum(text, inside, tier1, tier2, tier3);
+  const fallback: TrimRange[] = [];
+  pushFallbackChars(text, inside, fallback);
+  const candidates = [...tier1, ...tier2, ...tier3, ...fallback];
+
+  const chosen: TrimRange[] = [];
+  const used = new Set<number>();
+  let freed = 0;
+  for (const range of candidates) {
+    if (used.has(range.start)) continue;
+    used.add(range.start);
+    chosen.push({
+      start: labelStart + range.start,
+      end: labelStart + range.end,
+    });
+    freed += utf8Bytes(
+      content.slice(labelStart + range.start, labelStart + range.end),
+    );
+    if (freed >= deficit) {
+      return chosen.sort((a, b) => a.start - b.start);
+    }
+  }
+  return undefined;
 }
 
 export function collectLinkRefs(
@@ -596,9 +886,26 @@ export function collectLinkRefs(
   lines: SourceLine[],
 ): LinkRefs {
   const scan = scanDefBlocks(content, lines);
-  if (scan.defs.size === 0)
-    return { defs: scan.defs, defLabels: scan.defLabels, labels: [] };
+  if (scan.defList.length === 0)
+    return {
+      defs: scan.defs,
+      defList: scan.defList,
+      defLabels: scan.defLabels,
+      labels: [],
+      fullRefLabels: [],
+    };
   const skip = mergeRanges([...scan.fencedRanges, ...scan.defRanges]);
-  const labels = scanRefLabels(content, lines, scan.defs, skip);
-  return { defs: scan.defs, defLabels: scan.defLabels, labels };
+  const candidates = scanRefCandidates(content, lines, skip);
+  const { labels, fullRefLabels } = resolveCandidates(
+    content,
+    scan,
+    candidates,
+  );
+  return {
+    defs: scan.defs,
+    defList: scan.defList,
+    defLabels: scan.defLabels,
+    labels,
+    fullRefLabels,
+  };
 }

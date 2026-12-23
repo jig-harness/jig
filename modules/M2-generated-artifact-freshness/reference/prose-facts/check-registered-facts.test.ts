@@ -428,3 +428,24 @@ test("scanProse still masks an ordinary inline code sample after 100 code-labele
     });
   }
 });
+
+test("scanProse masks code spans in Unicode-folded, full-reference, and 999-byte reference labels", () => {
+  const fact: Fact = {
+    id: "g",
+    source: { files: ["g"], exclude: [] },
+    phrasings: ["N guides total"],
+  };
+  const maxLabel = `\`7 guides total\` ${"x".repeat(982)}`;
+  for (const text of [
+    "[Straße `7 guides total`]\n\n[STRASSE `7 guides total`]: /test\n",
+    "[example][`7 guides total`]\n\n[`7 guides total`]: /test\n",
+    `[${maxLabel}]\n\n[${maxLabel}]: /test\n`,
+  ]) {
+    const { stated, findings } = scanProse(text, new Map([[fact, 3]]), "f.md");
+    expect({ text, stated, findings }).toEqual({
+      text,
+      stated: 0,
+      findings: [],
+    });
+  }
+});

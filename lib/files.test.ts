@@ -156,7 +156,7 @@ test("blankCode masks inline code in shortcut, collapsed, and reference-labeled 
     ],
     [
       "[`7 guides total`][`7 guides total`]\n\n[`7 guides total`]: https://example.com\n",
-      "[                ][`7 guides total`]\n\n[                ]: https://example.com\n",
+      "[                ][                ]\n\n[                ]: https://example.com\n",
     ],
     [
       "a `b\n[`x`]: https://example.com\n`\n",
@@ -188,4 +188,88 @@ test("blankCode masks all spans after 100 shortcut or collapsed code-labeled ref
     expect(out).not.toContain("7 guides total");
     expect(out).toContain("https://example.com/99");
   }
+});
+
+test("blankCode preserves source mapping through Unicode case folding, full reference labels, and 999-byte labels", () => {
+  const maxLabel = `\`7 guides total\` ${"x".repeat(982)}`;
+  const maxLabelShortSpan = `\`a\` ${"x".repeat(995)}`;
+  const maxLabelCaseFold = `Straße \`7 guides total\` ${"x".repeat(974)}`;
+  const maxLabelCaseFoldDef = `STRASSE \`7 guides total\` ${"x".repeat(974)}`;
+  const maxLabelBytes = `\`7 guides total\` ${"é".repeat(490)}xx`;
+  expectBlanked([
+    [
+      "[Straße `7 guides total`]\n\n[STRASSE `7 guides total`]: /test\n",
+      "[Straße                 ]\n\n[STRASSE                 ]: /test\n",
+    ],
+    [
+      "[STRASSE `7 guides total`]\n\n[Straße `7 guides total`]: /test\n",
+      "[STRASSE                 ]\n\n[Straße                 ]: /test\n",
+    ],
+    [
+      "[ẞ `7 guides total`]\n\n[ss `7 guides total`]: /test\n",
+      "[ẞ                 ]\n\n[ss                 ]: /test\n",
+    ],
+    [
+      "[ς `7 guides total`]\n\n[Σ `7 guides total`]: /test\n",
+      "[ς                 ]\n\n[Σ                 ]: /test\n",
+    ],
+    [
+      "[ﬁ `7 guides total`]\n\n[FI `7 guides total`]: /test\n",
+      "[ﬁ                 ]\n\n[FI                 ]: /test\n",
+    ],
+    [
+      "[example][`7 guides total`]\n\n[`7 guides total`]: /test\n",
+      "[example][                ]\n\n[                ]: /test\n",
+    ],
+    [
+      "[7 guides total][`7 guides total`]\n\n[`7 guides total`]: /test\n",
+      "[7 guides total][                ]\n\n[                ]: /test\n",
+    ],
+    [
+      "[example][Straße `7 guides total`]\n\n[STRASSE `7 guides total`]: /test\n",
+      "[example][Straße                 ]\n\n[STRASSE                 ]: /test\n",
+    ],
+    [
+      "[example][`7 guides total`]\n\n[`7 guides total`]: /test\n\n`foo`\n",
+      "[example][                ]\n\n[                ]: /test\n\n     \n",
+    ],
+    [
+      `[${maxLabel}]\n\n[${maxLabel}]: /test\n`,
+      `[                 ${"x".repeat(982)}]\n\n[                 ${"x".repeat(982)}]: /test\n`,
+    ],
+    [
+      `[${maxLabel}][]\n\n[${maxLabel}]: /test\n`,
+      `[                 ${"x".repeat(982)}][]\n\n[                 ${"x".repeat(982)}]: /test\n`,
+    ],
+    [
+      `[example][${maxLabel}]\n\n[${maxLabel}]: /test\n`,
+      `[example][                 ${"x".repeat(982)}]\n\n[                 ${"x".repeat(982)}]: /test\n`,
+    ],
+    [
+      `[${maxLabelShortSpan}]\n\n[${maxLabelShortSpan}]: /test\n`,
+      `[    ${"x".repeat(995)}]\n\n[    ${"x".repeat(995)}]: /test\n`,
+    ],
+    [
+      `[${maxLabelCaseFold}]\n\n[${maxLabelCaseFoldDef}]: /test\n`,
+      `[Straße                  ${"x".repeat(974)}]\n\n[STRASSE                  ${"x".repeat(974)}]: /test\n`,
+    ],
+    [
+      `[${maxLabelBytes}]\n\n[${maxLabelBytes}]: /test\n`,
+      `[                 ${"é".repeat(490)}xx]\n\n[                 ${"é".repeat(490)}xx]: /test\n`,
+    ],
+    // Near-misses: raw HTML is not a reference definition or link, and its text stays.
+    [
+      "<div>\n[`7 guides total`]: /test\n</div>\n",
+      "<div>\n[`7 guides total`]: /test\n</div>\n",
+    ],
+    [
+      "<div>\n[example][`7 guides total`]\n</div>\n\n[`7 guides total`]: /test\n",
+      "<div>\n[example][`7 guides total`]\n</div>\n\n[                ]: /test\n",
+    ],
+    // A 1000-byte label exceeds CommonMark's limit so Bun renders the code span literally.
+    [
+      `[\`7 guides total\` ${"x".repeat(983)}]\n\n[\`7 guides total\` ${"x".repeat(983)}]: /test\n`,
+      `[                 ${"x".repeat(983)}]\n\n[                 ${"x".repeat(983)}]: /test\n`,
+    ],
+  ]);
 });

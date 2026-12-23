@@ -1,18 +1,20 @@
 // Scope: locate and blank every code block and inline code span that Bun's
 // CommonMark+GFM parser recognises, preserving line endings and line numbers.
 //
-// `Bun.markdown.render` reports no source offsets, so after an unmarked render
-// confirms the document contains code, unique Private Use Area markers (from
-// code points absent from the document) are placed at candidate code-span
-// openers, fenced-block info strings, and code-block line ends. For reference
-// links whose label holds a marker and matches a real CommonMark link
-// reference definition, a synthetic top-level definition is prepended to the
-// marked render so reference resolution stays intact. Each marked render is
-// accepted only when its marker-stripped document outline matches the unmarked
-// render; any marker that alters the parse (such as a closing fence or an
-// intraword emphasis boundary) is dropped by binary halving. Code spans inside
-// real link reference definition labels are also blanked so shortcut and
-// collapsed references never leak their matching definitions as prose drift.
+// `Bun.markdown.render` reports no source offsets, so after an unmarked render,
+// unique Private Use Area markers (from code points absent from the document)
+// are placed at candidate code-span openers, fenced-block info strings, and code-block line ends. For reference links whose label holds a
+// marker and matches a real CommonMark link reference definition (using Bun's
+// parser for Unicode case folding), a synthetic top-level definition is
+// prepended to the marked render so reference resolution stays intact; labels
+// near CommonMark's 999-byte limit are trimmed identically in the probe and
+// its baseline so source offsets still map to the original text. Each marked
+// render is accepted only when its marker-stripped document outline matches
+// the baseline render; any marker that alters the parse (such as a closing
+// fence or an intraword emphasis boundary) is dropped by binary halving. Code
+// spans inside verified link reference definition labels and full reference
+// link labels are also blanked when Bun consumes their probe markers without
+// leaking them into rendered output.
 
 import {
   keepOutline,
@@ -28,11 +30,17 @@ import {
   flattenLabel,
   isClosingFenceLine,
   leadingBackslashes,
+  type LinkDef,
   type LinkRefs,
+  MARKDOWN_OPTIONS,
+  MAX_LABEL_LEN,
   mergeRanges,
+  planLabelTrims,
   QUOTE_MARKERS,
   type RefLabel,
   type SourceLine,
+  type TrimRange,
+  utf8Bytes,
 } from "./markdown-refs.ts";
 
 // A line ending, by CommonMark: LF, CRLF or a lone CR. A CR is lone only when
@@ -40,12 +48,7 @@ import {
 export const EOL = String.raw`(?:\r\n|\r(?!\n)|\n)`;
 const LINE_SPLIT = new RegExp(`(${EOL})`);
 
-/** The CommonMark+GFM options every shared Markdown reader parses with. */
-export const MARKDOWN_OPTIONS: Bun.markdown.Options = {
-  tables: true,
-  strikethrough: true,
-  tasklists: false,
-};
+export { MARKDOWN_OPTIONS };
 
 /** Every node kind a `Bun.markdown.render` callback table handles besides `text`. */
 export const RENDER_KINDS = [
@@ -87,6 +90,7 @@ interface CodeRender {
   outline: string;
   codes: CodeBlock[];
   spans: string[];
+  seenIds: Set<number>;
 }
 
 interface BacktickRun {
@@ -122,9 +126,15 @@ function formatMeta(
 function renderCodePass(
   markdown: string,
   strip: (text: string) => string,
+  readIds?: (text: string) => number[],
 ): CodeRender {
   const codes: CodeBlock[] = [];
   const spans: string[] = [];
+  const seenIds = new Set<number>();
+  const noteIds = (value: string): void => {
+    if (!readIds) return;
+    for (const id of readIds(value)) seenIds.add(id);
+  };
   // CommonMark replaces U+0000 with U+FFFD before invoking callbacks, so
   // `\0<id>\0` uniquely identifies raw `text` chunks inside `codespan`/`code`.
   const raws: string[] = [];
@@ -136,20 +146,36 @@ function renderCodePass(
     string,
     (children: string | undefined, meta?: Record<string, unknown>) => string
   > = {
-    text: (children) => `\0${raws.push(children ?? "") - 1}\0`,
+    text: (children) => {
+      const value = children ?? "";
+      noteIds(value);
+      return `\0${raws.push(value) - 1}\0`;
+    },
   };
   for (const kind of RENDER_KINDS) {
-    callbacks[kind] = (children, meta) =>
-      `<${kind} ${formatMeta(meta, strip)}>${resolveStripped(children ?? "")}</${kind}>`;
+    callbacks[kind] = (children, meta) => {
+      if (readIds && meta)
+        for (const value of Object.values(meta))
+          if (typeof value === "string") noteIds(value);
+      return `<${kind} ${formatMeta(meta, strip)}>${resolveStripped(children ?? "")}</${kind}>`;
+    };
   }
+  callbacks.html = (children) => {
+    const raw = resolveRaw(children ?? "");
+    noteIds(raw);
+    return `<html []>${strip(raw)}</html>`;
+  };
   callbacks.codespan = (children) => {
     const raw = resolveRaw(children ?? "");
+    noteIds(raw);
     spans.push(raw);
     return `<codespan>${JSON.stringify(strip(raw).trim())}</codespan>`;
   };
   callbacks.code = (children, meta) => {
     const raw = resolveRaw(children ?? "");
+    noteIds(raw);
     const language = typeof meta?.language === "string" ? meta.language : "";
+    noteIds(language);
     codes.push({ text: raw, language });
     return `<code ${JSON.stringify(strip(language))}>${JSON.stringify(strip(raw))}</code>`;
   };
@@ -160,7 +186,28 @@ function renderCodePass(
       MARKDOWN_OPTIONS,
     ),
   );
-  return { outline, codes, spans };
+  return { outline, codes, spans, seenIds };
+}
+
+function renderStructure(markdown: string): string {
+  const callbacks: Record<
+    string,
+    (children: string | undefined, meta?: Record<string, unknown>) => string
+  > = {
+    text: () => "",
+  };
+  for (const kind of RENDER_KINDS) {
+    callbacks[kind] = (children, meta) =>
+      `<${kind} ${formatMeta(meta, (t) => t)}>${children ?? ""}</${kind}>`;
+  }
+  callbacks.codespan = () => "<codespan/>";
+  callbacks.code = (_children, meta) =>
+    `<code ${JSON.stringify(typeof meta?.language === "string" ? meta.language : "")}/>`;
+  return Bun.markdown.render(
+    markdown,
+    callbacks as Parameters<typeof Bun.markdown.render>[1],
+    MARKDOWN_OPTIONS,
+  );
 }
 
 function sourceLinesOf(content: string): SourceLine[] {
@@ -202,20 +249,6 @@ function orderSites(sites: MarkSite[], ids: number[]): OrderedSite[] {
     );
 }
 
-function applySites(
-  content: string,
-  ordered: OrderedSite[],
-  write: (id: number) => string,
-): string {
-  let out = "";
-  let from = 0;
-  for (const { id, site } of ordered) {
-    out += content.slice(from, site.at) + write(id);
-    from = site.at;
-  }
-  return out + content.slice(from);
-}
-
 function advanceCursor(
   ordered: OrderedSite[],
   cursor: number,
@@ -227,50 +260,112 @@ function advanceCursor(
   return next;
 }
 
-function markedLabelOf(
+interface LabelInsertion {
+  at: number;
+  text: string;
+}
+
+interface MarkedDoc {
+  marked: string;
+  plainTrimmed?: string;
+}
+
+function applyInsertionsAndTrims(
   content: string,
+  insertions: LabelInsertion[],
+  trims: TrimRange[],
+  rangeStart = 0,
+  rangeEnd = content.length,
+): string {
+  const sortedIns = insertions
+    .filter((ins) => ins.at >= rangeStart && ins.at <= rangeEnd)
+    .sort((a, b) => a.at - b.at);
+  const sortedTrims = trims
+    .filter((t) => t.start >= rangeStart && t.end <= rangeEnd)
+    .sort((a, b) => a.start - b.start);
+  let out = "";
+  let cursor = rangeStart;
+  let iIdx = 0;
+  let tIdx = 0;
+  while (iIdx < sortedIns.length || tIdx < sortedTrims.length) {
+    const ins = sortedIns[iIdx];
+    const trim = sortedTrims[tIdx];
+    if (ins !== undefined && (trim === undefined || ins.at <= trim.start)) {
+      if (ins.at > cursor) out += content.slice(cursor, ins.at);
+      out += ins.text;
+      cursor = Math.max(cursor, ins.at);
+      iIdx += 1;
+      continue;
+    }
+    if (trim !== undefined) {
+      if (trim.start > cursor) out += content.slice(cursor, trim.start);
+      cursor = Math.max(cursor, trim.end);
+      tIdx += 1;
+    }
+  }
+  return out + content.slice(cursor, rangeEnd);
+}
+
+function prependDefinitions(out: string, synthetic: string[]): string {
+  if (synthetic.length === 0) return out;
+  const bom = out.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const body = bom ? out.slice(1) : out;
+  return `${bom}${synthetic.join("\n")}\n\n${body}`;
+}
+
+function sliceLabelInsertions(
   ordered: OrderedSite[],
   write: (id: number) => string,
   label: RefLabel,
   from: number,
-): { text: string; touched: boolean } {
-  let text = "";
-  let pos = label.labelStart;
-  let touched = false;
+): LabelInsertion[] {
+  const insertions: LabelInsertion[] = [];
   for (let j = from; j < ordered.length; j++) {
     const entry = ordered[j] as OrderedSite;
     if (entry.site.at > label.labelEnd) break;
-    touched = true;
-    text += content.slice(pos, entry.site.at) + write(entry.id);
-    pos = entry.site.at;
+    insertions.push({ at: entry.site.at, text: write(entry.id) });
   }
-  return {
-    text: touched ? text + content.slice(pos, label.labelEnd) : text,
-    touched,
-  };
+  return insertions;
 }
 
-function syntheticDefinitions(
+function fitLabel(
   content: string,
-  ordered: OrderedSite[],
-  write: (id: number) => string,
-  refs: LinkRefs,
-): string[] {
-  const synthetic: string[] = [];
-  const seen = new Set<string>();
-  let cursor = 0;
-  for (const label of refs.labels) {
-    cursor = advanceCursor(ordered, cursor, label.labelStart);
-    const marked = markedLabelOf(content, ordered, write, label, cursor);
-    if (!marked.touched) continue;
-    const def = refs.defs.get(label.key);
-    if (def === undefined) continue;
-    const flatLabel = flattenLabel(marked.text);
-    if (flatLabel === "" || seen.has(flatLabel)) continue;
-    seen.add(flatLabel);
-    synthetic.push(`[${flatLabel}]: ${def.rawTail}`);
-  }
-  return synthetic;
+  labelStart: number,
+  labelEnd: number,
+  insertions: LabelInsertion[],
+): { markedFlat: string; plainFlat: string; trims: TrimRange[] } | undefined {
+  const rawMarked = applyInsertionsAndTrims(
+    content,
+    insertions,
+    [],
+    labelStart,
+    labelEnd,
+  );
+  const rawFlat = flattenLabel(rawMarked);
+  const deficit = Math.max(
+    utf8Bytes(rawMarked) - MAX_LABEL_LEN,
+    utf8Bytes(rawFlat) - MAX_LABEL_LEN,
+  );
+  if (deficit <= 0) return { markedFlat: rawFlat, plainFlat: "", trims: [] };
+  const trims = planLabelTrims(content, labelStart, labelEnd, deficit);
+  if (trims === undefined) return undefined;
+  const trimmedMarked = applyInsertionsAndTrims(
+    content,
+    insertions,
+    trims,
+    labelStart,
+    labelEnd,
+  );
+  const markedFlat = flattenLabel(trimmedMarked);
+  if (
+    utf8Bytes(trimmedMarked) > MAX_LABEL_LEN ||
+    utf8Bytes(markedFlat) > MAX_LABEL_LEN
+  )
+    return undefined;
+  const plainFlat = flattenLabel(
+    applyInsertionsAndTrims(content, [], trims, labelStart, labelEnd),
+  );
+  return { markedFlat, plainFlat, trims };
 }
 
 function applyMarksWithRefs(
@@ -279,15 +374,54 @@ function applyMarksWithRefs(
   ids: number[],
   write: (id: number) => string,
   refs: LinkRefs,
-): string {
+): MarkedDoc | undefined {
   const ordered = orderSites(sites, ids);
-  const out = applySites(content, ordered, write);
-  if (refs.labels.length === 0 || ordered.length === 0) return out;
-  const synthetic = syntheticDefinitions(content, ordered, write, refs);
-  if (synthetic.length === 0) return out;
-  const bom = out.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const body = bom ? out.slice(1) : out;
-  return `${bom}${synthetic.join("\n")}\n\n${body}`;
+  const allInsertions: LabelInsertion[] = ordered.map(({ id, site }) => ({
+    at: site.at,
+    text: write(id),
+  }));
+  if (refs.labels.length === 0 || ordered.length === 0)
+    return { marked: applyInsertionsAndTrims(content, allInsertions, []) };
+
+  const syntheticMarked: string[] = [];
+  const syntheticPlain: string[] = [];
+  const seenMarked = new Set<string>();
+  const seenPlain = new Set<string>();
+  const allTrims: TrimRange[] = [];
+  let cursor = 0;
+  for (const label of refs.labels) {
+    cursor = advanceCursor(ordered, cursor, label.labelStart);
+    const insertions = sliceLabelInsertions(ordered, write, label, cursor);
+    if (insertions.length === 0) continue;
+    const fitted = fitLabel(
+      content,
+      label.labelStart,
+      label.labelEnd,
+      insertions,
+    );
+    if (fitted === undefined) return undefined;
+    if (fitted.markedFlat !== "" && !seenMarked.has(fitted.markedFlat)) {
+      seenMarked.add(fitted.markedFlat);
+      syntheticMarked.push(`[${fitted.markedFlat}]: ${label.def.rawTail}`);
+    }
+    if (fitted.trims.length > 0) {
+      allTrims.push(...fitted.trims);
+      if (fitted.plainFlat !== "" && !seenPlain.has(fitted.plainFlat)) {
+        seenPlain.add(fitted.plainFlat);
+        syntheticPlain.push(`[${fitted.plainFlat}]: ${label.def.rawTail}`);
+      }
+    }
+  }
+  const marked = prependDefinitions(
+    applyInsertionsAndTrims(content, allInsertions, allTrims),
+    syntheticMarked,
+  );
+  if (allTrims.length === 0) return { marked };
+  const plainTrimmed = prependDefinitions(
+    applyInsertionsAndTrims(content, [], allTrims),
+    syntheticPlain,
+  );
+  return { marked, plainTrimmed };
 }
 
 function collectDefSpanRanges(
@@ -413,10 +547,23 @@ function renderWithMarks(
   codec: MarkerCodec,
   refs: LinkRefs,
 ): CodeRender | undefined {
+  let baseStructure: string | undefined;
+  const structure = (): string => {
+    baseStructure ??= renderStructure(content);
+    return baseStructure;
+  };
   const tryIds = (ids: number[]): CodeRender | undefined => {
-    const marked = applyMarksWithRefs(content, sites, ids, codec.write, refs);
-    const rendered = renderCodePass(marked, codec.strip);
-    return rendered.outline === plain.outline ? rendered : undefined;
+    const doc = applyMarksWithRefs(content, sites, ids, codec.write, refs);
+    if (doc === undefined) return undefined;
+    const expectedOutline =
+      doc.plainTrimmed === undefined
+        ? plain.outline
+        : renderStructure(doc.plainTrimmed) === structure()
+          ? renderCodePass(doc.plainTrimmed, codec.strip).outline
+          : undefined;
+    if (expectedOutline === undefined) return undefined;
+    const rendered = renderCodePass(doc.marked, codec.strip);
+    return rendered.outline === expectedOutline ? rendered : undefined;
   };
   const primaryIds: number[] = [];
   const fallbackIds: number[] = [];
@@ -589,6 +736,129 @@ function applyBlanks(content: string, ranges: [number, number][]): string {
   return out + content.slice(cursor);
 }
 
+interface HiddenCandidate {
+  kind: "def" | "full-ref";
+  labelStart: number;
+  labelEnd: number;
+  def: LinkDef;
+}
+
+function buildHiddenProbe(
+  content: string,
+  candidates: HiddenCandidate[],
+  ids: number[],
+  write: (id: number) => string,
+  refs: LinkRefs,
+): MarkedDoc | undefined {
+  const insertions: LabelInsertion[] = [];
+  const trims: TrimRange[] = [];
+  const syntheticMarked: string[] = [];
+  const syntheticPlain: string[] = [];
+  const seenMarked = new Set<string>();
+  const seenPlain = new Set<string>();
+
+  for (const def of refs.defList) {
+    const flat = flattenLabel(content.slice(def.labelStart, def.labelEnd));
+    if (flat === "" || utf8Bytes(flat) > MAX_LABEL_LEN) continue;
+    if (!seenMarked.has(flat)) {
+      seenMarked.add(flat);
+      syntheticMarked.push(`[${flat}]: ${def.rawTail}`);
+    }
+  }
+  let hasFullRefTrim = false;
+  const fullRefTrims: TrimRange[] = [];
+  for (const id of ids) {
+    const cand = candidates[id] as HiddenCandidate;
+    const ins: LabelInsertion = { at: cand.labelStart, text: write(id) };
+    insertions.push(ins);
+    const fitted = fitLabel(content, cand.labelStart, cand.labelEnd, [ins]);
+    if (fitted === undefined) return undefined;
+    trims.push(...fitted.trims);
+    if (cand.kind === "full-ref") {
+      if (fitted.markedFlat !== "" && !seenMarked.has(fitted.markedFlat)) {
+        seenMarked.add(fitted.markedFlat);
+        syntheticMarked.push(`[${fitted.markedFlat}]: ${cand.def.rawTail}`);
+      }
+      if (fitted.trims.length > 0) {
+        hasFullRefTrim = true;
+        fullRefTrims.push(...fitted.trims);
+        if (fitted.plainFlat !== "" && !seenPlain.has(fitted.plainFlat)) {
+          seenPlain.add(fitted.plainFlat);
+          syntheticPlain.push(`[${fitted.plainFlat}]: ${cand.def.rawTail}`);
+        }
+      }
+    }
+  }
+  const marked = prependDefinitions(
+    applyInsertionsAndTrims(content, insertions, trims),
+    syntheticMarked,
+  );
+  if (!hasFullRefTrim) return { marked };
+  const plainTrimmed = prependDefinitions(
+    applyInsertionsAndTrims(content, [], fullRefTrims),
+    syntheticPlain,
+  );
+  return { marked, plainTrimmed };
+}
+
+function verifyHiddenLabels(
+  content: string,
+  plain: CodeRender,
+  refs: LinkRefs,
+): [number, number][] {
+  const candidates: HiddenCandidate[] = [
+    ...refs.fullRefLabels.map((label) => ({
+      kind: "full-ref" as const,
+      labelStart: label.labelStart,
+      labelEnd: label.labelEnd,
+      def: label.def,
+    })),
+    ...refs.defLabels.map(([labelStart, labelEnd], i) => ({
+      kind: "def" as const,
+      labelStart,
+      labelEnd,
+      def: refs.defList[i] as LinkDef,
+    })),
+  ];
+  if (candidates.length === 0) return [];
+
+  const codec = markerCodec(
+    markAlphabet(content),
+    candidates.length,
+    "blankCode: the file holds every Private Use Area character, so code offsets cannot be marked",
+  );
+  let baseStructure: string | undefined;
+  const structure = (): string => {
+    baseStructure ??= renderStructure(content);
+    return baseStructure;
+  };
+  const allIds = candidates.map((_, i) => i);
+  let acceptedIds: number[] = [];
+  const accepted = keepOutline(allIds, (ids) => {
+    const doc = buildHiddenProbe(content, candidates, ids, codec.write, refs);
+    if (doc === undefined) return undefined;
+    const expectedOutline =
+      doc.plainTrimmed === undefined
+        ? plain.outline
+        : renderStructure(doc.plainTrimmed) === structure()
+          ? renderCodePass(doc.plainTrimmed, codec.strip).outline
+          : undefined;
+    if (expectedOutline === undefined) return undefined;
+    const rendered = renderCodePass(doc.marked, codec.strip, codec.readIds);
+    if (rendered.outline !== expectedOutline) return undefined;
+    acceptedIds = ids;
+    return rendered;
+  });
+  if (accepted === undefined) return [];
+  const confirmed: [number, number][] = [];
+  for (const id of acceptedIds) {
+    if (accepted.seenIds.has(id)) continue;
+    const cand = candidates[id] as HiddenCandidate;
+    confirmed.push([cand.labelStart, cand.labelEnd]);
+  }
+  return confirmed;
+}
+
 /**
  * Prose with its code blanked and its line count kept: every fenced code
  * block, indented code block, and inline code span that Bun's CommonMark+GFM
@@ -598,29 +868,38 @@ function applyBlanks(content: string, ranges: [number, number][]): string {
  */
 export function blankCode(content: string): string {
   const plain = renderCodePass(content, (text) => text);
-  if (plain.codes.length === 0 && plain.spans.length === 0) return content;
+  const hasVisibleCode = plain.codes.length > 0 || plain.spans.length > 0;
+  if (!hasVisibleCode && !content.includes("`")) return content;
 
   const lines = sourceLinesOf(content);
   const refs = collectLinkRefs(content, lines);
-  const runs = plain.spans.length > 0 ? backtickRuns(content) : [];
-  const sites = [
-    ...collectSpanSites(content, lines, runs),
-    ...collectCodeSites(lines, plain.codes),
-  ];
-  if (sites.length === 0) return content;
+  if (!hasVisibleCode && refs.defLabels.length === 0) return content;
 
-  const codec = markerCodec(
-    markAlphabet(content),
-    sites.length,
-    "blankCode: the file holds every Private Use Area character, so code offsets cannot be marked",
-  );
-  const rendered = renderWithMarks(content, plain, sites, codec, refs);
-  if (rendered === undefined) return content;
-
-  const ranges = [
-    ...collectSpanRanges(content, runs, sites, codec, rendered.spans),
-    ...collectBlockRanges(lines, sites, codec, rendered.codes),
-    ...collectDefSpanRanges(content, refs.defLabels),
-  ];
+  const ranges: [number, number][] = [];
+  if (hasVisibleCode) {
+    const runs = plain.spans.length > 0 ? backtickRuns(content) : [];
+    const sites = [
+      ...collectSpanSites(content, lines, runs),
+      ...collectCodeSites(lines, plain.codes),
+    ];
+    if (sites.length > 0) {
+      const codec = markerCodec(
+        markAlphabet(content),
+        sites.length,
+        "blankCode: the file holds every Private Use Area character, so code offsets cannot be marked",
+      );
+      const rendered = renderWithMarks(content, plain, sites, codec, refs);
+      if (rendered !== undefined) {
+        ranges.push(
+          ...collectSpanRanges(content, runs, sites, codec, rendered.spans),
+          ...collectBlockRanges(lines, sites, codec, rendered.codes),
+        );
+      }
+    }
+  }
+  if (refs.defLabels.length > 0) {
+    const confirmed = verifyHiddenLabels(content, plain, refs);
+    ranges.push(...collectDefSpanRanges(content, confirmed));
+  }
   return applyBlanks(content, ranges);
 }
