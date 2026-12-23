@@ -250,6 +250,50 @@ printf '{"kind":"error","v":1,"id":"e","payload":{"code":"${code}","reason":"why
     );
   }, 60_000);
 
+  test("passes a stop signal on during the handshake without starting the command", async () => {
+    const home = install({
+      reply: `${READY}
+exec "${process.execPath}" --no-env-file --config="${join(runtime, "bunfig.toml")}" -e '
+const deadline = setTimeout(() => process.exit(1), 10_000);
+process.on("SIGTERM", () => {
+  clearTimeout(deadline);
+  console.error("handshake stopped");
+});
+console.error("handshake waiting");
+'`,
+    });
+    const launcher = Bun.spawn(commandLine(["--", "run"]), {
+      cwd: home.place.cwd,
+      env: home.place.env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const error = launcher.stderr.getReader();
+    try {
+      const first = await error.read();
+      expect(Buffer.from(first.value ?? []).toString()).toBe(
+        "handshake waiting\n",
+      );
+      launcher.kill("SIGTERM");
+      let diagnostics = "";
+      for (;;) {
+        const next = await error.read();
+        if (next.done) break;
+        diagnostics += Buffer.from(next.value).toString();
+      }
+      expect(diagnostics).toBe("handshake stopped\n");
+      expectSpawnExit(
+        { exitCode: await launcher.exited, stdout: null, stderr: diagnostics },
+        143,
+      );
+      expect(home.starts).toEqual(["stdio"]);
+    } finally {
+      launcher.kill("SIGKILL");
+      await launcher.exited;
+      error.releaseLock();
+    }
+  }, 60_000);
+
   test("works from a copy of the plugin's runtime and shared helpers alone", () => {
     const home = install();
     const copy = mkdtempSync(join(tmpdir(), "jig-launcher-copy-"));

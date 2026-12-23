@@ -155,7 +155,10 @@ export async function launch(
   );
   if (!plugin.ok) return plugin;
   const ready = await handshake(harness.value, session);
-  return ready.ok ? invoke(harness.value, args, session) : ready;
+  if (!ready.ok) return ready;
+  return ready.value === true
+    ? invoke(harness.value, args, session)
+    : ok(ready.value);
 }
 
 const invalid = (reason: string, cause?: unknown) =>

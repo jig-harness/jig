@@ -4,6 +4,6 @@ release: patch
 
 ### Fixed
 
-- The standalone launcher passes a stop signal on to the harness when it
-  arrives while the harness is starting, instead of ending with the signal
-  and leaving the harness running.
+- The standalone launcher forwards stop signals to the harness during its
+  startup handshake and command execution. A stop during the handshake
+  ends the launch before the requested command starts.
