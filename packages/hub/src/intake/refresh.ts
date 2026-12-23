@@ -281,6 +281,7 @@ export function createSourceRefresher(
       links,
       pullReadiness,
       reviewThreads,
+      epicWork,
     } = answer.value;
     const decision = await storage.recordTrustedRead({
       captured,
@@ -292,6 +293,7 @@ export function createSourceRefresher(
         ? {}
         : { readinessRequestAtMs }),
       ...(reviewThreads === undefined ? {} : { reviewThreads }),
+      ...(epicWork === undefined ? {} : { epicWork }),
       ...(links.length === 0 ? {} : { links }),
     });
     if (decision.ok) {

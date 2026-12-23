@@ -34,7 +34,6 @@ import {
   pullFacts,
 } from "./github-facts.ts";
 import {
-  baseAt,
   createHoldLabelCache,
   issuePolicyRef,
   locateHoldLabels,
@@ -44,16 +43,14 @@ import {
 import {
   createPrioritiesCache,
   type KeepPriorities,
-  prioritiesRef,
 } from "./github-priorities-record.ts";
+import { readEpicChildFacts, readGithubEpicWork } from "./github-epic-work.ts";
 import { authorOf, readEarlierLine } from "./github-earlier-line.ts";
+import { listOpenIssues } from "./github-open-issues.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
 import { readRepositoryIcon } from "./github-repo-icon.ts";
 import {
-  failedListedPriority,
-  issuePriority,
   issuePriorityError,
-  listedIssue,
   priorityPolicyError,
   readIssuePriority,
 } from "./github-priority.ts";
@@ -65,7 +62,6 @@ import {
   COMMIT_QUERY,
   ISSUE_QUERY,
   ISSUES_QUERY,
-  OPEN_ISSUES_QUERY,
   OPEN_PULLS_QUERY,
   PULL_QUERY,
   PULL_COMPARISON_QUERY,
@@ -83,10 +79,10 @@ import {
 } from "./github-readiness.ts";
 import { createReviewPermissionCache } from "./github-review-permission.ts";
 import type {
+  GithubEpicChildren,
   GithubReader,
   GithubReaderOptions,
   GithubRepository,
-  ListedIssues,
   ManagedBase,
 } from "./github-reader-types.ts";
 import {
@@ -145,6 +141,28 @@ interface Sought {
   readonly value: string | number;
 }
 
+/** Use defaults only for a policy GitHub confirms does not exist. */
+function issuePolicyBlob(
+  enclosing: Json,
+  errors: ReturnType<typeof answerErrors>,
+) {
+  const path = ["repository", "priorityPolicy"];
+  const failures = errors.filter(priorityPolicyError);
+  if (failures.some((error) => !missing(error, path))) return undefined;
+  return failures.length ? null : enclosing.priorityPolicy;
+}
+
+function policyOf(
+  field: Sought["field"],
+  item: Json,
+  repository: Json,
+  errors: ReturnType<typeof answerErrors>,
+) {
+  if (field === "issue") return issuePolicyBlob(repository, errors);
+  const policyFile = object(object(item.baseRef)?.target)?.file;
+  return policyFile === null ? null : object(policyFile)?.object;
+}
+
 /** Where a pull's answer holds the policy file of its base commit. */
 const POLICY_FILE = ["repository", "pullRequest", "baseRef", "target", "file"];
 
@@ -173,7 +191,6 @@ function locate(
   if (found) {
     const repo = String(enclosing.nameWithOwner).toLowerCase();
     const item = withoutFailed(found, errors, path);
-    const policyFile = object(object(item.baseRef)?.target)?.file;
     return item[id] === value && errors.every((error) => below(error, path))
       ? ok({
           kind: "item",
@@ -185,7 +202,7 @@ function locate(
               ? readIssuePriority(enclosing, item, optional)
               : undefined,
           holdLabels: locateHoldLabels(enclosing, optional, field === "issue"),
-          policy: policyFile === null ? null : object(policyFile)?.object,
+          policy: policyOf(field, item, enclosing, optional),
         })
       : unread("invalid-reply");
   }
@@ -212,6 +229,7 @@ function comparison(pull: Json): string {
 /** One read in progress: its pages, and the repository it asks about. */
 interface Session {
   readonly forgeId: string;
+  readonly epicChildren: GithubEpicChildren;
   readonly repository: GithubRepository;
   readonly pages: ReturnType<typeof startRead>;
   readonly permissions: ReturnType<typeof createReviewPermissionCache>;
@@ -614,25 +632,40 @@ async function readIssue(
   );
   if (!located.ok) return located;
   if (located.value.kind === "absent") return ok(located.value);
-  const { item, priority, holdLabels } = located.value;
+  const { item, priority, holdLabels, policy } = located.value;
   const observedAtMs = session.pages.startedAtMs;
   if (holdLabels !== undefined)
     session.rememberHoldLabels(holdLabels, observedAtMs);
   const facts = issueFacts(item, factContext(session, located.value), priority);
-  return facts
-    ? ok({
-        ...facts,
-        ...(holdLabels !== undefined
-          ? {
-              repoHoldLabels: {
-                repositoryId: session.repository.repositoryId,
-                holdLabels,
-                observedAtMs,
-              },
-            }
-          : {}),
-      })
-    : unread("invalid-reply");
+  if (!facts) return unread("invalid-reply");
+  const epicWork = await readGithubEpicWork(
+    session.pages,
+    session.repository,
+    item,
+    policy,
+    (repositoryId, numbers) =>
+      repositoryId === session.repository.repositoryId
+        ? readEpicChildFacts(session.pages, session.repository, numbers)
+        : session.epicChildren(
+            repositoryId,
+            numbers,
+            session.pages.deadline.signal,
+            session.pages.deadline.remainingMs(),
+          ),
+  );
+  return ok({
+    ...facts,
+    ...(epicWork === undefined ? {} : { epicWork }),
+    ...(holdLabels !== undefined
+      ? {
+          repoHoldLabels: {
+            repositoryId: session.repository.repositoryId,
+            holdLabels,
+            observedAtMs,
+          },
+        }
+      : {}),
+  });
 }
 
 async function readCommit(
@@ -718,56 +751,6 @@ async function listItems(
     : unread("incomplete-read");
 }
 
-async function listOpenIssues(
-  { pages, repository, rememberHoldLabels, keepPriorities }: Session,
-  cursor: string | null,
-  onBase?: (base: ManagedBase) => void,
-): Promise<ReadOutcome<ListedIssues>> {
-  const answer = await pages.page({
-    operation: "JigOpenIssues",
-    query: OPEN_ISSUES_QUERY,
-    variables: {
-      ...address(repository),
-      cursor,
-      policy: issuePolicyRef(repository),
-      priorities: prioritiesRef(repository.baseBranch),
-      ref: `refs/heads/${repository.baseBranch ?? "HEAD"}`,
-    },
-  });
-  if (!answer.ok) return answer;
-  const enclosing = visibleRepository(answer.value, repository);
-  if (!enclosing) return unread("not-visible");
-  const errors = keepPriorities(enclosing, answerErrors(answer.value), pages);
-  const holdLabels = locateHoldLabels(enclosing, errors);
-  const observedAtMs = pages.startedAtMs;
-  const base = baseAt(enclosing, repository.baseBranch);
-  const withHolds =
-    holdLabels !== undefined
-      ? { holdLabels, holdLabelsObservedAtMs: observedAtMs }
-      : {};
-  if (holdLabels !== undefined) rememberHoldLabels(holdLabels, observedAtMs);
-  if (base.ok) onBase?.({ ...base.value, ...withHolds });
-  const nodes = nodesOf(enclosing.issues);
-  const next = nextCursor(enclosing.issues);
-  const failed = new Set(errors.map(failedListedPriority));
-  const rank = issuePriority(
-    errors.some(priorityPolicyError) ? null : enclosing.priorityPolicy,
-  );
-  const issues = nodes?.flatMap((node, index) =>
-    listedIssue(node, rank, failed.has(index)),
-  );
-  // A missing issue can look closed, but a missing priority leaves it visible.
-  return issues &&
-    issues.length === nodes?.length &&
-    next !== undefined &&
-    errors.every(
-      (error) =>
-        priorityPolicyError(error) || failedListedPriority(error) !== undefined,
-    )
-    ? ok({ issues, next, ...withHolds })
-    : unread("incomplete-read");
-}
-
 export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const { forgeId, repositories, governed } = options;
   const issues = trackerPartition(forgeId);
@@ -847,6 +830,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       isTakenOver(repository.repositoryId, number),
     comparisons,
     permissions,
+    epicChildren: options.readEpicChildFacts ?? scopedEpicChildren,
   });
 
   const lastBase = new Map<string, ManagedBase>();
@@ -857,7 +841,32 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   };
   const priorities = createPrioritiesCache();
 
+  const scopedEpicChildren: GithubEpicChildren = async (
+    repositoryId,
+    numbers,
+    signal,
+    timeoutMs,
+  ) => {
+    const repository = byId.get(repositoryId);
+    if (!repository) return undefined;
+    const pages = startRead(
+      {
+        ...options,
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        backgroundBudgetKey: options.budgetFor?.(
+          repository.repositoryId,
+          false,
+        ),
+        priority: false,
+      },
+      subject(repository),
+      signal,
+    );
+    return await readEpicChildFacts(pages, repository, numbers);
+  };
+
   return {
+    readEpicChildFacts: scopedEpicChildren,
     async followupThreads(repositoryId, number, mergeSha, signal) {
       const repository = byId.get(repositoryId);
       if (!repository) return undefined;

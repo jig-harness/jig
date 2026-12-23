@@ -13,6 +13,7 @@ import { type Outcome, failed, ok } from "../core/outcome.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import {
   type CoverageGapReason,
+  type EpicWorkEvidence,
   type InventoryScope,
   type LinkAssertion,
   type SourceCoverage,
@@ -130,6 +131,7 @@ export type TargetAnswer =
       readonly links: readonly LinkAssertion[];
       readonly pullReadiness?: TrustedReadCommit["pullReadiness"];
       readonly reviewThreads?: TrustedReadCommit["reviewThreads"];
+      readonly epicWork?: EpicWorkEvidence;
       readonly repoHoldLabels?: {
         readonly repositoryId: string;
         readonly holdLabels: readonly string[] | null;
@@ -221,7 +223,10 @@ export function startRead(
   subject: SourceSubject,
   signal: AbortSignal | undefined,
   origin?: ReadOrigin,
-): PageReader & { readonly lastSentAtMs: number | null } {
+): PageReader & {
+  readonly lastSentAtMs: number | null;
+  readonly deadline: Deadline;
+} {
   const { clock } = source.governed;
   const deadline = startDeadline(clock, {
     allowancesMs: [source.timeoutMs ?? READ_TIMEOUT_MS],
@@ -323,6 +328,7 @@ export function startRead(
 
   return {
     startedAtMs: origin?.startedAtMs ?? clock.wallMs(),
+    deadline,
     get lastSentAtMs() {
       return lastSentAtMs;
     },

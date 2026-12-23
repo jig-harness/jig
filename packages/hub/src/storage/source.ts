@@ -1,3 +1,4 @@
+import { epicWorkDelivery } from "./source-epic-work.ts";
 import { addInvalidation } from "./source-fence.ts";
 import {
   type CiObservation,
@@ -917,9 +918,11 @@ export function sourceOperations<Result>(
         });
         if (input.baseMove)
           invalidateBase(tx, partition, input.baseMove, input.receivedAtMs);
-        if (!input.baseOnly)
+        if (!input.baseOnly) {
+          epicWorkDelivery(tx, { partition, target });
           for (const due of [target, ...retireJudgments(tx, partition, target)])
             addInvalidation(tx, partition, due, delta);
+        }
         return changed;
       });
     },

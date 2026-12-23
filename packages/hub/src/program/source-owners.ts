@@ -110,6 +110,13 @@ export function byOwner(
         mergeSha,
         signal,
       ),
+    readEpicChildFacts: (repositoryId, numbers, signal, timeoutMs) =>
+      ofRepository(repositoryId).readEpicChildFacts(
+        repositoryId,
+        numbers,
+        signal,
+        timeoutMs,
+      ),
     readPulls: (repositoryId, targets, signal) =>
       ofRepository(repositoryId).readPulls(repositoryId, targets, signal),
     readMergeability: (requests, signal, onInvalid) => {

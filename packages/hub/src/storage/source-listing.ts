@@ -14,7 +14,7 @@ import {
 } from "./connection.ts";
 import { issueItem } from "./source-facts.ts";
 import { sourceItemOperations } from "./source-items.ts";
-import type { CapturedTarget } from "./source-model.ts";
+import type { CapturedTarget, SourceItemView } from "./source-model.ts";
 import { latestGap, latestWatermark } from "./source-reads.ts";
 import { checkSourcePartition } from "./source.ts";
 
@@ -26,6 +26,8 @@ export interface ListedIssue {
   readonly labels: readonly string[] | null;
   readonly priority?: number | null;
   readonly state?: string;
+  /** An open GitHub epic's lightweight child counts, carried by the listing. */
+  readonly epicSummary?: string;
   /** A closed issue discovered by the change poll only matters if we knew it. */
   readonly closed?: boolean;
 }
@@ -57,6 +59,30 @@ function confirmedUpdate(db: Queries, p: string, target: string) {
   return row?.at == null
     ? undefined
     : storedInteger(row.at, "source update time");
+}
+
+function listedStateChanged(
+  item: SourceItemView,
+  {
+    state,
+    closed,
+    epicSummary,
+  }: Pick<ListedIssue, "state" | "closed" | "epicSummary">,
+): boolean {
+  if (state !== undefined && state !== item.state) return true;
+  if (
+    epicSummary !== undefined &&
+    epicSummary !== item.epicWorkSummary &&
+    (item.epicWorkSummary !== undefined || epicSummary !== "0:0")
+  )
+    return true;
+  return (
+    !closed &&
+    (item.state === "closed" ||
+      item.closedAtMs !== null ||
+      item.workflow === "done" ||
+      item.workflow === "cancelled")
+  );
 }
 
 export function sourceListingOperations(db: Queries) {
@@ -102,21 +128,11 @@ export function sourceListingOperations(db: Queries) {
       );
       const since = safeInteger(listing.since, "listing start");
       /** State and labels can change within the same source timestamp. */
-      const changedFacts = (
-        target: string,
-        { labels, priority, state, closed }: ListedIssue,
-      ): boolean => {
+      const changedFacts = (target: string, issue: ListedIssue): boolean => {
+        const { labels, priority } = issue;
         const item = items.sourceItem(p, target);
         if (!item || item.evidenceRevision > since) return false;
-        if (state !== undefined && state !== item.state) return true;
-        if (
-          !closed &&
-          (item.state === "closed" ||
-            item.closedAtMs !== null ||
-            item.workflow === "done" ||
-            item.workflow === "cancelled")
-        )
-          return true;
+        if (listedStateChanged(item, issue)) return true;
         if (
           listing.expectedRepositoryId !== undefined &&
           (item.repositoryId !== listing.expectedRepositoryId ||

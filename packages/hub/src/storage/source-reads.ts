@@ -34,8 +34,9 @@ import {
   type Provenance,
   recordProvenance,
 } from "./source-events.ts";
+import { epicWorkChildRead, keepEpicWork } from "./source-epic-work.ts";
 import { CHECKS_FAMILY, reportedFamilies } from "./source-facts.ts";
-import { pageLimit } from "./source-items.ts";
+import { pageLimit, sourceItemOperations } from "./source-items.ts";
 import { isLinkRelation, replaceAssertions } from "./source-links.ts";
 import {
   type CapturedTarget,
@@ -352,6 +353,9 @@ function commitRead(
 ) {
   const { captured, coverage, reads, links = [], sourceUpdatedAtMs } = input;
   const { partition, target, watermark } = captured;
+  epicWorkChildRead(tx, input, () =>
+    sourceItemOperations(tx).sourceItem(partition, target),
+  );
   const sourceRevision = allocateRevision(tx, input, entities);
   const answers = keepAnswers(tx, input, sourceRevision);
   const { kind, observedAtMs, factFamilies, delta } = confirmationOf(
@@ -392,6 +396,7 @@ function commitRead(
     },
     links,
   );
+  keepEpicWork(tx, input);
   recordPullReadiness(tx, input, now);
   foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);

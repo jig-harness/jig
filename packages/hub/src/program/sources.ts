@@ -659,7 +659,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       if (untilMs <= nowMs()) relabelled.delete(key);
     relabelled.set(keyOf(target), nowMs() + HOUR_MS);
   }
-  const githubReader =
+  const githubReader: GithubReader | undefined =
     github &&
     byOwner(
       new Map(
@@ -685,6 +685,13 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
               relabelled: (target) =>
                 (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
               onHubMark: noteHub,
+              readEpicChildFacts: (repositoryId, numbers, signal, timeoutMs) =>
+                githubReader?.readEpicChildFacts(
+                  repositoryId,
+                  numbers,
+                  signal,
+                  timeoutMs,
+                ) ?? Promise.resolve(undefined),
             }),
           ];
         }),

@@ -472,6 +472,26 @@ closure invariant consistently for epics:
 - Ordinary non-epic parents (`parentIsEpic === false`) keep their existing
   `set_status` behavior unchanged.
 
+### Read-only completion in the Hub
+
+Work details shows **Epic work is complete** for an open GitHub epic once the
+Hub has read at least one child and every child is closed or can be handed off
+under the repository's tracker policy. The policy supplies the epic label or
+native type, the extractable-tail labels, and the distinct operator-check
+state when GitHub workflow states are labels. A viewer needs access to every
+child's repository to see this statement.
+
+The governed issue read verifies each page and checks the children's state
+through their own repositories' readers. A missing child, a moved parent,
+a truncated page walk or a spent budget leaves completion unconfirmed. The
+Hub compares child counts on its existing open-issue listing and refreshes the
+census after a change to the epic or a child. Unchanged listings reuse the
+stored reading. Child deliveries withdraw the previous completion immediately,
+including when a census is in flight.
+
+Acceptance scheduling, re-review requests and Inbox verdicts wait on owner
+duties. Pickup eligibility for epics is tracked separately.
+
 ### Dispatcher trigger for finished-but-open and tail-only epics
 
 #### Full visibility across open, active, and parked epics
