@@ -51,44 +51,68 @@ test("pages grow back to full size after a stall", () => {
   expect(page.size).toBe(1);
   pageAnswered(page, 250);
   expect(page.size).toBe(2);
-  // Three rows missed the deadline, so asking for more waits for fast pages.
-  for (const expected of [2, 2, 2, 4, 8, 16, 32, 64, 128, 200]) {
+  // Each fast page doubles straight back to full size; a stall leaves cap alone.
+  for (const expected of [4, 8, 16, 32, 64, 128, 200]) {
     pageAnswered(page, 10);
     expect(page.size).toBe(expected);
   }
   // A slow page leaves the size alone rather than swinging back up at once.
+  pageAnswered(page, 4_000);
+  expect(page.size).toBe(200);
   pageSmaller(page, late);
   expect(page.size).toBe(100);
   pageAnswered(page, 4_000);
   expect(page.size).toBe(100);
 });
 
-test("a size that always misses its deadline is tried again ever less often", () => {
+test("a grown size that misses its deadline lowers the cap instead of swinging", () => {
   const page = load();
   const late = new DOMException("late", "TimeoutError");
-  const missedAt: number[] = [];
-  // 100 rows answer at once, and 200 never answer in time.
+  // Timeout at 200, fast at 100, back to 200, timeout: next growth stops below 200.
+  expect(pageFailure(late, page, "page-two")).toBe("smaller");
+  pageSmaller(page, late);
+  expect(page.size).toBe(100);
+  pageAnswered(page, 500);
+  expect(page.size).toBe(200);
+  expect(pageFailure(late, page, "page-two")).toBe("smaller");
+  pageSmaller(page, late);
+  expect(page.size).toBe(100);
+  pageAnswered(page, 500);
+  expect(page.size).toBe(150);
+  expect(page.size).toBeLessThan(200);
+});
+
+test("a load converges below a size that always misses its deadline", () => {
+  const page = load();
+  const late = new DOMException("late", "TimeoutError");
+  const missedSizes: number[] = [];
+  // 100 rows answer quickly, and anything larger always misses the deadline.
   for (let answered = 0; answered < 100; ) {
     if (page.size > 100) {
-      missedAt.push(answered);
+      missedSizes.push(page.size);
       expect(pageFailure(late, page, "page-two")).toBe("smaller");
       pageSmaller(page, late);
       continue;
     }
-    expect(page.size).toBe(100);
     pageAnswered(page, 500);
     answered += 1;
   }
-  expect(missedAt).toEqual([0, 4, 12, 28, 60]);
+  expect(missedSizes).toEqual([200, 200, 150, 113]);
+  expect(page.size).toBe(85);
 });
 
-test("only pages well within the deadline count towards a slow size", () => {
+test("answering at a grown size clears the growth guard before a later stall", () => {
   const page = load();
-  pageSmaller(page, new DOMException("late", "TimeoutError"));
-  for (let i = 0; i < 3; i += 1) pageAnswered(page, 10);
-  pageAnswered(page, 4_000);
+  const late = new DOMException("late", "TimeoutError");
+  pageSmaller(page, late);
   expect(page.size).toBe(100);
-  pageAnswered(page, 10);
+  pageAnswered(page, 500);
+  expect(page.size).toBe(200);
+  // 200 answered (even slowly), so a later timeout starts a fresh shrink without lowering cap.
+  pageAnswered(page, 4_000);
+  pageSmaller(page, late);
+  expect(page.size).toBe(100);
+  pageAnswered(page, 500);
   expect(page.size).toBe(200);
 });
 
@@ -185,7 +209,7 @@ test("a stalled load grows its pages back to full size after the link recovers",
         }
         elapsed += 10;
         pages += 1;
-        const done = pages > 1 && limit === 200;
+        const done = (pages > 1 && limit === 200) || pages > 40;
         return respond(message, "viewer.snapshot", {
           ...snapshot,
           rows: [{ ...checking, workId: `w${pages}` }],
@@ -208,8 +232,7 @@ test("a stalled load grows its pages back to full size after the link recovers",
     expect(state.view?.rows.size).toBe(pages);
     expect(stalls).toBe(7);
     expect(asked).toEqual([
-      200, 200, 100, 50, 25, 12, 6, 3, 1, 2, 2, 2, 2, 4, 8, 16, 32, 64, 128,
-      200,
+      200, 200, 100, 50, 25, 12, 6, 3, 1, 2, 4, 8, 16, 32, 64, 128, 200,
     ]);
   } finally {
     viewer.dispose();
