@@ -14,13 +14,11 @@
  * tells the blocks several links share from the blocks that pruning would
  * free: those whose every link lies inside a path to prune.
  */
-import { randomUUID } from "node:crypto";
 import {
   type BigIntStats,
   lstatSync,
   readdirSync,
   realpathSync,
-  renameSync,
   rmSync,
 } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
@@ -189,9 +187,9 @@ function inside(root: string, path: string): boolean {
  * Remove one target from inside its parent, pinned as this process's working
  * directory: each directory above the target is entered only after `lstat`
  * shows a real directory, and the directory entered must be that same
- * inode, inside the worktree's real path. The target is then renamed to a
- * private name within the pinned parent and removed from there, so swapping
- * a directory above it for a link, during the removal, cannot redirect it.
+ * inode, inside the worktree's real path. The target is then removed by its
+ * name relative to the pinned parent, so swapping a directory above it for a
+ * link, during the removal, cannot redirect it.
  * Synchronous throughout, so no other work of this process runs while the
  * working directory is moved.
  */
@@ -221,9 +219,10 @@ export function removePinned(
       return { skipped: "its parent is outside the worktree" };
     if (lstatSync(name, { throwIfNoEntry: false }) === undefined)
       return { skipped: "gone before removal" };
-    const quarantine = `.jig-gc-prune-${randomUUID()}`;
-    renameSync(name, quarantine);
-    rmSync(quarantine, { recursive: true });
+    // Relative to the pinned parent; a link is removed, never followed. A
+    // removal cut short leaves the rest of an ignored, rebuildable path in
+    // place under its own name, for a later run.
+    rmSync(name, { recursive: true });
     return { removed: true };
   } finally {
     process.chdir(home);

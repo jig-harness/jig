@@ -111,14 +111,14 @@ terminals, run the report again to see which processes still hold the tree.
 
 Use `gc.inactive_worktree_roots` for directories whose opener has been retired
 or otherwise cannot start new sessions there. Each entry must name a physical
-directory also listed in `gc.worktree_roots`. The base branch and the confirmed
-machine installation must both name the root before collection can act.
-The drive refuses to create a checkout inside any inactive root, and to drive
-a checkout it finds there (the tree holding the pull request's branch, the
-tree its record names, or the session's own tree), since the collector may
+directory also listed in `gc.worktree_roots`. The base branch and the
+confirmed machine installation must both name the root before collection can
+act. The drive refuses to create a checkout inside any inactive root, and to
+drive a checkout it finds there (the tree holding the pull request's branch,
+the tree its record names, or the session's own tree), since the collector may
 remove it without the drive's admission. Keep an active destination first in
-`gc.worktree_roots` if the drive should create worktrees for this repository. With no opt-in, eligible worktrees from
-unsupported managers are report-only.
+`gc.worktree_roots` if the drive should create worktrees for this repository.
+With no opt-in, eligible worktrees from unsupported managers are report-only.
 
 Before reactivating a root, pause scheduled collections and prevent manual
 collections. Remove the opt-in from the base branch and the machine's bounds,
@@ -155,26 +155,26 @@ such as the drive's mailbox and the intent chain, live there. Nothing a
 verified file, a drive handoff, a tracked link and every path no rule
 accounts for stay.
 
-Only a worktree whose proof is a `finding`, or eligible but report-only,
-is pruned; a live or unverified checkout keeps everything. The worktree must
-also have no uncommitted or index-hidden changes and no Git operation, and
-must have been idle for the pruning guard: the machine's `gc.prune_idle_days`
-(7 to 365; 0 turns pruning off), or the `worktrees` idle guard when unset. A
-report run names the paths a collecting run would prune under
+Only a worktree whose proof is a `finding`, or eligible but report-only, is
+pruned; a live or unverified checkout keeps everything. The worktree must also
+have no uncommitted or index-hidden changes and no Git operation, and must
+have been idle for the pruning guard: the machine's `gc.prune_idle_days` (7 to
+365; 0 turns pruning off), or the `worktrees` idle guard when unset. A report
+run names the paths a collecting run would prune under
 `details.prune.targets`, each with its rule, or the reason they stay under
 `details.prune.protected`; it deletes nothing. A collecting run checks again
 under the `worktrees` lock: the same commit and branch, still idle and
 unchanged, each path still listed as ignored and proved rebuildable by the
-same rule, and no process holding the tree. The receipt records that pruning started before anything is
-removed. Each path is then removed from inside its parent directory, which
-the collector enters one real directory at a time, checking each is the
-directory it inspected and lies inside the worktree. The path is renamed to a
-private name there and removed without following links, so replacing a
-directory above it with a link cannot redirect the removal; a path below a
-link or outside the worktree is skipped. One
-run spends at most 20 minutes checking kept worktrees for pruning; the rest
-wait for the next run, which finds nothing left to prune in the worktrees
-already pruned. The
+same rule, and no process holding the tree. The receipt records that pruning
+started before anything is removed. Each path is then removed by name from
+inside its parent directory, which the collector enters one real directory at
+a time, checking each is the directory it inspected and lies inside the
+worktree. The removal follows no link, and replacing a directory above the
+path with a link cannot redirect it; a path below a link or outside the
+worktree is skipped. A removal cut short leaves the rest of the path in place,
+still ignored and rebuildable, for a later run. One run spends at most 20
+minutes checking kept worktrees for pruning; the rest wait for the next run,
+which finds nothing left to prune in the worktrees already pruned. The
 receipt's `details.pruned` lists what it removed and what it skipped.
 
 Pruning cannot exclude writers either, so a process that starts in the
@@ -184,8 +184,8 @@ prove rebuildable, so what such a write loses can be rebuilt as well.
 **Space kept worktrees hold.** The receipt measures each kept worktree's
 allocated blocks (`details.space`: its allocated bytes, and those under the
 paths it would prune) and records totals across the run on the kind's entry
-(`space`): the kept worktrees measured, their allocated bytes with each hard-
-linked file counted once, the bytes of files with more than one link
+(`space`): the kept worktrees measured, their allocated bytes with each
+hard-linked file counted once, the bytes of files with more than one link
 (`sharedBytes`), and the bytes pruning would free (`reclaimableBytes`). A file
 counts as freed only when every one of its links is inside a path to prune, so
 a package store or another worktree sharing its blocks keeps it out of the
