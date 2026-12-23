@@ -8,8 +8,9 @@ import { isAbsolute, relative, sep } from "node:path";
 
 /**
  * The preload's scoped handoff and mailbox defaults sit under the per-process
- * temp scope; they are not a live drive's values, so this keeps them for the
- * many probes that spawn drive-pr scripts without naming either directory.
+ * temp scope; they are not a live drive's values, so this keeps them for
+ * probes outside `useDrivePrSuite()`, whose own per-file directories replace
+ * them.
  * `DRIVE_PR_STATE_DIR` stays scrubbed: this suite pins `$HOME` to its scratch
  * home, so its default state root is already scratch, and presenting an
  * override without the database identity token would fail the mutation fence

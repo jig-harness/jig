@@ -3,4 +3,4 @@
 # The spawn observer runs first so every launch any other preload makes is
 # observed.
 [test]
-preload = ["../../../lib/test-reap-children-bun-preload.ts", "../../../lib/test-tmpdir-bun-preload.ts", "../../../lib/test-jig-config-preload.ts", "../../../lib/test-env-preload.ts", "../../../lib/test-drive-pr-env-bun-preload.ts", "../../packages/harness/resolve-review-comments/preload.ts"]
+preload = ["../../../lib/test-reap-children-bun-preload.ts", "../../../lib/test-tmpdir-bun-preload.ts", "../../../lib/test-jig-config-preload.ts", "../../../lib/test-env-preload.ts", "../../packages/harness/resolve-review-comments/preload.ts"]

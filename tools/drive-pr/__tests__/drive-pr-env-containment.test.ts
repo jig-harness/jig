@@ -8,22 +8,22 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { appendDirective } from "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox.ts";
+import { scopedDrivePrDirs } from "../../../lib/test-env.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import {
   SCRIPTS,
   gitCleanEnv,
   makeScratchRepo,
+  tmpRoot,
   useDrivePrSuite,
 } from "./drive-pr-harness.ts";
+import { PASS_LOUD, runDrive } from "./drive-loop-harness.ts";
+import { scopedStateDir } from "./scoped-state-dir.ts";
+import { readState } from "./state-rows.ts";
 
 useDrivePrSuite();
-
-const SCOPED = [
-  ["DRIVE_PR_STATE_DIR", "drive-pr-state"],
-  ["DRIVE_PR_HANDOFF_DIR", "drive-pr-handoff"],
-  ["DRIVE_PR_MAILBOX_DIR", "drive-pr-mailbox"],
-] as const;
 
 function contained(scope: string, value: string): boolean {
   const rel = relative(scope, value);
@@ -53,12 +53,12 @@ describe("drive-pr test environment containment", () => {
   it("the test preload scopes state, handoff and mailbox under the temp scope", () => {
     const scope = process.env.JIG_TEST_TMPDIR;
     expect(scope).toBeString();
-    for (const [name, dir] of SCOPED) {
-      const value = process.env[name];
-      expect(value).toBeString();
-      expect(isAbsolute(value as string)).toBe(true);
-      expect(contained(scope as string, value as string)).toBe(true);
-      expect(value).toBe(join(scope as string, dir));
+    for (const [name, dir] of Object.entries(
+      scopedDrivePrDirs(scope as string),
+    )) {
+      expect(process.env[name]).toBe(dir);
+      expect(isAbsolute(dir)).toBe(true);
+      expect(contained(scope as string, dir)).toBe(true);
     }
   });
 
@@ -73,6 +73,9 @@ describe("drive-pr test environment containment", () => {
       DRIVE_PR_SESSION: String(process.pid),
       DRIVE_PR_SESSION_STARTED: "",
     };
+    expect(env.DRIVE_PR_STATE_DIR).toBeString();
+    const stateDir = scopedStateDir(env.DRIVE_PR_STATE_DIR as string, repo.dir);
+    expect(readState(stateDir, pr)).toBeNull();
     const state = run(
       "drive-state.ts",
       ["phase", pr, "--set", "triage"],
@@ -80,8 +83,11 @@ describe("drive-pr test environment containment", () => {
       env,
     );
     expectSpawnExit(state, 0);
-    // Before the preload this probe wrote `pr-drive-<pr>.md` into the
-    // checkout's `.context/` and the database into the real home.
+    // The scope is shared by the whole test process, so this run's own row
+    // is the evidence, not the directory.
+    expect(readState(stateDir, pr)).toMatchObject({ phase: "triage" });
+    // The handoff stays out of the checkout's `.context/`, and the database
+    // out of the home.
     expect(existsSync(join(repo.dir, ".context", `pr-drive-${pr}.md`))).toBe(
       false,
     );
@@ -92,8 +98,6 @@ describe("drive-pr test environment containment", () => {
     expect(
       existsSync(join(env.DRIVE_PR_HANDOFF_DIR as string, `pr-drive-${pr}.md`)),
     ).toBe(true);
-    expect(env.DRIVE_PR_STATE_DIR).toBeString();
-    expect(existsSync(env.DRIVE_PR_STATE_DIR as string)).toBe(true);
   });
 
   it("a default mailbox send writes under the temp scope, not the checkout", () => {
@@ -152,17 +156,28 @@ describe("drive-pr test environment containment", () => {
     expect(existsSync(join(repo.dir, ".context"))).toBe(false);
   });
 
-  it("gitCleanEnv carries the preloaded handoff and mailbox scope only", () => {
-    const scope = process.env.JIG_TEST_TMPDIR;
-    expect(scope).toBeString();
+  it("gitCleanEnv scopes handoff and mailbox to the test file and drops the rest", () => {
     const env = gitCleanEnv();
-    expect(env.DRIVE_PR_HANDOFF_DIR).toBe(
-      join(scope as string, "drive-pr-handoff"),
-    );
-    expect(env.DRIVE_PR_MAILBOX_DIR).toBe(
-      join(scope as string, "drive-pr-mailbox"),
-    );
+    expect(env.DRIVE_PR_HANDOFF_DIR).toBe(join(tmpRoot, "handoff"));
+    expect(env.DRIVE_PR_MAILBOX_DIR).toBe(join(tmpRoot, "mailbox"));
     expect(env.DRIVE_PR_STATE_DIR).toBeUndefined();
     expect(env.DRIVE_PR_SESSION).toBeUndefined();
   });
+
+  it("a fixture drive does not read a directive left for the same pull request", async () => {
+    await appendDirective(
+      gitCleanEnv().DRIVE_PR_MAILBOX_DIR as string,
+      "999",
+      "test",
+      "stop",
+    );
+    const r = await runDrive({ threads: [{ id: "PRRT_a", bot: true }] }, [
+      "--no-head-sync",
+      "--max-rounds",
+      "1",
+      "--",
+      ...PASS_LOUD,
+    ]);
+    expect(r.stderr).toContain("RAN_THE_PASS");
+  }, 60_000);
 });

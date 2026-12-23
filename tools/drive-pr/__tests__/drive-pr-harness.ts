@@ -624,6 +624,11 @@ export function useDrivePrSuite(): void {
       process.env[key] = emptyDir;
       suiteChildEnv[key] = emptyDir;
     }
+    // One handoff and mailbox directory per test file: probes in different
+    // files drive the same PR 999, so the preload's process-wide directories
+    // would let one file's directives and handoffs reach another's.
+    suiteChildEnv.DRIVE_PR_HANDOFF_DIR = join(tmpRoot, "handoff");
+    suiteChildEnv.DRIVE_PR_MAILBOX_DIR = join(tmpRoot, "mailbox");
     suiteHome = mkdtempSync(join(tmpdir(), "drive-pr-test-home-"));
     scratchCleanValue = null;
     scratchOtherValue = null;

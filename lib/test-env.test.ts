@@ -159,27 +159,22 @@ function passProbe(scratch: string) {
     process.platform === "win32" ? `${command}.exe` : command,
   );
   writeFileSync(shim, "", { mode: 0o755 });
-  // The drive-pr test preload scopes these three variables under the temp
-  // scope; every other carried pass key must be gone.
-  const scoped = JSON.stringify({
-    DRIVE_PR_STATE_DIR: "drive-pr-state",
-    DRIVE_PR_HANDOFF_DIR: "drive-pr-handoff",
-    DRIVE_PR_MAILBOX_DIR: "drive-pr-mailbox",
-  });
+  // The preload scopes the drive-pr directories under the temp scope; every
+  // other carried pass key must be gone.
+  const scopedDirs = `
+import { scopedDrivePrDirs } from ${JSON.stringify(join(import.meta.dir, "test-env.ts"))};
+const names = ${JSON.stringify(CARRIED_PASS_KEYS)};
+const scope = process.env.JIG_TEST_TMPDIR;
+const scoped = scope ? scopedDrivePrDirs(scope) : {};
+const leaked = () => Object.keys(process.env).filter((key) =>
+  names.includes(key.toUpperCase()) && !(key in scoped && process.env[key] === scoped[key]));
+`;
   const childProbe = join(scratch, "pass-env-child.ts");
   writeFileSync(
     childProbe,
-    `import { join } from "node:path";
-const names = ${JSON.stringify(CARRIED_PASS_KEYS)};
-const scoped = ${scoped};
-const scope = process.env.JIG_TEST_TMPDIR;
-const allowed = (key) => {
-  const dir = scoped[key];
-  return scope !== undefined && dir !== undefined && process.env[key] === join(scope, dir);
-};
-const executable = Bun.which(${JSON.stringify(command)});
+    `${scopedDirs}const executable = Bun.which(${JSON.stringify(command)});
 console.log(JSON.stringify({
-  leaked: Object.keys(process.env).filter((key) => names.includes(key.toUpperCase()) && !allowed(key)),
+  leaked: leaked(),
   executable,
 }));
 `,
@@ -189,18 +184,12 @@ console.log(JSON.stringify({
     fixture,
     `
       import { expect, test } from "bun:test";
-      import { join } from "node:path";
       import { expectSpawnExit } from ${JSON.stringify(join(import.meta.dir, "test-helpers/expect-spawn-exit.ts"))};
-      const names = ${JSON.stringify(CARRIED_PASS_KEYS)};
-      const scoped = ${scoped};
-      const scope = process.env.JIG_TEST_TMPDIR;
-      const allowed = (key) => {
-        const dir = scoped[key];
-        return scope !== undefined && dir !== undefined && process.env[key] === join(scope, dir);
-      };
-      const leaked = () => Object.keys(process.env).filter((key) => names.includes(key.toUpperCase()) && !allowed(key));
+      ${scopedDirs}
       test("pass variables are gone and the command still resolves to the shim", () => {
         expect(leaked()).toEqual([]);
+        expect(scope).toBeString();
+        expect(process.env).toMatchObject(scoped);
         const result = Bun.spawnSync(
           [process.execPath, ${JSON.stringify(childProbe)}],
           process.env.PROBE_EXPLICIT_ENV === "1" ? { env: { ...process.env } } : {});
