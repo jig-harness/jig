@@ -280,6 +280,9 @@ const payloadFields = <const V extends readonly number[]>(
     // Published unrestricted on v1, as the stable ledger accepted unknown keys
     // before these fields existed; the reader checks them (`ledger-churn.ts`, `ledger-round-evidence.ts`).
     roundPaths: s.optional(s.unknown()),
+    // Entries older than the 12-round window travel separately so existing
+    // readers enforcing that bound still read `roundPaths` cleanly.
+    olderRoundPaths: s.optional(s.unknown()),
     churnAckRound: s.optional(s.unknown()),
     // The per-round telemetry, unrestricted for the same reason; the reader
     // leaves a malformed one out (`ledger-rounds.ts`).

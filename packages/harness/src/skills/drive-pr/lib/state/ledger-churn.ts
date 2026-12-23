@@ -5,7 +5,12 @@
  * oldest-first without dropping `churnAckRound`, and how a takeover restores
  * both onto a clone's state.
  */
-import { isUsableRoundPaths, type RoundPaths } from "./round-paths.ts";
+import {
+  isUsableRoundPaths,
+  pruneRoundPaths,
+  ROUND_PATHS_WINDOW,
+  type RoundPaths,
+} from "./round-paths.ts";
 import {
   OLDER_ROUND_EVIDENCE_CUT,
   ROUND_EVIDENCE_CUT,
@@ -27,6 +32,18 @@ function isRoundEvidenceCut(c: string): boolean {
   return c === ROUND_EVIDENCE_CUT || c === OLDER_ROUND_EVIDENCE_CUT;
 }
 
+/** Split stored round-path history so `roundPaths` stays within `ROUND_PATHS_WINDOW`. */
+function splitRoundPaths(paths: readonly RoundPaths[]): {
+  roundPaths: RoundPaths[];
+  olderRoundPaths?: RoundPaths[];
+} {
+  const older = paths.slice(0, -ROUND_PATHS_WINDOW);
+  return {
+    roundPaths: paths.slice(-ROUND_PATHS_WINDOW),
+    ...(older.length === 0 ? {} : { olderRoundPaths: older }),
+  };
+}
+
 /** The brake's bounded evidence and acknowledgment as the ledger carries them. */
 export function ledgerChurnFields(s: {
   roundPaths: readonly RoundPaths[];
@@ -34,17 +51,16 @@ export function ledgerChurnFields(s: {
   roundEvidence?: readonly LedgerRoundObservation[];
 }): {
   roundPaths?: RoundPaths[];
+  olderRoundPaths?: RoundPaths[];
   churnAckRound?: number;
   roundEvidence?: LedgerRoundObservation[];
 } {
-  // Carry the whole stored history: the state already pruned it with
-  // `lastEscalatedRound` (`pruneRoundPaths`), preserving older entries that
-  // still arm the separate structural escalation. Slicing to the churn
-  // window here would drop them from a clone that seeds from the ledger.
-  // An empty array stays present, distinct from a legacy ledger that never
-  // carried the field.
+  // Keep `roundPaths` within `ROUND_PATHS_WINDOW` so existing readers accept
+  // the record, and carry older unacknowledged entries (which still arm
+  // structural escalation) in `olderRoundPaths`. An empty `roundPaths` array
+  // stays present, distinct from a legacy ledger that never carried the field.
   return {
-    roundPaths: [...s.roundPaths],
+    ...splitRoundPaths(s.roundPaths),
     ...(s.churnAckRound === undefined
       ? {}
       : { churnAckRound: s.churnAckRound }),
@@ -65,10 +81,26 @@ export function isOptionalLedgerRoundPaths(
     Number.isInteger(round) &&
     round >= 0 &&
     Array.isArray(value) &&
-    // No length cut here: entries outside the churn window may still arm
-    // structural escalation, so validate the same ascending, bounded shape
-    // with no escalation acknowledgment known to the ledger.
+    value.length <= ROUND_PATHS_WINDOW &&
     isUsableRoundPaths(value, round, 0)
+  );
+}
+
+/** Whether a ledger's optional `olderRoundPaths` holds valid entries strictly older than a full `roundPaths` window. */
+export function isOptionalOlderRoundPaths(
+  value: unknown,
+  roundPaths: unknown,
+  round: unknown,
+): boolean {
+  if (value === undefined) return true;
+  return (
+    typeof round === "number" &&
+    Number.isInteger(round) &&
+    round >= 0 &&
+    Array.isArray(value) &&
+    Array.isArray(roundPaths) &&
+    (value.length === 0 || roundPaths.length === ROUND_PATHS_WINDOW) &&
+    isUsableRoundPaths([...value, ...roundPaths], round, 0)
   );
 }
 
@@ -93,23 +125,32 @@ export function isOptionalChurnAckRound(
  * `churnAckRound` intact so an answered park is never forgotten under size pressure.
  */
 export function cutRoundPathsToFit<
-  L extends { roundPaths?: RoundPaths[]; cut: string[] },
+  L extends {
+    roundPaths?: RoundPaths[];
+    olderRoundPaths?: RoundPaths[];
+    cut: string[];
+  },
 >(
   ledger: L,
   limit: number,
   measure: (candidate: L) => { body: string; bytes: number },
 ): { ledger: L; body: string } | { ledger: L } {
-  const paths = ledger.roundPaths ?? [];
+  const paths = [
+    ...(ledger.olderRoundPaths ?? []),
+    ...(ledger.roundPaths ?? []),
+  ];
   const cutBefore = ledger.cut.filter(
     (c) => c !== ROUND_PATHS_CUT && c !== OLDER_ROUND_PATHS_CUT,
   );
   let current = ledger;
   for (let keep = paths.length - 1; keep >= 0; keep--) {
+    const { olderRoundPaths: _older, ...rest } = ledger;
+    const split = splitRoundPaths(paths.slice(paths.length - keep));
     current = {
-      ...ledger,
-      roundPaths: paths.slice(paths.length - keep),
+      ...rest,
+      ...split,
       cut: [...cutBefore, keep === 0 ? ROUND_PATHS_CUT : OLDER_ROUND_PATHS_CUT],
-    };
+    } as L;
     const measured = measure(current);
     if (measured.bytes <= limit)
       return { ledger: current, body: measured.body };
@@ -151,11 +192,12 @@ function seededEvidenceLost(opts: {
  */
 function seededRoundPaths(
   local: RoundPaths[],
-  ledger: { roundPaths?: RoundPaths[] },
+  ledger: { roundPaths?: RoundPaths[]; olderRoundPaths?: RoundPaths[] },
   rewound: boolean,
   hasLedgerPaths: boolean,
 ): RoundPaths[] {
-  if (hasLedgerPaths) return ledger.roundPaths ?? [];
+  if (hasLedgerPaths)
+    return [...(ledger.olderRoundPaths ?? []), ...(ledger.roundPaths ?? [])];
   return rewound ? [] : local;
 }
 
@@ -184,6 +226,7 @@ export function seedChurnFields(
   local: {
     rounds: number;
     roundPaths: RoundPaths[];
+    lastEscalatedRound?: number;
     churnAckRound?: number;
     churnEvidenceLost?: boolean;
     roundEvidence?: readonly LedgerRoundObservation[];
@@ -191,6 +234,7 @@ export function seedChurnFields(
   ledger: {
     round: number;
     roundPaths?: RoundPaths[];
+    olderRoundPaths?: RoundPaths[];
     churnAckRound?: number;
     cut: readonly string[];
     roundEvidence?: readonly LedgerRoundObservation[];
@@ -203,8 +247,11 @@ export function seedChurnFields(
 } {
   const rewound = ledger.round < local.rounds;
   const pathsCut = hasRoundPathsCut(ledger.cut);
-  const hasLedgerPaths = ledger.roundPaths !== undefined || pathsCut;
-  const roundPaths = seededRoundPaths(
+  const hasLedgerPaths =
+    ledger.roundPaths !== undefined ||
+    ledger.olderRoundPaths !== undefined ||
+    pathsCut;
+  const importedRoundPaths = seededRoundPaths(
     local.roundPaths,
     ledger,
     rewound,
@@ -216,15 +263,22 @@ export function seedChurnFields(
     rewound,
     hasLedgerPaths,
   );
+  // Check loss before reconciling against the retained local escalation
+  // acknowledgment so pruning an already-escalated entry outside the churn
+  // window never manufactures a cut loss.
   const lost = seededEvidenceLost({
     pathsCut,
     hasLedgerPaths,
     rewound,
     round: ledger.round,
-    roundPaths,
+    roundPaths: importedRoundPaths,
     ack: churnAckRound ?? 0,
     localLost: local.churnEvidenceLost === true,
   });
+  const roundPaths = pruneRoundPaths(
+    importedRoundPaths,
+    rewound ? 0 : (local.lastEscalatedRound ?? 0),
+  );
   const roundEvidence = seededRoundEvidence(
     local.roundEvidence,
     ledger.roundEvidence,

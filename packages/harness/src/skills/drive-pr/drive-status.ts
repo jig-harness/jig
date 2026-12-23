@@ -300,10 +300,11 @@ import {
   type StatusReport,
 } from "./lib/status/evaluate.ts";
 import { takeInheritedHead } from "./lib/status/inherited-head.ts";
-import { churnRoundsSetting, runChurnBrake } from "./lib/status/churn-brake.ts";
-import { readRoundBlobs } from "./lib/status/round-blobs.ts";
-import { roundObservation } from "./lib/status/round-observation.ts";
-import { normalizeRoundPaths } from "./lib/state/round-paths.ts";
+import { runChurnBrake } from "./lib/status/churn-brake.ts";
+import {
+  parseCountedRound,
+  persistRoundPaths,
+} from "./lib/status/record-round.ts";
 import { readDriveStateSnapshot, runDriveState } from "./lib/state/client.ts";
 import { setProbeFailure } from "./lib/status/probe-stop.ts";
 import { inheritedBotsOnly } from "./lib/thread-scope.ts";
@@ -328,7 +329,6 @@ import {
   ciPayload,
   optionalListingFields,
   reviewerPayload,
-  roundObservationOf,
 } from "./lib/status/status-report.ts";
 import {
   optionalVerdictFields,
@@ -823,60 +823,17 @@ async function main(
    *   repeated file sorted outside the retained 200 paths silently vanish
    *   from the recurrence signal with nothing anywhere saying so.
    */
-  async function recordRoundPaths(): Promise<boolean> {
-    if (noCount) return true;
-    const paths = report.openThreadPaths;
-    if (paths === null) return true;
-    // On stdin rather than one `--path` argument per path: a round with
-    // enough long paths can push the child's argv past the ~32KB Windows
-    // command-line limit, silently failing to record this round's anchors.
-    // The JSON form carries the structural-churn brake's facts too.
-    // The brake's setting first: with the brake off no file content is read,
-    // and only the paths the writer retains are measured.
-    const setting = churnRoundsSetting();
-    const brakeOn = !setting.ok || setting.value > 0;
-    // A round the replied-thread sweep did not reconcile carries no facts, so
-    // the brake never counts it toward a streak or a return.
-    // Nor does a head the reviewer has not reviewed: its findings predate the
-    // head (a conflicting PR keeps them workable), so file contents read at
-    // this head would pass an unrelated rewrite off as a round of review.
-    const withFacts =
-      brakeOn && sweepReconciled && report.reviewedSha === report.apiHead;
-    const read = withFacts
-      ? await readRoundBlobs(
-          report.apiHead,
-          normalizeRoundPaths(paths),
-          ctx.helperTimeoutSec,
-        )
-      : { blobs: {}, failed: false };
-    const r = await runDriveState(["record-paths", pr, "--stdin-json"], {
-      stderr: "inherit",
-      timeoutSec: ctx.helperTimeoutSec,
-      scriptPath: ctx.driveStateScript,
-      stdin: JSON.stringify({
-        paths,
-        blobs: read.blobs,
-        evidence: roundObservation(report),
-        roundEvidence: roundObservationOf(report),
-        ...(!withFacts || read.failed || report.roundSevere === null
-          ? {}
-          : { severe: report.roundSevere }),
-      }),
+  /** File this round's finding anchors (see `lib/status/record-round.ts`). */
+  async function recordRoundPaths(countedRound?: number): Promise<boolean> {
+    return persistRoundPaths({
+      pr,
+      driveStateScript: ctx.driveStateScript,
+      helperTimeoutSec: ctx.helperTimeoutSec,
+      report,
+      noCount,
+      sweepReconciled,
+      ...(countedRound === undefined ? {} : { countedRound }),
     });
-    if (r.code !== 0) {
-      writeCliStderr(
-        `drive-status: could not record this round's finding anchors for #${pr} (record-paths exited ${r.code}) — structuralEscalationDue is reporting the previous round's durable state, not this one, and the structural-churn brake cannot judge this round\n`,
-      );
-    }
-    // A failed blob batch leaves the round without facts and, with the brake
-    // on, ends the gate: the round could be the one that completes a streak.
-    if (r.code === 0 && read.failed) {
-      writeCliStderr(
-        `drive-status: the structural-churn brake has no file contents for #${pr}'s round, so it cannot judge it\n`,
-      );
-      return false;
-    }
-    return r.code === 0;
   }
 
   /**
@@ -1305,6 +1262,22 @@ async function main(
     return code;
   }
 
+  async function waitOnNotSettled(): Promise<number | null> {
+    queryErrors = 0;
+    if (pollPacing === undefined) {
+      await emit(4);
+      return 4;
+    }
+    const fits = intervalFits();
+    if (fits) printCliErr(`${report.state}: ${report.reason}; waiting`);
+    if (!fits || !(await waitBeforePoll(pollPacing, report, deadline))) {
+      report.reason = `${report.reason} (gave up after ${timeout}s)`;
+      await emit(4, false);
+      return 4;
+    }
+    return null;
+  }
+
   async function stopForPollBudget(reason: string): Promise<number> {
     setProbeFailure(report);
     const code = terminal(
@@ -1724,18 +1697,8 @@ async function main(
         continue;
       }
       case 4: {
-        queryErrors = 0;
-        if (pollPacing === undefined) {
-          await emit(4);
-          return 4;
-        }
-        const fits = intervalFits();
-        if (fits) printCliErr(`${report.state}: ${report.reason}; waiting`);
-        if (!fits || !(await waitBeforePoll(pollPacing, report, deadline))) {
-          report.reason = `${report.reason} (gave up after ${timeout}s)`;
-          await emit(4, false);
-          return 4;
-        }
+        const stop = await waitOnNotSettled();
+        if (stop !== null) return stop;
         continue;
       }
       case 0: {
@@ -1752,6 +1715,7 @@ async function main(
         // another full `--max-rounds` on a counter that never advanced — a
         // bounded loop that is bounded only within one process. An unwritable
         // state dir is a real fault; say so and stop.
+        let countedRound: number | undefined;
         if (!noCount && backlogVerification === null) {
           const bump = await runDriveState(
             ["bump-round", pr, "--head", report.apiHead],
@@ -1802,18 +1766,37 @@ async function main(
             await emit(1);
             return 1;
           }
+          countedRound = parseCountedRound(bump.stdout);
+          if (countedRound === undefined) {
+            report.state = "INDETERMINATE";
+            report.reason = `bump-round for ${report.apiHead} printed no counted round`;
+            await emit(1);
+            return 1;
+          }
         }
         // File this round's finding anchors against the round the bump counted.
         const recorded =
-          backlogVerification === null ? await recordRoundPaths() : true;
+          backlogVerification === null
+            ? await recordRoundPaths(countedRound)
+            : true;
         // The structural-churn brake (`lib/status/churn-brake.ts`): park when
-        // the recorded rounds churn; a transient stop retries like exit 1.
+        // the recorded rounds churn; transient stops retry via their class.
         const braked =
           noCount || backlogVerification !== null
             ? null
-            : await runChurnBrake(ctx, report, recorded, sweepReconciled);
+            : await runChurnBrake(
+                countedRound === undefined ? ctx : { ...ctx, countedRound },
+                report,
+                recorded,
+                sweepReconciled,
+              );
         if (braked === 1) {
           const stop = await degrade(report.reason);
+          if (stop !== null) return stop;
+          continue;
+        }
+        if (braked === 4) {
+          const stop = await waitOnNotSettled();
           if (stop !== null) return stop;
           continue;
         }

@@ -105,6 +105,7 @@ import {
 import {
   isOptionalChurnAckRound,
   isOptionalLedgerRoundPaths,
+  isOptionalOlderRoundPaths,
   ledgerChurnFields,
   OLDER_ROUND_PATHS_CUT,
   seedChurnFields,
@@ -227,6 +228,7 @@ export interface Ledger
   /** The resolution receipts of the parks re-arms unparked (`resolution-receipt.ts`); absent in a ledger written before them. */
   resolvedParks?: ResolutionReceipt[];
   roundPaths?: RoundPaths[];
+  olderRoundPaths?: RoundPaths[];
   churnAckRound?: number;
   roundEvidence?: LedgerRoundObservation[];
   driver: LedgerDriver;
@@ -511,6 +513,8 @@ function ledgerFault(v: Record<string, unknown>): string {
     summaryAnswers: () => isOptionalSummaryAnswers(v.summaryAnswers),
     resolvedParks: () => isOptionalResolvedParks(v.resolvedParks),
     roundPaths: () => isOptionalLedgerRoundPaths(v.roundPaths, v.round),
+    olderRoundPaths: () =>
+      isOptionalOlderRoundPaths(v.olderRoundPaths, v.roundPaths, v.round),
     churnAckRound: () => isOptionalChurnAckRound(v.churnAckRound, v.round),
     roundEvidence: () =>
       isOptionalLedgerRoundEvidence(v.roundEvidence, v.round),

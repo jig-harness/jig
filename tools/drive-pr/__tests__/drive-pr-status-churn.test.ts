@@ -143,7 +143,12 @@ async function stored(
 ): Promise<{
   parked: StoredPark[];
   churnAckRound?: number;
-  roundPaths?: { severe?: boolean; blobs?: Record<string, string> }[];
+  roundPaths?: {
+    round?: number;
+    paths?: string[];
+    severe?: boolean;
+    blobs?: Record<string, string>;
+  }[];
 }> {
   return JSON.parse((await driveState(stateDir, ["get", "999"], cwd)).stdout);
 }
@@ -490,4 +495,124 @@ describe("drive-status.ts structural-churn brake", () => {
     expect(after?.churnAckRound).toBe(5);
     expect(after?.churnEvidenceLost).toBeUndefined();
   }, 30000);
+
+  it("polls past a transient HEAD_MOVED from the churn brake and withdraws uncertified facts", async () => {
+    const repo = history(5);
+    const early = await rounds(["medium", "low", "medium"], repo);
+    for (const r of early.results) expectSpawnExit(exitOf(r), 0);
+    const head4 = repo.heads[3] as string;
+    const head5 = repo.heads[4] as string;
+    const fx4 = writeFixture({
+      head: head4,
+      headMovesTo: head5,
+      headMovesAfter: 2,
+      threads: [finding("PRRT_4", "low")],
+    });
+    const r4 = await probeIn(
+      fx4.dir,
+      early.stateDir,
+      head4,
+      ["--bump-attempt", "--interval", "1", "--timeout", "3"],
+      {
+        env: { ...ENV, DRIVE_PR_STATUS_MIN_INTERVAL: "1" },
+        cwd: repo.cwd,
+        once: false,
+      },
+    );
+    expectSpawnExit(exitOf(r4), 4);
+    expect(r4.stderr).toContain("waiting");
+    expect(r4.json.reason).toContain("gave up after 3s");
+    const state = await stored(early.stateDir, repo.cwd);
+    expect(state.parked).toEqual([]);
+    const round4 = state.roundPaths?.at(-1);
+    expect(round4?.severe).toBeUndefined();
+    expect(round4?.blobs).toBeUndefined();
+  }, 30000);
+
+  it("withdraws uncertified facts on a non-tripping counting round when the PR moves", async () => {
+    const repo = history(2);
+    const [head1, head2] = repo.heads as [string, string];
+    const fx = writeFixture({
+      head: head1,
+      headMovesTo: head2,
+      headMovesAfter: 2,
+      threads: [finding("PRRT_1", "medium")],
+    });
+    const r = await probeIn(fx.dir, fx.stateDir, head1, ["--bump-attempt"], {
+      env: ENV,
+      cwd: repo.cwd,
+    });
+    expectSpawnExit(exitOf(r), 4);
+    expect(r.state).toBe("HEAD_MOVED");
+    const state = await stored(fx.stateDir, repo.cwd);
+    const round1 = state.roundPaths?.at(-1);
+    expect(round1?.severe).toBeUndefined();
+    expect(round1?.blobs).toBeUndefined();
+  });
+
+  it("binds production record-paths to the counted round and refuses a superseded write", async () => {
+    const repo = history(3);
+    const [head1, head2] = repo.heads as [string, string];
+    const fx = writeFixture({
+      head: head1,
+      threads: [finding("PRRT_1", "medium")],
+    });
+    const logFile = join(fx.dir, "record-paths-input.json");
+    const preload = join(fx.dir, "supersede-round.ts");
+    const clientModule = new URL(
+      "../../../packages/harness/src/skills/drive-pr/lib/state/client.ts",
+      import.meta.url,
+    ).pathname;
+    const round2Blob = "e".repeat(40);
+    writeFileSync(
+      preload,
+      `
+      import { mock } from "bun:test";
+      import { writeFileSync } from "node:fs";
+      import * as real from ${JSON.stringify(clientModule)};
+      const orig = real.runDriveState;
+      let superseded = false;
+      mock.module(${JSON.stringify(clientModule)}, () => ({
+        ...real,
+        async runDriveState(args, opts) {
+          if (args[0] === "record-paths" && typeof opts?.stdin === "string" && !superseded) {
+            superseded = true;
+            writeFileSync(${JSON.stringify(logFile)}, opts.stdin);
+            await orig(["bump-round", "999", "--head", ${JSON.stringify(head2)}], opts);
+            await orig(["record-paths", "999", "--stdin-json"], {
+              ...opts,
+              stdin: JSON.stringify({
+                paths: ["b.ts"],
+                severe: true,
+                blobs: { "b.ts": ${JSON.stringify(round2Blob)} },
+                round: 2,
+              }),
+            });
+          }
+          return orig(args, opts);
+        },
+      }));
+    `,
+    );
+    const r = await probeIn(fx.dir, fx.stateDir, head1, ["--bump-attempt"], {
+      env: ENV,
+      cwd: repo.cwd,
+      preload,
+    });
+    expectSpawnExit(exitOf(r), 1);
+    expect(r.state).toBe("INDETERMINATE");
+    const sent = JSON.parse(readFileSync(logFile, "utf8")) as {
+      round?: number;
+    };
+    expect(sent.round).toBe(1);
+    const state = await stored(fx.stateDir, repo.cwd);
+    expect(state.roundPaths).toEqual([
+      {
+        round: 2,
+        paths: ["b.ts"],
+        severe: true,
+        blobs: { "b.ts": round2Blob },
+      },
+    ]);
+  });
 });

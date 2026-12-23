@@ -178,6 +178,8 @@ interface BrakeContext {
   helperTimeoutSec: number;
   /** Seconds left of the gate's own budget, when it has one. */
   budgetLeftSec?: () => number | undefined;
+  /** The round `bump-round` counted for this gate, when known. */
+  countedRound?: number;
 }
 
 interface BrakeReport {
@@ -293,7 +295,7 @@ function snapshotMoved(
 async function verifyPrStillOnHead(
   ctx: BrakeContext,
   report: BrakeReport,
-  trip: ChurnTrip,
+  trip: ChurnTrip | null,
   round: number,
 ): Promise<number | null> {
   if (ctx.owner === undefined || ctx.repo === undefined) return null;
@@ -313,9 +315,13 @@ async function verifyPrStillOnHead(
       failedCode === null
         ? `round ${round}'s evidence was withdrawn`
         : `round ${round}'s evidence could not be withdrawn (record-paths exited ${failedCode})`;
+    const subject =
+      trip === null
+        ? `round ${round}'s measurement could not be confirmed`
+        : describeTrip(trip);
     return indeterminate(
       report,
-      `${describeTrip(trip)}, but #${ctx.pr}'s head and base could not be re-read before the park (${now.reason}); ${withdrawnNote}; re-arm the drive`,
+      `${subject}, because #${ctx.pr}'s head and base could not be re-read (${now.reason}); ${withdrawnNote}; re-arm the drive`,
     );
   }
   if (!snapshotMoved(now.snapshot, report)) return null;
@@ -325,12 +331,14 @@ async function verifyPrStillOnHead(
   if (failedCode !== null)
     return indeterminate(
       report,
-      `#${ctx.pr} changed while the ${CHURN_CLASS} verdict was reached, and round ${round}'s evidence could not be withdrawn (record-paths exited ${failedCode}); re-arm the drive once it is addressed`,
+      `#${ctx.pr} changed while ${trip === null ? `round ${round}'s measurement was recorded` : `the ${CHURN_CLASS} verdict was reached`}, and round ${round}'s evidence could not be withdrawn (record-paths exited ${failedCode}); re-arm the drive once it is addressed`,
     );
   return terminal(
     report,
     "HEAD_MOVED",
-    `#${ctx.pr} changed (state ${now.snapshot.state}, head ${now.snapshot.headRefOid}) while the ${CHURN_CLASS} verdict was reached, so the park for round ${round} is withheld`,
+    trip === null
+      ? `#${ctx.pr} changed (state ${now.snapshot.state}, head ${now.snapshot.headRefOid}) while round ${round}'s measurement was recorded, so its facts were withdrawn`
+      : `#${ctx.pr} changed (state ${now.snapshot.state}, head ${now.snapshot.headRefOid}) while the ${CHURN_CLASS} verdict was reached, so the park for round ${round} is withheld`,
   );
 }
 
@@ -431,6 +439,21 @@ export async function runChurnBrake(
       report,
       `cannot judge structural churn on #${ctx.pr}: ${state.failure.reason}`,
     );
+  const wroteFacts = reconciled && report.openThreadPaths !== null;
+  const round = ctx.countedRound ?? state.value.rounds;
+  if (
+    ctx.countedRound !== undefined &&
+    state.value.rounds !== ctx.countedRound
+  ) {
+    if (wroteFacts) {
+      const moved = await verifyPrStillOnHead(ctx, report, null, round);
+      if (moved !== null) return moved;
+    }
+    return indeterminate(
+      report,
+      `#${ctx.pr} advanced to round ${state.value.rounds} while round ${ctx.countedRound} was being judged; re-arm the drive`,
+    );
+  }
   const trip = structuralChurn(state.value, { rounds: n });
   if (trip === null) {
     if (state.value.churnEvidenceLost === true) {
@@ -444,13 +467,23 @@ export async function runChurnBrake(
     // severity was read) that would finish a streak is not a measured
     // non-trip: it must not run as though the brake had judged it.
     if (churnUnmeasured(state.value, { rounds: n })) {
+      if (wroteFacts) {
+        const moved = await verifyPrStillOnHead(ctx, report, null, round);
+        if (moved !== null) return moved;
+      }
       const sweepNote = reconciled
         ? ""
         : " (the replied-thread reconciliation sweep did not complete)";
       return indeterminate(
         report,
-        `round ${state.value.rounds} of #${ctx.pr} was recorded without its severity and file contents${sweepNote}, and the rounds before it would make a ${CHURN_CLASS} streak with it, so the brake cannot judge it; re-arm the drive for a counting pass`,
+        `round ${round} of #${ctx.pr} was recorded without its severity and file contents${sweepNote}, and the rounds before it would make a ${CHURN_CLASS} streak with it, so the brake cannot judge it; re-arm the drive for a counting pass`,
       );
+    }
+    // Certify non-tripping measurements against the forge too, so a head/base
+    // move during the write cannot leave uncertified facts for a later gate.
+    if (wroteFacts) {
+      const moved = await verifyPrStillOnHead(ctx, report, null, round);
+      if (moved !== null) return moved;
     }
     return null;
   }
@@ -461,7 +494,6 @@ export async function runChurnBrake(
       report,
       `${describeTrip(trip)}, but the replied-thread reconciliation sweep did not complete on #${ctx.pr}, so the ${CHURN_CLASS} park is withheld; the drive stops here, so re-arm it for a counting pass`,
     );
-  const round = state.value.rounds;
   const moved = await verifyPrStillOnHead(ctx, report, trip, round);
   if (moved !== null) return moved;
   return recordChurnPark(ctx, report, trip, round, n);

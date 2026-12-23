@@ -1723,6 +1723,7 @@
                   }
                 },
                 "roundPaths": true,
+                "olderRoundPaths": true,
                 "churnAckRound": true,
                 "roundRecords": true,
                 "roundRecordsLost": true,
@@ -2659,6 +2660,7 @@
                   }
                 },
                 "roundPaths": true,
+                "olderRoundPaths": true,
                 "churnAckRound": true,
                 "roundRecords": true,
                 "roundRecordsLost": true,
@@ -3539,6 +3541,7 @@
               }
             },
             "roundPaths": true,
+            "olderRoundPaths": true,
             "churnAckRound": true,
             "roundRecords": true,
             "roundRecordsLost": true,
@@ -4415,6 +4418,7 @@
               }
             },
             "roundPaths": true,
+            "olderRoundPaths": true,
             "churnAckRound": true,
             "roundRecords": true,
             "roundRecordsLost": true,
