@@ -1,6 +1,7 @@
 /**
  * pr-plan.ts authored size: declared derived, lockfile and vendored paths
- * left out and named beside the size, and a pure rename counting nothing.
+ * left out and named beside the size, a pure rename counting nothing, and
+ * base-commit pinning so a branch cannot exempt its own authored lines.
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -16,13 +17,15 @@ let dir: string;
 let repo: string;
 let overlayFile: string;
 
-function env(): Record<string, string> {
+function env(useOverlay = true): Record<string, string> {
   const e: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (k.startsWith("GIT_") || v === undefined) continue;
     e[k] = v;
   }
-  e.JIG_OVERLAY = overlayFile;
+  e.JIG_USER_LAYER = "off";
+  if (useOverlay) e.JIG_OVERLAY = overlayFile;
+  else e.JIG_OVERLAY = "";
   e.GIT_CONFIG_GLOBAL = join(dir, "gitconfig");
   e.GIT_CONFIG_NOSYSTEM = "1";
   return e;
@@ -30,7 +33,11 @@ function env(): Record<string, string> {
 
 function git(...args: string[]): string {
   const r = spawnSync("git", args, { cwd: repo, encoding: "utf8", env: env() });
-  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  expectSpawnExit(
+    { exitCode: r.status, stdout: r.stdout, stderr: r.stderr },
+    0,
+    `git ${args.join(" ")}`,
+  );
   return r.stdout;
 }
 
@@ -41,23 +48,50 @@ function overlay(text: string): void {
   );
 }
 
-function plan(...args: string[]) {
+function planWithEnv(useOverlay: boolean, ...args: string[]) {
   const r = spawnSync(process.execPath, [...SCRIPT, ...args], {
     cwd: repo,
     encoding: "utf8",
-    env: env(),
+    env: env(useOverlay),
   });
-  return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+  return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+
+function plan(...args: string[]) {
+  return planWithEnv(true, ...args);
+}
+
+function commitFile(file: string, content: string, msg?: string): void {
+  const abs = join(repo, file);
+  mkdirSync(join(abs, ".."), { recursive: true });
+  writeFileSync(abs, content);
+  git("add", file);
+  git("commit", "-q", "-m", msg ?? `feat: add ${file}`);
 }
 
 function commitLines(file: string, n: number): void {
-  writeFileSync(
-    join(repo, file),
+  commitFile(
+    file,
     Array.from({ length: n }, (_, i) => `line ${i}`).join("\n") + "\n",
   );
-  git("add", file);
-  git("commit", "-q", "-m", `feat: add ${file}`);
 }
+
+const CATALOG_YAML = [
+  "areas:",
+  "  protocol:",
+  "    title: Protocol",
+  "    category: tooling",
+  '    paths: ["plugin/protocol/**"]',
+  "    workspace: []",
+  "    impliedBy: []",
+  "    deployTier: plugin",
+  "    generated:",
+  '      - outputs: ["plugin/protocol/generated.md"]',
+  '        source: ["packages/harness/src/generate.ts"]',
+  '        command: "true"',
+  '        check: "true"',
+  "",
+].join("\n");
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "pr-plan-size-"));
@@ -78,41 +112,22 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("pr-plan.ts open: authored size", () => {
-  it("fits a change when a declared generated output, a lockfile or a vendored path is large, and names each", () => {
-    overlay(
-      "pull_requests:\n  size_budget: 10\ndrive:\n  change_areas_catalog: .config/change-areas.yaml\n",
+  it("fits a change when base-declared generated output, lockfile or vendored path is large, and names each", () => {
+    git("switch", "-q", "main");
+    commitFile(
+      ".config/jig.yaml",
+      "repository:\n  base_branch: main\nissue_tracker:\n  adapter: linear\npull_requests:\n  size_budget: 10\ndrive:\n  change_areas_catalog: .config/change-areas.yaml\n",
     );
-    mkdirSync(join(repo, ".config"), { recursive: true });
-    writeFileSync(
-      join(repo, ".config/change-areas.yaml"),
-      [
-        "areas:",
-        "  protocol:",
-        "    title: Protocol",
-        "    category: tooling",
-        '    paths: ["plugin/protocol/**"]',
-        "    workspace: []",
-        "    impliedBy: []",
-        "    deployTier: plugin",
-        "    generated:",
-        '      - outputs: ["plugin/protocol/generated.md"]',
-        '        source: ["packages/harness/src/generate.ts"]',
-        '        command: "true"',
-        '        check: "true"',
-        "",
-      ].join("\n"),
-    );
-    mkdirSync(join(repo, "plugin/protocol"), { recursive: true });
-    mkdirSync(join(repo, "vendor"), { recursive: true });
+    commitFile(".config/change-areas.yaml", CATALOG_YAML);
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("switch", "-q", "-c", "eng-1-pinned");
+
     commitLines("plugin/protocol/generated.md", 500);
     commitLines("bun.lock", 500);
     commitLines("vendor/lib.js", 500);
     commitLines("a.ts", 4);
-    const r = plan("open");
-    expectSpawnExit(
-      { exitCode: r.code, stdout: r.stdout, stderr: r.stderr },
-      0,
-    );
+    const r = planWithEnv(false, "open");
+    expectSpawnExit(r, 0);
     expect(r.stdout).toContain("size:        4 changed lines of 10");
     expect(r.stdout).toContain(
       "plugin/protocol/generated.md (500 lines, declared generated by the change-area catalog (protocol))",
@@ -123,11 +138,47 @@ describe("pr-plan.ts open: authored size", () => {
     expect(r.stdout).toContain("vendor/lib.js (500 lines, a vendored path)");
   });
 
+  it("ignores working-branch edits to size_budget and generated exclusions", () => {
+    git("switch", "-q", "main");
+    commitFile(
+      ".config/jig.yaml",
+      "repository:\n  base_branch: main\nissue_tracker:\n  adapter: linear\npull_requests:\n  size_budget: 10\ndrive:\n  change_areas_catalog: .config/change-areas.yaml\n",
+    );
+    commitFile(".config/change-areas.yaml", CATALOG_YAML);
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("switch", "-q", "-c", "eng-1-tamper");
+
+    commitFile(
+      ".config/jig.yaml",
+      [
+        "repository:",
+        "  base_branch: main",
+        "issue_tracker:",
+        "  adapter: linear",
+        "pull_requests:",
+        "  size_budget: 1000",
+        "resolve_conflicts:",
+        "  generated:",
+        '    - paths: ["src/authored.ts"]',
+        '      command: "true"',
+        "drive:",
+        "  change_areas_catalog: .config/change-areas.yaml",
+        "",
+      ].join("\n"),
+    );
+    commitLines("src/authored.ts", 50);
+    const r = planWithEnv(false, "open");
+    expectSpawnExit(r, 3);
+    expect(r.stderr).toContain("over pull_requests.size_budget (10)");
+  });
+
   it("counts a pure rename as no changed lines", () => {
     overlay("pull_requests:\n  size_budget: 1\n");
     git("mv", "base.txt", "moved.txt");
     git("commit", "-q", "-m", "rename: move the file");
-    const p = JSON.parse(plan("open", "--json").stdout);
+    const r = plan("open", "--json");
+    expectSpawnExit(r, 0);
+    const p = JSON.parse(r.stdout);
     expect(p.size.changedLines).toBe(0);
     expect(p.size.over).toBe(false);
     // An ordinary plan keeps the size shape earlier releases printed.
@@ -138,7 +189,7 @@ describe("pr-plan.ts open: authored size", () => {
     overlay("pull_requests:\n  size_budget: 10\n");
     commitLines("a.txt", 11);
     const refused = plan("open");
-    expect(refused.code).toBe(3);
+    expectSpawnExit(refused, 3);
     expect(refused.stderr).toContain("over pull_requests.size_budget (10)");
     expect(refused.stderr).toContain("indivisible-change");
     const noClass = plan(
@@ -146,7 +197,7 @@ describe("pr-plan.ts open: authored size", () => {
       "--accept-oversize",
       "one generated migration",
     );
-    expect(noClass.code).toBe(3);
+    expectSpawnExit(noClass, 3);
     expect(noClass.stderr).toContain("needs a reason class");
     expect(noClass.stderr).toContain("mechanical-rewrite");
     expect(noClass.stderr).toContain("generated-output-outside-declared-paths");
@@ -156,7 +207,7 @@ describe("pr-plan.ts open: authored size", () => {
       "--accept-oversize",
       "unspecified: one generated migration",
     );
-    expect(badClass.code).toBe(3);
+    expectSpawnExit(badClass, 3);
     expect(badClass.stderr).toContain("not one of");
     const accepted = plan(
       "open",
@@ -164,7 +215,7 @@ describe("pr-plan.ts open: authored size", () => {
       "generated-output-outside-declared-paths: one generated migration",
       "--json",
     );
-    expect(accepted.code).toBe(0);
+    expectSpawnExit(accepted, 0);
     expect(accepted.stdout).not.toContain("needs a reason class");
     const withFlag = plan(
       "open",
@@ -174,10 +225,10 @@ describe("pr-plan.ts open: authored size", () => {
       "one generated migration",
       "--json",
     );
-    expect(withFlag.code).toBe(0);
+    expectSpawnExit(withFlag, 0);
     for (const blank of ["", "  "]) {
       const r = plan("open", "--accept-oversize", blank);
-      expect(r.code).toBe(2);
+      expectSpawnExit(r, 2);
       expect(r.stderr).toContain("--accept-oversize needs a reason");
     }
     expect(JSON.parse(accepted.stdout).size).toEqual({
@@ -196,6 +247,7 @@ describe("pr-plan.ts open: authored size", () => {
       "--accept-oversize",
       "generated-output-outside-declared-paths: one generated migration",
     );
+    expectSpawnExit(printed, 0);
     expect(printed.stdout).toContain(
       "accepted generated-output-outside-declared-paths: one generated migration",
     );

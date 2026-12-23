@@ -10,7 +10,7 @@ import {
 import { JigError } from "../../../../../../plugin/shared/errors.ts";
 import { opsCheckWords } from "../../../../../../plugin/shared/ops-check.ts";
 import { isRecord } from "./model.ts";
-import { parsePrPolicy } from "../../../../../../plugin/shared/drive/pr-policy.ts";
+import { parseSizePolicy } from "../../../../../../plugin/shared/drive/pr-policy.ts";
 import type { SizeRange } from "../../../../../../plugin/shared/drive/size-budget.ts";
 
 export const DEFAULT_MAX_PLAN_AGE_DAYS = 30;
@@ -156,7 +156,7 @@ function parseScope(value: unknown): PlanEpicScope {
 function parse(values: Record<string, unknown>): PlanEpicSettings {
   const section = values.plan_epic;
   if (section === undefined || section === null) {
-    const policy = parsePrPolicy(values);
+    const policy = parseSizePolicy(values);
     return {
       opsCheckCommand: null,
       maxPlanAgeDays: DEFAULT_MAX_PLAN_AGE_DAYS,
@@ -171,7 +171,7 @@ function parse(values: Record<string, unknown>): PlanEpicSettings {
       throw new SettingError(
         `plan_epic.${key} is not a setting (known: ${[...KNOWN].join(", ")})`,
       );
-  const policy = parsePrPolicy(values);
+  const policy = parseSizePolicy(values);
   return {
     opsCheckCommand: commandWords(section.ops_check_command),
     maxPlanAgeDays: planAgeDays(section.max_plan_age_days),

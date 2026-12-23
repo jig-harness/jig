@@ -14,10 +14,13 @@ release: minor
 
 ### Changed
 
-- `pull_requests.size_budget` counts authored change: paths the repository
-  declares derived or generated, lock files and vendored paths are left out
-  and named beside the size, and a pure rename counts only its changed
+- **Breaking:** `pull_requests.size_budget` counts authored change: paths the
+  repository declares derived or generated, lock files and vendored paths are
+  left out and named beside the size, and a pure rename counts only its changed
   lines. An accepted oversize must name a reason class from the closed list
   (mechanical rewrite, generated output outside the declared paths,
   indivisible change) beside its free-text reason, readable from the pull
-  request.
+  request. **Consumer action:** required at instructions. Update callers and
+  runbooks that pass `--accept-oversize <reason>` to supply a closed-list
+  reason class via `--accept-oversize "<class>: <reason>"` or
+  `--accept-oversize-class <class>`. **Detect:** `text:--accept-oversize`.

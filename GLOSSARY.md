@@ -2072,6 +2072,17 @@ make, use the entry's term instead.
   The **growth replay** measures the distribution of growth over merged
   pull requests, with cohort metadata, denominators and coverage
   ([drive-pr](plugin/skills/drive-pr/README.md#change-growth-and-the-size-budget-recheck)).
+- **Authored change** — the changed lines (added plus deleted, binary files
+  ignored) a pull-request *size budget* counts after leaving out the audit
+  record, paths the repository declares derived or generated, lockfiles, and
+  vendored paths (each left-out file listed beside the total). A pure rename
+  counts only its changed lines
+  ([M7](modules/M7-pr-lifecycle-review/README.md)).
+- **Reason class** — the closed-list category an accepted oversize change
+  records beside its free-text reason: `mechanical-rewrite`,
+  `generated-output-outside-declared-paths`, or `indivisible-change`, so
+  repositories can count waivers by cause
+  ([M7](modules/M7-pr-lifecycle-review/README.md)).
 - **Session-framed decision, dispatcher-framed decision** — the *framed
   decision* a need on the dispatcher's line carries when it is not a
   *park*. A **session-framed decision** is the one a dispatched follow-up's

@@ -3,9 +3,11 @@
  * and kind of work, for choosing `pull_requests.size_budget` and
  * `pull_requests.size_ranges` from the repository's own history.
  */
+import type { IssueLink } from "../../../../../../plugin/shared/drive/pr-policy.ts";
 import type { SizeRange } from "../../../../../../plugin/shared/drive/size-budget.ts";
+import type { IssueKeys } from "../../../../../../plugin/shared/tracker/keys.ts";
 
-/** The sizes an issue can carry, shallowest first. */
+/** Default display ordering for standard issue sizes, shallowest first. */
 const ISSUE_SIZES = ["xs", "small", "medium", "large", "xl"] as const;
 
 const SIZE_ORDER = new Map<string, number>(
@@ -20,6 +22,8 @@ export interface MergedSample {
   lines: number;
   issueSize: string | null;
   workType: string | null;
+  /** True when the commit linked more than one issue key. */
+  multiIssue?: boolean;
 }
 
 /** One row of the distribution: a group of merged pull requests and its authored size. */
@@ -45,7 +49,7 @@ export interface SizeDistribution {
   total: number;
   /** The overall row (size `all`, work type `all`), after the groups. */
   overall: SizeGroup;
-  /** By issue size (shallowest first, then unsized) and kind of work. */
+  /** By issue size (shallowest first, custom names alphabetically, then unsized) and kind of work. */
   groups: SizeGroup[];
 }
 
@@ -105,6 +109,16 @@ const workKey = (w: string | null): string => {
   return v === "" ? UNKNOWN_WORK : v;
 };
 
+function compareSizes(a: string, b: string): number {
+  if (a === b) return 0;
+  if (a === UNSIZED) return 1;
+  if (b === UNSIZED) return -1;
+  const sa = SIZE_ORDER.get(a) ?? ISSUE_SIZES.length;
+  const sb = SIZE_ORDER.get(b) ?? ISSUE_SIZES.length;
+  if (sa !== sb) return sa - sb;
+  return a.localeCompare(b);
+}
+
 /** Group samples by issue size and kind of work, with the overall row and share over `budget`. */
 export function summarize(
   samples: readonly MergedSample[],
@@ -123,11 +137,8 @@ export function summarize(
       return group(size, workType, list, budget);
     })
     .sort((a, b) => {
-      const sa = SIZE_ORDER.get(a.size) ?? ISSUE_SIZES.length;
-      const sb = SIZE_ORDER.get(b.size) ?? ISSUE_SIZES.length;
-      if (sa !== sb) return sa - sb;
-      if (a.size !== b.size) return a.size.localeCompare(b.size);
-      return a.workType.localeCompare(b.workType);
+      const sc = compareSizes(a.size, b.size);
+      return sc !== 0 ? sc : a.workType.localeCompare(b.workType);
     });
   return {
     budget,
@@ -160,23 +171,20 @@ export function rangesFrom(samples: readonly MergedSample[]): SizeRange[] {
         max: percentile(sorted, 0.75),
       };
     })
-    .sort((a, b) => {
-      const sa = SIZE_ORDER.get(a.size) ?? ISSUE_SIZES.length;
-      const sb = SIZE_ORDER.get(b.size) ?? ISSUE_SIZES.length;
-      return sa !== sb ? sa - sb : a.size.localeCompare(b.size);
-    });
+    .sort((a, b) => compareSizes(a.size, b.size));
 }
 
 function percent(share: number | null): string {
   return share === null ? "—" : `${(share * 100).toFixed(1)}%`;
 }
 
-/** The distribution as a table and its share over the budget. */
+/** The distribution as a Markdown table (with blank line before header) and its share over the budget. */
 export function formatDistribution(report: SizeDistribution): string {
   const lines: string[] = [];
   lines.push(
     `# Authored size of ${report.total} merged pull requests${report.budget === null ? "" : ` (share over ${report.budget})`}`,
   );
+  lines.push("");
   lines.push(
     "| Issue size | Kind of work | PRs | p25 | Median | p75 | p90 | Max | Over | Share over |",
   );
@@ -200,14 +208,26 @@ export function formatRangesYaml(ranges: readonly SizeRange[]): string {
   ].join("\n");
 }
 
-/** The size facet a set of issue labels names, or `null`. */
-export function sizeFromLabels(labels: readonly string[]): string | null {
+/**
+ * The size facet a set of issue labels names, or `null`. Accepts configured
+ * custom sizes (`allowedSizes`, folded lowercase) and any explicit `size:<name>`
+ * label in addition to the standard size names.
+ */
+export function sizeFromLabels(
+  labels: readonly string[],
+  allowedSizes?: readonly string[],
+): string | null {
+  const known = new Set<string>(
+    (allowedSizes && allowedSizes.length > 0 ? allowedSizes : ISSUE_SIZES).map(
+      (s) => s.trim().toLowerCase(),
+    ),
+  );
   for (const label of labels) {
     const v = label.trim().toLowerCase();
-    if ((ISSUE_SIZES as readonly string[]).includes(v)) return v;
+    if (known.has(v)) return v;
     if (v.startsWith("size:")) {
       const size = v.slice(5).trim();
-      if ((ISSUE_SIZES as readonly string[]).includes(size)) return size;
+      if (size !== "") return size;
     }
   }
   return null;
@@ -257,13 +277,99 @@ export function workTypeFrom(
   return workTypeOfLabels(labels, map);
 }
 
-/** The issue numbers a pull-request body links with a closing keyword, or any `#n` as fallback. */
-export function issueNumbersIn(body: string): number[] {
-  const closing = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b/gi;
-  const found: number[] = [];
-  for (const m of body.matchAll(closing)) found.push(Number(m[1]));
-  if (found.length === 0)
-    for (const m of body.matchAll(/(?:^|\s)#(\d+)\b/g))
-      found.push(Number(m[1]));
+/** Pick size and work type from ONE linked issue (never mixing facets across two issues). */
+export function selectIssueMeta<
+  T extends { size: string | null; workType: string | null },
+>(
+  keys: readonly string[],
+  meta: ReadonlyMap<string, T>,
+): { size: string | null; workType: string | null; multiIssue: boolean } {
+  const multiIssue = keys.length > 1;
+  let firstResolved: T | null = null;
+  for (const key of keys) {
+    const found = meta.get(key);
+    if (found === undefined) continue;
+    if (found.size !== null && found.workType !== null)
+      return { size: found.size, workType: found.workType, multiIssue };
+    firstResolved ??= found;
+  }
+  return {
+    size: firstResolved?.size ?? null,
+    workType: firstResolved?.workType ?? null,
+    multiIssue,
+  };
+}
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const CLOSING_KEYWORD = "(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)";
+const REFS_KEYWORD = "(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)";
+
+/**
+ * The issue keys a commit or pull-request body links under the configured
+ * `pull_requests.issue_link` policy and tracker key shape. Incidental bare
+ * mentions are never treated as linked issues.
+ */
+export function issueKeysIn(
+  body: string,
+  options: {
+    issueLink: IssueLink;
+    keys: IssueKeys;
+    /** `owner/repo` for matching qualified GitHub links like `owner/repo#12`. */
+    repository?: string | null;
+  },
+): string[] {
+  if (options.issueLink === "none") return [];
+  const keyword = options.issueLink === "refs" ? REFS_KEYWORD : CLOSING_KEYWORD;
+  const keyPatterns = [options.keys.source];
+  if (options.keys.sharesPullRequestNumbers && options.repository) {
+    keyPatterns.push(`${escapeRe(options.repository)}#[1-9]\\d*(?!\\w)`);
+  }
+  const re = new RegExp(`\\b${keyword}\\s+(${keyPatterns.join("|")})`, "gi");
+  const found: string[] = [];
+  for (const m of body.matchAll(re)) {
+    const raw = m[1];
+    if (raw === undefined) continue;
+    const hashIdx = raw.lastIndexOf("#");
+    const candidate =
+      options.keys.sharesPullRequestNumbers && hashIdx > 0
+        ? raw.slice(hashIdx)
+        : raw;
+    const normalized = options.keys.normalize(candidate);
+    if (normalized !== null) found.push(normalized);
+  }
   return [...new Set(found)];
+}
+
+/** Match a GitHub pull-request merge or squash subject, distinguishing the two. */
+export function parsePrSubject(
+  subject: string,
+): { pr: number; kind: "merge" | "squash" } | null {
+  const trimmed = subject.trim();
+  const classic = /^Merge pull request #([1-9]\d*)\b/.exec(trimmed);
+  if (classic?.[1] !== undefined) {
+    const pr = Number(classic[1]);
+    return Number.isSafeInteger(pr) ? { pr, kind: "merge" } : null;
+  }
+  const squash = /^(.*)\(#([1-9]\d*)\)\s*$/.exec(trimmed);
+  if (squash?.[2] !== undefined) {
+    const pr = Number(squash[2]);
+    return Number.isSafeInteger(pr) ? { pr, kind: "squash" } : null;
+  }
+  return null;
+}
+
+/** Deduplicate PR commits, preferring explicit `Merge pull request #n` over suffix `(#n)`. */
+export function selectPrCommits<
+  T extends { pr: number; kind: "merge" | "squash" },
+>(candidates: readonly T[]): T[] {
+  const chosen = new Map<number, T>();
+  for (const c of candidates) {
+    const prev = chosen.get(c.pr);
+    if (prev === undefined || (prev.kind === "squash" && c.kind === "merge"))
+      chosen.set(c.pr, c);
+  }
+  return candidates.filter((c) => chosen.get(c.pr) === c);
 }

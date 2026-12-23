@@ -1,11 +1,19 @@
 /** The oversize decision of `pr-plan`: refuse, or the accepted class and reason. */
 import type { PrPolicy } from "../../../../../../plugin/shared/drive/pr-policy.ts";
+import { git } from "../../../../../../plugin/shared/drive/proc.ts";
+import { JigError } from "../../../../../../plugin/shared/errors.ts";
 import {
   type OversizeReasonClass,
   parseOversizeAcceptance,
   reasonClassList,
+  sizeBudgetWarning,
 } from "../../../../../../plugin/shared/drive/size-budget.ts";
-import { type Uncounted, uncountedNote } from "./change-size.ts";
+import {
+  measureChangeZ,
+  readBaseSizeContext,
+  type Uncounted,
+  uncountedNote,
+} from "./change-size.ts";
 
 export interface OversizeInput {
   changedLines: number;
@@ -55,5 +63,90 @@ export function decideOversize(input: OversizeInput): OversizeDecision {
     ok: true,
     acceptedClass: accepted.reasonClass,
     acceptedReason: accepted.reason,
+  };
+}
+
+/** Measure the branch's authored diff against `remote/base` using base-pinned size policy and exclusions. */
+export async function checkBranchSize(input: {
+  root: string;
+  remote: string;
+  base: string;
+  baseRef: string;
+  policy: Pick<PrPolicy, "sizeBudget" | "sizeRanges" | "stacking">;
+  acceptOversize: string | null;
+  acceptOversizeClass: string | null | undefined;
+  issueSize: string | null | undefined;
+  warnings: string[];
+}): Promise<
+  | {
+      ok: true;
+      changedLines: number;
+      budget: number | null;
+      over: boolean;
+      acceptedClass: OversizeReasonClass | null;
+      acceptedReason: string | null;
+      uncounted: Uncounted[];
+    }
+  | { ok: false; lines: string[] }
+> {
+  const numstat = await git(
+    [
+      "-C",
+      input.root,
+      "diff",
+      "--numstat",
+      "-z",
+      "--find-renames",
+      `${input.baseRef}...HEAD`,
+    ],
+    { stderr: "pipe" },
+  );
+  if (numstat.code !== 0)
+    throw new JigError(
+      "git-diff-failed",
+      `git diff --numstat -z ${input.baseRef}...HEAD failed${numstat.stderrTail.trim() === "" ? "" : `: ${numstat.stderrTail.trim()}`}`,
+    );
+  const sizeCtx = await readBaseSizeContext(
+    input.root,
+    input.remote,
+    input.base,
+    {
+      sizeBudget: input.policy.sizeBudget,
+      sizeRanges: input.policy.sizeRanges,
+    },
+    input.warnings,
+  );
+  const { changedLines, uncounted } = measureChangeZ(
+    numstat.stdout,
+    sizeCtx.rules,
+  );
+  const oversize = decideOversize({
+    changedLines,
+    baseRef: input.baseRef,
+    uncounted,
+    policy: {
+      sizeBudget: sizeCtx.policy.sizeBudget,
+      stacking: input.policy.stacking,
+    },
+    acceptOversize: input.acceptOversize,
+    acceptOversizeClass: input.acceptOversizeClass,
+  });
+  if (!oversize.ok) return oversize;
+  const budget = sizeCtx.policy.sizeBudget;
+  const over = budget !== null && changedLines > budget;
+  const issueSizeWarning = sizeBudgetWarning(
+    sizeCtx.policy.sizeRanges,
+    input.issueSize,
+    budget,
+  );
+  if (issueSizeWarning !== null && !over) input.warnings.push(issueSizeWarning);
+  return {
+    ok: true,
+    changedLines,
+    budget,
+    over,
+    acceptedClass: oversize.acceptedClass,
+    acceptedReason: oversize.acceptedReason,
+    uncounted,
   };
 }

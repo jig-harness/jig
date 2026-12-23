@@ -4,12 +4,14 @@
  * must carry, and the expected changed-line range of an issue's size.
  *
  * The starting budget is about 500 authored changed lines (module M7): the
- * public study of 84,589 merged pull requests found the repair gap between
- * agent and human changes fall from 6.7 points to 1.1 once repository and
- * size band were held equal, and 58% of repaired agent changes were over 500
- * changed lines. A repository replaces it with the distribution of its own
- * merged pull requests. The plugin's default stays no budget: an unset budget
- * refuses nothing.
+ * public study of 84,589 merged pull requests
+ * (https://siddhantkhare.com/writing/what-happens-after-an-agent-pull-request-merges)
+ * found the repair gap (including reverts) between agent and human changes fall
+ * from 6.7 points to 1.1 once repository and size band were held equal, and 58%
+ * of repaired agent changes were over 500 added-plus-deleted lines. It serves
+ * as an approximate starting point; a repository replaces it with the
+ * distribution of its own merged pull requests measured in authored lines. The
+ * plugin's default stays no budget: an unset budget refuses nothing.
  */
 import { JigError } from "../errors.ts";
 import { isRecord } from "../guards.ts";

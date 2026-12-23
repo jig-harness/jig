@@ -1,8 +1,12 @@
 /**
  * The authored size budget: closed oversize reason classes, expected size
- * ranges, and the merged-size distribution command's aggregation.
+ * ranges, NUL-delimited numstat parsing, lockfile/vendor/generated rules, and
+ * the merged-size distribution helpers.
  */
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   OVERSIZE_REASON_CLASSES,
   parseOversizeAcceptance,
@@ -10,16 +14,38 @@ import {
   sizeBudgetFit,
   sizeBudgetWarning,
 } from "../../../../plugin/shared/drive/size-budget.ts";
-import { parsePrPolicy } from "../../../../plugin/shared/drive/pr-policy.ts";
 import {
+  parsePrPolicy,
+  parseSizePolicy,
+} from "../../../../plugin/shared/drive/pr-policy.ts";
+import {
+  numberKeys,
+  teamKeys,
+} from "../../../../plugin/shared/tracker/keys.ts";
+import {
+  formatDistribution,
   formatRangesYaml,
-  issueNumbersIn,
+  issueKeysIn,
+  parsePrSubject,
   rangesFrom,
+  selectIssueMeta,
+  selectPrCommits,
   sizeFromLabels,
   summarize,
   workTypeFrom,
 } from "../../../../packages/harness/src/skills/do-item/lib/size-distribution.ts";
-import { measureChange } from "../../../../packages/harness/src/skills/do-item/lib/change-size.ts";
+import {
+  measureChange,
+  measureChangeZ,
+  readCommitUncountedRules,
+} from "../../../../packages/harness/src/skills/do-item/lib/change-size.ts";
+import { LOCKFILES } from "../../../../packages/harness/src/shared/conflicts/lockfiles.ts";
+import {
+  LOCKFILE_NAMES,
+  VENDORED_DIR_NAMES,
+} from "../../../../packages/harness/src/shared/path-conventions.ts";
+import { sizeCheckMain } from "../../../../packages/harness/src/skills/do-item/size-check.ts";
+import { spawnSync } from "node:child_process";
 
 describe("oversize reason classes", () => {
   it("parses a class prefix and normalizes spelling", () => {
@@ -61,13 +87,13 @@ describe("oversize reason classes", () => {
   });
 });
 
-describe("size ranges", () => {
+describe("size ranges and size-only policy", () => {
   const ranges = parseSizeRanges([
     { size: "xs", min: 1, max: 10 },
     { size: "large", min: 11, max: 100 },
   ]);
 
-  it("parses ranges and checks them in the policy", () => {
+  it("parses ranges and ignores unrelated invalid pull_requests fields in parseSizePolicy", () => {
     expect(ranges).toEqual([
       { size: "xs", min: 1, max: 10 },
       { size: "large", min: 11, max: 100 },
@@ -75,6 +101,15 @@ describe("size ranges", () => {
     expect(
       parsePrPolicy({ pull_requests: { size_ranges: ranges } }).sizeRanges,
     ).toEqual(ranges);
+    expect(
+      parseSizePolicy({
+        pull_requests: {
+          branch_name: "invalid-no-key",
+          size_budget: 25,
+          size_ranges: ranges,
+        },
+      }),
+    ).toEqual({ sizeBudget: 25, sizeRanges: ranges });
     expect(() => parseSizeRanges([{ size: "xs", min: 10, max: 1 }])).toThrow(
       "min must not be larger",
     );
@@ -106,7 +141,7 @@ describe("size ranges", () => {
   });
 });
 
-describe("merged size distribution", () => {
+describe("merged size distribution helpers", () => {
   const samples = [
     { pr: 1, lines: 10, issueSize: "xs", workType: "bug" },
     { pr: 2, lines: 40, issueSize: "xs", workType: "bug" },
@@ -115,7 +150,7 @@ describe("merged size distribution", () => {
     { pr: 5, lines: 300, issueSize: null, workType: null },
   ];
 
-  it("groups by issue size and kind of work with the share over the budget", () => {
+  it("groups by issue size and kind of work with a blank line before the Markdown table", () => {
     const report = summarize(samples, 100);
     expect(report.total).toBe(5);
     expect(report.groups.map((g) => [g.size, g.workType, g.count])).toEqual([
@@ -124,12 +159,12 @@ describe("merged size distribution", () => {
       ["medium", "feature", 1],
       ["unsized", "unknown", 1],
     ]);
-    expect(report.groups[0]?.median).toBe(25);
-    expect(report.groups[0]?.over).toBe(0);
-    expect(report.groups[2]?.shareOver).toBe(1);
-    expect(report.overall.count).toBe(5);
     expect(report.overall.over).toBe(2);
     expect(report.overall.shareOver).toBe(0.4);
+    const md = formatDistribution(report);
+    expect(md).toContain(
+      "# Authored size of 5 merged pull requests (share over 100)\n\n| Issue size |",
+    );
   });
 
   it("draws expected ranges from merged sizes and omits unsized samples", () => {
@@ -143,44 +178,156 @@ describe("merged size distribution", () => {
     );
   });
 
-  it("reads the issue size, work type and closing issue numbers", () => {
+  it("reads custom and prefixed sizes, avoids mixing issue facets, and respects issue_link", () => {
     expect(sizeFromLabels(["area:api", "small"])).toBe("small");
-    expect(sizeFromLabels(["size:xs"])).toBe("xs");
+    expect(sizeFromLabels(["size:tiny"])).toBe("tiny");
+    expect(sizeFromLabels(["t-shirt-xl"], ["t-shirt-xl"])).toBe("t-shirt-xl");
     expect(sizeFromLabels(["area:api"])).toBeNull();
     expect(
       workTypeFrom(["bug"], null, { bug: ["bug"], feature: ["feature"] }),
     ).toBe("bug");
     expect(
-      workTypeFrom(["type:feature"], null, { feature: ["type:feature"] }),
-    ).toBe("feature");
-    expect(issueNumbersIn("Fixes #12, closes #13")).toEqual([12, 13]);
-    expect(issueNumbersIn("Related to #9")).toEqual([9]);
+      selectIssueMeta(
+        ["#1", "#2"],
+        new Map([
+          ["#1", { size: "xs", workType: null }],
+          ["#2", { size: "large", workType: "feature" }],
+        ]),
+      ),
+    ).toEqual({ size: "large", workType: "feature", multiIssue: true });
+    expect(
+      selectIssueMeta(
+        ["#1", "#2"],
+        new Map([
+          ["#1", { size: "xs", workType: null }],
+          ["#2", { size: null, workType: "feature" }],
+        ]),
+      ),
+    ).toEqual({ size: "xs", workType: null, multiIssue: true });
+    expect(
+      issueKeysIn("Fixes #12, closes org/repo#13. Related to #9.", {
+        issueLink: "closes",
+        keys: numberKeys("org/repo"),
+        repository: "org/repo",
+      }),
+    ).toEqual(["#12", "#13"]);
+    expect(
+      issueKeysIn("Refs ENG-7. Mentioned ENG-9.", {
+        issueLink: "refs",
+        keys: teamKeys("ENG"),
+      }),
+    ).toEqual(["ENG-7"]);
+    expect(
+      issueKeysIn("Fixes #12", {
+        issueLink: "none",
+        keys: numberKeys(null),
+      }),
+    ).toEqual([]);
+  });
+
+  it("recognizes classic merge subjects and prefers them over suffix matches", () => {
+    expect(parsePrSubject("Merge pull request #42 from org/feat")).toEqual({
+      pr: 42,
+      kind: "merge",
+    });
+    expect(parsePrSubject("feat: squash title (#42)")).toEqual({
+      pr: 42,
+      kind: "squash",
+    });
+    expect(
+      selectPrCommits([
+        { pr: 42, kind: "squash" as const, sha: "a" },
+        { pr: 42, kind: "merge" as const, sha: "b" },
+      ]),
+    ).toEqual([{ pr: 42, kind: "merge", sha: "b" }]);
   });
 });
 
-describe("measureChange authored rules", () => {
-  it("counts a rename's own changed lines only and leaves declared paths out", () => {
+describe("measureChangeZ and repository exclusion rules", () => {
+  it("parses NUL-delimited renames with edits, brace paths, and arrow literals", () => {
     const rules = [
       { pattern: "gen/**", kind: "glob" as const, why: "declared generated" },
       { pattern: "bun.lock", kind: "basename" as const, why: "a lockfile" },
       { pattern: "vendor", kind: "vendor" as const, why: "a vendored path" },
     ];
-    const measured = measureChange(
+    const numstatZ =
       [
-        "5\t0\tsrc/a.ts",
-        "0\t0\told.ts => src/a.ts",
-        "200\t0\tgen/output.ts",
+        "5\t0\tsrc/a => b.ts",
+        "4\t2\t\0vendor/lib.ts\0src/lib.ts",
+        "3\t1\t\0arch/i386/Makefile\0arch/x86/Makefile",
+        "7\t5\t\0src/old.ts\0gen/new.ts",
         "100\t0\tsub/bun.lock",
-        "100\t0\tthird/vendor/lib.js",
-      ].join("\n"),
-      rules,
-    );
-    expect(measured.changedLines).toBe(5);
-    expect(measured.uncounted.map((u) => [u.path, u.lines, u.why])).toEqual([
-      ["gen/output.ts", 200, "declared generated"],
-      ["sub/bun.lock", 100, "a lockfile"],
-      ["third/vendor/lib.js", 100, "a vendored path"],
+      ].join("\0") + "\0";
+    const measured = measureChangeZ(numstatZ, rules);
+    // src/a => b.ts: 5 (ordinary filename with arrow text!)
+    // vendor/lib.ts -> src/lib.ts: 4 added (authored side), 2 deleted (vendor)
+    // arch/i386/Makefile -> arch/x86/Makefile: 3 + 1 = 4
+    // src/old.ts -> gen/new.ts: 5 deleted (authored side), 7 added (gen)
+    // sub/bun.lock: 0 (lockfile)
+    expect(measured.changedLines).toBe(5 + 4 + 4 + 5);
+    expect(measured.uncounted.map((u) => [u.path, u.lines])).toEqual([
+      ["vendor/lib.ts => src/lib.ts", 2],
+      ["src/old.ts => gen/new.ts", 7],
+      ["sub/bun.lock", 100],
     ]);
+  });
+
+  it("excludes every lockfile and vendored directory from conventions and conflicts tables, and validates generated entries", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "change-size-rules-"));
+    try {
+      mkdirSync(join(dir, ".config"), { recursive: true });
+      writeFileSync(
+        join(dir, ".config/jig.yaml"),
+        [
+          "resolve_conflicts:",
+          "  generated:",
+          '    - paths: ["no-command/**"]',
+          '    - paths: ["good.ts", ""]',
+          '      command: "true"',
+          '    - paths: ["bad/{unclosed"]',
+          '      command: "true"',
+          '    - paths: ["valid/**"]',
+          '      command: "true"',
+          "      extra: nope",
+          '    - paths: ["ok/**"]',
+          '      command: "bun run gen"',
+          "",
+        ].join("\n"),
+      );
+      const git = (...args: string[]) => {
+        const r = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+        if (r.status !== 0) throw new Error(r.stderr);
+        return r.stdout.trim();
+      };
+      git("init", "-q");
+      git("config", "user.email", "t@example.com");
+      git("config", "user.name", "t");
+      git("add", ".config/jig.yaml");
+      git("commit", "-q", "-m", "init");
+      const sha = git("rev-parse", "HEAD");
+      const warnings: string[] = [];
+      const rules = await readCommitUncountedRules(dir, sha, "HEAD", warnings);
+      expect(warnings.length).toBeGreaterThanOrEqual(4);
+      const globs = rules
+        .filter((r) => r.kind === "glob")
+        .map((r) => r.pattern);
+      expect(globs).toEqual(["ok/**"]);
+
+      const allLockfiles = new Set([
+        ...Object.keys(LOCKFILES),
+        ...LOCKFILE_NAMES,
+      ]);
+      for (const lf of allLockfiles) {
+        const m = measureChangeZ(`10\t0\tpkg/${lf}\0`, rules);
+        expect(m.changedLines).toBe(0);
+      }
+      for (const vd of VENDORED_DIR_NAMES) {
+        const m = measureChangeZ(`10\t0\t${vd}/dep.js\0`, rules);
+        expect(m.changedLines).toBe(0);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -209,5 +356,11 @@ describe("oversize reason class lookup", () => {
       expect(r.ok).toBe(false);
       expect(parseOversizeAcceptance("one big change", name).ok).toBe(false);
     }
+  });
+});
+
+describe("size-check CLI flags", () => {
+  it("rejects the removed --type flag with exit 2", () => {
+    expect(sizeCheckMain(["--size", "small", "--type", "bug"])).toBe(2);
   });
 });

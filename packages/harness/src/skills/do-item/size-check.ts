@@ -6,7 +6,7 @@
  * history).
  *
  * Usage:
- *     jig skill do-item size-check --size <size> [--type <type>] [--json]
+ *     jig skill do-item size-check --size <size> [--json]
  *
  * Exit codes: 0 checked (a warning may be printed); 1 the configuration
  * could not be read; 2 usage. The plan-time refusal in `pr-plan open`
@@ -24,8 +24,7 @@ import {
   sizeBudgetWarning,
 } from "../../../../../plugin/shared/drive/size-budget.ts";
 
-const USAGE =
-  "usage: jig skill do-item size-check --size <size> [--type <type>] [--json]";
+const USAGE = "usage: jig skill do-item size-check --size <size> [--json]";
 
 function checkSize(
   size: string,
@@ -51,7 +50,7 @@ function checkSize(
 export function sizeCheckMain(argv: string[]): number {
   const parsed = parseArgs(argv, {
     flags: ["json"],
-    values: ["size", "type"],
+    values: ["size"],
     noPositional: true,
     usage: USAGE,
   });

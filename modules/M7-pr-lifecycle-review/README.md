@@ -181,23 +181,28 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
    open PR's branch ([stacked](../../GLOSSARY.md)), how deep a stack may grow,
    how branches are named, how a PR links its issue, and how large it may be
    are one written policy, read by the agent that opens the PR. The size
-   budget counts **authored change**: paths the repository declares derived
-   or generated, lock files and vendored paths are left out and named beside
-   the size, and a pure rename counts only its changed lines. An accepted
-   oversize names a **reason class** from a closed list (mechanical rewrite,
-   generated output outside the declared paths, indivisible change) beside
-   its free-text reason, so how often the budget is waived and why can be
-   counted. The plugin's default is **no budget**: an unset budget refuses
-   nothing. The **starting value** is about 500 authored changed lines: in a
-   public study of 84,589 merged pull requests, the repair gap between agent
-   and human changes fell from 6.7 points to 1.1 once repository and size
-   band were held equal, and 58% of repaired agent changes were over 500
-   changed lines. A repository **recalibrates** it from its own merged
-   history: the distribution command prints authored size by issue size and
-   kind of work with the share over a budget, and its expected size ranges
-   warn at filing and planning when an item's size implies a pull request
-   over the budget; where the post-merge repair study (#4668) has run, its
-   figures per size band replace the starting value as well.
+   budget counts [**authored change**](../../GLOSSARY.md): paths the repository
+   declares derived or generated, lock files and vendored paths are left out
+   and named beside the size, and a pure rename counts only its changed lines.
+   An accepted oversize names a [**reason class**](../../GLOSSARY.md) from a
+   closed list (mechanical rewrite, generated output outside the declared
+   paths, indivisible change) beside its free-text reason, so how often the
+   budget is waived and why can be counted. The plugin's default is **no
+   budget**: an unset budget refuses nothing. The **starting value** is about
+   500 authored changed lines: in a
+   [public study of 84,589 merged pull requests](https://siddhantkhare.com/writing/what-happens-after-an-agent-pull-request-merges),
+   the repair gap (including reverts) between agent and human changes fell
+   from 6.7 points to 1.1 once repository and size band were held equal, and
+   58% of repaired agent changes were over 500 added-plus-deleted lines.
+   Because that study measures total added-plus-deleted lines rather than
+   authored lines and counts reverts in its repair outcome, it serves only as
+   an approximate starting point requiring local calibration. A repository
+   **recalibrates** it from its own merged history: the distribution command
+   prints authored size by issue size and kind of work with the share over a
+   budget, and its expected size ranges warn at filing and planning when an
+   item's size implies a pull request over the budget; where a local
+   post-merge repair study has measured repair rates per size band, its
+   figures replace the starting value as well.
    Without it an agent improvises, and the improvisation fails quietly: a
    hand-built stack whose layers target feature branches gives every
    base-scoped tool (a reviewer that loads its policy from the trunk, branch

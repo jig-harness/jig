@@ -368,8 +368,7 @@ Then complete the issue, in both cases:
   (and the checklist from step 5); the `followup` label when the issue
   defers a review finding.
 
-Check the chosen size with `do-item size-check --size "<size>"`; when it warns
-over `pull_requests.size_budget`, say so in step 9 and 13 and split if the work allows.
+When the issue has a size, check it with `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill do-item size-check --size "<size>"`; when it warns over `pull_requests.size_budget`, say so in step 9 and 13 and split if the work allows (skip without a size: epics, placements).
 
 ### 7. Decide on sub-issues
 

@@ -91,6 +91,76 @@ function pathsOf(path: string): string[] {
   return [oldPath, newPath];
 }
 
+function recordFile(
+  path: string,
+  added: string,
+  deleted: string,
+  from: string,
+  to: string,
+  rules: readonly UncountedRule[],
+): { kept: number; uncounted?: Uncounted } {
+  const lines = count(added) + count(deleted);
+  const fromWhy = ruleFor(from, rules);
+  const toWhy = ruleFor(to, rules);
+  // A move between a counted and an uncounted path counts the side that is
+  // authored: its additions land at `to`, its deletions leave `from`.
+  const kept =
+    (toWhy === undefined ? count(added) : 0) +
+    (fromWhy === undefined ? count(deleted) : 0);
+  const why = toWhy ?? fromWhy;
+  return why === undefined
+    ? { kept }
+    : { kept, uncounted: { path, lines: lines - kept, why } };
+}
+
+/**
+ * Changed lines (added plus deleted, binary files ignored) of `git diff
+ * --numstat -z`, and every file the rules leave out of that total. NUL
+ * separation handles renames (including brace notation and arrow text in
+ * ordinary filenames) and special characters without quoting ambiguity:
+ *   - normal record: `<added>\t<deleted>\t<path>\0`
+ *   - rename record: `<added>\t<deleted>\t\0<old-path>\0<new-path>\0`
+ */
+export function measureChangeZ(
+  numstatZ: string,
+  rules: readonly UncountedRule[] = builtInUncounted(),
+): {
+  changedLines: number;
+  uncounted: Uncounted[];
+} {
+  let changedLines = 0;
+  const uncounted: Uncounted[] = [];
+  const parts = numstatZ.split("\0");
+  let i = 0;
+  while (i < parts.length) {
+    const entry = parts[i++] ?? "";
+    if (entry === "") continue;
+    const firstTab = entry.indexOf("\t");
+    if (firstTab < 0) continue;
+    const secondTab = entry.indexOf("\t", firstTab + 1);
+    if (secondTab < 0) continue;
+    const added = entry.slice(0, firstTab);
+    const deleted = entry.slice(firstTab + 1, secondTab);
+    const pathField = entry.slice(secondTab + 1);
+    let from: string;
+    let to: string;
+    let display: string;
+    if (pathField === "") {
+      from = parts[i++] ?? "";
+      to = parts[i++] ?? "";
+      display = `${from} => ${to}`;
+    } else {
+      from = pathField;
+      to = pathField;
+      display = pathField;
+    }
+    const r = recordFile(display, added, deleted, from, to, rules);
+    changedLines += r.kept;
+    if (r.uncounted !== undefined) uncounted.push(r.uncounted);
+  }
+  return { changedLines, uncounted };
+}
+
 /**
  * Changed lines (added plus deleted, binary files ignored) of `git diff
  * --numstat`, and every file the rules leave out of that total. `rules`
@@ -109,22 +179,14 @@ export function measureChange(
   for (const line of numstat.split("\n")) {
     const [added, deleted, path] = line.split("\t");
     if (added === undefined || deleted === undefined) continue;
-    const lines = count(added) + count(deleted);
     if (path === undefined) {
-      changedLines += lines;
+      changedLines += count(added) + count(deleted);
       continue;
     }
     const [from = path, to = from] = pathsOf(path);
-    const fromWhy = ruleFor(from, rules);
-    const toWhy = ruleFor(to, rules);
-    // A move between a counted and an uncounted path counts the side that is
-    // authored: its additions land at `to`, its deletions leave `from`.
-    const kept =
-      (toWhy === undefined ? count(added) : 0) +
-      (fromWhy === undefined ? count(deleted) : 0);
-    const why = toWhy ?? fromWhy;
-    changedLines += kept;
-    if (why !== undefined) uncounted.push({ path, lines: lines - kept, why });
+    const r = recordFile(path, added, deleted, from, to, rules);
+    changedLines += r.kept;
+    if (r.uncounted !== undefined) uncounted.push(r.uncounted);
   }
   return { changedLines, uncounted };
 }

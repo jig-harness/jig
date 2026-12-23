@@ -279,9 +279,28 @@ function parseMarkReady(section: Record<string, unknown>): MarkReady {
   return rawMarkReady;
 }
 
+/** Only the size-budget settings of `pull_requests`, without validating unrelated fields. */
+export interface SizePolicy {
+  sizeBudget: number | null;
+  sizeRanges: SizeRange[];
+}
+
+/** Validate only `pull_requests.size_budget` and `pull_requests.size_ranges`. */
+export function parseSizePolicy(overlay: Record<string, unknown>): SizePolicy {
+  const raw = overlay.pull_requests;
+  if (raw !== undefined && raw !== null && !isRecord(raw))
+    throw new JigError("pr-policy-invalid", "pull_requests must be a mapping");
+  const section = (raw ?? {}) as Record<string, unknown>;
+  return {
+    sizeBudget: positiveInt(section, "size_budget"),
+    sizeRanges: parseSizeRanges(section.size_ranges),
+  };
+}
+
 /** Validate the `pull_requests` section of a parsed overlay. */
 export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
   const section = prSection(overlay);
+  const { sizeBudget, sizeRanges } = parseSizePolicy(overlay);
   const branchName = parseBranchName(section);
   const labels = parseLabels(section);
   const { labelsFromIssue, reviewersFromIssue } = parseIssueMaps(section);
@@ -299,8 +318,8 @@ export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
     markReady,
     branchName,
     issueLink: oneOf(section, "issue_link", ISSUE_LINKS) ?? "closes",
-    sizeBudget: positiveInt(section, "size_budget"),
-    sizeRanges: parseSizeRanges(section.size_ranges),
+    sizeBudget,
+    sizeRanges,
     labels,
     labelsFromIssue,
     reviewersFromIssue,

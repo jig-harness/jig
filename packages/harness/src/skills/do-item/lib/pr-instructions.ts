@@ -52,7 +52,7 @@ type BaseFileResult =
 
 const REGULAR_MODES = new Set(["100644", "100755"]);
 const GIT_TIMEOUT_SEC = 60;
-const OVERLAY_MAX_BYTES = 256 * 1024;
+export const OVERLAY_MAX_BYTES = 256 * 1024;
 const MAX_TEMPLATE_CANDIDATES = PR_TEMPLATES_MAX_COUNT * 2;
 
 function gitRead(root: string, args: string[]) {
@@ -63,7 +63,7 @@ function gitRead(root: string, args: string[]) {
 }
 
 /** Resolves `refs/remotes/<remote>/<base>` once to a pinned 40-hex commit SHA. */
-async function resolvePinnedBase(
+export async function resolvePinnedBase(
   root: string,
   remote: string,
   base: string,
@@ -211,7 +211,7 @@ async function readBlobBounded(
 }
 
 /** Reads a regular file from `baseCommit` within `maxBytes`, refusing symlinks and oversized blobs. */
-async function readBaseFile(
+export async function readBaseFile(
   root: string,
   baseCommit: string,
   relPath: string,

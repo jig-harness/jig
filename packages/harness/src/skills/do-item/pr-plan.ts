@@ -92,16 +92,9 @@ import { renderTitle } from "../../../../../plugin/shared/title-pattern.ts";
 import { JigError } from "../../../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../../../plugin/shared/guards.ts";
 import { parseArgs } from "../../../../../plugin/shared/pickup/cli.ts";
-import {
-  measureChange,
-  type Uncounted,
-  uncountedRules,
-} from "./lib/change-size.ts";
-import {
-  sizeBudgetWarning,
-  type OversizeReasonClass,
-} from "../../../../../plugin/shared/drive/size-budget.ts";
-import { decideOversize } from "./lib/oversize.ts";
+import type { Uncounted } from "./lib/change-size.ts";
+import type { OversizeReasonClass } from "../../../../../plugin/shared/drive/size-budget.ts";
+import { checkBranchSize } from "./lib/oversize.ts";
 import { prDiffContext, type Signal } from "./lib/pr-diff-context.ts";
 import {
   type PlannedPrBody,
@@ -616,36 +609,18 @@ async function buildOpenPlan(opts: {
     throw new Error(
       `${baseRef} is not available locally; run git fetch ${shellQuote(remote)} ${shellQuote(base)}`,
     );
-  const numstat = await git(
-    ["-C", root, "diff", "--numstat", "--find-renames", `${baseRef}...HEAD`],
-    {
-      stderr: "ignore",
-    },
-  );
-  if (numstat.code !== 0)
-    throw new Error(`git diff --numstat ${baseRef}...HEAD failed`);
-  const { changedLines, uncounted } = measureChange(
-    numstat.stdout,
-    uncountedRules(root),
-  );
-  const oversize = decideOversize({
-    changedLines,
+  const sized = await checkBranchSize({
+    root,
+    remote,
+    base,
     baseRef,
-    uncounted,
     policy,
     acceptOversize: opts.acceptOversize,
     acceptOversizeClass: opts.acceptOversizeClass,
+    issueSize: opts.issueJson?.size,
+    warnings,
   });
-  if (!oversize.ok) throw new Refusal(...oversize.lines);
-  const over = policy.sizeBudget !== null && changedLines > policy.sizeBudget;
-  const { acceptedClass, acceptedReason } = oversize;
-
-  const issueSizeWarning = sizeBudgetWarning(
-    policy.sizeRanges,
-    opts.issueJson?.size,
-    policy.sizeBudget,
-  );
-  if (issueSizeWarning !== null && !over) warnings.push(issueSizeWarning);
+  if (!sized.ok) throw new Refusal(...sized.lines);
 
   await checkRepairOriginStatement(root, baseRef, opts.issueJson, warnings);
 
@@ -692,12 +667,14 @@ async function buildOpenPlan(opts: {
           : plannedIssueLink(root, issue, policy.issueLink, opts.issueJson),
     },
     size: {
-      changedLines,
-      budget: policy.sizeBudget,
-      over,
-      ...(acceptedClass === null ? {} : { acceptedClass }),
-      acceptedReason,
-      uncounted,
+      changedLines: sized.changedLines,
+      budget: sized.budget,
+      over: sized.over,
+      ...(sized.acceptedClass === null
+        ? {}
+        : { acceptedClass: sized.acceptedClass }),
+      acceptedReason: sized.acceptedReason,
+      uncounted: sized.uncounted,
     },
     codeowners: findCodeowners(root),
     signals,

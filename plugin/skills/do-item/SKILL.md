@@ -111,18 +111,18 @@ bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CL
 bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item pr-plan open --issue "<KEY>" --issue-json issue.json [--stack-on <branch>] [--accept-oversize "<class>: <reason>"] [--accept-oversize-class <class>] [--json]
 ```
 
-Before delegating any code, check the issue's size against the repository's
-expected changed lines: `do-item size-check --size "<size>"` prints a warning
-when the size implies a pull request over `pull_requests.size_budget`. The
+Before delegating any code, when the issue has a size, check it against the
+repository's expected changed lines:
+`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill do-item size-check --size "<size>"`
+prints a warning when the size implies a pull request over
+`pull_requests.size_budget`. Skip this check when the issue has no size. The
 size budget counts authored change: declared derived or generated paths,
 lockfiles and vendored paths are left out and listed beside the size. An
 accepted oversize names one of the closed classes `mechanical-rewrite`,
 `generated-output-outside-declared-paths` or `indivisible-change` and states
 `- Reason class: <class>` and `- Reason: <reason>` under `## Size` in the pull
-request body. The
-distribution command `do-item size-distribution --budget <n>` prints merged
-authored sizes by issue size and kind of work for choosing the budget and
-`pull_requests.size_ranges`.
+request body. To calibrate the budget and `pull_requests.size_ranges`, run
+`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill do-item size-distribution --budget <n>`.
 
 Create the working branch from the planned `<remote>/<base>` (or predecessor
 branch when stacking is allowed) before delegating; if the item already has an
