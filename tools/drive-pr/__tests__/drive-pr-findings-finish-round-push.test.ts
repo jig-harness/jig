@@ -155,7 +155,7 @@ describe("finish-round.ts", () => {
     const { dir } = writeFixture({});
     const result = Bun.spawnSync(
       [join(binDir, "gh"), "pr", "view", "999", "--json", "state"],
-      { env: { ...process.env, DRIVE_PR_FIXTURES: dir } },
+      { env: { ...process.env, CLAUDE_PID: "", DRIVE_PR_FIXTURES: dir } },
     );
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout.toString())).toEqual({ state: "OPEN" });

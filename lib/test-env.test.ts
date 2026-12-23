@@ -149,6 +149,12 @@ test("pass sanitization keeps the command search path intact", () => {
   expect(env).toEqual({ PATH: path });
 });
 
+test("the harness session pid is scrubbed with the pass variables", () => {
+  expect(withoutPassEnv({ CLAUDE_PID: "123", PATH: "/bin" })).toEqual({
+    PATH: "/bin",
+  });
+});
+
 /** A scratch test that checks pass keys and inherited command routing. */
 function passProbe(scratch: string) {
   const shims = join(scratch, "shims");

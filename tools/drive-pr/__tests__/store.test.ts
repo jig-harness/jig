@@ -17,21 +17,33 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
 /**
- * `process.env` minus every `GIT_*` pointer — a git hook exports `GIT_DIR`/
- * `GIT_WORK_TREE` into its children, and a scratch repo created under that
- * inheritance would operate on the REAL repository instead (see
- * `actor.test.ts`'s identical rule, and `drive-pr.test.ts`'s original copy of
- * it). `DRIVE_PR_STATE_DIR` is stripped too — several tests assert the
- * NO-override default path, and an inherited value from a live `drive.ts`
- * pass this suite happens to be running under would silently short-circuit
- * every one of them.
+ * `process.env` minus every `GIT_*` pointer and the ambient harness/drive
+ * identity — a git hook exports `GIT_DIR`/`GIT_WORK_TREE` into its children,
+ * and a scratch repo created under that inheritance would operate on the REAL
+ * repository instead (see `actor.test.ts`'s identical rule, and
+ * `drive-pr.test.ts`'s original copy of it). `DRIVE_PR_STATE_DIR` is stripped
+ * too — several tests assert the NO-override default path, and an inherited
+ * value from a live `drive.ts` pass this suite happens to be running under
+ * would silently short-circuit every one of them. `CLAUDE_PID` is the agent
+ * harness's live session pid, which a fixture child must not read as its own
+ * session identity.
  */
 function gitCleanEnv(
   extra: Record<string, string | undefined> = {},
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (k.startsWith("GIT_") || k === "DRIVE_PR_STATE_DIR" || v === undefined)
+    if (
+      k.startsWith("GIT_") ||
+      k.startsWith("DRIVE_PR_") ||
+      k === "CLAUDE_PID" ||
+      k === "CLAUDE_STUB_VERSION" ||
+      k === "CLAUDE_CODE_EXECPATH" ||
+      k === "CLAUDE_CODE_VERSION" ||
+      k === "ANTHROPIC_BASE_URL" ||
+      k === "JIG_PROVIDER_IDENTITY" ||
+      v === undefined
+    )
       continue;
     env[k] = v;
   }

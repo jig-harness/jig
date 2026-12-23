@@ -584,6 +584,7 @@ describe("drive.ts loop control", () => {
           cwd: scratchClean.dir,
           env: {
             ...process.env,
+            CLAUDE_PID: "",
             PATH: `${binDir}${delimiter}${process.env.PATH}`,
             DRIVE_PR_FIXTURES: dir,
             DRIVE_PR_STATE_DIR: stateDir,

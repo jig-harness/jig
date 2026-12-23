@@ -20,10 +20,11 @@
 // fake `gh` sees the command line its test wrote. Children inherit it. A test
 // of the budget supplies its own governor (`setForgeGovernor`).
 //
-// Removes the variables a drive or one of its passes carries from every test
-// process: the drive's `DRIVE_PR_*` family, the pass's `JIG_DRIVE_PASS_*`
-// family and the launch, turn-budget and outbound-caller variables. A test
-// that needs one sets it itself. Inherited command shims stay on `PATH`.
+// Removes the variables a drive, one of its passes or the agent harness
+// carries from every test process: the drive's `DRIVE_PR_*` family, the
+// pass's `JIG_DRIVE_PASS_*` family, the launch, turn-budget and
+// outbound-caller variables, and the harness's `CLAUDE_PID` session pid. A
+// test that needs one sets it itself. Inherited command shims stay on `PATH`.
 // scripts/test.ts also scrubs before launching Bun: Bun's implicit child
 // environment retains startup values.
 // Removes the repository-routing variables a git hook may export from the
