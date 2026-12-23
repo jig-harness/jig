@@ -22,7 +22,8 @@
  * typed a command into stays, and the closer gives up as soon as it sees a
  * process that was not there when the run was ending: the ending process
  * lists the shell's children as it ends, and hands that list to the closer. A
- * process table that cannot be read counts as busy. A tab Jig did not record
+ * process table that cannot be read leaves the tab alone and says so apart
+ * from a busy tab. A tab Jig did not record
  * is never touched, and nothing here fails a run: every step reports what it
  * did and the run goes on.
  *
@@ -314,6 +315,7 @@ export type CloseOutcome =
   | "gone"
   | "shell gone"
   | "out of time"
+  | "the process table could not be read"
   | { failed: string };
 
 /** A busy tab is "reused" when a child lies outside the ending run's `known` set. */
@@ -370,7 +372,7 @@ export async function closeRunTab(
   const tableBudget = within(until, TABLE_CALL_SEC);
   if (tableBudget === null) return "out of time";
   const rows = await deps.table(tableBudget);
-  if (rows === null) return "busy";
+  if (rows === null) return "the process table could not be read";
   const state = tabState(tab, rows);
   if (state === "gone") {
     // The terminal can outlive its shell: only Orca's own answer drops it.

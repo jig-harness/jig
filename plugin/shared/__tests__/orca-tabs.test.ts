@@ -211,9 +211,26 @@ describe("closing a tab", () => {
       orca: orca.runner,
       table: async () => null,
     });
-    expect([busy, unknown]).toEqual(["busy", "busy"]);
+    expect(busy).toBe("busy");
+    expect(unknown).toBe("the process table could not be read");
     expect(orca.calls).toEqual([]);
     expect(readRunTabs(root)).toHaveLength(1);
+  });
+
+  test("tells an unreadable process table apart from a busy tab in earlier-tab lines", async () => {
+    write(tab({ handle: "term_old" }));
+    write(tab({ handle: "term_new" }));
+    const orca = fakeOrca();
+    const lines = await closePreviousTabs(
+      { worktree: tree, subject: prSubject(42), except: "term_new" },
+      { root, orca: orca.runner, table: async () => null },
+    );
+    expect(lines).toEqual([
+      expect.stringContaining("the process table could not be read"),
+    ]);
+    expect(lines[0]).not.toContain("busy");
+    expect(orca.calls).toEqual([]);
+    expect(readRunTabs(root)).toHaveLength(2);
   });
 
   test("decides reuse and idleness from one process-table read", async () => {
