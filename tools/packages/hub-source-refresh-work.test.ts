@@ -42,6 +42,8 @@ test("refreshes the saved first page only after a source decision or retry deadl
   ).toBe(true);
   expect(due(21)).toEqual([]);
   expect(due(29)).toEqual([]);
+  // Earlier than the last call, still within this page’s validity window.
+  expect(due(25)).toEqual([]);
   expect(queueReads).toBe(2);
   const expected = [{ partition: REPO_PARTITION, target, holdUntilAtMs: 30 }];
   expect(due(30)).toEqual(expected);
