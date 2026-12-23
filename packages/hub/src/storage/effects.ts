@@ -353,9 +353,13 @@ function unspentReservation(db: Queries, input: ConsumeEffect) {
   } = input;
   const spent = first<{ caller: string }>(
     db,
-    sql`SELECT caller FROM spent_admission WHERE operation='OP-EFF-02'
-          AND (identity=${reservationId} OR invocation=${invocationId} OR (caller=${hostId} AND request_id=${id}))
-          ORDER BY (caller=${hostId}) DESC LIMIT 1`,
+    sql`SELECT caller FROM (
+      SELECT caller FROM spent_admission WHERE operation='OP-EFF-02' AND identity=${reservationId}
+      UNION ALL
+      SELECT caller FROM spent_admission WHERE operation='OP-EFF-02' AND invocation=${invocationId}
+      UNION ALL
+      SELECT caller FROM spent_admission WHERE operation='OP-EFF-02' AND caller=${hostId} AND request_id=${id}
+    ) ORDER BY (caller=${hostId}) DESC LIMIT 1`,
   );
   if (spent)
     return spent.caller === hostId
