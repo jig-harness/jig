@@ -699,7 +699,7 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
     const root = mkdtempSync(join(tmpdir(), "gh-direct-slow-origin-"));
     const bin = join(root, "bin");
     mkdirSync(bin, { recursive: true });
-    writeFakeProgram(join(bin, "git"), "#!/usr/bin/env bash\nsleep 5\n");
+    writeFakeProgram(join(bin, "git"), "#!/usr/bin/env bash\nsleep 20\n");
     let cliCalled = false;
     const wrapped = withDirectGhFetch<Run, Opts>(async () => {
       cliCalled = true;
@@ -721,11 +721,13 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
       expect(result.timedOut).toBe(true);
       expect(result.code).toBe(124);
       expect(cliCalled).toBe(false);
-      expect(performance.now() - started).toBeLessThan(1_500);
+      expect(performance.now() - started).toBeLessThan(
+        process.platform === "win32" ? 15_000 : 1_500,
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 
   it("reaches the CLI without a Git probe when the direct path cannot serve the call", async () => {
     const root = mkdtempSync(join(tmpdir(), "gh-direct-ineligible-"));
@@ -816,6 +818,120 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
       expect(settled?.code).toBe(1);
       expect(settled?.timedOut).toBe(false);
       expect(cliCalls).toHaveLength(0);
+    } finally {
+      releaseAuth();
+      await first;
+      await second;
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a shared token probe alive when its initiating caller aborts while another caller waits", async () => {
+    let releaseAuth!: () => void;
+    const authGate = new Promise<void>((resolve) => {
+      releaseAuth = resolve;
+    });
+    const authStarted = Promise.withResolvers<void>();
+    let authCalls = 0;
+    let authSignal: AbortSignal | undefined;
+    let authTimeoutSec: number | undefined;
+    const cliCalls: string[][] = [];
+    const fetchAuthHeaders: Array<string | null> = [];
+    const wrapped = withDirectGhFetch<Run, Opts>(
+      async (argv, opts) => {
+        if (argv[0] === "auth" && argv[1] === "token") {
+          authCalls += 1;
+          authSignal = opts.signal;
+          authTimeoutSec = opts.timeoutSec;
+          authStarted.resolve();
+          // Mirror proc.ts: an inherited AbortSignal stops the child process.
+          const aborted = new Promise<boolean>((resolve) => {
+            if (opts.signal?.aborted) {
+              resolve(true);
+              return;
+            }
+            opts.signal?.addEventListener("abort", () => resolve(true), {
+              once: true,
+            });
+          });
+          const cancelled = await Promise.race([
+            authGate.then(() => false),
+            aborted,
+          ]);
+          if (cancelled) {
+            return {
+              code: 1,
+              stdout: "",
+              stderr: "aborted\n",
+              timedOut: false,
+            };
+          }
+          return {
+            code: 0,
+            stdout: "shared-token\n",
+            stderr: "",
+            timedOut: false,
+          };
+        }
+        cliCalls.push(argv);
+        return { code: 0, stdout: "cli-fallback", stderr: "", timedOut: false };
+      },
+      (async (_input: string | URL | Request, init?: RequestInit) => {
+        fetchAuthHeaders.push(new Headers(init?.headers).get("authorization"));
+        return Response.json({ ok: true });
+      }) as unknown as typeof fetch,
+    );
+    const configDir = mkdtempSync(join(tmpdir(), "gh-direct-abort-initiator-"));
+    const env = {
+      GH_CONFIG_DIR: configDir,
+      JIG_GITHUB_TRANSPORT: "fetch",
+      JIG_GITHUB_API_URL: "http://127.0.0.1:4444",
+    };
+    const firstController = new AbortController();
+    const first = wrapped(["api", "repos/acme/widgets/pulls/1"], {
+      env,
+      timeoutSec: 1,
+      signal: firstController.signal,
+    });
+    let second: Promise<Run> | undefined;
+    try {
+      await authStarted.promise;
+      second = wrapped(["api", "repos/acme/widgets/pulls/2"], {
+        env,
+        timeoutSec: 5,
+      });
+      await Bun.sleep(20);
+      const started = performance.now();
+      firstController.abort();
+      const settledFirst = await Promise.race([
+        first,
+        Bun.sleep(400).then(() => null),
+      ]);
+      expect(performance.now() - started).toBeLessThan(400);
+      expect(settledFirst).not.toBeNull();
+      expect(settledFirst?.code).toBe(1);
+      expect(settledFirst?.timedOut).toBe(false);
+      expect(authSignal).toBeUndefined();
+      expect(authTimeoutSec).toBe(10);
+
+      releaseAuth();
+      const settledSecond = await second;
+      expect(settledSecond.code).toBe(0);
+      expect(cliCalls).toHaveLength(0);
+
+      // The shared probe succeeded and cached the valid token rather than a
+      // 60-second negative entry.
+      const third = await wrapped(["api", "repos/acme/widgets/pulls/3"], {
+        env,
+        timeoutSec: 5,
+      });
+      expect(third.code).toBe(0);
+      expect(authCalls).toBe(1);
+      expect(cliCalls).toHaveLength(0);
+      expect(fetchAuthHeaders).toEqual([
+        "Bearer shared-token",
+        "Bearer shared-token",
+      ]);
     } finally {
       releaseAuth();
       await first;

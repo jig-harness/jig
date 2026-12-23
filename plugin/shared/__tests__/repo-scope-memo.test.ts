@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -14,6 +15,8 @@ import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { createConditionalCache } from "../../../packages/harness/src/shared/gh-conditional.ts";
 import { originRepo, originRepoFresh } from "../outbound/github-scope.ts";
 import { git as realGit, type RunResult } from "../proc.ts";
+import { processTable, type ProcessRow } from "../process-table.ts";
+import { signalIdentityTargets } from "../process-tree.ts";
 
 const CLEAN_GIT_ENV = Object.fromEntries(
   Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")),
@@ -418,7 +421,7 @@ describe("repoScope memoisation and explicit repository scoping", () => {
     const realGitPath = unshimmedGit() ?? "/usr/bin/git";
     writeFakeProgram(
       join(binDir, "git"),
-      `#!/usr/bin/env bash\nsleep 5\nexec ${JSON.stringify(realGitPath)} "$@"\n`,
+      `#!/usr/bin/env bash\nsleep 20\nexec ${JSON.stringify(realGitPath)} "$@"\n`,
     );
     const env = {
       ...CLEAN_GIT_ENV,
@@ -433,43 +436,232 @@ describe("repoScope memoisation and explicit repository scoping", () => {
     await Bun.sleep(20);
     expect(performance.now() - started).toBeGreaterThanOrEqual(20);
     expect(await pending).toBeNull();
-    expect(performance.now() - started).toBeLessThan(1_500);
-  });
+    expect(performance.now() - started).toBeLessThan(
+      process.platform === "win32" ? 15_000 : 1_500,
+    );
+  }, 20_000);
 
-  it.skipIf(process.platform === "win32")(
-    "kills a fresh origin read's descendant processes when cancelled",
-    async () => {
-      const binDir = join(root, "slow-tree-git");
-      mkdirSync(binDir, { recursive: true });
-      const started = join(root, "descendant-started");
-      const survived = join(root, "descendant-survived");
-      writeFakeProgram(
-        join(binDir, "git"),
-        `#!/usr/bin/env bash\n( : > ${JSON.stringify(started)}; sleep 0.5; : > ${JSON.stringify(survived)} ) &\nwait\n`,
-      );
-      const env = {
-        ...CLEAN_GIT_ENV,
-        PATH: `${binDir}${delimiter}${CLEAN_GIT_ENV.PATH ?? ""}`,
-      };
-      const controller = new AbortController();
-      const pending = originRepoFresh(repo, env, {
-        signal: controller.signal,
-      });
-      const startDeadline = performance.now() + 2_000;
-      while (!existsSync(started) && performance.now() < startDeadline) {
+  it("kills a fresh origin read's descendant processes when cancelled", async () => {
+    const binDir = join(root, "slow-tree-git");
+    mkdirSync(binDir, { recursive: true });
+    const pidFile = join(root, "descendant.pid");
+    const descendantCode = `
+      const { renameSync, writeFileSync } = require("node:fs");
+      const target = ${JSON.stringify(pidFile)};
+      writeFileSync(target + ".tmp", String(process.pid));
+      renameSync(target + ".tmp", target);
+      setInterval(() => {}, 1000);
+    `;
+    writeFakeProgram(
+      join(binDir, "git"),
+      `#!/usr/bin/env bun
+const child = Bun.spawn([process.execPath, "-e", ${JSON.stringify(descendantCode)}], {
+  stdout: "ignore",
+  stderr: "ignore",
+});
+await child.exited;
+`,
+    );
+    const env = {
+      ...CLEAN_GIT_ENV,
+      PATH: `${binDir}${delimiter}${CLEAN_GIT_ENV.PATH ?? ""}`,
+    };
+    const controller = new AbortController();
+    const pending = originRepoFresh(repo, env, {
+      signal: controller.signal,
+    });
+    let descPid: number | undefined;
+    try {
+      const startDeadline = performance.now() + 5_000;
+      while (!existsSync(pidFile) && performance.now() < startDeadline) {
         await Bun.sleep(10);
       }
-      expect(existsSync(started)).toBe(true);
+      expect(existsSync(pidFile)).toBe(true);
+      descPid = Number(readFileSync(pidFile, "utf8").trim());
+      expect(Number.isSafeInteger(descPid) && descPid > 0).toBe(true);
+      // Confirm the descendant is alive synchronously before aborting so the
+      // probe's 2-second deadline cannot race a slow process-table query on Windows.
+      expect(() => process.kill(descPid as number, 0)).not.toThrow();
+
       controller.abort();
       expect(await pending).toBeNull();
 
-      const quietUntil = performance.now() + 1_500;
-      while (!existsSync(survived) && performance.now() < quietUntil) {
+      const goneDeadline = performance.now() + 5_000;
+      let survivor: ProcessRow | undefined;
+      let verifiedGone = false;
+      while (performance.now() < goneDeadline) {
+        const rows = await processTable();
+        if (rows !== null) {
+          survivor = rows.find(
+            (row) =>
+              row.pid === descPid &&
+              row.args.includes(pidFile) &&
+              !row.stat.startsWith("Z"),
+          );
+          if (survivor === undefined) {
+            verifiedGone = true;
+            break;
+          }
+        }
         await Bun.sleep(20);
       }
-      expect(existsSync(survived)).toBe(false);
-    },
-  );
+      expect(verifiedGone).toBe(true);
+      expect(survivor).toBeUndefined();
+    } finally {
+      if (descPid !== undefined) {
+        const rows = await processTable();
+        const survivor = rows?.find(
+          (row) =>
+            row.pid === descPid &&
+            row.args.includes(pidFile) &&
+            !row.stat.startsWith("Z"),
+        );
+        if (survivor) await signalIdentityTargets([survivor], "SIGKILL");
+      }
+      controller.abort();
+      await pending;
+    }
+  }, 30_000);
+
+  it("kills descendant processes on abort and timeout via the Windows process-tree lifecycle", () => {
+    const binDir = join(root, "win-tree-git");
+    mkdirSync(binDir, { recursive: true });
+    const shared = resolve(import.meta.dir, "..");
+    const makeFake = (gitName: string, pidFile: string, parentFile: string) => {
+      const descendantCode = `
+        const { renameSync, writeFileSync } = require("node:fs");
+        const target = ${JSON.stringify(pidFile)};
+        writeFileSync(target + ".tmp", String(process.pid));
+        renameSync(target + ".tmp", target);
+        setInterval(() => {}, 1000);
+      `;
+      writeFakeProgram(
+        join(binDir, gitName),
+        `#!/usr/bin/env bun
+import { renameSync, writeFileSync } from "node:fs";
+const pTarget = ${JSON.stringify(parentFile)};
+writeFileSync(pTarget + ".tmp", String(process.pid));
+renameSync(pTarget + ".tmp", pTarget);
+const child = Bun.spawn([process.execPath, "-e", ${JSON.stringify(descendantCode)}], {
+  stdout: "ignore",
+  stderr: "ignore",
+});
+await child.exited;
+`,
+      );
+    };
+    const abortPid = join(root, "win-abort-desc.pid");
+    const abortParent = join(root, "win-abort-parent.pid");
+    const timeoutPid = join(root, "win-timeout-desc.pid");
+    const timeoutParent = join(root, "win-timeout-parent.pid");
+
+    const runWindowsCase = (
+      mode: "abort" | "timeout",
+      pidFile: string,
+      parentFile: string,
+    ): string => `
+      import { mock } from "bun:test";
+      import { existsSync, readFileSync } from "node:fs";
+      import { join } from "node:path";
+      const lifecyclePath = ${JSON.stringify(join(shared, "windows-process.ts"))};
+      const original = (await import(lifecyclePath)).windowsProcessLifecycle;
+      let lifecycleCalls = 0;
+      mock.module(lifecyclePath, () => ({
+        windowsProcessLifecycle(env) {
+          lifecycleCalls += 1;
+          if (process.platform === "win32") return original(env);
+          const platform = process.platform;
+          try {
+            Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+            return original(env);
+          } finally {
+            Object.defineProperty(process, "platform", { value: platform, configurable: true });
+          }
+        },
+      }));
+      const { originRepoFresh } = await import(${JSON.stringify(join(shared, "outbound/github-scope.ts"))});
+      const { processTable } = await import(${JSON.stringify(join(shared, "process-table.ts"))});
+      const { signalIdentityTargets } = await import(${JSON.stringify(join(shared, "process-tree.ts"))});
+      const { currentMs } = await import(${JSON.stringify(join(shared, "time.ts"))});
+
+      const mode = ${JSON.stringify(mode)};
+      const pidFile = ${JSON.stringify(pidFile)};
+      const parentFile = ${JSON.stringify(parentFile)};
+      const controller = new AbortController();
+      const timeoutMs = process.platform === "win32" ? 1_200 : 600;
+      const opts = mode === "abort"
+        ? { signal: controller.signal }
+        : { deadlineAt: currentMs() + timeoutMs };
+      const pending = originRepoFresh(${JSON.stringify(repo)}, process.env, opts);
+      let descPid;
+      try {
+        const waitUntil = performance.now() + 5_000;
+        while ((!existsSync(pidFile) || !existsSync(parentFile)) && performance.now() < waitUntil) {
+          await Bun.sleep(10);
+        }
+        if (!existsSync(pidFile) || !existsSync(parentFile)) {
+          throw new Error(mode + ": descendant did not start");
+        }
+        descPid = Number(readFileSync(pidFile, "utf8").trim());
+        const parentPid = Number(readFileSync(parentFile, "utf8").trim());
+        process.kill(descPid, 0);
+        if (process.platform !== "win32") {
+          const before = await processTable();
+          if (!before) throw new Error(mode + ": processTable unavailable");
+          const selfRow = before.find((r) => r.pid === process.pid);
+          const wrapperRow = before.find((r) => r.pid === parentPid && !r.stat.startsWith("Z"));
+          if (!wrapperRow) throw new Error(mode + ": missing live wrapper row");
+          // Windows spawns are not detached into a new POSIX process group.
+          if (selfRow && wrapperRow.pgid !== selfRow.pgid) {
+            throw new Error(mode + ": wrapper was detached (pgid " + wrapperRow.pgid + " !== " + selfRow.pgid + ")");
+          }
+        }
+        if (mode === "abort") controller.abort();
+        const answer = await pending;
+        if (answer !== null) throw new Error(mode + ": expected null, got " + String(answer));
+        const after = await processTable();
+        if (!after) throw new Error(mode + ": processTable unavailable after cancel");
+        const survived = after.some(
+          (r) => r.pid === descPid && r.args.includes(pidFile) && !r.stat.startsWith("Z"),
+        );
+        if (survived) throw new Error(mode + ": descendant survived");
+      } finally {
+        if (descPid !== undefined) {
+          const rows = await processTable();
+          const survivor = rows?.find(
+            (r) => r.pid === descPid && r.args.includes(pidFile) && !r.stat.startsWith("Z"),
+          );
+          if (survivor) await signalIdentityTargets([survivor], "SIGKILL");
+        }
+        controller.abort();
+        await pending;
+      }
+      if (lifecycleCalls === 0) throw new Error("windowsProcessLifecycle was not used");
+      console.log("windows-tree-" + mode + "-ok");
+    `;
+
+    for (const [mode, pidFile, parentFile] of [
+      ["abort", abortPid, abortParent],
+      ["timeout", timeoutPid, timeoutParent],
+    ] as const) {
+      makeFake("git", pidFile, parentFile);
+      const res = Bun.spawnSync(
+        [process.execPath, "-e", runWindowsCase(mode, pidFile, parentFile)],
+        {
+          cwd: repo,
+          env: {
+            ...CLEAN_GIT_ENV,
+            PATH: `${binDir}${delimiter}${CLEAN_GIT_ENV.PATH ?? ""}`,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 30_000,
+        },
+      );
+      expectSpawnExit(res, 0, `windows tree ${mode}`);
+      expect(res.stdout.toString()).toContain(`windows-tree-${mode}-ok`);
+    }
+  }, 60_000);
 
   it("answers null for an already-aborted fresh origin read", async () => {
     const controller = new AbortController();

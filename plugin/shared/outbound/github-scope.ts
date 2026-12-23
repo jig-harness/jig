@@ -26,7 +26,7 @@
  * with a token in the environment: a token names its own user whatever the
  * repository.
  */
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { credentialKey } from "./budget.ts";
 import { apiRoute, VALUED } from "./gh-route.ts";
@@ -35,7 +35,8 @@ import { gitConfigEnvOverride, gitIdentityEnv } from "../git-env.ts";
 import { swallow } from "../errors.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
 import { currentMs } from "../time.ts";
-import { signalProcessGroup } from "../posix-cancellation.ts";
+import { spawnCommand } from "../windows-command.ts";
+import { windowsProcessLifecycle } from "../windows-process.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -256,37 +257,37 @@ function gitReadAsync(
   return new Promise<string | null>((resolve) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let child: ReturnType<typeof spawn>;
-    const detached = process.platform !== "win32";
+    let child: ReturnType<typeof spawnCommand>;
+    const windows = windowsProcessLifecycle(gitIdentityEnv(env));
+    const detached = !windows.enabled;
     try {
-      child = spawn(git, ["-C", dir, ...args], {
-        env: gitIdentityEnv(env),
+      child = spawnCommand([git, "-C", dir, ...args], {
+        env: windows.env,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
         detached,
       });
     } catch (error) {
+      windows.dispose();
       swallow(error, "a directory whose remote cannot be read addresses none");
       return resolve(null);
     }
-    // A cancelled or timed-out probe kills the whole process group, not only
-    // the immediate `git` process: a wrapper shell's descendants survive a
-    // single-process kill and keep running after the read reports cancelled.
+    windows.bind(child, detached);
+    // A cancelled or timed-out probe kills the whole process tree on both
+    // POSIX (detached process group + descendants) and Windows (verified
+    // process-tree termination), not only the immediate `git` wrapper.
     const killTree = (): void => {
-      if (
-        detached &&
-        child.pid !== undefined &&
-        signalProcessGroup(child.pid, "SIGKILL")
-      )
-        return;
-      child.kill("SIGKILL");
+      windows.signal(child, detached, "SIGKILL");
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
     };
     const finish = (value: string | null): void => {
       if (settled) return;
       settled = true;
       if (timer !== undefined) clearTimeout(timer);
       opts.signal?.removeEventListener("abort", onAbort);
-      resolve(value);
+      windows.finish(() => resolve(value));
     };
     const onAbort = (): void => {
       killTree();

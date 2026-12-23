@@ -233,9 +233,8 @@ function probeAuthToken<T extends GhRun, O>(
   host: string,
   scope: string | null,
   env: Env,
-  probeBudgetSec: number,
+  cwd: string | undefined,
   cliRun: (argv: string[], options: O) => Promise<T>,
-  rawOpts: O,
 ): Promise<string | null> {
   const tokenArgs =
     host === "github.com"
@@ -243,15 +242,18 @@ function probeAuthToken<T extends GhRun, O>(
       : ["auth", "token", "--hostname", host];
   const tokenEnv =
     scope !== null && !env.GH_REPO ? { ...env, GH_REPO: scope } : env;
-  const tokenTimeout = Math.min(AUTH_TIMEOUT_SEC, probeBudgetSec);
-  return cliRun(tokenArgs, {
-    ...(rawOpts as Record<string, unknown>),
+  // Shared across concurrent callers, so the probe runs with its own lifetime
+  // and never inherits the initiating caller's signal, deadline, stdin, or
+  // output hooks; each caller bounds its own wait in `withinDeadline`.
+  const probeOpts: Record<string, unknown> = {
     env: tokenEnv,
     stderr: "pipe",
     stdout: "pipe",
-    timeoutSec: Math.max(1, tokenTimeout),
-    onSpawn: undefined,
-  } as O)
+    timeoutSec: AUTH_TIMEOUT_SEC,
+    ...(cwd === undefined ? {} : { cwd }),
+  };
+  let pending: Promise<string | null>;
+  pending = cliRun(tokenArgs, probeOpts as O)
     .then((res) => {
       const valid = extractValidToken(res);
       storeToken(cacheKey, valid, currentMs());
@@ -263,8 +265,11 @@ function probeAuthToken<T extends GhRun, O>(
       return null;
     })
     .finally(() => {
-      tokenInFlight.delete(cacheKey);
+      if (tokenInFlight.get(cacheKey) === pending) {
+        tokenInFlight.delete(cacheKey);
+      }
     });
+  return pending;
 }
 
 interface AuthScope {
@@ -292,33 +297,18 @@ function authScope(
   return { host, scope, cacheKey };
 }
 
-/** The in-flight token probe for `cacheKey`, starting one under this call's remaining budget. */
+/** The in-flight token probe for `cacheKey`, starting one with its own lifetime. */
 function startTokenProbe<T extends GhRun, O>(
   cacheKey: string,
   host: string,
   scope: string | null,
   env: Env,
+  cwd: string | undefined,
   cliRun: (argv: string[], options: O) => Promise<T>,
-  rawOpts: O,
-  deadlineAt: number,
 ): Promise<string | null> {
   const existing = tokenInFlight.get(cacheKey);
   if (existing !== undefined) return existing;
-  // The probe is part of this call's budget: it may not spend the whole
-  // deadline and leave a later stage to start afresh.
-  const probeBudget = Math.max(1, remainingSec(deadlineAt));
-  const pending = probeAuthToken(
-    cacheKey,
-    host,
-    scope,
-    env,
-    probeBudget,
-    cliRun,
-    {
-      ...(rawOpts as Record<string, unknown>),
-      timeoutSec: probeBudget,
-    } as O,
-  );
+  const pending = probeAuthToken(cacheKey, host, scope, env, cwd, cliRun);
   tokenInFlight.set(cacheKey, pending);
   return pending;
 }
@@ -328,7 +318,6 @@ async function resolveAuthToken<T extends GhRun, O>(
   env: Env,
   opts: DirectFetchOptions,
   cliRun: (argv: string[], options: O) => Promise<T>,
-  rawOpts: O,
   deadlineAt: number,
   origin: string | null | undefined,
 ): Promise<{ token: string; fromEnv: boolean; cacheKey?: string } | null> {
@@ -342,16 +331,8 @@ async function resolveAuthToken<T extends GhRun, O>(
       ? null
       : { token: cached.token, fromEnv: false, cacheKey };
   }
-  if (remainingSec(deadlineAt) <= 0) return null;
-  const pending = startTokenProbe(
-    cacheKey,
-    host,
-    scope,
-    env,
-    cliRun,
-    rawOpts,
-    deadlineAt,
-  );
+  if (remainingSec(deadlineAt) <= 0 || opts.signal?.aborted) return null;
+  const pending = startTokenProbe(cacheKey, host, scope, env, opts.cwd, cliRun);
   const token = await withinDeadline(pending, deadlineAt, null, opts.signal);
   return token === null ? null : { token, fromEnv: false, cacheKey };
 }
@@ -914,7 +895,6 @@ export function withDirectGhFetch<
       env,
       directOpts,
       cliRun,
-      opts,
       deadlineAt,
       origin,
     );
