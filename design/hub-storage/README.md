@@ -792,7 +792,8 @@ bindings before admitting work. Follow [the recovery sequence](../hub-protocol/o
 
 The Hub database keeps the Push seed boundary (`push_seed_boundary`) and the
 baseline entries captured at that boundary (`push_seed_capture`) inside the
-boundary transaction. Later decisions wait for the capture to commit. A read,
+boundary transaction. Later decisions wait for the capture to commit. A failure
+to begin that transaction, including a database lock held elsewhere, or a read,
 write, or commit failure during capture pauses the Hub writer until recovery.
 Startup captures a missing or expired baseline before it admits new decisions.
 A failed seal in the companion store leaves the committed capture for a restart

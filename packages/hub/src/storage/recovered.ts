@@ -598,14 +598,14 @@ function coordinatorWriter(
     if (!(await ready())) return undefined;
     return exclusively(async () => {
       if (paused || disposed) return;
-      sqlite.run("BEGIN IMMEDIATE");
-      const position = ownsPosition();
-      if (!position) return;
-      const at = {
-        serial: storedInteger(position.serial, "Push seed serial"),
-        atMs: now(),
-      };
       try {
+        sqlite.run("BEGIN IMMEDIATE");
+        const position = ownsPosition();
+        if (!position) return;
+        const at = {
+          serial: storedInteger(position.serial, "Push seed serial"),
+          atMs: now(),
+        };
         const captured = await capture(at);
         if (!captured || paused || disposed) return;
         measureLoopWork(() => writePushSeedCapture(db, captured));
@@ -613,7 +613,8 @@ function coordinatorWriter(
         return captured;
       } catch (error) {
         // A restart can take the same boundary only if no later decision
-        // enters the log after a failed capture.
+        // enters the log after a failed capture. Contention on the begin
+        // counts too: a retry would find a later boundary.
         pause(error);
         throw error;
       }

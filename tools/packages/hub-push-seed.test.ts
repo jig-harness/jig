@@ -87,30 +87,6 @@ function start(hub: RecoveredHubStorage, store: PushStore, scratch: Scratch) {
 }
 
 function subscribe(
-  hub: TestHub,
-  store: PushStore,
-  device: string,
-  nowMs: number,
-) {
-  const viewer = hub.hub.findViewer(principalOfAlice);
-  assert(viewer);
-  const { keys } = makeDevice();
-  const added = store.upsertSubscription({
-    viewer: viewer.principalId,
-    endpoint: `https://push.example.test/${device}`,
-    sessionHash: null,
-    grantRevision: viewer.grantRevision,
-    p256dh: keys.p256dh,
-    authSecret: keys.auth,
-    eventKinds: ["pr-ready"],
-    nowMs,
-    currentSerial: hub.hub.feedPosition(nowMs).serial,
-  });
-  assert(added.ok);
-  store.recordRateLimit(added.subscriptionId, 1, nowMs + 60_000);
-}
-
-function subscribeDirect(
   hub: RecoveredHubStorage,
   store: PushStore,
   device: string,
@@ -182,7 +158,7 @@ async function prepareInterruptedSeed(job: InterruptedSeed): Promise<void> {
     );
     db.run("UPDATE push_state SET last_serial=last_serial-20001");
   }
-  subscribe(hub, store, "early", NOW);
+  subscribe(hub.hub, store, "early", NOW);
   for (let prNumber = 10; prNumber < 30; prNumber++) {
     await keepReadyPull(hub, NOW - 1, { prNumber });
   }
@@ -205,7 +181,7 @@ async function prepareInterruptedSeed(job: InterruptedSeed): Promise<void> {
     edits ??= (async () => {
       scratch.advance(LATER - NOW);
       await keepReadyPull(hub, LATER - 1, { prNumber: 30 });
-      subscribe(hub, store, "late", LATER);
+      subscribe(hub.hub, store, "late", LATER);
       await keepReadyPull(hub, LATER - 1, { prNumber: 31 });
       await keepReadyPull(hub, LATER - 1, {
         prNumber: 10,
@@ -223,7 +199,7 @@ async function prepareInterruptedSeed(job: InterruptedSeed): Promise<void> {
   store.seed.stage = (entries) => {
     stage(entries);
     if (job.phase !== "capture" || stopping !== undefined) return;
-    subscribe(hub, store, "late", NOW);
+    subscribe(hub.hub, store, "late", NOW);
     interrupt();
   };
   store.seed.seal = (boundary) => {
@@ -526,15 +502,15 @@ if (childCase) {
       using store = new PushStore(path, hub.config.instance.instanceId);
       await using started = start(hub.hub, store, scratch);
       await started.flush();
-      subscribe(hub, store, "early", now());
+      subscribe(hub.hub, store, "early", now());
       await started.stop();
 
       scratch.advance(1_000);
       await keepReadyPull(hub, now());
-      subscribe(hub, store, "late", now());
+      subscribe(hub.hub, store, "late", now());
       scratch.advance(1_000);
       await keepEdit(hub, now());
-      subscribe(hub, store, "last", now());
+      subscribe(hub.hub, store, "last", now());
 
       await using restarted = start(hub.hub, store, scratch);
       await restarted.flush();
@@ -558,7 +534,7 @@ if (childCase) {
       {
         using store = new PushStore(path, config.instance.instanceId);
         await using delivery = start(hub.hub, store, scratch);
-        subscribeDirect(hub.hub, store, "early", NOW);
+        subscribe(hub.hub, store, "early", NOW);
         earlySerial = hub.hub.feedPosition(NOW).serial;
         beforeHead = hub.hub.partitionHead("work")?.sequence;
         await delivery.flush();
@@ -624,7 +600,7 @@ if (childCase) {
     );
     assert(early);
     store.recordRateLimit(early.subscriptionId, 1, now() + 60_000);
-    subscribeDirect(hub, store, "late", now());
+    subscribe(hub, store, "late", now());
     scratch.advance(1_000);
     await keepReadyPull({ hub, config }, now() - 1, {
       prNumber: 31,
@@ -652,11 +628,11 @@ if (childCase) {
     const boundary = hub.feedPosition(now());
     store.seed.seal(boundary);
     expect(store.seed.applyBatch(boundary, 8)).toBe(true);
-    subscribe(opened, store, "early", now());
+    subscribe(hub, store, "early", now());
     scratch.advance(1_000);
     await keepReadyPull(opened, now());
     const first = hub.feedPosition(now()).serial;
-    subscribe(opened, store, "late", now());
+    subscribe(hub, store, "late", now());
     const key = `pr-ready:${PULL}:${"a".repeat(40)}`;
     expect(hub.pushTransitionsSince(boundary.serial, [key]).get(key)).toBe(
       first,
@@ -669,13 +645,21 @@ if (childCase) {
     expect(pendingOf(store, "late", now())).toEqual([]);
   });
 
-  for (const step of ["read", "write", "commit"] as const) {
+  for (const step of ["begin", "read", "write", "commit"] as const) {
     test(`a failed seed ${step} refuses later decisions until recovery`, async () => {
       using scratch = enrollmentScratch();
       await using fixture = await openWork(scratch);
       const now = scratch.clock.now;
+      const { databasePath, instance } = fixture.config;
+      using store = new PushStore(
+        pushStorePath(databasePath),
+        instance.instanceId,
+      );
+      subscribe(fixture.hub, store, "early", now());
       const before = fixture.hub.feedPosition(now()).serial;
-      if (step !== "read")
+      using holder = new Database(databasePath);
+      if (step === "begin") holder.run("BEGIN IMMEDIATE");
+      if (step === "write" || step === "commit")
         storeWork(fixture, (db) => {
           if (step === "write") {
             db.exec(`CREATE TRIGGER break_seed AFTER INSERT ON push_seed_boundary BEGIN
@@ -696,11 +680,12 @@ if (childCase) {
         return { at, entries: [] };
       });
       await expect(capture).rejects.toThrow();
+      if (step === "begin") holder.run("ROLLBACK");
       expect(fixture.hub.pushSeedBoundary()).toBeUndefined();
       expect(await fixture.hub.ready()).toBe(false);
       await expect(keepReadyPull(fixture, now())).rejects.toThrow();
       expect(fixture.hub.feedPosition(now()).serial).toBe(before);
-      if (step !== "read")
+      if (step === "write" || step === "commit")
         storeWork(fixture, (db) => {
           db.exec("DROP TRIGGER break_seed; DROP TABLE IF EXISTS fail_seed");
         });
@@ -710,8 +695,11 @@ if (childCase) {
         entries: [],
       }));
       expect(fixture.hub.pushSeedBoundary()?.at.serial).toBe(before);
+      await using delivery = start(fixture.hub, store, scratch);
       await keepReadyPull(fixture, now());
       expect(fixture.hub.feedPosition(now()).serial).toBeGreaterThan(before);
+      await delivery.flush();
+      expect(pendingOf(store, "early", now())).toEqual([PULL]);
     });
   }
 
@@ -725,7 +713,7 @@ if (childCase) {
         await keepReadyPull(hub, now() - 1, { prNumber });
       const path = pushStorePath(hub.config.databasePath);
       using store = new PushStore(path, hub.config.instance.instanceId);
-      subscribe(hub, store, "early", now());
+      subscribe(hub.hub, store, "early", now());
 
       let decided: Promise<void> | undefined;
       const boundary = hub.hub.feedPosition(now()).serial;
@@ -734,7 +722,7 @@ if (childCase) {
         if (decided !== undefined) return;
         decided = (async () => {
           await keepReadyPull(hub, now(), { prNumber: 7 });
-          subscribe(hub, store, "late", now());
+          subscribe(hub.hub, store, "late", now());
           await keepReadyPull(hub, now(), { prNumber: 10, title: "Edited" });
           await keepReadyPull(hub, now(), { prNumber: 7, title: "Edited" });
         })();
