@@ -667,9 +667,13 @@ make, use the entry's term instead.
   a different visible form. Jig enforces the 39-character GitHub.com grammar
   where it reads an account's login on its
   own (a served person, the signed-in login, a reviewer, a parked
-  question's person, the owners a dashboard token answers for), but not
-  where it reads a repository's owner out of a repository's name (an
-  address, the GitHub tracker settings, an `owner/repo` slug).
+  question's person, the owners a dashboard token answers for). A managed
+  user can own repositories in their own namespace (`mona_acme/tools`), so
+  where Jig reads a repository's owner out of a repository's name (an
+  address, the GitHub tracker and reflection settings, an issue key, a
+  remote or web address, an `owner/repo` slug) it takes the short code too,
+  and a user's board address (`users/mona_acme`); an organization's name
+  holds no underscore, so an organization's board address takes none.
 - **Expression injection** — a value an outsider can set (a branch name, a
   pull-request title, a commit message, a dispatch input) that a CI
   provider's expression syntax substitutes into a script's text before the

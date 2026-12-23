@@ -1,5 +1,5 @@
 import { reviewerHealthOperations } from "./reviewer-health.ts";
-import { measureLoopWork } from "../adapters/loop-stalls.ts";
+import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 import { baseMergeabilityOperations } from "./base-mergeability.ts";
 import { mergePublisherOperations } from "./merge-publisher.ts";
 import { mergeWishOperations } from "./merge-wishes.ts";
@@ -81,7 +81,8 @@ import {
 import { hostCapacityStorage } from "./host-capacity.ts";
 import { hostLoadOperations } from "./host-load.ts";
 import { lapseOperations } from "./lapse.ts";
-import { leaseOperations } from "./lease.ts";
+import { leaseOperations, WORK_LEASE_MS } from "./lease.ts";
+import { ownerLeaseOperations } from "./owner-leases.ts";
 import {
   hostGrantMatches,
   type CheckedHost,
@@ -363,7 +364,9 @@ function coordinatorWriter(
       };
       const expected = entryDigest({ ...request, seq });
       beginDurableWrite(entry);
-      const confirmed = await options.log.append(request);
+      const confirmed = await observeLoopPass("storage.recovery-append", () =>
+        options.log.append(request),
+      );
       if (!confirmed.ok) return pause(confirmed.code, entry);
       if (
         confirmed.value.seq !== seq ||
@@ -786,6 +789,7 @@ export async function recoverHubStorage(
         ),
         Object.assign(
           leaseOperations(writer.mutate, now),
+          ownerLeaseOperations(writer.mutate, now, WORK_LEASE_MS),
           lapseOperations(writer.mutate, now),
         ),
       ),

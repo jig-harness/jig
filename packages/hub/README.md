@@ -435,6 +435,27 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+### Owner's chores on an installed single-machine host
+
+A fresh single-machine install joins without `--owner-eligible`, the grant to
+hold the single writer's owner lease of a repository. The Hub currently
+supports acquiring and renewing that lease. Running the owner's chores
+(notices, pull-request state labels and board updates) still requires the Hub
+to offer those duties and the host to claim and execute them.
+
+The installing person enables lease eligibility with the
+[owner-chores command](../../tools/hub-install/README.md#owners-chores-on-an-installed-single-machine-host),
+which also repeats it during the 90-day grant renewal and lists the credential
+that each chore needs. Each repository opts in on its default branch:
+
+- Pull-request state labels: `dispatch.labels.enabled: true`.
+- Notices: `dispatch.notices_branch`.
+- Board updates: `issue_tracker.states`, or a GitHub Projects board with
+  `issue_tracker.github.states_from: project` and
+  `issue_tracker.github.project`.
+
+The host then keeps the owner lease of each such repository.
+
 ## See releases waiting for a tag
 
 Run `bun main.js releases hub.json OWNER/REPOSITORY` on the Hub. The
@@ -2491,14 +2512,24 @@ the Hub reads only the other.
   description or comment does not, and the agent gets it. A claim that ends
   before an agent starts—whether it was deferred, cut short by a rate limit,
   or left by a killed host—gives the issue its earlier state and assignee
-  back, unless it was changed since. The host logs `claim-undone`, or
-  `claim-left` with the state it left. Such an end costs no attempt, but the
-  third in a row does, and the issue then waits for a person. A host that is
-  killed during a claim keeps what the claim wrote on disk, so the next host
-  puts it back too while the claim's lease is still live; the attempt is not
-  spent either, and the next offer claims the issue again. An agent that
-  refuses the work has the claim taken back in the same way. The attempt then
-  ends as `refused`, and the Hub keeps
+  back when the claim is shown to have written them and the issue has not
+  changed since. Linear's answer to a write shows that. When the answer was
+  lost, the issue's history decides: before each write the host saves the
+  value it asks for, the Linear user its token acts as and the issue's update
+  time, and an entry by that user since then that set the value counts as the
+  claim's. A field that anybody else changed since stays as it is. When the
+  history shows no proof, for example because its first page does not reach
+  back to the write, the claim stays. When it cannot be read, Linear's answers
+  alone decide. A token that people use too makes their
+  edits look like the claim's. The host logs `claim-undone` or `claim-left`
+  with the reason, and saves the answers and what each write asked for on
+  disk, so the next host can undo the claim while its lease is still live.
+  The next offer can claim the issue again. A claim deferred by Linear's rate
+  limit is released as `tracker-rate-limited` and costs no attempt. One that
+  ends because of the issue is released as `source-ineligible`: the first two
+  such ends in a row cost no attempt, the third spends it, and the issue
+  waits for a person. An agent that refuses the work has the claim taken back
+  in the same way. The attempt then ends as `refused`, and the Hub keeps
   the reason and holds the issue until a person releases it, also when its team
   has no `claim`. A refusal because the runner's budget is used up holds nothing
   and costs no attempt. The host keeps a refusal on disk until the Hub has it,

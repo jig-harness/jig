@@ -1266,7 +1266,7 @@ fields:
     read_by: [do-item, drive-pr, work-batch, dispatch]
   issue_tracker.github.repository:
     type: string
-    pattern: "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$"
+    pattern: "^(?=[A-Za-z0-9_-]{1,39}(?![A-Za-z0-9_-]))[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9]{3,8})?/[A-Za-z0-9._-]+$"
     read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
     repository_only: true
     since: 0.82.0
@@ -1278,7 +1278,7 @@ fields:
     since: 0.82.0
   issue_tracker.github.project:
     type: string
-    pattern: "^https://github\\.com/(orgs|users)/[A-Za-z0-9-]+/projects/[1-9][0-9]*/?$"
+    pattern: "^https://github\\.com/(?:orgs/[A-Za-z0-9-]+|users/(?=[A-Za-z0-9_-]{1,39}(?![A-Za-z0-9_-]))[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9]{3,8})?)/projects/[1-9][0-9]*/?$"
     read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
     repository_only: true
     since: 0.82.0
@@ -1938,7 +1938,7 @@ fields:
     since: 0.30.0
   reflection.github.repository:
     type: string
-    pattern: "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$"
+    pattern: "^(?=[A-Za-z0-9_-]{1,39}(?![A-Za-z0-9_-]))[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9]{3,8})?/[A-Za-z0-9._-]+$"
     read_by: [reflect, review-reflections, dispatch]
     since: 0.82.0
   reflection.journal:

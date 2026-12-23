@@ -19,6 +19,7 @@ const REFUSALS = {
     "The current evidence or device does not permit this",
   ],
   "outside-scope": [403, "The caller lacks access to this operation"],
+  "owner-ineligible": [403, "The host is not eligible to hold an owner lease"],
   "grant-stale": [403, "The enabled grant changed before reply emission"],
   "grant-changed": [403, "The viewer grant changed during the request"],
   "credential-suspended": [403, "The credential is suspended"],
