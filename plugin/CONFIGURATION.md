@@ -2556,9 +2556,9 @@ dispatch:
   pickup_within: 2h
   pickup_deadline: 3h
   allowed_providers: [anthropic, openai]
-  # test_postgres:                       # only when hosted pickups need a database
-  #   major: 16
-  #   url_env: [TEST_DATABASE_URL]
+  test_postgres:                         # only when hosted pickups need a database
+    major: 16
+    url_env: [TEST_DATABASE_URL]
   overlap:
     max_per_file: 4
     patience: { urgent: 0s, high: 30m, medium: 2h, low: 6h, none: 6h }

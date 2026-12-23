@@ -1,5 +1,6 @@
 // Scope: configuration-fit rules that tie two fields together, which a
 // per-field check cannot see.
+import { isMapping } from "../../../../../../plugin/shared/config-layers.ts";
 import { at, type Finding } from "./schema.ts";
 
 /**
@@ -30,17 +31,32 @@ export function workBatchSizesFindings(
 export function testPostgresFindings(
   config: Readonly<Record<string, unknown>>,
 ): Finding[] {
-  const major = at(config, "dispatch.test_postgres.major");
-  const urlEnv = at(config, "dispatch.test_postgres.url_env");
-  if (major == null && urlEnv == null) return [];
+  const section = at(config, "dispatch.test_postgres");
+  if (section === undefined) return [];
+  if (section === null)
+    return [
+      {
+        id: "rule:dispatch.test_postgres",
+        severity: "error",
+        message:
+          "dispatch.test_postgres cannot be null; omit the section or set both major and url_env",
+      },
+    ];
+  if (!isMapping(section)) return [];
+  const major = Object.hasOwn(section, "major") ? section.major : undefined;
+  const urlEnv = Object.hasOwn(section, "url_env")
+    ? section.url_env
+    : undefined;
   const findings: Finding[] = [];
-  const missing =
-    major == null ? "major" : urlEnv == null ? "url_env" : undefined;
-  if (missing !== undefined)
+  const missing = [
+    ...(major == null ? ["major"] : []),
+    ...(urlEnv == null ? ["url_env"] : []),
+  ];
+  if (missing.length > 0)
     findings.push({
       id: "rule:dispatch.test_postgres",
       severity: "error",
-      message: `dispatch.test_postgres needs both major and url_env; ${missing} is missing`,
+      message: `dispatch.test_postgres needs both major and url_env; ${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} missing`,
     });
   if (Array.isArray(urlEnv) && urlEnv.length > 8)
     findings.push({

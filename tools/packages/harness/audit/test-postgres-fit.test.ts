@@ -11,9 +11,40 @@ const findings = (config: Record<string, unknown>) =>
   }));
 
 describe("a pickup's test database declaration", () => {
-  test("is read as unset until one of its fields is set", () => {
+  test("is read as unset only when omitted", () => {
     expect(findings({})).toEqual([]);
     expect(findings({ dispatch: {} })).toEqual([]);
+    expect(findings({ dispatch: null })).toEqual([]);
+    expect(findings({ dispatch: { test_postgres: undefined } })).toEqual([]);
+    // Non-mapping shapes are reported by schema type checking.
+    expect(findings({ dispatch: { test_postgres: "pg16" } })).toEqual([]);
+    expect(findings({ dispatch: { test_postgres: [] } })).toEqual([]);
+  });
+
+  test("rejects null, empty, and all-null declarations", () => {
+    expect(findings({ dispatch: { test_postgres: null } })).toEqual([
+      {
+        id: "rule:dispatch.test_postgres",
+        severity: "error",
+        message: expect.stringContaining("cannot be null"),
+      },
+    ]);
+    expect(findings({ dispatch: { test_postgres: {} } })).toEqual([
+      {
+        id: "rule:dispatch.test_postgres",
+        severity: "error",
+        message: expect.stringContaining("major and url_env are missing"),
+      },
+    ]);
+    expect(
+      findings({ dispatch: { test_postgres: { major: null, url_env: null } } }),
+    ).toEqual([
+      {
+        id: "rule:dispatch.test_postgres",
+        severity: "error",
+        message: expect.stringContaining("major and url_env are missing"),
+      },
+    ]);
   });
 
   test("needs both its major and its connection variables", () => {
@@ -25,8 +56,30 @@ describe("a pickup's test database declaration", () => {
       },
     ]);
     expect(
+      findings({ dispatch: { test_postgres: { major: 16, url_env: null } } }),
+    ).toEqual([
+      {
+        id: "rule:dispatch.test_postgres",
+        severity: "error",
+        message: expect.stringContaining("url_env is missing"),
+      },
+    ]);
+    expect(
       findings({
         dispatch: { test_postgres: { url_env: ["TEST_DATABASE_URL"] } },
+      }),
+    ).toEqual([
+      {
+        id: "rule:dispatch.test_postgres",
+        severity: "error",
+        message: expect.stringContaining("major is missing"),
+      },
+    ]);
+    expect(
+      findings({
+        dispatch: {
+          test_postgres: { major: null, url_env: ["TEST_DATABASE_URL"] },
+        },
       }),
     ).toEqual([
       {
