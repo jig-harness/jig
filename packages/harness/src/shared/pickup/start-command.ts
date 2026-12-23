@@ -169,10 +169,12 @@ async function startConfig(root: string) {
   if (!remote.ok)
     throw new TrackerRequestError("refused", remote.failure.reason);
   const { name, url } = remote.value;
-  const read = await defaultBranchConfig(root, {
-    fresh: true,
-    remote: { name, cachedOnly: url === null },
-  });
+  if (url === null)
+    throw new TrackerRequestError(
+      "refused",
+      "the default branch cannot be fetched without a policy remote",
+    );
+  const read = await defaultBranchConfig(root, { fresh: true, remote: name });
   if (!read.ok) throw new TrackerRequestError("refused", read.failure.reason);
   const config = read.value.config ?? {};
   if (!isMapping(config))

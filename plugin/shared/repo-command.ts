@@ -296,11 +296,7 @@ async function defaultBranchRef(
 }
 
 /** The remote this clone fetches from, or why it cannot be named. */
-function remoteOf(
-  root: string,
-  trustedRemote?: string,
-): Outcome<string, "unreadable"> {
-  if (trustedRemote !== undefined) return ok(trustedRemote);
+function remoteOf(root: string): Outcome<string, "unreadable"> {
   try {
     return ok(remoteName(root));
   } catch (error) {
@@ -323,28 +319,18 @@ export interface BranchConfig {
 /**
  * `.config/jig.yaml` as the default branch holds it, parsed; `null` when
  * that branch has no such file. The branch is fetched first, within a
- * deadline. Writes that require a successful refresh opt in with `fresh`;
- * the default is to read this clone's last fetched copy when offline.
- * A caller may supply a remote it resolved independently of the overlay.
+ * deadline. The caller can supply its policy remote. `fresh` requires a
+ * successful fetch even when the clone holds a previously fetched copy.
  */
 export async function defaultBranchConfig(
   root: string,
-  {
-    fresh = false,
-    remote: trustedRemote,
-  }: { fresh?: boolean; remote?: MergeTarget["remote"] } = {},
+  { fresh = false, remote: name }: { fresh?: boolean; remote?: string } = {},
 ): Promise<Outcome<BranchConfig, "unreadable">> {
-  const remote = remoteOf(root, trustedRemote?.name);
+  const remote = name === undefined ? remoteOf(root) : ok(name);
   if (!remote.ok) return remote;
   const ref = await defaultBranchRef(root, remote.value);
   if (ref === null) return noDefaultBranch(remote.value);
-  return branchConfig(
-    root,
-    remote.value,
-    ref,
-    fresh,
-    trustedRemote?.cachedOnly,
-  );
+  return branchConfig(root, remote.value, ref, fresh);
 }
 
 function noDefaultBranch(remote: string): Outcome<never, "unreadable"> {
@@ -439,7 +425,8 @@ export async function policySnapshot(
     failure: Outcome<never, "unreadable">,
   ): Outcome<never, PolicyFailure> =>
     named === undefined ? failure : ofBase(failure);
-  const remote = remoteOf(root, trustedRemote?.name);
+  const remote =
+    trustedRemote === undefined ? remoteOf(root) : ok(trustedRemote.name);
   if (!remote.ok) return known(remote);
   const ref = await defaultBranchRef(root, remote.value);
   if (ref === null) return known(noDefaultBranch(remote.value));
