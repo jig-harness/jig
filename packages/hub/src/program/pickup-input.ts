@@ -286,7 +286,7 @@ export function eligibilityInput(
       enrolled: answers.served.has(repository),
       coordinatorGranted: work.hostReady && answers.granted.has(repository),
       defaultBranchSha: typeof base === "object" ? base.baseSha : UNREAD_BASE,
-      ...(answers.reviewerHolds?.has(repository) ? { hold: true } : {}),
+      hold: answers.reviewerHolds?.has(repository) === true,
       ...(order ? { ranking: order.policyOf(repo) } : {}),
     });
   }

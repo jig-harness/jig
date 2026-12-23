@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
+import type { MergePolicy } from "../../packages/hub/src/core/pull-readiness.ts";
 import { reviewerHealthFor } from "../../packages/hub/src/program/reviewer-health.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { FORGE as OFFER_FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { claim, openOffers, REPO } from "./hub-offers-fixture.ts";
 import { checked, pullOnHub, ROUND } from "./hub-rounds-fixture.ts";
-import { list } from "./hub-read-fixture.ts";
+import { baseAnswer, list, openReads, REPOSITORY } from "./hub-read-fixture.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
 import {
   FORGE,
@@ -17,7 +17,7 @@ import {
 } from "./hub-work-fixture.ts";
 
 const pulls = [11, 12, 13];
-const policy: PullReadinessFacts["policy"] = {
+const policy: MergePolicy = {
   revision: null,
   requiredChecks: [],
   reviewerApp: "a-reviewer",
@@ -40,6 +40,7 @@ async function keep(
   at: number,
   number: number,
   report?: number,
+  threshold?: number,
 ) {
   const partition = repoPartition(forge, repo.repositoryId);
   const headSha = number.toString(16).padStart(40, "a");
@@ -78,7 +79,10 @@ async function keep(
     ],
     pullReadiness: {
       checks: [],
-      policy,
+      policy:
+        threshold === undefined
+          ? policy
+          : { ...policy, reviewerSilentPulls: threshold },
       reviewedHead: false,
       reviewerWitnessComplete: true,
       ...(report === undefined ? {} : { reviewerReportedAtMs: report }),
@@ -205,6 +209,19 @@ test("a managed-base read with no reviewer fences an older pull before Health ha
   expect(hub.hub.reviewerHealth(FORGE, WIDGETS.repositoryId)).toBeUndefined();
 });
 
+test("an invalid reviewer pattern leaves the pickup base readable", async () => {
+  using reads = await openReads();
+  reads.answer("JigBase", () =>
+    baseAnswer(undefined, {
+      isTruncated: false,
+      text: 'review: {reviewer_check_pattern: "^[$"}',
+    }),
+  );
+  const base = await reads.github.base(REPOSITORY);
+  expect(base).toMatchObject({ ok: true, value: { baseBranch: "main" } });
+  expect(base).not.toHaveProperty("value.reviewerPolicy");
+});
+
 test("a trusted managed-base policy retires the incident and fences older pull reads", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
@@ -232,6 +249,50 @@ test("a trusted managed-base policy retires the incident and fences older pull r
   await keep(hub, FORGE, WIDGETS, old, 14);
   expect(hub.hub.reviewerHealth(FORGE, WIDGETS.repositoryId)).toBeUndefined();
 });
+
+test.each([3, 4])(
+  "the latest pull policy fences a stale base read (threshold %i)",
+  async (threshold) => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    for (const number of pulls)
+      await keep(hub, FORGE, WIDGETS, scratch.clock.now(), number);
+
+    scratch.advance(31 * MINUTE);
+    const at = scratch.clock.now();
+    for (const number of pulls) await keep(hub, FORGE, WIDGETS, at, number);
+
+    scratch.advance(2000);
+    await keep(
+      hub,
+      FORGE,
+      WIDGETS,
+      scratch.clock.now(),
+      13,
+      undefined,
+      threshold,
+    );
+    const reading = () => hub.hub.reviewerHealth(FORGE, WIDGETS.repositoryId);
+    const expected = { threshold, silentSinceMs: threshold === 3 ? at : null };
+    expect(reading()).toMatchObject(expected);
+
+    await keep(hub, FORGE, WIDGETS, at + 500, 14, undefined, threshold);
+    const current = reading();
+    if (!current) throw new Error("Missing reviewer health");
+    await hub.hub.recordReviewerBase(
+      FORGE,
+      WIDGETS.repositoryId,
+      "main",
+      {
+        key: current.key,
+        reviewer: current.reviewer,
+        threshold: threshold === 3 ? 4 : 3,
+      },
+      at + 1000,
+    );
+    expect(reading()).toMatchObject(expected);
+  },
+);
 
 test("an outage holds review-dependent rounds and still allows conflict repairs", async () => {
   await using world = await pullOnHub();

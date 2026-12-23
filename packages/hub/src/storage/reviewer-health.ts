@@ -285,15 +285,7 @@ export function recordReviewerHealth(
           prev,
         )
       : null;
-    const policyChanged =
-      prev?.key !== reviewer?.key || (prev !== undefined && prev.base !== base);
-    keepHealth(
-      db,
-      partition,
-      health,
-      now,
-      policyChanged ? pull.observedAtMs : fence,
-    );
+    keepHealth(db, partition, health, now, Math.max(fence, pull.observedAtMs));
   } else if (prev) {
     // A closure or retargeting can remove demand without reporting a review.
     keepHealth(

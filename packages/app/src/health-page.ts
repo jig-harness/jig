@@ -174,7 +174,7 @@ function reviewersFact(
         h(
           "p",
           "muted",
-          `${health.reviewersOmitted} more reviewer readings are available from the hub CLI.`,
+          `${health.reviewersOmitted} more reviewer readings are available from your administrator.`,
         ),
     ),
   ];

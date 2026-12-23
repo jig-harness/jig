@@ -57,7 +57,12 @@ function reviewPattern(
   )
     return undefined;
   const source = configured.replaceAll("[:space:]", "\\s");
-  return new RegExp(source, "i").source;
+  try {
+    return new RegExp(source, "i").source;
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
 }
 
 function reviewWitness(
