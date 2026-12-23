@@ -9,17 +9,13 @@ import {
   isWorkerSnapshotFile,
   type WorkerSnapshotFile,
 } from "@jig/protocol/worker-files";
+import type { ReviewSizeBounds } from "../../../../plugin/shared/pickup/review-size.ts";
 import type { HostConfig, RunnerTier } from "./config.ts";
 import { prepareWorkspace, removeTree } from "./dependencies.ts";
 import type { Grant } from "./hub.ts";
 import { readOpenIssueWithLabels } from "./issue.ts";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
-import {
-  readHoldLabels,
-  readReviewSizeBounds,
-  type ReviewSizeBounds,
-  readSetup,
-} from "./setup.ts";
+import { readHoldLabels, readReviewSizeBounds, readSetup } from "./setup.ts";
 import type { Offer } from "./slot.ts";
 import { takeTurns } from "../turns.ts";
 
@@ -146,8 +142,13 @@ export function reviewTierReads(
       await have(headSha, signal);
       const stat = await inClone(
         [
+          "-c",
+          "core.attributesFile=/dev/null",
+          `--attr-source=${baseSha}`,
           "diff",
           "--shortstat",
+          "--diff-algorithm=myers",
+          "--no-indent-heuristic",
           "--no-color",
           "--no-ext-diff",
           "--no-textconv",
@@ -157,7 +158,7 @@ export function reviewTierReads(
           "--",
         ],
         signal,
-        { LC_ALL: "C" },
+        { LC_ALL: "C", GIT_ATTR_NOSYSTEM: "1" },
       );
       return withinReviewBounds(stat, entry.bounds) ? "simple" : "standard";
     } catch (error) {

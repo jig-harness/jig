@@ -81,17 +81,22 @@ describe("the complexity tiers", () => {
   it("can route an XS bug by its Effort while retaining the default and complex flags", () => {
     const item = { type: "bug", sizes: ["XS"] };
     const config = {
-      routing: { pickup_tiers_by_size: { XS: "simple", S: "simple" } },
+      routing: { pickup_tiers_by_size: { xs: "simple", s: "simple" } },
     };
     expect(route(item).tier).toBe("standard");
     const chosen = route(item, config);
     expect(chosen.tier).toBe("simple");
     expect(chosen.reasons).toContain(
-      "tier: simple (routing.pickup_tiers_by_size.XS)",
+      "tier: simple (routing.pickup_tiers_by_size.xs)",
     );
     expect(route({ ...item, labels: ["has-migration"] }, config).tier).toBe(
       "complex",
     );
+    expect(
+      route(item, {
+        routing: { ...config.routing, types: { bug: { tier: "complex" } } },
+      }).tier,
+    ).toBe("complex");
     expect(route({ ...item, sizes: ["M"] }, config).tier).toBe("standard");
   });
 

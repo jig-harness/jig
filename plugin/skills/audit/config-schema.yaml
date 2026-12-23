@@ -1614,7 +1614,7 @@ fields:
   routing.pickup_tiers_by_size:
     type: map
     nullable: true
-    keys: [XS, S, M, L, XL]
+    keys: [xs, s, m, l, xl]
     values_type: { type: enum, values: [simple, standard, complex, execution, strategic] }
     read_by: [do-item, dispatch]
     since: next

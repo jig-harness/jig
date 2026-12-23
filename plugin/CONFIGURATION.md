@@ -1291,7 +1291,7 @@ the pass itself keeps the agent's own
 |-------|------|-------------|---------|--------------|
 | `routing.complex_flags` | list of labels | `[has-migration, api-change, dpa-relevant]`, the sensitivity names `decide` uses | do-item | Labels that make an item `complex` at any type and size, matched as [rule matchers](protocol/rule-matchers.md) say: one the item carries, or one an area it seeds (through `do_item.agents.codearea_areas`, and their `impliedBy` closure) declares under `tracker.flags`. `[]` turns the rule off. A catalog that is declared and cannot be read is taken to carry one. To force the complex tier without a sensitivity, name a flag whose only meaning is that — one that fires no review, gate or promotion block and is outside the applicable `routing.raise.flags` (or a catalog area's `tracker.flags` where `routing.raise.flags` is `catalog`) — and list it here; the route record names it as the reason for the tier where it is the first matching entry in this list |
 | `routing.types` | map from a work type to `{tier, effort}` | The table below | do-item | Each type's effort (`low`, `medium`, `high`, `max`), and a tier (`simple`, `standard`, `complex`) that replaces the [complexity table](#the-complexity-table)'s for that type; a complex flag still sets `complex`. An entry overrides single fields and keeps the rest of the row; a type outside the default list must set both. `execution` and `strategic`, the tier names of earlier releases, read as `standard` and `complex`. Refused: an entry for a type outside `issue_tracker.types`, an entry for `unknown`, and a value outside the lists |
-| `routing.pickup_tiers_by_size` | map from `XS`, `S`, `M`, `L` or `XL` to `simple`, `standard` or `complex` | The type override or the table below | do-item, dispatch | Sets the pickup tier for a known type and a matching issue size. For an issue tracker with an Effort size field, `{XS: simple, S: simple}` makes those sizes simple for every known type. Unlisted, missing and unrecognized sizes use the existing type and table rules. Complex flags still force `complex` |
+| `routing.pickup_tiers_by_size` | map from `xs`, `s`, `m`, `l` or `xl` to `simple`, `standard` or `complex` | The type override or the table below | do-item, dispatch | Sets the pickup tier for a known type and a matching issue size. For an issue tracker with an Effort size field, `{xs: simple, s: simple}` makes those sizes simple for known types without an explicit tier. Unlisted, missing and unrecognized sizes use the existing type and table rules. Complex flags still force `complex`. Hosted pickups read these rules and their tracker facets from the offered base commit |
 | `routing.raise.flags` | list of labels, or `catalog` | `catalog`: every flag the catalog's areas declare under `tracker.flags` | do-item | Flag labels that move the effort up one step, matched as [rule matchers](protocol/rule-matchers.md) say |
 | `routing.raise.sizes` | list of sizes | The known sizes (the size facet's values where the label taxonomy has a size group, with `work_batch.sizes`, else `issue_tracker.labels.batch_sizes`, and `review.taxonomy.sizes`) outside `issue_tracker.labels.batch_sizes`; `[large]` where that leaves none | do-item | Sizes that move the effort up one step, matched as [rule matchers](protocol/rule-matchers.md) say: against the item's size facet where the repository has one, else against its labels. A batchable size never raises by default |
 | `routing.raise.reviews` | `true` or `false` | `true` | do-item | Whether an area with a mandatory review (`review.skills` naming a skill) among the areas the item's labels reach through `do_item.agents.codearea_areas`, and every area their `impliedBy` closure adds, moves the effort up one step |
@@ -2283,15 +2283,18 @@ dispatch:
 The hosted dispatcher compares the offered PR head with its merge base
 against the offered base commit. It counts lines added plus lines removed,
 and counts changed paths. A binary change counts toward the path limit.
-A rename counts as a removal and an addition. A change at or below both
-limits uses the `simple` tier. Larger or unmeasurable changes use
-`standard`. Review responses, CI repairs and conflict repairs of the PR
-use the same measure.
+A rename counts as a removal and an addition. Git uses the base commit's
+attributes and the Myers algorithm for the comparison. A change at or below
+both limits uses the `simple` tier. Once the dispatcher has read the bounds,
+larger changes and comparisons it cannot measure use `standard`. It waits
+for a readable base policy before routing. Review responses, CI repairs and
+conflict repairs of the PR use the same measure.
 
-A runner limited to `tiers: [simple]` can take a small change. Put it
-first for list-order selection, or set runner weights to share the work.
-If that runner is full or unavailable, the dispatcher considers the other
-eligible runners in the same pass.
+A runner limited to `tiers: [simple]` can take a small change. It shares
+work with the other eligible runners in list order or by weight, subject to
+the dispatcher's reserve and weekly reset preferences. If that runner is
+full or unavailable, the dispatcher considers the other eligible runners
+in the same pass.
 
 ## `workspace`
 
@@ -2852,7 +2855,7 @@ file_issue:
     move: false                          # comment on an incomplete issue, never move it
 routing:                                 # absent: routes derived and printed, none applied
   complex_flags: [has-migration, api-change, dpa-relevant]
-  pickup_tiers_by_size: { XS: simple, S: simple }
+  pickup_tiers_by_size: { xs: simple, s: simple }
   types:
     feature: { effort: max }
   raise:

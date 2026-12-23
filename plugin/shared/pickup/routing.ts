@@ -334,10 +334,14 @@ function parsePickupTiersBySize(
   if (raw === undefined || raw === null) return {};
   const field = "routing.pickup_tiers_by_size";
   const values = mapping(raw, field, "map size steps to pickup tiers");
-  refuseUnknownKeys(values, SIZE_STEPS, field);
+  refuseUnknownKeys(
+    values,
+    SIZE_STEPS.map((size) => size.toLowerCase()),
+    field,
+  );
   return Object.fromEntries(
     Object.entries(values).map(([size, tier]) => [
-      size,
+      size.toUpperCase(),
       tierField(tier, `${field}.${size}`),
     ]),
   );

@@ -6,6 +6,10 @@ import {
   DEFAULT_HOLD_LABELS,
   parseHoldLabels,
 } from "@jig/protocol/hold-labels";
+import {
+  type ReviewSizeBounds,
+  reviewSizeBounds,
+} from "../../../../plugin/shared/pickup/review-size.ts";
 import { ProgramFailed } from "./process.ts";
 
 const CONFIG = ".config/jig.yaml";
@@ -141,11 +145,6 @@ export async function readHoldLabels(
   return holds;
 }
 
-export type ReviewSizeBounds = { maxLines: number; maxFiles: number };
-
-const positiveInteger = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-
 export async function readReviewSizeBounds(
   git: Git,
   base: string,
@@ -159,17 +158,17 @@ export async function readReviewSizeBounds(
   } catch {
     throw invalid("it is not YAML");
   }
-  if (!isMapping(config) || !isMapping(config.dispatch)) return undefined;
-  const bounds = config.dispatch.review_size;
-  if (bounds === undefined || bounds === null) return undefined;
-  if (
-    !isMapping(bounds) ||
-    Object.keys(bounds).length !== 2 ||
-    !positiveInteger(bounds.max_lines) ||
-    !positiveInteger(bounds.max_files)
-  )
+  if (config === null) return undefined;
+  if (!isMapping(config)) throw invalid("it is not a mapping");
+  const dispatch = config.dispatch;
+  if (dispatch === undefined || dispatch === null) return undefined;
+  if (!isMapping(dispatch)) throw invalid('"dispatch" is not a mapping');
+  const value = dispatch.review_size;
+  if (value === undefined || value === null) return undefined;
+  const bounds = reviewSizeBounds(value);
+  if (!bounds)
     throw invalid(
       '"dispatch.review_size" must give positive integers for max_lines and max_files',
     );
-  return { maxLines: bounds.max_lines, maxFiles: bounds.max_files };
+  return bounds;
 }

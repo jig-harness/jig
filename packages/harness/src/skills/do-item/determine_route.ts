@@ -325,20 +325,20 @@ function baseOf(
     return { ...rules.unknownRow, tierWhy: why, effortWhy: why };
   }
   const effortWhy = `type ${facts.type}`;
+  if (own.tier !== null)
+    return {
+      tier: own.tier,
+      effort: own.effort,
+      tierWhy: `routing.types.${facts.type}.tier`,
+      effortWhy,
+    };
   const sizeTier =
     size.step === null ? undefined : rules.pickupTiersBySize[size.step];
   if (sizeTier !== undefined)
     return {
       tier: sizeTier,
       effort: own.effort,
-      tierWhy: `routing.pickup_tiers_by_size.${size.step}`,
-      effortWhy,
-    };
-  if (own.tier !== null)
-    return {
-      tier: own.tier,
-      effort: own.effort,
-      tierWhy: `routing.types.${facts.type}.tier`,
+      tierWhy: `routing.pickup_tiers_by_size.${size.step?.toLowerCase()}`,
       effortWhy,
     };
   // A type with no tier of its own is a default type: the table has its row.

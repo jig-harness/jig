@@ -339,3 +339,10 @@ test("a routing declaration with invisible characters reaches the JSON report es
     'routing.model_tiers.codex."outside\\u2800model" reads "outside\\u2800model" as a strategic family: "keep\\u2800this\\ud800"',
   );
 });
+
+test("dispatch review size needs both bounds", () => {
+  const found = findings("dispatch:\n  review_size: {max_lines: 100}\n");
+  expect(found).toContainEqual(
+    expect.objectContaining({ message: expect.stringContaining("max_files") }),
+  );
+});

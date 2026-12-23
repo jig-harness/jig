@@ -22,20 +22,14 @@ wins.
 This is the design of the routing work whose open steps are the backlog
 issues [#1319](https://github.com/jig-harness/jig/issues/1319), [#1320](https://github.com/jig-harness/jig/issues/1320) and [#1321](https://github.com/jig-harness/jig/issues/1321), a change to `do-item` and
 `work-batch`, with one line added to the
-workspace launcher's first prompt. The launcher left with the `hub-1.0`
-cutover and lives on `main`, so every requirement below that names the
-launcher (the `route: yours` and `route: settings` sources, the first-prompt
-line in the build order and the launcher items under left out) holds on
-`main` only; this line has no producer of that line, and its `do-item`
-derives the route from the rules alone. The
-derivation and the complexity tiers ([build order](#build-order) steps 1
+workspace launcher's first prompt. The launcher and the `route: rules`
+prompt below describe the earlier local dispatch path. Hosted pickup admission
+instead asks the harness for the complexity tier from the offered base checkout.
+The derivation and the complexity tiers ([build order](#build-order) steps 1
 and 2) are built, of step 4 the known-families list, `routing.family_tiers`
 and the loader's checks, and of step 5 the forwarding in dispatched passes
 behind a declared `routing` section. Step 7 has the
 [model profiles](#model-profiles) catalog, its loader and `jig models`.
-References below to `jig dispatch`, its pickup admission, and `route: rules`
-describe the frozen `main` release. This branch has no dispatcher producer
-for them.
 It builds on the agent selection that exists
 (`packages/harness/src/skills/do-item/determine_agent.ts`) and on the
 [work type](../GLOSSARY.md) derivation of item 27
@@ -190,7 +184,7 @@ implementer ran ([the record](#where-it-is-read)):
 2. **The base**: the tier from the [complexity table](#complexity-tiers),
    replaced by an explicit `routing.types.<type>.tier` when present. A
    matching `routing.pickup_tiers_by_size` entry sets the pickup tier for
-   a known type. Complex flags still force complex. The effort comes from
+   a known type that has no explicit tier. Complex flags still force complex. The effort comes from
    the work type's row of `routing.types` (defaults
    below). `unknown` takes the strictest row: the complex tier and the
    highest effort any row names. An unattended run

@@ -50,7 +50,7 @@ export function offerRoutes(
       ...(allowedProviders ? { allowedProviders } : {}),
     };
     const usesTiers = config.runners.some(({ tiers }) => tiers !== undefined);
-    if (target.targetKind === "pr-branch" && usesTiers) {
+    if (target.targetKind === "pr-branch") {
       const tier = await readReviewTier(repo, target, limits);
       return { wish: undefined, route: tier ? { ...route, tier } : route };
     }

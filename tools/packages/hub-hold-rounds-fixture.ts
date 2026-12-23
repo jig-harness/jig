@@ -56,6 +56,7 @@ function git(cwd: string, ...args: string[]): string {
 export function makeRepo(
   jigYaml?: string,
   prFiles: Readonly<Record<string, string>> = { "README.md": "branch\n" },
+  baseOnlyFiles?: Readonly<Record<string, string>>,
 ) {
   const dir = mkdtempSync(join(tmpdir(), "jig-hold-rounds-repo-"));
   const bare = join(dir, "bare.git");
@@ -71,7 +72,6 @@ export function makeRepo(
   }
   git(clone, "add", ".");
   git(clone, "commit", "--quiet", "-m", "base");
-  const baseSha = git(clone, "rev-parse", "HEAD");
   git(clone, "push", "--quiet", "origin", "HEAD:refs/heads/main");
 
   git(clone, "checkout", "--quiet", "-b", "topic");
@@ -83,6 +83,13 @@ export function makeRepo(
   git(clone, "push", "--quiet", "origin", "HEAD:refs/heads/topic");
 
   git(clone, "checkout", "--quiet", "main");
+  if (baseOnlyFiles) {
+    for (const [path, text] of Object.entries(baseOnlyFiles))
+      writeFileSync(join(clone, path), text);
+    git(clone, "add", ".");
+    git(clone, "commit", "--quiet", "-m", "advance base");
+  }
+  const baseSha = git(clone, "rev-parse", "HEAD");
   git(clone, "merge", "--quiet", "--no-ff", "-m", "merge pr", "topic");
   const mergeSha = git(clone, "rev-parse", "HEAD");
   git(clone, "push", "--quiet", "origin", "HEAD:refs/heads/main");
@@ -294,9 +301,14 @@ export async function openPullWorld(
     requestRefresh?: boolean;
     runners?: readonly Runner[];
     prFiles?: Readonly<Record<string, string>>;
+    baseOnlyFiles?: Readonly<Record<string, string>>;
   } = {},
 ) {
-  const repo = makeRepo(options.jigYaml ?? JIG_YAML, options.prFiles);
+  const repo = makeRepo(
+    options.jigYaml ?? JIG_YAML,
+    options.prFiles,
+    options.baseOnlyFiles,
+  );
   const workDir = mkdtempSync(join(tmpdir(), "jig-hold-rounds-host-"));
   const gh = makeGh(workDir);
   const harness = makeHarness(workDir, options.requestRefresh ?? false);
@@ -392,7 +404,7 @@ export async function openPullWorld(
   };
 
   const events: { event: string; details?: object }[] = [];
-  let launches = 0;
+  const launchTargets: Parameters<LaunchLedger["perform"]>[1]["target"][] = [];
   let finished = 0;
   const config = makeHostConfig(
     workDir,
@@ -423,10 +435,10 @@ export async function openPullWorld(
     join(config.state, "slot.json"),
   );
   const launchLedger: LaunchLedger = {
-    async perform(_lease, _effect, handOver, beforeHandOver, beforeReserve) {
+    async perform(_lease, effect, handOver, beforeHandOver, beforeReserve) {
       await beforeReserve?.();
       await beforeHandOver?.();
-      launches += 1;
+      launchTargets.push(effect.target);
       const result = await handOver();
       return "applied" in result ? { state: "running" } : { state: "refused" };
     },
@@ -487,7 +499,8 @@ export async function openPullWorld(
     readIssueOnHub,
     hostTerm,
     nextOffer,
-    launches: () => launches,
+    launches: () => launchTargets.length,
+    launchTargets,
     finished: () => finished,
     async [Symbol.asyncDispose]() {
       shutdown.abort();
