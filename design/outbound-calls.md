@@ -126,7 +126,9 @@ the callers of an adapter do not change.
   instead: a comment author's repository permission is reused for 15
   minutes under the credential key, the repository and the login
   (`shared/permission-cache.ts`), so a changed permission takes effect
-  within that bound; the answer is the same whichever account reads it, so
+  within that bound. Merge readiness reuses no kept permission: it asks for
+  the pull request author's at each read, since the answer can waive an
+  approval. The answer is the same whichever account reads it, so
   a client that picks its account per repository does not need a key of its
   own for each, and a login no request could make a writer (an app's
   `[bot]` account) is not asked at all.
