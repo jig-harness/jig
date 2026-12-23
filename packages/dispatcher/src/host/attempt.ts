@@ -76,7 +76,6 @@ import type { Measured } from "./usage.ts";
 import { usageRequest } from "./usage.ts";
 import {
   attemptWorkspace,
-  offeredCheckout,
   type Evidence,
   holdLabelReads,
   hostPreparations,
@@ -245,22 +244,17 @@ export function hostAttempts(
   });
   const rootOf = ({ leaseId }: Grant) => join(config.attempts, leaseId);
   const preparing = ports.preparing ?? hostPreparations(config);
-  const workspaceOf = (offer: Offer, grant: Grant) =>
+  const workspaceOf = (offer: Offer, grant: Grant, root = rootOf(grant)) =>
     attemptWorkspace(
       config.git,
       config.repositories[offer.repo] ?? "",
-      rootOf(grant),
+      root,
       config.registries[offer.repo] ?? [],
       preparing,
     );
   const sweepCleanup = attemptCleanup(
     ports,
-    ({ offer, grant }, what) =>
-      workspaceOf(offer, grant).removeLeftover(
-        what,
-        offeredCheckout(offer),
-        shutdown,
-      ),
+    (held, root) => workspaceOf(held.offer, held.grant, root),
     shutdown,
   );
 
@@ -358,8 +352,12 @@ export function hostAttempts(
     const { itemId, baseSha, testPostgres } = target;
     const linear = isLinear(grant.workId) ? ports.linear : undefined;
     const record: ClaimRecord = {};
-    const save = () =>
-      slot.write({ phase: "granted", offer, grant, claim: record });
+    const save = () => {
+      const current = slot.read();
+      const workspace =
+        current?.phase === "granted" ? current.workspace : undefined;
+      slot.write({ phase: "granted", offer, grant, workspace, claim: record });
+    };
     return {
       workflow: "pickup",
       commit: baseSha,

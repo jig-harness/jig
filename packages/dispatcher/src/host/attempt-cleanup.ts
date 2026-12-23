@@ -1,12 +1,15 @@
-import { join } from "node:path";
+import { lstatSync, mkdirSync, renameSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { HostPorts } from "./attempt.ts";
+import { removeTree } from "./dependencies.ts";
 import type { Grant, ReleaseReason } from "./hub.ts";
 import { fewTimes, untilSettled } from "./lease.ts";
+import { ProgramFailed } from "./process.ts";
 import type { CleanupNote, Held, Offer, Slot } from "./slot.ts";
 import { unreported } from "./usage.ts";
-import type { Workspace } from "./workspace.ts";
+import { offeredCheckout, type Workspace } from "./workspace.ts";
 import {
   type CleanupIdentity,
   cleanupIdentity,
@@ -17,28 +20,36 @@ import {
 } from "./workspace-cleanup.ts";
 
 type Leftover = Extract<Held, { phase: "cleanup" }>;
-type Removal = "workspace" | "root-only" | "missing";
 
 const isAttemptDirectory = (leaseId: string) => /^[a-f0-9]{32}$/.test(leaseId);
 
 const closedLease = (code: string) =>
   code === "attempt-closed" || code === "lease-expired";
 
-function removalOf(
-  checked: CleanupIdentity | "gone",
+function remainsSafe(
   root: string,
   unpublished: string,
-): Removal | undefined {
-  if (hasUnsentOutput(root, unpublished)) return undefined;
-  const current = cleanupIdentity(root);
-  if (checked === "gone") return current ? undefined : "missing";
+  expected: CleanupIdentity,
+) {
+  const identity = cleanupIdentity(root);
+  return (
+    !!identity &&
+    sameCleanupIdentity(expected, identity) &&
+    !hasUnsentOutput(root, unpublished) &&
+    !hasUnknownEntries(root)
+  );
+}
+
+function stageDirectory(original: string, stage: string) {
+  const parent = dirname(stage);
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
   if (
-    !current ||
-    !sameCleanupIdentity(checked, current) ||
-    hasUnknownEntries(root)
+    !cleanupIdentity(parent) ||
+    (lstatSync(parent).mode & 0o077) !== 0 ||
+    lstatSync(stage, { throwIfNoEntry: false })
   )
-    return undefined;
-  return current.workspace ? "workspace" : "root-only";
+    throw new ProgramFailed("The local cleanup directory is unavailable");
+  renameSync(original, stage);
 }
 
 function branchOf({ offer: { target }, grant }: Leftover): string | undefined {
@@ -58,7 +69,7 @@ function branchOf({ offer: { target }, grant }: Leftover): string | undefined {
  * the Hub only advises whether this work may be collected now. */
 export function attemptCleanup(
   { config, slots, hub, ledger, log, outlives }: HostPorts,
-  remove: (held: Leftover, what: Removal) => Promise<void>,
+  workspace: (held: Leftover, root: string) => Workspace,
   signal: AbortSignal,
 ) {
   let offset = 0;
@@ -110,10 +121,81 @@ export function attemptCleanup(
     !heldHere(held.grant) &&
     !outlives?.(held);
 
+  function plan(held: Leftover) {
+    const { grant, offer } = held;
+    return {
+      original: join(config.attempts, grant.leaseId),
+      stage: join(config.attempts, ".cleanup", grant.leaseId),
+      unpublished: join(config.unpublished, grant.leaseId),
+      head: offeredCheckout(offer),
+    };
+  }
+
+  type Paths = ReturnType<typeof plan>;
+
+  async function retireMissing(
+    held: Leftover,
+    { original, unpublished, head }: Paths,
+  ) {
+    const absent = () =>
+      stillOurs(held) &&
+      !lstatSync(original, { throwIfNoEntry: false }) &&
+      !hasUnsentOutput(original, unpublished);
+    if (!stillOurs(held) || hasUnsentOutput(original, unpublished))
+      return false;
+    await workspace(held, original).removeRegistration(head, signal, absent);
+    return stillOurs(held) && !hasUnsentOutput(original, unpublished);
+  }
+
+  async function clearStage(
+    held: Leftover,
+    paths: Paths,
+    expected: CleanupIdentity,
+  ) {
+    const { stage, original, unpublished, head } = paths;
+    const safe = () =>
+      stillOurs(held) && remainsSafe(stage, unpublished, expected);
+    if (!safe()) return false;
+    const checkout = workspace(held, stage);
+    if (cleanupIdentity(stage)?.workspace) {
+      await checkout.repairMovedRegistration(original, head, signal, safe);
+      const checked = await safeCleanup(
+        config,
+        held.offer,
+        stage,
+        unpublished,
+        expected,
+        signal,
+      );
+      if (checked === "keep" || checked === "gone" || !safe()) return false;
+      await checkout.removeRegistration(head, signal, safe);
+    } else if (expected.workspace && !(await retireMissing(held, paths))) {
+      return false;
+    }
+    // Git was asynchronous. A renamed or newly written directory stays.
+    if (!safe()) return false;
+    removeTree(stage);
+    return true;
+  }
+
+  function moveForSweep(
+    slot: Slot,
+    held: Leftover,
+    paths: Paths,
+    checked: CleanupIdentity,
+  ) {
+    const { original, stage, unpublished } = paths;
+    if (!stillOurs(held) || !remainsSafe(original, unpublished, checked))
+      return false;
+    slot.write({ ...held, cleanup: { ...held.cleanup, identity: checked } });
+    stageDirectory(original, stage);
+    return true;
+  }
+
   async function collect(slot: Slot) {
     const held = slot.read();
     if (held?.phase !== "cleanup") return;
-    const { grant, offer, cleanup } = held;
+    const { grant, cleanup } = held;
     const { workId, attempt, leaseId } = grant;
     if (
       !isAttemptDirectory(leaseId) ||
@@ -121,25 +203,32 @@ export function attemptCleanup(
       (cleanup.exitObserved !== true && !ledger?.launchEnded?.(workId, attempt))
     )
       return;
-    const root = join(config.attempts, leaseId);
-    const unpublished = join(config.unpublished, leaseId);
-    const checked = await safeCleanup(
-      config,
-      offer,
-      root,
-      unpublished,
-      cleanup.identity,
-      signal,
-    );
+    const paths = plan(held);
+    const staged = cleanupIdentity(paths.stage);
+    const checked = staged
+      ? (cleanup.identity ?? "keep")
+      : await safeCleanup(
+          config,
+          held.offer,
+          paths.original,
+          paths.unpublished,
+          cleanup.identity,
+          signal,
+        );
+    if (checked === "keep" || !stillOurs(held)) return;
+    const since = await releaseBoundary(slot, held);
+    if (!stillOurs(held) || !(await hasCandidate(held, since))) return;
     if (
-      checked === "keep" ||
-      signal.aborted ||
-      !(await hasCandidate(held, await releaseBoundary(slot, held)))
+      checked !== "gone" &&
+      !staged &&
+      !moveForSweep(slot, { ...held, releasedAtMs: since }, paths, checked)
     )
       return;
-    const what = removalOf(checked, root, unpublished);
-    if (!what || !stillOurs(held)) return;
-    await remove(held, what);
+    const removed =
+      checked === "gone"
+        ? await retireMissing(held, paths)
+        : await clearStage(held, paths, checked);
+    if (!removed) return;
     log("cleanup-removed", { workId, attempt });
     slot.clear();
   }
@@ -279,7 +368,9 @@ export function attemptRelease(
       cleanup: note,
     });
     ports.over?.(grant);
-    const cleanup = await removeAtRelease(previous, offer, grant, note);
+    const cleanup = locallyEnded
+      ? await removeAtRelease(previous, offer, grant, note)
+      : note;
     const releasedAtMs = await returnLease(grant, reason);
     if (measured)
       await untilSettled(

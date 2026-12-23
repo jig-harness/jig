@@ -20,6 +20,7 @@ import type { Grant, HostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import type { Offer } from "../../packages/dispatcher/src/host/slot.ts";
+import { cleanupIdentity } from "../../packages/dispatcher/src/host/workspace-cleanup.ts";
 import { git } from "../plugin/artifact.ts";
 import { makeLoopConfig, makeLoopHarness } from "./dispatcher-loop-fixture.ts";
 
@@ -132,9 +133,10 @@ function fixture(root: string) {
     }),
   } as HostHub;
   const shutdown = new AbortController().signal;
-  const open = (over?: () => void) => {
+  const open = (over?: () => void, gitProgram = config.git) => {
     const input = {
       ...ports,
+      config: { ...config, git: gitProgram },
       hub,
       log: (event: string) => {
         log.push(event);
@@ -397,6 +399,72 @@ test("a completed setup with no possible launch can be collected after recovery"
     host.list();
     await host.open().sweepCleanup();
     expect(existsSync(host.directory)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("releasing a recovered attempt preserves a replacement until verification", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-recovered-cleanup-"));
+  try {
+    const host = fixture(root);
+    host.slot.write({
+      phase: "granted",
+      offer: host.offer,
+      grant: host.grant,
+      workspace: {
+        identity: cleanupIdentity(host.directory),
+        setupEnded: true,
+      },
+    });
+    const moved = `${host.directory}.moved`;
+    renameSync(host.directory, moved);
+    mkdirSync(host.directory);
+    const replacement = join(host.directory, "replacement");
+    writeFileSync(replacement, "keep");
+    await host
+      .open()
+      .release(host.slot, host.offer, host.grant, "completed", false);
+    expect(existsSync(replacement)).toBe(true);
+    host.list();
+    await host.open().sweepCleanup();
+    expect(existsSync(replacement)).toBe(true);
+    rmSync(host.directory, { recursive: true });
+    renameSync(moved, host.directory);
+    await host.open().sweepCleanup();
+    expect(existsSync(host.directory)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a replacement that appears while Git removes a worktree is kept", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-cleanup-race-"));
+  try {
+    const host = fixture(root);
+    await failRemovalAtRelease(host);
+    host.list();
+    const substitute = join(root, "git-substitute");
+    writeFileSync(
+      substitute,
+      `#!/usr/bin/env bun
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2);
+const status = Bun.spawnSync(["/usr/bin/git", ...args], { stdout: "inherit", stderr: "inherit" });
+if (status.exitCode === 0 && args.includes("worktree") && args.includes("remove")) {
+  const original = ${JSON.stringify(host.directory)};
+  if (existsSync(original)) renameSync(original, original + ".moved");
+  mkdirSync(original);
+  writeFileSync(join(original, "replacement"), "keep");
+}
+process.exitCode = status.exitCode;
+`,
+      { mode: 0o700 },
+    );
+    await host.open(undefined, substitute).sweepCleanup();
+    expect(existsSync(join(host.directory, "replacement"))).toBe(true);
+    expect(host.slot.read()).toBeUndefined();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

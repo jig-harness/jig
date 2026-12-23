@@ -3,7 +3,7 @@
 // leaves, and the frozen snapshots of the evidence. The harness checks all
 // three again.
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   isWorkerSnapshotFile,
@@ -100,10 +100,15 @@ function cloneAccess(git: string, clone: string, timeoutMs = GIT_MS) {
     args: readonly string[],
     signal: AbortSignal,
     env?: Readonly<Record<string, string>>,
+    guard?: () => boolean,
   ) =>
     raceAbort(
       inTurn(clone, () => {
         if (signal.aborted) throw new ToolFailed("The read timed out");
+        if (guard?.() === false)
+          throw new ProgramFailed(
+            "The attempt directory changed before Git ran",
+          );
         return runTool(
           git,
           ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args],
@@ -385,46 +390,68 @@ export function attemptWorkspace(
       await inClone(["worktree", "prune"], AbortSignal.timeout(GIT_MS));
     },
 
-    /** A later sweep only removes this registration and lets Git refuse a
-     * worktree that has become dirty or locked since the local checks. */
-    async removeLeftover(
-      what: "workspace" | "root-only" | "missing",
+    /** After moving the attempt, repair only the registration that followed its
+     * worktree. A restart can leave the pointer at either path. */
+    async repairMovedRegistration(
+      original: string,
       head: string,
       signal: AbortSignal,
+      guard: () => boolean,
+    ) {
+      const tree = join(root, WORKSPACE);
+      const listed = await inClone(
+        ["worktree", "list", "--porcelain", "-z"],
+        signal,
+      );
+      const moved = worktreeRecord(listed, tree);
+      if (moved) {
+        expectDetached(moved, head);
+        return;
+      }
+      const prior = worktreeRecord(listed, join(original, WORKSPACE));
+      expectDetached(prior, head);
+      await inClone(
+        ["worktree", "repair", "--", tree],
+        signal,
+        undefined,
+        guard,
+      );
+    },
+
+    /** Let Git refuse a dirty or locked worktree. The caller collects the
+     * rest of the attempt after revalidating its directory. */
+    async removeRegistration(
+      head: string,
+      signal: AbortSignal,
+      guard: () => boolean,
     ) {
       const tree = join(root, WORKSPACE);
       const registration = worktreeRecord(
         await inClone(["worktree", "list", "--porcelain", "-z"], signal),
         tree,
       );
-      if (registration) {
-        if (
-          !registration.includes("detached") ||
-          !registration.includes(`HEAD ${head}`) ||
-          registration.some((field) => /^locked( |$)/.test(field)) ||
-          (what !== "workspace" && lstatSync(tree, { throwIfNoEntry: false }))
-        )
-          throw new ProgramFailed("The leftover worktree registration changed");
-        await inClone(
-          [
-            "-c",
-            "core.fsmonitor=false",
-            "worktree",
-            "remove",
-            "--",
-            join(root, WORKSPACE),
-          ],
-          signal,
-        );
-      } else if (what === "workspace") {
-        throw new ProgramFailed(
-          "The leftover worktree is no longer registered",
-        );
-      }
-      signal.throwIfAborted();
-      if (what !== "missing") removeTree(root);
+      if (!registration) return;
+      expectDetached(registration, head);
+      await inClone(
+        ["-c", "core.fsmonitor=false", "worktree", "remove", "--", tree],
+        signal,
+        undefined,
+        guard,
+      );
     },
   };
+}
+
+function expectDetached(
+  registration: readonly string[] | undefined,
+  head: string,
+) {
+  if (
+    !registration?.includes("detached") ||
+    !registration.includes(`HEAD ${head}`) ||
+    registration.some((field) => /^locked( |$)/.test(field))
+  )
+    throw new ProgramFailed("The leftover worktree registration changed");
 }
 
 export type Workspace = ReturnType<typeof attemptWorkspace>;
