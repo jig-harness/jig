@@ -26,6 +26,7 @@ import {
   trackerPartition,
 } from "../storage/index.ts";
 import { canonicalJson } from "../storage/records.ts";
+import { checkTrackerQueue } from "../storage/viewer-dispatch.ts";
 import type { PriorityOrder } from "./priorities.ts";
 import {
   type IssueSource,
@@ -57,6 +58,13 @@ export interface PickupCandidate {
   /** Set for Linear issues so team-binding status can be checked separately. */
   readonly teamId?: string;
 }
+
+/** Whether a returned dispatch needs Linear's queue check before pickup. */
+export const isReturnedLinearDispatch = ({
+  issue,
+  teamId,
+}: PickupCandidate): boolean =>
+  issue.dispatched === true && teamId !== undefined;
 
 /** An issue of the configured repositories, by its stored name. */
 export function issueNames({
@@ -148,12 +156,17 @@ export function linearIssueNames(
   };
 }
 
-/** Whether the last trusted read saw every label and every dependency. */
-const known = ({ current, item: { families } }: PickupIssue) =>
-  current &&
-  ["issueLabels", "blockedBy"].every(
-    (name) => (families[name]?.coverage ?? "unknown") !== "unknown",
+/** Whether the last trusted read establishes the facts needed for pickup. */
+function readyForPickup(candidate: PickupCandidate): boolean {
+  const { current, item } = candidate.issue;
+  return (
+    current &&
+    ["issueLabels", "blockedBy"].every(
+      (name) => (item.families[name]?.coverage ?? "unknown") !== "unknown",
+    ) &&
+    (!isReturnedLinearDispatch(candidate) || !checkTrackerQueue(item))
   );
+}
 
 function holdsOf(
   base: ManagedBase | string | undefined,
@@ -262,14 +275,15 @@ export function eligibilityInput(
   const blockers: WorkItemState[] = [];
   const items = new Map<string, WorkItemState>();
   const repos = new Map<GithubRepository, RepoState>();
-  for (const { names, issue } of candidates) {
+  for (const candidate of candidates) {
+    const { names, issue } = candidate;
     const { repository, number, work: own } = names.resolve(issue.item.item);
     const repo = repoName(repository);
     const base = answers.bases.get(repository);
     const holds = holdsOf(base, answers.holdLabels?.get(repository));
     items.set(canonicalJson([repo, issue.workId]), {
       ...pickup(repo, issue.workId, number),
-      state: known(issue) ? "ready" : "waiting",
+      state: readyForPickup(candidate) ? "ready" : "waiting",
       evidenceRevision: issue.watermark,
       evaluationGeneration: issue.evaluation,
       blockedBy: issue.blockers.map((b) => blockerId(names, b)),
@@ -277,6 +291,7 @@ export function eligibilityInput(
       ...holdOf(issue, holds),
       ...progressOf(issue),
       ...rankOf(issue, repo, order),
+      ...(issue.dispatched ? { dispatched: true } : {}),
       exclusiveTargets: own.targets,
     });
     blockers.push(...blockerItems(names, repo, issue));

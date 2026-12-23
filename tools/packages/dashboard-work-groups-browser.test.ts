@@ -439,9 +439,14 @@ test("phone Work filters share a row with full-size touch targets", async () => 
     if (!mine || !repository) throw new Error("Missing Work filters");
     if (Math.abs(mine.y - repository.y) > 1)
       faults.push(`${width} px: scope and repository are on separate rows`);
-    if (mine.height < 44 || repository.height < 44)
+    if (
+      mine.width < 44 ||
+      mine.height < 44 ||
+      repository.width < 44 ||
+      repository.height < 44
+    )
       faults.push(
-        `${width} px: scope ${mine.height}px, repository ${repository.height}px`,
+        `${width} px: scope ${mine.width}×${mine.height}px, repository ${repository.width}×${repository.height}px`,
       );
     if (width === 390) {
       await checkFirstRowPosition(page, 174);
@@ -525,7 +530,9 @@ test("phone Work filters share a row with full-size touch targets", async () => 
     if (!mine || !repository) throw new Error("Missing enlarged Work filters");
     expect(Math.abs(mine.y - repository.y)).toBeLessThan(1);
     expect(repository.x + repository.width).toBeLessThanOrEqual(width);
+    expect(mine.width).toBeGreaterThanOrEqual(44);
     expect(mine.height).toBeGreaterThanOrEqual(44);
+    expect(repository.width).toBeGreaterThanOrEqual(44);
     expect(repository.height).toBeGreaterThanOrEqual(44);
     if (screenshots)
       await filterPictures(

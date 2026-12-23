@@ -2156,6 +2156,28 @@
               },
               "maxItems": 32
             },
+            "runnerToolHolds": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["scope", "name", "retryAtMs"],
+                "properties": {
+                  "scope": {
+                    "enum": ["selected", "installation"],
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+                  },
+                  "retryAtMs": {
+                    "$ref": "common.schema.json#/$defs/epochMs"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "maxItems": 32
+            },
             "runnerProviderRoutes": {
               "$ref": "#/$defs/runnerProviderRoutes"
             },
@@ -2685,6 +2707,9 @@
             "workId": {
               "$ref": "common.schema.json#/$defs/subjectId"
             },
+            "toolRetryInMs": {
+              "$ref": "common.schema.json#/$defs/durationMs"
+            },
             "reason": {
               "enum": [
                 "no-capacity",
@@ -2956,7 +2981,8 @@
                     "refused-before-launch",
                     "tracker-rate-limited",
                     "source-ineligible",
-                    "runner-budget-exhausted"
+                    "runner-budget-exhausted",
+                    "runner-tool-unavailable"
                   ],
                   "type": "string"
                 }

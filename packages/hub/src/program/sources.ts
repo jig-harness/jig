@@ -13,6 +13,7 @@ import {
   type SourceName,
 } from "../adapters/sources/graphql-transport.ts";
 import { createDeliveryLog } from "../adapters/sources/delivery-log.ts";
+import type { PullDiffReader } from "../adapters/sources/pull-diff.ts";
 import type { Fetch, HttpOptions } from "../adapters/sources/http.ts";
 import { createRegistryApi } from "../adapters/sources/registry-api.ts";
 import {
@@ -149,6 +150,7 @@ export interface SourceIntake {
   readonly forge?: ForgeReader;
   readonly releases?: ((repo: string) => Promise<unknown>) | undefined;
   readonly followupThreads?: GithubReader["followupThreads"] | undefined;
+  readonly workDiff?: PullDiffReader | undefined;
   /** The operator's commands on the bindings this Hub keeps itself. */
   readonly bindings: SourceBindingCommands;
   readonly budgetHealth: ReturnType<typeof githubSourceBudget>["health"];
@@ -486,6 +488,35 @@ function optionalRepoIconStore(
         nowMs,
       })
     : undefined;
+}
+
+function connectWorkDiff(
+  config: SourcesConfig,
+  http: HttpOptions,
+  governed: GovernedDependencies,
+  githubBudget: ReturnType<typeof githubSourceBudget>,
+): PullDiffReader {
+  const repositories = new Map(
+    config.github?.repositories.map(({ repositoryId, ownerId }) => [
+      repositoryId,
+      ownerId,
+    ]),
+  );
+  return async (pull, signal) => {
+    const { repositoryId } = pull;
+    const ownerId = repositories.get(repositoryId);
+    if (!ownerId) return undefined;
+    const key = ownerKey(config, KEYS.github, ownerId);
+    const { pullDiff } = createRegistryApi({
+      ...http,
+      ...githubBudget.http(ownerId),
+      governed,
+      key,
+      budgetKey: repositoryBudgetKey(key, repositoryId),
+      token: readsOf(config, ownerId),
+    });
+    return pullDiff(pull, { signal, deadlineAt: http.clock.wallMs() + 4_000 });
+  };
 }
 
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
@@ -844,6 +875,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       nowMs,
     }),
     repoIcons,
+    workDiff: connectWorkDiff(config, http, governed, githubBudget),
     releases: releaseInventoryFor(
       githubReader,
       github?.repositories,

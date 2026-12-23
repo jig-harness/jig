@@ -2,6 +2,7 @@ import {
   ACTIVE_WORK_HEADER,
   type ErrorEnvelope,
   VIEWER_ICONS_ACCEPT,
+  WORK_PARENT_REF_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
 import type { BrowserCalls } from "@jig/protocol/bindings/browser";
@@ -36,6 +37,11 @@ import {
   type PrioritiesStatusReply,
   type PrioritiesStatusRequest,
 } from "@jig/protocol/priorities-status";
+import {
+  WORK_DIFF_ROUTE,
+  type WorkDiffReply,
+  type WorkDiffRequest,
+} from "@jig/protocol/work-diff";
 import {
   WORK_ROUNDS_ROUTE,
   OPEN_COMMENTS_HEADER,
@@ -84,6 +90,10 @@ export type ViewerCalls = BrowserCalls & {
     request: PrioritiesStatusRequest;
     reply: PrioritiesStatusReply | ErrorEnvelope;
   };
+  "work.diff": {
+    request: WorkDiffRequest;
+    reply: WorkDiffReply | ErrorEnvelope;
+  };
   "work.rounds": {
     request: WorkRoundsRequest;
     reply: WorkRoundsReply | ErrorEnvelope;
@@ -117,6 +127,7 @@ export type ViewerSessionRoute =
   | "request.show"
   | ViewerStatusRoute
   | `health.${"totals" | "deliveries" | "stall" | "use"}`
+  | "work.diff"
   | "work.rounds"
   | "viewer.token.list"
   | "push.config"
@@ -145,6 +156,7 @@ type Route =
   | "health.deliveries"
   | "health.stall"
   | "health.use"
+  | "work.diff"
   | "work.rounds"
   | "priorities.status"
   | "viewer.token.list"
@@ -169,12 +181,15 @@ export type Mutation =
 
 type Reply<N extends Route> = Exclude<ViewerCalls[N]["reply"], ErrorEnvelope>;
 
+/** The time a snapshot page has before its read is aborted. */
+export const SNAPSHOT_TIMEOUT_MS = 5_000;
+
 const limits: Record<
   Route,
   readonly [timeoutMs: number, responseBytes: number]
 > = {
   "viewer.hello": [5_000, 128 * 1024],
-  "viewer.snapshot": [5_000, 4_194_304],
+  "viewer.snapshot": [SNAPSHOT_TIMEOUT_MS, 4_194_304],
   "viewer.changes": [40_000, 4_194_304],
   "work.list": [5_000, 1_048_576],
   "work.show": [5_000, 1_048_576],
@@ -194,6 +209,7 @@ const limits: Record<
   "health.deliveries": [5_000, 1_048_576],
   "health.stall": [5_000, 4_096],
   "health.use": [5_000, 1_048_576],
+  "work.diff": [5_000, 1_048_576],
   "work.rounds": [5_000, 1_048_576],
   "priorities.status": [5_000, MAX_PRIORITIES_STATUS_BYTES],
   "viewer.token.list": [2_000, 1_048_576],
@@ -324,6 +340,7 @@ function withExtensions({
       [HEALTH_DELIVERIES_ROUTE.name]: extend(HEALTH_DELIVERIES_ROUTE),
       [HEALTH_STALL_ROUTE.name]: extend(HEALTH_STALL_ROUTE),
       [HEALTH_USE_ROUTE.name]: extend(HEALTH_USE_ROUTE),
+      [WORK_DIFF_ROUTE.name]: extend(WORK_DIFF_ROUTE),
       [WORK_ROUNDS_ROUTE.name]: extend(WORK_ROUNDS_ROUTE),
       [PRIORITIES_STATUS_ROUTE.name]: extend(PRIORITIES_STATUS_ROUTE),
       "push.config": extend(PUSH_ROUTES["push.config"]),
@@ -419,6 +436,7 @@ export class ViewerProtocol {
       "x-jig-work-ran-on": "1",
       "x-jig-work-rounds": "1",
       "x-jig-work-identity": "1",
+      [WORK_PARENT_REF_HEADER]: "1",
       "x-jig-work-outside": "1",
       "x-jig-shown-occurrence": "1",
       "x-jig-hub-questions": "1",

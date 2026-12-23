@@ -46,7 +46,7 @@ import {
   resolve,
   sep,
 } from "node:path";
-import { failed, ok, type Outcome } from "../../../../plugin/shared/outcome.ts";
+import { failed, ok, type Outcome } from "./outcome.ts";
 
 /** The largest file the reader reads: a declaration file is a few kilobytes. */
 const MAX_BYTES = 1024 * 1024;

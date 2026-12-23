@@ -4,9 +4,15 @@
 import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { issueTarget } from "../../packages/hub/src/intake/index.ts";
-import { createPickups } from "../../packages/hub/src/program/pickups.ts";
+import { createDispatch } from "../../packages/hub/src/program/dispatch.ts";
+import {
+  createPickups,
+  startPickups,
+} from "../../packages/hub/src/program/pickups.ts";
 import { createPrioritiesCommand } from "../../packages/hub/src/program/priorities-command.ts";
 import { createPriorities } from "../../packages/hub/src/program/priorities.ts";
+import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
+import { WORK_LEASE_MS } from "../../packages/hub/src/storage/lease.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { claim, openOffers, PARTITION, REPO } from "./hub-offers-fixture.ts";
 import {
@@ -467,6 +473,244 @@ test("the owner's holds keep work outside the objectives waiting, and a dispatch
   await hub.send({ record: INDIVIDUAL, weights: "lanes: {}" });
   await hub.put(43, {});
   expect(await hub.offered()).toContain(43);
+});
+
+test("a dispatched issue comes back after a host stop while unallocated work stays held", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  const held = `repositories:\n  ${REPO}: { unallocated: hold }\n`;
+  await hub.send({ record: INDIVIDUAL, weights: held });
+  await hub.put(41, {});
+  await hub.put(44, {});
+  expect(await hub.offered()).toEqual([]);
+  await hub.dispatch({ repo: REPO, number: "41" });
+  const served = await hub.feed.poll(null);
+  expect(served.events).toHaveLength(1);
+  const claimed = await claim(hub, served, "lease-41");
+  expect(claimed).toMatchObject({ ok: true });
+  if (!claimed.ok) throw new Error("expected claim");
+  const enrollment = hub.host.state.read();
+  if (!enrollment) throw new Error("expected enrolled host");
+  const storage = hub.hub.hub;
+  const released = await storage.releaseLease({
+    id: "shutdown-41",
+    idempotencyKey: "shutdown-41",
+    hostId: enrollment.hostId,
+    authorityGeneration: 1,
+    workId: work(41),
+    attempt: claimed.value.attempt,
+    leaseId: claimed.value.leaseId,
+    reason: "host-shutdown",
+    nowMs: hub.scratch.clock.now(),
+  });
+  expect(released).toMatchObject({ ok: true });
+  await hub.restart();
+  expect(await hub.offered()).toEqual([41]);
+  expect(hub.reasons(44)).toMatchObject([{ code: "unallocated-held" }]);
+});
+
+async function dispatchClaim(hub: Opened, number: number, leaseId: string) {
+  const dispatch = createDispatch({
+    storage: hub.hub.hub,
+    clock: { wallMs: hub.scratch.clock.now },
+    random: randomBytes,
+    source: hub.source,
+    inTurn: hub.inTurn,
+  });
+  await dispatch({ repo: REPO, number: String(number) });
+  const served = await hub.feed.poll(null);
+  const matching = {
+    ...served,
+    events: served.events.filter(
+      ({ payload }) => "workId" in payload && payload.workId === work(number),
+    ),
+  };
+  expect(matching.events).toHaveLength(1);
+  const claimed = await claim(hub, matching, leaseId);
+  expect(claimed).toMatchObject({ ok: true });
+  if (!claimed.ok) throw new Error("expected claim");
+  const enrollment = hub.host.state.read();
+  if (!enrollment) throw new Error("expected enrolled host");
+  return { claimed: claimed.value, hostId: enrollment.hostId };
+}
+
+async function releaseAttempt(
+  hub: Opened,
+  number: number,
+  leaseId: string,
+  reason: string,
+) {
+  const { claimed, hostId } = await dispatchClaim(hub, number, leaseId);
+  const released = await hub.hub.hub.releaseLease({
+    id: `${reason}-${number}-${claimed.attempt}`,
+    idempotencyKey: `${reason}-${number}-${claimed.attempt}`,
+    hostId,
+    authorityGeneration: 1,
+    workId: work(number),
+    attempt: claimed.attempt,
+    leaseId: claimed.leaseId,
+    reason,
+    nowMs: hub.scratch.clock.now(),
+  });
+  expect(released).toMatchObject({ ok: true });
+  return claimed;
+}
+
+async function grantRetry(hub: Opened, number: number, attempt: number) {
+  const key = `retry-${number}-${attempt}`;
+  const retried = await hub.hub.hub.decideViewerWork(key, (rows) => {
+    const refusal = rows.record({
+      principalId: "front:alice@example.test",
+      principalKind: "human",
+      requestId: key,
+      requestRevision: 1,
+      action: "retry",
+      workId: work(number),
+      attempt: null,
+      repoId: REPO,
+      key,
+      payloadDigest: `sha256:${"1".repeat(64)}`,
+      arguments: { attempt },
+      reason: null,
+      outcome: { ok: true },
+    });
+    return { keep: refusal === undefined, value: refusal };
+  });
+  expect(retried).toMatchObject({ ok: true, value: undefined });
+}
+
+test("an unlabelled dispatched issue comes back after a host stop past an unallocated hold", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  const held = `repositories:\n  ${REPO}: { unallocated: hold }\n`;
+  await hub.send({ record: INDIVIDUAL, weights: held });
+  await hub.put(45, { labels: [] });
+  await hub.put(46, { labels: [] });
+  expect(await hub.offered()).toEqual([]);
+  await releaseAttempt(hub, 45, "lease-45", "host-shutdown");
+  await hub.restart();
+  expect(await hub.offered()).toEqual([45]);
+  // Also works through startPickups when no pickup label is configured.
+  await hub.put(47, { labels: [] });
+  await releaseAttempt(hub, 47, "lease-47", "host-shutdown");
+  const loopClock = {
+    wallMs: hub.scratch.clock.now,
+    sleep: (_ms: number, signal?: AbortSignal) =>
+      new Promise<"elapsed" | "aborted">((resolve) => {
+        if (signal?.aborted) return resolve("aborted");
+        const timer = setTimeout(() => resolve("elapsed"), 5);
+        signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            resolve("aborted");
+          },
+          { once: true },
+        );
+      }),
+  };
+  await using _running = startPickups({
+    storage: hub.hub.hub,
+    clock: loopClock,
+    random: randomBytes,
+    source: { ...hub.source, pickupLabel: undefined },
+    inTurn: hub.inTurn,
+    priorities: createPriorities({
+      storage: hub.hub.hub,
+      clock: loopClock,
+      source: hub.source,
+    }),
+    onDefect: () => {
+      throw new Error("pickup loop defect");
+    },
+  });
+  const deadline = performance.now() + 4_000;
+  let offered: number[] = [];
+  while (performance.now() < deadline) {
+    const { events } = await hub.feed.poll(null);
+    offered = events.flatMap(({ payload }) =>
+      "workId" in payload ? [Number(payload.workId.split(":").at(-1))] : [],
+    );
+    if (offered.includes(47)) break;
+    await Bun.sleep(10);
+  }
+  expect(offered).toContain(47);
+  expect(offered).not.toContain(46);
+});
+
+test("only a host stop that returned this attempt's try bypasses an unallocated hold", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  const held = `repositories:\n  ${REPO}: { unallocated: hold }\n`;
+  await hub.send({ record: INDIVIDUAL, weights: held });
+  // Non-shutdown release that returns pickup budget.
+  await hub.put(46, {});
+  await releaseAttempt(hub, 46, "lease-46", "source-ineligible");
+  // Terminal shutdown-unrelated release followed by an operator retry slot.
+  await hub.put(47, {});
+  const refused = await releaseAttempt(
+    hub,
+    47,
+    "lease-47",
+    "refused-before-launch",
+  );
+  await grantRetry(hub, 47, refused.attempt);
+  // Attempt 1 returned a shutdown try; attempt 2 ended terminally and got an operator retry.
+  await hub.put(48, {});
+  await releaseAttempt(hub, 48, "lease-48-1", "host-shutdown");
+  await hub.restart();
+  expect(await hub.offered()).toEqual([48]);
+  const served48 = await hub.feed.poll(null);
+  const claimed48 = await claim(hub, served48, "lease-48-2");
+  expect(claimed48).toMatchObject({ ok: true });
+  if (!claimed48.ok) throw new Error("expected claim 48-2");
+  const enrollment = hub.host.state.read();
+  if (!enrollment) throw new Error("expected enrolled host");
+  expect(
+    await hub.hub.hub.releaseLease({
+      id: "refused-48-2",
+      idempotencyKey: "refused-48-2",
+      hostId: enrollment.hostId,
+      authorityGeneration: 1,
+      workId: work(48),
+      attempt: claimed48.value.attempt,
+      leaseId: claimed48.value.leaseId,
+      reason: "refused-before-launch",
+      nowMs: hub.scratch.clock.now(),
+    }),
+  ).toMatchObject({ ok: true });
+  await grantRetry(hub, 48, claimed48.value.attempt);
+  // Earlier lapse spent the automatic retry, so a later host stop records no return.
+  await hub.put(49, {});
+  await dispatchClaim(hub, 49, "lease-49-1");
+  hub.scratch.advance(WORK_LEASE_MS + LAPSE_GRACE_MS + 1);
+  expect(await hub.hub.hub.lapseAttempts()).toMatchObject({
+    ok: true,
+    value: [expect.objectContaining({ workId: work(49), givenBack: true })],
+  });
+  const secondShutdown = await releaseAttempt(
+    hub,
+    49,
+    "lease-49-2",
+    "host-shutdown",
+  );
+  await grantRetry(hub, 49, secondShutdown.attempt);
+
+  await hub.restart();
+  expect(await hub.offered()).toEqual([]);
+  for (const number of [46, 47, 48, 49])
+    expect(hub.reasons(number)).toMatchObject([{ code: "unallocated-held" }]);
+});
+
+test("a dispatched bug-other issue returned after a host stop still waits under lane-paused", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  const bug = { labels: [LABEL, "bug"], assigned: true, priority: 3 };
+  await hub.send({
+    record: INDIVIDUAL,
+    weights: `repositories:\n  ${REPO}: { hold_bug_other: true }\n`,
+  });
+  await hub.put(52, bug);
+  await releaseAttempt(hub, 52, "lease-52", "host-shutdown");
+  await hub.restart();
+  expect(await hub.offered()).toEqual([]);
+  expect(hub.reasons(52)).toMatchObject([{ code: "lane-paused" }]);
 });
 
 test("an owner's hold of other bugs keeps them waiting in that repository", async () => {

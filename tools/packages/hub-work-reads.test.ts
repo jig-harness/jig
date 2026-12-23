@@ -819,3 +819,83 @@ test("a pull request whose last read failed names that read and when the next on
   await keepPull(hub, scratch.clock.now());
   expect(await reason()).not.toContain("read of the pull request");
 });
+
+test("the selected pull's diff is read under its grant and drops a reply overtaken by revocation", async () => {
+  using scratch = enrollmentScratch();
+  let calls = 0;
+  let beforeReply: (() => Promise<void>) | undefined;
+  await using hub = await openWork(scratch, {
+    workDiff: async ({ repositoryId, prNumber }) => {
+      expect(repositoryId).toBe(WIDGETS.repositoryId);
+      expect(prNumber).toBe(7);
+      calls += 1;
+      await beforeReply?.();
+      return {
+        truncated: false,
+        files: [{ path: "secret.ts", binary: false, hunk: "+secret" }],
+      };
+    },
+  });
+  const read = (workId: string) =>
+    ask(
+      hub,
+      "feed",
+      "/feed/work/diff",
+      asAlice,
+      frame("work.diff", { workId }),
+    );
+  const shown = await read(PULL);
+  expect(shown.status).toBe(200);
+  expect(shown.payload).toMatchObject({
+    files: [{ path: "secret.ts", hunk: "+secret" }],
+    truncated: false,
+  });
+  expect(calls).toBe(1);
+
+  const hide = async () => {
+    await hub.admin.allowViewer({ ...terms, repositories: ["sample/secrets"] });
+  };
+  beforeReply = hide;
+  const revoked = await read(PULL);
+  expect(revoked).toEqual(refused(403, "grant-changed"));
+  expect(JSON.stringify(revoked)).not.toContain("secret.ts");
+
+  const outside = await read(PULL);
+  expect(outside.status).toBe(404);
+  expect(JSON.stringify(outside)).not.toContain("secret.ts");
+  expect(calls).toBe(2);
+});
+
+test.each([
+  { term: "grant", ttl: MINUTE, status: 403, code: "grant-changed" },
+  { term: "session", ttl: 12 * 60 * MINUTE, status: 401, code: "unauthorized" },
+])(
+  "the selected pull's diff reply cannot outlive the viewer $term",
+  async ({ term, ttl, status, code }) => {
+    using scratch = enrollmentScratch();
+    let asked = false;
+    await using hub = await openWork(scratch, {
+      workDiff: async () => {
+        asked = true;
+        scratch.advance(ttl);
+        return {
+          files: [{ path: "expired.ts", binary: false, hunk: "+content" }],
+          truncated: false,
+        };
+      },
+    });
+    if (term === "grant")
+      await hub.admin.allowViewer({ ...terms, lifetimeMs: ttl });
+    const credentials = term === "grant" ? asAlice : (await signIn(hub)).write;
+    const reply = await ask(
+      hub,
+      term === "grant" ? "feed" : "auth",
+      "/feed/work/diff",
+      credentials,
+      frame("work.diff", { workId: PULL }),
+    );
+    expect(asked).toBe(true);
+    expect(reply).toEqual(refused(status, code));
+    expect(JSON.stringify(reply)).not.toContain("expired.ts");
+  },
+);
