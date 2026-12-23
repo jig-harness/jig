@@ -422,7 +422,18 @@ async function install(
       state,
     );
   };
-  return { cwd, config, run, runBeside, serve, enrollment, clock, signIn };
+  return {
+    cwd,
+    config,
+    run,
+    runBeside,
+    serve,
+    enrollment,
+    clock,
+    signIn,
+    hostConnection: (connected: boolean) =>
+      forwarder.forwardTo(connected ? activeHost : undefined),
+  };
 }
 
 /** The wall clock of the installed programs, set from outside them: a preload

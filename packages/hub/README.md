@@ -600,7 +600,17 @@ pull request's last attempt, or of the attempt that opened it, and otherwise
 the host with the most free room for that stage. It chooses in the same turn as it records
 the offer, so two offers never take one slot.
 
-A host can stop in the middle of an attempt. Every 30 seconds the Hub ends each
+A host renews its five-minute lease every minute. If it cannot renew, it stops a
+running agent 30 seconds before the lease ends to allow time for cleanup. The
+host logs `hub-disconnected` when it loses contact and `hub-reconnected` when
+the Hub answers again.
+
+A finished proposal is saved under `unpublished/` in the host's state
+directory before it reports the agent's exit. If the attempt is still open
+when the Hub comes back, the host can hand in that proposal. If the Hub gave up
+the attempt, its files remain available on the host.
+
+Every 30 seconds the Hub ends each
 attempt whose lease ran out more than a minute ago and that has no result
 waiting for its owner, as `released:lease-lapsed`, and logs
 `hub.attempt-lapsed` with the host. It first looks six minutes after its own

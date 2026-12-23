@@ -39,6 +39,9 @@ const FEED_WAIT_MS = 30_000;
 /** The hub answers a held poll within this. */
 const FEED_DEADLINE_MS = 40_000;
 
+export const hubUnreachable = (error: unknown) =>
+  error instanceof EnrollmentFailure && error.code === "hub-unreachable";
+
 export type DeclineReason = WorkDeclineRequest["payload"]["reason"];
 export type Claim = WorkClaimRequest["payload"];
 export type Grant = WorkGrantedReply["payload"] & {
@@ -178,6 +181,7 @@ function checkedSample(
 const ASK_AGAIN_MS = 600_000;
 
 export interface HostHubOptions {
+  readonly connectivity?: (reachable: boolean) => void;
   /** Re-greet the Hub as this process's own incarnation after a restore moves
    * the recovery epoch, so `state` learns the new authority generation. */
   readonly greet?: (incarnation: string) => Promise<void>;
@@ -190,6 +194,39 @@ export function hostHub(
 ) {
   const opened = state.current();
   const raw = createHubClient(opened, clock, opened.recoveryEpoch);
+  let reachable = true;
+  let requests = 0;
+  let observed = 0;
+
+  function observe(request: number, connected: boolean) {
+    // A held feed request can fail after a newer request reached the Hub.
+    if (request < observed) return;
+    observed = request;
+    if (connected === reachable) return;
+    reachable = connected;
+    options?.connectivity?.(reachable);
+  }
+
+  const send: HubClient["signed"] = async (
+    path,
+    message,
+    signer,
+    reply,
+    limits,
+  ) => {
+    const request = ++requests;
+    try {
+      const answer = await raw.signed(path, message, signer, reply, limits);
+      observe(request, true);
+      return answer;
+    } catch (error) {
+      if (error instanceof HubRefusal) observe(request, true);
+      if (hubUnreachable(error) && !limits?.signal?.aborted)
+        observe(request, false);
+      throw error;
+    }
+  };
+
   let { incarnation } = opened;
   let publicationEvents = false;
   /** What this host tells the Hub in the feed that an older one refuses, the
@@ -237,13 +274,7 @@ export function hostHub(
       await syncEpoch();
       const activeSigner = ownSigner ? self() : signerValue;
       try {
-        const reply = await raw.signed(
-          path,
-          message,
-          activeSigner,
-          isReply,
-          limits,
-        );
+        const reply = await send(path, message, activeSigner, isReply, limits);
         await syncEpoch();
         return reply;
       } catch (error) {
@@ -254,7 +285,7 @@ export function hostHub(
           error.code === "grant-stale" &&
           state.current().authorityGeneration > activeSigner.authorityGeneration
         )
-          return await raw.signed(
+          return await send(
             path,
             { ...message, id: randomId() },
             self(),

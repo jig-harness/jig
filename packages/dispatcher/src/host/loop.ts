@@ -13,6 +13,7 @@ import type { HostConfig } from "./config.ts";
 import { isBudgetRefusal } from "./finished.ts";
 import { type CancelReason, CLEANUP_MS, harnessTakes } from "./harness.ts";
 import {
+  hubUnreachable,
   isDisowned,
   mayAnswerLater,
   type ReleaseReason,
@@ -575,6 +576,10 @@ export async function runHost(
     refreshBudgets();
   }
 
+  function reportFeedFailure(error: unknown) {
+    if (!hubUnreachable(error)) log("feed-failed", { reason: String(error) });
+  }
+
   async function follow() {
     let cursor: string | null = null;
     const signatures = signatureRetries();
@@ -606,7 +611,7 @@ export async function runHost(
           cursor = null;
         else if (!mayAnswerLater(error) && !signatures.allows(error))
           throw error;
-        log("feed-failed", { reason: String(error) });
+        reportFeedFailure(error);
         await pause(RETRY_MS, signal);
       }
     }
