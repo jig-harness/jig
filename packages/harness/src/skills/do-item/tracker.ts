@@ -235,12 +235,14 @@ import {
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
 import {
+  type BranchConfig,
   type MergeTarget,
+  type PolicyFailure,
   policySnapshot,
 } from "../../../../../plugin/shared/repo-command.ts";
 import { reviewedBranchOf } from "../../shared/drive/default-branch.ts";
 import { owedBeforeClosing } from "./lib/owed-before-closing.ts";
-import { claimPolicyRemote, claimStateMapping } from "./lib/claim-policy.ts";
+import { claimPolicyRemote, claimTrackerBinding } from "./lib/claim-policy.ts";
 
 const USAGE = `usage:
   jig skill do-item tracker children <issue-key>
@@ -468,11 +470,14 @@ interface ItemTarget extends MergeTarget {
  * cannot be read leaves that base unknown, so the read fails rather than
  * fall back to the default branch. `moved` reads the labels again where
  * they chose the base: an item relabelled since may merge elsewhere.
+ * `bound` checks the settings the labels are read with against the branch
+ * that routes by them.
  */
 function itemTarget(
   tracker: ReturnType<typeof openTracker>,
   key: string,
   reviewed: ReturnType<typeof reviewedBranchOf>,
+  bound: (routing: BranchConfig) => Outcome<void, PolicyFailure>,
 ): ItemTarget {
   let labels: Promise<Outcome<readonly string[], "unreadable">> | undefined;
   const read = async (): Promise<Outcome<readonly string[], "unreadable">> => {
@@ -489,7 +494,12 @@ function itemTarget(
     }
   };
   return {
-    itemLabels: () => (labels ??= read()),
+    itemLabels: async (routing) => {
+      const checked = bound(routing);
+      if (!checked.ok) return checked;
+      labels ??= read();
+      return labels;
+    },
     reviewed,
     moved: async () => {
       const first = await labels;
@@ -519,6 +529,7 @@ async function claim(
   if (!remote.ok) return unreadablePreflight(key, remote.failure.reason);
   const { name, url } = remote.value;
   const repo = url === null ? null : repoFromRemote(url);
+  const remoteRepository = repo === null ? null : slug(repo);
   const config = ownTrackerConfig();
   if (config.adapter === "github" && config.github.repository === null)
     config.github.repository = slug(homeRepo(null, () => url));
@@ -528,26 +539,25 @@ async function claim(
   const overlay = readOverlay();
   // A post-merge policy the issue link cannot honour is refused before the claim writes.
   parsePostMerge(overlay);
+  const bound = (policy: BranchConfig) =>
+    claimTrackerBinding(policy, config, remoteRepository);
   const target = itemTarget(
     tracker,
     normalized,
-    reviewedBranchOf(root, repo === null ? null : slug(repo)),
+    reviewedBranchOf(root, remoteRepository),
+    bound,
   );
   const policy = await policySnapshot(root, {
     ...target,
     remote: { name, cachedOnly: url === null },
   });
-  if (policy.ok) {
-    const mapping = claimStateMapping(policy.value, config);
-    if (!mapping.ok)
-      return unreadablePreflight(normalized, mapping.failure.reason);
-  } else if (url !== null) {
-    return unreadablePreflight(normalized, policy.failure.reason);
-  }
-  const read = claimSettingsFromBase(policy, overlay);
+  const checked = policy.ok ? bound(policy.value) : policy;
+  if (!checked.ok)
+    return unreadablePreflight(normalized, checked.failure.reason);
+  const read = claimSettingsFromBase(policy);
   if (!read.ok) return unreadablePreflight(normalized, read.failure.reason);
   const settings = read.value;
-  const rules = await startRules(tracker, root, overlay, normalized, shape, {
+  const rules = await startRules(tracker, root, normalized, shape, {
     applies: !workBatch,
     overrideBlockers,
     claimFrom: settings.claimFrom,
@@ -602,7 +612,6 @@ async function writeNewClaim(
 async function startRules(
   tracker: ReturnType<typeof openTracker>,
   root: string,
-  overlay: Record<string, unknown> | null,
   key: string,
   shape: ReturnType<typeof issueKeysOf>,
   options: {
@@ -620,7 +629,7 @@ async function startRules(
         claimFrom: options.claimFrom ?? null,
       }),
   };
-  const command = claimPreflightCommand(options.policy, overlay);
+  const command = claimPreflightCommand(options.policy);
   if (!command.ok)
     return { refusal: unreadablePreflight(key, command.failure.reason) };
   const preflight =

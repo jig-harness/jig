@@ -351,10 +351,12 @@ export interface MergeTarget {
   /** The branch the work merges into (a pull request's base), without the remote's prefix. */
   base?: string;
   /**
-   * The labels of the item the work is for, asked only when the default
-   * branch routes items to bases by label (`pull_requests.base_rules`).
+   * The labels of the item the work is for, asked only when `routing`, the
+   * default branch, routes items by label (`pull_requests.base_rules`).
    */
-  itemLabels?: () => Promise<Outcome<readonly string[], "unreadable">>;
+  itemLabels?: (
+    routing: BranchConfig,
+  ) => Promise<Outcome<readonly string[], PolicyFailure>>;
   /**
    * Whether the forge requires a pull request for changes into `branch`,
    * asked of every base other than the default branch: only such a base's
@@ -384,7 +386,7 @@ const BASE_VARIABLE = "DRIVE_PR_BASE_BRANCH";
 
 /** `read`, its failure counted as a known base's. */
 function ofBase<T>(
-  read: Outcome<T, "unreadable">,
+  read: Outcome<T, PolicyFailure>,
 ): Outcome<T, "base-unreadable"> {
   return read.ok
     ? read
@@ -483,9 +485,10 @@ function nonEmpty(value: string | undefined): string | undefined {
  * entry the item's labels match, else `repository.base_branch`.
  */
 async function routedBase(
-  { ref, config }: BranchConfig,
+  routing: BranchConfig,
   itemLabels: MergeTarget["itemLabels"],
-): Promise<Outcome<string | null, "unreadable">> {
+): Promise<Outcome<string | null, PolicyFailure>> {
+  const { ref, config } = routing;
   if (!isMapping(config)) return ok(null);
   const repository = config.repository;
   const declared = isMapping(repository) ? repository.base_branch : undefined;
@@ -508,7 +511,7 @@ async function routedBase(
   );
   if (!rules.ok) return rules;
   if (rules.value.length === 0 || itemLabels === undefined) return ok(fallback);
-  const labels = await itemLabels();
+  const labels = await itemLabels(routing);
   if (!labels.ok) return labels;
   const chosen = chooseBase(rules.value, labels.value, fallback ?? "");
   return ok(chosen.base === "" ? null : chosen.base);

@@ -757,12 +757,14 @@ test("plugin cancellation registrations release only their own ownership", () =>
     probe,
     `
 import { registerCancellationGroup } from ${JSON.stringify(join(shared, "proc.ts"))};
+// Above every platform's highest process id: cancellation reads the real process table.
+const group = 2147483647;
 const signals: number[] = [];
 process.kill = ((pid: number) => { signals.push(pid); return true; }) as typeof process.kill;
 process.on("SIGTERM", () => {});
-const cancel = async () => { signals.push(777); return true; };
-const register = () => registerCancellationGroup(777, undefined, cancel);
-const expected = process.platform === "win32" ? "777" : "-777,-777";
+const cancel = async () => { signals.push(group); return true; };
+const register = () => registerCancellationGroup(group, undefined, cancel);
+const expected = process.platform === "win32" ? String(group) : [-group, -group].join(",");
 const first = register();
 const second = register();
 first();

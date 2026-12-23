@@ -265,9 +265,12 @@ a person may start ahead of it as the section above says. A dispatched pickup th
 in the dispatcher's queue as held, with the reason, until the item changes.
 
 The claim reads its settings from one branch snapshot. It uses the default
-branch or a reviewed base when work is routed there. The working tree's
-tracker state settings must agree with that snapshot. Jig takes the policy
-remote from the clone's Git configuration. A clone with several remotes
+branch or a reviewed base when work is routed there, and refuses when no
+default branch can be read. The working tree's tracker settings for the
+issue's repository or site, states and labels must agree with that snapshot,
+and with the default branch where its base rules route the item. Jig takes the
+policy remote from the clone's Git configuration, at the address Git fetches
+from. A clone with several remotes
 requires an operator to set the local Git configuration key
 `jig.policyRemote` to the trusted remote's name.
 
