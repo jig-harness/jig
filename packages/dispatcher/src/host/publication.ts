@@ -301,11 +301,16 @@ export function hostEffects(
           const { workId, attempt } = grant;
           const tries = ledger.history(workId, attempt);
           const written = writtenClaim(record, tries);
-          if (
-            written.revision === undefined ||
-            (!refusedHolds && workerMayHaveStarted(tries))
-          )
+          if (!written || (!refusedHolds && workerMayHaveStarted(tries)))
             return;
+          if (written === "unconfirmed") {
+            log("claim-left", {
+              workId,
+              attempt,
+              reason: "The Linear claim has no mutation receipt",
+            });
+            return;
+          }
           const left = await undoLinearClaim(
             settings,
             grant,

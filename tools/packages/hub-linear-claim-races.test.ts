@@ -287,6 +287,7 @@ test("a host that is killed after a claim's first write puts the claim back befo
   await next;
   expect(released(world)).toMatchObject({ reason: "source-ineligible" });
   expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+  expect(world.linear.mutations.assignUpdates).toBe(0);
   expect(logged(world, "claim-undone")).toBe(true);
   await world.pollLinear();
   expect(world.remaining()).toBe(1);
@@ -295,7 +296,7 @@ test("a host that is killed after a claim's first write puts the claim back befo
   expect(world.host.agentRan()).toBe(true);
   expect(world.issue).toMatchObject({ state: TODO, assignee: null });
   expect(world.linear.mutations.stateUpdates).toBe(4);
-  expect(world.linear.mutations.assignUpdates).toBe(3);
+  expect(world.linear.mutations.assignUpdates).toBe(2);
 }, 40_000);
 
 /** Claim in a slot as a host that is killed after the state write, then start
@@ -322,7 +323,7 @@ async function killedAfterState(
   const record: ClaimRecord = {};
   const saved = { ...grant, ...(endsAtMs === undefined ? {} : { endsAtMs }) };
   const save = () => {
-    if (unsaved && record.revision !== undefined) return;
+    if (unsaved && record.receipts) return;
     slot.write({ phase: "granted", offer, grant: saved, claim: record });
   };
   save();
@@ -412,6 +413,58 @@ test("a claim whose answer was lost leaves the claimant that a person assigned b
   expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
   expect(logged(world, "claim-left")).toBe(true);
 }, 40_000);
+
+test.each([
+  ["a lost state response", "JigLinearUpdateState", null],
+  ["a lost assignment response", "JigLinearAssign", VIEWER_A],
+  ["an assignment already set by a person", undefined, VIEWER_A],
+] as const)(
+  "claim recovery preserves a matching edit after %s",
+  async (_scenario, mutation, assignee) => {
+    await using world = await openClaimWorld();
+    const { ports } = world.host;
+    const { offer, grant } = await world.host.claimNewest();
+    const slot = ports.slots.open();
+    const record: ClaimRecord = {};
+    const save = () =>
+      slot.write({ phase: "granted", offer, grant, claim: record });
+    const killed = new AbortController();
+    const edit = () =>
+      Object.assign(world.issue, { state: PROGRESS, assignee, updatedAt });
+    if (mutation) {
+      world.linear.answerEarly((query) => {
+        if (!query.includes(`mutation ${mutation}`)) return undefined;
+        // The write never happened. A person chose the same value independently.
+        edit();
+        killed.abort();
+        return new Response(null, { status: 502 });
+      });
+      await Promise.allSettled([
+        ports.linear?.claim(offer, grant, killed.signal, record, save),
+      ]);
+      expect(killed.signal.aborted).toBe(true);
+    } else {
+      after(world, "claim-state", () => {
+        edit();
+      });
+      await ports.linear?.claim(offer, grant, killed.signal, record, save);
+    }
+    const stop = new AbortController();
+    const next = runHost(
+      { ...ports, takeOver: world.host.takeOver },
+      stop.signal,
+    );
+    try {
+      await until(() => released(world) !== undefined);
+    } finally {
+      stop.abort();
+      await next;
+    }
+    expect(world.issue).toMatchObject({ state: PROGRESS, assignee, updatedAt });
+    expect(logged(world, "claim-left")).toBe(true);
+  },
+  40_000,
+);
 
 test.each([
   ["state", { state: { id: "st-review", name: "In Review", type: "started" } }],
@@ -507,7 +560,7 @@ test("an issue left In Progress starts by itself after a retry, and not while it
   const change = async (labels: string[], second: number) => {
     Object.assign(world.issue, {
       labels,
-      updatedAt: `2026-12-20T11:00:0${second}.000Z`,
+      updatedAt: `2026-12-20T10:00:00.00${second}Z`,
     });
     await world.announce();
     await world.pollLinear();
@@ -523,7 +576,9 @@ test("an issue left In Progress starts by itself after a retry, and not while it
   await offered();
   await world.host.takeNewest();
   expect(world.host.agentRan()).toBe(true);
-  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
+  // The stub refuses the pickup, so the host takes back its assignment.
+  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: null });
+  expect(world.linear.mutations.assignUpdates).toBe(2);
   expect(world.linear.mutations.stateUpdates).toBe(0);
 }, 40_000);
 

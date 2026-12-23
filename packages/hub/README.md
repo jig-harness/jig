@@ -2401,12 +2401,13 @@ the Hub reads only the other.
   description or comment does not, and the agent gets it. A claim that ends
   before an agent starts—whether it was deferred, cut short by a rate limit,
   or left by a killed host—gives the issue its earlier state and assignee
-  back, unless it was changed since. The host logs `claim-undone`, or
-  `claim-left` with the state it left. Such an end costs no attempt, but the
-  third in a row does, and the issue then waits for a person. A host that is
-  killed during a claim keeps what the claim wrote on disk, so the next host
-  puts it back too while the claim's lease is still live; the attempt is not
-  spent either, and the next offer claims the issue again. An agent that
+  back when it has a mutation receipt and the issue has stayed at that
+  revision. A matching read can settle the effect journal. Undo requires a
+  mutation receipt. The host logs `claim-undone` or `claim-left` with the
+  reason. The first two consecutive ends of this kind cost no attempt. The
+  third spends the attempt, and the issue waits for a person. The host saves
+  mutation receipts on disk so the next host can undo the claim while its
+  lease is still live. The next offer can claim the issue again. An agent that
   refuses the work has the claim taken back in the same way. The attempt then
   ends as `refused`, and the Hub keeps
   the reason and holds the issue until a person releases it, also when its team

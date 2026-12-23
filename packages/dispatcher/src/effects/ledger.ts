@@ -60,8 +60,14 @@ export type Effect = Reserve extends infer Each
 
 /** How a hand-over ended. If it throws, nobody knows. */
 export type HandedOver =
-  | { readonly applied: AppliedProof }
+  | {
+      readonly applied: AppliedProof;
+      readonly code?: typeof TRACKER_WRITE_RECEIPT;
+    }
   | { readonly refused: RefusalProof };
+
+/** Local evidence that the tracker answered a mutation, rather than a read. */
+export const TRACKER_WRITE_RECEIPT = "tracker-write-receipt";
 
 /** What the destination shows of an effect that may have happened. Say nothing
  * unless it proves something: a branch that has not moved proves nothing. The
@@ -393,10 +399,14 @@ export function effectLedger(options: LedgerOptions) {
     }
   }
 
-  function applied(effect: EffectTry, proof: AppliedProof): EffectTry {
+  function applied(
+    effect: EffectTry,
+    proof: AppliedProof,
+    code?: typeof TRACKER_WRITE_RECEIPT,
+  ): EffectTry {
     return proof.kind === "launch-started"
       ? journal.move(effect, "running", { proof, started: proof })
-      : journal.move(effect, "applied", { proof });
+      : journal.move(effect, "applied", { proof, ...(code && { code }) });
   }
 
   /** A launch by an earlier incarnation whose place has ended. Its worker and
@@ -710,7 +720,7 @@ export function effectLedger(options: LedgerOptions) {
       const result = await handOver(spent);
       ended =
         "applied" in result
-          ? applied(spent, result.applied)
+          ? applied(spent, result.applied, result.code)
           : journal.move(spent, "refused", { proof: result.refused });
     } catch (error) {
       if (

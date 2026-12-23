@@ -91,6 +91,8 @@ interface ReadLinearIssue {
 /** What a claim may change of an issue. */
 export type ClaimedFields = Pick<ReadLinearIssue, "stateId" | "assigneeId">;
 
+export type LinearClaimWrite = Written & { readonly alreadySet?: true };
+
 /** Why a pickup may not claim the issue as Linear shows it now. The Hub offered
  * what it last read, so a person may have acted on the issue since. */
 export function claimRefusal(
@@ -700,6 +702,21 @@ export function linearClient(
     return { revision: epochMs(record.updatedAt) };
   }
 
+  async function readBeforeWrite(
+    teamId: string,
+    itemId: string,
+    refusal?: (read: ReadLinearIssue) => string | undefined,
+    signal?: AbortSignal,
+  ) {
+    const read = await readIssue(teamId, itemId, {
+      openOnly: false,
+      ...(signal && { signal }),
+    });
+    const reason = refusal?.(read);
+    if (reason) throw new ProgramFailed(reason);
+    return read;
+  }
+
   const followup = linearFollowupOperations({
     organizationId,
     graphql,
@@ -781,15 +798,11 @@ export function linearClient(
       targetState: string,
       refusal?: (read: ReadLinearIssue) => string | undefined,
       signal?: AbortSignal,
-    ): Promise<Written> {
-      const read = await readIssue(teamId, itemId, {
-        openOnly: false,
-        ...(signal && { signal }),
-      });
-      const reason = refusal?.(read);
-      if (reason) throw new ProgramFailed(reason);
+    ): Promise<LinearClaimWrite> {
+      const read = await readBeforeWrite(teamId, itemId, refusal, signal);
       const target = resolveLinearState(read.teamStates, targetState);
-      if (read.stateId === target.id) return { revision: read.updatedAtMs };
+      if (read.stateId === target.id)
+        return { revision: read.updatedAtMs, alreadySet: true };
       return await mutate(
         UPDATE_STATE_MUTATION,
         { id: itemId, stateId: target.id },
@@ -829,15 +842,11 @@ export function linearClient(
       configured: string,
       refusal?: (read: ReadLinearIssue) => string | undefined,
       signal?: AbortSignal,
-    ): Promise<Written> {
-      const read = await readIssue(teamId, itemId, {
-        openOnly: false,
-        ...(signal && { signal }),
-      });
-      const reason = refusal?.(read);
-      if (reason) throw new ProgramFailed(reason);
+    ): Promise<LinearClaimWrite> {
+      const read = await readBeforeWrite(teamId, itemId, refusal, signal);
       const target = await resolveAssigneeDetails(read, configured, signal);
-      if (read.assigneeId === target.id) return { revision: read.updatedAtMs };
+      if (read.assigneeId === target.id)
+        return { revision: read.updatedAtMs, alreadySet: true };
       return await mutate(
         ASSIGN_MUTATION,
         { id: itemId, assigneeId: target.id },
@@ -906,7 +915,13 @@ export function linearClient(
         throw new ProgramFailed("The attempt no longer holds the issue");
       const written = await mutate(
         UNDO_MUTATION,
-        { id: itemId, input: { stateId, assigneeId } },
+        {
+          id: itemId,
+          input: {
+            ...(claimed.stateId !== undefined && { stateId }),
+            ...(claimed.assigneeId !== undefined && { assigneeId }),
+          },
+        },
         "issueUpdate",
         "issue",
       );
