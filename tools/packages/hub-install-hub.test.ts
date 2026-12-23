@@ -78,6 +78,7 @@ import {
   startIsolatedHubFront,
   systemdLifecycleControls,
   traversableScratchDir,
+  writeFixtureSourceToken,
 } from "./hub-install-isolation-probe.ts";
 
 function scratchLayout(): {
@@ -935,6 +936,7 @@ test.skipIf(!runMachineTest)(
         result.paths.signingKey,
         result.paths.frontSecret,
         result.paths.webhookSecret,
+        writeFixtureSourceToken(result.layout.hubHome, result.accounts.hub),
       ],
       feedSocket: result.paths.feedSocket,
       frontSocket: result.paths.frontSocket,

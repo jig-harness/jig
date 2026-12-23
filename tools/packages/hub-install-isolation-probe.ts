@@ -24,6 +24,7 @@ import {
   type RunningHub,
 } from "../../packages/hub/src/server.ts";
 import { HUB_SCHEMA_VERSION } from "../../packages/hub/src/storage/version.ts";
+import { writeWhole } from "../hub-install/commands.ts";
 import { ensureSecrets } from "../hub-install/files.ts";
 import { waitForFront, waitForHubReady } from "../hub-install/hub.ts";
 import { DEFAULT_LAYOUT, pathsOf } from "../hub-install/layout.ts";
@@ -718,6 +719,22 @@ function startupAuthority(
   };
 }
 
+/** Write a fixture GitHub source token as a private file of the hub's account,
+ * where the next installer step keeps the real ones, and return its path. The
+ * isolation proof probes it with the hub's own secrets. */
+export function writeFixtureSourceToken(
+  hubHome: string,
+  owner: { readonly uid: number; readonly gid: number },
+): string {
+  const path = join(hubHome, "github-token");
+  writeWhole(path, "fixture-source-token-not-a-secret\n", {
+    mode: 0o600,
+    uid: owner.uid,
+    gid: owner.gid,
+  });
+  return path;
+}
+
 /** Start a real Hub + Front pair with private 0700 dirs, 0600 secrets, and
  * 0600 Unix sockets under `dir` for lifecycle isolation tests. */
 export async function startIsolatedHubFront(dir: string) {
@@ -735,6 +752,7 @@ export async function startIsolatedHubFront(dir: string) {
     home: hubHome,
   };
   ensureSecrets(paths, account);
+  const sourceToken = writeFixtureSourceToken(hubHome, account);
   const dashboardOrigin = "https://machine.example.ts.net:8450";
   const login = "person@example.com";
   const signingKey = createPrivateKey(readFileSync(paths.signingKey, "utf8"));
@@ -789,7 +807,12 @@ export async function startIsolatedHubFront(dir: string) {
   );
   chmodSync(paths.frontSocket, 0o600);
   const targets: IsolationTargets = {
-    secrets: [paths.signingKey, paths.frontSecret, paths.webhookSecret],
+    secrets: [
+      paths.signingKey,
+      paths.frontSecret,
+      paths.webhookSecret,
+      sourceToken,
+    ],
     feedSocket: paths.feedSocket,
     frontSocket: paths.frontSocket,
   };
