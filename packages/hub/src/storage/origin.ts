@@ -273,7 +273,10 @@ export function runCommits(
         sqlite.run("COMMIT");
         commits = next.commits;
         try {
-          writeRun(databasePath, next);
+          // The run file's fsync is a second flush, apart from the COMMIT.
+          observeLoopPass("storage.run-file-flush", () =>
+            writeRun(databasePath, next),
+          );
           if (commits === 0 || isLogFull()) fold(next);
         } catch (error) {
           // A run may not serve without its file. Later the commit stands, and
