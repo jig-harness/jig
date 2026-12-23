@@ -293,6 +293,28 @@ const inboxSections = new Map([
   ["viewer.batch", "inboxUpdates"],
 ]);
 
+/** Older viewers use closed schemas for Work rows and Inbox items. */
+export function attemptDeclineFields(
+  reply: HubReply,
+  withDeclines: boolean | undefined,
+): HubReply {
+  if (withDeclines) return reply;
+  const message = object(reply.message);
+  if (typeof message?.kind !== "string") return reply;
+  const row = viewerRows.get(message.kind);
+  const inbox = inboxSections.get(message.kind);
+  const payload = object(message.payload);
+  if (!payload || (!row && !inbox)) return reply;
+  const strip = without("attemptDecline");
+  const fields = { ...payload };
+  for (const field of [row, inbox]) {
+    if (!field || !(field in fields)) continue;
+    const value = fields[field];
+    fields[field] = Array.isArray(value) ? value.map(strip) : strip(value);
+  }
+  return { ...reply, message: { ...message, payload: fields } };
+}
+
 /** An older dashboard would send the answer to the forge, where nobody reads
  * it, so it sees nothing of a question that an agent asks through the Hub. */
 export function withoutHubQuestions(reply: HubReply): HubReply {
