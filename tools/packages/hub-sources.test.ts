@@ -772,14 +772,26 @@ test("Health names a source whose listing is refused, until it is listed again",
     linear: undefined,
   }));
   const { tokenFile } = hub.sources.github;
+  const listings = () =>
+    hub.asked.filter((name) => name === "JigOpenIssues").length;
+  // Hold the clock while the healthy registry check runs, so none of its
+  // requests starts past the deadline of the check.
+  hub.trackScopeChecks();
   await using _running = hub.intake.start();
-  await hub.pass(() => shortOf(hub).length === 0, 120_000);
+  // The healthy listing comes first, before the refusal and the relist.
+  await hub.pass(() => listings() > 0, 120_000);
+  expect(shortOf(hub)).toEqual([]);
   writeFileSync(tokenFile, "");
   // The next whole scan is an hour away. The next listing is not.
   await hub.pass(() => shortOf(hub).length > 0, 600_000);
   expect(shortOf(hub)).toEqual(["example-owner/sample"]);
+  const refused = listings();
   writeFileSync(tokenFile, TOKENS.github);
-  await hub.pass(() => shortOf(hub).length === 0, 1_800_000);
+  await hub.pass(
+    () => shortOf(hub).length === 0 && listings() > refused,
+    1_800_000,
+  );
+  expect(shortOf(hub)).toEqual([]);
 });
 
 test("a stop does not wait for a registry that never answers", async () => {
