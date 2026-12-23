@@ -45,6 +45,17 @@ test("the quarantine check visits only effects whose status could still block ad
   });
   expect(visits).toBe(3);
 
+  for (const status of ["possibly-started", "possibly-sent", "running"]) {
+    sqlite.run("INSERT INTO effect VALUES ('work',?,101,'unsettled',99,'{}')", [
+      status,
+    ]);
+    expect(quarantineState(storage, 101)).toEqual({
+      active: true,
+      endsAtMs: null,
+    });
+    sqlite.run("DELETE FROM effect WHERE reservation='unsettled'");
+  }
+
   sqlite.exec(
     `INSERT INTO effect VALUES ('work','escalated',101,'revoked',10,'{"reason":"host-revoked"}')`,
   );
