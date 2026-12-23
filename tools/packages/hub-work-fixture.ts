@@ -203,3 +203,23 @@ export function storeWork(hub: TestHub, run: (db: Database) => void) {
   using db = new Database(hub.config.databasePath, { readwrite: true });
   run(db);
 }
+
+/** Record work that has already started before any viewer opens the fixture. */
+export function storeRunningAttempts(
+  hub: TestHub,
+  workIds: readonly string[],
+  now: number,
+) {
+  storeWork(hub, (db) => {
+    for (const id of workIds) {
+      db.run(`INSERT INTO work_order VALUES ('work',?, ?,1,1,NULL,1,'{}')`, [
+        id,
+        id,
+      ]);
+      db.run(
+        `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,?,?,NULL,NULL,NULL,?)`,
+        [id, "d".repeat(32), `lease-${id}`, now + 10 * MINUTE, now],
+      );
+    }
+  });
+}

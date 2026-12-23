@@ -20,6 +20,11 @@ sized. `do-item pr-plan` applies the repository's policy (`pull_requests`
 and the facts derived from the repository) and prints what to do:
 
 The opening plan warns on foreign merges, listing the commits they bring in.
+For bug-type work, it also warns when the branch's commits carry no
+`Repair-Origin` statement, naming a change (`#<PR>` or `<commit>` with how
+it was established), `none` and `unknown`, and accepts `unknown`; add the
+trailer to the repair's commit message before pushing and repeat the warning
+in the status message ([review-and-arm.md § Repair origin](review-and-arm.md#repair-origin)).
 With a change-area catalog, it adds the directly touched areas' tracker labels
 and flags to the fixed labels; implied areas add none. Unreadable history or
 catalog data stops planning. With `--issue-json` (the `issue.json` Step 1

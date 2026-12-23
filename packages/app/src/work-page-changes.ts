@@ -22,6 +22,7 @@ const inputs: Record<keyof WorkListFilter, readonly (keyof Row)[] | null> = {
     "reason",
     "attempt",
     "workflowState",
+    "trackerState",
     "linkedPulls",
     "blockerKinds",
     "closedAtMs",

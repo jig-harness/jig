@@ -151,15 +151,17 @@ export function followupOfferOperations(
         let opened: ReturnType<typeof openedPullsIn> | undefined;
         const openings = (workId: string) => {
           opened ??= openedPullsIn(read, forgeId, repositoryId);
-          return opened.get(workId) ?? [];
+          return opened.get(workId)?.pulls ?? [];
         };
         return read
           .all<{ number: string }>(managedNumbers(forgeId, repositoryId))
           .map(({ number }) => `pull:${forgeId}:${repositoryId}:${number}`)
           .filter(
             (workId) =>
-              followupState(read, workId, nowMs, openings)?.kind === "due" &&
-              !isPullOffered(read, workId, nowMs),
+              followupState(read, workId, nowMs, {
+                openings: () => openings(workId),
+                dueOnly: true,
+              })?.kind === "due" && !isPullOffered(read, workId, nowMs),
           );
       });
     },

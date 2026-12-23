@@ -436,12 +436,31 @@ test("Health shows the refusals only to a viewer who sees every repository", () 
   const health = withWebhookRefusals(() => base, repositories, {
     lastHour: () => hour,
   });
-  expect(health?.(["101", "102"])).toEqual({ ...base, webhookRefusals: hour });
-  expect(health?.(["101"])).toEqual(base);
-  expect(health?.(["owner/one", "owner/two"])).toEqual(base);
+  expect(health(["101", "102"])).toEqual({ ...base, webhookRefusals: hour });
+  expect(health(["101"])).toEqual(base);
+  expect(health(["owner/one", "owner/two"])).toEqual(base);
   expect(
     withWebhookRefusals(() => base, repositories, {
       lastHour: () => undefined,
-    })?.(["101", "102"]),
+    })(["101", "102"]),
   ).toEqual(base);
+});
+
+test("Health shows the refusals without source health when the Hub reads no sources", () => {
+  const hour = { total: 1, groups: [{ ...refusal(), count: 1, lastAtMs: 5 }] };
+  const repositories = [
+    { repositoryId: "101", repoId: "owner/one" },
+    { repositoryId: "102", repoId: "owner/two" },
+  ];
+  const health = withWebhookRefusals(undefined, repositories, {
+    lastHour: () => hour,
+  });
+  expect(health(["101", "102"])).toEqual({ webhookRefusals: hour });
+  expect(health(["101"])).toEqual({});
+  expect(health(["owner/one", "owner/two"])).toEqual({});
+  expect(
+    withWebhookRefusals(undefined, repositories, {
+      lastHour: () => undefined,
+    })(["101", "102"]),
+  ).toEqual({});
 });

@@ -72,7 +72,7 @@ const emptyGroup: Record<WorkGroup, string> = {
   active: "No work in progress.",
   pulls: "No open pull requests.",
   queue: "Nothing in the queue.",
-  outside: "No matches outside your work.",
+  outside: "No work in progress outside Jig.",
 };
 
 function pageSummary(
@@ -116,7 +116,8 @@ export class WorkList {
   readonly #onGroup: (() => void) | undefined;
   #group: WorkGroup = "active";
   #scope: WorkScope = savedWorkScope();
-  readonly #outside = button("More outside your work");
+  readonly #outside = button("In progress outside Jig");
+  readonly #outsideBack = button("Back to Queue");
   #groupSupported: boolean | undefined;
   #groupCounts: ListPage["groupCounts"];
   #page: ListPage | undefined;
@@ -170,13 +171,13 @@ export class WorkList {
         },
       );
       this.#outside.addEventListener("click", () => this.#pickGroup("outside"));
+      this.#outsideBack.addEventListener("click", () =>
+        this.#pickGroup("queue"),
+      );
     }
     this.#facets = makeFacets((query) => {
       this.keepCurrentOrder();
       this.#query = query;
-      if (this.#group === "outside" && !hasWorkSearch(query.filter)) {
-        this.#resetGroup(workGroupAtAddress());
-      }
       this.#outdated = true;
       this.#needsRefresh = true;
       this.#confirmed = false;
@@ -200,9 +201,10 @@ export class WorkList {
       "list-column",
       this.#facets.form,
       this.#groups?.root,
+      section === "work" && h("div", "work-outside", this.#outsideBack),
       this.#list,
-      section === "work" && h("div", "work-outside", this.#outside),
       this.#navigation,
+      section === "work" && h("div", "work-outside", this.#outside),
     );
     this.#back.addEventListener("click", () => {
       this.keepCurrentOrder();
@@ -284,7 +286,7 @@ export class WorkList {
 
   #pickGroup(group: WorkGroup): void {
     if (group === this.#group) return;
-    if (group !== "outside") rememberWorkGroup(group, true);
+    rememberWorkGroup(group, true);
     this.#selection = undefined;
     this.#resetGroup(group);
     this.#request();
@@ -456,6 +458,15 @@ export class WorkList {
         if (group !== undefined) {
           this.#groupSupported = page.groupCounts !== undefined;
           this.#groupCounts = page.groupCounts;
+          if (
+            group === "outside" &&
+            page.groupCounts?.outsideProgress === undefined
+          ) {
+            rememberWorkGroup("queue", false);
+            this.#resetGroup("queue");
+            this.#request();
+            return;
+          }
         }
         // The rows of a later page may be gone by now.
         if (!page.items.length && this.#pages.index > 1) {
@@ -499,6 +510,10 @@ export class WorkList {
           error.code === "invalid-request"
         ) {
           this.#groupSupported = false;
+          if (group === "outside") {
+            rememberWorkGroup("queue", false);
+            this.#resetGroup("queue");
+          }
           this.#pages.reset();
           this.#request(preserve);
           return;
@@ -559,7 +574,8 @@ export class WorkList {
       !this.#defaultPage()
     )
       return;
-    if (!group || group === "outside" || !page?.groupCounts) return;
+    if (!group || group === "outside") return;
+    if (page?.groupCounts?.outsideProgress === undefined) return;
     // The device validates the saved page against the existing reply contract.
     const { readPosition: _position, ...saved } = page;
     this.#viewer.keepWork({ group, scope: this.#scope, page: saved });
@@ -636,27 +652,13 @@ export class WorkList {
     return (this.#outdated ? undefined : this.#page) ?? this.#savedPage?.page;
   }
 
-  /** Before Work choices were saved, the device kept one list of open work. */
-  get #legacyKeptWork(): boolean {
-    const { view, keptWork } = this.#state;
-    return (
-      this.#offlineWork &&
-      !!view &&
-      !view.activeWork &&
-      !keptWork &&
-      this.#group === "active" &&
-      this.#defaultPage()
-    );
-  }
-
   #listedRows(): ListedRow[] {
     const roster = this.#state.view?.rows ?? new Map();
     const fallback =
-      this.#legacyKeptWork ||
-      (!this.#offlineWork &&
-        !this.#page &&
-        this.#defaultPage() &&
-        (!this.#groups || this.#listed || this.#groupSupported === false));
+      !this.#offlineWork &&
+      !this.#page &&
+      this.#defaultPage() &&
+      (!this.#groups || this.#listed || this.#groupSupported === false);
     const results = this.#shownPage?.items ?? (fallback ? roster.values() : []);
     const rows: ListedRow[] = [];
     for (const result of results) {
@@ -700,7 +702,6 @@ export class WorkList {
 
   #offlineMessage(): string | undefined {
     if (!this.#offlineWork || !this.#state.view) return undefined;
-    if (this.#legacyKeptWork) return "No saved work.";
     return this.#shownPage
       ? emptyGroup[this.#group]
       : "This Work choice can’t be shown offline.";
@@ -793,6 +794,7 @@ export class WorkList {
         hosts,
         selected: this.#selected,
         repoIcons: this.#state.view?.repoIcons,
+        outside: this.#group === "outside",
       };
       const table = h(
         "ul",
@@ -839,7 +841,7 @@ export class WorkList {
     this.#groups?.update(
       this.#group,
       this.#offlineWork ? this.#savedPage?.page.groupCounts : this.#groupCounts,
-      this.#listed || this.#groupSupported === false || this.#legacyKeptWork,
+      this.#listed || this.#groupSupported === false,
       this.#scope,
       this.#identified,
       (live && this.#groupSupported === true) || !!state.keptWork,
@@ -850,12 +852,17 @@ export class WorkList {
     this.#default = rows[0]?.row.workId;
     const merging = this.#section === "merge" ? this.#merging(rows) : undefined;
     this.#onPick(this.#default, merging && pickLabel(merging));
-    const outside = this.#page?.groupCounts?.outside ?? 0;
-    this.#outside.hidden =
-      outside === 0 || this.#group === "outside" || !!this.#signal;
-    const outsideText = `${outside.toLocaleString()} more outside your work`;
+    const counts = this.#shownPage?.groupCounts;
+    const searching = this.#pageQuery && hasWorkSearch(this.#pageQuery.filter);
+    const outside = counts?.outsideProgress;
+    const showOutside =
+      outside !== undefined &&
+      (this.#group === "queue" || (!!searching && this.#group !== "outside"));
+    this.#outside.hidden = !showOutside || !!this.#signal;
+    const outsideText = `In progress outside Jig (${outside?.toLocaleString() ?? "0"})`;
     if (this.#outside.textContent !== outsideText)
       this.#outside.textContent = outsideText;
+    this.#outsideBack.hidden = this.#group !== "outside";
     this.#renderPager(live, rows.length);
     const orderDiffers = this.#orderDiffers();
     const key = JSON.stringify([

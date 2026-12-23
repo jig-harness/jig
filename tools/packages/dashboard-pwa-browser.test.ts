@@ -19,7 +19,12 @@ import {
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { terms } from "./hub-viewer-requests.ts";
-import { FORGE, ISSUE, keepIssue } from "./hub-work-fixture.ts";
+import {
+  FORGE,
+  ISSUE,
+  keepIssue,
+  storeRunningAttempts,
+} from "./hub-work-fixture.ts";
 
 // Callbacks passed to `page.evaluate` run in Chromium, not Bun.
 declare const document: BrowserWindow["document"];
@@ -169,6 +174,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       assignee: "other",
       workflowState: "in-progress",
     });
+    storeRunningAttempts(stack.hub, [ISSUE, `issue:${FORGE}:1001:99`], now);
     const replace = async (target: typeof scratch, build: typeof relay) => {
       await stack.stopHub();
       stack.close();

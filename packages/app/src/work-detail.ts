@@ -44,6 +44,7 @@ import {
 } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
 import { hostHref, relayHref, type Route } from "./routes.ts";
+import { outsideWorkHref, workGroupAtAddress } from "./work-groups.ts";
 import type { WorkActions } from "./work-actions.ts";
 import { type TimeFact, tick, timeFacts } from "./work-time.ts";
 import { WorkRoundsSection } from "./work-rounds-section.ts";
@@ -645,13 +646,19 @@ export class WorkDetail {
     const { section, workId, epicId } = this.#route;
     // These have an item open beside their list, and nothing to close.
     const back =
-      section === "work" || section === "merge"
-        ? link(
-            section === "work" ? "← All work" : "← All pull requests",
-            relayHref(section),
-            "detail-back",
-          )
-        : link("Close", relayHref(section, undefined, epicId), "button subtle");
+      section === "work" && workGroupAtAddress() === "outside"
+        ? link("← In progress outside Jig", outsideWorkHref(), "detail-back")
+        : section === "work" || section === "merge"
+          ? link(
+              section === "work" ? "← All work" : "← All pull requests",
+              relayHref(section),
+              "detail-back",
+            )
+          : link(
+              "Close",
+              relayHref(section, undefined, epicId),
+              "button subtle",
+            );
     back.dataset.focus = "close-detail";
     return h("div", "detail-top", workId && back);
   }

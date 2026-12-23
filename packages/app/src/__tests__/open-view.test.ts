@@ -137,7 +137,14 @@ function delayedWork(savesWork = false, parallelWork = true) {
             items: [row],
             page: snapshot.page,
             ...(savesWork
-              ? { groupCounts: { active: 1, pulls: 0, queue: 0 } }
+              ? {
+                  groupCounts: {
+                    active: 1,
+                    pulls: 0,
+                    queue: 0,
+                    outsideProgress: 0,
+                  },
+                }
               : {}),
             ...(parallelWork
               ? { readPosition: { serial, atMs: state.now } }

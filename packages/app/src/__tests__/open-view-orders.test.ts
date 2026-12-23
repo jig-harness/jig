@@ -165,7 +165,12 @@ function trial(seed: number, kind: "Work" | "epic" | "detail") {
       ...scope,
       items: [...roster(world).values()],
       page: snapshot.page,
-      groupCounts: { active: roster(world).size, pulls: 0, queue: 0 },
+      groupCounts: {
+        active: roster(world).size,
+        pulls: 0,
+        queue: 0,
+        outsideProgress: 0,
+      },
     }))) as never);
   spyOn(viewer, "show").mockImplementation(((id: string, signal: AbortSignal) =>
     ask(signal, (world) => {

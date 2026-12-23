@@ -115,14 +115,11 @@ export interface RecoveredFeedOptions {
     repositoryIds: readonly string[],
   ) => ViewerHealthSummary["sourceBudgetWaits"];
   /** What is held back from the sources of these repositories, and which of
-   * them are short of facts. Only a Hub that reads sources can say, so an empty
-   * list of sources means that none is short only where holds come with it. */
+   * them are short of facts. A Hub that reads no sources may report refusals
+   * alone. */
   readonly sourceHealth?: (
     repositoryIds: readonly string[],
-  ) => Required<
-    Pick<ViewerHealthSummary, "hubCircuitBreakers" | "degradedSources">
-  > &
-    Pick<ViewerHealthSummary, "tokenRenewals" | "webhookRefusals">;
+  ) => Partial<ViewerHealthSummary>;
   readonly pickupLabels?: readonly string[];
   readonly repoIcons?: (
     repositories: readonly BoundRepository[],

@@ -92,7 +92,10 @@ self-contained brief. When the harness has no subagent tool, the session
 performs the scout itself.
 
 Before opening, the pull-request planner warns about merge commits that bring
-in work outside the planned base, listing the foreign commits. When a
+in work outside the planned base, listing the foreign commits. For bug-type
+work it warns, without refusing, when the branch's commits carry no
+`Repair-Origin` statement, naming a change, `none` and `unknown`; `unknown`
+is accepted. When a
 change-area catalog is configured, it adds the directly touched areas' tracker
 labels and flags alongside the fixed `pull_requests.labels`; implied areas
 add none. Labels must already exist in the repository. An unreadable history
