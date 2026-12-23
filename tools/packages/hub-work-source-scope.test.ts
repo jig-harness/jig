@@ -201,6 +201,7 @@ test("coinciding numeric IDs stay scoped per forge and do not leak tracker work 
             {
               repositoryId: WIDGETS.repositoryId,
               prNumber: 7,
+              visibility: "",
               count: 1,
               newComments: [0],
               openComments: [0],
