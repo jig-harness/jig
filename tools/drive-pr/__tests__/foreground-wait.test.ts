@@ -831,12 +831,20 @@ describe("foreground-wait.ts", () => {
         const snapshotFile = join(cwd, "native-snapshot.json");
         const runnerFile = join(cwd, "runner-own.pid");
         const marker = join(cwd, "owned.pid");
+        const deadlineGate = join(cwd, "start-deadline");
         writeFakeProgram(
           join(shim, "powershell.exe"),
           `#!/usr/bin/env bun\nconst fs=require("node:fs");if(!fs.existsSync(${JSON.stringify(marker)})){process.stdout.write(JSON.stringify([{ProcessId:Number(fs.readFileSync(${JSON.stringify(runnerFile)},"utf8")),ParentProcessId:0,CreationDate:"2026-10-19T00:00:00.0000000Z",CommandLine:"runner"}]));}else{if(!fs.existsSync(${JSON.stringify(snapshotFile)}))process.exit(1);process.stdout.write(fs.readFileSync(${JSON.stringify(snapshotFile)}));}\n`,
         );
         beginProcessRegistration(registry, "fixture", join(dir, "result.json"));
-        const command = `require("node:fs").writeFileSync(${JSON.stringify(marker)},String(process.pid)); setInterval(()=>{},1000); setTimeout(()=>process.exit(0),30000);`;
+        const command = `
+          const fs = require("node:fs");
+          const pidFile = ${JSON.stringify(marker)};
+          fs.writeFileSync(pidFile + ".tmp", String(process.pid));
+          fs.renameSync(pidFile + ".tmp", pidFile);
+          setInterval(() => {}, 1000);
+          setTimeout(() => process.exit(0), 30000);
+        `;
         const args = [
           process.execPath,
           SCRIPT,
@@ -861,6 +869,8 @@ describe("foreground-wait.ts", () => {
               ...PACING,
               PATH: `${shim}${delimiter}${process.env.PATH}`,
               JIG_PROCESS_REGISTRY_DIR: registry,
+              NODE_ENV: "test",
+              DRIVE_PR_FOREGROUND_WAIT_DEADLINE_GATE: deadlineGate,
               DRIVE_PR_FOREGROUND_WAIT_TIMEOUT: "1",
               DRIVE_PR_FOREGROUND_WAIT_KILL_GRACE_MS: "100",
               ...(mode === "recovered"
@@ -880,7 +890,9 @@ describe("foreground-wait.ts", () => {
           while (!existsSync(marker) && Date.now() < readyDeadline)
             await sleepMs(20);
           expect(existsSync(marker)).toBe(true);
-          const pid = Number(readFileSync(marker, "utf8"));
+          const pidText = readFileSync(marker, "utf8");
+          expect(pidText).toMatch(/^[1-9]\d*$/);
+          const pid = Number(pidText);
           if (mode === "unknown live identity")
             writeFileSync(
               snapshotFile,
@@ -899,6 +911,9 @@ describe("foreground-wait.ts", () => {
                 },
               ]),
             );
+          // Start the cancellation deadline only after the fixture's PID and
+          // initial process table are ready.
+          writeFileSync(deadlineGate, "");
 
           const deadline = Date.now() + 10_000;
           let childGone = false;
