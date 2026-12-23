@@ -308,22 +308,19 @@ function accountRefusal(
     const reported = opencodeStdoutRefusal(stdout);
     if (reported !== undefined) return reported;
   }
-  switch (TOOLS[tool].refusedWith?.(stdout)) {
-    case 401:
-      return refuse(
-        "unauthorized",
-        `the model's service refused the sign-in of ${tool} while the agent ran`,
-      );
-    case 402:
-    case 429:
-      return limitReached(
-        "budget-exhausted",
-        `the usage limit of ${tool} was reached while the agent ran; ${resetText(undefined)}`,
-        undefined,
-      );
-    default:
-      return undefined;
-  }
+  const account = TOOLS[tool].refusedWith?.(stdout, now());
+  if (account?.kind === "sign-in")
+    return refuse(
+      "unauthorized",
+      `the model's service refused the sign-in of ${tool} while the agent ran`,
+    );
+  if (account?.kind === "limit")
+    return limitReached(
+      "budget-exhausted",
+      `the usage limit of ${tool} was reached while the agent ran; ${resetText(account.resetsAtMs)}`,
+      account.resetsAtMs,
+    );
+  return undefined;
 }
 
 /** An answer to the order, written and not yet sent. */
