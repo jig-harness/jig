@@ -752,19 +752,21 @@ test("the plugin carries no dependency outside its own directory", () => {
 });
 
 test("plugin cancellation registrations release only their own ownership", () => {
+  // Above any pid or process group a host assigns, so the probe checks the
+  // registrations' ownership however many processes the runner holds.
+  const absentPid = 1_000_000_000;
   const probe = join(scratch, "ownership-probe.ts");
   writeFileSync(
     probe,
     `
 import { registerCancellationGroup } from ${JSON.stringify(join(shared, "proc.ts"))};
-// Above every platform's highest process id: cancellation reads the real process table.
-const group = 2147483647;
 const signals: number[] = [];
 process.kill = ((pid: number) => { signals.push(pid); return true; }) as typeof process.kill;
 process.on("SIGTERM", () => {});
-const cancel = async () => { signals.push(group); return true; };
-const register = () => registerCancellationGroup(group, undefined, cancel);
-const expected = process.platform === "win32" ? String(group) : [-group, -group].join(",");
+const pid = ${absentPid};
+const cancel = async () => { signals.push(pid); return true; };
+const register = () => registerCancellationGroup(pid, undefined, cancel);
+const expected = process.platform === "win32" ? String(pid) : "-" + pid + ",-" + pid;
 const first = register();
 const second = register();
 first();
@@ -785,10 +787,12 @@ third();
 console.log("owned");
 `,
   );
+  // Each active signal runs bounded `ps` probes and a 250 ms grace, twice,
+  // which can outlast a short limit on a loaded runner.
   const child = spawnSync(process.execPath, [probe], {
     env,
     encoding: "utf8",
-    timeout: 5000,
+    timeout: 15_000,
   });
   expectSpawnExit({ ...child, exitCode: child.status }, 0);
   expect(child.stdout.trim()).toBe("owned");

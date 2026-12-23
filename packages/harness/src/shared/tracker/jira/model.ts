@@ -34,8 +34,12 @@ import {
   STATE_TYPES,
 } from "../../../../../../plugin/shared/tracker/github/model.ts";
 import {
-  type JiraSettings,
   PRIORITY_NAMES,
+  priorityName,
+  priorityNumber,
+} from "../../../../../../plugin/shared/tracker/facets/values.ts";
+import {
+  type JiraSettings,
   RESOLVED_STATES,
   type ResolvedState,
 } from "../../../../../../plugin/shared/tracker/jira/settings.ts";
@@ -207,17 +211,15 @@ export function jiraModel(
     },
     priorityOf(name) {
       if (name === null) return 0;
-      const i = PRIORITY_NAMES.findIndex((p) =>
+      const rank = PRIORITY_NAMES.find((p) =>
         listed(settings.priorities[p], name),
       );
-      return i < 0 ? 0 : i + 1;
+      return rank === undefined ? 0 : priorityNumber(rank);
     },
-    priorityName: (priority) =>
-      priority < 1 || priority > 4
-        ? null
-        : (settings.priorities[
-            PRIORITY_NAMES[priority - 1] as (typeof PRIORITY_NAMES)[number]
-          ][0] as string),
+    priorityName(priority) {
+      const rank = priorityName(priority);
+      return rank === null ? null : (settings.priorities[rank][0] as string);
+    },
     resolutionOf: (s) => settings.resolutions[s][0] as string,
   };
 }

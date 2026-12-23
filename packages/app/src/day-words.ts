@@ -58,6 +58,23 @@ export function outcomeFigure(
   );
 }
 
+/** The link from a part of the bar to its items in Work. */
+export const SHOW_ITEMS = "Show these items";
+
+/** What Work lists for a part of the bar: "4 attempts on 3 items · Failed on
+ * build-1 · last 24 hours", and before the answer, which part it is. */
+export function endedSummary(
+  outcome: Outcome,
+  machine: string,
+  counted?: { attempts: number; items: number; partial?: true },
+): string {
+  const which = `${outcome} on ${machine} · last 24 hours`;
+  if (!counted) return which;
+  const items = `${reported(counted.items)} ${counted.items === 1 ? "item" : "items"}`;
+  const hidden = counted.partial ? " · some are not shown to you" : "";
+  return `${attempts(counted.attempts)} on ${items} · ${which}${hidden}`;
+}
+
 /** "6 completed · 3 failed · 1 aborted", in the order of the bar's parts. */
 export function breakdownFigure(
   host: HostCapacityEntry,

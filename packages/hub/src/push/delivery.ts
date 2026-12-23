@@ -1,3 +1,8 @@
+import {
+  activeReviewerAlarm,
+  ingestReviewerAlarms,
+  notificationBatches,
+} from "./reviewer-alarms.ts";
 // Scope: non-blocking background Web Push delivery worker.
 // Wakes on Hub decisions, reads only incrementally changed work IDs from
 // `stream_delta` (never scanning all items per send), persists bounded pending
@@ -18,6 +23,7 @@ import type { SourcesConfig } from "../program/sources-config.ts";
 import { FEED_DECISIONS } from "../storage/feed-changes.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import type { SharedPullOpenings } from "../storage/publication.ts";
+import type { PushTransitionKeys } from "../storage/push-seed.ts";
 import type { StoredViewer } from "../storage/viewers.ts";
 import { encryptWebPush, validatePushKeys } from "./crypto.ts";
 import {
@@ -33,6 +39,7 @@ import { buildPushPayload, type PushCandidateEvent } from "./events.ts";
 import {
   createPushSeed,
   inspectPushWork,
+  pushWorkScope,
   type PushWorkScope,
   refreshReadyPulls,
 } from "./seed.ts";
@@ -43,10 +50,9 @@ import {
   subscriptionLapsed,
 } from "./store.ts";
 import {
-  buildTokenAlarmRows,
+  ingestTokenAlarms,
   canSeeTokenAlarm,
   isTokenAlarmCurrent,
-  ownerAlarmStates,
   ownerIdOfTokenWork,
   ownerReposMap,
 } from "./token-alarms.ts";
@@ -61,25 +67,28 @@ const YIELD_EVERY_ITEMS = 32;
 
 export interface PushDeliveryStorage
   extends Pick<
-    RecoveredHubStorage,
-    | "feedPosition"
-    | "changedWorkSince"
-    | "openPullIds"
-    | "withPushSeedBoundary"
-    | "keepPushTransitions"
-    | "pushTransitionsSince"
-    | "workItem"
-    | "openedPullsIn"
-    | "escalatedEffectsOf"
-    | "mergeWishOf"
-    | "findViewer"
-    | "admitsViewer"
-    | "findSession"
-    | "enrollments"
-    | "onDecision"
-    | "serving"
-    | "ready"
-  > {}
+      RecoveredHubStorage,
+      | "feedPosition"
+      | "changedWorkSince"
+      | "openPullIds"
+      | "withPushSeedBoundary"
+      | "pushSeedBoundary"
+      | "clearPushSeedBoundary"
+      | "keepPushTransitions"
+      | "pushTransitionsSince"
+      | "workItem"
+      | "openedPullsIn"
+      | "escalatedEffectsOf"
+      | "mergeWishOf"
+      | "findViewer"
+      | "admitsViewer"
+      | "findSession"
+      | "enrollments"
+      | "onDecision"
+      | "serving"
+      | "ready"
+    >,
+    Partial<Pick<RecoveredHubStorage, "reviewerHealth">> {}
 
 export interface PushDeliveryOptions {
   readonly instanceId: string;
@@ -182,6 +191,9 @@ async function runBounded<T>(
 interface InspectionEnv extends PushWorkScope {
   readonly storage: PushDeliveryStorage;
   readonly store: PushStore;
+  /** Names of the Hub's own repositories by stable ID, for alarms about a
+   * repository rather than a work item. */
+  readonly repoNames: ReadonlyMap<string, string>;
   readonly ownerRepos: ReadonlyMap<string, readonly string[]>;
 }
 
@@ -233,6 +245,8 @@ function revalidatePendingItem(
   sharedOpenings?: ReadonlyMap<string, SharedPullOpenings>,
 ): PushCandidateEvent | undefined {
   if (!sub.eventKinds.includes(item.kind)) return undefined;
+  if (item.kind === "reviewer-silent")
+    return activeReviewerAlarm(env, viewer, item) ? item : undefined;
   if (item.kind === "token-renewal") {
     const ownerId = ownerIdOfTokenWork(item.workId);
     if (
@@ -327,6 +341,8 @@ function authorizeEvent(
   event: PushCandidateEvent,
   sharedOpenings?: SharedPullOpenings,
 ): boolean {
+  if (event.kind === "reviewer-silent")
+    return activeReviewerAlarm(env, viewer, event);
   if (event.kind === "token-renewal") {
     const ownerId = ownerIdOfTokenWork(event.workId);
     return (
@@ -337,11 +353,11 @@ function authorizeEvent(
   }
   const currentWork = env.storage.workItem(
     event.workId,
-    env.allRepositoryIds,
+    env.allRepositories,
     event.workId.startsWith("pull:") ? sharedOpenings : undefined,
   );
   const currentRepo = currentWork
-    ? env.repoNames.get(currentWork.item.repositoryId ?? "")
+    ? env.repoNameOf(currentWork.item)
     : undefined;
   return (
     currentRepo !== undefined &&
@@ -500,6 +516,20 @@ function activePushViewer(
   return valid ? viewer : undefined;
 }
 
+/** The transition keys of the events one work item shows at `nowMs`. */
+function pushTransitionKeys(scope: PushWorkScope): PushTransitionKeys {
+  return (reads, workId, nowMs) =>
+    inspectPushWork(reads, scope, workId, 0, nowMs)?.events.map(
+      ({ dedupKey }) => dedupKey,
+    ) ?? [];
+}
+
+export function pushTransitionKeysFor(
+  repositories: readonly BoundRepository[],
+): PushTransitionKeys {
+  return pushTransitionKeys(pushWorkScope(repositories));
+}
+
 /** Starts the non-blocking Web Push delivery loop. Callers never await push
  * sends on the request/decision path. */
 export function startPushDelivery(
@@ -520,19 +550,14 @@ export function startPushDelivery(
   const env: InspectionEnv = {
     storage,
     store,
+    ...pushWorkScope(repositories),
     repoNames: new Map(
       repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
     ),
-    allRepositoryIds: repositories.map(({ repositoryId }) => repositoryId),
     ownerRepos: ownerReposMap(options.sources),
   };
 
-  storage.keepPushTransitions(
-    (reads, workId, nowMs) =>
-      inspectPushWork(reads, env, workId, 0, nowMs)?.events.map(
-        ({ dedupKey }) => dedupKey,
-      ) ?? [],
-  );
+  storage.keepPushTransitions(pushTransitionKeys(env));
   const seedBoundary = createPushSeed(env);
   const stopping = new AbortController();
   const inFlight = new InFlightTracker();
@@ -766,10 +791,7 @@ export function startPushDelivery(
       store.deletePendingKeys(sub.subscriptionId, dropKeys);
     if (finalEvents.length === 0) return;
 
-    // Never collapse token-renewal health alerts into mixed work bursts.
-    const tokenEvents = finalEvents.filter((e) => e.kind === "token-renewal");
-    const workEvents = finalEvents.filter((e) => e.kind !== "token-renewal");
-    for (const batch of [tokenEvents, workEvents]) {
+    for (const batch of notificationBatches(finalEvents)) {
       if (batch.length === 0) continue;
       if (!(await sendBatch(sub, eligibility.viewer, batch, openings))) return;
     }
@@ -810,27 +832,6 @@ export function startPushDelivery(
     return dueIds;
   }
 
-  function ingestTokenAlarms(
-    subs: readonly StoredPushSubscription[],
-    nowMs: number,
-  ): void {
-    if (!options.sources) return;
-    const states = ownerAlarmStates(options.sources, nowMs);
-    if (states.length === 0) return;
-    store.commitTokenAlarms(
-      states,
-      (transitions) =>
-        buildTokenAlarmRows({
-          transitions,
-          subs,
-          viewerOf: (viewerId) => activePushViewer(storage, viewerId, nowMs),
-          ownerRepos: env.ownerRepos,
-          nowMs,
-        }),
-      nowMs,
-    );
-  }
-
   async function drain(): Promise<void> {
     if (stopping.signal.aborted) return;
     try {
@@ -838,6 +839,14 @@ export function startPushDelivery(
       if (lastSerial === undefined || store.seed.boundary()) {
         await seed();
         return;
+      }
+      const durable = storage.pushSeedBoundary();
+      if (durable) {
+        if (durable.at.serial > lastSerial) {
+          await seed();
+          return;
+        }
+        await storage.clearPushSeedBoundary();
       }
       if (!(await storage.ready()) || stopping.signal.aborted) return;
       const nowMs = clock.wallMs();
@@ -854,7 +863,20 @@ export function startPushDelivery(
         return found;
       });
       measureLoopWork(() => {
-        ingestTokenAlarms(subs, nowMs);
+        ingestTokenAlarms({
+          sources: options.sources,
+          commit: (...args) => store.commitTokenAlarms(...args),
+          subs,
+          viewerOf: (id) => activePushViewer(storage, id, nowMs),
+          ownerRepos: env.ownerRepos,
+          nowMs,
+        });
+        ingestReviewerAlarms(
+          env,
+          subs,
+          (id) => activePushViewer(storage, id, nowMs),
+          nowMs,
+        );
         store.pruneExpired(nowMs);
       });
       const dueIds = await collectDueSubscriptions(subs, nowMs);

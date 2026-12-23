@@ -324,7 +324,7 @@ pre-flight.
      [Pull-request policy](#pull-request-policy). Never edit installed
      dependencies under `node_modules` or package caches.
    - After reading the target code, write `.context/scratch/footprint-paths.txt`
-     and record the pickup footprint:
+     and record the pickup footprint with the current holder:
 
      ```bash
      bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item write-footprint "<KEY>" --source pickup --paths .context/scratch/footprint-paths.txt

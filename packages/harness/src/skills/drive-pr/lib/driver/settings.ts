@@ -351,6 +351,8 @@ export type RepairDispatch =
       postPassMailboxExit: number | null;
       /** A driver stop classified from the pass after the mailbox checkpoint. */
       postPassStop?: number;
+      /** The tool a witnessed pass end stopped on, whichever stop takes precedence. */
+      permissionRequest?: string | null;
     }
   | { dispatched: false; resumed: true }
   | { dispatched: false; resumed: false; code: number };

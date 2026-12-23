@@ -837,7 +837,10 @@ test("every figure of the last day says what it is, in one place, and the legend
         ),
       ],
     ]);
-    expect(popover(view)?.getAttribute("aria-hidden")).toBe("true");
+    // The figure says it to a screen reader; the popover's words do not.
+    expect(popover(view)?.firstElementChild?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
     // Each is a control a finger, a key or a pointer can reach.
     expect(figures(view).every((figure) => figure.tagName === "BUTTON")).toBe(
       true,
@@ -855,7 +858,7 @@ test("focus opens the one popover with the figure's words, keys move it, Escape 
     const all = figures(view);
     const label = (index: number) =>
       all[index]?.getAttribute("aria-label") ?? "";
-    const says = () => popover(view)?.textContent ?? "";
+    const says = () => popover(view)?.firstElementChild?.textContent ?? "";
     const stops = () =>
       all.flatMap((figure, index) => (figure.tabIndex === 0 ? [index] : []));
     expect(stops()).toEqual([0]);

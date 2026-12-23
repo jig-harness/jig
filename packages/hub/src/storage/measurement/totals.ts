@@ -69,7 +69,7 @@ function withDenominators(groups: Map<string, Total>): Map<string, Total> {
 }
 
 /** Add up totals that have the same boundary, measure and dimensions. */
-function summed(parts: readonly Total[]): Map<string, Total> {
+export function sumTotals(parts: Iterable<Total>): Map<string, Total> {
   const groups = new Map<string, Total>();
   for (const part of parts) {
     const key = totalKey(part);
@@ -205,7 +205,7 @@ export function dayTotals(
 ): Map<string, Total> {
   const boundaries = boundaryReader(tx);
   const openings = openingsOf(tx);
-  return summed([
+  return sumTotals([
     ...evidenceOf(tx, partition, startMs).flatMap((row) =>
       fromEvidence(tx, boundaries, row, startMs, openings),
     ),
@@ -226,7 +226,7 @@ export function mergeTotals(
   merges: readonly Evidence[] = mergesOf(tx, partition, startMs),
 ): Map<string, Total> {
   const boundaries = boundaryReader(tx);
-  return summed(
+  return sumTotals(
     merges.flatMap((row) =>
       fromEvidence(tx, boundaries, row, startMs, openings),
     ),
@@ -283,7 +283,7 @@ export function monthTotals(days: readonly Total[]): {
         Math.max(day.withdrawnAtMs, taken.get(key(day)) ?? 0),
       );
   return {
-    totals: summed(days.map((day) => ({ ...day, withdrawnAtMs: null }))),
+    totals: sumTotals(days.map((day) => ({ ...day, withdrawnAtMs: null }))),
     withdrawn: { get: (total) => taken.get(key(total)) },
   };
 }

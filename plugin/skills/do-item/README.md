@@ -422,13 +422,25 @@ The paths an item is expected to touch, its
 recorded as input for planned dispatcher admission, which will compare them
 with the work already in flight before it starts more. These writers record
 one, each through `do-item write-footprint`: a pickup, once it has claimed the
-item and read the code and before it delegates (`pickup`, naming its
-session); the scout form's footprint scout (`scout`); and `file-issue`, when
-it files from a diff or from paths the person named (`filing`). The script
+item and read the code and before it delegates (`pickup`); the scout form's
+footprint scout (`scout`); and `file-issue`, when it files from a diff or
+from paths the person named (`filing`). The script
 takes the paths as a file of lines or as the workspace's diff, adds the
 change-area catalog's areas their files match directly and the commit of the
 base branch the prediction read, and writes nothing when no path was named.
 A failed write is reported and never stops the pickup or the filing.
+
+An interactive claim from a recognized agent harness records its holder on
+the item. With claim markers enabled, the marker carries the holder. With
+them disabled, the claim tries to post a holder comment after it succeeds.
+That comment is best effort: a failed write is reported and the claim still
+succeeds, so a successful claim can leave no holder record. Each pickup
+footprint also records the harness, the session or process id when
+available, and the workspace digest. The record's writer and time identify
+the host that wrote the record by digest and when it was written. A holder
+imported with `--input` is caller-supplied evidence and can describe another
+host or an earlier time. A missing session or process id is recorded as
+`null`.
 
 You can inspect an item's predicted paths with `bun --no-env-file --config="<plugin-root>/runtime/bunfig.toml" "<plugin-root>/runtime/standalone-harness.ts" skill do-item tracker footprint "<KEY>"`
 or append a prediction with `bun --no-env-file --config="<plugin-root>/runtime/bunfig.toml" "<plugin-root>/runtime/standalone-harness.ts" skill do-item tracker footprint "<KEY>" --input "<file>"`.
@@ -436,8 +448,10 @@ Run the script from the consumer repository through Bun, using its path
 under the installed plugin directory (`<plugin-root>` above). The input
 is JSON with `source` (`pickup`, `scout`, `planner` or `filing`), `base`
 (the commit read), `paths` and `areas`; it may include the matching `key`
-and a claiming session as `pickup`. The command generates the record's
-writer and time, and rejects invalid input before writing. The standalone
+and a claiming session as `pickup`. A pickup payload may also carry
+`holder`, with `harness`, `session` and the `workspace` digest. The command
+generates the record's writer and time, and rejects invalid input before
+writing. The standalone
 read chooses the newest trusted prediction; it does not assert that a
 pickup's claim and session are still running. With no prediction, it uses
 the configured change-area catalog's labels, otherwise reports unknown.

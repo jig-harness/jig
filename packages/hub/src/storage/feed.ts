@@ -28,11 +28,17 @@ import { managedPulls } from "./publication.ts";
 import { expiredReviewPermissions } from "./pull-readiness.ts";
 import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
 import { parseStoredJson } from "./records.ts";
-import { readPosition } from "./recover.ts";
+import { readPosition } from "./recovery-position.ts";
 import { sourceIneligibleDeadlinesAfter } from "./repo-hold-labels.ts";
 import type { SourceItemView } from "./source-model.ts";
 import { controlInForce } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
+import {
+  type WorkRepository,
+  within,
+  workRepositoryContains,
+  workRepositoryMatches,
+} from "./work-repositories.ts";
 
 export const SNAPSHOT_LIFETIME_MS = 5 * 60_000;
 /** Snapshots kept for one viewer. A new one drops the oldest. */
@@ -141,7 +147,7 @@ function lapsed(
   db: Queries,
   fromMs: number,
   toMs: number,
-  repositoryIds?: readonly string[],
+  repositoryIds?: readonly WorkRepository[],
 ) {
   const ended = sql`expires_ms>${fromMs} AND expires_ms<=${toMs}`;
   const work = db.all<{ id: string }>(
@@ -200,16 +206,17 @@ function shows(
   db: Queries,
   workId: string,
   left: readonly string[],
-  repositoryIds: readonly string[],
+  repositoryIds: readonly WorkRepository[],
 ): boolean {
   const ref = sourceItemOf(workId);
-  const bound =
-    ref &&
-    first<{ repo: string | null }>(
-      db,
-      sql`SELECT repo FROM source_item WHERE p=${ref.partition} AND item=${ref.item}`,
-    );
-  return [...left, bound?.repo ?? ""].some((id) => repositoryIds.includes(id));
+  if (!ref) return false;
+  const bound = first<{ repo: string | null }>(
+    db,
+    sql`SELECT repo FROM source_item WHERE p=${ref.partition} AND item=${ref.item}`,
+  );
+  return [...left, bound?.repo ?? ""].some((id) =>
+    workRepositoryContains(repositoryIds, ref.partition, id),
+  );
 }
 
 /** Every value stated for a key, over all the entries. */
@@ -278,7 +285,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
   function* collect(
     since: FeedPosition,
     nowMs: number,
-    repositoryIds: readonly string[],
+    repositoryIds: readonly WorkRepository[],
     includeRounds: boolean,
   ) {
     const entries = entriesSince(since.serial);
@@ -329,7 +336,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
   function* changesAt(
     since: FeedPosition,
     nowMs: number,
-    repositoryIds: readonly string[],
+    repositoryIds: readonly WorkRepository[],
     includeRounds = false,
   ): Generator<void, FeedChanges | undefined> {
     const serial = serialNow();
@@ -369,7 +376,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     feedChanges(
       since: FeedPosition,
       nowMs: number,
-      repositoryIds: readonly string[],
+      repositoryIds: readonly WorkRepository[],
       includeRounds = false,
     ): FeedChanges | undefined {
       return readQuery(() => {
@@ -395,13 +402,15 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
      * position may still be sent. */
     workLeftSince: (
       serial: number,
-      repositoryIds: readonly string[],
+      repositoryIds: readonly WorkRepository[],
     ): boolean =>
       readQuery(
         () =>
           !reaches(serial, serialNow()) ||
           entriesSince(serial).some(({ left }) =>
-            Object.values(left).some((id) => repositoryIds.includes(id)),
+            Object.entries(left).some(([workId, id]) =>
+              workRepositoryMatches(repositoryIds, workId, id),
+            ),
           ),
       ),
 
@@ -568,7 +577,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
       ),
 
     dashboardUnfinishedWork: (
-      repositoryIds: readonly string[],
+      repositoryIds: readonly WorkRepository[],
       nowMs: number,
       previousManagedPulls?: ReturnType<typeof managedPullRoster>,
     ) =>
@@ -596,13 +605,12 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     /** Candidate work IDs within `repositoryIds` that may produce an Inbox
      * item, without scanning idle backlog issues or unrelated repositories. */
     inboxCandidateWorkIds: (
-      repositoryIds: readonly string[],
+      repositoryIds: readonly WorkRepository[],
       nowMs: number,
       followupInbox?: readonly string[],
     ): readonly string[] =>
       readQuery(() => {
         if (repositoryIds.length === 0) return [];
-        const repos = list(repositoryIds);
         const inRepos = (
           workIds: readonly string[],
           openIssueOnly = false,
@@ -613,14 +621,13 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             .map(({ partition, item }) => [partition, item]);
           if (pairs.length === 0) return [];
           const openFilter = openIssueOnly
-            ? sql`AND source_kind='issue' AND closed_ms IS NULL AND source_state IS NOT 'closed' AND (workflow IS NULL OR workflow NOT IN ('done','cancelled'))`
+            ? sql`AND i.source_kind='issue' AND i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND (i.workflow IS NULL OR i.workflow NOT IN ('done','cancelled'))`
             : sql``;
           return db
             .all<{ partition: string; item: string }>(
-              sql`SELECT p AS partition, item FROM source_item
-                  WHERE repo IN (SELECT value FROM json_each(${repos}))
-                    ${openFilter}
-                    AND (p, item) IN (
+              sql`SELECT i.p AS partition, i.item FROM source_item AS i
+                  WHERE ${within(repositoryIds)} ${openFilter}
+                    AND (i.p, i.item) IN (
                       SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]')
                       FROM json_each(${JSON.stringify(pairs)})
                     )`,
@@ -638,7 +645,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             sql`SELECT i.p AS partition,i.item FROM source_item AS i
                 WHERE i.p>='repo:' AND i.p<'repo;' AND i.source_kind='pull'
                   AND i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND i.source_state IS NOT 'merged'
-                  AND i.repo IN (SELECT value FROM json_each(${repos}))
+                  AND ${within(repositoryIds)}
                   AND (i.readiness_expires IS NOT NULL OR i.forge_decision='changes-requested'
                     OR EXISTS (SELECT 1 FROM event_record e WHERE e.p=i.p AND e.entity=i.item
                       AND e.family IN ('pull-readiness','pull-settlement'))
@@ -700,7 +707,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
                 FROM event_record AS e
                 JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
                 WHERE e.p>='repo:' AND e.p<'repo;' AND e.family='pull-takeover'
-                  AND i.repo IN (SELECT value FROM json_each(${repos}))
+                  AND ${within(repositoryIds)}
                   AND EXISTS (
                     SELECT 1 FROM event_record AS s
                     WHERE s.p=e.p AND s.family='pull-settlement' AND s.entity=e.entity

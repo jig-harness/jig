@@ -3,6 +3,10 @@
 // first; an item outside them is found no more than one that does not exist.
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
+import {
+  isWeightedLane,
+  type WeightedLane,
+} from "../core/eligibility/index.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
@@ -51,7 +55,6 @@ import {
   isOpen,
   readWorkGroups,
   refsIn,
-  within,
   workFromRefs,
   type WorkGroup,
   type WorkGroupCounts,
@@ -60,6 +63,11 @@ import {
   type WorkGroups,
 } from "./work-groups.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
+import {
+  type WorkRepository,
+  within,
+  workRepositoryContains,
+} from "./work-repositories.ts";
 import { publicationFields, type SettledPull } from "./work-publication.ts";
 
 export type { WorkAttempt } from "./work-attempt.ts";
@@ -78,6 +86,8 @@ export interface WorkItem {
     readonly baseRefusal?: string;
     /** The stage no serving host had room for when it was last considered. */
     readonly waitingStage?: string;
+    /** The weighted priority lane whose pause holds the pickup now. */
+    readonly pausedLane?: WeightedLane;
     readonly pickupPosition?: number;
     readonly evidenceRevision: number;
     readonly remaining: number;
@@ -173,12 +183,14 @@ export interface WorkCandidate {
 }
 
 interface WorkListRead {
-  readonly linkedRepositories: readonly string[];
+  readonly linkedRepositories: readonly WorkRepository[];
   readonly rejectOverflow?: boolean;
   readonly groups?: WorkGroupSelection;
   readonly updatedTimes?: boolean;
   /** A query restricted to terminal workflow states cannot match source-open rows. */
   readonly endedOnly?: boolean;
+  /** Read only these items, open or closed, by their keys. */
+  readonly refs?: readonly SourceItemRef[];
   /** Select the page from fields whose viewer projection is already known. */
   readonly select?: (candidates: readonly WorkCandidate[]) => {
     readonly page: readonly WorkCandidate[];
@@ -188,6 +200,7 @@ interface WorkListRead {
 
 /** Facts available before loading an item's history, links and work state. */
 interface SearchableItem {
+  readonly partition: string;
   readonly repositoryId: string;
   readonly title?: string;
   readonly issueKey?: string;
@@ -196,14 +209,13 @@ interface SearchableItem {
 }
 
 interface CandidateFilter {
-  readonly linkedIssueRepositories: readonly string[] | undefined;
+  readonly linkedIssueRepositories: readonly WorkRepository[] | undefined;
   matches(item: SearchableItem, mayHaveLinkedIssues: boolean): boolean;
 }
 
 // Pulls may have an issue link from a dispatcher, without a source edge.
-const mayLinkIssues = (repositories: readonly string[]) => {
-  const visiblePeer = sql`peer.source_kind='issue' AND peer.repo IN
-    (SELECT value FROM json_each(${JSON.stringify(repositories)}))`;
+const mayLinkIssues = (repositories: readonly WorkRepository[]) => {
+  const visiblePeer = sql`peer.source_kind='issue' AND ${within(repositories, "peer")}`;
   return sql`(i.source_kind='pull' OR EXISTS (
     SELECT 1 FROM item_edge e JOIN source_item peer ON peer.p=e.peer_p AND peer.item=e.peer
       WHERE e.p=i.p AND e.item=i.item AND e.relation<>'blocked-by' AND ${visiblePeer}
@@ -219,6 +231,8 @@ function candidateWindow(
   selection: WorkListRead | undefined,
   groups: WorkGroups | undefined,
 ) {
+  if (selection?.refs)
+    return { source: workFromRefs(selection.refs), allowed: sql`1` };
   const scope = selection?.groups;
   const groupRefs = groupCandidates(scope, groups);
   const open = selection?.endedOnly
@@ -289,20 +303,25 @@ export function workItemOperations(
       next_due: bigint | null;
       base_refusal: string | null;
       waiting_stage: string | null;
+      paused_lane: string | null;
       pickup_position: bigint | null;
     }>(
       db,
       sql`SELECT target,evidence_rev,remaining,next_due,
         coalesce(json_extract(eligibility,'$.baseRefusal'),json_extract(eligibility,'$.dispatchBaseRefusal')) AS base_refusal,
         json_extract(eligibility,'$.waitingStage') AS waiting_stage,
+        (SELECT json_extract(r.value,'$.lane') FROM json_each(eligibility,'$.waiting.reasons') AS r
+          WHERE json_extract(r.value,'$.code')='lane-paused' LIMIT 1) AS paused_lane,
         json_extract(eligibility,'$.pickupPosition') AS pickup_position FROM work_order WHERE p='work' AND work_id=${workId}`,
     );
     if (!row) return undefined;
+    const pausedLane = row.paused_lane;
     return {
       target: row.target,
       order: {
         ...(row.base_refusal ? { baseRefusal: row.base_refusal } : {}),
         ...(row.waiting_stage ? { waitingStage: row.waiting_stage } : {}),
+        ...(pausedLane && isWeightedLane(pausedLane) ? { pausedLane } : {}),
         ...(row.pickup_position === null
           ? {}
           : {
@@ -529,7 +548,7 @@ export function workItemOperations(
   /** The work ID and last change of every item that is open at its source or
    * has an open attempt, and of those that closed since then, newest first. */
   function candidates(
-    repositoryIds: readonly string[],
+    repositoryIds: readonly WorkRepository[],
     closedSinceMs: number | undefined,
     search: CandidateFilter | undefined,
     selection: WorkListRead | undefined,
@@ -610,6 +629,7 @@ export function workItemOperations(
             search &&
             !search.matches(
               {
+                partition: p,
                 repositoryId: repo,
                 ...(title === null ? {} : { title }),
                 ...(issue_key === null ? {} : { issueKey: issue_key }),
@@ -695,7 +715,7 @@ export function workItemOperations(
   }
 
   function* prepareWorkItems(
-    repositoryIds: readonly string[],
+    repositoryIds: readonly WorkRepository[],
     limit: number,
     closedSinceMs?: number,
     search?: CandidateFilter,
@@ -785,8 +805,8 @@ export function workItemOperations(
       return readQuery(() => readOpenedPullsIn(db, forge, repository));
     },
     dashboardGroups(
-      repositories: readonly string[],
-      linkedRepositories: readonly string[],
+      repositories: readonly WorkRepository[],
+      linkedRepositories: readonly WorkRepository[],
       scope: WorkGroupScope,
     ) {
       return readWorkGroups(
@@ -801,7 +821,7 @@ export function workItemOperations(
     /** One item as work, while it belongs to one of these repositories. */
     workItem(
       workId: string,
-      repositoryIds: readonly string[],
+      repositoryIds: readonly WorkRepository[],
       sharedOpenings?: SharedPullOpenings,
     ): WorkItem | undefined {
       const ref = sourceItemOf(workId);
@@ -831,7 +851,7 @@ export function workItemOperations(
     },
 
     openWorkItems(
-      repositoryIds: readonly string[],
+      repositoryIds: readonly WorkRepository[],
       limit: number,
       closedSinceMs?: number,
       search?: CandidateFilter,
@@ -860,14 +880,21 @@ export function workItemOperations(
     /** The links of an item to peers in these repositories. */
     linkedItems(
       { partition, item }: SourceItemRef,
-      repositoryIds: readonly string[],
+      repositoryIds: readonly WorkRepository[],
     ): LinkedItems {
       return readQuery(() => {
         const links: LinkedItem[] = [];
         let unseenBlocker = false;
         for (const link of itemLinks(db, partition, item)) {
           const peer = sourceItem(link.peer.partition, link.peer.item);
-          if (peer?.repositoryId && repositoryIds.includes(peer.repositoryId))
+          if (
+            peer &&
+            workRepositoryContains(
+              repositoryIds,
+              peer.partition,
+              peer.repositoryId,
+            )
+          )
             links.push({ ...link, peer });
           else if (
             link.relation === "blocked-by" &&
@@ -885,8 +912,12 @@ export function workItemOperations(
                 : agentRunOf(db, workId, attempt);
             const other = sourceItemOf(id === pullId ? workId : pullId);
             const peer = other && sourceItem(other.partition, other.item);
-            return peer?.repositoryId &&
-              repositoryIds.includes(peer.repositoryId)
+            return peer &&
+              workRepositoryContains(
+                repositoryIds,
+                peer.partition,
+                peer.repositoryId,
+              )
               ? [
                   {
                     peer,

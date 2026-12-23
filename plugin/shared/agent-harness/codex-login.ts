@@ -14,7 +14,8 @@
  * A rollout is attributed only when the account matches and the two name the
  * same user, with a user on one side only counting as too little to tell:
  * another user of one subscription must not be read as this one just because
- * the local login's user is unknown.
+ * the local login's user is unknown. A rollout naming another account is
+ * foreign whether or not either side names a user.
  */
 import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
@@ -292,11 +293,16 @@ export function createdBy(creator: RolloutCreator, login: CodexLogin): boolean {
   return login.userId === null || creator.userId === login.userId;
 }
 
-/** Whether `creator` names too little to tell whether `login` created it: no account, or a user on only one side. */
+/**
+ * Whether `creator` names too little to tell whether `login` created it: no
+ * account, or the same account with a user on only one side. Another account
+ * is foreign whatever either side says about the user.
+ */
 export function namesTooLittle(
   creator: RolloutCreator | null,
   login: CodexLogin,
 ): boolean {
   if (creator?.accountId == null) return true;
+  if (creator.accountId !== login.accountId) return false;
   return (creator.userId === null) !== (login.userId === null);
 }

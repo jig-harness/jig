@@ -255,33 +255,38 @@ export function runCommits(
       }
     },
     /** Commit the open transaction and return its number in this run. */
-    commit(): number {
-      // The copy can arrive while a decision waits for the independent log.
-      if (!unchanged())
-        throw new HubStorageError(
-          "invalid-database",
-          "The Hub database file was replaced",
+    commit() {
+      return observeLoopPass("storage.local-commit", () => {
+        // The copy can arrive while a decision waits for the independent log.
+        if (!unchanged())
+          throw new HubStorageError(
+            "invalid-database",
+            "The Hub database file was replaced",
+          );
+        const next = { fence, commits: commits + 1 };
+        sqlite.run(
+          `INSERT INTO database_origin VALUES (1,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET
+            fence=excluded.fence,commits=excluded.commits,
+            folded_fence=excluded.folded_fence,folded_commits=excluded.folded_commits`,
+          [next.fence, next.commits, folded.fence, folded.commits],
         );
-      const next = { fence, commits: commits + 1 };
-      sqlite.run(
-        `INSERT INTO database_origin VALUES (1,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET
-          fence=excluded.fence,commits=excluded.commits,
-          folded_fence=excluded.folded_fence,folded_commits=excluded.folded_commits`,
-        [next.fence, next.commits, folded.fence, folded.commits],
-      );
-      sqlite.run("COMMIT");
-      commits = next.commits;
-      try {
-        writeRun(databasePath, next);
-        if (commits === 0 || isLogFull()) fold(next);
-      } catch (error) {
-        // A run may not serve without its file. Later the commit stands, and
-        // at worst the start after a crash asks for a restore.
-        if (commits === 0) throw error;
-      } finally {
-        known = stamp(databasePath);
-      }
-      return commits;
+        sqlite.run("COMMIT");
+        commits = next.commits;
+        try {
+          // The run file's fsync is a second flush, apart from the COMMIT.
+          observeLoopPass("storage.run-file-flush", () =>
+            writeRun(databasePath, next),
+          );
+          if (commits === 0 || isLogFull()) fold(next);
+        } catch (error) {
+          // A run may not serve without its file. Later the commit stands, and
+          // at worst the start after a crash asks for a restore.
+          if (commits === 0) throw error;
+        } finally {
+          known = stamp(databasePath);
+        }
+        return commits;
+      });
     },
   };
 }

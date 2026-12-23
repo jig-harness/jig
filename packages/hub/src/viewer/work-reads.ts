@@ -21,6 +21,7 @@ export interface WorkReadOptions {
   readonly hub: RecoveredHubStorage;
   readonly viewers: Pick<ViewerSessions, "verifyAccess" | "feedKey">;
   readonly repositories: readonly BoundRepository[];
+  readonly roundRepositories?: readonly BoundRepository[];
   readonly pickupLabels?: readonly string[];
   readonly now: () => number;
 }
@@ -33,6 +34,7 @@ export function workReadHandlers({
   repositories,
   now,
   pickupLabels = [],
+  roundRepositories = repositories,
 }: WorkReadOptions): Readonly<Record<Route, HubHandler>> {
   const projection = createRecoveredWorkProjection({
     storage: hub,
@@ -42,6 +44,7 @@ export function workReadHandlers({
   const list = createRecoveredWorkList({
     storage: hub,
     repositories,
+    measuredRepositories: roundRepositories,
     cursorKey: viewers.feedKey,
     recoveryEpoch: hub.fence.recoveryEpoch,
     pickupLabels,
@@ -94,7 +97,9 @@ export function workReadHandlers({
     access: ViewerAccess,
     rows: readonly ViewerRowUpdate[],
   ) =>
-    workRounds ? withReviewRounds(hub, repositories, access, rows) : [...rows];
+    workRounds
+      ? withReviewRounds(hub, roundRepositories, access, rows)
+      : [...rows];
 
   return {
     async "work.list"(request) {
@@ -114,7 +119,7 @@ export function workReadHandlers({
       await checkAuthority(hub, request.signal);
       context(request, access, "grant-changed");
       if (
-        hub.workLeftSince(read.position.serial, read.repositoryIds) ||
+        hub.workLeftSince(read.position.serial, read.scopedRepositories) ||
         hub.feedPurgeChanged(read.position, read.repositoryIds)
       )
         viewerValue(

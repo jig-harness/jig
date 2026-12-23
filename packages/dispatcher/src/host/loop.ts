@@ -21,6 +21,7 @@ import {
   signatureRetries,
 } from "./hub.ts";
 import { keepLease, pause, untilAnswered } from "./lease.ts";
+import { keepOwnerLeases } from "./owner-chores.ts";
 import { endLeftover } from "./process.ts";
 import type { ResumePublication } from "./publication.ts";
 import { type MemoryReading, memoryRoom, readMemory } from "./memory.ts";
@@ -30,6 +31,7 @@ import { quotaPrivatePaths } from "./quotas.ts";
 import { openSeats } from "./seats.ts";
 import type { Held, Offer, Refused, Slot } from "./slot.ts";
 import { statusReport } from "./status.ts";
+import { hostPreparations } from "./workspace.ts";
 
 const RETRY_MS = 5_000;
 const RECOVER_MS = 60_000;
@@ -149,10 +151,12 @@ export async function runHost(
     blockedUntil,
     toolHolds: runners.toolHolds,
   });
+  const preparing = ports.preparing ?? hostPreparations(config);
   const openAttempts = () =>
     hostAttempts(
       {
         ...ports,
+        preparing,
         config: { ...config },
         testPostgresReady: status.providesTestPostgres,
       },
@@ -254,6 +258,7 @@ export async function runHost(
     return isTold ? "completed" : reasonOf(held);
   }
 
+  let owning: Promise<void> | undefined;
   /** End the attempts an earlier process held, except those whose saved result
    * can still be published: they go on. */
   async function recover() {
@@ -287,6 +292,11 @@ export async function runHost(
           await attempts.release(slot, held.offer, held.grant, reason);
       }
     }
+    // Beside everything else: the chores are optional, so neither a refusal
+    // nor a Hub that does not answer may keep ordinary work waiting. Only once
+    // the earlier process's attempts are settled: a fetch of the opt-in that
+    // ran beside that settling left a killed process's launch running.
+    owning = keepOwnerLeases(config, hub, clock, log, ending);
   }
 
   /** Carry on with a saved publication. Its agent has ended, so it counts
@@ -651,6 +661,7 @@ export async function runHost(
     await Promise.allSettled([...open].map(({ ended }) => ended));
     await recovering;
     await reading;
+    await owning;
     await status.ended();
     await merging;
     await probing;

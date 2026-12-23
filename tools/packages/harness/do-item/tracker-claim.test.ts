@@ -448,7 +448,15 @@ describe("tracker.ts claim", () => {
     expect(comment).toContain("Claimed by factory · session session-1");
     expect(
       readClaimMarker((comment as string).slice("TrackerComment ".length)),
-    ).toMatchObject({ session: "session-1", claimant: "factory" });
+    ).toMatchObject({
+      session: "session-1",
+      claimant: "factory",
+      holder: {
+        harness: "claude",
+        session: "session-1",
+        workspace: expect.stringMatching(/^sha256:[0-9a-f]{16}$/),
+      },
+    });
     // The marker comes first, then the claim's own writes, then its outcome.
     expect(out.writes.slice(0, 3)).toEqual([
       comment as string,

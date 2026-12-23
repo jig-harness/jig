@@ -1,9 +1,9 @@
 /** The weights file's fail-closed reading and the priorities record's validator. */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { laneShares } from "../priorities/lanes.ts";
+import { DEFAULT_WEIGHTS, laneShares } from "../priorities/lanes.ts";
 import {
   parsePrioritiesRecord,
   referenceProblems,
@@ -91,6 +91,60 @@ describe("the weights file", () => {
     expect(read.problems[0]).toContain(
       "every weighted lane is out of rotation",
     );
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "a dangling symbolic link is refused, not read as a missing file",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "jig-weights-"));
+      dirs.push(dir);
+      const file = join(dir, "weights.local.yaml");
+      symlinkSync(join(dir, "gone.yaml"), file);
+      const read = readLaneWeights(file);
+      expect(Object.values(read.weights)).toEqual([null, null, null, null]);
+      expect(read.problems[0]).toContain("symbolic link");
+      expect(read.problems[0]).toContain(
+        "every weighted lane is out of rotation",
+      );
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "a missing file under a directory that is a dangling symbolic link is refused",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "jig-weights-"));
+      dirs.push(dir);
+      const jigHome = join(dir, ".jig");
+      symlinkSync(join(dir, "gone"), jigHome);
+      const read = readLaneWeights(join(jigHome, "weights.local.yaml"));
+      expect(Object.values(read.weights)).toEqual([null, null, null, null]);
+      expect(read.problems[0]).toContain("symbolic link");
+    },
+  );
+
+  test("a blank or comment-only file means the defaults with no sections", () => {
+    for (const text of ["", "\n  \n", "# only a comment\n  # and another\n"]) {
+      const read = parseLaneWeights(text, "w.yaml");
+      expect(read).toEqual({
+        weights: { ...DEFAULT_WEIGHTS },
+        source: "w.yaml",
+        problems: [],
+      });
+    }
+  });
+
+  test("an explicit null, a scalar or another non-mapping YAML value fails closed", () => {
+    for (const text of [
+      "null\n",
+      "~\n",
+      "just a string\n",
+      "42\n",
+      "- core\n",
+    ]) {
+      const read = parseLaneWeights(text, "w.yaml");
+      expect(Object.values(read.weights)).toEqual([null, null, null, null]);
+      expect(read.problems[0]).toContain("not a mapping");
+    }
   });
 });
 

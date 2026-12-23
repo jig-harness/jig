@@ -243,3 +243,120 @@ test("entries other than rollouts count toward the directory scan budget", () =>
     listing.mockRestore();
   }
 });
+
+function signInAs(root: string, userId: string | null): void {
+  const claims =
+    userId === null
+      ? {}
+      : { "https://api.openai.com/auth": { chatgpt_user_id: userId } };
+  const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+  fs.writeFileSync(
+    join(root, "auth.json"),
+    JSON.stringify({
+      tokens: { account_id: ACCOUNT, id_token: `e30.${payload}.sig` },
+    }),
+  );
+}
+
+function namedRollout(
+  root: string,
+  relativePath: string,
+  mtimeSeconds: number,
+  creator: { account: string; user: string | null },
+  records: readonly string[],
+): void {
+  const path = join(root, "sessions", relativePath);
+  fs.mkdirSync(dirname(path), { recursive: true });
+  const header = JSON.stringify({
+    type: "session_meta",
+    payload: {
+      creator_account_id: creator.account,
+      ...(creator.user === null ? {} : { creator_user_id: creator.user }),
+    },
+  });
+  fs.writeFileSync(path, [header, ...records, ""].join("\n"));
+  fs.utimesSync(path, mtimeSeconds, mtimeSeconds);
+}
+
+test("a newer rollout of another account without a user does not hold the reading", () => {
+  const root = quotaHome();
+  signInAs(root, "user-a");
+  namedRollout(
+    root,
+    "own.jsonl",
+    BASE_SECONDS,
+    { account: ACCOUNT, user: "user-a" },
+    [rateLimits(BASE_SECONDS, 12)],
+  );
+  namedRollout(
+    root,
+    "other.jsonl",
+    BASE_SECONDS + 10,
+    { account: "other-account", user: null },
+    [rateLimits(BASE_SECONDS + 10, 98)],
+  );
+
+  expect(readCodexQuotaWindows(root)).toMatchObject({
+    ok: true,
+    windows: [{ name: "short", percent: 12 }],
+  });
+});
+
+test("another account's rollout counts as foreign when only one side names a user", () => {
+  const root = quotaHome();
+  signInAs(root, null);
+  namedRollout(
+    root,
+    "other.jsonl",
+    BASE_SECONDS,
+    { account: "other-account", user: "user-b" },
+    [rateLimits(BASE_SECONDS, 98)],
+  );
+
+  const reading = readCodexQuotaWindows(root);
+  expect(reading).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining("created by another login"),
+  });
+  expect(reading).not.toMatchObject({
+    reason: expect.stringContaining("name no creating login"),
+  });
+});
+
+test("the same account's rollout stays unattributed when only one side names a user", () => {
+  const anonymousLogin = quotaHome();
+  signInAs(anonymousLogin, null);
+  namedRollout(
+    anonymousLogin,
+    "colleague.jsonl",
+    BASE_SECONDS,
+    { account: ACCOUNT, user: "user-b" },
+    [rateLimits(BASE_SECONDS, 98)],
+  );
+  expect(readCodexQuotaWindows(anonymousLogin)).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining("name no creating login"),
+  });
+
+  const knownLogin = quotaHome();
+  signInAs(knownLogin, "user-a");
+  namedRollout(
+    knownLogin,
+    "own.jsonl",
+    BASE_SECONDS,
+    { account: ACCOUNT, user: "user-a" },
+    [rateLimits(BASE_SECONDS, 12)],
+  );
+  namedRollout(
+    knownLogin,
+    "anonymous.jsonl",
+    BASE_SECONDS + 10,
+    { account: ACCOUNT, user: null },
+    [rateLimits(BASE_SECONDS + 10, 98)],
+  );
+  expect(readCodexQuotaWindows(knownLogin)).toMatchObject({
+    ok: false,
+    truncated: true,
+    reason: expect.stringContaining("names no creating login"),
+  });
+});

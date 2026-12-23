@@ -3,6 +3,7 @@
 // its result and how it ended are details of the host that ran it, for a viewer
 // who may see that host.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import type { WeightedLane } from "../../core/eligibility/index.ts";
 import type { WorkItem } from "../../storage/index.ts";
 import { MAX_ROUNDS, type RoundDecision } from "../../drives/round.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
@@ -75,6 +76,8 @@ const ROUND_WAITS: Record<
     "The next repair round waits until the checks of this commit have finished.",
   reviewer:
     "The next repair round waits until the reviewer of this commit has finished.",
+  "reviewer-silent":
+    "The next repair round waits for the repository’s reviewer to report again.",
   "round-limit": `Jig used its ${MAX_ROUNDS} rounds for this, so a person takes over.`,
   "comparison-refused":
     "This comparison was refused. The next repair waits until the head or base changes.",
@@ -203,6 +206,31 @@ function idleState(
   return order?.remaining === 0 || order?.baseRefusal ? "blocked" : "waiting";
 }
 
+const LANE_NAMES: Record<WeightedLane, string> = {
+  core: "Core",
+  tactical: "Tactical",
+  peripheral: "Peripheral",
+  "bug-other": "Other bugs",
+};
+
+/** The weighted priority lane whose pause holds the pickup, for any viewer. */
+export function pausedLaneOf(work: WorkItem) {
+  if (
+    !work.open ||
+    work.offeredUntilMs !== undefined ||
+    work.attempt?.terminal === null
+  )
+    return {};
+  const pausedLane = work.order?.pausedLane;
+  return pausedLane ? { pausedLane } : {};
+}
+
+/** Why a pickup is held, while its weighted priority lane is paused. */
+export function pausedLaneText(work: WorkItem): string[] {
+  const { pausedLane: lane } = pausedLaneOf(work);
+  return lane ? [`Held: the ${LANE_NAMES[lane]} priority lane is paused.`] : [];
+}
+
 export function controlText(
   work: WorkItem,
   nowMs: number,
@@ -273,6 +301,31 @@ function refusalOf(work: WorkItem, hostVisible: boolean): string | undefined {
   );
 }
 
+/** Why a host gave an attempt back before its agent started, by the code of
+ * its release. */
+const NOT_STARTED: Readonly<Record<string, string>> = {
+  "released:runner-budget-exhausted": "its agent's account had no budget left",
+  "released:runner-tool-unavailable": "the tool its agent needs was missing",
+  "released:refused-before-launch": "its machine refused to start it",
+  "released:tracker-rate-limited": "the tracker's request limit was reached",
+  "released:source-ineligible":
+    "its machine found it held or closed at its source",
+  "released:host-shutdown": "its machine shut down",
+  "released:lease-lapsed": "its lease ended",
+  "released:stopped": "it was stopped",
+};
+
+/** An attempt given back before its agent started did no work, so it is
+ * told apart from one that ended. Why is a detail of its host. */
+function notStartedText(
+  work: WorkItem,
+  terminal: string,
+  hostVisible: boolean,
+): string {
+  const why = hostVisible ? NOT_STARTED[terminal] : undefined;
+  return `${capital(nameOf(work))} did not start${why ? `: ${why}` : ""}.`;
+}
+
 const askedText = (work: WorkItem) =>
   `${capital(nameOf(work))}${agentOf(work)} asked a person${work.attempt?.question ? " and waits for the answer" : ""}.`;
 
@@ -287,6 +340,8 @@ function endText(
   if (terminal === "failed" && isFollowup(work))
     return [`${capital(nameOf(work))} failed.`, ...(refusal ? [refusal] : [])];
   if (refusal) return [refusal];
+  if (work.attempt?.releasedBeforeStart)
+    return [notStartedText(work, terminal, hostVisible)];
   if (hostVisible && isPublished(work)) return resultText(work);
   if (hostVisible && terminal === "asked") return [askedText(work)];
   return [
