@@ -331,7 +331,7 @@ interface StatusRow {
 
 /** A host's status reports since `fromMs`, as last read. Reports are only ever
  * added, each with a later rowid, so a later read asks only for newer rows. */
-export interface KeptHistory {
+interface KeptHistory {
   readonly enrollment: string;
   readonly fromMs: number;
   readonly rows: readonly StatusRow[];
@@ -382,7 +382,7 @@ function statusRows(
 
 /** The host's reports since `fromMs`: the kept ones and those added since, or
  * all of them again when the kept ones may no longer hold. */
-export function statusHistory(
+function statusHistory(
   read: Queries,
   hostId: string,
   fromMs: number,
