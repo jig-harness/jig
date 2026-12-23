@@ -17,27 +17,23 @@ import {
   type Installation,
   install,
   ON_WINDOWS,
+  READY,
   removeInstallations,
   sha256,
 } from "./standalone-harness-fixture.ts";
 
-/** A harness that runs until it is told to stop, then ends with 9. */
-const WAITING = `#!${process.execPath}
-if (process.argv[2] === "stdio")
-  for await (const line of console) {
-    const { id, payload } = JSON.parse(line);
-    console.log(JSON.stringify({
-      kind: "harness.handshake", v: 1, id: "reply-1", replyTo: id,
-      payload: {
-        harnessDigest: payload.expectedPackageDigest, protocolVersion: 1,
-        supportedWorkflows: ["pickup"], ready: true,
-      },
-    }));
-    process.exit(0);
-  }
-process.on("SIGTERM", () => process.exit(9));
-setInterval(() => undefined, 60_000);
-console.log("waiting");
+/**
+ * A harness that answers the handshake without a Bun start, then runs until
+ * it is told to stop and ends with 9.
+ */
+const WAITING = `#!/bin/sh
+if [ "$1" = stdio ]; then
+  IFS= read -r line
+  ${READY}
+  while IFS= read -r line; do :; done
+  exit 0
+fi
+exec ${process.execPath} -e 'process.on("SIGTERM", () => process.exit(9)); setInterval(() => {}, 60_000); console.log("waiting");'
 `;
 
 afterEach(removeInstallations);
@@ -252,7 +248,7 @@ printf '{"kind":"error","v":1,"id":"e","payload":{"code":"${code}","reason":"why
       },
       9,
     );
-  });
+  }, 60_000);
 
   test("works from a copy of the plugin's runtime and shared helpers alone", () => {
     const home = install();

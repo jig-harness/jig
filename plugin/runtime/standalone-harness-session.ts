@@ -313,20 +313,35 @@ export function invoke(
       ),
     );
   return new Promise((settle) => {
-    const child = spawn(harness.path, [...args], {
-      cwd: session.cwd,
-      env: session.env,
-      shell: false,
-      stdio: "inherit",
-    });
+    let child: ReturnType<typeof spawn> | undefined;
+    let pending: NodeJS.Signals | undefined;
+    let ended = false;
     const forward = (signal: NodeJS.Signals) => {
-      child.kill(signal);
+      if (child === undefined) pending = signal;
+      else child.kill(signal);
     };
     const end = (result: Started<number>) => {
+      if (ended) return;
+      ended = true;
       for (const signal of STOP_SIGNALS) process.off(signal, forward);
       settle(result);
     };
+    // Install the handlers before the spawn so a stop signal that arrives
+    // while the harness is starting is passed on instead of ending the
+    // launcher with the signal and leaving the harness running.
     for (const signal of STOP_SIGNALS) process.on(signal, forward);
+    try {
+      child = spawn(harness.path, [...args], {
+        cwd: session.cwd,
+        env: session.env,
+        shell: false,
+        stdio: "inherit",
+      });
+    } catch (cause) {
+      end(refused(unstartable(cause), { cause }));
+      return;
+    }
+    if (pending !== undefined) child.kill(pending);
     child.on("error", (cause) => end(refused(unstartable(cause), { cause })));
     child.on("exit", (code, signal) =>
       end(ok(code ?? 128 + (signal === null ? 0 : constants.signals[signal]))),
