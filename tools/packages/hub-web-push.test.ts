@@ -381,7 +381,8 @@ describe("Hub Web Push end-to-end", () => {
     expect(sent).toHaveLength(1);
 
     await hub.restart();
-    // Startup seeding finds existing open ready pulls under `repo:*` partitions.
+    // The first drain rebuilds the badge from existing open pulls.
+    await pushOf(hub).flush();
     expect(
       pushOf(hub).store.countReadyPulls([WIDGETS.repoId], scratch.clock.now()),
     ).toBe(2);

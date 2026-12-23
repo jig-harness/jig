@@ -83,12 +83,12 @@ describe("Hub Web Push batching", () => {
   });
 
   test.each([
-    { boundary: "the first read", advancingReads: 1, backlog: 0 },
-    { boundary: "the retry limit", advancingReads: 3, backlog: 0 },
-    { boundary: "a truncated backlog", advancingReads: 0, backlog: 10_001 },
-    { boundary: "a feed gap", advancingReads: 1, backlog: 0, gap: true },
+    { scenario: "the first read", advancingReads: 1, backlog: 0 },
+    { scenario: "the retry limit", advancingReads: 3, backlog: 0 },
+    { scenario: "a truncated backlog", advancingReads: 0, backlog: 10_001 },
+    { scenario: "a feed gap", advancingReads: 0, backlog: 0, gap: true },
   ])(
-    "stamps a transition after $boundary with its feed serial",
+    "keeps subscription order when handling $scenario",
     async ({ advancingReads, backlog, gap = false }) => {
       using scratch = enrollmentScratch();
       const vapid = makeVapid(scratch.directory);
@@ -134,6 +134,37 @@ describe("Hub Web Push batching", () => {
       const headSha = "2".repeat(40);
       const workId = `pull:${FORGE}:1001:31`;
       const earlierWork = `pull:${FORGE}:1001:32`;
+      if (gap) {
+        await keepReadyPull(hub, nowMs, { prNumber: 31, headSha });
+        using storeDb = new Database(pushStorePath(hub.config.databasePath));
+        storeDb.run("UPDATE push_state SET last_serial=last_serial-?", [
+          FEED_DECISIONS + 1,
+        ]);
+        const boundarySerial = hub.hub.feedPosition(nowMs).serial;
+        expect(
+          store.upsertSubscription({
+            viewer: early.viewer,
+            sessionHash: early.sessionHash,
+            grantRevision: early.grantRevision,
+            endpoint: lateEndpoint,
+            p256dh: device.keys.p256dh,
+            authSecret: device.keys.auth,
+            eventKinds: ["pr-ready"],
+            nowMs,
+            currentSerial: boundarySerial,
+          }).ok,
+        ).toBe(true);
+        await flush();
+        const transition = storeDb.query<{ first_serial: number }, [string]>(
+          "SELECT first_serial FROM push_transition WHERE dedup_key=?",
+        );
+        expect(
+          transition.get(`pr-ready:${workId}:${headSha}`)?.first_serial,
+        ).toBe(0);
+        expect(store.lastSerial()).toBe(boundarySerial);
+        expect(sent).toEqual([]);
+        return;
+      }
       const ref = sourceItemOf(workId);
       assert(ref);
       const storage = hub.hub;
@@ -144,6 +175,11 @@ describe("Hub Web Push batching", () => {
       };
       await keepReadyPull(hub, nowMs, { prNumber: 31, headSha });
       if (backlog) await keepReadyPull(hub, nowMs, { prNumber: 32, headSha });
+      // These cases advance a synthetic feed, so exercise the fallback for
+      // decisions made by a Hub that has no Push-specific transition history.
+      storeWork(hub, (db) => {
+        db.run("DELETE FROM stream_delta WHERE p='work' AND audience='push'");
+      });
       const setDraft = (draft: 0 | 1) =>
         storeWork(hub, (db) => {
           db.run("UPDATE source_item SET draft=? WHERE p=? AND item=?", [
@@ -156,7 +192,7 @@ describe("Hub Web Push batching", () => {
 
       // Step the feed by hand so the subscription and the move out of draft
       // happen inside the synchronous opening lookup.
-      const oldSerial = position.serial + (gap ? FEED_DECISIONS + 1 : 1);
+      const oldSerial = position.serial + 1;
       const transitionSerial = backlog
         ? position.serial + backlog
         : oldSerial + advancingReads;
@@ -221,7 +257,7 @@ describe("Hub Web Push batching", () => {
           transition.get(`pr-ready:${earlierWork}:${headSha}`)?.first_serial,
         ).toBe(BigInt(position.serial + 1));
       }
-      expect(sent.map(({ kind }) => kind)).toEqual(gap ? [] : ["pr-ready"]);
+      expect(sent.map(({ kind }) => kind)).toEqual(["pr-ready"]);
     },
   );
 });
