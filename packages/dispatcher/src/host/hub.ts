@@ -10,12 +10,14 @@ import {
   isHostStatusRequest,
   isLeaseReleaseReply,
   isLeaseRenewReply,
+  isOwnerLeaseAcquireReply,
   isWorkGrantedReply,
   isWorkDeclineReply,
   type WorkDeclineRequest,
   isWorldReadReply,
   type LeaseReleaseRequest,
   type LeaseRenewReply,
+  type OwnerLeaseAcquireReply,
   type WorkClaimRequest,
   type WorkGrantedReply,
   type WorldReadReply,
@@ -50,6 +52,10 @@ export type ReleaseReason = Extract<
   { leaseId: string }
 >["reason"];
 export type Renewal = LeaseRenewReply["payload"]["results"][number] & {
+  readonly endsAtMs: number;
+};
+export type OwnerLeaseGrant = OwnerLeaseAcquireReply["payload"] & {
+  /** When the owner lease ends on this machine's clock. */
   readonly endsAtMs: number;
 };
 
@@ -427,6 +433,24 @@ export function hostHub(
           return false;
         throw error;
       }
+    },
+
+    /** Take the single writer's owner lease of a repository this host serves. */
+    async acquireOwnerLease(repo: string): Promise<OwnerLeaseGrant> {
+      const askedAtMs = clock.now();
+      const { grantRevision, incarnation } = state.current();
+      const { payload } = await ask(
+        "/v1/owner/acquire",
+        "owner.lease.acquire",
+        {
+          idempotencyKey: `owner-lease:${repo}:${incarnation}`,
+          repo,
+          grantRevision,
+        },
+        isOwnerLeaseAcquireReply,
+      );
+      const leftMs = payload.leaseExpiresAtMs - payload.serverTimeMs;
+      return { ...payload, endsAtMs: endOf(askedAtMs, leftMs) };
     },
 
     async claim(claim: Claim): Promise<Grant> {

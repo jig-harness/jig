@@ -18,6 +18,36 @@ which actors can read, launch and publish.
    separately. Verify repository scope and capabilities in Relay. A viewer
    who approves publishing or merges needs the capability for that action.
 
+## Turn owner's chores on or off
+
+A fresh single-machine install joins without `--owner-eligible`. Owner's chores
+stay off until enabled. Keep the host's `host.json` and `publisher.json` as
+described in the [installed host procedure](../../packages/hub/README.md#run-work-on-a-host).
+
+1. Opt repositories in under `.config/jig.yaml` on the default branch:
+   - Pull-request state labels: `dispatch.labels.enabled: true`.
+   - Notices: `dispatch.notices_branch: <branch>`.
+   - Board updates: set the workflow states in `issue_tracker.states`; for a
+     GitHub Projects board also set `issue_tracker.github.states_from: project`
+     and `issue_tracker.github.project`.
+2. Check the publisher token has the rights the opted-in chores need: Issues
+   and Pull requests write for labels and notices, Contents write for branch
+   notices, and Projects write (or the tracker's write credential for Linear or
+   Jira) for board updates.
+3. Enable the host, recording the opt-in and preserving it across renewals:
+
+```sh
+bun --no-env-file tools/hub-install/owner-chores.ts enable \
+  --installed /opt/jig/<commit> \
+  --host-config /var/lib/jig-agents/.jig/dispatcher/host.json
+```
+
+During the 90-day grant renewal, run
+`bun --no-env-file tools/hub-install/owner-chores.ts renew` with the same
+options so `--owner-eligible` is repeated. To turn the chores off, run
+`bun --no-env-file tools/hub-install/owner-chores.ts disable`; `status` prints
+the Hub grant beside the recorded opt-in.
+
 ## Choose a recovery log
 
 The workflow database is SQLite. The recovery log records decisions first

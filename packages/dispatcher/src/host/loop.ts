@@ -20,6 +20,7 @@ import {
   signatureRetries,
 } from "./hub.ts";
 import { keepLease, pause, untilAnswered } from "./lease.ts";
+import { acquireOwnerLeases } from "./owner-chores.ts";
 import { endLeftover } from "./process.ts";
 import type { ResumePublication } from "./publication.ts";
 import { type MemoryReading, memoryRoom, readMemory } from "./memory.ts";
@@ -258,6 +259,7 @@ export async function runHost(
         await attempts.askClaim(slot, found.offer, found.claim);
     }
     await patiently(ports.takeOver);
+    await acquireOwnerLeases(config, hub, log);
     await Promise.all(
       left.map(async (slot) => {
         const held = slot.read();

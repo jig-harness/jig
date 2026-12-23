@@ -871,7 +871,10 @@ export function workOperations<Result>(
       });
     },
 
-    acquireOwnerLease(request: OwnerLease) {
+    acquireOwnerLease(
+      request: OwnerLease,
+      observed?: (generation: number) => void,
+    ) {
       const { repository, leaseId, hostId, boot, grantRevision, expiresAtMs } =
         request;
       identifier(repository);
@@ -943,6 +946,7 @@ export function workOperations<Result>(
           VALUES ('work',${repository},${generation},${leaseId},${hostId},${boot},${grantRevision},${expiresAtMs})
           ON CONFLICT(p,repo) DO UPDATE SET generation=excluded.generation,lease_id=excluded.lease_id,
             host_id=excluded.host_id,boot=excluded.boot,grant_rev=excluded.grant_rev,expires_ms=excluded.expires_ms,released_ms=NULL`);
+        observed?.(generation);
         return changed;
       });
     },

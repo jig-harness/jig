@@ -429,6 +429,26 @@ The server commands ask the running Hub through a socket in
 `<databasePath>.admin/`, a directory only its own account can open. They never
 open the database, which would fence the Hub they mean to administer.
 
+### Owner's chores on an installed single-machine host
+
+A fresh single-machine install joins without `--owner-eligible`. Owner's chores
+— notices, pull-request state labels and board updates — stay off until the
+installing person turns them on with the
+[owner-chores command](../../tools/hub-install/README.md#owners-chores-on-an-installed-single-machine-host).
+Turning them on needs the host grant `--owner-eligible` (renewals repeat it
+during the 90-day grant renewal), publisher token rights, and a per-repository
+opt-in in `.config/jig.yaml`:
+
+- Pull-request state labels: `dispatch.labels.enabled: true`; publisher token
+  needs Issues and Pull requests write.
+- Notices: `dispatch.notices_branch`; publisher token needs Issues, Pull
+  requests and Contents write, or the configured chat outlet credential.
+- Board updates: `issue_tracker.states` names the workflow states; a GitHub
+  Projects board also sets `issue_tracker.github.states_from: project` and
+  `issue_tracker.github.project`, with Projects write (project scope, or
+  organization/user Projects write), while Linear and Jira use the tracker's
+  write credential.
+
 A revocation or a changed grant is reported only after every partition that
 held the prior grant has applied the new one. If the command fails with
 `recovery-paused`, the revocation may already be recorded and is not confirmed:
