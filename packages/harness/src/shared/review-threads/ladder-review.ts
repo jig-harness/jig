@@ -13,14 +13,29 @@ import {
   POLICY_BASE_VARIABLE,
   POLICY_BOUND_VARIABLE,
 } from "../../../../../plugin/shared/autonomy.ts";
+import type {
+  FindingGrounds,
+  GroundStatus,
+} from "../../../../../plugin/shared/drive/finding-grounds.ts";
 import { readFileAtCommit } from "../../../../../plugin/shared/repo-command.ts";
 import { pullPolicy, repoTarget } from "../drive/default-branch.ts";
 import {
   LADDER_CONFIG_RELPATH,
+  type LadderVerdict,
   type LoadResult,
   loadLadder,
   validateLadder,
 } from "./ladder.ts";
+
+/** Optional grounds evidence stored alongside a keyed ladder verdict. */
+export interface LadderGroundsObservation {
+  /** Automatic reading of the individual grounds in a severe finding's text. */
+  grounds?: FindingGrounds;
+  /** The pass's aggregate judgment, which may leave individual grounds unknown. */
+  passGrounds?: GroundStatus;
+  /** The stance with one severity step lowered under the same policy and inputs. */
+  loweredStance?: LadderVerdict["stance"];
+}
 
 export interface ReviewLadderOptions {
   /**

@@ -124,7 +124,6 @@ import {
 import {
   CANONICAL_SEVERITIES,
   CATEGORY_UNKNOWN,
-  type LadderGroundsObservation,
   type LadderInput,
   type LoadResult,
   loadLadder,
@@ -134,6 +133,7 @@ import {
   SEVERITY_UNKNOWN,
 } from "../../shared/review-threads/ladder.ts";
 import {
+  type LadderGroundsObservation,
   loadLadderForReview,
   unreadableBase,
 } from "../../shared/review-threads/ladder-review.ts";

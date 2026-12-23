@@ -4,7 +4,7 @@ import {
   isGroundStatus,
 } from "../../../../../../../plugin/shared/drive/finding-grounds.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
-import type { LadderGroundsObservation } from "../../../../shared/review-threads/ladder.ts";
+import type { LadderGroundsObservation } from "../../../../shared/review-threads/ladder-review.ts";
 
 const SEVERITY_TOKENS = [
   "blocker",

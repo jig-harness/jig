@@ -32,10 +32,6 @@ import { consumerRoot } from "../../../../../plugin/shared/consumer.ts";
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type {
-  FindingGrounds,
-  GroundStatus,
-} from "../../../../../plugin/shared/drive/finding-grounds.ts";
 import { assertKnownKeys, ConfigError, mappingAt } from "./config-checks.ts";
 import {
   parseSeverityMapping,
@@ -155,16 +151,6 @@ export interface LadderVerdict {
   reply: string | null;
   /** Fail-open reasons and config complaints. Never silent. */
   anomalies: string[];
-}
-
-/** Optional grounds evidence stored alongside a keyed ladder verdict. */
-export interface LadderGroundsObservation {
-  /** Automatic reading of the individual grounds in a severe finding's text. */
-  grounds?: FindingGrounds;
-  /** The pass's aggregate judgment, which may leave individual grounds unknown. */
-  passGrounds?: GroundStatus;
-  /** The stance with one severity step lowered under the same policy and inputs. */
-  loweredStance?: LadderVerdict["stance"];
 }
 
 /** The exact placeholder tokens `render()` ever substitutes. */

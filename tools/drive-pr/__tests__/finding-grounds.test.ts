@@ -15,7 +15,6 @@ import {
   isSevereFindingGrounds,
   lowerSeverity,
   readFindingGrounds,
-  type SevereFindingGrounds,
   unreadableGrounds,
 } from "../../../plugin/shared/drive/finding-grounds.ts";
 import { emptyReport } from "../../../packages/harness/src/skills/drive-pr/lib/status/status-report.ts";
@@ -30,13 +29,11 @@ import {
   computeLoopMetrics,
   renderLoopMetrics,
 } from "../../../packages/harness/src/skills/drive-pr/lib/metrics.ts";
-import { structuralChurn } from "../../../packages/harness/src/skills/drive-pr/lib/state/churn.ts";
 import { isUsableState } from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
 import type { RoundPaths } from "../../../packages/harness/src/skills/drive-pr/lib/state/round-paths.ts";
-import {
-  resolveStance,
-  type LadderConfig,
-  type LoadResult,
+import type {
+  LadderConfig,
+  LoadResult,
 } from "../../../packages/harness/src/shared/review-threads/ladder.ts";
 import { ladderGrounds } from "../../../packages/harness/src/skills/resolve-review-comments/triage-ladder.ts";
 import type {
@@ -286,41 +283,6 @@ describe("the round record holds the grounds reading", () => {
       };
       expect(stored.roundRecords?.[0]?.grounds).toEqual(evidence.grounds);
       expect(isUsableState(stored, 999)).toBe(true);
-    });
-  });
-
-  it("records the triage reading beside the severity in the ladder verdict", async () => {
-    await withStateDir(async (dir) => {
-      expect(
-        (await state(dir, ["bump-round", "999", "--head", SHA])).stdout,
-      ).toBe("1");
-      const grounds = unreadableGrounds();
-      const r = await state(
-        dir,
-        ["record-ladder", "999"],
-        JSON.stringify({
-          key: "thread-1",
-          stance: "accepted",
-          round: 1,
-          severity: "blocker",
-          grounds,
-        }),
-      );
-      expectSpawnExit(r, 0);
-      const stored = JSON.parse((await state(dir, ["get", "999"])).stdout) as {
-        ladderVerdicts?: Array<{
-          key: string;
-          severity?: string;
-          grounds?: unknown;
-        }>;
-      };
-      expect(stored.ladderVerdicts).toContainEqual(
-        expect.objectContaining({
-          key: "thread-1",
-          severity: "blocker",
-          grounds,
-        }),
-      );
     });
   });
 
@@ -714,7 +676,9 @@ describe("the loop-economy grounds report", () => {
           roundPaths: RoundPaths[];
           roundRecords: RoundRecord[];
         };
-      expect(replayOf(await read()).brake.wouldPark?.kind).toBe("same-file");
+      const firstReplay = replayOf(await read()).brake;
+      expect(firstReplay.wouldPark?.kind).toBe("same-file");
+      expect(firstReplay.actualPark).toBeNull();
 
       const last = roundPaths.at(-1);
       if (last === undefined) throw new Error("expected a final round");
@@ -733,6 +697,7 @@ describe("the loop-economy grounds report", () => {
       );
       expect(replayOf(measured).brake).toMatchObject({
         available: true,
+        actualPark: firstReplay.actualPark,
         wouldPark: null,
         changed: false,
       });
@@ -848,6 +813,10 @@ reply:
       const off = run([]);
       const present = run(["--grounds", "present"]);
       const text = run(["--finding-text", textPath]);
+      expect(
+        JSON.parse((await state(dir, ["get", "999"])).stdout).ladderVerdicts[0]
+          .grounds,
+      ).toEqual(readFindingGrounds(ALL_FOUR));
       const absent = run(["--grounds", "absent"]);
       expect(off.code).toBe(0);
       expect(present).toEqual({ ...off, stderr: present.stderr });
@@ -866,64 +835,6 @@ reply:
         },
       ]);
     });
-  });
-
-  it("keeps the ladder verdict and the structural-churn park unchanged", () => {
-    const loaded: LoadResult = {
-      config: {
-        severityOrder: ["low", "medium", "high", "blocker"],
-        severityMapping: null,
-        categories: ["correctness", "style"],
-        inertWhenUnknown: ["severity"],
-        bands: [
-          {
-            id: "strict",
-            fromRound: 4,
-            throughRound: null,
-            minimalDiff: true,
-            accept: { minSeverity: "high" },
-          },
-        ],
-        marker: "test",
-        wontFixTemplate: "**wont-fix** {marker} {band} {round}",
-        deferredTemplate: "**deferred** {marker} {band} {round}",
-      },
-      anomaly: "",
-      configLabel: "test",
-    };
-    const input = {
-      round: 5,
-      severity: "high",
-      category: "correctness",
-      tier: 2,
-      selfInflicted: false,
-    };
-    const before = resolveStance(loaded, input, false);
-    const grounds: SevereFindingGrounds[] = [
-      {
-        severity: "high",
-        status: "present",
-        grounds: {
-          where: "present",
-          what: "present",
-          when: "present",
-          soWhat: "present",
-        },
-      },
-    ];
-    expect(grounds.every(isSevereFindingGrounds)).toBe(true);
-    expect(resolveStance(loaded, input, false)).toEqual(before);
-    const evidence: RoundPaths[] = [1, 2, 3, 4].map((round) => ({
-      round,
-      paths: ["a.ts"],
-      severe: false,
-      blobs: { "a.ts": String(round).repeat(40) },
-    }));
-    const park = structuralChurn({ roundPaths: evidence }, { rounds: 4 });
-    expect(park?.kind).toBe("same-file");
-    expect(structuralChurn({ roundPaths: evidence }, { rounds: 4 })).toEqual(
-      park,
-    );
   });
 
   it("keeps record-paths's exit code and every other stored field identical", async () => {
