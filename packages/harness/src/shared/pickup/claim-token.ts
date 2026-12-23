@@ -69,6 +69,7 @@ import {
   claimMarkerBody,
   claimSession,
   claimOutcomeBody,
+  isTerminalClaimOutcome,
   readClaimMarker,
   readClaimOutcome,
 } from "./claim-marker.ts";
@@ -178,7 +179,7 @@ async function view(tracker: TokenTracker, key: string): Promise<View> {
 /** An attempt that recorded it holds nothing. */
 const released = (v: View, attempt: string) => {
   const o = v.outcomes.get(attempt);
-  return o === "released" || o === "unresolved";
+  return o !== undefined && isTerminalClaimOutcome(o);
 };
 
 /** The live markers before `attempt`'s own that still hold; empty when it is the earliest. */

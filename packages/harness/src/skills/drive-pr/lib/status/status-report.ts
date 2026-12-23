@@ -24,6 +24,7 @@ export interface StatusReport extends CiReport {
   baseRefName: string;
   headRefName: string;
   baseHead: string;
+  createdAt: string;
   /** `null` until the snapshot measured it, for the same reason the work
    * counts below start null: `false` is the claim "GitHub answered, and this
    * PR is Ready for review", and every gate ahead of the snapshot returns
@@ -213,6 +214,7 @@ export function emptyReport(): StatusReport {
     baseRefName: "",
     headRefName: "",
     baseHead: "",
+    createdAt: "",
     isDraft: null,
     reviewerPresent: false,
     reviewerStatus: "",

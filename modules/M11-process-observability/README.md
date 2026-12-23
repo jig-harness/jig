@@ -487,6 +487,66 @@ analysis says where conflicts gather;
 [M8](../M8-learning-loop/README.md#a-cause-that-returns) says what happens
 when a cause returns.
 
+## What happens after the merge
+
+A change can merge with its tests green and every review finding settled and
+still be reverted or repaired in the weeks after. Other delivery signals each
+answer a different question: defect-escape tracking watches whether a known
+review finding came back later, recurring-rework analysis tracks rework across
+delivery runs, and an outcome check measures whether a declared product goal
+landed in the weeks after merge. None of them answers the code-level question
+about a merged change: was it reverted, or were its lines repaired, afterwards?
+A defect no reviewer raised and no goal check named is invisible to all of them.
+
+The practice measures a change's post-merge repair before a decision reads a
+cost-per-delivery or convergence-speed figure beside it:
+
+1. **Declare the protocol before scoring.** Write down the follow-up window
+   (28 days, with a 14-day second reading), the size bands, the candidate
+   repair thresholds (how many lines, what share of the later change, how
+   soon), the repository's declared repair classification signal with any
+   fallback declared and reported apart (see
+   [M11 mappings](mappings.md#post-merge-repair-signals)), the mechanical
+   changes, and the paths the repository declares derived, generated, vendored
+   or lock files. Print a digest of the values; a threshold edited after a
+   result is no longer a measurement.
+2. **Keep the outcomes apart.** A [stated revert](../../GLOSSARY.md#stated-revert)
+   says it reverts the change; a [stated repair](../../GLOSSARY.md#stated-repair)
+   names the change as the origin of the defect it repairs; a
+   [candidate repair](../../GLOSSARY.md#candidate-repair) is a later
+   repair-type change that modifies or deletes enough of the change's lines
+   within the window; a [planned follow-up](../../GLOSSARY.md#planned-follow-up)
+   settles a review finding the change deferred and is expected work, never a
+   repair; any later revision is the share of the change's lines another
+   change touched. A mechanical change (a release, a regeneration, a
+   dependency update) is left out of tracing and repairs, a whitespace-only
+   edit or a pure rename is no revision, and line provenance follows surviving
+   lines across renames.
+3. **Count shares with denominators, bounds and coverage.** Every rate is a
+   count over its denominator across one repository and one size band. A
+   change whose window has not closed at the cut stays open, not clean: an
+   observed repair raises the lower bound while the open window stays outside
+   coverage, and open or unknown work sits in both bounds. A missing attribute
+   is unknown, never zero. Compare further attributes from an optional
+   evidence file within the same size band.
+4. **A candidate is a lead, not a verdict.** Report candidate rates as
+   candidates, unadjudicated, and print a seeded audit sheet from flagged,
+   loosely flagged and unflagged control rows that hides each row's group and
+   threshold scoring features. A person grades a sample bound to that sheet;
+   only then does the report state precision.
+5. **Pair the figure with every cost or speed claim.** A cost-per-delivery or
+   convergence-speed figure is quoted with this figure or with an explicit
+   "unmeasured". A cheap delivery repaired twice is not cheap.
+
+An experimental, read-only study
+([tools/post-merge-outcomes/](../../tools/post-merge-outcomes/README.md))
+measures this over an optional evidence file and local git history, or over
+demonstration scenarios. It reads local files and the local git history only,
+writes nothing, calls nothing and changes no policy; it ships with no release
+and is no maturity requirement. Maturity scoring stays unchanged while this
+practice is experimental: no collector writes the evidence in production yet,
+and no validated, graded results exist to justify gating maturity on it.
+
 ## Maturity levels
 
 - **Lite** — the process events you care about are **named and documented**

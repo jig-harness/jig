@@ -2148,6 +2148,9 @@
             "runnerProviderRoutes": {
               "$ref": "#/$defs/runnerProviderRoutes"
             },
+            "runnerSettingsRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            },
             "accountBudgets": {
               "type": "array",
               "items": {

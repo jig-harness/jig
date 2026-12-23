@@ -16,13 +16,17 @@ import { ghCall } from "../../../../../../plugin/shared/drive/proc.ts";
  */
 export async function readTimeline(
   pr: string,
+  options: { timeoutSec?: number } = {},
 ): Promise<Outcome<unknown[], "unreadable" | "malformed">> {
-  const result = await ghCall([
-    "api",
-    "--paginate",
-    "--slurp",
-    `repos/{owner}/{repo}/issues/${pr}/timeline?per_page=100`,
-  ]);
+  const result = await ghCall(
+    [
+      "api",
+      "--paginate",
+      "--slurp",
+      `repos/{owner}/{repo}/issues/${pr}/timeline?per_page=100`,
+    ],
+    options.timeoutSec === undefined ? {} : { timeoutSec: options.timeoutSec },
+  );
   if (result.code !== 0)
     return failed(
       "unreadable",

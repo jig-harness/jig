@@ -42,9 +42,6 @@ export function statusReport(
     blockedUntil: () => number | undefined;
   },
 ) {
-  const routing = budgets
-    ? { runnerProviderRoutes: providerRoutes(config) }
-    : {};
   let paused = config.isPaused();
   let skipped: readonly Skip[] = [];
   /** Why no runner takes an offer, by its work, the newest last. */
@@ -55,6 +52,7 @@ export function statusReport(
   const waits = new Map<string, number>();
   let hasNews = false;
   let seq = 0;
+  let settingsRevision = 0;
   /** What the Hub holds, or nothing while that is not known. */
   let reported: string | undefined;
   let sentAtMs = 0;
@@ -101,8 +99,15 @@ export function statusReport(
           }
         : seats.capacity()),
       degraded: paused || skipped.length > 0,
-      ...(budgets ? { accountBudgets: budgets.accounts() } : {}),
-      ...routing,
+      ...(budgets
+        ? {
+            accountBudgets: budgets.accounts(),
+            runnerProviderRoutes: providerRoutes(config),
+          }
+        : {}),
+      ...(settingsRevision > 0
+        ? { runnerSettingsRevision: settingsRevision }
+        : {}),
       ...(quotaBlockedUntilMs === undefined ? {} : { quotaBlockedUntilMs }),
       ...(quotaWaits.length ? { quotaWaits } : {}),
       accountWalls,
@@ -168,6 +173,12 @@ export function statusReport(
 
   return {
     say,
+    settingsChanged(latest: readonly Skip[]) {
+      unplaced.clear();
+      waits.clear();
+      settingsRevision += 1;
+      say(latest);
+    },
     /** Repeat the last word now and then. The Hub believes a wait for an
      * account only while it is fresh, and another release of the Hub may have
      * started meanwhile that takes more fields, or fewer. */

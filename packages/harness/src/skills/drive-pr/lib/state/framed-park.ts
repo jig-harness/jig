@@ -183,6 +183,17 @@ interface ParkArgs {
   paths: string[];
 }
 
+function preparePark(a: ParkArgs): {
+  classes: string[];
+  unreadablePolicy: boolean;
+} {
+  validateParkShape(a);
+  const policy = readPolicySnapshot();
+  const classes = parkClasses(layeredConfig(), process.env, policy);
+  validateParkClass(a.parkClass, classes);
+  return { classes, unreadablePolicy: policy.from === "unreadable" };
+}
+
 /**
  * `park`: validate the class and the record, then record the item. `also`
  * changes the state in the same update that records the park, for a writer
@@ -193,6 +204,35 @@ export async function framedPark(
   a: ParkArgs,
   also: (s: DriveState) => DriveState = (s) => s,
 ): Promise<number> {
+  const { classes, unreadablePolicy } = preparePark(a);
+  const text = await readStdinAll();
+  if (text.trim() === "")
+    fail(
+      2,
+      "park requires the decision record on stdin: decide and record it.",
+      "Give parked-decision/v1 JSON with class, call, steps and alreadyDone.",
+    );
+  const decision = readParkedDecision(text, a.parkClass);
+  return commitFramedPark(store, a, decision, classes, unreadablePolicy, also);
+}
+
+/**
+ * Record a command-generated `ParkedDecision` (e.g. `budget-park.ts`) through
+ * the same validation, class check, recipient resolution, and admission as
+ * `framedPark`, without requiring stdin JSON from the caller.
+ */
+export async function framedParkDecision(
+  store: StateStore,
+  a: ParkArgs,
+  decision: ParkedDecision,
+  also: (s: DriveState) => DriveState = (s) => s,
+): Promise<number> {
+  const { classes, unreadablePolicy } = preparePark(a);
+  const validated = readParkedDecision(JSON.stringify(decision), a.parkClass);
+  return commitFramedPark(store, a, validated, classes, unreadablePolicy, also);
+}
+
+function validateParkShape(a: ParkArgs): void {
   if (a.key === "")
     fail(2, "park requires --key (a thread node id or finding fingerprint)");
   // `parked-keys` is a line-delimited channel: a key with a newline would
@@ -206,24 +246,29 @@ export async function framedPark(
       2,
       "park no longer takes --reason: give --class and the decision record on stdin (drive-pr SKILL.md § 4).",
     );
-  const policy = readPolicySnapshot();
-  const classes = parkClasses(layeredConfig(), process.env, policy);
-  const unreadablePolicy = policy.from === "unreadable";
-  if (a.parkClass === "" || !classes.includes(a.parkClass))
+}
+
+function validateParkClass(
+  parkClass: string,
+  classes: readonly string[],
+): void {
+  if (parkClass === "" || !classes.includes(parkClass))
     fail(
       2,
-      `park ${a.parkClass === "" ? "requires --class" : `--class '${a.parkClass}' is not a park class`}: decide and record it.`,
+      `park ${parkClass === "" ? "requires --class" : `--class '${parkClass}' is not a park class`}: decide and record it.`,
       `Only these classes are a person's to decide: ${classes.join(", ")}.`,
       "A decision outside them is the agent's to take, and to record where a person can reverse it.",
     );
-  const text = await readStdinAll();
-  if (text.trim() === "")
-    fail(
-      2,
-      "park requires the decision record on stdin: decide and record it.",
-      "Give parked-decision/v1 JSON with class, call, steps and alreadyDone.",
-    );
-  const decision = readParkedDecision(text, a.parkClass);
+}
+
+async function commitFramedPark(
+  store: StateStore,
+  a: ParkArgs,
+  decision: ParkedDecision,
+  classes: readonly string[],
+  unreadablePolicy: boolean,
+  also: (s: DriveState) => DriveState,
+): Promise<number> {
   const refusal = parkRefusal(
     store.read().state,
     a.key,

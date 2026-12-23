@@ -90,6 +90,7 @@ import {
 import { readHeldEvidence, isFindingHoldCurrent } from "./held-evidence.ts";
 import { roundEvidence } from "./round-evidence.ts";
 import { churnParkReason } from "./churn-brake.ts";
+import { budgetParkReason } from "../state/budget-decision.ts";
 import {
   incompleteReviewReason,
   judgeReviewObject,
@@ -541,6 +542,7 @@ async function evaluateFresh(
   report.baseRefName = prJson.baseRefName;
   report.headRefName = prJson.headRefName;
   report.baseHead = prJson.baseRefOid;
+  report.createdAt = prJson.createdAt ?? "";
   if (report.baseHead === "") {
     return terminal(
       report,
@@ -1031,7 +1033,9 @@ async function evaluateFresh(
   report.churnParkKeys = [...parked.selfParked].sort((a, b) =>
     a.localeCompare(b),
   );
-  const braked = churnParkReason(parked.selfParked);
+  const braked =
+    churnParkReason(parked.selfParked) ??
+    budgetParkReason(parked.budgetParked ?? new Set());
   if (braked !== null) {
     const rc = await stillOnHead();
     if (rc !== 0) return rc;

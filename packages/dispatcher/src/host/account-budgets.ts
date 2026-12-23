@@ -387,8 +387,9 @@ export function accountBudgets(
       whenLimited: (runner: Runner) => number | null,
       whyUnread: (runner: Runner) => NoReading,
       nowMs: number,
+      currentRunners = runners,
     ): AccountBudget[] {
-      return [...Map.groupBy(runners, keyOf)].flatMap(
+      return [...Map.groupBy(currentRunners, keyOf)].flatMap(
         ([key, [first, ...others]], index) => {
           if (!first) return [];
           const members = [first, ...others] as const;

@@ -256,7 +256,7 @@ question ("is there new reviewer work") — report it and stop *this round*.
 For a driver pass carrying a `WORKTREE_UNCLEAN` notice, exit `3`
 (`CONVERGED`) still leaves the requested settlement to do, and in an
 interactive round a `CONVERGED` draft may still owe § 7's Ready transition. Read the report's
-advisory fields (`reflectDue`, `structuralEscalationDue`) for § 3
+advisory fields (`reflectDue`, `structuralEscalationDue`, `growthEscalationDue`, `sizeBudget`) for § 3
 ([§ 1 in full](references/round-gate.md#1-gate)).
 
 ### 2. Enumerate — threads **and** summary-only findings
