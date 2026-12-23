@@ -35,6 +35,7 @@ import { providerRefusalFor } from "./provider-policy.ts";
 import { startAdoptions } from "./adoptions.ts";
 import { startFollowups } from "./followups.ts";
 import { startLapses } from "./lapses.ts";
+import { startInboxUpkeep } from "./inbox-upkeep.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { startPickups } from "./pickups.ts";
 import { startRounds } from "./rounds.ts";
@@ -60,13 +61,17 @@ import { deliveredUsageHandler } from "../viewer/delivered-usage.ts";
 import { healthStallHandler } from "../viewer/health-stall.ts";
 import { healthTotalsHandler } from "../viewer/health-totals.ts";
 import { healthUseHandler } from "../viewer/health-use.ts";
+import { inboxPostHandlers } from "../viewer/inbox-post.ts";
 import { prioritiesStatusHandler } from "../viewer/priorities-status.ts";
 import { workDiffHandler } from "../viewer/work-diff.ts";
 import { workRoundsHandler } from "../viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
-import type { PushDeliveryHandle } from "../push/delivery.ts";
+import {
+  type PushDeliveryHandle,
+  pushTransitionKeysFor,
+} from "../push/delivery.ts";
 import {
   createWebhookLedger,
   WEBHOOK_LOG_EVENTS,
@@ -79,6 +84,7 @@ import {
   pushRuntimeConfig,
   startOptionalPushDelivery,
 } from "../push/runtime.ts";
+import { preparePushSeed } from "../push/seed.ts";
 
 function viewerPickupLabels(source: IssueSource | undefined): string[] {
   return [source?.pickupLabel, source?.linear?.pickupLabel].filter(
@@ -161,6 +167,26 @@ function logDeliveryRepair(logger: BoundedLogger, { sources }: Config) {
     });
 }
 
+function recoveryPushTransitions(
+  pushConfig: ReturnType<typeof pushRuntimeConfig>,
+  repositories: Parameters<typeof pushTransitionKeysFor>[0],
+) {
+  return pushConfig ? pushTransitionKeysFor(repositories) : undefined;
+}
+
+async function capturePushAtStartup(
+  ...input: Parameters<typeof preparePushSeed>
+): Promise<void> {
+  const ready = await observeLoopPass("startup.push-seed", async () => {
+    try {
+      return await preparePushSeed(...input);
+    } catch (error) {
+      throw new Refusal("recovery-unavailable", error);
+    }
+  });
+  if (!ready) throw new Refusal("recovery-unavailable");
+}
+
 async function serve(
   config: Config,
   clock: ReturnType<typeof createSystemClock>,
@@ -183,12 +209,35 @@ async function serve(
   );
   // Refuse before the anchor's fence moves, which would stop a running hub.
   await using reserved = await reserveListeners(server.listeners);
+  const pushConfig = pushRuntimeConfig(
+    config.vapidKey,
+    config.pushFrontTermDays,
+  );
+  const repositories = mergeRepositories(config.sources);
+  // Push delivery reads work through the native bindings, so its startup seed
+  // and recovery keys must use the same scope.
+  const nativeRepositories = nativeViewerRepositories(repositories);
   await using anchor = await observeLoopPass("startup.recovery", () =>
     connectRecovery(config.recovery, storage, clock, logger, "reconcile", {
       hubDigest,
+      pushTransitionKeys: recoveryPushTransitions(
+        pushConfig,
+        nativeRepositories,
+      ),
     }),
   );
   const { authority } = anchor;
+  using pushStore = openOptionalPushStore(
+    storage.databasePath,
+    storage.instance.instanceId,
+    pushConfig,
+  );
+  await capturePushAtStartup(
+    authority,
+    pushStore,
+    nativeRepositories,
+    clock.wallMs(),
+  );
   await observeLoopPass("startup.admission", async () => {
     const settled = await authority.settleHubStart(hubDigest);
     if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
@@ -199,8 +248,6 @@ async function serve(
     if (!repaired.ok) throw new Refusal("recovery-unavailable", repaired);
   });
   const { sources, sourceSecrets } = config;
-  const repositories = mergeRepositories(sources);
-  const nativeRepositories = nativeViewerRepositories(repositories);
   const workRepositories = viewerRepositories(config.connectors, repositories);
   const { repositoryOf } = createRecoveredWorkProjection({
     storage: authority,
@@ -248,15 +295,6 @@ async function serve(
     releases,
   } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
-  const pushConfig = pushRuntimeConfig(
-    config.vapidKey,
-    config.pushFrontTermDays,
-  );
-  using pushStore = openOptionalPushStore(
-    storage.databasePath,
-    storage.instance.instanceId,
-    pushConfig,
-  );
   let pushDelivery: PushDeliveryHandle | undefined;
   const getPushDelivery = () => pushDelivery;
   const identityOptions = {
@@ -331,6 +369,7 @@ async function serve(
       repositories,
       overview: priorities.overview,
     }),
+    ...inboxPostHandlers(views),
     ...optionalPushHandlers({
       ...views,
       config: pushConfig,
@@ -501,6 +540,16 @@ async function serve(
         fields: { phase: "lapses" },
       }),
   });
+  await using _inboxUpkeep = startInboxUpkeep({
+    clock,
+    storage: authority,
+    onDefect: ({ cause }) =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "inbox-upkeep", ...faultFields(cause) },
+      }),
+  });
   await using _upkeep = startMeasurementUpkeep({
     clock,
     storage: authority,
@@ -628,20 +677,26 @@ export async function run(command: "start" | "provision", args: string[]) {
         "hub.recovery": {
           kind: { codes: ["deadline", "database-error", ...LOG_FAULT_CODES] },
         },
+        "hub.recovery-copy": {
+          state: { codes: ["same-filesystem"] },
+        },
         "hub.recovery-failure": FAILURE_EVENT,
       },
     });
     using shutdownDeadline = createShutdownDeadline(config.shutdownMs);
     await using _flush = { [Symbol.asyncDispose]: () => logger.idle() };
-    using loopStalls = enableLoopStalls({
-      emit: (fields) =>
-        logger.log({
-          level: "warn",
-          event: "hub.loop-stall",
-          fields: { ...fields },
-        }),
-    });
-    await serve(config, clock, logger, shutdownDeadline.arm, loopStalls);
+    {
+      // Flush the last storage timings before reporting a clean stop.
+      using loopStalls = enableLoopStalls({
+        emit: (fields) =>
+          logger.log({
+            level: "warn",
+            event: "hub.loop-stall",
+            fields: { ...fields },
+          }),
+      });
+      await serve(config, clock, logger, shutdownDeadline.arm, loopStalls);
+    }
     logger.log({ level: "info", event: "hub.stopped" });
   } catch (error) {
     console.error(diagnostic(error));

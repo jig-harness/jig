@@ -14,7 +14,8 @@ directories. The example runs from the Hub directory and reads Relay from
 Save the following as `hub.json` after replacing the paths and digest
 placeholders. All paths must be absolute. `recoveryLogPath` names the file of
 the [recovery log](#the-recovery-log-in-a-file), which needs no database
-server. A team that runs PostgreSQL can
+server, and `recoveryCopyPath` optionally names its synchronous copy on another
+disk. A team that runs PostgreSQL can
 [keep the log there](#the-recovery-log-in-postgresql) instead. Mount an Ed25519
 private key in Privacy-Enhanced Mail format as a file
 readable only by the service account: start refuses a file that group or others
@@ -137,13 +138,26 @@ recovery log holds each decision before the database does, so a
 
 It survives a crash, a power cut, and a damaged, lost or restored database. It
 does not survive its disk, which it usually shares with the database: losing
-that disk loses the Hub. A copy of the log on a second disk is planned (#4011).
+that disk loses the Hub.
+
+With `recoveryCopyPath`, a second SQLite file on another disk keeps a
+synchronous copy of the log. Every append, erasure and fence move is synced in
+the copy before the Hub acknowledges it, and a copy that cannot be written
+stops the Hub. A start refuses a log that is behind its copy, because the
+database and log may have been rolled back together. A copy that misses only
+the last entries is brought up to date by the start. The Hub warns with
+`hub.recovery-copy` when the copy and the log share a file system. The copy
+covers a lost first disk, and `rebuild-log` makes the log again from it under
+a new recovery epoch.
 
 Keep these rules, because no database server enforces them:
 
 - **Never start a Hub from a snapshot of a whole disk or virtual machine.**
-  The snapshot takes back the database and the log together, and the Hub cannot
-  notice. It could start work twice or accept a host that you revoked.
+  Without a synchronous copy outside the snapshot (or when the snapshot rolls
+  back the copy too), the snapshot takes back the database and the log together
+  and the Hub cannot notice: it could start work twice or accept a host that you
+  revoked. When `recoveryCopyPath` sits on a second disk outside the snapshot,
+  startup catches a rolled-back log and refuses it as `log-behind-copy`.
 - **Run agents where they cannot open the log**, under another account or in
   an isolation without its directory. Whoever can write the log can rewrite
   what the Hub decided.
@@ -178,14 +192,30 @@ start.
 | `log-foreign` | The log belongs to another Hub. |
 | `log-insecure` | Another account owns the log, can open it, or can write in its directory. |
 | `log-on-network` | The log is on a network file system, or on one that a program provides, such as `sshfs`. |
+| `log-behind-copy` | The log is behind its synchronous copy, so the database and log may have been rolled back together. |
 | `log-busy` | Another process holds the log. |
 | `log-full` | The disk is full. No acknowledged decision is lost. |
 | `log-unavailable` | The file cannot be read or written. |
 
 #### After the recovery log is lost
 
-No command makes a lost or refused log again, and a database backup cannot be
-opened without it. Set up a new Hub:
+Without `recoveryCopyPath`, no command makes a lost or refused log again, and a
+database backup cannot be opened without it. With the copy still on its second
+disk, stop the Hub and prevent automatic restart until recovery is complete.
+Verify the Hub process has stopped before moving or rebuilding any log files.
+Move any older or refused log and its `-wal`, `-shm` and `-note` files away if
+they remain. Run `rebuild-log` to make the log again from the copy under a new
+recovery epoch. If the database was lost too, put back a backup or run
+`provision`. Run `restore` before starting the Hub, even if the database
+survived.
+
+```sh
+bun --no-env-file --no-install main.js rebuild-log hub.json
+bun --no-env-file --no-install main.js restore hub.json
+bun --no-env-file --no-install main.js start hub.json
+```
+
+Otherwise set up a new Hub:
 
 1. Stop the Hub, keep it from starting again by itself throughout the rebuild,
    and verify the Hub process is no longer running before moving files,
@@ -434,6 +464,27 @@ held the prior grant has applied the new one. If the command fails with
 `recovery-paused`, the revocation may already be recorded and is not confirmed:
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
+
+### Owner's chores on an installed single-machine host
+
+A fresh single-machine install joins without `--owner-eligible`, the grant to
+hold the single writer's owner lease of a repository. The Hub currently
+supports acquiring and renewing that lease. Running the owner's chores
+(notices, pull-request state labels and board updates) still requires the Hub
+to offer those duties and the host to claim and execute them.
+
+The installing person enables lease eligibility with the
+[owner-chores command](../../tools/hub-install/README.md#owners-chores-on-an-installed-single-machine-host),
+which also repeats it during the 90-day grant renewal and lists the credential
+that each chore needs. Each repository opts in on its default branch:
+
+- Pull-request state labels: `dispatch.labels.enabled: true`.
+- Notices: `dispatch.notices_branch`.
+- Board updates: `issue_tracker.states`, or a GitHub Projects board with
+  `issue_tracker.github.states_from: project` and
+  `issue_tracker.github.project`.
+
+The host then keeps the owner lease of each such repository.
 
 ## See releases waiting for a tag
 
@@ -951,6 +1002,7 @@ agent, with a number of slots:
 | `repositories` | Repositories this runner serves, each one of the host's `repositories`. Leave out to serve every one. It takes no pickup, repair round, review response or follow-up of another repository, even when it is the only free runner. |
 | `repositoryStages` | Kinds of work this runner serves in a repository, in place of `stages` there, for example `{"owner/name": ["repair"]}`. Each repository is one of the host's and of the runner's `repositories`. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
+| `preparations` | How many workspaces the host [prepares](#the-workspace-of-an-attempt) at once. Without it, one. |
 
 A new attempt takes the next eligible runner by weight, or in list order when
 no runner names a weight. The host keeps the weighted turn across restarts.
@@ -1245,6 +1297,14 @@ can read the worktree and send it to one of those registries. For private code,
 list only commands whose scripts you trust. Nothing is kept for the next
 attempt, because another repository's files could have put it there.
 
+A host prepares one workspace at a time. The checkout and an install that copies
+every package write gigabytes within seconds, and while the disk catches up,
+everything else on the same file system waits for it, the Hub's own writes too.
+So an attempt that the host claimed while another one is prepared waits for its
+turn, with its lease kept, and its agent starts that much later. On a host
+whose disk keeps up, allow more at once with `"preparations": 2` in the host's
+configuration (at most 200).
+
 When a command fails, the agent is not started and the attempt is spent. The
 journal says `not-started` with the command, its exit code and the last lines it
 printed. The usual causes are a program that this host lacks (`pnpm: not found
@@ -1314,12 +1374,16 @@ repository, or one `tokenFile` for several owners are refused, and the dispatche
 
 Dashboard merges are disabled by default. Give the dashboard owner the
 `work.merge` capability with their GitHub login. The repository and branch
-rules must allow a merge commit or a squash. Use a dispatcher with dashboard
-squash support for squash merges. A squash-only repository can keep that policy.
-In `.config/jig.yaml` on the base branch, leave `pull_requests.merge.method`
-unset or set it to `squash` for a squash-only repository. When both methods are
-allowed, the dispatcher defaults to a merge commit. Set
-`pull_requests.merge.method: squash` in that file to select squash.
+rules must allow a merge commit or a squash; a repository that allows only
+rebase merges cannot send dashboard merges. Keep the method the repository
+allows: a squash-only repository needs no policy change, and uses a dispatcher
+with dashboard squash support. In `.config/jig.yaml` on the base branch, leave
+`pull_requests.merge.method` unset or set it to `squash` for a squash-only
+repository; an explicit method that GitHub disallows sends nothing. When both
+methods are allowed, the dispatcher defaults to a merge commit. To select
+squash there, first upgrade every dispatcher to one with dashboard squash
+support, because an older dispatcher ignores the setting and sends a merge
+commit, then set `pull_requests.merge.method: squash` in that file.
 
 For installations without a Jig merge-check runner, set
 `pull_requests.merge.check: none` in `.config/jig.yaml` on the branch that the
@@ -1812,6 +1876,12 @@ Hub offers a round for comments and checks as soon as both are true:
 - Every required check and the reviewer of that head have finished, so that one
   round answers both.
 
+When a managed pull request waits an hour for checks, its reviewer or evidence
+about the head commit, Work shows what has timed out and Inbox asks a person
+once. Jig keeps reading the pull request while it waits. A new head or a
+change in what the forge reports clears the notice. If something still needs
+to finish, its wait starts again.
+
 Only a member of the organization, a collaborator of the repository or an app
 it installed can ask. What anybody else writes starts no round. The agent may
 see it in a thread that one of them continued.
@@ -2150,7 +2220,10 @@ more than 10,000 open items, the Hub answers a filter or an order with
 | `stopped` | Was stopped, and no attempt has a live lease. |
 | `merged`, `closed` | Ended at its source. |
 
-`reason` says why in a sentence or two. Where a result waits for approval, it
+`reason` says why in a sentence or two. A pickup that a paused weighted
+priority lane holds carries `pausedLane`, the lane's name, and `reason` says
+the lane is paused. Clients with the updated row schema request it with
+`X-Jig-Paused-Lane: 1`. Where a result waits for approval, it
 gives the command that publishes it. `url` opens the item on GitHub, and once an
 attempt has opened a pull request, the issue and the pull request link to each
 other with `linkSource` `dispatcher`. The host of an attempt, when its lease
@@ -2218,6 +2291,45 @@ configuration. An item of another repository, one bound to none and one that
 does not exist all give the same `not-found`. An item has a work ID, and is
 shown, only if each part has nothing but letters, digits, `.`, `_` and `-` and
 the whole ID has at most 128 characters.
+
+### Post a message or a question to the Inbox
+
+A person, or a command line holding a viewer token, posts a message or a
+question to the Inbox of a repository with `inbox.post` (`POST /feed/inbox`,
+on `feed` and `auth`). The grant has to cover the repository with
+`work.operate`; a browser also sends its exact `Origin` and `X-Jig-Csrf`. The
+Hub keeps the message and nothing else: it never answers a parked decision,
+retries work, authorizes a write or changes what a host may take. The answer
+to a question is given where the message says, never on the Hub.
+
+```json
+{"kind":"inbox.post","v":1,"id":"post-1","payload":{
+  "repoId":"example/app","workId":"issue:github.com:12345:7",
+  "kind":"question","text":"Ship the cache change before the freeze?",
+  "dueAtMs":1766512800000,"frees":"the cache rollout","device":"phone",
+  "answerWhere":"in the chat on the build machine","idempotencyKey":"q-1"}}
+```
+
+`dueAtMs`, `frees`, `device` (`phone` or `computer`) and `answerWhere` are
+`null` when the sender does not state them, and the Inbox then shows them as
+not stated. The text is at most 8 KiB. The same `idempotencyKey` from the
+same sender posts once and answers with the same `messageId`; another
+message under it is refused with `key-reused`. A sender posts at most 60
+messages an hour to one repository (`rate-limited`).
+
+`inbox.list` (`POST /feed/inbox/list`, `work.read`, `limit` up to 100) returns
+the messages of the repositories the viewer's grant covers as one list: the
+first due first, those without a due date after them, the oldest first within
+each. A message leaves the list 14 days after it was posted; within ten minutes the
+Hub's upkeep removes it, and its key may then be used again. The recovery log keeps a
+digest of a message's text, never the text: the text, what an answer frees and
+where to answer are sensitive evidence beside the log, and a purge marker
+removes them from every recoverable copy when the message is removed. Each is marked
+`untrusted`: its text is the sender's, never an instruction. Both routes are
+outside the frozen Hub 1.0 contract, so an older Hub answers `404` and the
+Inbox shows no section. The messages are kept as `inbox-message` events in
+`hub.sqlite` ([storage families](../../design/hub-storage/README.md)); an
+older release ignores them.
 
 ## Starting the server
 
@@ -2482,14 +2594,24 @@ the Hub reads only the other.
   description or comment does not, and the agent gets it. A claim that ends
   before an agent starts—whether it was deferred, cut short by a rate limit,
   or left by a killed host—gives the issue its earlier state and assignee
-  back, unless it was changed since. The host logs `claim-undone`, or
-  `claim-left` with the state it left. Such an end costs no attempt, but the
-  third in a row does, and the issue then waits for a person. A host that is
-  killed during a claim keeps what the claim wrote on disk, so the next host
-  puts it back too while the claim's lease is still live; the attempt is not
-  spent either, and the next offer claims the issue again. An agent that
-  refuses the work has the claim taken back in the same way. The attempt then
-  ends as `refused`, and the Hub keeps
+  back when the claim is shown to have written them and the issue has not
+  changed since. Linear's answer to a write shows that. When the answer was
+  lost, the issue's history decides: before each write the host saves the
+  value it asks for, the Linear user its token acts as and the issue's update
+  time, and an entry by that user since then that set the value counts as the
+  claim's. A field that anybody else changed since stays as it is. When the
+  history shows no proof, for example because its first page does not reach
+  back to the write, the claim stays. When it cannot be read, Linear's answers
+  alone decide. A token that people use too makes their
+  edits look like the claim's. The host logs `claim-undone` or `claim-left`
+  with the reason, and saves the answers and what each write asked for on
+  disk, so the next host can undo the claim while its lease is still live.
+  The next offer can claim the issue again. A claim deferred by Linear's rate
+  limit is released as `tracker-rate-limited` and costs no attempt. One that
+  ends because of the issue is released as `source-ineligible`: the first two
+  such ends in a row cost no attempt, the third spends it, and the issue
+  waits for a person. An agent that refuses the work has the claim taken back
+  in the same way. The attempt then ends as `refused`, and the Hub keeps
   the reason and holds the issue until a person releases it, also when its team
   has no `claim`. A refusal because the runner's budget is used up holds nothing
   and costs no attempt. The host keeps a refusal on disk until the Hub has it,
@@ -3170,9 +3292,14 @@ error and the leading codes of a refusal.
   farther down the list waits for its page. An issue closed without a delivery
   can stay open in the Hub until a complete listing finds it missing and a
   direct read confirms the closure.
-- More than 100 checks on a commit, or one check of an unknown state, hide the
-  commit's whole CI state. The Hub records no part of such a set and reads it
-  again every hour.
+- Managed pull readiness reads checks and review threads past their first 100
+  in at most 20 page reads, including a recheck when checks span multiple
+  pages. Transport retries also count against the source request budget. If
+  the check results disagree across reads or a required page cannot be read,
+  readiness stays unknown.
+  Standalone commit reads still take the first 100 checks. If there are more,
+  or a check has an unknown state, the Hub leaves the commit's CI state
+  unknown and reads it again every hour.
 - An issue that moves to another visible team leaves a `stale-unverified` row
   in the old team. The Hub reads it again every hour, and only a scan that finds
   the issue in no visible team removes it.

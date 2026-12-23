@@ -233,7 +233,16 @@ its epic forward (`do-item reconcile_parent_status`). The batch's own
 not once for the pull request. Each issue stops where `do-item`'s
 post-merge rule says, `do_item.post_merge_state` included, and where the
 repository names a `pr_open` state each issue moves there when the batch's
-pull request opens.
+pull request opens. A parent the integration closed at the merge while its
+sub-issues remain open (through an issue key in the branch name, for
+example) is reverted to `in_progress` with a comment, rather than left
+completed.
+
+The working branch may name only issues that are rows of the batch's `Closes`
+table; a branch named after another issue would close that issue on merge. The
+skill checks the name before the first commit, after every trim and before it
+opens the pull request
+([the working branch](references/working-branch.md)).
 
 ## Evidence
 

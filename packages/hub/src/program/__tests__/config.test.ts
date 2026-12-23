@@ -102,13 +102,27 @@ test("start keeps the operator connection out of the configuration", () => {
       return readConfig(join(dir, "log.json"), "start").recovery;
     };
     const recoveryLogPath = join(dir, "log.sqlite");
+    const recoveryCopyPath = join(dir, "copy.sqlite");
     expect(read({ ...neither, recoveryLogPath })).toEqual({
       logPath: recoveryLogPath,
+    });
+    expect(read({ ...neither, recoveryLogPath, recoveryCopyPath })).toEqual({
+      logPath: recoveryLogPath,
+      copyPath: recoveryCopyPath,
     });
     for (const fields of [
       neither,
       { ...neither, recoveryUrlFile },
       { ...neither, recoveryLogPath: "relative/log.sqlite" },
+      { ...neither, recoveryLogPath, recoveryCopyPath: recoveryLogPath },
+      { ...neither, recoveryLogPath, recoveryCopyPath: "relative/copy.sqlite" },
+      { ...neither, recoveryCopyPath },
+      {
+        ...neither,
+        recoveryCopyPath,
+        recoveryUrlFile,
+        recoveryOperatorUrlFile,
+      },
       { ...neither, recoveryLogPath, recoveryUrlFile, recoveryOperatorUrlFile },
       { ...neither, recoveryLogPath, recoveryOperatorUrlFile },
       { ...neither, recoveryLogPath, serviceWorker: "off" },

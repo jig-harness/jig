@@ -204,7 +204,11 @@ accounts:
   reserve: 0
 ```
 
-A missing file or a missing entry means the built-in default. An unreadable
+A missing file or a missing entry means the built-in default. A blank or
+comment-only file means the defaults with no sections, while an explicit
+`null` or `~`, or another non-mapping value, fails closed. The `priorities`
+skill's `weights` command refuses a dangling symbolic link at the file or a
+directory above it as unreadable, never as a missing file. An unreadable
 or invalid file, a weight outside 0 to 100 or an unknown lane name is
 reported in the tick report and fails closed for what it cannot read: an
 invalid entry for a recognized lane takes that lane out of rotation, while an

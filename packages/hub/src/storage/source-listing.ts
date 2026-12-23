@@ -28,6 +28,8 @@ export interface ListedIssue {
   readonly labels: readonly string[] | null;
   readonly priority?: number | null;
   readonly state?: string;
+  /** An open GitHub epic's lightweight child counts, carried by the listing. */
+  readonly epicSummary?: string;
   readonly parentIssueId?: string | null;
   readonly parentIssueRef?: IssueDependencyRef;
   /** Null when the listing could not show the whole blocker set. */
@@ -132,6 +134,30 @@ function blockersChanged(
   );
 }
 
+function listedStateChanged(
+  item: SourceItemView,
+  {
+    state,
+    closed,
+    epicSummary,
+  }: Pick<ListedIssue, "state" | "closed" | "epicSummary">,
+): boolean {
+  if (state !== undefined && state !== item.state) return true;
+  if (
+    epicSummary !== undefined &&
+    epicSummary !== item.epicWorkSummary &&
+    (item.epicWorkSummary !== undefined || epicSummary !== "0:0")
+  )
+    return true;
+  return (
+    !closed &&
+    (item.state === "closed" ||
+      item.closedAtMs !== null ||
+      item.workflow === "done" ||
+      item.workflow === "cancelled")
+  );
+}
+
 export function sourceListingOperations(db: Queries) {
   const items = sourceItemOperations(db);
   return {
@@ -180,16 +206,12 @@ export function sourceListingOperations(db: Queries) {
         issue: ListedIssue,
         observed: number,
       ): boolean => {
-        const { labels, priority, state, closed } = issue;
+        const { labels, priority } = issue;
         const item = items.sourceItem(p, target);
         if (!item || item.evidenceRevision > since) return false;
-        if (state !== undefined && state !== item.state) return true;
         if (
-          !closed &&
-          (item.state === "closed" ||
-            item.closedAtMs !== null ||
-            item.workflow === "done" ||
-            item.workflow === "cancelled")
+          listedStateChanged(item, issue) ||
+          (!issue.closed && (item.epicWorkRetryAtMs ?? Infinity) <= now)
         )
           return true;
         if (

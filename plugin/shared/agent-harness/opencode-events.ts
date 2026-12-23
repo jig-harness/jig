@@ -574,6 +574,24 @@ function openCodePermissionRequestIn(output: string): string | null {
 /** How much of one event field the scanner retains; the prefix and a tool title are far shorter. */
 const SCAN_FIELD_CHARS = 1024;
 
+/**
+ * How many open objects and arrays the scanner keeps a frame for. It reads
+ * only the first two levels; deeper ones are counted, not kept.
+ */
+const SCAN_FRAMES = 8;
+
+/** What one JSON escape's letter stands for; `u` is read separately. */
+const SCAN_ESCAPES: Record<string, string> = {
+  '"': '"',
+  "\\": "\\",
+  "/": "/",
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+};
+
 interface ScanFrame {
   object: boolean;
   key: string | null;
@@ -582,11 +600,15 @@ interface ScanFrame {
 
 interface ScanState {
   frames: ScanFrame[];
+  /** Open objects and arrays deeper than the kept frames. */
+  deeper: number;
   type: string | null;
   message: string | null;
   found: string | null;
   inString: boolean;
   escaped: boolean;
+  /** The hex digits of a `\u` escape read so far, or `null` outside one. */
+  unicode: string | null;
   isKey: boolean;
   expectKey: boolean;
   field: string;
@@ -595,11 +617,13 @@ interface ScanState {
 function freshScan(): ScanState {
   return {
     frames: [],
+    deeper: 0,
     type: null,
     message: null,
     found: null,
     inString: false,
     escaped: false,
+    unicode: null,
     isKey: false,
     expectKey: false,
     field: "",
@@ -610,12 +634,19 @@ function scanTop(state: ScanState): ScanFrame | undefined {
   return state.frames[state.frames.length - 1];
 }
 
+/** How many objects and arrays are open, kept or counted. */
+function scanDepth(state: ScanState): number {
+  return state.frames.length + state.deeper;
+}
+
 function resetScanLine(state: ScanState): void {
   state.frames = [];
+  state.deeper = 0;
   state.type = null;
   state.message = null;
   state.inString = false;
   state.escaped = false;
+  state.unicode = null;
   state.isKey = false;
   state.expectKey = false;
   state.field = "";
@@ -635,10 +666,10 @@ function finishScanString(state: ScanState): void {
     state.expectKey = false;
     return;
   }
-  if (state.frames.length === 1 && scanTop(state)?.key === "type")
+  if (scanDepth(state) === 1 && scanTop(state)?.key === "type")
     state.type = value;
   else if (
-    state.frames.length === 2 &&
+    scanDepth(state) === 2 &&
     scanTop(state)?.error === true &&
     scanTop(state)?.key === "message"
   )
@@ -647,10 +678,31 @@ function finishScanString(state: ScanState): void {
   if (tool !== null) state.found = tool;
 }
 
+/** Decode a `\u` escape's four hex digits as `JSON.parse` does; a malformed one, which JSON rejects, keeps the character it stopped at. */
+function scanUnicodeCharacter(state: ScanState, character: string): void {
+  const digits = `${state.unicode ?? ""}${character}`;
+  if (!/^[0-9a-fA-F]+$/.test(digits)) {
+    state.unicode = null;
+    scanStringCharacter(state, character);
+    return;
+  }
+  if (digits.length < 4) {
+    state.unicode = digits;
+    return;
+  }
+  state.unicode = null;
+  appendScanField(state, String.fromCharCode(Number.parseInt(digits, 16)));
+}
+
 function scanStringCharacter(state: ScanState, character: string): void {
+  if (state.unicode !== null) {
+    scanUnicodeCharacter(state, character);
+    return;
+  }
   if (state.escaped) {
     state.escaped = false;
-    appendScanField(state, character);
+    if (character === "u") state.unicode = "";
+    else appendScanField(state, SCAN_ESCAPES[character] ?? character);
     return;
   }
   if (character === "\\") {
@@ -668,13 +720,26 @@ function scanStringCharacter(state: ScanState, character: string): void {
 function openScanString(state: ScanState): void {
   state.inString = true;
   state.escaped = false;
+  state.unicode = null;
   state.field = "";
-  state.isKey = scanTop(state)?.object === true && state.expectKey;
+  state.isKey =
+    state.deeper === 0 && scanTop(state)?.object === true && state.expectKey;
+}
+
+/** Keep a frame for a shallow opening; count a deeper one. */
+function pushScanFrame(state: ScanState, frame: ScanFrame): void {
+  if (state.deeper > 0 || state.frames.length >= SCAN_FRAMES) state.deeper += 1;
+  else state.frames.push(frame);
+}
+
+function closeScanFrame(state: ScanState): void {
+  if (state.deeper > 0) state.deeper -= 1;
+  else state.frames.pop();
 }
 
 function openScanObject(state: ScanState): void {
   const parent = scanTop(state);
-  state.frames.push({
+  pushScanFrame(state, {
     object: true,
     key: null,
     error: state.frames.length === 1 && parent?.key === "error",
@@ -700,12 +765,12 @@ function readScanCharacter(state: ScanState, character: string): void {
     return;
   }
   if (character === "[") {
-    state.frames.push({ object: false, key: null, error: false });
+    pushScanFrame(state, { object: false, key: null, error: false });
     state.expectKey = false;
     return;
   }
   if (character === "}" || character === "]") {
-    state.frames.pop();
+    closeScanFrame(state);
     return;
   }
   if (character === ",") {

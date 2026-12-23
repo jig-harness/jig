@@ -30,6 +30,7 @@ import { endDevicePush, PushVisits } from "./push-device.ts";
 import { PushSettings } from "./push-settings.ts";
 import { QueueView } from "./queue-view.ts";
 import { ReadyBadge } from "./ready-badge.ts";
+import { endedAtAddress } from "./ended-filter.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
 import { SentAnswers } from "./sent-answers.ts";
 import { ViewStore } from "./view-store.ts";
@@ -194,6 +195,9 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const allWork = link("← All work", "#work", "epic-entry");
   const condition = h("p", "connection-detail");
   condition.setAttribute("role", "status");
+  const conditionText = h("span", "");
+  const conditionDiagnostic = h("span", "connection-diagnostic");
+  condition.append(conditionText, conditionDiagnostic);
   const detail = new WorkDetail(viewer, new WorkActions(viewer, writes));
   const credentials = new CredentialsView(vault, isPhone);
   const badge = new ReadyBadge();
@@ -462,7 +466,9 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   function paintHeading(section: Section, ready: number, pulls: number) {
     const { view } = state;
     const merge = section === "merge" && view !== undefined;
-    const [name, summary] = headings[section];
+    const [all, summary] = headings[section];
+    // A figure of Last 24 hours shows some work, which its chip names.
+    const name = section === "work" && endedAtAddress() ? "Work" : all;
     const counted = merge && pulls ? String(ready) : "";
     setText(heading, name);
     setText(count, counted);
@@ -478,7 +484,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
 
   /** What the page says of the connection beside the bar's word. */
   function paintCondition(waits: boolean, shown: boolean, confirmed: boolean) {
-    const { view, confirmedAtMs, problem, kept } = state;
+    const { view, confirmedAtMs, problem, diagnostic, kept } = state;
     const listed = view?.listed !== undefined;
     // The first pages of a first list are new, only not all of them.
     const old = view !== undefined && confirmedAtMs !== undefined;
@@ -494,8 +500,11 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     ]
       .filter(Boolean)
       .join(" ");
-    condition.hidden = !message;
-    setText(condition, message);
+    const detail = !confirmed && waits ? diagnostic : undefined;
+    condition.hidden = !message && detail === undefined;
+    setText(conditionText, message);
+    conditionDiagnostic.hidden = detail === undefined;
+    setText(conditionDiagnostic, detail ?? "");
   }
 
   /** Hides content whose reader the Hub has still to confirm. It stays as it

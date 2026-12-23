@@ -3,6 +3,7 @@ import {
   MIGRATION_WRITE_SPACING_MS,
   migrateRelations,
 } from "../../../../packages/harness/src/shared/tracker/github/related-migration.ts";
+import { PAGE } from "../../../../packages/harness/src/shared/tracker/github/read.ts";
 import { GitHubApiError } from "../../../../packages/harness/src/shared/tracker/github/transport.ts";
 import { isoFromMs } from "../../time.ts";
 import {
@@ -51,6 +52,7 @@ function repository(
     uneditable?: Set<string>;
     refuse?: Set<string>;
     paginated?: boolean;
+    permissionRateLimit?: GitHubApiError;
     refuseRateLimit?: (
       op: "TrackerAddRelatesTo" | "TrackerUpdateComment",
       variables: Record<string, unknown>,
@@ -64,7 +66,15 @@ function repository(
       ...Object.keys(links).map(Number),
     ]),
   ].sort((a, b) => a - b);
-  const linksOf = (n: number) => conn((links[n] ?? []).map((m) => ref(m)));
+  const linksOf = (n: number, after: unknown = null) => {
+    const start = typeof after === "string" ? Number(after) : 0;
+    const end = start + PAGE;
+    const related = links[n] ?? [];
+    return conn(
+      related.slice(start, end).map((m) => ({ id: `I_${m}`, ...ref(m) })),
+      end < related.length ? String(end) : null,
+    );
+  };
   const dated = (n: number) =>
     conn(
       (comments[n] ?? []).map((m) => ({
@@ -106,8 +116,19 @@ function repository(
         issue: { id: `I_${v.number}`, comments: dated(v.number as number) },
       },
     }),
+    TrackerMigrationRelations: ({ id, after }) => ({
+      node: { relatesTo: linksOf(nodeOf(id), after) },
+    }),
+    TrackerMigrationComment: ({ id }) => ({
+      node:
+        Object.values(comments)
+          .flat()
+          .find((comment) => comment.id === id) ?? null,
+    }),
     TrackerCollaborator: ({ login }) => {
       if (login === "unknown") return READ_FAILURES.refusal;
+      if (login === "limited" && opts.permissionRateLimit)
+        throw opts.permissionRateLimit;
       return collaborator(String(login), login === "reader" ? "READ" : "WRITE");
     },
     TrackerAddRelatesTo: (v) => {
@@ -202,11 +223,9 @@ describe("GitHub adapter: migrating related comments to native links", () => {
     const comments = {
       1: [legacy("C1", 2), legacy("C9", 5, "NONE")],
     };
-    const { calls, client } = repository(comments);
-    const report = await migrateRelations(client, {
-      dryRun: true,
-      clock: virtualClock().clock,
-    });
+    const { calls, t } = repository(comments);
+    if (!t.migrateRelations) throw new Error("GitHub migration is unavailable");
+    const report = await t.migrateRelations({ dryRun: true });
     expect(report.dryRun).toBe(true);
     expect(report.converted).toEqual([
       { issue: "#1", related: "#2", comment: "C1" },
@@ -542,5 +561,131 @@ describe("GitHub adapter: migrating related comments to native links", () => {
       { issue: "#1", related: "#3", comment: "C1" },
     ]);
     expect(links).toEqual({ 1: [2, 3], 2: [1], 3: [1] });
+  });
+
+  it("preserves prose and marker edits made during the pacing wait", async () => {
+    const comment = {
+      ...legacy("C1", 2),
+      body: `${legacy("C1", 2).body}\n<!-- jig:related acme/app#3 -->`,
+    };
+    const { client } = repository({ 1: [comment] });
+    const { clock } = virtualClock();
+    const report = await migrateRelations(client, {
+      clock: {
+        now: clock.now,
+        sleep: async (ms) => {
+          comment.body =
+            "Edited prose\n<!-- jig:related acme/app#2 -->\n<!-- jig:related acme/app#4 -->";
+          await clock.sleep(ms);
+        },
+      },
+    });
+    expect(comment.body).toBe(
+      "Edited prose\n<!-- jig:related-superseded acme/app#2 -->\n<!-- jig:related acme/app#4 -->",
+    );
+    expect(report.converted).toEqual([
+      { issue: "#1", related: "#2", comment: "C1" },
+    ]);
+  });
+
+  it("leaves a comment alone when all its legacy markers have been removed", async () => {
+    const comment = legacy("C1", 2);
+    const { calls, client } = repository({ 1: [comment] });
+    const { clock } = virtualClock();
+    const report = await migrateRelations(client, {
+      clock: {
+        now: clock.now,
+        sleep: async (ms) => {
+          comment.body = "Edited prose without a marker";
+          await clock.sleep(ms);
+        },
+      },
+    });
+    expect(writes(calls)).toEqual(["TrackerAddRelatesTo"]);
+    expect(report.converted).toEqual([]);
+    expect(comment.body).toBe("Edited prose without a marker");
+  });
+
+  it("resumes after the first page of native links without repeating any write", async () => {
+    const targets = Array.from({ length: PAGE + 3 }, (_, i) => i + 2);
+    const body = targets
+      .map((n) => `<!-- jig:related acme/app#${n} -->`)
+      .join("\n");
+    const comments = { 1: [{ ...legacy("C1", 2), body }] };
+    const links: Record<number, number[]> = {};
+    let refused = false;
+    const { calls, client } = repository(comments, links, {
+      refuseRateLimit: (op, variables) => {
+        if (
+          refused ||
+          op !== "TrackerAddRelatesTo" ||
+          variables.relatedIssueId !== `I_${PAGE + 3}`
+        )
+          return null;
+        refused = true;
+        return new GitHubApiError("secondary limit", { code: "rate-limited" });
+      },
+    });
+    const { clock } = virtualClock();
+    const first = await migrateRelations(client, { clock });
+    expect(first.stopped?.related).toEqual([`#${PAGE + 3}`]);
+    expect(links[1]).toHaveLength(PAGE + 1);
+    const second = await migrateRelations(client, { clock });
+    expect(second.stopped).toBeUndefined();
+    expect(second.links).toHaveLength(2);
+    expect(second.converted).toHaveLength(targets.length);
+    expect(links[1]).toEqual(targets);
+    const pages = calls.filter((c) => c.op === "TrackerMigrationRelations");
+    expect(pages.map((c) => c.variables.after)).toEqual([null, String(PAGE)]);
+  });
+
+  it("stops at a rate-limited author lookup before processing another comment", async () => {
+    const { calls, client } = repository(
+      {
+        1: [legacy("C1", 2, "MEMBER", "limited"), legacy("C2", 3)],
+      },
+      {},
+      {
+        permissionRateLimit: new GitHubApiError("secondary limit", {
+          code: "rate-limited",
+          retryAfterMs: 2000,
+        }),
+      },
+    );
+    const { clock } = virtualClock(1000);
+    const report = await migrateRelations(client, { clock });
+    expect(report.stopped).toEqual({
+      issue: "#1",
+      related: ["#2"],
+      comment: "C1",
+      reason: "secondary limit",
+      retryAt: isoFromMs(3000),
+    });
+    expect(report.skipped).toEqual([]);
+    expect(calls.map((c) => c.op)).toEqual([
+      "TrackerLegacyRelated",
+      "TrackerCollaborator",
+    ]);
+  });
+
+  it("keeps the write deadline when the wait wakes early", async () => {
+    const { clock, at } = virtualClock();
+    const written: number[] = [];
+    const { client } = repository(
+      { 1: [legacy("C1", 2)] },
+      {},
+      { onWrite: () => written.push(at()) },
+    );
+    let wokeEarly = false;
+    await migrateRelations(client, {
+      clock: {
+        now: clock.now,
+        sleep: async (ms) => {
+          if (wokeEarly) await clock.sleep(ms);
+          wokeEarly = true;
+        },
+      },
+    });
+    expect(written).toEqual([0, MIGRATION_WRITE_SPACING_MS]);
   });
 });

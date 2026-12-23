@@ -527,6 +527,12 @@ export const codex: AgentHarness = {
   label: "Codex",
   program: "codex",
   runtime: CODEX_RUNTIME,
+  runningSession: (env) => {
+    const session = env.CODEX_THREAD_ID || env.CODEX_SESSION_ID || null;
+    return session !== null || env.CODEX_CI || env.CODEX_SHELL
+      ? { session }
+      : null;
+  },
   identify: () => ({
     name: NAME,
     label: "Codex",

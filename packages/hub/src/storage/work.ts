@@ -39,6 +39,17 @@ import { linkedPullOpen } from "./linked-pulls.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
 import { pullRepositoryId, repoHoldLabels } from "./repo-hold-labels.ts";
 import { retrySlotObstacle } from "./retry.ts";
+import {
+  checkOwnerLease,
+  checkDutyLease,
+  isOwnerDuty,
+  type OwnerDuty,
+  type OwnerLease,
+  type OwnerProof,
+  ownerLeaseRefusal,
+  readOwnerDuty,
+  takeOwnerLease,
+} from "./owner-leases.ts";
 import { type HeldSources, offeredSources } from "./source-bindings.ts";
 import {
   offerEvidenceMatches,
@@ -75,9 +86,6 @@ export type ExclusiveTarget =
       readonly itemId: string;
     };
 
-/** An ordinary work offer. Owner-duty offers carry a duty marker and an
- * expected owner lease ID and generation (OP-HOST-10–OP-HOST-16); they are
- * not represented by this API and cannot be recorded or claimed through it. */
 export interface WorkOffer {
   readonly workId: string;
   readonly target: string;
@@ -91,11 +99,10 @@ export interface WorkOffer {
   readonly expiresAtMs: number;
   readonly targets: readonly ExclusiveTarget[];
   readonly inputs: readonly SourcePosition[];
+  readonly ownerDuty?: OwnerDuty;
 }
 
-/** A claim for an ordinary work offer; owner-duty claims, which also carry
- * an owner lease ID and generation, are excluded from this API. */
-export interface WorkClaim extends CheckedHost {
+export interface WorkClaim extends CheckedHost, OwnerProof {
   readonly offerId: string;
   readonly leaseId: string;
   readonly expiresAtMs: number;
@@ -107,12 +114,6 @@ export interface WorkControl {
   readonly action: "hold" | "stop";
   readonly actor: string;
   readonly revision: number;
-}
-
-export interface OwnerLease extends CheckedHost {
-  readonly repository: string;
-  readonly leaseId: string;
-  readonly expiresAtMs: number;
 }
 
 interface StoredOffer {
@@ -167,7 +168,7 @@ export function targetKey(target: ExclusiveTarget): TargetKey {
 
 /** The stored body of an offer: its exclusive targets and source evidence. */
 export function offerBody(
-  input: Pick<WorkOffer, "targets" | "inputs"> & {
+  input: Pick<WorkOffer, "targets" | "inputs" | "ownerDuty"> & {
     readonly automatic?: true;
     /** The pickup label that a dispatch from the dashboard adds afterwards. */
     readonly addedLabel?: string;
@@ -182,6 +183,15 @@ export function offerBody(
       "invalid-input",
       "a work offer requires exclusive targets and source evidence",
     );
+  if (
+    input.ownerDuty !== undefined &&
+    (!isOwnerDuty(input.ownerDuty) ||
+      input.automatic ||
+      input.addedLabel !== undefined ||
+      input.followup !== undefined ||
+      input.round !== undefined)
+  )
+    throw new HubStorageError("invalid-input", "invalid owner duty");
   const targets = input.targets
     .map(targetKey)
     .sort((a, b) => compareBytes(a.kind, b.kind) || compareBytes(a.id, b.id));
@@ -225,6 +235,7 @@ export function offerBody(
     ...(input.addedLabel ? { addedLabel: input.addedLabel } : {}),
     ...(input.followup ? { followup: input.followup } : {}),
     ...(input.round ? { round: input.round } : {}),
+    ...(input.ownerDuty ? { ownerDuty: input.ownerDuty } : {}),
   } as const;
 }
 
@@ -241,13 +252,18 @@ function storedTargetId(kind: string, id: unknown): id is string {
 }
 
 function validOfferFields(body: object): boolean {
-  const kind = ["round", "followup", "automatic", "addedLabel"].some(
-    (field) => field in body,
-  )
+  const kind = [
+    "round",
+    "followup",
+    "automatic",
+    "addedLabel",
+    "ownerDuty",
+  ].some((field) => field in body)
     ? 4
     : 3;
   return (
     Object.keys(body).length === kind &&
+    (!("ownerDuty" in body) || isOwnerDuty(body.ownerDuty)) &&
     (!("automatic" in body) || body.automatic === true) &&
     (!("addedLabel" in body) || isIdentifier(body.addedLabel)) &&
     (!("round" in body) ||
@@ -264,11 +280,13 @@ const offerOptions = (
   readonly addedLabel?: string;
   readonly round?: DriveRound;
   readonly followup?: Followup;
+  readonly ownerDuty?: OwnerDuty;
 } => ({
   ...("automatic" in body ? { automatic: true } : {}),
   ...("addedLabel" in body ? { addedLabel: body.addedLabel as string } : {}),
   ...("round" in body ? { round: body.round as DriveRound } : {}),
   ...("followup" in body ? { followup: body.followup as Followup } : {}),
+  ...("ownerDuty" in body ? { ownerDuty: body.ownerDuty as OwnerDuty } : {}),
 });
 
 export function decodeOffer(body: string): ReturnType<typeof offerBody> {
@@ -361,6 +379,29 @@ function getOffer(tx: Queries, offerId: string) {
     sql`SELECT host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload
     FROM offer WHERE p='work' AND offer_id=${identifier(offerId)}`,
   );
+}
+
+/** Replays read the original offer even though it has left the feed. */
+export function ownerDutyOfOffer(tx: Queries, offerId: string) {
+  const row = first<{ duty: string | null }>(
+    tx,
+    sql`SELECT payload -> '$.ownerDuty' AS duty FROM offer WHERE p='work' AND offer_id=${offerId}`,
+  );
+  return readOwnerDuty(row?.duty);
+}
+
+export function ownerDutyOfAttempt(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+) {
+  const row = first<{ duty: string | null }>(
+    tx,
+    sql`SELECT o.payload -> '$.ownerDuty' AS duty FROM attempt_recovery AS r
+      JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+      WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}`,
+  );
+  return readOwnerDuty(row?.duty);
 }
 
 function workBlocked(
@@ -484,6 +525,19 @@ function targetsMatchWork(
   });
 }
 
+function dutyMatchesEvent(
+  duty: OwnerDuty | undefined,
+  repo: string,
+  ownerGeneration: number | undefined,
+  dutyKind: string | undefined,
+): boolean {
+  return (
+    dutyKind !== undefined &&
+    duty?.repo === repo &&
+    duty.ownerGeneration === ownerGeneration
+  );
+}
+
 /** The feed records the repository for the offer's work and exclusive
  * resources together with the offer. Adapter-only offers have no feed entry. */
 export function offeredScopeRefusal(
@@ -494,9 +548,13 @@ export function offeredScopeRefusal(
   const event = offeredEventRow(tx, input.offerId);
   if (!event) return undefined;
   if (event.binding !== input.hostId) return refuse("work-unavailable");
-  const { repo, workId } = parseStoredJson(event.delta) as {
+  const { repo, workId, dutyKind, ownerGeneration } = parseStoredJson(
+    event.delta,
+  ) as {
     repo?: string;
     workId?: string;
+    dutyKind?: string;
+    ownerGeneration?: number;
   };
   const offer = getOffer(tx, input.offerId);
   if (!offer || workId !== input.workId || offer.work_id !== workId)
@@ -511,9 +569,14 @@ export function offeredScopeRefusal(
   )
     return refuse("outside-scope");
   const repositoryId = configuredRepositoryId(repositories, repo);
+  if (repositoryId === undefined) return refuse("outside-scope");
   const body = decodeOffer(offer.payload);
+  // A duty ID identifies an operation, so its offer pins the repository scope.
+  if (dutyKind !== undefined || body.ownerDuty)
+    return dutyMatchesEvent(body.ownerDuty, repo, ownerGeneration, dutyKind)
+      ? undefined
+      : refuse("outside-scope");
   if (
-    repositoryId === undefined ||
     !targetsMatchWork(tx, workId, body) ||
     !offerRepositoryMatches(tx, workId, repositoryId, body.targets)
   )
@@ -584,6 +647,8 @@ function claim(
   if (!offer) return refuse("work-unavailable");
   if (quarantined(tx, input.nowMs) || !hostGrantMatches(tx, "work", input))
     return refuse("grant-unavailable");
+  const ownership = checkDutyLease(tx, input, body.ownerDuty, input);
+  if (!ownership.ok) return ownership;
   if (!evidence) {
     const scope = offeredScopeRefusal(
       tx,
@@ -745,8 +810,6 @@ export function currentAttemptEvidence(
     ? "unread"
     : "stale";
 }
-
-const ownerDrainMs = 60_000;
 
 function recordEvaluation(
   tx: Queries,
@@ -921,78 +984,13 @@ export function workOperations<Result>(
     },
 
     acquireOwnerLease(request: OwnerLease) {
-      const { repository, leaseId, hostId, boot, grantRevision, expiresAtMs } =
-        request;
-      identifier(repository);
-      identifier(leaseId);
-      safeInteger(request.nowMs, "owner lease time");
-      safeInteger(expiresAtMs, "owner lease expiry");
+      checkOwnerLease(request);
       return mutate("work", ["directory"], (tx) => {
         const input = decidedNow(request, now);
-        const { nowMs } = input;
-        if (expiresAtMs <= nowMs) return refuse("lease-unavailable");
-        if (quarantined(tx, nowMs) || !hostGrantMatches(tx, "work", input))
-          return refuse("grant-unavailable");
-        const enrollment = readEnrollment(tx, hostId);
-        if (
-          enrollment?.role !== "dispatcher" ||
-          enrollment.boot !== boot ||
-          enrollment.grantRevision !== grantRevision ||
-          !enrollment.ownerEligible
-        )
-          return refuse("owner-ineligible");
-        if (!enrollment.scope.repositories.includes(repository))
-          return refuse("outside-scope");
-        const prior = first<{
-          generation: bigint;
-          expires_ms: bigint;
-          released_ms: bigint | null;
-          host_id: string;
-          boot: string;
-        }>(
-          tx,
-          sql`SELECT generation,expires_ms,released_ms,host_id,boot FROM owner_lease WHERE p='work' AND repo=${repository}`,
-        );
-        if (
-          prior &&
-          (nowMs -
-            storedInteger(
-              prior.released_ms ?? prior.expires_ms,
-              "owner lease drain start",
-            ) <
-            ownerDrainMs ||
-            first(
-              tx,
-              sql`SELECT 1 FROM attempt AS a
-                LEFT JOIN attempt_recovery AS r USING (p,work_id,attempt_no)
-                LEFT JOIN stream_delta AS s ON s.p=r.p AND s.audience='dispatcher'
-                  AND s.binding=a.host_id AND json_extract(s.delta,'$.offerId')=r.offer_id
-                WHERE a.p='work' AND a.host_id=${prior.host_id} AND a.boot=${prior.boot}
-                  AND a.terminal IS NULL
-                  AND COALESCE(json_extract(s.delta,'$.repo'),${repository})=${repository}
-                LIMIT 1`,
-            ))
-        )
-          return refuse("lease-unavailable");
-        if (
-          first(
-            tx,
-            sql`SELECT 1 FROM owner_lease WHERE p='work' AND lease_id=${leaseId}`,
-          )
-        )
-          return refuse("lease-unavailable");
-        const generation = storedInteger(
-          (prior
-            ? storedInteger(prior.generation, "owner_lease.generation", 1)
-            : 0) + 1,
-          "next owner generation",
-          1,
-        );
-        tx.run(sql`INSERT INTO owner_lease(p,repo,generation,lease_id,host_id,boot,grant_rev,expires_ms)
-          VALUES ('work',${repository},${generation},${leaseId},${hostId},${boot},${grantRevision},${expiresAtMs})
-          ON CONFLICT(p,repo) DO UPDATE SET generation=excluded.generation,lease_id=excluded.lease_id,
-            host_id=excluded.host_id,boot=excluded.boot,grant_rev=excluded.grant_rev,expires_ms=excluded.expires_ms,released_ms=NULL`);
-        return changed;
+        const refusal = ownerLeaseRefusal(tx, input);
+        if (refusal) return refusal;
+        const taken = takeOwnerLease(tx, input);
+        return taken.ok ? changed : taken;
       });
     },
   };

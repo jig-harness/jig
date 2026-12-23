@@ -11,24 +11,25 @@ import {
   parkAdmissionProblem,
 } from "./park-admission.ts";
 import { resolveParkPerson } from "./park-person.ts";
-import { openStore } from "./store.ts";
+import { openStore, type StateWriteFence } from "./store.ts";
 
 /**
- * Park `key` with `decision`, its reason the decision's question. `fence`,
- * when given, runs inside the store's lock as the write is about to run and
- * throws to stop it.
+ * Park `key` with `decision`, its reason the decision's question. The
+ * admission check runs under the state mutex. A write fence runs inside
+ * the state write's transaction.
  */
 export async function parkFinding(
   pr: string,
   key: string,
   decision: ParkedDecision,
-  fence?: () => Promise<void>,
+  guard?: (() => Promise<void>) | { fence?: StateWriteFence },
 ): Promise<void> {
   const person = await resolveParkPerson(pr, key, "finding", "");
   const question = decision.call.question;
   const store = await openStore(pr);
   const capacity = await parkAdmissionContext(pr, store.stateDir);
-  if (fence !== undefined) store.setFence(fence);
+  const fence = typeof guard === "function" ? undefined : guard?.fence;
+  if (typeof guard === "function") store.setFence(guard);
   await store.update((state) => {
     const next = {
       ...state,
@@ -49,18 +50,22 @@ export async function parkFinding(
     const admission = parkAdmissionProblem(next, decision, capacity);
     if (admission !== null) fail(2, `park: ${admission}`);
     return next;
-  });
+  }, fence);
 }
 
 /** Remove the parked finding `key`, when the drive holds one. */
 export async function clearParkedFinding(
   pr: string,
   key: string,
+  fence?: StateWriteFence,
 ): Promise<void> {
   const store = await openStore(pr);
   if (store.read().state.parked.some((p) => p.key === key))
-    await store.update((state) => ({
-      ...state,
-      parked: state.parked.filter((p) => p.key !== key),
-    }));
+    await store.update(
+      (state) => ({
+        ...state,
+        parked: state.parked.filter((p) => p.key !== key),
+      }),
+      fence,
+    );
 }

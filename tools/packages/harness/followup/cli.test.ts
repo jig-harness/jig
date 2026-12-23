@@ -136,7 +136,7 @@ const page = { pageInfo: { hasNextPage: false }, nodes: [] };
 console.log(JSON.stringify({ data: { issue: {
   id: "uuid-12", identifier: "ENG-12", title: "Test", priority: 2,
   state: { name: "Done", type: "completed" }, children: page, labels: page,
-  archivedAt: "2026-01-15T00:00:00Z",
+  archivedAt: "2026-01-15T00:00:00Z", completedAt: null,
 } } }));
 `,
     );

@@ -88,7 +88,7 @@ export async function cli(
     /** Arguments after `claim #5` (or command args when `command` is set). */
     args?: string[];
     /** Command to run instead of `claim`: e.g. `comment`. */
-    command?: "claim" | "comment" | "start";
+    command?: "claim" | "comment" | "start" | "write-footprint";
     /** Start with a kept default branch ref and no fetchable remote. */
     unfetchable?: boolean;
     /** Stdin text for `comment`. */
@@ -127,8 +127,9 @@ export async function cli(
     const child = Bun.spawn(
       [
         process.execPath,
-        ...scriptArgs("do-item/tracker"),
-        extra.command ?? "claim",
+        ...(extra.command === "write-footprint"
+          ? scriptArgs("do-item/write-footprint")
+          : [...scriptArgs("do-item/tracker"), extra.command ?? "claim"]),
         ...(extra.command === "start" ? [] : [extra.issueKey ?? "#5"]),
         ...(extra.args ?? []),
       ],
@@ -137,6 +138,15 @@ export async function cli(
         env: {
           ...process.env,
           JIG_LAUNCH: "",
+          CLAUDE_CODE_SESSION_ID: "",
+          CLAUDECODE: "",
+          CODEX_THREAD_ID: "",
+          CODEX_SESSION_ID: "",
+          CODEX_CI: "",
+          CODEX_SHELL: "",
+          OPENCODE: "",
+          OPENCODE_PID: "",
+          TERM_PROGRAM: "",
           JIG_OVERLAY: overlay,
           JIG_USER_LAYER: "off",
           JIG_GITHUB_GRAPHQL_URL: `http://127.0.0.1:${server.port}/graphql`,

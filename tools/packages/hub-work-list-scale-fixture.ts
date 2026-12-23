@@ -58,3 +58,60 @@ export function seedWorkList(hub: TestHub, densePulls = false) {
     })();
   });
 }
+
+const HOUR = 3_600_000;
+
+/** Attempts `1..attempts` of each issue `first..last` ended on the machine
+ * within the last hours, the first one completed and the others failed, as the
+ * attempts and the machine's reports of them. Each work order was offered on
+ * its own issue. */
+export function endAttempts(
+  hub: TestHub,
+  machine: string,
+  nowMs: number,
+  first: number,
+  last: number,
+  attempts: number,
+) {
+  storeWork(hub, (db) => {
+    db.exec("PRAGMA wal_autocheckpoint=0");
+    db.transaction(() => {
+      const ended = `WITH RECURSIVE issues(n) AS (
+          VALUES(?) UNION ALL SELECT n+1 FROM issues WHERE n<?
+        ), tries(a) AS (VALUES(1) UNION ALL SELECT a+1 FROM tries WHERE a<?),
+        work AS (SELECT n,a,'issue:github.com:1001:'||n AS id,
+          ${HOUR}*((n*7+a)%20) AS ago FROM issues,tries)`;
+      db.run(
+        `${ended}
+        INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,
+          observed_ms,coverage,work_id,attempt_no,generation,host_id,run_id,
+          parent_id,external_actor_id,principal_id,details)
+        SELECT 'work',json_array('host',?),json_array('result',id,a),1,id,
+          ?-ago,?-ago,'complete',id,a,1,?,'run-'||n||'-'||a,NULL,NULL,NULL,
+          json_object('resultKind','terminal','outcome',
+            CASE WHEN a=1 THEN 'completed' ELSE 'failed' END)
+        FROM work`,
+        [first, last, attempts, machine, nowMs, nowMs, machine],
+      );
+      db.run(
+        `${ended}
+        INSERT OR IGNORE INTO attempt(p,work_id,attempt_no,host_id,boot,generation,
+          lease_id,expires_ms,patch_digest,proposal,terminal,granted_ms)
+        SELECT 'work',id,a,?,'boot',1,'ended-'||n||'-'||a,?-ago,NULL,NULL,
+          CASE WHEN a=1 THEN 'completed' ELSE 'failed' END,?-ago-60000
+        FROM work`,
+        [first, last, attempts, machine, nowMs, nowMs],
+      );
+      db.run(
+        `${ended}
+        INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,
+          status,expires_ms,payload)
+        SELECT 'work','ended-'||n,?,'boot',id,1,1,'claimed',?,
+          json_object('inputs',json_array(json_object(
+            'partition','tracker:github.com','target',json_array('1001',CAST(n AS TEXT))||'')))
+        FROM work WHERE a=1`,
+        [first, last, attempts, machine, nowMs],
+      );
+    })();
+  });
+}
