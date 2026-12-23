@@ -9,6 +9,7 @@ import {
 import { familyOfModel } from "../../../../plugin/shared/model-families.ts";
 import { readHostLocalFile } from "../../../../plugin/shared/host-local-file.ts";
 import { workflowPushMissingFromFile } from "../publisher/workflow-right.ts";
+import { launchSelection } from "./attempt-route.ts";
 import type {
   GuidanceConfig,
   HostConfig,
@@ -100,19 +101,22 @@ export function readGuidance(
   return { ok: true, value: { text, digest: digestOf(text) } };
 }
 
-/** What a launch records and gives its harness. Refuses a launch whose guidance cannot be read. */
+/** What a launch records and gives its harness: the selection names the
+ * digest of the guidance text the harness gets. Refuses a launch whose
+ * guidance cannot be read. */
 export function launchGuidance(
   config: HostConfig,
-  { runner: runnerOf, route }: Pick<Seat, "runner" | "route">,
+  seat: Seat,
   repo: string,
+  signIn: Readonly<Record<string, string>>,
 ): {
-  readonly digest?: string;
+  readonly selection: () => ReturnType<typeof launchSelection>;
   readonly env: Readonly<Record<string, string>>;
 } {
-  const read = readGuidance(config.guidance, runnerOf(), route.stage);
+  const read = readGuidance(config.guidance, seat.runner(), seat.route.stage);
   if (!read.ok) throw new ProgramFailed(read.reason);
   return {
-    ...(read.value === undefined ? {} : { digest: read.value.digest }),
+    selection: () => launchSelection(seat, signIn, read.value?.digest),
     env: {
       ...(workflowPushMissingFromFile(config.publisherFile, repo)
         ? { JIG_NO_WORKFLOW_PUSH: "1" }

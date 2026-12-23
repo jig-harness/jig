@@ -59,7 +59,7 @@ import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
 import { PROCEDURES, readRoundEvidence, roundOf } from "./round.ts";
 import { tierOf } from "./pickup-tier.ts";
-import { launchSelection, routedLaunch } from "./attempt-route.ts";
+import { routedLaunch } from "./attempt-route.ts";
 import { launchGuidance } from "./guidance.ts";
 import {
   type Decline,
@@ -618,7 +618,7 @@ export function hostAttempts(
     },
   ) {
     const { workId, attempt, leaseId, grantRevision, evidenceRevision } = grant;
-    const guidance = launchGuidance(config, seat, offer.repo);
+    const guidance = launchGuidance(config, seat, offer.repo, signIn);
     const runId = randomId();
     let session: HarnessSession | undefined;
     let order: Order | undefined;
@@ -661,7 +661,7 @@ export function hostAttempts(
           effectKind: "launch",
           target: {
             workflow,
-            ...launchSelection(seat, signIn, guidance.digest),
+            ...guidance.selection(),
             workspaceDigest: workspaceDigest(offer.repo, commit),
             bindingAuthorityGeneration: grant.authorityGeneration,
           },

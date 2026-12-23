@@ -410,6 +410,21 @@ export type ToolId = keyof typeof TABLE;
 export const TOOLS: Readonly<Record<ToolId, Tool>> = TABLE;
 export const TOOL_IDS = Object.keys(TABLE) as readonly ToolId[];
 
+/** A tool's arguments for an order. A tool that takes guidance gets the text
+ * the dispatcher handed the harness in `JIG_BRIEF_GUIDANCE`, unless blank. */
+export function orderArgs(
+  id: ToolId,
+  launch: Omit<OrderLaunch, "guidance">,
+  env: Readonly<Record<string, string | undefined>>,
+): readonly string[] {
+  const spec = TOOLS[id];
+  const guidance = spec.guidance ? env.JIG_BRIEF_GUIDANCE : undefined;
+  return spec.order({
+    ...launch,
+    ...(guidance === undefined || guidance.trim() === "" ? {} : { guidance }),
+  });
+}
+
 /** What a tool that runs isolated is given there, or undefined for a tool that does not. */
 export function isolatedTool(id: ToolId) {
   const { managed } = TOOLS[id];

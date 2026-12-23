@@ -167,13 +167,55 @@ test("refuses guidance that escaping would make too long for one argument", () =
   if (!read.ok) expect(read.reason).toContain("once escaped");
 });
 
-test("clears inherited guidance when the launch selects none", () => {
-  const host = parseHostConfig(config);
-  const seat = {
-    runner: () => ({ kind: "claude", model: "claude-sonnet-5-5" }),
+/** A seat for `launchGuidance`, on the given model at the pickup stage. */
+const seatOn = (model: string) =>
+  ({
+    runner: () => ({
+      name: "sample",
+      kind: "claude",
+      model,
+      procedure: "do-item",
+      minutes: 5,
+      slots: 1,
+    }),
     route: { stage: "pickup" },
-  } as unknown as Parameters<typeof launchGuidance>[1];
-  const launch = launchGuidance(host, seat, "acme/app");
-  expect(launch.digest).toBeUndefined();
-  expect(launch.env.JIG_BRIEF_GUIDANCE).toBe("");
+    reason: () => undefined,
+  }) as unknown as Parameters<typeof launchGuidance>[1];
+
+test("the launch records the digest of the text its harness gets", () => {
+  const file = profile("guidance.md", "Prefer small changes.\n");
+  const host = parseHostConfig({
+    ...config,
+    guidance: { families: { sonnet: file }, stages: {} },
+  });
+  const launch = launchGuidance(
+    host,
+    seatOn("claude-sonnet-5-5"),
+    "acme/app",
+    {},
+  );
+  expect(launch.env.JIG_BRIEF_GUIDANCE).toBe("Prefer small changes.");
+  expect(launch.selection().route?.briefProfile).toBe(
+    digestOf("Prefer small changes."),
+  );
+});
+
+test("clears inherited guidance when the launch selects none", () => {
+  const file = profile("guidance.md", "Prefer small changes.\n");
+  const host = parseHostConfig({
+    ...config,
+    guidance: { families: { sonnet: file }, stages: {} },
+  });
+  for (const launch of [
+    launchGuidance(
+      parseHostConfig(config),
+      seatOn("claude-sonnet-5-5"),
+      "acme/app",
+      {},
+    ),
+    launchGuidance(host, seatOn("claude-opus-5-5"), "acme/app", {}),
+  ]) {
+    expect(launch.selection().route).not.toHaveProperty("briefProfile");
+    expect(launch.env.JIG_BRIEF_GUIDANCE).toBe("");
+  }
 });
