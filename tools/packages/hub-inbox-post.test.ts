@@ -355,3 +355,30 @@ test("the recovery log keeps a digest of the text, and the text beside it until 
   expect(await inbox.expire()).toBe(1);
   expect(inbox.spy.purged).toEqual([objectId]);
 });
+
+test("a post whose grant went stale while it waited in the decision writes nothing", async () => {
+  await using inbox = await openInbox("inbox-post-stale");
+  await inbox.hub.admin.allowViewer(terms);
+  const alice = await browser(inbox.hub);
+  const stale = await inbox.hub.hub.postInboxMessage({
+    sender: principalOfAlice,
+    idempotencyKey: "q-stale",
+    terms: {
+      repoId: WIDGETS.repoId,
+      workId: null,
+      kind: "question",
+      text: "Asked under a grant revoked before the decision ran?",
+      dueAtMs: null,
+      frees: null,
+      device: null,
+      answerWhere: null,
+    },
+    maxPerHour: MAX_INBOX_POSTS_PER_HOUR,
+    verify: () => false,
+  });
+  expect(stale).toEqual({ ok: false, code: "grant-stale" });
+  expect((await inbox.list(alice)).payload).toMatchObject({
+    messages: [],
+    more: 0,
+  });
+});
