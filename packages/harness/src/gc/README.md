@@ -304,12 +304,16 @@ can reap its registered children. The directory stays until another proof
 confirms every holder gone. The collector checks again under exclusive
 scratch admission before each action. It does not use age as ownership
 evidence. The test preload gives its sweep a short proof budget under the
-same scratch admission. It moves abandoned scratch into the new test scope
-only when the recorded owner, every nested scope owner, and the closed
-fixture membership of the tree and of every registration inside it prove
-every holder gone. It releases admission before recursively removing the
-detached tree. If the new run is killed during removal, the detached tree
-stays in its scope for a later sweep.
+same scratch admission. It detaches abandoned scratch only when every owner
+record in the tree is a regular file whose PID and process start identity match
+a durable registration at that same path, and the closed fixture membership of
+the tree and of every registration inside it proves every holder gone. Before
+moving a tree into a detached staging directory beside the test scopes, it
+records that staging path and its own process identity under
+`<store>.detached`, then releases admission before recursively removing the
+detached tree and clearing the record. If startup is killed before removal
+finishes, the killed run's own scope stays clean and a later startup sweep
+recovers the detached staging directory once its recorded sweeper has exited.
 
 The fixture registry caps new registrations at the
 [host's configured limit](../../../../plugin/CONFIGURATION.md#the-machines-collection-policy).

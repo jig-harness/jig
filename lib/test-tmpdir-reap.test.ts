@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,11 +17,18 @@ import {
   fixtureScopeInventory,
   registerFixtureScope,
 } from "../packages/harness/src/shared/test-fixture-registry.ts";
-import { expectSpawnExit } from "./test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExit,
+  expectSpawnExitNot,
+} from "./test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "./test-helpers/windows-skip.ts";
 
 const TMPDIR_MODULE = resolve(import.meta.dir, "test-tmpdir.ts");
 const PRELOAD_PATH = resolve(import.meta.dir, "test-tmpdir-bun-preload.ts");
+const OWNER_MODULE = resolve(
+  import.meta.dir,
+  "../packages/harness/src/shared/scratch-owner.ts",
+);
 const bases: string[] = [];
 afterEach(() => {
   for (const base of bases.splice(0))
@@ -267,6 +275,83 @@ test("an inconclusive nested scope owner keeps the whole tree", async () => {
   expect(inventory(f.store)).toHaveLength(1);
 }, 30_000);
 
+function writeExitedOwner(f: ReturnType<typeof sandbox>, directory: string) {
+  const result = Bun.spawnSync(
+    [
+      process.execPath,
+      ...f.bunArgs,
+      "--eval",
+      `import { writeScratchOwner } from ${JSON.stringify(OWNER_MODULE)};
+       writeScratchOwner(${JSON.stringify(directory)});`,
+    ],
+    { env: f.env, timeout: 15_000 },
+  );
+  expectSpawnExit(result, 0, "exited scratch owner");
+}
+
+test("an exited unregistered nested owner keeps the whole tree", async () => {
+  const f = sandbox();
+  const root = await abandoned(f);
+  const nested = join(root, "nested");
+  mkdirSync(nested);
+  writeExitedOwner(f, nested);
+  expect(reapInSandbox(f)).toEqual([]);
+  expect(existsSync(root)).toBe(true);
+  expect(existsSync(nested)).toBe(true);
+  expect(inventory(f.store)).toHaveLength(1);
+}, 30_000);
+
+test("a replacement exited owner cannot claim an earlier root registration", async () => {
+  const f = sandbox();
+  const root = await abandoned(f);
+  rmSync(join(root, ".jig-scratch-owner.json"));
+  writeExitedOwner(f, root);
+  expect(reapInSandbox(f)).toEqual([]);
+  expect(existsSync(root)).toBe(true);
+  expect(inventory(f.store)).toHaveLength(1);
+}, 30_000);
+
+test("a directory or malformed JSON named like an owner record keeps the tree", async () => {
+  const f = sandbox();
+  const dirRoot = await abandoned(f);
+  const dirNested = join(dirRoot, "nested");
+  mkdirSync(join(dirNested, ".jig-scratch-owner.json"), { recursive: true });
+  const badRoot = await abandoned(f);
+  const badNested = join(badRoot, "nested");
+  mkdirSync(badNested);
+  writeFileSync(join(badNested, ".jig-scratch-owner.json"), "{");
+  expect(reapInSandbox(f)).toEqual([]);
+  expect(existsSync(dirRoot)).toBe(true);
+  expect(existsSync(badRoot)).toBe(true);
+  expect(inventory(f.store)).toHaveLength(2);
+}, 30_000);
+
+test.skipIf(
+  skipsOnWindows(
+    "file-system",
+    "symlink creation requires a privilege not held by Windows CI",
+  ),
+)(
+  "a symlinked owner record keeps the tree",
+  async () => {
+    const f = sandbox();
+    const root = await abandoned(f);
+    const target = join(f.base, "real-owner.json");
+    writeFileSync(target, readFileSync(join(root, ".jig-scratch-owner.json")));
+    rmSync(join(root, ".jig-scratch-owner.json"));
+    symlinkSync(target, join(root, ".jig-scratch-owner.json"));
+    const nestedRoot = await abandoned(f);
+    const nested = join(nestedRoot, "nested");
+    mkdirSync(nested);
+    symlinkSync(target, join(nested, ".jig-scratch-owner.json"));
+    expect(reapInSandbox(f)).toEqual([]);
+    expect(existsSync(root)).toBe(true);
+    expect(existsSync(nestedRoot)).toBe(true);
+    expect(inventory(f.store)).toHaveLength(2);
+  },
+  30_000,
+);
+
 test("a live independently registered nested scope keeps the whole tree", async () => {
   const f = sandbox();
   const root = await abandoned(f);
@@ -379,6 +464,130 @@ async function killNode(child: ReturnType<typeof spawn>): Promise<void> {
   }
   await exited;
 }
+
+test("a nested scope with its own dead closed registration is reaped with its outer root", async () => {
+  const f = sandbox();
+  const root = await abandoned(f);
+  const nested = join(root, "jig-test-tmp.nested");
+  mkdirSync(nested);
+  const child = Bun.spawnSync(
+    [
+      process.execPath,
+      "--eval",
+      `import { writeScratchOwner } from ${JSON.stringify(OWNER_MODULE)};
+       import { registerFixtureScope } from ${JSON.stringify(resolve(import.meta.dir, "../packages/harness/src/shared/test-fixture-registry.ts"))};
+       writeScratchOwner(${JSON.stringify(nested)});
+       const res = registerFixtureScope(${JSON.stringify(nested)}, undefined, ${JSON.stringify(f.store)});
+       if (!res.ok) throw new Error(res.failure.reason);`,
+    ],
+    { env: f.env, timeout: 15_000 },
+  );
+  expectSpawnExit(child, 0, "registered nested scope");
+  expect(inventory(f.store)).toHaveLength(2);
+  expect(reapInSandbox(f)).toEqual([root]);
+  expect(existsSync(root)).toBe(false);
+  expect(inventory(f.store)).toEqual([]);
+}, 30_000);
+
+test("a later sweep recovers a detached tree and killed sweeper scope after interrupted removal", async () => {
+  const f = sandbox();
+  const oldRoot = await abandoned(f);
+  expect(inventory(f.store)).toHaveLength(1);
+  const crashState = join(f.base, "crash-state.json");
+  const killPreload = join(f.base, "kill-before-remove.ts");
+  writeFileSync(
+    killPreload,
+    `import { mock } from "bun:test";
+import * as fs from "node:fs";
+import { basename } from "node:path";
+const { rmSync } = fs;
+mock.module("node:fs", () => ({
+  ...fs,
+  rmSync(path, options) {
+    if (typeof path === "string" && basename(path).startsWith("jig-test-tmp-detached.")) {
+      fs.writeFileSync(${JSON.stringify(crashState)}, JSON.stringify({
+        staging: path,
+        sweeperRoot: process.env.JIG_TEST_TMPDIR ?? "",
+      }));
+      process.kill(process.pid, "SIGKILL");
+    }
+    return rmSync(path, options);
+  },
+}));
+`,
+  );
+  const interrupted = Bun.spawnSync(
+    [
+      process.execPath,
+      "--preload",
+      killPreload,
+      "--eval",
+      `delete process.env.JIG_TEST_FIXTURE_REGISTRY;
+       delete process.env.JIG_TEST_FIXTURE_NODE;
+       const { scopeTestTmpdir, reapAbandonedTestTmpdirs } = await import(${JSON.stringify(TMPDIR_MODULE)});
+       const scope = scopeTestTmpdir({ fixtureStartup: true });
+       await reapAbandonedTestTmpdirs(scope);`,
+    ],
+    { env: f.env, timeout: 15_000 },
+  );
+  expectSpawnExitNot(interrupted, 0, "interrupted startup sweep");
+  const { staging, sweeperRoot } = JSON.parse(
+    readFileSync(crashState, "utf8"),
+  ) as { staging: string; sweeperRoot: string };
+  expect(existsSync(oldRoot)).toBe(false);
+  expect(existsSync(join(staging, oldRoot.split(/[/\\]/).at(-1) ?? ""))).toBe(
+    true,
+  );
+  expect(existsSync(sweeperRoot)).toBe(true);
+  // The detached root's old registration is already retired; only the killed sweeper's remains.
+  expect(inventory(f.store).map((scope) => scope.root)).toEqual([sweeperRoot]);
+  expect(readdirSync(`${f.store}.detached`)).toHaveLength(1);
+
+  expect(reapInSandbox(f)).toEqual([sweeperRoot]);
+  expect(existsSync(staging)).toBe(false);
+  expect(existsSync(sweeperRoot)).toBe(false);
+  expect(inventory(f.store)).toEqual([]);
+  expect(readdirSync(`${f.store}.detached`)).toEqual([]);
+}, 30_000);
+
+test("detached recovery runs even with no abandoned roots, and leaves a live sweeper's staging alone", async () => {
+  const f = sandbox();
+  const detachedDir = `${f.store}.detached`;
+  mkdirSync(detachedDir, { recursive: true });
+  const id = "11111111-2222-3333-4444-555555555555";
+  const staging = join(resolve(f.systemTmpdir), `jig-test-tmp-detached.${id}`);
+  mkdirSync(join(staging, "jig-test-tmp.detached-tree"), { recursive: true });
+  const recordFile = join(detachedDir, `${id}.json`);
+  const ready = join(f.base, "live-sweeper-ready");
+  const liveness = resolve(import.meta.dir, "../plugin/shared/liveness.ts");
+  const holder = Bun.spawn(
+    [
+      process.execPath,
+      "--eval",
+      `import { writeFileSync } from "node:fs";
+       import { encodeIdentity, ownIdentity } from ${JSON.stringify(liveness)};
+       writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify({
+         version: 1,
+         path: ${JSON.stringify(staging)},
+         owner: encodeIdentity(ownIdentity()),
+       }));
+       writeFileSync(${JSON.stringify(ready)}, "ok");
+       setInterval(() => {}, 1000);`,
+    ],
+    { env: f.env, stdout: "pipe", stderr: "pipe" },
+  );
+  try {
+    await waitFor(ready, "live detached holder");
+    expect(reapInSandbox(f)).toEqual([]);
+    expect(existsSync(staging)).toBe(true);
+    expect(existsSync(recordFile)).toBe(true);
+  } finally {
+    await kill(holder);
+  }
+  expect(reapInSandbox(f)).toEqual([]);
+  expect(existsSync(staging)).toBe(false);
+  expect(existsSync(recordFile)).toBe(false);
+}, 30_000);
 
 test("the preload removes the scope of a killed run at the next run's start", async () => {
   const f = sandbox();

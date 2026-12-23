@@ -12,6 +12,7 @@ import {
 import {
   readScratchOwner,
   SCRATCH_OWNER_FILE,
+  scratchOwnerMatches,
 } from "../../shared/scratch-owner.ts";
 import {
   type Failure,
@@ -123,12 +124,7 @@ function scopeOwnerMatchesRegistration(
   root: string,
 ): boolean {
   try {
-    const owner = readScratchOwner(root);
-    return (
-      owner.pid === scope.registeredBy.pid &&
-      owner.start !== null &&
-      owner.start === scope.registeredBy.start
-    );
+    return scratchOwnerMatches(readScratchOwner(root), scope.registeredBy);
   } catch (error) {
     swallow(
       error,

@@ -23,23 +23,29 @@
 //   JIG_TEST_TMPDIR_SYSTEM  the temp dir it would otherwise have used
 // A consumer that needs different names (for example so a host-side sweep can
 // reap by its own prefix) passes them in the options.
+import { randomUUID } from "node:crypto";
 import {
   type Dirent,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import {
   exclusiveGcLock,
   sharedFixtureGcLock,
 } from "../packages/harness/src/shared/gc-lock.ts";
 import {
   readScratchOwner,
+  type ScratchOwner,
   SCRATCH_OWNER_FILE,
+  scratchOwnerMatches,
   writeScratchOwner,
 } from "../packages/harness/src/shared/scratch-owner.ts";
 import {
@@ -51,9 +57,20 @@ import {
   withinFixtureRoot,
 } from "../packages/harness/src/shared/test-fixture-registry.ts";
 import { errnoCode, swallow } from "../plugin/shared/errors.ts";
-import { isAliveSync, ownIdentity } from "../plugin/shared/liveness.ts";
+import { isRecord } from "../plugin/shared/guards.ts";
+import {
+  decodeIdentity,
+  encodeIdentity,
+  isAliveSync,
+  judge,
+  ownIdentity,
+  type ProcessIdentity,
+} from "../plugin/shared/liveness.ts";
 import { log } from "../plugin/shared/log.ts";
-import { processTable } from "../plugin/shared/process-table.ts";
+import {
+  processTable,
+  type ProcessRow,
+} from "../plugin/shared/process-table.ts";
 import { currentMs } from "../plugin/shared/time.ts";
 import { trackFixtureScope } from "./test-fixture-tracking.ts";
 
@@ -259,21 +276,45 @@ export function scopeTestTmpdir(
 // Leave headroom within a concurrent creator's six-second admission retry.
 // All inventory and membership proofs share this deadline.
 const STARTUP_SWEEP_MS = 3000;
+const DETACHED_TMPDIR_PREFIX = "jig-test-tmp-detached.";
+const DETACHED_TMPDIR_NAME =
+  /^jig-test-tmp-detached\.[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const MAX_DETACHED_RECORD_BYTES = 4096;
 
-function ownerGone(root: string, deadline: number): boolean {
+interface DetachedStaging {
+  path: string;
+  recordFile: string;
+}
+
+interface DetachedRecord {
+  path: string;
+  owner: ProcessIdentity;
+}
+
+function readOwnerFile(root: string): ScratchOwner | null {
   try {
-    const owner = readScratchOwner(root);
-    if (owner.start === null) return false;
-    const verdict = isAliveSync(
-      { ...ownIdentity(), pid: owner.pid, start: owner.start },
-      undefined,
-      performance.now() + deadline - currentMs(),
-    );
-    return verdict.ok && verdict.value.state === "dead";
+    if (
+      !lstatSync(join(root, SCRATCH_OWNER_FILE), {
+        throwIfNoEntry: false,
+      })?.isFile()
+    )
+      return null;
+    return readScratchOwner(root);
   } catch (error) {
     swallow(error, "an unreadable test scratch owner keeps its scope");
-    return false;
+    return null;
   }
+}
+
+function ownerGone(root: string, deadline: number): boolean {
+  const owner = readOwnerFile(root);
+  if (!owner || owner.start === null) return false;
+  const verdict = isAliveSync(
+    { ...ownIdentity(), pid: owner.pid, start: owner.start },
+    undefined,
+    performance.now() + deadline - currentMs(),
+  );
+  return verdict.ok && verdict.value.state === "dead";
 }
 
 function abandonedRoots(systemTmpdir: string): string[] {
@@ -289,24 +330,225 @@ function abandonedRoots(systemTmpdir: string): string[] {
   return roots;
 }
 
+function detachedRoot(registryRoot: string): string {
+  return `${registryRoot}.detached`;
+}
+
+function isDetachedPath(path: unknown, systemTmpdir: string): path is string {
+  return (
+    typeof path === "string" &&
+    isAbsolute(path) &&
+    resolve(path) === path &&
+    dirname(path) === resolve(systemTmpdir) &&
+    DETACHED_TMPDIR_NAME.test(basename(path))
+  );
+}
+
+function parseDetachedRecord(
+  file: string,
+  systemTmpdir: string,
+): DetachedRecord | null {
+  try {
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.size > MAX_DETACHED_RECORD_BYTES) return null;
+    const value: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (!isRecord(value) || value.version !== 1) return null;
+    if (!isDetachedPath(value.path, systemTmpdir)) return null;
+    const owner = decodeIdentity(value.owner);
+    return owner?.start ? { path: value.path, owner } : null;
+  } catch (error) {
+    swallow(error, "an unreadable detached scratch record is kept");
+    return null;
+  }
+}
+
+function detachedRecordEntries(registryRoot: string): Dirent[] {
+  const dir = detachedRoot(registryRoot);
+  const stat = lstatSync(dir, { throwIfNoEntry: false });
+  if (!stat?.isDirectory()) return [];
+  return readdirSync(dir, { withFileTypes: true }).filter(
+    (entry) => entry.isFile() && entry.name.endsWith(".json"),
+  );
+}
+
+function hasDetachedRecords(
+  registryRoot: string,
+  systemTmpdir: string,
+): boolean {
+  try {
+    const dir = detachedRoot(registryRoot);
+    return detachedRecordEntries(registryRoot).some(
+      (entry) =>
+        parseDetachedRecord(join(dir, entry.name), systemTmpdir) !== null,
+    );
+  } catch (error) {
+    swallow(error, "cannot inspect detached scratch records");
+    return false;
+  }
+}
+
+function writeDetachedRecord(
+  recordFile: string,
+  path: string,
+  owner: ProcessIdentity,
+): void {
+  const temporary = `${recordFile}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(
+      temporary,
+      JSON.stringify({
+        version: 1,
+        path,
+        owner: encodeIdentity(owner),
+      }),
+      { flag: "wx", mode: 0o600 },
+    );
+    renameSync(temporary, recordFile);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+function removeDetachedRecord(recordFile: string): void {
+  try {
+    rmSync(recordFile, { force: true });
+  } catch (error) {
+    swallow(error, "cannot remove detached scratch record");
+  }
+}
+
+function removeDetachedStaging(path: string, recordFile: string): void {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat === undefined) {
+    removeDetachedRecord(recordFile);
+    return;
+  }
+  if (!stat.isDirectory()) {
+    log.warn("Refusing to remove non-directory detached scratch staging", {
+      path,
+      recordFile,
+    });
+    return;
+  }
+  if (
+    removeScratchTree(path) &&
+    lstatSync(path, { throwIfNoEntry: false }) === undefined
+  )
+    removeDetachedRecord(recordFile);
+}
+
+function createDetachedStaging(
+  systemTmpdir: string,
+  registryRoot: string,
+  owner: ProcessIdentity,
+  detached: DetachedStaging[],
+): string | null {
+  const dir = detachedRoot(registryRoot);
+  if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === false)
+    return null;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const id = randomUUID();
+  const path = join(resolve(systemTmpdir), `${DETACHED_TMPDIR_PREFIX}${id}`);
+  const recordFile = join(dir, `${id}.json`);
+  writeDetachedRecord(recordFile, path, owner);
+  try {
+    mkdirSync(path, { mode: 0o700 });
+  } catch (error) {
+    removeDetachedRecord(recordFile);
+    throw error;
+  }
+  detached.push({ path, recordFile });
+  return path;
+}
+
+async function recoverDetachedRecords(
+  systemTmpdir: string,
+  registryRoot: string,
+  owner: ProcessIdentity,
+  detached: DetachedStaging[],
+  deadline: number,
+  snapshot: typeof processTable,
+): Promise<void> {
+  const entries = detachedRecordEntries(registryRoot);
+  if (entries.length === 0) return;
+  const dir = detachedRoot(registryRoot);
+  const remaining = deadline - currentMs();
+  if (remaining <= 0) return;
+  const rows = await snapshot(remaining / 1000);
+  for (const entry of entries) {
+    if (currentMs() >= deadline) break;
+    const recordFile = join(dir, entry.name);
+    const record = parseDetachedRecord(recordFile, systemTmpdir);
+    if (!record) continue;
+    const alive = judge(record.owner, rows);
+    if (!alive.ok || alive.value.state !== "dead") continue;
+    writeDetachedRecord(recordFile, record.path, owner);
+    detached.push({ path: record.path, recordFile });
+  }
+}
+
+function ownerMatchesAndDead(
+  directory: string,
+  scopes: FixtureScope[],
+  rows: ProcessRow[] | null,
+): boolean {
+  const owner = readOwnerFile(directory);
+  if (!owner || owner.start === null) return false;
+  const absolute = resolve(directory);
+  const matching = scopes.filter(
+    (scope) =>
+      resolve(scope.root) === absolute &&
+      scratchOwnerMatches(owner, scope.registeredBy),
+  );
+  if (matching.length === 0) return false;
+  return matching.some((scope) => {
+    const alive = judge(scope.registeredBy, rows);
+    return alive.ok && alive.value.state === "dead";
+  });
+}
+
+function visitScopeDirectory(
+  root: string,
+  directory: string,
+  walk: { directories: string[]; rootOwner: boolean },
+  scopes: FixtureScope[],
+  rows: ProcessRow[] | null,
+  deadline: number,
+): boolean {
+  const entries = scopeEntries(directory);
+  if (entries === null) return false;
+  for (const entry of entries) {
+    if (currentMs() >= deadline) return false;
+    if (!visitScopeEntry(root, directory, entry, walk, scopes, rows))
+      return false;
+  }
+  return true;
+}
+
 /**
- * Every scratch owner record under `root`, a nested scope's included, must
- * prove dead: recursive removal deletes a nested scope's directory too, so a
- * live or unverifiable owner anywhere in the tree keeps the whole tree, and so
- * does a root whose own record is missing. The walk does not follow links, and
- * running out of time is no proof.
+ * Every scratch owner record under `root`, a nested scope's included, must be
+ * a regular file whose process is dead and matches a durable registration at
+ * that same path: recursive removal deletes nested directories too, so a live,
+ * malformed, unregistered or mismatched owner anywhere in the tree keeps the
+ * whole tree, and so does a root whose own record is missing. The walk does
+ * not follow links, and running out of time is no proof.
  */
-function ownersGone(root: string, deadline: number): boolean {
+async function ownersGone(
+  root: string,
+  scopes: FixtureScope[],
+  deadline: number,
+  snapshot: typeof processTable,
+): Promise<boolean> {
+  const remaining = deadline - currentMs();
+  if (remaining <= 0) return false;
+  const rows = await snapshot(remaining / 1000);
   const walk = { directories: [root], rootOwner: false };
   for (const directory of walk.directories) {
     if (currentMs() >= deadline) return false;
-    const entries = scopeEntries(directory);
-    if (entries === null) return false;
-    for (const entry of entries)
-      if (!visitScopeEntry(root, directory, entry, walk, deadline))
-        return false;
+    if (!visitScopeDirectory(root, directory, walk, scopes, rows, deadline))
+      return false;
   }
-  return walk.rootOwner;
+  return walk.rootOwner && currentMs() < deadline;
 }
 
 /** A directory's entries; `null` when it cannot be read, which keeps the tree. */
@@ -314,26 +556,27 @@ function scopeEntries(directory: string): Dirent[] | null {
   try {
     return readdirSync(directory, { withFileTypes: true });
   } catch (error) {
-    // A directory removed during the walk holds nothing left to protect.
-    if (errnoCode(error) === "ENOENT") return [];
     swallow(error, "an unreadable test scratch scope keeps its tree");
     return null;
   }
 }
 
-/** Queue a subdirectory or judge an owner record; false when that owner may live. */
+/** Queue a subdirectory or verify a regular owner record against its registration. */
 function visitScopeEntry(
   root: string,
   directory: string,
   entry: Dirent,
   walk: { directories: string[]; rootOwner: boolean },
-  deadline: number,
+  scopes: FixtureScope[],
+  rows: ProcessRow[] | null,
 ): boolean {
-  if (entry.isDirectory()) walk.directories.push(join(directory, entry.name));
-  else if (entry.name === SCRATCH_OWNER_FILE) {
-    if (!ownerGone(directory, deadline)) return false;
+  if (entry.name === SCRATCH_OWNER_FILE) {
+    if (!entry.isFile() || !ownerMatchesAndDead(directory, scopes, rows))
+      return false;
     if (directory === root) walk.rootOwner = true;
+    return true;
   }
+  if (entry.isDirectory()) walk.directories.push(join(directory, entry.name));
   return true;
 }
 
@@ -367,15 +610,17 @@ function retireDetachedScopes(
 async function detachAbandonedRoot(
   root: string,
   scopes: FixtureScope[],
-  staging: string,
+  ensureStaging: () => string | null,
   deadline: number,
   snapshot: typeof processTable,
 ): Promise<boolean> {
   try {
     if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory())
       return false;
-    if (!ownersGone(root, deadline)) return false;
+    if (!(await ownersGone(root, scopes, deadline, snapshot))) return false;
     if (!(await fixturesGone(scopes, deadline, snapshot))) return false;
+    const staging = ensureStaging();
+    if (!staging) return false;
     renameSync(root, join(staging, basename(root)));
     return true;
   } catch (error) {
@@ -385,17 +630,31 @@ async function detachAbandonedRoot(
 }
 
 /**
- * A candidate's tree and every registration inside it are one unit: the
- * recursive removal deletes an independently registered nested scope too, so
- * its membership and its owner records are proved alongside the root's own.
+ * Recover detached trees left by killed startup sweeps, then prove and detach
+ * each abandoned candidate alongside every registration inside its tree.
  */
 async function detachAbandonedRoots(
+  systemTmpdir: string,
   candidates: string[],
-  staging: string,
+  owner: ProcessIdentity,
+  detached: DetachedStaging[],
   retired: string[],
   registryRoot: string,
   deadline: number,
 ): Promise<string[]> {
+  // Scratch admission prevents new fixture launches and registrations
+  // throughout the batch, so one snapshot can judge its closed memberships.
+  let rows: ReturnType<typeof processTable> | undefined;
+  const snapshot = (timeout?: number) => (rows ??= processTable(timeout));
+  await recoverDetachedRecords(
+    systemTmpdir,
+    registryRoot,
+    owner,
+    detached,
+    deadline,
+    snapshot,
+  );
+  if (candidates.length === 0 || currentMs() >= deadline) return [];
   const inventory = fixtureScopeInventory(registryRoot, deadline);
   if (!inventory.ok) {
     log.debug("abandoned test scope sweep skipped: fixture inventory", {
@@ -403,10 +662,17 @@ async function detachAbandonedRoots(
     });
     return [];
   }
-  // Scratch admission prevents new fixture launches and registrations
-  // throughout the batch, so one snapshot can judge its closed memberships.
-  let rows: ReturnType<typeof processTable> | undefined;
-  const snapshot = (timeout?: number) => (rows ??= processTable(timeout));
+  let staging: string | null | undefined;
+  const ensureStaging = () => {
+    if (staging === undefined)
+      staging = createDetachedStaging(
+        systemTmpdir,
+        registryRoot,
+        owner,
+        detached,
+      );
+    return staging;
+  };
   const reaped: string[] = [];
   for (const root of candidates) {
     if (currentMs() >= deadline) break;
@@ -416,7 +682,13 @@ async function detachAbandonedRoots(
     );
     if (
       !enclosed.some((scope) => resolve(scope.root) === absolute) ||
-      !(await detachAbandonedRoot(root, enclosed, staging, deadline, snapshot))
+      !(await detachAbandonedRoot(
+        root,
+        enclosed,
+        ensureStaging,
+        deadline,
+        snapshot,
+      ))
     )
       continue;
     reaped.push(root);
@@ -426,27 +698,36 @@ async function detachAbandonedRoots(
 }
 
 /**
- * Detach abandoned roots into the new run's private scope. Recursive cleanup
- * follows after scratch admission is released. If this run is killed during
- * cleanup, its own scope still contains the detached roots.
+ * Detach abandoned roots into a recorded sibling staging directory outside the
+ * new run's scope, then recursively remove them after scratch admission is
+ * released. If this run is killed before removal finishes, its own scope stays
+ * clean and a later startup sweep recovers the detached staging directory from
+ * its durable record once this process has exited.
  */
 export async function reapAbandonedTestTmpdirs(
   scope: Pick<TestTmpdirScope, "root" | "systemTmpdir">,
   registryRoot = testFixtureRegistryRoot(),
 ): Promise<string[]> {
   const retired: string[] = [];
+  const detached: DetachedStaging[] = [];
   try {
+    const owner = ownIdentity();
+    if (!owner.start) return [];
     const candidates = abandonedRoots(scope.systemTmpdir);
-    if (candidates.length === 0) return [];
-    const staging = mkdtempSync(join(scope.root, "abandoned."));
-    retired.push(staging);
+    if (
+      candidates.length === 0 &&
+      !hasDetachedRecords(registryRoot, scope.systemTmpdir)
+    )
+      return [];
     const deadline = currentMs() + STARTUP_SWEEP_MS;
     return await exclusiveGcLock(
       "scratch",
       () =>
         detachAbandonedRoots(
+          scope.systemTmpdir,
           candidates,
-          staging,
+          owner,
+          detached,
           retired,
           registryRoot,
           deadline,
@@ -460,5 +741,7 @@ export async function reapAbandonedTestTmpdirs(
     return [];
   } finally {
     for (const path of retired) removeScratchTree(path);
+    for (const { path, recordFile } of detached)
+      removeDetachedStaging(path, recordFile);
   }
 }
