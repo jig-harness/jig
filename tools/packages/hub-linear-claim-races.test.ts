@@ -481,14 +481,8 @@ test("claim recovery preserves a matching state edit between its two writes", as
     slot.write({ phase: "granted", offer, grant, claim: record });
   after(world, "claim-state", () => {
     // A person moves the issue away and back before the assignment is sent.
-    Object.assign(world.issue, {
-      state: TODO,
-      updatedAt: "2026-12-20T10:00:01.100Z",
-    });
-    Object.assign(world.issue, {
-      state: PROGRESS,
-      updatedAt: "2026-12-20T10:00:01.200Z",
-    });
+    personEdit(world.issue, { state: TODO }, "2026-12-20T10:00:01.100Z");
+    personEdit(world.issue, { state: PROGRESS }, "2026-12-20T10:00:01.200Z");
   });
   await ports.linear?.claim(
     offer,
@@ -502,6 +496,31 @@ test("claim recovery preserves a matching state edit between its two writes", as
   expect(world.issue).toMatchObject({ state: PROGRESS, assignee: null });
   expect(world.linear.mutations.stateUpdates).toBe(1);
   expect(world.linear.mutations.assignUpdates).toBe(2);
+}, 40_000);
+
+test("claim recovery restores both writes after an unrelated edit between them", async () => {
+  await using world = await openClaimWorld();
+  const { ports } = world.host;
+  const { offer, grant } = await world.host.claimNewest();
+  const slot = ports.slots.open();
+  const record: ClaimRecord = {};
+  const save = () =>
+    slot.write({ phase: "granted", offer, grant, claim: record });
+  after(world, "claim-state", () => {
+    // A person edits another field (a label, the title) before the assignment.
+    personEdit(world.issue, {}, "2026-12-20T10:00:01.100Z");
+  });
+  await ports.linear?.claim(
+    offer,
+    grant,
+    new AbortController().signal,
+    record,
+    save,
+  );
+  expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
+  await restartClaimHost(world);
+  expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+  expect(logged(world, "claim-undone")).toBe(true);
 }, 40_000);
 
 /** Claim as a host that is killed when Linear has `mutation` (or would have

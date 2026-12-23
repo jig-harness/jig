@@ -278,6 +278,7 @@ function* claimRevisions(tries: readonly EffectTry[]) {
 export function writtenClaim(
   record: ClaimRecord,
   tries: readonly EffectTry[],
+  historyDecides = false,
 ): (ClaimRecord & { revision: number }) | "unconfirmed" | undefined {
   const receipts = { ...record.receipts };
   let observed = record.revision !== undefined;
@@ -285,7 +286,10 @@ export function writtenClaim(
     observed ||= record.claimed?.[field] !== record.before?.[field];
     if (receipt) receipts[field] = Math.max(receipts[field] ?? 0, revision);
   }
-  if (record.stateChangedSinceReceipt) delete receipts.stateId;
+  // Without the issue's history, any change between the writes may have been a
+  // person's to the state; with it, the history says whose it was.
+  if (record.stateChangedSinceReceipt && !historyDecides)
+    delete receipts.stateId;
   const { stateId: stateRevision, assigneeId: assigneeRevision } = receipts;
   if (stateRevision === undefined && assigneeRevision === undefined)
     return observed ? "unconfirmed" : undefined;
@@ -335,19 +339,24 @@ async function claimHistory(settings: PublisherSettings, workId: string) {
 
 /** The fields a claim wrote, and those that mutation answers settle alone. */
 function writtenFields(record: ClaimRecord, tries: readonly EffectTry[]) {
-  const written = writtenClaim(record, tries);
-  const confirmed = typeof written === "object" ? written : undefined;
   const unanswered = unansweredFields(record, tries);
+  const answered = (historyDecides: boolean) => {
+    const written = writtenClaim(record, tries, historyDecides);
+    return typeof written === "object" ? written : undefined;
+  };
+  const confirmed = answered(true);
   const fields = [
     ...new Set([
       ...(Object.keys(confirmed?.claimed ?? {}) as (keyof ClaimedFields)[]),
       ...unanswered,
     ]),
   ];
+  const open = unanswered.length > 0;
   return {
     fields,
     unanswered,
-    settled: unanswered.length === 0 ? confirmed : undefined,
+    settled: open ? undefined : answered(false),
+    traced: open ? undefined : confirmed,
   };
 }
 
@@ -378,7 +387,7 @@ export async function claimToUndo(
   record: ClaimRecord,
   tries: readonly EffectTry[],
 ): Promise<(ClaimRecord & { revision: number }) | { readonly reason: string }> {
-  const { fields, unanswered, settled } = writtenFields(record, tries);
+  const { fields, unanswered, settled, traced } = writtenFields(record, tries);
   if (!record.intents || fields.length === 0)
     return settled ?? { reason: NO_RECEIPT };
   const history = await claimHistory(settings, workId).catch(
@@ -394,8 +403,8 @@ export async function claimToUndo(
   if (mine.length === 0)
     return { reason: "Somebody else changed the issue since the claim" };
   // A field kept for somebody else has moved the issue past any receipt.
-  const whole = settled && mine.length === fields.length;
-  return narrowed(record, mine, whole ? settled.revision : history.updatedAtMs);
+  const whole = traced && mine.length === fields.length;
+  return narrowed(record, mine, whole ? traced.revision : history.updatedAtMs);
 }
 
 /** Journal steps that prove a launch has handed over no live worker. */
