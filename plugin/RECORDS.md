@@ -81,10 +81,16 @@ read claims no active pickup without evidence of its running session.
 A `holder` holds the registered `harness` name, its `session` id (or a
 process id prefixed by `pid:`), and a `workspace` digest. The harness and
 session fields can be `null` when unavailable. The envelope carries the
-host digest and observation time. An interactive claim with claim markers
-enabled adds the observation to its claim marker. With them disabled, a
-successful claim from a recognized harness appends a
+digest of the host that wrote the record and the time it was written. A
+holder imported through `--input` is caller-supplied evidence: it can come
+from another host or an earlier time than the envelope's writer and time.
+An interactive claim with claim markers enabled adds the observation to its
+claim marker. With them disabled, a successful claim from a recognized
+harness tries to append a
 [`tracker-pickup-holder` comment](protocol/comment-markers.md#the-kinds-that-carry-markers).
+That comment is best effort: a failed write is reported on standard error
+and the claim still succeeds, so a claim that exits 0 can have no holder
+record.
 These observations describe where the claim was made. Claim authority
 comes from the existing tracker state and claim rules.
 

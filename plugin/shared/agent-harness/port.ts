@@ -98,6 +98,10 @@ export interface RunningSession {
   session: string | null;
 }
 
+/**
+ * Discovery gives every reader one shared deadline: a reader that throws,
+ * rejects or answers late counts as not detected.
+ */
 export type RunningSessionReader = (
   env: HostEnvironment,
 ) =>

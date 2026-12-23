@@ -4,22 +4,19 @@ import type { AgentHarness, HostEnvironment } from "./port.ts";
 
 const NAME = "antigravity";
 
-/** The first command word can be a quoted executable path. */
-function antigravityProgram(args: string): "cli" | "ide" | null {
+/**
+ * The first command word can be a quoted executable path. Only the agy CLI
+ * is agent evidence: the IDE process also hosts plain terminals.
+ */
+function isAntigravityCli(args: string): boolean {
   const word = /^(?:"([^"]+)"|(\S+))/.exec(args);
   const command = word?.[1] ?? word?.[2] ?? "";
-  if (/(?:^|[/\\])agy(?:\.exe)?$/i.test(command)) return "cli";
-  if (
-    /(?:^|[/\\])antigravity(?:\.exe)?$/i.test(command) ||
-    command.includes("/Antigravity.app/Contents/MacOS/")
-  )
-    return "ide";
-  return null;
+  return /(?:^|[/\\])agy(?:\.exe)?$/i.test(command);
 }
 
 /** Antigravity CLI commands can inherit no session variables. Look for an agy ancestor. */
 async function runningSession(
-  env: HostEnvironment,
+  _env: HostEnvironment,
   snapshot = processTable,
   parent = process.ppid,
 ) {
@@ -27,13 +24,11 @@ async function runningSession(
   for (let pid = parent, depth = 0; pid > 1 && depth < 32; depth++) {
     const row = rows.get(pid);
     if (row === undefined) break;
-    const program = antigravityProgram(row.args);
-    if (program !== null)
-      return { session: program === "cli" ? `pid:${pid}` : null };
+    if (isAntigravityCli(row.args)) return { session: `pid:${pid}` };
     pid = row.ppid;
   }
-  // An IDE terminal can identify Antigravity without exposing the agent process.
-  return env.TERM_PROGRAM?.toLowerCase() === NAME ? { session: null } : null;
+  // A terminal variable alone names where the shell runs, not an agent session.
+  return null;
 }
 
 export const antigravitySessionReader = {

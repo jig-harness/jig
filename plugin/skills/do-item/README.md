@@ -422,11 +422,15 @@ A failed write is reported and never stops the pickup or the filing.
 
 An interactive claim from a recognized agent harness records its holder on
 the item. With claim markers enabled, the marker carries the holder. With
-them disabled, the claim posts a holder comment after it succeeds. Each
-pickup footprint also records the harness, the session or process id when
+them disabled, the claim tries to post a holder comment after it succeeds.
+That comment is best effort: a failed write is reported and the claim still
+succeeds, so a successful claim can leave no holder record. Each pickup
+footprint also records the harness, the session or process id when
 available, and the workspace digest. The record's writer and time identify
-the host by digest and say when the holder was observed. A missing session
-or process id is recorded as `null`.
+the host that wrote the record by digest and when it was written. A holder
+imported with `--input` is caller-supplied evidence and can describe another
+host or an earlier time. A missing session or process id is recorded as
+`null`.
 
 You can inspect an item's predicted paths with `bun --no-env-file --config="<plugin-root>/runtime/bunfig.toml" "<plugin-root>/runtime/standalone-harness.ts" skill do-item tracker footprint "<KEY>"`
 or append a prediction with `bun --no-env-file --config="<plugin-root>/runtime/bunfig.toml" "<plugin-root>/runtime/standalone-harness.ts" skill do-item tracker footprint "<KEY>" --input "<file>"`.

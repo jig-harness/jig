@@ -35,7 +35,7 @@ import {
 } from "../../../../../plugin/shared/drive/overlay.ts";
 import { defaultGitRunner } from "../../../../../plugin/shared/change-areas/resolve.ts";
 import { parseArgs } from "../../../../../plugin/shared/pickup/cli.ts";
-import { pickupHolder } from "../../shared/pickup/pickup-holder.ts";
+import { pickupObservation } from "../../shared/pickup/pickup-holder.ts";
 import type { PickupHolder } from "../../../../../plugin/shared/records/pickup-holder-shape.ts";
 import {
   boundedInput,
@@ -143,14 +143,15 @@ async function predictRequest(
       ? ("diff" as const)
       : { list: await deps.readPaths(request.pathsFile) };
   const root = deps.root();
-  const holder =
-    request.source === "pickup" ? await pickupHolder(root) : undefined;
+  const observed =
+    request.source === "pickup" ? await pickupObservation(root) : undefined;
+  const holder = observed?.holder;
   const prediction = deps.predict(
     { key: request.key, source: request.source, baseRef, paths },
     {
       git: defaultGitRunner,
       catalog: ownCatalog,
-      session: () => holder?.session ?? "unknown",
+      session: () => observed?.session ?? "unknown",
       root,
     },
   );

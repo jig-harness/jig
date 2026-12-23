@@ -59,10 +59,10 @@
  */
 import { randomUUID } from "node:crypto";
 import { type Clock, systemClock } from "../../../../../plugin/shared/clock.ts";
-import type { PickupHolder } from "../../../../../plugin/shared/records/pickup-holder-shape.ts";
 import { launchOf } from "../../../../../plugin/shared/launched-session.ts";
 import { markerOverride, type BlockerOverride } from "./blocker-override.ts";
 import { claimStillStands, type ClaimResult } from "./claim.ts";
+import type { PickupObservation } from "./pickup-holder.ts";
 import {
   type ClaimMarkerFacts,
   type ClaimOutcome,
@@ -490,7 +490,7 @@ export async function claimWithMarkerFor(
   root: string,
   key: string,
   override: BlockerOverride | null,
-  holder: PickupHolder | null,
+  observed: PickupObservation | null,
   body: () => Promise<ClaimResult>,
 ) {
   // The marker names who the item will be assigned to, before it is.
@@ -499,8 +499,8 @@ export async function claimWithMarkerFor(
     tracker,
     key,
     {
-      session: launchOf() ?? holder?.session ?? "unknown",
-      ...(holder === null ? {} : { holder }),
+      session: launchOf() ?? observed?.session ?? "unknown",
+      ...(observed === null ? {} : { holder: observed.holder }),
       branch: await claimBranch(root),
       claimant,
       ...markerOverride(override),

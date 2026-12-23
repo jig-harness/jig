@@ -25,6 +25,7 @@ import type {
   HarnessName,
   HostEnvironment,
   RunningSession,
+  RunningSessionReader,
 } from "./port.ts";
 
 export type {
@@ -43,12 +44,44 @@ export function harnesses(): readonly AgentHarness[] {
   return registered;
 }
 
-/** The harness and session that started this command, when identifiable. */
+/** How long discovery may take across every reader before it reports nothing. */
+export const RUNNING_SESSION_DEADLINE_MS = 3_000;
+
+/** A reader's answer by `ms`; a reader that throws, rejects or is late counts as not detected. */
+async function readBy(
+  read: () => ReturnType<RunningSessionReader>,
+  ms: number,
+): Promise<{ session: string | null } | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      Promise.resolve()
+        .then(read)
+        .catch(() => null),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The harness and session that started this command, when identifiable.
+ * Every reader shares one deadline, so discovery always settles.
+ */
 export async function runningSession(
   env: HostEnvironment = process.env,
+  deadlineMs = RUNNING_SESSION_DEADLINE_MS,
 ): Promise<RunningSession | null> {
+  const until = performance.now() + deadlineMs;
   for (const harness of [...registered, antigravitySessionReader]) {
-    const observed = await harness.runningSession?.(env);
+    const reader = harness.runningSession;
+    if (reader === undefined) continue;
+    const left = until - performance.now();
+    if (left <= 0) return null;
+    const observed = await readBy(() => reader(env), left);
     if (observed != null)
       return { harness: harness.name, session: observed.session };
   }

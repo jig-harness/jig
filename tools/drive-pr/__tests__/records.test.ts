@@ -267,6 +267,7 @@ describe("the registry", () => {
       "orca-guard-launch",
       "tracker-claim-marker",
       "tracker-footprint",
+      "tracker-pickup-holder",
     ]);
     for (const kind of enveloped) {
       expect(kind.key?.source.startsWith("^")).toBe(true);

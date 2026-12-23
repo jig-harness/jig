@@ -17,18 +17,38 @@ import { matches } from "../../../../../plugin/shared/shapes.ts";
 import { currentIso } from "../../../../../plugin/shared/time.ts";
 import type { Tracker } from "../../../../../plugin/shared/tracker/port.ts";
 
+/**
+ * What discovery saw: the holder evidence and the reader's session id as it
+ * answered. The holder narrows the id to its grammar; the claim marker's
+ * `session` and a footprint's `pickup` keep the id as the reader gave it.
+ */
+export interface PickupObservation {
+  holder: PickupHolder;
+  session: string | null;
+}
+
 /** Workspace paths stay on the host. The tracker carries a digest of the root. */
+export async function pickupObservation(
+  root: string,
+  env: Record<string, string | undefined> = process.env,
+): Promise<PickupObservation> {
+  const observed = await runningSession(env);
+  const session = observed?.session ?? null;
+  return {
+    holder: {
+      harness: observed?.harness ?? null,
+      session: matches(PICKUP_SESSION_SHAPE, session) ? session : null,
+      workspace: digest(root),
+    },
+    session,
+  };
+}
+
 export async function pickupHolder(
   root: string,
   env: Record<string, string | undefined> = process.env,
 ): Promise<PickupHolder> {
-  const observed = await runningSession(env);
-  const session = observed?.session;
-  return {
-    harness: observed?.harness ?? null,
-    session: matches(PICKUP_SESSION_SHAPE, session) ? session : null,
-    workspace: digest(root),
-  };
+  return (await pickupObservation(root, env)).holder;
 }
 
 const MARKER = "jig:pickup-holder";
@@ -51,18 +71,20 @@ export async function recordPickupHolder(
   key: string,
   holder: PickupHolder,
 ): Promise<void> {
-  const data = encodeMarker(
-    MARKER,
-    {
-      kind: KIND,
-      v: 1,
-      key,
-      at: currentIso(),
-      writer: localWriter("tracker"),
-    },
-    { holder },
-  );
+  // The claim has already landed: encoding (which refuses a key outside the
+  // envelope's pattern) and posting are both contained so its result stands.
   try {
+    const data = encodeMarker(
+      MARKER,
+      {
+        kind: KIND,
+        v: 1,
+        key,
+        at: currentIso(),
+        writer: localWriter("tracker"),
+      },
+      { holder },
+    );
     await tracker.postComment(key, `${data}\nInteractive pickup recorded.\n`);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
