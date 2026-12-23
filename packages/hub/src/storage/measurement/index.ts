@@ -30,6 +30,7 @@ import {
   readEndedWork,
   readHostMetrics,
 } from "./host-metrics.ts";
+import { withdrawUnlinked } from "./lineage.ts";
 import { reconcileCycleTimes } from "./cycle-upkeep.ts";
 import { wrote } from "./model.ts";
 import { publishNextDay, publishNextMonth } from "./publish.ts";
@@ -125,7 +126,12 @@ function upkeep(
 ) {
   const publishAndPurge = [publishNextDay, publishNextMonth, erasePurged];
   const scanCharges = chargeUpkeep();
-  const expire = [trimEvidence, expireTotals, reconcileCycleTimes];
+  const expire = [
+    withdrawUnlinked,
+    trimEvidence,
+    expireTotals,
+    reconcileCycleTimes,
+  ];
   return {
     /** The partitions that hold measurements. */
     measuredPartitions: (): string[] =>

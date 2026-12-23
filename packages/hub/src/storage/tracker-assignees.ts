@@ -12,7 +12,7 @@ import {
 } from "./connection.ts";
 import { observationEntity, observed } from "./source.ts";
 import { decidingRevision } from "./source-events.ts";
-import { trackerFacts } from "./source-facts.ts";
+import { trackerFactFamilies } from "./source-facts.ts";
 import { forgetFamily, mergeFamily } from "./source-projection.ts";
 import { type ItemRow, readRow, writeRow } from "./source-row.ts";
 
@@ -58,7 +58,7 @@ function settleId(tx: Queries, row: ItemRow) {
   const answer = kept && observed(kept.details);
   const id =
     answer &&
-    trackerFacts(answer as unknown as TrackerObservation, name).find(
+    trackerFactFamilies(answer as unknown as TrackerObservation, name).find(
       ({ family }) => family === "assigneeId",
     );
   if (id) mergeFamily(row, id, name);
