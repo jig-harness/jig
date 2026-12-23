@@ -151,6 +151,25 @@ export async function runReviewPassPhase(
   if (typeof pending === "number") return pending;
   if (hasCheckRunsUnreadableFinish(finish, passRes.timedOut))
     return await stopOnPassListing(context, finish, round);
+  // A push refused by a mailbox `hold-push` directive is not a failed pass:
+  // finish-round.ts reports it as PUSH_HELD, and the pass command propagates
+  // exit 17 or leaves that finish record behind. Wait for the hold to clear,
+  // the same bounded wait a mailbox pause gets, then re-run the round.
+  const pushHeld =
+    !passRes.timedOut &&
+    (disposition.kind === "push-held" || finish?.state === "PUSH_HELD");
+  if (pushHeld) {
+    const mailboxAfterPushHeld = await context.mailboxCheckpoint({
+      gate: "hold-push",
+    });
+    if (typeof mailboxAfterPushHeld === "number") return mailboxAfterPushHeld;
+    console.error(
+      mailboxAfterPushHeld === "resumed"
+        ? `pass's push on round ${round} was held by a mailbox hold-push directive; resumed — re-running the round`
+        : `pass's push on round ${round} was held by a mailbox hold-push directive; hold already cleared — re-running the round`,
+    );
+    return "continue";
+  }
   if (pending !== null) return pending;
   // A pass that completed has acted on what it was carried. Until one does (a
   // quota wall retried, say), every pass is told again. Whether it pushed what
@@ -193,7 +212,7 @@ export async function runReviewPassPhase(
     await reportPassLeftovers("What the pass left in the tree:");
     return disposition.exit;
   }
-  if (disposition.kind === "failed") {
+  if (disposition.kind === "failed" || passRes.timedOut) {
     return await handleFailedReviewPass(
       passRes,
       passDeadlineSec,
@@ -204,7 +223,10 @@ export async function runReviewPassPhase(
       preexistingSessions,
       prepared,
       preexistingSnapshot,
-      disposition,
+      {
+        kind: "failed",
+        exit: disposition.kind === "failed" ? disposition.exit : 1,
+      },
     );
   }
 
