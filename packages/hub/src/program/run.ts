@@ -17,7 +17,10 @@ import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { connectConnectors } from "./connectors.ts";
-import { viewerRepositories } from "./connectors-config.ts";
+import {
+  nativeViewerRepositories,
+  viewerRepositories,
+} from "./connectors-config.ts";
 import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
@@ -48,8 +51,7 @@ import {
   SOURCE_LOG_EVENTS,
   sourceDefect,
 } from "./source-log.ts";
-import { GITHUB_FORGE, mergeRepositories } from "./sources-config.ts";
-import { repoPartition } from "../storage/records.ts";
+import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
 import { answerActions } from "../viewer/answer-actions.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
@@ -194,10 +196,11 @@ async function serve(
   });
   const { sources, sourceSecrets } = config;
   const repositories = mergeRepositories(sources);
+  const nativeRepositories = nativeViewerRepositories(repositories);
   const workRepositories = viewerRepositories(config.connectors, repositories);
   const { repositoryOf } = createRecoveredWorkProjection({
     storage: authority,
-    repositories,
+    repositories: nativeRepositories,
     now: clock.wallMs,
   });
   const onDefect = (defect: IntakeDefect) => logger.log(sourceDefect(defect));
@@ -281,7 +284,7 @@ async function serve(
   const views = {
     hub: authority,
     viewers: identity.viewers,
-    repositories,
+    repositories: nativeRepositories,
     now: clock.wallMs,
   };
   const inTurn = takeTurns();
@@ -298,19 +301,20 @@ async function serve(
     ...workReadHandlers({
       ...views,
       repositories: workRepositories,
-      roundRepositories: repositories.map((repo) => ({
-        ...repo,
-        workPartition: repoPartition(GITHUB_FORGE, repo.repositoryId),
-      })),
+      roundRepositories: nativeRepositories,
       pickupLabels,
     }),
     ...rolloutStatusHandler({ ...views, rollout }),
     ...healthTotalsHandler(views),
     ...healthStallHandler({ ...views, worst: loopStalls.worst }),
     ...deliveredUsageHandler(views),
-    ...healthUseHandler(views),
+    ...healthUseHandler({ ...views, repositories }),
     ...workRoundsHandler(views),
-    ...prioritiesStatusHandler({ ...views, overview: priorities.overview }),
+    ...prioritiesStatusHandler({
+      ...views,
+      repositories,
+      overview: priorities.overview,
+    }),
     ...optionalPushHandlers({
       ...views,
       config: pushConfig,
@@ -498,7 +502,7 @@ async function serve(
       dashboardOrigin: server.dashboardOrigin,
       recoveryEpoch: anchor.recovery.recoveryEpoch,
       storage: authority,
-      repositories,
+      repositories: nativeRepositories,
       sources,
       clock,
       config: pushConfig,

@@ -122,7 +122,12 @@ function targetsOf(
       if (!pullId || !pull || prNumber === null) return [];
       const boundary = ofRepository(pull.partition);
       const [repositoryId] = boundary;
-      if (!repositoryId || sight.of(boundary) !== "visible") return [];
+      if (
+        !repositoryId ||
+        !sight.seesPartition(pull.partition) ||
+        sight.of(boundary) !== "visible"
+      )
+        return [];
       const behind = isPull ? own.map((opened) => opened.workId) : [pullId];
       return [
         [

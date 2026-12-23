@@ -365,6 +365,7 @@ export function createRecoveredWorkList({
           position,
           page: page(wanted.value, found, access),
           repositoryIds: visible(access),
+          scopedRepositories: scope(access),
         });
       },
       signal,

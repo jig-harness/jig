@@ -3,6 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { connectorGrants } from "../../identity/connector-grant.ts";
 import type { StoredEnrollment } from "../../storage/enrollment-records.ts";
 import {
+  nativeViewerRepositories,
   readConnectors,
   snapshotKeyOf,
   viewerRepositories,
@@ -165,6 +166,57 @@ describe("the connectors of a configuration", () => {
         repoId: "sample/gadgets",
         workPartition: 'repo:["forge","2"]',
         trackerWork: false,
+      },
+    ]);
+  });
+
+  test("omits native repositories whose case-insensitive grant names collide with each other", () => {
+    const nativeKnown = [
+      {
+        sourceInstanceId: "github.com",
+        repositoryId: "1",
+        name: "Sample/Widgets",
+        formerNames: [],
+      },
+      {
+        sourceInstanceId: "github.com",
+        repositoryId: "2",
+        name: "sample/widgets",
+        formerNames: [],
+      },
+      {
+        sourceInstanceId: "github.com",
+        repositoryId: "3",
+        name: "sample/other",
+        formerNames: [],
+      },
+    ];
+    const config = readConnectors({ repositories: [gadgets] }, nativeKnown);
+    const native = [
+      { repositoryId: "1", repoId: "sample/widgets" },
+      { repositoryId: "2", repoId: "sample/widgets" },
+      { repositoryId: "3", repoId: "sample/other" },
+    ];
+    expect(viewerRepositories(config, native)).toEqual([
+      {
+        repositoryId: "3",
+        repoId: "sample/other",
+        workPartition: 'repo:["github.com","3"]',
+        trackerWork: true,
+      },
+      {
+        repositoryId: "2",
+        repoId: "sample/gadgets",
+        workPartition: 'repo:["forge","2"]',
+        trackerWork: false,
+      },
+    ]);
+    expect(nativeViewerRepositories(native)).toEqual([
+      {
+        repositoryId: "3",
+        repoId: "sample/other",
+        workPartition: 'repo:["github.com","3"]',
+        trackerWork: true,
       },
     ]);
   });

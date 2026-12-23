@@ -118,7 +118,7 @@ export function workReadHandlers({
       await checkAuthority(hub, request.signal);
       context(request, access, "grant-changed");
       if (
-        hub.workLeftSince(read.position.serial, read.repositoryIds) ||
+        hub.workLeftSince(read.position.serial, read.scopedRepositories) ||
         hub.feedPurgeChanged(read.position, read.repositoryIds)
       )
         viewerValue(

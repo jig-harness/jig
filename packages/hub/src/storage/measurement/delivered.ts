@@ -330,6 +330,11 @@ export function readDeliveredUsage(
   const deliveries: Delivery[] = [];
   const left = { withheld: 0, "beyond-kept": 0, none: 0 };
   for (const merge of mergesSince(tx, nowMs - days * DAY_MS)) {
+    if (
+      merge.partition.startsWith("repo:") &&
+      !sight.seesPartition(merge.partition)
+    )
+      continue;
     const delivery = deliveryOf(tx, merge, joined);
     if (typeof delivery === "string") left[delivery] += 1;
     else deliveries.push(delivery);

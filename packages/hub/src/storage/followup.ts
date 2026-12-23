@@ -37,6 +37,7 @@ import { sourceItemOperations } from "./source-items.ts";
 import { eventBody } from "./source-events.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
+import type { WorkRepository } from "./work-repositories.ts";
 
 /** Follow-ups of one merge that the Hub offers by itself. A person may ask for
  * another one. */
@@ -211,12 +212,24 @@ interface MergeProof extends SourceItemRef {
   readonly taken: bigint;
 }
 
-function managedProofs(tx: Queries, repositoryIds: readonly string[]) {
+function managedProofs(tx: Queries, repositoryIds: readonly WorkRepository[]) {
+  const partitions = repositoryIds.flatMap((binding) =>
+    typeof binding === "string" ? [] : [binding.partition],
+  );
+  const ids = repositoryIds.flatMap((binding) =>
+    typeof binding === "string" ? [binding] : [],
+  );
+  const scopeFilter =
+    partitions.length && ids.length
+      ? sql`(p IN (SELECT value FROM json_each(${JSON.stringify(partitions)}))
+          OR json_extract(substr(p,6),'$[1]') IN (SELECT value FROM json_each(${JSON.stringify(ids)})))`
+      : partitions.length
+        ? sql`p IN (SELECT value FROM json_each(${JSON.stringify(partitions)}))`
+        : sql`json_extract(substr(p,6),'$[1]') IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
   const scopes = tx.all<{ p: string; forge: string; repo: string }>(sql`
     SELECT p,json_extract(substr(p,6),'$[0]') AS forge,
       json_extract(substr(p,6),'$[1]') AS repo FROM partition_head
-    WHERE p>='repo:' AND p<'repo;' AND json_extract(substr(p,6),'$[1]') IN
-      (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))
+    WHERE p>='repo:' AND p<'repo;' AND ${scopeFilter}
   `);
   return scopes.flatMap(({ p, forge, repo }) =>
     tx.all<MergeProof>(sql`
@@ -238,7 +251,7 @@ function managedProofs(tx: Queries, repositoryIds: readonly string[]) {
  * keeps a pull until it closes without a merge or completes its follow-up. */
 export function managedPullRoster(
   tx: Queries,
-  repositoryIds: readonly string[],
+  repositoryIds: readonly WorkRepository[],
   nowMs: number,
 ) {
   const members: string[] = [];

@@ -13,6 +13,7 @@ import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { decidedNow } from "./records.ts";
 import { APPROVAL_FAMILY } from "./source-facts.ts";
 import { readRow } from "./source-row.ts";
+import { type WorkRepository, within } from "./work-repositories.ts";
 import {
   matchesOpeningBase,
   openedPullEffect,
@@ -173,18 +174,13 @@ export const storedReadinessBody = sql`(SELECT body FROM event_record
 export const expiredReviewPermissions = (
   fromMs: number,
   toMs: number,
-  repositoryIds?: readonly string[],
+  repositoryIds?: readonly WorkRepository[],
 ) =>
   sql`SELECT i.p AS partition,i.item FROM partition_head AS h
     CROSS JOIN source_item AS i ON i.p=h.p AND i.closed_ms IS NULL
     CROSS JOIN json_each(${storedReadinessBody},'$.facts.reviewPermissionPoints') AS point
     WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_kind='pull'
-      AND ${
-        repositoryIds
-          ? sql`json_extract(substr(h.p,6),'$[1]') IN
-        (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))`
-          : sql`1`
-      }
+      AND ${repositoryIds ? within(repositoryIds) : sql`1`}
       AND i.readiness_expires>${fromMs}
       AND json_extract(point.value,'$.expiresAtMs')>${fromMs}
       AND json_extract(point.value,'$.expiresAtMs')<=${toMs}`;

@@ -209,6 +209,7 @@ export const boundaryOf = (key: string) => parseStoredJson(key) as Boundary;
 export interface BoundRepository {
   readonly repositoryId: string;
   readonly repoId: string;
+  readonly workPartition?: string;
 }
 
 export interface MeasurementReader {
@@ -224,6 +225,8 @@ export interface Sight {
   readonly covers: readonly string[];
   /** Whether a fact shows only these, only others, or some of both. */
   of(boundary: Boundary): "visible" | "hidden" | "mixed" | "unknown";
+  /** Whether a forge repository partition is bound and visible to this reader. */
+  seesPartition(partition: string): boolean;
 }
 
 const GRANTED = "repository:";
@@ -283,6 +286,17 @@ export function sightOf(
       if (shown === boundary.length) return "visible";
       return shown === 0 ? "hidden" : "mixed";
     },
+    seesPartition(partition) {
+      const [repositoryId] = ofRepository(partition);
+      return (
+        repositoryId !== undefined &&
+        seen.some(
+          (repo) =>
+            repo.repositoryId === repositoryId &&
+            (!repo.workPartition || repo.workPartition === partition),
+        )
+      );
+    },
   };
 }
 
@@ -293,6 +307,8 @@ export const maySee = (
   boundaries: BoundaryReader,
   fact: Evidence,
 ): boolean =>
+  (!fact.partition.startsWith("repo:") ||
+    sight.seesPartition(fact.partition)) &&
   sight.of(boundaries.of(fact)) === "visible" &&
   (fact.partition !== "work" ||
     sight.of(boundaries.ofInputs(fact.workId)) === "visible");

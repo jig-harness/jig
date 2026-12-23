@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
+import { createRecoveredFeed } from "../../packages/hub/src/adapters/viewer/recovered-feed.ts";
 import { createRecoveredWorkList } from "../../packages/hub/src/adapters/viewer/recovered-work-list.ts";
 import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
 import { viewerRepositories } from "../../packages/hub/src/program/connectors-config.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
+import { viewerSubject } from "../../packages/hub/src/storage/viewers.ts";
 import { withReviewRounds } from "../../packages/hub/src/viewer/work-rounds.ts";
 import { FRONT_SECRET, enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import {
@@ -358,4 +360,152 @@ test("connector-only github.com pull honors configured GitHub login in Mine filt
       ]),
     },
   });
+});
+
+test("native-only feed, projection and standalone rounds exclude foreign pulls sharing a repository ID", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const sourceInstanceId = "forge.example";
+  const foreign = `pull:${sourceInstanceId}:${WIDGETS.repositoryId}:7`;
+  expect(
+    await hub.hub.addPartition(
+      repoPartition(sourceInstanceId, WIDGETS.repositoryId),
+    ),
+  ).toMatchObject({ ok: true });
+  const now = scratch.clock.now;
+  await keepPull(hub, now(), undefined, {
+    facts: {
+      sourceInstanceId,
+      repo: "sample/other",
+      title: "Foreign colliding pull",
+      approvalEvidence: {
+        baseRef: "main",
+        forgeDecision: "changes-requested",
+        coverage: "unknown",
+        events: [],
+      },
+    },
+  });
+  const { signal } = new AbortController();
+  const viewer = await hub.viewers.auth.front(
+    {
+      instanceId: hub.pin.instanceId,
+      secret: FRONT_SECRET,
+      identity: "alice@example.com",
+    },
+    signal,
+    0,
+  );
+  assert(viewer?.session);
+  const access = viewer.session.access;
+  const native = [
+    {
+      ...WIDGETS,
+      workPartition: repoPartition(FORGE, WIDGETS.repositoryId),
+      trackerWork: true,
+    },
+  ];
+  const reader = {
+    subject: viewerSubject(access.principalId),
+    grantRevision: access.grantRevision,
+    repositories: native,
+  };
+  expect(hub.hub.workRounds(reader, foreign)).toMatchObject({
+    ok: false,
+    code: "outside-scope",
+  });
+  expect(hub.hub.workRounds(reader, PULL)).toMatchObject({
+    ok: true,
+    workId: PULL,
+  });
+  expect(hub.hub.rowRounds(reader, [foreign, PULL]).has(foreign)).toBe(false);
+  expect(hub.hub.rowRounds(reader, [foreign, PULL]).has(PULL)).toBe(true);
+
+  const projection = createRecoveredWorkProjection({
+    storage: hub.hub,
+    repositories: native,
+    now,
+  });
+  expect(projection.repositoryOf(foreign)).toBeUndefined();
+  expect(projection.repositoryOf(PULL)).toBe(WIDGETS.repoId);
+
+  const feed = createRecoveredFeed({
+    storage: hub.hub,
+    repositories: native,
+    cursorKey: new Uint8Array(32),
+    recoveryEpoch: 1,
+    now,
+  });
+  const snap = await feed.snapshotInSlices(
+    { views: ["work", "merge", "inbox"] },
+    access,
+    false,
+    signal,
+    async () => access,
+    false,
+  );
+  assert(snap.ok);
+  expect(snap.value.page.totalEstimate).toBe(2);
+  expect(snap.value.rows.map(({ workId }) => workId)).not.toContain(foreign);
+  expect(snap.value.rows.map(({ workId }) => workId)).toContain(PULL);
+  expect(snap.value.inbox.map(({ workId }) => workId)).not.toContain(foreign);
+
+  const activeSnap = await feed.snapshotInSlices(
+    { views: ["work", "merge", "inbox"] },
+    access,
+    false,
+    signal,
+    async () => access,
+    true,
+  );
+  assert(activeSnap.ok);
+  expect(activeSnap.value.rows.map(({ workId }) => workId)).not.toContain(
+    foreign,
+  );
+  expect(activeSnap.value.rows.map(({ workId }) => workId)).toContain(PULL);
+  expect(activeSnap.value.inbox.map(({ workId }) => workId)).not.toContain(
+    foreign,
+  );
+
+  // An update on the foreign pull must not appear in normal or activeWork changes.
+  scratch.advance(1_000);
+  await keepPull(hub, now(), undefined, {
+    facts: {
+      sourceInstanceId,
+      repo: "sample/other",
+      title: "Foreign colliding pull updated",
+      approvalEvidence: {
+        baseRef: "main",
+        forgeDecision: "changes-requested",
+        coverage: "unknown",
+        events: [],
+      },
+    },
+  });
+  assert(snap.value.cursor);
+  const delta = feed.changes({ cursor: snap.value.cursor }, access, false);
+  assert(delta.ok);
+  expect(delta.value.updates.map(({ workId }) => workId)).not.toContain(
+    foreign,
+  );
+  expect(delta.value.removals).not.toContain(foreign);
+
+  assert(activeSnap.value.cursor);
+  const preparedActive = await feed.prepareChanges(
+    { cursor: activeSnap.value.cursor },
+    { ...access, activeWork: true },
+    signal,
+  );
+  const activeDelta = feed.changes(
+    { cursor: activeSnap.value.cursor },
+    { ...access, activeWork: true },
+    false,
+    undefined,
+    preparedActive,
+  );
+  assert(activeDelta.ok);
+  expect(activeDelta.value.updates.map(({ workId }) => workId)).not.toContain(
+    foreign,
+  );
+  expect(activeDelta.value.removals).not.toContain(foreign);
 });

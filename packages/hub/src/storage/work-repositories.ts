@@ -1,6 +1,7 @@
 // Forge work belongs to a repository partition. Tracker work carries an
 // association to a native repository in the row itself.
 import { type SQL, sql } from "drizzle-orm/sql";
+import { sourceItemOf } from "./work-id.ts";
 
 interface PartitionedRepository {
   readonly repositoryId: string;
@@ -57,4 +58,19 @@ export function workRepositoryContains(
         (binding.partition === partition ||
           (binding.trackerWork && partition.startsWith("tracker:"))),
   );
+}
+
+export function workRepositoryMatches(
+  repositories: readonly WorkRepository[],
+  workId: string,
+  repositoryId: string,
+) {
+  const ref = sourceItemOf(workId);
+  return ref
+    ? workRepositoryContains(repositories, ref.partition, repositoryId)
+    : repositories.some((binding) =>
+        typeof binding === "string"
+          ? binding === repositoryId
+          : binding.repositoryId === repositoryId,
+      );
 }

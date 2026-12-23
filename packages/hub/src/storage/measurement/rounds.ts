@@ -744,7 +744,11 @@ export function readWorkRounds(
     return empty;
   }
   const repoBoundary = ofRepository(pullRef.partition);
-  if (sight.of(repoBoundary) !== "visible") return refuse("outside-scope");
+  if (
+    !sight.seesPartition(pullRef.partition) ||
+    sight.of(repoBoundary) !== "visible"
+  )
+    return refuse("outside-scope");
   const { spans: allSpans, keptFromMs } = buildSpans(tx, pullRef, nowMs);
   const totalRounds = allSpans.length;
   const truncated = totalRounds > MAX_WORK_ROUNDS;

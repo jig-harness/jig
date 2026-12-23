@@ -797,8 +797,8 @@ export function workItemOperations(
       return readQuery(() => readOpenedPullsIn(db, forge, repository));
     },
     dashboardGroups(
-      repositories: readonly string[],
-      linkedRepositories: readonly string[],
+      repositories: readonly WorkRepository[],
+      linkedRepositories: readonly WorkRepository[],
       scope: WorkGroupScope,
     ) {
       return readWorkGroups(

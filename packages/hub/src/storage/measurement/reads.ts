@@ -16,6 +16,7 @@ import {
   boundaryReader,
   maySee,
   type MeasurementReader,
+  ofRepository,
   type Sight,
   sightOf,
   TOTALS_CAPABILITIES,
@@ -253,11 +254,23 @@ export function readTotals(
   const keptFromMs = isDay ? dailyMs : monthlyMs;
   const kind = MEASURES[measure];
   const totals = partitionsOf(tx, kind)
-    .flatMap((partition) =>
-      isDay
-        ? ofDay(tx, partition, startMs, kind)
-        : ofMonth(tx, partition, startMs, nowMs, kind),
-    )
+    .flatMap((partition) => {
+      const hiddenRepo =
+        partition.startsWith("repo:") && !sight.seesPartition(partition)
+          ? ofRepository(partition)[0]
+          : undefined;
+      return (
+        isDay
+          ? ofDay(tx, partition, startMs, kind)
+          : ofMonth(tx, partition, startMs, nowMs, kind)
+      ).filter((total) => {
+        if (hiddenRepo === undefined) return true;
+        const boundary = boundaryOf(total.boundary);
+        return !(
+          boundary.length > 0 && boundary.every((id) => id === hiddenRepo)
+        );
+      });
+    })
     .filter((total) => total.measure === measure && saysSomething(sight, total))
     .map((total) => withPurges(tx, total, startMs));
   const shown = shownTo(sight, measure, totals);
@@ -282,6 +295,8 @@ export function readFirstMerge(
   if ("ok" in sight) return sight;
   const boundaries = boundaryReader(tx);
   const seen = partitionsOf(tx, "merge").flatMap((partition) => {
+    if (partition.startsWith("repo:") && !sight.seesPartition(partition))
+      return [];
     const own = boundaries.of({
       partition,
       binding: "",

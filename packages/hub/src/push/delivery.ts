@@ -12,7 +12,12 @@ import {
   observeLoopPass,
 } from "../adapters/loop-stalls.ts";
 import { visibleHosts } from "../adapters/viewer/recovered-directory.ts";
-import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
+import {
+  type BoundRepository,
+  repositoryNameOf,
+  repositoryScope,
+} from "../adapters/viewer/work-rows.ts";
+import type { WorkRepository } from "../storage/work-repositories.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
 import { FEED_DECISIONS } from "../storage/feed-changes.ts";
@@ -177,8 +182,8 @@ async function runBounded<T>(
 interface InspectionEnv {
   readonly storage: PushDeliveryStorage;
   readonly store: PushStore;
-  readonly repoNames: ReadonlyMap<string, string>;
-  readonly allRepositoryIds: readonly string[];
+  readonly repoNameOf: ReturnType<typeof repositoryNameOf>;
+  readonly allRepositories: readonly WorkRepository[];
   readonly ownerRepos: ReadonlyMap<string, readonly string[]>;
 }
 
@@ -189,17 +194,17 @@ function inspectOneWork(
   nowMs: number,
   sharedOpenings?: SharedPullOpenings,
 ): readonly PushCandidateEvent[] {
-  const { storage, store, repoNames, allRepositoryIds } = env;
+  const { storage, store, repoNameOf, allRepositories } = env;
   const work = storage.workItem(
     workId,
-    allRepositoryIds,
+    allRepositories,
     workId.startsWith("pull:") ? sharedOpenings : undefined,
   );
   if (!work) {
     if (workId.startsWith("pull:")) store.clearReadyPull(workId);
     return [];
   }
-  const repoId = repoNames.get(work.item.repositoryId ?? "");
+  const repoId = repoNameOf(work.item);
   if (!repoId) {
     if (workId.startsWith("pull:")) store.clearReadyPull(workId);
     return [];
@@ -248,8 +253,8 @@ function seedOpenPullBaselines(
   nowMs: number,
   openingsReader?: OpeningsReader,
 ): boolean {
-  const { storage, store, repoNames, allRepositoryIds } = env;
-  const pullIds = storage.openPullIds(allRepositoryIds);
+  const { storage, store, repoNameOf, allRepositories } = env;
+  const pullIds = storage.openPullIds(allRepositories);
   const openings = openingsReader?.for(pullIds);
   const readyEntries: {
     workId: string;
@@ -260,11 +265,11 @@ function seedOpenPullBaselines(
   for (const workId of pullIds) {
     const work = storage.workItem(
       workId,
-      allRepositoryIds,
+      allRepositories,
       openings?.get(workId),
     );
     if (!work) continue;
-    const repoId = repoNames.get(work.item.repositoryId ?? "");
+    const repoId = repoNameOf(work.item);
     if (!repoId) continue;
     const mergeWish = storage.mergeWishOf(workId);
     const inspected = inspectChangedWork({
@@ -406,11 +411,11 @@ function authorizeEvent(
   }
   const currentWork = env.storage.workItem(
     event.workId,
-    env.allRepositoryIds,
+    env.allRepositories,
     event.workId.startsWith("pull:") ? sharedOpenings : undefined,
   );
   const currentRepo = currentWork
-    ? env.repoNames.get(currentWork.item.repositoryId ?? "")
+    ? env.repoNameOf(currentWork.item)
     : undefined;
   return (
     currentRepo !== undefined &&
@@ -589,10 +594,8 @@ export function startPushDelivery(
   const env: InspectionEnv = {
     storage,
     store,
-    repoNames: new Map(
-      repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
-    ),
-    allRepositoryIds: repositories.map(({ repositoryId }) => repositoryId),
+    repoNameOf: repositoryNameOf(repositories),
+    allRepositories: repositoryScope(repositories),
     ownerRepos: ownerReposMap(options.sources),
   };
 

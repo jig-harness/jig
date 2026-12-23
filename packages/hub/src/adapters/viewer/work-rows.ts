@@ -329,11 +329,7 @@ export interface WorkRowOptions {
   readonly repositories: readonly BoundRepository[];
 }
 
-/** The rows of the repositories bound to this Hub. */
-export function workRows({ storage, repositories }: WorkRowOptions) {
-  const names = new Map(
-    repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
-  );
+export function repositoryNameOf(repositories: readonly BoundRepository[]) {
   const byPartition = new Map(
     repositories.flatMap((binding) =>
       binding.workPartition ? [[binding.workPartition, binding] as const] : [],
@@ -349,7 +345,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       .filter(({ trackerWork }) => trackerWork)
       .map(({ repositoryId, repoId }) => [repositoryId, repoId]),
   );
-  const nameOf = ({
+  return ({
     partition,
     repositoryId,
   }: Pick<SourceItemView, "partition" | "repositoryId">) => {
@@ -362,6 +358,28 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         : undefined) ?? byId.get(repositoryId)
     );
   };
+}
+
+export function repositoryScope(
+  repositories: readonly BoundRepository[],
+): WorkRepository[] {
+  return repositories.map(({ repositoryId, workPartition, trackerWork }) =>
+    workPartition
+      ? {
+          repositoryId,
+          partition: workPartition,
+          trackerWork: trackerWork ?? false,
+        }
+      : repositoryId,
+  );
+}
+
+/** The rows of the repositories bound to this Hub. */
+export function workRows({ storage, repositories }: WorkRowOptions) {
+  const names = new Map(
+    repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+  );
+  const nameOf = repositoryNameOf(repositories);
 
   const allowed = (access: ViewerAccess, among?: readonly string[]) =>
     repositories.filter(
@@ -375,16 +393,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     access?: ViewerAccess,
     among?: readonly string[],
   ): WorkRepository[] =>
-    (access ? allowed(access, among) : repositories).map(
-      ({ repositoryId, workPartition, trackerWork }) =>
-        workPartition
-          ? {
-              repositoryId,
-              partition: workPartition,
-              trackerWork: trackerWork ?? false,
-            }
-          : repositoryId,
-    );
+    repositoryScope(access ? allowed(access, among) : repositories);
 
   const canSeeFleet = ({ fleetScope, visibleHostIds }: ViewerAccess) =>
     fleetScope === undefined

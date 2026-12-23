@@ -53,15 +53,40 @@ const ambiguousWork = (number: number) =>
   `pull:${AMBIGUOUS.sourceInstanceId}:${AMBIGUOUS.repositoryId}:${number}`;
 
 function reader(feed: string, identity: string) {
-  return async (kind: "list" | "show" | "rounds", payload: object) => {
+  return async (
+    kind: "list" | "show" | "rounds",
+    payload: object,
+    extraHeaders: readonly [string, string][] = [],
+  ) => {
     const { status, bytes } = await sendRequest(new URL(feed), {
       path: `/feed/work/${kind}`,
       headers: [
         ["content-type", "application/json"],
         ["x-jig-front-secret", FRONT_SECRET],
         ["x-jig-viewer", identity],
+        ...extraHeaders,
       ],
       body: JSON.stringify(frame(`work.${kind}`, payload)),
+    });
+    return { status, message: JSON.parse(bytes.toString()) };
+  };
+}
+
+function feedReader(feed: string, identity: string) {
+  return async (
+    kind: "snapshot" | "changes",
+    payload: object,
+    extraHeaders: readonly [string, string][] = [],
+  ) => {
+    const { status, bytes } = await sendRequest(new URL(feed), {
+      path: `/feed/${kind}`,
+      headers: [
+        ["content-type", "application/json"],
+        ["x-jig-front-secret", FRONT_SECRET],
+        ["x-jig-viewer", identity],
+        ...extraHeaders,
+      ],
+      body: JSON.stringify(frame(`viewer.${kind}`, payload)),
     });
     return { status, message: JSON.parse(bytes.toString()) };
   };
@@ -296,6 +321,12 @@ test("installed work reads page through connector and native work within each vi
           status: 403,
           message: { payload: { code: "outside-scope" } },
         });
+        expect(
+          await alice("rounds", { workId: collidingWork(7) }),
+        ).toMatchObject({
+          status: 403,
+          message: { payload: { code: "outside-scope" } },
+        });
         await expectPages(alice, [
           NATIVE_WORK,
           connectorWork(7),
@@ -377,6 +408,68 @@ test("installed work reads page through connector and native work within each vi
             status: 404,
           },
         );
+        expect(
+          await carol("rounds", { workId: collidingWork(7) }),
+        ).toMatchObject({
+          status: 403,
+          message: { payload: { code: "outside-scope" } },
+        });
+        expect(await carol("rounds", { workId: NATIVE_WORK })).toMatchObject({
+          status: 200,
+          message: {
+            kind: "work.rounds",
+            payload: { workId: NATIVE_WORK },
+          },
+        });
+        const carolFeed = feedReader(feed, "carol@example.com");
+        let collidingRev = 2;
+        for (const extraHeaders of [
+          [] as readonly [string, string][],
+          [["x-jig-active-work", "1"]] as readonly [string, string][],
+        ]) {
+          const snap = await carolFeed(
+            "snapshot",
+            { views: ["work", "merge", "inbox"] },
+            extraHeaders,
+          );
+          expect(snap.status).toBe(200);
+          expect(
+            snap.message.payload.rows.map(
+              ({ workId }: { workId: string }) => workId,
+            ),
+          ).toEqual([NATIVE_WORK]);
+          expect(snap.message.payload.inbox).toEqual([]);
+          const cursor = snap.message.payload.cursor as string;
+          expect(
+            await connector.call("forge.observed", {
+              observations: [
+                {
+                  sourceInstanceId: COLLIDING.sourceInstanceId,
+                  repo: COLLIDING.name,
+                  prNumber: 7,
+                  sourceRevision: collidingRev++,
+                  observedAtMs: clock.now(),
+                  headSha: "a".repeat(40),
+                  baseSha: "b".repeat(40),
+                  mergeableState: "clean",
+                  unresolvedThreadCount: 0,
+                  title: `Add colliding sample 7 updated ${collidingRev}`,
+                },
+              ],
+            }),
+          ).toMatchObject({
+            kind: "intake.accepted",
+            payload: { acceptedCount: 1 },
+          });
+          const batch = await carolFeed(
+            "changes",
+            { cursor, waitMs: 0 },
+            extraHeaders,
+          );
+          expect(batch.status).toBe(200);
+          expect(batch.message.payload.updates).toEqual([]);
+          expect(batch.message.payload.removals).toEqual([]);
+        }
         await expectPages(carol, [NATIVE_WORK]);
       },
       { ...apis.start, overrides },
