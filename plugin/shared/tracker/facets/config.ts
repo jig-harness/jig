@@ -41,6 +41,7 @@ import {
   FACET_STORES,
   type StoreHold,
 } from "./facet-values.ts";
+import { LINEAR_PRIORITIES } from "./linear-priorities.ts";
 import {
   canonical,
   DEFAULT_TYPES,
@@ -604,7 +605,9 @@ function priorityFacet(inputs: FacetInputs): ResolvedFacet {
       inputs.adapter === "jira"
         ? { ...(inputs.jiraPriorities ?? {}) }
         : inputs.adapter === "linear"
-          ? Object.fromEntries(PRIORITY_NAMES.map((p, i) => [p, String(i + 1)]))
+          ? Object.fromEntries(
+              PRIORITY_NAMES.map((p) => [p, String(LINEAR_PRIORITIES[p])]),
+            )
           : {},
   });
 }
