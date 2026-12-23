@@ -621,11 +621,13 @@ describe("the claim marker as the claim's token", () => {
     const secondWrite = Promise.withResolvers<void>();
     let tick = Promise.withResolvers<void>();
     const clock: Clock = { now: () => now, sleep: () => tick.promise };
-    const claimIt = (write: Promise<void>) =>
-      claimWithMarker(host(), "#5", FACTS, () => write.then(claimed), clock);
+    // The later-listed host's clock runs 20 seconds behind the tracker's.
+    const behind: Clock = { ...clock, now: () => now - 20_000 };
+    const claimIt = (write: Promise<void>, at: Clock) =>
+      claimWithMarker(host(), "#5", FACTS, () => write.then(claimed), at);
     const claims = Promise.all([
-      claimIt(firstWrite.promise),
-      claimIt(secondWrite.promise),
+      claimIt(firstWrite.promise, clock),
+      claimIt(secondWrite.promise, behind),
     ]);
     firstWrite.resolve();
     // Flush both hosts' in-memory tracker calls before the next recovery read.

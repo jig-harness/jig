@@ -47,8 +47,10 @@
  * its attempt may have read itself the earliest and recorded `claimed` in a
  * comment this listing does not show yet. Two attempts whose markers carry
  * the same time can each wait on the other that way; the one listed later
- * breaks the tie half a recovery deadline after the shared marker time. It
- * stands down `unresolved`, which lets the earlier-listed one reclaim.
+ * breaks the tie half a recovery deadline after it posted its marker, by its
+ * own host's clock (the tracker's clock and a host's may differ, so the two
+ * are never compared). It stands down `unresolved`, which lets the
+ * earlier-listed one reclaim.
  * An attempt's first recorded outcome is the one that counts.
  *
  * "Earliest" is the tracker's own order of an item's comments
@@ -279,13 +281,16 @@ export async function claimWithMarker(
     }
   };
 
+  // When this host posted its marker, by its own clock: a tie breaks on
+  // time elapsed since then, never on the tracker's clock against this one.
+  const postedAt = clock.now();
   try {
     await tracker.postComment(
       key,
       claimMarkerBody({
         ...facts,
         attempt,
-        at: isoFromMs(clock.now()),
+        at: isoFromMs(postedAt),
       }),
     );
   } catch (error) {
@@ -398,7 +403,7 @@ export async function claimWithMarker(
       if (settled === "reclaimed") return reclaim(last, expired);
       if (
         settled === "yield" &&
-        clock.now() - ownAt >= RECOVERY_DEADLINE_MS / 2
+        clock.now() - postedAt >= RECOVERY_DEADLINE_MS / 2
       )
         return standDownUnresolved(
           `${key} was assigned and started, but a claim listed before this one, whose marker carries the same time or later, recorded no outcome; this one stands down so that one can hold it, and a person must check it if it does not`,
