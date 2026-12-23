@@ -38,6 +38,7 @@ import {
   EPIC_ACCEPTANCE_META_PAYLOAD_SHAPE,
   EPIC_ACCEPT_CLAIM_PAYLOAD_SHAPE,
   EPIC_ACCEPT_REQUEST_PAYLOAD_SHAPE,
+  PLAN_EPIC_MOVE_RECORD_SHAPE,
 } from "../../../plugin/shared/records/marker-shapes.ts";
 import { REFLECTION_EVENT_SHAPE } from "../../../plugin/shared/reflection/event-shapes.ts";
 import { FOOTPRINT_SHAPE } from "../../../plugin/shared/footprint.ts";
@@ -129,6 +130,12 @@ export const MARKER_SCHEMAS = {
       ),
     },
   ],
+  "plan-epic-move-record": [
+    {
+      name: "plan-epic-move-record",
+      shape: PLAN_EPIC_MOVE_RECORD_SHAPE,
+    },
+  ],
 } as const;
 
 /** These markers carry text or delimit prose, never a parsed JSON document. */
@@ -152,8 +159,6 @@ export const NON_JSON_MARKERS: Readonly<Record<string, string>> = {
   "epic-acceptance-verdict": "A verdict word on a marker line.",
   "epic-sweep": "A digest on an epic closure proposal marker.",
   "epic-waiver": "A marker on a person's epic closure decision.",
-  "plan-epic-move-record":
-    "A move marker whose fields the planner reads from the comment line.",
 };
 
 /** The media whose kinds the chapter covers. */

@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jig-harness.dev/protocol/comment-markers/v6/schemas/plan-epic-move-record.json",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 1
+        },
+        "issue": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "epic": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": ["epic"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "newEpic": {
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "type": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": ["title"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["newEpic"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "backlog": {
+                  "const": true
+                }
+              },
+              "required": ["backlog"],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": ["token", "issue", "digest", "to"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 1
+        },
+        "destination": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["token", "destination"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 1
+        },
+        "retracted": {
+          "const": true
+        }
+      },
+      "required": ["token", "retracted"],
+      "additionalProperties": false
+    }
+  ]
+}
