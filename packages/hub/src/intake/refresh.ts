@@ -20,6 +20,14 @@ import {
 import type { StoragePort } from "./storage-port.ts";
 import { parseTarget, targetNamespace } from "./targets.ts";
 
+/** The writes that keep what one read found, or why it found nothing. */
+type ReadWrites = StoragePort<
+  | "recordTrustedRead"
+  | "recordTrustedAbsence"
+  | "recordCoverageGap"
+  | "recordReadinessAttempt"
+>;
+
 export type RefreshStorage = StoragePort<
   | "captureSourceTarget"
   | "recordTrustedRead"
@@ -29,6 +37,9 @@ export type RefreshStorage = StoragePort<
   | "recordReadinessAttempt"
 > & {
   readonly recordRepoHoldLabels?: RecoveredHubStorage["recordRepoHoldLabels"];
+  /** Keep the writes that `build` asks for as one decision for each
+   * partition, each with its own outcome. */
+  readonly recordReadsTogether?: <T>(build: (writes: ReadWrites) => T) => T;
 } & DrainStorage;
 
 export interface RefreshOptions extends WorkNotice {
@@ -178,6 +189,11 @@ export function createSourceRefresher(
   const { storage, readers, nowMs } = options;
   const maxReads = options.maxReads ?? MAX_READS;
   const inFlight = new Map<string, Promise<RefreshResult>>();
+  /** The answers of one shared read wait for the disk once, not once each. */
+  const together = <T>(build: (writes: ReadWrites) => T): T =>
+    storage.recordReadsTogether
+      ? storage.recordReadsTogether(build)
+      : build(storage);
   /** Failed reads in a row of each pull. A restart starts them anew. */
   const failures = new Map<string, number>();
 
@@ -190,6 +206,7 @@ export function createSourceRefresher(
     named: number | null,
     sent: boolean,
     readinessRequestAtMs?: number | null | false,
+    writes: ReadWrites = storage,
   ): Promise<RefreshResult> {
     const { partition, target } = item;
     const observedAtMs = nowMs();
@@ -198,7 +215,7 @@ export function createSourceRefresher(
       ? (failures.get(key) ?? 0)
       : undefined;
     const holdUntilAtMs = holdFor(reason, named, observedAtMs, failed);
-    const decision = await storage.recordCoverageGap({
+    const decision = await writes.recordCoverageGap({
       partition,
       target,
       reason,
@@ -218,8 +235,9 @@ export function createSourceRefresher(
   async function settleAbsence(
     captured: CapturedTarget,
     readinessRequestAtMs?: number | null | false,
+    writes: ReadWrites = storage,
   ): Promise<RefreshResult | undefined> {
-    const decision = await storage.recordTrustedAbsence({
+    const decision = await writes.recordTrustedAbsence({
       captured,
       verifiedAtMs: nowMs(),
     });
@@ -253,9 +271,12 @@ export function createSourceRefresher(
       );
   }
 
+  /** `writes` takes the first write only. What follows from its outcome is
+   * decided alone. */
   async function settle(
     captured: CapturedTarget,
     answer: ReadOutcome<TargetAnswer>,
+    writes: ReadWrites = storage,
   ): Promise<RefreshResult | undefined> {
     const { readinessRequestAtMs } = answer;
     if (!answer.ok) {
@@ -269,17 +290,18 @@ export function createSourceRefresher(
           holdUntilAtMs,
           readSent(answer.failure),
           readinessRequestAtMs,
+          writes,
         ),
       );
     }
     if (answer.value.kind === "absent")
-      return await settleAbsence(captured, readinessRequestAtMs);
+      return await settleAbsence(captured, readinessRequestAtMs, writes);
     const {
       kind: _kind,
       repoHoldLabels: _repoHoldLabels,
       ...facts
     } = answer.value;
-    const decision = await storage.recordTrustedRead({
+    const decision = await writes.recordTrustedRead({
       ...facts,
       captured,
       ...(readinessRequestAtMs === undefined || readinessRequestAtMs === false
@@ -437,13 +459,14 @@ export function createSourceRefresher(
     captured: CapturedTarget,
     answer: ReadOutcome<TargetAnswer>,
     beganAtMs: number,
+    writes: ReadWrites = storage,
   ): Promise<RefreshResult | undefined> {
     if (answer.ok || !waitsForQuota(answer.failure.code))
-      return settle(captured, answer);
+      return settle(captured, answer, writes);
     // The poll takes this hold, but a delivery can still use the reserve.
     const { code: reason, holdUntilAtMs } = answer.failure;
     const atMs = nowMs();
-    const recorded = await storage.recordReadinessAttempt({
+    const recorded = await writes.recordReadinessAttempt({
       ...captured,
       atMs: beganAtMs,
       sent: readSent(answer.failure),
@@ -477,16 +500,31 @@ export function createSourceRefresher(
     });
     // When capture itself fails, no attempt reaches the shared read.
     void answers.catch(() => undefined);
+    // Each answer's first write goes into one decision for the whole batch.
+    // A target named twice shares the first one's attempt.
+    const keys = idle.map(keyOf);
+    const settled = Promise.all([captured, answers]).then(
+      ([known, { atMs, outcomes }]) =>
+        together((writes) =>
+          keys.map((key, index) => {
+            const capture = known[index];
+            const answer = outcomes[index];
+            return capture && answer && keys.indexOf(key) === index
+              ? settleBackground(capture, answer, atMs, writes)
+              : undefined;
+          }),
+        ),
+    );
+    void settled.catch(() => undefined);
     return Promise.all(
       idle.map((target, index) =>
         share(target, async (began) => {
           const known = (await captured)[index];
           if (!known) return OVERTAKEN;
           began(known);
-          const { atMs, outcomes } = await answers;
-          const answer = outcomes[index];
-          if (!answer) return OVERTAKEN;
-          const result = await settleBackground(known, answer, atMs);
+          const first = (await settled)[index];
+          if (!first) return OVERTAKEN;
+          const result = await first;
           if (signal?.aborted) return result ?? OVERTAKEN;
           if (!result)
             return readAndSettle(
@@ -521,17 +559,20 @@ export function createSourceRefresher(
     async recordSkippedReadiness(captures, reason) {
       if (!waitsForQuota(reason) && reason !== "breaker-open") return;
       const atMs = nowMs();
-      for (const captured of captures) {
-        const recorded = await storage.recordReadinessAttempt({
-          ...captured,
-          atMs,
-          sent: false,
-        });
-        if (!recorded.ok && recorded.code !== "stale-evidence")
+      const recorded = await Promise.all(
+        together((writes) =>
+          captures.map((captured) =>
+            writes.recordReadinessAttempt({ ...captured, atMs, sent: false }),
+          ),
+        ),
+      );
+      for (const [index, { partition }] of captures.entries()) {
+        const decision = recorded[index];
+        if (decision && !decision.ok && decision.code !== "stale-evidence")
           options.onDefect?.({
             stage: "refresh",
-            partition: captured.partition,
-            cause: recorded.code,
+            partition,
+            cause: decision.code,
           });
       }
     },
