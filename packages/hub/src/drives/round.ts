@@ -75,14 +75,15 @@ export interface RoundFacts {
 export type RoundWait =
   | "working"
   | "unsettled"
-  | "evidence"
-  | "checks"
-  | "reviewer"
+  | RepairReadWait
   | "reviewer-silent"
   | "comparison-refused"
   | "earlier-line"
   | "base-red"
   | "unrelated-check";
+
+export type RepairReadWait = "evidence" | "checks" | "reviewer";
+
 export type RoundDecision =
   /** Nothing asks for a round, or nobody may start one. */
   | { readonly kind: "none" }
@@ -92,6 +93,12 @@ export type RoundDecision =
       /** `refused-at-source` says that hosts keep finding the pull request held
        * or closed, which the Hub's own reads do not show. */
       readonly reason: "round-limit" | "no-progress" | "refused-at-source";
+    }
+  | {
+      readonly kind: "person";
+      readonly reason: "wait-expired";
+      readonly waitingFor: RepairReadWait;
+      readonly deadlineAtMs: number;
     }
   | { readonly kind: "round"; readonly round: DriveRound };
 
@@ -124,7 +131,7 @@ export function reviewEvidenceAt(
 function unfinished(
   head: NonNullable<ReturnType<typeof headChecks>>,
   isDraft: boolean,
-): RoundWait | undefined {
+): RepairReadWait | undefined {
   const { required, reviewers, missing, expectsReviewer } = head;
   if (reviewers.some(({ status }) => status === "pending")) return "reviewer";
   if (missing.length || required.some(({ status }) => status === "pending"))
@@ -132,6 +139,39 @@ function unfinished(
   return expectsReviewer && !reviewers.length && !isDraft
     ? "reviewer"
     : undefined;
+}
+
+/** A conflict can be repaired before checks exist. Otherwise wait for the
+ * head's evidence and checks even when no review point or failure is known yet. */
+export function roundReadiness(
+  readiness: PullReadinessFacts | undefined,
+  isDraft: boolean,
+) {
+  if (readiness?.policy && readiness.mergeable === "CONFLICTING")
+    return { kind: "conflict" } as const;
+  const head = readiness && headChecks(readiness);
+  if (!readiness?.points || !head || readiness.mergeable !== "MERGEABLE")
+    return { kind: "wait", reason: "evidence" } as const;
+  const reason = unfinished(
+    head,
+    isDraft && readiness.policy?.reviewerReviewsDrafts !== true,
+  );
+  return reason
+    ? ({ kind: "wait", reason } as const)
+    : ({ kind: "ready", head, points: readiness.points } as const);
+}
+
+/** A required review of this head is still missing, even if its check ended. */
+export function awaitsReviewWitness(
+  readiness: PullReadinessFacts | undefined,
+  isDraft: boolean,
+): boolean {
+  const policy = readiness?.policy;
+  return (
+    policy?.reviewWitness != null &&
+    readiness?.reviewedHead === false &&
+    (!isDraft || policy.reviewerReviewsDrafts === true)
+  );
 }
 
 /** The required checks that ended red. The reviewer's own check is answered
@@ -253,6 +293,22 @@ const openPoints = (
     .filter(({ id, revision }) => revision > (answered.get(id) ?? 0))
     .slice(0, MAX_POINTS);
 
+type ReadForRepair = Extract<
+  ReturnType<typeof roundReadiness>,
+  { kind: "ready" }
+>;
+
+/** What a complete read asks a round to address before repair limits apply. */
+export function outstandingRoundWork(
+  read: ReadForRepair,
+  answered: RoundFacts["answered"],
+) {
+  return {
+    points: openPoints(read.points, answered),
+    failed: failedChecks(read.head),
+  };
+}
+
 /** A review response may carry failed checks without deciding whether it
  * caused them. A repair at its limit still waits if every check is excluded. */
 function roundWithChecks(
@@ -285,18 +341,14 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   if (!isOpen || held) return NONE;
   const other = occupied(facts);
   if (other) return { kind: "wait", reason: other };
-  // The policy names the labels that hold a pull request.
-  if (!readiness?.policy) return { kind: "wait", reason: "evidence" };
-  // The forge runs no checks for a pull request that it cannot merge, so this
-  // comes first and waits for none.
-  if (readiness.mergeable === "CONFLICTING") return conflictRound(facts);
-  const head = headChecks(readiness);
-  if (!readiness.points || !head) return { kind: "wait", reason: "evidence" };
-  const points = openPoints(readiness.points, answered);
-  const failed = failedChecks(head);
-  if (!points.length && !failed.length) return NONE;
-  const reason = unfinished(head, facts.isDraft);
-  if (reason) return { kind: "wait", reason };
+  const read = roundReadiness(readiness, facts.isDraft);
+  if (read.kind === "wait") return read;
+  if (read.kind === "conflict") return conflictRound(facts);
+  const { points, failed } = outstandingRoundWork(read, answered);
+  if (!points.length && !failed.length)
+    return awaitsReviewWitness(readiness, facts.isDraft)
+      ? { kind: "wait", reason: "reviewer" }
+      : NONE;
   return roundWithChecks(facts, points, failed);
 }
 

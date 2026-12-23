@@ -8,9 +8,13 @@ import { writeBackup } from "../storage/backup.ts";
 import { contention, type Queries } from "../storage/connection.ts";
 import { sourceBindingReads } from "../storage/source-bindings.ts";
 import { measurePackage } from "./artifacts.ts";
-import { type Config, readConfig } from "./config.ts";
+import { type Config, type ProvisionConfig, readConfig } from "./config.ts";
 import { checked, diagnostic, primary, Refusal } from "./failure.ts";
 import { connectRecovery, connectRehearsal } from "./recovery.ts";
+import {
+  rebuildSqliteRecoveryLog,
+  RecoveryLogFault,
+} from "../recovery-log/sqlite.ts";
 import { verifyBindings } from "./restore-bindings.ts";
 import { unconfirmedOwners } from "./source-binding-commands.ts";
 import { configuredSubjects, mergeRepositories } from "./sources-config.ts";
@@ -148,12 +152,61 @@ async function restore(config: Config) {
   );
 }
 
-type RecoveryCommand = "backup" | "restore";
+/** Rebuild a lost log from its synchronous copy under a new recovery epoch. */
+async function rebuildLog(config: ProvisionConfig) {
+  const { recoveryLogPath, recoveryCopyPath } = config;
+  if (recoveryLogPath === undefined || recoveryCopyPath === undefined)
+    throw new Refusal(
+      "invalid-configuration",
+      undefined,
+      "rebuild-log needs recoveryLogPath and recoveryCopyPath",
+    );
+  let rebuilt: Awaited<ReturnType<typeof rebuildSqliteRecoveryLog>>;
+  try {
+    rebuilt = await rebuildSqliteRecoveryLog(
+      recoveryLogPath,
+      recoveryCopyPath,
+      config.storage.instance.instanceId,
+    );
+  } catch (error) {
+    if (error instanceof RecoveryLogFault) throw Refusal.log(error);
+    throw error;
+  }
+  if (!rebuilt.ok) throw new Refusal("recovery-unavailable", rebuilt);
+  console.log(
+    JSON.stringify({
+      rebuilt: {
+        coordinatorFenceToken: rebuilt.value.coordinatorFenceToken,
+        recoveryEpoch: rebuilt.value.recoveryEpoch,
+      },
+    }),
+  );
+}
+
+type RecoveryCommand = "backup" | "restore" | "rebuild-log";
 
 export function isRecoveryCommand(
   name: string | undefined,
 ): name is RecoveryCommand {
-  return name === "backup" || name === "restore";
+  return name === "backup" || name === "restore" || name === "rebuild-log";
+}
+
+async function executeRecoveryCommand(
+  command: RecoveryCommand,
+  file: string,
+  target: string | undefined,
+) {
+  if (command === "rebuild-log") {
+    await rebuildLog(
+      checked("invalid-configuration", () => readConfig(file, "provision")),
+    );
+    return;
+  }
+  const config = checked("invalid-configuration", () =>
+    readConfig(file, "start"),
+  );
+  if (command === "backup") await backup(config, target);
+  else await restore(config);
 }
 
 export async function runRecoveryCommand(
@@ -162,17 +215,14 @@ export async function runRecoveryCommand(
 ) {
   try {
     const [file, target] = args;
-    if (!file || args.length !== (command === "backup" ? 2 : 1))
+    const expectedArgs = command === "backup" ? 2 : 1;
+    if (!file || args.length !== expectedArgs)
       throw new Refusal(
         "invalid-configuration",
         undefined,
-        "expected backup <configuration> <file> or restore <configuration>",
+        "expected backup <configuration> <file>, restore <configuration> or rebuild-log <configuration>",
       );
-    const config = checked("invalid-configuration", () =>
-      readConfig(file, "start"),
-    );
-    if (command === "backup") await backup(config, target);
-    else await restore(config);
+    await executeRecoveryCommand(command, file, target);
   } catch (error) {
     console.error(diagnostic(error));
     process.exitCode = 1;
