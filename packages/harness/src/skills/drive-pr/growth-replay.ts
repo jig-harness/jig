@@ -26,10 +26,7 @@ import {
   runMain,
   writeCliStdout,
 } from "../../../../../plugin/shared/drive/cli.ts";
-import {
-  git,
-  gitIdentityEnv,
-} from "../../../../../plugin/shared/drive/proc.ts";
+import { gitCallTimeoutSeconds } from "../../../../../plugin/shared/drive/proc.ts";
 import { calendarDate, mergedPrs } from "./defect-escape.ts";
 import { readTimeline } from "./lib/pr-timeline.ts";
 import {
@@ -43,10 +40,15 @@ import {
   type GrowthSettings,
   growthBetween,
   growthSignal,
-  measureTree,
   readyBaselineHead,
+  type TreeStats,
 } from "./lib/status/growth.ts";
 import { growthSettings } from "./lib/status/growth-config.ts";
+import {
+  measureHead,
+  type MeasuredBase,
+  readMeasuredBase,
+} from "./lib/status/growth-measure.ts";
 import { initiatingBotReviews } from "./lib/metrics.ts";
 import {
   type PrSample,
@@ -83,7 +85,7 @@ export interface GrowthReplayDeps {
   ): Promise<Array<{ number: number; title: string; mergedAt: string }>>;
   samplePr(pr: number, asOf: string | undefined): Promise<PrSample>;
   timeline(pr: string): Promise<unknown[] | null>;
-  numstat(baseRefName: string, head: string): Promise<string | null>;
+  tree(baseRefName: string, head: string): Promise<TreeStats | null>;
   settings(): GrowthSettings | null;
   note(msg: string): void;
 }
@@ -138,13 +140,10 @@ async function measureSampleGrowth(
   ) {
     return null;
   }
-  const baseNumstat = await deps.numstat(sample.baseRefName, baseline.head);
-  const headNumstat = await deps.numstat(sample.baseRefName, sample.headRefOid);
-  if (baseNumstat === null || headNumstat === null) return null;
-  const figures = growthBetween(
-    measureTree(baseNumstat),
-    measureTree(headNumstat),
-  );
+  const baseTree = await deps.tree(sample.baseRefName, baseline.head);
+  const headTree = await deps.tree(sample.baseRefName, sample.headRefOid);
+  if (baseTree === null || headTree === null) return null;
+  const figures = growthBetween(baseTree, headTree);
   return growthSignal(figures, rounds, settings);
 }
 
@@ -235,6 +234,7 @@ export async function runGrowthReplay(
 
 function realDeps(): GrowthReplayDeps {
   let repo: Repo | null = null;
+  const bases = new Map<string, MeasuredBase | null>();
   return {
     nowMs: () => currentMs(),
     listMergedPrs: (since, untilInclusive, limit) =>
@@ -247,12 +247,20 @@ function realDeps(): GrowthReplayDeps {
       const read = await readTimeline(pr);
       return read.ok ? read.value : null;
     },
-    numstat: async (baseRefName, head) => {
+    tree: async (baseRefName, head) => {
       for (const base of [`origin/${baseRefName}`, baseRefName]) {
-        const res = await git(["diff", "--numstat", `${base}...${head}`], {
-          env: gitIdentityEnv(),
-        });
-        if (res.code === 0) return res.stdout;
+        let from = bases.get(base);
+        if (from === undefined) {
+          from = await readMeasuredBase(
+            process.cwd(),
+            base,
+            gitCallTimeoutSeconds,
+            (warning) => process.stderr.write(`growth-replay: ${warning}\n`),
+          );
+          bases.set(base, from);
+        }
+        const tree = from === null ? null : await measureHead(from, head);
+        if (tree !== null) return tree;
       }
       return null;
     },

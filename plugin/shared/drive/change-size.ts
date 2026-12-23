@@ -31,11 +31,6 @@ function builtInUncounted(): UncountedRule[] {
   return [AUDIT_RECORD];
 }
 
-/** Why the size budget leaves `path` out, or `undefined` when it counts it. */
-export function uncountedReason(path: string): string | undefined {
-  return ruleFor(path, builtInUncounted());
-}
-
 /** A file left out of the size, with its changed lines and why. */
 export interface Uncounted {
   path: string;
@@ -113,14 +108,67 @@ function recordFile(
     : { kept, uncounted: { path, lines: lines - kept, why } };
 }
 
+/** One file of a change: its counted lines, and what the rules leave out of it. */
+export interface MeasuredFile {
+  /** The path the counted lines are at: the new one, unless only the old one is authored. */
+  path: string;
+  kept: number;
+  uncounted?: Uncounted;
+}
+
+/** `git diff` arguments whose output `measureFilesZ` reads, renames detected whatever the user's git configuration. */
+export function numstatZArgs(range: string): string[] {
+  return ["diff", "--numstat", "-z", "--find-renames", range];
+}
+
+interface NumstatRecord {
+  added: string;
+  deleted: string;
+  from: string;
+  to: string;
+}
+
 /**
- * Changed lines (added plus deleted, binary files ignored) of `git diff
- * --numstat -z`, and every file the rules leave out of that total. NUL
- * separation handles renames (including brace notation and arrow text in
- * ordinary filenames) and special characters without quoting ambiguity:
+ * The records of `git diff --numstat -z`. NUL separation handles renames
+ * (including brace notation and arrow text in ordinary filenames) and special
+ * characters without quoting ambiguity:
  *   - normal record: `<added>\t<deleted>\t<path>\0`
  *   - rename record: `<added>\t<deleted>\t\0<old-path>\0<new-path>\0`
  */
+function* numstatRecords(numstatZ: string): Generator<NumstatRecord> {
+  const parts = numstatZ.split("\0").values();
+  for (const entry of parts) {
+    const match = /^([^\t]*)\t([^\t]*)\t(.*)$/s.exec(entry);
+    if (match === null) continue;
+    const [, added = "", deleted = "", path = ""] = match;
+    const from = path === "" ? (parts.next().value ?? "") : path;
+    const to = path === "" ? (parts.next().value ?? "") : path;
+    yield { added, deleted, from, to };
+  }
+}
+
+/**
+ * Every file of `git diff --numstat -z` with its changed lines (added plus
+ * deleted, binary files ignored) as the rules count them.
+ */
+export function measureFilesZ(
+  numstatZ: string,
+  rules: readonly UncountedRule[] = builtInUncounted(),
+): MeasuredFile[] {
+  return [...numstatRecords(numstatZ)].map(({ added, deleted, from, to }) => ({
+    path: ruleFor(to, rules) === undefined ? to : from,
+    ...recordFile(
+      from === to ? to : `${from} => ${to}`,
+      added,
+      deleted,
+      from,
+      to,
+      rules,
+    ),
+  }));
+}
+
+/** The changed lines `measureFilesZ` counts, and every file the rules leave out of that total. */
 export function measureChangeZ(
   numstatZ: string,
   rules: readonly UncountedRule[] = builtInUncounted(),
@@ -128,37 +176,11 @@ export function measureChangeZ(
   changedLines: number;
   uncounted: Uncounted[];
 } {
-  let changedLines = 0;
-  const uncounted: Uncounted[] = [];
-  const parts = numstatZ.split("\0");
-  let i = 0;
-  while (i < parts.length) {
-    const entry = parts[i++] ?? "";
-    if (entry === "") continue;
-    const firstTab = entry.indexOf("\t");
-    if (firstTab < 0) continue;
-    const secondTab = entry.indexOf("\t", firstTab + 1);
-    if (secondTab < 0) continue;
-    const added = entry.slice(0, firstTab);
-    const deleted = entry.slice(firstTab + 1, secondTab);
-    const pathField = entry.slice(secondTab + 1);
-    let from: string;
-    let to: string;
-    let display: string;
-    if (pathField === "") {
-      from = parts[i++] ?? "";
-      to = parts[i++] ?? "";
-      display = `${from} => ${to}`;
-    } else {
-      from = pathField;
-      to = pathField;
-      display = pathField;
-    }
-    const r = recordFile(display, added, deleted, from, to, rules);
-    changedLines += r.kept;
-    if (r.uncounted !== undefined) uncounted.push(r.uncounted);
-  }
-  return { changedLines, uncounted };
+  const files = measureFilesZ(numstatZ, rules);
+  return {
+    changedLines: files.reduce((sum, file) => sum + file.kept, 0),
+    uncounted: files.flatMap((file) => file.uncounted ?? []),
+  };
 }
 
 /**

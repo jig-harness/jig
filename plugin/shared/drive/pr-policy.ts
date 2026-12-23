@@ -285,15 +285,27 @@ export interface SizePolicy {
   sizeRanges: SizeRange[];
 }
 
-/** Validate only `pull_requests.size_budget` and `pull_requests.size_ranges`. */
-export function parseSizePolicy(overlay: Record<string, unknown>): SizePolicy {
+function sizeSection(
+  overlay: Record<string, unknown>,
+): Record<string, unknown> {
   const raw = overlay.pull_requests;
   if (raw !== undefined && raw !== null && !isRecord(raw))
     throw new JigError("pr-policy-invalid", "pull_requests must be a mapping");
-  const section = (raw ?? {}) as Record<string, unknown>;
+  return (raw ?? {}) as Record<string, unknown>;
+}
+
+/** Validate only `pull_requests.size_budget`, whatever the advisory ranges hold. */
+export function parseSizeBudget(
+  overlay: Record<string, unknown>,
+): number | null {
+  return positiveInt(sizeSection(overlay), "size_budget");
+}
+
+/** Validate only `pull_requests.size_budget` and `pull_requests.size_ranges`. */
+export function parseSizePolicy(overlay: Record<string, unknown>): SizePolicy {
   return {
-    sizeBudget: positiveInt(section, "size_budget"),
-    sizeRanges: parseSizeRanges(section.size_ranges),
+    sizeBudget: parseSizeBudget(overlay),
+    sizeRanges: parseSizeRanges(sizeSection(overlay).size_ranges),
   };
 }
 

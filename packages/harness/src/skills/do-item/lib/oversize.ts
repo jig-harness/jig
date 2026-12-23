@@ -10,12 +10,13 @@ import {
 } from "../../../../../../plugin/shared/drive/size-budget.ts";
 import {
   measureChangeZ,
+  numstatZArgs,
   readBaseSizeContext,
   type Uncounted,
   uncountedNote,
 } from "./change-size.ts";
 
-export interface OversizeInput {
+interface OversizeInput {
   changedLines: number;
   baseRef: string;
   uncounted: readonly Uncounted[];
@@ -24,7 +25,7 @@ export interface OversizeInput {
   acceptOversizeClass: string | null | undefined;
 }
 
-export type OversizeDecision =
+type OversizeDecision =
   | {
       ok: true;
       acceptedClass: OversizeReasonClass | null;
@@ -33,7 +34,7 @@ export type OversizeDecision =
   | { ok: false; lines: string[] };
 
 /** Decide an oversize change: refuse without an acceptance, or require a class from the closed list. */
-export function decideOversize(input: OversizeInput): OversizeDecision {
+function decideOversize(input: OversizeInput): OversizeDecision {
   const { changedLines, baseRef, uncounted, policy } = input;
   const over = policy.sizeBudget !== null && changedLines > policy.sizeBudget;
   if (!over) return { ok: true, acceptedClass: null, acceptedReason: null };
@@ -90,15 +91,7 @@ export async function checkBranchSize(input: {
   | { ok: false; lines: string[] }
 > {
   const numstat = await git(
-    [
-      "-C",
-      input.root,
-      "diff",
-      "--numstat",
-      "-z",
-      "--find-renames",
-      `${input.baseRef}...HEAD`,
-    ],
+    ["-C", input.root, ...numstatZArgs(`${input.baseRef}...HEAD`)],
     { stderr: "pipe" },
   );
   if (numstat.code !== 0)

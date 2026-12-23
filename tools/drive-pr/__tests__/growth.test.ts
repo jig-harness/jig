@@ -56,8 +56,8 @@ const SETTINGS: GrowthSettings = { rounds: 2, ratio: 0.5, floorLines: 100 };
 
 function tree(lines: Record<string, number>) {
   const numstat = Object.entries(lines)
-    .map(([path, n]) => `${n}\t0\t${path}`)
-    .join("\n");
+    .map(([path, n]) => `${n}\t0\t${path}\0`)
+    .join("");
   return measureTree(numstat);
 }
 
@@ -267,7 +267,9 @@ describe("growth — test lines apart, base merges and conflict repair add none"
   });
 
   it("reports the uncounted audit record apart, as the size budget does", () => {
-    const stats = measureTree("10\t0\ta.ts\n500\t0\t.config/jig-audit.yaml\n");
+    const stats = measureTree(
+      "10\t0\ta.ts\x00500\t0\t.config/jig-audit.yaml\0",
+    );
     expect(stats.other.reduce((n, f) => n + f.lines, 0)).toBe(10);
     expect(stats.uncounted).toEqual([
       {
@@ -275,6 +277,31 @@ describe("growth — test lines apart, base merges and conflict repair add none"
         lines: 500,
         why: "the audit record, rewritten by every audit",
       },
+    ]);
+  });
+
+  it("leaves out declared paths and counts a rename by its changed lines", () => {
+    const rules = [
+      { pattern: "gen/**", kind: "glob" as const, why: "declared generated" },
+    ];
+    const stats = measureTree(
+      [
+        "300\t20\tgen/api.ts",
+        "0\t0\t\0src/old.ts\0src/new.ts",
+        "7\t5\t\0src/moved.ts\0gen/moved.ts",
+        "4\t0\tsrc/a.test.ts",
+        "",
+      ].join("\0"),
+      rules,
+    );
+    expect(stats.other).toEqual([
+      { path: "src/new.ts", lines: 0 },
+      { path: "src/moved.ts", lines: 5 },
+    ]);
+    expect(stats.test).toEqual([{ path: "src/a.test.ts", lines: 4 }]);
+    expect(stats.uncounted.map((u) => [u.path, u.lines])).toEqual([
+      ["gen/api.ts", 320],
+      ["src/moved.ts => gen/moved.ts", 7],
     ]);
   });
 });
@@ -575,10 +602,12 @@ describe("growth replay command — window composition", () => {
                   created_at: "2026-01-01T00:15:00Z",
                 },
               ],
-        numstat: async (_base, head) =>
-          head === "a".repeat(40)
-            ? "100\t0\ta.ts\n"
-            : "100\t0\ta.ts\n150\t0\tb.ts\n",
+        tree: async (_base, head) =>
+          tree(
+            head === "a".repeat(40)
+              ? { "a.ts": 100 }
+              : { "a.ts": 100, "b.ts": 150 },
+          ),
         settings: () => SETTINGS,
         note: () => undefined,
       },
@@ -641,7 +670,7 @@ describe("growth replay command — window composition", () => {
           threads: [],
         }),
         timeline: async () => null,
-        numstat: async () => "100\t0\ta.ts\n",
+        tree: async () => tree({ "a.ts": 100 }),
         settings: () => SETTINGS,
         note: () => undefined,
       },

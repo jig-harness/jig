@@ -27,16 +27,21 @@ import {
   growthBetween,
   growthPayload,
   growthSignal,
-  measureTree,
   openingBaselineHead,
   readyBaselineHead,
   type SizeBudgetAck,
   sizeBudgetConvergenceBlock,
   sizeBudgetStatus,
   type SizeBudgetStatus,
+  totalLines,
   type TreeStats,
 } from "./growth.ts";
 import { growthSettings, sizeBudgetSetting } from "./growth-config.ts";
+import {
+  measureHead,
+  type MeasuredBase,
+  readMeasuredBase,
+} from "./growth-measure.ts";
 
 const COMMIT_LOG_CAP = 200;
 
@@ -91,13 +96,6 @@ function parseCommitLog(stdout: string): GrowthCommit[] {
   });
 }
 
-function totalLines(tree: TreeStats): number {
-  return (
-    tree.other.reduce((sum, f) => sum + f.lines, 0) +
-    tree.test.reduce((sum, f) => sum + f.lines, 0)
-  );
-}
-
 function callTimeoutSec(
   configuredSec: number,
   helperTimeoutSec: number,
@@ -112,22 +110,6 @@ function callTimeoutSec(
     }
   }
   return Math.max(1, limit);
-}
-
-async function numstat(
-  root: string,
-  base: string,
-  head: string,
-  env: Record<string, string | undefined>,
-  timeoutSec: number,
-): Promise<TreeStats | null> {
-  if (timeoutSec <= 0) return null;
-  const res = await git(["diff", "--numstat", `${base}...${head}`], {
-    cwd: root,
-    env,
-    timeoutSec,
-  });
-  return res.code === 0 ? measureTree(res.stdout) : null;
 }
 
 async function readCommitHistory(
@@ -202,8 +184,7 @@ async function hasLocalCommit(
 
 async function measureBudgetStatus(params: {
   budget: number;
-  root: string;
-  base: string;
+  from: MeasuredBase;
   head: string;
   headTree: TreeStats;
   createdAt: string | null;
@@ -212,8 +193,6 @@ async function measureBudgetStatus(params: {
   commitsTruncated: boolean;
   cachedBaseline?: { head: string; tree: TreeStats } | null;
   ack: SizeBudgetAck | null;
-  env: Record<string, string | undefined>;
-  gitTimeout: () => number;
 }): Promise<SizeBudgetStatus> {
   const openingHead = openingBaselineHead({
     createdAt: params.createdAt,
@@ -226,13 +205,7 @@ async function measureBudgetStatus(params: {
     if (params.cachedBaseline?.head === openingHead) {
       openingLines = totalLines(params.cachedBaseline.tree);
     } else {
-      const openingTree = await numstat(
-        params.root,
-        params.base,
-        openingHead,
-        params.env,
-        params.gitTimeout(),
-      );
+      const openingTree = await measureHead(params.from, openingHead);
       openingLines = openingTree === null ? null : totalLines(openingTree);
     }
   }
@@ -257,16 +230,13 @@ function hasReadyEvent(events: readonly unknown[] | null): boolean {
 
 async function computeReadyGrowth(params: {
   input: GrowthStatusInput;
-  root: string;
-  base: string;
+  from: MeasuredBase;
   headTree: TreeStats;
   createdAt: string | null;
   events: readonly unknown[] | null;
   commits: readonly GrowthCommit[];
   commitsTruncated: boolean;
   rounds: { rounds: number; readyMarkedRound: number } | null;
-  env: Record<string, string | undefined>;
-  gitTimeout: () => number;
 }): Promise<{
   growth: Record<string, unknown> | null;
   due: boolean | null;
@@ -282,13 +252,7 @@ async function computeReadyGrowth(params: {
   if (baseline.head === null) {
     return { growth: null, due: null, cachedBaseline: null };
   }
-  const baselineTree = await numstat(
-    params.root,
-    params.base,
-    baseline.head,
-    params.env,
-    params.gitTimeout(),
-  );
+  const baselineTree = await measureHead(params.from, baseline.head);
   if (baselineTree === null) {
     return { growth: null, due: null, cachedBaseline: null };
   }
@@ -375,7 +339,13 @@ async function readGrowthStatus(
 
   if (!(await hasLocalCommit(root, input.head, env, gitTimeout())))
     return EMPTY;
-  const headTree = await numstat(root, base, input.head, env, gitTimeout());
+  const from = await readMeasuredBase(root, base, gitTimeout, (warning) =>
+    process.stderr.write(
+      `drive-status: size exclusions on #${input.pr}: ${warning}\n`,
+    ),
+  );
+  if (from === null) return EMPTY;
+  const headTree = await measureHead(from, input.head);
   if (headTree === null) return EMPTY;
 
   const gathered = await resolveGrowthInputs(
@@ -388,16 +358,13 @@ async function readGrowthStatus(
   );
   const ready = await computeReadyGrowth({
     input,
-    root,
-    base,
+    from,
     headTree,
     createdAt: gathered.createdAt,
     events: gathered.events,
     commits: gathered.commits,
     commitsTruncated: gathered.commitsTruncated,
     rounds: gathered.state,
-    env,
-    gitTimeout,
   });
   if (!gathered.budgetRead.ok) {
     return {
@@ -413,8 +380,7 @@ async function readGrowthStatus(
       ? null
       : await measureBudgetStatus({
           budget,
-          root,
-          base,
+          from,
           head: input.head,
           headTree,
           createdAt: gathered.createdAt,
@@ -425,8 +391,6 @@ async function readGrowthStatus(
           ack: gathered.state
             ? latestSizeBudgetAck(gathered.state.resolvedParks)
             : null,
-          env,
-          gitTimeout,
         });
   return { growth: ready.growth, due: ready.due, sizeBudget, note: null };
 }

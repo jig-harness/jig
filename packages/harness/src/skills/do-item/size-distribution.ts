@@ -134,6 +134,53 @@ function parseDateBound(
   }
 }
 
+/** Why the window flags cannot be used together or read, or `null`. */
+function windowProblem(
+  values: ReadonlyMap<string, string>,
+  all: boolean,
+): string | null {
+  const hasDays = values.has("days");
+  const hasSince = values.has("since");
+  if (all && (hasDays || hasSince || values.has("until")))
+    return `${USAGE}\n--all cannot be combined with --days, --since or --until`;
+  if (hasDays && hasSince)
+    return `${USAGE}\n--days cannot be combined with --since`;
+  const sinceMs = parseDateBound("since", values.get("since"));
+  if (typeof sinceMs === "string") return sinceMs;
+  const untilMs = parseDateBound("until", values.get("until"));
+  if (typeof untilMs === "string") return untilMs;
+  return sinceMs !== null && untilMs !== null && sinceMs > untilMs
+    ? `${USAGE}\n--since must not be after --until`
+    : null;
+}
+
+const COUNT_FLAGS = [
+  "days",
+  "limit",
+  "max-lookups",
+  "timeout",
+  "budget",
+] as const;
+
+/** Every whole-number flag, `null` where absent, or the first one's usage error. */
+function parseCounts(
+  values: ReadonlyMap<string, string>,
+): Record<(typeof COUNT_FLAGS)[number], number | null> | string {
+  const counts: Record<(typeof COUNT_FLAGS)[number], number | null> = {
+    days: null,
+    limit: null,
+    "max-lookups": null,
+    timeout: null,
+    budget: null,
+  };
+  for (const name of COUNT_FLAGS) {
+    const count = parseSafeInt(values, name, 1);
+    if (typeof count === "string") return count;
+    counts[name] = count;
+  }
+  return counts;
+}
+
 function parse(argv: string[]): Options | string {
   const parsed = parseArgs(argv, {
     flags: ["json", "all", "no-enrich"],
@@ -153,42 +200,23 @@ function parse(argv: string[]): Options | string {
   if (!parsed.ok) return parsed.message;
   const values = parsed.args.values;
   const all = parsed.args.flags.has("all");
-  const hasDays = values.has("days");
-  const hasSince = values.has("since");
-  const hasUntil = values.has("until");
-  if (all && (hasDays || hasSince || hasUntil))
-    return `${USAGE}\n--all cannot be combined with --days, --since or --until`;
-  if (hasDays && hasSince)
-    return `${USAGE}\n--days cannot be combined with --since`;
-  const sinceMs = parseDateBound("since", values.get("since"));
-  if (typeof sinceMs === "string") return sinceMs;
-  const untilMs = parseDateBound("until", values.get("until"));
-  if (typeof untilMs === "string") return untilMs;
-  if (sinceMs !== null && untilMs !== null && sinceMs > untilMs)
-    return `${USAGE}\n--since must not be after --until`;
-  const days = parseSafeInt(values, "days", 1);
-  if (typeof days === "string") return days;
-  const explicitLimit = parseSafeInt(values, "limit", 1);
-  if (typeof explicitLimit === "string") return explicitLimit;
-  const maxLookups = parseSafeInt(values, "max-lookups", 1);
-  if (typeof maxLookups === "string") return maxLookups;
-  const timeoutSec = parseSafeInt(values, "timeout", 1);
-  if (typeof timeoutSec === "string") return timeoutSec;
-  const budget = parseSafeInt(values, "budget", 1);
-  if (typeof budget === "string") return budget;
-  const limit = explicitLimit ?? (all ? null : DEFAULT_LIMIT);
+  const problem = windowProblem(values, all);
+  if (problem !== null) return problem;
+  const counts = parseCounts(values);
+  if (typeof counts === "string") return counts;
+  const limit = counts.limit ?? (all ? null : DEFAULT_LIMIT);
   return {
     json: parsed.args.flags.has("json"),
     all,
     enrich: !parsed.args.flags.has("no-enrich"),
     ref: values.get("ref")?.trim() || null,
-    days: days ?? DEFAULT_DAYS,
+    days: counts.days ?? DEFAULT_DAYS,
     since: values.get("since")?.trim() ?? null,
     until: values.get("until")?.trim() ?? null,
     limit,
-    maxLookups: maxLookups ?? limit ?? DEFAULT_LIMIT,
-    timeoutSec: timeoutSec ?? DEFAULT_TIMEOUT_SEC,
-    budget,
+    maxLookups: counts["max-lookups"] ?? limit ?? DEFAULT_LIMIT,
+    timeoutSec: counts.timeout ?? DEFAULT_TIMEOUT_SEC,
+    budget: counts.budget,
   };
 }
 
@@ -256,25 +284,31 @@ interface CommitHistory {
   truncated: boolean;
 }
 
+/** The `git log` date bounds of the chosen window. */
+function windowArgs(opts: Options): string[] {
+  const args: string[] = [];
+  if (!opts.all) args.push(`--since=${opts.since ?? `${opts.days} days ago`}`);
+  if (opts.until !== null) args.push(`--until=${opts.until}`);
+  return args;
+}
+
 async function mergedCommits(
   root: string,
   sha: string,
   opts: Options,
 ): Promise<CommitHistory> {
-  const args = [
-    "-C",
-    root,
-    "log",
-    "--first-parent",
-    "--format=%H%x1f%cI%x1f%s%x1f%b%x1e",
-  ];
-  if (!opts.all) {
-    if (opts.since !== null) args.push(`--since=${opts.since}`);
-    else args.push(`--since=${opts.days} days ago`);
-  }
-  if (opts.until !== null) args.push(`--until=${opts.until}`);
-  args.push(sha);
-  const r = await git(args, { stderr: "pipe" });
+  const r = await git(
+    [
+      "-C",
+      root,
+      "log",
+      "--first-parent",
+      "--format=%H%x1f%cI%x1f%s%x1f%b%x1e",
+      ...windowArgs(opts),
+      sha,
+    ],
+    { stderr: "pipe" },
+  );
   if (r.code !== 0 || r.timedOut || r.spawnFailed)
     throw new JigError(
       "size-distribution-failed",
@@ -423,6 +457,37 @@ async function resolveWorkType(issue: Issue): Promise<string | null> {
   }
 }
 
+/** Read one issue into `result`; `false` when the tracker cannot be read any further. */
+async function enrichOne(
+  tracker: Tracker,
+  key: string,
+  signal: AbortSignal,
+  result: EnrichResult,
+): Promise<boolean> {
+  let issue: Issue | null;
+  try {
+    issue = await tracker.getIssue(key, signal);
+  } catch (error) {
+    result.failed += 1;
+    const ended = isUnavailable(error) || signal.aborted;
+    result.warnings.push(
+      ended
+        ? `tracker transport unavailable while reading ${key} (${errorText(error)}); remaining issues left as unsized/unknown`
+        : `could not read issue ${key} (${errorText(error)}); left as unsized/unknown`,
+    );
+    return !ended;
+  }
+  if (issue === null) {
+    result.missing += 1;
+    return true;
+  }
+  const size = typeof issue.size === "string" ? issue.size.trim() : "";
+  const workType = await resolveWorkType(issue);
+  result.meta.set(key, { size: size === "" ? null : size, workType });
+  result.enriched += 1;
+  return true;
+}
+
 async function enrichIssues(
   root: string,
   wanted: readonly string[],
@@ -459,49 +524,24 @@ async function enrichIssues(
   }
   try {
     for (const [index, key] of wanted.entries()) {
-      if (index >= opts.maxLookups) {
-        result.skipped += wanted.length - index;
+      const left = wanted.length - index;
+      const stop =
+        index >= opts.maxLookups
+          ? `lookup cap (${opts.maxLookups})`
+          : controller.signal.aborted || currentMs() >= deadlineAt
+            ? `enrichment deadline (${opts.timeoutSec}s)`
+            : null;
+      if (stop !== null) {
+        result.skipped += left;
         result.warnings.push(
-          `lookup cap (${opts.maxLookups}) reached; ${wanted.length - index} linked issue(s) left as unsized/unknown`,
+          `${stop} reached; ${left} linked issue(s) left as unsized/unknown`,
         );
         break;
       }
-      if (controller.signal.aborted || currentMs() >= deadlineAt) {
-        result.skipped += wanted.length - index;
-        result.warnings.push(
-          `enrichment deadline (${opts.timeoutSec}s) reached; ${wanted.length - index} linked issue(s) left as unsized/unknown`,
-        );
+      if (!(await enrichOne(tracker, key, controller.signal, result))) {
+        result.skipped += left - 1;
         break;
       }
-      let issue: Issue | null;
-      try {
-        issue = await tracker.getIssue(key, controller.signal);
-      } catch (error) {
-        if (isUnavailable(error) || controller.signal.aborted) {
-          result.failed += 1;
-          result.skipped += wanted.length - index - 1;
-          result.warnings.push(
-            `tracker transport unavailable while reading ${key} (${errorText(error)}); remaining issues left as unsized/unknown`,
-          );
-          break;
-        }
-        result.failed += 1;
-        result.warnings.push(
-          `could not read issue ${key} (${errorText(error)}); left as unsized/unknown`,
-        );
-        continue;
-      }
-      if (issue === null) {
-        result.missing += 1;
-        continue;
-      }
-      const size =
-        typeof issue.size === "string" && issue.size.trim() !== ""
-          ? issue.size.trim()
-          : null;
-      const workType = await resolveWorkType(issue);
-      result.meta.set(key, { size, workType });
-      result.enriched += 1;
     }
   } finally {
     clearTimeout(timer);
@@ -619,6 +659,36 @@ function printReport(
     );
 }
 
+/** The issues each pull request links, and every linked issue once, sorted. */
+function linkedIssues(
+  commits: readonly Commit[],
+  issueLink: PrPolicy["issueLink"],
+  linking: ReturnType<typeof linkConfig>,
+): { linksByPr: Map<number, string[]>; wanted: string[] } {
+  const linksByPr = new Map<number, string[]>();
+  const wanted = new Set<string>();
+  for (const c of commits) {
+    const keys = issueKeysIn(c.body, { issueLink, ...linking });
+    linksByPr.set(c.pr, keys);
+    for (const k of keys) wanted.add(k);
+  }
+  return { linksByPr, wanted: [...wanted].sort() };
+}
+
+/** What limits the suggested ranges, or `null` when every measured pull request is sized. */
+function rangesNoteOf(
+  enrich: boolean,
+  sized: number,
+  measured: number,
+): string | null {
+  if (!enrich) return "enrichment disabled (--no-enrich)";
+  if (sized === 0)
+    return "no merged pull request had usable issue-size metadata";
+  return sized < measured
+    ? `partial estimate: ${sized} of ${measured} measured PRs sized`
+    : null;
+}
+
 export async function sizeDistributionMain(
   argv: string[],
   deps: SizeDistributionDeps = {},
@@ -655,24 +725,12 @@ export async function sizeDistributionMain(
     err(errorText(e));
     return 1;
   }
-  const linking = deps.link ?? linkConfig(root);
-  const linksByPr = new Map<number, string[]>();
-  const wantedSet = new Set<string>();
-  for (const c of history.commits) {
-    const keys = issueKeysIn(c.body, {
-      issueLink: policy.issueLink,
-      keys: linking.keys,
-      repository: linking.repository,
-    });
-    linksByPr.set(c.pr, keys);
-    for (const k of keys) wantedSet.add(k);
-  }
-  const enriched = await enrichIssues(
-    root,
-    [...wantedSet].sort(),
-    parsed,
-    deps,
+  const { linksByPr, wanted } = linkedIssues(
+    history.commits,
+    policy.issueLink,
+    deps.link ?? linkConfig(root),
   );
+  const enriched = await enrichIssues(root, wanted, parsed, deps);
   warnings.push(...enriched.warnings);
   const { samples, failedSamples } = await collectSamples(
     root,
@@ -697,13 +755,7 @@ export async function sizeDistributionMain(
   ).length;
   const ranges = rangesFrom(samples);
   const rangesUsable = parsed.enrich && sizedCount > 0 && ranges.length > 0;
-  const rangesNote = !parsed.enrich
-    ? "enrichment disabled (--no-enrich)"
-    : sizedCount === 0
-      ? "no merged pull request had usable issue-size metadata"
-      : sizedCount < samples.length
-        ? `partial estimate: ${sizedCount} of ${samples.length} measured PRs sized`
-        : null;
+  const rangesNote = rangesNoteOf(parsed.enrich, sizedCount, samples.length);
   printReport(
     {
       ref: resolvedRef.ref,

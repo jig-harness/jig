@@ -20,7 +20,7 @@
  *     from.
  *   - A base merge and a conflict-repair round add no growth. The trees at the
  *     two heads are both the pull request's net diff against its base
- *     (`git diff --numstat <base>...<head>`), so a base merge leaves the
+ *     (`git diff --numstat -z <base>...<head>`), so a base merge leaves the
  *     net difference unchanged; and a conflict-repair round never raises the
  *     signal.
  *
@@ -29,7 +29,11 @@
  * never restated here as prose: the declared number of rounds after review
  * began, the ratio and the floor in lines.
  */
-import { uncountedReason } from "../../../../../../../plugin/shared/drive/change-size.ts";
+import {
+  measureFilesZ,
+  type Uncounted,
+  type UncountedRule,
+} from "../../../../../../../plugin/shared/drive/change-size.ts";
 import { isGitSha } from "../../../../../../../plugin/shared/drive/cli.ts";
 import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 
@@ -78,38 +82,36 @@ export interface TreeStats {
   other: FileLines[];
   test: FileLines[];
   /** Files the size budget does not count, with their lines and the reason. */
-  uncounted: UncountedFile[];
-}
-
-export interface UncountedFile {
-  path: string;
-  lines: number;
-  why: string;
+  uncounted: Uncounted[];
 }
 
 /**
- * Split one `git diff --numstat` answer into the size budget's counts: lines
- * of other files, test files separately, and the files the budget leaves out.
- * Binary files (`-\t-`) are files with zero lines.
+ * Split one `git diff --numstat -z` answer into the size budget's counts:
+ * lines of other files, test files separately, and what the budget's `rules`
+ * (the audit record alone by default) leave out. A pure rename and a binary
+ * file (`-\t-`) are files with zero lines.
  */
-export function measureTree(numstat: string): TreeStats {
+export function measureTree(
+  numstatZ: string,
+  rules?: readonly UncountedRule[],
+): TreeStats {
   const other: FileLines[] = [];
   const test: FileLines[] = [];
-  const uncounted: UncountedFile[] = [];
-  for (const line of numstat.split("\n")) {
-    const [added, deleted, path] = line.split("\t");
-    if (added === undefined || deleted === undefined || path === undefined)
-      continue;
-    if (path === "") continue;
-    const lines =
-      (/^\d+$/.test(added) ? Number(added) : 0) +
-      (/^\d+$/.test(deleted) ? Number(deleted) : 0);
-    const why = uncountedReason(path);
-    if (why !== undefined) uncounted.push({ path, lines, why });
-    else if (isTestPath(path)) test.push({ path, lines });
-    else other.push({ path, lines });
+  const uncounted: Uncounted[] = [];
+  for (const file of measureFilesZ(numstatZ, rules)) {
+    if (file.uncounted !== undefined) uncounted.push(file.uncounted);
+    if (file.uncounted !== undefined && file.kept === 0) continue;
+    (isTestPath(file.path) ? test : other).push({
+      path: file.path,
+      lines: file.kept,
+    });
   }
   return { other, test, uncounted };
+}
+
+/** The changed lines the size budget counts: other and test lines together. */
+export function totalLines(tree: TreeStats): number {
+  return [...tree.other, ...tree.test].reduce((sum, f) => sum + f.lines, 0);
 }
 
 export interface LineGrowth {

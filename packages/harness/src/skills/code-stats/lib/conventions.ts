@@ -7,11 +7,6 @@
 
 import { LOCKFILE_GROUPS } from "../../../shared/path-conventions.ts";
 
-export {
-  LOCKFILE_NAMES,
-  VENDORED_DIR_NAMES,
-} from "../../../shared/path-conventions.ts";
-
 export type ConventionKind = "test" | "fixture" | "generated" | "vendored";
 
 export interface Convention {

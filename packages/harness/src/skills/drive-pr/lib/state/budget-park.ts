@@ -19,14 +19,11 @@ import {
   fail,
   isGitSha,
 } from "../../../../../../../plugin/shared/drive/cli.ts";
-import {
-  git,
-  gitCallTimeoutSeconds,
-  gitIdentityEnv,
-} from "../../../../../../../plugin/shared/drive/proc.ts";
+import { gitCallTimeoutSeconds } from "../../../../../../../plugin/shared/drive/proc.ts";
 import { cachedRepoView } from "../gh-conditional.ts";
-import { measureTree } from "../status/growth.ts";
+import { totalLines } from "../status/growth.ts";
 import { sizeBudgetSetting } from "../status/growth-config.ts";
+import { measureHead, readMeasuredBase } from "../status/growth-measure.ts";
 import { readPrSnapshot } from "../status/pr-snapshot.ts";
 import {
   resolveSizeBudgetClass,
@@ -113,18 +110,15 @@ async function verifyLocalDiffIfPresent(
 ): Promise<void> {
   if (baseHead === "") return;
   const root = (process.env.DRIVE_PR_WORKTREE ?? "").trim() || process.cwd();
-  const env = gitIdentityEnv();
-  const timeoutSec = gitCallTimeoutSeconds();
-  const diff = await git(["diff", "--numstat", `${baseHead}...${head}`], {
-    cwd: root,
-    env,
-    timeoutSec,
-  });
-  if (diff.code !== 0) return;
-  const tree = measureTree(diff.stdout);
-  const measured =
-    tree.other.reduce((s, f) => s + f.lines, 0) +
-    tree.test.reduce((s, f) => s + f.lines, 0);
+  const from = await readMeasuredBase(
+    root,
+    baseHead,
+    gitCallTimeoutSeconds,
+    (warning) => process.stderr.write(`park-budget: ${warning}\n`),
+  );
+  const tree = from === null ? null : await measureHead(from, head);
+  if (tree === null) return;
+  const measured = totalLines(tree);
   if (measured <= budget) {
     fail(
       2,

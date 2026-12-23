@@ -172,6 +172,28 @@ describe("pr-plan.ts open: authored size", () => {
     expect(r.stderr).toContain("over pull_requests.size_budget (10)");
   });
 
+  it("enforces a valid base budget whose size_ranges are invalid, though the branch repairs the ranges", () => {
+    const config = (ranges: string) =>
+      `repository:\n  base_branch: main\nissue_tracker:\n  adapter: linear\npull_requests:\n  size_budget: 10\n  size_ranges: ${ranges}\n`;
+    git("switch", "-q", "main");
+    commitFile(".config/jig.yaml", config("nonsense"));
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("switch", "-q", "-c", "eng-1-ranges");
+    commitFile(".config/jig.yaml", config("[{ size: small, min: 1, max: 9 }]"));
+    commitLines("a.ts", 50);
+    const refused = planWithEnv(false, "open");
+    expectSpawnExit(refused, 3);
+    expect(refused.stderr).toContain("over pull_requests.size_budget (10)");
+    const accepted = planWithEnv(
+      false,
+      "open",
+      "--accept-oversize",
+      "indivisible-change: one table",
+    );
+    expectSpawnExit(accepted, 0);
+    expect(accepted.stdout + accepted.stderr).toContain("invalid size ranges");
+  });
+
   it("counts a pure rename as no changed lines", () => {
     overlay("pull_requests:\n  size_budget: 1\n");
     git("mv", "base.txt", "moved.txt");

@@ -1272,7 +1272,10 @@ post-merge repair, with the thresholds declared first; whether growth becomes
 a brake kind is decided on that result and marked future until then.
 
 `pull_requests.size_budget` is rechecked each counting round and at the
-convergence boundary, not only when the pull request is planned. Where a
+convergence boundary, not only when the pull request is planned. It counts
+as `do-item pr-plan` does: paths the base commit declares derived or
+generated, lockfiles and vendored paths are left out, and a pure rename
+counts only its changed lines. Where a
 budget is set and the head has crossed it since the pull request opened,
 the report carries `sizeBudget` and the pass must bring the change back
 under the budget by removing or deferring, or park for a person with

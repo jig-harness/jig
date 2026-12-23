@@ -1,225 +1,41 @@
 /**
- * The paths the pull-request size budget leaves out in this repository: the
- * audit record, paths declared derived or generated, lockfiles and vendored
- * paths. The installed plugin's matcher (`plugin/shared/drive/change-size.ts`)
- * applies them; reading them needs the harness's lockfile, vendored and
- * validation helpers, so they are gathered here.
- *
- * When evaluating a pull request (`readBaseSizeContext`), the budget, ranges
- * and exclusion declarations are read from the pinned base commit (never from
- * the working checkout), so a proposed edit cannot exempt its own authored
- * lines or raise its own budget.
+ * The size policy `do-item` applies when it plans a pull request: the budget,
+ * ranges and exclusion declarations (`shared/size-rules.ts`) are read from the
+ * pinned base commit (never from the working checkout), so a proposed edit
+ * cannot exempt its own authored lines or raise its own budget.
  */
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import {
-  type CatalogArea,
-  loadCatalogFile,
-  loadCatalogText,
-} from "../../../../../../plugin/shared/change-areas/change-areas-catalog.ts";
-import { OUTPUT_PATH_RE } from "../../../../../../plugin/shared/change-areas/catalog.ts";
 import {
   isMapping,
   OVERLAY_RELPATH,
 } from "../../../../../../plugin/shared/config-layers.ts";
-import { readConfig } from "../../../../../../plugin/shared/consumer.ts";
+import type { UncountedRule } from "../../../../../../plugin/shared/drive/change-size.ts";
 import {
-  AUDIT_RECORD,
-  type UncountedRule,
-} from "../../../../../../plugin/shared/drive/change-size.ts";
-import { changeAreasCatalogPath } from "../../../../../../plugin/shared/drive/overlay.ts";
-import {
+  parseSizeBudget,
   parseSizePolicy,
   type SizePolicy,
 } from "../../../../../../plugin/shared/drive/pr-policy.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
-import { globProblem } from "../../../../../../plugin/shared/glob.ts";
-import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import { load } from "../../../../../../plugin/shared/yaml.ts";
-import { LOCKFILES } from "../../../shared/conflicts/lockfiles.ts";
-import {
-  LOCKFILE_NAMES,
-  VENDORED_DIR_NAMES,
-} from "../../../shared/path-conventions.ts";
 import {
   OVERLAY_MAX_BYTES,
   readBaseFile,
   resolvePinnedBase,
-} from "./pr-instructions.ts";
+} from "../../../shared/base-file.ts";
+import {
+  builtInRules,
+  readGeneratedRules,
+} from "../../../shared/size-rules.ts";
 
+export { readCommitUncountedRules } from "../../../shared/size-rules.ts";
 export {
   measureChange,
   measureChangeZ,
+  numstatZArgs,
   type Uncounted,
   type UncountedRule,
   uncountedNote,
 } from "../../../../../../plugin/shared/drive/change-size.ts";
-
-const CATALOG_MAX_BYTES = 512 * 1024;
-
-function builtInRules(): UncountedRule[] {
-  const lockfileNames = new Set([...Object.keys(LOCKFILES), ...LOCKFILE_NAMES]);
-  return [
-    AUDIT_RECORD,
-    ...[...lockfileNames].map((name) => ({
-      pattern: name,
-      kind: "basename" as const,
-      why: "a lockfile, rebuilt from its manifest",
-    })),
-    ...VENDORED_DIR_NAMES.map((segment) => ({
-      pattern: segment,
-      kind: "vendor" as const,
-      why: "a vendored path",
-    })),
-  ];
-}
-
-/**
- * Validate `resolve_conflicts.generated` with the same rules as
- * `conflicts/classify.ts`: a mapping with only `paths` and `command`, a
- * nonempty list of valid nonempty path globs, and a nonempty regeneration
- * command. Invalid entries are skipped whole (never cherry-picked) and noted.
- */
-function configGeneratedRules(
-  overlay: Record<string, unknown>,
-  warnings?: string[],
-): UncountedRule[] {
-  const section = overlay.resolve_conflicts;
-  if (
-    !isRecord(section) ||
-    section.generated === undefined ||
-    section.generated === null
-  )
-    return [];
-  if (!Array.isArray(section.generated)) {
-    warnings?.push(
-      "resolve_conflicts.generated must be a list; ignored for size exclusions",
-    );
-    return [];
-  }
-  const rules: UncountedRule[] = [];
-  for (const [i, entry] of section.generated.entries()) {
-    const at = `resolve_conflicts.generated[${i}]`;
-    if (!isRecord(entry)) {
-      warnings?.push(
-        `${at} must be a mapping with paths and command; ignored for size exclusions`,
-      );
-      continue;
-    }
-    const unknownKey = Object.keys(entry).find(
-      (k) => k !== "paths" && k !== "command",
-    );
-    if (unknownKey !== undefined) {
-      warnings?.push(
-        `${at}.${unknownKey} is not a known key (paths, command); ignored for size exclusions`,
-      );
-      continue;
-    }
-    const paths = entry.paths;
-    if (
-      !Array.isArray(paths) ||
-      paths.length === 0 ||
-      paths.some((p) => typeof p !== "string" || p.trim() === "")
-    ) {
-      warnings?.push(
-        `${at}.paths must be a nonempty list of path globs; ignored for size exclusions`,
-      );
-      continue;
-    }
-    const badGlob = (paths as string[]).find((p) => globProblem(p) !== null);
-    if (badGlob !== undefined) {
-      warnings?.push(
-        `${at}.paths glob ${JSON.stringify(badGlob)} is invalid (${globProblem(badGlob)}); ignored for size exclusions`,
-      );
-      continue;
-    }
-    if (typeof entry.command !== "string" || entry.command.trim() === "") {
-      warnings?.push(
-        `${at}.command must be a nonempty string; ignored for size exclusions`,
-      );
-      continue;
-    }
-    for (const pattern of paths as string[])
-      rules.push({
-        pattern,
-        kind: "glob",
-        why: "declared generated by resolve_conflicts.generated",
-      });
-  }
-  return rules;
-}
-
-function catalogOutputRules(
-  areaKey: string,
-  entry: unknown,
-  warnings?: string[],
-): UncountedRule[] {
-  if (!isRecord(entry) || !Array.isArray(entry.outputs)) return [];
-  const outputs = entry.outputs;
-  if (
-    outputs.length === 0 ||
-    outputs.some(
-      (p) =>
-        typeof p !== "string" || p.trim() === "" || !OUTPUT_PATH_RE.test(p),
-    )
-  ) {
-    warnings?.push(
-      `catalog area ${areaKey}.generated outputs must be literal repository-relative paths; ignored for size exclusions`,
-    );
-    return [];
-  }
-  return (outputs as string[]).map((output) => ({
-    pattern: output,
-    kind: "literal" as const,
-    why: `declared generated by the change-area catalog (${areaKey})`,
-  }));
-}
-
-function catalogRulesFromAreas(
-  areas: Map<string, CatalogArea>,
-  warnings?: string[],
-): UncountedRule[] {
-  const rules: UncountedRule[] = [];
-  for (const [key, area] of areas) {
-    if (!Array.isArray(area.fields.generated)) continue;
-    for (const entry of area.fields.generated)
-      rules.push(...catalogOutputRules(key, entry, warnings));
-  }
-  return rules;
-}
-
-function catalogGeneratedRules(root: string): UncountedRule[] {
-  const catalog = changeAreasCatalogPath(root);
-  if (catalog === undefined) return [];
-  let areas: Map<string, CatalogArea>;
-  try {
-    areas = loadCatalogFile(catalog);
-  } catch (error) {
-    swallow(error, "an unreadable catalog declares no generated paths");
-    return [];
-  }
-  return catalogRulesFromAreas(areas);
-}
-
-function generatedRules(root: string): UncountedRule[] {
-  let overlay: Record<string, unknown>;
-  try {
-    overlay = readConfig();
-  } catch (error) {
-    swallow(error, "an unreadable configuration declares no generated paths");
-    return [];
-  }
-  return [...configGeneratedRules(overlay), ...catalogGeneratedRules(root)];
-}
-
-/**
- * Every path the size budget leaves out using the current checkout's
- * configuration: the audit record, paths declared derived or generated
- * (`resolve_conflicts.generated`, the change-area catalog's
- * `generated[].outputs`), lockfiles, and vendored paths.
- */
-export function uncountedRules(root: string): UncountedRule[] {
-  return [...builtInRules(), ...generatedRules(root)];
-}
 
 export interface BaseSizeContext {
   rules: UncountedRule[];
@@ -255,41 +71,35 @@ function operatorOverlayPolicy(
   return { sizeBudget: null, sizeRanges: [] };
 }
 
-async function readBaseCatalogRules(
-  root: string,
-  baseCommit: string,
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * The base commit's size policy. The budget is validated apart from the
+ * ranges, which only warn: invalid ranges never lift a valid budget.
+ */
+function basePolicy(
+  overlay: Record<string, unknown>,
   baseLabel: string,
-  baseOverlay: Record<string, unknown>,
   warnings: string[],
-): Promise<UncountedRule[]> {
-  const drive = baseOverlay.drive;
-  if (!isMapping(drive) || typeof drive.change_areas_catalog !== "string")
-    return [];
-  const relPath = drive.change_areas_catalog.trim();
-  if (relPath === "" || isAbsolute(relPath)) {
+): SizePolicy {
+  let sizeBudget: number | null;
+  try {
+    sizeBudget = parseSizeBudget(overlay);
+  } catch (error) {
     warnings.push(
-      `drive.change_areas_catalog at ${baseLabel} is not a repository-relative path; ignored for size exclusions`,
+      `${OVERLAY_RELPATH} at ${baseLabel} has invalid size settings (${errorText(error)}); size budget ignored`,
     );
-    return [];
-  }
-  const file = await readBaseFile(root, baseCommit, relPath, CATALOG_MAX_BYTES);
-  if (file.status !== "ok") {
-    warnings.push(
-      `change-area catalog (${relPath}) at ${baseLabel} could not be read for size exclusions`,
-    );
-    return [];
+    return { sizeBudget: null, sizeRanges: [] };
   }
   try {
-    return catalogRulesFromAreas(
-      loadCatalogText(file.content, relPath),
-      warnings,
-    );
+    return parseSizePolicy(overlay);
   } catch (error) {
-    swallow(error, "an unreadable base catalog declares no generated paths");
     warnings.push(
-      `change-area catalog (${relPath}) at ${baseLabel} is invalid; ignored for size exclusions`,
+      `${OVERLAY_RELPATH} at ${baseLabel} has invalid size ranges (${errorText(error)}); size ranges ignored`,
     );
-    return [];
+    return { sizeBudget, sizeRanges: [] };
   }
 }
 
@@ -359,17 +169,7 @@ export async function readBaseSizeContext(
       baseCommit,
     };
   }
-  let policy: SizePolicy;
-  try {
-    policy = parseSizePolicy(baseOverlay);
-  } catch (error) {
-    warnings.push(
-      `${OVERLAY_RELPATH} at ${baseLabel} has invalid size settings (${error instanceof Error ? error.message : String(error)}); size budget ignored`,
-    );
-    policy = { sizeBudget: null, sizeRanges: [] };
-  }
-  const configRules = configGeneratedRules(baseOverlay, warnings);
-  const catalogRules = await readBaseCatalogRules(
+  const generated = await readGeneratedRules(
     root,
     baseCommit,
     baseLabel,
@@ -377,44 +177,8 @@ export async function readBaseSizeContext(
     warnings,
   );
   return {
-    rules: [...builtIn, ...configRules, ...catalogRules],
-    policy,
+    rules: [...builtIn, ...generated],
+    policy: basePolicy(baseOverlay, baseLabel, warnings),
     baseCommit,
   };
-}
-
-/** Snapshot exclusion rules from a pinned git commit (or built-in rules if unreadable). */
-export async function readCommitUncountedRules(
-  root: string,
-  commit: string,
-  label: string,
-  warnings: string[],
-): Promise<UncountedRule[]> {
-  const builtIn = builtInRules();
-  const overlayFile = await readBaseFile(
-    root,
-    commit,
-    OVERLAY_RELPATH,
-    OVERLAY_MAX_BYTES,
-  );
-  if (overlayFile.status !== "ok") return builtIn;
-  let baseOverlay: Record<string, unknown>;
-  try {
-    const parsed = load(overlayFile.content);
-    baseOverlay = isMapping(parsed) ? parsed : {};
-  } catch (error) {
-    swallow(
-      error,
-      "unparseable commit .config/jig.yaml declares no generated rules",
-    );
-    warnings.push(
-      `${OVERLAY_RELPATH} at ${label} is not valid YAML; applying built-in exclusions only`,
-    );
-    return builtIn;
-  }
-  return [
-    ...builtIn,
-    ...configGeneratedRules(baseOverlay, warnings),
-    ...(await readBaseCatalogRules(root, commit, label, baseOverlay, warnings)),
-  ];
 }

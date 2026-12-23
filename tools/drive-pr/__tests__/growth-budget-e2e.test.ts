@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   SIZE_BUDGET_CLASS,
   SIZE_BUDGET_FALLBACK_CLASS,
@@ -41,7 +41,10 @@ const BASE_OVERLAY = readFileSync(
   "utf8",
 );
 
-function makeRepo(extraYaml: string) {
+function makeRepo(
+  extraYaml: string,
+  files: Readonly<Record<string, string>> = {},
+) {
   const repo = mkdtempSync(join(scratch, "repo-"));
   const baseEnv = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")),
@@ -77,6 +80,10 @@ function makeRepo(extraYaml: string) {
   const overlayPath = join(repo, ".config", "jig.yaml");
   writeFileSync(overlayPath, `${BASE_OVERLAY}\n${extraYaml}`);
   writeFileSync(join(repo, "a.ts"), "export const base = 1;\n");
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(repo, path)), { recursive: true });
+    writeFileSync(join(repo, path), content);
+  }
   git(["add", "."], "2026-01-01T00:00:00Z");
   git(["commit", "-q", "-m", "base"], "2026-01-01T00:00:00Z");
   const base = git(["rev-parse", "HEAD"]);
@@ -206,6 +213,113 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
       crossedSinceOpen: true,
       action: "return-under-or-park",
     });
+  });
+
+  it("converges when only base-declared generated files, lockfiles and moves grew, and ignores the head's own declarations", async () => {
+    const { repo, base, overlayPath, git } = makeRepo(
+      [
+        "pull_requests:",
+        "  size_budget: 200",
+        "resolve_conflicts:",
+        "  generated:",
+        '    - paths: ["gen/**"]',
+        '      command: "true"',
+        "",
+      ].join("\n"),
+      { "src/old.ts": "export const kept = 1;\n".repeat(300) },
+    );
+    const probeEnv = { JIG_OVERLAY: overlayPath };
+    writeFileSync(join(repo, "a.ts"), "export const open = 1;\n".repeat(100));
+    git(["add", "."], "2026-01-01T01:00:00Z");
+    git(["commit", "-q", "-m", "open"], "2026-01-01T01:00:00Z");
+
+    mkdirSync(join(repo, "gen"));
+    writeFileSync(join(repo, "gen", "api.ts"), "export {};\n".repeat(500));
+    writeFileSync(join(repo, "bun.lock"), "{}\n".repeat(500));
+    git(["mv", "src/old.ts", "src/new.ts"]);
+    git(["add", "."], "2026-01-01T03:00:00Z");
+    git(["commit", "-q", "-m", "regenerate"], "2026-01-01T03:00:00Z");
+    // A user's own diff settings do not turn rename detection off.
+    git(["config", "diff.renames", "false"]);
+    const head = git(["rev-parse", "HEAD"]);
+    const at = (sha: string) => {
+      const fx = writeFixture(
+        { head: sha, base, createdAt: "2026-01-01T02:00:00Z", threads: [] },
+        repo,
+      );
+      writeFileSync(join(fx.dir, "timeline.json"), JSON.stringify([]));
+      return fx;
+    };
+    const fx = at(head);
+    const r = await probeIn(fx.dir, fx.stateDir, head, ["--no-count"], {
+      cwd: repo,
+      env: probeEnv,
+    });
+    expectSpawnExit(
+      {
+        exitCode: r.exitCode,
+        stdout: JSON.stringify(r.json),
+        stderr: r.stderr,
+      },
+      3,
+    );
+    expect(r.json.sizeBudget).toMatchObject({
+      openingLines: 101,
+      changedLines: 101,
+      over: false,
+      action: "none",
+    });
+
+    // The head declares its own authored file generated: it still counts.
+    writeFileSync(
+      overlayPath,
+      readFileSync(overlayPath, "utf8").replace(
+        '["gen/**"]',
+        '["gen/**", "b.ts"]',
+      ),
+    );
+    writeFileSync(join(repo, "b.ts"), "export const grow = 1;\n".repeat(150));
+    git(["add", "."], "2026-01-01T05:00:00Z");
+    git(["commit", "-q", "-m", "exempt"], "2026-01-01T05:00:00Z");
+    const exempt = git(["rev-parse", "HEAD"]);
+    const later = at(exempt);
+    const counted = await probeIn(
+      later.dir,
+      later.stateDir,
+      exempt,
+      ["--bump-attempt"],
+      { cwd: repo, env: probeEnv },
+    );
+    expectSpawnExit(
+      {
+        exitCode: counted.exitCode,
+        stdout: JSON.stringify(counted.json),
+        stderr: counted.stderr,
+      },
+      0,
+    );
+    // 101 in a.ts, 150 in b.ts, and the edited declaration's two lines.
+    expect(counted.json.sizeBudget).toMatchObject({
+      changedLines: 253,
+      action: "return-under-or-park",
+    });
+
+    // The park verifies the size by the same rule.
+    const park = (lines: string) =>
+      runDriveState(repo, overlayPath, later.dir, later.stateDir, [
+        "park-budget",
+        "999",
+        "--round",
+        "1",
+        "--head",
+        exempt,
+        "--changed-lines",
+        lines,
+        "--budget",
+        "200",
+      ]);
+    expectSpawnExit(park("1853"), 2);
+    expectSpawnExit(park("253"), 0);
   });
 
   it("withholds CONVERGED on a clean crossed head, parks via park-budget, stops live work, and persists continue/defer/narrow answers", async () => {
