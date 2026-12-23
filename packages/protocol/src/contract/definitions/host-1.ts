@@ -915,6 +915,9 @@ export const hostPart1 = {
           runnerProviderRoutes: Type.Optional(
             Type.Ref("#/$defs/runnerProviderRoutes"),
           ),
+          runnerSettingsRevision: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/posSeq"),
+          ),
           accountBudgets: Type.Optional(
             Type.Array(Type.Ref("common.schema.json#/$defs/accountBudget"), {
               maxItems: 200,
@@ -973,24 +976,6 @@ export const hostPart1 = {
         {
           acceptedSampleSeq: Type.Ref("common.schema.json#/$defs/posSeq"),
           serverTimeMs: Type.Ref("common.schema.json#/$defs/epochMs"),
-        },
-        { additionalProperties: false },
-      ),
-    },
-    { additionalProperties: false },
-  ),
-  hostHeldStateRequest: Type.Object(
-    {
-      kind: Type.Literal("host.held-state"),
-      v: Type.Literal(1),
-      id: Type.Ref("common.schema.json#/$defs/idToken"),
-      payload: Type.Object(
-        {
-          includePriorIncarnations: Type.Optional(Type.Boolean()),
-          pageCursor: Type.Optional(
-            Type.Ref("common.schema.json#/$defs/cursorToken"),
-          ),
-          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
         },
         { additionalProperties: false },
       ),

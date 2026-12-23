@@ -106,14 +106,14 @@ function savedCredits(file: string | undefined): Map<string, number> {
  * chosen runner spends the total. An unavailable runner earns nothing. */
 export function runnerTurn(file?: string) {
   const credits = savedCredits(file);
-  const pending = new Map<Runner, number>();
+  const pending = new Map<string, number>();
   const weight = (runner: Runner) => runner.weight ?? 1;
   const totalOf = (eligible: readonly Runner[]) =>
     eligible.reduce((sum, runner) => sum + weight(runner), 0);
   const credit = (runner: Runner) => credits.get(runner.name) ?? 0;
   return {
     reserve(runner: Runner, change: 1 | -1) {
-      pending.set(runner, (pending.get(runner) ?? 0) + change);
+      pending.set(runner.name, (pending.get(runner.name) ?? 0) + change);
     },
     started(chosen: Runner, eligible: readonly Runner[]) {
       const total = totalOf(eligible);
@@ -127,7 +127,9 @@ export function runnerTurn(file?: string) {
     choose(eligible: readonly Runner[]) {
       const total = totalOf(eligible);
       const score = (runner: Runner) =>
-        credit(runner) + weight(runner) - (pending.get(runner) ?? 0) * total;
+        credit(runner) +
+        weight(runner) -
+        (pending.get(runner.name) ?? 0) * total;
       return eligible.reduce<Runner | undefined>(
         (best, runner) =>
           !best || score(runner) > score(best) ? runner : best,

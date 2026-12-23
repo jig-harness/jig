@@ -45,7 +45,8 @@ export interface Seat {
 
 /** `freed` is told whenever another attempt may fit. */
 export function openSeats(
-  { runners, limit }: Pick<HostConfig, "runners" | "limit">,
+  config: Pick<HostConfig, "runners" | "limit"> &
+    Partial<Pick<HostConfig, "repositories">>,
   isUsable: (runner: Runner) => boolean,
   freed: () => void,
   turnsFile?: string,
@@ -54,24 +55,31 @@ export function openSeats(
   /** How many agents the host's memory holds, when the operator sized one. */
   memory?: MemoryRoom,
 ) {
-  const running = new Map<Runner, number>();
+  const { limit } = config;
+  const repos = Object.keys(config.repositories ?? {});
+  const running = new Map<string, number>();
   let held = 0;
   const agents = () => [...running.values()].reduce((sum, n) => sum + n, 0);
   const hasMemory = () => memory?.admits(agents()) ?? true;
+  const atRunner = (runner: Runner) => running.get(runner.name) ?? 0;
   const count = (runner: Runner, change: number) =>
-    running.set(runner, (running.get(runner) ?? 0) + change);
-
+    running.set(runner.name, atRunner(runner) + change);
   const stages = new Map<string, number>();
-  const weighted = runners.some(({ weight }) => weight !== undefined);
-  const routing = runners.some(routingEnabled);
-  const turn = weighted ? runnerTurn(turnsFile) : undefined;
+  let turns: ReturnType<typeof runnerTurn> | undefined;
+  function turnFor(runners: readonly Runner[]) {
+    if (!runners.some(({ weight }) => weight !== undefined)) return undefined;
+    turns ??= runnerTurn(turnsFile);
+    return turns;
+  }
 
   const keyOf = (runner: Runner, stage: RunnerStage) =>
     `${runner.name}:${stage}`;
   const atStage = (runner: Runner, stage: RunnerStage) =>
     stages.get(keyOf(runner, stage)) ?? 0;
   const servesStage = (runner: Runner, stage: RunnerStage) =>
-    !runner.stages || runner.stages.includes(stage);
+    repos.length > 0
+      ? repos.some((repo) => !outsideRoute(runner, { repo, stage }))
+      : !outsideRoute(runner, { stage });
 
   function blocked(runner: Runner, route: Route) {
     const { stage } = route;
@@ -85,7 +93,7 @@ export function openSeats(
   }
 
   function unavailable(runner: Runner): string | undefined {
-    if ((running.get(runner) ?? 0) >= runner.slots)
+    if (atRunner(runner) >= runner.slots)
       return `${runner.name} has no free slot`;
     return isUsable(runner)
       ? undefined
@@ -93,12 +101,10 @@ export function openSeats(
   }
 
   const free = () =>
-    runners.filter((runner) => runner.weight !== 0 && !unavailable(runner));
-  const enabled = runners.filter(({ weight }) => weight !== 0);
-  const localSlots = Math.min(
-    limit,
-    enabled.reduce((sum, { slots }) => sum + slots, 0),
-  );
+    config.runners.filter(
+      (runner) => runner.weight !== 0 && !unavailable(runner),
+    );
+  const enabled = () => config.runners.filter(({ weight }) => weight !== 0);
   const open = () => (held < limit && hasMemory() ? free() : []);
 
   /** Those whose reserve can be read, or all when it can be for none. */
@@ -110,7 +116,8 @@ export function openSeats(
     return read;
   }
 
-  function choose(name: string | undefined, route: Route) {
+  function choose(runners: readonly Runner[], route: Route, name?: string) {
+    const turn = turnFor(runners);
     const able: Runner[] = [];
     const passed: string[] = [];
     // What may pass is said before what only the configuration can change.
@@ -129,7 +136,7 @@ export function openSeats(
     const decision =
       name !== undefined
         ? "by issue label"
-        : weighted
+        : turn
           ? `by weighted turn (weight ${runner?.weight ?? 1})`
           : "by list order";
     return {
@@ -144,28 +151,28 @@ export function openSeats(
    * stage are counted in its room, so the Hub takes them off; attempts of
    * other stages take theirs from the runners they run on and the host. */
   function allStageSlots(): Readonly<Record<RunnerStage, number>> {
-    const able = enabled.filter(isUsable);
+    const { runners } = config;
+    const able = enabled().filter(isUsable);
     const byMemory = memory?.agents();
     const cap = Math.min(limit, byMemory ?? Infinity);
     return Object.fromEntries(
       RUNNER_STAGES.map((stage) => {
-        const usable = able
+        const freeSlots = able
           .filter((runner) => servesStage(runner, stage))
           .reduce((sum, runner) => {
-            const here = atStage(runner, stage);
-            const slotsFree = runner.slots - (running.get(runner) ?? 0);
-            const capFree = (runner.stageCaps?.[stage] ?? runner.slots) - here;
-            return sum + here + Math.max(0, Math.min(slotsFree, capFree));
+            const slotsFree = runner.slots - atRunner(runner);
+            const capFree =
+              (runner.stageCaps?.[stage] ?? runner.slots) -
+              atStage(runner, stage);
+            return sum + Math.max(0, Math.min(slotsFree, capFree));
           }, 0);
-        const inUse = runners
-          .filter((runner) => !able.includes(runner))
-          .reduce((sum, runner) => sum + atStage(runner, stage), 0);
+        // The Hub deducts live attempts even if a reload removed their stage.
         const ofStage = runners.reduce(
           (sum, runner) => sum + atStage(runner, stage),
           0,
         );
         const hostRoom = Math.max(0, cap - (agents() - ofStage));
-        return [stage, Math.min(hostRoom, usable + inUse)];
+        return [stage, Math.min(hostRoom, ofStage + freeSlots)];
       }),
     ) as Record<RunnerStage, number>;
   }
@@ -175,11 +182,16 @@ export function openSeats(
      * agent on a runner that cannot take another one still counts: the Hub
      * takes every running agent off. */
     capacity() {
-      const able = enabled.filter(isUsable);
+      const listed = enabled();
+      const localSlots = Math.min(
+        limit,
+        listed.reduce((sum, { slots }) => sum + slots, 0),
+      );
+      const able = listed.filter(isUsable);
       const usable = able.reduce((sum, { slots }) => sum + slots, 0);
-      const inUse = runners
+      const inUse = config.runners
         .filter((runner) => !able.includes(runner))
-        .reduce((sum, runner) => sum + (running.get(runner) ?? 0), 0);
+        .reduce((sum, runner) => sum + atRunner(runner), 0);
       const usableSlots = Math.min(limit, usable + inUse);
       const byMemory = memory?.agents();
       const stageSlots = allStageSlots();
@@ -211,12 +223,12 @@ export function openSeats(
         .join(" "),
 
     counts: () => ({
-      totalSlots: runners.reduce((sum, { slots }) => sum + slots, 0),
+      totalSlots: config.runners.reduce((sum, { slots }) => sum + slots, 0),
       availableSlots:
         held < limit
           ? Math.min(
               free().reduce(
-                (sum, each) => sum + each.slots - (running.get(each) ?? 0),
+                (sum, each) => sum + each.slots - atRunner(each),
                 0,
               ),
               Math.max(0, (memory?.agents() ?? Infinity) - agents()),
@@ -239,15 +251,18 @@ export function openSeats(
     },
 
     explain: (name: string | undefined, route: Route) =>
-      routing || route.allowedProviders
-        ? choose(name, route).reason
+      config.runners.some(routingEnabled) || route.allowedProviders
+        ? choose(config.runners, route, name).reason
         : undefined,
 
     take(name?: string, route: Route = { stage: "pickup" }): Seat | undefined {
       if (held >= limit) return undefined;
       memory?.sample(agents());
       if (!hasMemory()) return undefined;
-      let selected = choose(name, route);
+      const { runners } = config;
+      const routing = runners.some(routingEnabled);
+      const turn = turnFor(runners);
+      let selected = choose(runners, route, name);
       const first = selected.runner;
       if (!first) return undefined;
       const share = memory?.hold();
@@ -283,7 +298,7 @@ export function openSeats(
         move() {
           if (state !== "runs" || started) return false;
           occupy(-1);
-          const next = choose(name, route);
+          const next = choose(runners, route, name);
           if (next.runner) {
             selected = next;
             at = next.runner;
