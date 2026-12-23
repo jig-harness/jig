@@ -150,6 +150,10 @@ export function budgetGaps(
         observed: false,
       });
   }
+  return mergeOverlappingGaps(gaps);
+}
+
+function mergeOverlappingGaps(gaps: BudgetGap[]): BudgetGap[] {
   const combined: BudgetGap[] = [];
   for (const gap of gaps.sort((a, b) => a.starts - b.starts)) {
     const prior = combined.at(-1);
