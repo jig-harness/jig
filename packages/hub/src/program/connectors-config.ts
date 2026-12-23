@@ -2,6 +2,7 @@
 // enrolled connector may report about, and the keys of providers that sign
 // whole inventories. A problem names the field, never its value.
 import { createPublicKey, type KeyObject } from "node:crypto";
+import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { ConnectorRepository } from "../identity/connector-grant.ts";
 import { contractId, exact, fail, forgeName, list } from "./fields.ts";
 
@@ -130,6 +131,15 @@ export function readConnectors(
           ),
   };
 }
+
+/** The repositories of the connectors, by their stable ID and grant name. */
+export const viewerRepositories = ({
+  repositories,
+}: ConnectorsConfig): readonly BoundRepository[] =>
+  repositories.map(({ repositoryId, name }) => ({
+    repositoryId,
+    repoId: name.toLowerCase(),
+  }));
 
 /** The pinned key of one provider for one source. */
 export const snapshotKeyOf =

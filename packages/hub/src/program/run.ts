@@ -18,6 +18,7 @@ import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { connectConnectors } from "./connectors.ts";
+import { viewerRepositories } from "./connectors-config.ts";
 import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
@@ -216,6 +217,7 @@ async function serve(
   });
   const { sources, sourceSecrets } = config;
   const repositories = mergeRepositories(sources);
+  const workRepositories = viewerRepositories(config.connectors);
   const { repositoryOf } = createRecoveredWorkProjection({
     storage: authority,
     repositories,
@@ -318,6 +320,7 @@ async function serve(
   const viewReads = {
     ...workReadHandlers({
       ...views,
+      repositories: workRepositories,
       pickupLabels,
     }),
     ...rolloutStatusHandler({ ...views, rollout }),
@@ -325,7 +328,7 @@ async function serve(
     ...healthStallHandler({ ...views, worst: loopStalls.worst }),
     ...deliveredUsageHandler(views),
     ...healthUseHandler(views),
-    ...workRoundsHandler(views),
+    ...workRoundsHandler({ ...views, repositories: workRepositories }),
     ...prioritiesStatusHandler({ ...views, overview: priorities.overview }),
     ...optionalPushHandlers({
       ...views,

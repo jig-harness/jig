@@ -22,6 +22,7 @@ import {
   trackerBinding,
 } from "./hub-connector-fixture.ts";
 import { enrollmentScratch, openHub } from "./hub-enrollment-fixture.ts";
+import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
 
 const report = (connector: Connector, ids: string[], id?: string) =>
   connector.call(
@@ -182,6 +183,98 @@ describe("a report", () => {
     expect(left()).toBeDefined();
     await hub.restart();
     await until(() => left() === undefined);
+  });
+});
+
+describe("a connector-only repository", () => {
+  const repository = {
+    sourceInstanceId: "forge.example",
+    repositoryId: "2001",
+    name: "acme/app",
+    formerNames: [],
+  };
+  const binding = {
+    sourceInstanceId: "forge.example",
+    scope: "acme/app",
+    factFamilies: ["forge" as const, "inventory" as const],
+  };
+  const workId = `pull:${repository.sourceInstanceId}:${repository.repositoryId}:7`;
+
+  test("appears in work reads only for a viewer whose grant reaches it", async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openHub(scratch, "hub", {
+      connectors: {
+        config: { repositories: [repository], snapshotKeys: [] },
+      },
+    });
+    const connector = await enrollConnector(
+      scratch,
+      hub,
+      "connector",
+      reportingScope([binding]),
+    );
+    const at = scratch.clock.now();
+    expect(
+      await connector.call("forge.observed", {
+        observations: [
+          {
+            sourceInstanceId: repository.sourceInstanceId,
+            repo: repository.name,
+            prNumber: 7,
+            sourceRevision: 1,
+            observedAtMs: at,
+            headSha: "a".repeat(40),
+            baseSha: "b".repeat(40),
+            mergeableState: "clean",
+            unresolvedThreadCount: 0,
+            title: "Add a private change",
+          },
+        ],
+      }),
+    ).toMatchObject({ kind: "intake.accepted" });
+    await hub.admin.allowViewer({
+      ...terms,
+      repositories: [repository.name],
+    });
+    await hub.admin.allowViewer({
+      ...terms,
+      viewer: "front:bob@example.com",
+      repositories: ["sample/widgets"],
+    });
+    const bob = { ...asAlice, "x-jig-viewer": "bob@example.com" };
+    const list = (headers: Record<string, string> = asAlice) =>
+      ask(hub, "feed", "/feed/work/list", headers, frame("work.list", {}));
+    const show = (headers: Record<string, string> = asAlice) =>
+      ask(
+        hub,
+        "feed",
+        "/feed/work/show",
+        headers,
+        frame("work.show", { workId }),
+      );
+    const listReply = await list();
+    expect(listReply).toMatchObject({ status: 200 });
+    const page = listReply.payload as unknown as {
+      items: readonly { workId: string; repoId: string }[];
+      page: { totalEstimate: number };
+    };
+    expect(page.items.map(({ workId, repoId }) => [workId, repoId])).toEqual([
+      [workId, repository.name],
+    ]);
+    expect(page.page.totalEstimate).toBe(1);
+    const shown = await show();
+    expect(shown).toMatchObject({
+      status: 200,
+      payload: {
+        row: { workId, repoId: repository.name, title: "Add a private change" },
+      },
+    });
+    const hidden = await list(bob);
+    expect(hidden).toMatchObject({
+      status: 200,
+      payload: { items: [], page: { totalEstimate: 0 } },
+    });
+    expect(await show(bob)).toMatchObject({ status: 404 });
   });
 });
 

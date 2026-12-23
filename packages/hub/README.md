@@ -2025,7 +2025,10 @@ jig hub work show issue:github.com:1001:12
 `work.list` gives one page of the open work and of everything with an open
 attempt, newest change first: 50 rows, or `--limit` up to 200. `totalEstimate`
 counts every match, and `nextCursor` asks for the page after this one. A cursor
-serves only the same question by the same viewer under the same grant.
+serves only the same question by the same viewer under the same grant. The
+list and `work.show` include work from repositories that only a
+[private connector](#private-connectors) reports, as the viewer's grant names
+them.
 
 A dashboard, a script or an MCP client can also send each `filter` field and up
 to four `sort` terms of the contract. The values of one field are alternatives,

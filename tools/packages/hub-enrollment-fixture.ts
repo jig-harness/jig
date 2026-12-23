@@ -34,6 +34,7 @@ import {
   type ConnectorIntakeOptions,
   connectConnectors,
 } from "../../packages/hub/src/program/connectors.ts";
+import { viewerRepositories } from "../../packages/hub/src/program/connectors-config.ts";
 import { hostFeed } from "../../packages/hub/src/offers/feed.ts";
 import {
   EMPTY_RECOVERY_CHECKPOINT,
@@ -341,6 +342,19 @@ export async function openHub(
       repositories,
       now: scratch.clock.now,
     };
+    const workRepositories = [
+      ...new Map(
+        [
+          ...repositories,
+          ...viewerRepositories(
+            options.connectors?.config ?? {
+              repositories: [],
+              snapshotKeys: [],
+            },
+          ),
+        ].map((repository) => [repository.repositoryId, repository]),
+      ).values(),
+    ];
     const feed = feedReads({
       ...views,
       pickupLabels: config.pickupLabels,
@@ -348,12 +362,12 @@ export async function openHub(
       ...(options.repoIcons ? { repoIcons: options.repoIcons } : {}),
     });
     const viewReads = {
-      ...workReadHandlers(views),
+      ...workReadHandlers({ ...views, repositories: workRepositories }),
       ...rolloutStatusHandler({ ...views, rollout: starting.rollout }),
       ...healthTotalsHandler(views),
       ...deliveredUsageHandler(views),
       ...healthUseHandler(views),
-      ...workRoundsHandler(views),
+      ...workRoundsHandler({ ...views, repositories: workRepositories }),
       ...prioritiesStatusHandler({
         ...views,
         overview: options.prioritiesOverview,
