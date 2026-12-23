@@ -6,6 +6,7 @@ import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import type { AppliedProof } from "../effects/journal.ts";
 import type { AttemptLease, Effect, HandedOver } from "../effects/ledger.ts";
+import { attemptCleanup, isAttemptDirectory } from "./attempt-cleanup.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import {
   executionDetails,
@@ -69,6 +70,7 @@ import type { Seat, Seats } from "./seats.ts";
 import { launchedHeld, type Offer, type Slot, type Slots } from "./slot.ts";
 import type { Measured } from "./usage.ts";
 import { unreported, usageRequest } from "./usage.ts";
+import { type CleanupIdentity, cleanupIdentity } from "./workspace-cleanup.ts";
 import {
   attemptWorkspace,
   type Evidence,
@@ -141,6 +143,8 @@ export interface LaunchLedger {
   ): Promise<unknown>;
   /** Called after a start, once nothing of an earlier process still runs. */
   recover(): Promise<unknown>;
+  /** Whether the journal proves that all launches of this attempt ended. */
+  launchEnded?(workId: string, attempt: number): boolean;
 }
 
 export interface HostPorts extends FinishPorts {
@@ -245,6 +249,12 @@ export function hostAttempts(
       config.registries[offer.repo] ?? [],
       preparing,
     );
+  const sweepCleanup = attemptCleanup(
+    ports,
+    ({ offer, grant }, hasWorkspace) =>
+      workspaceOf(offer, grant).removeLeftover(hasWorkspace, shutdown),
+    shutdown,
+  );
 
   const workflowOf = (offer: Offer): Workflow | undefined =>
     WORKFLOWS[offer.target.targetKind] ?? roundOf(offer)?.kind;
@@ -335,27 +345,40 @@ export function hostAttempts(
     offer: Offer,
     grant: Grant,
     reason: ReleaseReason,
+    locallyEnded = true,
+    prepared?: CleanupIdentity,
   ) {
+    const previous = slot.read();
+    const saved = previous?.phase === "ending" ? previous.cleanup : undefined;
+    const identity = saved?.identity ?? prepared ?? cleanupOf(grant);
+    const exitObserved =
+      locallyEnded ||
+      saved?.exitObserved === true ||
+      ports.ledger?.launchEnded?.(grant.workId, grant.attempt) === true;
+    let cleanup = identity && { identity, exitObserved };
     // Read before the attempt's directory goes.
-    const measured = unreported(slot.read(), rootOf(grant), grant, reason);
-    slot.write({ phase: "ending", offer, grant, reason, measured });
+    const measured = unreported(previous, rootOf(grant), grant, reason);
+    slot.write({ phase: "ending", offer, grant, reason, measured, cleanup });
     ports.over?.(grant);
-    try {
-      await workspaceOf(offer, grant).remove();
-    } catch (error) {
-      // What is left takes up space and nothing else: no attempt reuses it.
-      log("cleanup-failed", { workId: grant.workId, reason: String(error) });
+    if (!saved && identity && exitObserved) {
+      try {
+        await workspaceOf(offer, grant).remove();
+        cleanup = undefined;
+      } catch (error) {
+        log("cleanup-failed", { workId: grant.workId, reason: String(error) });
+      }
     }
     const { workId, attempt } = grant;
     const refused = (event: string) => (code: string) =>
       log(event, { workId, attempt, code });
     // After a refusal the hub ended the lease already: nothing to give back.
+    let releasedAtMs: number | undefined;
     const isBack = await untilSettled(
       async () => {
         // The worker may have exited while the Hub was unreachable. Replay its
         // journaled proof before releasing the lease and its targets.
         await ports.ledger?.recover();
-        await hub.release(grant, reason);
+        releasedAtMs = await hub.release(grant, reason);
       },
       shutdown,
       refused("release-refused"),
@@ -368,7 +391,22 @@ export function hostAttempts(
         shutdown,
         refused("usage-refused"),
       );
-    slot.clear();
+    if (releasedAtMs !== undefined && cleanup)
+      slot.write({ phase: "cleanup", offer, grant, cleanup, releasedAtMs });
+    else slot.clear();
+  }
+
+  function cleanupOf(grant: Grant): CleanupIdentity | undefined {
+    if (!isAttemptDirectory(grant.leaseId)) return undefined;
+    try {
+      return cleanupIdentity(rootOf(grant));
+    } catch (error) {
+      log("cleanup-identity-unavailable", {
+        workId: grant.workId,
+        reason: String(error),
+      });
+      return undefined;
+    }
   }
 
   function pickup(
@@ -731,6 +769,7 @@ export function hostAttempts(
     const workspace: Workspace = workspaceOf(offer, grant);
     const { commit, base } = assignment;
     await workspace.create({ sha: commit, base }, signal);
+    claimed.cleanup = cleanupOf(grant);
     let reads = 0;
     const read = async (timeoutMs: number, isRunning = false) => {
       reads += 1;
@@ -856,7 +895,8 @@ export function hostAttempts(
         }
       }
       // The slot stays on disk, where the next process finds it.
-      if (reason) await release(slot, offer, grant, reason);
+      if (reason)
+        await release(slot, offer, grant, reason, true, claimed.cleanup);
       else
         log("left-waiting", { workId: grant.workId, attempt: grant.attempt });
       seat.leave();
@@ -913,6 +953,7 @@ export function hostAttempts(
 
     askClaim,
     release,
+    sweepCleanup,
   };
 }
 
@@ -924,4 +965,5 @@ interface Claimed {
   readonly offer: Offer;
   readonly grant: Grant;
   readonly seat: Seat;
+  cleanup?: CleanupIdentity | undefined;
 }

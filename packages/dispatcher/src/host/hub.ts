@@ -3,11 +3,13 @@
 // answers (OP-HOST-08). Lease times come back
 // on this machine's clock, so a hub whose clock differs changes nothing.
 import {
+  type GcCandidatesReply,
   type HostBatchReply,
   type HostStatusRequest,
   isHostBatchReply,
   isHostStatusReply,
   isHostStatusRequest,
+  isGcCandidatesReply,
   isLeaseReleaseReply,
   isLeaseRenewReply,
   isOwnerLeaseAcquireReply,
@@ -353,6 +355,7 @@ export function hostHub(
   return {
     client,
     self,
+    hostId: () => state.current().hostId,
     grantRevision: () => state.current().grantRevision,
     enablePublicationEvents() {
       publicationEvents = true;
@@ -589,6 +592,26 @@ export function hostHub(
       return payload;
     },
 
+    async gcCandidates(
+      repo: string,
+      sinceAtMs: number,
+      signal: AbortSignal,
+    ): Promise<GcCandidatesReply["payload"]> {
+      const { payload } = await ask(
+        "/v1/gc/candidates",
+        "gc.candidates",
+        { repo, sinceAtMs, maxItems: 200 },
+        isGcCandidatesReply,
+        { deadlineMs: 2_000, signal },
+      );
+      if (payload.repo !== repo)
+        throw new EnrollmentFailure(
+          "unverified-reply",
+          "The Hub returned cleanup candidates of another repository",
+        );
+      return payload;
+    },
+
     async renew(grant: Grant): Promise<Renewal> {
       const { leaseId, workId, attempt } = grant;
       const askedAtMs = clock.now();
@@ -611,9 +634,9 @@ export function hostHub(
       };
     },
 
-    async release(grant: Grant, reason: ReleaseReason): Promise<void> {
+    async release(grant: Grant, reason: ReleaseReason): Promise<number> {
       const { leaseId, workId, attempt } = grant;
-      await ask(
+      const { payload } = await ask(
         "/v1/lease/release",
         "lease.release",
         {
@@ -626,6 +649,12 @@ export function hostHub(
         },
         isLeaseReleaseReply,
       );
+      if (!("leaseId" in payload) || payload.leaseId !== leaseId)
+        throw new EnrollmentFailure(
+          "unverified-reply",
+          "The Hub released another lease",
+        );
+      return payload.releasedAtMs;
     },
   };
 }

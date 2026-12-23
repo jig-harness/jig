@@ -1,0 +1,307 @@
+import { expect, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { attemptBranch } from "@jig/protocol/attempt-branch";
+import {
+  hostAttempts,
+  type HostPorts,
+} from "../../packages/dispatcher/src/host/attempt.ts";
+import type { Grant, HostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
+import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
+import type { Offer } from "../../packages/dispatcher/src/host/slot.ts";
+import { git } from "../plugin/artifact.ts";
+import { makeLoopConfig, makeLoopHarness } from "./dispatcher-loop-fixture.ts";
+
+const REPO = "sample/app";
+const WORK = "issue:github.com:repo:12";
+const TIME = 1_767_000_000_000;
+
+function fixture(root: string) {
+  const checkout = join(root, "clone");
+  mkdirSync(checkout);
+  git(checkout, ["init", "-q"]);
+  writeFileSync(join(checkout, "tracked"), "committed\n");
+  writeFileSync(join(checkout, ".gitignore"), "node_modules/\n");
+  git(checkout, ["add", "."]);
+  git(checkout, [
+    "-c",
+    "user.name=Jig",
+    "-c",
+    "user.email=jig@example.invalid",
+    "commit",
+    "-qm",
+    "base",
+  ]);
+  const baseSha = git(checkout, ["rev-parse", "HEAD"]).trim();
+  const target = {
+    targetKind: "pickup",
+    itemId: "12",
+    baseBranch: "main",
+    baseSha,
+  } as const;
+  const offer: Offer = {
+    workId: WORK,
+    repo: REPO,
+    offerId: "offer",
+    streamSeq: 1,
+    actionKind: "pickup",
+    evidenceRevision: 1,
+    evaluationGeneration: 1,
+    grantRevision: 1,
+    offerExpiresAtMs: TIME + 1_000,
+    target,
+  };
+  const grant: Grant = {
+    instanceId: "instance",
+    hostId: "1".repeat(32),
+    incarnation: "boot",
+    workId: WORK,
+    attempt: 1,
+    leaseId: "a".repeat(32),
+    authorityGeneration: 1,
+    evidenceRevision: 1,
+    evaluationGeneration: 1,
+    grantRevision: 1,
+    leaseExpiresAtMs: TIME + 1_000,
+    serverTimeMs: TIME,
+    endsAtMs: TIME + 1_000,
+    target,
+  };
+  const clock = { now: () => TIME, sleep: async () => undefined };
+  const config = {
+    ...makeLoopConfig(
+      join(root, "state"),
+      "instance",
+      {
+        program: "/unused",
+        packageDigest: `sha256:${"a".repeat(64)}`,
+        manifestDigest: `sha256:${"a".repeat(64)}`,
+      },
+      [],
+    ),
+    repositories: { [REPO]: checkout },
+  };
+  const { ports } = makeLoopHarness(config, clock);
+  const slot = ports.slots.open();
+  slot.write({ phase: "granted", offer, grant });
+  const directory = join(config.attempts, grant.leaseId);
+  mkdirSync(directory, { recursive: true });
+  const tree = join(directory, "workspace");
+  git(checkout, ["worktree", "add", "--detach", tree, baseSha]);
+  const dependency = join(tree, "node_modules", "package");
+  mkdirSync(dependency, { recursive: true });
+  writeFileSync(join(dependency, "index.js"), "installed\n");
+
+  let released = false;
+  let listed = false;
+  let signedHost = grant.hostId;
+  let pruneAfter = TIME;
+  const log: string[] = [];
+  const hub = {
+    ...ports.hub,
+    hostId: () => signedHost,
+    release: async () => {
+      released = true;
+      return TIME;
+    },
+    gcCandidates: async () => ({
+      repo: REPO,
+      serverTimeMs: TIME,
+      candidates: listed
+        ? [
+            {
+              workId: WORK,
+              branch: attemptBranch(WORK, grant.attempt),
+              safeToPruneAfterAtMs: pruneAfter,
+            },
+          ]
+        : [],
+    }),
+  } as HostHub;
+  const shutdown = new AbortController().signal;
+  const open = (over?: () => void) => {
+    const input = {
+      ...ports,
+      hub,
+      log: (event: string) => {
+        log.push(event);
+      },
+      ...(over ? { over } : {}),
+    } satisfies HostPorts;
+    return hostAttempts(
+      input,
+      openSeats(
+        config,
+        () => true,
+        () => undefined,
+      ),
+      openRunners({
+        config,
+        clock,
+        unitSignIn: {},
+        log: input.log,
+        changed: () => undefined,
+      }),
+      shutdown,
+    );
+  };
+  return {
+    checkout,
+    config,
+    dependency,
+    directory,
+    grant,
+    log,
+    offer,
+    open,
+    released: () => released,
+    list: (after = TIME) => {
+      listed = true;
+      pruneAfter = after;
+    },
+    signAs: (hostId: string) => {
+      signedHost = hostId;
+    },
+    slot,
+    tree,
+  };
+}
+
+async function failRemovalAtRelease(host: ReturnType<typeof fixture>) {
+  const attempt = host.open(() => chmodSync(host.config.attempts, 0));
+  try {
+    await attempt.release(host.slot, host.offer, host.grant, "completed");
+  } finally {
+    chmodSync(host.config.attempts, 0o700);
+  }
+}
+
+test("a later pass reclaims an attempt whose release could not remove its directory", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-cleanup-"));
+  try {
+    const host = fixture(root);
+    await failRemovalAtRelease(host);
+    expect(host.released()).toBe(true);
+    expect(host.log).toContain("cleanup-failed");
+    expect(existsSync(host.dependency)).toBe(true);
+
+    const later = host.open();
+    await later.sweepCleanup();
+    expect(existsSync(host.dependency)).toBe(true);
+    host.list(TIME + 1);
+    await later.sweepCleanup();
+    expect(existsSync(host.dependency)).toBe(true);
+    host.list();
+    await later.sweepCleanup();
+    expect(existsSync(host.directory)).toBe(false);
+    expect(git(host.checkout, ["worktree", "list"])).not.toContain(host.tree);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the advisory reply leaves ownership, live or uncertain attempts and local holds intact", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-cleanup-holds-"));
+  try {
+    const host = fixture(root);
+    host.list();
+    const later = host.open();
+    // A signed advisory cannot authorize collecting a directory of an
+    // attempt that did not record an acknowledged release.
+    for (const phase of ["granted", "launched"] as const) {
+      host.slot.write({ phase, offer: host.offer, grant: host.grant });
+      await later.sweepCleanup();
+      expect(existsSync(host.dependency)).toBe(true);
+    }
+    await failRemovalAtRelease(host);
+    const keep = async () => {
+      await later.sweepCleanup();
+      expect(existsSync(host.dependency)).toBe(true);
+    };
+    host.signAs("2".repeat(32));
+    await keep();
+    host.signAs(host.grant.hostId);
+
+    const publication = join(host.config.unpublished, host.grant.leaseId);
+    mkdirSync(publication, { recursive: true });
+    writeFileSync(join(publication, "result.json"), "{}");
+    await keep();
+    rmSync(publication, { recursive: true });
+
+    const output = join(host.directory, "output");
+    mkdirSync(output);
+    writeFileSync(join(output, "unsent.patch"), "work");
+    await keep();
+    rmSync(output, { recursive: true });
+
+    const unknown = join(host.directory, "other-workspace");
+    mkdirSync(unknown);
+    await keep();
+    rmSync(unknown, { recursive: true });
+
+    git(host.checkout, ["worktree", "lock", host.tree]);
+    await keep();
+    git(host.checkout, ["worktree", "unlock", host.tree]);
+
+    const other = `${host.directory}.old`;
+    renameSync(host.directory, other);
+    mkdirSync(host.dependency, { recursive: true });
+    await keep();
+    rmSync(host.directory, { recursive: true });
+    renameSync(other, host.directory);
+
+    writeFileSync(join(host.tree, "tracked"), "work in progress");
+    await keep();
+    git(host.tree, ["add", "tracked"]);
+    await keep();
+    git(host.tree, [
+      "-c",
+      "user.name=Jig",
+      "-c",
+      "user.email=jig@example.invalid",
+      "commit",
+      "-qm",
+      "only on this machine",
+    ]);
+    await keep();
+    git(host.tree, ["reset", "--hard", "HEAD^"]);
+    await keep();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an acknowledged release cannot supply missing proof that the worker ended", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-cleanup-uncertain-"));
+  try {
+    const host = fixture(root);
+    host.slot.write({
+      phase: "launched",
+      offer: host.offer,
+      grant: host.grant,
+    });
+    await host
+      .open()
+      .release(host.slot, host.offer, host.grant, "host-shutdown", false);
+    expect(host.released()).toBe(true);
+    expect(host.slot.read()).toMatchObject({
+      phase: "cleanup",
+      cleanup: { exitObserved: false },
+    });
+    host.list();
+    await host.open().sweepCleanup();
+    expect(existsSync(host.dependency)).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -364,6 +364,25 @@ export function attemptWorkspace(
       removeTree(root);
       await inClone(["worktree", "prune"], AbortSignal.timeout(GIT_MS));
     },
+
+    /** A later sweep only removes this registration and lets Git refuse a
+     * worktree that has become dirty or locked since the local checks. */
+    async removeLeftover(hasWorkspace: boolean, signal: AbortSignal) {
+      if (hasWorkspace)
+        await inClone(
+          [
+            "-c",
+            "core.fsmonitor=false",
+            "worktree",
+            "remove",
+            "--",
+            join(root, WORKSPACE),
+          ],
+          signal,
+        );
+      signal.throwIfAborted();
+      removeTree(root);
+    },
   };
 }
 
