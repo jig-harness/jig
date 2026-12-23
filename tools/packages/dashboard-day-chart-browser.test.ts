@@ -9,6 +9,12 @@ import { type Browser, chromium, type Page, webkit } from "playwright-core";
 import { launchOptions } from "./dashboard-browser-fixture.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 
+declare const document: {
+  fonts: Iterable<{ family: string; status: string }> & {
+    status: string;
+  };
+};
+
 const NOW = Date.UTC(2026, 0, 15, 12);
 /** A finger's target, as `TOUCH_AIM_PX` in packages/app/src/day-tips.ts. */
 const TOUCH_AIM_PX = 44;
@@ -183,6 +189,7 @@ async function build(directory: string) {
   );
   const built = await Bun.build({
     entrypoints: [entry, join(source, "styles.css")],
+    loader: { ".ttf": "dataurl" },
   });
   const script = await built.outputs
     .find((file) => file.path.endsWith(".js"))
@@ -601,6 +608,23 @@ async function check(
 
     // Rounds: advertised rounds replace their held room without movement and
     // unadvertised rounds are held while read, then collapsed when empty.
+    // The day chart above the panel can reflow when its font finishes loading.
+    await page
+      .waitForFunction(
+        () =>
+          document.fonts.status === "loaded" &&
+          [...document.fonts].some(
+            ({ family, status }) => family === "Manrope" && status === "loaded",
+          ),
+        undefined,
+        { timeout: 10_000 },
+      )
+      .catch((cause) => {
+        throw new Error(
+          `${name} ${width} ${theme}: waiting for Manrope and dashboard layout before measuring review rounds`,
+          { cause },
+        );
+      });
     const before = await box(page, "#with .detail-later");
     const noneHeld = await page.$("#none .wr-hold");
     if (!noneHeld) fail("the row without a count holds no room");
