@@ -16,8 +16,13 @@ import type { Measured } from "./usage.ts";
 export type Offer = WorkOfferedEvent["payload"];
 
 export interface CleanupNote {
-  readonly identity: CleanupIdentity;
+  readonly identity?: CleanupIdentity | undefined;
   readonly exitObserved: boolean;
+}
+
+export interface WorkspacePreparation {
+  readonly identity?: CleanupIdentity | undefined;
+  readonly setupEnded: boolean;
 }
 
 /** What a worker said when it refused its order. */
@@ -49,6 +54,7 @@ export type Held =
       /** What a Linear claim has written, so that the next host can take it
        * back when this one was killed. */
       readonly claim?: ClaimRecord;
+      readonly workspace?: WorkspacePreparation | undefined;
     }
   /** The harness may run. Until `process` is written it has no order. */
   | {
@@ -56,6 +62,7 @@ export type Held =
       readonly offer: Offer;
       readonly grant: Grant;
       readonly process?: ProcessName;
+      readonly workspace?: WorkspacePreparation | undefined;
       /** The claim, kept until a worker is known to have started: the launch
        * ledger says whether one did. A refusal brings it back. */
       readonly claim?: ClaimRecord;
@@ -74,13 +81,14 @@ export type Held =
       /** The directory identity and what the dispatcher knows of its exit. */
       readonly cleanup?: CleanupNote | undefined;
     }
-  /** Release was acknowledged. Only collection of a local directory is owed. */
+  /** No slot is held. A local cleanup and possibly a release receipt are owed. */
   | {
       readonly phase: "cleanup";
       readonly offer: Offer;
       readonly grant: Grant;
       readonly cleanup: CleanupNote;
-      readonly releasedAtMs: number;
+      readonly reason: ReleaseReason;
+      readonly releasedAtMs?: number | undefined;
     };
 
 /** What is held as a launch starts: a claim stays until a worker started. */
@@ -88,7 +96,14 @@ export const launchedHeld = (
   offer: Offer,
   grant: Grant,
   claim: ClaimRecord | undefined,
-): Held => ({ phase: "launched", offer, grant, ...(claim ? { claim } : {}) });
+  workspace?: WorkspacePreparation,
+): Extract<Held, { phase: "launched" }> => ({
+  phase: "launched",
+  offer,
+  grant,
+  workspace,
+  ...(claim ? { claim } : {}),
+});
 
 const PHASES = ["claiming", "granted", "launched", "ending", "cleanup"];
 

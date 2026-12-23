@@ -634,7 +634,11 @@ export function hostHub(
       };
     },
 
-    async release(grant: Grant, reason: ReleaseReason): Promise<number> {
+    async release(
+      grant: Grant,
+      reason: ReleaseReason,
+      signal?: AbortSignal,
+    ): Promise<number> {
       const { leaseId, workId, attempt } = grant;
       const { payload } = await ask(
         "/v1/lease/release",
@@ -648,6 +652,7 @@ export function hostHub(
           reason,
         },
         isLeaseReleaseReply,
+        signal ? { deadlineMs: 2_000, signal } : undefined,
       );
       if (!("leaseId" in payload) || payload.leaseId !== leaseId)
         throw new EnrollmentFailure(

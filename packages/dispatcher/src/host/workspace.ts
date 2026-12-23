@@ -3,7 +3,7 @@
 // leaves, and the frozen snapshots of the evidence. The harness checks all
 // three again.
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   isWorkerSnapshotFile,
@@ -33,6 +33,24 @@ const GIT_MS = 300_000;
 const inTurn = takeTurns();
 export const WORKSPACE = "workspace";
 export const OUTPUT = "output";
+
+export function offeredCheckout({ target }: Offer): string {
+  switch (target.targetKind) {
+    case "pickup":
+      return target.baseSha;
+    case "followup":
+      return target.mergeSha;
+    case "pr-branch":
+      return target.headSha;
+  }
+}
+
+export function worktreeRecord(listed: string, tree: string) {
+  return listed
+    .split("\0\0")
+    .map((part) => part.split("\0"))
+    .find(([path]) => path === `worktree ${tree}`);
+}
 
 const sha256 = (text: string) =>
   `sha256:${createHash("sha256").update(text).digest("hex")}`;
@@ -309,6 +327,7 @@ export function attemptWorkspace(
     async create(
       { sha, base }: { sha: string; base: string },
       signal: AbortSignal,
+      checkedOut?: () => void,
     ): Promise<void> {
       mkdirSync(join(root, OUTPUT), { recursive: true, mode: 0o700 });
       mkdirSync(join(root, "snapshots"), { mode: 0o700 });
@@ -324,6 +343,7 @@ export function attemptWorkspace(
         );
       });
       await checkout(sha, signal);
+      checkedOut?.();
       await prepareWorkspace(root, at, setup, signal, { registries });
     },
 
@@ -367,8 +387,24 @@ export function attemptWorkspace(
 
     /** A later sweep only removes this registration and lets Git refuse a
      * worktree that has become dirty or locked since the local checks. */
-    async removeLeftover(hasWorkspace: boolean, signal: AbortSignal) {
-      if (hasWorkspace)
+    async removeLeftover(
+      what: "workspace" | "root-only" | "missing",
+      head: string,
+      signal: AbortSignal,
+    ) {
+      const tree = join(root, WORKSPACE);
+      const registration = worktreeRecord(
+        await inClone(["worktree", "list", "--porcelain", "-z"], signal),
+        tree,
+      );
+      if (registration) {
+        if (
+          !registration.includes("detached") ||
+          !registration.includes(`HEAD ${head}`) ||
+          registration.some((field) => /^locked( |$)/.test(field)) ||
+          (what !== "workspace" && lstatSync(tree, { throwIfNoEntry: false }))
+        )
+          throw new ProgramFailed("The leftover worktree registration changed");
         await inClone(
           [
             "-c",
@@ -380,8 +416,13 @@ export function attemptWorkspace(
           ],
           signal,
         );
+      } else if (what === "workspace") {
+        throw new ProgramFailed(
+          "The leftover worktree is no longer registered",
+        );
+      }
       signal.throwIfAborted();
-      removeTree(root);
+      if (what !== "missing") removeTree(root);
     },
   };
 }

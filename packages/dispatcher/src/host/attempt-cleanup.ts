@@ -1,9 +1,14 @@
 import { join } from "node:path";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { HostPorts } from "./attempt.ts";
-import type { Grant } from "./hub.ts";
-import type { Held, Slot } from "./slot.ts";
+import type { Grant, ReleaseReason } from "./hub.ts";
+import { fewTimes, untilSettled } from "./lease.ts";
+import type { CleanupNote, Held, Offer, Slot } from "./slot.ts";
+import { unreported } from "./usage.ts";
+import type { Workspace } from "./workspace.ts";
 import {
+  type CleanupIdentity,
   cleanupIdentity,
   hasUnknownEntries,
   hasUnsentOutput,
@@ -12,9 +17,29 @@ import {
 } from "./workspace-cleanup.ts";
 
 type Leftover = Extract<Held, { phase: "cleanup" }>;
+type Removal = "workspace" | "root-only" | "missing";
 
-export const isAttemptDirectory = (leaseId: string) =>
-  /^[a-f0-9]{32}$/.test(leaseId);
+const isAttemptDirectory = (leaseId: string) => /^[a-f0-9]{32}$/.test(leaseId);
+
+const closedLease = (code: string) =>
+  code === "attempt-closed" || code === "lease-expired";
+
+function removalOf(
+  checked: CleanupIdentity | "gone",
+  root: string,
+  unpublished: string,
+): Removal | undefined {
+  if (hasUnsentOutput(root, unpublished)) return undefined;
+  const current = cleanupIdentity(root);
+  if (checked === "gone") return current ? undefined : "missing";
+  if (
+    !current ||
+    !sameCleanupIdentity(checked, current) ||
+    hasUnknownEntries(root)
+  )
+    return undefined;
+  return current.workspace ? "workspace" : "root-only";
+}
 
 function branchOf({ offer: { target }, grant }: Leftover): string | undefined {
   switch (target.targetKind) {
@@ -33,26 +58,40 @@ function branchOf({ offer: { target }, grant }: Leftover): string | undefined {
  * the Hub only advises whether this work may be collected now. */
 export function attemptCleanup(
   { config, slots, hub, ledger, log, outlives }: HostPorts,
-  remove: (held: Leftover, hasWorkspace: boolean) => Promise<void>,
+  remove: (held: Leftover, what: Removal) => Promise<void>,
   signal: AbortSignal,
 ) {
   let offset = 0;
 
-  async function hasCandidate(held: Leftover) {
+  async function hasCandidate(held: Leftover, sinceAtMs: number) {
     const { workId } = held.grant;
     const { repo } = held.offer;
     const branch = branchOf(held);
-    const answer = await hub.gcCandidates(repo, held.releasedAtMs, signal);
+    const answer = await hub.gcCandidates(repo, sinceAtMs, signal);
     return (
       answer.repo === repo &&
       answer.candidates.some(
         (candidate) =>
           candidate.workId === workId &&
           (branch === undefined || candidate.branch === branch) &&
-          candidate.safeToPruneAfterAtMs >= held.releasedAtMs &&
+          candidate.safeToPruneAfterAtMs >= sinceAtMs &&
           candidate.safeToPruneAfterAtMs <= answer.serverTimeMs,
       )
     );
+  }
+
+  async function releaseBoundary(slot: Slot, held: Leftover): Promise<number> {
+    if (held.releasedAtMs !== undefined) return held.releasedAtMs;
+    let releasedAtMs: number;
+    try {
+      releasedAtMs = await hub.release(held.grant, held.reason, signal);
+    } catch (error) {
+      if (!(error instanceof HubRefusal) || !closedLease(error.code))
+        throw error;
+      releasedAtMs = held.grant.serverTimeMs;
+    }
+    slot.write({ ...held, releasedAtMs });
+    return releasedAtMs;
   }
 
   function heldHere({ leaseId, workId }: Grant) {
@@ -65,16 +104,20 @@ export function attemptCleanup(
     });
   }
 
+  const stillOurs = (held: Leftover) =>
+    !signal.aborted &&
+    held.grant.hostId === hub.hostId() &&
+    !heldHere(held.grant) &&
+    !outlives?.(held);
+
   async function collect(slot: Slot) {
     const held = slot.read();
     if (held?.phase !== "cleanup") return;
     const { grant, offer, cleanup } = held;
-    const { workId, attempt, leaseId, hostId } = grant;
+    const { workId, attempt, leaseId } = grant;
     if (
       !isAttemptDirectory(leaseId) ||
-      hostId !== hub.hostId() ||
-      heldHere(grant) ||
-      outlives?.(held) ||
+      !stillOurs(held) ||
       (cleanup.exitObserved !== true && !ledger?.launchEnded?.(workId, attempt))
     )
       return;
@@ -88,25 +131,15 @@ export function attemptCleanup(
       cleanup.identity,
       signal,
     );
-    if (checked === "gone") {
-      slot.clear();
-      return;
-    }
-    if (checked === "keep" || signal.aborted || !(await hasCandidate(held)))
-      return;
-    const current = cleanupIdentity(root);
     if (
-      !current ||
-      !sameCleanupIdentity(checked, current) ||
-      hasUnsentOutput(root, unpublished) ||
-      hasUnknownEntries(root) ||
+      checked === "keep" ||
       signal.aborted ||
-      hostId !== hub.hostId() ||
-      heldHere(grant) ||
-      outlives?.(held)
+      !(await hasCandidate(held, await releaseBoundary(slot, held)))
     )
       return;
-    await remove(held, !!current.workspace);
+    const what = removalOf(checked, root, unpublished);
+    if (!what || !stillOurs(held)) return;
+    await remove(held, what);
     log("cleanup-removed", { workId, attempt });
     slot.clear();
   }
@@ -132,4 +165,144 @@ export function attemptCleanup(
       }
     }
   };
+}
+
+/** Release and cleanup survive independently once the host ends its attempt. */
+export function attemptRelease(
+  ports: HostPorts,
+  workspace: (offer: Offer, grant: Grant) => Pick<Workspace, "remove">,
+  signal: AbortSignal,
+) {
+  const { config, hub, log, ledger } = ports;
+  const rootOf = ({ leaseId }: Grant) => join(config.attempts, leaseId);
+
+  function cleanupOf(grant: Grant): CleanupIdentity | null | undefined {
+    if (!isAttemptDirectory(grant.leaseId)) return null;
+    try {
+      return cleanupIdentity(rootOf(grant)) ?? null;
+    } catch (error) {
+      log("cleanup-identity-unavailable", {
+        workId: grant.workId,
+        reason: String(error),
+      });
+      // Keep the obligation. Once access returns, a verified registration
+      // can establish the workspace's identity.
+      return undefined;
+    }
+  }
+
+  function cleanupNote(
+    previous: Held | undefined,
+    grant: Grant,
+    exitObserved: boolean,
+  ): CleanupNote | undefined {
+    const saved = previous?.phase === "ending" ? previous.cleanup : undefined;
+    const prepared =
+      previous?.phase === "granted" || previous?.phase === "launched"
+        ? previous.workspace
+        : undefined;
+    const identity = saved?.identity ?? prepared?.identity ?? cleanupOf(grant);
+    if (identity === null && !saved && !prepared) return undefined;
+    return { identity: identity ?? undefined, exitObserved };
+  }
+
+  function sawExit(previous: Held | undefined, { workId, attempt }: Grant) {
+    if (previous?.phase === "ending" && previous.cleanup?.exitObserved === true)
+      return true;
+    if (
+      previous?.phase === "granted" &&
+      previous.workspace?.setupEnded === true
+    )
+      return true;
+    return ledger?.launchEnded?.(workId, attempt) === true;
+  }
+
+  async function removeAtRelease(
+    previous: Held | undefined,
+    offer: Offer,
+    grant: Grant,
+    note: CleanupNote | undefined,
+  ): Promise<CleanupNote | undefined> {
+    if (previous?.phase === "ending" && previous.cleanup) return note;
+    if (!note?.identity || !note.exitObserved) return note;
+    try {
+      await workspace(offer, grant).remove();
+      return undefined;
+    } catch (error) {
+      log("cleanup-failed", {
+        workId: grant.workId,
+        attempt: grant.attempt,
+        reason: String(error),
+      });
+      return note;
+    }
+  }
+
+  async function returnLease(grant: Grant, reason: ReleaseReason) {
+    const { workId, attempt } = grant;
+    let releasedAtMs: number | undefined;
+    const isBack = await untilSettled(
+      async () => {
+        await ledger?.recover();
+        releasedAtMs = await hub.release(grant, reason);
+      },
+      signal,
+      (code) => {
+        log("release-refused", { workId, attempt, code });
+        if (closedLease(code)) releasedAtMs = grant.serverTimeMs;
+      },
+    );
+    if (isBack) log("released", { workId, attempt, reason });
+    return releasedAtMs;
+  }
+
+  async function release(
+    slot: Slot,
+    offer: Offer,
+    grant: Grant,
+    reason: ReleaseReason,
+    locallyEnded = true,
+  ) {
+    const previous = slot.read();
+    const note = cleanupNote(
+      previous,
+      grant,
+      locallyEnded || sawExit(previous, grant),
+    );
+    const measured = unreported(previous, rootOf(grant), grant, reason);
+    slot.write({
+      phase: "ending",
+      offer,
+      grant,
+      reason,
+      measured,
+      cleanup: note,
+    });
+    ports.over?.(grant);
+    const cleanup = await removeAtRelease(previous, offer, grant, note);
+    const releasedAtMs = await returnLease(grant, reason);
+    if (measured)
+      await untilSettled(
+        fewTimes(async () => ports.measure?.(grant, measured)),
+        signal,
+        (code) =>
+          log("usage-refused", {
+            workId: grant.workId,
+            attempt: grant.attempt,
+            code,
+          }),
+      );
+    if (cleanup)
+      slot.write({
+        phase: "cleanup",
+        offer,
+        grant,
+        reason,
+        cleanup,
+        releasedAtMs,
+      });
+    else slot.clear();
+  }
+
+  return { release, cleanupOf };
 }

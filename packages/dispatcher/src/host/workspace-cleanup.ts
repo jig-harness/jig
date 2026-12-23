@@ -5,7 +5,13 @@ import { dirname, join, resolve } from "node:path";
 import type { HostConfig } from "./config.ts";
 import { ProgramFailed, runTool } from "./process.ts";
 import type { Offer } from "./slot.ts";
-import { cloneGit, OUTPUT, WORKSPACE } from "./workspace.ts";
+import {
+  cloneGit,
+  offeredCheckout,
+  OUTPUT,
+  WORKSPACE,
+  worktreeRecord,
+} from "./workspace.ts";
 
 interface DirectoryIdentity {
   readonly device: string;
@@ -81,17 +87,6 @@ const ATTEMPT_FILES = new Set([
   "usage.json",
 ]);
 
-function checkoutCommit({ target }: Offer): string {
-  switch (target.targetKind) {
-    case "pickup":
-      return target.baseSha;
-    case "followup":
-      return target.mergeSha;
-    case "pr-branch":
-      return target.headSha;
-  }
-}
-
 const GIT_MS = 5_000;
 
 /** Use the configured clone to verify the linked worktree before reading it
@@ -109,11 +104,8 @@ async function cleanWorkspace(
     inClone(["rev-parse", "--path-format=absolute", "--git-common-dir"]),
     inClone(["worktree", "list", "--porcelain", "-z"]),
   ]);
-  const entry = listed
-    .split("\0\0")
-    .map((part) => part.split("\0"))
-    .find(([path]) => path === `worktree ${tree}`);
-  const head = checkoutCommit(offer);
+  const entry = worktreeRecord(listed, tree);
+  const head = offeredCheckout(offer);
   if (
     !entry?.includes("detached") ||
     !entry.includes(`HEAD ${head}`) ||
@@ -208,13 +200,13 @@ export async function safeCleanup(
   offer: Offer,
   root: string,
   unpublished: string,
-  expected: CleanupIdentity,
+  expected: CleanupIdentity | undefined,
   signal: AbortSignal,
 ): Promise<"gone" | "keep" | CleanupIdentity> {
   const found = cleanupIdentity(root);
   if (!found) return "gone";
   if (
-    !sameCleanupIdentity(expected, found) ||
+    (expected ? !sameCleanupIdentity(expected, found) : !found.workspace) ||
     hasUnsentOutput(root, unpublished) ||
     hasUnknownEntries(root)
   )

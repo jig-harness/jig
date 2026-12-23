@@ -65,16 +65,28 @@ export function granted<Result extends Decision>(
     : new RequestRefusal("recovery-paused", 2_000);
 }
 
-/** The caller as the Hub knows it: its host, incarnation and enabled grant. */
-export function callingHost(
-  { hub, now }: Pick<IdentityContext, "hub" | "now">,
+/** The current enrollment of a caller whose host signature was verified. */
+export function callingEnrollment(
+  hub: IdentityContext["hub"],
   { principal }: HubRequest,
 ) {
   if (principal.kind !== "host") throw new RequestRefusal("unauthorized");
   const { credentialId, incarnation, authorityGeneration } = principal;
   const found = hub.findCredential(credentialId);
   if (!found?.live) throw new RequestRefusal("credential-revoked");
-  const { hostId, grantRevision } = found.enrollment;
+  return { enrollment: found.enrollment, incarnation, authorityGeneration };
+}
+
+/** The caller as the Hub knows it: its host, incarnation and enabled grant. */
+export function callingHost(
+  { hub, now }: Pick<IdentityContext, "hub" | "now">,
+  request: HubRequest,
+) {
+  const { enrollment, incarnation, authorityGeneration } = callingEnrollment(
+    hub,
+    request,
+  );
+  const { hostId, grantRevision } = enrollment;
   return {
     hostId,
     boot: incarnation,

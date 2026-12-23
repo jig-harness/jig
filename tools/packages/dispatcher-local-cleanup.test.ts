@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import {
   hostAttempts,
   type HostPorts,
@@ -103,6 +104,7 @@ function fixture(root: string) {
   writeFileSync(join(dependency, "index.js"), "installed\n");
 
   let released = false;
+  let refusal: string | undefined;
   let listed = false;
   let signedHost = grant.hostId;
   let pruneAfter = TIME;
@@ -111,6 +113,7 @@ function fixture(root: string) {
     ...ports.hub,
     hostId: () => signedHost,
     release: async () => {
+      if (refusal) throw new HubRefusal(refusal, "release refused");
       released = true;
       return TIME;
     },
@@ -165,6 +168,9 @@ function fixture(root: string) {
     offer,
     open,
     released: () => released,
+    refuseRelease: (code?: string) => {
+      refusal = code;
+    },
     list: (after = TIME) => {
       listed = true;
       pruneAfter = after;
@@ -301,6 +307,96 @@ test("an acknowledged release cannot supply missing proof that the worker ended"
     host.list();
     await host.open().sweepCleanup();
     expect(existsSync(host.dependency)).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an uncertain release keeps the cleanup record until the Hub acknowledges it", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-cleanup-release-"));
+  try {
+    const host = fixture(root);
+    host.refuseRelease("not-found");
+    await failRemovalAtRelease(host);
+    expect(host.slot.read()).toMatchObject({ phase: "cleanup" });
+    host.list();
+    const later = host.open();
+    await later.sweepCleanup();
+    expect(existsSync(host.dependency)).toBe(true);
+    host.refuseRelease();
+    await later.sweepCleanup();
+    expect(existsSync(host.directory)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("cleanup can prove the checkout's identity when release cannot read it", async () => {
+  const root = mkdtempSync(
+    join(tmpdir(), "jig-dispatcher-cleanup-inaccessible-"),
+  );
+  try {
+    const host = fixture(root);
+    chmodSync(host.config.attempts, 0);
+    try {
+      await host.open().release(host.slot, host.offer, host.grant, "completed");
+    } finally {
+      chmodSync(host.config.attempts, 0o700);
+    }
+    expect(host.released()).toBe(true);
+    expect(host.slot.read()).toMatchObject({ phase: "cleanup" });
+    host.list();
+    await host.open().sweepCleanup();
+    expect(existsSync(host.directory)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a missing directory can still have a worktree registration to collect", async () => {
+  const root = mkdtempSync(
+    join(tmpdir(), "jig-dispatcher-cleanup-registration-"),
+  );
+  try {
+    const host = fixture(root);
+    await failRemovalAtRelease(host);
+    rmSync(host.directory, { recursive: true });
+    expect(git(host.checkout, ["worktree", "list"])).toContain(host.tree);
+    host.list();
+    await host.open().sweepCleanup();
+    expect(git(host.checkout, ["worktree", "list"])).not.toContain(host.tree);
+    expect(host.slot.read()).toBeUndefined();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a completed setup with no possible launch can be collected after recovery", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-cleanup-prelaunch-"));
+  try {
+    const host = fixture(root);
+    host.slot.write({
+      phase: "granted",
+      offer: host.offer,
+      grant: host.grant,
+      workspace: { setupEnded: true },
+    });
+    const recovered = host.open(() => chmodSync(host.config.attempts, 0));
+    try {
+      await recovered.release(
+        host.slot,
+        host.offer,
+        host.grant,
+        "completed",
+        false,
+      );
+    } finally {
+      chmodSync(host.config.attempts, 0o700);
+    }
+    expect(existsSync(host.dependency)).toBe(true);
+    host.list();
+    await host.open().sweepCleanup();
+    expect(existsSync(host.directory)).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
