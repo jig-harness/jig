@@ -32,6 +32,7 @@ import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 
 declare const document: BrowserWindow["document"];
+declare const location: BrowserWindow["location"];
 declare const caches: { keys(): Promise<string[]> };
 
 const ROOT = join(import.meta.dirname, "../..");
@@ -44,7 +45,20 @@ beforeAll(async () => {
   await prepareProtocol();
   builtDir = mkdtempSync(join(tmpdir(), "jig-pwa-staggered-"));
   const { digest } = await buildPackage(ROOT, "packages/app", builtDir);
-  baseRelay = loadRelay(builtDir, digest);
+  baseRelay = changedRelay(loadRelay(builtDir, digest), "", (app) => {
+    // Let the release policy see simulated time while the feed and its wake
+    // detector keep the real clock. The fixture updates the integrity hashes.
+    const adopter =
+      /^\/\/ packages\/app\/src\/sw-register\.ts\n[\s\S]+?(?=^\/\/ \S+\.ts\n)/m;
+    assert.match(app, adopter);
+    return app.replace(adopter, (code) => {
+      assert.match(code, /\bdeviceNow\(\)/);
+      return code.replaceAll(
+        "deviceNow()",
+        "(globalThis.staggeredReleaseNow?.() ?? deviceNow())",
+      );
+    });
+  });
 }, 120_000);
 
 afterAll(() => {
@@ -125,6 +139,7 @@ async function waitForWorkerRemoved(page: Page): Promise<void> {
 
 interface TestPage {
   advanceReleaseTime(ms: number): number;
+  staggeredReleaseNow(): number;
 }
 
 async function advanceReleaseTime(page: Page, ms: number): Promise<number> {
@@ -143,6 +158,7 @@ async function observeWorkerLooks(
 ): Promise<void> {
   await page.exposeFunction("recordWorkerCheck", checking);
   await page.addInitScript(() => {
+    if (!location.protocol.startsWith("http")) return;
     const browser = globalThis as typeof globalThis &
       TestPage & {
         recordWorkerCheck(delta: number): Promise<void>;
@@ -152,7 +168,6 @@ async function observeWorkerLooks(
       };
     // Advance the release scheduler independently of the feed’s network and
     // heartbeat timers. Keep its real requested delays and cancellation rules.
-    const realNow = Date.now;
     const schedule = setTimeout;
     const cancel = clearTimeout;
     const pending = new Map<
@@ -165,13 +180,18 @@ async function observeWorkerLooks(
         pending.size > 0,
       );
     };
-    let elapsed = 0;
-    Date.now = () => realNow() + elapsed;
+    const clockKey = "staggered-test-clock";
+    let now = Number(sessionStorage.getItem(clockKey) ?? Date.now());
+    const moveClock = (time: number) => {
+      now = time;
+      sessionStorage.setItem(clockKey, String(now));
+    };
+    browser.staggeredReleaseNow = () => now;
     browser.advanceReleaseTime = (ms) => {
-      elapsed += ms;
+      moveClock(now + ms);
       let fired = 0;
       for (const [id, timer] of pending) {
-        if (timer.at > Date.now()) continue;
+        if (timer.at > now) continue;
         pending.delete(id);
         cancel(id);
         fired += 1;
@@ -187,13 +207,20 @@ async function observeWorkerLooks(
         if (
           typeof callback !== "function" ||
           callback.name !== "drive" ||
-          typeof delay !== "number" ||
-          delay < 1_000
+          typeof delay !== "number"
         )
           return Reflect.apply(target, receiver, args);
+        const at = now + delay;
+        if (delay < 1_000) {
+          // Leave the worker's message grace period on the browser timer.
+          return schedule(() => {
+            if (at > now) moveClock(at);
+            callback(...rest);
+          }, delay);
+        }
         const id = schedule(() => undefined, 2 ** 31 - 1);
         pending.set(id, {
-          at: Date.now() + delay,
+          at,
           fire: () => callback(...rest),
         });
         reportSchedule();
@@ -576,7 +603,7 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
     const loadsBeforeRollback = loads();
     feedSocket = "";
     proxy.closeFeed();
-    await page.getByText("Live", { exact: true }).waitFor({ state: "hidden" });
+    await page.getByText(/^Offline(?: ·|$)/).waitFor();
     await advanceReleaseTime(page, 10_500);
     headerless = true;
     assetsSocket = stackA.assets.socketPath;
@@ -671,7 +698,9 @@ async function runFrontCatchesUpAfterExhaustion(
     // Look 1 immediately on Live.
     await waitForLooks(page, preReleaseLooks + 1);
     expect(swScriptRequests).toBe(1);
-    const look1At = await page.evaluate(() => Date.now());
+    const look1At = await page.evaluate(() =>
+      (globalThis as typeof globalThis & TestPage).staggeredReleaseNow(),
+    );
 
     // Look 2 on the first growing staggered timer (~15 s) while staying Live.
     await waitForScheduledLook(page);
@@ -681,7 +710,9 @@ async function runFrontCatchesUpAfterExhaustion(
     await waitForLooks(page, preReleaseLooks + 2);
     expect(swScriptRequests).toBe(2);
     expect(
-      (await page.evaluate(() => Date.now())) - look1At,
+      (await page.evaluate(() =>
+        (globalThis as typeof globalThis & TestPage).staggeredReleaseNow(),
+      )) - look1At,
     ).toBeGreaterThanOrEqual(12_000);
 
     // Wait past the 10 s cooldown: next timer is 1 min, so zero extra timed
