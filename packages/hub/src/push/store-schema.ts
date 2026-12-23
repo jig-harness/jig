@@ -79,4 +79,18 @@ CREATE TABLE IF NOT EXISTS push_ready_pull (
 );
 CREATE INDEX IF NOT EXISTS push_ready_repo
   ON push_ready_pull(instance_id, repo_id, expires_at_ms);
+CREATE TABLE IF NOT EXISTS push_seed (
+  instance_id TEXT PRIMARY KEY,
+  serial INTEGER NOT NULL,
+  at_ms INTEGER NOT NULL,
+  clearing_ready INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS push_seed_pull (
+  instance_id TEXT NOT NULL,
+  work_id TEXT NOT NULL,
+  repo_id TEXT NOT NULL,
+  expires_at_ms INTEGER,
+  keys TEXT NOT NULL,
+  PRIMARY KEY(instance_id, work_id)
+);
 `;
