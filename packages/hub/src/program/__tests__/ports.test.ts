@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../recovery-log/port.ts";
 import { startHub } from "../../server.ts";
+import { bindUnixSocket } from "../../server/unix-socket.ts";
 import { HUB_SCHEMA_VERSION } from "../../storage/version.ts";
 import { reserveListeners } from "../ports.ts";
 
@@ -173,6 +174,79 @@ test("Unix feed listener refuses a live socket and replaces only a stale socket"
       reserveListeners({ feed: { path: filePath } }),
     ).rejects.toMatchObject({ code: "listener-bind-failed" });
     expect(lstatSync(filePath).isFile()).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const UNIX_SOCKET = join(import.meta.dir, "../../server/unix-socket.ts");
+
+/** Another process that stays inside its bind of `socketPath`, with the stale
+ * socket gone and nothing listening yet. */
+async function bindingElsewhere(socketPath: string) {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `import { bindUnixSocket } from ${JSON.stringify(UNIX_SOCKET)};
+await bindUnixSocket(${JSON.stringify(socketPath)}, () => {
+  console.log("BINDING");
+  return new Promise(() => setInterval(() => {}, 10_000));
+});`,
+    ],
+    { stdout: "pipe", stderr: "inherit" },
+  );
+  const reader = child.stdout.getReader();
+  const chunk = await reader.read();
+  reader.releaseLock();
+  expect(new TextDecoder().decode(chunk.value)).toContain("BINDING");
+  return child;
+}
+
+test("only one start at a time replaces a stale socket and binds it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-ports-race-"));
+  try {
+    chmodSync(dir, 0o700);
+    const socketPath = join(dir, "feed.sock");
+
+    // A start inside its bind is seen by another one before that one looks at
+    // the socket: the stale inode is still there, and neither removes it.
+    await makeStaleSocket(socketPath);
+    const server = createServer();
+    try {
+      await bindUnixSocket(socketPath, async () => {
+        await makeStaleSocket(socketPath);
+        const { ino } = lstatSync(socketPath);
+        await expect(
+          reserveListeners({ feed: { path: socketPath } }),
+        ).rejects.toMatchObject({ code: "listener-bind-failed" });
+        expect(lstatSync(socketPath).ino).toBe(ino);
+        rmSync(socketPath);
+        await new Promise<void>((resolve) =>
+          server.listen(socketPath, resolve),
+        );
+      });
+      expect(await canConnect(socketPath)).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+
+    // The same holds between processes, and a killed start leaves no lock.
+    await makeStaleSocket(socketPath);
+    const child = await bindingElsewhere(socketPath);
+    try {
+      await expect(
+        reserveListeners({ feed: { path: socketPath } }),
+      ).rejects.toMatchObject({ code: "listener-bind-failed" });
+    } finally {
+      child.kill(9);
+      await child.exited;
+    }
+    await using rebound = await reserveListeners({
+      feed: { path: socketPath },
+    });
+    expect(rebound.servers.feed).toBeDefined();
+    expect(lstatSync(`${socketPath}.lock`).mode & 0o777).toBe(0o600);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

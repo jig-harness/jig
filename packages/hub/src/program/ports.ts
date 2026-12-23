@@ -1,7 +1,7 @@
 import { chmodSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import type { HubAddress, HubListener } from "../server/types.ts";
-import { prepareUnixSocket } from "../server/unix-socket.ts";
+import { bindUnixSocket } from "../server/unix-socket.ts";
 import { Refusal } from "./failure.ts";
 
 function closeServer(server: Server) {
@@ -41,24 +41,22 @@ export async function reserveListeners(
       server.maxConnections = 0;
       servers[name] = server;
       try {
-        if ("path" in address) await prepareUnixSocket(address.path);
-        await new Promise<void>((resolve, reject) => {
-          server.once("error", reject);
-          if ("path" in address) {
-            server.listen(address.path, () => {
+        const listen = () =>
+          new Promise<void>((resolve, reject) => {
+            const listening = () => {
               server.off("error", reject);
               resolve();
-            });
-          } else {
-            server.listen(
-              { host: address.hostname, port: address.port },
-              () => {
-                server.off("error", reject);
-                resolve();
-              },
-            );
-          }
-        });
+            };
+            server.once("error", reject);
+            if ("path" in address) server.listen(address.path, listening);
+            else
+              server.listen(
+                { host: address.hostname, port: address.port },
+                listening,
+              );
+          });
+        if ("path" in address) await bindUnixSocket(address.path, listen);
+        else await listen();
         if ("path" in address) chmod(address.path, 0o600);
       } catch (cause) {
         throw new Refusal(

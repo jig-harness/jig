@@ -64,11 +64,14 @@ import {
 } from "../hub-install/machine.ts";
 import { lockedFile } from "../hub-install/staging.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
+import { startAgentSandbox } from "./hub-install-agent-sandbox.ts";
 import {
   assertDirectDenied,
   assertOtherAccountReachesParent,
   assertOwnerCanReach,
   assertSandboxDenied,
+  assertSandboxShowsNone,
+  assertSandboxWouldReach,
   canRunAsOtherAccount,
   exerciseLifecycleIsolation,
   type IsolationTargets,
@@ -833,9 +836,53 @@ test("hub and front recover readiness across stop, start and restart with non-va
 test.skipIf(skipsIsolation("hub-install-hub"))(
   "an isolated agent sandbox cannot read hub secrets or connect to or claim either socket across hub lifecycle",
   async () => {
+    const sandbox = await startAgentSandbox();
     const dir = mkdtempSync(join(tmpdir(), "jig-hub-bwrap-iso-"));
     try {
       chmodSync(dir, 0o700);
+      // The places of an installed hub, which this host need not have.
+      assertSandboxShowsNone(sandbox, [
+        DEFAULT_LAYOUT.hubHome,
+        DEFAULT_LAYOUT.runDir,
+      ]);
+      const fx = await startIsolatedHubFront(dir);
+      try {
+        assertOwnerCanReach(fx.targets);
+        await exerciseLifecycleIsolation({
+          feedSocket: fx.paths.feedSocket,
+          frontSocket: fx.paths.frontSocket,
+          dashboardOrigin: fx.dashboardOrigin,
+          login: fx.login,
+          stopHub: fx.stopHub,
+          startHub: fx.startHub,
+          restartHub: fx.restartHub,
+          probe: async (phase) => {
+            await assertSandboxDenied(fx.targets, sandbox, phase);
+            if (phase === "running" || phase === "stopped")
+              await assertSandboxWouldReach(fx.targets, sandbox, phase);
+          },
+        });
+      } finally {
+        await fx.closeAll();
+      }
+    } finally {
+      sandbox.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
+test.skipIf(!canRunAsOtherAccount())(
+  "a separate OS account cannot read secrets or connect to or claim sockets across hub lifecycle",
+  async () => {
+    const dir = traversableScratchDir("jig-hub-os-iso-");
+    try {
+      const sentinel = join(dir, "public-sentinel");
+      writeFileSync(sentinel, "reachable\n", { mode: 0o644 });
+      chmodSync(sentinel, 0o644);
+      assertOtherAccountReachesParent(sentinel);
+
       const fx = await startIsolatedHubFront(dir);
       try {
         assertOwnerCanReach(fx.targets);
@@ -848,45 +895,7 @@ test.skipIf(skipsIsolation("hub-install-hub"))(
           startHub: fx.startHub,
           restartHub: fx.restartHub,
           probe: (phase) =>
-            assertSandboxDenied(fx.targets, { kind: "self" }, phase),
-        });
-      } finally {
-        await fx.closeAll();
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  },
-  60_000,
-);
-
-test.skipIf(!canRunAsOtherAccount())(
-  "a separate OS account (directly and inside bwrap) cannot read secrets or connect to or claim sockets across hub lifecycle",
-  async () => {
-    const dir = traversableScratchDir("jig-hub-os-iso-");
-    try {
-      const sentinel = join(dir, "public-sentinel");
-      writeFileSync(sentinel, "reachable\n", { mode: 0o644 });
-      chmodSync(sentinel, 0o644);
-      assertOtherAccountReachesParent(sentinel);
-
-      const fx = await startIsolatedHubFront(dir);
-      try {
-        assertOwnerCanReach(fx.targets);
-        const runSandbox = !skipsIsolation("hub-install-hub-nobody");
-        await exerciseLifecycleIsolation({
-          feedSocket: fx.paths.feedSocket,
-          frontSocket: fx.paths.frontSocket,
-          dashboardOrigin: fx.dashboardOrigin,
-          login: fx.login,
-          stopHub: fx.stopHub,
-          startHub: fx.startHub,
-          restartHub: fx.restartHub,
-          probe: (phase) => {
-            assertDirectDenied(fx.targets, { kind: "sudo-nobody" }, phase);
-            if (runSandbox)
-              assertSandboxDenied(fx.targets, { kind: "sudo-nobody" }, phase);
-          },
+            assertDirectDenied(fx.targets, { kind: "sudo-nobody" }, phase),
         });
       } finally {
         await fx.closeAll();
@@ -938,20 +947,25 @@ test.skipIf(!runMachineTest)(
       ]);
       expectSpawnExit({ exitCode, stdout, stderr }, 0, `systemctl ${action}`);
     };
-    await exerciseLifecycleIsolation({
-      feedSocket: result.paths.feedSocket,
-      frontSocket: result.paths.frontSocket,
-      dashboardOrigin: result.dashboardOrigin,
-      login: "installer",
-      stopHub: () => runSystemctl("stop"),
-      startHub: () => runSystemctl("start"),
-      restartHub: () => runSystemctl("restart"),
-      probe: (phase) => {
-        assertDirectDenied(targets, actor, `systemd-${phase}`);
-        assertSandboxDenied(targets, actor, `systemd-${phase}`);
-      },
-      waitMs: 30_000,
-    });
+    const sandbox = await startAgentSandbox();
+    try {
+      await exerciseLifecycleIsolation({
+        feedSocket: result.paths.feedSocket,
+        frontSocket: result.paths.frontSocket,
+        dashboardOrigin: result.dashboardOrigin,
+        login: "installer",
+        stopHub: () => runSystemctl("stop"),
+        startHub: () => runSystemctl("start"),
+        restartHub: () => runSystemctl("restart"),
+        probe: async (phase) => {
+          assertDirectDenied(targets, actor, `systemd-${phase}`);
+          await assertSandboxDenied(targets, sandbox, `systemd-${phase}`);
+        },
+        waitMs: 30_000,
+      });
+    } finally {
+      sandbox.stop();
+    }
   },
   120_000,
 );

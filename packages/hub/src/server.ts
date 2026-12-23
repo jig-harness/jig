@@ -8,7 +8,7 @@ import { reportDefect } from "./server/defect.ts";
 import { type DispatchContext, dispatch } from "./server/dispatch.ts";
 import { quarantineSource } from "./server/quarantine.ts";
 import { takeOver } from "./server/takeover.ts";
-import { prepareUnixSocket } from "./server/unix-socket.ts";
+import { bindUnixSocket } from "./server/unix-socket.ts";
 import {
   RELAY_BUILD_HEADER,
   relayFrame,
@@ -357,8 +357,10 @@ async function bind(
       takeOver(server, reservation);
       resolve();
     } else if ("path" in address) {
-      await prepareUnixSocket(address.path);
-      server.listen(address.path, resolve);
+      await bindUnixSocket(address.path, () => {
+        server.listen(address.path, resolve);
+        return promise;
+      });
     } else {
       server.listen({ host: address.hostname, port: address.port }, resolve);
     }
