@@ -18,6 +18,10 @@ import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { connectConnectors } from "./connectors.ts";
+import {
+  nativeViewerRepositories,
+  viewerRepositories,
+} from "./connectors-config.ts";
 import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
@@ -163,7 +167,7 @@ function logDeliveryRepair(logger: BoundedLogger, { sources }: Config) {
 
 function recoveryPushTransitions(
   pushConfig: ReturnType<typeof pushRuntimeConfig>,
-  repositories: ReturnType<typeof mergeRepositories>,
+  repositories: Parameters<typeof pushTransitionKeysFor>[0],
 ) {
   return pushConfig ? pushTransitionKeysFor(repositories) : undefined;
 }
@@ -208,10 +212,16 @@ async function serve(
     config.pushFrontTermDays,
   );
   const repositories = mergeRepositories(config.sources);
+  // Push delivery reads work through the native bindings, so its startup seed
+  // and recovery keys must use the same scope.
+  const nativeRepositories = nativeViewerRepositories(repositories);
   await using anchor = await observeLoopPass("startup.recovery", () =>
     connectRecovery(config.recovery, storage, clock, logger, "reconcile", {
       hubDigest,
-      pushTransitionKeys: recoveryPushTransitions(pushConfig, repositories),
+      pushTransitionKeys: recoveryPushTransitions(
+        pushConfig,
+        nativeRepositories,
+      ),
     }),
   );
   const { authority } = anchor;
@@ -223,7 +233,7 @@ async function serve(
   await capturePushAtStartup(
     authority,
     pushStore,
-    repositories,
+    nativeRepositories,
     clock.wallMs(),
   );
   await observeLoopPass("startup.admission", async () => {
@@ -236,9 +246,10 @@ async function serve(
     if (!repaired.ok) throw new Refusal("recovery-unavailable", repaired);
   });
   const { sources, sourceSecrets } = config;
+  const workRepositories = viewerRepositories(config.connectors, repositories);
   const { repositoryOf } = createRecoveredWorkProjection({
     storage: authority,
-    repositories,
+    repositories: nativeRepositories,
     now: clock.wallMs,
   });
   const onDefect = (defect: IntakeDefect) => logger.log(sourceDefect(defect));
@@ -315,7 +326,7 @@ async function serve(
   const views = {
     hub: authority,
     viewers: identity.viewers,
-    repositories,
+    repositories: nativeRepositories,
     now: clock.wallMs,
   };
   const inTurn = takeTurns();
@@ -340,16 +351,22 @@ async function serve(
   const viewReads = {
     ...workReadHandlers({
       ...views,
+      repositories: workRepositories,
+      roundRepositories: nativeRepositories,
       pickupLabels,
     }),
     ...rolloutStatusHandler({ ...views, rollout }),
     ...healthTotalsHandler(views),
     ...healthStallHandler({ ...views, worst: loopStalls.worst }),
     ...deliveredUsageHandler(views),
-    ...healthUseHandler(views),
+    ...healthUseHandler({ ...views, repositories }),
     ...workRoundsHandler(views),
     ...workDiffHandler({ ...views, workDiff }),
-    ...prioritiesStatusHandler({ ...views, overview: priorities.overview }),
+    ...prioritiesStatusHandler({
+      ...views,
+      repositories,
+      overview: priorities.overview,
+    }),
     ...optionalPushHandlers({
       ...views,
       config: pushConfig,
@@ -539,7 +556,7 @@ async function serve(
       dashboardOrigin: server.dashboardOrigin,
       recoveryEpoch: anchor.recovery.recoveryEpoch,
       storage: authority,
-      repositories,
+      repositories: nativeRepositories,
       sources,
       clock,
       config: pushConfig,

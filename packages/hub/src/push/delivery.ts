@@ -191,6 +191,9 @@ async function runBounded<T>(
 interface InspectionEnv extends PushWorkScope {
   readonly storage: PushDeliveryStorage;
   readonly store: PushStore;
+  /** Names of the Hub's own repositories by stable ID, for alarms about a
+   * repository rather than a work item. */
+  readonly repoNames: ReadonlyMap<string, string>;
   readonly ownerRepos: ReadonlyMap<string, readonly string[]>;
 }
 
@@ -350,11 +353,11 @@ function authorizeEvent(
   }
   const currentWork = env.storage.workItem(
     event.workId,
-    env.allRepositoryIds,
+    env.allRepositories,
     event.workId.startsWith("pull:") ? sharedOpenings : undefined,
   );
   const currentRepo = currentWork
-    ? env.repoNames.get(currentWork.item.repositoryId ?? "")
+    ? env.repoNameOf(currentWork.item)
     : undefined;
   return (
     currentRepo !== undefined &&
@@ -548,6 +551,9 @@ export function startPushDelivery(
     storage,
     store,
     ...pushWorkScope(repositories),
+    repoNames: new Map(
+      repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+    ),
     ownerRepos: ownerReposMap(options.sources),
   };
 

@@ -708,9 +708,11 @@ Upkeep takes one kind of step in each decision, in this order:
 
 1. Store the totals of the next finished day, then of the next finished month.
 2. Remove the rows of a purge.
-3. Give the charges of merged work the day of the merge.
-4. Trim evidence that has had its time.
-5. Expire totals that have had their time.
+3. Give the charges of merged work the day of the merge, at most one batch
+   of charges in a decision.
+4. Withdraw the days of trimmed evidence that has no lineage.
+5. Trim evidence that has had its time.
+6. Expire totals that have had their time.
 
 `measurement_progress` says how far days and months are stored, and evidence
 after that point is never trimmed. A total that cannot be stored exactly is
@@ -726,6 +728,17 @@ adds nothing. Any other statement withdraws the totals of that day and its
 month for the boundary it is about, and marks what is left as disputed. A
 charge with an identity that the Hub has never seen corrects nothing, so it is
 added to the stored totals of its day, its merge and their months.
+
+What is left of a run or a claim also keeps its lineage: the run it was
+about, the run above it, and whether its figures held those of the runs below.
+A relative that arrives after it was trimmed cannot be subtracted from a
+stored figure, so the trimmed day is withdrawn and the new evidence counts on
+its own day. That holds for a run below a trimmed parent that held its
+children, for a parent that holds its children when one of them was trimmed,
+for runs further up or down the same line, and for another claim of a charge
+whose claim was trimmed. Nothing counts twice, and nothing is stored as zero.
+Rows trimmed before the Hub kept lineage cannot be told apart, so upkeep
+withdraws the run and claim totals of their days once, months included.
 
 Some evidence outlives the 28 days, because something still needs it:
 

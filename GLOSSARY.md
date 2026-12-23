@@ -1055,9 +1055,10 @@ make, use the entry's term instead.
   See [counting and trimming](design/hub-storage/README.md#counting-and-trimming).
 - <a id="trimmed-evidence"></a>**Trimmed evidence** — what the hosted hub
   keeps of a measured fact once its 28 days are over: its identity, revision,
-  day and boundary, a digest of what it said and whether it was disputed. The
-  hub knows the fact by it when the source reports it again, and does not count
-  it twice.
+  day and boundary, a digest of what it said, whether it was disputed, and for
+  a run or a claim the run it was about and the run above it. The hub knows the
+  fact by it when the source reports it again, or when a related run or claim
+  arrives later, and does not count it twice.
   See [counting and trimming](design/hub-storage/README.md#counting-and-trimming).
 - <a id="coverage-gap"></a>**Coverage gap** — the hosted hub's record that it
   could not read a source item, such as a pull request or an issue, with one

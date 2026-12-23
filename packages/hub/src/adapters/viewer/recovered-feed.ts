@@ -160,11 +160,11 @@ export function createRecoveredFeed({
   repoIcons,
   pickupLabels = [],
 }: RecoveredFeedOptions) {
-  const { visible, rowOf } = workRows({ storage, repositories });
+  const { visible, scope, rowOf } = workRows({ storage, repositories });
   const inboxSource = createInboxItems({ storage, repositories });
   const cursors = viewerCursors(cursorKey);
   const held = heldFeedBatches(now, (serial, access) =>
-    storage.workLeftSince(serial, visible(access)),
+    storage.workLeftSince(serial, scope(access)),
   );
   const seenInbox = createSeenInbox();
   const rosters = dashboardRosters();
@@ -185,7 +185,7 @@ export function createRecoveredFeed({
     nowMs: number,
   ): InboxSnapshot {
     return watchesInbox(query.views)
-      ? inboxSource.items(access, within(access, query), nowMs)
+      ? inboxSource.items(access, scoped(access, query), nowMs)
       : { items: [], truncated: false };
   }
 
@@ -193,6 +193,8 @@ export function createRecoveredFeed({
 
   const within = (access: ViewerAccess, { repoId }: Query) =>
     visible(access, repoId === null ? undefined : [repoId]);
+  const scoped = (access: ViewerAccess, { repoId }: Query) =>
+    scope(access, repoId === null ? undefined : [repoId]);
 
   function opened<T>(purpose: string, sent: string): T | undefined {
     const found = cursors.open(purpose, sent);
@@ -286,7 +288,7 @@ export function createRecoveredFeed({
       ...fleet.summary(access),
       escalatedEffects: storage
         .escalatedWork()
-        .filter((workId) => storage.workItem(workId, repositoryIds)).length,
+        .filter((workId) => storage.workItem(workId, scope(access))).length,
     };
   }
 
@@ -317,12 +319,12 @@ export function createRecoveredFeed({
     if (!query.views.some((view) => view === "work" || view === "merge"))
       return { ...context, rows: [] };
     const found = storage.openWorkItems(
-      within(access, query),
+      scoped(access, query),
       MAX_ROWS,
       undefined,
       undefined,
       {
-        linkedRepositories: visible(access),
+        linkedRepositories: scope(access),
         rejectOverflow: true,
       },
     );
@@ -506,7 +508,7 @@ export function createRecoveredFeed({
     // `keep` reads every row itself. Work shows all that is counted here, so
     // more than a page of it needs no reading first.
     if (query.views.includes("work")) {
-      const { total } = storage.openWorkItems(within(access, query), 0);
+      const { total } = storage.openWorkItems(scoped(access, query), 0);
       if (total > MAX_ROWS) return tooMany();
       if (total > limit) return undefined;
     }
@@ -547,7 +549,7 @@ export function createRecoveredFeed({
       repositories,
       query,
       access,
-      within(access, query),
+      scoped(access, query),
       visible(access),
       MAX_ROWS,
       () => {
@@ -557,6 +559,7 @@ export function createRecoveredFeed({
       signal,
       query.activeWork ? dashboard : undefined,
       workRounds,
+      scope(access),
     );
     if (!built) return tooMany();
     const roster = query.activeWork
@@ -653,15 +656,15 @@ export function createRecoveredFeed({
   ): FeedRead | undefined {
     if (query.activeWork) return undefined;
     const nowMs = now();
-    const repoIds = visible(access);
+    const repoScope = scope(access);
     const changes = storage.feedChanges(
       since,
       nowMs,
-      repoIds,
+      repoScope,
       access.workRounds,
     );
     if (!changes) return undefined;
-    const repositoryIds = within(access, query);
+    const queryScope = scoped(access, query);
     const deltas = [...changes.work]
       .map((entry) =>
         feedDelta(
@@ -669,7 +672,7 @@ export function createRecoveredFeed({
           rowOf,
           access,
           query,
-          repositoryIds,
+          queryScope,
           entry,
           nowMs,
         ),
@@ -834,7 +837,8 @@ export function createRecoveredFeed({
       now,
       repositories,
       repositoryIds: visible(access),
-      scoped: within(access, cursor.query),
+      linked: scope(access),
+      scoped: scoped(access, cursor.query),
       query: cursor.query,
       ...(cursor.roster
         ? {
@@ -890,7 +894,8 @@ export function createRecoveredFeed({
             ...snapshotContext(access, query, nowMs),
             repositoryIds: visible(access),
           },
-          within: within(access, query),
+          within: scoped(access, query),
+          linked: scope(access),
           maxRows: MAX_ROWS,
           now,
           rowsOf: (items, links) =>
@@ -965,7 +970,7 @@ export function createRecoveredFeed({
         return succeed(reset("scope-changed", cursor.streamSeq));
       if (
         prepared &&
-        storage.workLeftSince(prepared.position.serial, visible(access))
+        storage.workLeftSince(prepared.position.serial, scope(access))
       )
         return succeed(reset("scope-changed", cursor.streamSeq));
       return batchId === undefined
