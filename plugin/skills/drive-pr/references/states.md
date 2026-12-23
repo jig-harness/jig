@@ -426,12 +426,16 @@ nothing about the code, so the verdict reads `cancelled: …`. That covers only 
 check concluded `cancelled`; another failed job in the same cancelled run
 still counts as failing. Once a run of the same workflow on this head, started no
 earlier, has completed with a result, the cancelled run's checks no longer
-count, under whatever name they carry, except that an unsuccessful check stays
-when the replacing runs report its name only as skipped, or report it only
-under its matrix's expanded names (`tests (1/2)` for `tests`) and any of them
-has no result. The event that started
-either run does not matter. A failure beside a cancelled check is still a failure, and
-reads `failing: …`. When every failing check is a job of a run that concluded
+count, under whatever name they carry, except that a failed check stays when
+the replacing runs report its name only as skipped, and a cancelled job stays
+when the replacing runs report its name only as skipped without any of them
+completing successfully, or report it only under its matrix's expanded names
+(`tests (1/2)` for `tests`) and any of them has no result except a skip by a
+run that completed successfully. A successful replacing run's skip of a
+cancelled job replaces it, because that run left the job out by design; a
+replacing run that failed, was cancelled or never started does not. The event
+that started either run does not matter. A failure beside a cancelled check is
+still a failure, and reads `failing: …`. When every failing check is a job of a run that concluded
 `cancelled` (an always-run aggregator fails when a job it needs was cancelled),
 no commit status fails beside them and a cancelled job in them is unreplaced,
 the drive recovers that run as it

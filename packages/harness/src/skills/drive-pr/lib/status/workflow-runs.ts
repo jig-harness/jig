@@ -221,8 +221,8 @@ function hasResult(run: WorkflowRun, jobs: readonly JobEvidence[]): boolean {
 function replacedSuites(
   jobs: readonly JobEvidence[],
   workflowRuns: readonly WorkflowRun[],
-): Map<number, number[]> {
-  const replaced = new Map<number, number[]>();
+): Map<number, WorkflowRun[]> {
+  const replaced = new Map<number, WorkflowRun[]>();
   for (const run of workflowRuns) {
     if (run.status !== "completed" || run.conclusion !== "cancelled") continue;
     const started = parseMs(run.startedAt);
@@ -233,31 +233,31 @@ function replacedSuites(
         parseMs(other.startedAt) >= started &&
         hasResult(other, jobs),
     );
-    if (successors.length > 0)
-      replaced.set(
-        run.checkSuiteId,
-        successors.map((other) => other.checkSuiteId),
-      );
+    if (successors.length > 0) replaced.set(run.checkSuiteId, successors);
   }
   return replaced;
 }
 
 /**
- * Whether a replaced run's job stays as evidence. It goes only when a
- * successor reports its name with a result, or when no successor reports the
- * name at all, nor any name of its matrix (a check the later run does not
- * have). A successor that reports the name without a result (it skipped)
- * answers nothing, so the job stays, unless another successor did supply one.
- * A successor that reports it only under its matrix's expanded names
+ * Whether a replaced run's job stays as evidence. It goes when a successor
+ * reports its name with a result, when a successful successor skips a
+ * cancelled job (that run completed and left the job out by design), or when
+ * no successor reports the name at all, nor any name of its matrix (a check
+ * the later run does not have). A successor that reports the name without a
+ * result (it skipped) answers nothing for a failed job, or when the successor
+ * run did not complete successfully (it failed, was cancelled or never got
+ * going), so the job stays, unless another successor did supply a result. A
+ * successor that reports it only under its matrix's expanded names
  * (`tests (1/2)` for `tests`) answers it only when every one of them has a
- * result: a matrix whose legs were skipped, wholly or partly, has not run the
- * job. A separate job whose name merely extends this one's reads as a leg, so
- * the ambiguity keeps the check rather than passing it. Jobs that passed
- * never stay.
+ * result or, for a cancelled job, was skipped by a successful run: a matrix
+ * whose legs a successful run skipped by design has replaced the job, while
+ * one skipped by a run that did not succeed has not. A separate job whose
+ * name merely extends this one's reads as a leg, so the ambiguity keeps the
+ * check rather than passing it. Jobs that passed never stay.
  */
 function answeredBySkip(
   job: JobEvidence,
-  successors: readonly number[],
+  successors: readonly WorkflowRun[],
   jobs: readonly JobEvidence[],
 ): boolean {
   if (job.name === undefined) return false;
@@ -267,7 +267,8 @@ function answeredBySkip(
   // Judged within each successor: one successor's skipped report must not hide
   // the completed legs another successor ran.
   let reported = false;
-  for (const suite of successors) {
+  for (const successor of successors) {
+    const suite = successor.checkSuiteId;
     const named = jobs.filter(
       (other) => other.name !== undefined && other.suiteId === suite,
     );
@@ -278,13 +279,20 @@ function answeredBySkip(
         : named.filter((other) => other.name?.startsWith(prefix) === true);
     if (reports.length === 0) continue;
     reported = true;
+    // A successful run's skip is by design for a cancelled job; any other
+    // successor's skip, or a failed job's, answers nothing.
+    const skipReplaces =
+      job.conclusion === "cancelled" && successor.conclusion === "success";
     // Reports sharing a name are separate legs (a matrix axis the name omits),
     // so every one of them needs a result, not any one.
     const complete = reports.every(
       (other) =>
-        other.status === "completed" &&
-        other.conclusion !== null &&
-        RESULT_CONCLUSIONS.has(other.conclusion),
+        (other.status === "completed" &&
+          other.conclusion !== null &&
+          RESULT_CONCLUSIONS.has(other.conclusion)) ||
+        (skipReplaces &&
+          other.status === "completed" &&
+          other.conclusion === "skipped"),
     );
     if (complete) return false;
   }
@@ -346,7 +354,8 @@ function expressionEnd(name: string, from: number): number {
  * name: a run cancelled before its matrix expanded leaves a check named after
  * the unexpanded template, which no later run ever reports under that name.
  * An unsuccessful job stays when the replacing runs report its name only as
- * skipped.
+ * skipped, unless the job was cancelled and a successful replacing run skipped
+ * it by design.
  */
 export function withoutSuperseded<T extends JobEvidence>(
   jobs: readonly T[],
@@ -389,9 +398,7 @@ function replacedAttempt(
       other.suiteId === job.suiteId &&
       parseMs(other.started ?? other.startedAt ?? "") >= floor,
   );
-  return (
-    hasResult(run, latest) && !answeredBySkip(job, [run.checkSuiteId], latest)
-  );
+  return hasResult(run, latest) && !answeredBySkip(job, [run], latest);
 }
 
 /**

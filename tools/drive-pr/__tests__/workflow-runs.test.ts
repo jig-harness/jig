@@ -86,7 +86,7 @@ describe("a cancelled run and the run that replaced it", () => {
     ]);
   });
 
-  it("retains old passing jobs on a partial rerun and cancellation when the new attempt skips its name", () => {
+  it("retains old passing jobs on a partial rerun and replaces a cancelled job the successful attempt skipped", () => {
     const passed = job("retained-pass", "success", 40, { started: T0 });
     const cancelled = job("tests", "cancelled", 40, { started: T0 });
     const jobs = [
@@ -99,7 +99,7 @@ describe("a cancelled run and the run that replaced it", () => {
       workflowRun(40, "success", T2, { attempt: 2 }),
     ]);
     expect(kept).toContain(passed);
-    expect(kept).toContain(cancelled);
+    expect(kept).not.toContain(cancelled);
   });
   it("reads the sibling's result once it has one, whatever the order of the ids", () => {
     // Measured on one head, both orders: the concurrency group cancelled the
@@ -249,7 +249,7 @@ describe("a cancelled check never reads as passing", () => {
     }
   });
 
-  it("stays unknown when the replacing run skipped the cancelled job", () => {
+  it("replaces the cancelled job when the replacing run succeeded and skipped it", () => {
     const runs = [
       job("tests", "cancelled", 40),
       job("lint", "success", 41),
@@ -260,13 +260,60 @@ describe("a cancelled check never reads as passing", () => {
         workflowRun(40, "cancelled"),
         workflowRun(41, "success", T4),
       ]),
+    ).toBe("green");
+  });
+
+  it("keeps the cancelled job when the replacing run failed and skipped it", () => {
+    const runs = [
+      job("tests", "cancelled", 40),
+      job("lint", "success", 41),
+      job("tests", "skipped", 41),
+    ];
+    expect(
+      verdict(runs, [
+        workflowRun(40, "cancelled"),
+        workflowRun(41, "failure", T4),
+      ]),
     ).toBe("cancelled: tests");
   });
 
-  it("stays unknown when the replacing run skipped the job's matrix legs", () => {
-    const cancelled = [
+  it("does not take a cancelled, skipped or unstarted run that skipped the job as a replacement", () => {
+    const runs = [
+      job("tests", "cancelled", 40),
+      job("lint", "success", 41),
+      job("tests", "skipped", 41),
+    ];
+    for (const conclusion of ["cancelled", "startup_failure", "skipped"])
+      expect(
+        verdict(runs, [
+          workflowRun(40, "cancelled"),
+          workflowRun(41, conclusion, T4),
+        ]),
+      ).toBe("cancelled: tests");
+  });
+
+  it("replaces a cancelled job whose matrix legs a successful replacing run skipped", () => {
+    const workflowRuns = [
       workflowRun(40, "cancelled"),
       workflowRun(41, "success", T4),
+    ];
+    for (const legs of [
+      [job("tests (1/2)", "skipped", 41), job("tests (2/2)", "skipped", 41)],
+      [job("tests (1/2)", "success", 41), job("tests (2/2)", "skipped", 41)],
+      [job("tests (1/2)", "success", 41), job("tests (2/2)", "success", 41)],
+    ])
+      expect(
+        verdict(
+          [job("tests", "cancelled", 40), job("lint", "success", 41), ...legs],
+          workflowRuns,
+        ),
+      ).toBe("green");
+  });
+
+  it("keeps a cancelled job whose matrix legs a failed replacing run skipped", () => {
+    const workflowRuns = [
+      workflowRun(40, "cancelled"),
+      workflowRun(41, "failure", T4),
     ];
     for (const legs of [
       [job("tests (1/2)", "skipped", 41), job("tests (2/2)", "skipped", 41)],
@@ -275,20 +322,9 @@ describe("a cancelled check never reads as passing", () => {
       expect(
         verdict(
           [job("tests", "cancelled", 40), job("lint", "success", 41), ...legs],
-          cancelled,
+          workflowRuns,
         ),
       ).toBe("cancelled: tests");
-    // Every leg ran to a result: the cancelled template is replaced.
-    expect(
-      verdict(
-        [
-          job("tests", "cancelled", 40),
-          job("tests (1/2)", "success", 41),
-          job("tests (2/2)", "success", 41),
-        ],
-        cancelled,
-      ),
-    ).toBe("green");
   });
 
   it("judges each replacing run's reports on their own", () => {
@@ -312,7 +348,7 @@ describe("a cancelled check never reads as passing", () => {
   });
 
   it("reads matrix legs by the cancelled job's own name, or its unexpanded template", () => {
-    const runs = [workflowRun(40, "cancelled"), workflowRun(41, "success", T4)];
+    const runs = [workflowRun(40, "cancelled"), workflowRun(41, "failure", T4)];
     // Another job whose name only shares the text before its parenthesis is
     // not a leg of this one.
     expect(
@@ -340,22 +376,22 @@ describe("a cancelled check never reads as passing", () => {
     ).toBe(`cancelled: ${template}`);
   });
 
-  it("needs a result from every leg that shares a name", () => {
-    const runs = [workflowRun(40, "cancelled"), workflowRun(41, "success", T4)];
+  it("needs a result from every leg that shares a name unless a successful run skipped it", () => {
     for (const name of ["tests", "tests (linux)"]) {
       const cancelled = job(name, "cancelled", 40);
-      const kept = (conclusion: string) =>
+      const kept = (conclusion: string, runConclusion: string) =>
         withoutSuperseded(
           [cancelled, job(name, "success", 41), job(name, conclusion, 41)],
-          runs,
+          [workflowRun(40, "cancelled"), workflowRun(41, runConclusion, T4)],
         ).includes(cancelled);
-      expect(kept("skipped")).toBe(true);
-      expect(kept("failure")).toBe(false);
+      expect(kept("skipped", "failure")).toBe(true);
+      expect(kept("failure", "failure")).toBe(false);
+      expect(kept("skipped", "success")).toBe(false);
     }
   });
 
   it("finds a template's matrix suffix outside its expressions", () => {
-    const runs = [workflowRun(40, "cancelled"), workflowRun(41, "success", T4)];
+    const runs = [workflowRun(40, "cancelled"), workflowRun(41, "failure", T4)];
     const template = `suite (linux, \${{ format(' ({0})', matrix.shard) }}/3)`;
     const legs = (conclusion: string) => [
       job(template, "cancelled", 40),
@@ -367,7 +403,7 @@ describe("a cancelled check never reads as passing", () => {
   });
 
   it("finds the enclosing matrix suffix around a nested literal group", () => {
-    const runs = [workflowRun(40, "cancelled"), workflowRun(41, "success", T4)];
+    const runs = [workflowRun(40, "cancelled"), workflowRun(41, "failure", T4)];
     const template = `suite (${"$"}{{ matrix.os }} (unit))`;
     const legs = (conclusion: string) => [
       job(template, "cancelled", 40),
@@ -379,7 +415,7 @@ describe("a cancelled check never reads as passing", () => {
   });
 
   it("ignores expression terminators inside quoted strings", () => {
-    const runs = [workflowRun(40, "cancelled"), workflowRun(41, "success", T4)];
+    const runs = [workflowRun(40, "cancelled"), workflowRun(41, "failure", T4)];
     for (const template of [
       `suite (${"$"}{{ matrix.os || '}} )' }} (unit))`,
       `suite (${"$"}{{ matrix.os || 'it''s }} )' }} (unit))`,

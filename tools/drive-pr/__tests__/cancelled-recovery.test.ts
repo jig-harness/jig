@@ -273,8 +273,9 @@ describe("a successor that skipped the cancelled run's jobs", () => {
   const later = (
     id: number,
     jobs: Array<[string, string]>,
+    conclusion = "success",
   ): { run: WorkflowRun; jobs: (typeof job)[] } => ({
-    run: { ...run(id), conclusion: "success" },
+    run: { ...run(id), conclusion },
     jobs: jobs.map(([name, conclusion]) => ({
       name,
       status: "completed",
@@ -291,10 +292,10 @@ describe("a successor that skipped the cancelled run's jobs", () => {
     await recoverCancelled("5", "head", jobs, runs, f.deps);
     return f.calls;
   };
-  test("does not replace it when it skipped all of them", async () => {
+  test("does not replace it when the successful run skipped all of them and ran nothing else", async () => {
     expect(await selected(later(2, [["gate", "skipped"]]))).toEqual([1]);
   });
-  test("does not replace it when it skipped only some of them", async () => {
+  test("replaces it when the successful run skipped it beside a job that ran", async () => {
     expect(
       await selected(
         later(2, [
@@ -302,9 +303,9 @@ describe("a successor that skipped the cancelled run's jobs", () => {
           ["lint", "success"],
         ]),
       ),
-    ).toEqual([1]);
+    ).toEqual([]);
   });
-  test("does not replace it when it skipped the job under its matrix names", async () => {
+  test("replaces it when the successful run skipped the job under its matrix names", async () => {
     expect(
       await selected(
         later(2, [
@@ -313,7 +314,7 @@ describe("a successor that skipped the cancelled run's jobs", () => {
           ["lint", "success"],
         ]),
       ),
-    ).toEqual([1]);
+    ).toEqual([]);
     expect(
       await selected(
         later(2, [
@@ -321,7 +322,36 @@ describe("a successor that skipped the cancelled run's jobs", () => {
           ["gate (macos)", "skipped"],
         ]),
       ),
+    ).toEqual([]);
+  });
+  test("does not replace it when the failed run skipped it", async () => {
+    expect(
+      await selected(
+        later(
+          2,
+          [
+            ["gate", "skipped"],
+            ["lint", "success"],
+          ],
+          "failure",
+        ),
+      ),
     ).toEqual([1]);
+  });
+  test("does not replace it when the run that skipped it was cancelled or never started", async () => {
+    for (const conclusion of ["cancelled", "startup_failure"])
+      expect(
+        await selected(
+          later(
+            2,
+            [
+              ["gate", "skipped"],
+              ["lint", "success"],
+            ],
+            conclusion,
+          ),
+        ),
+      ).toEqual([1]);
   });
   test("still replaces it when it ran the job to a result", async () => {
     expect(await selected(later(2, [["gate", "success"]]))).toEqual([]);
@@ -449,10 +479,9 @@ describe("a requested re-run is judged by the runs it re-ran", () => {
 
   test("the re-run's results clear the park; its runs, not the label-started ones, are named when they never ran", async () => {
     const f = await grantedRequest();
-    // The status layer still holds C's and D's cancellation, which predates
-    // the attempts; A's and B's results answer it.
-    // The successful attempts skip C's and D's jobs while another job gives
-    // each workflow its result, so the cancellations survive normalization.
+    // A's and B's successful attempts skip C's and D's jobs beside another job
+    // that gives each workflow its result, so the status layer now treats the
+    // cancellations as replaced, and the attempts' results answer the request.
     const done = succeeded(requested + 60_000);
     const skipped = [
       { ...check(1, requested + 60_000, "skipped"), name: "gate-3" },
@@ -524,11 +553,22 @@ describe("a requested re-run is judged by the runs it re-ran", () => {
     const done = succeeded(start);
     // E started before the request but was cancelled after it.
     const late = { ...wf(5, 10, requested - 4_000), updatedAt: at(start) };
-    // The successful attempt skips E's job, so the cancellation is retained.
+    // The re-run's failed attempt skips E's job, so the cancellation is
+    // retained.
     const skip = { ...check(1, start, "skipped"), name: "gate-5" };
     const jobs = [...done.checks, skip, check(5, requested - 4_000)];
     f.advance(120_000);
-    await recoverCancelled("5", "head", jobs, [...done.runs, late], f.deps);
+    await recoverCancelled(
+      "5",
+      "head",
+      jobs,
+      [
+        A(start, "completed", "failure", 2),
+        B(start, "completed", "success", 2),
+        late,
+      ],
+      f.deps,
+    );
     expect(f.calls).toEqual([1, 2, 1, 2, 5]);
   });
 

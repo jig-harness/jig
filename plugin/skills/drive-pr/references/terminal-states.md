@@ -1794,9 +1794,12 @@ false "green":
   result: by start time, because a concurrency group can cancel the higher run
   id in favour of a lower one started in the same second; with a job that
   ran, because a run that skipped everything has looked at nothing. A cancelled
-  job stays unknown when the replacing run reports its name as skipped, or
-  reports it only under its matrix's expanded names and any of them has no
-  result. A
+  job stays unknown when the replacing run reports its name as skipped without
+  completing successfully, or reports it only under its matrix's expanded
+  names and any of them has no result except a skip by a run that completed
+  successfully. A successful replacing run's skip of a cancelled job replaces
+  it, since that run left the job out by design; a failed, cancelled or
+  never-started replacing run does not. A
   failed job in a cancelled run still counts as failing, regardless of when it
   started; when every failing check is such a job, with no failing commit
   status beside them, and at least one cancelled job still lacks a replacement,
