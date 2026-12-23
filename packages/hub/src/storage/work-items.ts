@@ -18,6 +18,8 @@ import {
   agentRunOf,
   matchesOpeningBase,
   managedPulls,
+  type OpenedPull,
+  openedPullsIn as readOpenedPullsIn,
   openedPullEffect,
   openedPullNumber,
   startedRepairRounds,
@@ -278,13 +280,19 @@ export function workItemOperations(
     ref: SourceItemRef,
     nowMs: number,
     managed?: { readonly pullId: string },
+    sharedOpenings?: readonly OpenedPull[],
   ): SettledPull | undefined {
-    const pullId = (managed ?? managedPulls(db, ref).at(-1))?.pullId;
+    const pullId = (managed ?? managedPulls(db, ref, sharedOpenings).at(-1))
+      ?.pullId;
     const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
     const settlement = pull && settlementOf(db, pull);
     if (!pullId || !settlement || settlement.outcome === "reopened")
       return undefined;
-    const followup = followupState(db, pullId, nowMs)?.kind;
+    const followup = (
+      sharedOpenings
+        ? followupState(db, pullId, nowMs, () => sharedOpenings)
+        : followupState(db, pullId, nowMs)
+    )?.kind;
     return {
       prNumber: Number(pullId.split(":").at(-1)),
       settlement,
@@ -299,15 +307,17 @@ export function workItemOperations(
     { approval }: SourceItemView,
     nowMs: number,
     managed?: readonly { readonly hostId?: string; readonly repoId: string }[],
+    sharedOpenings?: readonly OpenedPull[],
   ): Pick<WorkItem, "autoMergeUntilMs" | "baseChanged" | "repairRounds"> {
     const autoMergeUntilMs = standingUntil(db, workId, nowMs);
     const baseChanged =
-      approval && !matchesOpeningBase(db, ref, approval.baseRef);
+      approval &&
+      !matchesOpeningBase(db, ref, approval.baseRef, sharedOpenings);
     const repoIds = managed
       ? managed.flatMap(({ hostId, repoId }) =>
           hostId === undefined ? [] : [repoId],
         )
-      : managedPulls(db, ref).flatMap(({ attempt, repoId }) =>
+      : managedPulls(db, ref, sharedOpenings).flatMap(({ attempt, repoId }) =>
           attempt === undefined ? [] : [repoId],
         );
     return {
@@ -477,6 +487,7 @@ export function workItemOperations(
     sourceOpen: boolean,
     records?: RecordedWork,
     managed?: PublicationLinks,
+    sharedOpenings?: readonly OpenedPull[],
   ): WorkItem | undefined {
     const item = sourceItem(ref.partition, ref.item);
     if (!item) return undefined;
@@ -499,7 +510,14 @@ export function workItemOperations(
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
       ...(sourceOpen && item.kind === "pull" ? failedReadOf(db, item) : {}),
-      ...publicationFields(workId, item, nowMs, published, managed),
+      ...publicationFields(
+        workId,
+        item,
+        nowMs,
+        published,
+        managed,
+        sharedOpenings,
+      ),
       ...(repair ? { repair: repairOf(repair) } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
@@ -518,15 +536,16 @@ export function workItemOperations(
     nowMs: number,
     published: boolean,
     managed: PublicationLinks | undefined,
+    sharedOpenings?: readonly OpenedPull[],
   ) {
     const links = managed ? (managed.get(workId) ?? []) : undefined;
     const opened = links?.at(-1);
     const settled = (links ? opened !== undefined : published)
-      ? settledPull(item, nowMs, opened)
+      ? settledPull(item, nowMs, opened, sharedOpenings)
       : undefined;
     return {
       ...(item.kind === "pull"
-        ? pullState(workId, item, item, nowMs, links)
+        ? pullState(workId, item, item, nowMs, links, sharedOpenings)
         : {}),
       ...(settled ? { settled } : {}),
     };
@@ -757,10 +776,16 @@ export function workItemOperations(
 
   return {
     prepareWorkItems,
+    /** Group one repository's opening effects by pull ID so a reader of many
+     * pull requests in that repository shares one lookup. */
+    openedPullsIn(forge: string, repository: string) {
+      return readQuery(() => readOpenedPullsIn(db, forge, repository));
+    },
     /** One item as work, while it belongs to one of these repositories. */
     workItem(
       workId: string,
       repositoryIds: readonly string[],
+      sharedOpenings?: readonly OpenedPull[],
     ): WorkItem | undefined {
       const ref = sourceItemOf(workId);
       if (!ref) return undefined;
@@ -777,6 +802,9 @@ export function workItemOperations(
             ref,
             storedInteger(found.changed ?? 0, "item change"),
             found.open === 1n,
+            undefined,
+            undefined,
+            sharedOpenings,
           )
         );
       });

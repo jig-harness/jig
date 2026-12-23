@@ -44,6 +44,8 @@ export interface OpenedPull {
   /** The repository as the host named it, `owner/name`. */
   readonly repoId: string;
   readonly hostId: string;
+  /** The base branch the opening effect named, if any. */
+  readonly baseBranch?: string | null;
 }
 
 const APPROVAL = /^[a-f0-9]{24}$/;
@@ -108,9 +110,15 @@ export function matchesOpeningBase(
   db: Queries,
   ref: SourceItemRef,
   observedBase: string | null | undefined,
+  opened?: readonly OpenedPull[],
 ): boolean {
   const taken = takeoverOf(db, ref);
   if (taken) return taken.baseBranch === observedBase;
+  if (opened) {
+    return !opened.some(
+      (opening) => (opening.baseBranch ?? null) !== (observedBase ?? null),
+    );
+  }
   const opening = opensPull(workIdOf(ref) ?? "");
   return !first(
     db,
@@ -280,8 +288,15 @@ export function managedPulls(
   if (id === undefined) return [];
   const own = takeoverOf(db, ref);
   const taken = own ? [{ ...own, pullId: id }] : takenFor(db, id);
+  const openings = opened ?? readOpenedPulls(db, id);
   return [
-    ...(opened ?? readOpenedPulls(db, id)),
+    ...openings.map(({ workId, attempt, pullId, repoId, hostId }) => ({
+      workId,
+      attempt,
+      pullId,
+      repoId,
+      hostId,
+    })),
     ...taken.map(({ pullId, issue: workId, repo: repoId }) => ({
       workId,
       pullId,
@@ -381,9 +396,10 @@ function readOpenedPulls(
       repo: string | null;
       host_id: string;
       branch_target: string | null;
+      base_branch: string | null;
     }>(
       sql`SELECT e.work_id,e.attempt_no,${openedPullNumber} AS number,json_extract(e.target_body,'$.repo') AS repo,a.host_id,
-          ${publicationBranch} AS branch_target
+          ${publicationBranch} AS branch_target,json_extract(e.target_body,'$.baseBranch') AS base_branch
         FROM effect AS e JOIN attempt AS a
           ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
         WHERE ${openedPullEffect} AND ${sought} ORDER BY e.work_id,e.attempt_no`,
@@ -396,6 +412,7 @@ function readOpenedPulls(
         repo,
         host_id,
         branch_target,
+        base_branch,
       }) => {
         const attempt = storedInteger(attempt_no, "attempt.attempt_no", 1);
         const [, workSource, workScope] = workId.split(":");
@@ -417,7 +434,17 @@ function readOpenedPulls(
         const opened = pullNumber(recordId);
         const pullId = `pull:${source}:${scope}:${opened}`;
         return opened !== undefined && repo && found(pullId)
-          ? [{ workId, attempt, pullId, repoId: repo, hostId: host_id }]
+          ? [
+              {
+                workId,
+                attempt,
+                pullId,
+                repoId: repo,
+                hostId: host_id,
+                baseBranch:
+                  typeof base_branch === "string" ? base_branch : null,
+              },
+            ]
           : [];
       },
     );
