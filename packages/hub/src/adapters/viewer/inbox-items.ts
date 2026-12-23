@@ -53,7 +53,7 @@ export interface InboxSnapshot {
   readonly candidates?: ReadonlyMap<string, WorkItem | undefined>;
   readonly attention?: ReadonlySet<string>;
   readonly reusableSubjects?: ReadonlySet<string>;
-  readonly followups?: Followups;
+  readonly managedPulls?: ManagedPullRoster;
 }
 
 const MAX_SUMMARY = 256;
@@ -431,18 +431,18 @@ function exhaustedEntry(
   };
 }
 
-type Followups = ReturnType<
+type ManagedPullRoster = ReturnType<
   InboxStorage["dashboardUnfinishedWork"]
->["followups"];
+>["managedPulls"];
 
 function independentInbox(
-  followups: Followups | undefined,
+  managedPulls: ManagedPullRoster | undefined,
   attention: ReadonlySet<string>,
   works: ReadonlyMap<string, WorkItem | undefined>,
 ): ReadonlySet<string> | undefined {
   // A pull's card can depend on reads of its linked issue. An already owed
   // follow-up with no attempts has independent membership even when held.
-  if (!followups || followups.needsFreshSource) return undefined;
+  if (!managedPulls || managedPulls.needsFreshSource) return undefined;
   const subjects = new Set([...attention, ...works.keys()]);
   for (const id of works.keys()) if (id.startsWith("pull:")) return undefined;
   return subjects;
@@ -572,7 +572,7 @@ export function createInboxItems({
     repositoryIds: readonly string[],
     nowMs: number,
     keepCandidates = false,
-    previousFollowups?: Followups,
+    previousManagedPulls?: ManagedPullRoster,
   ): Generator<void, InboxSnapshot> {
     if (!repositoryIds.length) return { items: [], truncated: false };
     const works = new Map<string, WorkItem | undefined>();
@@ -582,14 +582,18 @@ export function createInboxItems({
     const merges = yield* escalatedMergeEntries(repositoryIds, works);
     entries.push(...merges.entries);
     const stored = keepCandidates
-      ? storage.dashboardUnfinishedWork(repositoryIds, nowMs, previousFollowups)
+      ? storage.dashboardUnfinishedWork(
+          repositoryIds,
+          nowMs,
+          previousManagedPulls,
+        )
       : undefined;
-    const followups = stored?.followups;
+    const managedPulls = stored?.managedPulls;
     const attention = stored?.members ?? new Set<string>();
     const candidates = storage.inboxCandidateWorkIds(
       repositoryIds,
       nowMs,
-      followups?.inbox,
+      managedPulls?.inbox,
     );
     for (const workId of candidates) {
       yield;
@@ -603,7 +607,7 @@ export function createInboxItems({
       entries.forEach(({ item }) => {
         attention.add(item.workId);
       });
-    const reusableSubjects = independentInbox(followups, attention, works);
+    const reusableSubjects = independentInbox(managedPulls, attention, works);
     entries.sort(
       (a, b) =>
         a.rank - b.rank ||
@@ -619,7 +623,7 @@ export function createInboxItems({
         ? {
             candidates: works,
             attention,
-            ...(followups ? { followups } : {}),
+            ...(managedPulls ? { managedPulls } : {}),
             ...(reusableSubjects ? { reusableSubjects } : {}),
           }
         : {}),

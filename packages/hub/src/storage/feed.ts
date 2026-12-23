@@ -16,7 +16,7 @@ import {
   dashboardDeadline,
 } from "./dashboard-attention.ts";
 import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
-import type { rosterFollowups } from "./followup.ts";
+import type { managedPullRoster } from "./followup.ts";
 import { measurementPurgeStamp } from "./measurement/erased.ts";
 import { liveMergeWish } from "./merge-pulls.ts";
 import {
@@ -561,10 +561,10 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     dashboardUnfinishedWork: (
       repositoryIds: readonly string[],
       nowMs: number,
-      previousFollowups?: ReturnType<typeof rosterFollowups>,
+      previousManagedPulls?: ReturnType<typeof managedPullRoster>,
     ) =>
       readQuery(() =>
-        dashboardUnfinishedWork(db, repositoryIds, nowMs, previousFollowups),
+        dashboardUnfinishedWork(db, repositoryIds, nowMs, previousManagedPulls),
       ),
 
     /** Reuse stored decisions only across reads of existing issues. A missing

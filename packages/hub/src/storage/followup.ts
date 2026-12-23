@@ -208,9 +208,10 @@ interface MergeProof extends SourceItemRef {
   readonly attempted: bigint;
 }
 
-/** Batched proofs of completed merges and follow-ups. A merge with no
- * authoritative completion remains unfinished even while no offer exists. */
-export function rosterFollowups(
+/** Managed pulls remain unfinished until closed without a merge or their
+ * merged follow-up is proved complete. An open one can owe work before its
+ * first attempt, even if the viewer would not normally list it in Merge. */
+export function managedPullRoster(
   tx: Queries,
   repositoryIds: readonly string[],
   nowMs: number,
@@ -228,7 +229,7 @@ export function rosterFollowups(
              ':' || i.repo || ':' || i.pr_number) AS attempted
       FROM partition_head AS h CROSS JOIN source_item AS i USING(p)
       WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_kind='pull'
-        AND (i.source_state='merged' OR json_extract(${storedSettlementBody},'$.outcome')='merged')
+        AND (i.source_state IS NOT 'closed' OR json_extract(${storedSettlementBody},'$.outcome')='merged')
         AND i.repo IN
           (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))
     `)
@@ -244,7 +245,7 @@ export function rosterFollowups(
     const state = rosterFollowup(tx, id, proof, managed, nowMs);
     if (state !== "done") {
       members.push(id);
-      needsFreshSource ||= proof.attempted !== 0n;
+      needsFreshSource ||= proof.attempted !== 0n && state !== undefined;
     }
     if (state === "person") inbox.push(id);
   }

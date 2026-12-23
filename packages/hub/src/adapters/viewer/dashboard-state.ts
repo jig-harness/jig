@@ -45,10 +45,10 @@ function precedingRead(
   const subjects = inbox.reusableSubjects;
   if (subjects && !changed.items.some((id) => subjects.has(id)))
     return { inbox, workGroupMembers, deadline: previous.deadline };
-  const followups = inbox.followups;
+  const managedPulls = inbox.managedPulls;
   return {
     workGroupMembers,
-    followups: followups?.needsFreshSource ? undefined : followups,
+    managedPulls: managedPulls?.needsFreshSource ? undefined : managedPulls,
   };
 }
 
@@ -121,7 +121,7 @@ export function dashboardState(
         scoped,
         position.atMs,
         true,
-        preceding.followups,
+        preceding.managedPulls,
       ));
     const workGroupMembers =
       preceding.workGroupMembers ??
@@ -148,8 +148,8 @@ export function dashboardState(
         (inbox.candidates?.size ?? 0) +
         inbox.items.length +
         (inbox.reusableSubjects?.size ?? 0) +
-        (inbox.followups?.members.length ?? 0) +
-        (inbox.followups?.inbox.length ?? 0),
+        (inbox.managedPulls?.members.length ?? 0) +
+        (inbox.managedPulls?.inbox.length ?? 0),
     };
   }
 

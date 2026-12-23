@@ -863,7 +863,7 @@ test("repair round handed to a person appears in inbox and leaves when PR closes
   );
   await takeOver(hub, 7);
 
-  const compact = await watchOutsideAttention(hub, PULL);
+  const compact = await watchOutsideAttention(hub, PULL, true);
   const before = await snapshot(hub, { views: ["inbox"] });
   expect(before.inbox).toEqual([]);
 
@@ -1115,3 +1115,27 @@ test.each(["taken over", "published"])(
     await watchPull(false);
   },
 );
+
+test("an open managed pull outside Mine remains visible until it is given up", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  await hub.admin.allowViewer({ ...terms, ...mine });
+  const read = async (state: "open" | "closed") => {
+    scratch.advance(1_000);
+    await keepManagedPull(
+      hub,
+      scratch.clock.now(),
+      7,
+      "Work outside Mine",
+      "feat/managed",
+      state,
+      { mergeable: "CONFLICTING", mergeState: "DIRTY" },
+    );
+  };
+  await read("open");
+  const compact = await watchOutsideAttention(hub, PULL);
+  await takeOver(hub, 7);
+  await compact(true);
+  await read("closed");
+  await compact(false);
+});

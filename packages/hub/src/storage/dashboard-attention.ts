@@ -4,7 +4,7 @@ import { first, type Queries, storedInteger } from "./connection.ts";
 import { controlInForce } from "./controls-in-force.ts";
 import { waitingDispatch } from "./offers.ts";
 import type { SourceItemRef } from "./source-model.ts";
-import { rosterFollowups } from "./followup.ts";
+import { managedPullRoster } from "./followup.ts";
 import { parseStoredJson } from "./records.ts";
 import {
   repoHoldLabels,
@@ -109,18 +109,18 @@ export function dashboardUnfinishedWork(
   db: Queries,
   repositoryIds: readonly string[],
   nowMs: number,
-  previousFollowups?: ReturnType<typeof rosterFollowups>,
+  previousManagedPulls?: ReturnType<typeof managedPullRoster>,
 ) {
-  const followups =
-    previousFollowups ?? rosterFollowups(db, repositoryIds, nowMs);
+  const managedPulls =
+    previousManagedPulls ?? managedPullRoster(db, repositoryIds, nowMs);
   const members = new Set([
-    ...followups.members,
+    ...managedPulls.members,
     ...recordSubjects(db, repositoryIds, nowMs).flatMap(
       (ref) => workIdOf(ref) ?? [],
     ),
     ...labelSubjects(db, repositoryIds).flatMap((ref) => workIdOf(ref) ?? []),
   ]);
-  return { members, followups };
+  return { members, managedPulls };
 }
 
 /** At these boundaries, the same committed position can have another roster.
