@@ -123,7 +123,17 @@ test("a host's last day has what its runs took, also when the last report does n
 
   const metrics = () => hub.hostMetrics24h(reader, runner.hostId);
   // Nobody knows how long the failed attempt ran, so no median is made up.
-  expect(metrics()).toEqual({ ok: true, metrics: null });
+  expect(metrics()).toEqual({
+    ok: true,
+    metrics: {
+      completedAttempts: 1,
+      failedAttempts: 1,
+      abortedAttempts: 0,
+      medianAttemptDurationMs: null,
+      slotUtilizationPct: 50,
+      tokenSummary: { inputTokens: 100, outputTokens: 10 },
+    },
+  });
   launched(f, BETA.workId, 3 * MINUTE);
   expect(metrics()).toEqual({
     ok: true,

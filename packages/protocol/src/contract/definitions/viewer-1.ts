@@ -365,8 +365,14 @@ export const viewerPart1 = {
       completedAttempts: Type.Ref("common.schema.json#/$defs/nonNegSeq"),
       failedAttempts: Type.Ref("common.schema.json#/$defs/nonNegSeq"),
       abortedAttempts: Type.Ref("common.schema.json#/$defs/nonNegSeq"),
-      medianAttemptDurationMs: Type.Ref("common.schema.json#/$defs/durationMs"),
-      slotUtilizationPct: Type.Number({ minimum: 0, maximum: 100 }),
+      medianAttemptDurationMs: OneOf([
+        Type.Ref("common.schema.json#/$defs/durationMs"),
+        Type.Null(),
+      ]),
+      slotUtilizationPct: OneOf([
+        Type.Number({ minimum: 0, maximum: 100 }),
+        Type.Null(),
+      ]),
       tokenSummary: Type.Optional(
         Type.Object(
           {

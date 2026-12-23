@@ -268,7 +268,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     const activity = new Activity(viewer, letters);
     pickEpic = () => activity.pickEpic();
     refresh = () => {
-      activity.update(state);
+      activity.update(state, route.workId);
       list.update(state, route.workId, opensFirst());
     };
     content = {

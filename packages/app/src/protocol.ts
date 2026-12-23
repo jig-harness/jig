@@ -33,6 +33,7 @@ import {
 } from "@jig/protocol/priorities-status";
 import {
   WORK_ROUNDS_ROUTE,
+  OPEN_COMMENTS_HEADER,
   ROUND_READS_HEADER,
   type WorkRoundsReply,
   type WorkRoundsRequest,
@@ -379,6 +380,8 @@ export class ViewerProtocol {
       "x-jig-work-attempt-contact": "1",
       "x-jig-merge-wait-reason": "1",
       [ROUND_READS_HEADER]: "1",
+      [OPEN_COMMENTS_HEADER]: "1",
+      "x-jig-partial-machine-metrics": "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });
