@@ -606,8 +606,8 @@ read with the machine entry's `orca.command`, and proves each tab:
   (a command someone typed into it), or while its last output in Orca's
   listing, or its opening when Orca has no output time, falls inside the
   guard: `orca.terminal_idle_hours`, 24 hours by default, which the machine
-  can lengthen and never shorten. A process table that cannot be read counts
-  every tab as busy.
+  can lengthen and never shorten. A process table that cannot be read leaves
+  every tab unverified.
 - **closed** once it is idle past the guard. Collection reads Orca's listing
   and the process table again, then closes the recorded terminal with
   `orca terminal close --terminal <handle>`, never the whole tab, so a pane a

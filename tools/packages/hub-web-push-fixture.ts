@@ -150,7 +150,9 @@ const approvalHistory = new Map<
 let nextApprovalRev = 1;
 
 export async function keepReadyPull(
-  hub: TestHub,
+  hub: Pick<TestHub, "hub"> & {
+    readonly config: Pick<TestHub["config"], "databasePath">;
+  },
   atMs: number,
   options: {
     readonly prNumber?: number;

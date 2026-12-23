@@ -13,6 +13,10 @@ import { KEPT_CHANGES, keptChangeTimes } from "./source-change.ts";
 import { keepStatements } from "./statements.ts";
 import type { MeasurementReader } from "./measurement/boundary.ts";
 import { readRowRounds, type RowRounds } from "./measurement/row-rounds.ts";
+import {
+  type EndedOutcome,
+  readEndedWork,
+} from "./measurement/host-metrics.ts";
 import { workItemOperations, type WorkItems } from "./work-items.ts";
 import { sliceWorkRead, type WorkReadRows } from "./work-read-rows.ts";
 
@@ -25,6 +29,12 @@ type ReadStorage = ReturnType<typeof workItemOperations> &
       reader: MeasurementReader,
       workIds: readonly string[],
     ) => ReadonlyMap<string, RowRounds>;
+    /** A machine's day at the same SQLite snapshot and moment as the rows. */
+    readonly endedWork: (
+      reader: MeasurementReader,
+      hostId: string,
+      outcome: EndedOutcome,
+    ) => ReturnType<typeof readEndedWork>;
   };
 
 const dialect = new SQLiteSyncDialect();
@@ -121,6 +131,11 @@ export function viewerRead(
         reader: MeasurementReader,
         workIds: readonly string[],
       ) => readQuery(() => readRowRounds(db, reader, workIds, nowMs));
+      const endedWork = (
+        reader: MeasurementReader,
+        hostId: string,
+        outcome: EndedOutcome,
+      ) => readQuery(() => readEndedWork(db, reader, hostId, outcome, nowMs));
       const { keepSnapshot: _keep, ...feed } = feedOperations(db, keep);
       const { resolveEffect: _resolve, ...operator } = operatorOperations(
         mutate,
@@ -135,6 +150,7 @@ export function viewerRead(
           ...feed,
           ...operator,
           rowRounds,
+          endedWork,
         },
         turn,
       );

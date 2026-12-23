@@ -247,3 +247,55 @@ test("a database without a rollout goes back to schema 7 and forward again", asy
     );
   });
 }, 90_000);
+
+test("schema return preserves an unapplied Push seed boundary", async () => {
+  await withProgram(async (program) => {
+    const { config, run } = program;
+    const { overrides, schema, goBack } = opened(program);
+    run("provision", overrides);
+    const seed = () => {
+      using db = new Database(config.databasePath);
+      return db.query("SELECT serial, at_ms FROM push_seed_boundary").get();
+    };
+    {
+      using db = new Database(config.databasePath);
+      db.run("INSERT INTO push_seed_boundary VALUES (1, 23, 1000)");
+    }
+    goBack("unapplied Push seed");
+    expect(schema().version).toBe(HUB_SCHEMA_VERSION);
+    expect(seed()).toEqual({ serial: 23, at_ms: 1000 });
+  });
+}, 90_000);
+
+test("the installed Hub captures its first Push boundary before accepting work", async () => {
+  await withProgram(async (program) => {
+    const { cwd, run, serve, clock, enrollment } = program;
+    const { overrides } = opened(program);
+    run("provision", overrides);
+    run("push-init", overrides);
+    clock.set(-360_000);
+    const preload = join(cwd, "fail-push-capture.ts");
+    writeFileSync(
+      preload,
+      `
+      import { Database } from "bun:sqlite";
+      const prepare = Database.prototype.prepare;
+      Database.prototype.prepare = function (statement, ...args) {
+        if (statement.includes("INSERT INTO push_seed_boundary"))
+          throw new Error("seed write failed");
+        return prepare.call(this, statement, ...args);
+      };
+    `,
+    );
+    await expect(
+      serve(async () => undefined, { overrides, preload }),
+    ).rejects.toThrow("recovery-unavailable");
+    await serve(
+      async ({ host }) => {
+        clock.set(0);
+        expect((await enrollment(host).join()).hostId).toBeTruthy();
+      },
+      { overrides },
+    );
+  });
+}, 90_000);
