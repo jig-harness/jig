@@ -607,8 +607,13 @@ export class RetainedPruning {
     const targets = retainedForPruning(proof)
       ? targetsInDetails(proof.details, this.options.verified)
       : [];
+    const keptBy = isMapping(proof.details) ? proof.details.keptBy : undefined;
     const plan =
-      targets.length === 0 ? null : await this.plan(resource.id, targets);
+      targets.length === 0
+        ? null
+        : typeof keptBy === "string"
+          ? { targets, protected: keptBy }
+          : await this.plan(resource.id, targets);
     const eligible = plan !== null && plan.protected === undefined;
     const space = this.ledger.measure(
       resource.id,

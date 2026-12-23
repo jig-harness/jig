@@ -156,7 +156,10 @@ verified file, a drive handoff, a tracked link and every path no rule
 accounts for stay.
 
 Only a worktree whose proof is a `finding`, or eligible but report-only, is
-pruned; a live or unverified checkout keeps everything. The worktree must also
+pruned; a live or unverified checkout keeps everything. A `finding` kept for
+its content still asks history: an open pull request, commits outside remote
+branches, a merged pull request's head and the base, or history that cannot
+be read keep every file, named under `details.keptBy`. The worktree must also
 have no uncommitted or index-hidden changes and no Git operation, and must
 have been idle for the pruning guard: the machine's `gc.prune_idle_days` (7 to
 365; 0 turns pruning off), or the `worktrees` idle guard when unset. A report

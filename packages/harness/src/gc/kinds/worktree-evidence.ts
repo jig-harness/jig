@@ -187,6 +187,19 @@ function holderGuard(facts: WorktreeEvidence, guardMs: number): Proof | null {
     return live("worktree idle guard has not elapsed");
   return null;
 }
+/**
+ * What keeps a tree whatever its ignored content and idleness: an open pull
+ * request, or history that is live or cannot be read. Null when history
+ * alone would let the tree go.
+ */
+export function historyVeto(facts: WorktreeEvidence): Proof | null {
+  if (facts.requests === null)
+    return unknown("pull request inventory could not be verified");
+  if (facts.requests.some((request) => request.state === "OPEN"))
+    return live("branch has an open pull request");
+  const proof = lifecycle(facts);
+  return proof.state === "live" || proof.state === "unverified" ? proof : null;
+}
 export function classifyWorktree(
   facts: WorktreeEvidence,
   guardMs: number,

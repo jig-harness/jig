@@ -224,6 +224,61 @@ test.skipIf(posixOnly).each([
   120_000,
 );
 
+/** A commit on the worktree's branch that no remote holds. */
+function commitLocally(f: Fixture): void {
+  writeFileSync(join(f.tree, "local.txt"), "only here\n");
+  f.command(["git", "-C", f.tree, "add", "local.txt"]);
+  f.command(["git", "-C", f.tree, "commit", "-m", "unpushed"]);
+}
+/** The fake `gh` answering one pull request in `state` at the checkout's head. */
+function answerRequest(f: Fixture, state: string): void {
+  const head = f.command(["git", "-C", f.tree, "rev-parse", "HEAD"]);
+  writeFakeProgram(
+    join(f.root, "bin", "gh"),
+    `#!/usr/bin/env bun\nconsole.log(JSON.stringify([{ state: "${state}", headRefOid: ${JSON.stringify(head)}, headRepository: { name: "app" }, headRepositoryOwner: { login: "acme" } }]));\n`,
+  );
+}
+
+test.skipIf(posixOnly).each([
+  [
+    "has an unpushed commit",
+    "commits are outside remote branches and merged pull request heads",
+  ],
+  ["has an open pull request", "branch has an open pull request"],
+  [
+    "has a closed pull request and local-only commits",
+    "closed pull request has commits on no remote branch",
+  ],
+])(
+  "a worktree kept for its content keeps every cache when it %s",
+  (kind, reason) => {
+    const f = setup();
+    try {
+      f.writeState({ worktrees: [] });
+      commitInputs(f, f.tree, "topic");
+      f.refreshGh();
+      declareCache(f);
+      if (kind !== "has an open pull request") commitLocally(f);
+      if (kind === "has an open pull request") answerRequest(f, "OPEN");
+      if (kind.includes("closed")) answerRequest(f, "CLOSED");
+      fill(f.tree);
+      age(f.tree, admin(f));
+      const result = line(gc(f, ["--collect", "--json"]));
+      expect(result.outcome).toBe("finding");
+      expect(result.details).toMatchObject({
+        keptBy: reason,
+        prune: { protected: reason },
+      });
+      expect(result.details).not.toHaveProperty("pruned");
+      for (const path of ["build-cache", "node_modules", "tool-cache"])
+        expect(existsSync(join(f.tree, path))).toBe(true);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
 /** Allocated bytes of one path, as the ledger counts them. */
 const blocks = (path: string): number => Number(lstatSync(path).blocks) * 512;
 
