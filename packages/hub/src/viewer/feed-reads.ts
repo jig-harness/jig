@@ -45,6 +45,9 @@ export interface FeedReadOptions {
 
 /** Collect a burst of review pages into one change batch per open poll. */
 const ROUND_BATCH_MS = 500;
+/** A held poll reads again at most this often for one viewer, so the Hub's
+ * decisions of one second are answered together rather than one read each. */
+export const HELD_READ_GAP_MS = 1_000;
 const clock = createSystemClock();
 
 type Route = "viewer.changes" | "viewer.snapshot" | "host.capacity";
@@ -76,6 +79,33 @@ export function feedReads({
   });
   const admit = viewerLimiter(now);
   const ended = new AbortController();
+  /** When each viewer's held poll last began to read, on the monotonic clock. */
+  const heldReads = new Map<string, number>();
+
+  /** Wait until this viewer's last held read is a gap ago, then note this one. */
+  async function paced(principalId: string, over: AbortSignal) {
+    const waitMs =
+      (heldReads.get(principalId) ?? Number.NEGATIVE_INFINITY) +
+      HELD_READ_GAP_MS -
+      clock.monotonicMs();
+    if (waitMs > 0) await clock.sleep(waitMs, over);
+    if (over.aborted) return;
+    const at = clock.monotonicMs();
+    heldReads.delete(principalId);
+    heldReads.set(principalId, at);
+    for (const [eldest, readAt] of heldReads) {
+      if (readAt > at - HELD_READ_GAP_MS) break;
+      heldReads.delete(eldest);
+    }
+  }
+
+  /** Whether a held poll reads again: it is not over, the viewer still has
+   * access, and its last read is a gap behind. */
+  async function mayRead(access: ViewerAccess, over: AbortSignal) {
+    if (over.aborted || !viewers.verifyAccess(access).ok) return false;
+    await paced(access.principalId, over);
+    return !over.aborted;
+  }
 
   function enter({ principalId }: ViewerAccess, isPoll: boolean): () => void {
     const admitted = admit(principalId, isPoll);
@@ -169,7 +199,7 @@ export function feedReads({
     over.addEventListener("abort", wake, { once: true });
     try {
       let since: Exclude<ReturnType<typeof feed.quietSince>, "can-wait">;
-      while (!over.aborted && viewers.verifyAccess(access).ok) {
+      while (await mayRead(access, over)) {
         woken = Promise.withResolvers<void>();
         const reading = { ...access, workRounds, activeWork };
         const prepared = await feed.prepareChanges(payload, reading, over, {

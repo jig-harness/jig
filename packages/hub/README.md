@@ -435,6 +435,15 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+## See releases waiting for a tag
+
+Run `bun main.js releases hub.json OWNER/REPOSITORY` on the Hub. The
+administration socket returns the managed base commit, changelog versions
+missing a tag on GitHub, and the configured release pull request when one is
+open. Its blockers name required checks, open review threads, conflicts or
+approval requirements when the forge reports them. Open the linked pull
+request to address its blockers.
+
 ## Compare models by kind of work
 
 Run `bun main.js model-performance hub.json` on the Hub. Its administration
@@ -936,7 +945,7 @@ agent, with a number of slots:
 | `quotaSource` | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. Refused with `baseUrl`. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`. Include `repair` explicitly to route CI and conflict repairs to Antigravity. |
-| `tiers` | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`. |
+| `tiers` | Complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. For pickups, the host checks out the offered base commit and reads the do-item route with user and environment configuration overlays disabled. An unreadable pickup route uses `complex`. Repositories can enable [tiering for reviews and repairs](../../plugin/CONFIGURATION.md#review-and-repair-size). |
 | `weight` | Relative share of eligible launches. When any runner names a weight, omitted weights count as 1. A weight of 0 holds the runner out, and at least one runner needs more. |
 | `stageCaps` | Maximum occupied slots for each named stage, for example `{"repair": 2}`. Other stages can use the runner's remaining slots. |
 | `repositories` | Repositories this runner serves, each one of the host's `repositories`. Leave out to serve every one. It takes no pickup, repair round, review response or follow-up of another repository, even when it is the only free runner. |
@@ -2387,6 +2396,20 @@ the Hub reads only the other.
   when configured. These shares round down, with at least one call for
   each when the allowance has room. Polling and delivery reads can also
   use spare background capacity. An allowance of one or two calls is shared.
+- **Issue relationships.** Every five minutes, the GitHub open-issue listing
+  reads each page's parents and up to 16 blockers per issue. A changed parent
+  or complete blocker set makes an issue due for a direct read in the existing
+  limit of 100 issue reads per pass. The listing adds one blocker connection per
+  issue to the existing GraphQL request for each page.
+  Linear's marked, changed and open-issue pages already include relationships.
+  An unmarked Linear issue whose timestamp stays the same is checked when the
+  open-issue listing reaches it. A complete Linear page answer is used without
+  a separate request. If the blocker set is truncated, either source can use
+  its existing direct-read allowance to recheck it once an hour. Other changes
+  can still prompt a read sooner.
+  Both sources can take several passes to cover a large repository or team.
+  Rate limits and failed reads can delay discovery. A partial set never proves
+  a blocker was removed. The hosted reader supports GitHub and Linear.
 - **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
   for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
   allowance to reads needed for publication, pickup and repairs. A pass over
@@ -3124,9 +3147,10 @@ error and the leading codes of a refusal.
 - Without `sources.github.app`, scheduled reads reconcile managed pull requests
   and hourly scans read open pull requests, but an unmanaged pull request
   closed or merged without a delivery stays open until a later read.
-- A listing holds the 1,000 open issues that changed last. In a repository or
-  Linear team with more, an older issue stays unknown until it changes, and one
-  that was closed without a delivery stays open in the Hub.
+- A repository or team can take several listing passes to cover. An issue
+  farther down the list waits for its page. An issue closed without a delivery
+  can stay open in the Hub until a complete listing finds it missing and a
+  direct read confirms the closure.
 - More than 100 checks on a commit, or one check of an unknown state, hide the
   commit's whole CI state. The Hub records no part of such a set and reads it
   again every hour.

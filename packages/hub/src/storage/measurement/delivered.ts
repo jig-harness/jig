@@ -249,12 +249,23 @@ const startedBefore = (
       (agentRunOf(tx, workId, attempt)?.startedAtMs ?? keptFromMs) < keptFromMs,
   );
 
-/** The first merge of each pull request in the window, as the forge said it. */
-function mergesSince(tx: Queries, sinceMs: number): Evidence[] {
+/** Every partition that holds observations, found by seeking the key once per
+ * partition rather than reading the table. */
+const observedPartitions = sql`WITH RECURSIVE seen(p) AS (
+    SELECT min(p) FROM observation
+    UNION ALL SELECT (SELECT min(p) FROM observation WHERE p>seen.p) FROM seen
+    WHERE seen.p IS NOT NULL
+  ) SELECT p FROM seen WHERE p IS NOT NULL`;
+
+/** The first merge of each pull request in the window, as the forge said it.
+ * Naming every partition lets the key lead to the merges alone; the rows come
+ * in the order the table holds them, as a read of the whole table gave them. */
+export function mergesSince(tx: Queries, sinceMs: number): Evidence[] {
   const first = new Map<string, Evidence>();
   for (const merge of readEvidence(
     tx,
-    sql`o.source='forge-landed' AND o.occurred_ms>=${sinceMs} AND ${newestSql}`,
+    sql`o.p IN (${observedPartitions}) AND o.source='forge-landed'
+      AND o.occurred_ms>=${sinceMs} AND ${newestSql} ORDER BY o.rowid`,
   )) {
     if (isDisputed(merge) || merge.occurredAtMs === null) continue;
     const key = `${merge.partition} ${merge.binding}`;
