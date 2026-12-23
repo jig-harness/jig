@@ -131,7 +131,7 @@ test("the publisher follows checks and review threads beyond the first page", as
       },
     },
   });
-  const first = {
+  let first = {
     ...fixturePull(),
     headRef: headPage([], "checks-next"),
     reviewThreads: {
@@ -225,6 +225,17 @@ test("the publisher follows checks and review threads beyond the first page", as
   expect(after).not.toEqual(before);
 
   nextHead = { target: { ...second.headRef.target, oid: appCommit } };
+  expect(await forge.inspect(target)).toEqual({
+    kind: "waiting",
+    code: "github-unread",
+  });
+
+  // Even when all checks fit on one page, a thread continuation can
+  // report that one of those checks has changed.
+  first = { ...first, headRef: headPage([check]) };
+  nextHead = first.headRef;
+  expect((await forge.inspect(target)).kind).toBe("ready");
+  nextHead = headPage([{ ...check, conclusion: "FAILURE" }]);
   expect(await forge.inspect(target)).toEqual({
     kind: "waiting",
     code: "github-unread",

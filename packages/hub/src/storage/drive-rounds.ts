@@ -499,9 +499,11 @@ export function roundStands(
 /**
  * Whether a round that has started may go on. It needs no fresh read: the push
  * itself is refused when the branch moved. It ends once a read shows a head
- * that is neither the round's nor its own push, a closed pull request, that
- * the checks it repairs passed without it, or that the base moved on from the
- * one it merges. New threads wait for the next round. */
+ * that is neither the round's nor its own push, a closed pull request, or that
+ * the checks it repairs passed without it. A conflict round keeps its merge
+ * against the base commit it was offered for after the base advanced; the
+ * publisher rechecks that the base still contains that commit. New threads
+ * wait for the next round. */
 export function roundRuns(
   db: Queries,
   {
@@ -523,9 +525,7 @@ export function roundRuns(
     !matchesOpeningBase(db, ref, item.approval?.baseRef)
   )
     return false;
-  const hasMoved =
-    item.headSha !== round.headSha ||
-    (round.task === "conflict.resolve" && item.baseSha !== round.baseSha);
+  const hasMoved = item.headSha !== round.headSha;
   // A push that is on its way or arrived lets the round end its work.
   if (hasMoved)
     return !!first(

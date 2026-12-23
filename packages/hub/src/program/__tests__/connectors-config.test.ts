@@ -57,6 +57,20 @@ describe("the connectors of a configuration", () => {
     expect(find("other", "tracker")).toBeUndefined();
   });
 
+  test("refuses ambiguous known repository names even when connectors is omitted", () => {
+    expect(() =>
+      readConnectors(undefined, [
+        ...known,
+        {
+          sourceInstanceId: "github.com",
+          repositoryId: "9",
+          name: "Sample/Widgets",
+          formerNames: [],
+        },
+      ]),
+    ).toThrow();
+  });
+
   test.each([
     ["an unknown field", { unexpected: true }],
     ["no object", []],
@@ -81,8 +95,57 @@ describe("the connectors of a configuration", () => {
       },
     ],
     [
+      "two repositories whose names differ only in case",
+      {
+        repositories: [
+          gadgets,
+          {
+            sourceInstanceId: "forge",
+            repositoryId: "3",
+            name: "Sample/Gadgets",
+          },
+        ],
+      },
+    ],
+    [
+      "a name matching another repository's former name in another case",
+      {
+        repositories: [
+          gadgets,
+          {
+            sourceInstanceId: "forge",
+            repositoryId: "3",
+            name: "Sample/Old-Gadgets",
+          },
+        ],
+      },
+    ],
+    [
+      "duplicate former names differing only in case",
+      {
+        repositories: [
+          {
+            ...gadgets,
+            formerNames: ["sample/old-gadgets", "Sample/Old-Gadgets"],
+          },
+        ],
+      },
+    ],
+    [
       "another ID for a repository the Hub reads",
       { repositories: [{ ...known[0], repositoryId: "9" }] },
+    ],
+    [
+      "another ID for a repository the Hub reads differing only in case",
+      {
+        repositories: [
+          {
+            sourceInstanceId: "github.com",
+            repositoryId: "9",
+            name: "Sample/Widgets",
+          },
+        ],
+      },
     ],
     ["two keys of one provider", { snapshotKeys: [snapshotKey, snapshotKey] }],
     [

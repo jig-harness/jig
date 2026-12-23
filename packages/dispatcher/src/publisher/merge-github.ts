@@ -1,5 +1,6 @@
 import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import {
+  checkPageEvidence,
   MAX_PULL_READ_REQUESTS,
   MERGE_SEND_QUERY,
   mergeReadFingerprint,
@@ -262,6 +263,16 @@ const headTarget = (pull: Json) => record(record(pull.headRef).target);
 const headContexts = (pull: Json) =>
   record(headTarget(pull).statusCheckRollup).contexts;
 
+function sameFirstCheckPage(first: Json, later: Json): boolean {
+  const rollup = headTarget(first).statusCheckRollup;
+  if (rollup === null || rollup === undefined)
+    return headTarget(later).statusCheckRollup === rollup;
+  return (
+    checkPageEvidence(headContexts(first)) ===
+    checkPageEvidence(headContexts(later))
+  );
+}
+
 function pageCore(pull: Json) {
   return JSON.stringify([
     pull.number,
@@ -357,11 +368,12 @@ async function gatherMergePages(
   const core = pageCore(first.pull);
   let requests = 1;
   for (; requests < MAX_PULL_READ_REQUESTS; requests += 1) {
-    if (!threads.next && !checks?.next) break;
+    const checkCursor = checks?.next;
+    if (!threads.next && !checkCursor) break;
     const answer = await request(
       {
         ...(threads.next ? { threads: threads.next } : {}),
-        ...(checks?.next ? { checks: checks.next } : {}),
+        ...(checkCursor ? { checks: checkCursor } : {}),
       },
       MERGE_SEND_QUERY,
     );
@@ -372,6 +384,7 @@ async function gatherMergePages(
       later.repo.databaseId !== first.repo.databaseId ||
       later.repo.nameWithOwner !== first.repo.nameWithOwner ||
       pageCore(later.pull) !== core ||
+      (!checkCursor && !sameFirstCheckPage(first.pull, later.pull)) ||
       !threads.advance(later.pull.reviewThreads) ||
       checks?.advance(headContexts(later.pull)) === false
     )
