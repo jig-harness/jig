@@ -260,10 +260,19 @@ another full round. This is the
 [decline ladder](skills/resolve-review-comments/references/triage-rubric.md#the-decline-ladder).
 Which rounds decline what is the repository's choice, in its own file:
 `.config/review-triage.yaml` (`JIG_REVIEW_TRIAGE_CONFIG` names another
-file). Without the file the ladder is off and every finding the rubric
-accepts is fixed. A file that cannot be read, or that fails the checks below,
-also leaves the ladder off, and each verdict reports why. An unknown key is
-an error.
+file). During a pull request review the ladder reads the file from a trusted
+policy branch, never from the review checkout, so a pull request cannot loosen
+the ladder that decides its own findings. In a driver pass it reads the commit
+in `$DRIVE_PR_POLICY_BOUND` (the integration branch) for a stacked pull
+request, else `$DRIVE_PR_POLICY_BASE` (the pull request's base branch). Outside
+a driver snapshot it reads the forge's tip: the pull request's base branch when
+that branch is the default branch or requires a pull request for changes,
+otherwise the default branch, and refuses a retarget. Only a `--local` run,
+one that reviews no pull request outside a driver pass, reads the working tree.
+Without the file, when the pull request cannot be identified (gh finding none
+for the branch included), or when the policy branch, commit, or file cannot be
+read or fails the checks below, the ladder is off (every finding the rubric accepts is fixed) and
+each verdict reports why. An unknown key is an error.
 
 | Field | Type | Required | What it does |
 |-------|------|----------|--------------|
@@ -1405,8 +1414,10 @@ for each runtime (`routing.subagents`).
 - **Where each stage reads its row.**
   - `pickup`: do-item's route (`do-item determine_route`), interactive or
     dispatched, selects the model for the item's tier from the `pickup` row, else
-    `routing.models`; the route's reasons name the field that chose the
-    model (`routing.stages.pickup.models.codex.complex`).
+    `routing.models`; the route's reasons name the configured key that
+    supplied the model, as written (`routing.stages.pickup.models.codex.complex`
+    or `routing.models.codex.strategic`), or the runtime default it fell back
+    to (`the default for codex`).
   - `rearm`: a drive the dispatcher starts (a re-arm, a takeover, a
     re-drive) runs as this stage. Each tier its passes resolve (the
     `drive.pass_model` or `--pass-model` tier, a Codex pass's standard tier)

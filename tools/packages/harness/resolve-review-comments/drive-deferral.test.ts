@@ -12,7 +12,7 @@ const script = join(
 );
 const preload = join(import.meta.dir, "fixtures/drive-deferral-cli.ts");
 
-async function run(category: string, exit = 0) {
+async function run(category: string, exit = 0, driven = true) {
   const root = mkdtempSync(join(tmpdir(), "drive-deferral-"));
   try {
     const config = JSON.stringify({
@@ -54,7 +54,7 @@ async function run(category: string, exit = 0) {
           JIG_HOME: join(root, "home"),
           JIG_CONSUMER_ROOT: root,
           JIG_TEST_DEFERRAL_CAPTURE: capture,
-          DRIVE_PR_TARGET: "42",
+          ...(driven ? { DRIVE_PR_TARGET: "42" } : {}),
           ...commitPolicyBase(root, config),
         },
         stdin: Buffer.from("The finding itself"),
@@ -77,9 +77,25 @@ async function run(category: string, exit = 0) {
   }
 }
 
+test("the deferral command outside a drive files the finding and prints the tracker's result", async () => {
+  const { result, body, calls } = await run("correctness", 0, false);
+  expect(result).toEqual({
+    identifier: "#43",
+    url: "https://github.com/example/project/issues/43",
+    created: true,
+    alreadyPresent: false,
+  });
+  expect(body).toContain("The finding itself");
+  expect(body).toContain("Needs a separate refactor");
+  expect(body).toContain(`Deferred finding: ${PR_URL}#discussion_r1`);
+  expect(body).not.toContain("Filed by");
+  expect(calls).toEqual([]);
+});
+
 test("the attended drive's deferral command files directly with provenance", async () => {
   const { result, body, calls } = await run("correctness");
   expect(result).toMatchObject({ identifier: "#43", created: true });
+  expect(body).toContain("The finding itself");
   expect(body).toContain(
     "Filed by `/jig:drive-pr` from https://github.com/example/project/pull/42, without a person's confirmation: Needs a separate refactor",
   );

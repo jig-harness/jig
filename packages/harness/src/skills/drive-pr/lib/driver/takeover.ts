@@ -66,7 +66,7 @@ import { runDriveState } from "../state/client.ts";
 
 import { type DriveLock, liveHolder } from "./locks.ts";
 
-import { armCommand, parseJson } from "./rearm.ts";
+import { armCommand, parseJson, type RearmPass } from "./rearm.ts";
 
 import { redactReportText } from "../../../../shared/closing-report.ts";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
@@ -610,10 +610,9 @@ export async function holdTreeAroundTakeover(
     await stopWedgedHolder(plan, pr, locks.pr, rearm);
 }
 
-/** The PR this driver was armed for, and the pass command it runs. */
-export interface OwnPass {
+/** The PR this driver was armed for, and the pass it prints on re-arm. */
+export interface OwnPass extends RearmPass {
   pr: string;
-  agent: readonly string[];
 }
 
 /**
@@ -655,6 +654,7 @@ async function explainHolder(
       botsOnly,
       " --take-over",
       pr === own.pr ? own.agent : [],
+      own,
     ),
   );
 }

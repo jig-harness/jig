@@ -71,8 +71,14 @@ function relayShell(out: string): Record<string, string> {
   const digest = createHash("sha256")
     .update(JSON.stringify(files))
     .digest("hex");
+  const build = `jig-relay-${digest.slice(0, 24)}`;
+  writeFileSync(
+    path,
+    html.replace("<html ", `<html data-dashboard-build="${build}" `),
+  );
+  files["/relay.html"] = relayIntegrity(out, "relay.html");
   return {
-    __JIG_SW_CACHE_NAME__: JSON.stringify(`jig-relay-${digest.slice(0, 24)}`),
+    __JIG_SW_CACHE_NAME__: JSON.stringify(build),
     __JIG_SW_SHELL_FILES__: JSON.stringify(files),
   };
 }

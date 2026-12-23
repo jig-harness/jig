@@ -4,7 +4,7 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.17"
+version: "1.18"
 last_updated: 2026-12-22
 owner: maintainers
 decision_date: 2026-11-17
@@ -217,6 +217,8 @@ units off the webhook listener's event loop.
   under an OS user of its own; its secrets (the App's key, the webhook
   secrets, the tracker application's secret, its identity key) are
   readable by that user alone, and only `/webhooks/` is public.
+  For the single-machine exception and its mandatory isolation proof, see
+  [ADR-0038](ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md).
 - A host pins the hub's identity at enrollment: the fingerprint of the
   hub's identity key, shown to both the host and the approving person,
   and every answer after is signed with that key over the host's request
@@ -454,6 +456,18 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-22 · Direct host install on one machine under proven isolation (v1.18)
+
+Touches [Trust on a shared machine](#trust-on-a-shared-machine).
+[ADR-0038](ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md)
+adds a narrow exception for a single-machine install: the hub may run directly
+under an OS account of its own without a container once an automated test
+proves that agents' programs cannot reach the hub's secrets or its connection
+to the dashboard while the hub is running, stopped, starting or restarting.
+Every installation without that proof, and every multi-machine installation,
+keeps the container rule, and a container image remains a required distribution
+for a later stage.
 
 ### 2026-12-22 · Two steps: in your session, and with a hub (v1.17)
 

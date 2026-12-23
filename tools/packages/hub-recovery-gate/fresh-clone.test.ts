@@ -15,7 +15,7 @@ import {
   expectSpawnExitNot,
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
-import { LAUNCH_PROOF } from "../../../packages/harness/src/local/admission.ts";
+import { LAUNCH_PROOF } from "../../../packages/harness/src/local/launch-proof.ts";
 import { createSystemClock } from "../../../packages/hub/src/adapters/system-clock.ts";
 import type { LogInput } from "../../../packages/hub/src/core/log-record.ts";
 import { verifyBindings } from "../../../packages/hub/src/program/restore-bindings.ts";

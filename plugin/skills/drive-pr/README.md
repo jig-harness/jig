@@ -226,7 +226,15 @@ proof of a fix stay open.
 Reviewer authors can use the [backlog re-detection contract](../../EXTENDING.md#sticky-backlog-re-detection)
 to report the last confirmed commit per entry.
 When a round answers several summary findings, it posts their outcomes and
-reasons in one PR comment, with a marker for each finding.
+reasons in one PR comment, with a marker for each finding. Drive state also
+records each fix-dependent summary answer's commit head and whether its fix was
+verified against the tree. If posting succeeds before history is saved, a retry
+at the same head can restore the missing entry from the comment's explicit
+verification marker. When a re-emitted finding already has verified
+answers at two distinct heads — or is body-sourced with a verified answer that
+cannot count at its reviewed head — the drive verifies the fix on the current
+tree and parks the finding with that history instead of posting a third
+identical answer; if verification fails, the finding stays actionable.
 
 A reviewer that submits the forge's own pull-request reviews instead
 (`review.reviewer_evidence: review_object`) is read from two other
@@ -823,11 +831,12 @@ recorded: the refusal that stops the round now. When every stalled pass's
 its closing report name that state and its reason, and the report's cause
 follows from it (`environment` for `CI_HOLD_WAIT`) instead of `unknown`; the
 drive's ledger names them too. If every pass waited for the hold, the
-local branch has commits ahead of the pull request head, and a required
-check has already failed on that head, the stop names the
-CI hold deadlock. The dispatcher directs you to re-arm on a build with the
-fix or push the local commits. A wait on checks that are merely queued or
-running stays an ordinary stall, so a re-drive finishes it once they
+local branch has commits ahead of the pull request head, every required
+check has completed and at least one required check has failed on that head,
+the stop names the CI hold deadlock. The dispatcher directs you to re-arm on
+a build with the fix or push the local commits. An optional failure or a wait
+while any required check is still queued, running or not yet completed stays
+an ordinary stall, so a re-drive finishes it once the required checks
 complete. When they did not all end on one state, the stop
 names the last reasons they recorded instead and counts each pass that recorded none, and the
 ledger, the closing report and the dispatcher's account of the stall (which the

@@ -1,3 +1,4 @@
+import { isLaunchId } from "../../../../shared/launch-id.ts";
 import { isOptionalDrivenBranch } from "./driven-branch.ts";
 import { isOptionalTakeovers } from "./takeover.ts";
 import { isOptionalDecisions } from "./decisions.ts";
@@ -10,6 +11,7 @@ import { isOptionalLadderVerdicts } from "./ladder-verdict-model.ts";
 import { isOptionalResolvedParks } from "./resolution-receipt.ts";
 import { isOptionalCircuit } from "./circuit-breaker.ts";
 import { isOptionalLedgerRoundEvidence } from "./ledger-round-evidence.ts";
+import { isOptionalSummaryAnswers } from "./summary-answer-model.ts";
 
 /**
  * The fields a stored state may lack: absent, or well-formed. The round
@@ -19,6 +21,7 @@ import { isOptionalLedgerRoundEvidence } from "./ledger-round-evidence.ts";
 export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
   return [
     isOptionalDrivenBranch(s.drivenBranch),
+    s.admittedLaunch === undefined || isLaunchId(s.admittedLaunch),
     isOptionalTakeovers(s.takeovers),
     isOptionalRetryCount(s.deadlineRetries),
     isOptionalRetryCount(s.transportRetries),
@@ -30,8 +33,11 @@ export function hasUsableOptionalFields(s: Record<string, unknown>): boolean {
     isOptionalCiActions(s.ciActions),
     isOptionalRulings(s.rulings),
     isOptionalLadderVerdicts(s.ladderVerdicts),
+    isOptionalSummaryAnswers(s.summaryAnswers),
     isOptionalResolvedParks(s.resolvedParks),
     isOptionalLedgerRoundEvidence(s.roundEvidence, s.rounds),
+    s.summaryAnswersLost === undefined ||
+      typeof s.summaryAnswersLost === "boolean",
     s.resolvedParksLost === undefined ||
       typeof s.resolvedParksLost === "boolean",
     s.churnEvidenceLost === undefined ||

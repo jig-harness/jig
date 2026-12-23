@@ -17,6 +17,9 @@ export async function commitForge(
   prNumber: number,
   observedAtMs: number,
   extra: Partial<Parameters<typeof pullRead>[0]> = {},
+  reviewThreads?: NonNullable<
+    Parameters<typeof readCommit>[2]
+  >["reviewThreads"],
 ) {
   const partition = repoPartition("github.com", repo.repositoryId);
   const target = JSON.stringify(["pull", prNumber]);
@@ -33,7 +36,10 @@ export async function commitForge(
   };
   expect(
     await hub.hub.recordTrustedRead(
-      readCommit(captured, [read], { sourceUpdatedAtMs: observedAtMs }),
+      readCommit(captured, [read], {
+        sourceUpdatedAtMs: observedAtMs,
+        ...(reviewThreads === undefined ? {} : { reviewThreads }),
+      }),
     ),
   ).toMatchObject({ ok: true });
   for (;;) {

@@ -848,3 +848,60 @@ export async function resolvePr(explicit: string): Promise<string> {
   if (r.code !== 0) return "";
   return r.stdout.trim();
 }
+
+/** Result of looking up the current pull request without collapsing errors into absence. */
+export type PrLookup =
+  | { kind: "found"; pr: string }
+  | { kind: "none" }
+  | { kind: "unreadable"; reason: string };
+
+const NO_PR_FOR_BRANCH =
+  /(?:^|\n)(?:gh:\s*)?no pull requests found for branch\s+/i;
+
+function isNoPrForBranch(r: RunResult, stderr: string): boolean {
+  return (
+    r.code === 1 &&
+    !r.timedOut &&
+    !r.spawnFailed &&
+    !r.bufferExceeded &&
+    NO_PR_FOR_BRANCH.test(stderr)
+  );
+}
+
+function classifyPrViewFailure(r: RunResult): PrLookup {
+  const stderr = r.stderr.trim();
+  if (isNoPrForBranch(r, stderr)) return { kind: "none" };
+  if (r.timedOut) return { kind: "unreadable", reason: "gh timed out" };
+  if (r.bufferExceeded)
+    return { kind: "unreadable", reason: "gh output exceeded buffer limit" };
+  if (stderr === "")
+    return { kind: "unreadable", reason: `gh exited ${r.code}` };
+  const line = stderr.split("\n").at(-1)?.trim() ?? stderr;
+  return { kind: "unreadable", reason: `gh exited ${r.code}: ${line}` };
+}
+
+/**
+ * Look up the PR number while telling gh's "no pull request for this branch"
+ * apart from an unreadable lookup: an explicit argument or a drive-attached
+ * detached tree is `found`; exit 0 with digits is `found`; exit 1 reporting
+ * `no pull requests found for branch` is `none`; any other failure (forge
+ * fault, timeout, auth, detached head, malformed output) is `unreadable`.
+ * `none` only means gh's bounded, locally filtered branch search matched
+ * nothing; it does not prove the branch has no pull request, so a caller must
+ * not treat it as a verified local-only context.
+ */
+export async function lookupPr(explicit: string): Promise<PrLookup> {
+  if (explicit !== "") return { kind: "found", pr: explicit };
+  const attached = await attachedTreePr();
+  if (attached !== "") return { kind: "found", pr: attached };
+  const r = await ghCall(["pr", "view", "--json", "number", "-q", ".number"], {
+    stderr: "pipe",
+  });
+  if (r.code !== 0) return classifyPrViewFailure(r);
+  const number = r.stdout.trim();
+  if (/^\d+$/.test(number)) return { kind: "found", pr: number };
+  return {
+    kind: "unreadable",
+    reason: `gh pr view returned ${JSON.stringify(number)}, not a pull request number`,
+  };
+}

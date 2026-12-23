@@ -1,6 +1,6 @@
-// Scope: what one host did in the last 24 hours. Any input that is missing, or
-// that the reader may not see, leaves the whole answer empty. So does a purge
-// in that time, because nobody can tell any more what it removed.
+// Scope: what one host did in the last 24 hours. A missing duration or slot
+// reading leaves that figure unknown. A hidden or purged attempt withholds
+// the machine's totals because the reader cannot see the whole day's work.
 import type { HostMetrics24h } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "../connection.ts";
@@ -197,10 +197,9 @@ function metricsOf(
     );
   if (!whole) return null;
   const reports = attempts.map((attempt) => reportsOfAttempt(tx, attempt));
-  const medianAttemptDurationMs = medianDuration(tx, reports);
-  const slotUtilizationPct = slotUse(tx, hostId, nowMs);
-  if (medianAttemptDurationMs === undefined || slotUtilizationPct === undefined)
-    return null;
+  const medianAttemptDurationMs = medianDuration(tx, reports) ?? null;
+  const slotUtilizationPct = slotUse(tx, hostId, nowMs) ?? null;
+  if (slotUtilizationPct === null && attempts.length === 0) return null;
   const ended = (outcome: string) =>
     attempts.filter(({ details }) => details.outcome === outcome).length;
   return {

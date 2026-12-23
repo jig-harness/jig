@@ -63,6 +63,24 @@ interface Machine {
   readonly env: Record<string, string>;
 }
 
+interface Told {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/** Declared refusal differences from the captured release, keyed by `<skill>/<script>`. */
+const DIFFERENCES: Readonly<Record<string, (told: Told) => Told>> = {
+  // Explicit local review without a pull request came after the release.
+  "resolve-review-comments/triage-ladder": (told) => ({
+    ...told,
+    stderr: told.stderr.replace(
+      "[--round N | --pr N [--key KEY]] [--obligatory] [--config PATH]",
+      "[--round N | --pr N [--key KEY]] [--local] [--obligatory]\n                       [--config PATH]",
+    ),
+  }),
+};
+
 type Step = readonly [skill: Skill, script: string, ...args: string[]];
 type Runner = (m: Machine, step: Step, input?: string) => Promise<Ran>;
 
@@ -258,7 +276,10 @@ describe.skipIf(
           const m = machine("gates: {command: make check}\n");
           return { m, ran: [await run(m, [skill, script, UNKNOWN_ARGUMENT])] };
         });
-        expect([script, ...after]).toEqual([script, ...before]);
+        const wanted = before.map(
+          DIFFERENCES[`${skill}/${script}`] ?? ((told) => told),
+        );
+        expect([script, ...after]).toEqual([script, ...wanted]);
       }
     }, 240_000);
   }

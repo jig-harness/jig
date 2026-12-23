@@ -178,14 +178,15 @@ export function foldReviewRead(
   const { partition, target: binding } = captured;
   const { observedAtMs, headSha } = read.observation;
   const shared = { partition, binding, observedAtMs };
-  const kept = (reviewThreads ?? []).map((thread) =>
-    keepReadThread(
-      tx,
-      readThreadFact(thread, { ...shared, coverage: "complete" }),
-    ),
+  const threads = (reviewThreads ?? []).map((thread) =>
+    readThreadFact(thread, { ...shared, coverage: "complete" }),
   );
+  const kept = threads.map((thread) => keepReadThread(tx, thread));
   // A thread from before a purge stays out, and its later comments with it.
-  const isWhole = reviewThreads !== null && !kept.includes("purged");
+  const isWhole =
+    reviewThreads !== null &&
+    !kept.includes("purged") &&
+    !kept.includes("disputed");
   const coverage = isWhole ? "complete" : "partial";
   const details = {
     version: 1,
@@ -194,6 +195,10 @@ export function foldReviewRead(
       offset: 0,
       total: reviewThreads?.length ?? null,
       threadIds: (reviewThreads ?? []).map(({ threadId }) => threadId),
+      // A resolution or deletion can change the review without changing the thread IDs.
+      threadDigest: textDigest(
+        canonicalJson(threads.map(({ details }) => details)),
+      ),
     },
   };
   const source = "forge-review-page";

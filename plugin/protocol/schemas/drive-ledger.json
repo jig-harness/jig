@@ -737,6 +737,7 @@
                 ]
               }
             },
+            "summaryAnswers": true,
             "resolvedParks": {
               "type": "array",
               "items": {
@@ -1672,6 +1673,7 @@
                 ]
               }
             },
+            "summaryAnswers": true,
             "resolvedParks": {
               "type": "array",
               "items": {
@@ -2539,6 +2541,7 @@
             ]
           }
         },
+        "summaryAnswers": true,
         "resolvedParks": {
           "type": "array",
           "items": {
@@ -3402,6 +3405,7 @@
             ]
           }
         },
+        "summaryAnswers": true,
         "resolvedParks": {
           "type": "array",
           "items": {

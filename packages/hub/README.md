@@ -1180,8 +1180,15 @@ repository, or one `tokenFile` for several owners are refused, and the dispatche
 ### Send dashboard merges from this host
 
 Dashboard merges are disabled by default. Give the dashboard owner the
-`work.merge` capability with their GitHub login. Enable merge commits on the
-target repository. For installations without a Jig merge-check runner, set
+`work.merge` capability with their GitHub login. The repository and branch
+rules must allow a merge commit or a squash. Use a dispatcher with dashboard
+squash support for squash merges. A squash-only repository can keep that policy.
+In `.config/jig.yaml` on the base branch, leave `pull_requests.merge.method`
+unset or set it to `squash` for a squash-only repository. When both methods are
+allowed, the dispatcher defaults to a merge commit. Set
+`pull_requests.merge.method: squash` in that file to select squash.
+
+For installations without a Jig merge-check runner, set
 `pull_requests.merge.check: none` in `.config/jig.yaml` on the branch that the
 pull requests merge into. GitHub's required checks and Jig's existing readiness checks still
 apply.
@@ -2962,13 +2969,14 @@ leading codes of a refusal.
   through.
 - The check of the bindings before a restore has no storage yet. It counts its
   requests by itself and does not see an open hold.
-- Nothing lists the open pull requests of a repository for a read, so one the
-  Hub has never read waits for its next delivery. So does a pull request whose
-  approval has expired.
+- An open pull request the Hub has never read waits for an inventory scan or
+  its next delivery. Inventory scans normally run hourly. Page limits, API
+  holds and failed scans can delay discovery.
 - The queries have run against scripted answers only, never against GitHub or
   Linear themselves.
-- A lost delivery of a pull request is not repaired by itself without
-  `sources.github.app`. A scan does not queue the items it lists for a read.
+- Without `sources.github.app`, scheduled reads reconcile managed pull requests
+  and hourly scans read open pull requests, but an unmanaged pull request
+  closed or merged without a delivery stays open until a later read.
 - A listing holds the 1,000 open issues that changed last. In a repository or
   Linear team with more, an older issue stays unknown until it changes, and one
   that was closed without a delivery stays open in the Hub.

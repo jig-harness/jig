@@ -367,8 +367,27 @@ describe("a pull request named by its address", () => {
     expect(first.ok && second.ok).toBe(true);
     expect(Bun.deepEquals(first, second)).toBe(false);
     expect(first.ok && first.value[0]?.heads).toEqual([
-      { pull: 3, repository: "github.com/acme/app" },
+      {
+        pull: 3,
+        repository: "github.com/acme/app",
+        commit: expect.stringMatching(/^[0-9a-f]{40}$/),
+      },
     ]);
+  });
+
+  test("is proven with the commit of its head, so a push in the same repository is seen", async () => {
+    estate.registry(await records(UNMANAGED));
+    const prove = () =>
+      provenTargets([{ ...TARGET, pull: 3 }], () => ({
+        ok: true,
+        value: { github: estate.github(), registries: [] },
+      }));
+    const first = await prove();
+    expect(await prove()).toEqual(first);
+    estate.headFiles.set(3, { "pushed.txt": "pushed\n" });
+    const second = await prove();
+    expect(first.ok && second.ok).toBe(true);
+    expect(Bun.deepEquals(first, second)).toBe(false);
   });
 
   const PULL = { ...TARGET, pull: 3 };

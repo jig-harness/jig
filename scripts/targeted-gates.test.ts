@@ -79,7 +79,7 @@ const names = (run: { stages: { name: string }[] }) =>
   run.stages.map((stage) => stage.name);
 
 describe("the session condition", () => {
-  test("is the setting, no CI, and a launch record or the drive's exact opt-in", () => {
+  test("is the setting, a CI value other than 1 or true, and a launch record or the drive's exact opt-in", () => {
     const on = (env: Record<string, string | undefined>, setting = true) =>
       dispatchFastEnabled(setting, env);
     expect(on({ JIG_TARGETED_CHECKS: "1" })).toBe(true);
@@ -98,10 +98,10 @@ describe("the session condition", () => {
       ).toBe(false);
     for (const CI of ["1", "true"])
       expect(on({ JIG_TARGETED_CHECKS: "1", CI })).toBe(false);
-    expect(on({ JIG_TARGETED_CHECKS: "1", GITHUB_ACTIONS: "true" })).toBe(
-      false,
-    );
-    expect(on({ JIG_LAUNCH: LAUNCH, GITHUB_ACTIONS: "true" })).toBe(false);
+    for (const CI of ["false", "0", ""])
+      expect(on({ JIG_TARGETED_CHECKS: "1", CI })).toBe(true);
+    expect(on({ JIG_TARGETED_CHECKS: "1", GITHUB_ACTIONS: "true" })).toBe(true);
+    expect(on({ JIG_LAUNCH: LAUNCH, GITHUB_ACTIONS: "true" })).toBe(true);
   });
 
   test("names the dispatcher's launch as the reason when a session has both", () => {
@@ -228,15 +228,45 @@ describe("an opted-in drive's gate run", () => {
         gateRun(false, undefined, root, { ...BARE, CI }).notes,
       );
     }
-    const actions = gateRun(false, undefined, root, {
+  });
+
+  test("is the targeted form under GITHUB_ACTIONS when CI is unset, for an opt-in or a dispatch", () => {
+    const root = repository("gates:\n  dispatch_fast: true\n");
+    const opted = gateRun(false, undefined, root, {
       ...OPT_IN,
       GITHUB_ACTIONS: "true",
     });
-    expect(actions.dispatch).toBe(false);
-    expect(actions.notes).toEqual(
-      gateRun(false, undefined, root, { ...BARE, GITHUB_ACTIONS: "true" })
-        .notes,
+    expect(opted.dispatch).toBe(true);
+    expect(opted.optedIn).toBe(true);
+    expect(opted.notes).toEqual(gateRun(false, undefined, root, OPT_IN).notes);
+    const dispatched = gateRun(false, undefined, root, {
+      JIG_LAUNCH: LAUNCH,
+      JIG_HOME: HOME,
+      GITHUB_ACTIONS: "true",
+    });
+    expect(dispatched.dispatch).toBe(true);
+    expect(dispatched.optedIn).toBeUndefined();
+    expect(dispatched.notes).toEqual(
+      gateRun(false, undefined, root, {
+        JIG_LAUNCH: LAUNCH,
+        JIG_HOME: HOME,
+      }).notes,
     );
+  });
+
+  test("is the full run under GITHUB_ACTIONS alone, without an opt-in or a dispatch", () => {
+    const root = repository("gates:\n  dispatch_fast: true\n");
+    const explicit = gateRun(false, undefined, root, BARE, true);
+    // The change has a narrower manual selection the run could have taken.
+    expect(gateRun(false, undefined, root, BARE).scoped).toBe(true);
+    const actions = gateRun(false, undefined, root, {
+      ...BARE,
+      GITHUB_ACTIONS: "true",
+    });
+    expect(actions.dispatch).toBe(false);
+    expect(actions.scoped).toBeUndefined();
+    expect(names(actions)).toEqual(names(explicit));
+    expect(actions.notes).toEqual(explicit.notes);
   });
 
   test("yields to an explicit full run, a part and the fast checks", () => {

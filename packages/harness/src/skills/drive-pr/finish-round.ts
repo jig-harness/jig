@@ -211,7 +211,11 @@ import { listingPagesReadFrom } from "./lib/ci-proof.ts";
 import { DRIVE_EXIT } from "./lib/status/terminal-states.ts";
 import { writePassFinish } from "./lib/state/pass-finish.ts";
 import { resolveStateDir } from "./lib/state/store.ts";
-import { recordUnheldCiRepair } from "./lib/driver/ci-attempt-record.ts";
+import {
+  recordUnheldRepairAfterPush,
+  stampHeldAfterPush,
+  warnMissingUnheldCiRepair,
+} from "./lib/driver/ci-attempt-record.ts";
 import { holdParkReason, isUnheldOutcome } from "./lib/missing-required-run.ts";
 import { observedPush } from "./lib/push-failure.ts";
 import {
@@ -1182,6 +1186,7 @@ export async function main(): Promise<number> {
   ): number => {
     report.state = state;
     report.reason = reason;
+    warnMissingUnheldCiRepair(report);
     if (passStamp !== null)
       writePassFinish(
         passStamp.stateDir,
@@ -1369,13 +1374,10 @@ export async function main(): Promise<number> {
   }
   report.pushed = true;
 
-  // The push has landed, so a ledger event that could not be recorded is a
-  // gap in the drive's telemetry, never a reason to unwind it: the round
-  // still finishes, and the line a person reads says the record is owed.
-  if (!(await recordUnheldCiRepair(pr, report)))
-    console.error(
-      `finish-round: the unheld repair push landed on ${report.head}, but its CI repair event was not recorded in the drive ledger — record it with drive-state.ts record-event once the state store answers.`,
-    );
+  // Record a landed unheld CI repair push immediately; if this write fails
+  // transiently, `stampHeldAfterPush` retries it atomically with `stamp-held`,
+  // and `report.ciRepairRecorded` reports whether the record landed.
+  await recordUnheldRepairAfterPush(pr, report);
 
   // A concurrent commit during the push would invalidate the stamps below.
   const afterRes = await git(["rev-parse", "HEAD"], {
@@ -1397,12 +1399,10 @@ export async function main(): Promise<number> {
   // `claim-held` reads as "the push that carries THIS hold's fix" — nothing
   // else writes it, which is what makes an intervening push that bypassed
   // this sequence fail the comparison instead of passing it.
-  const verifyRes = await runDriveState(
-    ["stamp-held", pr, "--sha", report.head],
-    {
-      stderr: "inherit",
-      timeoutSec: helperTimeoutSeconds(),
-    },
+  const verifyRes = await stampHeldAfterPush(
+    pr,
+    report,
+    helperTimeoutSeconds(),
   );
   if (isLeaseExit(verifyRes.code)) {
     return done(

@@ -23,7 +23,7 @@ import { recordCiAttempt } from "./ci-attempt-record.ts";
 import { afterTakeover, repairCommand } from "./ci-repair-pass.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 import { mirrorNow } from "./ledger.ts";
-import { readDriveState } from "./rearm.ts";
+import { readDriveState, rearmPass } from "./rearm.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
 import { handleRepairProviderWall } from "./review-quota.ts";
 import type { DriveRoundContext } from "./round-context.ts";
@@ -374,6 +374,9 @@ export async function diagnoseCi(
       names,
       context.mailboxCheckpoint,
       { ...channel, diagnosisReport: report, diagnosisHead: head },
+      undefined,
+      undefined,
+      rearmPass(context),
     );
     if (driverRuntime.compromised !== "") return await afterTakeover(context);
     if (!result.dispatched) {

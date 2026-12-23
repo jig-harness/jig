@@ -46,8 +46,9 @@ const ended = (step: Step) => step === "done" || step === "cancelled";
 
 /** The step an issue says it is at, before its blockers are asked. */
 function statedStep({ workflowState, state }: EpicIssue): Step {
+  if (state === "running" && (!workflowState || !ended(workflowState)))
+    return "in-progress";
   if (workflowState) return workflowState;
-  if (state === "running") return "in-progress";
   return state === undefined || state === "closed" ? "unknown" : "open";
 }
 
@@ -193,11 +194,42 @@ export function epicSteps({ children }: Epic) {
     children.filter(({ step }) => steps.includes(step)).length;
   const done = count("done");
   const started = count("in-progress");
+  const waiting = count("queued", "blocked");
   return {
     done,
     started,
+    waiting,
     todo: children.length - done - started - count("cancelled"),
   };
+}
+
+/** Find the epic of the selected issue or a pull request's linked issue. */
+export function epicForSelection(
+  workId: string,
+  row: ViewerRowUpdate | undefined,
+  epics: readonly Epic[],
+): Epic | undefined {
+  const own = epics.find((epic) => epic.own?.workId === workId);
+  if (own) return own;
+  if (row) {
+    for (const issue of collectIssues([row]).issues.values()) {
+      const explicit = epics.find(({ id }) => id === epicOf(issue));
+      if (explicit) return explicit;
+    }
+  }
+  const linked = row?.linkedIssues?.map(issueIdentity) ?? [];
+  const child = epics.find(({ children }) =>
+    children.some(
+      ({ issue }) => issue.workId === workId || linked.includes(issue.id),
+    ),
+  );
+  if (child) return child;
+  if (!row?.epicId) return undefined;
+  const named = epics.filter(
+    ({ key, repoId }) =>
+      key === issueLabel(row.epicId ?? "") && repoId === row.repoId,
+  );
+  return named.length === 1 ? named[0] : undefined;
 }
 
 /** The epic that a record is part of, itself or by an issue it is for. */
