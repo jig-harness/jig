@@ -1,15 +1,19 @@
 // Scope: the host's publisher in a conflict round: one merge commit of exactly
 // the two commits that the round was offered for, or nothing.
 import { strict as assert } from "node:assert";
+import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { gitRepository } from "../../packages/dispatcher/src/publisher/git.ts";
 import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
 import {
   BRANCH,
   Killed,
   type PublisherScratch,
   publisherScratch,
+  REPO,
+  TOKEN,
 } from "./publisher-fixture.ts";
 
 /** These hosts do not wait for their owner. */
@@ -319,6 +323,56 @@ test.each([
     },
     "The pull request carries the hold label frozen",
   ],
+  [
+    "the base replaces .config/jig.yaml with a symlink",
+    ({ forge, remote }: PublisherScratch) => {
+      forge.pulls = forge.pulls.map((pull) => ({
+        ...pull,
+        labels: [{ name: "frozen" }],
+      }));
+      const work = remote.git("rev-parse", "--show-toplevel").trim();
+      mkdirSync(join(work, ".config"), { recursive: true });
+      symlinkSync("../README.md", join(work, ".config/jig.yaml"));
+      remote.git("add", ".config/jig.yaml");
+      remote.git("commit", "--quiet", "-m", "symlink policy");
+      remote.git("push", "--quiet", "origin", "main");
+    },
+    "The base branch's hold labels could not be read",
+  ],
+  [
+    "the base replaces .config/jig.yaml with a submodule",
+    ({ forge, remote }: PublisherScratch) => {
+      forge.pulls = forge.pulls.map((pull) => ({
+        ...pull,
+        labels: [{ name: "frozen" }],
+      }));
+      const target = remote.show("rev-parse", "main");
+      remote.git(
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        `160000,${target},.config/jig.yaml`,
+      );
+      remote.git("commit", "--quiet", "-m", "submodule policy");
+      remote.git("push", "--quiet", "origin", "main");
+    },
+    "The base branch's hold labels could not be read",
+  ],
+  [
+    "the base replaces .config with a symlink",
+    ({ forge, remote }: PublisherScratch) => {
+      forge.pulls = forge.pulls.map((pull) => ({
+        ...pull,
+        labels: [{ name: "frozen" }],
+      }));
+      const work = remote.git("rev-parse", "--show-toplevel").trim();
+      symlinkSync("README.md", join(work, ".config"));
+      remote.git("add", ".config");
+      remote.git("commit", "--quiet", "-m", "symlink config dir");
+      remote.git("push", "--quiet", "origin", "main");
+    },
+    "The base branch's hold labels could not be read",
+  ],
 ])("an approved merge is not pushed once %s", async (_name, change, reason) => {
   await using host = publisherScratch();
   const { resolved, claim } = host.conflict();
@@ -336,6 +390,41 @@ test.each([
     reason,
   });
   expect(host.remote.show("rev-parse", BRANCH)).toBe(before);
+});
+
+test("readPublicationPolicy separates absent, regular, non-regular and unreadable policy", async () => {
+  await using host = publisherScratch();
+  const copy = gitRepository(
+    join(host.root, "policy-read.git"),
+    REPO,
+    host.settings(),
+    () => TOKEN,
+  );
+  const absent = host.remote.show("rev-parse", "main");
+  const ok = host.remote.commit(".config/jig.yaml", "ci:\n  hold_label: x\n");
+  host.remote.git("rm", "--quiet", ".config/jig.yaml");
+  const work = host.remote.git("rev-parse", "--show-toplevel").trim();
+  mkdirSync(join(work, ".config/jig.yaml"), { recursive: true });
+  host.remote.put(".config/jig.yaml/nested", "not a file\n");
+  host.remote.git("add", ".config/jig.yaml/nested");
+  host.remote.git("commit", "--quiet", "-m", "directory policy");
+  host.remote.git("push", "--quiet", "origin", "main");
+  const directory = host.remote.show("rev-parse", "main");
+  await copy.prepare("main", directory);
+
+  expect(await copy.readPublicationPolicy(absent)).toEqual({
+    status: "absent",
+  });
+  expect(await copy.readPublicationPolicy(ok)).toEqual({
+    status: "ok",
+    text: "ci:\n  hold_label: x\n",
+  });
+  expect(await copy.readPublicationPolicy(directory)).toEqual({
+    status: "unreadable",
+  });
+  expect(await copy.readPublicationPolicy("0".repeat(40))).toEqual({
+    status: "unreadable",
+  });
 });
 
 test("a merge that arrived is not sent again, also when the base moved since", async () => {

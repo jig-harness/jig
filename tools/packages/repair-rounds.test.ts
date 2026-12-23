@@ -649,9 +649,6 @@ test.skipIf(isSkipped)(
         await agentEvent(suite, "staying");
         // The base changes the same file another way while the round works.
         const base = forge.commit("main", "A newer sample.\n", "README.md");
-        planResolution("The first resolution.", {
-          first: `git merge --abort; git -c user.name=A -c user.email=a@a.com merge --no-commit ${older} || true`,
-        });
         signalIsolatedAgent(suite);
         world.approve(await world.waiting(PULL, "approval"));
         await world.event("released", PULL);
@@ -669,7 +666,7 @@ test.skipIf(isSkipped)(
           "Resolving a conflict: round 2 of 5 (Claude, claude-sonnet-5-5) is running",
         );
         world.approve(await world.waiting(PULL, "approval"));
-        await world.event("released", PULL);
+        await world.event("released", PULL, 2);
         expect(parents(world)).toEqual([pushed, base]);
         expect(forge.show(`${BRANCH}:README.md`)).toBe(
           "The newer sample, resolved.",

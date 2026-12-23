@@ -40,6 +40,7 @@ type Alone = <T>(run: () => Promise<T>) => Promise<T>;
 
 const RETARGETED = "The pull request was retargeted to a different base branch";
 const HOLDS_INVALID = "The base branch's hold labels are invalid";
+const HOLDS_UNREADABLE = "The base branch's hold labels could not be read";
 
 /** A fixed subject, because the agent writes none for a round. */
 const roundTitle = (
@@ -126,7 +127,10 @@ async function comparisonTip(
     ));
   // A hold label, or a hold rule the base gained, can reach GitHub before the
   // Hub observes it: read both at their source before any write of the round.
-  const holds = parseHoldLabels(await git.publicationPolicy(tip));
+  const policy = await git.readPublicationPolicy(tip);
+  if (policy.status === "unreadable")
+    throw new PublicationProblem("failed", HOLDS_UNREADABLE);
+  const holds = parseHoldLabels(policy.status === "ok" ? policy.text : null);
   if (!holds) throw new PublicationProblem("failed", HOLDS_INVALID);
   const held = matchedHoldLabel(reference.labels, holds);
   if (held)
