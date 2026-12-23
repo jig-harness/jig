@@ -238,13 +238,17 @@ describe("OpenCode 2.x error events", () => {
   });
 
   test("reads spent credit when a provider event carries HTTP 200", () => {
-    const event = (type: string, body?: string) =>
+    const event = (
+      type: string,
+      body?: string,
+      message = "Insufficient energy for request.",
+    ) =>
       JSON.stringify({
         type: "error",
         error: {
           type,
           status: 200,
-          message: "Insufficient energy for request.",
+          message,
           response: { body },
         },
       });
@@ -264,21 +268,22 @@ describe("OpenCode 2.x error events", () => {
     }
     expect(classifyProviderRefusal(event("provider.unknown"), AT)).toBeNull();
     expect(classifyProviderRefusal(event("unknown", billing), AT)).toBeNull();
-    expect(
-      classifyProviderRefusal(
-        event(
-          "provider.unknown",
-          JSON.stringify({
-            error: {
-              code: "other",
-              message:
-                "The billing_error and insufficient_quota fields are absent.",
-            },
-          }),
+    for (const error of [
+      { code: "other" },
+      { code: "other", type: "billing_error" },
+      { code: "insufficient_quota", type: "other" },
+    ]) {
+      expect(
+        classifyProviderRefusal(
+          event(
+            "provider.unknown",
+            JSON.stringify({ error }),
+            "Insufficient credits",
+          ),
+          AT,
         ),
-        AT,
-      ),
-    ).toBeNull();
+      ).toBeNull();
+    }
     expect(
       classifyProviderRefusal(
         JSON.stringify({
@@ -292,6 +297,27 @@ describe("OpenCode 2.x error events", () => {
         AT,
       ),
     ).toBeNull();
+  });
+
+  test("keeps the explicit rate limit when its billing fields conflict", () => {
+    const line = JSON.stringify({
+      type: "error",
+      error: {
+        type: "provider.rate-limit",
+        status: 429,
+        message: "Insufficient credits",
+        response: {
+          body: JSON.stringify({
+            error: { code: "other", type: "billing_error" },
+          }),
+        },
+        retryAfterMs: 20_000,
+      },
+    });
+    expect(classifyProviderRefusal(line, AT)).toMatchObject({
+      class: "rate-limited",
+      resetAtMs: AT + 20_000,
+    });
   });
 
   test("treat provider.no-route and provider.internal 500 as non-refusal failures", () => {

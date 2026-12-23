@@ -133,7 +133,9 @@ function spentEventBody(error: unknown): {
       spent: code === SPENT_CODE || type === BILLING_ERROR,
       conflicting:
         (typeof code === "string" && code !== SPENT_CODE) ||
-        (typeof type === "string" && type !== BILLING_ERROR),
+        (typeof type === "string" &&
+          type !== BILLING_ERROR &&
+          type !== SPENT_CODE),
     };
   } catch {
     return { spent: false, conflicting: false };
@@ -157,8 +159,8 @@ function eventStatus(
     return OPENCODE_STATUS_OF_TYPE[type] ?? null;
   if (!type.startsWith("provider.") || OPENCODE_NON_REFUSAL_TYPES.has(type))
     return null;
-  if (spent.spent) return 402;
   if (spent.conflicting) return null;
+  if (spent.spent) return 402;
   const message = field(error, "message");
   if (typeof message !== "string") return null;
   if (ENTITLEMENT.test(message) || SPENT_MESSAGE.test(message)) return 402;
@@ -169,6 +171,7 @@ interface RefusalEvidence {
   status: number;
   detail: string;
   spent: boolean;
+  conflicting?: boolean;
 }
 
 /** The last OpenCode error event in `text` that reports a refusal: its status and the detail the class and the reset are read from. */
@@ -188,7 +191,7 @@ function openCodeRefusal(text: string): RefusalEvidence | null {
     const body = spentEventBody(error);
     const status = eventStatus(error, body);
     if (status !== null)
-      found = { status, detail: eventDetail(error), spent: body.spent };
+      found = { status, detail: eventDetail(error), ...body };
   }
   return found;
 }
@@ -280,10 +283,11 @@ export function classifyProviderRefusal(
 ): ProviderRefusal | null {
   const evidence = refusalEvidence(text, status, harness);
   if (evidence === null) return null;
-  const { status: reported, detail, spent } = evidence;
+  const { status: reported, detail, spent, conflicting } = evidence;
   let refusalClass = CLASS_OF_STATUS[reported] as ProviderRefusalClass;
   if (
     refusalClass === "rate-limited" &&
+    conflicting !== true &&
     (spent ||
       SPENT_MESSAGE.test(detail) ||
       /\binsufficient_quota\b/i.test(detail))

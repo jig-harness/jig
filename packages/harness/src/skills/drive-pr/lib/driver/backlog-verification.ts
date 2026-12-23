@@ -104,6 +104,7 @@ async function previewVerification(
 /** What the drive does after a verification pass that ran. */
 async function afterVerification(
   context: DriveRoundContext,
+  head: string,
   result: Extract<RepairDispatch, { dispatched: true }>,
 ): Promise<number | "continue"> {
   if (result.postPassMailboxExit !== null) return result.postPassMailboxExit;
@@ -116,12 +117,17 @@ async function afterVerification(
     return (await stopAtWallClock(context)) ?? PASS_DEADLINE_EXIT;
   }
   if (result.code === 5) return result.code;
-  if (result.providerWall != null)
+  if (result.providerWall != null) {
+    await releaseBacklogVerification(context.pr, head);
+    // A re-arm can verify the head again, without an uncounted retry loop
+    // when the same account reports successive short windows.
     return await handleRepairProviderWall(
       result.providerWall,
       context,
       result.providerIdentity,
+      "carried-backlog verification can be retried on re-arm",
     );
+  }
   if (result.code === 0) return "continue";
   return (await stopAtWallClock(context)) ?? 1;
 }
@@ -170,5 +176,5 @@ export async function verifyCarriedBacklog(
     return result.resumed ? "continue" : result.code;
   }
   context.backlogVerificationHeads.add(witness.head);
-  return await afterVerification(context, result);
+  return await afterVerification(context, witness.head, result);
 }

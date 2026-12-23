@@ -28,7 +28,7 @@ import { type RepairCi, runRepairPass } from "./repair.ts";
 import { handleRepairProviderWall } from "./review-quota.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
-import { CI_REPAIR_SPENT_EXIT } from "./settings.ts";
+import { CI_REPAIR_SPENT_EXIT, type RepairDispatch } from "./settings.ts";
 import {
   namedThreads,
   readStandDown,
@@ -395,33 +395,11 @@ export async function diagnoseCi(
       return result.resumed ? "continue" : result.code;
     }
     const receipt = await judgeReceipt(context.pr, readDiagnosis(report));
-    if (result.providerWall != null) {
-      // The reservation prevents a crashed diagnosis from being repeated, but
-      // a provider wall is recoverable on a different account. Replace it
-      // before parking so a re-arm does not mistake this pass for a crash.
-      if (
-        !(await recordSkipped(
-          context.pr,
-          head,
-          "the diagnosing pass stopped at a provider credit wall",
-        ))
-      )
-        return stopFinalCi(
-          "record CI diagnosis",
-          "could not release the diagnosis reservation after a provider credit wall",
-          "tool",
-        );
-      return await handleRepairProviderWall(
-        result.providerWall,
-        context,
-        result.providerIdentity,
-      );
-    }
     // A stand-down is judged against the driver's own read of the head, taken
     // with the round gate's view, before anything is recorded for it.
     if ("standDown" in receipt && result.timedOut !== true)
       receipt.read = await readStandDown(context, head);
-    return await settleDiagnosis(context.pr, head, result, receipt);
+    return await settleDiagnosis(context, head, result, receipt);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -450,24 +428,43 @@ async function settleMailboxExit(
   return exit;
 }
 
-/** The step for a receipt that carries no diagnosis, or null when it carries one. */
+/** The next step when the pass ended without a diagnosis. */
 async function settleUndiagnosed(
   pr: string,
   head: string,
   code: number,
-  receipt: Receipt,
-): Promise<number | "continue" | null> {
+  receipt: Exclude<Receipt, { text: string }>,
+): Promise<number | "continue"> {
   if ("refused" in receipt)
     return await stopWithDiagnosis(pr, head, receipt.refused);
   // A stand-down is settled by what the driver's read finds, whatever the
   // pass's exit: a pass that stood down and then exited nonzero still left a
   // head with nothing diagnosed on it.
   if ("standDown" in receipt) return await standDownOutcome(pr, head, receipt);
-  if ("staleHead" in receipt)
-    return code === 0
-      ? await staleHeadOutcome(pr, head)
-      : await stopWithDiagnosis(pr, head, INCOMPLETE);
-  return null;
+  return code === 0
+    ? await staleHeadOutcome(pr, head)
+    : await stopWithDiagnosis(pr, head, INCOMPLETE);
+}
+
+/** Keep a completed diagnosis and verify any replacement head it reports. */
+async function settleAcceptedDiagnosis(
+  pr: string,
+  head: string,
+  code: number,
+  receipt: Extract<Receipt, { text: string }>,
+): Promise<number | "continue"> {
+  const replaced =
+    receipt.pushedHead !== undefined && receipt.pushedHead !== head;
+  if (code !== 0 && !replaced) {
+    const detail = `${receipt.text} (pass exit ${code}; no replacement head pushed)`;
+    if (!receipt.parked) return await stopWithDiagnosis(pr, head, detail);
+    // The decision the receipt names stays open: hand it back, not a failure.
+    return (await reportOutcome(pr, head, detail))
+      ? DRIVE_EXIT.HITL_PARKED
+      : stopFinalCi("record CI diagnosis park", detail, "tool");
+  }
+  const note = code === 0 ? "" : ` (pass exit ${code})`;
+  return await pushedHeadOutcome(pr, head, receipt, note);
 }
 
 /** A permission stop keeps a completed diagnosis, or releases its reservation for a re-arm. */
@@ -540,17 +537,12 @@ async function settleDeadline(
 
 /** The drive's next step once the diagnosing pass ran and left `receipt`. */
 async function settleDiagnosis(
-  pr: string,
+  context: DriveRoundContext,
   head: string,
-  result: {
-    code: number;
-    timedOut?: boolean;
-    unwitnessed?: boolean;
-    postPassMailboxExit: number | null;
-    postPassStop?: number;
-  },
+  result: Extract<RepairDispatch, { dispatched: true }>,
   receipt: Receipt,
 ): Promise<number | "continue"> {
+  const { pr } = context;
   const atDeadline = await settleDeadline(result, receipt);
   if (atDeadline !== null) return atDeadline;
   if (result.postPassMailboxExit !== null)
@@ -568,23 +560,20 @@ async function settleDiagnosis(
       result.postPassStop,
       receipt,
     );
-  const undiagnosed = await settleUndiagnosed(pr, head, result.code, receipt);
-  if (undiagnosed !== null) return undiagnosed;
-  if (!("text" in receipt))
-    // The receipt is a local file read.
-    return stopFinalCi("read CI diagnosis", INCOMPLETE, "tool", true);
-  const replaced =
-    receipt.pushedHead !== undefined && receipt.pushedHead !== head;
-  if (result.code !== 0 && !replaced) {
-    const detail = `${receipt.text} (pass exit ${result.code}; no replacement head pushed)`;
-    if (!receipt.parked) return await stopWithDiagnosis(pr, head, detail);
-    // The decision the receipt names stays open: hand it back, not a failure.
-    return (await reportOutcome(pr, head, detail))
-      ? DRIVE_EXIT.HITL_PARKED
-      : stopFinalCi("record CI diagnosis park", detail, "tool");
-  }
-  const note = result.code === 0 ? "" : ` (pass exit ${result.code})`;
-  return await pushedHeadOutcome(pr, head, receipt, note);
+  if ("text" in receipt)
+    return await settleAcceptedDiagnosis(pr, head, result.code, receipt);
+  if (result.providerWall == null)
+    return await settleUndiagnosed(pr, head, result.code, receipt);
+
+  // Release the unfinished reservation before parking so a re-arm can try again.
+  const reason = "the diagnosing pass stopped at a provider wall";
+  if (!(await recordSkipped(pr, head, reason)))
+    return stopFinalCi("release CI diagnosis reservation", reason, "tool");
+  return await handleRepairProviderWall(
+    result.providerWall,
+    context,
+    result.providerIdentity,
+  );
 }
 
 /**
