@@ -120,7 +120,7 @@ test("a dashboard that does not know the question sees nothing of it", async () 
   expect(await on.inbox()).toHaveLength(1);
 });
 
-test("an agent's question retains an outside issue until the answer is recorded", async () => {
+test("an outside issue stays visible while claimed, parked, or owed another try", async () => {
   await using on = await openQuestions();
   await on.hub.admin.allowViewer({
     ...terms,
@@ -156,16 +156,16 @@ test("an agent's question retains an outside issue until the answer is recorded"
     expect(result.status).toBe(200);
     return result.payload as unknown as ViewerBatchReply["payload"];
   }
-  const attempt = await on.start();
-  using db = new Database(on.hub.config.databasePath, { readwrite: true });
-  db.run(
-    "UPDATE source_item SET assignee_id='another-person' WHERE source_kind='issue'",
-    [],
-  );
+  await on.readIssue({ assignees: list([{ login: "another-person" }]) });
   const before = await snapshot();
   expect(before.rows.map(({ workId }) => workId)).not.toContain(WORK_ID);
+  const attempt = await on.start();
+  const running = await changes(before.cursor);
+  expect(running.updates.map(({ workId }) => workId)).toContain(WORK_ID);
+  const claimed = await snapshot();
+  expect(claimed.rows.map(({ workId }) => workId)).toContain(WORK_ID);
   expect(await on.report(attempt)).toMatchObject(closed);
-  const entered = await changes(before.cursor);
+  const entered = await changes(claimed.cursor);
   expect(entered.updates.map(({ workId }) => workId)).toContain(WORK_ID);
   const waiting = await snapshot();
   expect(waiting.rows.map(({ workId }) => workId)).toContain(WORK_ID);
@@ -173,7 +173,29 @@ test("an agent's question retains an outside issue until the answer is recorded"
     expect.objectContaining({ workId: WORK_ID, category: "needs-decision" }),
   );
   expect(await on.send(await on.intent())).toEqual(recorded);
-  expect((await changes(waiting.cursor)).removals).toContain(WORK_ID);
+  const answered = await changes(waiting.cursor);
+  expect(answered.removals).not.toContain(WORK_ID);
+  expect(answered.inboxRemovals).toContain(waiting.inbox[0]?.inboxId);
+  const queued = await snapshot();
+  expect(queued.rows.map(({ workId }) => workId)).toContain(WORK_ID);
+  expect(queued.inbox).toEqual([]);
+
+  await on.settle();
+  const resumed = await on.take(await on.next());
+  expect(await on.report(resumed, { outcome: "completed" })).toMatchObject(
+    closed,
+  );
+  const exhausted = await snapshot();
+  expect(exhausted.inbox).toContainEqual(
+    expect.objectContaining({ workId: WORK_ID, category: "budget-exhausted" }),
+  );
+  await on.readIssue({
+    state: "CLOSED",
+    updatedAt: "2026-12-16T12:00:00Z",
+    closedAt: "2026-12-16T12:00:00Z",
+    assignees: list([{ login: "another-person" }]),
+  });
+  expect((await changes(exhausted.cursor)).removals).toContain(WORK_ID);
   expect((await snapshot()).rows.map(({ workId }) => workId)).not.toContain(
     WORK_ID,
   );
