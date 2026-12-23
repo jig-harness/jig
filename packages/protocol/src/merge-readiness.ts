@@ -60,7 +60,7 @@ export const pullReadinessQuery = (extraThreadComment = "", extraPull = "") =>
     "JigPullReadiness",
     `${extraPull}mergeable headRefName headRepository { databaseId }
     witnessComments: comments(first: 100) {
-      nodes { body updatedAt author { __typename login } }
+      nodes { body createdAt updatedAt author { __typename login } }
       pageInfo { hasNextPage }
     }
     latestOpinionatedReviews(first: 100) { nodes { id state body commit { oid } ${WRITER} } pageInfo { hasNextPage } }

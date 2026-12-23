@@ -25,18 +25,21 @@
  * generation, the earliest comment (the lowest id) wins. A rule may name a
  * lapse window, past which a later claim on the same key and generation
  * replaces a winner whose owner never acted on it (the takeover's lease
- * window). A comment counts only when the caller's own forge login wrote it
- * or the forge verifies the author has repository write access
- * (`trusted-authors.ts`); any other is listed as untrusted and ignored. A
- * relevant claim whose author the read cannot settle fails the read closed,
- * since ignoring it could let a competing claim win while its authority is
- * unknown — except a GitHub App bot's, whose permission no other credential
- * can ever read: its claim is listed with its authority unverified and
- * never fails a later read of the pull request, so the reader never acts
- * on it as its own claim. It is weighed for every kind, a one-key kind's
- * included (`weighedClaim`), so its record still holds the key and
+ * window), measured from the forge's comment creation timestamps rather than
+ * the author-controlled `at` field inside the body. A comment counts only
+ * when the caller's own forge login wrote it or the forge verifies the author
+ * has repository write access (`trusted-authors.ts`); any other is listed as
+ * untrusted and ignored. A relevant claim whose author the read cannot settle
+ * fails the read closed, since ignoring it could let a competing claim win
+ * while its authority is unknown — except a GitHub App bot's, whose permission
+ * no other credential can ever read: its claim is listed with its authority
+ * unverified and never fails a later read of the pull request, so the reader
+ * never acts on it as its own claim. It is weighed for every kind, a one-key
+ * kind's included (`weighedClaim`), so its record still holds the key and
  * generation it names against a competing claim until the lapse window, a
- * takeover past the wedged driver it replaces, or a person reconciles it.
+ * takeover past the wedged driver it replaces, or a person reconciles it. A
+ * claim whose forge creation time does not read is never weighed: the read
+ * fails closed rather than ordering it with an unusable time.
  *
  * The forge offers no conditional create for a comment, and its listing can
  * lag behind a post, so a claim is a post followed by a read-back. When the
@@ -64,7 +67,7 @@
 import { type Clock, systemClock } from "../../../../../plugin/shared/clock.ts";
 import { Defect } from "../../../../../plugin/shared/errors.ts";
 import { ghRepoEnvFor } from "../../../../../plugin/shared/gh-repo-env.ts";
-import { isRecord } from "../../../../../plugin/shared/guards.ts";
+import { isRecord, valueAt } from "../../../../../plugin/shared/guards.ts";
 import {
   failedBy,
   outboundOf,
@@ -180,7 +183,8 @@ export interface Arbitrable {
   id: number;
   key: string;
   generation?: number;
-  at: string;
+  /** When the forge created the comment, as an ISO 8601 time; lapse compares this, never the author-written record's `at`. */
+  createdAt: string;
   /** The claim's own fields, for a kind whose lapse window its claims name. */
   payload?: Record<string, unknown>;
 }
@@ -376,13 +380,13 @@ function lapsed(
 ) {
   if (lapseMs === undefined) return false;
   const window = typeof lapseMs === "function" ? lapseMs(winner) : lapseMs;
-  return parseMs(later.at) - parseMs(winner.at) > window;
+  return parseMs(later.createdAt) - parseMs(winner.createdAt) > window;
 }
 
 /**
  * A listed comment as the rule weighs it, or `null` when it does not claim
- * anything it can weigh. A claim whose author's authority the read could
- * not settle is weighed like a trusted one for every kind, a one-key kind's
+ * anything it can weigh. A claim whose author's authority the read could not
+ * settle is weighed like a trusted one for every kind, a one-key kind's
  * included: ignoring it would let a competing credential post and then act
  * on the key and generation an app bot already holds, or run a follow-up
  * beside the app's or again after it. A takeover past the lapse window and
@@ -448,6 +452,11 @@ async function gh(
 }
 
 const textOf = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** Whether `v` is a forge creation time the rule can order claims by. */
+function readableCreatedAt(v: unknown): v is string {
+  return typeof v === "string" && v !== "" && Number.isFinite(parseMs(v));
+}
 
 /** The login the forge names a comment's author by, or `""` when it names none. */
 function authorLogin(c: unknown): string {
@@ -566,19 +575,36 @@ export async function list(
   // An app bot's permission can never be read by a credential other than its
   // own, so failing on its claim would leave the pull request's claims
   // unreadable to every other credential for good. Its claim stays listed
-  // with its authority unverified, which counts for no reader.
+  // with its authority unverified, weighed for the key it names but never
+  // acted on as another reader's own.
+  const relevant = verified.filter(
+    (comment) =>
+      isRecord(comment) &&
+      readClaim(kind, textOf(comment.body), target) !== null,
+  );
   if (
-    verified.some(
+    relevant.some(
       (comment) =>
         isRecord(comment) &&
         comment.authorRepositoryWriter === null &&
-        readClaim(kind, textOf(comment.body), target) !== null &&
         !isAppBotLogin(authorLogin(comment)),
     )
   )
     return failed(
       "unreadable",
       "a relevant claim author's repository permission could not be verified",
+    );
+  // A claim with no readable creation time cannot be ordered against another:
+  // ignoring it would let a later claim win unseen, and ordering it as though
+  // its time were zero would let an abandoned winner hold the key forever.
+  if (
+    relevant.some(
+      (comment) => !readableCreatedAt(valueAt(comment, "created_at")),
+    )
+  )
+    return failed(
+      "unreadable",
+      "a relevant claim's forge creation time could not be read",
     );
   return ok(listedFrom(kind, verified, target, self));
 }
@@ -647,14 +673,15 @@ export async function readBack(
 
 /**
  * Why a post failed: `not-posted` when the forge refused it, `no-comment-id`
- * when it answered without naming the comment, which may then stand.
+ * when it answered without naming the comment or a readable creation time,
+ * so the comment may then stand but cannot be weighed.
  */
 export type PostCode = "not-posted" | "no-comment-id";
 
-/** The id and address of a comment just posted, or that the forge did not name it. */
+/** The id, address and forge creation time of a comment just posted, or that the forge did not name it. */
 function postedComment(
   stdout: string,
-): Outcome<{ id: number; url: string }, PostCode> {
+): Outcome<{ id: number; url: string; createdAt: string }, PostCode> {
   let posted: unknown;
   try {
     posted = JSON.parse(stdout);
@@ -672,7 +699,16 @@ function postedComment(
       "no-comment-id",
       "the forge answered the post without a usable comment id",
     );
-  return ok({ id, url: textOf(posted.html_url) });
+  if (!readableCreatedAt(posted.created_at))
+    return failed(
+      "no-comment-id",
+      "the forge answered the post without a usable comment creation time",
+    );
+  return ok({
+    id,
+    url: textOf(posted.html_url),
+    createdAt: posted.created_at,
+  });
 }
 
 /** A claim posted, before its read-back: its comment, and the claim the read-back weighs. */
@@ -707,13 +743,14 @@ export async function publish(
   if (!r.ok) return failed("not-posted", r.failure.reason);
   const comment = postedComment(r.value);
   if (!comment.ok) return comment;
-  const { key, generation, at } = claim;
+  const { key, generation } = claim;
   return ok({
-    ...comment.value,
+    id: comment.value.id,
+    url: comment.value.url,
     posted: {
       id: comment.value.id,
       key,
-      at,
+      createdAt: comment.value.createdAt,
       ...(generation === undefined ? {} : { generation }),
     },
   });
@@ -753,6 +790,7 @@ export async function check(
 ): Promise<Outcome<Standing, "unreadable">> {
   const listing = await list(target, kind, opts.self ?? null, opts);
   if (!listing.ok) return listing;
+  const own = listing.value.find((c) => c.id === ownId);
   const mine = claimsOn(kind, listing.value, key, opts.generation).find(
     (c) => c.id === ownId,
   );
@@ -761,7 +799,7 @@ export async function check(
   const posted: Posted = mine ?? {
     id: ownId,
     key,
-    at: "",
+    createdAt: own?.createdAt ?? "",
     ...(opts.generation === undefined ? {} : { generation: opts.generation }),
   };
   return ok(standing(kind, listing.value, posted, opts.rule));

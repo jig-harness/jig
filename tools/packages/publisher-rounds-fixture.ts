@@ -243,7 +243,7 @@ export function followupRequest(
       workId: PULL_WORK,
       baseSha: mergeSha,
       ...(base !== "main" ? { baseBranch: base } : {}),
-      followup: { prNumber: 41 },
+      followup: { prNumber: 41, clearStateLabels: true },
     }),
   };
 }

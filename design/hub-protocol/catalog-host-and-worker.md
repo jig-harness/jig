@@ -51,6 +51,14 @@ Hub of an older release refuses the field with `invalid-request`. The dispatcher
 then asks without it, and asks with it again after ten minutes or after any
 other failure.
 
+A dispatcher that reads the pickup label of a follow-up says so with
+`followupPickupLabel: true`, under the same rule for an older Hub. Only then
+does the `followup` target of a GitHub issue include `clearStateLabels: true`
+and name the Hub's pickup label as `pickupLabel` if one is configured. The
+publisher leaves that label alone and the Hub refuses a close that would
+remove it. Without `clearStateLabels`, a close removes no labels. The claim
+reply omits both fields. The publisher reads them from the feed's offer.
+
 A dispatcher that carries its agents' questions says so with `questions: true`,
 under the same rule for an older Hub. Only then can an offer of an issue say
 `mayAsk: true`, and only while the host passes the isolation check of

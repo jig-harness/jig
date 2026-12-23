@@ -505,7 +505,7 @@ describe("drive.ts --take-over admits and refuses by the holder", () => {
       expect(r.stderr).toContain("Its doctor verdict: WEDGED");
       // The holder drives this PR, so the command carries this drive's pass.
       expect(r.stderr).toContain(
-        "999 --take-over --bots-only -- sh -c ': pass for 999 --bots-only'",
+        "999 --take-over --routing-stage all --bots-only -- sh -c ': pass for 999 --bots-only'",
       );
       expect(alive(owner.pid)).toBe(true);
     } finally {

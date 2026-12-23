@@ -51,11 +51,13 @@ not hold never proves that subject unmanaged.
 
 Only operator configuration or the forge property may list tracker
 instances; a convention location that lists any is refused, because the
-convention says nothing about who owns a tracker. The tracker's owner names
-one authoritative registry for each tracker instance in that trusted
-configuration. The core cannot see a second registry configured elsewhere
-for the same instance; among the registries one check consults,
-`checkPublicationAcross` refuses a subject that more than one of them holds.
+convention says nothing about who owns a tracker. A tracker namespace needs
+an explicit record: one registry's silence cannot prove it unmanaged, because
+another registry configured elsewhere for the same instance might hold its
+binding. The tracker owner must give every participant the same registry
+location. `checkPublicationAcross` refuses multiple covering registries among
+the ones it consults. A record describes the binding within its registry.
+It does not establish that all participants use that registry.
 
 Before any read is trusted, the registry branch must block both
 non-fast-forward updates and deletion, which makes its history append-only.
@@ -122,16 +124,18 @@ A managed record proves who may publish. A source is proven unmanaged in one
 of these ways:
 
 - an explicit `unmanaged` record;
-- the declaration, for a repository with no record of its own. A namespace
-  that declares itself never enrolled refuses every managed activation, so
-  the declaration stays true for as long as the registry lives, and it
-  contradicts any repository record that was ever managed;
+- the declaration, for a repository with no record of its own when the forge
+  can rule out a transfer. A namespace that declares itself never enrolled
+  refuses every managed activation and contradicts any repository record
+  that was ever managed;
 - verified absence: a readable, protected registry branch where neither the
-  subject's record nor the declaration ever existed.
+  repository's record nor the declaration ever existed, and the forge shows
+  no transfer of that repository from another namespace.
 
-A tracker namespace with no record under a declaration proves nothing: the
-declaration covers repositories only. A missing registry branch, a denied
-lookup or an unprotected registry never proves absence.
+A tracker namespace needs an explicit record; neither verified absence nor
+the declaration proves it unmanaged. A missing registry branch, a denied
+lookup, an unprotected registry, or a forge that cannot show a repository's
+transfer history never proves absence.
 
 ## Checkpoints: authority and [continuity proof](../../../../../GLOSSARY.md#continuity-proof)
 
@@ -228,18 +232,22 @@ signal aborts, also while a read has not settled; it reads nothing more.
 | --- | --- | --- |
 | `covers` | Says whether this registry holds a subject, from its location alone, with no read. | Returns `false` instead. |
 | `verify` | Proves one subject's binding from the latest verifiable checkpoint (or root) to head. | 403 on any failure listed above. |
-| `activate` | Records the first managed binding against the last verified state, absence included, at the next generation. | 403 with an unresolved send or under a never-enrolled declaration; 409 when the subject is already managed, the requested generation is not the next, or a rival won. |
+| `inspectTrackerEnrollment` | Reads the verified tracker history before a registry writer enrolls it. Returns null when no record exists. | 403 when the history or registry cannot be verified. |
+| `activate` | Records a managed binding at the next generation. A writer may create the first tracker record in its configured registry using the same conditional update. | 403 with unresolved sends, under a never-enrolled declaration, or when a repository's binding cannot be verified. 409 when already managed, the generation is stale, or a rival won. |
 | `transfer` | Moves a drained binding to another instance (the same one to advance a generation). | 403 with an unresolved send, without a drain or from an instance not bound; 409 on a stale expected generation. |
 | `remove` | Returns a managed binding to unmanaged at the next generation, with the owner's drained removal. | As `transfer`, and 403 without a drained removal. |
-| `history` | Gives every version of one subject's record since the root or the latest checkpoint, oldest first, after the checks of `verify`. | As `verify`. |
+| `history` | Gives every verified version of one subject's record since the root or latest checkpoint, oldest first. An empty list describes this registry's history for migration. | 403 if the registry or history cannot be verified, including known repository transfers without an explicit record. |
 | `extend` | Brings in the versions that a hub recorded in [its own store](../../../README.md#tighten-security-later). It writes one commit for each step and moves the branch once, so all of them land or none. A second call adds only what is missing. | 403 when the registry holds a version that the given history lacks (`registry-disagrees`), and as `activate` under a never-enrolled declaration. |
 | `checkpoint` | Verifies every subject and `org-default.json` from the previous checkpoint (or root) to head, signs `checkpoint.json` with a trusted `CheckpointSigner`, and lands it via conditional update and readback. | 403 on an untrusted signer, broken signature, disputed history, clock behind registry, or exhausted retries. |
 | `checkPublication` | Verifies every source a publication affects: the destination repository, the repository that holds the real source branch, and each tracker namespace. | See below. |
 
 A change writes one commit on the verified head and moves the branch only if
-it still points at that head. When the update loses or fails without an
-answer, the service reads back: the change is reported only once the record
-read back names it. A rival's binding is refused with `409` and the binding
+it still points at that head. Each mutation accepts an optional abort signal
+as its last argument. Adapter calls carry the signal and the time left in
+the pass. If a conditional ref update loses its answer, including when the
+signal stops it, the service reads back with a fresh deadline. A stopped
+mutation never starts another update. It can still report success when the
+readback confirms the write. A rival's binding is refused with `409` and the binding
 the reread found (`observed`). A change to another subject's record also
 moves the head; the service then retries, as it does after an update that
 failed without landing, up to 3 updates in all. When the last of them lost
@@ -270,27 +278,35 @@ more than one holds with `registry-ambiguous`, both `403`.
 `GitRefStore` exposes branch protection, ref reads, commit parents, file reads,
 tree file listing (`listFiles`, used when creating checkpoints), first-parent
 ancestry checks (`isAncestor`, used to verify checkpoint links and continuity
-across checkpoints), commit writes, and conditional ref updates.
+across checkpoints), repository transfer history (`repositoryTransferred`,
+used before accepting absence), commit writes, and conditional ref updates.
+Each call carries the pass's stop signal and its remaining time in optional
+`CallBounds`, which every adapter enforces and caps with its own default.
 
 - `MemoryGitRefStore` (in the core) is a content-addressed registry in memory
   whose `updateRef` is a true compare-and-swap. Its extra methods switch
-  protection, deny or break reads and rewrite the branch, for tests.
+  protection, deny or break reads, mark repository transfers and rewrite the
+  branch, for tests.
 - `LocalGitRefStore` (`packages/hub/src/adapters/source-bindings/`) runs the
   `git` command on a local bare repository: `git update-ref <ref> <new> <old>`
   is the conditional update, `git ls-tree -r -z --full-tree` lists regular
-  files, `git merge-base --is-ancestor` with `git rev-list --first-parent`
-  proves linear first-parent ancestry, and `receive.denyNonFastForwards` with
-  `receive.denyDeletes` are its protection. It turns off replacement objects
-  and grafts, so it reads only the objects the branch names, and it refuses
-  a shallow repository, whose history ends early. It is for development and
-  tests only: those two settings govern what `git push` may do, and not a
-  program that writes the repository's refs directly, as this adapter does.
+  files, and `git merge-base --is-ancestor` with `git rev-list --first-parent`
+  proves linear first-parent ancestry. It turns off replacement objects and
+  grafts, so it reads only the objects the branch names, and it refuses a
+  shallow repository, whose history ends early. It is for development and
+  tests only and reports no protection: the `receive.*` settings govern what
+  `git push` may do, and not a program that writes the repository's refs
+  directly, as this adapter does, so it can never make a registry trusted.
+  It also reports no repository transfer history. Each command is stopped
+  when its call's signal aborts or its time runs out.
 - `GitHubRefStore` (in the same directory) reaches a registry repository on
   github.com. The next section describes it.
 
-All three pass one suite of cases, `__tests__/ref-store-contract.ts`. Each
-case starts a branch of its own and only moves it forward, so the suite can
-also run against a live repository. A separate
+The in-memory and GitHub stores pass one suite of cases,
+`__tests__/ref-store-contract.ts`; the local store passes it through a
+test-only protected view of the Git operations, since the local adapter
+itself reports no protection. Each case starts a branch of its own and only
+moves it forward, so the suite can also run against a live repository. A separate
 [trace recorder](../../../../../tools/packages/README.md#source-bindings-on-github)
 checks activation races and branch protection on a disposable GitHub repository.
 
@@ -338,6 +354,12 @@ What the adapter proves before it answers:
   Every operation that asks GitHub anything checks this again. The adapter
   does not follow a renamed repository, and a repository the credential may
   not see proves nothing.
+- **A recordless repository's identity is checked by ID.** The adapter checks
+  the repository ID and current owner ID. GitHub does not expose complete
+  transfer history, so a repository with no explicit record cannot prove it
+  is unmanaged, even with a namespace declaration. An owner with registry
+  write permission can import existing history with `extend` or provide a
+  first explicit record after confirming the source's authority.
 - **The branch can only grow.** A rule counts only when it comes from an
   active [ruleset](../../../../../GLOSSARY.md#ruleset), of the repository or
   of its organization, that nobody may bypass. The adapter reads the
@@ -446,22 +468,6 @@ authority refuses such a merge when it walks the segment.
   the Hub call these checks before every grant, launch and publication in later
   steps of the
   [build order](../../../../../design/hosted-hub.md#build-order).
-- Aborting a call in flight. The deadline is checked between adapter calls,
-  so each adapter bounds its calls itself, and a pass that is out of time
-  still waits for the call it made.
 - A claim per source. The local enrollment and the repository policy each
   carry one generation, so a publication that touches managed sources at
   different generations is refused.
-- Following a repository transferred into another namespace. Its new
-  namespace's registry has no record of it, so it reads as verified absence
-  there, and no adapter checks the repository's transfer history. This is a
-  known fail-open gap that must be closed before any live use.
-- One registry per tracker instance across all configuration. Two trusted
-  locations that each list the same tracker instance can each record a
-  binding for one of its namespaces, and a service given only one of them
-  reads the other's binding as verified absence. `parseRegistryConfiguration`
-  refuses this within one configuration, but nothing makes every entry point
-  read that same one. This is a known fail-open gap: before any live use, the
-  tracker owner's choice of registry must come from one place every entry
-  point reads, or a tracker namespace must need an explicit record instead of
-  verified absence.

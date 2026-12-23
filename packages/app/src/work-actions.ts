@@ -11,7 +11,7 @@ import {
 } from "./personal-write.ts";
 import { SendPanel } from "./send-panel.ts";
 
-/** Whether dispatch belongs on this row at all: an issue nobody has started. */
+/** Whether dispatch (or its held/stopped recovery guidance) belongs on this row. */
 function isDispatchable(row: ViewerRowUpdate, state: LiveState): boolean {
   if (row.issueKey === undefined || row.prNumber !== undefined) return false;
   if (!hubDispatchIssue(row))
@@ -20,8 +20,10 @@ function isDispatchable(row: ViewerRowUpdate, state: LiveState): boolean {
   return (
     authority?.principalKind === "human" &&
     authority.capabilities.includes("work.operate") &&
-    row.state === "waiting" &&
-    row.driveState === undefined &&
+    (row.state === "waiting" || row.state === "stopped") &&
+    (row.driveState === undefined ||
+      row.driveState === "held" ||
+      row.driveState === "stopped") &&
     !row.linkedPulls?.some(({ state: pull }) => pull === "open") &&
     (!row.hostId || !row.linkedPulls?.length) &&
     !row.blockerKinds?.includes("human-decision")
@@ -41,7 +43,7 @@ export class WorkActions {
     this.root.append(this.#dispatch.root, this.#hub.root);
   }
 
-  /** `row` comes from the committed feed, the only evidence an action may use. */
+  /** The row comes from the live feed or the current scoped item read. */
   update(state: LiveState, row: ViewerRowUpdate | undefined): void {
     this.root.hidden = !row;
     this.#hub.update(state, row);

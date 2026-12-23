@@ -26,7 +26,11 @@ import { DEPENDENCY_INSTALL_TIMEOUT_SECONDS } from "../../../../../plugin/shared
 import { LOCKFILES } from "../../shared/conflicts/lockfiles.ts";
 import { shellArgv } from "../../../../../plugin/shared/drive/overlay.ts";
 import { runMain } from "../../../../../plugin/shared/drive/cli.ts";
-import { workspaceOwner } from "./lib/dependency-workspace.ts";
+import {
+  workspaceDeclarationTargets,
+  workspaceOwner,
+  workspacePatterns,
+} from "./lib/dependency-workspace.ts";
 import {
   git,
   gitCallTimeoutSeconds,
@@ -255,7 +259,8 @@ function javascriptInput(name: string): boolean {
 function candidatesForInput(
   root: string,
   path: string,
-  tracked: Set<string>,
+  tracked: ReadonlySet<string>,
+  held: ReadonlySet<string>,
   managersIn: (dir: string) => Candidate[],
   workspaceLockfileIn: (dir: string) => string | undefined,
 ): { dir: string; candidates: Candidate[] } | null {
@@ -267,6 +272,7 @@ function candidatesForInput(
     posix.dirname(path),
     tracked,
     workspaceLockfileIn,
+    held,
   );
   if (owner === null) return matchingManagers(managersIn, path);
   return {
@@ -293,23 +299,63 @@ function cachedManagers(
   };
 }
 
+function declarationInputs(
+  changed: readonly string[],
+  declarationTargets: ReadonlyMap<string, readonly string[]>,
+): Set<string> {
+  const inputs = new Set<string>();
+  for (const path of changed) {
+    if (dependenciesName(posix.basename(path))) inputs.add(path);
+    for (const declaration of declarationTargets.get(path) ?? [])
+      inputs.add(declaration);
+  }
+  return inputs;
+}
+
+function addCandidates(
+  installs: Map<string, Candidate[]>,
+  dir: string,
+  candidates: readonly Candidate[],
+): void {
+  const selected = installs.get(dir) ?? [];
+  installs.set(dir, [...new Set([...selected, ...candidates])]);
+}
+
+function workspaceLockfileIn(
+  managersIn: (dir: string) => Candidate[],
+): (dir: string) => string | undefined {
+  return (dir) =>
+    managersIn(dir).find((candidate) => candidate.manifests === JS_MANIFESTS)
+      ?.lockfile;
+}
+
 async function installCandidates(
   root: string,
   changed: string[],
-): Promise<Map<string, Candidate[]>> {
-  const changedInputs = changed.filter((path) =>
-    dependenciesName(posix.basename(path)),
-  );
+): Promise<{
+  candidates: Map<string, Candidate[]>;
+  declarationTargets: Map<string, string[]>;
+}> {
   const installs = new Map<string, Candidate[]>();
-  if (changedInputs.length === 0) return installs;
+  if (changed.length === 0)
+    return { candidates: installs, declarationTargets: new Map() };
 
   const tracked = pathList(await gitOutput(root, ["ls-files", "-z", "--"]));
-  const locks = trackedLockfiles(tracked);
+  const declarationTargets = workspaceDeclarationTargets(
+    root,
+    tracked,
+    JS_MANIFESTS,
+  );
+  const changedInputs = declarationInputs(changed, declarationTargets);
+  if (changedInputs.size === 0)
+    return { candidates: installs, declarationTargets };
+
   const trackedSet = new Set(tracked);
-  const managersIn = cachedManagers(root, locks);
-  const workspaceLockfileIn = (dir: string): string | undefined =>
-    managersIn(dir).find((candidate) => candidate.manifests === JS_MANIFESTS)
-      ?.lockfile;
+  // A member's manifest may have been deleted by the merge; the paths the
+  // merge changed still show that the member held one.
+  const held = new Set([...trackedSet, ...changed]);
+  const managersIn = cachedManagers(root, trackedLockfiles(tracked));
+  const lockfileIn = workspaceLockfileIn(managersIn);
 
   // A workspace owns its members; otherwise use the nearest lockfile.
   for (const path of changedInputs) {
@@ -317,17 +363,27 @@ async function installCandidates(
       root,
       path,
       trackedSet,
+      held,
       managersIn,
-      workspaceLockfileIn,
+      lockfileIn,
     );
-    if (match === null) continue;
-    const selected = installs.get(match.dir) ?? [];
-    installs.set(match.dir, [...new Set([...selected, ...match.candidates])]);
+    if (match !== null) addCandidates(installs, match.dir, match.candidates);
   }
-  return installs;
+  // A direct declaration or lockfile change can select the root without
+  // consulting its workspace patterns during member lookup.
+  for (const [dir, selected] of installs) {
+    const js = selected.find(
+      (candidate) => candidate.manifests === JS_MANIFESTS,
+    );
+    if (js !== undefined) workspacePatterns(root, dir, trackedSet, js.lockfile);
+  }
+  return { candidates: installs, declarationTargets };
 }
 
-async function modifiedDependencyInputs(root: string): Promise<string[]> {
+async function modifiedDependencyInputs(
+  root: string,
+  declarationTargets: ReadonlyMap<string, readonly string[]>,
+): Promise<string[]> {
   const result = await gitOutput(root, [
     "diff",
     "--name-only",
@@ -335,8 +391,9 @@ async function modifiedDependencyInputs(root: string): Promise<string[]> {
     "-z",
     "--",
   ]);
-  return pathList(result).filter((path) =>
-    dependenciesName(posix.basename(path)),
+  return pathList(result).filter(
+    (path) =>
+      dependenciesName(posix.basename(path)) || declarationTargets.has(path),
   );
 }
 
@@ -515,8 +572,9 @@ async function installAll(
   root: string,
   jobs: InstallJob[],
   installs: Install[],
+  declarationTargets: ReadonlyMap<string, readonly string[]>,
 ): Promise<DependencyInstallReport> {
-  const dirty = await modifiedDependencyInputs(root);
+  const dirty = await modifiedDependencyInputs(root, declarationTargets);
   if (dirty.length !== 0)
     throw new JigError(
       "git-failed",
@@ -556,7 +614,7 @@ async function installMergedDependencies(
   const installs: Install[] = [];
   try {
     const realRoot = realpathSync(root);
-    const candidates = await installCandidates(
+    const { candidates, declarationTargets } = await installCandidates(
       realRoot,
       await changePaths(realRoot, before),
     );
@@ -565,6 +623,7 @@ async function installMergedDependencies(
       realRoot,
       installJobs(candidates, overrideCommands(realRoot)),
       installs,
+      declarationTargets,
     );
   } catch (error) {
     return {

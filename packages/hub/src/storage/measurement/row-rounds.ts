@@ -28,6 +28,7 @@ import { horizons } from "./periods.ts";
 import {
   closedTimeOf,
   commentsByRound,
+  currentlyOpenComments,
   findingTimesOf,
   type ForgeStep,
   inSpan,
@@ -57,6 +58,7 @@ export interface RowRounds {
   readonly keptFromMs?: number;
   /** Of the newest rounds, oldest first. */
   readonly newComments: readonly RowCount[];
+  readonly openComments: readonly RowCount[];
   /** Over all rounds. Withheld as soon as one of them is. */
   readonly comments: RowCount;
   /** Some rounds are unread or no longer kept, so there may be more. */
@@ -78,6 +80,19 @@ interface Target {
 const pairsOf = (refs: readonly SourceItemRef[]) =>
   sql`(SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
     FROM json_each(${JSON.stringify(refs.map(({ partition, item }) => [partition, item]))}))`;
+
+/** Each pull once, as `k`, to seek its records by key. Where the records are
+ * grouped by pull, SQLite reads the whole repository for an `IN` instead. */
+const eachPull = (refs: readonly SourceItemRef[]) => {
+  const pulls = new Map(
+    refs.map(({ partition, item }) => [
+      itemKey(partition, item),
+      [partition, item],
+    ]),
+  );
+  return sql`(SELECT json_extract(value,'$[0]') AS p,json_extract(value,'$[1]') AS item
+    FROM json_each(${JSON.stringify([...pulls.values()])})) AS k`;
+};
 
 function grouped<T>(rows: readonly T[], keyOf: (row: T) => string) {
   const groups = new Map<string, T[]>();
@@ -142,8 +157,8 @@ function stepsOf(tx: Queries, pulls: readonly SourceItemRef[]) {
             json_extract(o.details,'$.observation.headSha') AS head,
             json_extract(o.details,'$.observation.state') AS state,
             json_extract(o.details,'$.observation.closedAtMs') AS closed_ms
-          FROM observation AS o WHERE (o.p,o.binding) IN ${pairsOf(pulls)}
-            AND +o.source='forge' AND json_extract(o.details,'$.trust')='trusted')
+          FROM ${eachPull(pulls)} CROSS JOIN observation AS o ON o.p=k.p AND o.binding=k.item
+          WHERE +o.source='forge' AND json_extract(o.details,'$.trust')='trusted')
         WHERE length(head)=40 AND head NOT GLOB '*[^0-9a-f]*')
       WHERE head IS NOT earlier OR state IN ('closed','merged')
       ORDER BY observed_ms,revision`,
@@ -189,8 +204,9 @@ const firstReads = (tx: Queries, pulls: readonly SourceItemRef[]) =>
   new Map(
     tx
       .all<{ p: string; binding: string; first_ms: bigint }>(
-        sql`SELECT p,binding,MIN(occurred_ms) AS first_ms FROM event_record
-          WHERE family='approval' AND (p,binding) IN ${pairsOf(pulls)} GROUP BY p,binding`,
+        sql`SELECT e.p,e.binding,MIN(e.occurred_ms) AS first_ms
+          FROM ${eachPull(pulls)} CROSS JOIN event_record AS e
+            ON e.p=k.p AND e.family='approval' AND e.binding=k.item GROUP BY e.p,e.binding`,
       )
       .map((row) => [itemKey(row.p, row.binding), Number(row.first_ms)]),
   );
@@ -258,7 +274,11 @@ interface PullReads {
 function countsOf(
   spans: readonly RoundSpan[],
   { reviews, failedReadMs, hiddenAs }: PullReads,
-): readonly { readonly comments: RowCount; readonly threads: RowCount }[] {
+): readonly {
+  readonly comments: RowCount;
+  readonly threads: RowCount;
+  readonly open: RowCount;
+}[] {
   const of = (source: string) => reviews.filter((row) => row.source === source);
   const pages = pagesUntil(
     reviewPagesOf(of("forge-review-page")),
@@ -267,22 +287,25 @@ function countsOf(
   );
   const threads = threadsOf(of("forge-thread"));
   const commentsOf = commentsByRound(threads, spans);
+  const current = currentlyOpenComments(pages, threads);
   const findings = findingTimesOf(of("forge-finding"));
   const said = (measure: ReturnType<typeof reviewMeasures>["newComments"]) =>
     measure.kind === "measured" ? measure.count : "absent";
   return spans.map((span) => {
     const state = hiddenAs(span);
-    if (state) return { comments: state, threads: state };
+    if (state) return { comments: state, threads: state, open: state };
     const read = reviewMeasures(
       span,
       pages,
       threads,
       commentsOf(span),
       findings,
+      current,
     );
     return {
       comments: said(read.newComments),
       threads: said(read.openThreads),
+      open: said(read.openComments),
     };
   });
 }
@@ -309,6 +332,7 @@ function seriesOf(
     count: rounds.length,
     ...(isTrimmed ? { keptFromMs: oldest.startedAtMs } : {}),
     newComments: counts.slice(-MAX_ROW_ROUNDS),
+    openComments: rounds.slice(-MAX_ROW_ROUNDS).map(({ open }) => open),
     comments,
     ...(isPartial ? { isPartial } : {}),
     openThreads: rounds[last]?.threads ?? "absent",

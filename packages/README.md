@@ -527,14 +527,20 @@ sign-in itself, and the harness never opens the file:
   keeps nothing of it, and refuses every other request.
 - **A network that is away for a moment.** A client that could not reach its
   sign-in, before the account was looked up, has done no work. The harness asks
-  it again for up to three minutes within the same attempt, so the item does not
-  lose its attempt. A sign-in that Google refused ends the run at once.
+  it again for up to three minutes within the same attempt. A sign-in that
+  Google refused ends the run at once.
+  Once the host claims an item from the hub, the attempt still counts if
+  isolation refuses startup or the run ends because isolation blocked a
+  required address.
 
 The agent can read its sign-in, as with Claude Code. A result or file of its
 that holds a Google access or renewal token is refused, and the tokens are
-blanked in what the harness passes on from standard error. Antigravity names no limit
-before an agent starts: `jig limits antigravity` says `credential-revoked` when
-the sign-in is missing and `unknown` otherwise. Its result names no reset time.
+blanked in what the harness passes on from standard error.
+`jig limits antigravity` reads usage windows in isolation when available.
+If a valid profile is missing its sign-in file or the file fails the privacy checks,
+the command reports `credential-revoked` and names the expected file,
+`.gemini/antigravity-cli/antigravity-oauth-token` under `JIG_ANTIGRAVITY_HOME`.
+A profile with only `antigravity-oauth-token-unified` needs the expected file.
 
 **The sign-in of OpenCode (and its border with the dispatcher).** A managed
 OpenCode runner serves a provider account through OpenCode 2.x inside the same
@@ -824,8 +830,12 @@ refused. What is proven:
   repository), `owner/repo#N` or `https://github.com/owner/repo/pull/N`, and
   their own options (`drive-pr`: `--bots-only`, `--keep-draft`,
   `--targeted-checks`). Anything else refuses before the start and lists the
-  forms. The target is parsed once, its base and head are read and proven, and
-  the tool is given the canonical address, not the person's text. A pull
+  forms. The target is parsed once, its base and head are read and proven
+  (together with the `.config/jig.yaml` at the pull request's head commit, in
+  the person's layers, with and without the `JIG__` environment overrides, and on
+  its own, refusing a symlink, submodule, unreadable configuration or relative
+  `JIG_HOME` or `JIG_OVERLAY`), and the tool is given the canonical
+  address, not the person's text. A pull
   request GitHub does not show refuses, because GitHub answers 404 for what a
   token cannot read;
 - for `do-item` and the skills that start from an item or from words
@@ -930,8 +940,8 @@ checks cannot be turned off. GitHub Enterprise is not supported.
 
 **Proven again at launch.** Immediately before the tool starts, the whole proof
 is made again on fresh reads. The run refuses if anything differs: a
-repository's ID, owner or default branch, or the repository a fork was made
-from. What a moved script publishes later is proven
+repository's ID, owner or default branch, the repository a fork was made
+from, or the commit a named pull request's head is at. What a moved script publishes later is proven
 [once more, before each write](#the-skills-scripts). The scripts still in the
 plugin make
 no such check, and neither does a command the agent runs by itself.
@@ -940,6 +950,20 @@ The run hands what it proved to the scripts it leads to (`JIG_LOCAL_RUN_PROOF`),
 so a repository whose owner, name, registry, default branch or parent changed
 since then refuses even if it is unmanaged again, and so does one whose pull
 request now comes from another repository.
+
+**The drive begins at the proven commit.** The same proof carries the head
+commit each named pull request was admitted at. Until the drive has begun,
+`drive-pr`'s placement, its attach and `drive.ts` refuse with
+`authority-unverified` (exit `2`) when the pull request's head is another
+commit, or when the worktree is: with commits of its own on top, or with a
+`.config/jig.yaml` that is not the commit's, read from the disk whatever
+`git status` says of it. Placement then creates no
+tree, no pass starts and nothing is pushed. `DRIVE_PR_ATTACH=off` attaches nothing and
+is held to the same check; `--dry-run`, which starts no pass, is not. A drive
+armed in an Orca tab is handed the proof with its command. Once the drive has
+begun, its own pushes move the head, so its passes and a later arm in the same
+run go on; a new run proves the head it finds. A pull request the run opened
+itself was not there to admit and is not held to a commit.
 
 **Stopping.** A stop signal sent to the harness (`SIGINT`, `SIGTERM`, `SIGHUP`),
 or the deadline, ends the tool and everything that still carries the run's
@@ -964,9 +988,11 @@ Some things are **not** proven:
   (`acme/app` inside a longer sentence included), or that the agent finds by
   itself while it works. The agent has the person's own credentials and can
   reach whatever they can.
-- **What a later working tree says.** `drive-pr` can work in a tree at the pull
-  request's head, whose own configuration may name another issue repository or
-  store. Only the configuration that is there at the start is read.
+- **What a later working tree adds.** The configuration at the pull request's
+  head commit is proven before a run starts, and moved scripts check it again
+  before each publication; a commit pushed to that head afterwards can still
+  change what an unmoved script or the agent's own commands read, and a newly
+  created worktree's own tool settings file is not read beforehand.
 - **What is no repository.** A reflection store that is a database or a command
   is not proven, and neither is what a hook or a connector of the agent tool
   does, nor the settings an administrator gives the tool for the whole machine,

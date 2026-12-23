@@ -11,8 +11,9 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { parseCatalog } from "../../../../plugin/shared/change-areas/change-areas-catalog.ts";
 import {
   CatalogFieldError,
@@ -418,9 +419,53 @@ describe("the translation", () => {
     expect(standard.runtime_model).toBe("gpt-6.1-terra");
   });
 
-  it("gives Claude Code the family alias itself", () => {
+  it("reports the model id a compatible Claude Code CLI is given", () => {
     const r = route({ type: "spike" });
+    expect(r.model).toBe("opus");
+    expect(r.runtime_model).toBe("claude-opus-5-5");
+    expect(r.reasons).toContain(
+      "model: claude-opus-5-5 for claude-code (the model opus names)",
+    );
+    expect(route({ type: "bug" }).runtime_model).toBe("claude-sonnet-5-5");
+  });
+
+  it("gives a delegation the spelling its subagent tool takes, apart from the CLI's model", () => {
+    const claude = route({ type: "spike" });
+    expect([claude.runtime_model, claude.delegation_model]).toEqual([
+      "claude-opus-5-5",
+      "opus",
+    ]);
+    const codex = route({ runtime: "codex", type: "spike" });
+    expect(codex.delegation_model).toBe("gpt-6.2-sol");
+    const pinned = route(
+      { type: "spike" },
+      {
+        routing: { models: { "claude-code": { complex: "claude-opus-5-6" } } },
+      },
+    );
+    expect(pinned.delegation_model).toBe("claude-opus-5-6");
+    expect(route({ runtime: null })).not.toHaveProperty("delegation_model");
+  });
+
+  it("keeps Claude's family alias for an alias-only launcher", () => {
+    const r = route({ type: "spike", modelIds: false });
+    expect(r.model).toBe("opus");
     expect(r.runtime_model).toBe("opus");
+    expect(r.reasons).not.toContain(
+      "model: claude-opus-5-5 for claude-code (the model opus names)",
+    );
+  });
+
+  it("names the configured key or the default source that chose the model", () => {
+    const configured = route(
+      { runtime: "codex", type: "spike" },
+      { routing: { models: { codex: { strategic: "sol" } } } },
+    );
+    expect(configured.reasons).toContain(
+      "model: sol (routing.models.codex.strategic)",
+    );
+    const defaulted = route({ runtime: "codex", type: "spike" });
+    expect(defaulted.reasons).toContain("model: sol (the default for codex)");
   });
 
   it("reads a runtime's row from routing.models", () => {
@@ -586,7 +631,12 @@ describe("determine_route.ts", () => {
         !k.startsWith("CODEX_") &&
         !k.startsWith("ORCA_") &&
         !k.startsWith("CONDUCTOR_") &&
-        k !== "HERDR_ENV"
+        k !== "HERDR_ENV" &&
+        k !== "ANTHROPIC_BASE_URL" &&
+        k !== "JIG_PROVIDER_IDENTITY" &&
+        k !== "JIG_PROVIDER_MODEL" &&
+        k !== "CLAUDE_CODE_EXECPATH" &&
+        k !== "CLAUDE_CODE_VERSION"
       )
         out[k] = v;
     return { ...out, ...extra };
@@ -597,16 +647,23 @@ describe("determine_route.ts", () => {
     files: Record<string, string>,
     input: string,
     extra: Record<string, string> = { CLAUDECODE: "1" },
+    version = "2.1.354",
   ) => {
     const dir = mkdtempSync(join(tmpdir(), "determine-route-"));
     dirs.push(dir);
     for (const [name, text] of Object.entries(files))
       writeFileSync(join(dir, name), text);
+    writeFakeProgram(
+      join(dir, "claude"),
+      `#!/bin/sh\n[ "$1" = --version ] && printf '%s\\n' '${version}'\n`,
+    );
     const r = spawnSync(process.execPath, [...SCRIPT, "-"], {
       cwd: dir,
       input,
       encoding: "utf8",
       env: env({
+        CLAUDE_CONFIG_DIR: dir,
+        PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
         ...extra,
         JIG_OVERLAY: join(dir, "jig.yaml"),
         JIG_CONSUMER_ROOT: dir,
@@ -635,8 +692,25 @@ describe("determine_route.ts", () => {
       tier: "complex",
       effort: "high",
       model: "opus",
+      runtime_model: "claude-opus-5-5",
+      delegation_model: "opus",
       runtime: "claude-code",
       declared: true,
+    });
+  });
+
+  it("keeps the family alias for a route reported on an alias-only launcher", () => {
+    const r = run(
+      { "jig.yaml": "routing: {}\n" },
+      issue(["bug"]),
+      { CLAUDECODE: "1", CLAUDE_CODE_EXECPATH: "/opt/claude/versions/2.1.354" },
+      "",
+    );
+    expectSpawnExit(r, 0);
+    expect(JSON.parse(r.stdout)).toMatchObject({
+      model: "sonnet",
+      runtime_model: "sonnet",
+      runtime: "claude-code",
     });
   });
 

@@ -4,6 +4,8 @@ import { storeWork } from "./hub-work-fixture.ts";
 /** Adds to the fixture's three open items, across both repositories. */
 export function seedWorkList(hub: TestHub, densePulls = false) {
   storeWork(hub, (db) => {
+    // A separate connection seeds these rows. Leave the checkpoint to the hub.
+    db.exec("PRAGMA wal_autocheckpoint=0");
     db.transaction(() => {
       db.run(
         `WITH RECURSIVE issues(n) AS (

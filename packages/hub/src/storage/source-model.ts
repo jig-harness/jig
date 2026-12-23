@@ -21,6 +21,7 @@ export interface SourceTarget {
 /** A target with the fence it had before a read started; 0 before any fence. */
 export interface CapturedTarget extends SourceTarget {
   readonly watermark: number;
+  readonly baseRevision?: number;
 }
 
 /** One item, as its own partition and item key name it. */
@@ -90,6 +91,7 @@ export interface TrustedReadCommit {
   readonly reads: readonly TrustedRead[];
   readonly links?: readonly LinkAssertion[];
   readonly pullReadiness?: PullReadinessFacts;
+  readonly readinessRequestAtMs?: number | null;
   /** Every review thread of the pull, or null when the read missed a part or
    * a review is still being written. */
   readonly reviewThreads?: readonly ReadThread[] | null;
@@ -139,6 +141,20 @@ export const COVERAGE_GAP_REASONS = [
 ] as const;
 export type CoverageGapReason = (typeof COVERAGE_GAP_REASONS)[number];
 
+/** Failures that happen before any request leaves the Hub, unless the read
+ * says otherwise. */
+export const UNSENT_READ_REASONS: ReadonlySet<CoverageGapReason> = new Set([
+  "budget-exhausted",
+  "budget-unavailable",
+  "breaker-open",
+  "key-unregistered",
+  "local-contention",
+  "outside-scope",
+  "reservation-unknown",
+  "scope-unverified",
+  "store-unavailable",
+]);
+
 /** A target nobody could read, or a whole scope (`inventoryTarget`) whose scan
  * failed. */
 export interface CoverageGap extends SourceTarget {
@@ -151,6 +167,11 @@ export interface CoverageGap extends SourceTarget {
  * moved the target's fence past it. */
 export interface CoverageGapWrite extends CoverageGap {
   readonly watermark?: number;
+  /** The last full readiness send, null if unsent, or false for an ordinary pull read. */
+  readonly readinessRequestAtMs?: number | null | false;
+  /** Whether the failed read actually sent a request. False when the budget
+   * refused it before sending. */
+  readonly sent?: boolean;
 }
 
 export type FieldPresence = "absent" | "null" | "empty" | "value";
@@ -217,6 +238,8 @@ export interface SourceItemView extends SourceItemRef {
   readonly epicId: string | null;
   readonly parentId: string | null;
   readonly assignee: string | null;
+  readonly assigneeId: string | null;
+  readonly assignees: readonly string[];
   readonly author: string | null;
   readonly isDraft: boolean | null;
   readonly commentCount: number | null;

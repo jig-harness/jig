@@ -92,7 +92,10 @@ self-contained brief. When the harness has no subagent tool, the session
 performs the scout itself.
 
 Before opening, the pull-request planner warns about merge commits that bring
-in work outside the planned base, listing the foreign commits. When a
+in work outside the planned base, listing the foreign commits. For bug-type
+work it warns, without refusing, when the branch's commits carry no
+`Repair-Origin` statement, naming a change, `none` and `unknown`; `unknown`
+is accepted. When a
 change-area catalog is configured, it adds the directly touched areas' tracker
 labels and flags alongside the fixed `pull_requests.labels`; implied areas
 add none. Labels must already exist in the repository. An unreadable history
@@ -207,25 +210,33 @@ refused anyway (the item already in progress, say) reports that refusal
 instead. The check runs in every session, a dispatched one included.
 When a person
 knowingly decides to start the work anyway, they say so in an interactive
-session, and the claim runs again with `--override-blockers "<reason>"`.
+session, and the claim runs again with `--override-blockers "<reason>"` or
+`--override-blockers-file "<path>"`. A reason file is a regular file of at
+most 8192 bytes.
 That clears the blocker refusal, and a preflight refusal the repository's
 command marks as one for blockers alone, and nothing else. Before it
 writes, the claim prints the open blockers and what starting early risks:
 the work may depend on changes that do not exist yet or may still change,
 may need rework when they land, and may not be safe to merge before them.
-Once the claim lands, a comment on the item records the person, the reason,
-each blocker (keeping only the blocker's key unless the tracker adapter
-proves shared visibility with the claimed item, so cross-visibility titles
-and assignees are redacted) and an attempt marker (`jig:blocker-override`)
-so retries check existing trusted comments before posting and report an
-indeterminate outcome rather than posting duplicates; the label
-`do_item.override_label` names is added where
-the repository sets one; the claim marker carries the same facts; and the
-pull request gets a `## Blocker override` section saying what to merge
-after (advice, not a merge gate). The override is a person's decision
-alone: a dispatched or driven session and a `work-batch` member's claim
-cannot take it, and the agent never offers it
-on its own judgment or passes it without the person's word.
+Once the claim lands, Jig tries to post a comment recording the claim's
+tracker identity, reason and each blocker as literal text. It keeps blocker
+keys and adds titles, states and assignees where the adapter proves shared
+visibility. The final attempt marker (`jig:blocker-override`) lets retries
+check trusted comments before posting. The claim stands if the comment fails,
+and the claim result reports the failure or an indeterminate write. Jig tries
+to add `do_item.override_label` where configured.
+
+With `do_item.claim_marker` enabled, the claim marker records the identity,
+reason and blocker keys. It includes blocker states where the adapter proves
+shared visibility and records `preflight: "blockers"` if the preflight refusal
+was overridden. The pull request's `## Blocker override` section carries
+the reason and any blocker keys as merge advice. On resumption, recover those
+details from the saved claim result, a trusted comment or the claim marker.
+Confirm any missing details with the claimant.
+
+The override is a person's decision alone. A dispatched or driven session and
+a `work-batch` member's claim cannot take it. The agent never offers it on its
+own judgment or passes it without the person's word.
 
 When a call to the tracker fails, the tracker scripts say how: each
 [failure class](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) has its own exit code, from `5` for
@@ -333,7 +344,9 @@ default, opens a terminal tab of the pull request's workspace where the
 session can (in Orca, below) and uses the session's background execution
 elsewhere; `tab`, `background` and `print` (the command only) choose one.
 A Claude Code round uses `drive.pass_model`
-([configuration](../../CONFIGURATION.md#drive)), defaulting to `sonnet`,
+([configuration](../../CONFIGURATION.md#drive)), defaulting to `sonnet`
+(given as `claude-sonnet-5-5` on a compatible subscription client, and as
+the alias on an alias-only launcher),
 and the extra arguments in `drive.pass_args` (none unless this host's
 [user file](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass) sets them).
 A Codex round uses `routing.models.codex.standard` (by default `terra`,

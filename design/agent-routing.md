@@ -148,8 +148,18 @@ runtime, with Claude's and OpenAI's families known out of the box:
 A repository overrides any cell in `routing.models.<runtime>.<tier>`. The
 family aliases and the model each names today are kept in one place,
 `plugin/shared/model-families.ts`, which a release updates: Claude's
-`haiku`, `sonnet`, `opus` and `fable` (`claude-fable-5-2`); OpenAI's `luna`,
-`terra` (`gpt-6.1-terra`), `sol` and `astra` (`gpt-6.3-astra`).
+`haiku` (`claude-haiku-5-5`), `sonnet` (`claude-sonnet-5-5`), `opus`
+(`claude-opus-5-5`) and `fable` (`claude-fable-5-2`); OpenAI's `luna`
+(`gpt-6-luna`), `terra` (`gpt-6.1-terra`), `sol` (`gpt-6.2-sol`) and
+`astra` (`gpt-6.3-astra`). A compatible subscription Claude Code client
+is given the catalog ID for Jig's own defaults (`claude-sonnet-5-5` for
+`sonnet`), so a client update cannot move a route to a model nobody
+measured; an alias-only launcher keeps the family alias. A pinned id passes
+as written, and a provider account's pin or custom endpoint keeps its
+spelling. Claude Code's Agent tool and subagent roles keep family aliases
+for open model fields. Codex receives the catalog ID for a family alias.
+Two model names are compared as models, so an alias and the catalog id it
+names count as one selection and different releases stay different.
 A Codex pass with no model of its own runs the standard tier's Codex model
 rather than Codex's own default.
 

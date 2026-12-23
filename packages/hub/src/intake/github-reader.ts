@@ -11,6 +11,7 @@ import {
   rememberComparison,
   TREE_OPERATION,
 } from "./github-changed-files.ts";
+import { readRepositoryMergeability } from "./github-base-mergeability.ts";
 import { ok } from "../core/outcome.ts";
 import {
   BATCH_RETRY,
@@ -26,6 +27,7 @@ import type {
   InventoryScope,
 } from "../storage/source-model.ts";
 import {
+  checksOf,
   commitFacts,
   type GithubContext,
   issueFacts,
@@ -37,6 +39,7 @@ import {
   issuePolicyRef,
   locateHoldLabels,
   readBase,
+  visibleRepository,
 } from "./github-base.ts";
 import {
   createPrioritiesCache,
@@ -91,21 +94,19 @@ import {
   below,
   Gathered,
   nodesOf,
-  members,
   missing,
   nextCursor,
   withoutFailed,
 } from "./graphql.ts";
 import {
   type InventoryAnswer,
-  type PageReader,
   type PageRequest,
   type ReadOutcome,
-  type SourceAnswer,
   type SourcePage,
   startRead,
   type TargetAnswer,
   unread,
+  withPullSendEvidence,
 } from "./read.ts";
 import {
   type ParsedTarget,
@@ -113,7 +114,7 @@ import {
   scopeNamespace,
   targetNamespace,
 } from "./targets.ts";
-import { commitSha, itemNumber, type Json, stableId } from "./values.ts";
+import { commitSha, itemNumber, type Json } from "./values.ts";
 
 export type {
   GithubReader,
@@ -137,21 +138,6 @@ type Found = {
 };
 type Located = Found | Extract<TargetAnswer, { readonly kind: "absent" }>;
 
-/** The expected repository in an answer. A missing one, another repository
- * under the same name, or the same repository under another owner (it was
- * transferred) means the expected one is not visible. */
-function visible(
-  answer: SourceAnswer,
-  repository: GithubRepository,
-): Json | undefined {
-  const found = object(object(answer.data)?.repository);
-  return found &&
-    stableId(found.databaseId) === repository.repositoryId &&
-    stableId(object(found.owner)?.databaseId) === repository.ownerId
-    ? found
-    : undefined;
-}
-
 /** Where an answer holds one item, and the ID it must carry there. */
 interface Sought {
   readonly field: "pullRequest" | "issue" | "object";
@@ -172,7 +158,7 @@ function locate(
   repository: GithubRepository,
   { field, id, value }: Sought,
 ): ReadOutcome<Located> {
-  const enclosing = visible(answer, repository);
+  const enclosing = visibleRepository(answer, repository);
   if (!enclosing) return unread("not-visible");
   // GitHub reports a file that the commit does not hold as an error. That is a
   // whole answer: the base has no policy of its own.
@@ -227,7 +213,7 @@ function comparison(pull: Json): string {
 interface Session {
   readonly forgeId: string;
   readonly repository: GithubRepository;
-  readonly pages: PageReader;
+  readonly pages: ReturnType<typeof startRead>;
   readonly permissions: ReturnType<typeof createReviewPermissionCache>;
   readonly comparisonFiles: boolean;
   readonly markOf: (pull: Json) => Promise<void>;
@@ -303,9 +289,9 @@ class PullRead {
 
   /** The page as this read compares it. */
   compared(found: Found): Found {
-    return this.#managed
+    return this.#managed || "baseRef" in found.item
       ? { ...found, item: againstBaseTip(found.item) }
-      : found;
+      : { ...found, item: { ...found.item, mergeable: "UNKNOWN" } };
   }
 
   /** Take one page. Answers why the pages are not whole, if they are not. */
@@ -534,15 +520,16 @@ async function readPull(
   managed: boolean,
   firstPage?: ReadOutcome<Located>,
 ): Promise<ReadOutcome<TargetAnswer>> {
+  const answered = (answer: ReadOutcome<TargetAnswer>) =>
+    withPullSendEvidence(answer, session.pages.lastSentAtMs, managed);
   const operation = managed ? "JigPullReadiness" : "JigPull";
   const query = managed ? PULL_READINESS_QUERY : PULL_QUERY;
   const read = new PullRead(managed);
-  const { threads, timeline } = read;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const variables = {
       number,
-      threads: threads.cursor,
-      history: timeline.cursor,
+      threads: read.threads.cursor,
+      history: read.timeline.cursor,
     };
     const located =
       firstPage ??
@@ -552,18 +539,21 @@ async function readPull(
         { field: "pullRequest", id: "number", value: number },
       ));
     firstPage = undefined;
-    if (!located.ok) return located;
+    if (!located.ok) return answered(located);
     // A pull that disappears between two pages settles nothing.
     if (located.value.kind === "absent")
-      return page === 0
-        ? ok(located.value)
-        : pullReadFailure("source-moved", managed);
+      return answered(
+        page === 0
+          ? ok(located.value)
+          : pullReadFailure("source-moved", managed),
+      );
     const found = read.compared(located.value);
     const broken = read.take(found);
-    if (broken) return pullReadFailure(broken, managed);
-    if (read.done) return finishPull(session, number, found, read);
+    if (broken) return answered(pullReadFailure(broken, managed));
+    if (read.done)
+      return answered(await finishPull(session, number, found, read));
   }
-  return unread("incomplete-read");
+  return answered(unread("incomplete-read"));
 }
 
 async function readPullBatch(
@@ -576,12 +566,15 @@ async function readPullBatch(
     query: pullBatchQuery(numbers),
     variables: address(session.repository),
   });
+  const { lastSentAtMs } = session.pages;
   if (!page.ok && !BATCH_RETRY.includes(page.failure.code))
-    return numbers.map(() => page);
+    return numbers.map(() => withPullSendEvidence(page, lastSentAtMs, true));
+  const retry = (number: number) =>
+    readPull(continueRead({ lastSentAtMs }), number, true);
   const answers: ReadOutcome<TargetAnswer>[] = [];
   for (const [index, number] of numbers.entries()) {
     if (!page.ok) {
-      answers.push(await readPull(continueRead(), number, true));
+      answers.push(await retry(number));
       continue;
     }
     const alias = pullPage(page.value, index);
@@ -595,11 +588,12 @@ async function readPullBatch(
     const origin = {
       startedAtMs: session.pages.startedAtMs,
       authorityGeneration: page.value.authorityGeneration,
+      lastSentAtMs,
     };
     answers.push(
       first.ok
         ? await readPull(continueRead(origin), number, true, first)
-        : await readPull(continueRead(), number, true),
+        : await retry(number),
     );
   }
   return answers;
@@ -660,18 +654,6 @@ async function readCommit(
   return facts ? ok(facts) : unread("incomplete-read");
 }
 
-/** Every check of a commit, or undefined when one answer does not hold them
- * all. GitHub answers null for a commit that has none. */
-function checksOf(commit: Json): readonly unknown[] | undefined {
-  if (commit.statusCheckRollup === null) return [];
-  const contexts = members(
-    object(commit.statusCheckRollup)?.contexts,
-    (check) => check,
-    100,
-  );
-  return contexts.complete ? contexts.values : undefined;
-}
-
 async function readTarget(
   session: Session,
   parsed: ParsedTarget,
@@ -720,7 +702,7 @@ async function listItems(
   const variables = { ...address(repository), cursor };
   const answer = await pages.page({ operation, query, variables });
   if (!answer.ok) return answer;
-  const enclosing = visible(answer.value, repository);
+  const enclosing = visibleRepository(answer.value, repository);
   if (!enclosing) return unread("not-visible");
   const list = enclosing[field];
   const next = nextCursor(list);
@@ -753,7 +735,7 @@ async function listOpenIssues(
     },
   });
   if (!answer.ok) return answer;
-  const enclosing = visible(answer.value, repository);
+  const enclosing = visibleRepository(answer.value, repository);
   if (!enclosing) return unread("not-visible");
   const errors = keepPriorities(enclosing, answerErrors(answer.value), pages);
   const holdLabels = locateHoldLabels(enclosing, errors);
@@ -828,12 +810,14 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     origin?: Parameters<typeof startRead>[3],
     priority = false,
     delivery = false,
+    additionalSubjects?: readonly ReturnType<typeof subject>[],
   ) => ({
     forgeId,
     repository,
     pages: startRead(
       {
         ...options,
+        ...(additionalSubjects ? { additionalSubjects } : {}),
         budgetKey: delivery
           ? options.deliveryBudgetKey
           : options.budgetFor?.(repository.repositoryId, priority),
@@ -955,6 +939,15 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         open(repository, signal, origin),
       );
     },
+    readMergeability: (requests, signal, onInvalid) =>
+      readRepositoryMergeability(
+        requests,
+        byId,
+        (first, others) =>
+          open(first, signal, undefined, false, false, others.map(subject))
+            .pages,
+        onInvalid,
+      ),
     async openIssues(repositoryId, cursor, signal) {
       const repository = byId.get(repositoryId);
       return repository
@@ -966,7 +959,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     async base(repository, signal) {
       const answer = await readBase(
         open(repository, signal, undefined, true),
-        visible,
+        visibleRepository,
       );
       if (answer.ok) rememberBase(repository, answer.value);
       return answer;

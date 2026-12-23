@@ -36,7 +36,7 @@ export function mergeProof(
     row.ciStatus === "passed" && "Checks passed",
     approved && "Approved",
     row.unresolvedThreadCount === 0 && "No open threads",
-    row.mergeableState === "clean" && "Clear",
+    row.mergeableState === "clean" && !row.checking && "Clear",
   ].filter((fact) => fact !== false);
   if (!facts.length) return undefined;
   return h(

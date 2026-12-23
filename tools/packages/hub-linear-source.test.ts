@@ -41,6 +41,7 @@ import {
   TEAM,
   WORKSPACE,
 } from "./hub-linear-fixture.ts";
+import { stubRunners } from "./hub-linear-e2e-harness.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { sourcesConfig, until } from "./hub-sources-fixture.ts";
 
@@ -842,7 +843,7 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
             events.push({ event, ...(details ? { details } : {}) }),
         },
         seats,
-        { isUsable: () => true, ready: async () => ({}) } as never,
+        stubRunners(),
         new AbortController().signal,
       );
       const result = await attempts.take({

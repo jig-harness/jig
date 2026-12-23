@@ -259,7 +259,7 @@ pre-flight.
    ```
 
    Report the tier, effort, model, and reasons. Stop on exit `1` (invalid
-   config) or `2` (bad `issue.json`). Forward `runtime_model` and
+   config) or `2` (bad `issue.json`). Forward `delegation_model` and
    `runtime_effort` to the implementer only in a dispatched pass with
    `route: rules` and `declared: true` after checking the agent's pin. Full
    routing and pin rules:
@@ -286,8 +286,9 @@ pre-flight.
    ([references/claim-and-delegation.md § Blocker override](references/claim-and-delegation.md#blocker-override)).
    On native Linear, use `mcp__linear__save_issue` only where none of
    `do_item.preflight_command`, `do_item.claim_from` and `do_item.claim_marker`
-   is set and the item has no open blockers; read the issue and stop on the
-   same refusals, including an epic, any issue with sub-issues, or an open blocker.
+   is set and the
+   [native Linear checks](references/claim-and-delegation.md#blocker-override)
+   verify every blocker is finished. Apply the same issue and sub-issue refusals.
    Immediately re-read it and stand down if it disappeared, changed state, or
    was assigned to someone else.
 
@@ -339,7 +340,12 @@ pre-flight.
    - Run the complete validation plan (from the change-area catalog, or the
      repository's gate command).
    - Run every applicable `do_item.gates` skill and obtain its approval before
-     committing. Commit the approved implementation, then run the **Pre-PR code review gate**: check non-test changed lines
+     committing. For bug-type work, put one `Repair-Origin` trailer in the
+     commit message (the change that introduced the defect with how it was
+     established, `none`, or `unknown`; `unknown` is always acceptable and a
+     guessed origin is worse; see
+     [references/review-and-arm.md § Repair origin](references/review-and-arm.md#repair-origin)).
+     Commit the approved implementation, then run the **Pre-PR code review gate**: check non-test changed lines
      (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item changed-lines <base>`); under 20
      lines skips Tiers 1–3 only. Keep `reviewSkills` and the runbook pass.
      For 20 or more lines, binaries or an unavailable count, run Tiers 1–3 plus review lenses

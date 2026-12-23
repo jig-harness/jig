@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -377,6 +377,358 @@ test("a runner whose reserve cannot be read is taken only when no other can be",
   expect(take()?.runner().name).toBe("own");
   expect(take()?.runner().name).toBe("shared");
   expect(take("shared")?.runner().name).toBe("shared");
+});
+
+test("a runner whose weekly limit resets first is preferred within its provider and says so", () => {
+  const seats = openSeats(
+    {
+      runners: [runner("later", { slots: 2 }), runner("sooner", { slots: 2 })],
+      limit: 4,
+    },
+    () => true,
+    () => undefined,
+    undefined,
+    () => false,
+    undefined,
+    ({ name }) => (name === "sooner" ? 1_000 : 9_000),
+  );
+  const seat = seats.take(undefined, { stage: "pickup" });
+  expect(seat?.runner().name).toBe("sooner");
+  expect(seat?.reason()).toStartWith("Chose sooner for pickup");
+  expect(seat?.reason()).toContain("weekly limit resets first");
+});
+
+test("unread usage stays last even when its weekly limit resets first", () => {
+  const seats = openSeats(
+    {
+      runners: [runner("shared", { slots: 2 }), runner("own", { slots: 1 })],
+      limit: 3,
+    },
+    () => true,
+    () => undefined,
+    undefined,
+    ({ name }) => name === "shared",
+    undefined,
+    ({ name }) => (name === "shared" ? 1_000 : 9_000),
+  );
+  const take = () => seats.take(undefined, { stage: "repair" });
+  expect(take()?.runner().name).toBe("own");
+  expect(take()?.runner().name).toBe("shared");
+});
+
+test("a weekly reset orders runners within a provider, not across providers", () => {
+  const seats = openSeats(
+    {
+      runners: [
+        runner("claude"),
+        runner("codex", {
+          kind: "codex",
+          model: "gpt-6.2-sol",
+        }),
+      ],
+      limit: 2,
+    },
+    () => true,
+    () => undefined,
+    undefined,
+    () => false,
+    undefined,
+    ({ name }) => (name === "claude" ? 9_000 : 1_000),
+  );
+  expect(seats.take(undefined, { stage: "pickup" })?.runner().name).toBe(
+    "claude",
+  );
+});
+
+test("weekly reset preference keeps provider order when another provider sits between peers", () => {
+  const runners = [
+    runner("claude-later", { slots: 2 }),
+    runner("codex", { kind: "codex", model: "gpt-6.2-sol", slots: 2 }),
+    runner("claude-sooner", { slots: 2 }),
+  ];
+  const resets = ({ name }: Runner) =>
+    name === "claude-sooner" ? 1_000 : name === "codex" ? 5_000 : 9_000;
+  const seats = openSeats(
+    { runners, limit: 6 },
+    () => true,
+    () => undefined,
+    undefined,
+    () => false,
+    undefined,
+    resets,
+  );
+  const explain = seats.explain(undefined, { stage: "pickup" });
+  expect(explain).toStartWith("Chose claude-sooner for pickup");
+  expect(explain).toContain("weekly limit resets first");
+  const seat = seats.take(undefined, { stage: "pickup" });
+  expect(seat?.runner().name).toBe("claude-sooner");
+  expect(seat?.reason()).toStartWith("Chose claude-sooner for pickup");
+  expect(seat?.reason()).toContain("weekly limit resets first");
+});
+
+test("weekly reset preference preserves provider selection for the runners currently available when a slot is occupied", () => {
+  const runners = [
+    runner("later", { slots: 1 }),
+    runner("other", { kind: "codex", model: "gpt-6.2-sol", slots: 1 }),
+    runner("sooner", { slots: 1 }),
+  ];
+  const resets = ({ name }: Runner) =>
+    name === "sooner" ? 1_000 : name === "other" ? 5_000 : 9_000;
+  const open = (weeklyReset?: (runner: Runner) => number | undefined) =>
+    openSeats(
+      { runners, limit: 3 },
+      () => true,
+      () => undefined,
+      undefined,
+      () => false,
+      undefined,
+      weeklyReset,
+    );
+
+  // Occupying the first choice leaves different free runners with and without reset data.
+  const baseline = open();
+  expect([
+    baseline.take(undefined, { stage: "pickup" })?.runner().name,
+    baseline.take(undefined, { stage: "pickup" })?.runner().name,
+  ]).toEqual(["later", "other"]);
+
+  const preferred = open(resets);
+  expect([
+    preferred.take(undefined, { stage: "pickup" })?.runner().name,
+    preferred.take(undefined, { stage: "pickup" })?.runner().name,
+  ]).toEqual(["sooner", "later"]);
+
+  // Control: with `sooner` occupied in both runs, the same available runners pick the same provider and runner.
+  const baselineControl = open();
+  expect(
+    baselineControl.take("sooner", { stage: "pickup" })?.runner().name,
+  ).toBe("sooner");
+  expect(
+    baselineControl.take(undefined, { stage: "pickup" })?.runner().name,
+  ).toBe("later");
+
+  const preferredControl = open(resets);
+  expect(
+    preferredControl.take("sooner", { stage: "pickup" })?.runner().name,
+  ).toBe("sooner");
+  expect(
+    preferredControl.take(undefined, { stage: "pickup" })?.runner().name,
+  ).toBe("later");
+});
+
+test("weekly reset preference preserves the weighted provider sequence across completed starts", () => {
+  const runners = [
+    runner("claude-later", { weight: 3, slots: 2 }),
+    runner("codex", {
+      kind: "codex",
+      model: "gpt-6.2-sol",
+      weight: 2,
+      slots: 2,
+    }),
+    runner("claude-sooner", { weight: 1, slots: 2 }),
+  ];
+  const run = (weeklyReset?: (runner: Runner) => number | undefined) => {
+    const seats = openSeats(
+      { runners, limit: 4 },
+      () => true,
+      () => undefined,
+      undefined,
+      () => false,
+      undefined,
+      weeklyReset,
+    );
+    return Array.from({ length: 12 }, () => {
+      const seat = seats.take(undefined, { stage: "pickup" });
+      if (!seat) throw new Error("expected a runner");
+      seat.started();
+      seat.leave();
+      return seat.runner();
+    });
+  };
+  const baseline = run();
+  const preferred = run(({ name }) =>
+    name === "claude-sooner" ? 1_000 : name === "codex" ? 5_000 : 9_000,
+  );
+  expect(preferred.map(({ kind }) => kind)).toEqual(
+    baseline.map(({ kind }) => kind),
+  );
+  expect(
+    preferred.filter(({ kind }) => kind === "claude").map(({ name }) => name),
+  ).toEqual(Array(8).fill("claude-sooner"));
+
+  // Concurrent unstarted reservations also preserve the provider sequence.
+  const open = (weeklyReset?: (runner: Runner) => number | undefined) =>
+    openSeats(
+      { runners, limit: 4 },
+      () => true,
+      () => undefined,
+      undefined,
+      () => false,
+      undefined,
+      weeklyReset,
+    );
+  const takeTwo = (seats: ReturnType<typeof open>) => [
+    seats.take(undefined, { stage: "pickup" })?.runner(),
+    seats.take(undefined, { stage: "pickup" })?.runner(),
+  ];
+  const basePair = takeTwo(open());
+  const prefPair = takeTwo(
+    open(({ name }) =>
+      name === "claude-sooner" ? 1_000 : name === "codex" ? 5_000 : 9_000,
+    ),
+  );
+  expect(prefPair.map((r) => r?.kind)).toEqual(basePair.map((r) => r?.kind));
+  expect(prefPair[0]?.name).toBe("claude-sooner");
+});
+
+test("tied earliest weekly resets explain the reset whenever a later or unknown peer is excluded", () => {
+  const runners = [runner("first"), runner("second"), runner("later")];
+  const resets = ({ name }: Runner) => (name === "later" ? 9_000 : 1_000);
+  const seats = openSeats(
+    { runners, limit: 4 },
+    () => true,
+    () => undefined,
+    undefined,
+    () => false,
+    undefined,
+    resets,
+  );
+  expect(seats.explain(undefined, { stage: "pickup" })).toBe(
+    "Chose first for pickup because its weekly limit resets first.",
+  );
+  const seat = seats.take(undefined, { stage: "pickup" });
+  expect(seat?.runner().name).toBe("first");
+  expect(seat?.reason()).toBe(
+    "Chose first for pickup because its weekly limit resets first.",
+  );
+
+  // When a later peer sits first in list order, tie-breaking still keeps list order among the earliest.
+  const laterFirst = openSeats(
+    { runners: [runner("later"), runner("first"), runner("second")], limit: 4 },
+    () => true,
+    () => undefined,
+    undefined,
+    () => false,
+    undefined,
+    resets,
+  );
+  expect(laterFirst.explain(undefined, { stage: "pickup" })).toBe(
+    "Chose first for pickup because its weekly limit resets first.",
+  );
+  const laterSeat = laterFirst.take(undefined, { stage: "pickup" });
+  expect(laterSeat?.runner().name).toBe("first");
+  expect(laterSeat?.reason()).toBe(
+    "Chose first for pickup because its weekly limit resets first.",
+  );
+
+  // When every peer shares the same reset, no peer is excluded so no reset reason is added.
+  const allTied = openSeats(
+    { runners: [runner("first"), runner("second")], limit: 4 },
+    () => true,
+    () => undefined,
+    undefined,
+    () => false,
+    undefined,
+    () => 1_000,
+  );
+  expect(allTied.explain(undefined, { stage: "pickup" })).toBeUndefined();
+  expect(
+    allTied.take(undefined, { stage: "pickup" })?.reason(),
+  ).toBeUndefined();
+
+  // When a peer has no known reset alongside a peer with a known reset, the known reset wins.
+  const mixedKnown = openSeats(
+    { runners: [runner("unknown"), runner("known")], limit: 4 },
+    () => true,
+    () => undefined,
+    undefined,
+    () => false,
+    undefined,
+    ({ name }) => (name === "known" ? 5_000 : undefined),
+  );
+  expect(mixedKnown.explain(undefined, { stage: "pickup" })).toBe(
+    "Chose known for pickup because its weekly limit resets first.",
+  );
+  const knownSeat = mixedKnown.take(undefined, { stage: "pickup" });
+  expect(knownSeat?.runner().name).toBe("known");
+  expect(knownSeat?.reason()).toBe(
+    "Chose known for pickup because its weekly limit resets first.",
+  );
+
+  // With weights configured, tied earliest peers still use the weighted tie-breaker and name the reset.
+  const weightedTied = openSeats(
+    {
+      runners: [
+        runner("later", { weight: 2 }),
+        runner("first", { weight: 1 }),
+        runner("second", { weight: 3 }),
+      ],
+      limit: 4,
+    },
+    () => true,
+    () => undefined,
+    undefined,
+    () => false,
+    undefined,
+    resets,
+  );
+  const firstWeighted = weightedTied.take(undefined, { stage: "pickup" });
+  expect(firstWeighted?.runner().name).toBe("second");
+  expect(firstWeighted?.reason()).toBe(
+    "Chose second for pickup because its weekly limit resets first.",
+  );
+  firstWeighted?.started();
+  firstWeighted?.leave();
+  // Next turn belongs to `later`, so the tie between `first` and `second` falls back to weighted scores (`first`).
+  expect(weightedTied.explain(undefined, { stage: "pickup" })).toBe(
+    "Chose first for pickup because its weekly limit resets first.",
+  );
+  const secondWeighted = weightedTied.take(undefined, { stage: "pickup" });
+  expect(secondWeighted?.runner().name).toBe("first");
+  expect(secondWeighted?.reason()).toBe(
+    "Chose first for pickup because its weekly limit resets first.",
+  );
+});
+
+test("a runner's weekly reset is read from its account", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-weekly-reset-"));
+  try {
+    const signIn = (name: string) => {
+      const file = join(dir, `${name}.env`);
+      writeFileSync(file, `CLAUDE_CODE_OAUTH_TOKEN=${name}\n`);
+      return file;
+    };
+    const base = 2_000_000_000_000;
+    const resetOf = (name: string) =>
+      base + (name === "sooner" ? 600_000 : 900_000);
+    const say = (name: string) =>
+      `echo '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"weekly","usedPercent":20,"resetsAtMs":${resetOf(name)}}]}'`;
+    const program = join(dir, "harness");
+    writeFileSync(
+      program,
+      `#!/bin/sh\ncase "$CLAUDE_CODE_OAUTH_TOKEN" in sooner) ${say("sooner")};; later) ${say("later")};; esac\n`,
+    );
+    chmodSync(program, 0o755);
+    const first = runner("sooner", { signIn: signIn("sooner") });
+    const second = runner("later", { signIn: signIn("later") });
+    const seen = openRunners({
+      config: {
+        harness: { program, manifestDigest: "", packageDigest: "" },
+        runners: [first, second],
+      },
+      unitSignIn: {},
+      clock: { now: () => base, sleep: () => Promise.resolve() },
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    const { signal } = new AbortController();
+    expect(await seen.ready(first, signal)).toBeDefined();
+    expect(await seen.ready(second, signal)).toBeDefined();
+    expect(seen.weeklyReset(first)).toBe(resetOf("sooner"));
+    expect(seen.weeklyReset(second)).toBe(resetOf("later"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test.each(["{", "null", '{"a":"5","b":null}'])(

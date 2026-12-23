@@ -228,10 +228,13 @@ export function githubForge(api: string, repo: string, token: () => string) {
         const shown = readable(await ask(path, undefined, "GET", signal));
         if (!Array.isArray(shown)) throw new Unanswered("GitHub sent no list");
         comments.push(
-          ...shown.map(object).map(({ body, author_association, user }) => ({
-            body: String(body ?? ""),
-            vouched: isVouched(author_association, object(user).type),
-          })),
+          ...shown
+            .map(object)
+            .map(({ body, created_at, author_association, user }) => ({
+              body: String(body ?? ""),
+              createdAt: String(created_at ?? ""),
+              vouched: isVouched(author_association, object(user).type),
+            })),
         );
         if (shown.length < COMMENTS) return earlierLineOf(comments);
       }

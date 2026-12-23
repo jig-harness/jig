@@ -144,6 +144,36 @@ function withoutReasons(
   };
 }
 
+/** The sample with provider routes only for the repositories in scope, checked
+ * against the contract before it is sent. */
+function checkedSample(
+  sample: HostStatusRequest["payload"],
+  repositories: () => readonly string[],
+): HostStatusRequest["payload"] {
+  const routes = sample.runnerProviderRoutes;
+  const scoped = routes
+    ? {
+        ...sample,
+        runnerProviderRoutes: routes.filter(({ repo }) =>
+          repositories().includes(repo),
+        ),
+      }
+    : sample;
+  if (
+    !isHostStatusRequest({
+      kind: "host.status",
+      v: 1,
+      id: "local-sample",
+      payload: scoped,
+    })
+  )
+    throw new EnrollmentFailure(
+      "invalid-arguments",
+      "The host status report is invalid",
+    );
+  return scoped;
+}
+
 /** When a hub that refused what an older one does not know is asked again. */
 const ASK_AGAIN_MS = 600_000;
 
@@ -163,9 +193,13 @@ export function hostHub(
   let { incarnation } = opened;
   let publicationEvents = false;
   /** What this host tells the Hub in the feed that an older one refuses, the
-   * newest first: that it carries its agents' questions, and that it carries on
-   * pull requests which were handed over. */
-  const says: ("questions" | "takenOverPulls")[] = ["takenOverPulls"];
+   * newest first: that it reads the pickup label of a follow-up, that it
+   * carries its agents' questions, and that it carries on pull requests which
+   * were handed over. */
+  const says: ("followupPickupLabel" | "questions" | "takenOverPulls")[] = [
+    "followupPickupLabel",
+    "takenOverPulls",
+  ];
   /** What the Hub refused to hear. It is asked again once it was away, and now
    * and then, since it may have been replaced between two requests. */
   const unheard = new Set<string>();
@@ -266,7 +300,7 @@ export function hostHub(
     /** The installed harness lets its agents ask, so the Hub is told that this
      * host carries questions. It decides whether they may. */
     enableQuestions() {
-      says.unshift("questions");
+      says.splice(says.indexOf("takenOverPulls"), 0, "questions");
     },
 
     /** Speak for the process that just became the host's one. */
@@ -307,29 +341,11 @@ export function hostHub(
       sample: HostStatusRequest["payload"],
       onLegacy?: () => void,
     ): Promise<void> {
-      if (sample.runnerProviderRoutes) {
-        const { repositories } = state.current().scope;
-        sample = {
-          ...sample,
-          runnerProviderRoutes: sample.runnerProviderRoutes.filter(({ repo }) =>
-            repositories.includes(repo),
-          ),
-        };
-      }
-      if (
-        !isHostStatusRequest({
-          kind: "host.status",
-          v: 1,
-          id: "local-sample",
-          payload: sample,
-        })
-      )
-        throw new EnrollmentFailure(
-          "invalid-arguments",
-          "The host status report is invalid",
-        );
-      const { runnerProviderRoutes, ...known } = sample;
-      const plain = withoutReasons(runnerProviderRoutes ? known : sample);
+      sample = checkedSample(sample, () => state.current().scope.repositories);
+      const { testPostgresMajors, ...withSettings } = sample;
+      const { runnerSettingsRevision, ...withRoutes } = withSettings;
+      const { runnerProviderRoutes, ...known } = withRoutes;
+      const plain = withoutReasons(known);
       const { usableSlots, limitedBy, stageSlots, ...prior } = plain;
       const { accountBudgets, quotaWaits, quotaBlockedUntilMs, ...legacy } =
         prior;
@@ -360,14 +376,17 @@ export function hostHub(
         }
       }
 
-      if (runnerProviderRoutes && (await send(sample, true))) {
-        capacityReports = hadCapacity;
-        return;
-      }
-      for (const form of statusForms(
-        runnerProviderRoutes ? known : sample,
-        plain,
-      ))
+      const extended = [
+        { feature: testPostgresMajors, payload: sample },
+        { feature: runnerSettingsRevision, payload: withSettings },
+        { feature: runnerProviderRoutes, payload: withRoutes },
+      ];
+      for (const { feature, payload } of extended)
+        if (feature !== undefined && (await send(payload, true))) {
+          capacityReports = hadCapacity;
+          return;
+        }
+      for (const form of statusForms(known, plain))
         if (await send(form.payload, hadCapacity || hadBudgets)) {
           capacityReports = form.capacity;
           return;

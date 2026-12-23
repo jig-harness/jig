@@ -88,7 +88,10 @@ function failure(code: StorageRefusal): ViewerFailure {
     case "attempt-unnamed":
       return refuse("invalid-request", "This retry names no attempt.");
     case "work-held":
-      return refuse("work-stopped", "The work is held or stopped.");
+      return refuse(
+        "work-stopped",
+        "Check the issue for a hold label and have it removed, or ask the repository administrator to correct an unreadable hold-label policy. Then reread the work and use jig hub work retry --attempt with the current attempt and evidence revision.",
+      );
     case "busy":
       return refuse("hub-busy", "The Hub work database is locked.");
     case "recovery-paused":
@@ -223,6 +226,9 @@ export function createRecoveredViewerWorkStore(
               ),
               reason: reason ?? null,
               outcome: { receipt, repoId },
+              ...(decision.attribution === undefined
+                ? {}
+                : { attribution: decision.attribution }),
             });
             if (refusal === undefined) return succeed(undefined);
             return refusal.code === "person-required"

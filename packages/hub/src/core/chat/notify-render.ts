@@ -109,17 +109,59 @@ function collectLinks(notice: ReadOnlyNotice): string[] {
   return links.map(escapeSlackText);
 }
 
-function clampToLimit(body: string, linkTail: string): string {
-  const combined = linkTail.length > 0 ? `${body}\n\n${linkTail}` : body;
-  if (combined.length <= SLACK_MAX_TEXT) return combined;
-  const marker = "\n…";
-  if (linkTail.length > 0 && linkTail.length <= MAX_LINK_TAIL) {
-    const suffix = `${marker}\n\n${linkTail}`;
-    const available = Math.max(0, SLACK_MAX_TEXT - suffix.length);
-    return `${body.slice(0, available).trimEnd()}${suffix}`;
+function sliceWellFormed(text: string, maxLength: number): string {
+  if (maxLength <= 0) return "";
+  if (text.length <= maxLength) return text;
+  const code = text.charCodeAt(maxLength - 1);
+  const end = code >= 0xd800 && code <= 0xdbff ? maxLength - 1 : maxLength;
+  return text.slice(0, end);
+}
+
+/** Pack whole links in priority order within `budget`, skipping oversized individual links. */
+function selectFittingLinks(links: readonly string[], budget: number): string {
+  if (budget <= 0 || links.length === 0) return "";
+  const kept: string[] = [];
+  let used = 0;
+  for (const link of links) {
+    const added = kept.length === 0 ? link.length : 1 + link.length;
+    if (used + added <= budget) {
+      kept.push(link);
+      used += added;
+    }
   }
-  const available = Math.max(0, SLACK_MAX_TEXT - marker.length);
-  return `${combined.slice(0, available).trimEnd()}${marker}`;
+  return kept.join("\n");
+}
+
+function clampToLimit(
+  keyLine: string,
+  rest: string,
+  links: readonly string[],
+): string {
+  const body = `${keyLine}${rest}`;
+  const fullLinkTail = links.join("\n");
+  const combined =
+    fullLinkTail.length > 0 ? `${body}\n\n${fullLinkTail}` : body;
+  if (combined.length <= SLACK_MAX_TEXT) return combined;
+
+  const marker = "\n…";
+  if (keyLine.length <= SLACK_MAX_TEXT - marker.length) {
+    const afterKey = SLACK_MAX_TEXT - keyLine.length - marker.length;
+    const linkBudget = Math.min(MAX_LINK_TAIL, Math.max(0, afterKey - 2));
+    const keptTail = selectFittingLinks(links, linkBudget);
+    const suffix = keptTail.length > 0 ? `${marker}\n\n${keptTail}` : marker;
+    const restBudget = Math.max(
+      0,
+      SLACK_MAX_TEXT - keyLine.length - suffix.length,
+    );
+    const trimmedRest = sliceWellFormed(rest, restBudget).trimEnd();
+    return `${keyLine}${trimmedRest}${suffix}`;
+  }
+
+  // Oversized key: truncate key explicitly on a code-point boundary while keeping fitting links.
+  const keptTail = selectFittingLinks(links, MAX_LINK_TAIL);
+  const suffix = keptTail.length > 0 ? `…\n\n${keptTail}` : "…";
+  const keyBudget = Math.max(0, SLACK_MAX_TEXT - suffix.length);
+  return `${sliceWellFormed(keyLine, keyBudget).trimEnd()}${suffix}`;
 }
 
 function hasForbiddenActionKey(fields: Record<string, unknown>): boolean {
@@ -252,9 +294,8 @@ export function renderReadOnlySlackNotice(
   if (!checked.ok) return checked;
   const notice = checked.value;
 
-  const paragraphs: string[] = [
-    `${sanitizeText(notice.key)}\n${sanitizeText(notice.summary)}`,
-  ];
+  const keyLine = sanitizeText(notice.key);
+  const paragraphs: string[] = [`\n${sanitizeText(notice.summary)}`];
   if (notice.decisions !== undefined && notice.decisions.length > 0) {
     paragraphs.push(
       notice.decisions.flatMap((d) => renderDecision(d)).join("\n"),
@@ -269,9 +310,9 @@ export function renderReadOnlySlackNotice(
     paragraphs.push(`Address: ${sanitizeText(notice.address)}`);
   }
 
-  const body = paragraphs.join("\n\n");
-  const linkTail = collectLinks(notice).join("\n");
-  const text = clampToLimit(body, linkTail);
+  const rest = paragraphs.join("\n\n");
+  const links = collectLinks(notice);
+  const text = clampToLimit(keyLine, rest, links);
   const payload: ReadOnlySlackWebhookPayload = {
     text,
     unfurl_links: false,

@@ -64,15 +64,20 @@ so moves that are harmless alone collide here.
   every installed file from Bun's global cache (each worktree's file is the
   same file on disk as the cache's, not a copy), so one in-place edit under
   `node_modules` changes that dependency in every worktree on the machine.
-  The install's `postinstall` step (a script the package manager runs after
-  each install; `scripts/protect-installed-dependencies.ts`) therefore makes
-  each shared file read-only. It covers the root install; `website/` has its
-  own install, which it does not cover.
+  Both install roots (the repository's and the website's) run
+  `scripts/protect-installed-dependencies.ts` as their `postinstall` step (a
+  script the package manager runs after each install, when the install's
+  lifecycle scripts are enabled), which therefore makes each shared file
+  read-only in either install. The script skips Windows, where a
+  read-only file cannot be deleted and the next install would fail.
   `scripts/vendored-sources.ts` holds the vendored copies to the published
-  bytes (`.config/vendored-sources.yaml`). Change a dependency's behaviour by
-  bumping it in `package.json` and `bun.lock`, or with a patch committed to
-  the repository: `bun patch <package>` makes a private copy, which may keep
-  a read-only mode; only after `bun patch` (never before it: until then the
+  bytes (`.config/vendored-sources.yaml`). Run every step in this bullet
+  from the affected install root: the repository's, or `website/` for the
+  website's own `package.json`, `bun.lock` and `node_modules`. Change a
+  dependency's behaviour by bumping it in `package.json` and `bun.lock`, or
+  with a patch committed to the repository: `bun patch <package>` makes a
+  private copy, which may keep a read-only mode; only after `bun patch`
+  (never before it: until then the
   files are still shared with the cache), `chmod -R u+w node_modules/<package>`
   lets you edit that copy, and `bun patch --commit <package>` records the patch. A
   check that reports a modified installed dependency (one that does not match
@@ -82,9 +87,10 @@ so moves that are harmless alone collide here.
   refreshing a vendored copy from it; other worktrees holding the same
   modified file report it the same way and reinstall too. A vendored copy
   that is stale against an installed dependency that verifies, or that was
-  just reinstalled, is refreshed with its regenerate command as usual. A CI
-  install with scripts off skips the read-only step; those checkouts are not
-  shared.
+  just reinstalled, is refreshed with its regenerate command as usual. CI
+  installs pass `--ignore-scripts`, which skips the read-only step. A local
+  install with that flag also skips the step but can still inherit read-only
+  files from an earlier install that shares its cache.
 - **Suite runs admitted by the machine's load**: `bun run test`, including
   suites selected by manual gates, runs under the machine-wide resource lock
   ([M12](modules/M12-parallel-agent-ergonomics/README.md)'s
@@ -687,8 +693,10 @@ longer than the cap; it goes with their split
 The nightly run holds its tests against a *known-failure baseline*
 ([GLOSSARY.md](GLOSSARY.md)), `.config/nightly-baseline.yaml`: the tests that
 fail on macOS or Windows today, grouped by platform, each group with the
-reason and the issue that owns the fix. Each test step of the nightly names
-the file in `JIG_NIGHTLY_BASELINE`, and `bun run test`
+reason and the issue that owns the fix. The nightly's gate-set, drive-pr
+suite, procedures suite and website test steps name the file in
+`JIG_NIGHTLY_BASELINE` (the PowerShell smoke step and the report job's own
+reporter tests run without it), and `bun run test`
 ([`scripts/test.ts`](scripts/test.ts), with
 [`scripts/nightly/`](scripts/nightly/)) then:
 
@@ -696,14 +704,15 @@ the file in `JIG_NIGHTLY_BASELINE`, and `bun run test`
   fails one with any failure the baseline does not record, naming it;
 - keeps a step red when its failures cannot all be tied to named tests in
   the test report, such as a test file that failed to load;
-- reports a recorded test that passed as stale, in a warning and in the job
-  summary, without failing the step.
+- reports stale baseline entries for the step's platform, and unconfirmed
+  ones to verify, in a warning and in the job summary, without failing the
+  step.
 
 The run's last job reads how every job ended and keeps one tracking issue:
 a failing run on `main` opens it, or comments on it, with the run link, each
-job that failed and how, the new failures and the stale entries; the next
-passing run comments with its link and closes it. A run dispatched on
-another branch leaves the issue alone.
+job that failed and how, the new failures, and the stale and unconfirmed
+entries; the next passing run comments with its link and closes it. A run
+dispatched on another branch leaves the issue alone.
 
 The baseline only shrinks. Remove an entry once its test passes, or when the
 nightly reports it stale; add one only for a test that already fails on
@@ -719,9 +728,29 @@ excuses hook failures in that scope whose message contains the recorded text.
 (`scripts/check-nightly-baseline.ts`): the name must be a test's chain of
 `describe`, `test` or `it` titles as the test file or a file it imports
 declares them. The gate reads the source without running it, so a computed
-title or a shared helper nothing calls can keep an entry; the nightly reports
-such an entry as stale once the report is complete, includes results for that
-file, has no failed hook in that file, and no longer names the entry.
+title or a shared helper nothing calls can keep an entry.
+
+With a readable report, a named test entry is stale if the test passed and
+no result for it failed. A test absent from the report is stale if the report
+is complete and includes results for the entry's file with no failed hook in
+that file. A report is treated as complete if the step exited successfully,
+or if it exited with Bun's test-failure status and the closing summary
+agrees with the report on a nonzero failure count and shows no errors
+outside tests.
+
+A hook entry is judged only if the report is complete, a named test that
+was not skipped ran in the entry's scope (in its block, read from the
+report's suites rather than from the joined name, or in a block nested in
+it; for a top-level hook, anywhere in its file), every failed hook in that
+file is one the baseline records, and no failed hook in that exact scope
+has a message containing the entry's recorded failure text. An entry whose
+scope more than one chain of blocks in the report could spell, such as a
+block titled `outer > inner` beside `inner` nested in `outer`, is not
+judged. The entry is then stale if no hook in its exact scope failed. If
+another hook there failed, it is unconfirmed: bun skips the later `afterAll`
+hooks of a block once one throws, and its report does not name a skipped
+hook, so the recorded hook may not have run. Do not remove an unconfirmed
+entry until you have verified that its hook ran without failing.
 
 ### Where Jig's gates fall short
 

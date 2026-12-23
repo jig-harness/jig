@@ -86,6 +86,8 @@ const ROUND_WAITS: Record<
     "Jig waits, because an earlier Jig release may still work on this pull request.",
   "no-progress":
     "Two repair rounds in a row left the commit as it was, so a person takes over.",
+  "refused-at-source":
+    "Machines keep finding this pull request held or closed on GitHub, but Jig does not, so a person takes over. To go on, push a commit, or set a hold label until Jig shows it and take it off.",
 };
 
 /** Why a pull request gets no repair round now, although something asks for
@@ -255,6 +257,12 @@ function resultText(work: WorkItem): string[] {
     // The Hub does not know the directory, and other viewers must not see it.
     "<dir>: its `state`, or ~/.jig/dispatcher.",
   ];
+}
+
+/** A decline belongs to viewers who may see the machine that reported it. */
+export function attemptDeclineOf(work: WorkItem, hostVisible: boolean) {
+  const attemptDecline = hostVisible && work.attempt?.attemptDecline;
+  return attemptDecline ? { attemptDecline } : {};
 }
 
 function refusalOf(work: WorkItem, hostVisible: boolean): string | undefined {

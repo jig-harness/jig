@@ -6,6 +6,10 @@ import { configuredSource } from "../../packages/hub/src/intake/index.ts";
 import { createRegistry } from "../../packages/hub/src/core/breaker-registry.ts";
 import { sourceHealth } from "../../packages/hub/src/program/source-health.ts";
 import {
+  createWebhookLedger,
+  withWebhookRefusals,
+} from "../../packages/hub/src/program/webhook-ledger.ts";
+import {
   type RecoveredHubStorage,
   repoPartition,
   trackerPartition,
@@ -217,4 +221,65 @@ test("Health names the held calls and the sources short of facts, and none of a 
     complete: false,
     holds: [],
   });
+});
+
+test("Health shows webhook refusals when the Hub reads no sources", async () => {
+  using scratch = enrollmentScratch();
+  const atMs = scratch.clock.now();
+  const ledger = createWebhookLedger({
+    nowMs: scratch.clock.now,
+    log: () => undefined,
+  });
+  const refusal = {
+    code: "unauthorized",
+    status: 401,
+    source: "github",
+    event: "pull_request",
+    check: "signature",
+  } as const;
+  ledger.refused(refusal);
+  await using hub = await openWork(scratch, {
+    sourceHealth: () =>
+      withWebhookRefusals(undefined, [WIDGETS, SECRETS], ledger),
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+    repositories: ["sample/widgets", "sample/secrets"],
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    viewer: "front:bob@example.com",
+    capabilities: ["work.read", "health.read"],
+    repositories: ["sample/widgets"],
+  });
+  const displayed = async (headers: Record<string, string>, optIn = true) => {
+    const reply = await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      {
+        ...headers,
+        ...(optIn ? { "X-Jig-Webhook-Refusals": "1" } : {}),
+      },
+      frame("viewer.snapshot", { views: ["health"] }),
+    );
+    expect(reply.status).toBe(200);
+    return (reply.payload as unknown as { health: Record<string, unknown> })
+      .health;
+  };
+  const health = await displayed(asAlice);
+  expect(health.webhookRefusals).toEqual({
+    total: 1,
+    groups: [{ ...refusal, count: 1, lastAtMs: atMs }],
+  });
+  expect(health.hubCircuitBreakers).toBeUndefined();
+  // An older dashboard asks for none of the field and still accepts the reply.
+  expect(await displayed(asAlice, false)).not.toHaveProperty("webhookRefusals");
+  // A viewer who does not see every repository is told of no refusal.
+  const narrower = await displayed({
+    ...asAlice,
+    "x-jig-viewer": "bob@example.com",
+  });
+  expect(narrower).not.toHaveProperty("webhookRefusals");
 });

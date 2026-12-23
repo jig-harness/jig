@@ -40,6 +40,8 @@
  */
 
 /** The lanes of Ready to merge, in the order of the work they ask. */
+import { VOUCHED_ASSOCIATIONS } from "../../../../../../plugin/shared/author-association.ts";
+import type { VerifiedAuthor } from "../../../shared/trusted-authors.ts";
 import type { Outcome } from "../../../../../../plugin/shared/outcome.ts";
 import type { PullDiff } from "./pull-diff.ts";
 import { parseMs } from "../../../../../../plugin/shared/time.ts";
@@ -105,7 +107,7 @@ export interface HeadReview {
 }
 
 /** What the forge says of one pull request, at one head. */
-export interface ForgeFacts {
+export interface ForgeFacts extends VerifiedAuthor {
   /** Pull request identity and diff metadata for the dispatcher's direct merge. */
   delegated?: {
     id: string;
@@ -241,9 +243,6 @@ export function checkPattern(pattern: string): RegExp {
   );
 }
 
-/** The associations the forge gives the repository's own authors. */
-const OWN = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
-
 /** Merge states under which branch protection lets it merge now; `UNSTABLE` is a failing check that is not required. */
 const MERGES_NOW = new Set(["CLEAN", "HAS_HOOKS", "UNSTABLE"]);
 
@@ -320,7 +319,7 @@ function approvedHere(facts: ForgeFacts): boolean {
   return facts.reviews.some(
     (r) =>
       r.person &&
-      OWN.has(r.association) &&
+      VOUCHED_ASSOCIATIONS.has(r.association) &&
       r.state === "APPROVED" &&
       r.commit === facts.head,
   );
@@ -376,9 +375,17 @@ function witness(
   };
 }
 
-/** Whether condition 8 already holds without trusted automation: an own author association, or a qualifying approval. */
+/** Whether the associated author has verified repository write access. */
+function ownAuthor(facts: ForgeFacts): boolean {
+  return (
+    VOUCHED_ASSOCIATIONS.has(facts.authorAssociation) &&
+    facts.authorRepositoryWriter === true
+  );
+}
+
+/** Whether condition 8 already holds through a verified writer or a qualifying approval. */
 export function authorSatisfied(facts: ForgeFacts): boolean {
-  return OWN.has(facts.authorAssociation) || approvedHere(facts);
+  return ownAuthor(facts) || approvedHere(facts);
 }
 
 /** What every row and condition reads of one pull request. */
@@ -410,12 +417,15 @@ function protection(r: Read): boolean | null {
 /** Who wrote it, and who approved it. */
 function authorFact(r: Read): string {
   if (r.trusted?.met === true) return r.trusted.fact;
-  if (OWN.has(r.facts.authorAssociation))
-    return `author is ${r.facts.authorAssociation}`;
+  if (ownAuthor(r.facts)) return "the author has repository write access";
   if (r.trusted !== null && !r.approved) return r.trusted.fact;
   return r.approved
     ? "outside author, approved by a person"
-    : `outside author (${r.facts.authorAssociation})`;
+    : VOUCHED_ASSOCIATIONS.has(r.facts.authorAssociation)
+      ? r.facts.authorRepositoryWriter === false
+        ? "the author lacks repository write access"
+        : "the author's repository write access could not be verified"
+      : `outside author (${r.facts.authorAssociation})`;
 }
 
 /** Which hold label stands, if any: a person's is a fact, never a blocker. */
@@ -786,7 +796,7 @@ function readOf(given: MergeFacts, rules: ReadyRules): Read {
         (runs === null || !isReviewerCheck(c, rules) || runs.includes(c)),
     ),
     state: facts.mergeQueue ? null : facts.mergeState,
-    own: OWN.has(facts.authorAssociation) || trusted?.met === true,
+    own: ownAuthor(facts) || trusted?.met === true,
     trusted,
     approved: approvedHere(facts),
     requiredChecksKnown: rules.requiredChecks !== null,

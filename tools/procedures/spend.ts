@@ -58,12 +58,16 @@ import {
   daySpend,
   givePassBack,
   launchPass,
+  reconcilePass,
   type Reservation,
   reservePass,
   settleOpenReservation,
   settlePass,
 } from "../../packages/harness/src/shared/outbound/provider-budget.ts";
-import { recordPassLedger } from "../../packages/harness/src/shared/outbound/provider-cost.ts";
+import {
+  reconcilePassLedger,
+  recordPassLedger,
+} from "../../packages/harness/src/shared/outbound/provider-cost.ts";
 import { capDay } from "../../packages/harness/src/shared/outbound/provider-money.ts";
 import {
   inTransaction,
@@ -211,6 +215,12 @@ DROP INDEX attempt_once;
 CREATE UNIQUE INDEX attempt_once ON attempt (study, instance, case_id, arm, selection)
   WHERE state <> 'released';`,
   },
+  {
+    // Set by `reconcile` alone: the shared writes still owed correct an
+    // unknown charge rather than count a settled one.
+    additive: true,
+    sql: "ALTER TABLE attempt ADD COLUMN reconciled INTEGER NOT NULL DEFAULT 0;",
+  },
 ];
 
 interface Row {
@@ -241,6 +251,8 @@ interface Row {
   redactions: number | null;
   started_at: number;
   ended_at: number | null;
+  /** 1 once `reconcile` replaced an unknown charge with a known one. */
+  reconciled: number;
 }
 
 const LIVE = "state IN ('prepared', 'reserved', 'sending')";
@@ -647,10 +659,42 @@ function givenBack(row: Row): boolean {
   return !day.unavailable && launchPass(row.launch) === null;
 }
 
-/** Close what the shared budget holds for an ended attempt, and count the attempt in the cost ledger once. */
+/** Close what the shared budget holds for an ended attempt, and count or correct the attempt in the cost ledger once. */
 function closed(row: Row): boolean {
   if (row.state === "released") return givenBack(row);
   const at = row.ended_at ?? row.started_at;
+  // Only a reconciled attempt corrects what an unknown charge left behind; a
+  // charge known from the start is counted once, however often it is retried.
+  if (row.charged !== null && row.reconciled === 1) {
+    const settled = reconcilePass(
+      {
+        launch: row.launch,
+        costMicros: row.charged,
+        source: "priced",
+        model: row.model,
+        inputTokens: row.input_tokens,
+        outputTokens: row.output_tokens,
+        zone: row.zone,
+        at,
+        keepDay: row.reason === INTERRUPTED,
+      },
+      reservationOf(row),
+    );
+    return (
+      settled &&
+      reconcilePassLedger({
+        launch: row.launch,
+        provider: row.provider,
+        identity: row.account,
+        action: STAGE,
+        repository: row.repository,
+        cost: { costMicros: row.charged, source: "priced", estimated: true },
+        durationMs: Math.max(0, at - row.started_at),
+        at,
+        caller: STAGE,
+      })
+    );
+  }
   const known = row.charged !== null;
   const source = known ? "priced" : "unknown";
   const settled =
@@ -686,11 +730,23 @@ function closed(row: Row): boolean {
   );
 }
 
-/** Close the attempt's shared reservation and remember it; whether both were done. One that does not close stays marked, for `closeReservations`. */
+/**
+ * Close the attempt's shared reservation and remember it; whether both were
+ * done. One that does not close stays marked, for `closeReservations`. The
+ * marker clears only while the row still holds the state and charge that were
+ * closed: a concurrent `reconcile` may have replaced them, and the correction
+ * it recorded is what a later closure must finish.
+ */
 function closeHeld(store: Attempts, row: Row): boolean {
   return (
     closed(row) &&
-    changed(store, "UPDATE attempt SET held = 0 WHERE launch = ?", row.launch)
+    changed(
+      store,
+      "UPDATE attempt SET held = 0 WHERE launch = ? AND held = 1 AND state = ? AND charged IS ?",
+      row.launch,
+      row.state,
+      row.charged,
+    )
   );
 }
 
@@ -883,9 +939,9 @@ export function recover(store: Attempts, now: number = currentMs()): Recovered {
 
 /**
  * Replace an unresolved charge with the usage the provider reported for it
- * later; whether it did. The procedure's total follows. The shared budget and
- * the ledger keep the first settlement of a launch, so the account's past day
- * goes on counting the whole reservation.
+ * later; whether it did. The procedure's total, the shared provider budget and
+ * the cost ledger all follow; if either shared write fails, the attempt stays
+ * marked `held` so `closeReservations` or `recover` finishes it.
  */
 export function reconcile(
   store: Attempts,
@@ -894,16 +950,18 @@ export function reconcile(
 ): boolean {
   const row = rowOf(store, launch);
   const charged = row === null ? null : chargeOf(row, usage);
-  return (
+  const updated =
     charged !== null &&
     changed(
       store,
-      `UPDATE attempt SET state = 'settled', charged = ?, input_tokens = ?, output_tokens = ?
+      `UPDATE attempt SET state = 'settled', charged = ?, input_tokens = ?, output_tokens = ?, held = 1,
+         reconciled = 1
        WHERE launch = ? AND arm = 'judge' AND state = 'unknown'`,
       charged,
       usage.inputTokens,
       usage.outputTokens,
       launch,
-    )
-  );
+    );
+  if (updated) closeEnded(store, launch);
+  return updated;
 }

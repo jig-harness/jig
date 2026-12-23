@@ -47,6 +47,24 @@ function completeTokens(input: number, output: number) {
   return { input, output, reasoning: 0, cache: { read: 0, write: 0 } };
 }
 
+function incompleteUsage(
+  inputTokens: number,
+  outputTokens: number,
+  costUsd: number,
+) {
+  return {
+    inputTokens,
+    outputTokens,
+    model: null,
+    costUsd: null,
+    partlyReported: {
+      costUsd,
+      unpricedInputTokens: null,
+      unpricedOutputTokens: null,
+    },
+  } as const;
+}
+
 function errorEvent(fields: Record<string, unknown>): string {
   return event("error", { error: fields });
 }
@@ -456,42 +474,100 @@ describe("OpenCode's printed events", () => {
     });
   });
 
-  it("leaves usage unknown when a step's tokens do not read", () => {
-    const usage = opencode.usage(
-      [
-        stepFinish(completeTokens(1, 1), 0.5),
-        event("step_finish", { part: { type: "step-finish", cost: 0.5 } }),
-      ].join("\n"),
-    );
-    expect(usage).toMatchObject({
-      ok: false,
-      failure: { code: "not-supplied" },
+  it("preserves reported step costs as partly reported when a step's tokens do not read", () => {
+    const text = [
+      stepFinish(completeTokens(1, 1), 0.5),
+      event("step_finish", { part: { type: "step-finish", cost: 0.5 } }),
+    ].join("\n");
+    const expected = incompleteUsage(1, 1, 1);
+    expect(opencode.usage(text)).toEqual({ ok: true, value: expected });
+    const collector = openCodeUsageCollector();
+    collector.write(`${text}\n`);
+    expect(collector.finish()).toEqual(expected);
+    expect(collector.diagnostic()).toMatchObject({
+      steps: 2,
+      tokens: null,
+      costUsd: null,
     });
   });
 
-  it("leaves usage unknown when a step carries incomplete values or no step", () => {
-    const usage = opencode.usage(
-      [stepFinish(completeTokens(1, 1)), stepFinish({ input: 1 }, null)].join(
-        "\n",
-      ),
-    );
-    expect(usage).toMatchObject({
+  it("preserves reported step costs on mixed complete and incomplete steps, and leaves usage unknown when nothing was reported", () => {
+    const mixed = [
+      stepFinish(completeTokens(100, 50), 10),
+      stepFinish({ input: 1 }, null),
+    ].join("\n");
+    const expected = incompleteUsage(100, 50, 10);
+    expect(opencode.usage(mixed)).toEqual({ ok: true, value: expected });
+    const collector = openCodeUsageCollector();
+    collector.write(`${mixed}\n`);
+    expect(collector.finish()).toEqual(expected);
+    expect(collector.diagnostic()).toMatchObject({
+      steps: 2,
+      tokens: null,
+      costUsd: null,
+    });
+
+    const missingCost = [
+      stepFinish(completeTokens(100, 50), 10),
+      stepFinish(completeTokens(300, 40), null),
+    ].join("\n");
+    expect(opencode.usage(missingCost)).toEqual({
+      ok: true,
+      value: {
+        ...incompleteUsage(400, 90, 10),
+        tokens: { input: 400, cacheWrite: 0, cacheRead: 0, output: 90 },
+      },
+    });
+
+    const noReportedCost = [
+      stepFinish(completeTokens(1, 1), 0),
+      stepFinish({ input: 1 }, null),
+    ].join("\n");
+    expect(opencode.usage(noReportedCost)).toMatchObject({
       ok: false,
       failure: { code: "not-supplied" },
     });
+    const unpricedCollector = openCodeUsageCollector();
+    unpricedCollector.write(`${noReportedCost}\n`);
+    expect(unpricedCollector.finish()).toBeNull();
+
     expect(opencode.usage(event("text", {}))).toMatchObject({
       ok: false,
       failure: { code: "not-supplied" },
     });
   });
 
-  it("leaves usage unknown when a JSON event is unreadable", () => {
+  it("preserves reported step costs around an unreadable JSON event, and leaves usage unknown when none was reported", () => {
+    const text = [
+      stepFinish(completeTokens(1, 1), 0.01),
+      "{redacted}",
+      stepFinish(completeTokens(2, 3), 0.04),
+    ].join("\n");
+    const expected = incompleteUsage(3, 4, expect.closeTo(0.05, 10));
     const collector = openCodeUsageCollector();
-    collector.write(`${stepFinish(completeTokens(1, 1))}\n{redacted}\n`);
-    expect(collector.finish()).toBeNull();
+    collector.write(`${text}\n`);
+    expect(collector.finish()).toEqual(expected);
+    expect(collector.diagnostic()).toMatchObject({
+      steps: 2,
+      tokens: null,
+      costUsd: null,
+    });
+    expect(opencode.usage(text)).toEqual({ ok: true, value: expected });
+
+    const unpricedCollector = openCodeUsageCollector();
+    unpricedCollector.write(
+      `${stepFinish(completeTokens(1, 1), 0)}\n{redacted}\n`,
+    );
+    expect(unpricedCollector.finish()).toBeNull();
     expect(
-      opencode.usage(`${stepFinish(completeTokens(1, 1))}\n{redacted}`),
+      opencode.usage(`${stepFinish(completeTokens(1, 1), 0)}\n{redacted}`),
     ).toMatchObject({ failure: { code: "not-supplied" } });
+
+    const truncatedCollector = openCodeUsageCollector();
+    truncatedCollector.write(
+      `${stepFinish(completeTokens(10, 5), 2.5)}\n{"type":"step_finish"`,
+    );
+    expect(truncatedCollector.finish()).toEqual(incompleteUsage(10, 5, 2.5));
   });
 
   it("treats cost === 0 with positive tokens as unpriced rather than recording $0.00 spend", () => {
@@ -573,41 +649,49 @@ describe("OpenCode's printed events", () => {
     });
   });
 
-  it("leaves usage unknown when an overlong line is a finished step", () => {
+  it("keeps the total unknown while preserving earlier reported cost when an overlong line is a finished step", () => {
     const collector = openCodeUsageCollector();
     collector.write(`${stepFinish(completeTokens(1, 1), 0.5)}\n`);
     const long = event("step_finish", {
       part: { type: "step-finish", note: "z".repeat(2 * 1024 * 1024) },
     });
     collector.write(`${long}\n`);
-    expect(collector.finish()).toBeNull();
+    expect(collector.finish()).toEqual(incompleteUsage(1, 1, 0.5));
+    expect(collector.diagnostic()?.costUsd).toBeNull();
+
+    const unpriced = openCodeUsageCollector();
+    unpriced.write(`${stepFinish(completeTokens(1, 1), 0)}\n${long}\n`);
+    expect(unpriced.finish()).toBeNull();
   });
 
-  it("leaves usage unknown when an overlong event has a later type field", () => {
+  it("keeps the total unknown while preserving earlier reported cost when an overlong event has a later type field", () => {
     const collector = openCodeUsageCollector();
     collector.write(`${stepFinish(completeTokens(1, 1), 0.5)}\n`);
     collector.write(
       `${event("text", { part: { text: "x".repeat(2 * 1024 * 1024) } }).slice(0, -1)},"type":"step_finish"}\n`,
     );
-    expect(collector.finish()).toBeNull();
+    expect(collector.finish()).toEqual(incompleteUsage(1, 1, 0.5));
+    expect(collector.diagnostic()?.costUsd).toBeNull();
   });
 
-  it("leaves usage unknown when a later type field crosses output chunks", () => {
+  it("keeps the total unknown while preserving earlier reported cost when a later type field crosses output chunks", () => {
     const collector = openCodeUsageCollector();
     collector.write(`${stepFinish(completeTokens(1, 1), 0.5)}\n`);
     const long = `${event("text", { part: { text: "x".repeat(2 * 1024 * 1024) } }).slice(0, -1)},"ty`;
     collector.write(long);
     collector.write('pe":"step_finish"}\n');
-    expect(collector.finish()).toBeNull();
+    expect(collector.finish()).toEqual(incompleteUsage(1, 1, 0.5));
+    expect(collector.diagnostic()?.costUsd).toBeNull();
   });
 
-  it("leaves usage unknown when the retained opening has duplicate type fields", () => {
+  it("keeps the total unknown while preserving earlier reported cost when the retained opening has duplicate type fields", () => {
     const collector = openCodeUsageCollector();
     collector.write(`${stepFinish(completeTokens(1, 1), 0.5)}\n`);
     collector.write(
       `{"type":"text","\\u0074ype":"step_finish","part":{"text":"${"x".repeat(2 * 1024 * 1024)}"}}\n`,
     );
-    expect(collector.finish()).toBeNull();
+    expect(collector.finish()).toEqual(incompleteUsage(1, 1, 0.5));
+    expect(collector.diagnostic()?.costUsd).toBeNull();
   });
 
   it("bounds a candidate top-level key while skipping an oversized event", () => {

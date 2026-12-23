@@ -9,7 +9,9 @@ import type { IntakeTransport } from "../../packages/integration/src/intake.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
+import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import { host } from "../../packages/protocol/src/bindings/host.ts";
+import { observation } from "../design/hub-storage-fixture.ts";
 import {
   type Connector,
   enrollConnector,
@@ -21,7 +23,13 @@ import {
   TRACKER,
   trackerBinding,
 } from "./hub-connector-fixture.ts";
-import { enrollmentScratch, openHub } from "./hub-enrollment-fixture.ts";
+import { reserveLaunch } from "./hub-enrollment-effects.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+  signedBy,
+} from "./hub-enrollment-fixture.ts";
 
 const report = (connector: Connector, ids: string[], id?: string) =>
   connector.call(
@@ -183,6 +191,140 @@ describe("a report", () => {
     await hub.restart();
     await until(() => left() === undefined);
   });
+});
+
+test.each([0, 360_000])("allows intake after %i ms", async (elapsed) => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub", {
+    connectors: {
+      config: {
+        repositories: [
+          {
+            sourceInstanceId: "forge",
+            repositoryId: "repository",
+            name: "owner/repository",
+            formerNames: [],
+          },
+        ],
+        snapshotKeys: [],
+      },
+    },
+  });
+  const connector = await enrollConnector(
+    scratch,
+    hub,
+    "connector",
+    reportingScope([
+      trackerBinding,
+      {
+        sourceInstanceId: "forge",
+        scope: "owner/repository",
+        factFamilies: ["forge", "ci"],
+        ciProviders: ["github-actions"],
+      },
+    ]),
+  );
+  const holder = openHost(scratch, hub, "holder");
+  const held = await holder.join();
+  await hub.hub.addPartition(trackerPartition(observation.sourceInstanceId));
+  const launch = await reserveLaunch(
+    hub.hub,
+    {
+      hostId: held.hostId,
+      boot: held.incarnation,
+      grantRevision: held.grantRevision,
+    },
+    scratch.clock.now(),
+    "restored-intake-hold",
+  );
+  expect(await hub.hub.consumeEffect(launch)).toMatchObject({ ok: true });
+  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  const deadline = scratch.clock.now() + 360_000;
+  scratch.advance(elapsed);
+  const quarantine = {
+    active: true,
+    endsAtMs: elapsed < 360_000 ? deadline : null,
+  };
+  expect(hub.hub.quarantine()).toEqual(quarantine);
+  const claim = signedBy(
+    held,
+    hub.pin,
+    scratch.clock,
+    "/v1/work/claim",
+    {
+      kind: "work.claim",
+      v: 1,
+      id: "claim-hold",
+      payload: {
+        idempotencyKey: "claim-hold",
+        offerId: "a".repeat(32),
+        workId: "test-work",
+        expectedEvidenceRevision: 1,
+        evaluationGeneration: 1,
+        grantRevision: held.grantRevision,
+      },
+    },
+    { "x-jig-recovery-epoch": String(hub.hub.fence.recoveryEpoch) },
+  );
+  expect(await claim()).toMatchObject({
+    status: 503,
+    kind: "error",
+    payload: { code: "quarantine-active" },
+  });
+  expect(await report(connector, ["a"])).toMatchObject({
+    kind: "intake.accepted",
+    payload: { acceptedCount: 1 },
+  });
+  const forge = {
+    sourceInstanceId: "forge",
+    repo: "owner/repository",
+    prNumber: 7,
+    sourceRevision: 1,
+    observedAtMs: scratch.clock.now(),
+    headSha: "a".repeat(40),
+    baseSha: "b".repeat(40),
+    mergeableState: "unknown",
+    unresolvedThreadCount: 0,
+  };
+  expect(
+    await connector.call("forge.observed", { observations: [forge] }),
+  ).toMatchObject({ kind: "intake.accepted", payload: { acceptedCount: 1 } });
+  expect(
+    await connector.call("ci.observed", {
+      observations: [
+        {
+          sourceInstanceId: "forge",
+          repo: "owner/repository",
+          provider: "github-actions",
+          runId: "run",
+          runAttempt: 1,
+          headSha: forge.headSha,
+          checkName: "verify",
+          status: "running",
+          sourceRevision: 1,
+          observedAtMs: scratch.clock.now(),
+        },
+      ],
+    }),
+  ).toMatchObject({ kind: "intake.accepted", payload: { acceptedCount: 1 } });
+  const scan = await connector.scan("scan");
+  expect(
+    await connector.call(
+      "intake.inventory.submit",
+      {
+        scanBoundaryId: scan.scanBoundaryId,
+        grantRevision: scan.grantRevision,
+        pageSeq: 1,
+        presentIds: [],
+        complete: true,
+        totalPages: 1,
+        consistencyMode: "individually-confirmed",
+        snapshotToken: "snapshot",
+      },
+      "submit",
+    ),
+  ).toMatchObject({ kind: "intake.accepted" });
+  expect(hub.hub.quarantine()).toEqual(quarantine);
 });
 
 describe("the transport", () => {
@@ -579,10 +721,8 @@ describe("an inventory", () => {
     30_000 + 450 * 300,
   );
 
-  // Setup writes the 64 maximum-sized rows through durable source reads and
-  // took 10-23 s under 4x CPU contention; submission took 1-9 s and the final
-  // sweep 1 ms, so the fixture rather than a Hub stall accounts for the time.
-  // The 60 s budget covers setup and removal on a loaded runner.
+  // The deadline covers the durable source reads and both removal batches
+  // on a loaded runner.
   test("removes many rows in writes that the recovery log has room for", async () => {
     using scratch = enrollmentScratch();
     const logged: number[] = [];
@@ -598,9 +738,9 @@ describe("an inventory", () => {
     });
     const connector = await enrollConnector(scratch, hub);
     using rows = openRows(hub);
-    // These maximum-sized rows need multiple removal batches. Keep the
-    // fixture small enough to exercise the write cap on a loaded runner.
-    const ids = Array.from({ length: 64 }, (_, id) => `i${id}`);
+    // The existing rows nearly fill the byte budget on their own. Writing
+    // the deletion records as well must push one removal to the next batch.
+    const ids = Array.from({ length: 36 }, (_, id) => `i${id}`);
     // As many labels and links as a read may carry. The log escapes each
     // character of these labels twice.
     await knowIssues(
@@ -645,9 +785,7 @@ describe("an inventory", () => {
       }),
     ).toMatchObject({ kind: "intake.accepted" });
     await until(() => Object.keys(rows.known()).length === 0);
-    expect(
-      logged.filter((bytes) => bytes > 1024 * 1024).length,
-    ).toBeGreaterThan(1);
+    expect(logged.filter((bytes) => bytes > 128 * 1024)).toHaveLength(2);
     const largest = Math.max(...logged);
     expect(largest).toBeGreaterThan(7 * 1024 * 1024);
     expect(largest).toBeLessThan(9 * 1024 * 1024);

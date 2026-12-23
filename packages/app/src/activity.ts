@@ -1,30 +1,36 @@
 // Scope: what stands above Work's list: how busy each host was for a day, and
-// how far each epic is. A part that nothing was reported for is left out.
+// how far each epic is.
 import type {
   HostCapacityEntry,
   PageInfo,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
-import {
-  button,
-  choice,
-  h,
-  link,
-  nameMenu,
-  paint,
-  sourceLink,
-  words,
-} from "./dom.ts";
+import { button, h, link, paint, sourceLink, words } from "./dom.ts";
 import type { EpicIssue } from "./epic-graph.ts";
 import { EpicPicker } from "./epic-picker.ts";
 import {
   busiest,
   type Epic,
+  epicForSelection,
   epicsOf,
   issueLabel,
   type Step,
 } from "./epic-progress.ts";
-import { age, duration, loadKnown, reported } from "./health-model.ts";
+import { DayTips } from "./day-tips.ts";
+import {
+  attemptsOf,
+  breakdownFigure,
+  type DayFigure,
+  machineFacts,
+  machineFigure,
+  outcomeFigure,
+  outcomes,
+  slotFigure,
+  staleFigure,
+  sum,
+  totalFigure,
+} from "./day-words.ts";
+import { reported } from "./health-model.ts";
 import { icon } from "./icons.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { ViewerError } from "./protocol.ts";
@@ -32,6 +38,7 @@ import { recentDays, visibleHosts } from "./query.ts";
 import { priorityMark } from "./record-presentation.ts";
 import { type RepoIcons, repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
+import { utcText } from "./wall-time.ts";
 
 /** Pages of recently closed work one read may take before it counts as partial. */
 const CLOSED_PAGES_MAX = 5;
@@ -41,10 +48,10 @@ const MOVED_MS = 500;
 const MOVED_MAX = 3;
 /** What closed lately is counted from the time of the read. */
 const AGAIN_MS = 3_600_000;
+const DAY_MS = 24 * AGAIN_MS;
 /** More children than this get one bar for each state instead of a mark each. */
 const MARKS_MAX = 60;
 
-const outcomes = ["Completed", "Failed", "Aborted"] as const;
 const steps = [
   "done",
   "in-progress",
@@ -71,81 +78,116 @@ const keyItem = (label: string, value?: number) =>
     value !== undefined && h("b", "", reported(value)),
   );
 
-type Metrics = NonNullable<HostCapacityEntry["metrics24h"]>;
-
-const attemptsOf = (metrics: Metrics) => [
-  metrics.completedAttempts,
-  metrics.failedAttempts,
-  metrics.abortedAttempts,
-];
-const sum = (values: readonly number[]) =>
-  values.reduce((total, value) => total + value, 0);
-
-/** What a host says of its last day, unless it no longer answers. */
-const metricsOf = (host: HostCapacityEntry) =>
-  loadKnown(host) ? (host.metrics24h ?? undefined) : undefined;
-
-function bar(values: readonly number[], peak: number, label: string) {
-  const track = h("div", "act-track");
-  track.setAttribute("role", "img");
-  track.setAttribute("aria-label", label);
-  for (const [index, value] of values.entries()) {
-    const part = mark(
-      values.length > 1 ? (outcomes[index] ?? "") : "utilization",
-    );
-    part.style.width = `${(value * 100) / peak}%`;
-    track.append(part);
-  }
-  return track;
+/** A figure that says what it is, in the popover and to a screen reader. */
+function said<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  { key, text, says }: DayFigure,
+  ...more: (Node | string)[]
+): HTMLElementTagNameMap[K] {
+  const node = h(tag, `act-tip ${className}`.trim(), text, ...more);
+  node.dataset.tip = key;
+  node.dataset.focus = `act-${key}`;
+  node.setAttribute("aria-label", says);
+  if (tag === "button") node.setAttribute("type", "button");
+  return node;
 }
+
+function bar(parts: readonly HTMLElement[]) {
+  return h("div", "act-track", ...parts);
+}
+
+function segment(figure: DayFigure, kind: string, share: number) {
+  const part = said("button", "act-seg", { ...figure, text: "" });
+  part.dataset.kind = kind;
+  part.style.width = `${share}%`;
+  return part;
+}
+
+/** A bar with a single value and its printed number share one control. */
+function singleMeasure(figure: DayFigure, slotUse = 0) {
+  const fill = h("span", "act-seg");
+  fill.dataset.kind = "utilization";
+  fill.style.width = `${slotUse}%`;
+  return said(
+    "button",
+    "act-single",
+    { ...figure, text: "" },
+    h("span", "act-track", slotUse > 0 && fill),
+    h("span", "act-count", figure.text),
+  );
+}
+
+const activityTime = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
 
 function hostRow(
   host: HostCapacityEntry,
-  attempts: boolean,
   peak: number,
   now: number,
 ): HTMLElement {
-  const metrics = metricsOf(host);
-  const name = h("b", "", host.displayName);
-  const seen = age(host.lastSeenAtMs, now);
-  if (!metrics)
+  const metrics = host.metrics24h;
+  const name = said("button", "act-name", machineFigure(host, now));
+  if (!metrics) {
+    const since = now - DAY_MS;
+    const time = h("time", "", activityTime.format(since));
+    time.dateTime = utcText(since);
     return h(
       "div",
       "act-row",
       name,
-      h("span", "act-stale", `Unavailable · last report ${seen}`),
+      said(
+        "button",
+        "act-stale",
+        staleFigure(host, activityTime.format(since)),
+        time,
+      ),
     );
+  }
   const ended = attemptsOf(metrics);
-  const used = Math.round(metrics.slotUtilizationPct);
+  const total = totalFigure(host, metrics);
+  const parts = outcomes.flatMap((outcome, index) => {
+    const count = ended[index] ?? 0;
+    return count
+      ? [
+          segment(
+            outcomeFigure(host, outcome, count),
+            outcome.toLowerCase(),
+            (count * 100) / peak,
+          ),
+        ]
+      : [];
+  });
+  const slotUse = metrics.slotUtilizationPct;
+  const slots = slotFigure(host, slotUse);
   return h(
     "div",
     "act-row",
     name,
-    attempts
-      ? bar(
-          ended,
-          peak,
-          outcomes
-            .map((outcome, index) => `${outcome} ${ended[index]}`)
-            .join(", "),
-        )
-      : bar([metrics.slotUtilizationPct], 100, `Slot utilization ${used}%`),
-    h("strong", "", attempts ? reported(sum(ended)) : `${used}%`),
-    h("span", "", attempts ? ended.map(reported).join(" / ") : seen),
+    h(
+      "div",
+      "act-measure",
+      h("span", "", "Attempts"),
+      ...(parts.length
+        ? [bar(parts), said("button", "act-count", total)]
+        : [singleMeasure(total)]),
+      said("button", "act-breakdown", breakdownFigure(host, metrics)),
+    ),
+    slotUse === null
+      ? said("button", "act-stale", slots)
+      : h(
+          "div",
+          "act-measure",
+          h("span", "", "Slot use"),
+          singleMeasure(slots, slotUse),
+        ),
   );
 }
 
 function hostDetail(host: HostCapacityEntry, now: number): HTMLElement {
-  const metrics = metricsOf(host);
-  const median =
-    metrics && sum(attemptsOf(metrics))
-      ? `${duration(metrics.medianAttemptDurationMs)} median attempt`
-      : "Duration unavailable";
-  return h(
-    "li",
-    "",
-    `${host.displayName} · ${median} · last report ${age(host.lastSeenAtMs, now)}`,
-  );
+  return h("li", "", `${host.displayName} · ${machineFacts(host, now)}`);
 }
 
 type StepCount = readonly [step: Step, count: number];
@@ -200,12 +242,6 @@ function waitItems({ waits, partialWaits }: Epic): HTMLElement[] {
   return items;
 }
 
-function picker(label: string): HTMLSelectElement {
-  const node = h("select");
-  nameMenu(node, label);
-  return node;
-}
-
 /** Which epic it is: where it is kept, its ID, its rank, and its own page. */
 function epicFacts(
   { repoId, key, own, href }: Epic,
@@ -239,10 +275,9 @@ export class Activity {
   readonly #toggle = button("", "act-toggle");
   readonly #toggleText = h("span");
   readonly #panels = h("div", "act-panels");
-  readonly #hosts = h("section");
-  readonly #metric = picker("Machine metric");
+  readonly #hosts = h("section", "act-day");
   readonly #chart = h("div", "act-chart");
-  readonly #chartKey = h("div", "act-key");
+  readonly #tips: DayTips;
   readonly #reports = h("ul");
   readonly #epics = h("section");
   readonly #epic: EpicPicker;
@@ -254,6 +289,10 @@ export class Activity {
   readonly #waits = h("ul");
   #state: LiveState;
   #epicId: string | undefined;
+  #selected: string | undefined;
+  #visible = true;
+  readonly #alwaysOpen: () => boolean;
+  #followSelection = false;
   #closed: readonly ViewerRowUpdate[] = [];
   /** Whether `#closed` is all that closed lately, as of its last read. */
   #whole = false;
@@ -270,24 +309,25 @@ export class Activity {
   #signal: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(viewer: LiveViewer, letters: { readonly on: boolean }) {
+  constructor(
+    viewer: LiveViewer,
+    letters: { readonly on: boolean },
+    alwaysOpen: () => boolean = () => true,
+  ) {
+    this.#alwaysOpen = alwaysOpen;
     this.#viewer = viewer;
     this.#letters = letters;
     this.#epic = new EpicPicker((id) => {
+      this.#followSelection = false;
       this.#epicId = id;
       this.#render();
     });
     this.#state = viewer.state;
-    this.#metric.append(
-      choice("attempts", "Attempts"),
-      choice("slots", "Slot use"),
-    );
     this.#marks.setAttribute("aria-hidden", "true");
     this.#toggle.prepend(icon("chart", 18), this.#toggleText, icon("down", 16));
     this.#hosts.append(
-      h("div", "act-top", h("h2", "", "Last 24 hours"), this.#metric),
+      h("div", "act-top", h("h2", "", "Last 24 hours")),
       this.#chart,
-      this.#chartKey,
       h(
         "details",
         "",
@@ -303,6 +343,12 @@ export class Activity {
       this.#steps,
       h("details", "", this.#waitsTitle, this.#waits),
     );
+    this.#chart.setAttribute("role", "group");
+    this.#chart.setAttribute(
+      "aria-label",
+      "Attempts and slot use of each machine. Use the arrow keys to move between figures.",
+    );
+    this.#tips = new DayTips(this.#hosts, this.#chart);
     this.#panels.append(this.#hosts, this.#epics);
     this.root = h("section", "act", this.#toggle, this.#panels);
     this.root.setAttribute("aria-label", "Activity and epic progress");
@@ -310,7 +356,6 @@ export class Activity {
     this.#toggle.addEventListener("click", () =>
       this.#open(this.#panels.dataset.open !== "true"),
     );
-    this.#metric.addEventListener("change", () => this.#render());
     this.update(viewer.state);
   }
 
@@ -318,6 +363,8 @@ export class Activity {
   #open(open: boolean): void {
     this.#panels.dataset.open = String(open);
     this.#toggle.setAttribute("aria-expanded", String(open));
+    if (open) this.#refresh();
+    else if (!this.#alwaysOpen()) this.#stop();
   }
 
   /** Opens the menu of epics. Without an epic there is none. */
@@ -328,7 +375,12 @@ export class Activity {
     return true;
   }
 
-  update(state: LiveState): void {
+  update(state: LiveState, selected?: string, visible = true): void {
+    this.#visible = visible;
+    if (selected !== this.#selected) {
+      this.#selected = selected;
+      this.#followSelection = selected !== undefined;
+    }
     // What closes while the connection is away leaves no trace in the feed.
     const closes =
       issueLeft(this.#state, state) ||
@@ -336,7 +388,7 @@ export class Activity {
     this.#unread ||= closes;
     this.#due ||= closes || state.now - this.#readAtMs >= AGAIN_MS;
     this.#state = state;
-    if (state.phase !== "live") this.#stop();
+    if (state.phase !== "live" || !this.#shown()) this.#stop();
     this.#refresh();
     this.#render();
   }
@@ -344,6 +396,7 @@ export class Activity {
   /** The browser may wake the same page later, and then it reads again. */
   dispose(): void {
     this.#stop();
+    this.#tips.close();
   }
 
   #stop(): void {
@@ -360,7 +413,15 @@ export class Activity {
     return view !== undefined && view.listed === undefined;
   }
 
+  #shown(): boolean {
+    return (
+      this.#visible &&
+      (this.#alwaysOpen() || this.#panels.dataset.open === "true")
+    );
+  }
+
   #refresh(): void {
+    if (!this.#shown()) return;
     if (!this.#due || this.#signal || this.#pausing || !this.#serves()) return;
     if (this.#state.phase !== "live") return;
     this.#due = false;
@@ -433,6 +494,7 @@ export class Activity {
     const hosts = this.#renderHosts();
     const epics = this.#renderEpics();
     this.#hosts.hidden = !hosts;
+    if (!hosts) this.#tips.close();
     this.#epics.hidden = !epics;
     this.root.hidden = !hosts && !epics;
     const title = !hosts
@@ -445,27 +507,26 @@ export class Activity {
   }
 
   #renderHosts(): boolean {
-    const hosts = this.#serves() ? visibleHosts(this.#state) : [];
-    if (!hosts.some(metricsOf)) return false;
+    if (!this.#serves() || this.#state.authority?.fleetScope !== "all")
+      return false;
+    const hosts = visibleHosts(this.#state);
+    if (!hosts.length) return false;
     const { now } = this.#state;
-    const attempts = this.#metric.value !== "slots";
     const peak = Math.max(
       1,
       ...hosts.map((host) => {
-        const metrics = metricsOf(host);
+        const metrics = host.metrics24h;
         return metrics ? sum(attemptsOf(metrics)) : 0;
       }),
     );
-    paint(
-      this.#chart,
-      hosts.map((host) => hostRow(host, attempts, peak, now)),
+    const rows = hosts.map((host) => hostRow(host, peak, now));
+    this.#tips.rove(
+      rows.flatMap((row) => [
+        ...row.querySelectorAll<HTMLElement>("[data-tip]"),
+      ]),
     );
-    paint(
-      this.#chartKey,
-      attempts
-        ? outcomes.map((outcome) => keyItem(outcome))
-        : [h("span", "", "Average slot utilization · last report")],
-    );
+    paint(this.#chart, rows);
+    this.#tips.refresh();
     paint(
       this.#reports,
       hosts.map((host) => hostDetail(host, now)),
@@ -496,8 +557,18 @@ export class Activity {
       : "Some recently closed work is missing";
   }
 
+  #followEpicSelection(epics: readonly Epic[]): void {
+    if (!this.#followSelection || !this.#selected) return;
+    const row = this.#state.view?.rows.get(this.#selected);
+    const parent = epicForSelection(this.#selected, row, epics);
+    if (!parent) return;
+    this.#epicId = parent.id;
+    this.#followSelection = false;
+  }
+
   #renderEpics(): boolean {
     const epics = this.#counted();
+    this.#followEpicSelection(epics);
     const epic = epics.find(({ id }) => id === this.#epicId) ?? busiest(epics);
     if (!epic) return false;
     this.#epicId = epic.id;

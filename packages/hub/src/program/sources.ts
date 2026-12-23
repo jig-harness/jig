@@ -1,3 +1,4 @@
+import { mergeabilityViews } from "../intake/base-mergeability.ts";
 // Scope: connect the signed intake to the started Hub: the verifier and
 // handlers of the webhooks listener, the governed readers of each source, and
 // the schedule that keeps them current. Everything it writes goes through the
@@ -79,12 +80,13 @@ import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import { createLinearIssueLister } from "../intake/linear-listing.ts";
 import { startDeliveryRepair } from "../intake/delivery-repair.ts";
 import { targetNamespace } from "../intake/targets.ts";
-import type { HubAuth, HubHandlers } from "../server/types.ts";
+import type { HubAuth, HubHandlers, WebhookSource } from "../server/types.ts";
 import {
   type RecoveredHubStorage,
   repoPartition,
   type SourceTarget,
 } from "../storage/index.ts";
+import { pullItem } from "../storage/source-facts.ts";
 import { byListedAuthor } from "./adoptions.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
@@ -129,6 +131,8 @@ export interface SourceIntakeOptions {
   readonly fetch: Fetch;
   readonly onDefect: (defect: IntakeDefect) => void;
   readonly onBudgetExhausted?: (wait: BudgetWait) => void;
+  /** Told of a signed delivery of a kind the Hub does not use. */
+  readonly onWebhookIgnored?: (source: WebhookSource, event: string) => void;
 }
 
 export interface SourceIntake {
@@ -136,6 +140,7 @@ export interface SourceIntake {
   readonly handlers: NonNullable<HubHandlers["webhooks"]>;
   /** A connector reported a source: read soon what that left stale. */
   wake(): void;
+  readonly lookAtMerge: (repo: string, pull: number, again: boolean) => void;
   confirmMissing(scan: EnumeratedScan): void;
   /** What a command needs to read one GitHub issue now. */
   readonly issues?: IssueSource;
@@ -719,7 +724,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
           (repo) => repo.repositoryId === repositoryId,
         );
         return repository
-          ? storage.pullsToRead(
+          ? storage.capturePullsToRead(
               repoPartition(GITHUB_FORGE, repositoryId),
               `${repository.owner}/${repository.name}`,
               nowMs(),
@@ -807,6 +812,13 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     }
   }
 
+  const mergeViews = mergeabilityViews();
+  const mergeRepositories = new Map(
+    github?.repositories.map((repo) => [
+      `${repo.owner}/${repo.name}`.toLowerCase(),
+      repo.repositoryId,
+    ]),
+  );
   let schedule: SourceSchedule | undefined;
   const intake = createWebhookHandlers({
     ...notice,
@@ -814,6 +826,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     forgeId: GITHUB_FORGE,
     ...(linear ? { linear } : {}),
     onLabel: noteLabel,
+    onIgnored: options.onWebhookIgnored,
   });
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),
@@ -862,6 +875,19 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       },
     },
     wake: () => schedule?.wake(),
+    lookAtMerge(repo, pull, again) {
+      const repositoryId = mergeRepositories.get(repo.toLowerCase());
+      if (!repositoryId) return;
+      mergeViews.note(repositoryId, pull, nowMs(), again);
+      if (again) {
+        const partition = repoPartition(GITHUB_FORGE, repositoryId);
+        void refresher
+          .refresh({ partition, target: pullItem(pull) }, undefined, "repair")
+          .catch((error) =>
+            onDefect({ stage: "refresh", partition, cause: faultKind(error) }),
+          );
+      }
+    },
     bindings: createSourceBindingCommands({
       config,
       storage,
@@ -899,6 +925,17 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         ...(lister ? { lister } : {}),
         ...(linearLister ? { linearLister } : {}),
         ...(pulls ? { pulls } : {}),
+        ...(githubReader
+          ? {
+              mergeability: {
+                storage,
+                reader: githubReader,
+                clock,
+                onDefect,
+                views: mergeViews,
+              },
+            }
+          : {}),
         icons: repoIcons?.lister,
         recover,
       });

@@ -226,7 +226,15 @@ proof of a fix stay open.
 Reviewer authors can use the [backlog re-detection contract](../../EXTENDING.md#sticky-backlog-re-detection)
 to report the last confirmed commit per entry.
 When a round answers several summary findings, it posts their outcomes and
-reasons in one PR comment, with a marker for each finding.
+reasons in one PR comment, with a marker for each finding. Drive state also
+records each fix-dependent summary answer's commit head and whether its fix was
+verified against the tree. If posting succeeds before history is saved, a retry
+at the same head can restore the missing entry from the comment's explicit
+verification marker. When a re-emitted finding already has verified
+answers at two distinct heads — or is body-sourced with a verified answer that
+cannot count at its reviewed head — the drive verifies the fix on the current
+tree and parks the finding with that history instead of posting a third
+identical answer; if verification fails, the finding stays actionable.
 
 A reviewer that submits the forge's own pull-request reviews instead
 (`review.reviewer_evidence: review_object`) is read from two other
@@ -670,7 +678,7 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
 
 Codex runs a plugin skill the prompt names, so the prompt names it before the same invocation. When `/jig:do-item`, `/jig:drive-pr` or the dispatcher arms the drive, each vendor's prompt goes on, after the invocation, to state the pass role: one round of the drive already running on this pull request, not a request to arm or watch one, and what finishing the round takes (commit, merge the base when told, push, reply or park). The invocation alone is the words an arm uses too, and an agent that settles its role from the opening words would arm or stand down instead of working the round. A command typed by hand without it still drives, since `$DRIVE_PR_TARGET` decides. The command above is what a hand-typed start looks like: `drive.ts` adds no bypass to it, and only `arm-drive.ts`, which `/jig:do-item` and `/jig:drive-pr` call, reads `drive.codex_bypass` into the pass command. A round pushes, calls the forge and writes the working tree's git directory, which Codex's sandbox refuses, and nobody is there to approve, so a host opts in once it has checked what its account can reach: with `drive.codex_bypass: true` in its [user file](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass), an arm writes `--dangerously-bypass-approvals-and-sandbox` after `exec`, and the pass runs without a sandbox and without approvals. Without it Codex's own configuration decides and the driver log says `inherited`. The `review-arbiter` agent stays Claude Code's: a Codex pass uses the substitute in the [Codex notes](../../README.md#codex-notes). The turn-budget hook reports the Codex response count for information. Codex runs it only once it is approved in that Codex home, or when the pass carries `--dangerously-bypass-hook-trust`, which a host that vets its hooks sets with `drive.codex_pass_args` (see the pass arguments below, and the [Codex notes](../../README.md#codex-notes)). A Codex pass has no turn cap of its own, and the pass deadline (`DRIVE_PR_PASS_TIMEOUT`, `--pass-timeout`, 90 minutes by default) is what ends one that runs on; with the deadline switched off (`0`) nothing does, so keep it on for a Codex drive.
 
-**The pass model.** Each round's agent runs on `sonnet`, Claude Code's alias for the latest Sonnet, unless `drive.pass_model` in the [configuration](../../CONFIGURATION.md#drive) names another model, an alias, or a complexity tier (`simple`, `standard`, `complex`; `execution` and `strategic` read as `standard` and `complex`), which resolves through the same tier-to-model table as do-item's implementer (`routing.models`). `--pass-model <model>` overrides both for one run, and replaces a `--model` the pass command carries; without it, a `--model` in the pass command is kept. The driver log's `pass model:` line and `drives.ts` name the model. A Codex pass runs on its own `-m`, else the standard tier of `routing.models.codex` (by default `terra`, written after `exec` as `gpt-6.1-terra`); `drive.pass_model` remains Claude Code's. An OpenCode pass keeps its own `-m` or `--model`. The dispatcher puts the provider account's default there when one is configured. Without an explicit command-line model, OpenCode uses the standard-tier routing cell that matches the account's pinned provider, checking the stage before the all-stages table. `--pass-model` overrides a registered harness's model, with Codex tiers resolved through `routing.models.codex`. A drive the dispatcher starts runs as the `rearm` stage: each of those tiers resolves through the `rearm` row of `routing.stages` first, and with no `drive.pass_model` a Claude Code pass runs on that row's `claude-code.standard` model where it names one. Any other pass command chooses its own model.
+**The pass model.** For Claude Code, `--pass-model <model>` overrides the choice for one drive. Otherwise the pass command's own `--model` wins and keeps its spelling. When the command leaves the choice open, the driver uses `drive.pass_model`, the rearm stage's standard cell where configured, or the `sonnet` alias. A complexity tier resolves through the same tier-to-model table as do-item's implementer (`routing.models`). A compatible subscription Claude Code client receives the catalog model ID for Jig's own defaults, while an alias-only launcher keeps the alias. A model ID pinned in the command passes as written, and a provider account's pin or custom endpoint keeps its spelling. The driver log's `pass model:` line and `drives.ts` name the model argument. A Codex pass runs on its own `-m`, else the standard tier of `routing.models.codex` (by default `terra`, written after `exec` as `gpt-6.1-terra`); `drive.pass_model` remains Claude Code's. An OpenCode pass keeps its own `-m` or `--model`. The dispatcher puts the provider account's default there when one is configured. Without an explicit command-line model, OpenCode uses the standard-tier routing cell that matches the account's pinned provider, checking the stage before the all-stages table. `--pass-model` overrides a registered harness's model, with Codex tiers resolved through `routing.models.codex`. A drive the dispatcher starts runs as the `rearm` stage: each of those tiers resolves through the `rearm` row of `routing.stages` first, and with no `drive.pass_model` a Claude Code pass runs on that row's `claude-code.standard` model where it names one. Any other pass command chooses its own model.
 
 When the status probe stops a drive, its state and reason are recorded in the driver log, handoff, and ledger.
 
@@ -755,7 +763,8 @@ tree, and attaches nothing.
 clone's primary checkout, the tree that already holds the PR, else a new one
 created with git's `worktree add --detach` under the first root
 `gc.worktree_roots` names, once the drive's remote is confirmed as the PR's
-repository.
+repository. Creation refuses a destination at or beneath a root in
+`gc.inactive_worktree_roots`.
 A tree it creates is recorded as the PR's at once, so an attach there that
 fails or is interrupted is retried in the same tree. Resource collection's
 `worktrees` kind reads a detached tree's record to find its PR, and reports
@@ -823,11 +832,12 @@ recorded: the refusal that stops the round now. When every stalled pass's
 its closing report name that state and its reason, and the report's cause
 follows from it (`environment` for `CI_HOLD_WAIT`) instead of `unknown`; the
 drive's ledger names them too. If every pass waited for the hold, the
-local branch has commits ahead of the pull request head, and a required
-check has already failed on that head, the stop names the
-CI hold deadlock. The dispatcher directs you to re-arm on a build with the
-fix or push the local commits. A wait on checks that are merely queued or
-running stays an ordinary stall, so a re-drive finishes it once they
+local branch has commits ahead of the pull request head, every required
+check has completed and at least one required check has failed on that head,
+the stop names the CI hold deadlock. The dispatcher directs you to re-arm on
+a build with the fix or push the local commits. An optional failure or a wait
+while any required check is still queued, running or not yet completed stays
+an ordinary stall, so a re-drive finishes it once the required checks
 complete. When they did not all end on one state, the stop
 names the last reasons they recorded instead and counts each pass that recorded none, and the
 ledger, the closing report and the dispatcher's account of the stall (which the
@@ -1232,6 +1242,54 @@ findings open; a pull request that conflicts with its base still stops
 [`PR_CONFLICTING`](../../protocol/drive-exits.md) first, so the conflict is
 repaired while the decision waits. The class is kept whatever `autonomy.park_classes` lists;
 `drive.churn_rounds: 0` turns the brake off.
+
+### Change growth and the size-budget recheck
+
+A review loop can grow a change far past the issue it answers: each round
+adds a little mechanism, a fix or its test, and no round looks wrong. The
+gate measures the change's **growth** each counting round: the authored
+changed lines and files at the round's head, by the size budget's counting
+rule, against the head at which the pull request became ready for review.
+Test lines are reported apart from other lines — a repair that adds its test
+is the wanted behaviour, and a change that only adds tests is no growth to
+step back from. A merge of the base leaves the net difference unchanged,
+and a conflict-repair round adds no growth. When a reviewer also reviews
+drafts, its first reviewed head is early work in progress and is not the
+baseline; the ready-for-review head is.
+
+The gate report carries the growth figures and an advisory signal,
+`growthEscalationDue`, like `structuralEscalationDue`: it raises when grown
+non-test lines cross the declared ratio and floor after the declared
+rounds, and it changes no drive state and no exit code. The pass then steps
+back before patching, as
+[the growth advisory](references/round-triage.md#the-growth-advisory)
+describes. A growth park on its own is not a third structural-churn brake
+kind in this release: the **growth replay**
+(`harness:skills/drive-pr/growth-replay.ts`) prints the distribution of
+growth over a window of merged pull requests with its cohort window, cap
+status, denominators and coverage, how it relates to rounds spent and to
+post-merge repair, with the thresholds declared first; whether growth becomes
+a brake kind is decided on that result and marked future until then.
+
+`pull_requests.size_budget` is rechecked each counting round and at the
+convergence boundary, not only when the pull request is planned. Where a
+budget is set and the head has crossed it since the pull request opened,
+the report carries `sizeBudget` and the pass must bring the change back
+under the budget by removing or deferring, or park for a person with
+`drive-state park-budget` under the `scope` class (falling back to
+`human-decision` when a custom `autonomy.park_classes` omits `scope`) with
+the framed choice the structural-churn park already offers (ship and defer
+the rest, constrain the scope, or continue). The resulting park blocks even
+live findings until answered, and the answer's receipt persists what was
+authorized so `defer` can converge up to the answered size, `continue` runs that head and
+re-arms on a later head, and `narrow` or a free-form answer (`other`) carries
+to a pass on the answered head while withholding convergence until the change
+is back under budget (or authorized otherwise). An over-budget head with
+missing opening evidence (`unresolved`) is recoverable through the same
+`park-budget` authorization. An unreadable base-branch policy leaves the
+budget unmeasured without withholding convergence, and without a budget a
+drive behaves as before. The settings are `drive.growth_rounds`, `drive.growth_ratio` and
+`drive.growth_floor_lines` ([configuration reference](../../CONFIGURATION.md)).
 
 ### Recovering a stranded CI hold
 

@@ -2,14 +2,18 @@
 // secrets and a `sources` configuration, a registry on the fake GitHub that
 // binds one repository and one team to it, and a loopback server that answers
 // for both source APIs.
-import { object } from "../../packages/hub/src/server/wire.ts";
 import { Database } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { administrationSocket } from "../../packages/hub/src/program/administration-channel.ts";
+import { unmanagedRecordText } from "../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { isRefusal } from "../../packages/hub/src/core/source-bindings/refusals.ts";
 import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
-import type { SourceSubject } from "../../packages/hub/src/core/source-bindings/subjects.ts";
+import {
+  registryPath,
+  type SourceSubject,
+} from "../../packages/hub/src/core/source-bindings/subjects.ts";
+import { administrationSocket } from "../../packages/hub/src/program/administration-channel.ts";
+import { object } from "../../packages/hub/src/server/wire.ts";
 import {
   repoPartition,
   trackerPartition,
@@ -22,6 +26,8 @@ import {
 } from "./hub-intake-fixture.ts";
 import { issueData, linearIssue, pullData } from "./hub-read-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
+import { sendRequest } from "./hub-server-wire.ts";
+import { frame } from "./hub-viewer-requests.ts";
 import {
   attested,
   githubRegistry,
@@ -30,6 +36,17 @@ import {
 } from "./source-bindings/github-registry.ts";
 
 export const PRELOAD = join(import.meta.dirname, "hub-sources-preload.ts");
+
+export function webhookHealth(feed: string, token: string) {
+  return sendRequest(new URL(feed), {
+    path: "/feed/snapshot",
+    headers: [
+      ["Authorization", `Bearer ${token}`],
+      ["X-Jig-Webhook-Refusals", "1"],
+    ],
+    body: JSON.stringify(frame("viewer.snapshot", { views: ["health"] })),
+  });
+}
 
 const OWNER = { databaseId: Number(LOCATION.ownerId) };
 const REPO_ID = 1001;
@@ -197,18 +214,59 @@ const repositoryAnswer = (fields: object) => ({
   },
 });
 
+function requestedPulls(
+  query: string,
+  aliases: RegExp,
+  pull: (number: number) => object | undefined,
+) {
+  return [...query.matchAll(aliases)].map(([, alias, number]) => {
+    const data = object(object(pull(Number(number)))?.data);
+    return [String(alias), object(data?.repository)?.pullRequest] as const;
+  });
+}
+
 function batchAnswer(
   query: string,
   pull: (number: number) => object | undefined,
 ) {
-  const aliases = [
-    ...query.matchAll(/(pull\d+): pullRequest\(number: (\d+)\)/g),
-  ];
-  const fields = aliases.map(([, alias, number]) => {
-    const data = object(object(pull(Number(number)))?.data);
-    return [String(alias), object(data?.repository)?.pullRequest];
-  });
+  const fields = requestedPulls(
+    query,
+    /(pull\d+): pullRequest\(number: (\d+)\)/g,
+    pull,
+  );
   return repositoryAnswer(Object.fromEntries(fields));
+}
+
+function mergeabilityAnswer(
+  query: string,
+  pull: (number: number) => object | undefined,
+) {
+  const pulls = requestedPulls(
+    query,
+    /(p\d+): pullRequest\(number: (\d+)\)/g,
+    pull,
+  );
+  const fields = pulls.map(([alias, answer]) => {
+    const found = object(answer);
+    if (!found) return [alias, null];
+    const base = object(object(found.baseRef)?.target)?.oid ?? found.baseRefOid;
+    return [
+      alias,
+      {
+        number: found.number,
+        state: found.state,
+        headRefOid: found.headRefOid,
+        baseRefName: found.baseRefName,
+        baseRefOid: found.baseRefOid,
+        mergeable:
+          found.mergeable === undefined ? "MERGEABLE" : found.mergeable,
+        mergeStateStatus: found.mergeStateStatus,
+        baseRef: { target: { oid: base } },
+      },
+    ];
+  });
+  const { repository } = repositoryAnswer(Object.fromEntries(fields)).data;
+  return { data: { r0: repository } };
 }
 
 interface SourceState {
@@ -327,7 +385,12 @@ async function bind(
   instanceId: string,
   readme = "Source bindings.\n",
 ) {
-  seed(registry.repository, [{ "README.md": readme }]);
+  seed(registry.repository, [
+    {
+      "README.md": readme,
+      [await registryPath(REPOSITORY)]: unmanagedRecordText(),
+    },
+  ]);
   const bindings = ownerOf(registry);
   for (const subject of [REPOSITORY, TEAM_ISSUES]) {
     const bound = await bindings.activate(subject, {
@@ -373,11 +436,15 @@ export async function openSources(
     query: string,
     variables: Parameters<(typeof ANSWERS)[string]>[1],
   ) {
-    return operation === "JigPullBatch"
-      ? batchAnswer(query, (number) =>
-          answers.JigPullReadiness?.(state, { number }),
-        )
-      : (answers[operation]?.(state, variables) ?? { data: null });
+    if (operation === "JigPullBatch")
+      return batchAnswer(query, (number) =>
+        answers.JigPullReadiness?.(state, { number }),
+      );
+    if (operation === "JigBaseMergeability")
+      return mergeabilityAnswer(query, (number) =>
+        (answers.JigPullReadiness ?? answers.JigPull)?.(state, { number }),
+      );
+    return answers[operation]?.(state, variables) ?? { data: null };
   }
 
   async function answer(request: Request): Promise<Response> {

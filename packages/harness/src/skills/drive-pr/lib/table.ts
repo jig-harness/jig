@@ -8,7 +8,7 @@ export const DRIVE_PR: Scripts = {
     (await import("../announce-merge-ready.ts")).main,
   "answer-summary-finding": async () =>
     (await import("../answer-summary-finding.ts")).main,
-  "arm-drive": async () => (await import("../arm-drive.ts")).main,
+  "arm-drive": async () => (await import("../arm-drive.ts")).runArmDrive,
   "assert-post-allowed": async () =>
     (await import("../assert-post-allowed.ts")).main,
   "attach-pr": async () => (await import("../attach-pr.ts")).main,
@@ -41,6 +41,8 @@ export const DRIVE_PR: Scripts = {
   "fleet-health": async () => (await import("../fleet-health.ts")).main,
   "foreground-wait": async () => (await import("../foreground-wait.ts")).main,
   "fractal-metrics": async () => (await import("../fractal-metrics.ts")).main,
+  "growth-replay": async () =>
+    (await import("../growth-replay.ts")).executeGrowthReplay,
   "guarded-push": async () => (await import("../guarded-push.ts")).main,
   "loop-metrics": async () =>
     (await import("../loop-metrics.ts")).executeLoopMetrics,

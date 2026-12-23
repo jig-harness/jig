@@ -7,8 +7,9 @@
  * and output tokens) gives the tokens the pass reported, marked as an
  * estimate; else unknown, which the account's day counts at the pass's
  * reservation. Where only some requests reported a cost, those costs stand and
- * the price covers the other requests' tokens alone; with no price, the cost is
- * unknown and the day counts what was reported beside the reservation. A
+ * the price covers the other requests' tokens alone; with no price, or when
+ * some step or event could not be read so unpriced tokens are `null`, the cost
+ * is unknown and the day counts what was reported beside the reservation. A
  * flat-rate plan's pass is not priced per token: its row says so in its unit.
  * A pass more than one model ran is priced model by model, and is unknown
  * when any of them has no price.
@@ -18,7 +19,10 @@
  * identity, the operation the stage that ran, the cost in micro-dollars.
  */
 import { credentialKey } from "../../../../../plugin/shared/outbound/budget.ts";
-import { recordCall } from "../../../../../plugin/shared/outbound/ledger.ts";
+import {
+  reconcileCall,
+  recordCall,
+} from "../../../../../plugin/shared/outbound/ledger.ts";
 import {
   MICROS_PER_DOLLAR,
   pricedMicros,
@@ -32,12 +36,18 @@ export interface PassUsage {
   model: string | null;
   /** The cost of the whole usage the program or the provider reported, US dollars; `null` when none was. */
   costUsd: number | null;
-  /** The cost some requests reported, US dollars, and the tokens of those that reported none. */
-  partlyReported?: {
-    costUsd: number;
-    unpricedInputTokens: number;
-    unpricedOutputTokens: number;
-  };
+  /** The cost some requests reported, US dollars, and the tokens of those that reported none (`null` when some step or event could not be read, so the pass cannot be priced from tokens). */
+  partlyReported?:
+    | {
+        costUsd: number;
+        unpricedInputTokens: number;
+        unpricedOutputTokens: number;
+      }
+    | {
+        costUsd: number;
+        unpricedInputTokens: null;
+        unpricedOutputTokens: null;
+      };
   /** The same tokens by kind, where the harness separates them: the uncached input, the cache-written and cache-read input, and the output. */
   tokens?: {
     input: number;
@@ -93,6 +103,7 @@ export function passCost(
       source: "reported",
       estimated: false,
     };
+  if (hasIncompletePartlyReported(usage)) return unknownCost(usage);
   const priced =
     usage.byModel === undefined
       ? singleModelMicros(usage, models)
@@ -100,6 +111,14 @@ export function passCost(
   return priced === null
     ? unknownCost(usage)
     : { costMicros: priced, source: "priced", estimated: true };
+}
+
+function hasIncompletePartlyReported(usage: PassUsage): boolean {
+  const part = usage.partlyReported;
+  return (
+    part !== undefined &&
+    (part.unpricedInputTokens === null || part.unpricedOutputTokens === null)
+  );
 }
 
 function singleModelMicros(
@@ -139,7 +158,7 @@ function unknownCost(usage: PassUsage): PassCost {
     estimated: false,
   };
   const part = usage.partlyReported;
-  return part === undefined
+  return part === undefined || !Number.isFinite(part.costUsd)
     ? unknown
     : { ...unknown, reportedMicros: reportedMicrosOf(part.costUsd) };
 }
@@ -148,9 +167,16 @@ function reportedMicrosOf(costUsd: number): number {
   return Math.max(0, Math.round(costUsd * MICROS_PER_DOLLAR));
 }
 
-/** What `price` gives the tokens no cost was reported for, added to the costs that were; `null` when the price does not read. */
+/** What `price` gives the tokens no cost was reported for, added to the costs that were; `null` when the price does not read or unpriced tokens are unknown. */
 function estimateMicros(usage: PassUsage, price: TokenPrice): number | null {
   const part = usage.partlyReported;
+  if (
+    part !== undefined &&
+    (part.unpricedInputTokens === null ||
+      part.unpricedOutputTokens === null ||
+      !Number.isFinite(part.costUsd))
+  )
+    return null;
   const priced = pricedMicros(
     {
       input: part?.unpricedInputTokens ?? usage.inputTokens,
@@ -160,7 +186,7 @@ function estimateMicros(usage: PassUsage, price: TokenPrice): number | null {
   );
   return priced === null
     ? null
-    : priced + Math.round((part?.costUsd ?? 0) * MICROS_PER_DOLLAR);
+    : priced + (part === undefined ? 0 : reportedMicrosOf(part.costUsd));
 }
 
 /** The ledger's operation for a launch's action: the stage that ran. */
@@ -214,5 +240,39 @@ export function recordPassLedger(entry: PassLedgerEntry): boolean {
     at: entry.at,
     ...(entry.path === undefined ? {} : { path: entry.path }),
     ...(entry.launch === undefined ? {} : { once: `pass:${entry.launch}` }),
+  });
+}
+
+/** What a pass's reconciled ledger correction is written from. */
+export interface PassLedgerReconciliation
+  extends Omit<PassLedgerEntry, "launch"> {
+  /** The launch being corrected. */
+  launch: string;
+  /** Any known cost already recorded when the pass first closed as unknown, micro-dollars. */
+  priorCostMicros?: number;
+}
+
+/** Correct an unknown pass's hourly ledger row once its cost is known, or write it whole if the first write never landed. Idempotent per launch. */
+export function reconcilePassLedger(entry: PassLedgerReconciliation): boolean {
+  const system = providerSystem(entry.provider);
+  return reconcileCall({
+    system,
+    credential: credentialKey(system, entry.identity),
+    operation: stageOperation(entry.action),
+    ...(entry.caller === undefined ? {} : { caller: entry.caller }),
+    repository: entry.repository,
+    requests: 1,
+    cost: entry.cost.costMicros ?? entry.cost.reportedMicros ?? null,
+    unknownCost: entry.cost.costMicros === null,
+    unit: passUnit(entry.cost),
+    estimated: entry.cost.estimated,
+    durationMs: entry.durationMs,
+    at: entry.at,
+    ...(entry.path === undefined ? {} : { path: entry.path }),
+    initialOnce: `pass:${entry.launch}`,
+    reconcileOnce: `pass-reconcile:${entry.launch}`,
+    ...(entry.priorCostMicros === undefined
+      ? {}
+      : { priorCost: entry.priorCostMicros }),
   });
 }

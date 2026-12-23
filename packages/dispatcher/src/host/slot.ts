@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
 import { randomId } from "@jig/protocol/hub-client";
 import { readPrivate, removePrivate, writePrivate } from "../private-file.ts";
+import type { AccountRefusal } from "./account-waits.ts";
 import type { Claim, Grant, ReleaseReason } from "./hub.ts";
 import type { ClaimRecord } from "./linear-claim.ts";
 import type { ProcessName } from "./process.ts";
@@ -17,6 +18,16 @@ export type Offer = WorkOfferedEvent["payload"];
 export interface Refused {
   readonly code: string;
   readonly reason: string;
+  /** The runner whose account refused it, so the next process can learn it
+   * too. */
+  readonly runner?: string;
+  /** When that runner may work again: the harness's time, or the default
+   * counted from the refusal. */
+  readonly retryAtMs?: number;
+  readonly account?: AccountRefusal;
+  /** That runner's sign-in at the refusal. Another one may be another account,
+   * of which the refusal says nothing. */
+  readonly stamp?: string;
 }
 
 export type Held =
@@ -40,7 +51,7 @@ export type Held =
       /** The claim, kept until a worker is known to have started: the launch
        * ledger says whether one did. A refusal brings it back. */
       readonly claim?: ClaimRecord;
-      /** A pickup's budget refusal or a claimed issue's refusal, kept so the
+      /** An account-limit or claimed issue refusal, kept so the
        * next host can take back any claim and tell the Hub. */
       readonly refused?: Refused;
     }

@@ -886,6 +886,8 @@ describe("PushStore cap, viewer isolation, and lock-screen payload privacy", () 
           parentId: null,
           closedAtMs: 1_000,
           assignee: null,
+          assigneeId: null,
+          assignees: [],
           author: "alice",
           prNumber: 42,
           isDraft: false,

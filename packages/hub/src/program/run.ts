@@ -1,3 +1,4 @@
+import { enableLoopStalls, observeLoopPass } from "../adapters/loop-stalls.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createJsonLinesWriter } from "../adapters/json-lines-writer.ts";
@@ -5,7 +6,6 @@ import { createSystemClock } from "../adapters/system-clock.ts";
 import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
 import { createHubIdentity } from "../identity/index.ts";
 import type { IntakeDefect } from "../intake/index.ts";
-import type { LogInput } from "../core/log-record.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { hostFeed } from "../offers/feed.ts";
 import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
@@ -20,7 +20,12 @@ import { connectConnectors } from "./connectors.ts";
 import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
-import { githubParkingFor, takeTurns } from "./issue-offers.ts";
+import {
+  githubCloseLabelsFor,
+  githubParkingFor,
+  type IssueSource,
+  takeTurns,
+} from "./issue-offers.ts";
 import { providerRefusalFor } from "./provider-policy.ts";
 import { startAdoptions } from "./adoptions.ts";
 import { startFollowups } from "./followups.ts";
@@ -36,11 +41,18 @@ import { armShutdownDeadline, listenerDrainMs } from "./shutdown.ts";
 import { connectPriorities } from "./priorities-command.ts";
 import { createTakeOver } from "./take-over.ts";
 import { connectSources } from "./sources.ts";
+import {
+  familyOf,
+  faultFields,
+  SOURCE_LOG_EVENTS,
+  sourceDefect,
+} from "./source-log.ts";
 import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
 import { answerActions } from "../viewer/answer-actions.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
 import { deliveredUsageHandler } from "../viewer/delivered-usage.ts";
+import { healthStallHandler } from "../viewer/health-stall.ts";
 import { healthTotalsHandler } from "../viewer/health-totals.ts";
 import { healthUseHandler } from "../viewer/health-use.ts";
 import { prioritiesStatusHandler } from "../viewer/priorities-status.ts";
@@ -50,12 +62,23 @@ import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 import type { PushDeliveryHandle } from "../push/delivery.ts";
 import {
+  createWebhookLedger,
+  WEBHOOK_LOG_EVENTS,
+  withWebhookRefusals,
+} from "./webhook-ledger.ts";
+import {
   openOptionalPushStore,
   optionalPushHandlers,
   pushCleanupHooks,
   pushRuntimeConfig,
   startOptionalPushDelivery,
 } from "../push/runtime.ts";
+
+function viewerPickupLabels(source: IssueSource | undefined): string[] {
+  return [source?.pickupLabel, source?.linear?.pickupLabel].filter(
+    (label) => label !== undefined,
+  );
+}
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -122,35 +145,6 @@ function termination(
   };
 }
 
-const FAMILY: Readonly<Record<string, string>> = {
-  repo: "repository",
-  tracker: "tracker",
-};
-
-/** The leading codes of a cause, never the prose behind them. */
-function faultFields(cause: string) {
-  const [fault = "", detail = ""] = cause.split(/[\s:]+/);
-  return { fault, ...(detail === "" ? {} : { detail }) };
-}
-
-/** The kind of a partition, which says nothing about the repository itself. */
-const familyOf = (partition: string) =>
-  FAMILY[partition.split(":")[0] ?? ""] ?? "work";
-
-/** What the log may keep of an intake fault: its step, the kind of partition
- * and the leading codes of its cause. */
-function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
-  return {
-    level: "error",
-    event: "hub.source",
-    fields: {
-      stage,
-      family: familyOf(partition),
-      ...faultFields(cause),
-    },
-  };
-}
-
 /** Say whether GitHub is asked to send the deliveries this Hub missed again. */
 function logDeliveryRepair(logger: BoundedLogger, { sources }: Config) {
   if (sources?.github)
@@ -166,11 +160,14 @@ async function serve(
   clock: ReturnType<typeof createSystemClock>,
   logger: BoundedLogger,
   armDeadline: () => void,
+  loopStalls: ReturnType<typeof enableLoopStalls>,
 ) {
   const { storage, server, expectedManifestDigest, expectedPackageDigest } =
     config;
-  requireProvisioned(storage);
-  const packageDigest = checked("package-incompatible", measurePackage);
+  observeLoopPass("startup.verify", () => requireProvisioned(storage));
+  const packageDigest = observeLoopPass("startup.package", () =>
+    checked("package-incompatible", measurePackage),
+  );
   // Refuse a wrong package before the anchor's fence moves for this start.
   if (packageDigest !== expectedPackageDigest)
     throw new Refusal("package-incompatible");
@@ -180,20 +177,19 @@ async function serve(
   );
   // Refuse before the anchor's fence moves, which would stop a running hub.
   await using reserved = await reserveListeners(server.listeners);
-  await using anchor = await connectRecovery(
-    config.recovery,
-    storage,
-    clock,
-    logger,
-    "reconcile",
-    { hubDigest },
+  await using anchor = await observeLoopPass("startup.recovery", () =>
+    connectRecovery(config.recovery, storage, clock, logger, "reconcile", {
+      hubDigest,
+    }),
   );
   const { authority } = anchor;
-  const settled = await authority.settleHubStart(hubDigest);
-  if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
-  // A stop between a revocation and its last partition left work to finish.
-  const resumed = await authority.resumeGrants();
-  if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
+  await observeLoopPass("startup.admission", async () => {
+    const settled = await authority.settleHubStart(hubDigest);
+    if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
+    // A stop between a revocation and its last partition left work to finish.
+    const resumed = await authority.resumeGrants();
+    if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
+  });
   const { sources, sourceSecrets } = config;
   const repositories = mergeRepositories(sources);
   const { repositoryOf } = createRecoveredWorkProjection({
@@ -202,6 +198,10 @@ async function serve(
     now: clock.wallMs,
   });
   const onDefect = (defect: IntakeDefect) => logger.log(sourceDefect(defect));
+  const webhooks = createWebhookLedger({
+    nowMs: clock.wallMs,
+    log: (input) => logger.log(input),
+  });
   const intake =
     sources && sourceSecrets
       ? connectSources({
@@ -212,6 +212,7 @@ async function serve(
           clock,
           fetch: (url, init) => fetch(url, init),
           onDefect,
+          onWebhookIgnored: webhooks.ignored,
           onBudgetExhausted: ({ source, retryAtMs }) =>
             logger.log({
               level: "warn",
@@ -261,6 +262,7 @@ async function serve(
     ...(intake?.forge ? { forge: intake.forge } : {}),
     followupThreads,
     githubParking: githubParkingFor(issueSource),
+    githubCloseLabels: githubCloseLabelsFor(issueSource),
     random: randomBytes,
     dashboardApprovalHosts: config.dashboardApprovalHosts,
     agentQuestions: config.agentQuestions,
@@ -268,7 +270,7 @@ async function serve(
     githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
     providerRefusal: providerRefusalFor(issueSource),
-    merge: { repositories },
+    merge: { repositories, ...(intake ? { looked: intake.lookAtMerge } : {}) },
     ...pushCleanupHooks(pushStore, getPushDelivery),
   };
   const identity = await createHubIdentity(identityOptions);
@@ -281,16 +283,22 @@ async function serve(
   };
   const inTurn = takeTurns();
   const priorities = connectPriorities(authority, clock, issueSource);
+  const pickupLabels = viewerPickupLabels(issueSource);
   const feed = feedReads({
     ...views,
+    pickupLabels,
     budgetHealth,
-    sourceHealth,
+    sourceHealth: withWebhookRefusals(sourceHealth, repositories, webhooks),
     repoIcons,
   });
   const viewReads = {
-    ...workReadHandlers(views),
+    ...workReadHandlers({
+      ...views,
+      pickupLabels,
+    }),
     ...rolloutStatusHandler({ ...views, rollout }),
     ...healthTotalsHandler(views),
+    ...healthStallHandler({ ...views, worst: loopStalls.worst }),
     ...deliveredUsageHandler(views),
     ...healthUseHandler(views),
     ...workRoundsHandler(views),
@@ -324,19 +332,13 @@ async function serve(
     }),
   };
   using stop = termination(config.shutdownMs, clock, armDeadline);
-  let webhookRefusals = 0;
   const result = await startHub({
     ...server,
     relay,
     reservations: reserved.servers,
     signingKey: config.signingKey,
     now: clock.wallMs,
-    onWebhookRefusal: (code, status) =>
-      logger.log({
-        level: "warn",
-        event: "hub.webhook.refused",
-        fields: { code, status, count: ++webhookRefusals },
-      }),
+    onWebhookRefusal: webhooks.refused,
     onDefect: ({ phase, listener, traceId }) =>
       logger.log({
         level: "error",
@@ -482,24 +484,31 @@ async function serve(
         },
       }),
   });
-  pushDelivery = startOptionalPushDelivery({
-    instanceId: storage.instance.instanceId,
-    dashboardOrigin: server.dashboardOrigin,
-    recoveryEpoch: anchor.recovery.recoveryEpoch,
-    storage: authority,
-    repositories,
-    sources,
-    clock,
-    config: pushConfig,
-    store: pushStore,
-    onDefect: () =>
-      logger.log({
-        level: "error",
-        event: "hub.defect",
-        fields: { phase: "push" },
-      }),
-  });
-  await using _push = pushDelivery;
+  pushDelivery = observeLoopPass("startup.push", () =>
+    startOptionalPushDelivery({
+      instanceId: storage.instance.instanceId,
+      dashboardOrigin: server.dashboardOrigin,
+      recoveryEpoch: anchor.recovery.recoveryEpoch,
+      storage: authority,
+      repositories,
+      sources,
+      clock,
+      config: pushConfig,
+      store: pushStore,
+      onDefect: () =>
+        logger.log({
+          level: "error",
+          event: "hub.defect",
+          fields: { phase: "push" },
+        }),
+    }),
+  );
+  const delivery = pushDelivery;
+  // Push disposes before the listeners; give it half of their drain share so
+  // a slow send cannot spend the budget the listeners and stores still need.
+  await using _push = delivery && {
+    [Symbol.asyncDispose]: () => delivery.stop(Math.floor(stop.drainMs() / 2)),
+  };
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
@@ -545,11 +554,13 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         "hub.delivery-repair": { state: { codes: ["on", "off"] } },
         "hub.stopped": {},
-        "hub.webhook.refused": {
-          code: "identifier",
-          status: "finite",
-          count: "finite",
+        "hub.loop-stall": {
+          name: "identifier",
+          milliseconds: "finite",
+          rows: "finite",
+          bytes: "finite",
         },
+        ...WEBHOOK_LOG_EVENTS,
         "hub.defect": {
           phase: {
             codes: [
@@ -574,14 +585,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           attempt: "finite",
           try: { codes: ["given-back", "spent"] },
         },
-        "hub.source": {
-          stage: {
-            codes: ["delivery", "drain", "read", "refresh", "repair", "scope"],
-          },
-          family: { labels: ["repository", "tracker", "work"] },
-          fault: "identifier",
-          detail: "identifier",
-        },
+        ...SOURCE_LOG_EVENTS,
         "hub.source-budget-exhausted": {
           source: "identifier",
           retryAtMs: "finite",
@@ -599,7 +603,15 @@ export async function run(command: "start" | "provision", args: string[]) {
     });
     using shutdownDeadline = createShutdownDeadline(config.shutdownMs);
     await using _flush = { [Symbol.asyncDispose]: () => logger.idle() };
-    await serve(config, clock, logger, shutdownDeadline.arm);
+    using loopStalls = enableLoopStalls({
+      emit: (fields) =>
+        logger.log({
+          level: "warn",
+          event: "hub.loop-stall",
+          fields: { ...fields },
+        }),
+    });
+    await serve(config, clock, logger, shutdownDeadline.arm, loopStalls);
     logger.log({ level: "info", event: "hub.stopped" });
   } catch (error) {
     console.error(diagnostic(error));

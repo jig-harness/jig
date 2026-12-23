@@ -3,6 +3,11 @@
 // attempt only says how it ended.
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { type SQL, sql } from "drizzle-orm/sql";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
+import type { Queries } from "../../packages/hub/src/storage/connection.ts";
+import { readHostMetrics } from "../../packages/hub/src/storage/measurement/host-metrics.ts";
 import {
   ALPHA,
   BETA,
@@ -23,6 +28,7 @@ import {
 } from "./hub-storage-recovery-fixture.ts";
 
 const MINUTE = 60_000;
+const dialect = new SQLiteSyncDialect();
 type Report = Parameters<MeasuredHub["report"]>[1];
 
 /** Three samples of a host whose four slots were free for half of the time. */
@@ -123,7 +129,17 @@ test("a host's last day has what its runs took, also when the last report does n
 
   const metrics = () => hub.hostMetrics24h(reader, runner.hostId);
   // Nobody knows how long the failed attempt ran, so no median is made up.
-  expect(metrics()).toEqual({ ok: true, metrics: null });
+  expect(metrics()).toEqual({
+    ok: true,
+    metrics: {
+      completedAttempts: 1,
+      failedAttempts: 1,
+      abortedAttempts: 0,
+      medianAttemptDurationMs: null,
+      slotUtilizationPct: 50,
+      tokenSummary: { inputTokens: 100, outputTokens: 10 },
+    },
+  });
   launched(f, BETA.workId, 3 * MINUTE);
   expect(metrics()).toEqual({
     ok: true,
@@ -158,4 +174,31 @@ test("a host's last day has what its runs took, also when the last report does n
     [5 * MINUTE, BETA.workId],
   );
   expect(median()).toBe(3 * MINUTE);
+
+  using stored = new Database(f.config.databasePath, {
+    readonly: true,
+    safeIntegers: true,
+  });
+  const queries = drizzle(stored);
+  const plans: string[] = [];
+  const planned: Queries = {
+    run: queries.run.bind(queries),
+    all<T>(query: SQL): T[] {
+      if (dialect.sqlToQuery(query).sql.includes("o.run_id IS NOT"))
+        plans.push(
+          ...queries
+            .all<{ detail: string }>(sql`EXPLAIN QUERY PLAN ${query}`)
+            .map(({ detail }) => detail)
+            .filter((line) => /^(SEARCH|SCAN) o\b/.test(line)),
+        );
+      return queries.all<T>(query);
+    },
+  };
+  expect(readHostMetrics(planned, reader, runner.hostId, NOON)).toEqual(
+    metrics(),
+  );
+  // The other reports of an attempt are found by the attempt, not by time.
+  expect(plans).toHaveLength(2);
+  for (const line of plans)
+    expect(line).toContain("work_id=? AND attempt_no=?");
 });

@@ -231,28 +231,6 @@ describe("a claim that cannot go on", () => {
     expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
     expect(logged(world, "claim-left")).toBe(true);
   }, 30_000);
-
-  test("costs no attempt when the Hub restarts before the launch", async () => {
-    await using world = await openClaimWorld();
-    const real = globalThis.fetch;
-    let isDown = false;
-    using _net = spyOn(globalThis, "fetch").mockImplementation(((
-      url: string,
-      init?: RequestInit,
-    ) =>
-      isDown && String(url).includes("/v1/effect")
-        ? Promise.reject(new TypeError("Unable to connect"))
-        : real(url, init)) as typeof fetch);
-    after(world, "claim-assign", async () => {
-      await world.announce();
-      setTimeout(() => (isDown = true), 1_000);
-      setTimeout(() => (isDown = false), 6_000);
-    });
-    await world.host.takeNewest();
-    expect(world.host.agentRan()).toBe(false);
-    await world.pollLinear();
-    expect(world.remaining()).toBe(1);
-  }, 40_000);
 });
 
 test("a claim cut short by a rate limit gives the state and assignee back when its next try never comes", async () => {

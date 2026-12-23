@@ -524,20 +524,20 @@ again.
 
 ## Step 7: Conclude
 
-For a merge, a cherry-pick or a revert, commit with git's prepared message
-plus the recorded section. `--commit-message` runs the check again and prints
-nothing unless it passes:
+For a merge, a cherry-pick or a revert, commit with git's prepared message plus
+the recorded section; `--commit-message` checks first and prints nothing unless
+it passes (it adds no `Repair-Origin` trailer):
 
 ```bash
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file conflict-message.txt -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts check-resolution --commit-message
+# For a revert, append one Repair-Origin trailer as the final trailer block before committing.
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git commit -F conflict-message.txt
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git clean -f -- conflict-message.txt
 bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts events
 ```
 
-When Step 6 ran a dependency install, append its directory and command to
-the prepared commit message after `--commit-message` succeeds and before
-committing, so the resolution record carries the same evidence as the round.
+When Step 6 ran a dependency install, append its directory and command to `conflict-message.txt` after `--commit-message` succeeds and before committing.
+For a revert, append a blank line and one `Repair-Origin` trailer naming the reverted change (or `unknown`) as the final paragraph, after any install note ([repair-origin.md](references/repair-origin.md)).
 
 Run these commands in order, starting the next only after the preceding
 command exits `0`; a commit that exits `124` is finished as

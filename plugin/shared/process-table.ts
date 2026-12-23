@@ -1,6 +1,6 @@
 /** One bounded, platform-native snapshot for identity and descendant checks. */
-import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { swallow } from "./errors.ts";
 import { parseMs } from "./time.ts";
 import { fixtureObserver } from "./fixture-observer.ts";
@@ -19,7 +19,18 @@ export interface ProcessRow {
 
 const LSTART_TEXT =
   /^\w{3} (\w{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
+const LINUX_START_SUFFIX = / \[linux-start:\d+\]$/;
 const MONTHS = "JanFebMarAprMayJunJulAugSepOctNovDec";
+
+/** Whether `start` carries Linux's `/proc/<pid>/stat` creation tick. */
+export function hasLinuxStartTick(start: string): boolean {
+  return LINUX_START_SUFFIX.test(start);
+}
+
+/** Whether `start` is only `ps`'s one-second `lstart` text without a finer tick. */
+export function isCoarsePosixStart(start: string): boolean {
+  return LSTART_TEXT.test(start.trim());
+}
 
 /**
  * A row's `start` in milliseconds since the epoch: `ps`'s
@@ -58,8 +69,10 @@ export function parsePosixProcessTable(output: string): ProcessRow[] | null {
         line,
       );
     if (m === null) return null;
+    const pid = Number(m[1]);
+    if (pid === 0) continue;
     rows.push({
-      pid: Number(m[1]),
+      pid,
       ppid: Number(m[2]),
       pgid: Number(m[3]),
       start: (m[4] as string).replace(/\s+/g, " "),
@@ -199,8 +212,9 @@ export function parseWindowsProcessTable(output: string): ProcessRow[] | null {
     for (const item of source) {
       const row = windowsProcessRow(item);
       if (row === null) return null;
-      rows.push(row);
+      if (row.pid !== 0) rows.push(row);
     }
+    if (rows.length === 0) return null;
     normalizeWindowsParents(rows);
     return rows;
   } catch (err) {
@@ -213,6 +227,48 @@ export function parseWindowsProcessTable(output: string): ProcessRow[] | null {
 // a locale/runtime-dependent wrapper and loses the creation identity's precision.
 const WINDOWS_SNAPSHOT =
   "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, @{Name='CreationDate';Expression={if ($null -ne $_.CreationDate) {$_.CreationDate.ToUniversalTime().ToString('o')} else {$null}}}, CommandLine) | ConvertTo-Json -Compress";
+
+const POSIX_PS_PATHS = ["/bin/ps", "/usr/bin/ps"] as const;
+const POSIX_SYSTEM_PATH = "/usr/bin:/bin";
+
+function posixPsPath(): string | null {
+  for (const candidate of POSIX_PS_PATHS) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * A synchronous POSIX snapshot for a cancellation path that must complete
+ * before the signal listeners registered after it can exit the process.
+ * Invokes `ps` from a fixed system path and kills a stuck probe with SIGKILL
+ * so it cannot outlive its timeout. An unavailable, failed or malformed probe
+ * is unknown, never an empty tree.
+ */
+export function processTableSync(
+  timeoutSec = 1,
+  probePath?: string,
+): ProcessRow[] | null {
+  if (process.platform === "win32") return null;
+  const ps = probePath ?? posixPsPath();
+  if (ps === null || !ps.startsWith("/")) return null;
+  const result = spawnSync(
+    ps,
+    ["-A", "-o", "pid=,ppid=,pgid=,lstart=,stat=,args="],
+    {
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C", PATH: POSIX_SYSTEM_PATH },
+      timeout: timeoutSec * 1000,
+      killSignal: "SIGKILL",
+      maxBuffer: 16 * 1024 * 1024,
+      windowsHide: true,
+    },
+  );
+  if (result.error || result.status !== 0 || typeof result.stdout !== "string")
+    return null;
+  const rows = parsePosixProcessTable(result.stdout);
+  return rows?.filter((row) => row.pid !== result.pid) ?? null;
+}
 
 /** Unavailable or malformed enumeration is unknown, never an empty tree. */
 export async function processTable(

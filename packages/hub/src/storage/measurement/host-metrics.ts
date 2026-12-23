@@ -1,6 +1,6 @@
-// Scope: what one host did in the last 24 hours. Any input that is missing, or
-// that the reader may not see, leaves the whole answer empty. So does a purge
-// in that time, because nobody can tell any more what it removed.
+// Scope: what one host did in the last 24 hours. A missing duration or slot
+// reading leaves that figure unknown. A hidden or purged attempt withholds
+// the machine's totals because the reader cannot see the whole day's work.
 import type { HostMetrics24h } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "../connection.ts";
@@ -35,7 +35,8 @@ const finished = (tx: Queries, hostId: string, nowMs: number) =>
 
 /** Every newest report of the attempt that this one ends. A host that proposes a
  * result says there how long the agent ran and what it used, and its last
- * report only how the attempt ended. */
+ * report only how the attempt ended. The `+` keeps SQLite off the index that is
+ * sorted by time, where it would walk every report ever kept to find these few. */
 const reportsOfAttempt = (tx: Queries, last: Evidence): Reports =>
   last.workId === null || last.attempt === null
     ? [last]
@@ -45,7 +46,7 @@ const reportsOfAttempt = (tx: Queries, last: Evidence): Reports =>
           tx,
           sql`o.p='work' AND o.work_id=${last.workId} AND o.attempt_no=${last.attempt}
             AND o.source=${last.source} AND (o.event_id<>${last.eventId} OR o.run_id IS NOT ${last.runId}) AND ${newestSql}
-            ORDER BY ${countedSql} DESC`,
+            ORDER BY +${countedSql} DESC`,
         ).filter(({ kind }) => kind === "run"),
       ];
 
@@ -197,10 +198,9 @@ function metricsOf(
     );
   if (!whole) return null;
   const reports = attempts.map((attempt) => reportsOfAttempt(tx, attempt));
-  const medianAttemptDurationMs = medianDuration(tx, reports);
-  const slotUtilizationPct = slotUse(tx, hostId, nowMs);
-  if (medianAttemptDurationMs === undefined || slotUtilizationPct === undefined)
-    return null;
+  const medianAttemptDurationMs = medianDuration(tx, reports) ?? null;
+  const slotUtilizationPct = slotUse(tx, hostId, nowMs) ?? null;
+  if (slotUtilizationPct === null && attempts.length === 0) return null;
   const ended = (outcome: string) =>
     attempts.filter(({ details }) => details.outcome === outcome).length;
   return {

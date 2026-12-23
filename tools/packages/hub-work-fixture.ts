@@ -90,6 +90,7 @@ export async function keepIssue(
 type Forge = Extract<TrustedRead, { kind: "forge" }>["observation"];
 
 interface PullCase {
+  readonly coverage?: Coverage;
   readonly facts?: Partial<Forge>;
   readonly readiness?: Parameters<
     TestHub["hub"]["recordTrustedRead"]
@@ -107,7 +108,13 @@ export async function keepPull(
     NonNullable<Forge["approvalEvidence"]>,
     "coverage" | "events"
   > = { coverage: "unknown", events: [] },
-  { facts = {}, closes, repository = WIDGETS, readiness }: PullCase = {},
+  {
+    facts = {},
+    closes,
+    repository = WIDGETS,
+    coverage = "complete",
+    readiness,
+  }: PullCase = {},
 ) {
   const workId = `pull:${FORGE}:${repository.repositoryId}:${facts.prNumber ?? 7}`;
   const links = closes && [
@@ -146,7 +153,7 @@ export async function keepPull(
       ...facts,
     },
   };
-  await keep(hub, workId, atMs, read, links, "complete", readiness);
+  await keep(hub, workId, atMs, read, links, coverage, readiness);
 }
 
 export async function openWork(
@@ -202,4 +209,24 @@ export function client(hub: TestHub, token: string) {
 export function storeWork(hub: TestHub, run: (db: Database) => void) {
   using db = new Database(hub.config.databasePath, { readwrite: true });
   run(db);
+}
+
+/** Record work that has already started before any viewer opens the fixture. */
+export function storeRunningAttempts(
+  hub: TestHub,
+  workIds: readonly string[],
+  now: number,
+) {
+  storeWork(hub, (db) => {
+    for (const id of workIds) {
+      db.run(`INSERT INTO work_order VALUES ('work',?, ?,1,1,NULL,1,'{}')`, [
+        id,
+        id,
+      ]);
+      db.run(
+        `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,?,?,NULL,NULL,NULL,?)`,
+        [id, "d".repeat(32), `lease-${id}`, now + 10 * MINUTE, now],
+      );
+    }
+  });
 }

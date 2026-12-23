@@ -2167,6 +2167,12 @@
       "description": "A pickup order carries a person's answer and lets the agent ask again"
     },
     {
+      "path": "accepted/pickup-order-test-postgres.json",
+      "schemaRef": "worker.schema.json#/$defs/pickupExecuteOrder",
+      "expect": "accept",
+      "description": "A pickup order names the PostgreSQL major and connection variables its tests need"
+    },
+    {
       "path": "accepted/pickup-asked.json",
       "schemaRef": "worker.schema.json#/$defs/pickupAskedReply",
       "expect": "accept",

@@ -5,6 +5,7 @@ import type {
   ViewerHelloReply,
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
+import type { KeptWork } from "./kept-work.ts";
 import { ViewerError } from "./protocol.ts";
 import type { CommittedView } from "./viewer-state.ts";
 
@@ -22,6 +23,7 @@ export interface LiveState {
   /** The rows are the ones this device kept, and the Hub has not yet said
    * what changed since. */
   readonly kept?: boolean;
+  readonly keptWork?: KeptWork | undefined;
   /** Rows of a new snapshot read so far, while it is read. */
   readonly progress?:
     | { readonly received: number; readonly total: number | undefined }
@@ -37,6 +39,20 @@ export interface LiveState {
   readonly now: number;
   readonly scopeEpoch: number;
   readonly dataVersion: number;
+  readonly parallelWork?: boolean;
+  /** Dashboard build named by the Hub on `viewer.hello` (`jig-relay-...` or `"off"`). */
+  readonly relayBuild?: string | undefined;
+}
+
+/** A compact feed cannot report changes to an item outside its roster.
+ * Refresh a view that requested those items on an ordinary live heartbeat. */
+export function onDemandReadDue(state: LiveState, askedAt: number): boolean {
+  return (
+    state.view?.activeWork === true &&
+    state.phase === "live" &&
+    state.current &&
+    state.now - askedAt >= 15_000
+  );
 }
 
 /** The longest wait between two tries of a feed that failed. A page has one
@@ -56,9 +72,19 @@ export const INBOX_PAGES_MAX = 10;
 export const healthPages = 20;
 
 /** Host capacity carries no work rows, so a feed update leaves it usable. */
-export function readable(kind: string, phase: string): boolean {
+export function workReadKind(kind: string): boolean {
+  return kind === "work.list" || kind === "work.show";
+}
+
+export function readable(
+  kind: string,
+  phase: string,
+  parallelWork = false,
+): boolean {
   return (
-    phase === "live" || (kind === "host.capacity" && phase === "catching-up")
+    phase === "live" ||
+    (phase === "catching-up" &&
+      (kind === "host.capacity" || (parallelWork && workReadKind(kind))))
   );
 }
 
@@ -108,6 +134,10 @@ export interface SnapshotLoad {
   waits: number;
 }
 
+/** The fewest rows that a slow first page is asked for with. Every later page
+ * is as small, so fewer would turn one slow answer into hundreds of requests. */
+const FIRST_ROWS_MIN = 50;
+
 /** What a failed snapshot page asks of its load, if anything but its end. */
 export function pageFailure(
   error: unknown,
@@ -115,10 +145,14 @@ export function pageFailure(
   cursor: string | undefined,
 ): "wait" | "smaller" | undefined {
   if (signal.aborted) return undefined;
+  const tooSlow =
+    error instanceof DOMException && error.name === "TimeoutError";
   const tooMuch =
-    (error instanceof DOMException && error.name === "TimeoutError") ||
+    tooSlow ||
     (error instanceof ViewerError && error.code === "payload-too-large");
-  if (tooMuch) return size > 1 ? "smaller" : undefined;
+  // The Hub reads the whole view before its first page, however small that is.
+  const least = tooSlow && cursor === undefined ? FIRST_ROWS_MIN : 1;
+  if (tooMuch) return size > least ? "smaller" : undefined;
   const busy = error instanceof ViewerError && busyText.has(error.code);
   return busy && resumable && cursor !== undefined ? "wait" : undefined;
 }
@@ -130,6 +164,33 @@ export const noHealth: CommittedView["health"] = {
   degradedSources: [],
   escalatedEffects: 0,
 };
+
+export function withActiveWork(
+  view: CommittedView,
+  snapshot: {
+    readonly active: boolean;
+    readonly resumable: boolean;
+    readonly current: boolean;
+    readonly cursor: string | undefined;
+  },
+): CommittedView {
+  if (!snapshot.active || !snapshot.resumable) return view;
+  return {
+    ...view,
+    activeWork: true,
+    ...(snapshot.current && snapshot.cursor === undefined
+      ? { currentActiveWork: true }
+      : {}),
+  };
+}
+
+export function snapshotViews(
+  capabilities: readonly string[],
+): ViewerSnapshotRequest["payload"]["views"] {
+  return hasHealth(capabilities)
+    ? ["work", "merge", "inbox", "health"]
+    : ["work", "merge", "inbox"];
+}
 
 export function hasHealth(capabilities: readonly string[]): boolean {
   return capabilities.some(

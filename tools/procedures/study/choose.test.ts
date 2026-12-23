@@ -33,6 +33,7 @@ function choose(
   repo: ScratchRepo,
   { base, end }: { base: string; end: string },
   known: Partial<Known>,
+  subject: Subject = ci,
 ) {
   const study = {
     repository: "example/app",
@@ -44,7 +45,7 @@ function choose(
     exclude: [],
     known: [
       {
-        instance: ci.instance,
+        instance: subject.instance,
         incidents: [],
         clean: [],
         controls: [],
@@ -52,7 +53,7 @@ function choose(
       },
     ],
   } as unknown as Study;
-  return chooseCases(study, [ci], null);
+  return chooseCases(study, [subject], null);
 }
 
 describe("an extra control", () => {
@@ -73,6 +74,19 @@ describe("an extra control", () => {
       base: one,
       head: aside,
       cohort: "control",
+    });
+  });
+
+  test("that is excluded is kept out of cases and recorded with its exclusion reason", async () => {
+    const narrowed: Subject = { ...ci, paths: ["packages/**"] };
+    const controls = [{ base: one, head: aside }];
+    const [chosen] = settled(await choose(repo, range, { controls }, narrowed));
+    expect(chosen?.cases).toEqual([]);
+    expect(chosen?.counts).toMatchObject({ controls: 0, excluded: 3 });
+    expect(chosen?.exclusions).toContainEqual({
+      case: caseNameOf(aside),
+      head: aside,
+      reason: expect.any(String),
     });
   });
 

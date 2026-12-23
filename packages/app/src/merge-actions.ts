@@ -44,6 +44,7 @@ interface Target {
   readonly prNumber: number;
   readonly repoId: string;
   readonly url?: string | null;
+  readonly unanswered?: string | undefined;
   /** The page that stays open while this is merged, if not Merge. */
   readonly at?: string;
   /** The Inbox item a card shows: only its commit is merged there, on the
@@ -195,6 +196,7 @@ export class MergeActions {
   #version = -1;
   #stamp = "";
   #paintKey = "";
+  #wasReadable = false;
 
   readonly #recorded: ((workId: string) => void) | undefined;
 
@@ -216,11 +218,12 @@ export class MergeActions {
     const changed =
       targetKey(target) !== targetKey(this.#target) ||
       state.scopeEpoch !== this.#state.scopeEpoch;
-    const connected = state.phase === "live" && this.#state.phase !== "live";
     this.#state = state;
     this.#target = target;
     if (changed) this.#reset();
-    if (state.phase !== "live" && this.dialog.open) this.dialog.close();
+    const connected = this.#live && !this.#wasReadable;
+    this.#wasReadable = this.#live;
+    if (!this.#live && this.dialog.open) this.dialog.close();
     if (changed || connected || state.dataVersion !== this.#version) {
       this.#version = state.dataVersion;
       void this.#refresh();
@@ -324,7 +327,12 @@ export class MergeActions {
   }
 
   get #live() {
-    return this.#state.phase === "live" && !this.#scope.signal.aborted;
+    return (
+      !this.#scope.signal.aborted &&
+      (this.#state.phase === "live" ||
+        (this.#state.parallelWork === true &&
+          this.#viewer.openWork.confirmed(this.#target?.workId)))
+    );
   }
 
   async #read(signal: AbortSignal): Promise<MergeControl | undefined> {
@@ -624,6 +632,7 @@ export class MergeActions {
     if (this.#sending || this.#retry || !this.#live) return [];
     if (!this.#isShown(item)) return this.#elsewhere(item);
     const { wish, workId } = item;
+    if (this.#state.phase !== "live") return this.#earlyOffer(item);
     if (wish && ["merged", "verifying"].includes(wish.stage)) return [];
     if (
       wish &&
@@ -637,6 +646,21 @@ export class MergeActions {
       ? (item.releases ?? []).flatMap((release) => this.#releases(release))
       : [];
     return releases.length ? releases : this.#offer(item);
+  }
+
+  #earlyOffer(item: MergeControl): HTMLElement[] {
+    const shown = confirmation(item);
+    const current =
+      shown &&
+      this.#viewer.openWork.allows("merge.wish", {
+        workId: shown.workId,
+        mode: "merge",
+        expectedEvidenceRevision: shown.evidenceRevision,
+        expectedOccurrenceId: shown.occurrenceId,
+      });
+    return current && this.#allowed && !item.wish
+      ? [mergeAction(() => this.#open(shown))]
+      : [];
   }
 
   /** Merge shows what stands now, where a card's commit is not known to. */
@@ -704,6 +728,32 @@ export class MergeActions {
     ];
   }
 
+  #askAgain(workId: string | undefined): HTMLElement[] {
+    if (
+      !workId ||
+      !this.#allowed ||
+      this.#sending ||
+      this.#retry ||
+      this.#state.phase !== "live"
+    )
+      return [];
+    return [
+      action("Ask again", () =>
+        this.#run((signal) => this.#viewer.merge(workId, signal, true)),
+      ),
+    ];
+  }
+
+  #status(): readonly [string, string] {
+    if (this.#live && this.#target?.unanswered)
+      return ["No answer from the forge", this.#target.unanswered];
+    if (this.#live && this.#item) return status(this.#item);
+    const offline = this.#stamp
+      ? `Can’t reach Jig. Last update on ${this.#stamp}. Merge controls are off.`
+      : "Waiting for Jig.";
+    return ["Checking again", offline];
+  }
+
   #paint(): void {
     const key = JSON.stringify([
       this.#item,
@@ -714,16 +764,14 @@ export class MergeActions {
       this.#allowed,
       this.#canLift,
       this.#target?.url,
+      this.#target?.unanswered,
     ]);
     if (key === this.#paintKey) return;
     this.#paintKey = key;
     this.root.hidden = !this.#target || (!this.#allowed && !this.#canLift);
     const item = this.#item;
-    const offline = this.#stamp
-      ? `Can’t reach Jig. Last update on ${this.#stamp}. Merge controls are off.`
-      : "Waiting for Jig.";
-    const [title, message] =
-      this.#live && item ? status(item) : ["Checking again", offline];
+    const waiting = this.#live && this.#target?.unanswered;
+    const [title, message] = this.#status();
     const heading = h(
       "strong",
       "",
@@ -743,6 +791,7 @@ export class MergeActions {
       heading,
       h("p", "", this.#note || message),
       ...(item ? this.#actions(item) : []),
+      ...this.#askAgain(waiting ? this.#target?.workId : undefined),
       ...this.#retryButton(),
       ...mergeBranchQueue(item),
     );

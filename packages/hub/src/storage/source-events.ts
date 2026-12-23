@@ -17,6 +17,10 @@ import type {
 } from "./source-model.ts";
 
 export type SourceEventFamily =
+  | "base-move"
+  | "mergeability-attempt"
+  | "readiness-attempt"
+  | "publisher-base-move"
   | "connector-hint"
   | "connector-dispute"
   | "trusted-confirmation"

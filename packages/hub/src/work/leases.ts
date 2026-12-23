@@ -22,6 +22,17 @@ export interface LeaseHandlerOptions extends IdentityContext {
   readonly offeredTarget: (offerId: string) => OfferedTarget | undefined;
 }
 
+/** The feed negotiates the pickup label. Every host can read the claim reply. */
+function grantTarget(target: OfferedTarget): OfferedTarget {
+  if (target.targetKind !== "followup") return target;
+  const {
+    clearStateLabels: _cleanup,
+    pickupLabel: _label,
+    ...compatible
+  } = target;
+  return compatible;
+}
+
 type Refused = Extract<Decision, { ok: false }>;
 
 /** Each storage refusal a host can act on, by its name on the wire. */
@@ -133,7 +144,7 @@ export function leaseHandlers(
         evidenceRevision: value.evidenceRevision,
         evaluationGeneration: value.evaluationGeneration,
         grantRevision: claim.grantRevision,
-        target,
+        target: grantTarget(target),
         serverTimeMs: now(),
         ...(changed ? {} : { replayed: true }),
       });

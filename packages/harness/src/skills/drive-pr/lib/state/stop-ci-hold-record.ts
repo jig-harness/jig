@@ -105,10 +105,33 @@ export function releaseHoldCommand(
   return `${scriptCommand(releaseScript)} ${releaseHoldArgs(pr, kept)}`;
 }
 
-/** The path-free guarded release command safe to post on the pull request ledger. */
+/**
+ * The standalone-harness launcher prefix documented by the plugin, using a
+ * path-free placeholder (`PLUGIN_DIR`, with no angle brackets that ledger
+ * Markdown escaping would rewrite to entities) so no host-local path enters
+ * durable records.
+ */
+export const PUBLIC_STANDALONE_LAUNCHER =
+  'bun --no-env-file --config="PLUGIN_DIR/runtime/bunfig.toml" "PLUGIN_DIR/runtime/standalone-harness.ts" --';
+
+/** The path-free guarded release command for the `jig` CLI. */
 export function publicReleaseHoldCommand(
   pr: string,
   kept: Pick<StopCiHold, "head" | "transition">,
 ): string {
   return `jig skill drive-pr ci-hold ${releaseHoldArgs(pr, kept)}`;
+}
+
+/**
+ * Installation-independent guarded release instruction safe for durable
+ * records and the pull request ledger: gives the `jig skill` command and the
+ * plugin's standalone-launcher replacement when `jig` is not on `PATH`,
+ * keeping host-local paths out of durable records.
+ */
+export function publicReleaseHoldInstruction(
+  pr: string,
+  kept: Pick<StopCiHold, "head" | "transition">,
+): string {
+  const command = publicReleaseHoldCommand(pr, kept);
+  return `\`${command}\` (or replace \`jig\` with \`${PUBLIC_STANDALONE_LAUNCHER}\` and replace \`PLUGIN_DIR\` with the plugin directory)`;
 }

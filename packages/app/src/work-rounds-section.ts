@@ -19,6 +19,7 @@ const utcDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 const readMs = 60_000;
+const CAPTION = "× Failed  ◆ Conflict  · None  ? Unread, withheld or withdrawn";
 const unservedMs = 10 * readMs;
 
 function svgEl<K extends keyof SVGElementTagNameMap>(
@@ -119,6 +120,14 @@ interface PlotGeom {
   readonly selectedLabelX: number;
 }
 
+function openStatusUnknown(round: WorkRound): boolean {
+  return (
+    round.newComments.kind === "measured" &&
+    round.newComments.count > 0 &&
+    round.openComments?.kind !== "measured"
+  );
+}
+
 function appendCommentBar(
   svg: SVGSVGElement,
   r: WorkRound,
@@ -129,16 +138,34 @@ function appendCommentBar(
 ): void {
   if (r.newComments.kind === "measured") {
     const hPx = Math.max(2, 121 - y(r.newComments.count));
-    svg.append(
+    const count = r.newComments.count;
+    const open = r.openComments;
+    const openHeight =
+      open?.kind === "measured" && count > 0
+        ? (hPx * Math.min(count, open.count)) / count
+        : 0;
+    const rect = (bottom: number, height: number, kind: string) =>
       svgEl("rect", {
         x: cx - barW / 2,
-        y: 121 - hPx,
+        y: bottom - height,
         width: barW,
-        height: hPx,
-        rx: 1.5,
-        class: selected ? "wr-bar wr-bar-active" : "wr-bar",
-      }),
-    );
+        height,
+        class: `wr-bar${selected ? " wr-bar-active" : ""}${kind}`,
+        ...(kind === " wr-bar-open" && {
+          "stroke-dasharray": "2 1",
+          "vector-effect": "non-scaling-stroke",
+        }),
+      });
+    if (hPx > openHeight)
+      svg.append(
+        rect(
+          121,
+          hPx - openHeight,
+          openStatusUnknown(r) ? " wr-bar-unknown" : "",
+        ),
+      );
+    if (openHeight > 0)
+      svg.append(rect(121 - (hPx - openHeight), openHeight, " wr-bar-open"));
     return;
   }
   svg.append(svgEl("text", { x: cx, y: 112, class: "wr-mark wr-muted" }, "?"));
@@ -305,8 +332,16 @@ function outcomeClass(value: RoundMeasuredCount, found: string): string {
 }
 
 function readingNodes(round: WorkRound): (Node | string)[] {
+  const open = round.openComments;
+  const status =
+    open?.kind === "measured"
+      ? `${open.count} still open`
+      : openStatusUnknown(round)
+        ? "Open status unknown"
+        : undefined;
   return [
     h("b", "", formatCount(round.newComments, "new comment")),
+    status ? ` (${status})` : "",
     " · ",
     h("b", "", formatCount(round.openThreads, "open thread")),
     h("br"),
@@ -324,6 +359,56 @@ function readingNodes(round: WorkRound): (Node | string)[] {
   ];
 }
 
+function roundKey(rounds: readonly WorkRound[]): HTMLElement {
+  const hasOpenComments = rounds.some(
+    ({ openComments }) => openComments?.kind === "measured",
+  );
+  return h(
+    "div",
+    "wr-key",
+    h("span", "wr-key-comments", "New comments"),
+    hasOpenComments && h("span", "wr-key-open", "Still open"),
+    rounds.some(openStatusUnknown) &&
+      h("span", "wr-key-unknown", "Open status unknown"),
+    h("span", "wr-key-threads", "Open threads at round"),
+  );
+}
+
+/** The room the plot and its reading take, held unseen while the rounds are
+ * read, so that what stands below them does not move when they arrive. */
+function roundsHold(kept: boolean): HTMLElement {
+  // Plural counts, so that the held lines wrap as a usual round's do.
+  const some = { kind: "measured", count: 2 } as const;
+  const round: WorkRound = {
+    round: 1,
+    headSha: "0".repeat(40),
+    startedAtMs: 0,
+    endedAtMs: 0,
+    newComments: some,
+    openThreads: some,
+    openComments: some,
+    failures: some,
+    conflicts: some,
+  };
+  const hold = h(
+    "div",
+    "wr-hold",
+    kept &&
+      h("p", "muted wr-note", "Rounds before Jan 1 UTC are no longer kept."),
+    roundKey([round]),
+    h(
+      "div",
+      "wr-plot-wrap",
+      svgEl("svg", { viewBox: "0 0 390 186", class: "wr-svg" }),
+    ),
+    h("p", "wr-caption", CAPTION),
+    h("div", "wr-step", h("span", "wr-step-btn")),
+    h("div", "wr-reading", ...readingNodes(round)),
+  );
+  hold.setAttribute("aria-hidden", "true");
+  return hold;
+}
+
 export class WorkRoundsSection {
   readonly root = h("section", "wr-section");
   readonly #viewer: LiveViewer;
@@ -336,6 +421,9 @@ export class WorkRoundsSection {
   #problem: string | undefined;
   #unserved = false;
   #readFrom = 0;
+  #expected:
+    | { readonly count: number; readonly keptFromMs?: number }
+    | undefined;
 
   constructor(viewer: LiveViewer) {
     this.#viewer = viewer;
@@ -345,7 +433,13 @@ export class WorkRoundsSection {
     this.root.hidden = true;
   }
 
-  update(state: LiveState, workId: string | undefined): void {
+  /** `rounds` is what the item's row says of its rounds, if anything. */
+  update(
+    state: LiveState,
+    workId: string | undefined,
+    rounds?: { readonly count: number; readonly keptFromMs?: number },
+  ): void {
+    this.#expected = rounds;
     this.root.hidden = !workId;
     if (!workId) {
       this.#forget();
@@ -433,6 +527,22 @@ export class WorkRoundsSection {
       ]);
       return;
     }
+    // Only the first read holds the room: a later one keeps what is shown.
+    // A row that names no rounds is read without holding room for them.
+    const expected = this.#expected;
+    const first = this.#readFrom === 0 && (expected?.count ?? 0) > 0;
+    if (phase === "live" && !this.#problem && this.#inflight && first) {
+      paint(this.root, [
+        h(
+          "div",
+          "wr-head",
+          h("h3", "wr-title", "Review rounds"),
+          h("span", "muted", "Loading review rounds…"),
+        ),
+        roundsHold(expected?.keptFromMs !== undefined),
+      ]);
+      return;
+    }
     const text =
       phase === "live"
         ? (this.#problem ??
@@ -516,22 +626,13 @@ export class WorkRoundsSection {
         ? [h("p", "checking-text", this.#problem)]
         : []),
       ...(note ? [h("p", "muted wr-note", note)] : []),
-      h(
-        "div",
-        "wr-key",
-        h("span", "wr-key-comments", "New comments"),
-        h("span", "wr-key-threads", "Open threads"),
-      ),
+      roundKey(rounds),
       h(
         "div",
         "wr-plot-wrap",
         buildPlot(rounds, at, (i) => this.#step(i)),
       ),
-      h(
-        "p",
-        "wr-caption",
-        "× Failed  ◆ Conflict  · None  ? Unread, withheld or withdrawn",
-      ),
+      h("p", "wr-caption", CAPTION),
       h(
         "div",
         "wr-step",

@@ -18,6 +18,7 @@ import {
   ciRepairSkillSetting,
 } from "../ci-repair-overlay.ts";
 import { ciRepairPassModel } from "../pass-model.ts";
+import { claudeModelIds } from "../../../../../../../plugin/shared/agent-harness/claude-code.ts";
 import { repairRound } from "./pass-round.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
 import type { RepairDispatch } from "./settings.ts";
@@ -25,6 +26,7 @@ import type { ProviderTransportReset } from "../../../../shared/outbound/provide
 import { restartAfterTransportReset } from "./transport-restart.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
+import { rearmPass } from "./rearm.ts";
 import { handleRepairProviderWall } from "./review-quota.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 import { namedThreads, readStandDown } from "./stand-down-read.ts";
@@ -70,7 +72,6 @@ export async function afterTakeover(
 }
 
 export function repairCommand(context: DriveRoundContext): string[] | number {
-  if (context.passModelOverride) return context.agent;
   try {
     return ciRepairPassModel(
       context.agent,
@@ -78,6 +79,13 @@ export function repairCommand(context: DriveRoundContext): string[] | number {
       context.routingStage,
       undefined,
       context.passCommandNamesModel,
+      claudeModelIds(
+        context.agent[0],
+        process.env,
+        process.cwd(),
+        context.agent,
+      ),
+      context.passModelOverride,
     );
   } catch (error) {
     return stopFinalCi(
@@ -232,6 +240,9 @@ export async function runChargedRepair(
     failingNames,
     context.mailboxCheckpoint,
     told,
+    undefined,
+    undefined,
+    rearmPass(context),
   );
   // The pass's own pre-spawn checkpoint resumed a pause (re-gate from the
   // top) or ended the drive (stop, pause timeout, unreadable, a takeover):

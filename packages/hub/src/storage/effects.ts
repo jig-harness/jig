@@ -62,6 +62,7 @@ import {
   saveReplay,
   workAdmissionRefusal,
 } from "./replay.ts";
+import { spentEffectReceipt } from "./spent-effect-receipt.ts";
 import {
   currentAttemptEvidence,
   type ExclusiveTarget,
@@ -341,9 +342,7 @@ function replayReservation(outcome: unknown) {
 
 function unspentReservation(db: Queries, input: ConsumeEffect) {
   const {
-    id,
     reservationId,
-    invocationId,
     workId,
     attempt,
     hostId,
@@ -351,12 +350,7 @@ function unspentReservation(db: Queries, input: ConsumeEffect) {
     nowMs,
     expectedEvidenceRevision,
   } = input;
-  const spent = first<{ caller: string }>(
-    db,
-    sql`SELECT caller FROM spent_admission WHERE operation='OP-EFF-02'
-          AND (identity=${reservationId} OR invocation=${invocationId} OR (caller=${hostId} AND request_id=${id}))
-          ORDER BY (caller=${hostId}) DESC LIMIT 1`,
-  );
+  const spent = spentEffectReceipt(db, input);
   if (spent)
     return spent.caller === hostId
       ? conflict("already-consumed")
@@ -730,7 +724,7 @@ export function effectOperations(
     reserveEffect(
       request: EffectReservation,
       verifiedHosts: readonly string[] = [],
-      authorizedParking?: Parameters<typeof withinFollowup>[4],
+      authorizedPolicy?: Parameters<typeof withinFollowup>[4],
     ) {
       validateAttempt(request);
       const {
@@ -818,7 +812,7 @@ export function effectOperations(
             !withinClaim(claimed, target) ||
             !withinOffer(tx, request) ||
             !withinRound(tx, request) ||
-            !withinFollowup(tx, workId, attempt, target, authorizedParking)
+            !withinFollowup(tx, workId, attempt, target, authorizedPolicy)
           )
             return conflict("effect-forbidden");
           const targets = asked ?? claimed;

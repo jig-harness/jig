@@ -17,6 +17,7 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import { requireUnshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 import { byPlatform } from "../../../../lib/test-helpers/windows-skip.ts";
 
+import { shellQuote } from "../../../../plugin/shared/cli.ts";
 import { currentMs } from "../../../../plugin/shared/time.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import {
@@ -610,12 +611,31 @@ test.skipIf(process.platform === "win32")(
     const root = fixture();
     const first = setup(root, "kept.ts");
     expireSession(first);
-    const bin = join(root, "bin");
-    mkdirSync(bin);
+    const planted = join(root, "bin");
+    mkdirSync(planted);
     const marker = join(root, "planted-ran");
     writeFakeProgram(
-      join(bin, "lsof"),
-      `#!/bin/sh\ntouch "${marker}"\nexit 1\n`,
+      join(planted, "lsof"),
+      `#!/bin/sh\ntouch ${shellQuote(marker)}\nexit 1\n`,
+    );
+    const trusted = mkdtempSync(join(dirname(root), "review tools "));
+    roots.push(trusted);
+    const checked = join(trusted, "holder-check");
+    writeFakeProgram(
+      join(trusted, "lsof"),
+      `#!/bin/sh
+if [ "$1" = -a ]; then
+  # The working-directory probe falls back to lsof when /proc is unavailable.
+  printf 'p%s\\nn/\\n' "$$"
+  exit 0
+fi
+printf '%s\\n' "$@" > ${shellQuote(checked)}
+exit 1
+`,
+    );
+    writeFakeProgram(
+      join(trusted, "find"),
+      "#!/bin/sh\nprintf '/proc/%s\\t/\\n' \"$$\"\n",
     );
     const result = run(
       root,
@@ -623,12 +643,14 @@ test.skipIf(process.platform === "win32")(
       [...launch, "setup", "--files", "kept.ts"],
       {
         ...process.env,
-        PATH: [bin, process.env.PATH ?? ""].join(delimiter),
+        PATH: [planted, trusted, process.env.PATH ?? ""].join(delimiter),
       },
     );
     expectSpawnExit(result, 0);
     sessions.push(JSON.parse(result.stdout).session);
     expect(existsSync(marker)).toBe(false);
+    const checkedArgs = readFileSync(checked, "utf8").trimEnd().split("\n");
+    expect(checkedArgs.slice(-2)).toEqual(["+D", dirname(first.session)]);
     expect(existsSync(first.baseTree)).toBe(false);
   },
 );
@@ -733,14 +755,39 @@ function withPersonLockedBase(reason: string): void {
   const root = fixture();
   const first = setup(root, "kept.ts");
   expireSession(first);
+  const bin = mkdtempSync(join(dirname(root), "review tools "));
+  roots.push(bin);
+  // This case exercises the Git lock. Other cases exercise real file holders.
+  writeFakeProgram(
+    join(bin, "lsof"),
+    `#!/bin/sh
+if [ "$1" = -a ]; then
+  printf 'p%s\\nn/\\n' "$$"
+  exit 0
+fi
+exit 1
+`,
+  );
+  writeFakeProgram(
+    join(bin, "find"),
+    "#!/bin/sh\nprintf '/proc/%s\\t/\\n' \"$$\"\n",
+  );
+  const setupWithIdleBase = () => {
+    const result = run(root, process.execPath, [...launch, "setup"], {
+      ...process.env,
+      PATH: [bin, process.env.PATH ?? ""].join(delimiter),
+    });
+    expectSpawnExit(result, 0);
+    sessions.push(JSON.parse(result.stdout).session);
+  };
   git(root, "worktree", "lock", "--reason", reason, first.baseTree);
-  setup(root, "kept.ts");
+  setupWithIdleBase();
   expect(existsSync(first.baseTree)).toBe(true);
   expect(existsSync(first.session)).toBe(true);
   expect(git(root, "worktree", "list")).toContain(first.baseTree);
 
   git(root, "worktree", "unlock", first.baseTree);
-  setup(root, "kept.ts");
+  setupWithIdleBase();
   expect(existsSync(first.baseTree)).toBe(false);
   expect(existsSync(dirname(first.session))).toBe(false);
 }

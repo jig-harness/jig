@@ -1,9 +1,4 @@
-/**
- * Shared fake `gh` executable for the `drive-pr` test suite, compiled once per
- * worker process into a dedicated temp bin directory. All test state is read
- * dynamically from `$DRIVE_PR_FIXTURES` and environment variables, so every
- * test file in a worker safely shares one executable without rewriting it.
- */
+/** Shared drive-pr fixture commands. The fake `gh` reads each test's state from `DRIVE_PR_FIXTURES`. */
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -98,7 +93,8 @@ validate_flags() {
       'pr view:state,headRefName,headRepositoryOwner,headRepository'|'pr view:state,headRefName,headRepositoryOwner,headRepository,url'|\\
       'pr view:state,headRefName,title,body'|\\
       'pr view:state,headRefOid,mergeable,mergeStateStatus,isDraft,labels'|\\
-      'pr view:state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid') ;;
+      'pr view:state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid'|\\
+      'pr view:state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid,createdAt') ;;
       *) echo "gh: unexpected --json projection: $json_fields" >&2; return 2 ;;
     esac
   fi
@@ -242,7 +238,7 @@ resolve_pr_view_hooks() {
   if [ "$is_inner" -eq 0 ] && [ "\${1:-} \${2:-}" = "pr view" ]; then
     for a in "$@"; do
       case "$a" in
-        state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid|state,headRefOid,baseRefOid|state,headRefOid,baseRefOid,baseRefName)
+        state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid|state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid,createdAt|state,headRefOid,baseRefOid|state,headRefOid,baseRefOid,baseRefName)
           printf '%s\\n' "$*" >> "$F/graphql-pull-reads" ;;
       esac
     done
@@ -479,7 +475,7 @@ if [ -n "$rest_pr" ]; then
       "X-Drive-Pr-Caller: recheck")
         rest_read=(--json state); rest_fields="state"; rest_filter="" ;;
       "X-Drive-Pr-Caller: snapshot")
-        rest_fields="state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid"
+        rest_fields="state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid,createdAt"
         rest_read=(--json "$rest_fields"); rest_filter=""; rest_doc=1 ;;
       "X-Drive-Pr-Caller: still-on-head")
         rest_fields="state,headRefOid,baseRefOid,baseRefName"
@@ -640,10 +636,10 @@ if [ "$has_input" -eq 1 ]; then
     *"**Safe to merge from the driver"*|*"<!-- drive-pr-takeover-claim -->"*)
       if printf '%s' "$input" | jq -e '.body | (startswith("**Safe to merge from the driver") or startswith("<!-- drive-pr-takeover-claim -->"))' >/dev/null 2>&1; then
         printf '%s' "$input" | jq -c --argjson id "$id" \\
-          '{id: $id, body: .body, user: {login: "drive-user"}, author_association: "OWNER"}' >> "$F/accepted.jsonl"
+          '{id: $id, body: .body, user: {login: "drive-user"}, author_association: "OWNER", created_at: (now | todate)}' >> "$F/accepted.jsonl"
       fi ;;
   esac
-  out="{\\"id\\":$id,\\"html_url\\":\\"https://example.invalid/posted/$id\\"}"
+  out="{\\"id\\":$id,\\"html_url\\":\\"https://example.invalid/posted/$id\\",\\"created_at\\":\\"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\\"}"
   if [ -n "$filter" ]; then printf '%s' "$out" | jq -r "$filter"; else printf '%s' "$out"; fi
   exit 0
 fi
@@ -713,10 +709,10 @@ if [ -f "$F/stale-announcement" ] && [ "$announce_sweep" -eq 1 ]; then
          --arg stale "$(< "$F/stale-announcement")" \\
          --arg bad "\${DRIVE_PR_MALFORMED:-}" \\
     '[{id: 7, body: ($o + "\\n\\nan earlier run was killed before it could withdraw this\\n\\n<!-- drive-pr-merge-ready: " + $stale + " -->"),
-       user: {login: "other"}, author_association: "OWNER"}]
+       user: {login: "other"}, author_association: "OWNER", created_at: "2026-01-01T00:00:00Z"}]
      + (if $bad == "" then [] else
          [{id: 8, body: ($o + "\\n\\nan announcement that ends with no head marker"),
-           user: {login: "other"}, author_association: "OWNER"}] end)' \\
+           user: {login: "other"}, author_association: "OWNER", created_at: "2026-01-01T00:00:00Z"}] end)' \\
     > "$F/stale-comments.json"
   swept "$F/stale-comments.json"
   exit 0
@@ -736,18 +732,18 @@ if [ -f "$F/race-after-post" ] && [ -f "$F/posted-seq" ] && [ "$announce_sweep" 
          --argjson rid "\${DRIVE_PR_RIVAL_ID:-1}" \\
          --argjson ours "$(( \${DRIVE_PR_POSTED_ID_BASE:-9000} + $(< "$F/posted-seq") ))" \\
     '[{id: $rid, body: ($o + "\\n\\nthe rival driver got there first\\n\\n" + $m),
-       user: {login: "other"}, author_association: "OWNER"},
+       user: {login: "other"}, author_association: "OWNER", created_at: "2026-01-01T00:00:00Z"},
       {id: $ours, body: ($o + "\\n\\nthe announcement this run posted\\n\\n" + $m),
-       user: {login: "drive-user"}, author_association: "OWNER"}]
+       user: {login: "drive-user"}, author_association: "OWNER", created_at: (now | todate)}]
      + (if $quoter == "" then [] else
          [{id: 0, body: ("discussing the script: it stamps " + $m + " at the end"),
-           user: {login: "human"}, author_association: "COLLABORATOR"}] end)
+           user: {login: "human"}, author_association: "COLLABORATOR", created_at: "2026-01-01T00:00:00Z"}] end)
      + (if $forger == "" then [] else
          [{id: 0, body: ($o + "\\n\\nthe review drive converged\\n\\n" + $m),
-           user: {login: "drive-by"}, author_association: "NONE"}] end)
+           user: {login: "drive-by"}, author_association: "NONE", created_at: "2026-01-01T00:00:00Z"}] end)
      + (if $bad == "" then [] else
          [{id: 3, body: ($o + "\\n\\nan announcement that ends with no head marker"),
-           user: {login: "other"}, author_association: "OWNER"}] end)' \\
+           user: {login: "other"}, author_association: "OWNER", created_at: "2026-01-01T00:00:00Z"}] end)' \\
     > "$F/raced-comments.json"
   emit "$F/raced-comments.json"
   exit 0
@@ -1004,16 +1000,18 @@ exit 1
 
 let cachedBinDir: string | null = null;
 
-/**
- * Return the per-worker bin directory containing the fake `gh` binary, writing
- * it once on first call inside a worker-scoped temp directory.
- */
+/** Write the fixture commands once and return the worker's bin directory. */
 export function sharedGhBinDir(): string {
   if (cachedBinDir === null) {
     const root = mkdtempSync(join(tmpdir(), "drive-pr-gh-bin-"));
     const bin = join(root, "bin");
     mkdirSync(bin, { recursive: true });
     writeFakeProgram(join(bin, "gh"), buildGhStubSource());
+    // Bare Claude commands must never resolve to the host's installed client.
+    writeFakeProgram(
+      join(bin, "claude"),
+      '#!/bin/sh\n[ "$1" = --version ] || exit 1\nprintf "%s\\n" "$CLAUDE_STUB_VERSION"\n',
+    );
     cachedBinDir = bin;
   }
   return cachedBinDir;

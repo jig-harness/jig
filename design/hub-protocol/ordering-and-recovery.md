@@ -352,7 +352,10 @@ When any operation from `OP-SRC-01` through `OP-SRC-08` commits a source update 
 partition, it atomically records a **resumable invalidation obligation**
 (`{ sourcePartition, targetKey, sourceWatermark, appliedToWork: false }`) and
 advances the target's shared `latestSourceWatermark` in the same intake
-transaction before returning `202`/`200`:
+transaction before returning `202`/`200`. A tracked branch push is the
+exception: its base-move decision records the base-move event and one
+invalidation for each open pull on that ref, and leaves neither a watermark nor
+an obligation on the pushed ref itself (see `OP-SRC-01`).
 
 - **Mandatory shared ordering point through durable admission:** A work
   partition must **never** read `latestSourceWatermark` without a fence shared
@@ -765,7 +768,21 @@ manual administrator re-approval:
 | `RFC 9421` signature & nonce | `expires - created <= 60s` (±30s skew); nonce retained until `(expires + 30) * 1000` | Rejects expired proofs and closes trailing-skew replay window completely. |
 | Merge readiness evidence | 10-minute active bound (`readinessExpiresAtMs`) | Browser/CLI computes remaining lifetime against `serverTimeMs` offset (not raw client wall clock) and clears rank/command offline when expired. |
 | Delegated merge admission (`ADR-0030`) | 60 seconds (`evidenceCheckedAtMs`) | Every admission fact read within 60s before send. |
-| Startup / post-restore quarantine | Minimum 6 minutes (`quarantineEndsAtMs`) | Accepts `epoch.fetch`, `host.hello`, `host.status`, `host.held-state`, `host.feed` (read-only status/stops, zero new offers), `host.resync`, `lease.renew` (returns per-lease `quarantine-active` without extending leases), `work.result`, `lease.release`, `effect.status`, `effect.abandon`, `effect.reconcile`, `effect.escalate`; refuses `work.claim`, `owner.lease.acquire`, `effect.reserve`, `effect.consume` with signed `503 quarantine-active`. |
+| Startup / post-restore quarantine | Minimum 6 minutes (`quarantineEndsAtMs`); a long hold after it has no deadline while a restored effect waits for disposition | Accepts `epoch.fetch`, `host.hello`, `host.hello.v2`, `host.ack`, `host.status`, `host.held-state`, `host.feed` (read-only status/stops, zero new offers), `host.resync`, `lease.renew` (returns per-lease `quarantine-active` without extending leases), `work.result`, `lease.release`, `effect.status`, `effect.abandon`, `effect.reconcile`, `effect.escalate`, source intake (`tracker.observed`, `forge.observed`, `ci.observed`, `intake.inventory.start`, `intake.inventory.submit`), `credential.refresh` and `host.leave`; refuses `work.claim`, `owner.lease.acquire`, `effect.reserve`, `effect.consume` and every other host operation with signed `503 quarantine-active`. |
+
+The same operations stay open through a long recovery hold that has no
+deadline because a restored effect waits for its host or for a person:
+
+- **Source intake** records or reconciles source observations only. It admits
+  no work, grant, lease or effect, and keeps the Hub's source facts current
+  through the hold.
+- **`credential.refresh`** stages a replacement credential under the same
+  enrollment, grant revision and scope. First use of the replacement
+  advances the grant revision for the same scope. The old credential keeps
+  its expiry, and neither step admits work or an effect.
+- **`host.leave`** revokes the host's enrollment and releases its leases.
+  It admits no work or effect, so a host that will not return can still
+  leave during a hold.
 
 **Stop/hold propagation and quarantine/outage handling for running workers:**
 
@@ -842,7 +859,8 @@ closed until **all six conditions** of the restore-open predicate hold:
 5. **Minimum 6-minute quarantine and explicit disposition of every outstanding
    effect:** Hold `quarantineEndsAtMs >= startAtMs + 360000` while reconnecting
    hosts run `host.hello`, `host.held-state`, `effect.status`, `effect.abandon`,
-   `effect.reconcile`, and `effect.escalate`. Before lifting quarantine, every
+   `effect.reconcile`, `effect.escalate`, source intake, `credential.refresh`
+   and `host.leave`. Before lifting quarantine, every
    replayed outstanding effect and affected target must have an explicit durable
    disposition: either **settled** (`confirmed-applied`, `definite-refusal`,
    `confirmed-absent`, `operator-resolved`, or `abandoned`) or **explicitly

@@ -311,6 +311,34 @@ PR-global claim about what it closed, verbatim, if one was recorded
 armed signal obliges, and what to do with its echoed claim, is in § 3; all
 three fields are advisory and none changes an exit code.
 
+The same report always carries `growth`, `growthEscalationDue`, and
+`sizeBudget`, each explicitly `null` when not measured (a `--no-count`
+re-read without a configured size budget, a non-`ROUND_READY` exit, a head
+that is not a local commit, an unreadable or uncorroborated timeline, a
+failed diff, or an exhausted gate deadline). On a counting `ROUND_READY`
+report, `growth` measures the change's authored changed lines and files at
+this round's head against the head at which the pull request became ready
+for review, by the size budget's own counting rule, with `other` and `test`
+lines reported apart. `growthEscalationDue` raises when grown non-test lines
+cross the configured ratio and floor after the configured number of rounds;
+like `structuralEscalationDue` it is advisory and changes no state and no
+exit code. `sizeBudget` carries the each-round recheck of
+`pull_requests.size_budget` (`budget`, `changedLines`, `openingLines`,
+`over`, `crossedSinceOpen`, `action`: `"none"` | `"return-under-or-park"` |
+`"unresolved"`, `authorized`), measured independently of the Ready baseline,
+or `null` when no budget is set or it is not measured. When
+`pull_requests.size_budget` is configured, `drive-status` also checks
+`sizeBudget` at the `CONVERGED` boundary (including `--no-count` re-reads
+such as Step 2 and merge-readiness checks): an unapproved crossing, an
+unfulfilled `narrow` directive, or a free-form `other` answer routes to
+`ROUND_READY` instead of converging; an over-budget head with missing
+opening evidence and no active human authorization (recoverable by reducing
+under the budget or parking with `drive-state park-budget`) or a readable
+policy with an invalid `pull_requests.size_budget` withholds convergence as
+`INDETERMINATE`; an unreadable base-branch policy leaves `sizeBudget`
+unmeasured without withholding convergence.
+What each obliges is in § 3.
+
 `work.summaryHeldUndispatchedKeys` lists unaddressed summary findings whose
 holds carry no `verifiedSha` push stamp (`null` when not measured or unreadable).
 The reason names these as "held but not dispatched: re-hold to dispatch".
@@ -564,6 +592,11 @@ evidence that it addresses the claim. Post through `answer-summary-finding.ts`
 with that head as `--pushed-sha`. These answers require no commit or push.
 Use § 3's held-finding protocol for an entry that already has a hold.
 Leave the finding open if verification is inconclusive or shows the issue persists.
+For a re-emitted finding that already carries verified answers at two distinct
+heads — or a body-sourced finding whose verified answer cannot count at its
+reviewed head — follow § 3's verify-then-park rule (no third identical answer):
+verify against the current tree and park with that history if the fix holds, or
+keep it actionable if verification fails.
 In an ordinary round, after posting, re-read § 1's gate with `--no-count` in
 place of `--bump-attempt`. On `CONVERGED`, go to § 7. On `ROUND_READY`,
 continue with the remaining work. Follow § 1 for any other verdict.

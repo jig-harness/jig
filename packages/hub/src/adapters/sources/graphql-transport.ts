@@ -1,3 +1,4 @@
+import { MERGEABILITY_OPERATION } from "../../intake/github-base-mergeability.ts";
 // Scope: how the Hub's trusted readers send a GraphQL query to GitHub or
 // Linear. The credential is read again for each query, so the host can
 // replace its file while the Hub runs.
@@ -140,7 +141,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     query: string,
     variables: Fields,
     deadline: Deadline,
-    admission?: Pick<HttpRequest, "budgetKey" | "priority">,
+    admission?: Pick<HttpRequest, "budgetKey" | "priority" | "onSend">,
   ): HttpRequest => {
     const initial =
       source === "github" ? authorization(source, token()) : undefined;
@@ -159,7 +160,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
   };
 
   const githubRest: SourceTransport = async (call) => {
-    const { operation, deadline, budgetKey, priority } = call;
+    const { operation, deadline, budgetKey, priority, onSend } = call;
     const path = restPath(call);
     if (source !== "github" || path === undefined)
       return { kind: "refused", code: "invalid-reply" };
@@ -167,6 +168,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     const request = {
       key,
       budgetKey,
+      onSend,
       priority: permission ? false : priority,
       url: `https://api.github.com${path}`,
       authorization: authorization(source, token()),
@@ -202,7 +204,9 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     deadline,
     budgetKey,
     priority,
+    onSend,
   }) => {
+    onSend?.(null);
     if (
       operation === COMPARE_OPERATION ||
       operation === TREE_OPERATION ||
@@ -216,11 +220,16 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
         deadline,
         budgetKey,
         priority,
+        onSend,
         destination: GRAPHQL_URL[source],
       });
     const faults = source === "github" ? PULL_FAULTS.get(operation) : undefined;
-    const send = (options: HttpOptions, request: HttpRequest) =>
-      sendRead(options, request, faults);
+    // The owner scheduler budgets each retry in a later slot.
+    const send =
+      operation === MERGEABILITY_OPERATION
+        ? sendOnce
+        : (options: HttpOptions, request: HttpRequest) =>
+            sendRead(options, request, faults);
     return sendOperation(send, {
       operation,
       query,
@@ -228,6 +237,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
       deadline,
       budgetKey,
       priority,
+      onSend,
       destination: GRAPHQL_URL[source],
     });
   };
@@ -240,11 +250,12 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
       deadline,
       budgetKey,
       priority,
+      onSend,
     }: Parameters<SourceTransport>[0],
   ) => {
     const answer = await sendGraphql(
       send,
-      request(query, variables, deadline, { budgetKey, priority }),
+      request(query, variables, deadline, { budgetKey, priority, onSend }),
     );
     if (answer.kind !== "success") return answer;
     const body = fieldsOf(answer.value.body);

@@ -1,7 +1,6 @@
 import {
   registeredFixtureResources,
   fixtureScopeWithinBounds,
-  withinFixtureRoot,
 } from "./fixture-scratch-inventory.ts";
 import { type Dirent, lstatSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -13,6 +12,7 @@ import {
 import {
   readScratchOwner,
   SCRATCH_OWNER_FILE,
+  scratchOwnerMatches,
 } from "../../shared/scratch-owner.ts";
 import {
   type Failure,
@@ -30,6 +30,7 @@ import {
   nextFixtureRegistryPage,
   testFixtureRegistryRoot,
   type FixtureScope,
+  withinFixtureRoot,
 } from "../../shared/test-fixture-registry.ts";
 import { fixtureRetirement } from "./fixture-retirement.ts";
 import {
@@ -123,12 +124,7 @@ function scopeOwnerMatchesRegistration(
   root: string,
 ): boolean {
   try {
-    const owner = readScratchOwner(root);
-    return (
-      owner.pid === scope.registeredBy.pid &&
-      owner.start !== null &&
-      owner.start === scope.registeredBy.start
-    );
+    return scratchOwnerMatches(readScratchOwner(root), scope.registeredBy);
   } catch (error) {
     swallow(
       error,

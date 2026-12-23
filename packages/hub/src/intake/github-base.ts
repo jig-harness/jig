@@ -1,9 +1,13 @@
 // Scope: validate the base branch, tip and hold-label policy returned by GitHub.
+import { isTestPostgres, type TestPostgres } from "@jig/protocol/contract";
 import {
   DEFAULT_HOLD_LABELS,
   parseHoldLabels,
 } from "@jig/protocol/hold-labels";
-import { githubParkingFrom } from "../../../../plugin/shared/tracker/github/parking.ts";
+import {
+  githubCloseLabelsFrom,
+  githubParkingFrom,
+} from "../../../../plugin/shared/tracker/github/parking.ts";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import {
@@ -24,7 +28,22 @@ import {
   type SourceAnswer,
   unread,
 } from "./read.ts";
-import type { Json } from "./values.ts";
+import { type Json, stableId } from "./values.ts";
+
+/** The expected repository in an answer. A missing one, another repository
+ * under the same name, or the same repository under another owner (it was
+ * transferred) means the expected one is not visible. */
+export function visibleRepository(
+  answer: SourceAnswer,
+  repository: GithubRepository,
+): Json | undefined {
+  const found = object(object(answer.data)?.repository);
+  return found &&
+    stableId(found.databaseId) === repository.repositoryId &&
+    stableId(object(found.owner)?.databaseId) === repository.ownerId
+    ? found
+    : undefined;
+}
 
 /** Git object expression for `.config/jig.yaml` on the repository's base branch. */
 export const issuePolicyRef = ({ baseBranch }: GithubRepository) =>
@@ -83,13 +102,29 @@ export function locateHoldLabels(
   return policyHoldLabels(enclosing.priorityPolicy);
 }
 
-function locateGitHubParking(found: Json) {
+function locatePolicyDocument(
+  found: Json,
+): { readonly ok: true; readonly doc: unknown } | { readonly ok: false } {
   const policy = found.priorityPolicy;
-  if (policy === null || policy === undefined) return githubParkingFrom(null);
+  if (policy === null || policy === undefined) return { ok: true, doc: null };
   const blob = object(policy);
   if (blob?.isTruncated !== false || typeof blob.text !== "string")
-    return undefined;
-  return githubParkingFrom(Bun.YAML.parse(blob.text));
+    return { ok: false };
+  return { ok: true, doc: Bun.YAML.parse(blob.text) };
+}
+
+/** Undefined is no service. Null is a declaration that cannot be honored. */
+function testPostgresFrom(doc: unknown): TestPostgres | undefined | null {
+  const setting = object(object(doc)?.dispatch)?.test_postgres;
+  if (setting === undefined) return undefined;
+  const config = object(setting);
+  if (
+    !config ||
+    Object.keys(config).some((key) => key !== "major" && key !== "url_env")
+  )
+    return null;
+  const requested = { major: config.major, urlEnv: config.url_env };
+  return isTestPostgres(requested) ? requested : null;
 }
 
 export function baseAt(
@@ -168,13 +203,34 @@ function validateBaseAnswer(
   const holdLabels = locateHoldLabels(found, errors);
   if (!holdLabels)
     return { ok: false, invalidPolicy: true, failure: INVALID_POLICY };
-  const githubParking = locateGitHubParking(found);
+  const policyDoc = locatePolicyDocument(found);
+  const testPostgres = testPostgresFrom(
+    policyDoc.ok ? policyDoc.doc : undefined,
+  );
+  if (testPostgres === null)
+    return {
+      ok: false,
+      invalidPolicy: false,
+      failure: unread(
+        "invalid-reply",
+        null,
+        "dispatch.test_postgres must give a PostgreSQL major and distinct database URL variable names in url_env.",
+      ),
+    };
+  const githubParking = policyDoc.ok
+    ? githubParkingFrom(policyDoc.doc)
+    : undefined;
+  const githubCloseLabels = policyDoc.ok
+    ? githubCloseLabelsFrom(policyDoc.doc, holdLabels)
+    : undefined;
   return {
     ok: true,
     base: {
       ...base.value,
       allowedProviders: providerPolicy.providers,
+      ...(testPostgres ? { testPostgres } : {}),
       ...(githubParking ? { githubParking } : {}),
+      ...(githubCloseLabels ? { githubCloseLabels } : {}),
     },
     holdLabels,
   };

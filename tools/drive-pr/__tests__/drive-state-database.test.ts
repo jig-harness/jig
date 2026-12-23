@@ -236,6 +236,29 @@ describe("two drive-state.ts commands at once", () => {
     expect(next.stdout.toString().trim()).toBe("3");
   });
 
+  it("does not bind an earlier head to a later shared round", () => {
+    const dir = stateDir();
+    expectSpawnExit(run(dir, ["bump-round", "999", "--head", HEAD_A]), 0);
+    expectSpawnExit(run(dir, ["count-round", "999", "--head", HEAD_B]), 0);
+
+    const earlier = run(dir, ["bump-round", "999", "--head", HEAD_A]);
+    expectSpawnExit(earlier, 3);
+    expect(earlier.stderr.toString()).toContain("round 1");
+    expect(readState(dir, "999")).toMatchObject({
+      lastCountedHead: HEAD_A,
+      rounds: 1,
+    });
+
+    const latest = run(dir, ["bump-round", "999", "--head", HEAD_B]);
+    expectSpawnExit(latest, 0);
+    expect(latest.stdout.toString().trim()).toBe("2");
+    expectSpawnExit(run(dir, ["bump-round", "999", "--head", HEAD_A]), 3);
+    expect(readState(dir, "999")).toMatchObject({
+      lastCountedHead: HEAD_B,
+      rounds: 2,
+    });
+  });
+
   it("reports the current round when no head is named", () => {
     const dir = stateDir();
     expectSpawnExit(run(dir, ["bump-round", "999", "--head", HEAD_A]), 0);

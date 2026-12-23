@@ -5,6 +5,7 @@ import type {
   WorkListRequest,
 } from "@jig/protocol/contract";
 import { Activity } from "../activity.ts";
+import { AIM_PX, aimed, TOUCH_AIM_PX } from "../day-tips.ts";
 import { epicOfRow, epicsOf, findEpics } from "../epic-progress.ts";
 import type { LiveState, LiveViewer } from "../live-viewer.ts";
 import { ViewerError } from "../protocol.ts";
@@ -278,7 +279,7 @@ test("a read that began before an issue closed does not complete the count", asy
   expect(told()).toEqual(["Loading recently closed work…"]);
   second.resolve({ items: [closed(3), closed(4)] });
   await until(() => said(".act-note strong")[0] === "3");
-  expect(told()).toEqual(["Closed in last 14 days included", "66% done"]);
+  expect(told()).toEqual(["Closed in last 14 days included", "2/3 done"]);
   view.dispose();
 });
 
@@ -561,7 +562,7 @@ test("an epic shows its repository, ID, rank and share, once all is counted", as
     "#work/issue%3Agithub.com%3A1001%3A50",
   );
   await until(() => said(".epic-open .epic-part").length > 0);
-  expect(said(".epic-open .epic-part")).toEqual(["50% done"]);
+  expect(said(".epic-open .epic-part")).toEqual(["1/2 done"]);
   expect(view.root.querySelectorAll(".epic-open .repo-icon")).toHaveLength(1);
   view.dispose();
 });
@@ -600,58 +601,99 @@ test("a record leads to its epic, itself or by its issue", () => {
   ]);
 });
 
-test("a host's day is shown to scale, and an unknown one is never zero", () => {
+test("selecting a different item follows its epic and respects a manual pick", async () => {
+  const unrelated = issue(22, "Unrelated");
+  const second = issue(10, "Data export");
+  const exporting = issue(11, "Export invoice", { parentIssueId: "10" });
+  const linked = {
+    ...ready,
+    linkedIssues: [{ ...ref(11), linkSource: "pr-body" as const }],
+  };
+  const state = stateOf([
+    epic,
+    part(2),
+    part(3),
+    second,
+    exporting,
+    unrelated,
+    linked,
+  ]);
+  const { view, said } = open(state, () => ({ items: [closed(4)] }));
+  try {
+    await until(() => !!view.root.querySelector(".epic-part"));
+    expect(said(".epic-name")).toEqual(["Account access"]);
+    view.update(state, linked.workId);
+    expect(said(".epic-name")).toEqual(["Data export"]);
+    view.pickEpic();
+    view.root.querySelector<HTMLElement>(".epic-list li")?.click();
+    expect(said(".epic-name")).toEqual(["Account access"]);
+    view.update({ ...state, now: NOW + 1000 }, linked.workId);
+    view.update(state, unrelated.workId);
+    expect(said(".epic-name")).toEqual(["Account access"]);
+    view.update(state, exporting.workId);
+    expect(said(".epic-name")).toEqual(["Data export"]);
+    view.update(state, epic.workId);
+    expect(said(".epic-name")).toEqual(["Account access"]);
+  } finally {
+    view.dispose();
+  }
+});
+
+test("each machine shows attempts and slot use, and timestamps missing figures", () => {
   const { view, said } = open(
     stateOf(
       [],
       [
-        { ...shared, displayName: "Cedar", metrics24h: metrics },
+        {
+          ...shared,
+          displayName: "Cedar",
+          metrics24h: { ...metrics, medianAttemptDurationMs: null },
+        },
         {
           ...shared,
           displayName: "Elm",
-          metrics24h: { ...metrics, failedAttempts: 0, abortedAttempts: 0 },
+          metrics24h: { ...metrics, slotUtilizationPct: null },
         },
-        // An offline host has only an old day to tell of.
         {
           ...shared,
           displayName: "Pine",
           status: "offline",
           lastSeenAtMs: NOW - 32 * minute,
-          metrics24h: metrics,
         },
       ],
     ),
   );
-  expect(panels(view)).toEqual([true, false]);
-  expect(said(".act-row")).toEqual([
-    "Cedar106 / 3 / 1",
-    "Elm66 / 0 / 0",
-    "PineUnavailable · last report 32m",
-  ]);
-  const widths = () =>
-    [...view.root.querySelectorAll<HTMLElement>(".act-track")].map((track) => [
-      track.getAttribute("aria-label"),
-      [...track.children].map((bar) => (bar as HTMLElement).style.width),
+  try {
+    expect(panels(view)).toEqual([true, false]);
+    expect(view.root.querySelector("select")).toBeNull();
+    expect(said(".act-row")[0]).toContain("76%");
+    expect(said(".act-row")[1]).toContain("Slot use unavailable");
+    expect(said(".act-row")[2]).toContain("No figures in window since");
+    expect(
+      view.root.querySelector(".act-row time")?.getAttribute("datetime"),
+    ).toBe(new Date(NOW - 24 * 60 * minute).toISOString());
+    const parts = [
+      ...view.root.querySelectorAll(".act-seg[data-tip], .act-single"),
+    ];
+    expect(parts.map((part) => part.getAttribute("aria-label"))).toEqual([
+      "Completed: 6 attempts on Cedar ended with a result in the last 24 hours.",
+      "Failed: 3 attempts on Cedar ended with an error in the last 24 hours.",
+      "Aborted: 1 attempt on Cedar was stopped before it finished in the last 24 hours.",
+      "Slot use: on average 76% of Cedar's slots ran an attempt in the last 24 hours.",
+      "Completed: 6 attempts on Elm ended with a result in the last 24 hours.",
+      "Failed: 3 attempts on Elm ended with an error in the last 24 hours.",
+      "Aborted: 1 attempt on Elm was stopped before it finished in the last 24 hours.",
     ]);
-  expect(widths()).toEqual([
-    ["Completed 6, Failed 3, Aborted 1", ["60%", "30%", "10%"]],
-    ["Completed 6, Failed 0, Aborted 0", ["60%", "0%", "0%"]],
-  ]);
-  expect(said("details li")[0]).toContain("Cedar · 26m median attempt");
-  expect(said("details li")[2]).toContain("Pine · Duration unavailable");
-  const menu = view.root.querySelector("select");
-  if (!menu) throw new Error("No menu of figures");
-  menu.value = "slots";
-  menu.dispatchEvent(new Event("change"));
-  expect(widths()[0]).toEqual(["Slot utilization 76%", ["75.6%"]]);
-  view.dispose();
+    expect(said("details li")[0]).toContain("Cedar · Duration unavailable");
+  } finally {
+    view.dispose();
+  }
 });
 
-test("nothing reported leaves the whole place out", () => {
+test("a machine with no figures still appears, and a Hub without feeds has no activity", () => {
   const { view } = open(stateOf([issue(2, "Alone")], [{ ...shared }]));
-  expect(view.root.hidden).toBe(true);
+  expect(view.root.hidden).toBe(false);
   view.dispose();
-  // A Hub without feeds lists open work alone.
   const bare = open(stateOf([epic, part(2)], undefined, { listed: 2 }));
   expect(bare.view.root.hidden).toBe(true);
   expect(bare.asked).toHaveLength(0);
@@ -669,4 +711,199 @@ test("a narrow page folds the panels under a button that says what it opens", ()
     view.root.querySelector<HTMLElement>(".act-panels")?.dataset.open,
   ).toBe("true");
   view.dispose();
+});
+
+const hosts = [
+  {
+    ...shared,
+    hostId: "c".repeat(32),
+    displayName: "Cedar",
+    metrics24h: metrics,
+  },
+  { ...shared, hostId: "d".repeat(32), displayName: "Pine" },
+];
+const figures = (view: Activity) => [
+  ...view.root.querySelectorAll<HTMLElement>(".act-chart [data-tip]"),
+];
+const popover = (view: Activity) =>
+  view.root.querySelector<HTMLElement>(".act-pop");
+
+test("the empty attempts bar explains a measured zero", () => {
+  const { view } = open(
+    stateOf(
+      [],
+      [
+        {
+          ...shared,
+          displayName: "Cedar",
+          metrics24h: {
+            ...metrics,
+            completedAttempts: 0,
+            failedAttempts: 0,
+            abortedAttempts: 0,
+            slotUtilizationPct: 0,
+          },
+        },
+      ],
+    ),
+  );
+  try {
+    const empty = view.root.querySelector(".act-measure button[data-tip]");
+    expect(empty?.tagName).toBe("BUTTON");
+    expect(empty?.getAttribute("aria-label")).toBe(
+      "Attempts: 0 attempts ended on Cedar in the last 24 hours.",
+    );
+    expect(empty?.querySelector(".act-seg")).toBeNull();
+    expect(empty?.querySelector(".act-count")?.textContent).toBe("0");
+  } finally {
+    view.dispose();
+  }
+});
+
+test("every figure of the last day says what it is, in one place, and the legend is gone", () => {
+  const { view } = open(stateOf([], hosts));
+  document.body.append(view.root);
+  try {
+    expect(view.root.querySelector(".act-day .act-key")).toBeNull();
+    const said = figures(view).map((figure) => [
+      figure.textContent,
+      figure.getAttribute("aria-label"),
+    ]);
+    expect(said).toEqual([
+      [
+        "Cedar",
+        "Cedar: a machine that runs attempts · 26m median attempt · last report 5m ago.",
+      ],
+      [
+        "",
+        "Completed: 6 attempts on Cedar ended with a result in the last 24 hours.",
+      ],
+      [
+        "",
+        "Failed: 3 attempts on Cedar ended with an error in the last 24 hours.",
+      ],
+      [
+        "",
+        "Aborted: 1 attempt on Cedar was stopped before it finished in the last 24 hours.",
+      ],
+      ["10", "Attempts: 10 attempts ended on Cedar in the last 24 hours."],
+      [
+        "6\u00a0completed · 3\u00a0failed · 1\u00a0aborted",
+        "Of the 10 attempts that ended on Cedar in the last 24 hours, 6 completed, 3 failed, 1 aborted, in the order of the bar.",
+      ],
+      [
+        "76%",
+        "Slot use: on average 76% of Cedar's slots ran an attempt in the last 24 hours.",
+      ],
+      ["Pine", expect.stringContaining("Pine: a machine that runs attempts")],
+      [
+        expect.stringContaining("No figures in window since"),
+        expect.stringMatching(
+          /^No figures: Jig has no figures it can show for Pine since /,
+        ),
+      ],
+    ]);
+    expect(popover(view)?.getAttribute("aria-hidden")).toBe("true");
+    // Each is a control a finger, a key or a pointer can reach.
+    expect(figures(view).every((figure) => figure.tagName === "BUTTON")).toBe(
+      true,
+    );
+  } finally {
+    view.dispose();
+    view.root.remove();
+  }
+});
+
+test("focus opens the one popover with the figure's words, keys move it, Escape and a tap elsewhere close it", () => {
+  const { view } = open(stateOf([], hosts));
+  document.body.append(view.root);
+  try {
+    const all = figures(view);
+    const label = (index: number) =>
+      all[index]?.getAttribute("aria-label") ?? "";
+    const says = () => popover(view)?.textContent ?? "";
+    const stops = () =>
+      all.flatMap((figure, index) => (figure.tabIndex === 0 ? [index] : []));
+    expect(stops()).toEqual([0]);
+    expect(popover(view)?.hidden).toBe(true);
+    all[0]?.focus();
+    expect(popover(view)?.hidden).toBe(false);
+    expect(says()).toBe(label(0));
+    all[0]?.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
+    expect(document.activeElement).toBe(all[1] ?? null);
+    expect(says()).toBe(label(1));
+    expect(view.root.querySelectorAll(".act-pop")).toHaveLength(1);
+    expect(stops()).toEqual([1]);
+    document.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    expect(popover(view)?.hidden).toBe(true);
+    all[4]?.click();
+    expect(popover(view)?.hidden).toBe(false);
+    expect(says()).toBe(label(4));
+    document.body.dispatchEvent(
+      new window.PointerEvent("pointerdown", { bubbles: true }),
+    );
+    expect(popover(view)?.hidden).toBe(true);
+    // A repaint keeps the Tab stop where the keyboard left it.
+    view.update(stateOf([], hosts));
+    expect(figures(view)[4]?.tabIndex).toBe(0);
+  } finally {
+    view.dispose();
+    view.root.remove();
+  }
+});
+
+test("a thin part keeps its target against a wide neighbour, wider for a finger", () => {
+  const at = (left: number, width: number) => {
+    const node = document.createElement("button");
+    node.getBoundingClientRect = () =>
+      ({
+        left,
+        right: left + width,
+        top: 0,
+        bottom: 11,
+        width,
+        height: 11,
+        x: left,
+        y: 0,
+      }) as DOMRect;
+    return node;
+  };
+  const wide = at(0, 200);
+  const thin = at(200, 2);
+  // 10 px into the wide part, 11 px from the thin one's centre.
+  expect(aimed([wide, thin], 190, 5, AIM_PX)).toBe(thin);
+  expect(aimed([wide, thin], 180, 5, AIM_PX)).toBe(wide);
+  expect(aimed([wide, thin], 182, 5, TOUCH_AIM_PX)).toBe(thin);
+  expect(aimed([wide, thin], 201, 25, AIM_PX)).toBeUndefined();
+  expect(aimed([wide, thin], 201, 25, TOUCH_AIM_PX)).toBe(thin);
+  // Two parts narrower than the target share the space at the middle.
+  const narrow = at(0, 20);
+  const beside = at(20, 2);
+  expect(aimed([narrow, beside], 17, 5, AIM_PX)).toBe(beside);
+  expect(aimed([narrow, beside], 15, 5, AIM_PX)).toBe(narrow);
+  expect(aimed([narrow, beside], 21, 5, AIM_PX)).toBe(beside);
+});
+
+test("a view that goes away takes its popover and its listeners with it", () => {
+  const { view } = open(stateOf([], hosts));
+  document.body.append(view.root);
+  figures(view)[0]?.focus();
+  expect(popover(view)?.hidden).toBe(false);
+  view.dispose();
+  view.root.remove();
+  expect(popover(view)?.hidden).toBe(true);
+  let heard = false;
+  const hear = () => {
+    heard = true;
+  };
+  document.addEventListener("keydown", hear);
+  document.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
+  document.removeEventListener("keydown", hear);
+  expect(heard).toBe(true);
 });

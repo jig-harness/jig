@@ -16,6 +16,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { lastReports } from "./host-reports.ts";
 import {
   canonicalJson,
   type CheckedHost,
@@ -48,47 +49,30 @@ function storedStatus(payload: StatusPayload): StatusPayload {
   };
 }
 
-function recordHostObservation<Result>(
-  mutate: Mutate<Result>,
-  now: (() => number) | undefined,
-  request: CheckedHost,
-  source: "host-status" | "host-ack",
-  revision: number,
-  payload: HostStatusRequest["payload"] | HostAckRequest["payload"],
-) {
-  const partition = hostPartition(request.hostId);
-  const body = canonicalJson({ version: 1, payload });
-  return mutate(partition, ["directory"], (tx) => {
-    const host = decidedNow(request, now);
-    if (!hostGrantMatches(tx, partition, host))
-      return refuse("grant-unavailable");
-    const prior = first<{ revision: bigint; details: string }>(
-      tx,
-      sql`SELECT revision,details FROM observation
-      WHERE p=${partition} AND source=${source} AND event_id=${host.boot}
-      ORDER BY revision DESC LIMIT 1`,
-    );
-    if (prior) {
-      const previous = storedInteger(
-        prior.revision,
-        "host observation revision",
-        1,
-      );
-      if (previous > revision)
-        return source === "host-status" ? refuse("stale-revision") : unchanged;
-      if (previous === revision)
-        return prior.details === body ? unchanged : refuse("revision-conflict");
-    }
-    const occurred =
-      "sampledAtMs" in payload ? payload.sampledAtMs : host.nowMs;
-    tx.run(sql`INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,host_id,details)
-      VALUES (${partition},${source},${host.boot},${revision},${host.boot},${occurred},${host.nowMs},'complete',${host.hostId},${body})`);
-    if (source === "host-status")
-      tx.run(sql`INSERT INTO stream_delta (p,audience,stream_seq,part,revision,binding,delta)
-        SELECT p,'dispatcher',applied_seq+1,0,${revision},${host.hostId},${body}
-        FROM partition_head WHERE p=${partition}`);
-    return changed;
-  });
+/** Who may acknowledge the position carried by a verified feed cursor. */
+export interface HostCheckpoint {
+  readonly hostId: string;
+  readonly boot: string;
+  readonly grantRevision: number;
+  readonly recoveryEpoch: number;
+  readonly streamSeq: number;
+}
+
+type VerifyCheckpoint = (cursor: string) => HostCheckpoint | undefined;
+
+/** Whether a verified cursor is the asking process's, under its grant and the
+ * recovery epoch, at the acknowledged position. */
+export function checkpointNamed(
+  mark: HostCheckpoint | undefined,
+  expected: HostCheckpoint,
+): boolean {
+  return (
+    mark?.hostId === expected.hostId &&
+    mark.boot === expected.boot &&
+    mark.grantRevision === expected.grantRevision &&
+    mark.recoveryEpoch === expected.recoveryEpoch &&
+    mark.streamSeq === expected.streamSeq
+  );
 }
 
 /** The active process's last accepted report, including work-specific walls. */
@@ -126,8 +110,8 @@ export function hostWord(
 ): { skipped: SkippedRunner[]; unplaced?: string } {
   const row = first<{ details: string }>(
     db,
-    sql`SELECT details FROM observation WHERE p=${hostPartition(hostId)}
-      AND source='host-status' ORDER BY observed_ms DESC,revision DESC LIMIT 1`,
+    sql`SELECT o.details FROM ${lastReports(hostId)}
+      ORDER BY o.observed_ms DESC,o.revision DESC LIMIT 1`,
   );
   if (!row) return { skipped: [] };
   const { payload } = parseStoredJson(row.details) as {
@@ -154,32 +138,79 @@ export function hostWord(
 export function hostOperations<Result>(
   mutate: Mutate<Result>,
   now?: () => number,
+  recoveryEpoch = 0,
 ) {
   return {
-    recordHostStatus(host: CheckedHost, request: HostStatusRequest) {
-      if (!isHostStatusRequest(request))
+    recordHostStatus(request: CheckedHost, message: HostStatusRequest) {
+      if (!isHostStatusRequest(message))
         throw new HubStorageError("invalid-input", "invalid host status");
-      return recordHostObservation(
-        mutate,
-        now,
-        host,
-        "host-status",
-        request.payload.hostSampleSeq,
-        storedStatus(request.payload),
-      );
+      const partition = hostPartition(request.hostId);
+      const payload = storedStatus(message.payload);
+      const { hostSampleSeq: revision, sampledAtMs } = payload;
+      const body = canonicalJson({ version: 1, payload });
+      return mutate(partition, ["directory"], (tx) => {
+        const host = decidedNow(request, now);
+        if (!hostGrantMatches(tx, partition, host))
+          return refuse("grant-unavailable");
+        const prior = first<{ revision: bigint; details: string }>(
+          tx,
+          sql`SELECT revision,details FROM observation
+            WHERE p=${partition} AND source='host-status' AND event_id=${host.boot}
+            ORDER BY revision DESC LIMIT 1`,
+        );
+        if (prior) {
+          const previous = storedInteger(
+            prior.revision,
+            "host sample revision",
+            1,
+          );
+          if (previous > revision) return refuse("stale-revision");
+          if (previous === revision)
+            return prior.details === body
+              ? unchanged
+              : refuse("revision-conflict");
+        }
+        tx.run(sql`INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,host_id,details)
+          VALUES (${partition},'host-status',${host.boot},${revision},${host.boot},${sampledAtMs},${host.nowMs},'complete',${host.hostId},${body})`);
+        tx.run(sql`INSERT INTO stream_delta (p,audience,stream_seq,part,revision,binding,delta)
+          SELECT p,'dispatcher',applied_seq+1,0,${revision},${host.hostId},${body}
+          FROM partition_head WHERE p=${partition}`);
+        return changed;
+      });
     },
 
-    acknowledgeHostFeed(host: CheckedHost, request: HostAckRequest) {
-      if (!isHostAckRequest(request))
+    acknowledgeHostFeed(
+      request: CheckedHost,
+      message: HostAckRequest,
+      verify?: VerifyCheckpoint,
+    ) {
+      if (!isHostAckRequest(message))
         throw new HubStorageError("invalid-input", "invalid host checkpoint");
-      return recordHostObservation(
-        mutate,
-        now,
-        host,
-        "host-ack",
-        request.payload.streamSeq,
-        request.payload,
-      );
+      const partition = hostPartition(request.hostId);
+      const { cursor, streamSeq } = message.payload;
+      const { hostId, boot, grantRevision } = request;
+      return mutate(partition, ["directory"], (tx) => {
+        const host = decidedNow(request, now);
+        if (!hostGrantMatches(tx, partition, host))
+          return refuse("grant-unavailable");
+        const expected = { hostId, boot, grantRevision, recoveryEpoch };
+        if (!checkpointNamed(verify?.(cursor), { ...expected, streamSeq }))
+          return refuse("invalid-cursor");
+        // Earlier checkpoint formats carried no verified grant or epoch.
+        const stream = canonicalJson([boot, grantRevision, recoveryEpoch]);
+        if (
+          first(
+            tx,
+            sql`SELECT 1 FROM observation WHERE p=${partition}
+          AND source='host-ack' AND event_id=${stream} AND revision>=${streamSeq}`,
+          )
+        )
+          return unchanged;
+        const body = canonicalJson({ version: 1, streamSeq });
+        tx.run(sql`INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,host_id,details)
+          VALUES (${partition},'host-ack',${stream},${streamSeq},${boot},${host.nowMs},${host.nowMs},'complete',${hostId},${body})`);
+        return changed;
+      });
     },
   };
 }

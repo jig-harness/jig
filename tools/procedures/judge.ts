@@ -33,7 +33,10 @@
 import { isRecord } from "../../lib/record.ts";
 import { credentialEnvOf } from "../../packages/harness/src/shared/machine-file/credential-env.ts";
 import { resolveCredential } from "../../packages/harness/src/shared/machine-file/provider-credential.ts";
-import type { OutboundFailure } from "../../plugin/shared/outbound/failure.ts";
+import {
+  type OutboundFailure,
+  outboundFailure,
+} from "../../plugin/shared/outbound/failure.ts";
 import {
   answerFailure,
   readHttp,
@@ -43,7 +46,6 @@ import {
   attempt,
   type Failure,
   failed,
-  JigError,
   ok,
   type Outcome,
 } from "../../plugin/shared/outcome.ts";
@@ -271,31 +273,11 @@ function sendRefusal({ until }: Ready, deps: JudgeDeps): Refusal | null {
   return authority.ok ? tooLate(until, deps) : authority;
 }
 
-/** The platform's `fetch`, refused once the request may not leave. `onLeave` is called as it leaves, `onRefused` when it does not. */
-function guardedFetch(
-  ready: Ready,
-  deps: JudgeDeps,
-  onLeave: () => void,
-  onRefused: (refusal: Refusal) => void,
-): typeof fetch {
-  const timely = async (...asked: Parameters<typeof fetch>) => {
-    const refusal = sendRefusal(ready, deps);
-    if (refusal !== null) {
-      onRefused(refusal);
-      throw new JigError(refusal.failure.code, refusal.failure.reason);
-    }
-    onLeave();
-    return fetch(...asked);
-  };
-  return Object.assign(timely, { preconnect: fetch.preconnect });
-}
-
 /** Post the request, once. */
 async function send(ready: Ready, deps: JudgeDeps): Promise<Received> {
   const { route, body, until } = ready;
   const destination = `the judge's provider ${route.provider}`;
   let message: unknown;
-  let left = false;
   let refused: Refusal | null = null;
   const result = await readHttp<boolean>(
     {
@@ -308,16 +290,12 @@ async function send(ready: Ready, deps: JudgeDeps): Promise<Received> {
       body,
       timeoutMs: Math.max(1, Math.floor(until - performance.now())),
       signal: deps.signal,
-      fetchImpl: guardedFetch(
-        ready,
-        deps,
-        () => {
-          left = true;
-        },
-        (refusal) => {
-          refused = refusal;
-        },
-      ),
+      beforeSend: () => {
+        refused = sendRefusal(ready, deps);
+        return refused === null
+          ? null
+          : outboundFailure("unreachable", refused.failure.reason);
+      },
     },
     route.identity,
     async (response, tookMs) => {
@@ -331,10 +309,11 @@ async function send(ready: Ready, deps: JudgeDeps): Promise<Received> {
     const { failure } = result;
     // Assigned in a callback, which narrowing does not see.
     const stopped = refused as Refusal | null;
-    const late = left ? null : (stopped ?? tooLate(until, deps));
+    const isUnsent = result.unsent === true;
+    const late = isUnsent ? (stopped ?? tooLate(until, deps)) : null;
     return {
       message,
-      unsent: !left,
+      unsent: isUnsent,
       failure: late?.failure ?? {
         code: exchangeReason(failure, until, deps),
         reason: failure.reason,

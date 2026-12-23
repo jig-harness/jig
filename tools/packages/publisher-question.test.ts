@@ -6,7 +6,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { harnessTakesQuestions } from "../../packages/dispatcher/src/host/harness.ts";
+import { harnessTakes } from "../../packages/dispatcher/src/host/harness.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
 import type { PublishRequest } from "../../packages/dispatcher/src/publisher/publish.ts";
@@ -154,7 +154,11 @@ test("an older Hub refuses to hear of questions, and the host works on without",
   await using hub = await openHub(scratch, "old-questions", {
     feed: ({ message }) => {
       const { id, payload } = message as { id: string; payload: object };
-      const says = ["takenOverPulls", "questions"].filter((n) => n in payload);
+      const says = [
+        "followupPickupLabel",
+        "takenOverPulls",
+        "questions",
+      ].filter((n) => n in payload);
       heard.push(says.join());
       if (says.some((name) => !known.includes(name)))
         throw new RequestRefusal("invalid-request");
@@ -186,7 +190,11 @@ test("an older Hub refuses to hear of questions, and the host works on without",
     return [...heard];
   };
   const both = "takenOverPulls,questions";
-  expect(await poll()).toEqual(["takenOverPulls"]);
+  const all = `followupPickupLabel,${both}`;
+  expect(await poll()).toEqual([
+    "followupPickupLabel,takenOverPulls",
+    "takenOverPulls",
+  ]);
   client.enableQuestions();
   expect(await poll()).toEqual([both, "takenOverPulls"]);
   expect(await poll()).toEqual(["takenOverPulls"]);
@@ -196,8 +204,12 @@ test("an older Hub refuses to hear of questions, and the host works on without",
   expect(await poll()).toEqual([""]);
   known = ["takenOverPulls", "questions"];
   scratch.advance(600_000);
+  // The newest word is left out first, so the questions are still heard.
+  expect(await poll()).toEqual([all, both]);
   expect(await poll()).toEqual([both]);
-  expect(await poll()).toEqual([both]);
+  known = ["followupPickupLabel", "takenOverPulls", "questions"];
+  scratch.advance(600_000);
+  expect(await poll()).toEqual([all]);
 });
 
 const DIGEST = `sha256:${"b".repeat(64)}`;
@@ -244,11 +256,14 @@ test.each([
       );
       chmodSync(program, 0o755);
       expect(
-        await harnessTakesQuestions({
-          program,
-          manifestDigest: DIGEST,
-          packageDigest: DIGEST,
-        }),
+        await harnessTakes(
+          {
+            program,
+            manifestDigest: DIGEST,
+            packageDigest: DIGEST,
+          },
+          "questions",
+        ),
       ).toBe(takes);
     } finally {
       rmSync(at, { recursive: true, force: true });

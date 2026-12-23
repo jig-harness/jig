@@ -16,9 +16,16 @@
 // the report is shown complete and no hook in the file failed, since bun
 // leaves the tests under a failed hook out. Only what ran in this invocation
 // counts, so a shard never calls another shard's entries stale. A recorded
-// hook failure, `(unnamed)`, is stale when a test in
-// its scope ran and no hook in its file failed; the report does not say which
-// hooks ran, so a scope with no test that ran is left alone.
+// hook failure, `(unnamed)`, is judged only when the report is shown
+// complete, its scope ran a named test that was not skipped, no failed hook
+// in its file is one the baseline does not record, and no failed hook in
+// that scope has a message containing its recorded text. It is then stale
+// when no hook in its scope failed, and unconfirmed when another did: a hook
+// that throws makes bun skip later hooks of its kind in that scope, and the
+// report never names a skipped hook, so the recorded one may not have run.
+// The scope is read from the report's own suites, not from the joined name,
+// and an entry whose scope more than one chain of suites could spell is left
+// alone.
 import {
   caseResult,
   type CaseResult,
@@ -35,6 +42,8 @@ import {
 
 /** One test case's result, under bun's name for it, with its failure message when it failed. */
 export interface Outcome extends TestId {
+  /** The titles of the blocks that hold it, outermost first, as the report's suites give them. */
+  blocks: string[];
   result: CaseResult;
   message: string;
 }
@@ -51,6 +60,7 @@ export function outcomes(report: JunitReport): Outcome[] {
     return {
       file: (file ?? "").replaceAll("\\", "/"),
       name: [...blocks, c.name].join(" > "),
+      blocks,
       result: caseResult(c),
       message: c.message ?? "",
     };
@@ -92,9 +102,10 @@ export function readSummary(output: string): Summary | undefined {
   return { fail: counts.fail ?? 0, error: counts.error ?? counts.errors ?? 0 };
 }
 
-/** A recorded test that passed or is gone: its entry is ready to go. */
+/** A recorded failure this invocation did not see, as its baseline entry records it. */
 export interface StaleEntry extends TestId {
   issue: string;
+  failure?: string;
 }
 
 /** What one invocation found, as the workflow's report job reads it. */
@@ -108,7 +119,10 @@ export interface NightlyResult {
   detail?: string;
   newFailures: TestId[];
   knownFailures: TestId[];
+  /** Recorded failures whose entries are ready to remove. */
   stale: StaleEntry[];
+  /** Recorded hook failures not seen, whose hook may have been skipped: to verify, not to remove. Absent when there are none. */
+  unconfirmed?: StaleEntry[];
 }
 
 export interface ClassifyInput {
@@ -141,11 +155,12 @@ function byKey(recorded: readonly BaselineEntry[]) {
   return entries;
 }
 
-function staleEntries(
+/** The recorded failures this invocation did not see: those shown gone, and those whose hook may not have run. */
+function unseenEntries(
   recorded: readonly BaselineEntry[],
   ran: readonly Outcome[],
   complete: boolean,
-): StaleEntry[] {
+): { stale: StaleEntry[]; unconfirmed: StaleEntry[] } {
   const failed = new Set(
     ran.filter((o) => o.result === "failed").map((o) => testKey(o)),
   );
@@ -154,19 +169,49 @@ function staleEntries(
   const passed = new Set(
     ran.filter((o) => o.result === "passed").map((o) => testKey(o)),
   );
-  const ranTests = ran.filter((o) => o.result !== "skipped");
-  const failedHookFiles = new Set(
-    ran
-      .filter((o) => o.result === "failed" && isUnnamed(o.name))
+  const failedHooks = ran.filter(
+    (o) => o.result === "failed" && isUnnamed(o.name),
+  );
+  const failedHookFiles = new Set(failedHooks.map((o) => o.file));
+  // A failed hook no entry records: the run is not one the baseline explains.
+  const unrecordedHookFiles = new Set(
+    failedHooks
+      .filter(
+        (o) =>
+          !recorded.some(
+            (e) => testKey(e) === testKey(o) && accountsFor(e, o.message),
+          ),
+      )
       .map((o) => o.file),
   );
-  // Whether a test ran in the scope an `(unnamed)` entry's name opens: the
-  // block before it, or the whole file.
+  // The one chain of suites the entry's scope names in its file, or none when
+  // the report shows no such chain or more than one chain that joins to it.
+  const scopeOf = (entry: BaselineEntry): string[] | undefined => {
+    const scope = entry.name.split(" > ").slice(0, -1).join(" > ");
+    if (!scope) return [];
+    const chains = new Map<string, string[]>();
+    for (const o of ran) {
+      if (o.file !== entry.file) continue;
+      for (let i = 1; i <= o.blocks.length; i++) {
+        const chain = o.blocks.slice(0, i);
+        if (chain.join(" > ") === scope)
+          chains.set(JSON.stringify(chain), chain);
+      }
+    }
+    return chains.size === 1 ? [...chains.values()][0] : undefined;
+  };
+  // A named test that ran in the scope's chain, nested blocks included.
   const scopeRan = (entry: BaselineEntry) => {
-    const blocks = entry.name.split(" > ").slice(0, -1).join(" > ");
-    return ranTests.some(
-      (o) =>
-        o.file === entry.file && (!blocks || o.name.startsWith(`${blocks} > `)),
+    const chain = scopeOf(entry);
+    return (
+      chain !== undefined &&
+      ran.some(
+        (o) =>
+          o.file === entry.file &&
+          o.result !== "skipped" &&
+          !isUnnamed(o.name) &&
+          chain.every((title, i) => o.blocks[i] === title),
+      )
     );
   };
   const gone = (entry: BaselineEntry) =>
@@ -176,13 +221,29 @@ function staleEntries(
     !reported.has(testKey(entry));
   const testStale = (entry: BaselineEntry) =>
     !failed.has(testKey(entry)) && (passed.has(testKey(entry)) || gone(entry));
-  return recorded
-    .filter((entry) =>
-      isUnnamed(entry.name)
-        ? scopeRan(entry) && !failedHookFiles.has(entry.file)
-        : testStale(entry),
-    )
-    .map(({ file, name, issue }) => ({ file, name, issue }));
+  const hookUnseen = (entry: BaselineEntry) =>
+    complete &&
+    !unrecordedHookFiles.has(entry.file) &&
+    scopeRan(entry) &&
+    !failedHooks.some(
+      (o) => testKey(o) === testKey(entry) && accountsFor(entry, o.message),
+    );
+  // A failed hook in the entry's own scope may have kept its hook from running.
+  const maybeSkipped = (entry: BaselineEntry) =>
+    isUnnamed(entry.name) && failed.has(testKey(entry));
+  const listed = ({ file, name, issue, failure }: BaselineEntry) => ({
+    file,
+    name,
+    issue,
+    ...(failure === undefined ? {} : { failure }),
+  });
+  const unseen = recorded.filter((entry) =>
+    isUnnamed(entry.name) ? hookUnseen(entry) : testStale(entry),
+  );
+  return {
+    stale: unseen.filter((e) => !maybeSkipped(e)).map(listed),
+    unconfirmed: unseen.filter(maybeSkipped).map(listed),
+  };
 }
 
 /** Why a failed run's failures are not all accounted for, if they are not. */
@@ -228,8 +289,14 @@ export function classify(input: ClassifyInput): NightlyResult {
   const detail = status
     ? unexplained(status, failing.length, input.summary)
     : undefined;
-  const stale = staleEntries(recorded, ran, !detail);
-  const found = { ...base, newFailures, knownFailures, stale };
+  const { stale, unconfirmed } = unseenEntries(recorded, ran, !detail);
+  const found = {
+    ...base,
+    newFailures,
+    knownFailures,
+    stale,
+    ...(unconfirmed.length ? { unconfirmed } : {}),
+  };
   if (!status) return { ...found, status, verdict: "passed" };
   if (newFailures.length)
     return { ...found, status, verdict: "new", ...(detail ? { detail } : {}) };

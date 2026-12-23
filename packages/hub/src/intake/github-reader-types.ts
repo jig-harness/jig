@@ -1,4 +1,9 @@
-import type { AllowedProviders } from "@jig/protocol/contract";
+import type {
+  InvalidMergeability,
+  MergeabilityRequest,
+} from "./github-base-mergeability.ts";
+import type { MergeabilityAnswer } from "../storage/base-mergeability.ts";
+import type { AllowedProviders, TestPostgres } from "@jig/protocol/contract";
 import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 import type { ListedIssue } from "../storage/source-listing.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
@@ -53,8 +58,11 @@ export interface ListedIssues {
 
 export interface ManagedBase {
   readonly allowedProviders?: AllowedProviders | null;
+  readonly testPostgres?: TestPostgres;
   /** The managed branch authorizes changing these workflow labels to park an issue. */
   readonly githubParking?: GitHubParking;
+  /** The managed branch authorizes removing these workflow labels when closing an issue. */
+  readonly githubCloseLabels?: readonly string[];
   readonly baseBranch: string;
   readonly baseSha: string;
   /** Hold labels parsed from `.config/jig.yaml` on the base branch, or `null` when invalid. */
@@ -75,6 +83,11 @@ export interface GithubReader extends SourceReader {
     targets: readonly SourceTarget[],
     signal?: AbortSignal,
   ): Promise<readonly ReadOutcome<TargetAnswer>[]>;
+  readMergeability(
+    requests: readonly MergeabilityRequest[],
+    signal?: AbortSignal,
+    onInvalid?: InvalidMergeability,
+  ): Promise<ReadOutcome<readonly (readonly MergeabilityAnswer[])[]>>;
   openIssues(
     repositoryId: string,
     cursor: string | null,

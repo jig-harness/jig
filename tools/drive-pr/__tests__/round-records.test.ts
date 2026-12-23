@@ -13,7 +13,12 @@ import {
   CODERABBIT_LOGIN,
 } from "../../../packages/harness/src/shared/drive/bot-confirmation.ts";
 import { NO_OUTCOME_MARKER } from "../../../packages/harness/src/shared/drive/outcome.ts";
-import { parseRoundInput } from "../../../packages/harness/src/skills/drive-pr/lib/state/churn-facts.ts";
+import {
+  parseRoundInput,
+  type RecordedRoundEvidence,
+} from "../../../packages/harness/src/skills/drive-pr/lib/state/churn-facts.ts";
+import { ROUND_EVIDENCE_WINDOW } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger-round-evidence.ts";
+import { foldRoundEvidence } from "../../../packages/harness/src/skills/drive-pr/lib/state/record-paths.ts";
 import {
   type Ledger,
   ledgerFromState,
@@ -37,7 +42,10 @@ import {
   openThreadFacts,
   roundObservation,
 } from "../../../packages/harness/src/skills/drive-pr/lib/status/round-observation.ts";
-import { emptyReport } from "../../../packages/harness/src/skills/drive-pr/lib/status/status-report.ts";
+import {
+  emptyReport,
+  roundObservationOf,
+} from "../../../packages/harness/src/skills/drive-pr/lib/status/status-report.ts";
 
 const LIB = resolve(
   import.meta.dir,
@@ -280,6 +288,143 @@ describe("a round's record", () => {
       [],
     ])
       expect(parse(bad)).toHaveProperty("problem");
+  });
+
+  it("populates roundObservationOf.newComments from open thread comments without replies, and keeps unread null", () => {
+    const empty = roundObservationOf({ ...emptyReport(), apiHead: SHA });
+    expect(empty.newComments).toBeNull();
+
+    const truncated = roundObservationOf({
+      ...emptyReport(),
+      apiHead: SHA,
+      ...openThreadFacts([thread("T1", [11], true)]),
+    });
+    expect(truncated.newComments).toBeNull();
+
+    const noneOpen = roundObservationOf({
+      ...emptyReport(),
+      apiHead: SHA,
+      threadsOpen: 0,
+      ...openThreadFacts([]),
+    });
+    expect(noneOpen.newComments).toBe(0);
+
+    const counted = roundObservationOf({
+      ...emptyReport(),
+      apiHead: SHA,
+      threadsOpen: 2,
+      ...openThreadFacts([
+        thread("T1", [11]),
+        {
+          threadId: "T2",
+          comments: [
+            {
+              author: "reviewer",
+              authorRepositoryWriter: false,
+              body: "A finding.",
+              url: "https://forge.example/acme/app/pull/7#discussion_r12",
+            },
+            {
+              author: "maintainer",
+              authorRepositoryWriter: true,
+              body: "**accepted** — fixed",
+              url: "https://forge.example/acme/app/pull/7#discussion_r13",
+            },
+          ],
+        },
+      ]),
+    });
+    expect(counted.newComments).toBe(2);
+    expect(counted.unresolvedThreads).toBe(2);
+  });
+
+  it("refuses extra roundEvidence fields such as round in parseRoundInput", () => {
+    const valid = {
+      head: SHA,
+      newComments: 2,
+      unresolvedThreads: 1,
+      observedAt: AT,
+      buildFailed: false,
+      hasConflict: false,
+    };
+    const parsed = parseRoundInput(
+      JSON.stringify({ paths: [], roundEvidence: valid }),
+    );
+    expect(parsed).toMatchObject({ roundEvidence: valid });
+    if ("roundEvidence" in parsed && parsed.roundEvidence) {
+      expect(Object.keys(parsed.roundEvidence).sort()).toEqual([
+        "buildFailed",
+        "hasConflict",
+        "head",
+        "newComments",
+        "observedAt",
+        "unresolvedThreads",
+      ]);
+    }
+    for (const bad of [
+      { ...valid, round: 99 },
+      { ...valid, round: "bad" },
+      { ...valid, extra: true },
+      { ...valid, newComments: -1 },
+      "not-an-object",
+    ]) {
+      expect(
+        parseRoundInput(JSON.stringify({ paths: [], roundEvidence: bad })),
+      ).toHaveProperty("problem");
+    }
+  });
+
+  it("foldRoundEvidence keeps the first observation of a round and stamps round last", () => {
+    const first: RecordedRoundEvidence = {
+      head: SHA,
+      newComments: 2,
+      unresolvedThreads: 3,
+      observedAt: AT,
+      buildFailed: true,
+      hasConflict: false,
+    };
+    const afterRound1 = foldRoundEvidence(undefined, first, 1);
+    expect(afterRound1).toEqual([{ ...first, round: 1 }]);
+
+    // A second observation of round 1 does not replace the first.
+    const later: RecordedRoundEvidence = {
+      ...first,
+      newComments: 0,
+      unresolvedThreads: 0,
+      buildFailed: false,
+    };
+    expect(foldRoundEvidence(afterRound1, later, 1)).toEqual(afterRound1);
+
+    // Even if a caller smuggles `round` or extra keys at runtime, the
+    // stamped round wins and extra keys are dropped.
+    const smuggled = {
+      ...later,
+      round: 99,
+      extra: "ignored",
+    } as unknown as RecordedRoundEvidence;
+    const afterRound2 = foldRoundEvidence(afterRound1, smuggled, 2);
+    expect(afterRound2).toEqual([
+      { ...first, round: 1 },
+      { ...later, round: 2 },
+    ]);
+    expect(Object.keys(afterRound2[1] ?? {}).sort()).toEqual([
+      "buildFailed",
+      "hasConflict",
+      "head",
+      "newComments",
+      "observedAt",
+      "round",
+      "unresolvedThreads",
+    ]);
+
+    // Window stays bounded to ROUND_EVIDENCE_WINDOW.
+    let windowEntries = afterRound2;
+    for (let r = 3; r <= ROUND_EVIDENCE_WINDOW + 3; r++) {
+      windowEntries = foldRoundEvidence(windowEntries, first, r);
+    }
+    expect(windowEntries).toHaveLength(ROUND_EVIDENCE_WINDOW);
+    expect(windowEntries[0]?.round).toBe(4);
+    expect(windowEntries.at(-1)?.round).toBe(ROUND_EVIDENCE_WINDOW + 3);
   });
 });
 

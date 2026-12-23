@@ -6,7 +6,6 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
-import { type FollowupState, followupState } from "./followup.ts";
 import { linkedWork } from "./linked-work.ts";
 import {
   type PublicationLinks,
@@ -16,20 +15,18 @@ import { completeWorkRead, type WorkReadRows } from "./work-read-rows.ts";
 import {
   type AgentRun,
   agentRunOf,
-  matchesOpeningBase,
   managedPulls,
+  type SharedPullOpenings,
+  openedPullsIn as readOpenedPullsIn,
   openedPullEffect,
   openedPullNumber,
-  startedRepairRounds,
 } from "./publication.ts";
 import { pullJudgment } from "./pull-readiness.ts";
-import { type Settlement, settlementOf } from "./pull-settlement.ts";
 import { everTaken } from "./pull-takeover.ts";
 import { type RepoHoldLabels, repoHoldLabels } from "./repo-hold-labels.ts";
 import { keptEvents } from "./source-history.ts";
 import { type DeclineReason, lastDecline } from "./offer-declines.ts";
 import { sourceItemOperations } from "./source-items.ts";
-import { standingUntil } from "./standing-merge.ts";
 import { itemLinks } from "./source-links.ts";
 import { type FailedRead, failedReadOf } from "./source-reads.ts";
 import type {
@@ -44,15 +41,31 @@ import {
   refusalMessage,
   type WorkAttempt,
 } from "./work-attempt.ts";
+import {
+  groupCandidates,
+  isOpen,
+  readWorkGroups,
+  refsIn,
+  within,
+  workFromRefs,
+  type WorkGroup,
+  type WorkGroupCounts,
+  type WorkGroupScope,
+  type WorkGroupSelection,
+  type WorkGroups,
+} from "./work-groups.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
+import { publicationFields, type SettledPull } from "./work-publication.ts";
 
 export type { WorkAttempt } from "./work-attempt.ts";
+export type { SettledPull } from "./work-publication.ts";
 
 export interface WorkItem {
   readonly workId: string;
   readonly item: SourceItemView;
   /** Open at its source, or with an open attempt. */
   readonly open: boolean;
+  readonly group?: WorkGroup;
   /** The newest of the item's own change and its newest attempt's start. */
   readonly changedAtMs: number;
   /** Absent until the item is first considered for an offer. */
@@ -60,8 +73,10 @@ export interface WorkItem {
     readonly baseRefusal?: string;
     /** The stage no serving host had room for when it was last considered. */
     readonly waitingStage?: string;
+    readonly pickupPosition?: number;
     readonly evidenceRevision: number;
     readonly remaining: number;
+    readonly nextDueAtMs?: number;
   };
   readonly attempt?: WorkAttempt;
   /** When the offer that a host may still claim ends. */
@@ -107,13 +122,6 @@ export interface WorkItem {
   };
 }
 
-export interface SettledPull {
-  readonly prNumber: number;
-  readonly settlement: Settlement;
-  /** Only after a merge. */
-  readonly followup?: FollowupState["kind"];
-}
-
 /** A link of an item, to a peer the read may see. */
 export type LinkedItem = Omit<SourceLink, "peer"> & {
   readonly peer: SourceItemView;
@@ -143,6 +151,7 @@ export interface WorkItems {
   readonly items: readonly WorkItem[];
   readonly links?: ReadonlyMap<string, LinkedItems>;
   readonly remaining?: number;
+  readonly groupCounts?: WorkGroupCounts;
   /** Items the read may see over every page. */
   readonly total: number;
   /** The highest evidence revision among those items, or 0 for none. It moves
@@ -161,7 +170,10 @@ export interface WorkCandidate {
 interface WorkListRead {
   readonly linkedRepositories: readonly string[];
   readonly rejectOverflow?: boolean;
+  readonly groups?: WorkGroupSelection;
   readonly updatedTimes?: boolean;
+  /** A query restricted to terminal workflow states cannot match source-open rows. */
+  readonly endedOnly?: boolean;
   /** Select the page from fields whose viewer projection is already known. */
   readonly select?: (candidates: readonly WorkCandidate[]) => {
     readonly page: readonly WorkCandidate[];
@@ -196,17 +208,42 @@ const mayLinkIssues = (repositories: readonly string[]) => {
   ))`;
 };
 
-const within = (repositoryIds: readonly string[]) =>
-  sql`i.repo IN (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))`;
-
 /** When the source last changed the item, or when the Hub last heard of it if
  * the source gave no time. */
 const changedMs = sql`(SELECT MAX(COALESCE(NULLIF(json_extract(e.body,'$.sourceUpdatedAtMs'),0),e.occurred_ms))
   FROM event_record AS e WHERE e.p=i.p AND e.entity=i.item
     AND e.family IN ('trusted-confirmation','connector-hint'))`;
 
-const isOpen = sql`(i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND i.source_state IS NOT 'merged'
-  AND i.workflow IS NOT 'done' AND i.workflow IS NOT 'cancelled')`;
+function candidateWindow(
+  running: readonly SourceItemRef[],
+  closedSinceMs: number | undefined,
+  selection: WorkListRead | undefined,
+  groups: WorkGroups | undefined,
+) {
+  const scope = selection?.groups;
+  const groupRefs = groupCandidates(scope, groups);
+  const open = selection?.endedOnly
+    ? sql`0`
+    : groupRefs
+      ? sql`${isOpen} AND ${refsIn(groupRefs.values())}`
+      : isOpen;
+  const includeEnded = !scope || scope.selected === "active";
+  const source =
+    groupRefs && closedSinceMs === undefined
+      ? workFromRefs(
+          new Map([
+            ...groupRefs,
+            ...(includeEnded ? running : []).map(
+              (ref) => [workIdOf(ref) ?? "", ref] as const,
+            ),
+          ]).values(),
+        )
+      : sql`source_item AS i`;
+  const ended = includeEnded
+    ? sql`NOT ${isOpen} AND (i.closed_ms>=${closedSinceMs ?? null} OR ${refsIn(running)})`
+    : sql`0`;
+  return { source, allowed: sql`((${open}) OR (${ended}))` };
+}
 
 export function workItemOperations(
   db: Queries,
@@ -250,13 +287,16 @@ export function workItemOperations(
       target: string;
       evidence_rev: bigint;
       remaining: bigint;
+      next_due: bigint | null;
       base_refusal: string | null;
       waiting_stage: string | null;
+      pickup_position: bigint | null;
     }>(
       db,
-      sql`SELECT target,evidence_rev,remaining,
+      sql`SELECT target,evidence_rev,remaining,next_due,
         coalesce(json_extract(eligibility,'$.baseRefusal'),json_extract(eligibility,'$.dispatchBaseRefusal')) AS base_refusal,
-        json_extract(eligibility,'$.waitingStage') AS waiting_stage FROM work_order WHERE p='work' AND work_id=${workId}`,
+        json_extract(eligibility,'$.waitingStage') AS waiting_stage,
+        json_extract(eligibility,'$.pickupPosition') AS pickup_position FROM work_order WHERE p='work' AND work_id=${workId}`,
     );
     if (!row) return undefined;
     return {
@@ -264,63 +304,26 @@ export function workItemOperations(
       order: {
         ...(row.base_refusal ? { baseRefusal: row.base_refusal } : {}),
         ...(row.waiting_stage ? { waitingStage: row.waiting_stage } : {}),
+        ...(row.pickup_position === null
+          ? {}
+          : {
+              pickupPosition: storedInteger(
+                row.pickup_position,
+                "pickup position",
+              ),
+            }),
         evidenceRevision: storedInteger(
           row.evidence_rev,
           "work_order.evidence_rev",
           1,
         ),
         remaining: storedInteger(row.remaining, "work_order.remaining"),
+        ...(row.next_due === null
+          ? {}
+          : {
+              nextDueAtMs: storedInteger(row.next_due, "work_order.next_due"),
+            }),
       },
-    };
-  }
-
-  function settledPull(
-    ref: SourceItemRef,
-    nowMs: number,
-    managed?: { readonly pullId: string },
-  ): SettledPull | undefined {
-    const pullId = (managed ?? managedPulls(db, ref).at(-1))?.pullId;
-    const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
-    const settlement = pull && settlementOf(db, pull);
-    if (!pullId || !settlement || settlement.outcome === "reopened")
-      return undefined;
-    const followup = followupState(db, pullId, nowMs)?.kind;
-    return {
-      prNumber: Number(pullId.split(":").at(-1)),
-      settlement,
-      ...(followup ? { followup } : {}),
-    };
-  }
-
-  /** What only a pull request has: a base that moved, and a switch in force. */
-  function pullState(
-    workId: string,
-    ref: SourceItemRef,
-    { approval }: SourceItemView,
-    nowMs: number,
-    managed?: readonly { readonly hostId?: string; readonly repoId: string }[],
-  ): Pick<WorkItem, "autoMergeUntilMs" | "baseChanged" | "repairRounds"> {
-    const autoMergeUntilMs = standingUntil(db, workId, nowMs);
-    const baseChanged =
-      approval && !matchesOpeningBase(db, ref, approval.baseRef);
-    const repoIds = managed
-      ? managed.flatMap(({ hostId, repoId }) =>
-          hostId === undefined ? [] : [repoId],
-        )
-      : managedPulls(db, ref).flatMap(({ attempt, repoId }) =>
-          attempt === undefined ? [] : [repoId],
-        );
-    return {
-      ...(autoMergeUntilMs === undefined ? {} : { autoMergeUntilMs }),
-      ...(baseChanged ? { baseChanged: true } : {}),
-      ...(repoIds.length
-        ? {
-            repairRounds: {
-              count: startedRepairRounds(db, workId).count,
-              repoIds,
-            },
-          }
-        : {}),
     };
   }
 
@@ -430,6 +433,9 @@ export function workItemOperations(
   ): NonNullable<WorkItem["repair"]> => ({
     rounds: repair.rounds,
     decision: repair.decision,
+    ...(repair.reviewExpiresAtMs === undefined
+      ? {}
+      : { reviewExpiresAtMs: repair.reviewExpiresAtMs }),
     ...(repair.reviewPermissionSkipped
       ? { reviewPermissionSkipped: true }
       : {}),
@@ -477,6 +483,7 @@ export function workItemOperations(
     sourceOpen: boolean,
     records?: RecordedWork,
     managed?: PublicationLinks,
+    sharedOpenings?: SharedPullOpenings,
   ): WorkItem | undefined {
     const item = sourceItem(ref.partition, ref.item);
     if (!item) return undefined;
@@ -499,7 +506,15 @@ export function workItemOperations(
       changedAtMs: Math.max(sourceChangedMs, newest?.grantedAtMs ?? 0),
       ...(judgment ? { pullJudgment: judgment } : {}),
       ...(sourceOpen && item.kind === "pull" ? failedReadOf(db, item) : {}),
-      ...publicationFields(workId, item, nowMs, published, managed),
+      ...publicationFields(
+        db,
+        workId,
+        item,
+        nowMs,
+        published,
+        managed,
+        sharedOpenings,
+      ),
       ...(repair ? { repair: repairOf(repair) } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
@@ -512,32 +527,14 @@ export function workItemOperations(
     };
   }
 
-  function publicationFields(
-    workId: string,
-    item: SourceItemView,
-    nowMs: number,
-    published: boolean,
-    managed: PublicationLinks | undefined,
-  ) {
-    const links = managed ? (managed.get(workId) ?? []) : undefined;
-    const opened = links?.at(-1);
-    const settled = (links ? opened !== undefined : published)
-      ? settledPull(item, nowMs, opened)
-      : undefined;
-    return {
-      ...(item.kind === "pull"
-        ? pullState(workId, item, item, nowMs, links)
-        : {}),
-      ...(settled ? { settled } : {}),
-    };
-  }
-
   /** The work ID and last change of every item that is open at its source or
    * has an open attempt, and of those that closed since then, newest first. */
   function candidates(
     repositoryIds: readonly string[],
     closedSinceMs: number | undefined,
     search: CandidateFilter | undefined,
+    selection: WorkListRead | undefined,
+    groups: WorkGroups | undefined,
   ) {
     if (!repositoryIds.length) return { matching: [], revision: 0 };
     const started = new Map(
@@ -550,9 +547,13 @@ export function workItemOperations(
     );
     const running = [...started.values()]
       .filter(({ open }) => open === 1n)
-      .map(({ work_id }) => sourceItemOf(work_id))
-      .filter((ref) => ref !== undefined)
-      .map(({ partition, item }) => [partition, item]);
+      .flatMap(({ work_id }) => sourceItemOf(work_id) ?? []);
+    const { source, allowed } = candidateWindow(
+      running,
+      closedSinceMs,
+      selection,
+      groups,
+    );
     let revision = 0;
     const matching = db
       .all<{
@@ -573,10 +574,8 @@ export function workItemOperations(
       }>(
         sql`SELECT i.p,i.item,i.evidence_rev,${search ? sql`NULL` : changedMs} AS changed,
           ${isOpen} AS open, i.repo,i.title,i.issue_key,i.pr_number,i.epic_id,i.priority,i.closed_ms,i.readiness_expires,
-          ${search?.linkedIssueRepositories ? mayLinkIssues(search.linkedIssueRepositories) : sql`0`} AS may_link FROM source_item AS i
-          WHERE ${within(repositoryIds)} AND (${isOpen} OR i.closed_ms>=${closedSinceMs ?? null} OR (i.p,i.item) IN
-            (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
-              FROM json_each(${JSON.stringify(running)})))`,
+          ${search?.linkedIssueRepositories ? mayLinkIssues(search.linkedIssueRepositories) : sql`0`} AS may_link FROM ${source}
+          WHERE ${within(repositoryIds)} AND ${allowed}`,
       )
       .flatMap(
         ({
@@ -597,7 +596,11 @@ export function workItemOperations(
         }) => {
           const ref = { partition: p, item };
           const workId = workIdOf(ref);
-          if (workId === undefined) return [];
+          if (
+            workId === undefined ||
+            (open === 1n && groups?.representedByPull.has(workId))
+          )
+            return [];
           revision = Math.max(
             revision,
             storedInteger(evidence_rev, "source_item.evidence_rev", 1),
@@ -698,17 +701,30 @@ export function workItemOperations(
     };
   }
 
-  function prepareWorkItems(
+  function* prepareWorkItems(
     repositoryIds: readonly string[],
     limit: number,
     closedSinceMs?: number,
     search?: CandidateFilter,
     options?: WorkListRead,
   ) {
+    const scope = options?.groups;
+    const groups =
+      scope &&
+      (yield* readWorkGroups(
+        db,
+        readRows,
+        now(),
+        repositoryIds,
+        options.linkedRepositories,
+        scope,
+      ));
     const { matching, revision } = candidates(
       repositoryIds,
       closedSinceMs,
       search,
+      options,
+      groups,
     );
     const overflow = options?.rejectOverflow && matching.length > limit;
     const selected =
@@ -722,6 +738,9 @@ export function workItemOperations(
       fields: {
         total: matching.length,
         revision,
+        ...(groups && !options?.groups?.searchAll
+          ? { groupCounts: groups.counts }
+          : {}),
         ...(selected ? { remaining: selected.remaining } : {}),
       },
       records: () =>
@@ -747,9 +766,19 @@ export function workItemOperations(
       ) {
         return shown
           .slice(start, end)
-          .map(({ workId, ref, sourceChangedMs, sourceOpen }) =>
-            load(workId, ref, sourceChangedMs, sourceOpen, records, managed),
-          )
+          .map(({ workId, ref, sourceChangedMs, sourceOpen }) => {
+            const work = load(
+              workId,
+              ref,
+              sourceChangedMs,
+              sourceOpen,
+              records,
+              managed,
+            );
+            const group =
+              sourceOpen && groups ? groups.groupOf(workId) : undefined;
+            return work && group ? { ...work, group } : work;
+          })
           .filter((item) => item !== undefined);
       },
     };
@@ -757,10 +786,30 @@ export function workItemOperations(
 
   return {
     prepareWorkItems,
+    /** Group one repository's opening effects by pull ID so a reader of many
+     * pull requests in that repository shares one lookup. */
+    openedPullsIn(forge: string, repository: string) {
+      return readQuery(() => readOpenedPullsIn(db, forge, repository));
+    },
+    dashboardGroups(
+      repositories: readonly string[],
+      linkedRepositories: readonly string[],
+      scope: WorkGroupScope,
+    ) {
+      return readWorkGroups(
+        db,
+        readRows,
+        now(),
+        repositories,
+        linkedRepositories,
+        scope,
+      );
+    },
     /** One item as work, while it belongs to one of these repositories. */
     workItem(
       workId: string,
       repositoryIds: readonly string[],
+      sharedOpenings?: SharedPullOpenings,
     ): WorkItem | undefined {
       const ref = sourceItemOf(workId);
       if (!ref) return undefined;
@@ -777,6 +826,9 @@ export function workItemOperations(
             ref,
             storedInteger(found.changed ?? 0, "item change"),
             found.open === 1n,
+            undefined,
+            undefined,
+            sharedOpenings,
           )
         );
       });
@@ -790,12 +842,14 @@ export function workItemOperations(
       options?: WorkListRead,
     ): WorkItems {
       return readQuery(() => {
-        const found = prepareWorkItems(
-          repositoryIds,
-          limit,
-          closedSinceMs,
-          search,
-          options,
+        const found = completeWorkRead(
+          prepareWorkItems(
+            repositoryIds,
+            limit,
+            closedSinceMs,
+            search,
+            options,
+          ),
         );
         const managed = completeWorkRead(found.publications());
         const links = completeWorkRead(found.links(managed));

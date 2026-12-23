@@ -1,3 +1,5 @@
+import { observedQueries } from "./observed-queries.ts";
+import { countLoopRead, measureLoopWork } from "../adapters/loop-stalls.ts";
 import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { setImmediate } from "node:timers/promises";
 import { drizzle } from "drizzle-orm/bun-sqlite";
@@ -89,12 +91,15 @@ export function viewerRead(
       reader
         .query("SELECT generation FROM instance_root WHERE singleton=1")
         .get();
-      const db = drizzle(reader);
-      const readRows: WorkReadRows = <Row>(query: SQL) => {
+      const db = observedQueries(drizzle(reader), new Map());
+      const readRows: WorkReadRows = function* <Row>(query: SQL) {
         const { sql, params } = dialect.sqlToQuery(query);
-        return reader
+        for (const row of reader
           .query<Row, SQLQueryBindings[]>(sql)
-          .iterate(...(params as SQLQueryBindings[]));
+          .iterate(...(params as SQLQueryBindings[]))) {
+          countLoopRead(1);
+          yield row;
+        }
       };
       const now = () => nowMs;
       const { keepSnapshot: _keep, ...feed } = feedOperations(db, keep);
@@ -124,7 +129,7 @@ export async function scanWork(
   args: Parameters<ReadStorage["prepareWorkItems"]>,
   visit: (items: WorkItems["items"], links: WorkItems["links"]) => void,
 ) {
-  const found = storage.prepareWorkItems(...args);
+  const found = await sliceWorkRead(storage.prepareWorkItems(...args), turn);
   if (!found.count) return found.fields;
   await turn(true);
   const records = found.records();
@@ -136,7 +141,9 @@ export async function scanWork(
   const links = linked && (await sliceWorkRead(linked, turn));
   for (let start = 0; start < found.count; start += 4) {
     await turn();
-    visit(found.items(start, start + 4, managed, records), links);
+    measureLoopWork(() =>
+      visit(found.items(start, start + 4, managed, records), links),
+    );
   }
   return found.fields;
 }

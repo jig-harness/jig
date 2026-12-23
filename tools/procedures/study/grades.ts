@@ -23,7 +23,8 @@ import { badField } from "../store/records.ts";
 import type { KeyItem, PacketKey } from "./packet.ts";
 
 const closed = { additionalProperties: false } as const;
-const words = () => s.string({ minLength: 1, maxLength: 2_000 });
+const words = () =>
+  s.string({ minLength: 1, maxLength: 2_000, pattern: "\\S" });
 
 const itemGrade = s.object(
   {
@@ -93,10 +94,10 @@ function gradeProblem({
   reason,
 }: ItemGrade): string | null {
   if (verdict === "unknown")
-    return reason === undefined
+    return reason === undefined || reason.trim() === ""
       ? `${item} is unknown and gives no reason`
       : null;
-  return evidence.length === 0
+  return evidence.length === 0 || evidence.every((one) => one.trim() === "")
     ? `${item} is ${verdict} and names no evidence`
     : null;
 }

@@ -1,3 +1,4 @@
+import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: what keeps the intake of a running Hub moving. One loop binds the
 // sources and lets held dependencies recover. Each partition has a loop of its
 // own that finishes notices and reads what deliveries left stale, and each scan
@@ -5,6 +6,10 @@
 // itself, and a stop ends them all between two steps.
 import type { HubClock } from "../core/clock.ts";
 import { inventoryTarget, trackerPartition } from "../storage/index.ts";
+import {
+  type MergeabilityOptions,
+  watchBaseMergeability,
+} from "./base-mergeability.ts";
 import type { ConfiguredSource, ScanTarget } from "./bound-scope.ts";
 import { faultKind, type OnDefect } from "./defect.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
@@ -32,6 +37,7 @@ export interface ScheduleOptions extends WorkNotice {
   /** Lists the open issues of a Linear team, when a source is one. */
   readonly linearLister?: IssueLister;
   readonly pulls?: IssueLister;
+  readonly mergeability?: MergeabilityOptions;
   /** Refreshes each GitHub repository's visual icon when unseen or moved. */
   readonly icons?: IssueLister | undefined;
   /** Let each held dependency try its recovery check, if that is due. */
@@ -152,7 +158,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
 
   async function bindLoop(): Promise<void> {
     while (!signal.aborted) {
-      await bind();
+      await observeLoopPass("source-bind", bind);
       await bindAlarm.wait(IDLE_MS, signal);
     }
     // A stop can come before the first check of a source.
@@ -161,26 +167,36 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
 
   async function recoverLoop(): Promise<void> {
     while (!signal.aborted) {
-      await step("work", () => options.recover(signal));
+      await observeLoopPass("source-circuit-recovery", () =>
+        step("work", () => options.recover(signal)),
+      );
       await clock.sleep(IDLE_MS, signal);
     }
   }
 
   async function refreshOnce(partition: string): Promise<void> {
-    await notifyWork(options, partition, signal);
-    const pass = await refresher.refreshPending(partition, {
-      limit: PASS_READS,
-      signal,
-    });
-    for (const { result } of pass)
-      if (result.kind === "refused")
-        onDefect({ stage: "refresh", partition, cause: result.code });
+    // Carrying obligations over takes no read, so a long backlog must not hold
+    // up the reads a delivery named. The pass still ends with its drain.
+    const drained = notifyWork(options, partition, signal);
+    try {
+      const pass = await refresher.refreshPending(partition, {
+        limit: PASS_READS,
+        signal,
+      });
+      for (const { result } of pass)
+        if (result.kind === "refused")
+          onDefect({ stage: "refresh", partition, cause: result.code });
+    } finally {
+      await drained;
+    }
   }
 
   async function refreshLoop(partition: string, alarm: Alarm): Promise<void> {
     while (!signal.aborted) {
       const startedAtMs = clock.monotonicMs();
-      await step(partition, () => refreshOnce(partition));
+      await observeLoopPass("source-refresh", () =>
+        step(partition, () => refreshOnce(partition)),
+      );
       await alarm.wait(IDLE_MS, signal);
       const early = COLLAPSE_MS - (clock.monotonicMs() - startedAtMs);
       if (early > 0) await clock.sleep(early, signal);
@@ -221,7 +237,9 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   ): Promise<void> {
     while (!signal.aborted) {
       // A source without its partitions has nothing to scan into.
-      const wait = unbound.has(source) ? IDLE_MS : await scanOnce(target);
+      const wait = unbound.has(source)
+        ? IDLE_MS
+        : await observeLoopPass("source-scan", () => scanOnce(target));
       await clock.sleep(wait, signal);
     }
   }
@@ -250,6 +268,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     source: ConfiguredSource,
     lister: IssueLister | undefined,
     interval: number,
+    pass: "source-issues" | "source-pulls" | "source-icons" | "source-tracker",
   ): Promise<void> {
     const { subject } = source;
     if (!lister) return;
@@ -266,9 +285,38 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     while (!signal.aborted) {
       const wait = unbound.has(source)
         ? IDLE_MS
-        : await listOnce(source, lister, listed, interval);
+        : await observeLoopPass(pass, () =>
+            listOnce(source, lister, listed, interval),
+          );
       await clock.sleep(wait, signal);
     }
+  }
+
+  async function watchMergeability() {
+    const mergeability = options.mergeability;
+    if (!mergeability) return;
+    const owners = Map.groupBy(
+      sources.filter(({ subject }) => subject.kind === "repository"),
+      ({ subject }) => (subject.kind === "repository" ? subject.ownerId : ""),
+    );
+    await Promise.all(
+      [...owners.values()].map(async (group) => {
+        await Promise.all(group.map((source) => checked.get(source)?.promise));
+        const repositories = group.flatMap((source) => {
+          const { subject } = source;
+          return subject.kind === "repository"
+            ? [
+                {
+                  partition: subjectPartition(subject),
+                  repositoryId: subject.repoId,
+                  bound: () => !unbound.has(source),
+                },
+              ]
+            : [];
+        });
+        await watchBaseMergeability(mergeability, repositories, signal);
+      }),
+    );
   }
 
   /** The loops of one source need its partitions, so its check comes first. */
@@ -278,11 +326,11 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     await Promise.all([
       ...(subject.kind === "repository"
         ? [
-            listLoop(source, options.lister, LIST_MS),
-            listLoop(source, options.pulls, PULL_MS),
-            listLoop(source, options.icons, LIST_MS),
+            listLoop(source, options.lister, LIST_MS, "source-issues"),
+            listLoop(source, options.pulls, PULL_MS, "source-pulls"),
+            listLoop(source, options.icons, LIST_MS, "source-icons"),
           ]
-        : [listLoop(source, options.linearLister, LIST_MS)]),
+        : [listLoop(source, options.linearLister, LIST_MS, "source-tracker")]),
       ...source.scans.flatMap((target) => {
         const { partition } = target;
         // Sources on one tracker share a partition, which one loop serves.
@@ -297,7 +345,12 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   }
 
   async function run(): Promise<void> {
-    await Promise.all([bindLoop(), recoverLoop(), ...sources.map(sourceLoops)]);
+    await Promise.all([
+      bindLoop(),
+      recoverLoop(),
+      watchMergeability(),
+      ...sources.map(sourceLoops),
+    ]);
   }
 
   const running = run();
@@ -311,8 +364,8 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     for (const [scope, scan] of listed) {
       if (signal.aborted) return;
       listed.delete(scope);
-      await step(scan.partition, () =>
-        scanner.confirmMissing({ ...scan, signal }),
+      await observeLoopPass("source-confirm-missing", () =>
+        step(scan.partition, () => scanner.confirmMissing({ ...scan, signal })),
       );
     }
     confirming = undefined;

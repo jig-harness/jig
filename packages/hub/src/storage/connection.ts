@@ -4,6 +4,7 @@ import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { addedPartitionKind } from "../recovery-log/integrity.ts";
 import { openAlone } from "./alone.ts";
 import { requireHubSchema } from "./schema.ts";
@@ -74,6 +75,8 @@ export type StorageRefusal =
   | "person-required"
   | "rate-limited"
   | "outside-scope"
+  | "owner-ineligible"
+  | "invalid-cursor"
   | "host-conflict"
   | "credential-revoked"
   | "incarnation-fenced"
@@ -125,7 +128,12 @@ export type Decision =
       readonly cause?: unknown;
     };
 
-export type Queries = Pick<ReturnType<typeof drizzle>, "all" | "run">;
+export type Queries = Pick<ReturnType<typeof drizzle>, "all" | "run"> & {
+  /** Answers that hold for as long as this reader stays at one position. Only
+   * a reader that is pinned to a position has it. They are stored facts and
+   * carry no viewer's rights. */
+  readonly pinned?: Map<string, unknown>;
+};
 
 export const changed = { ok: true, changed: true } as const satisfies Decision;
 export const unchanged = {
@@ -350,7 +358,7 @@ export function storageFailure(error: unknown): HubStorageError {
 
 export function readQuery<T>(read: () => T): T {
   try {
-    return read();
+    return measureLoopWork(read);
   } catch (error) {
     throw storageFailure(error);
   }

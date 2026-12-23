@@ -15,14 +15,16 @@
  * 3. every changed file, and every renamed file's old path, is within the
  *    entry's `paths` (by default the JavaScript dependency manifests and
  *    lockfiles);
- * 4. where `update_types` is set, the update type the manifest diff shows is
- *    one of them.
+ * 4. where `update_types` is set, the update type the full base and head
+ *    manifest documents show is one of them (`trusted-manifest.ts`).
  *
  * The list is read from the repository's configuration on its default
  * branch, never from the pull request's own copy: every caller passes the
  * default branch's values. The commits and files are read from the pull
- * request's own listings, pinned to the head (`trusted-automation-read.ts`), only for a pull request
- * whose author is listed.
+ * request's own listings, and, where `update_types` is set, each changed
+ * manifest's base and head documents from the forge at the verified base and
+ * head commits, pinned to those commits (`trusted-automation-read.ts`), only
+ * for a pull request whose author is listed.
  */
 import {
   isRecord,
@@ -35,13 +37,12 @@ import {
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
 import { LOCKFILE_NAMES } from "../detect/lockfiles.ts";
-
-/** The update types a manifest diff can show, from the smallest change to the largest. */
-const UPDATE_TYPES = ["lockfile", "pin", "patch", "minor", "major"] as const;
-export type UpdateType = (typeof UPDATE_TYPES)[number];
-
-/** The manifests whose diff tells an update's type. */
-const MANIFEST = "package.json";
+import {
+  MANIFEST,
+  manifestUpdateTypes,
+  type UpdateType,
+  UPDATE_TYPES,
+} from "./trusted-manifest.ts";
 
 /** The paths a listed bot may change when its entry names none: the dependency manifests and lockfiles. */
 export const DEFAULT_TRUSTED_PATHS: readonly string[] = /* @__PURE__ */ [
@@ -255,8 +256,10 @@ export interface AutomationFile {
   path: string;
   /** A renamed file's old path. */
   previous: string | null;
-  /** The diff, for a manifest only; `null` where the forge gives none. */
-  patch: string | null;
+  /** A manifest's document at the base commit; `null` for other files and where the read did not fetch it. */
+  before: string | null;
+  /** A manifest's document at the head commit; `null` for other files and where the read did not fetch it. */
+  after: string | null;
 }
 
 /** A listed bot's pull request's commits and files, read at one head. */
@@ -409,219 +412,6 @@ export function trustVerdict(
   };
 }
 
-/** A version range's numbers: its operator, whether all three parts are written, and major, minor and patch. */
-interface Version {
-  op: string;
-  full: boolean;
-  parts: [number, number, number];
-}
-
-const VERSION =
-  /^(\^|~|>=|>|<=|<|=)?\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
-
-function versionOf(text: string): Version | null {
-  const m = VERSION.exec(text.trim());
-  // A prerelease sorts below its release and its numbers say nothing of
-  // that, so the policy does not classify one.
-  if (m === null || m[5] !== undefined) return null;
-  const full = m[3] !== undefined && m[4] !== undefined;
-  const written = m[1] === "=" ? "" : (m[1] ?? "");
-  // A bare partial version (`1.3`) is a range, not the exact version a bare
-  // full one is, so it carries an operator of its own.
-  const op = written === "" && !full ? "partial" : written;
-  return {
-    op,
-    full,
-    parts: [Number(m[2]), Number(m[3] ?? 0), Number(m[4] ?? 0)],
-  };
-}
-
-const compareParts = (a: Version, b: Version): number =>
-  a.parts[0] - b.parts[0] || a.parts[1] - b.parts[1] || a.parts[2] - b.parts[2];
-
-/**
- * One dependency's update type, from its range before and after: `null`
- * where the change is not one the policy can classify (a range operator that
- * changes with the numbers, a decrease, a pin to a partial version).
- */
-function typeOfChange(before: string, after: string): UpdateType | null {
-  const a = versionOf(before);
-  const b = versionOf(after);
-  if (a === null || b === null) return null;
-  const order = compareParts(a, b);
-  if (order > 0) return null;
-  if (order === 0) return pinOf(a, b);
-  if (a.op !== b.op) return null;
-  if (a.parts[0] !== b.parts[0]) return "major";
-  return a.parts[1] !== b.parts[1] ? "minor" : "patch";
-}
-
-/** A range made exact at the same numbers, with all three parts written, where the range allowed that version. */
-const pinOf = (a: Version, b: Version): UpdateType | null =>
-  // An exclusive bound does not allow its own number, so pinning to it is a
-  // different version than any the old range allowed.
-  a.op !== "" && a.op !== ">" && a.op !== "<" && b.op === "" && b.full
-    ? "pin"
-    : null;
-
-const PAIR = /^([-+])(\s*)"([^"]+)"\s*:\s*"([^"]*)"\s*,?\s*$/;
-const OPENER = /^[-+ ](\s*)"([^"]+)"\s*:\s*[{[]\s*$/;
-/** A line that opens an object or array with no key, or closes one. */
-const ANON_OPENER = /^[-+ ]\s*[{[]\s*$/;
-const CLOSER = /^[-+ ]\s*[}\]],?\s*$/;
-
-/** The manifest sections that hold dependency ranges. */
-const DEPENDENCY_SECTIONS: ReadonlySet<string> = /* @__PURE__ */ new Set([
-  "dependencies",
-  "devDependencies",
-  "peerDependencies",
-  "optionalDependencies",
-]);
-
-/** The indentation at which a key sits inside a section: deeper than the top level's two spaces or one tab. */
-const NESTED = /^( {3,}|\t{2,}| +\t|\t+ )/;
-
-function isDiffChangeLine(line: string): boolean {
-  return (
-    (line.startsWith("-") || line.startsWith("+")) &&
-    !line.startsWith("---") &&
-    !line.startsWith("+++")
-  );
-}
-
-type Pairs = Map<string, string>;
-
-/** One changed line as a dependency's key and version, or why it is not one. */
-function changedPair(
-  line: string,
-  section: string | null,
-): Outcome<{ side: string; name: string; version: string }, "unread"> {
-  const m = PAIR.exec(line);
-  if (m === null)
-    return failed("unread", "a changed line is not a key and its version");
-  const name = m[3] ?? "";
-  if (!NESTED.test(m[2] ?? ""))
-    return failed("unread", `${name} is not inside a dependency section`);
-  if (section === null)
-    return failed(
-      "unread",
-      `${name} sits in a hunk that does not show its section, so its containing object is not proven`,
-    );
-  if (!DEPENDENCY_SECTIONS.has(section))
-    return failed(
-      "unread",
-      `${name} is in ${section}, not a dependency section`,
-    );
-  return ok({ side: m[1] ?? "", name, version: m[4] ?? "" });
-}
-
-type StackFrame = { name: string; root: boolean };
-
-/** Advance a manifest hunk's object stack on a non-change context line. */
-function stepHunkStack(stack: StackFrame[], line: string): void {
-  if (isDiffChangeLine(line)) return;
-  const opener = OPENER.exec(line);
-  if (opener !== null) {
-    stack.push({
-      name: opener[2] ?? "",
-      root: !NESTED.test(opener[1] ?? ""),
-    });
-    return;
-  }
-  if (ANON_OPENER.test(line)) stack.push({ name: "", root: false });
-  else if (CLOSER.test(line)) stack.pop();
-}
-
-/** The root-level section open at the top of `stack`, or `null` if unproven. */
-function activeSection(stack: readonly StackFrame[]): string | null {
-  const framed = stack[0]?.name === "" && stack[0].root;
-  const top = stack.length === (framed ? 2 : 1) ? stack.at(-1) : undefined;
-  return top?.root && top.name !== "" ? top.name : null;
-}
-
-/** Record one changed dependency line, refusing duplicate keys in a section. */
-function recordChangedPair(
-  line: string,
-  section: string | null,
-  removed: Pairs,
-  added: Pairs,
-): Outcome<void, "unread"> {
-  const pair = changedPair(line, section);
-  if (!pair.ok) return pair;
-  const { side, name, version } = pair.value;
-  const target = side === "-" ? removed : added;
-  const key = `${section ?? ""}\u0000${name}`;
-  if (target.has(key))
-    return failed("unread", `${name} changes more than once and is ambiguous`);
-  target.set(key, version);
-  return ok(undefined);
-}
-
-/**
- * Removed and added key-version maps from a manifest patch. A key counts only
- * as a dependency: nested below the manifest's top level, and, where the
- * patch shows the section it sits in, in one of the dependency sections; a
- * section the patch does not show is unproven and changes nothing.
- * Keys are kept apart by that section, and a key the patch changes twice in
- * one section is ambiguous.
- */
-function diffPairs(
-  patch: string,
-): Outcome<{ removed: Pairs; added: Pairs }, "unread"> {
-  const removed: Pairs = new Map();
-  const added: Pairs = new Map();
-  // The objects the hunk has opened and not closed; a key counts as a
-  // dependency only as a direct child of a root-level dependency section whose
-  // opener the hunk shows, so a closed section or a nested object named like
-  // one proves nothing.
-  let stack: StackFrame[] = [];
-  // Whether the hunk starts at the file's first line, so its first unindented
-  // `{` is the manifest's own root object.
-  let rootShown = false;
-  for (const line of patch.split("\n")) {
-    if (line.startsWith("@@")) {
-      stack = [];
-      rootShown = /^@@ -1[ ,]/.test(line);
-      continue;
-    }
-    if (rootShown && stack.length === 0 && /^[-+ ]\{\s*$/.test(line)) {
-      // The root object is the hunk's own frame, not a nested one.
-      rootShown = false;
-      stack.push({ name: "", root: true });
-      continue;
-    }
-    stepHunkStack(stack, line);
-    if (!isDiffChangeLine(line)) continue;
-    const recorded = recordChangedPair(
-      line,
-      activeSection(stack),
-      removed,
-      added,
-    );
-    if (!recorded.ok) return recorded;
-  }
-  return ok({ removed, added });
-}
-
-/** The dependency changes one manifest diff shows: each key's value before and after. */
-function changesOf(
-  patch: string,
-): Outcome<Array<[string, string, string]>, "unread"> {
-  const parsed = diffPairs(patch);
-  if (!parsed.ok) return parsed;
-  const { removed, added } = parsed.value;
-  const changes: Array<[string, string, string]> = [];
-  for (const key of new Set([...removed.keys(), ...added.keys()])) {
-    const name = key.split("\u0000")[1] ?? key;
-    const before = removed.get(key);
-    const after = added.get(key);
-    if (before === undefined || after === undefined)
-      return failed("unread", `${name} is added or removed, not updated`);
-    if (before !== after) changes.push([name, before, after]);
-  }
-  return ok(changes);
-}
-
 /** One manifest file's update types, or `null` for a lockfile. */
 function fileUpdateTypes(
   f: AutomationFile,
@@ -639,31 +429,22 @@ function fileUpdateTypes(
   }
   if (name !== MANIFEST)
     return failed("unread", `${f.path} is not a manifest whose diff it reads`);
-  if (f.patch === null)
-    return failed("unread", `the forge gives no diff of ${f.path}`);
-  const changes = changesOf(f.patch);
-  if (!changes.ok)
-    return failed("unread", `${f.path}: ${changes.failure.reason}`);
-  if (changes.value.length === 0)
-    return failed("unread", `${f.path} changes no dependency's version`);
-  const types = new Set<UpdateType>();
-  for (const [key, before, after] of changes.value) {
-    const type = typeOfChange(before, after);
-    if (type === null)
-      return failed(
-        "unread",
-        `${f.path}: ${key} goes from ${before} to ${after}, which is not a version update the policy can classify`,
-      );
-    types.add(type);
-  }
-  return ok(types);
+  if (f.before === null || f.after === null)
+    return failed(
+      "unread",
+      `${f.path} has no base and head manifest blobs to compare`,
+    );
+  const types = manifestUpdateTypes(f.before, f.after);
+  if (!types.ok) return failed("unread", `${f.path}: ${types.failure.reason}`);
+  return ok(types.value);
 }
 
 /**
- * Every update type a change shows: each dependency's, from the manifest
- * diffs, or `lockfile` when only lockfiles changed. Anything else (another
- * manifest, a range that is not a version, a dependency added or removed, a
- * manifest with no diff) does not read.
+ * Every update type a change shows: each dependency's, from the full base
+ * and head manifest documents, or `lockfile` when only lockfiles changed.
+ * Anything else (another manifest, a range that is not a version, a
+ * dependency added or removed, a top-level field changed outside the
+ * dependency sections, a manifest without both blobs) does not read.
  */
 function updateTypeSetOf(
   files: readonly AutomationFile[],
@@ -707,45 +488,6 @@ function parseCommit(c: unknown): Outcome<AutomationCommit, "unreadable"> {
   });
 }
 
-/**
- * A manifest patch reduced to what the rules read: hunk markers, changed
- * lines and the lines that open an object, so the raw diff is not kept.
- */
-function compactPatch(patch: string): string | null {
-  const kept: string[] = [];
-  for (const line of patch.split("\n")) {
-    if (line.startsWith("@@") || isDiffChangeLine(line)) {
-      kept.push(line);
-      continue;
-    }
-    if (OPENER.test(line) || ANON_OPENER.test(line) || CLOSER.test(line)) {
-      kept.push(line);
-      continue;
-    }
-    // A context line that is none of those (a boundary beside other syntax,
-    // or a line the parser does not model) may open or close an object it
-    // cannot see, so the structure is not established. A plain key and
-    // value, a blank line and the diff's own markers carry no boundary.
-    if (
-      /^\s*$/.test(line) ||
-      line.startsWith("\\") ||
-      /^ \s*"[^"]+"\s*:\s*("[^"]*"|-?\d[\d.eE+-]*|true|false|null)\s*,?\s*$/.test(
-        line,
-      )
-    )
-      continue;
-    return null;
-  }
-  return kept.join("\n");
-}
-
-/** How many lines of `patch` a hunk adds (`+`) or removes (`-`). */
-function changedLines(patch: string, sign: "+" | "-"): number {
-  return patch
-    .split("\n")
-    .filter((l) => isDiffChangeLine(l) && l.startsWith(sign)).length;
-}
-
 /** The statuses the forge gives a file; another one does not establish which paths the file touches. */
 const FILE_STATUSES: ReadonlySet<string> = /* @__PURE__ */ new Set([
   "added",
@@ -777,21 +519,12 @@ function parseFile(f: unknown): Outcome<AutomationFile, "unreadable"> {
     return failed("unreadable", "a file of the listing has no name");
   const problem = statusProblem(f.filename, f);
   if (problem !== null) return failed("unreadable", problem);
-  const manifest = f.filename.split("/").at(-1) === MANIFEST;
-  // The forge cuts a long patch; its own counts of added and removed lines
-  // say whether the patch shows every change.
-  const complete =
-    typeof f.patch === "string" &&
-    changedLines(f.patch, "+") === f.additions &&
-    changedLines(f.patch, "-") === f.deletions;
   return ok({
     path: f.filename,
     previous:
       typeof f.previous_filename === "string" ? f.previous_filename : null,
-    patch:
-      manifest && complete && typeof f.patch === "string"
-        ? compactPatch(f.patch)
-        : null,
+    before: null,
+    after: null,
   });
 }
 

@@ -267,7 +267,12 @@ test("refused dispatches (hold, open blocker, quarantine, already started) produ
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({
       kind: "error",
-      payload: { code: "work-stopped" },
+      payload: {
+        code: "work-stopped",
+        reason: expect.stringContaining(
+          "jig hub work release --hold. If the hold comes from related work, release it there.",
+        ),
+      },
     });
     expect((await env.feed.poll(null)).events).toEqual([]);
   }

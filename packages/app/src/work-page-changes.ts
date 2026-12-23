@@ -8,12 +8,25 @@ import type { ListQuery } from "./facets.ts";
 import { driveStates } from "./query.ts";
 import { type CommittedView, rowChangesSince } from "./viewer-state.ts";
 
-type Page = WorkListReply["payload"];
+import { feedAfter, type Positioned } from "./open-view.ts";
+
+type Page = Positioned<WorkListReply["payload"]>;
 type Row = ViewerRowUpdate;
 
 /** Which visible facts can change the Hub's answer to an active filter.
  * Unclaimed work also depends on the Hub's attempt record. */
 const inputs: Record<keyof WorkListFilter, readonly (keyof Row)[] | null> = {
+  workScope: ["assigneeId", "assignee", "author", "assignees"],
+  group: [
+    "state",
+    "reason",
+    "attempt",
+    "workflowState",
+    "trackerState",
+    "linkedPulls",
+    "blockerKinds",
+    "closedAtMs",
+  ],
   repoIds: ["repoId"],
   hostIds: ["hostId"],
   unclaimedOnly: null,
@@ -25,21 +38,25 @@ const inputs: Record<keyof WorkListFilter, readonly (keyof Row)[] | null> = {
   blockerKinds: ["blockerKinds"],
   mergeReadiness: ["mergeReadiness"],
   includeRecentlyDone: null,
-  assignees: ["assignee"],
+  assignees: ["assignee", "assignees"],
   unassigned: ["assignee"],
   authors: ["author"],
   requestedReviewers: ["requestedReviewers"],
   isDraft: ["isDraft"],
   issueLabels: ["issueLabels"],
   pullLabels: ["pullLabels"],
-  titleContains: ["title"],
-  query: ["repoId", "title", "issueKey", "prNumber"],
+  titleContains: ["title", "linkedIssues"],
+  query: ["repoId", "title", "issueKey", "prNumber", "linkedIssues"],
   updatedAfterMs: ["updatedAtMs"],
   updatedBeforeMs: ["updatedAtMs"],
   closedAfterMs: ["closedAtMs"],
 };
 
-function sameFilter(filter: WorkListFilter, before: Row, after: Row): boolean {
+export function sameWorkFilter(
+  filter: WorkListFilter,
+  before: Row,
+  after: Row,
+): boolean {
   return (Object.keys(filter) as (keyof WorkListFilter)[]).every((key) => {
     const value = filter[key];
     const fields = inputs[key];
@@ -84,6 +101,40 @@ function remainsOnPage(
   return !boundary || beforeBoundary(after, boundary, sort) === true;
 }
 
+function couldChangeMembership(
+  items: readonly Row[],
+  before: CommittedView | undefined,
+  after: CommittedView | undefined,
+): boolean {
+  if (before) return true;
+  const ids = new Set(items.map(({ workId }) => workId));
+  const rows = after?.rows ?? new Map<string, Row>();
+  return (
+    [...rows.keys()].some((id) => !ids.has(id)) ||
+    [...ids].some((id) => !rows.has(id))
+  );
+}
+
+function reconcileOverlap(
+  page: Page,
+  query: ListQuery,
+  before: CommittedView | undefined,
+  after: CommittedView | undefined,
+  alreadyRead: boolean,
+): { page: Page; refresh: boolean } {
+  const items = page.items.flatMap((item) => {
+    const row = after?.rows.get(item.workId);
+    if (!row) return before?.rows.has(item.workId) ? [] : [item];
+    if (!page.readPosition) return [item];
+    return sameWorkFilter(query.filter, item, row) ? [row] : [];
+  });
+  const refresh =
+    items.length !== page.items.length ||
+    !page.readPosition ||
+    (!alreadyRead && couldChangeMembership(items, before, after));
+  return { page: { ...page, items }, refresh };
+}
+
 export function applyWorkPageChanges(
   page: Page,
   query: ListQuery,
@@ -92,16 +143,42 @@ export function applyWorkPageChanges(
   firstPage: boolean,
   boundary: Row | undefined,
 ): { page: Page; refresh: boolean } {
-  const change = rowChangesSince(before, after);
-  if (!change) {
-    // A replacement snapshot gives no change history for this page.
-    const items = page.items.filter(
-      ({ workId }) => !before?.rows.has(workId) || after?.rows.has(workId),
-    );
-    return { page: { ...page, items }, refresh: true };
-  }
+  if (page.readPosition && !feedAfter(page.readPosition, after))
+    return { page, refresh: false };
+  // A catch-up batch can contain changes the page has already read. At the
+  // same storage position only facts that change with time can move the page.
+  const alreadyRead =
+    !!page.readPosition &&
+    page.readPosition.serial === after?.readPosition?.serial;
+  const change =
+    alreadyRead && before?.readPosition?.serial !== after?.readPosition?.serial
+      ? undefined
+      : rowChangesSince(before, after);
+  if (!change) return reconcileOverlap(page, query, before, after, alreadyRead);
+  return applyWorkPageDelta(
+    page,
+    query,
+    before,
+    after,
+    change,
+    firstPage,
+    boundary,
+  );
+}
+
+function applyWorkPageDelta(
+  page: Page,
+  query: ListQuery,
+  before: CommittedView | undefined,
+  after: CommittedView | undefined,
+  change: NonNullable<ReturnType<typeof rowChangesSince>>,
+  firstPage: boolean,
+  boundary: Row | undefined,
+): { page: Page; refresh: boolean } {
   const visible = new Set(page.items.map(({ workId }) => workId));
-  let refresh = change.removed.size > 0;
+  let refresh =
+    change.removed.size > 0 ||
+    (query.filter.group === "queue" && change.updated.size > 0);
   const items = page.items.flatMap((item) => {
     if (change.removed.has(item.workId)) return [];
     if (!change.updated.has(item.workId)) return [item];
@@ -109,7 +186,7 @@ export function applyWorkPageChanges(
     if (
       !row ||
       row.evidenceRevision < item.evidenceRevision ||
-      !sameFilter(query.filter, item, row)
+      !sameWorkFilter(query.filter, item, row)
     ) {
       // Membership needs a fresh scoped list. Clear the old entry meanwhile.
       refresh = true;
@@ -122,7 +199,7 @@ export function applyWorkPageChanges(
     if (visible.has(id)) continue;
     const old = before?.rows.get(id);
     const row = after?.rows.get(id);
-    if (!old || !row || !sameFilter(query.filter, old, row)) {
+    if (!old || !row || !sameWorkFilter(query.filter, old, row)) {
       refresh = true;
     } else if (query.sort.some(({ field }) => old[field] !== row[field])) {
       refresh ||=

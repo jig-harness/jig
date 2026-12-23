@@ -3,15 +3,13 @@
 // on the issue of the merge, and closing it, or leaving it open in the state
 // for operator steps while one is owed. The Hub's effect ledger and the
 // hidden marks on new records keep later attempts from repeating a write.
-import { carryOut, type Work } from "./work.ts";
 import { remainingStateLabels } from "./tracker.ts";
-import type { AppliedProof, TrackerTarget } from "./effects.ts";
+import type { TrackerTarget } from "./effects.ts";
 import {
   assertedText,
   assertedUnquotedText,
   KEY_LIST_SEPARATOR,
 } from "../../../../plugin/shared/description-text.ts";
-import { closingAnswer } from "../../../../plugin/shared/operator-steps.ts";
 import { inert } from "./inert.ts";
 import { parseLinearWorkId } from "./linear.ts";
 import type { githubForge } from "./forge.ts";
@@ -23,7 +21,7 @@ import {
   type Settled,
   settleIssue,
 } from "./operator-steps.ts";
-import { person, PublicationProblem, StateStays } from "./problem.ts";
+import { person, PublicationProblem } from "./problem.ts";
 import {
   digestOf,
   type Proposal,
@@ -67,7 +65,7 @@ export interface Places {
 /** GitHub takes a little more than this in one comment or issue. */
 const TEXT_LIMIT = 60_000;
 
-const FOLLOWED_UP =
+export const FOLLOWED_UP =
   "The earlier dispatcher took the follow-up of this merge, so this one writes nothing more";
 
 const UNPROVEN =
@@ -125,14 +123,11 @@ function whyNot(
   issue: string,
   targetState: string,
   waitsIn: readonly string[],
-  isLinear: boolean,
 ) {
   if (update.sourceInstanceId !== expectedSource || update.itemId !== issue)
     return `${update.action} on ${update.sourceInstanceId}#${update.itemId}: only the issue of the merge is written to`;
   if (update.action === "assign" || update.action === "label-set")
     return `${update.action}: this host does not change assignees or labels`;
-  if (isLinear && update.action === "create-followup")
-    return `${update.action}: "${update.title}" is not filed in Linear, the comment names it`;
   if (
     update.action === "state-transition" &&
     update.state !== "closed" &&
@@ -163,15 +158,32 @@ async function filing(
 ) {
   const filings = asked.filter(isFiling);
   const [first, ...extra] = filings;
-  const prior = await tracker.filed(filingPrefix(marks), mergedAtMs);
+  const prefix = filingPrefix(marks);
+  const prior = await tracker.filed(prefix, mergedAtMs);
+  const incomplete = prior
+    ? undefined
+    : await tracker.incompleteFiling?.(prefix, mergedAtMs);
   const leftOut = filings
     .filter(({ assignee }) => assignee)
     .map(({ title }) => `create-followup: "${title}" has no assignee`);
-  if (!first) return { prior, leftOut };
-  if (prior)
+  if (first && (prior || incomplete))
     leftOut.push(
       `create-followup: an earlier follow-up of this merge already filed one, so this one files no ${filings.map(({ title }) => `"${title}"`).join(", ")}`,
     );
+  if (incomplete)
+    return {
+      prior,
+      incomplete,
+      leftOut,
+      write: {
+        action: "create-followup" as const,
+        title: incomplete.title,
+        body: incomplete.description,
+        mark: prefix,
+        relatesOnly: true as const,
+      },
+    };
+  if (!first) return { prior, leftOut };
   return {
     prior,
     leftOut,
@@ -286,20 +298,34 @@ function commentOf(
   const said = asked.flatMap((update) =>
     update.action === "comment" ? [update.comment] : [],
   );
+  const leftOver = deferred.length
+    ? [
+        "Left for later, and not filed as an issue:",
+        ...deferred.map(({ title, comment }) => `### ${title}\n\n${comment}`),
+      ].join("\n\n")
+    : undefined;
   const base = [
     ...(said.length ? said : [summary]),
-    ...(deferred.length ? ["Left for later, and not filed as an issue:"] : []),
-    ...deferred.map(({ title, comment }) => `### ${title}\n\n${comment}`),
+    ...(leftOver ? [leftOver] : []),
     ...(isReverted ? [REVERTED] : []),
   ].join("\n\n");
   const text =
     pullLink && !base.includes(pullLink)
       ? `${base}\n\nPull request: ${pullLink}`
       : base;
-  return text;
+  return { text, ...(leftOver ? { leftOver } : {}) };
 }
 
-function commentWrite(text: string, mark: string, operatorSteps?: true) {
+type FiledLink = NonNullable<
+  Extract<TrackerWrite, { action: "comment" }>["filedLink"]
+>;
+
+function commentWrite(
+  text: string,
+  mark: string,
+  operatorSteps?: true,
+  filedLink?: FiledLink,
+) {
   const body = `${text}\n\n${mark}`;
   if (body.length > TEXT_LIMIT)
     throw new PublicationProblem("failed", "The comment is too long");
@@ -308,6 +334,7 @@ function commentWrite(text: string, mark: string, operatorSteps?: true) {
     body,
     mark,
     ...(operatorSteps ? { operatorSteps } : {}),
+    ...(filedLink ? { filedLink } : {}),
   };
   return { text, write };
 }
@@ -361,6 +388,9 @@ async function selectUpdates(
   // The initial read targets the configured settlement state, which may be
   // open in Linear. Reaching it already settles this follow-up.
   const settledState = state.isClosed || state.inTargetState === true;
+  const trackerSettled = found.arms.some(
+    ({ armId, status }) => armId === "tracker" && status === "settled",
+  );
   const closeOf = (updates: readonly Update[]) =>
     closing(updates, found.arms, settledState, isReverted, partial);
   const couldMove = closeOf(
@@ -369,10 +399,18 @@ async function selectUpdates(
         update.sourceInstanceId === expectedSource && update.itemId === issue,
     ),
   ).isFinished;
-  const rules = couldMove && !isTaken ? await readRules() : undefined;
+  const mayClearClosed =
+    !isLinear &&
+    state.isClosed &&
+    state.labels.length > 0 &&
+    !isReverted &&
+    !partial &&
+    trackerSettled;
+  const rules =
+    (couldMove || mayClearClosed) && !isTaken ? await readRules() : undefined;
   const waitsIn = rules && "waitsIn" in rules ? rules.waitsIn : [];
   const check = (update: Update) =>
-    whyNot(update, expectedSource, issue, targetState, waitsIn, isLinear);
+    whyNot(update, expectedSource, issue, targetState, waitsIn);
   const refused = found.updates.flatMap((update) => check(update) ?? []);
   const asked = found.updates.filter((update) => !check(update));
   const close = closeOf(asked);
@@ -381,10 +419,32 @@ async function selectUpdates(
     (update) =>
       update.action === "state-transition" && isWaiting(update.state, waitsIn),
   );
-  const settled =
-    rules && close.isFinished
-      ? await settleIssue(tracker, issue, state, rules, move, waits)
-      : undefined;
+  let settled: Settled | undefined;
+  if (rules && close.isFinished) {
+    settled = await settleIssue(tracker, issue, state, rules, move, waits);
+  } else if (rules && mayClearClosed) {
+    if ("unreadable" in rules)
+      settled = {
+        writes: [],
+        leftOut: [
+          `The issue's state labels are not cleared, because .config/jig.yaml of the base branch cannot be used: ${rules.unreadable}`,
+        ],
+      };
+    else if (
+      remainingStateLabels(state.labels, null, rules.stateLabels).length > 0
+    )
+      settled = {
+        writes: [
+          {
+            action: "state-transition",
+            state: targetState,
+            clearLabels: rules.stateLabels,
+            alreadyClosed: true,
+          },
+        ],
+        leftOut: [],
+      };
+  }
   return { asked, refused, settled, leftOut: close.leftOut };
 }
 
@@ -403,6 +463,7 @@ async function operatorComments(
   text: string,
   explanation: string,
   prior: FollowupReceipt[],
+  filedLink?: FiledLink,
 ) {
   const explained = await tracker.commented(
     issue,
@@ -419,14 +480,16 @@ async function operatorComments(
   if (!prior.length && fitsComment(combined, marks.operatorComment))
     return {
       body: combined,
-      writes: [commentWrite(combined, marks.operatorComment, true).write],
+      writes: [
+        commentWrite(combined, marks.operatorComment, true, filedLink).write,
+      ],
       priorWrites: prior,
     };
 
   const notes = commentWrite(explanation, marks.operatorComment, true);
   const ordinary = prior.length
     ? []
-    : [commentWrite(text, marks.comment).write];
+    : [commentWrite(text, marks.comment, undefined, filedLink).write];
   return {
     body: notes.text,
     writes: [...ordinary, notes.write],
@@ -440,6 +503,7 @@ async function preparedComments(
   text: string,
   settled: Settled | undefined,
   plain: (text: string) => string,
+  filedLink?: FiledLink,
 ) {
   const { issue, mergedAtMs, marks } = site;
   const isSaid = await tracker.commented(issue, marks.comment, mergedAtMs);
@@ -456,13 +520,118 @@ async function preparedComments(
         text,
         explanation,
         priorWrites,
+        filedLink,
       )),
       leftOut,
     };
   const combined = explanation ? `${text}\n\n${explanation}` : text;
   const body = fitsComment(combined, marks.comment) ? combined : text;
-  const writes = isSaid ? [] : [commentWrite(body, marks.comment).write];
+  const writes = isSaid
+    ? []
+    : [commentWrite(body, marks.comment, undefined, filedLink).write];
   return { body, writes, priorWrites, leftOut };
+}
+
+function commentPlan(
+  found: ReturnType<typeof readFollowup>,
+  asked: readonly Update[],
+  {
+    expectedSource,
+    issue,
+    isLinear,
+    isReverted,
+    prUrl,
+    prNumber,
+    filings,
+  }: {
+    readonly expectedSource: string;
+    readonly issue: string;
+    readonly isLinear: boolean;
+    readonly isReverted: boolean;
+    readonly prUrl: string | undefined;
+    readonly prNumber: number;
+    readonly filings: Awaited<ReturnType<typeof filing>>;
+  },
+) {
+  const notedDeferrals =
+    isLinear || filings.prior || filings.incomplete
+      ? found.updates.filter(
+          (update): update is Filing =>
+            isFiling(update) &&
+            update.sourceInstanceId === expectedSource &&
+            update.itemId === issue,
+        )
+      : [];
+  const comment = commentOf(
+    asked,
+    found.summary,
+    isReverted,
+    notedDeferrals,
+    prUrl ? `${prUrl}${prNumber}` : undefined,
+  );
+  const filedLink: FiledLink | undefined =
+    isLinear &&
+    !filings.incomplete &&
+    filings.write?.action === "create-followup" &&
+    comment.leftOver
+      ? { block: comment.leftOver, title: filings.write.title }
+      : undefined;
+  return { text: comment.text, filedLink };
+}
+
+function assembledFollowup({
+  prNumber,
+  issue,
+  issueWorkId,
+  mergedAtMs,
+  issueUrl,
+  isTaken,
+  refused,
+  leftOut,
+  filings,
+  comments,
+  settled,
+}: {
+  readonly prNumber: number;
+  readonly issue: string;
+  readonly issueWorkId: string | undefined;
+  readonly mergedAtMs: number;
+  readonly issueUrl: string | undefined;
+  readonly isTaken: boolean;
+  readonly refused: readonly string[];
+  readonly leftOut: readonly string[];
+  readonly filings: Awaited<ReturnType<typeof filing>>;
+  readonly comments: Awaited<ReturnType<typeof preparedComments>>;
+  readonly settled: Settled | undefined;
+}): PreparedFollowup {
+  const priorWrites = [
+    ...(filings.prior ? [receiptOf("create-followup", filings.prior)] : []),
+    ...comments.priorWrites,
+  ];
+  const writes = isTaken
+    ? []
+    : [
+        ...(filings.write ? [filings.write] : []),
+        ...comments.writes,
+        ...(settled?.writes ?? []),
+      ];
+  return {
+    prNumber,
+    issue,
+    ...(issueWorkId ? { issueWorkId } : {}),
+    mergedAtMs,
+    ...(issueUrl ? { issueUrl } : {}),
+    priorWrites,
+    writes,
+    leftOut: [
+      ...(isTaken ? [FOLLOWED_UP] : []),
+      ...refused,
+      ...filings.leftOut,
+      ...comments.leftOut,
+      ...leftOut,
+      ...(settled?.leftOut ?? []),
+    ],
+  };
 }
 
 export async function prepareFollowup(
@@ -478,14 +647,12 @@ export async function prepareFollowup(
 > {
   const { repo, baseSha: mergeSha } = claim;
   const linear = issueWorkId ? parseLinearWorkId(issueWorkId) : undefined;
-  const said = readFollowup(claim, proposal, files);
   const plain = (text: string) => inert(text, places.origin, repo);
-  const found = plainVerdict(said, plain);
+  const found = plainVerdict(readFollowup(claim, proposal, files), plain);
   const shown = await tracker.merge(prNumber, mergeSha);
   const { issue, baseBranch, mergedAtMs } = shown;
   const isReverted = await places.isReverted(baseBranch);
   const state = await tracker.issue(issue);
-  const targetState = state.targetState ?? "closed";
   const expectedSource = linear?.organizationId ?? repo;
   const marks = marksOf(directory, repo, prNumber, mergeSha);
   const isTaken = await places.isTaken();
@@ -500,7 +667,7 @@ export async function prepareFollowup(
       issue,
       state,
       expectedSource,
-      targetState,
+      targetState: state.targetState ?? "closed",
       partial,
       isReverted,
       isTaken,
@@ -511,100 +678,46 @@ export async function prepareFollowup(
   );
   const merge = { prNumber, issue, mergedAtMs, marks };
   const filings = await filing(asked, merge, tracker);
-  const notedDeferrals =
-    linear || filings.prior
-      ? found.updates.filter(
-          (update): update is Filing =>
-            isFiling(update) &&
-            update.sourceInstanceId === expectedSource &&
-            update.itemId === issue,
-        )
-      : [];
-  const text = commentOf(
-    asked,
-    found.summary,
+  const plan = commentPlan(found, asked, {
+    expectedSource,
+    issue,
+    isLinear: linear !== undefined,
     isReverted,
-    notedDeferrals,
-    prUrl ? `${prUrl}${prNumber}` : undefined,
+    prUrl,
+    prNumber,
+    filings,
+  });
+  const comments = await preparedComments(
+    tracker,
+    merge,
+    plan.text,
+    settled,
+    plain,
+    plan.filedLink,
   );
-  const comments = await preparedComments(tracker, merge, text, settled, plain);
   return {
     title: `Follow up on the merge of #${prNumber}`,
     body: comments.body,
     baseBranch,
     branch: baseBranch,
-    followup: {
+    followup: assembledFollowup({
       prNumber,
       issue,
-      ...(issueWorkId ? { issueWorkId } : {}),
+      issueWorkId,
       mergedAtMs,
-      ...(state.url ? { issueUrl: state.url } : {}),
-      priorWrites: [
-        ...(filings.prior ? [receiptOf("create-followup", filings.prior)] : []),
-        ...comments.priorWrites,
-      ],
-      writes: isTaken
-        ? []
-        : [
-            ...(filings.write ? [filings.write] : []),
-            ...comments.writes,
-            ...(settled?.writes ?? []),
-          ],
-      leftOut: [
-        ...(isTaken ? [FOLLOWED_UP] : []),
-        ...refused,
-        ...filings.leftOut,
-        ...comments.leftOut,
-        ...leftOut,
-        ...(settled?.leftOut ?? []),
-      ],
-    },
+      issueUrl: state.url,
+      isTaken,
+      refused,
+      leftOut,
+      filings,
+      comments,
+      settled,
+    }),
   };
 }
 
-/** How the hub knows this write. */
-function trackerTarget(
-  { workId, authorityGeneration }: PublicationClaim,
-  { issue, issueWorkId }: PreparedFollowup,
-  write: TrackerWrite,
-): TrackerTarget {
-  const linear = issueWorkId ? parseLinearWorkId(issueWorkId) : undefined;
-  const place = {
-    sourceInstanceId: linear?.organizationId ?? workId.split(":")[1] ?? "",
-    itemId: issue,
-    bindingAuthorityGeneration: authorityGeneration,
-  };
-  switch (write.action) {
-    case "create-followup":
-      return {
-        ...place,
-        action: write.action,
-        titleDigest: digestOf(write.title),
-        bodyDigest: digestOf(write.body),
-      };
-    case "comment":
-      return {
-        ...place,
-        action: write.operatorSteps ? "operator-comment" : "comment",
-        bodyDigest: digestOf(write.body),
-      };
-    case "state-transition":
-      if (write.parks)
-        return {
-          ...place,
-          action: "park-issue",
-          targetState: write.state,
-          removeLabels: [...write.parks],
-          bodyDigest: digestOf(JSON.stringify([write.state, write.parks])),
-        };
-      return {
-        ...place,
-        action: write.action,
-        targetState: write.state,
-        bodyDigest: digestOf(write.state),
-      };
-  }
-}
+export const closeDigest = (state: string, labels?: readonly string[]) =>
+  digestOf(labels?.length ? JSON.stringify([state, labels]) : state);
 
 /** The write that a target names. */
 export const writeOf = (
@@ -636,7 +749,11 @@ export const writeOf = (
       case "state-transition":
         return (
           write.action === "state-transition" &&
-          write.state === target.targetState
+          write.parks === undefined &&
+          write.state === target.targetState &&
+          closeDigest(write.state, write.clearLabels) === target.bodyDigest &&
+          JSON.stringify(write.clearLabels ?? []) ===
+            JSON.stringify(target.removeLabels ?? [])
         );
       case "create-followup":
         return (
@@ -657,7 +774,7 @@ export async function shownWrite(
 ): Promise<ObservedWrite | undefined> {
   switch (write.action) {
     case "create-followup":
-      return await tracker.filed(write.mark, mergedAtMs);
+      return await tracker.filed(write.mark, mergedAtMs, signal);
     case "comment":
       return await tracker.commented(issue, write.mark, mergedAtMs);
     case "state-transition": {
@@ -669,12 +786,18 @@ export async function shownWrite(
             .length === 0
           ? shown
           : undefined;
-      return (shown.inTargetState ?? shown.isClosed) ? shown : undefined;
+      const cleared =
+        !write.clearLabels?.length ||
+        remainingStateLabels(shown.labels, null, write.clearLabels).length ===
+          0;
+      return (shown.inTargetState ?? shown.isClosed) && cleared
+        ? shown
+        : undefined;
     }
   }
 }
 
-function makeWrite(
+export function makeWrite(
   tracker: FollowupTracker,
   { issue }: PreparedFollowup,
   write: TrackerWrite,
@@ -682,13 +805,24 @@ function makeWrite(
 ): Promise<Written> {
   switch (write.action) {
     case "create-followup":
-      return tracker.file(write.title, write.body);
+      if (write.relatesOnly)
+        return (
+          tracker.relateFiling?.(write.mark, signal) ??
+          Promise.resolve({ refused: 404 })
+        );
+      return tracker.file(write.title, write.body, write.mark, signal);
     case "comment":
       return tracker.comment(issue, write.body, write.mark);
     case "state-transition":
       return write.parks
         ? tracker.park(issue, write.state, write.parks, signal)
-        : tracker.close(issue, write.state);
+        : tracker.close(
+            issue,
+            write.state,
+            write.clearLabels,
+            signal,
+            write.alreadyClosed,
+          );
   }
 }
 
@@ -698,12 +832,12 @@ const WHAT: Readonly<Record<TrackerWrite["action"], string>> = {
   "state-transition": "Closing the issue",
 };
 
-const whatOf = (write: TrackerWrite) =>
+export const whatOf = (write: TrackerWrite) =>
   "parks" in write && write.parks
     ? `Moving the issue to ${write.state}`
     : WHAT[write.action];
 
-function receiptOf(
+export function receiptOf(
   action: TrackerWrite["action"],
   { url }: ObservedWrite,
   fallback?: string,
@@ -715,205 +849,4 @@ function receiptOf(
     ...(link ? { url: link } : {}),
     ...(parkedIn ? { parkedIn } : {}),
   };
-}
-
-/** Re-read the live base and issue right before claiming or sending a move. */
-async function stillClose(
-  isReverted: () => Promise<boolean>,
-  tracker: FollowupTracker,
-  { issue, mergedAtMs }: PreparedFollowup,
-) {
-  if (await isReverted())
-    throw new StateStays("The merge was reverted, so the issue stays open");
-  if (await tracker.reopened(issue, mergedAtMs))
-    throw new StateStays(
-      "The issue was reopened after the merge, so it stays open",
-    );
-}
-
-/** The next write must use a preparation that reflects current closing eligibility. */
-export class FollowupChanged extends Error {
-  override name = "FollowupChanged";
-}
-
-/** Run a command before reserving the write so checkout, setup and execution
- * do not spend the admission deadline. After admission, check that the answer
- * is still for the managed tip and the same issue. The label/checklist path
- * reads the issue at handover instead. */
-function closeCheck(
-  tracker: FollowupTracker,
-  { issue }: PreparedFollowup,
-  readRules: Places["rules"],
-  signal: AbortSignal,
-) {
-  let checked: { baseSha: string; key: string } | undefined;
-  const rules = async () => {
-    const current = await readRules();
-    if ("unreadable" in current)
-      throw new FollowupChanged(
-        "The managed base no longer gives readable closing rules",
-      );
-    return current;
-  };
-  return {
-    async beforeReserve() {
-      checked = undefined;
-      const { ask, manualOpsLabel, baseSha } = await rules();
-      if (!ask) return;
-      const shown = await tracker.issue(issue, undefined, signal);
-      if (shown.isClosed) return;
-      const key = shown.issueKey ?? `#${issue}`;
-      const answer = await closingAnswer(shown, manualOpsLabel, () => ask(key));
-      if (!answer.closes)
-        throw new FollowupChanged(`The issue stays open: ${answer.why}`);
-      checked = { baseSha, key };
-    },
-    async beforeHandOver() {
-      const current = await rules();
-      const shown = await tracker.issue(issue, undefined, signal);
-      if (shown.isClosed) return;
-      if (current.ask) {
-        if (
-          checked?.baseSha !== current.baseSha ||
-          checked.key !== (shown.issueKey ?? `#${issue}`)
-        )
-          throw new FollowupChanged(
-            "The managed policy or issue changed before the close",
-          );
-        return;
-      }
-      const answer = await closingAnswer(shown, current.manualOpsLabel);
-      if (!answer.closes)
-        throw new FollowupChanged(`The issue stays open: ${answer.why}`);
-    },
-  };
-}
-
-type FollowupDelivery = {
-  /** Whether the merge is undone by now. */
-  readonly isReverted: () => Promise<boolean>;
-  readonly tracker: FollowupTracker;
-  readonly rules: Places["rules"];
-  readonly token: Work["token"];
-  readonly label: string;
-  readonly now: () => number;
-  /** Whether the earlier dispatcher line took it. Asked before each write. */
-  readonly isTaken: () => Promise<boolean>;
-};
-
-async function carryTrackerWrite(
-  work: Work,
-  followup: PreparedFollowup,
-  write: TrackerWrite,
-  { isReverted, tracker, rules, token, label, now, isTaken }: FollowupDelivery,
-): Promise<StateStays | undefined> {
-  const wroteAt = (revision: number): AppliedProof => ({
-    kind: "tracker-write-applied",
-    trackerRevision: revision,
-    observedAtMs: now(),
-  });
-  const { signal, claim } = work.request;
-  const record = (observed: ObservedWrite) => {
-    work.publication.recordFollowup(
-      receiptOf(
-        write.action,
-        observed,
-        followup.issueUrl,
-        "parks" in write && write.parks ? write.state : undefined,
-      ),
-    );
-    return wroteAt(observed.revision);
-  };
-  const seen = async () => {
-    const observed = await shownWrite(tracker, followup, write, signal);
-    return observed ? record(observed) : undefined;
-  };
-  const move = write.action === "state-transition";
-  const guard =
-    move && !write.parks
-      ? closeCheck(tracker, followup, rules, signal)
-      : undefined;
-  const stillMayMove = () =>
-    move ? stillClose(isReverted, tracker, followup) : undefined;
-  let stays: StateStays | undefined;
-  const send = async () => {
-    const before = await seen();
-    if (before) return { applied: before };
-    const made = await (async () => {
-      await stillMayMove();
-      return await makeWrite(tracker, followup, write, signal);
-    })().catch((error: unknown) => {
-      if (!(error instanceof StateStays)) throw error;
-      stays = error;
-      return { refused: 409 };
-    });
-    return "revision" in made
-      ? { applied: record(made) }
-      : {
-          refused: {
-            kind: "tracker-http-rejected" as const,
-            httpStatus: made.refused,
-            refusedAtMs: now(),
-            reason: `${label} answered ${made.refused}`,
-          },
-        };
-  };
-  try {
-    await carryOut(
-      { ...work, token },
-      {
-        effectKind: "tracker.write",
-        target: trackerTarget(claim, followup, write),
-      },
-      whatOf(write),
-      async () => {
-        await stillMayMove();
-        return await seen();
-      },
-      send,
-      async () => {
-        if (await isTaken()) throw new StateStays(FOLLOWED_UP);
-        if (guard) {
-          await stillMayMove();
-          await guard.beforeHandOver();
-        }
-      },
-      guard?.beforeReserve,
-    );
-    return undefined;
-  } catch (error) {
-    const why = error instanceof PublicationProblem && stays ? stays : error;
-    if (why instanceof StateStays) return why;
-    throw error;
-  }
-}
-
-/** Make the writes of a follow-up in order. A reverted merge closes nothing. */
-export async function carryFollowup(
-  work: Work,
-  followup: PreparedFollowup,
-  deps: FollowupDelivery,
-) {
-  const ended = {
-    state: "published",
-    pullRequest: followup.prNumber,
-    ...(followup.leftOut.length ? { leftOut: followup.leftOut } : {}),
-  } as const;
-  for (const receipt of followup.priorWrites ?? [])
-    work.publication.recordFollowup(receipt);
-  // Legacy preparations can contain several filings. A fresh preparation
-  // combines them before making any more writes.
-  if (
-    followup.writes.filter(({ action }) => action === "create-followup")
-      .length > 1
-  )
-    throw new PublicationProblem(
-      "failed",
-      "Prepare the follow-up again to combine its deferrals",
-    );
-  for (const write of followup.writes) {
-    const stays = await carryTrackerWrite(work, followup, write, deps);
-    if (stays) return { ...ended, undone: stays.message };
-  }
-  return ended;
 }

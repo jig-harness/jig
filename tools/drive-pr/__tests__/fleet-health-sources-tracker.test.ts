@@ -47,13 +47,44 @@ describe("fetchAcceptedEpics", () => {
     issue: { identifier: epic },
     user: { id: "u1", guest: false, teams: { nodes: [{ key: "ENG" }] } },
   });
-  const run = (nodes: unknown[]) =>
+  const run = (
+    nodes: unknown[],
+    fullByIssue?: Record<string, unknown[]>,
+    gaps: string[] = [],
+  ) =>
     fetchAcceptedEpics(
-      port(async () => ({
-        comments: { nodes, pageInfo: { hasNextPage: false, endCursor: null } },
-      })),
+      port(async (query, vars) => {
+        if (query.includes("TrackerComments(")) {
+          const id = String(vars.id);
+          const issueNodes =
+            fullByIssue?.[id] ??
+            nodes.filter(
+              (n) =>
+                typeof n === "object" &&
+                n !== null &&
+                (n as { issue?: { identifier?: string } }).issue?.identifier ===
+                  id,
+            );
+          return {
+            issue: {
+              id: `uuid-${id}`,
+              comments: {
+                nodes: issueNodes,
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            },
+          };
+        }
+        return {
+          comments: {
+            nodes,
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        };
+      }),
       WIN,
       "epic",
+      gaps,
     );
 
   it("counts ACCEPT and ACCEPT-WITH-FOLLOWUPS, not REJECT", async () => {
@@ -123,6 +154,78 @@ describe("fetchAcceptedEpics", () => {
       team: { key: { eq: "ENG" } },
       labels: { name: { eq: "epic" } },
     });
+  });
+
+  it("blocks acceptance when a newer edited metadata-only comment has its verdict marker removed", async () => {
+    const accept = comment("ENG-1", "ACCEPT", "2026-09-05T00:00:00Z");
+    const removedMarker = {
+      id: "c2",
+      body: '<!-- jig-epic-acceptance\n{"kind":"epic-acceptance-meta"}\n-->',
+      createdAt: "2026-09-06T00:00:00Z",
+      editedAt: "2026-09-06T01:00:00Z",
+      issue: { identifier: "ENG-1" },
+      user: { id: "u1", guest: false, teams: { nodes: [{ key: "ENG" }] } },
+    };
+    // commentsContaining("epic-acceptance-verdict") returns only `accept`,
+    // while the issue's full comment history includes `removedMarker`.
+    const got = await run([accept], {
+      "ENG-1": [accept, removedMarker],
+    });
+    expect(got.size).toBe(0);
+  });
+
+  it("blocks acceptance when a pre-window verdict comment was edited after the in-window ACCEPT", async () => {
+    const accept = comment("ENG-1", "ACCEPT", "2026-09-05T00:00:00Z");
+    const editedOlderReject = {
+      ...comment("ENG-1", "REJECT", "2026-08-20T00:00:00Z"),
+      editedAt: "2026-09-06T00:00:00Z",
+    };
+    const got = await run([accept], {
+      "ENG-1": [editedOlderReject, accept],
+    });
+    expect(got.size).toBe(0);
+  });
+
+  it("reports a gap when an in-window ACCEPT was edited after the window end, instead of reading its current body as history", async () => {
+    const accept = {
+      ...comment("ENG-1", "ACCEPT", "2026-09-05T00:00:00Z"),
+      editedAt: "2026-09-20T00:00:00Z",
+    };
+    const gaps: string[] = [];
+    const got = await run([accept], { "ENG-1": [accept] }, gaps);
+    expect(got.size).toBe(0);
+    expect(gaps.join("\n")).toContain("edited at or after the window end");
+  });
+
+  it("reports a gap when a pre-window REJECT was edited after the window end, rather than letting the edit order it", async () => {
+    const accept = comment("ENG-1", "ACCEPT", "2026-09-05T00:00:00Z");
+    const editedOlderReject = {
+      ...comment("ENG-1", "REJECT", "2026-08-20T00:00:00Z"),
+      editedAt: "2026-09-20T00:00:00Z",
+    };
+    const gaps: string[] = [];
+    const got = await run(
+      [accept],
+      {
+        "ENG-1": [editedOlderReject, accept],
+      },
+      gaps,
+    );
+    expect(got.size).toBe(0);
+    expect(gaps.join("\n")).toContain("edited at or after the window end");
+  });
+
+  it("ignores verdict comments created after the window ends when verifying candidate epics", async () => {
+    const accept = comment("ENG-1", "ACCEPT", "2026-09-05T00:00:00Z");
+    const afterWindowReject = comment(
+      "ENG-1",
+      "REJECT",
+      "2026-09-20T00:00:00Z",
+    );
+    const got = await run([accept], {
+      "ENG-1": [accept, afterWindowReject],
+    });
+    expect([...got]).toEqual(["ENG-1"]);
   });
 });
 

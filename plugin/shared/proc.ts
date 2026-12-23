@@ -12,6 +12,12 @@ import {
   lastBytes,
 } from "./process-output.ts";
 import { windowsProcessLifecycle } from "./windows-process.ts";
+import {
+  createPosixCancellationTracker,
+  groupAlive,
+  signalProcessGroup,
+  type PosixRootTarget,
+} from "./posix-cancellation.ts";
 import { stopWindowsTree } from "./process-tree.ts";
 import { registerSignalHandler, shutdownRequested } from "./cleanup.ts";
 import { gitIdentityEnv } from "./git-env.ts";
@@ -53,7 +59,7 @@ export { GIT_LOCATION_VARS, gitIdentityEnv } from "./git-env.ts";
 import type { SpawnOptions } from "node:child_process";
 import { fail } from "./cli.ts";
 import { traceEnv, traceGhRunner, traceRunner } from "./trace.ts";
-import { errnoCode, JigError } from "./errors.ts";
+import { JigError } from "./errors.ts";
 import { detachedTreeRecord } from "./driven-tree.ts";
 import { type OutboundFailure, outboundFailure } from "./outbound/failure.ts";
 import {
@@ -273,8 +279,9 @@ export interface RunOptions {
    * When the child exits, kill whatever is still alive in its process group
    * and report it as `groupSurvived`: for a command whose work must be over
    * when it returns, so a background job it left cannot write afterwards.
-   * On POSIX this requires `timeoutSec`, which gives the child its own
-   * group; a descendant that left the group (`setsid`) is not reached.
+   * On POSIX this requires the child's own group, set by `timeoutSec` or
+   * by `signal` when the child does not inherit terminal stdin.
+   * A descendant that left the group (`setsid`) escapes this cleanup.
    * On Windows this reaps the registered foreground runners.
    */
   reapGroup?: boolean;
@@ -309,6 +316,7 @@ interface CancellationRegistry {
   groups: Map<number, Set<symbol>>;
   registryDirs: Map<number, string>;
   cancelWindows: Map<number, () => Promise<boolean>>;
+  cancelPosix?: Map<number, (signal: NodeJS.Signals) => void>;
   inflight?: Promise<boolean>;
 }
 declare global {
@@ -320,29 +328,23 @@ globalThis.__jigProcessCancellation ??= {
   groups: new Map<number, Set<symbol>>(),
   registryDirs: new Map<number, string>(),
   cancelWindows: new Map<number, () => Promise<boolean>>(),
+  cancelPosix: new Map<number, (signal: NodeJS.Signals) => void>(),
 };
 const cancellation = globalThis.__jigProcessCancellation;
 const cancellableGroups = cancellation.groups;
-
-/** Whether any process is left in the group `pgid` leads. */
-function groupAlive(pgid: number | undefined): boolean {
-  if (pgid === undefined) return false;
-  try {
-    process.kill(-pgid, 0);
-    return true;
-  } catch (error) {
-    // EPERM: a member exists that this process may not signal.
-    return errnoCode(error) === "EPERM";
-  }
-}
 
 /** Share cancellation ownership with consumer runners; release on settlement. */
 export function registerCancellationGroup(
   pgid: number,
   registryDir?: string,
   cancelWindows?: () => Promise<boolean>,
+  cancelPosix?: (signal: NodeJS.Signals) => void,
 ): () => void {
   if (cancelWindows) cancellation.cancelWindows.set(pgid, cancelWindows);
+  if (cancelPosix) {
+    cancellation.cancelPosix ??= new Map();
+    cancellation.cancelPosix.set(pgid, cancelPosix);
+  }
   if (registryDir) cancellation.registryDirs.set(pgid, registryDir);
   const token = Symbol();
   let registrations = cancellableGroups.get(pgid);
@@ -360,6 +362,7 @@ export function registerCancellationGroup(
       cancellableGroups.delete(pgid);
       cancellation.registryDirs.delete(pgid);
       cancellation.cancelWindows.delete(pgid);
+      cancellation.cancelPosix?.delete(pgid);
     }
   };
 }
@@ -378,12 +381,16 @@ export function registerRunCancellation(
     child.pid === undefined
   )
     return undefined;
-  return registerCancellationGroup(child.pid, windows.dir, () =>
-    windows.stop(
-      child.pid,
-      CANCEL_ESCALATE_MS,
-      () => child.exitCode === null && child.signalCode === null,
-    ),
+  return registerCancellationGroup(
+    child.pid,
+    windows.dir,
+    () =>
+      windows.stop(
+        child.pid,
+        CANCEL_ESCALATE_MS,
+        () => child.exitCode === null && child.signalCode === null,
+      ),
+    detached ? (signal) => windows.signal(child, true, signal) : undefined,
   );
 }
 
@@ -421,17 +428,9 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/** Signal a whole process GROUP; a gone group is the outcome we wanted anyway. */
-function signalGroup(pgid: number, sig: NodeJS.Signals): void {
-  try {
-    process.kill(-pgid, sig);
-  } catch {
-    // ESRCH — already gone.
-  }
-}
-
 /**
- * SIGTERM every tracked group, then SIGKILL whatever the grace did not end.
+ * SIGTERM every tracked tree — each tracked group and every group nested
+ * under it — then SIGKILL whatever the grace did not end.
  *
  * SYNCHRONOUS, and both halves of that are load-bearing.
  *
@@ -448,6 +447,14 @@ function signalGroup(pgid: number, sig: NodeJS.Signals): void {
  * whose only member had already exited. So the grace is a fixed wait, not a
  * witnessed one, and `CANCEL_ESCALATE_MS` is sized for a blocking cost rather
  * than a free one.
+ *
+ * Descendants are captured before the first signal and refreshed with
+ * creation-identity revalidation on escalation so nested deadlined runs —
+ * including groups created during the grace window — are reached directly
+ * without signalling exited or reused process groups. One such run's middle
+ * process forwards the SIGTERM to its own tracked group, but it runs on the
+ * same 250ms clock and can be SIGKILLed before its handler relays; capturing
+ * the descendants lets this cancellation end every level itself.
  */
 async function cancelTrackedGroups(): Promise<boolean> {
   const groups = [...cancellableGroups.keys()];
@@ -466,9 +473,29 @@ async function cancelTrackedGroups(): Promise<boolean> {
     );
     return results.every(Boolean);
   }
-  for (const pgid of groups) signalGroup(pgid, "SIGTERM");
+  const ownedSignals: Array<(signal: NodeJS.Signals) => void> = [];
+  const bareRoots: PosixRootTarget[] = [];
+  for (const pgid of groups) {
+    const owned = cancellation.cancelPosix?.get(pgid);
+    if (owned) ownedSignals.push(owned);
+    else
+      bareRoots.push({
+        pid: pgid,
+        stillOwned: () => true,
+        fallbackKill: (sig) => {
+          signalProcessGroup(pgid, sig);
+        },
+      });
+  }
+  const bareTracker =
+    bareRoots.length > 0 ? createPosixCancellationTracker() : undefined;
+  const signalAll = (signal: NodeJS.Signals): void => {
+    for (const send of ownedSignals) send(signal);
+    bareTracker?.signal(bareRoots, signal);
+  };
+  signalAll("SIGTERM");
   sleepSync(CANCEL_ESCALATE_MS);
-  for (const pgid of groups) signalGroup(pgid, "SIGKILL");
+  signalAll("SIGKILL");
   return true;
 }
 
@@ -602,23 +629,27 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
       });
       return;
     }
-    // A DEADLINED child gets its own process group, so the deadline can kill
-    // the whole tree rather than one process. `kill(pid)` reaches the child
-    // only; anything it spawned — `gh`'s credential helpers, a wrapper shell —
-    // survives, and goes on holding resources and running side effects after
-    // this script reports the operation killed.
+    // A DEADLINED or CANCELLABLE child gets its own process group, so the
+    // deadline or the cancellation can kill the whole tree rather than one
+    // process. `kill(pid)` reaches the child only; anything it spawned —
+    // `gh`'s credential helpers, a wrapper shell — survives, and goes on
+    // holding resources and running side effects after this script reports
+    // the operation killed.
     //
-    // ONLY when a deadline is set, and that condition is load-bearing rather
-    // than incidental. Detaching costs terminal signal delivery: a Ctrl-C at
-    // the tty goes to the foreground process group, so a detached child stops
-    // receiving it. For converge.ts's pass command — undeadlined, inherited
-    // stdio, the one child a human actually interrupts — that would mean
-    // Ctrl-C killing the driver and orphaning the agent. Undeadlined children
-    // therefore stay in our group and keep the interrupt; deadlined ones trade
-    // it for a kill that actually reaches the tree, and their deadline is the
-    // thing that ends them anyway.
+    // ONLY when a deadline or a cancellation signal is set, and that
+    // condition is load-bearing rather than incidental. Detaching costs
+    // terminal signal delivery: a Ctrl-C at the tty goes to the foreground
+    // process group, so a detached child stops receiving it. For converge.ts's
+    // pass command — undeadlined and uncancelled, inherited stdio, the one
+    // child a human actually interrupts — that would mean Ctrl-C killing the
+    // driver and orphaning the agent. Plain children therefore stay in our
+    // group and keep the interrupt. A signal alone also keeps the group when
+    // the command inherits terminal stdin, so it can still open /dev/tty.
+    const inheritsTerminal = opts.stdinInherit && process.stdin.isTTY;
     const detached =
-      opts.timeoutSec !== undefined && process.platform !== "win32";
+      (opts.timeoutSec !== undefined ||
+        (opts.signal !== undefined && !inheritsTerminal)) &&
+      process.platform !== "win32";
     const windows = windowsProcessLifecycle(opts.env);
     const spawnOpts: SpawnOptions = {
       cwd: opts.cwd,
@@ -641,7 +672,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     }
     const child = spawned.child;
 
-    windows.bind(child);
+    windows.bind(child, detached);
 
     // Tracked for the whole time it is live, so a signal to this process is
     // forwarded into the group `detached` just put it beyond reach of. Only a
@@ -753,14 +784,12 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
       // tree leaks anyway, while this wrapper reports the wrong outcome
       //. So the kill moves here, where it
       // cannot be raced.
-      if (timedOut || output.bufferExceeded) signalTree("SIGKILL");
-      else if (
-        (opts.reapGroup || opts.signal?.aborted) &&
-        detached &&
-        groupAlive(child.pid)
-      ) {
-        groupSurvived = true;
+      if (timedOut || output.bufferExceeded) {
         signalTree("SIGKILL");
+      } else if (detached) {
+        const survived = Boolean(opts.reapGroup && groupAlive(child.pid));
+        if (survived) groupSurvived = true;
+        if (survived || opts.signal?.aborted) signalTree("SIGKILL");
       }
       settle(timedOut ? 124 : output.bufferExceeded ? 1 : (code ?? 1));
     });
@@ -823,4 +852,61 @@ export async function resolvePr(explicit: string): Promise<string> {
   });
   if (r.code !== 0) return "";
   return r.stdout.trim();
+}
+
+/** Result of looking up the current pull request without collapsing errors into absence. */
+export type PrLookup =
+  | { kind: "found"; pr: string }
+  | { kind: "none" }
+  | { kind: "unreadable"; reason: string };
+
+const NO_PR_FOR_BRANCH =
+  /(?:^|\n)(?:gh:\s*)?no pull requests found for branch\s+/i;
+
+function isNoPrForBranch(r: RunResult, stderr: string): boolean {
+  return (
+    r.code === 1 &&
+    !r.timedOut &&
+    !r.spawnFailed &&
+    !r.bufferExceeded &&
+    NO_PR_FOR_BRANCH.test(stderr)
+  );
+}
+
+function classifyPrViewFailure(r: RunResult): PrLookup {
+  const stderr = r.stderr.trim();
+  if (isNoPrForBranch(r, stderr)) return { kind: "none" };
+  if (r.timedOut) return { kind: "unreadable", reason: "gh timed out" };
+  if (r.bufferExceeded)
+    return { kind: "unreadable", reason: "gh output exceeded buffer limit" };
+  if (stderr === "")
+    return { kind: "unreadable", reason: `gh exited ${r.code}` };
+  const line = stderr.split("\n").at(-1)?.trim() ?? stderr;
+  return { kind: "unreadable", reason: `gh exited ${r.code}: ${line}` };
+}
+
+/**
+ * Look up the PR number while telling gh's "no pull request for this branch"
+ * apart from an unreadable lookup: an explicit argument or a drive-attached
+ * detached tree is `found`; exit 0 with digits is `found`; exit 1 reporting
+ * `no pull requests found for branch` is `none`; any other failure (forge
+ * fault, timeout, auth, detached head, malformed output) is `unreadable`.
+ * `none` only means gh's bounded, locally filtered branch search matched
+ * nothing; it does not prove the branch has no pull request, so a caller must
+ * not treat it as a verified local-only context.
+ */
+export async function lookupPr(explicit: string): Promise<PrLookup> {
+  if (explicit !== "") return { kind: "found", pr: explicit };
+  const attached = await attachedTreePr();
+  if (attached !== "") return { kind: "found", pr: attached };
+  const r = await ghCall(["pr", "view", "--json", "number", "-q", ".number"], {
+    stderr: "pipe",
+  });
+  if (r.code !== 0) return classifyPrViewFailure(r);
+  const number = r.stdout.trim();
+  if (/^\d+$/.test(number)) return { kind: "found", pr: number };
+  return {
+    kind: "unreadable",
+    reason: `gh pr view returned ${JSON.stringify(number)}, not a pull request number`,
+  };
 }

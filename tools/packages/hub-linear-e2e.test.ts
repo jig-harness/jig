@@ -60,6 +60,7 @@ import {
   openE2eWorld,
   runChildHost,
 } from "./hub-linear-e2e-world.ts";
+import { stubRunners } from "./hub-linear-e2e-harness.ts";
 
 function makeTempFiles() {
   const dir = mkdtempSync(join(tmpdir(), "jig-linear-e2e-"));
@@ -662,11 +663,7 @@ describe("Linear end-to-end host lifecycle", () => {
         () => true,
         () => undefined,
       ),
-      {
-        isUsable: () => true,
-        ready: async () => ({}),
-        learn: () => undefined,
-      } as never,
+      stubRunners(),
       new AbortController().signal,
     );
     try {

@@ -484,6 +484,7 @@ describe("a runner that cannot work", () => {
       unitSignIn: { [CLAUDE_SIGN_IN]: "of-the-unit" },
       forEvery,
       clock,
+      elapsed: () => nowMs,
       log: () => undefined,
       changed: (skipped) => told.push(skipped),
     });
@@ -499,6 +500,9 @@ describe("a runner that cannot work", () => {
     utimesSync(auth, 1, 1);
     expect(runners.isUsable(codex)).toBe(false);
     nowMs = untilMs;
+    expect(runners.needsSkipCheck()).toBe(true);
+    runners.lookAgain();
+    expect(runners.needsSkipCheck()).toBe(false);
     expect(runners.isUsable(codex)).toBe(true);
     expect(told).toEqual([[{ runner: "codex", why: "limit", untilMs }], []]);
   });

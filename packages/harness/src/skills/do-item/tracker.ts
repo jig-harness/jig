@@ -6,7 +6,7 @@
  *     jig skill do-item tracker children <issue-key>
  *     jig skill do-item tracker transition <issue-key> <canonical-state> [--post-merge]
  *     jig skill do-item tracker post-merge                   # where the post-merge rule stops
- *     jig skill do-item tracker claim <issue-key> [--override-blockers <reason>] [--work-batch]
+ *     jig skill do-item tracker claim <issue-key> [--override-blockers <reason> | --override-blockers-file <path>] [--work-batch]
  *     jig skill do-item tracker comment <issue-key> --body-file body.md
  *     jig skill do-item tracker states                       # canonical → tracker names
  *     jig skill do-item tracker issue-states                 # item keys on stdin → open/closed
@@ -161,8 +161,9 @@ import {
   type BlockerGate,
   type BlockerOverride,
   blockerGate,
-  postCommentChecked,
+  overrideAttemptInBody,
   preflightRefusal,
+  retryOverrideComment,
   withOverrideRecorded,
 } from "../../shared/pickup/blocker-override.ts";
 import {
@@ -239,7 +240,7 @@ const USAGE = `usage:
   jig skill do-item tracker children <issue-key>
   jig skill do-item tracker transition <issue-key> <canonical-state>
   jig skill do-item tracker start <issue-key> ... | --stdin  --to <identity|factory> [--no-wait]
-  jig skill do-item tracker claim <issue-key> [--override-blockers <reason>] [--work-batch]
+  jig skill do-item tracker claim <issue-key> [--override-blockers <reason> | --override-blockers-file <path>] [--work-batch]
                    (--override-blockers=<reason> for a reason that begins with --)
   jig skill do-item tracker comment <issue-key>   (body on stdin)
   jig skill do-item tracker states
@@ -529,22 +530,26 @@ async function claim(
     policy,
   });
   if ("refusal" in rules) return rules.refusal;
-  const result = await withClaimLock(
+  return withClaimLock(
     claimLockKey(tracker, normalized),
     normalized,
     async () => {
       const moved = await target.moved();
-      return moved === null
-        ? writeNewClaim(tracker, root, normalized, rules.override, settings)
-        : unreadablePreflight(normalized, moved);
+      if (moved !== null) return unreadablePreflight(normalized, moved);
+      const result = await writeNewClaim(
+        tracker,
+        root,
+        normalized,
+        rules.override,
+        settings,
+      );
+      return withOverrideRecorded(
+        tracker,
+        result,
+        rules.override,
+        settings.overrideLabel,
+      );
     },
-  );
-  if (result.outcome === "retry") return result;
-  return withOverrideRecorded(
-    tracker,
-    result,
-    rules.override,
-    settings.overrideLabel,
   );
 }
 
@@ -636,6 +641,19 @@ async function moveIssue(
     };
   await tracker.transition(key, state);
   return { issue: key, state, name };
+}
+
+/** Ordinary comments use the adapter directly, while recovery uses the claim's canonical key. */
+async function comment(key: string, body: string) {
+  const attempt = overrideAttemptInBody(body);
+  const tracker = openTracker();
+  if (attempt === null) {
+    await tracker.postComment(key, body);
+    return { issue: key, commented: true };
+  }
+  const normalized = issueKeysOf(ownTrackerConfig())?.normalize(key) ?? key;
+  const result = await retryOverrideComment(tracker, normalized, body, attempt);
+  return { issue: normalized, commented: result.posted, ...result };
 }
 
 const OPERATIONS: Record<string, Operation> = {
@@ -738,7 +756,7 @@ const OPERATIONS: Record<string, Operation> = {
       const body =
         input === undefined ? await readStdin() : await readFile(input, "utf8");
       if (body.trim() === "") throw new UsageError("the comment body is empty");
-      return postCommentChecked(openTracker(), key as string, body);
+      return comment(key as string, body);
     },
     exitOf: (out) => {
       const result = out as { commented: boolean; reason?: string };

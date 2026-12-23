@@ -10,6 +10,7 @@ import {
   workIdOf,
 } from "../../packages/hub/src/storage/index.ts";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
+import { settlePull } from "../../packages/hub/src/storage/pull-settlement.ts";
 import { workItemOperations } from "../../packages/hub/src/storage/work-items.ts";
 import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
 import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
@@ -490,6 +491,105 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
   expect(reason).toEndWith(`. ${history}`);
   expect(reason).not.toContain("No attempts remain");
 });
+
+test("shared opening reads compare the bases of every matching opening effect", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  storeWork(hub, (db) => {
+    db.run(
+      `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'opening',1,NULL,NULL,'published',1)`,
+      [ISSUE, HOST],
+    );
+    const opening = db.query(
+      `INSERT INTO effect VALUES ('work',?,?,?,?,'forge.write',?,'digest',1,
+        'confirmed-applied',?,1)`,
+    );
+    for (const [id, attempt, repo, baseBranch, forgeRecordId] of [
+      ["valid", 1, "sample/widgets", "main", "7"],
+      ["no-repo", 1, null, "other", "7"],
+      ["no-attempt", 2, "sample/widgets", "other", "7"],
+      ["other-pull", 1, "sample/widgets", "other", "8"],
+      ["numeric-id", 1, "sample/widgets", "other", 7],
+    ] as const) {
+      opening.run(
+        id,
+        ISSUE,
+        attempt,
+        id.padStart(32, "0"),
+        JSON.stringify({ action: "pr-open", repo, baseBranch }),
+        JSON.stringify({ appliedProof: { forgeRecordId } }),
+      );
+    }
+  });
+  const readBoth = (baseChanged: true | undefined) => {
+    const shared = hub.hub.openedPullsIn(FORGE, WIDGETS.repositoryId).get(PULL);
+    assert(shared);
+    const ordinary = hub.hub.workItem(PULL, [WIDGETS.repositoryId]);
+    expect(ordinary?.baseChanged).toBe(baseChanged);
+    expect(hub.hub.workItem(PULL, [WIDGETS.repositoryId], shared)).toEqual(
+      ordinary,
+    );
+  };
+
+  readBoth(true);
+  for (const id of ["no-repo", "no-attempt"]) {
+    storeWork(hub, (db) =>
+      db.run("DELETE FROM effect WHERE reservation=?", [id]),
+    );
+    readBoth(id === "no-repo" ? true : undefined);
+  }
+});
+
+test.each([
+  { terminal: null, followup: "working" },
+  { terminal: "completed", followup: "done" },
+])(
+  "shared opening reads keep a $followup follow-up visible",
+  async ({ terminal, followup }) => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    const ref = sourceItemOf(PULL);
+    assert(ref);
+    storeWork(hub, (db) => {
+      db.run(
+        `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'opening',1,NULL,NULL,'published',1)`,
+        [ISSUE, HOST],
+      );
+      db.run(
+        `INSERT INTO effect VALUES ('work','opening',?,1,?,'forge.write',
+        '{"action":"pr-open","repo":"sample/widgets","baseBranch":"main"}','digest',1,'confirmed-applied',
+        '{"appliedProof":{"forgeRecordId":"7"}}',1)`,
+        [ISSUE, "1".repeat(32)],
+      );
+      db.run(
+        `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'followup',1,NULL,NULL,?,1)`,
+        [PULL, HOST, terminal],
+      );
+      db.run(
+        `INSERT INTO offer VALUES ('work','followup',?,'boot',?,1,1,'pending',1,'{"followup":{}}')`,
+        [HOST, PULL],
+      );
+      db.run("INSERT INTO attempt_recovery VALUES ('work',?,1,'followup',1)", [
+        PULL,
+      ]);
+      settlePull(
+        drizzle({ client: db }),
+        ref,
+        "merged",
+        { mergeSha: "a".repeat(40) },
+        scratch.clock.now(),
+      );
+    });
+    const shared = hub.hub.openedPullsIn(FORGE, WIDGETS.repositoryId).get(PULL);
+    assert(shared);
+    const ordinary = hub.hub.workItem(PULL, [WIDGETS.repositoryId]);
+    expect(ordinary?.settled?.followup).toBe(followup);
+    expect(hub.hub.workItem(PULL, [WIDGETS.repositoryId], shared)).toEqual(
+      ordinary,
+    );
+    expect(hub.hub.followupsToOffer(FORGE, WIDGETS.repositoryId)).toEqual([]);
+  },
+);
 
 test("the list spends its reads on items the Hub has a record of", async () => {
   using scratch = enrollmentScratch();

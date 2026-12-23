@@ -26,6 +26,14 @@
       "maxItems": 10,
       "uniqueItems": true
     },
+    "testPostgresMajors": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/postgresMajor"
+      },
+      "maxItems": 90,
+      "uniqueItems": true
+    },
     "runnerProviderRoutes": {
       "type": "array",
       "items": {
@@ -75,6 +83,9 @@
             },
             "baseSha": {
               "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "testPostgres": {
+              "$ref": "common.schema.json#/$defs/testPostgres"
             },
             "baseBranch": {
               "$ref": "common.schema.json#/$defs/branchName"
@@ -154,6 +165,15 @@
             },
             "issueWorkId": {
               "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "clearStateLabels": {
+              "type": "boolean",
+              "const": true
+            },
+            "pickupLabel": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
             },
             "takenOver": {
               "type": "boolean",
@@ -1736,6 +1756,10 @@
               "type": "boolean",
               "const": true
             },
+            "followupPickupLabel": {
+              "type": "boolean",
+              "const": true
+            },
             "questions": {
               "type": "boolean",
               "const": true
@@ -2134,6 +2158,12 @@
             },
             "runnerProviderRoutes": {
               "$ref": "#/$defs/runnerProviderRoutes"
+            },
+            "testPostgresMajors": {
+              "$ref": "#/$defs/testPostgresMajors"
+            },
+            "runnerSettingsRevision": {
+              "$ref": "common.schema.json#/$defs/posSeq"
             },
             "accountBudgets": {
               "type": "array",

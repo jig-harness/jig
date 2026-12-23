@@ -256,7 +256,7 @@ question ("is there new reviewer work") — report it and stop *this round*.
 For a driver pass carrying a `WORKTREE_UNCLEAN` notice, exit `3`
 (`CONVERGED`) still leaves the requested settlement to do, and in an
 interactive round a `CONVERGED` draft may still owe § 7's Ready transition. Read the report's
-advisory fields (`reflectDue`, `structuralEscalationDue`) for § 3
+advisory fields (`reflectDue`, `structuralEscalationDue`, `growthEscalationDue`, `sizeBudget`) for § 3
 ([§ 1 in full](references/round-gate.md#1-gate)).
 
 ### 2. Enumerate — threads **and** summary-only findings
@@ -285,7 +285,17 @@ accepted, then reply and record in one call:
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/thread-reply.md -- bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr triage-thread <threadId> [PR]
 ```
 
-A summary-only finding is held through `drive-state.ts`'s `hold` verb as a finding. When
+A summary-only finding is held through `drive-state.ts`'s `hold` verb as a finding.
+**Repeated summary-only findings: no third identical answer; verify, then park.**
+Drive state records each fix-dependent summary answer's head and whether its fix
+verified against the tree. On a retry at the same head, the trusted comment's
+explicit verification marker restores a missing history entry. A re-emitted
+finding with verified answers at two distinct heads, or a body-sourced finding
+whose verified answer cannot count at its reviewed head, needs another check on
+the current tree. If the fix still verifies, park the finding with that history
+(`answer-summary-finding.ts` routes verified repeats to
+`drive-state.ts`'s `park-verified-finding` verb); if verification fails, it stays
+actionable. When
 `structuralEscalationDue` is set, step back as
 [The structural-churn park](references/round-triage.md#the-structural-churn-park)
 says. The intent-chain scope question, holds, moot replies and

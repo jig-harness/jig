@@ -165,7 +165,7 @@ is still reconciled by step 4, and the deferred findings still apply. Record
 (`links` is empty) too.
 
 **Only a closing link moves an item.** An item the pull request names
-without closing it is never planned, moved or closed here. `references`
+without closing it is never planned, moved or closed here; a hosted Hub work order instead verifies the acceptance criteria of its snapshot's `tracker` issue, the pickup's bound issue, against the merged work and requests its settlement even when the pull request only says `Refs` (a `Refs` link or checked box alone is no delivery), leaving it open with why when unmet or unproven. `references`
 lists each such item, with the comment to post on it:
 
 ```bash
@@ -222,12 +222,12 @@ reconciliation.
 3. **Status**: move each writable item to its plan's `state` with
    `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker transition <KEY> <state> --post-merge`.
    Report a refused close and leave the item where it is. If exit 3 includes
-   `moveTo: "ops_pending"`, save the refusal JSON and park the issue there.
-   Move to `in_review` if parking prints `skipped`. Before commenting or filing
-   steps, rerun `item` with every issue file and a `--operator-refusal <file>`
-   for each saved refusal. For each fallback also pass `--park-in-review <KEY>`.
-   Use the revised plan for both arms and include the refusal in the closing
-   comment. Leave already closed issues closed. Use the epic rule below for epics.
+   `moveTo: "ops_pending"`, save the refusal JSON and park it there (or
+   `in_review` if parking prints `skipped`); rerun `item` with every issue file,
+   `--operator-refusal <file>` and any `--park-in-review <KEY>`, then use the
+   revised plan and note the refusal in the closing comment. Transition any
+   `clearStateLabels` item (closed as done in GitHub label mode) to `done` to
+   clear state labels; never reopen or re-close other closed items. Epics: step 5.
 4. **Closing comment** (writable items only): the merge commit; for an item left open, the steps
    it waits on as unchecked boxes and the plan's `closing`, which names who
    closes it; for one that ends done, each owed step's own item, so post it

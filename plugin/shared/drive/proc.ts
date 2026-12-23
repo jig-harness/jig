@@ -498,6 +498,31 @@ export const KILL_ESCALATE_MS = killEscalateMs();
 const STOP_WITNESS_MS = 30_000;
 const STOP_WITNESS_POLL_MS = 100;
 
+const LIVE_CHECK_THROTTLE_MS = 1000;
+
+async function waitForPosixStop(
+  pgid: number,
+  deadline: number,
+  descendantsGone: (pgid: number, timeoutSec: number) => Promise<boolean>,
+): Promise<boolean> {
+  let lastLiveCheckAt = 0;
+  let rootGone = false;
+  for (;;) {
+    if (!rootGone && groupGone(pgid)) rootGone = true;
+    const now = currentMs();
+    if (!rootGone && now - lastLiveCheckAt >= LIVE_CHECK_THROTTLE_MS) {
+      lastLiveCheckAt = now;
+      // `hasLiveGroupMember` closes the zombie case while `null` fails
+      // toward "still alive", matching `groupGone`'s EPERM branch.
+      if ((await hasLiveGroupMember(pgid)) === false) rootGone = true;
+    }
+    const leftSec = Math.max(0.1, Math.min(5, (deadline - now) / 1000));
+    if (rootGone && (await descendantsGone(pgid, leftSec))) return true;
+    if (currentMs() >= deadline) return false;
+    await sleep(STOP_WITNESS_POLL_MS);
+  }
+}
+
 /**
  * Is process group `pgid` gone?
  *
@@ -748,7 +773,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     }
     const child = spawned.child;
 
-    windows.bind(child);
+    windows.bind(child, detached);
 
     // Tracked for the whole time it is live, so a signal to this process is
     // forwarded into the group `detached` just put it beyond reach of. Only a
@@ -893,45 +918,12 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
           await exited;
           return false;
         }
-        // Wait out the grace by watching for the group to go on its own — a
-        // pass that exits promptly on SIGTERM should not be made to wait for
-        // an escalation it never needed.
         const deadline = currentMs() + graceMs + STOP_WITNESS_MS;
-        // Throttled to roughly once a second, independent of the 100ms
-        // `groupGone()` poll: the zombie case does not change from one tick
-        // to the next, and running `hasLiveGroupMember`'s heavier check
-        // (a `readdirSync` over every pid, or a spawned `ps` on
-        // macOS/BSD) every 100ms would cost up to ~300 subprocess spawns
-        // over the FULL window for the ordinary "still genuinely running"
-        // case — which is most of them, since the zombie case is the
-        // exception this exists to shortcut, not the common shape of the
-        // wait. `0` guarantees the FIRST iteration still checks immediately
-        // rather than waiting out the first throttle interval.
-        const LIVE_CHECK_THROTTLE_MS = 1000;
-        let lastLiveCheckAt = 0;
-        for (;;) {
-          if (groupGone(pgid)) {
-            clearStopEscalateTimer();
-            return true;
-          }
-          const now = currentMs();
-          if (now - lastLiveCheckAt >= LIVE_CHECK_THROTTLE_MS) {
-            lastLiveCheckAt = now;
-            // A process-table slot still exists for the group, but that
-            // alone does not mean anything capable of editing or pushing
-            // remains — see `hasLiveGroupMember`'s own doc comment for the
-            // zombie case this closes. `null` (the probe itself
-            // could not run) fails toward "still alive", the same posture
-            // `groupGone`'s own EPERM branch already takes for an
-            // unanswerable question.
-            if ((await hasLiveGroupMember(pgid)) === false) {
-              clearStopEscalateTimer();
-              return true;
-            }
-          }
-          if (currentMs() >= deadline) return false;
-          await sleep(STOP_WITNESS_POLL_MS);
-        }
+        const gone = await waitForPosixStop(pgid, deadline, (id, leftSec) =>
+          windows.posixDescendantsGone(id, leftSec),
+        );
+        if (gone) clearStopEscalateTimer();
+        return gone;
       };
       opts.onSpawn({
         exited,

@@ -51,6 +51,9 @@ async function prepare(
     closedStates = [] as readonly string[],
     baseBranch = "stable",
     canReadRules = true,
+    incompleteFiling = undefined as
+      | { readonly title: string; readonly description: string }
+      | undefined,
   } = {},
 ) {
   const artifact = (
@@ -108,6 +111,7 @@ async function prepare(
       return !closedStates.includes(state);
     },
     filed: seen,
+    incompleteFiling: async () => incompleteFiling,
     commented: seen,
   } as unknown as Tracker;
   const asked: unknown[] = [];
@@ -394,19 +398,92 @@ test("what a retry leaves for later is kept when an earlier try filed the issue"
   expect(said.leftOut).toContainEqual(expect.stringContaining('"Second"'));
 });
 
-test("what a Linear merge leaves for later stands in its comment", async () => {
+test("what a Linear merge leaves for later is filed and linked in its comment", async () => {
   const item = { sourceInstanceId: "org", itemId: "12" };
-  const { actions, body, leftOut } = await prepare(
+  const { actions, body, leftOut, writes } = await prepare(
     [
       { ...item, action: "create-followup", title: "Retry", comment: "Later." },
       { ...item, action: "comment", comment: "Merged." },
     ],
     { issueWorkId: "issue:org:team:12" },
   );
-  expect(actions).toEqual(["comment"]);
+  expect(actions).toEqual(["create-followup", "comment"]);
+  expect(leftOut).toEqual([]);
   expect(body).toContain("Merged.");
   expect(body).toContain("### Retry\n\nLater.");
-  expect(leftOut).toEqual([expect.stringContaining('"Retry"')]);
+  expect(writes[1]).toMatchObject({
+    action: "comment",
+    filedLink: {
+      block:
+        "Left for later, and not filed as an issue:\n\n### Retry\n\nLater.",
+      title: "Retry",
+    },
+  });
+});
+
+test("a Linear retry keeps newly discovered deferrals when an earlier try filed an issue", async () => {
+  const item = { sourceInstanceId: "org", itemId: "12" };
+  const { filed } = marksOf(scratch, REPO, 41, MERGE);
+  const { actions, body, leftOut, writes } = await prepare(
+    [
+      {
+        ...item,
+        action: "create-followup",
+        title: "Second",
+        comment: "Found later.",
+      },
+      { ...item, action: "comment", comment: "Merged." },
+    ],
+    { issueWorkId: "issue:org:team:12", marks: [filed("First")] },
+  );
+  expect(actions).toEqual(["comment"]);
+  expect(body).toContain("Left for later, and not filed as an issue:");
+  expect(body).toContain("### Second\n\nFound later.");
+  expect(writes[0]).toBeDefined();
+  expect("filedLink" in (writes[0] ?? {})).toBe(false);
+  expect(leftOut).toContainEqual(expect.stringContaining('"Second"'));
+});
+
+test("an incomplete Linear filing recovers its relation and keeps new deferrals in the comment", async () => {
+  const item = { sourceInstanceId: "org", itemId: "12" };
+  const incompleteFiling = {
+    title: "Earlier deferral",
+    description: "Earlier work.",
+  };
+  const changed = await prepare(
+    [
+      {
+        ...item,
+        action: "create-followup",
+        title: "Second",
+        comment: "Found later.",
+      },
+      { ...item, action: "comment", comment: "Merged." },
+    ],
+    { issueWorkId: "issue:org:team:12", incompleteFiling },
+  );
+  expect(changed.actions).toEqual(["create-followup", "comment"]);
+  expect(changed.writes[0]).toMatchObject({
+    action: "create-followup",
+    title: "Earlier deferral",
+    body: "Earlier work.",
+    relatesOnly: true,
+  });
+  expect(changed.body).toContain("Left for later, and not filed as an issue:");
+  expect(changed.body).toContain("### Second\n\nFound later.");
+  expect("filedLink" in (changed.writes[1] ?? {})).toBe(false);
+  expect(changed.leftOut).toContainEqual(expect.stringContaining('"Second"'));
+
+  const noNew = await prepare(
+    [{ ...item, action: "comment", comment: "Merged." }],
+    { issueWorkId: "issue:org:team:12", incompleteFiling },
+  );
+  expect(noNew.actions).toEqual(["create-followup", "comment"]);
+  expect(noNew.writes[0]).toMatchObject({
+    action: "create-followup",
+    title: "Earlier deferral",
+  });
+  expect("filedLink" in (noNew.writes[1] ?? {})).toBe(false);
 });
 
 const PARKING = `issue_tracker:
@@ -453,6 +530,7 @@ test("the ops check alone decides where the repository has one", async () => {
   expect(complete.writes.at(-1)).toEqual({
     action: "state-transition",
     state: "closed",
+    clearLabels: expect.arrayContaining(["state:doing", "state:ops-pending"]),
   });
   expect(complete.body).toContain("every operator step is complete");
   expect(complete.body).not.toContain("PRIVATE");
@@ -612,4 +690,103 @@ test("an operator explanation gets its own comment when the ordinary one is full
   for (const write of writes)
     if (write.action === "comment")
       expect(write.body.length).toBeLessThanOrEqual(60_000);
+});
+
+test("a forge-closed GitHub issue still clears leftover workflow state labels without running ops checks", async () => {
+  const withInProgress = `issue_tracker:
+  states: { in_progress: "state:in-progress", in_review: "state:in-review" }
+plan_epic: { ops_check_command: "bun ops.ts" }
+`;
+  for (const updates of [[CLOSE], []] as const) {
+    const { writes, asked, leftOut } = await prepare(updates, {
+      isClosed: true,
+      labels: ["area:tracker", "state:in-progress"],
+      config: withInProgress,
+    });
+    expect(asked).toEqual([]);
+    expect(leftOut).toEqual([]);
+    expect(writes.at(-1)).toEqual({
+      action: "state-transition",
+      state: "closed",
+      alreadyClosed: true,
+      clearLabels: expect.arrayContaining([
+        "state:in-progress",
+        "state:in-review",
+      ]),
+    });
+  }
+  // A closed issue without any workflow state label schedules no transition.
+  const clean = await prepare([CLOSE], {
+    isClosed: true,
+    labels: ["area:tracker"],
+    config: withInProgress,
+  });
+  expect(clean.actions).toEqual(["comment"]);
+  expect(clean.asked).toEqual([]);
+  // Reverted, partial, or unsettled tracker runs leave closed issues untouched.
+  for (const options of [
+    { isReverted: true },
+    { text: "Part of #12." },
+    { tracker: "blocked" as const },
+  ]) {
+    const skipped = await prepare([CLOSE], {
+      ...options,
+      isClosed: true,
+      labels: ["state:in-progress"],
+      config: withInProgress,
+    });
+    expect(skipped.actions).toEqual(["comment"]);
+  }
+  // Unreadable base config on a closed issue with labels reports why labels stayed.
+  for (const badConfig of [null, "ci: { hold_label: 123 }\n"] as const) {
+    const unreadable = await prepare([CLOSE], {
+      isClosed: true,
+      labels: ["state:in-progress"],
+      config: badConfig,
+    });
+    expect(unreadable.actions).toEqual(["comment"]);
+    expect(unreadable.leftOut).toEqual([
+      expect.stringContaining("state labels are not cleared"),
+    ]);
+  }
+  // Hold labels configured as workflow state labels are never added to clearLabels.
+  const withHold = await prepare([CLOSE], {
+    isClosed: true,
+    labels: ["state:in-progress", "jig:hold"],
+    config: `issue_tracker:
+  states: { in_progress: "state:in-progress", blocked: "jig:hold", triage: "ops:hold" }
+ci:
+  hold_label: "ops:hold"
+`,
+  });
+  expect(withHold.writes.at(-1)).toMatchObject({
+    action: "state-transition",
+    state: "closed",
+    alreadyClosed: true,
+  });
+  const cleared = (
+    withHold.writes.at(-1) as { clearLabels?: readonly string[] } | undefined
+  )?.clearLabels;
+  expect(cleared).toContain("state:in-progress");
+  expect(cleared).not.toContain("jig:hold");
+  expect(cleared).not.toContain("ops:hold");
+});
+
+test("a close keeps the Hub's pickup label whatever its case, and clears one that only starts like it", () => {
+  const stateLabelsWith = (pickupLabel?: string) => {
+    const rules = closingRules(
+      `issue_tracker:
+  states: { in_progress: "state:ready", in_review: "state:ready-review" }
+`,
+      false,
+      undefined,
+      pickupLabel,
+    );
+    if ("unreadable" in rules) throw new Error(rules.unreadable);
+    return rules.stateLabels;
+  };
+  expect(stateLabelsWith()).toContain("state:ready");
+  const kept = stateLabelsWith("State:Ready");
+  expect(kept).not.toContain("state:ready");
+  expect(kept).toContain("state:ready-review");
 });

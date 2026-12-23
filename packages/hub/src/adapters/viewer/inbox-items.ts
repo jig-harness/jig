@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
+import type { RoundDecision } from "../../drives/round.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
 import {
@@ -17,7 +18,12 @@ import {
   publicationOccurrence,
   retryInboxId,
 } from "../../storage/work-id.ts";
-import { awaitsApproval, isFollowup, isPublished } from "./attempt-facts.ts";
+import {
+  attemptDeclineOf,
+  awaitsApproval,
+  isFollowup,
+  isPublished,
+} from "./attempt-facts.ts";
 import {
   inConflict,
   isLiveAttempt,
@@ -45,6 +51,10 @@ export function withInboxTruncation(
 export interface InboxSnapshot {
   readonly items: readonly ViewerInboxItem[];
   readonly truncated: boolean;
+  readonly candidates?: ReadonlyMap<string, WorkItem | undefined>;
+  readonly attention?: ReadonlySet<string>;
+  readonly reusableSubjects?: ReadonlySet<string>;
+  readonly managedPulls?: ManagedPullRoster;
 }
 
 const MAX_SUMMARY = 256;
@@ -57,6 +67,7 @@ export type InboxStorage = Pick<
   | "needsPersonMergeWishes"
   | "hasLiveMergeWish"
   | "inboxCandidateWorkIds"
+  | "dashboardUnfinishedWork"
 >;
 
 interface RankedItem {
@@ -130,8 +141,17 @@ function publicationSummary(work: WorkItem): string {
 export const inboxItemHash = (item: ViewerInboxItem): string =>
   createHash("sha256").update(JSON.stringify(item)).digest("base64url");
 
-export const inboxStampOf = (items: readonly ViewerInboxItem[]): string =>
-  createHash("sha256").update(JSON.stringify(items)).digest("base64url");
+const inboxStamps = new WeakMap<readonly ViewerInboxItem[], string>();
+
+export function inboxStampOf(items: readonly ViewerInboxItem[]): string {
+  const saved = inboxStamps.get(items);
+  if (saved !== undefined) return saved;
+  const stamp = createHash("sha256")
+    .update(JSON.stringify(items))
+    .digest("base64url");
+  inboxStamps.set(items, stamp);
+  return stamp;
+}
 
 type DescribedEffect = NonNullable<ReturnType<InboxStorage["describedEffect"]>>;
 
@@ -195,6 +215,16 @@ function questionEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   );
 }
 
+const ROUND_HANDOFFS: Record<
+  Extract<RoundDecision, { kind: "person" }>["reason"],
+  string
+> = {
+  "no-progress": "Two repair rounds made no progress",
+  "round-limit": "Repair limit reached — needs a person",
+  "refused-at-source":
+    "Machines find it held or closed, Jig does not — needs a person",
+};
+
 function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   if (!work.open || work.repair?.decision.kind !== "person") return undefined;
   const { reason } = work.repair.decision;
@@ -203,10 +233,7 @@ function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
     "round",
     `${work.workId}:${attemptNo}:${reason}`,
   );
-  const text =
-    reason === "no-progress"
-      ? `Two repair rounds made no progress: ${itemName(work)}`
-      : `Repair limit reached — needs a person: ${itemName(work)}`;
+  const text = `${ROUND_HANDOFFS[reason]}: ${itemName(work)}`;
   return {
     rank: 2,
     item: {
@@ -406,9 +433,27 @@ function exhaustedEntry(
       occurrenceId: inboxId,
       category: "budget-exhausted",
       summary: clipSummary(`No attempts remain: ${itemName(work)}`),
+      ...attemptDeclineOf(work, hostVisible),
       createdAtMs: Math.max(0, work.changedAtMs),
     },
   };
+}
+
+type ManagedPullRoster = ReturnType<
+  InboxStorage["dashboardUnfinishedWork"]
+>["managedPulls"];
+
+function independentInbox(
+  managedPulls: ManagedPullRoster | undefined,
+  attention: ReadonlySet<string>,
+  works: ReadonlyMap<string, WorkItem | undefined>,
+): ReadonlySet<string> | undefined {
+  // A pull's card can depend on reads of its linked issue. An already owed
+  // follow-up with no attempts has independent membership even when held.
+  if (!managedPulls || managedPulls.needsFreshSource) return undefined;
+  const subjects = new Set([...attention, ...works.keys()]);
+  for (const id of works.keys()) if (id.startsWith("pull:")) return undefined;
+  return subjects;
 }
 
 export function createInboxItems({
@@ -534,6 +579,8 @@ export function createInboxItems({
     access: ViewerAccess,
     repositoryIds: readonly string[],
     nowMs: number,
+    keepCandidates = false,
+    previousManagedPulls?: ManagedPullRoster,
   ): Generator<void, InboxSnapshot> {
     if (!repositoryIds.length) return { items: [], truncated: false };
     const works = new Map<string, WorkItem | undefined>();
@@ -542,16 +589,33 @@ export function createInboxItems({
     ];
     const merges = yield* escalatedMergeEntries(repositoryIds, works);
     entries.push(...merges.entries);
-    for (const workId of storage.inboxCandidateWorkIds(repositoryIds, nowMs)) {
+    const stored = keepCandidates
+      ? storage.dashboardUnfinishedWork(
+          repositoryIds,
+          nowMs,
+          previousManagedPulls,
+        )
+      : undefined;
+    const managedPulls = stored?.managedPulls;
+    const attention = stored?.members ?? new Set<string>();
+    const candidates = storage.inboxCandidateWorkIds(
+      repositoryIds,
+      nowMs,
+      managedPulls?.inbox,
+    );
+    for (const workId of candidates) {
       yield;
-      const work = works.has(workId)
-        ? works.get(workId)
-        : storage.workItem(workId, repositoryIds);
-      works.set(workId, work);
+      const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
       entries.push(...workEntries(work, repoId, access, nowMs, merges.pullIds));
     }
+    // The Inbox caps cards for a reply. All their subjects still need rows.
+    if (keepCandidates)
+      entries.forEach(({ item }) => {
+        attention.add(item.workId);
+      });
+    const reusableSubjects = independentInbox(managedPulls, attention, works);
     entries.sort(
       (a, b) =>
         a.rank - b.rank ||
@@ -563,6 +627,14 @@ export function createInboxItems({
         entries.slice(0, MAX_INBOX).map(({ item }) => item),
       ),
       truncated: entries.length > MAX_INBOX,
+      ...(keepCandidates
+        ? {
+            candidates: works,
+            attention,
+            ...(managedPulls ? { managedPulls } : {}),
+            ...(reusableSubjects ? { reusableSubjects } : {}),
+          }
+        : {}),
     };
   }
 

@@ -74,6 +74,7 @@ export type OfferedWork = WorkOfferedEvent["payload"];
 /** What the last evaluation left for the next one, kept as
  * `work_order.eligibility`. An open offer or attempt has a row of its own. */
 export interface PickupRecord {
+  readonly pickupPosition?: number;
   readonly wait?: OverlapWait;
   readonly baseRefusal?: string;
   readonly dispatchBaseRefusal?: string;
@@ -111,6 +112,7 @@ export interface OfferTerms
    * be the newest one, and what it keeps for its next evaluation. */
   readonly evaluated?: {
     readonly generation: number;
+    readonly pickupPosition?: number;
     readonly wait?: OverlapWait;
   };
 }
@@ -123,6 +125,8 @@ export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
   readonly deferred: readonly number[];
   /** The host takes work on pull requests that were handed over. */
   readonly takesOver: boolean;
+  /** The host reads the GitHub pickup label in a follow-up target. */
+  readonly readsPickupLabel?: boolean;
   /** Set for a host that carries its agents' questions to the Hub. */
   readonly questions?: {
     /** The hosts whose agents cannot answer their own questions. */
@@ -341,7 +345,12 @@ function recordOffer(
   if (!stored.ok) return stored;
   if (terms.evaluated) {
     const { wait } = terms.evaluated;
-    const record: PickupRecord = { ...(wait ? { wait } : {}), offerId };
+    const { pickupPosition } = terms.evaluated;
+    const record: PickupRecord = {
+      ...(wait ? { wait } : {}),
+      ...(pickupPosition === undefined ? {} : { pickupPosition }),
+      offerId,
+    };
     tx.run(sql`UPDATE work_order SET eligibility=${canonicalJson(record)}
       WHERE p='work' AND work_id=${workId}`);
   } else clearBaseRefusal(tx, workId);
@@ -404,7 +413,7 @@ type Reoffer = Omit<CheckedHost, "nowMs"> & {
 
 // A decline starts a retry of the explicit dispatch. Its last offer can then
 // expire on a dispatcher that never declines. A claim ends this retry.
-const waitingDispatch = sql`o.evaluation=w.evaluation
+export const waitingDispatch = sql`o.evaluation=w.evaluation
   AND o.status IN ('declined','pending','invalidated')
   AND json_type(o.payload,'$.automatic') IS NULL
   AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
@@ -416,7 +425,7 @@ const waitingDispatch = sql`o.evaluation=w.evaluation
 // A question ended the attempt of an explicit dispatch, and nothing holds the
 // work for it any more. `reofferDispatch` finds this offer stale, so its caller
 // renews the dispatch from a fresh read of the issue.
-const askedDispatch = sql`o.status='claimed' AND w.remaining>=1
+export const askedDispatch = sql`o.status='claimed' AND w.remaining>=1
   AND json_type(o.payload,'$.automatic') IS NULL
   AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
   AND EXISTS (SELECT 1 FROM attempt AS a JOIN attempt_recovery AS r
@@ -569,6 +578,8 @@ export function offerOperations(
 
     /** Explicit dispatches have no label or duty loop to make their next offer. */
     declinedDispatches() {
+      // Check for candidates once. If any qualify, walk the dispatcher feed
+      // once to resolve their announcements in stream order.
       return readQuery(() =>
         read
           .all<{
@@ -578,12 +589,18 @@ export function offerOperations(
             expires_ms: bigint;
             payload: string;
           }>(
-            sql`SELECT s.delta,s.stream_seq,o.status,o.expires_ms,o.payload FROM offer o
-            JOIN work_order w USING (p,work_id)
-            JOIN stream_delta s ON s.p=o.p AND s.audience='dispatcher'
-              AND s.binding=o.host_id AND s.revision=o.evaluation
-              AND json_extract(s.delta,'$.offerId')=o.offer_id
-            WHERE o.p='work' AND (${waitingDispatch} OR ${askedDispatch}) ORDER BY s.stream_seq`,
+            sql`WITH eligible AS MATERIALIZED (
+              SELECT o.offer_id,o.host_id,o.evaluation,o.status,o.expires_ms,o.payload
+              FROM offer o JOIN work_order w USING (p,work_id)
+              WHERE o.p='work' AND (${waitingDispatch} OR ${askedDispatch})
+            )
+            SELECT s.delta,s.stream_seq,e.status,e.expires_ms,e.payload
+            FROM (SELECT 1 FROM eligible LIMIT 1) AS gate
+            CROSS JOIN stream_delta s
+            CROSS JOIN eligible e ON e.offer_id=json_extract(s.delta,'$.offerId')
+              AND e.host_id=s.binding AND e.evaluation=s.revision
+            WHERE s.p='work' AND s.audience='dispatcher'
+            ORDER BY s.stream_seq`,
           )
           .filter(
             ({ payload }) =>
@@ -738,7 +755,7 @@ function offerForHost(
   read: Queries,
   offer: FeedOffer,
   nowMs: number,
-  { takesOver, questions }: OfferPosition,
+  { takesOver, readsPickupLabel, questions }: OfferPosition,
   verified: boolean,
 ) {
   const standing = standingOf(read, offer, nowMs);
@@ -746,6 +763,15 @@ function offerForHost(
   const event = decodeEvent(offer.delta, offer.stream_seq);
   // A newer dispatcher may resume this cursor with takeover support.
   if (!takesOver && "takenOver" in event.target) return "waits";
+  if (event.target.targetKind === "followup" && !readsPickupLabel) {
+    // An older host refuses a target with a field it does not know.
+    const {
+      clearStateLabels: _cleanup,
+      pickupLabel: _unread,
+      ...target
+    } = event.target;
+    return { ...event, target };
+  }
   if (event.target.targetKind !== "pickup") return event;
   const { mayAsk, answers } = questionsForOffer(read, event.workId);
   // An older host cannot read the answers, and must not work without them.

@@ -16,7 +16,10 @@ import {
   createSourceBindings,
   type SourceBindings,
 } from "../core/source-bindings/service.ts";
-import type { SourceSubject } from "../core/source-bindings/subjects.ts";
+import type {
+  SourceSubject,
+  TrackerSubject,
+} from "../core/source-bindings/subjects.ts";
 import { administer, askHub } from "./administration-cli.ts";
 import { type ProvisionConfig, readConfig } from "./config.ts";
 import { Refusal } from "./failure.ts";
@@ -49,6 +52,7 @@ import {
   type StateOverrides,
   validateLinearTeamSetup,
 } from "./bind-source-check.ts";
+import { readCheckHubPickupPreview } from "./bind-source-hub-state.ts";
 import {
   bindingSummary,
   classifyCheckIssues,
@@ -72,6 +76,9 @@ type Action = (typeof ACTIONS)[number];
 
 const HUB_OFFER_LIMITATIONS =
   "The running Hub also checks stops, holds, running work, limits, and host readiness, so it may offer fewer issues.";
+
+const HUB_STATE_OFFER_LIMITATIONS =
+  "The preview reads recorded stops, holds, pending offers, running attempts, and pull-request takeovers from this Hub's store; the running Hub also checks host readiness and offer limits, so it may offer fewer issues.";
 
 const USAGE = `Usage: bind-source <hub.json> <bind|remove> <owner/repo or team ID>
        bind-source <hub.json> list
@@ -323,7 +330,7 @@ function requireLinearConfig(sources: SourcesConfig) {
 const trackerSubjectOf = (
   organizationId: string,
   teamId: string,
-): SourceSubject => ({
+): TrackerSubject => ({
   kind: "tracker",
   trackerInstanceId: organizationId,
   trackerNamespace: teamId,
@@ -337,11 +344,11 @@ const repoSubjectOf = (ownerId: string, repoId: string): SourceSubject => ({
 });
 
 function ensureOwnedOrFree(
-  before: VerifiedBinding,
+  before: VerifiedBinding | null,
   instanceId: string,
   team: LinearTeamInfo,
 ): void {
-  if (before.mode === "managed" && before.pinnedInstanceId !== instanceId)
+  if (before?.mode === "managed" && before.pinnedInstanceId !== instanceId)
     throw new BindSourceError(
       "instanceId",
       `Linear team ${team.key} (${team.id}) is held by another Hub ("${before.pinnedInstanceId}"), not "${instanceId}".`,
@@ -363,6 +370,20 @@ async function verifyOrThrow(
 ): Promise<VerifiedBinding> {
   const answer = await service.verify(subject);
   if (isRefusal(answer))
+    throw new BindSourceError(
+      setting,
+      `Could not verify source binding (${answer.code}); check ${setting} and sources.registries.`,
+    );
+  return answer;
+}
+
+async function inspectTrackerEnrollment(
+  service: SourceBindings,
+  subject: TrackerSubject,
+  setting: string,
+): Promise<VerifiedBinding | null> {
+  const answer = await service.inspectTrackerEnrollment(subject);
+  if (answer !== null && isRefusal(answer))
     throw new BindSourceError(
       setting,
       `Could not verify source binding (${answer.code}); check ${setting} and sources.registries.`,
@@ -444,7 +465,7 @@ async function handleBind(
     repoSubject,
     nowMs,
   );
-  const before = await verifyOrThrow(
+  const before = await inspectTrackerEnrollment(
     trackerRegistry,
     trackerSubject,
     tokenSetting,
@@ -465,9 +486,12 @@ async function handleBind(
     publisherFile: cli.publisherFile,
     registryTokenFile: cli.registryTokenFile,
   });
+  const previous = bindingSummary(before, instanceId);
 
   const action =
-    before.mode === "managed" ? ("unchanged" as const) : ("activate" as const);
+    previous.mode === "managed"
+      ? ("unchanged" as const)
+      : ("activate" as const);
   if (!cli.json)
     printBindPlan({
       dryRun: cli.dryRun,
@@ -486,13 +510,12 @@ async function handleBind(
       `${setup.repository.owner}/${setup.repository.name}`,
     );
 
-  let after: VerifiedBinding | undefined =
-    action === "unchanged" ? before : undefined;
+  let after = action === "unchanged" ? before : null;
   if (!cli.dryRun && action === "activate") {
     requireDrained(cli, "write");
     const activated = await trackerRegistry.activate(trackerSubject, {
       instanceId,
-      authorityGeneration: before.authorityGeneration + 1,
+      authorityGeneration: previous.authorityGeneration + 1,
       unresolvedSends: 0,
       trackerBinding: expectedTrackerBinding(setup),
     });
@@ -522,7 +545,7 @@ async function handleBind(
       },
       publisherChecked: setup.publisherChecked,
       states: formatStates(setup),
-      before: bindingSummary(before, instanceId),
+      before: previous,
       after: after ? bindingSummary(after, instanceId) : null,
     }),
   );
@@ -883,16 +906,28 @@ async function handleCheck(
       ? await client.readLabeledIssues(linear.pickupLabel)
       : { issues: [] as readonly LinearCheckIssue[], truncated: false };
 
+  const issues = [...teamIssues.issues, ...labeledIssues.issues];
+  const hubWork = readCheckHubPickupPreview({
+    storage: config.storage,
+    organizationId: linear.organizationId,
+    teamId: targetTeam.id,
+    repository: setup.repository,
+    issues,
+    teamRepositories: linear.teamRepositories,
+    pickupLabel: linear.pickupLabel,
+    nowMs,
+  });
   const classified = classifyCheckIssues({
     organizationId: linear.organizationId,
     repository: setup.repository,
-    issues: [...teamIssues.issues, ...labeledIssues.issues],
+    issues,
     checkedTeamIds: new Set([targetTeam.id]),
     teamRepositories: linear.teamRepositories,
     pickupLabel: linear.pickupLabel,
     claimState: setup.claimState,
     claimAssignee: setup.claimAssignee,
-    nowMs: nowMs(),
+    nowMs: hubWork?.nowMs ?? nowMs(),
+    ...(hubWork === undefined ? {} : { hubWork }),
   });
 
   const report = {
@@ -912,7 +947,10 @@ async function handleCheck(
       repository: bindingSummary(repoBinding, instanceId),
     },
     truncated: teamIssues.truncated || labeledIssues.truncated,
-    hubOfferLimitations: HUB_OFFER_LIMITATIONS,
+    hubOfferLimitations:
+      hubWork === undefined
+        ? HUB_OFFER_LIMITATIONS
+        : HUB_STATE_OFFER_LIMITATIONS,
     ...classified,
   };
 

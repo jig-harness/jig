@@ -9,6 +9,7 @@ import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
 import { readHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
+import type { AttemptRunners } from "../../packages/dispatcher/src/host/runners.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
@@ -100,10 +101,37 @@ for await (const line of rl) {
   return wrapperPath;
 }
 
+/** Runner checks for a test that does not depend on a runner's account limits. */
+export function stubRunners(): AttemptRunners {
+  return {
+    isUsable: () => true,
+    canLaunch: () => true,
+    accountWaiting: () => false,
+    capacityUntil: () => undefined,
+    ready: async () => ({}),
+    start: () => true,
+    ended: () => undefined,
+    learn: () => undefined,
+    savedRefusal:
+      (runner: { readonly name: string }) =>
+      (said: {
+        readonly code: string;
+        readonly reason: string;
+        readonly retryAtMs?: number;
+      }) => ({
+        code: said.code,
+        reason: said.reason,
+        runner: runner.name,
+        ...(said.retryAtMs === undefined ? {} : { retryAtMs: said.retryAtMs }),
+      }),
+  };
+}
+
 /** A host that takes the offers of this world as in production. */
 export function openAttempts(
   world: Awaited<ReturnType<typeof openE2eWorld>>,
   harness: Parameters<typeof makeStubHarness>[3] = {},
+  runnerChecks: Partial<AttemptRunners> = {},
 ) {
   const capture = join(world.dir, "worker-capture.json");
   const raw = JSON.parse(readFileSync(world.hostConfigFile, "utf8"));
@@ -141,12 +169,7 @@ export function openAttempts(
       () => true,
       () => undefined,
     ),
-    {
-      isUsable: () => true,
-      canLaunch: () => true,
-      ready: async () => ({}),
-      learn: () => undefined,
-    } as never,
+    { ...stubRunners(), ...runnerChecks },
     shutdown.signal,
   );
   async function newestOffer() {

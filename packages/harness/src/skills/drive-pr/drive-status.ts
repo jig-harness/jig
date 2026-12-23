@@ -300,10 +300,11 @@ import {
   type StatusReport,
 } from "./lib/status/evaluate.ts";
 import { takeInheritedHead } from "./lib/status/inherited-head.ts";
-import { churnRoundsSetting, runChurnBrake } from "./lib/status/churn-brake.ts";
-import { readRoundBlobs } from "./lib/status/round-blobs.ts";
-import { roundObservation } from "./lib/status/round-observation.ts";
-import { normalizeRoundPaths } from "./lib/state/round-paths.ts";
+import { runChurnBrake } from "./lib/status/churn-brake.ts";
+import {
+  bumpReadyRound,
+  persistRoundPaths,
+} from "./lib/status/record-round.ts";
 import { readDriveStateSnapshot, runDriveState } from "./lib/state/client.ts";
 import { setProbeFailure } from "./lib/status/probe-stop.ts";
 import { inheritedBotsOnly } from "./lib/thread-scope.ts";
@@ -325,9 +326,9 @@ import {
 } from "./lib/status/waiting-cache.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 import {
+  ciPayload,
   optionalListingFields,
   reviewerPayload,
-  roundObservationOf,
 } from "./lib/status/status-report.ts";
 import {
   optionalVerdictFields,
@@ -343,6 +344,11 @@ import {
   StatusPollPacing,
 } from "./lib/status/poll-pacing.ts";
 import { boundedRealpath, limitedAtStart } from "./lib/status/pre-report.ts";
+import {
+  enforceConvergenceBudget,
+  resolveAdvisoryGrowthFields,
+} from "./lib/status/growth-status.ts";
+import type { SizeBudgetStatus } from "./lib/status/growth.ts";
 
 /**
  * The `--interval` floor. Takes a test pacing seam (`testPacing`): a probe
@@ -721,28 +727,11 @@ async function main(
 
   /**
    * `structuralEscalationDue` plus the invariant text the last
-   * acknowledgment recorded — both read from the SAME durable
-   * state, through the SAME `drive-state.ts get` call, on exactly the terms
-   * `reflectDue` above is read on: bounded by `$DRIVE_PR_HELPER_TIMEOUT`,
-   * best-effort, degrading to `{ due: false, invariant: null }` on any
-   * unreadable answer. One read for the pair rather than two separate calls —
-   * a second subprocess spawn buys nothing here and risks the two answers
-   * disagreeing if state changed between them.
-   *
-   * Read AFTER `recordRoundPaths` has filed this round's anchors — case 0 files
-   * them and only then calls `emit`, which runs this — so the field reports the
-   * pass it describes rather than the one before it. That is the same
-   * off-by-one `--bump-attempt` closed for `reflectDue`, which went unnoticed
-   * there for a long time and is cheaper to simply not repeat.
-   *
-   * On every OTHER exit it reports whatever durable state already says, which
-   * is the honest answer: an escalation armed two rounds ago is still owed
-   * whether or not this particular gate reached a round.
-   *
-   * ADVISORY, like `reflectDue`: neither field ever reaches `report.state` or
-   * changes an exit code. A round gate that could refuse to run because two
-   * rounds touched one file would stop drives that are converging perfectly
-   * well on a file they are legitimately still editing.
+   * acknowledgment recorded — both read from the same durable state through
+   * one `drive-state.ts get` call, bounded and best-effort like `reflectDue`.
+   * Read AFTER `persistRoundPaths` files this round's anchors (case 0 calls
+   * `emit` after it), so the field describes this pass, not the one before.
+   * ADVISORY: it never reaches `report.state` or changes an exit code.
    */
   async function structuralEscalationStatus(): Promise<{
     due: boolean;
@@ -774,108 +763,6 @@ async function main(
     } catch {
       return { due: false, invariant: null };
     }
-  }
-
-  /**
-   * File this round's finding anchors into durable state, so the recurrence
-   * check has something to compare the NEXT round against.
-   *
-   * Called from case 0 ONLY, immediately after `bump-round` has succeeded —
-   * never from `emit`, which every exit path reaches. `record-paths` keys
-   * itself to the state's CURRENT round, so on any exit where the bump did not
-   * run, `rounds` still names the PREVIOUS round and this call would overwrite
-   * that round's anchors with this gate's snapshot. Two rounds' findings
-   * collapsed into one entry is not a missed signal, it is a fabricated one:
-   * the pair it was going to be compared against disappears.
-   *
-   * Its remaining guards are load-bearing on the same terms:
-   *
-   *   `!noCount` — `--no-count` is this skill's statement that an invocation
-   *   is a re-read, not a pass entry, and case 0 skips the bump under it for
-   *   exactly that reason. The same stale-round overwrite follows, so the
-   *   guard is restated here rather than inherited from the caller.
-   *
-   *   A MEASURED path list. `openThreadPaths` is `null` on every gate that
-   *   returned before enumerating, and recording `[]` there would file the
-   *   positive claim "no file drew a finding this round" — breaking the
-   *   consecutive-round chain on evidence nobody gathered, which silences the
-   *   signal rather than merely failing to arm it.
-   *
-   *   REPORTED, NOT THROWN. It returns whether the write landed (`true` when
-   *   none was owed). For `structuralEscalationDue` a failed write only
-   *   defers an advisory signal: the report reads whatever durable state
-   *   already had, stale by exactly this round's missing entry, and the
-   *   failure is said on stderr. The structural-churn brake cannot judge on
-   *   that window, since the missing round could be the one that trips it,
-   *   so with the brake on case 0 ends the gate `INDETERMINATE` instead
-   *   (`lib/status/churn-brake.ts`). `bump-round` hard-stopping on the same
-   *   class of fault does not prove THIS write succeeded: it is a separate
-   *   call, with its own lease and timeout window.
-   *
-   *   `record-paths`'s OWN stderr is PASSED THROUGH, not discarded — the same
-   *   convention `parked-keys` above uses, and for the same reason: a
-   *   non-zero exit is not the only case `record-paths` has something to say.
-   *   It also warns, on stdout-success, when the 200-path-per-round cap
-   *   truncates real anchor evidence (`ROUND_PATHS_MAX_PER_ROUND` in
-   *   `lib/state/schema.ts`) — a case the exit-code branch below cannot see,
-   *   since the write still succeeds. Discarding that warning here made a
-   *   repeated file sorted outside the retained 200 paths silently vanish
-   *   from the recurrence signal with nothing anywhere saying so.
-   */
-  async function recordRoundPaths(): Promise<boolean> {
-    if (noCount) return true;
-    const paths = report.openThreadPaths;
-    if (paths === null) return true;
-    // On stdin rather than one `--path` argument per path: a round with
-    // enough long paths can push the child's argv past the ~32KB Windows
-    // command-line limit, silently failing to record this round's anchors.
-    // The JSON form carries the structural-churn brake's facts too.
-    // The brake's setting first: with the brake off no file content is read,
-    // and only the paths the writer retains are measured.
-    const setting = churnRoundsSetting();
-    const brakeOn = !setting.ok || setting.value > 0;
-    // A round the replied-thread sweep did not reconcile carries no facts, so
-    // the brake never counts it toward a streak or a return.
-    // Nor does a head the reviewer has not reviewed: its findings predate the
-    // head (a conflicting PR keeps them workable), so file contents read at
-    // this head would pass an unrelated rewrite off as a round of review.
-    const withFacts =
-      brakeOn && sweepReconciled && report.reviewedSha === report.apiHead;
-    const read = withFacts
-      ? await readRoundBlobs(
-          report.apiHead,
-          normalizeRoundPaths(paths),
-          ctx.helperTimeoutSec,
-        )
-      : { blobs: {}, failed: false };
-    const r = await runDriveState(["record-paths", pr, "--stdin-json"], {
-      stderr: "inherit",
-      timeoutSec: ctx.helperTimeoutSec,
-      scriptPath: ctx.driveStateScript,
-      stdin: JSON.stringify({
-        paths,
-        blobs: read.blobs,
-        evidence: roundObservation(report),
-        roundEvidence: roundObservationOf(report),
-        ...(!withFacts || read.failed || report.roundSevere === null
-          ? {}
-          : { severe: report.roundSevere }),
-      }),
-    });
-    if (r.code !== 0) {
-      writeCliStderr(
-        `drive-status: could not record this round's finding anchors for #${pr} (record-paths exited ${r.code}) — structuralEscalationDue is reporting the previous round's durable state, not this one, and the structural-churn brake cannot judge this round\n`,
-      );
-    }
-    // A failed blob batch leaves the round without facts and, with the brake
-    // on, ends the gate: the round could be the one that completes a streak.
-    if (r.code === 0 && read.failed) {
-      writeCliStderr(
-        `drive-status: the structural-churn brake has no file contents for #${pr}'s round, so it cannot judge it\n`,
-      );
-      return false;
-    }
-    return r.code === 0;
   }
 
   /**
@@ -984,11 +871,27 @@ async function main(
   }
 
   /** The base drift and advisory fields `emit` reports; `enabled` false reads none. */
-  async function readAdvisory(enabled: boolean) {
+  async function readAdvisory(
+    enabled: boolean,
+    code: number,
+    prefetchedBudget: SizeBudgetStatus | null = null,
+  ) {
     if (!enabled) return unreadAdvisory(driftMemo ?? null);
+    const drift = await baseDrift();
     const escalation = json ? await structuralEscalationStatus() : null;
+    const growthFields = await resolveAdvisoryGrowthFields(
+      code,
+      json,
+      noCount,
+      pr,
+      ctx.owner,
+      ctx.repo,
+      report,
+      ctx,
+      prefetchedBudget,
+    );
     return {
-      ...unreadAdvisory(await baseDrift()),
+      ...unreadAdvisory(drift),
       reflectionDue: await reflectDue(),
       escalationDue: escalation?.due ?? null,
       escalationInvariant: escalation?.invariant ?? null,
@@ -996,11 +899,16 @@ async function main(
         Number.parseInt(pr, 10),
         currentMs(),
       ),
+      growthFields,
     };
   }
 
-  async function emit(code: number, full = true): Promise<void> {
-    const advisory = await readAdvisory(full);
+  async function emit(
+    code: number,
+    full = true,
+    prefetchedBudget: SizeBudgetStatus | null = null,
+  ): Promise<void> {
+    const advisory = await readAdvisory(full, code, prefetchedBudget);
     const ciHoldKept = await readKeptCiHoldStatus(pr, report.state);
     const { drift } = advisory;
     const backlogVerification =
@@ -1025,6 +933,7 @@ async function main(
           // two `null` causes are not distinguished here: either way there is
           // no prior claim to check this round's finding against.
           structuralEscalationInvariant: advisory.escalationInvariant,
+          ...advisory.growthFields,
           // PR-scoped fleet-health suspicions for THIS PR (review carousel,
           // follow-up depth) — a count crossing a threshold, never a finding,
           // and never a change to `state` or the exit code. `[]` when the
@@ -1050,17 +959,7 @@ async function main(
           },
           reviewer: reviewerPayload(report, reviewerApp() || null),
           work: workReport(report, backlogVerification),
-          ci: report.ci,
-          // The structured evidence behind `ci`, which `drive.ts`'s
-          // `staleRequiredFailure` and its CI-repair dispatch read from this
-          // payload; a field left out here never reaches them.
-          failingCheckNames: report.failingCheckNames,
-          failingCheckRunNames: report.failingCheckRunNames,
-          // The commit-status complement, and the statuses with the URLs a
-          // CI-repair pass is told beside the runs: see `CiReport`.
-          failingStatusNames: report.failingStatusNames,
-          failingRuns: report.failingRuns,
-          failingStatuses: report.failingStatuses ?? null,
+          ...ciPayload(report),
           ...optionalListingFields(report),
         })}\n`,
       );
@@ -1312,6 +1211,22 @@ async function main(
     const code = forgeRateLimited(report, why);
     await emit(code);
     return code;
+  }
+
+  async function waitOnNotSettled(): Promise<number | null> {
+    queryErrors = 0;
+    if (pollPacing === undefined) {
+      await emit(4);
+      return 4;
+    }
+    const fits = intervalFits();
+    if (fits) printCliErr(`${report.state}: ${report.reason}; waiting`);
+    if (!fits || !(await waitBeforePoll(pollPacing, report, deadline))) {
+      report.reason = `${report.reason} (gave up after ${timeout}s)`;
+      await emit(4, false);
+      return 4;
+    }
+    return null;
   }
 
   async function stopForPollBudget(reason: string): Promise<number> {
@@ -1707,7 +1622,22 @@ async function main(
       continue;
     }
 
-    switch (code) {
+    const converged = await enforceConvergenceBudget(
+      code,
+      pr,
+      owner ?? "",
+      repo ?? "",
+      report,
+      ctx,
+      () => (noCount ? Promise.resolve() : baseDrift()),
+    );
+    const { code: verdict, sizeBudget: prefetchedBudget } = converged;
+    if (code === 3 && verdict === 1) {
+      await emit(1, true, prefetchedBudget);
+      return 1;
+    }
+
+    switch (verdict) {
       case 1:
       case 25: {
         const limited = await stopOnForgeLimit(report.reason);
@@ -1733,18 +1663,8 @@ async function main(
         continue;
       }
       case 4: {
-        queryErrors = 0;
-        if (pollPacing === undefined) {
-          await emit(4);
-          return 4;
-        }
-        const fits = intervalFits();
-        if (fits) printCliErr(`${report.state}: ${report.reason}; waiting`);
-        if (!fits || !(await waitBeforePoll(pollPacing, report, deadline))) {
-          report.reason = `${report.reason} (gave up after ${timeout}s)`;
-          await emit(4, false);
-          return 4;
-        }
+        const stop = await waitOnNotSettled();
+        if (stop !== null) return stop;
         continue;
       }
       case 0: {
@@ -1761,25 +1681,9 @@ async function main(
         // another full `--max-rounds` on a counter that never advanced — a
         // bounded loop that is bounded only within one process. An unwritable
         // state dir is a real fault; say so and stop.
+        let braked: Awaited<ReturnType<typeof runChurnBrake>> = null;
         if (!noCount && backlogVerification === null) {
-          const bump = await runDriveState(
-            ["bump-round", pr, "--head", report.apiHead],
-            {
-              // CAPTURED, not discarded: the lease refusal below is only
-              // actionable if the child's own diagnostic reaches the caller.
-              stderr: "pipe",
-              timeoutSec: ctx.helperTimeoutSec,
-              scriptPath: ctx.driveStateScript,
-            },
-          );
-          // Exit 11 is not a persistence fault, and flattening it into one
-          // costs exactly what the session lease exists to provide. This is
-          // the DOCUMENTED entry point for a pass (SKILL.md § 1), so a second
-          // interactive session in one tree meets the lease HERE first — and
-          // a generic INDETERMINATE tells it to go looking for an unwritable
-          // state dir instead of naming the live holder's pid, its liveness check, and
-          // `clear-lease`. Propagate the code and the child's own diagnostic
-          // verbatim: the refusal has to reach the human who can act on it.
+          const bump = await bumpReadyRound(ctx, report.apiHead);
           if (bump.code === SESSION_LEASE_HELD_EXIT) {
             const code = outOfBand(
               report,
@@ -1790,10 +1694,6 @@ async function main(
             await emit(code);
             return code;
           }
-          // The cross-TREE refusal, kept distinct from 11 all the
-          // way out to the caller for the reason the code exists: a driver
-          // reading `SESSION_LEASE_HELD` goes looking in its own tree for a
-          // session that is not there.
           if (bump.code === DRIVE_HELD_ELSEWHERE_EXIT) {
             const code = outOfBand(
               report,
@@ -1804,33 +1704,45 @@ async function main(
             await emit(code);
             return code;
           }
-          if (bump.code !== 0) {
+          if (bump.round === undefined) {
             report.state = "INDETERMINATE";
-            report.reason = `could not record the round for ${report.apiHead} — the durable round budget would not survive a restart`;
-            if (bump.stderr) writeCliStderr(bump.stderr);
+            report.reason =
+              bump.code === 0
+                ? `bump-round for ${report.apiHead} printed no counted round`
+                : `could not record the round for ${report.apiHead} — the durable round budget would not survive a restart`;
+            if (bump.code !== 0 && bump.stderr) writeCliStderr(bump.stderr);
             await emit(1);
             return 1;
           }
+          const recorded = await persistRoundPaths(
+            ctx,
+            report,
+            bump.round,
+            sweepReconciled,
+          );
+          braked = await runChurnBrake(
+            { ...ctx, countedRound: bump.round },
+            report,
+            recorded,
+            sweepReconciled,
+          );
         }
-        // This round's finding anchors, filed against the round the bump above
-        // just counted; see the function for what a failed write costs.
-        const recorded =
-          backlogVerification === null ? await recordRoundPaths() : true;
-        // The structural-churn brake: park before the pass when the recorded
-        // rounds churn, and stop when this round's evidence did not land
-        // (`lib/status/churn-brake.ts`); never on a re-read.
-        const braked =
-          noCount || backlogVerification !== null
-            ? null
-            : await runChurnBrake(ctx, report, recorded, sweepReconciled);
+        if (braked === 1) {
+          const stop = await degrade(report.reason);
+          if (stop !== null) return stop;
+          continue;
+        }
+        if (braked === 4) {
+          const stop = await waitOnNotSettled();
+          if (stop !== null) return stop;
+          continue;
+        }
         if (braked !== null) {
-          await emit(braked);
-          return braked;
+          const exit = braked === "inspection-required" ? 1 : braked;
+          await emit(exit);
+          return exit;
         }
-        // `--bump-attempt`: record this PASS before `emit` computes
-        // `reflectDue`, so the field it reports is never one pass stale. This
-        // is what the flag exists for — see its own doc comment above for the
-        // failure it closes.
+        // `--bump-attempt`: record this PASS before `emit` computes `reflectDue`.
         //
         // Skipped when `$DRIVE_PR_TARGET` is set: that env var is only ever
         // present when `drive.ts` spawned this process as one round's pass, and
@@ -1895,12 +1807,12 @@ async function main(
             return 1;
           }
         }
-        await emit(0);
+        await emit(0, true, prefetchedBudget);
         return 0;
       }
       default: {
-        await emit(code);
-        return code;
+        await emit(verdict, true, prefetchedBudget);
+        return verdict;
       }
     }
   }

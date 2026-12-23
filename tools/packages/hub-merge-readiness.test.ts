@@ -266,7 +266,7 @@ async function setup(compareFiles = false) {
     });
     const lister = createPullLister({
       targets: () =>
-        hub.hub.pullsToRead(PULL.partition, slug, scratch.clock.now()),
+        hub.hub.capturePullsToRead(PULL.partition, slug, scratch.clock.now()),
       refresher,
       reader,
       onDefect: (defect) => {
@@ -470,6 +470,19 @@ test.skipIf(!postgresAddress)(
     const before = run.requests;
     await run.read();
     expect(run.requests - before).toBe(1);
+    expect(run.row()?.mergeReadiness).toBe("checking");
+    // The test merge names the current tip and the same head in its parents.
+    run.setReply(() =>
+      answer(
+        pull({
+          baseRef: { target: { oid: NEXT_HEAD } },
+          potentialMergeCommit: {
+            parents: { nodes: [{ oid: NEXT_HEAD }, { oid: HEAD }] },
+          },
+        }),
+      ),
+    );
+    await run.read();
     expect(run.row()).toMatchObject({
       mergeReadiness: "ready",
       mergeTarget: { headSha: HEAD, baseSha: NEXT_HEAD },
@@ -637,6 +650,7 @@ test.skipIf(!postgresAddress)(
             {
               body: `<!-- ai-code-review -->\n<!-- ai-reviewed-sha: ${head} -->`,
               author: { __typename: "Bot", login: "reviewer" },
+              createdAt: "2026-12-16T12:00:00Z",
               updatedAt: "2026-12-16T12:00:00Z",
             },
           ]),
