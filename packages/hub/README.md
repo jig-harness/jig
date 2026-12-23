@@ -1818,16 +1818,19 @@ minutes. For `several-issues`, run the command with `--issue`. The Hub leaves a
 held pull request alone.
 
 At most three are repaired at once, the oldest first. While three pull requests
-that were taken over, in all repositories together, hold a repair place, the Hub
+that were taken over, in all repositories together, hold a
+[repair place](../../GLOSSARY.md#repair-place), the Hub
 adds none of these authors. One holds a place while an attempt on it runs, while
 the checks of its head are still running, while a round is due and a connected
 host's grant names its repository, or while it waits and both the wait and its
 last read are less than an hour old so that the next read may show a due round.
-It gives up its place without losing the takeover when no connected host's grant
-names its repository, once its wait or the time since its last read has passed
-an hour, once a held one's attempt has ended, or once it has used up its
-rounds. It takes a place again when a grant is added or
-a fresh read shows a due round. When the limit keeps a due pull request of a
+A required check that has not appeared on its head counts as such a wait, not
+as a running check. A due round or a wait gives up its place without losing the
+takeover when no connected host's grant names its repository, or once the wait
+or the time since its last read has passed an hour; a running attempt and
+running checks keep theirs. A held one gives up its place once its attempt has
+ended, and so does one that used up its rounds. It takes a place again when a
+grant is added or a fresh read shows a due round. When the limit keeps a due pull request of a
 listed author from being taken over, the log says `hub.pull-not-taken-over` with
 code `repair-full` once per change, naming the pull requests that hold the
 places, and Work says on each holder's row why it holds its place. Those you

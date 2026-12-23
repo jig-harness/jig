@@ -105,15 +105,20 @@ const PLACE_TEXT: Record<RepairPlace, string> = {
   read: "Its last read is recent enough to still show a due round, so it holds one of the repair places.",
 };
 
+/** Why a taken-over pull request holds one of the bounded repair places. A
+ * row keeps it however long its other sentences are. */
+export function placeText({ repair }: WorkItem): string[] {
+  return repair?.place ? [PLACE_TEXT[repair.place]] : [];
+}
+
 /** Why a pull request gets no repair round now, although something asks for
- * one, and why a taken-over one holds a repair place. */
+ * one. */
 export function repairText({ repair }: WorkItem): string[] {
   const decision = repair?.decision;
   const text =
     decision && "reason" in decision ? ROUND_WAITS[decision.reason] : undefined;
   return [
     ...(text ? [text] : []),
-    ...(repair?.place ? [PLACE_TEXT[repair.place]] : []),
     ...(repair?.reviewPermissionSkipped
       ? [
           "A review comment was skipped because its author’s repository write access could not be verified.",

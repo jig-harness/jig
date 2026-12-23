@@ -18,6 +18,7 @@ import {
   controlText,
   failedReadText,
   isPublished,
+  placeText,
   repairText,
   settledText,
   stateOf,
@@ -241,18 +242,23 @@ function rowReason(
   lastSentence: string,
   epicWork: readonly string[],
 ) {
+  const place = placeText(work);
   if (work.pullJudgment?.unansweredSinceMs !== undefined) {
     const at = work.pullJudgment.unansweredAtMs;
-    if (at === undefined) return "The forge gave no answer.";
-    const lastAsked = time(at).slice(0, 16).replace("T", " ");
-    return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
+    const asked =
+      at === undefined
+        ? []
+        : [`Last asked ${time(at).slice(0, 16).replace("T", " ")} UTC.`];
+    return ["The forge gave no answer.", ...asked, ...place].join(" ");
   }
   return fitted(
     [
       ...epicWork,
       ...reasonOf(work, nowMs, visibleHosts, hostVisible, fleetVisible),
     ],
-    [...failedReadText(work, nowMs), lastSentence].filter(Boolean).join(" "),
+    [...failedReadText(work, nowMs), ...place, lastSentence]
+      .filter(Boolean)
+      .join(" "),
   );
 }
 

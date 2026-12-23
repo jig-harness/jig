@@ -2,7 +2,7 @@
 // fits a row's reason.
 import { expect, test } from "bun:test";
 import type { WorkItem } from "../../storage/index.ts";
-import { attemptText, repairText } from "./attempt-facts.ts";
+import { attemptText, placeText } from "./attempt-facts.ts";
 
 const round = (
   model: string,
@@ -58,7 +58,7 @@ test("names OpenCode for provider/model slugs", () => {
 
 test("a taken-over pull request says why it holds a repair place", () => {
   const held = (place: NonNullable<WorkItem["repair"]>["place"]) =>
-    repairText({
+    placeText({
       item: { kind: "pull" },
       controls: [],
       repair: { rounds: 1, decision: { kind: "none" }, place },
@@ -76,7 +76,7 @@ test("a taken-over pull request says why it holds a repair place", () => {
     "Its last read is recent enough to still show a due round, so it holds one of the repair places.",
   ]);
   expect(
-    repairText({
+    placeText({
       item: { kind: "pull" },
       controls: [],
       repair: { rounds: 1, decision: { kind: "none" } },

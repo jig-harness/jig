@@ -309,10 +309,12 @@ export const REPAIR_READ_BOUND_MS = 3_600_000;
 export type RepairPlace = "attempt" | "checks" | "round" | "read";
 
 /** Why more work on the pull request may still come by itself: an attempt
- * runs, the checks of its head are not all over, a round is due and a
- * connected host's grant lets one be claimed, or it waits and the wait is
- * young enough that the next read may show a round. Without `served`, a due
- * round and a wait hold nothing, since no host can claim a round there.
+ * runs, a check of its head is running, a round is due and a connected
+ * host's grant lets one be claimed, or it waits and the wait is young enough
+ * that the next read may show a round. A required check that has not appeared
+ * is such a wait, since nothing shows that it will ever start. Without
+ * `served`, a due round and a wait hold nothing, since no host can claim a
+ * round there.
  * `waitSinceMs` is the latest read's time while the verdict is younger than
  * the bound, or 0 when the wait is too old or nothing waits. */
 export function repairPlace(
@@ -328,10 +330,9 @@ export function repairPlace(
   const head = facts.readiness && headChecks(facts.readiness);
   if (
     head &&
-    (head.missing.length > 0 ||
-      [...head.required, ...head.reviewers].some(
-        ({ status }) => status === "pending",
-      ))
+    [...head.required, ...head.reviewers].some(
+      ({ status }) => status === "pending",
+    )
   )
     return "checks";
   if (decision.kind === "round") return served ? "round" : undefined;
