@@ -1613,9 +1613,9 @@ one of the labels and at least that priority. The Hub reads no issue types, so
 it refuses `types`. `hold_bug_other: true` does the same for bugs outside every
 objective that are not urgent nor an assigned High bug. A held issue waits with
 `unallocated-held` or `lane-paused`, which says so. A `dispatch` of the issue
-still starts it, as does the returned try of a dispatched attempt that a host
-stop ended. The answer lists under `unused` what the Hub has no use for,
-such as `accounts`.
+still starts it. The returned try of a dispatched attempt that a host stop ended
+also starts past `unallocated-held`, while `lane-paused` still holds it. The
+answer lists under `unused` what the Hub has no use for, such as `accounts`.
 
 ## Take over a pull request
 
