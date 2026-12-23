@@ -11,7 +11,7 @@
  * (a usage error, exit 2, nothing read or written) in a session the line
  * started (`JIG_LAUNCH` set) and in a work-batch claim.
  */
-import { readFile } from "node:fs/promises";
+import { readRegular } from "../../bounded.ts";
 import { launchOf } from "../../../../../plugin/shared/launched-session.ts";
 import { UsageError } from "../../../../../plugin/shared/pickup/cli.ts";
 
@@ -117,6 +117,8 @@ export function claimOptions(
   return options;
 }
 
+const MAX_REASON_BYTES = 8192;
+
 /** Resolve `--override-blockers-file` into `overrideBlockers` after authorization checks pass. */
 export async function resolveClaimOptions(
   flags: Set<string>,
@@ -124,14 +126,14 @@ export async function resolveClaimOptions(
 ): Promise<ClaimOptions> {
   const options = claimOptions(flags, env);
   if (options.overrideBlockersFile === undefined) return options;
-  let text: string;
-  try {
-    text = await readFile(options.overrideBlockersFile, "utf8");
-  } catch (error) {
-    throw new UsageError(
-      `could not read --override-blockers-file '${options.overrideBlockersFile}': ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
+  const reason = await readRegular(
+    options.overrideBlockersFile,
+    `--override-blockers-file ${JSON.stringify(options.overrideBlockersFile)}`,
+    MAX_REASON_BYTES,
+    true,
+  );
+  if (!reason.ok) throw new UsageError(reason.problem);
+  const text = reason.bytes.toString("utf8");
   if (displayReason(text) === "")
     throw new UsageError(needs("--override-blockers"));
   return { ...options, overrideBlockers: text };

@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import { decodeMarker } from "../../../../plugin/shared/records/envelope.ts";
 import {
   currentIso,
@@ -17,13 +18,14 @@ import {
 } from "../../../../plugin/shared/time.ts";
 import {
   OVERRIDE_CONSEQUENCE,
-  overrideAttemptsIn,
+  overrideAttemptInBody,
   overrideMarkerLine,
 } from "../../../../packages/harness/src/shared/pickup/blocker-override.ts";
 import {
   claimMarkerBody,
   readClaimMarker,
 } from "../../../../packages/harness/src/shared/pickup/claim-marker.ts";
+import { scriptArgs } from "../skill-script.ts";
 import { type Blocker, cli } from "./claim-cli.ts";
 
 const FIXTURE = join(import.meta.dir, "fixtures", "preflight-fixture.ts");
@@ -220,9 +222,11 @@ describe("--override-blockers", () => {
     const [body] = comments(out.writes);
     expect(body).toStartWith("## Blocker override\n");
     expect(body).toContain(
-      `factory started #5 ahead of its open blockers: ${REASON}`,
+      `\`factory\` started \`#5\` ahead of its open blockers: \`${REASON}\``,
     );
-    expect(body).toContain('- #3 "Ship the API": Todo, assigned to dana');
+    expect(body).toContain(
+      '- `#3` "`Ship the API`": `Todo`, assigned to `dana`',
+    );
     expect(body).toContain(OVERRIDE_CONSEQUENCE);
     expect(out.writes.some((w) => w.includes("jig:started-early"))).toBe(false);
   });
@@ -292,8 +296,10 @@ describe("--override-blockers", () => {
     );
     const [marker, , record] = comments(out.writes);
     // Persistent override comment keeps metadata for same-repo #3, redacts cross-repo acme/private#9 to key only.
-    expect(record).toContain('- #3 "Ship the API": Todo, assigned to dana');
-    expect(record).toContain("- acme/private#9\n");
+    expect(record).toContain(
+      '- `#3` "`Ship the API`": `Todo`, assigned to `dana`',
+    );
+    expect(record).toContain("- `acme/private#9`\n");
     expect(record).not.toContain("Confidential fix");
     expect(record).not.toContain("alice");
     // Persistent claim marker keeps state for #3 and redacts state to null for cross-repo acme/private#9.
@@ -354,6 +360,98 @@ describe("--override-blockers", () => {
     });
     expect(comments(unreadable.writes)).toEqual([]);
   });
+
+  it("normalizes the GitHub issue address before checking a recovery footer", async () => {
+    const marker = overrideMarkerLine("recovery-attempt");
+    const out = await cli([], [], undefined, {
+      command: "comment",
+      issueKey: "https://github.com/acme/app/issues/5",
+      stdin: `## Blocker override\n\n${marker}\n`,
+    });
+    expectSpawnExit(out, 0);
+    expect(JSON.parse(out.stdout)).toMatchObject({
+      issue: "#5",
+      status: "posted",
+    });
+    expect(comments(out.writes)).toHaveLength(1);
+  });
+
+  it("posts ordinary marker mentions without reading existing comments", async () => {
+    const seen: string[] = [];
+    const body = `An example of jig:blocker-override is ${overrideMarkerLine("demo")}.`;
+    const out = await cli([], [], undefined, {
+      command: "comment",
+      stdin: body,
+      seen,
+    });
+    expectSpawnExit(out, 0);
+    expect(seen).not.toContain("TrackerComments");
+    expect(comments(out.writes)).toEqual([body]);
+  });
+
+  it("warns about malformed trusted footers and checks the actual attempt", async () => {
+    const marker = overrideMarkerLine("recovery-attempt");
+    const out = await cli([], [], undefined, {
+      command: "comment",
+      stdin: `## Blocker override\n\n${marker}\n`,
+      comments: [
+        {
+          id: "IC_existing",
+          body: "## Blocker override\n\n<!-- jig:blocker-override {bad json} -->",
+          createdAt: currentIso(),
+          authorAssociation: "MEMBER",
+          author: { login: "writer", id: "U_writer" },
+          viewerDidAuthor: false,
+        },
+      ],
+    });
+    expectSpawnExit(out, 0);
+    expect(out.stderr).toContain(
+      "Ignoring a malformed blocker override footer",
+    );
+    expect(comments(out.writes)).toHaveLength(1);
+  });
+
+  it.skipIf(skipsOnWindows("file-system", "a named pipe needs mkfifo"))(
+    "refuses a FIFO reason file without waiting for a writer",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "jig-override-fifo-"));
+      const input = join(dir, "reason.txt");
+      try {
+        expectSpawnExit(
+          Bun.spawnSync(["mkfifo", input], { stdout: "pipe", stderr: "pipe" }),
+          0,
+          "mkfifo",
+        );
+        const child = Bun.spawn(
+          [
+            process.execPath,
+            ...scriptArgs("do-item/tracker"),
+            "claim",
+            "#5",
+            "--override-blockers-file",
+            input,
+          ],
+          {
+            env: { ...process.env, ...INTERACTIVE },
+            stdout: "pipe",
+            stderr: "pipe",
+            timeout: 5000,
+          },
+        );
+        const [exitCode, stdout, stderr] = await Promise.all([
+          child.exited,
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+        ]);
+        expectSpawnExit({ exitCode, stdout, stderr }, 2);
+        expect(stderr).toContain("regular file");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    10000,
+  );
 
   it("reads a literal reason containing apostrophes and shell characters from --override-blockers-file", async () => {
     const dir = mkdtempSync(join(tmpdir(), "jig-override-file-"));
@@ -434,9 +532,9 @@ describe("--override-blockers", () => {
     });
     expect(readClaimMarker(marker as string)?.override?.reason).toBe(REASON);
     expect(record).toStartWith("## Blocker override");
-    expect(overrideAttemptsIn(record as string)).toEqual([
+    expect(overrideAttemptInBody(record as string)).toBe(
       JSON.parse(out.stdout).override.attempt,
-    ]);
+    );
   });
 
   it("goes on as any claim, recording nothing, when there is nothing to override", async () => {
@@ -506,7 +604,7 @@ describe("--override-blockers and the repository's preflight command", () => {
     expect(JSON.parse(held.stdout).why).toBe("in_progress");
   });
 
-  it("clears an exit 3 whose second line is kind: blockers, recording its reason", async () => {
+  it("keeps the preflight refusal on stderr and records its category in persistent writers", async () => {
     const refused = await claim([], {
       committed: preflight("refuse-blockers"),
     });
@@ -516,7 +614,7 @@ describe("--override-blockers and the repository's preflight command", () => {
       overridable: true,
     });
     const out = await overriding([], {
-      committed: preflight("refuse-blockers"),
+      committed: `${preflight("refuse-blockers")}  claim_marker: true\n`,
     });
     expectSpawnExit(out, 0);
     expect(JSON.parse(out.stdout).override).toMatchObject({
@@ -526,6 +624,14 @@ describe("--override-blockers and the repository's preflight command", () => {
     expect(out.stderr).toContain(
       "the repository's preflight check: waits on #3",
     );
+    const [marker, , record] = comments(out.writes);
+    expect(readClaimMarker(marker as string)?.override?.preflight).toBe(
+      "blockers",
+    );
+    expect(record).toContain(
+      "the repository's preflight check refused the claim on blockers",
+    );
+    expect(record).not.toContain("waits on #3");
   });
 
   it("escapes display controls in a preflight refusal before printing or recording it", async () => {
