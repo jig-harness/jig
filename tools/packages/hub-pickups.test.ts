@@ -241,6 +241,20 @@ test("nothing is offered during a quarantine, and the end of it counts", async (
   expect(pickups.stored(12).offer).toBeDefined();
 });
 
+test("a previously unknown closed dependency lets its issue receive an offer in this evaluation", async () => {
+  await using pickups = await openPickups();
+  pickups.set(9, { state: "CLOSED", labels: list([]) });
+  await pickups.change(12, { blockedBy: blockedBy(9) });
+  const before = pickups.reads.requests.length;
+  await pickups.evaluate();
+  expect(
+    pickups.reads.requests
+      .slice(before)
+      .map(({ variables }) => variables.number),
+  ).toContain(9);
+  expect(await pickups.offered()).toEqual([WORK_ID]);
+});
+
 test("a dependency holds its issue until it is closed, and again when it reopens", async () => {
   await using pickups = await openPickups();
   const { reads, options } = pickups;
