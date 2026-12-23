@@ -314,7 +314,9 @@ export async function prepareWorkspace(
 }
 
 /** Run one program in a prepared `workspace`, in the isolation of its setup
- * and without a way to any registry. `said` is the end of its standard error. */
+ * and without a way to any registry. It mounts no mise installation, so the
+ * program sees the system's programs alone. `said` is the end of its standard
+ * error. */
 export async function runInWorkspace(
   root: string,
   workspace: string,

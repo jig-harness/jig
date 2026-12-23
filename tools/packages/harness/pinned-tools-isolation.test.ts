@@ -92,6 +92,13 @@ describe.skipIf(skipsIsolation("isolation"))(
       return realpathSync(linked);
     }
 
+    /** Commits `text` as the worktree's `.mise.toml`. */
+    function pin(linked: string, text: string): void {
+      writeFileSync(join(linked, ".mise.toml"), text);
+      git(linked, ["add", ".mise.toml"]);
+      git(linked, ["commit", "-q", "-m", "pin"]);
+    }
+
     const run = (
       command: { program: string; args: readonly string[] },
       env: Record<string, string>,
@@ -107,7 +114,9 @@ describe.skipIf(skipsIsolation("isolation"))(
 
     test("provides the repository's pinned tools read-only on PATH", async () => {
       const linked = repository("mise-tools");
-      writeFileSync(join(linked, ".mise.toml"), '[tools]\nbiome = "2.1.3"\n');
+      pin(linked, '[tools]\nbiome = "2.1.3"\n');
+      // The worktree's own edit is not the commit's, and names nothing.
+      writeFileSync(join(linked, ".mise.toml"), '[tools]\nbiome = "9.9.9"\n');
       const data = join(suite.scratch, "mise", "provided");
       const bin = join(data, "installs", "biome", "2.1.3", "bin");
       mkdirSync(bin, { recursive: true });
@@ -133,7 +142,7 @@ describe.skipIf(skipsIsolation("isolation"))(
 
     test("refuses a pinned tool this host lacks, naming it before the agent starts", async () => {
       const linked = repository("mise-missing");
-      writeFileSync(join(linked, ".mise.toml"), '[tools]\nbiome = "9.9.9"\n');
+      pin(linked, '[tools]\nbiome = "9.9.9"\n');
       const data = join(suite.scratch, "mise", "empty");
       mkdirSync(data, { recursive: true });
       await expect(built(linked, { MISE_DATA_DIR: data })).rejects.toThrow(

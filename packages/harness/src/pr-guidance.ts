@@ -234,13 +234,23 @@ function readTreeFile(
   return readBlobUtf8(objects, leaf.sha, maxBytes, checkpoint);
 }
 
-/** Reads the repository's `.config/jig.yaml` as it is at `commit`. */
-export function readBaseConfig(objects: GitObjects, commit: string): FileRead {
-  const rootTreeSha = commitTreeSha(objects, commit);
+/** Reads the regular UTF-8 file at `relPath` as it is at `commit`, within `maxBytes`. */
+export function readCommitFile(
+  objects: GitObjects,
+  commit: string,
+  relPath: string,
+  maxBytes: number,
+  checkpoint?: Checkpoint,
+): FileRead {
+  const rootTreeSha = commitTreeSha(objects, commit, checkpoint);
   return rootTreeSha === undefined
     ? { status: "refused", reason: "the commit cannot be read" }
-    : readTreeFile(objects, rootTreeSha, OVERLAY_PATH, OVERLAY_MAX_BYTES);
+    : readTreeFile(objects, rootTreeSha, relPath, maxBytes, checkpoint);
 }
+
+/** Reads the repository's `.config/jig.yaml` as it is at `commit`. */
+export const readBaseConfig = (objects: GitObjects, commit: string): FileRead =>
+  readCommitFile(objects, commit, OVERLAY_PATH, OVERLAY_MAX_BYTES);
 
 function checkTitlePatternSize(pattern: string, refused: string[]): boolean {
   if (

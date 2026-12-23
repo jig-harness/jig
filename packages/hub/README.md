@@ -1240,9 +1240,10 @@ Set this up on the host, once for the repositories it serves:
   program that needs files beside it, as Node's `npm` does, belongs below `/usr`
   as a whole. Use the versions the repository asks for: the dispatcher installs
   no programs. A tool that a repository pins in its `mise.toml` or `.mise.toml`
-  is different: when the host has that exact version installed under mise, it
-  is mounted read-only into the commands' isolation and the agent's, first on
-  their `PATH`. A pinned tool the host cannot provide is named and refuses the
+  is different: when the host has that version installed under mise, it is
+  mounted read-only into the commands' isolation and the agent's, first on
+  their `PATH`. The installed version may carry a leading `v`, and a partial
+  pin such as `22` takes the newest installed release it covers. A pinned tool the host cannot provide is named and refuses the
   attempt before its agent starts. Nothing is installed from inside either
   sandbox.
 - **`--dependencies <name>` for each directory that the commands leave**, when

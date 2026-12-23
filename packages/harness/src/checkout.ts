@@ -324,6 +324,18 @@ function headProblem(
   return undefined;
 }
 
+/** The base commit the order or its pull request names, when either does. */
+export function baseCommitOf(
+  order: Order,
+  snapshot: Snapshot,
+): string | undefined {
+  const payload = order.payload as Readonly<Record<string, unknown>>;
+  if (typeof payload.baseSha === "string") return payload.baseSha;
+  return typeof snapshot.pr?.baseSha === "string"
+    ? snapshot.pr.baseSha
+    : undefined;
+}
+
 /** The commits the order names must be commits in the worktree's repository. */
 function commitsProblem(
   objects: GitObjects,
@@ -332,13 +344,7 @@ function commitsProblem(
   commit: string,
   checkpoint?: Checkpoint,
 ): Refusal | undefined {
-  const payload = order.payload as Readonly<Record<string, unknown>>;
-  const base =
-    typeof payload.baseSha === "string"
-      ? payload.baseSha
-      : typeof snapshot.pr?.baseSha === "string"
-        ? snapshot.pr.baseSha
-        : undefined;
+  const base = baseCommitOf(order, snapshot);
   const expected = expectedCommit(order, snapshot) ?? commit;
   const check: [string, string][] = [[expected, "checked-out"]];
   if (base !== undefined && base !== commit) check.push([base, "base"]);

@@ -151,6 +151,48 @@ describe("mise-pinned tools", () => {
     );
   });
 
+  test("reads a list pin's first version and refuses a form it cannot read", () => {
+    expect(parsePinnedTools('[tools]\nnode = ["22.1.0", "20.5.0"]\n')).toEqual({
+      ok: true,
+      tools: [{ name: "node", version: "22.1.0" }],
+    });
+    expect(parsePinnedTools("[tools]\nnode = { os = ['linux'] }\n")).toEqual({
+      ok: false,
+      reason:
+        'the version of "node" in "tools" is in a form that cannot be read',
+    });
+    expect(parsePinnedTools("[tools]\nnode = 22\n")).toMatchObject({
+      ok: false,
+    });
+  });
+
+  test("finds a backend tool under its kebab-cased name and a partial pin's newest release", () => {
+    const dir = made();
+    const data = join(dir, "mise");
+    const install = (name: string, version: string) => {
+      mkdirSync(join(data, "installs", name, version, "bin"), {
+        recursive: true,
+      });
+      return realpathSync(join(data, "installs", name, version));
+    };
+    const fallow = install("github-fallow-rs-fallow", "2.70.0");
+    install("node", "22.9.0");
+    const newest = install("node", "22.10.1");
+    install("node", "20.5.0");
+    const resolved = resolvePinnedTools(
+      [
+        { name: "github:fallow-rs/fallow", version: "2.70.0" },
+        { name: "node", version: "22" },
+      ],
+      { MISE_DATA_DIR: data, HOME: dir },
+    );
+    expect(resolved.missing).toEqual([]);
+    expect(resolved.provided.map(({ installDir }) => installDir)).toEqual([
+      fallow,
+      newest,
+    ]);
+  });
+
   test("keeps paths inside the host's mise installations", () => {
     const dir = made();
     const data = join(dir, "mise");

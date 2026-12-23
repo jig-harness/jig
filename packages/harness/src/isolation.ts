@@ -20,10 +20,10 @@ import type { TestPostgres } from "@jig/protocol/contract";
 import {
   describePinnedTools,
   type PinnedToolInstall,
-  readPinnedTools,
   resolvePinnedTools,
 } from "@jig/protocol/pinned-tools";
 import type { AgentEnd } from "./agent.ts";
+import { basePinnedTools } from "./base-pinned-tools.ts";
 import {
   AGENT_HOME,
   type Environment,
@@ -224,6 +224,8 @@ const helpersOf = ({ id, program }: InstalledTool): string[] =>
 /** Where everything of the attempt is found inside, each at the path it has outside. */
 type IsolationInputs = Pick<Prepared, "tool" | "workspace" | "outputDir"> & {
   readonly testPostgres?: TestPostgres;
+  /** The commit whose mise files name the pinned tools, when not the checked-out one. */
+  readonly baseCommit?: string;
 };
 
 function shownFor(
@@ -645,7 +647,10 @@ export async function isolate<Inputs extends IsolationInputs>(
   const missing = helpersOf(tool).find((path) => !existsSync(path));
   if (missing !== undefined)
     return unavailable(`${tool.id} needs ${missing}, which is not there`);
-  const repositoryTools = readPinnedTools(workspace);
+  const repositoryTools = basePinnedTools(
+    binding.commonDir,
+    prepared.baseCommit ?? binding.commit,
+  );
   if (!repositoryTools.ok)
     return unavailable(
       `the repository's pinned tools cannot be read: ${repositoryTools.reason}`,
