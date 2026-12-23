@@ -594,6 +594,10 @@ criteria:
     # Every drift-prone area that no gate fully covers is a row in an audit catalog with an owner, a cadence, a last-audited date and its open work, and an area audited only by hand names the issue that tracks the gap in tooling (expected-absent for a repository whose every area a gate fully covers).
     score: absent
     evidence: "No audit catalog or equivalent list is tracked: the documentation prose, the website's rendering and the plugin skills' behaviour are not fully covered by a gate, and none has an owner, cadence or last-audited date recorded"
+  M8/repair-origin-stated:   # standard, requires convention
+    # Every repair change states which change introduced the defect it fixes in one Repair-Origin commit trailer (a change with how it was established, none, or unknown), accepting unknown rather than a guess.
+    score: advisory
+    evidence: "The plugin skills (do-item, fix-ci, resolve-conflicts) and design/reactive-remediation.md state the one-trailer Repair-Origin convention, and do-item's pr-plan open warns (without blocking) when bug-type work lacks a valid trailer or repeats/malforms statements across first-parent commits; no CI check or required gate blocks missing trailers"
   M8/validate-then-gate-enforced:   # strict, requires mechanical
     # A fixture may enter the blocking regression corpus (required: true) only with a recorded live validation, enforced by the corpus lint.
     # prior: absent: No corpus of Jig's own, so no required fixtures; reference/corpus-lint is not applied to Jig

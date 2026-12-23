@@ -421,9 +421,9 @@ failure on the base usually means the setup did not install what the test
 needs; never read it as a stale test.
 
 - `"verdict": "change"` (exit 0): the failure is this change's. Fix the code,
-  or the test when the change deliberately altered the behaviour it asserts. Its repair names that change in a `Repair-Origin` trailer, or `unknown` ([references/repair-origin.md](references/repair-origin.md)).
+  or the test when the change deliberately altered the behaviour it asserts. A `change` verdict proves only that the check passed on the base and failed on the branch; name the introducing commit in a `Repair-Origin` trailer once isolated (or when the branch has one commit), otherwise record `unknown` ([references/repair-origin.md](references/repair-origin.md)).
 - `"verdict": "pre-existing"` (exit 1): the test is **stale**: the same
-  test case failed on the base, so its failure predates the change. Its repair states `Repair-Origin: none` when the stale test is fixed inline. Then, in this order:
+  test case failed on the base, so its failure predates the change. Its repair states `Repair-Origin: unknown` when the stale test is fixed inline, unless investigation establishes the introducing change or establishes that the defect is not a regression (`none`) ([references/repair-origin.md](references/repair-origin.md)). Then, in this order:
   1. **Fix it inline when the fix is cheap** (an assertion value, a mock's
      return value, an import path, a renamed export): read the implementation
      to learn the current behaviour, apply the smallest fix, run that file.

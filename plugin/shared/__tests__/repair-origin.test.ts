@@ -115,6 +115,27 @@ describe("checkRepairOrigin", () => {
     expect(report.problems).toHaveLength(1);
     expect(report.problems[0]?.code).toBe("malformed");
   });
+
+  it("reports repeated statements across commits in one change", () => {
+    const report = checkRepairOrigin([
+      "fix: x\n\nRepair-Origin: none",
+      "fix: y\n\nRepair-Origin: #42 (bisect)",
+    ]);
+    expect(report.stated).toBe(true);
+    expect(report.problems).toHaveLength(1);
+    expect(report.problems[0]?.code).toBe("multiple");
+    expect(report.problems[0]?.message).toContain("2 commits");
+  });
+
+  it("reports identical repeated statements across commits in one change", () => {
+    const report = checkRepairOrigin([
+      "fix: x\n\nRepair-Origin: none",
+      "fix: y\n\nRepair-Origin: none",
+    ]);
+    expect(report.stated).toBe(true);
+    expect(report.problems).toHaveLength(1);
+    expect(report.problems[0]?.code).toBe("multiple");
+  });
 });
 
 describe("from history alone", () => {
@@ -161,12 +182,12 @@ describe("from history alone", () => {
     expect(messages).toHaveLength(3);
     for (const message of messages) {
       expect(parseRepairOrigin(message).ok).toBe(true);
+      expect(checkRepairOrigin([message])).toEqual({
+        stated: true,
+        problems: [],
+        unknown: false,
+      });
     }
-    expect(checkRepairOrigin(messages)).toEqual({
-      stated: true,
-      problems: [],
-      unknown: false,
-    });
   });
 
   it("fails a malformed value and two statements in one change read from git log", () => {

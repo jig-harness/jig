@@ -23,7 +23,7 @@
  * one origin.
  */
 
-export const REPAIR_ORIGIN_KEY = "Repair-Origin";
+const REPAIR_ORIGIN_KEY = "Repair-Origin";
 
 /** The three values a repair change may state. */
 export const REPAIR_ORIGIN_VALUES = [
@@ -147,13 +147,15 @@ export interface RepairOriginReport {
 
 /**
  * Read the statements of one change's commits: stated when any commit carries
- * a valid `Repair-Origin`, with each malformed or repeated statement named.
+ * a valid `Repair-Origin`, with each malformed or repeated statement (within a
+ * commit or across commits of the change) named.
  */
 export function checkRepairOrigin(
   messages: readonly string[],
 ): RepairOriginReport {
   const problems: RepairOriginProblem[] = [];
   let stated = false;
+  let validCount = 0;
   let unknown = false;
   for (const message of messages) {
     const result = parseRepairOrigin(message);
@@ -162,7 +164,13 @@ export function checkRepairOrigin(
       continue;
     }
     stated = true;
+    validCount += 1;
     if (result.origin.kind === "unknown") unknown = true;
   }
+  if (validCount > 1)
+    problems.push({
+      code: "multiple",
+      message: `multiple Repair-Origin statements in one change (${validCount} commits)`,
+    });
   return { stated, problems, unknown };
 }

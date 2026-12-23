@@ -253,7 +253,9 @@ works one such comparison through, and an experimental replay
   in CI; lenses are additive and numbered; reflection-proposed scaffolding
   changes require human approval; an [audit catalog](templates/AUDIT-CATALOG.md)
   gives every drift-prone area no gate covers a cadence, an owner and a
-  last-audited date.
+  last-audited date; repair changes state their
+  [repair origin](../../GLOSSARY.md#repair-origin) in one `Repair-Origin`
+  commit trailer (`unknown` accepted, convention-level in the audit criteria).
 - **Strict** — the **validate-then-gate** promotion is mechanical (a fixture is
   `required: true` only with a recorded validation); a [parity report](reference/parity-report/)
   measures recall / precision / `missed_blockers` and gates reviewer promotion

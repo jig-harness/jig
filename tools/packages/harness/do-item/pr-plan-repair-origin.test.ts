@@ -131,6 +131,7 @@ describe("repair origin statement", () => {
       "#42 (base probe)",
       "0123456789abcdef (bisect)",
     ]) {
+      git("reset", "-q", "--hard", "refs/remotes/origin/main");
       commitMessage(`fix: repair\n\nRepair-Origin: ${value}`);
       const r = plan("--issue-json", issue("bug"), "--json");
       expectSpawnExit(
@@ -143,11 +144,12 @@ describe("repair origin statement", () => {
     }
   });
 
-  it("reports a malformed value or two statements without refusing", () => {
+  it("reports a malformed value or repeated statements without refusing", () => {
     for (const message of [
       "fix: repair\n\nRepair-Origin: someday",
       "fix: repair\n\nRepair-Origin: none\nRepair-Origin: unknown",
     ]) {
+      git("reset", "-q", "--hard", "refs/remotes/origin/main");
       commitMessage(message);
       const r = plan("--issue-json", issue("bug"), "--json");
       expectSpawnExit(
@@ -158,6 +160,49 @@ describe("repair origin statement", () => {
         /malformed Repair-Origin|two Repair-Origin statements/,
       );
     }
+  });
+
+  it("reports repeated statements across commits in one change", () => {
+    commitMessage("fix: first\n\nRepair-Origin: none");
+    commitMessage("fix: second\n\nRepair-Origin: #42 (bisect)");
+    const r = plan("--issue-json", issue("bug"), "--json");
+    expectSpawnExit(
+      { exitCode: r.code, stdout: r.stdout, stderr: r.stderr },
+      0,
+    );
+    expect(JSON.parse(r.stdout).warnings.join("\n")).toContain(
+      "multiple Repair-Origin statements",
+    );
+  });
+
+  it("ignores statements on commits brought in by a foreign merge", () => {
+    git("switch", "-q", "-c", "foreign", "refs/remotes/origin/main");
+    commitMessage("fix: foreign repair\n\nRepair-Origin: #99 (bisect)");
+    git("switch", "-q", "eng-1-work");
+    commitMessage("fix: this repair");
+    git("merge", "-q", "--no-ff", "foreign", "-m", "Merge foreign");
+    const r = plan("--issue-json", issue("bug"), "--json");
+    expectSpawnExit(
+      { exitCode: r.code, stdout: r.stdout, stderr: r.stderr },
+      0,
+    );
+    const warnings = JSON.parse(r.stdout).warnings.join("\n");
+    expect(warnings).toContain("no Repair-Origin statement");
+  });
+
+  it("does not conflict with a statement brought in by a foreign merge", () => {
+    git("switch", "-q", "-c", "foreign", "refs/remotes/origin/main");
+    commitMessage("fix: foreign repair\n\nRepair-Origin: #99 (bisect)");
+    git("switch", "-q", "eng-1-work");
+    commitMessage("fix: this repair\n\nRepair-Origin: #42 (bisect)");
+    git("merge", "-q", "--no-ff", "foreign", "-m", "Merge foreign");
+    const r = plan("--issue-json", issue("bug"), "--json");
+    expectSpawnExit(
+      { exitCode: r.code, stdout: r.stdout, stderr: r.stderr },
+      0,
+    );
+    const warnings = JSON.parse(r.stdout).warnings.join("\n");
+    expect(warnings).not.toContain("Repair-Origin");
   });
 
   it("does not ask non-bug work for a statement", () => {

@@ -9,5 +9,7 @@ add `Repair-Origin: <commit> (reverted change)` naming the reverted commit,
 or `Repair-Origin: #<PR> (reverted change)` naming its pull request. One
 change carries exactly one statement. When the origin cannot be established,
 `Repair-Origin: unknown` is always acceptable; a guessed origin is worse
-than `unknown`, so never guess. Add the trailer to
-`conflict-message.txt` before committing in Step 7.
+than `unknown`, so never guess. After `check-resolution --commit-message`
+writes `conflict-message.txt` and before `git commit` in Step 7, append a
+blank line followed by the trailer as the final trailer block (after the
+`Conflicts resolved:` section and after any dependency-install note).

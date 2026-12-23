@@ -50,8 +50,17 @@ export async function checkRepairOriginStatement(
     );
   }
   if (workType !== "bug") return;
+  // Follow only first-parent commits so foreign work merged into the branch
+  // does not supply or conflict with this change's Repair-Origin statement.
   const logged = await git(
-    ["-C", root, "log", "--format=%B%x00", `${baseRef}..HEAD`],
+    [
+      "-C",
+      root,
+      "log",
+      "--first-parent",
+      "--format=%B%x00",
+      `${baseRef}..HEAD`,
+    ],
     { stderr: "pipe" },
   );
   if (logged.code !== 0)
