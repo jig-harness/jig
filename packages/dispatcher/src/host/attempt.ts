@@ -60,6 +60,7 @@ import {
 } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
+import { atMost } from "../turns.ts";
 import { PROCEDURES, readRoundEvidence, roundOf } from "./round.ts";
 import { offerRoutes, routedLaunch } from "./attempt-route.ts";
 import { launchGuidance } from "./guidance.ts";
@@ -231,12 +232,14 @@ export function hostAttempts(
     timeoutMs: READ_MS,
   });
   const rootOf = ({ leaseId }: Grant) => join(config.attempts, leaseId);
+  const preparing = atMost(config.preparations ?? 1);
   const workspaceOf = (offer: Offer, grant: Grant) =>
     attemptWorkspace(
       config.git,
       config.repositories[offer.repo] ?? "",
       rootOf(grant),
       config.registries[offer.repo] ?? [],
+      preparing,
     );
 
   const workflowOf = (offer: Offer): Workflow | undefined =>
