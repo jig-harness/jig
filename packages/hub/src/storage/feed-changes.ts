@@ -63,7 +63,8 @@ const orderFacts = (eligibility: unknown) => {
     value?.pickupPosition,
     value?.baseRefusal,
     value?.dispatchBaseRefusal,
-    value?.waiting?.reasons.find(({ code }) => code === "lane-paused")?.lane,
+    value?.waiting?.reasons?.find((reason) => reason.code === "lane-paused")
+      ?.lane,
   ]);
 };
 

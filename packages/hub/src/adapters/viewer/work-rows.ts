@@ -156,7 +156,6 @@ function reasonOf(
     ...offerText(work, visibleHostIds),
     ...skippedText(work, visibleHostIds),
     ...repairText(work),
-    ...pausedLaneText(work),
     ...idle.filter((line) => !line.startsWith("No offer")),
     ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
     ...idle.filter((line) => line.startsWith("No offer")),
@@ -252,6 +251,7 @@ function rowReason(
   }
   return fitted(
     [
+      ...pausedLaneText(work),
       ...epicWork,
       ...reasonOf(work, nowMs, visibleHosts, hostVisible, fleetVisible),
     ],

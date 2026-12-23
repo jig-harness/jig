@@ -215,13 +215,19 @@ const LANE_NAMES: Record<WeightedLane, string> = {
 
 /** The weighted priority lane whose pause holds the pickup, for any viewer. */
 export function pausedLaneOf(work: WorkItem) {
+  if (
+    !work.open ||
+    work.offeredUntilMs !== undefined ||
+    work.attempt?.terminal === null
+  )
+    return {};
   const pausedLane = work.order?.pausedLane;
   return pausedLane ? { pausedLane } : {};
 }
 
 /** Why a pickup is held, while its weighted priority lane is paused. */
 export function pausedLaneText(work: WorkItem): string[] {
-  const lane = work.order?.pausedLane;
+  const { pausedLane: lane } = pausedLaneOf(work);
   return lane ? [`Held: the ${LANE_NAMES[lane]} priority lane is paused.`] : [];
 }
 
