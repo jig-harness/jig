@@ -23,6 +23,21 @@ export const GITHUB_LOGIN_SOURCE =
 export const LEGACY_GITHUB_LOGIN_SOURCE =
   "[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:_[A-Za-z0-9]{3,8})?";
 
+/**
+ * A repository's owner where Jig reads one out of a repository's name (an
+ * address, `owner/name` settings and slugs, an issue key, a remote or web
+ * address), as a pattern source without anchors: an organization or a user,
+ * an Enterprise Managed User included, who can own repositories in their own
+ * namespace on GitHub.com (`mona_acme/tools`). It takes the legacy grammar,
+ * since an older account's name can keep hyphens today's grammar refuses; an
+ * organization's name holds no underscore, so only a managed user's login
+ * matches with a short code.
+ */
+export const GITHUB_OWNER_SOURCE = LEGACY_GITHUB_LOGIN_SOURCE;
+
+/** A repository's name after its owner, as Jig reads it in `owner/name`. */
+const REPOSITORY_NAME_SOURCE = "[A-Za-z0-9._-]+";
+
 /** An organization's name, bounded like GitHub's login grammar. */
 const ORG_SOURCE =
   "(?=[A-Za-z0-9-]{1,39}(?![A-Za-z0-9-]))[A-Za-z0-9](?:-?[A-Za-z0-9])*";
@@ -41,6 +56,17 @@ const LEGACY_USER_LOGIN = new RegExp(
 const LEGACY_ANY_LOGIN = new RegExp(
   `^${LEGACY_GITHUB_LOGIN_SOURCE}${BOT_SUFFIX_SOURCE}${ABSOLUTE_END}`,
 );
+const REPOSITORY_SLUG = new RegExp(
+  `^${GITHUB_OWNER_SOURCE}/${REPOSITORY_NAME_SOURCE}${ABSOLUTE_END}`,
+);
+
+/**
+ * Whether `value` is a GitHub repository as `owner/name` (`gh repo view`'s
+ * `nameWithOwner`), its owner in `GITHUB_OWNER_SOURCE`'s grammar.
+ */
+export function isGithubRepositorySlug(value: string): boolean {
+  return REPOSITORY_SLUG.test(value);
+}
 
 /**
  * Whether `value` is a bare GitHub login: no `@`, whitespace, slash or other

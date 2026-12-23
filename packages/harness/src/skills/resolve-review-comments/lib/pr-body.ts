@@ -17,6 +17,7 @@ import {
   type RunOptions,
 } from "../../../../../../plugin/shared/proc.ts";
 import { ghRepoEnvFor } from "../../../../../../plugin/shared/gh-repo-env.ts";
+import { isGithubRepositorySlug } from "../../../../../../plugin/shared/forge-logins.ts";
 import { ghRunFailure } from "../../../../../../plugin/shared/outbound/github.ts";
 import {
   readGitHubRepositoryLogin,
@@ -261,7 +262,7 @@ async function deferredAuthorTrust() {
     typeof url === "string" ? /^https:\/\/([^/]+)\//.exec(url)?.[1] : undefined;
   if (
     typeof slug !== "string" ||
-    !/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(slug) ||
+    !isGithubRepositorySlug(slug) ||
     host === undefined
   )
     throw new PrBodyError(
