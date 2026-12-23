@@ -21,6 +21,7 @@ export interface WorkReadOptions {
   readonly hub: RecoveredHubStorage;
   readonly viewers: Pick<ViewerSessions, "verifyAccess" | "feedKey">;
   readonly repositories: readonly BoundRepository[];
+  readonly pickupLabels?: readonly string[];
   readonly now: () => number;
 }
 
@@ -31,6 +32,7 @@ export function workReadHandlers({
   viewers,
   repositories,
   now,
+  pickupLabels = [],
 }: WorkReadOptions): Readonly<Record<Route, HubHandler>> {
   const projection = createRecoveredWorkProjection({
     storage: hub,
@@ -42,6 +44,7 @@ export function workReadHandlers({
     repositories,
     cursorKey: viewers.feedKey,
     recoveryEpoch: hub.fence.recoveryEpoch,
+    pickupLabels,
     now,
   });
 
@@ -103,6 +106,7 @@ export function workReadHandlers({
           access,
           hub.readViewer,
           request.signal,
+          request.workOutside,
         ),
       );
       await checkAuthority(hub, request.signal);

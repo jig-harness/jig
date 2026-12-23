@@ -53,9 +53,6 @@ async function goneOn(
         records.push(
           nextRecord(
             {
-              binding: {
-                authorityGeneration: latest?.authorityGeneration ?? 0,
-              },
               latest,
               recordDigest:
                 latest && (await sha256Hex(serializeModeRecord(latest))),

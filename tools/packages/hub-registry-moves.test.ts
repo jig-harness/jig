@@ -17,6 +17,7 @@ import {
 const REPO = "example-owner/sample";
 const OWNER = "example-owner";
 const HOLD_MS = 360_000;
+const UNVERIFIED = expect.stringContaining("transfer-history-unverified");
 
 type Administer = ReturnType<Program["enrollment"]>["administer"];
 
@@ -128,7 +129,9 @@ test("an owner's bindings move into a registry and back, with their history, and
     });
     await live(named, async (bindSource, toRegistry) => {
       // A named registry decides at once, and it binds nothing yet.
-      expect(await list()).toEqual(state("not-bound", "registry"));
+      expect(await list()).toMatchObject([
+        { source: REPO, state: UNVERIFIED, bindings: "registry" },
+      ]);
       expect(await bindSource(["to-registry", OWNER], 1)).toContain(
         "needs --registry-token",
       );
@@ -138,7 +141,9 @@ test("an owner's bindings move into a registry and back, with their history, and
       expect(failed.stderr).toStartWith("registry-not-written: ");
       expect(failed.stderr).toContain("run the command again");
       expect(head()).toBe(empty);
-      expect(await list()).toEqual(state("not-bound", "registry"));
+      expect(await list()).toMatchObject([
+        { source: REPO, state: UNVERIFIED, bindings: "registry" },
+      ]);
     });
 
     // Without the entry nothing answers. The store never steps in.
@@ -313,7 +318,7 @@ test("after a restore, an owner is confirmed before its bindings go into a regis
       );
       // The word of the operator starts nothing: the registry still decides.
       expect(await runningList(config.databasePath)).toMatchObject([
-        { state: "not-bound", bindings: "registry" },
+        { state: UNVERIFIED, bindings: "registry" },
       ]);
       expectSpawnExit(await move(), 0, "to-registry");
       expect(

@@ -163,6 +163,12 @@ function landedChange(pull: Json) {
   };
 }
 
+export function mergeableStateOf(pull: Json) {
+  if (pull.mergeable === "UNKNOWN") return "unknown";
+  if (pull.mergeable === "CONFLICTING") return "dirty";
+  return named(MERGEABLE, pull.mergeStateStatus) ?? "unknown";
+}
+
 export function pullFacts(
   pages: PullPages,
   context: GithubContext,
@@ -180,7 +186,7 @@ export function pullFacts(
     observedAtMs: context.observedAtMs,
     headSha: commitSha(pull.headRefOid),
     baseSha: commitSha(pull.baseRefOid),
-    mergeableState: named(MERGEABLE, pull.mergeStateStatus) ?? "unknown",
+    mergeableState: mergeableStateOf(pull),
     unresolvedThreadCount: unresolvedThreads(threads),
     ...stated("pullLabels", wholeList(labels)),
     ...stated("requestedReviewers", wholeList(reviewers)),
@@ -188,6 +194,16 @@ export function pullFacts(
     ...stated("title", text(pull.title, 256)),
     ...stated("url", text(pull.url, 512)),
     ...stated("author", text(object(pull.author)?.login, 128)),
+    ...stated(
+      "assignees",
+      wholeList(
+        members(
+          pull.assignees,
+          (person) => text(person.login, 128),
+          MAX_MEMBERS,
+        ),
+      ),
+    ),
     ...(typeof pull.isDraft === "boolean" ? { isDraft: pull.isDraft } : {}),
     ...stated(
       "commentCount",
@@ -315,6 +331,16 @@ export function issueFacts(
     ...stated("issueLabels", wholeList(labels)),
     ...stated("blockedBy", wholeList(blockers)),
     ...assignee,
+    ...stated(
+      "assignees",
+      wholeList(
+        members(
+          issue.assignees,
+          (person) => text(person.login, 128),
+          MAX_MEMBERS,
+        ),
+      ),
+    ),
     ...parent,
     ...stated("title", text(issue.title, 256)),
     ...stated("url", text(issue.url, 512)),

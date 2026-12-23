@@ -8,6 +8,7 @@ import type {
   ViewerRowUpdate,
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { createRecoveredFeed } from "../adapters/viewer/recovered-feed.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import { readsFleet } from "../adapters/viewer/host-capacity.ts";
@@ -38,6 +39,7 @@ export interface FeedReadOptions {
   readonly sourceHealth?:
     | Parameters<typeof createRecoveredFeed>[0]["sourceHealth"]
     | undefined;
+  readonly pickupLabels?: readonly string[];
   readonly repoIcons?: Pick<RepoIconStore, "iconsFor" | "onChange"> | undefined;
 }
 
@@ -59,6 +61,7 @@ export function feedReads({
   budgetHealth,
   sourceHealth,
   repoIcons,
+  pickupLabels,
 }: FeedReadOptions): FeedReads {
   const feed = createRecoveredFeed({
     storage: hub,
@@ -66,6 +69,7 @@ export function feedReads({
     cursorKey: viewers.feedKey,
     recoveryEpoch: hub.fence.recoveryEpoch,
     now,
+    ...(pickupLabels ? { pickupLabels } : {}),
     ...(budgetHealth ? { budgetHealth } : {}),
     ...(sourceHealth ? { sourceHealth } : {}),
     ...(repoIcons ? { repoIcons: (shown) => repoIcons.iconsFor(shown) } : {}),
@@ -141,7 +145,7 @@ export function feedReads({
     payload: ViewerChangesRequest["payload"],
     access: ViewerAccess,
     allowIcons: boolean,
-    { signal, workRounds }: HubRequest,
+    { signal, workRounds, activeWork }: HubRequest,
   ) {
     const { waitMs = 0 } = payload;
     if (waitMs === 0) return;
@@ -160,18 +164,20 @@ export function feedReads({
       let since: Exclude<ReturnType<typeof feed.quietSince>, "can-wait">;
       while (!over.aborted && viewers.verifyAccess(access).ok) {
         woken = Promise.withResolvers<void>();
-        const reading = { ...access, workRounds };
+        const reading = { ...access, workRounds, activeWork };
         const prepared = await feed.prepareChanges(payload, reading, over, {
           quiet: true,
           ...(since ? { since } : {}),
         });
-        const next = feed.quietSince(
-          payload,
-          reading,
-          since,
-          allowIcons,
-          undefined,
-          prepared,
+        const next = measureLoopWork(() =>
+          feed.quietSince(
+            payload,
+            reading,
+            since,
+            allowIcons,
+            undefined,
+            prepared,
+          ),
         );
         if (next === "can-wait") {
           await clock.sleep(ROUND_BATCH_MS, over);
@@ -228,12 +234,32 @@ export function feedReads({
                     reader = await current(access, request.signal);
                     return reader;
                   },
+                  request.activeWork,
                 )
-              : feed.snapshot(payload, reader, undefined, allowIcons);
+              : measureLoopWork(() =>
+                  feed.snapshot(
+                    payload,
+                    reader,
+                    undefined,
+                    allowIcons,
+                    request.activeWork,
+                  ),
+                );
           if (!found) throw new RequestRefusal("cursor-invalid");
-          const page = viewerValue(found);
-          const rows = rounds(request, reader, page.rows);
-          return answer("viewer.snapshot", message, { ...page, rows }, reader);
+          const { currentActiveWork, ...page } = viewerValue(found);
+          const rows = measureLoopWork(() =>
+            rounds(request, reader, page.rows),
+          );
+          return {
+            ...answer("viewer.snapshot", message, { ...page, rows }, reader),
+            ...(request.activeWork && payload.views.includes("work")
+              ? {
+                  activeWork: currentActiveWork
+                    ? ("current" as const)
+                    : ("1" as const),
+                }
+              : {}),
+          };
         } finally {
           leave();
         }
@@ -251,6 +277,7 @@ export function feedReads({
           const reading = {
             ...reader,
             workRounds: request.workRounds,
+            activeWork: request.activeWork,
             inboxReplaced: request.inboxReplaced,
           };
           const prepared = await feed.prepareChanges(
@@ -262,22 +289,24 @@ export function feedReads({
           const verified = prepared
             ? await current(reader, request.signal)
             : reader;
-          const batch = viewerValue(
-            feed.changes(
-              payload,
-              { ...reading, ...verified },
-              allowIcons,
-              undefined,
-              prepared,
-            ),
-          );
-          const updates = rounds(request, verified, batch.updates);
-          return answer(
-            "viewer.batch",
-            message,
-            { ...batch, updates },
-            verified,
-          );
+          return measureLoopWork(() => {
+            const batch = viewerValue(
+              feed.changes(
+                payload,
+                { ...reading, ...verified },
+                allowIcons,
+                undefined,
+                prepared,
+              ),
+            );
+            const updates = rounds(request, verified, batch.updates);
+            return answer(
+              "viewer.batch",
+              message,
+              { ...batch, updates },
+              verified,
+            );
+          });
         } finally {
           leave();
         }

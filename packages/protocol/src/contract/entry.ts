@@ -7,6 +7,9 @@ export {
   unplacedReason,
 } from "./decline-evidence.ts";
 
+/** The browser and hub use this header to agree on the active dashboard feed. */
+export const ACTIVE_WORK_HEADER = "x-jig-active-work";
+
 /** HTTP clients opt in before receiving the optional Work timing fields. */
 export const WORK_TIMING_ACCEPT =
   'application/json; profile="urn:jig:work-timing"';

@@ -9,12 +9,14 @@
 #
 # Field entries, keyed by the dotted path of the field:
 #   type      string | command | path | regex | boolean | integer | number
-#             | enum | list | map | any
+#             | enum | list | map | any (absent when one_of lists alternatives)
 #               command: a shell command line; its program must resolve
 #               path:    relative to the repository root unless absolute
 #   values    enum: the allowed values, also in a nested type spec of an
 #             enum (a list's `items`); integer: words allowed besides a number
-#   one_of    nested type spec: alternatives, one of which must accept the value
+#   one_of    type spec: alternatives, one of which must accept the value; on a
+#             field it replaces type (no command, path or list alternatives, no
+#             per-alternative nullable, and no outer type-specific options)
 #   min       integer, number: the least allowed number
 #   max       integer, number: the greatest allowed number
 #   excluded  integer: whole numbers inside min..max that are refused
@@ -242,6 +244,7 @@ null_refused:
   - pull_requests
   - pull_requests.publish
   - pull_requests.publish.protected_paths
+  - plan_epic.scope.follow_up_type
 
 # Sections a skill refuses outright, with what to do instead.
 refused:
@@ -269,6 +272,14 @@ fields:
     read_by: [audit, gc, drive-pr]
     repository_only: true
     since: 0.83.0
+  gc.inactive_worktree_roots:
+    type: list
+    items: path
+    exists: machine
+    distinct: true
+    read_by: [audit, gc, drive-pr]
+    repository_only: true
+    since: next
   gc.scratch_prefixes:
     type: list
     items: path
@@ -1054,6 +1065,26 @@ fields:
     min: 0.1
     since: 0.312.0
     read_by: [drive-pr]
+  drive.growth_rounds:
+    type: integer
+    min: 1
+    max: 12
+    default: 2
+    since: next
+    read_by: [drive-pr]
+  drive.growth_ratio:
+    type: number
+    min: 0
+    max: 1
+    default: 0.5
+    since: next
+    read_by: [drive-pr]
+  drive.growth_floor_lines:
+    type: integer
+    min: 0
+    default: 100
+    since: next
+    read_by: [drive-pr]
   drive.churn_rounds:
     type: integer
     min: 0
@@ -1838,7 +1869,11 @@ fields:
     read_by: [plan-epic]
     since: 0.396.0
   plan_epic.scope.follow_up_type:
-    type: any
+    one_of:
+      - type: enum
+        values: [chosen]
+      - type: map
+        values_type: string
     default: chosen
     read_by: [plan-epic]
     since: 0.396.0

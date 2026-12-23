@@ -17,14 +17,16 @@ import {
 import { epicOfRow } from "./epic-progress.ts";
 import { MergeActions } from "./merge-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { onDemandReadDue } from "./viewer-rules.ts";
 import {
   currentApproval,
   type MergeStatus,
   mergeStatus,
+  unansweredMerge,
 } from "./merge-evidence.ts";
 import { mergeIdentity, mergeImpact, mergeProof } from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
-import { prose } from "./prose.ts";
+import { prose, revealProse } from "./prose.ts";
 import { PublicationReview } from "./publication-review.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 import { displayHost, hasFleetAccess, visibleHosts } from "./query.ts";
@@ -42,6 +44,7 @@ import {
 } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
 import { hostHref, relayHref, type Route } from "./routes.ts";
+import { outsideWorkHref, workGroupAtAddress } from "./work-groups.ts";
 import type { WorkActions } from "./work-actions.ts";
 import { type TimeFact, tick, timeFacts } from "./work-time.ts";
 import { WorkRoundsSection } from "./work-rounds-section.ts";
@@ -158,6 +161,8 @@ function recordIntroduction(
     statusBadges(row, state.now, state.view?.listed !== undefined),
     progress(row),
     row.reason && reasonText(row.reason),
+    row.attemptDecline &&
+      h("p", "muted reason attempt-decline", revealProse(row.attemptDecline)),
     h(
       "p",
       "muted",
@@ -209,7 +214,13 @@ function sizeOf({ additions, deletions }: ViewerRowUpdate) {
         "p",
         "detail-lines",
         "Changed lines ",
-        h("code", "", `+${additions ?? "?"} −${deletions ?? "?"}`),
+        h(
+          "code",
+          "",
+          h("span", "good", `+${additions ?? "?"}`),
+          " ",
+          h("span", "bad", `−${deletions ?? "?"}`),
+        ),
       );
 }
 
@@ -291,6 +302,7 @@ export class WorkDetail {
   #leftFeed = false;
   /** When the last details were asked for. */
   #asked = Number.NEGATIVE_INFINITY;
+  #askedAt = 0;
   #key = "";
 
   constructor(viewer: LiveViewer, actions: WorkActions) {
@@ -327,14 +339,19 @@ export class WorkDetail {
     this.#route = route;
     this.#pick = pick;
     this.#id = id;
-    this.#updateReads(id, changed, connected);
+    this.#updateReads(id, changed, connected || this.#outsideReadDue(id));
     this.#render();
     const committed = id ? state.view?.rows.get(id) : undefined;
-    this.#actions.update(
-      state,
-      route.section !== "merge" ? committed : undefined,
-    );
     this.#publication.update(state, route, committed?.workId);
+  }
+
+  #outsideReadDue(id: string | undefined): boolean {
+    return (
+      id !== undefined &&
+      !this.#showSignal &&
+      !this.#state.view?.rows.has(id) &&
+      onDemandReadDue(this.#state, this.#askedAt)
+    );
   }
 
   /** Drops what a change makes stale, and says whether anything changed. */
@@ -352,12 +369,18 @@ export class WorkDetail {
     // disappears, wait for that row to return before asking again.
     // Merge follows its pull request after a merge takes it out of the feed.
     this.#leftFeed =
+      !state.view?.activeWork &&
       !follow &&
       !moved &&
       !row &&
       (this.#leftFeed || previous !== undefined || withdrawn === true);
     const shown = this.#show?.row;
-    if (moved || this.#leftFeed || detailsChanged(row, previous, shown))
+    if (
+      moved ||
+      this.#leftFeed ||
+      withdrawn ||
+      detailsChanged(row, previous, shown)
+    )
       this.#show = undefined;
     if (changed) {
       this.#extra = undefined;
@@ -396,6 +419,7 @@ export class WorkDetail {
   }
 
   #request(id: string): void {
+    this.#askedAt = this.#state.now;
     const controller = new AbortController();
     this.#showSignal = controller;
     const asked = performance.now();
@@ -532,13 +556,19 @@ export class WorkDetail {
     const { section, workId, epicId } = this.#route;
     // These have an item open beside their list, and nothing to close.
     const back =
-      section === "work" || section === "merge"
-        ? link(
-            section === "work" ? "← All work" : "← All pull requests",
-            relayHref(section),
-            "detail-back",
-          )
-        : link("Close", relayHref(section, undefined, epicId), "button subtle");
+      section === "work" && workGroupAtAddress() === "outside"
+        ? link("← In progress outside Jig", outsideWorkHref(), "detail-back")
+        : section === "work" || section === "merge"
+          ? link(
+              section === "work" ? "← All work" : "← All pull requests",
+              relayHref(section),
+              "detail-back",
+            )
+          : link(
+              "Close",
+              relayHref(section, undefined, epicId),
+              "button subtle",
+            );
     back.dataset.focus = "close-detail";
     return h("div", "detail-top", workId && back);
   }
@@ -647,6 +677,7 @@ export class WorkDetail {
             repoId: row.repoId,
             prNumber: row.prNumber,
             url: row.url ?? null,
+            unanswered: unansweredMerge(row),
           }
         : undefined,
     );
@@ -656,9 +687,19 @@ export class WorkDetail {
     );
   }
 
+  #paintActions(): void {
+    const { view, current } = this.#state;
+    const fromFeed = this.#id ? view?.rows.get(this.#id) : undefined;
+    const onDemand = current && view?.activeWork ? this.#show?.row : undefined;
+    const shown =
+      this.#route.section !== "merge" ? (fromFeed ?? onDemand) : undefined;
+    this.#actions.update(this.#state, shown);
+  }
+
   #render(): void {
     const id = this.#id;
     this.root.hidden = !id;
+    this.#paintActions();
     if (!id) {
       this.#syncPanels(this.#state, undefined);
       this.#body.replaceChildren();

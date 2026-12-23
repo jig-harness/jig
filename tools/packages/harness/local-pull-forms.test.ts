@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { provenTargets } from "../../../packages/harness/src/local/admission.ts";
 import { runTargets } from "../../../packages/harness/src/local/run-targets.ts";
 import type { WorkflowName } from "../../../packages/harness/src/local/workflows.ts";
+import { unmanagedRecordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { git } from "../../plugin/artifact.ts";
 import { Estate, records, UNMANAGED } from "./github-estate.ts";
@@ -67,7 +68,12 @@ async function outcome(
 let estate: Estate;
 beforeEach(async () => {
   estate = new Estate();
-  estate.registry(await records(UNMANAGED));
+  estate.registry(
+    (await records(UNMANAGED)).map((tree) => ({
+      ...tree,
+      "repos/1003.json": unmanagedRecordText(),
+    })),
+  );
   estate.repository("secret", 1002);
   estate.hide("acme/secret");
 });

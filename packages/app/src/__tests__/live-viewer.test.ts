@@ -895,7 +895,7 @@ test("a Hub without feeds shows its plain list until the feeds are there", async
         return respond(
           message,
           "error",
-          { code: "not-found", message: "Not found.", retryMs: null },
+          { code: "not-found", reason: "Not found." },
           404,
         );
       return message.kind === "viewer.snapshot"
@@ -988,12 +988,12 @@ test("a page too large or too slow for the link is asked for again in smaller pa
         const { pageCursor, limit = 50 } = message.payload;
         asked.push([pageCursor, limit]);
         const from = Number(pageCursor ?? 0);
-        // More than six rows are over the page's byte limit, and more than
-        // three on a later page are slower than its deadline.
+        // A page over the link's byte limit is asked for in smaller parts;
+        // more than three on a later page are slower than its deadline.
         if (limit > 6)
-          return respond(message, "viewer.snapshot", {
-            ...snapshot,
-            rows: [{ ...checking, title: "x".repeat(4_194_304) }],
+          return new Response(`{"rows":"${"x".repeat(4_194_304)}"}`, {
+            status: 200,
+            headers: { "content-type": "application/json" },
           });
         if (from > 0 && limit > 3) return pending(signal);
         const to = Math.min(total, from + limit);

@@ -250,10 +250,12 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       rmSync(world.path("ledger-busy"));
       await loop.ended(0);
       expect(await loop.event("launch-refused")).toMatchObject({
-        state: "refused",
+        state: "not-started",
+        code: "deadline-passed",
       });
       expect(agentLog(suite)).toEqual([]);
-      expect(terminalOf(world)).toEqual(["released:refused-before-launch"]);
+      expect(launchesOf(world)).toEqual([]);
+      expect(terminalOf(world)).toEqual(["released:source-ineligible"]);
     },
     SLOW,
   );

@@ -507,6 +507,11 @@
           "minLength": 1,
           "maxLength": 256
         },
+        "attemptDecline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
         "checking": {
           "type": "boolean"
         },
@@ -538,6 +543,11 @@
           },
           "maxItems": 64
         },
+        "trackerState": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
         "workflowState": {
           "$ref": "common.schema.json#/$defs/workflowState"
         },
@@ -551,6 +561,18 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "assignees": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "maxItems": 64
+        },
+        "assigneeId": {
+          "$ref": "common.schema.json#/$defs/nullableString"
         },
         "approval": {
           "$ref": "#/$defs/viewerApproval"
@@ -705,6 +727,11 @@
           "minLength": 1,
           "maxLength": 256
         },
+        "attemptDecline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
         "createdAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
         },
@@ -770,12 +797,26 @@
           "$ref": "common.schema.json#/$defs/nonNegSeq"
         },
         "medianAttemptDurationMs": {
-          "$ref": "common.schema.json#/$defs/durationMs"
+          "oneOf": [
+            {
+              "$ref": "common.schema.json#/$defs/durationMs"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "slotUtilizationPct": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "tokenSummary": {
           "type": "object",
@@ -1565,6 +1606,122 @@
           },
           "maxItems": 250
         },
+        "webhookRefusals": {
+          "type": "object",
+          "required": ["total", "groups"],
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "groups": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "source",
+                  "event",
+                  "check",
+                  "code",
+                  "status",
+                  "count",
+                  "lastAtMs"
+                ],
+                "properties": {
+                  "source": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "const": "github"
+                      },
+                      {
+                        "type": "string",
+                        "const": "linear"
+                      },
+                      {
+                        "type": "string",
+                        "const": "unknown"
+                      }
+                    ]
+                  },
+                  "event": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                  },
+                  "check": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "const": "http"
+                      },
+                      {
+                        "type": "string",
+                        "const": "route"
+                      },
+                      {
+                        "type": "string",
+                        "const": "size"
+                      },
+                      {
+                        "type": "string",
+                        "const": "signature"
+                      },
+                      {
+                        "type": "string",
+                        "const": "body"
+                      },
+                      {
+                        "type": "string",
+                        "const": "shape"
+                      },
+                      {
+                        "type": "string",
+                        "const": "scope"
+                      },
+                      {
+                        "type": "string",
+                        "const": "busy"
+                      },
+                      {
+                        "type": "string",
+                        "const": "deadline"
+                      },
+                      {
+                        "type": "string",
+                        "const": "sender-left"
+                      },
+                      {
+                        "type": "string",
+                        "const": "other"
+                      }
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z-]{0,63}$"
+                  },
+                  "status": {
+                    "type": "integer",
+                    "minimum": 100,
+                    "maximum": 599
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "lastAtMs": {
+                    "$ref": "common.schema.json#/$defs/epochMs"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "maxItems": 32
+            }
+          },
+          "additionalProperties": false
+        },
         "escalatedEffects": {
           "type": "integer",
           "minimum": 0,
@@ -1681,6 +1838,24 @@
       },
       "additionalProperties": false
     },
+    "workIdentities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "id"],
+        "properties": {
+          "source": {
+            "$ref": "common.schema.json#/$defs/subjectId"
+          },
+          "id": {
+            "$ref": "common.schema.json#/$defs/subjectId"
+          }
+        },
+        "additionalProperties": false
+      },
+      "maxItems": 32,
+      "uniqueItems": true
+    },
     "viewerHelloReply": {
       "type": "object",
       "required": ["kind", "v", "id", "replyTo", "payload"],
@@ -1755,6 +1930,16 @@
             },
             "csrfToken": {
               "$ref": "common.schema.json#/$defs/base64UrlToken"
+            },
+            "workIdentities": {
+              "$ref": "#/$defs/workIdentities"
+            },
+            "repositories": {
+              "type": "array",
+              "items": {
+                "$ref": "common.schema.json#/$defs/repoSlug"
+              },
+              "maxItems": 500
             },
             "githubPickupLabel": {
               "type": "string",
@@ -2077,6 +2262,13 @@
     "workListFilter": {
       "type": "object",
       "properties": {
+        "group": {
+          "$ref": "#/$defs/workGroup"
+        },
+        "workScope": {
+          "enum": ["mine", "everyone"],
+          "type": "string"
+        },
         "repoIds": {
           "type": "array",
           "items": {
@@ -2252,6 +2444,14 @@
           "minItems": 1,
           "maxItems": 20
         },
+        "openComments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/roundCount"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
         "comments": {
           "$ref": "#/$defs/roundCount"
         },
@@ -2358,6 +2558,10 @@
       },
       "additionalProperties": false
     },
+    "workGroup": {
+      "enum": ["active", "pulls", "queue", "outside"],
+      "type": "string"
+    },
     "workListReply": {
       "type": "object",
       "required": ["kind", "v", "id", "replyTo", "payload"],
@@ -2411,6 +2615,28 @@
             },
             "page": {
               "$ref": "common.schema.json#/$defs/pageInfo"
+            },
+            "groupCounts": {
+              "type": "object",
+              "required": ["active", "pulls", "queue"],
+              "properties": {
+                "active": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "pulls": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "queue": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "outsideProgress": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "outside": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false

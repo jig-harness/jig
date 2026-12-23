@@ -828,3 +828,54 @@ describe("close", () => {
     history.close();
   });
 });
+
+describe("cancellation", () => {
+  it("refuses openHistory when already aborted without leaving a temporary repository", async () => {
+    const got = await openHistory({
+      gitDir: shared.repo.gitDir,
+      repository,
+      base: shared.base,
+      head: shared.head,
+      signal: AbortSignal.abort(),
+    });
+    expect(got).toMatchObject({ ok: false, failure: { code: "unreadable" } });
+    expect(leftovers()).toEqual([]);
+  });
+
+  it("propagates openHistory and per-call cancellation into History operations", async () => {
+    const controller = new AbortController();
+    const opened = await openHistory({
+      gitDir: shared.repo.gitDir,
+      repository,
+      base: shared.base,
+      head: shared.head,
+      signal: controller.signal,
+    });
+    if (!opened.ok) throw new Error(opened.failure.reason);
+    const history = opened.value;
+    try {
+      expect(await history.changedPaths(AbortSignal.abort())).toMatchObject({
+        ok: false,
+        failure: { code: "unreadable" },
+      });
+      expect(history.gitFailure()).not.toBeNull();
+      controller.abort();
+      expect(await history.listFiles("head")).toMatchObject({
+        ok: false,
+        failure: { code: "unreadable" },
+      });
+      expect(await history.readFile("head", "kept.txt", 10)).toMatchObject({
+        ok: false,
+        failure: { code: "unreadable" },
+      });
+      expect(
+        await history.readFiles("head", [], { each: 100, together: 100 }),
+      ).toMatchObject({
+        ok: false,
+        failure: { code: "unreadable" },
+      });
+    } finally {
+      history.close();
+    }
+  });
+});

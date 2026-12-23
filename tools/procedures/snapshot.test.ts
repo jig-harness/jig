@@ -1,5 +1,5 @@
 /** One case gives one manifest: rebuilt, in another process, and whatever the repository became since. */
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it, jest } from "bun:test";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ import {
   type ReaderResult,
 } from "./readers.ts";
 import { policyDigest, type SanitizePolicy, unsafeString } from "./sanitize.ts";
+import type { History } from "./history.ts";
 import { buildSnapshot } from "./snapshot.ts";
 import {
   type Comparison,
@@ -873,4 +874,108 @@ describe("evidence", () => {
       JSON.stringify(new Array(5).fill("not-found")),
     );
   });
+
+  it("stops a stalled reader when cancelled and closes its temporary history", async () => {
+    const controller = new AbortController();
+    const stalled: EvidenceReader = {
+      name: "stalled",
+      version: "1",
+      read: () => new Promise<ReaderResult>(() => undefined),
+    };
+    setTimeout(() => controller.abort(), 50);
+    const began = performance.now();
+    const got = await buildSnapshot(
+      raw(shared, { required: ["stalled"] }),
+      { gitDir: shared.repo.gitDir, repository: "example/app" },
+      [stalled],
+      policy,
+      controller.signal,
+    );
+    expect(performance.now() - began).toBeLessThan(2_000);
+    expect(got).toMatchObject({ ok: false, failure: { code: "unreadable" } });
+    const left = readdirSync(tmpdir()).filter((name) =>
+      name.startsWith("jig-history-"),
+    );
+    expect(left).toEqual([]);
+  }, 5_000);
+
+  it.each([
+    ["a stalled reader", 80, 0],
+    ["repeated Git reads", 100, 3],
+  ] as const)(
+    "enforces the total collection deadline on %s and closes history",
+    async (_, deadlineMs, reads) => {
+      const entered = Promise.withResolvers<{
+        history: History;
+        signal: AbortSignal;
+      }>();
+      const cancel = new AbortController();
+      const reader: EvidenceReader = {
+        name: "stalled",
+        version: "1",
+        read(history, _input, signal) {
+          if (!signal) throw new Error("reader needs the collection signal");
+          entered.resolve({ history, signal });
+          return new Promise<ReaderResult>(() => undefined);
+        },
+      };
+      jest.useFakeTimers();
+      const snapshot = buildSnapshot(
+        raw(shared, { required: [reader.name] }),
+        { gitDir: shared.repo.gitDir, repository: "example/app" },
+        [reader],
+        policy,
+        cancel.signal,
+        deadlineMs,
+      );
+      try {
+        // Charge some of the budget before the real Git setup finishes.
+        const setupMs = 5;
+        jest.advanceTimersByTime(setupMs);
+        const { history, signal } = await Promise.race([
+          entered.promise,
+          snapshot.then((result) => {
+            throw new Error(
+              `collection ended before entering the reader: ${JSON.stringify(result)}`,
+            );
+          }),
+        ]);
+        for (let i = 0; i < reads; i++) {
+          expect(await history.readFile("head", "kept.txt", 100)).toMatchObject(
+            { ok: true },
+          );
+          jest.advanceTimersByTime(30);
+        }
+        jest.advanceTimersByTime(deadlineMs - setupMs - reads * 30 - 1);
+        expect(signal.aborted).toBe(false);
+        const pendingRead = reads
+          ? history.readFile("head", "kept.txt", 100)
+          : undefined;
+        jest.advanceTimersByTime(1);
+        expect(signal.aborted).toBe(true);
+        if (pendingRead)
+          expect(await pendingRead).toMatchObject({
+            ok: false,
+            failure: { code: "unreadable" },
+          });
+        expect(await snapshot).toMatchObject({
+          ok: false,
+          failure: {
+            code: "unreadable",
+            reason: expect.stringContaining(`${deadlineMs} ms`),
+          },
+        });
+        expect(
+          readdirSync(tmpdir()).filter((name) =>
+            name.startsWith("jig-history-"),
+          ),
+        ).toEqual([]);
+      } finally {
+        jest.useRealTimers();
+        cancel.abort();
+        await snapshot;
+      }
+    },
+    10_000,
+  );
 });

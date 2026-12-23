@@ -91,6 +91,36 @@ export interface PickupWork {
   readonly issues: readonly PickupIssue[];
 }
 
+export interface PickupStateQuery {
+  readonly partition: string;
+  /** Source item keys (for example `issueTarget(teamId, issueId)`) to inspect. */
+  readonly items: readonly string[];
+  readonly workIdOf: (item: string) => string;
+}
+
+export interface PickupWorkState
+  extends Pick<
+    PickupIssue,
+    | "workId"
+    | "watermark"
+    | "stopped"
+    | "hold"
+    | "evaluation"
+    | "remaining"
+    | "record"
+    | "offer"
+    | "attempt"
+  > {
+  /** A pull request taken over for or closing this issue is open or merged. */
+  readonly coveredByTakeover: boolean;
+}
+
+export interface PickupWorkStates {
+  readonly nowMs: number;
+  readonly quarantine: QuarantineState;
+  readonly states: readonly PickupWorkState[];
+}
+
 export interface KeptPickup
   extends Pick<
     PickupIssue,
@@ -269,12 +299,39 @@ function keep(tx: Queries, kept: KeptPickup): boolean {
   return stored?.eligibility !== record || withdrawn !== undefined;
 }
 
-export function pickupOperations(
-  mutate: RecoveryMutation,
-  read: Queries,
-  now: () => number,
-) {
+function markedIssues(query: PickupQuery) {
+  const partition = checkSourcePartition(query.partition);
+  const repositories = JSON.stringify(query.repositoryIds.map(identifier));
+  return sql`SELECT i.p,i.item FROM item_facet AS f
+    CROSS JOIN source_item AS i ON i.p=f.p AND i.item=f.item
+    WHERE f.p=${partition} AND f.facet='issue-label' AND f.value_text=${query.label}
+      AND i.source_kind='issue' AND i.closed_ms IS NULL
+      AND i.source_state IS NOT 'closed'
+      AND COALESCE(i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'), 0)
+      AND json_extract(i.item,'$[0]') IN (SELECT value FROM json_each(${repositories}))`;
+}
+
+/** Read-only views of pickup state, for a preview that writes nothing. */
+export function pickupReadOperations(read: Queries, now: () => number) {
   const { sourceItem } = sourceItemOperations(read);
+
+  function workStateOf(
+    partition: string,
+    item: string,
+    workId: string,
+    nowMs: number,
+  ) {
+    const target = canonicalJson([partition, item]);
+    return {
+      workId,
+      target,
+      watermark: latestWatermark(read, { partition, target: item }),
+      ...controlsOf(read, workId, target, { partition, item }, nowMs),
+      ...evaluationOf(read, workId),
+      ...openOffer(read, workId, nowMs),
+      ...openAttempt(read, workId),
+    };
+  }
 
   function issueOf(
     { partition, workIdOf }: PickupQuery,
@@ -288,19 +345,11 @@ export function pickupOperations(
         "a label without its issue",
       );
     const workId = identifier(workIdOf(item));
-    const target = canonicalJson([partition, item]);
-    const watermark = latestWatermark(read, { partition, target: item });
     return {
       item: view,
-      workId,
-      target,
-      watermark,
       current: readUpToDate(read, { partition, target: item }),
       blockers: blockersOf(read, { partition, item }),
-      ...controlsOf(read, workId, target, { partition, item }, nowMs),
-      ...evaluationOf(read, workId),
-      ...openOffer(read, workId, nowMs),
-      ...openAttempt(read, workId),
+      ...workStateOf(partition, item, workId, nowMs),
     };
   }
 
@@ -311,13 +360,68 @@ export function pickupOperations(
         storedInteger(readPosition(read)?.serial ?? 0, "recovery serial"),
       ),
 
+    /** Stored controls, offers, attempts, and takeover status for explicit
+     * source items, independent of the stored source snapshot's label or open
+     * filter. */
+    pickupWorkStates(query: PickupStateQuery): PickupWorkStates {
+      const p = checkSourcePartition(query.partition);
+      const items = [...new Set(query.items.map(identifier))];
+      return readQuery(() => {
+        const nowMs = safeInteger(now(), "Hub clock");
+        return {
+          nowMs,
+          quarantine: quarantineState(read, nowMs),
+          states: items.map((item) => {
+            const workId = identifier(query.workIdOf(item));
+            const { target: _target, ...state } = workStateOf(
+              p,
+              item,
+              workId,
+              nowMs,
+            );
+            return {
+              ...state,
+              coveredByTakeover: coveredByTakeover(read, workId),
+            };
+          }),
+        };
+      });
+    },
+
+    /** Dependencies the source has never named, in issue and dependency order.
+     * The caller resolves only those in the same source partition. */
+    unreadPickupBlockers(query: PickupQuery): readonly string[] {
+      return readQuery(() => {
+        const rows = read.all<{ item: string; peer: string }>(
+          sql`SELECT DISTINCT i.item,e.peer FROM (${markedIssues(query)}) AS i
+            CROSS JOIN item_edge AS e ON e.p=i.p AND e.item=i.item
+              AND e.relation='blocked-by' AND e.peer_p=i.p
+            WHERE NOT EXISTS (SELECT 1 FROM source_item AS b WHERE b.p=e.peer_p AND b.item=e.peer)
+            ORDER BY i.item,e.peer`,
+        );
+        const unread = new Set<string>();
+        let lastItem: string | undefined;
+        let covered = false;
+        for (const { item, peer } of rows) {
+          if (item !== lastItem) {
+            lastItem = item;
+            covered = coveredByTakeover(
+              read,
+              identifier(query.workIdOf(storedIdentifier(item))),
+            );
+          }
+          if (!covered) unread.add(peer);
+        }
+        return [...unread];
+      });
+    },
+
     /** The open issues with the label, and everything that decides whether one
      * may start, all read at one moment. One behind a pull request that was
      * taken over is not up for pickup. */
     pickupWork(query: PickupQuery): PickupWork {
-      const p = checkSourcePartition(query.partition);
-      const repositories = JSON.stringify(query.repositoryIds.map(identifier));
-      const { label, host } = query;
+      const marked = markedIssues(query);
+      const { host } = query;
       return readQuery(() => {
         const nowMs = safeInteger(now(), "Hub clock");
         return {
@@ -327,21 +431,22 @@ export function pickupOperations(
             host !== undefined &&
             hostGrantMatches(read, "work", { ...host, nowMs }),
           issues: read
-            .all<{ item: string }>(
-              sql`SELECT i.item FROM item_facet AS f
-                CROSS JOIN source_item AS i ON i.p=f.p AND i.item=f.item
-                WHERE f.p=${p} AND f.facet='issue-label' AND f.value_text=${label}
-                  AND i.source_kind='issue' AND i.closed_ms IS NULL
-                  AND i.source_state IS NOT 'closed'
-                  AND COALESCE(i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'), 0)
-                  AND json_extract(i.item,'$[0]') IN (SELECT value FROM json_each(${repositories}))
-                ORDER BY i.item`,
-            )
+            .all<{ item: string }>(sql`${marked} ORDER BY i.item`)
             .map(({ item }) => issueOf(query, storedIdentifier(item), nowMs))
             .filter(({ workId }) => !coveredByTakeover(read, workId)),
         };
       });
     },
+  };
+}
+
+export function pickupOperations(
+  mutate: RecoveryMutation,
+  read: Queries,
+  now: () => number,
+) {
+  return {
+    ...pickupReadOperations(read, now),
 
     keepDispatchBaseRefusal(
       { workId, target }: Pick<KeptPickup, "workId" | "target">,

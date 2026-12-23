@@ -1,6 +1,7 @@
 // Scope: one issue on its way to a host (OP-HOST-01): the administrator's
 // dispatch decision over the real governed read, storage and refusals, and the
 // feed that serves the offer to its host through the Hub's own listener.
+import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
@@ -728,6 +729,90 @@ test("an offer does not leave under a grant that ended before its reply was sign
   });
   await changed;
   expect((await feed.poll(null)).events).toEqual([]);
+});
+
+test("the claim checks the stored offer repository against the live grant", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch();
+  const served = await offers.feed.poll(null);
+  using db = new Database(offers.hub.config.databasePath);
+  db.run(
+    `UPDATE stream_delta SET delta=json_set(delta,'$.repo','sample/other')
+      WHERE p='work' AND json_extract(delta,'$.offerId')=?`,
+    [offerId],
+  );
+  expect(await claim(offers, served)).toEqual({
+    ok: false,
+    code: "outside-scope",
+  });
+  db.run(
+    `UPDATE stream_delta SET delta=json_set(delta,'$.repo',?)
+      WHERE p='work' AND json_extract(delta,'$.offerId')=?`,
+    [REPO, offerId],
+  );
+  expect(
+    db.run(
+      `UPDATE offer SET payload=json_set(payload,'$.targets[0].id',?)
+        WHERE p='work' AND offer_id=? AND json_extract(payload,'$.targets[0].kind')='branch'`,
+      [JSON.stringify([FORGE, "9999", "refs/heads/topic"]), offerId],
+    ).changes,
+  ).toBe(1);
+  expect(await claim(offers, served)).toEqual({
+    ok: false,
+    code: "outside-scope",
+  });
+  expect(db.query("SELECT COUNT(*) FROM attempt").values()).toEqual([[0]]);
+});
+
+test("a feed checkpoint is bound to the host and the position in its cursor", async () => {
+  await using offers = await openOffers();
+  const { feed, host, hub, scratch } = offers;
+  await offers.join();
+  const { cursor: start } = await feed.poll(null);
+  await offers.dispatch();
+  const { cursor, events } = await feed.poll(null);
+  const event = events.find(({ kind }) => kind === "work.offered");
+  if (event?.kind !== "work.offered" || !cursor || !start)
+    throw new Error("expected an offered work cursor");
+  const { streamSeq } = event.payload;
+  const ack = (cursor: string, streamSeq: number, from = host) =>
+    signedBy(from.state.current(), hub.pin, scratch.clock, "/v1/ack", {
+      kind: "host.ack",
+      v: 1,
+      id: crypto.randomUUID(),
+      payload: { cursor, streamSeq },
+    })();
+
+  const other = openHost(scratch, hub, "other");
+  await other.join({ ...request, scope: SCOPE });
+  for (const result of [
+    await ack(cursor, streamSeq + 1),
+    await ack(cursor, streamSeq, other),
+  ])
+    expect(result.payload).toMatchObject({ code: "invalid-cursor" });
+  expect(
+    await feed.ask(cursor, { ackedStreamSeq: streamSeq + 1 }),
+  ).toMatchObject({
+    payload: { code: "invalid-cursor" },
+  });
+  expect(await feed.ask(cursor, { ackedStreamSeq: streamSeq })).toMatchObject({
+    status: 200,
+  });
+  const forged = `${start.startsWith("A") ? "B" : "A"}${start.slice(1)}`;
+  for (const at of [null, cursor, forged])
+    expect(await feed.ask(at, { ackedStreamSeq: 0 })).toMatchObject({
+      payload: { code: "invalid-cursor" },
+    });
+  expect((await feed.ask(start, { ackedStreamSeq: 0 })).status).toBe(200);
+  expect(await ack(cursor, streamSeq)).toMatchObject({
+    status: 200,
+    payload: { ackedStreamSeq: streamSeq },
+  });
+  await host.restart();
+  expect(await ack(cursor, streamSeq)).toMatchObject({
+    payload: { code: "invalid-cursor" },
+  });
 });
 
 test("a held poll answers when an offer comes, when the Hub stops, and when the host is revoked", async () => {

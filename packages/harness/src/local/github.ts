@@ -13,6 +13,7 @@ import {
   type GitHubCall,
   githubFetchTransport,
 } from "../../../../plugin/shared/outbound/github-fetch.ts";
+import { httpsQuotaOwner } from "../../../../plugin/shared/outbound/github-budget.ts";
 import { recordCall } from "../../../../plugin/shared/outbound/ledger.ts";
 import { type Environment, personEnv } from "../agent-env.ts";
 import type { InstallationRecord } from "../record.ts";
@@ -79,11 +80,17 @@ function homeOf(node: unknown): string | null | undefined {
 /** What the transport reaches outside itself; a test gives its own. */
 export type Transport = Pick<
   Parameters<typeof githubFetchTransport>[0],
-  "fetch" | "governor" | "record" | "now" | "wait"
+  "fetch" | "governor" | "quotaOwner" | "record" | "now" | "wait"
 >;
 
-/** The machine's own transport: its shared budget, its ledger and its network. */
-export const machineTransport = (): Transport => ({
+/**
+ * The machine's own transport for `token`: its shared budget, under the quota
+ * owner a run of gh with the same token spends, its ledger and its network.
+ */
+export const machineTransport = (
+  token: string,
+  env: Environment,
+): Transport => ({
   // A redirect names another repository or another address, and an environment
   // variable can turn certificate checks off; neither holds here.
   fetch: (url, init) =>
@@ -93,6 +100,9 @@ export const machineTransport = (): Transport => ({
       tls: { rejectUnauthorized: true },
     } as BunFetchRequestInit),
   governor: defaultGovernor(),
+  // Only public GitHub is asked, whatever host the person's gh is set to.
+  quotaOwner: (call) =>
+    httpsQuotaOwner(token, { ...env, GH_HOST: undefined }, call),
   record: recordCall,
 });
 

@@ -91,7 +91,7 @@ export class Frame {
       const count = h("b", `count ${section}`);
       if (section === "health") count.hidden = true;
       const node = link("", relayHref(section));
-      node.append(icon(section, 19), label, count);
+      node.append(icon(section, 19), h("span", "tab-label", label), count);
       nav.append(node);
       this.#tabs.set(section, { node, count });
     }
@@ -198,9 +198,14 @@ export class QuickLinks {
     this.root.append(merge, this.#decide);
   }
 
-  update(ready: number, decisions: number, decideAt: string): void {
+  update(
+    ready: number,
+    decisions: number,
+    decideAt: string,
+    partial = false,
+  ): void {
     this.#ready.textContent = String(ready);
-    this.#decisions.textContent = String(decisions);
+    this.#decisions.textContent = partial ? `${decisions}+` : String(decisions);
     this.#decide.href = decideAt;
   }
 }

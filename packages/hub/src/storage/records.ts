@@ -127,10 +127,11 @@ export const revokedEvidence = (evidence: string) =>
   });
 
 /** A consumed effect that nobody has settled or escalated, or whose host was
- * revoked and whose outcome the owner has not decided. */
+ * revoked and whose outcome the owner has not decided. The status constraint
+ * lets SQLite seek by partition and status in `expiry_due`. */
 export const outstandingEffect = sql.raw(
-  `p='work' AND consumed_ms IS NOT NULL AND (status IN ('possibly-started','possibly-sent','running')
-    OR (status='escalated' AND json_extract(evidence,'$.reason')='${HOST_REVOKED}'))`,
+  `p='work' AND consumed_ms IS NOT NULL AND status IN ('possibly-started','possibly-sent','running','escalated')
+    AND (status<>'escalated' OR json_extract(evidence,'$.reason')='${HOST_REVOKED}')`,
 );
 
 export interface QuarantineState {

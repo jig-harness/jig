@@ -215,7 +215,7 @@ may import `node:child_process`, because it starts the harness, git, gh and the
 package manager of an attempt's repository, `bun:sqlite`, because a locked
 database file keeps a second dispatcher out, and `node:net`, because it passes
 that package manager's connections on to the public registry; and `@jig/hub` may import `node:net`, because it holds its listening sockets from before the
-recovery fence moves), a
+recovery fence moves, and `node:async_hooks`, because it keeps the operation name across awaits for stall attribution), a
 load by a computed name (`import()` or `require()` of a variable, `createRequire`,
 `getBuiltinModule`; a member of those names counts when read from the global
 object, `process`, `Bun`, `import.meta`, `require` or a module object

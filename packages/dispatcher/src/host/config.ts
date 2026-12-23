@@ -430,7 +430,7 @@ function readBaseUrl(from: Fields): string {
   if (url.search !== "" || url.hash !== "" || /[?#]/.test(raw))
     throw invalid('"baseUrl" must not carry a query or fragment');
   checkBaseUrlPath(raw);
-  return raw;
+  return from.kind === "opencode" ? url.href.replace(/\/+$/, "") : raw;
 }
 
 function readRunner(value: unknown, scope: readonly string[]): Runner {

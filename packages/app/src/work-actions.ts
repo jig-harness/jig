@@ -41,7 +41,7 @@ export class WorkActions {
     this.root.append(this.#dispatch.root, this.#hub.root);
   }
 
-  /** `row` comes from the committed feed, the only evidence an action may use. */
+  /** The row comes from the live feed or the current scoped item read. */
   update(state: LiveState, row: ViewerRowUpdate | undefined): void {
     this.root.hidden = !row;
     this.#hub.update(state, row);

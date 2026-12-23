@@ -344,6 +344,11 @@ import {
   StatusPollPacing,
 } from "./lib/status/poll-pacing.ts";
 import { boundedRealpath, limitedAtStart } from "./lib/status/pre-report.ts";
+import {
+  enforceConvergenceBudget,
+  resolveAdvisoryGrowthFields,
+} from "./lib/status/growth-status.ts";
+import type { SizeBudgetStatus } from "./lib/status/growth.ts";
 
 /**
  * The `--interval` floor. Takes a test pacing seam (`testPacing`): a probe
@@ -722,28 +727,11 @@ async function main(
 
   /**
    * `structuralEscalationDue` plus the invariant text the last
-   * acknowledgment recorded — both read from the SAME durable
-   * state, through the SAME `drive-state.ts get` call, on exactly the terms
-   * `reflectDue` above is read on: bounded by `$DRIVE_PR_HELPER_TIMEOUT`,
-   * best-effort, degrading to `{ due: false, invariant: null }` on any
-   * unreadable answer. One read for the pair rather than two separate calls —
-   * a second subprocess spawn buys nothing here and risks the two answers
-   * disagreeing if state changed between them.
-   *
-   * Read AFTER `recordRoundPaths` has filed this round's anchors — case 0 files
-   * them and only then calls `emit`, which runs this — so the field reports the
-   * pass it describes rather than the one before it. That is the same
-   * off-by-one `--bump-attempt` closed for `reflectDue`, which went unnoticed
-   * there for a long time and is cheaper to simply not repeat.
-   *
-   * On every OTHER exit it reports whatever durable state already says, which
-   * is the honest answer: an escalation armed two rounds ago is still owed
-   * whether or not this particular gate reached a round.
-   *
-   * ADVISORY, like `reflectDue`: neither field ever reaches `report.state` or
-   * changes an exit code. A round gate that could refuse to run because two
-   * rounds touched one file would stop drives that are converging perfectly
-   * well on a file they are legitimately still editing.
+   * acknowledgment recorded — both read from the same durable state through
+   * one `drive-state.ts get` call, bounded and best-effort like `reflectDue`.
+   * Read AFTER `persistRoundPaths` files this round's anchors (case 0 calls
+   * `emit` after it), so the field describes this pass, not the one before.
+   * ADVISORY: it never reaches `report.state` or changes an exit code.
    */
   async function structuralEscalationStatus(): Promise<{
     due: boolean;
@@ -883,11 +871,27 @@ async function main(
   }
 
   /** The base drift and advisory fields `emit` reports; `enabled` false reads none. */
-  async function readAdvisory(enabled: boolean) {
+  async function readAdvisory(
+    enabled: boolean,
+    code: number,
+    prefetchedBudget: SizeBudgetStatus | null = null,
+  ) {
     if (!enabled) return unreadAdvisory(driftMemo ?? null);
+    const drift = await baseDrift();
     const escalation = json ? await structuralEscalationStatus() : null;
+    const growthFields = await resolveAdvisoryGrowthFields(
+      code,
+      json,
+      noCount,
+      pr,
+      ctx.owner,
+      ctx.repo,
+      report,
+      ctx,
+      prefetchedBudget,
+    );
     return {
-      ...unreadAdvisory(await baseDrift()),
+      ...unreadAdvisory(drift),
       reflectionDue: await reflectDue(),
       escalationDue: escalation?.due ?? null,
       escalationInvariant: escalation?.invariant ?? null,
@@ -895,11 +899,16 @@ async function main(
         Number.parseInt(pr, 10),
         currentMs(),
       ),
+      growthFields,
     };
   }
 
-  async function emit(code: number, full = true): Promise<void> {
-    const advisory = await readAdvisory(full);
+  async function emit(
+    code: number,
+    full = true,
+    prefetchedBudget: SizeBudgetStatus | null = null,
+  ): Promise<void> {
+    const advisory = await readAdvisory(full, code, prefetchedBudget);
     const ciHoldKept = await readKeptCiHoldStatus(pr, report.state);
     const { drift } = advisory;
     const backlogVerification =
@@ -924,6 +933,7 @@ async function main(
           // two `null` causes are not distinguished here: either way there is
           // no prior claim to check this round's finding against.
           structuralEscalationInvariant: advisory.escalationInvariant,
+          ...advisory.growthFields,
           // PR-scoped fleet-health suspicions for THIS PR (review carousel,
           // follow-up depth) — a count crossing a threshold, never a finding,
           // and never a change to `state` or the exit code. `[]` when the
@@ -1612,7 +1622,22 @@ async function main(
       continue;
     }
 
-    switch (code) {
+    const converged = await enforceConvergenceBudget(
+      code,
+      pr,
+      owner ?? "",
+      repo ?? "",
+      report,
+      ctx,
+      () => (noCount ? Promise.resolve() : baseDrift()),
+    );
+    const { code: verdict, sizeBudget: prefetchedBudget } = converged;
+    if (code === 3 && verdict === 1) {
+      await emit(1, true, prefetchedBudget);
+      return 1;
+    }
+
+    switch (verdict) {
       case 1:
       case 25: {
         const limited = await stopOnForgeLimit(report.reason);
@@ -1782,12 +1807,12 @@ async function main(
             return 1;
           }
         }
-        await emit(0);
+        await emit(0, true, prefetchedBudget);
         return 0;
       }
       default: {
-        await emit(code);
-        return code;
+        await emit(verdict, true, prefetchedBudget);
+        return verdict;
       }
     }
   }

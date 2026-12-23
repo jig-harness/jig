@@ -89,6 +89,7 @@ import {
 import { readHeldEvidence, isFindingHoldCurrent } from "./held-evidence.ts";
 import { roundEvidence } from "./round-evidence.ts";
 import { standingParkGate } from "./standing-park.ts";
+import { budgetParkReason } from "../state/budget-decision.ts";
 import {
   incompleteReviewReason,
   judgeReviewObject,
@@ -540,6 +541,7 @@ async function evaluateFresh(
   report.baseRefName = prJson.baseRefName;
   report.headRefName = prJson.headRefName;
   report.baseHead = prJson.baseRefOid;
+  report.createdAt = prJson.createdAt ?? "";
   if (report.baseHead === "") {
     return terminal(
       report,
@@ -1025,10 +1027,24 @@ async function evaluateFresh(
   const liveWork = Math.max(liveThreads, 0) + Math.max(liveSummary, 0);
   const conflictsWith = `PR #${ctx.pr} conflicts with its base (mergeable=${report.mergeable}${report.mergeStateStatus !== "" ? `, mergeStateStatus=${report.mergeStateStatus}` : ""})`;
   const mergeBase = `Merge ${report.baseRefName !== "" ? report.baseRefName : "the base branch"} into this one, push, and re-run; nothing here becomes judgeable with time`;
-  // The drive's own structural-churn park holds whatever work is live:
-  // re-arming without answering it must not run the rounds it stopped. A
-  // conflict is still reported first, as for any park, so conflict repair
-  // runs while the decision waits.
+  // A size-budget park holds live work until it is answered. A conflict
+  // still takes precedence so repair can proceed while the decision waits.
+  const budgetPark = budgetParkReason(parked.budgetParked ?? new Set());
+  if (budgetPark !== null) {
+    const rc = await stillOnHead();
+    if (rc !== 0) return rc;
+    return conflicting
+      ? terminal(
+          report,
+          "PR_CONFLICTING",
+          `${conflictsWith} and ${budgetPark} (${liveWork} live item(s) held on ${report.apiHead}). ${mergeBase}`,
+        )
+      : terminal(
+          report,
+          "HITL_PARKED",
+          `${budgetPark} — answer it, then re-arm`,
+        );
+  }
   if (mayEndWithoutWork(liveWork, sync, conflicting)) {
     // Resolve a conflict before handing back the parked decisions.
     // The conflict reason also names any parked review findings.

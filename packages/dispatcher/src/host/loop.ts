@@ -2,10 +2,14 @@ import { join } from "node:path";
 // Scope: the host's loop. It first settles what an earlier process left, then
 // follows the feed and takes offers while a slot is free. The feed is followed
 // while attempts run, because that is how a stop arrives at once.
-import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
 import { SettingsProblem } from "../publisher/settings.ts";
 import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
+import type { HostConfig } from "./config.ts";
 import { isBudgetRefusal } from "./finished.ts";
 import {
   type CancelReason,
@@ -23,6 +27,7 @@ import { keepLease, pause, untilAnswered } from "./lease.ts";
 import { endLeftover } from "./process.ts";
 import type { ResumePublication } from "./publication.ts";
 import { type MemoryReading, memoryRoom, readMemory } from "./memory.ts";
+import { reloadedRunners } from "./runner-reload.ts";
 import { openRunners } from "./runners.ts";
 import { quotaPrivatePaths } from "./quotas.ts";
 import { openSeats } from "./seats.ts";
@@ -59,6 +64,11 @@ export interface LoopPorts extends HostPorts {
   readonly resume?: ResumePublication;
   /** The host's memory, which only a test fakes. */
   readonly readMemory?: () => MemoryReading;
+  /** A request to reread the host configuration between offer admissions. */
+  readonly reload?: {
+    readonly events: EventTarget;
+    readonly read: () => HostConfig;
+  };
 }
 
 /** How the lease of an attempt ends that an earlier process held. The Hub gives
@@ -81,7 +91,14 @@ export async function runHost(
   ports: LoopPorts,
   shutdown: AbortSignal,
 ): Promise<boolean> {
-  const { hub, slots, clock, log, config } = ports;
+  const { hub, slots, clock, log, reload } = ports;
+  let listed = ports.config.runners;
+  const config: HostConfig = {
+    ...ports.config,
+    get runners() {
+      return listed;
+    },
+  };
   const stopped = new AbortController();
   const ending = AbortSignal.any([shutdown, stopped.signal]);
   /** Ends the held poll when more can be taken. */
@@ -117,14 +134,52 @@ export async function runHost(
         () => status.say(runners.skippedRunners()),
       ),
   );
-  const runnable = config.runners.filter((runner) => runner.weight !== 0);
   const blockedUntil = () =>
-    config.isPaused() ? undefined : runners.capacityUntil(runnable);
-  const status = statusReport(ports, seats, ending, {
+    config.isPaused()
+      ? undefined
+      : runners.capacityUntil(
+          config.runners.filter(({ weight }) => weight !== 0),
+        );
+  const status = statusReport({ hub, clock, log, config }, seats, ending, {
     accounts: runners.accountBudgets,
     blockedUntil,
   });
-  const attempts = hostAttempts(ports, seats, runners, ending, status.place);
+  const openAttempts = () =>
+    hostAttempts(
+      { ...ports, config: { ...config } },
+      seats,
+      runners,
+      ending,
+      status.place,
+    );
+  let attempts = openAttempts();
+
+  let reloadPending = false;
+  function requestReload() {
+    reloadPending = true;
+    poll.abort();
+  }
+
+  function reloadIfAsked() {
+    if (!reload || !reloadPending) return;
+    reloadPending = false;
+    let next: HostConfig["runners"];
+    try {
+      next = reloadedRunners(config, reload.read());
+    } catch (error) {
+      if (!(error instanceof EnrollmentFailure)) throw error;
+      log("runner-settings-refused", { reason: error.message });
+      return;
+    }
+    if (next !== listed) {
+      listed = next;
+      // A pinned issue or pickup tier may route differently on its next offer.
+      attempts = openAttempts();
+      unreadOffers = true;
+      status.settingsChanged(runners.skippedRunners());
+    }
+    log("runner-settings-reloaded");
+  }
 
   async function patiently(ask: () => Promise<unknown>) {
     const signatures = signatureRetries();
@@ -308,7 +363,11 @@ export async function runHost(
   async function decline(offer: Offer, refusal: Decline) {
     status.checkPause();
     // These declines rely on the sample that describes the constraint.
-    if (["no-capacity", "draining", "account-wall"].includes(refusal.reason)) {
+    if (
+      ["no-capacity", "draining", "account-wall", "policy-refused"].includes(
+        refusal.reason,
+      )
+    ) {
       const sent = await Promise.race([
         Promise.resolve(status.ended()).then(() => true),
         pause(2_000, ending).then(() => false),
@@ -356,6 +415,7 @@ export async function runHost(
     try {
       for (const offer of offers) {
         if (ending.aborted) break;
+        reloadIfAsked();
         isRefusedForNow = (await takeOne(offer)) || isRefusedForNow;
       }
       if (isRefusedForNow) {
@@ -469,18 +529,23 @@ export async function runHost(
     for (const { renewNow } of open) renewNow();
   }
 
+  function preparePoll() {
+    if (!taking) reloadIfAsked();
+    status.checkPause();
+    recoverNowAndThen();
+    mergeNowAndThen();
+    learnQuestions();
+    runners.lookAgain();
+    seats.recount();
+    status.refresh();
+    refreshBudgets();
+  }
+
   async function follow() {
     let cursor: string | null = null;
     const signatures = signatureRetries();
     while (!ending.aborted) {
-      status.checkPause();
-      recoverNowAndThen();
-      mergeNowAndThen();
-      learnQuestions();
-      runners.lookAgain();
-      seats.recount();
-      status.refresh();
-      refreshBudgets();
+      preparePoll();
       if (canRetry()) {
         unreadOffers = false;
         missed = undefined;
@@ -491,7 +556,7 @@ export async function runHost(
       // A runner passed over can come back while the feed waits, as when its
       // sign-in appears. Looking again reports its room without an offer.
       const looking = setInterval(() => {
-        if (runners.skippedRunners().length) runners.lookAgain();
+        if (runners.needsSkipCheck()) runners.lookAgain();
       }, RETRY_MS);
       try {
         const batch = await hub.feed(cursor, signal).finally(() => {
@@ -513,8 +578,10 @@ export async function runHost(
     }
   }
 
+  reload?.events.addEventListener("reload", requestReload);
   try {
     await recover();
+    runners.recovered();
     // It also ends what the last process said of its runners.
     runners.lookAgain();
     status.checkPause();
@@ -527,6 +594,7 @@ export async function runHost(
     if (ending.aborted && mayAnswerLater(error)) return true;
     failure ??= { error };
   } finally {
+    reload?.events.removeEventListener("reload", requestReload);
     stopped.abort();
     await taking;
     await Promise.allSettled([...open].map(({ ended }) => ended));

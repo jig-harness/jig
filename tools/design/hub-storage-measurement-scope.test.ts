@@ -664,13 +664,16 @@ const status = (hostSampleSeq: number, sampledAtMs: number, free: number) =>
     },
   }) as const;
 
-test("a host's last day is complete or it is empty", async () => {
+test("a host's last day preserves known figures and respects work visibility", async () => {
   using f = recoveryFixture();
   const { m, wide } = await twoRepositories(f);
   using hub = m.hub;
   const metrics = (reader: Reader) => hub.hostMetrics24h(reader, runner.hostId);
   // Nobody has said how many of its slots were used.
-  expect(metrics(wide)).toEqual({ ok: true, metrics: null });
+  expect(metrics(wide)).toMatchObject({
+    ok: true,
+    metrics: { completedAttempts: 2, slotUtilizationPct: null },
+  });
 
   const partition = `host:${runner.hostId}`;
   expect(await hub.addPartition(partition)).toEqual(accepted);

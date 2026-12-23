@@ -28,6 +28,8 @@ interface Scenario {
       };
   /** The listing's host coverage, when it is not whole. */
   hostScope?: unknown;
+  /** A live process whose working directory and mounts the holder scan cannot read. */
+  unreadableHolder?: true;
   /** The row Orca reports once the proof is done, before collection starts. */
   later?: Record<string, unknown>;
   /** Work the checkout holds that the runtimes' evidence does not cover. */
@@ -175,6 +177,17 @@ const SCENARIOS: Scenario[] = [
     },
   },
   {
+    name: "an unreadable live process keeps it as unverified",
+    registry: quiet,
+    unreadableHolder: true,
+    expect: {
+      state: "unverified",
+      reason:
+        "process holders could not be enumerated: process 4242's working directory and mounts cannot be read",
+      collected: false,
+    },
+  },
+  {
     name: "an Orca answer that cannot be read keeps it as unverified, naming Orca",
     registry: "unreadable",
     expect: {
@@ -223,6 +236,13 @@ function program(root: string, scenario: Scenario): string {
     for (const [name, body] of [["gh", 'echo "[]"'], ["lsof", "exit 1"]]) {
       writeFileSync(join(f.bin, name), "#!/bin/sh\\n" + body + "\\n"); chmodSync(join(f.bin, name), 0o755);
     }
+    // The holder scan reads the fixture's own process listing and statuses,
+    // never the processes running on this host.
+    const cwdListing = scenario.unreadableHolder ? "/proc/1\\\\t/\\\\nhidden /proc/4242\\\\n" : "/proc/1\\\\t/\\\\n";
+    const status = scenario.unreadableHolder ? "==self==\\\\nNStgid:\\\\t9\\\\n==rc:0==\\\\n==pid:4242==\\\\nNStgid:\\\\t4242\\\\t1\\\\n==rc:0==\\\\n" : "==self==\\\\nNStgid:\\\\t9\\\\n==rc:0==\\\\n";
+    const mounts = scenario.unreadableHolder ? "==self==\\\\n2 1 8:1 / /\\\\n==rc:0==\\\\n==pid:4242==\\\\n==rc:2==\\\\n" : "==self==\\\\n2 1 8:1 / /\\\\n==rc:0==\\\\n";
+    writeFileSync(join(f.bin, "sh"), '#!/bin/sh\\ncase "$2" in\\n  *"exec find"*) printf \\'' + cwdListing + '\\' ;;\\n  *read_proc_status*) printf \\'' + status + '\\' ;;\\n  *read_mounts*) printf \\'' + mounts + '\\' ;;\\n  *) exec /bin/sh "$@" ;;\\nesac\\n');
+    chmodSync(join(f.bin, "sh"), 0o755);
     const id = "20261114T234948Z-470fe362";
     const dead = { ...ownIdentity(), pid: 2147483647, start: "absent" };
     const owner = { version: 1, runtime: "process", repository: repo, branch: "topic", launches: [id], processes: [dead] };
@@ -260,7 +280,9 @@ function program(root: string, scenario: Scenario): string {
 
 for (const scenario of SCENARIOS)
   test.skipIf(
-    skipsOnWindows("git-bash", "the fixture remote uses shell scripts"),
+    skipsOnWindows("git-bash", "the fixture remote uses shell scripts") ||
+      // The unreadable holder uses the Linux /proc scan.
+      (scenario.unreadableHolder === true && process.platform !== "linux"),
   )(
     `a process-owned worktree Orca also lists: ${scenario.name}`,
     () => {

@@ -48,6 +48,7 @@
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CODEX_NAME } from "../../../../../plugin/shared/agent-harness/codex.ts";
 import { harnessNamed } from "../../../../../plugin/shared/agent-harness/index.ts";
 import { MODEL_TOKEN_PATTERN } from "../../../../../plugin/shared/machine-file/routing-tokens.ts";
 import { isMapping } from "../../../../../plugin/shared/config-layers.ts";
@@ -114,6 +115,8 @@ export function providerHold(
   if (provider.protocol !== undefined)
     return pinnedProfileHold(provider, account.configDir);
   if (provider.baseUrl !== null) {
+    if (provider.harness === CODEX_NAME && provider.provider === "openai")
+      return "configured, not admitted: built-in Codex OpenAI with base_url has no cross-host redirect guard";
     if (provider.harness !== "claude-code") return null;
     const refusal = defaultRouteRefusal(
       provider.harness,
@@ -129,15 +132,18 @@ export function providerHold(
   const refusal = defaultRouteRefusal(
     provider.harness,
     account.configDir,
-    (value, setting) =>
-      endpointUrl(
+    (value, setting) => {
+      if (provider.harness === "claude-code")
+        return `${setting} selects a route without a cross-host redirect guard`;
+      return endpointUrl(
         value,
         setting,
         provider.provider,
         provider.extraRouteHosts ?? [],
       ).ok
         ? null
-        : `${setting} does not name a permitted endpoint; use the provider's own host or one in provider_hosts.${provider.provider}`,
+        : `${setting} does not name a permitted endpoint; use the provider's own host or one in provider_hosts.${provider.provider}`;
+    },
   );
   return refusal === null ? null : `configured, not admitted: ${refusal}`;
 }

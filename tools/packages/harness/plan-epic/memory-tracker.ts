@@ -23,6 +23,9 @@ import type {
 } from "../../../../plugin/shared/tracker/port.ts";
 import type { PlanTracker } from "../../../../packages/harness/src/skills/plan-epic/lib/tracker-read.ts";
 import { Defect } from "../../../../plugin/shared/outcome.ts";
+import { isoFromMs, parseMs } from "../../../../plugin/shared/time.ts";
+
+const COMMENT_EPOCH_MS = parseMs("2026-12-01T00:00:00.000Z");
 
 export interface MemIssue {
   identifier: string;
@@ -254,8 +257,15 @@ export class MemoryTracker implements PlanTracker {
   async listComments(key: string): Promise<IssueComment[]> {
     this.guard("listComments", key, false);
     return [
-      ...this.commentsOn(key).map((body) => ({ body, self: true })),
-      ...(this.foreignComments.get(key) ?? []).map((body) => ({ body })),
+      ...this.commentsOn(key).map((body, i) => ({
+        body,
+        self: true,
+        createdAt: isoFromMs(COMMENT_EPOCH_MS + i * 1000),
+      })),
+      ...(this.foreignComments.get(key) ?? []).map((body, i) => ({
+        body,
+        createdAt: isoFromMs(COMMENT_EPOCH_MS + i * 1000),
+      })),
     ];
   }
 

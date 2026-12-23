@@ -74,6 +74,7 @@ export type OfferedWork = WorkOfferedEvent["payload"];
 /** What the last evaluation left for the next one, kept as
  * `work_order.eligibility`. An open offer or attempt has a row of its own. */
 export interface PickupRecord {
+  readonly pickupPosition?: number;
   readonly wait?: OverlapWait;
   readonly baseRefusal?: string;
   readonly dispatchBaseRefusal?: string;
@@ -111,6 +112,7 @@ export interface OfferTerms
    * be the newest one, and what it keeps for its next evaluation. */
   readonly evaluated?: {
     readonly generation: number;
+    readonly pickupPosition?: number;
     readonly wait?: OverlapWait;
   };
 }
@@ -343,7 +345,12 @@ function recordOffer(
   if (!stored.ok) return stored;
   if (terms.evaluated) {
     const { wait } = terms.evaluated;
-    const record: PickupRecord = { ...(wait ? { wait } : {}), offerId };
+    const { pickupPosition } = terms.evaluated;
+    const record: PickupRecord = {
+      ...(wait ? { wait } : {}),
+      ...(pickupPosition === undefined ? {} : { pickupPosition }),
+      offerId,
+    };
     tx.run(sql`UPDATE work_order SET eligibility=${canonicalJson(record)}
       WHERE p='work' AND work_id=${workId}`);
   } else clearBaseRefusal(tx, workId);
@@ -406,7 +413,7 @@ type Reoffer = Omit<CheckedHost, "nowMs"> & {
 
 // A decline starts a retry of the explicit dispatch. Its last offer can then
 // expire on a dispatcher that never declines. A claim ends this retry.
-const waitingDispatch = sql`o.evaluation=w.evaluation
+export const waitingDispatch = sql`o.evaluation=w.evaluation
   AND o.status IN ('declined','pending','invalidated')
   AND json_type(o.payload,'$.automatic') IS NULL
   AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
@@ -418,7 +425,7 @@ const waitingDispatch = sql`o.evaluation=w.evaluation
 // A question ended the attempt of an explicit dispatch, and nothing holds the
 // work for it any more. `reofferDispatch` finds this offer stale, so its caller
 // renews the dispatch from a fresh read of the issue.
-const askedDispatch = sql`o.status='claimed' AND w.remaining>=1
+export const askedDispatch = sql`o.status='claimed' AND w.remaining>=1
   AND json_type(o.payload,'$.automatic') IS NULL
   AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
   AND EXISTS (SELECT 1 FROM attempt AS a JOIN attempt_recovery AS r

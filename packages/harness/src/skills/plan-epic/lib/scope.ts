@@ -7,8 +7,9 @@
  * - **priority-rule**: the child's live priority is nonzero and below the
  *   baseline the priority rule gives the epic's children (the epic's
  *   priority one step down, never below Low), and so is the priority the
- *   rule derives for it after overrides and blocker promotion. A child
- *   promoted because it blocks other work is therefore never a candidate.
+ *   rule derives for it after overrides and blocker promotion. Promotion
+ *   removes this sign when it brings the derived priority to the baseline or
+ *   higher.
  * - **outside-work**: a live `blocks` relation reaches it from an issue
  *   outside the epic that is not finished.
  */

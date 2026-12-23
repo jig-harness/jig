@@ -47,7 +47,7 @@ const DAY = "2026-01-02T03:04:05Z";
 const INTERNAL = ["orca-tabs", "pass-guard"];
 
 /** The scripts that came after the captured release, and the one that went before the harness held any. */
-const SINCE = ["drive-local", "round-task", "time-left"];
+const SINCE = ["drive-local", "growth-replay", "round-task", "time-left"];
 const RETIRED = ["refresh-base-merge"];
 
 /** What the captured release says otherwise, by script: its answer as it reads now. */

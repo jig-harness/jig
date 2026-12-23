@@ -9,6 +9,7 @@ import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
 import { readHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
+import type { AttemptRunners } from "../../packages/dispatcher/src/host/runners.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
@@ -101,11 +102,15 @@ for await (const line of rl) {
 }
 
 /** Runner checks for a test that does not depend on a runner's account limits. */
-export function stubRunners() {
+export function stubRunners(): AttemptRunners {
   return {
     isUsable: () => true,
     canLaunch: () => true,
+    accountWaiting: () => false,
+    capacityUntil: () => undefined,
     ready: async () => ({}),
+    start: () => true,
+    ended: () => undefined,
     learn: () => undefined,
     savedRefusal:
       (runner: { readonly name: string }) =>
@@ -126,6 +131,7 @@ export function stubRunners() {
 export function openAttempts(
   world: Awaited<ReturnType<typeof openE2eWorld>>,
   harness: Parameters<typeof makeStubHarness>[3] = {},
+  runnerChecks: Partial<AttemptRunners> = {},
 ) {
   const capture = join(world.dir, "worker-capture.json");
   const raw = JSON.parse(readFileSync(world.hostConfigFile, "utf8"));
@@ -163,7 +169,7 @@ export function openAttempts(
       () => true,
       () => undefined,
     ),
-    stubRunners() as never,
+    { ...stubRunners(), ...runnerChecks },
     shutdown.signal,
   );
   async function newestOffer() {

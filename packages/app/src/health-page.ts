@@ -8,6 +8,7 @@ import type {
 import { h, words } from "./dom.ts";
 import { sourceBudgetFacts } from "./health-source-budgets.ts";
 import { tokenRenewalFacts } from "./health-token-renewals.ts";
+import { webhookRefusalFacts } from "./health-webhook-refusals.ts";
 import {
   age,
   emptyHolds,
@@ -178,6 +179,7 @@ export function healthFacts(
     sourcesFact(health, live),
     ...tokenRenewalFacts(health, live),
     ...sourceBudgetFacts(health, now),
+    ...webhookRefusalFacts(health),
     effectsFact(health, known),
     ...(scope.wholeFleet && !scope.hostId && hosts.length
       ? [tokensFact(hosts, scope.complete)]

@@ -20,6 +20,7 @@ import { faults, type Fault } from "./layouts.ts";
 import type { JournalEvent } from "./oracle.ts";
 import { maintainClaim, maintainPurge, maintainSource } from "./project.ts";
 import { runReader } from "./reader.ts";
+import { snapshotTime } from "./snapshot.ts";
 import { openStore, type Store, type Target } from "./store.ts";
 import {
   allItems,
@@ -284,11 +285,14 @@ async function maintenance(store: Store, cfg: ActorConfig, start: number) {
   const narrowAt = Math.max(2, Math.round(cfg.seconds * 0.4));
   const purgeAt = Math.max(3, Math.round(cfg.seconds * 0.6));
   for (let tick = 0; tick < cfg.seconds; tick++) {
-    await until(start + tick * 1000 + 500);
+    const scheduledAt = start + tick * 1000 + 500;
+    await until(scheduledAt);
     live.push(store.sizeKiB());
     const t0 = clock();
     const floor = store.head() - retention;
-    store.transaction(false, (r) => store.layout.prune(r, floor, Date.now()));
+    store.transaction(false, (r) =>
+      store.layout.prune(r, floor, snapshotTime(scheduledAt)),
+    );
     prune.push(clock() - t0);
     if (tick === narrowAt)
       journal.push(grantViewer(store, 1, 2, narrowScope(viewerScope(1))));

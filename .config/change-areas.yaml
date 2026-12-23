@@ -690,6 +690,7 @@ areas:
       - "tools/orca/**"
       - "tools/outcome-check/**"
       - "tools/plugin/**"
+      - "tools/post-merge-outcomes/**"
       - "tools/pre-pr-simplification/**"
       - "tools/quality/**"
       - "tools/recurring-rework/**"
@@ -705,8 +706,9 @@ areas:
       ownTests: >-
         bun run test ./tools/blind-reading/ ./tools/factory-atoms/
         ./tools/herdr/ ./tools/orca/
-        ./tools/outcome-check/ ./tools/plugin/ ./tools/pre-pr-simplification/
-        ./tools/quality/ ./tools/recurring-rework/ ./tools/review-capacity/
+        ./tools/outcome-check/ ./tools/plugin/ ./tools/post-merge-outcomes/
+        ./tools/pre-pr-simplification/ ./tools/quality/ ./tools/recurring-rework/
+        ./tools/review-capacity/
         ./tools/review-finding-cost/
 
   tools-procedures:
@@ -735,7 +737,7 @@ areas:
   tools-packages:
     title: "Workspace package boundary and build checks"
     category: tooling
-    paths: ["tools/packages/**"]
+    paths: ["tools/packages/**", "tools/hub-install/**"]
     workspace: []
     impliedBy: [shared-lib, toolchain]
     deployTier: none
@@ -1120,6 +1122,7 @@ areas:
           - "plugin/protocol/needs-and-answers.md"
           - "plugin/protocol/data/needs-and-answers.json"
           - "plugin/protocol/schemas/parked-decision.json"
+          - "plugin/protocol/schemas/plan-epic-move-record.json"
         source:
           - "tools/protocol/**"
           - "biome.json"

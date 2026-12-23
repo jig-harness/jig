@@ -257,6 +257,12 @@ function resultText(work: WorkItem): string[] {
   ];
 }
 
+/** A decline belongs to viewers who may see the machine that reported it. */
+export function attemptDeclineOf(work: WorkItem, hostVisible: boolean) {
+  const attemptDecline = hostVisible && work.attempt?.attemptDecline;
+  return attemptDecline ? { attemptDecline } : {};
+}
+
 function refusalOf(work: WorkItem, hostVisible: boolean): string | undefined {
   return (
     (hostVisible ? work.attempt?.refusal : undefined) ??

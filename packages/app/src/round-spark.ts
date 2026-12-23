@@ -19,17 +19,63 @@ const said = (count: Count) =>
 /** Fewer rounds than this keep the width of a bar, so rows compare. */
 const SLOTS = 14;
 
-function label({ count, newComments }: Rounds): string {
+function label({ count, newComments, openComments }: Rounds): string {
   const shown = newComments.length;
   const which =
     shown < count
       ? `New comments in the latest ${shown} of ${count} rounds`
       : "New comments per round";
-  return `${which}: ${newComments.map(said).join(", ")}`;
+  const byRound = newComments.map((count, index) => {
+    const open = openComments?.[index];
+    if (open === undefined) return said(count);
+    return typeof open === "number"
+      ? `${said(count)} (${open} open)`
+      : `${said(count)} (open count ${said(open)})`;
+  });
+  return `${which}: ${byRound.join(", ")}`;
+}
+
+function appendSparkRound(
+  chart: SVGSVGElement,
+  x: number,
+  width: number,
+  count: number,
+  open: Count | undefined,
+  peak: number,
+): void {
+  const height = Math.max(1, (count * 22) / peak);
+  const openHeight =
+    typeof open === "number" && count > 0
+      ? (height * Math.min(count, open)) / count
+      : 0;
+  const rect = (bottom: number, size: number, kind: string) =>
+    svg("rect", {
+      x,
+      y: bottom - size,
+      width,
+      height: size,
+      class: `round-bar${kind}`,
+      ...(kind === " round-bar-open" && {
+        "stroke-dasharray": "2 1",
+        "vector-effect": "non-scaling-stroke",
+      }),
+    });
+  if (height > openHeight) {
+    const kind = !count
+      ? " zero"
+      : typeof open === "number"
+        ? ""
+        : " round-bar-unknown";
+    chart.append(rect(23, height - openHeight, kind));
+  }
+  if (openHeight > 0)
+    chart.append(
+      rect(23 - (height - openHeight), openHeight, " round-bar-open"),
+    );
 }
 
 function spark(rounds: Rounds): SVGSVGElement {
-  const { newComments } = rounds;
+  const { newComments, openComments } = rounds;
   const unit = 99 / Math.max(SLOTS, newComments.length);
   const peak = Math.max(
     1,
@@ -41,20 +87,21 @@ function spark(rounds: Rounds): SVGSVGElement {
     "aria-label": label(rounds),
     class: "round-spark",
   });
-  for (const [index, count] of newComments.entries()) {
-    if (typeof count !== "number") continue;
-    const height = Math.max(1, (count * 22) / peak);
-    chart.append(
-      svg("rect", {
-        x: index * unit,
-        y: 23 - height,
-        width: unit * 0.72,
-        height,
-        rx: 0.7,
-        class: count ? "round-bar" : "round-bar zero",
-      }),
+  for (const [index, count] of newComments.entries())
+    if (typeof count === "number")
+      appendSparkRound(
+        chart,
+        index * unit,
+        unit * 0.72,
+        count,
+        openComments?.[index],
+        peak,
+      );
+  if (chart.querySelector(".round-bar-unknown"))
+    chart.setAttribute(
+      "aria-description",
+      "Muted bars have an unknown open comment count.",
     );
-  }
   return chart;
 }
 

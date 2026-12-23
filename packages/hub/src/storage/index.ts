@@ -1,3 +1,4 @@
+import { baseMergeabilityOperations } from "./base-mergeability.ts";
 import { pullReadinessOperations } from "./pull-readiness.ts";
 import { startupSnapshot } from "./program.ts";
 import {
@@ -67,6 +68,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...directoryOperations(db, mutate),
     ...sourceBindingReads(db),
     ...sourceOperations(db, mutate),
+    ...baseMergeabilityOperations(db, mutate),
     ...sourceReadOperations(db, mutate),
     ...sourceItemOperations(db),
     ...sourceGapOperations(db),
@@ -134,6 +136,7 @@ export type {
 export type { RequestReason } from "./request-reason.ts";
 export type {
   StoredViewerRequest,
+  StoredWorkAttribution,
   ViewerReplayRecord,
   ViewerWorkAction,
   ViewerWorkDecision,

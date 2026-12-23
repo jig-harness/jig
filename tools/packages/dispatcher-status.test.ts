@@ -1,6 +1,7 @@
 // Scope: what the host tells the Hub of its slots and when it says so again,
 // and the form its results take for a Hub that is older than the host.
 import { describe, expect, test } from "bun:test";
+import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import type { HostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import {
@@ -18,6 +19,12 @@ import type {
   HubClient,
 } from "../../packages/protocol/src/hub-client.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
+import {
+  type FeedEvents,
+  makeLoopConfig,
+  makeLoopHarness,
+  writeLimitsHarness,
+} from "./dispatcher-loop-fixture.ts";
 import {
   enrollmentScratch,
   openHost,
@@ -106,6 +113,78 @@ describe("what the host says of its slots", () => {
     await eventually("the word that holds", () => said[2] === 1);
     ending.abort();
   }, 15_000);
+});
+
+test("an unchanged branch push does not send a status between heartbeats", async () => {
+  using scratch = enrollmentScratch();
+  let paused = true;
+  let nowMs = 1_766_340_000_000;
+  const config = makeLoopConfig(
+    scratch.directory,
+    "host",
+    writeLimitsHarness(scratch.directory, "push-capacity", "exit 2"),
+    [
+      {
+        name: "claude",
+        kind: "claude",
+        model: "claude-sonnet-5-5",
+        procedure: "pickup",
+        minutes: 30,
+        slots: 1,
+      },
+    ],
+  );
+  const loop = makeLoopHarness(
+    { ...config, isPaused: () => paused },
+    { now: () => nowMs, sleep: () => Promise.resolve() },
+  );
+  const stop = new AbortController();
+  const done = runHost(loop.ports, stop.signal);
+  const push = (streamSeq: number): FeedEvents => [
+    {
+      kind: "repo.default-branch-moved",
+      v: 1,
+      id: `event-${streamSeq}`,
+      payload: {
+        streamSeq,
+        repo: "acme/app",
+        defaultBranch: "main",
+        previousSha: "a".repeat(40),
+        newSha: "b".repeat(40),
+        observedAtMs: nowMs,
+      },
+    },
+  ];
+  const round = async (events: FeedEvents = []) => {
+    const polls = loop.polls();
+    loop.tickFeed(events);
+    await eventually("the next feed poll", () => loop.polls() > polls);
+    // The in-process status port records requests synchronously. Drain the
+    // loop's queued status work before inspecting every call.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  const sent = () => loop.statuses.map(({ availableSlots }) => availableSlots);
+  try {
+    await eventually("the first feed poll", () => loop.polls() > 0);
+    expect(sent()).toEqual([0]);
+    paused = false;
+    await round(push(1));
+    expect(sent()).toEqual([0, 1]);
+
+    nowMs += 29_999;
+    await round(push(2));
+    expect(sent()).toEqual([0, 1]);
+
+    nowMs += 1;
+    await round();
+    expect(sent()).toEqual([0, 1, 1]);
+
+    await round(push(3));
+    expect(sent()).toEqual([0, 1, 1]);
+  } finally {
+    stop.abort();
+    await done;
+  }
 });
 
 test("a host reports usable room for every stage after stages, caps and its limit", async () => {
@@ -321,6 +400,50 @@ test.each([false, true])(
     expect(client.acceptsExecutionPlace()).toBe(true);
   },
 );
+
+test("a Hub before runner settings revisions still receives provider routes and room by stage", async () => {
+  using scratch = enrollmentScratch();
+  const tried: object[] = [];
+  await using hub = await openHub(scratch, "old-settings-rev", {
+    status: (handle) => (input) => {
+      if (!isHostStatusRequest(input.message))
+        throw new Error("invalid sample");
+      const { payload } = input.message;
+      tried.push(payload);
+      if ("runnerSettingsRevision" in payload)
+        throw new RequestRefusal("invalid-request");
+      return handle(input);
+    },
+  });
+  const host = openHost(scratch, hub);
+  await host.join();
+  const client = hostHub(host.state, scratch.clock);
+  await client.status({
+    hostSampleSeq: 1,
+    sampledAtMs: scratch.clock.now(),
+    availableSlots: 1,
+    activeAttempts: 0,
+    degraded: false,
+    usableSlots: 1,
+    stageSlots: { pickup: 1, repair: 0, followup: 0, review: 0 },
+    runnerSettingsRevision: 2,
+    runnerProviderRoutes: [
+      {
+        repo: "sample/widgets",
+        pickup: ["openai"],
+        repair: [],
+        review: [],
+        followup: [],
+      },
+    ],
+  });
+  expect(tried).toHaveLength(2);
+  expect(tried[0]).toHaveProperty("runnerSettingsRevision", 2);
+  expect(tried[1]).not.toHaveProperty("runnerSettingsRevision");
+  expect(tried[1]).toHaveProperty("runnerProviderRoutes");
+  expect(tried[1]).toHaveProperty("stageSlots");
+  expect(client.acceptsExecutionPlace()).toBe(true);
+});
 
 test.each(["refused", "held already"])(
   "an older Hub gets the proposal without the run's details (%s)",

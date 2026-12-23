@@ -23,7 +23,10 @@ client's admission in `github-budget.ts`, documented under `outbound_share`
 in the [configuration reference](../plugin/CONFIGURATION.md)), conditional requests
 for some forge reads (`plugin/shared/gh-conditional.ts`), among them the paged
 REST reads a drive pass observes, revalidated page by page and shared within
-an evaluation (`plugin/shared/outbound/observed-pages.ts`), a deadline on
+an evaluation (`plugin/shared/outbound/observed-pages.ts`), trusted
+automation's cold-path package manifest blob reads, fetched through the same
+`ghApiJson` transport under one read deadline, bounded in count and size and
+kept with the automation read (`packages/harness/src/skills/drive-pr/lib/trusted-automation-read.ts`), a deadline on
 every call, the page that shrinks (`paging`), and the ledger with its command, tick reports and low-quota need, and the failure classes with
 one retry for a read (`failure`, `retry`, `hold`): the tracker transports
 and the forge client's `ghCall` wrappers fail as the classes, and the tick
@@ -126,7 +129,9 @@ the callers of an adapter do not change.
   instead: a comment author's repository permission is reused for 15
   minutes under the credential key, the repository and the login
   (`shared/permission-cache.ts`), so a changed permission takes effect
-  within that bound; the answer is the same whichever account reads it, so
+  within that bound. Merge readiness reuses no kept permission: it asks for
+  the pull request author's at each read, since the answer can waive an
+  approval. The answer is the same whichever account reads it, so
   a client that picks its account per repository does not need a key of its
   own for each, and a login no request could make a writer (an app's
   `[bot]` account) is not asked at all.
@@ -188,7 +193,11 @@ answer has reported the core window in the last minute, whatever answers
 reported the other windows; `load.forge_floor` reads the same record. A
 GraphQL request sent over HTTPS instead of through the client (with
 `JIG_GITHUB_GRAPHQL_URL` set) is admitted and recorded as a `gh api graphql`
-call is, under the record of the token it sends.
+call is, under the record of its token's quota owner once the machine knows
+it, else under the token's own. It never asks who the owner is; what the
+token's own record holds is carried into the owner's before the request is
+admitted. A local run's reads of GitHub's API (`packages/harness/src/local/github.ts`)
+find their record the same way.
 
 **GitHub's quota owner.** GitHub counts its primary limits per user across
 every personal token of that user (classic or fine-grained), and per
