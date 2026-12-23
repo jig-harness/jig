@@ -116,11 +116,18 @@ function admitted(
       `${route.name} is version ${route.version}; the peer accepts ${peer.versions.join(", ") || "none"}`,
     );
   const v = field(message, "v");
-  if (route.request !== undefined && v !== route.version)
-    return refuse(
-      "version-incompatible",
-      `${route.name} is version ${route.version}; the message says ${String(v)}`,
-    );
+  if (route.request !== undefined) {
+    if (typeof v !== "number")
+      return refuse(
+        "invalid-request",
+        `${route.name}: the message declares no version`,
+      );
+    if (v !== route.version)
+      return refuse(
+        "version-incompatible",
+        `${route.name} is version ${route.version}; the message says ${String(v)}`,
+      );
+  }
   const held = peer.capabilities ?? [];
   if (route.capabilities && !route.capabilities.some((c) => held.includes(c)))
     return refuse(
@@ -244,6 +251,8 @@ export function readRequest(
   if ("error" in body)
     return refuse("invalid-request", `the request is not JSON: ${body.error}`);
   const kind = field(body.value, "kind");
+  if (typeof kind !== "string")
+    return refuse("invalid-request", "the request has no message kind");
   const route = Object.values(binding.routes).find(
     (r) => r.request?.kind === kind && servedAt(r, wire, directions),
   );

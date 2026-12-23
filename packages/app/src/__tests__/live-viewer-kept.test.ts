@@ -312,7 +312,7 @@ test("lost authority removes the kept list from the device", async () => {
     return respond(
       message,
       "error",
-      { code: "unauthorized", message: "The browser session has ended." },
+      { code: "unauthorized", reason: "The browser session has ended." },
       401,
     );
   });

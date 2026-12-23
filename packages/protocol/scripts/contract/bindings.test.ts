@@ -17,7 +17,7 @@ import {
 } from "../../src/contract/bindings.ts";
 import { DOCUMENTS, registry } from "../../src/contract/index.ts";
 import { bindingPlan } from "./bindings.ts";
-import { contractOutputs } from "./outputs.ts";
+import { contractChecks, contractOutputs } from "./outputs.ts";
 import { runtimeBinding } from "./runtime-binding.ts";
 
 const PEER: Peer = { versions: [1], capabilities: ["work.read"] };
@@ -32,6 +32,7 @@ if (browserPlan === undefined)
   throw new Error("the plan holds no browser binding");
 const browser: AudienceBinding<BrowserCalls> = runtimeBinding(
   browserPlan,
+  contractChecks(DOCUMENTS),
 ) as AudienceBinding<BrowserCalls>;
 
 const declared = (
@@ -98,7 +99,7 @@ describe("the generator refuses", () => {
   test("a message-bearing route no binding admits", () => {
     const { problems } = plan(BINDINGS.filter((d) => d.name !== "worker"));
     expect(problems.join("\n")).toContain(
-      "OP-WORK-02 pickup.execute (stdio  on local, dispatcher-to-worker) carries messages but no binding admits it",
+      "OP-WORK-02 pickup.execute (stdio on local, dispatcher-to-worker) carries messages but no binding admits it",
     );
   });
 
@@ -438,5 +439,64 @@ describe("a responder", () => {
       ok: false,
       code: "not-found",
     });
+  });
+});
+
+describe("a message checked by its definition's compiled validator", () => {
+  const peer: Peer = { versions: [1], capabilities: ["work.operate"] };
+  const hold = {
+    kind: "work.hold",
+    v: 1,
+    id: "req-1",
+    payload: {
+      workId: "work-1",
+      expectedEvidenceRevision: 1,
+      idempotencyKey: "key-1",
+      reason: "hold it",
+    },
+  };
+  const wire = (body: string): Wire => ({
+    method: "POST",
+    path: "/feed/requests/hold",
+    listener: "feed",
+    direction: "client-to-hub",
+    body,
+  });
+  const unversioned = { kind: hold.kind, id: hold.id, payload: hold.payload };
+
+  test("admits a request the definition accepts and refuses one it rejects", () => {
+    expect(writeRequest(browser, "work.hold", hold, peer)).toMatchObject({
+      ok: true,
+    });
+    expect(
+      writeRequest(browser, "work.hold", { ...hold, payload: {} }, peer),
+    ).toMatchObject({ ok: false, code: "invalid-request" });
+    expect(
+      writeReply(browser, "work.hold", { kind: "request.recorded", v: 1 }),
+    ).toMatchObject({ ok: false, code: "invalid-reply" });
+  });
+
+  test("refuses a body that is not an object or has no version as invalid-request", () => {
+    for (const message of [null, "not an object", [hold], unversioned])
+      expect(writeRequest(browser, "work.hold", message, peer)).toMatchObject({
+        ok: false,
+        code: "invalid-request",
+      });
+    expect(
+      readRequest(browser, wire(JSON.stringify(unversioned)), peer),
+    ).toMatchObject({ ok: false, code: "invalid-request" });
+    expect(readRequest(browser, wire("null"), peer)).toMatchObject({
+      ok: false,
+      code: "invalid-request",
+    });
+  });
+
+  test("keeps a declared version the peer does not accept as version-incompatible", () => {
+    expect(
+      writeRequest(browser, "work.hold", { ...hold, v: 2 }, peer),
+    ).toMatchObject({ ok: false, code: "version-incompatible" });
+    expect(
+      readRequest(browser, wire(JSON.stringify({ ...hold, v: 2 })), peer),
+    ).toMatchObject({ ok: false, code: "version-incompatible" });
   });
 });
