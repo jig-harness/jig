@@ -235,6 +235,7 @@ export function feedReads({
                     return reader;
                   },
                   request.activeWork,
+                  request.workRounds,
                 )
               : measureLoopWork(() =>
                   feed.snapshot(
@@ -243,15 +244,13 @@ export function feedReads({
                     undefined,
                     allowIcons,
                     request.activeWork,
+                    request.workRounds,
                   ),
                 );
           if (!found) throw new RequestRefusal("cursor-invalid");
           const { currentActiveWork, ...page } = viewerValue(found);
-          const rows = measureLoopWork(() =>
-            rounds(request, reader, page.rows),
-          );
           return {
-            ...answer("viewer.snapshot", message, { ...page, rows }, reader),
+            ...answer("viewer.snapshot", message, page, reader),
             ...(request.activeWork && payload.views.includes("work")
               ? {
                   activeWork: currentActiveWork

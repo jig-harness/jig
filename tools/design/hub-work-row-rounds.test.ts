@@ -166,9 +166,9 @@ test("a row carries its rounds, tells zero from unread, and changes when a round
   const workId = pullId(7);
   expect(await roundsOf(hub, workId)).toEqual({
     count: 3,
-    newComments: [2, 0, "absent"],
+    newComments: [2, 0, "absent"] as (number | "absent")[],
     comments: 2,
-    partial: true,
+    partial: true as const,
     openThreads: 1,
     openThreadsRound: 2,
   });
@@ -305,6 +305,140 @@ test("a trusted read updates current open comments when only resolution changes"
   ]);
   const [ambiguous] = (await rowsOf(hub, pullId(7), headers)).rows;
   expect(ambiguous?.reviewRounds?.newComments).toEqual(["absent"]);
+});
+
+const earlyRounds = {
+  count: 3,
+  newComments: [2, 0, "absent"] as (number | "absent")[],
+  comments: 2,
+  partial: true as const,
+  openThreads: 1,
+  openThreadsRound: 2,
+};
+const laterRounds = {
+  count: 3,
+  newComments: [2, 0, 1],
+  comments: 3,
+  openThreads: 1,
+};
+
+/** Run one snapshot read that commits a newer review page while it yields. */
+async function snapshotDuringReviewUpdate(
+  hub: TestHub,
+  payload: object,
+  commits: () => Promise<void>,
+) {
+  const original = hub.hub.readViewer;
+  let committed = false;
+  hub.hub.readViewer = (at, run, signal) =>
+    original(
+      at,
+      (view, turn) =>
+        run(view, async (force) => {
+          if (!committed) {
+            committed = true;
+            await commits();
+          }
+          await turn(force);
+        }),
+      signal,
+    );
+  try {
+    const page = await read<ViewerSnapshotReply["payload"]>(
+      hub,
+      "/feed/snapshot",
+      "viewer.snapshot",
+      payload,
+      asking,
+    );
+    expect(committed).toBe(true);
+    return page;
+  } finally {
+    hub.hub.readViewer = original;
+  }
+}
+
+test("a first snapshot page shows the rounds of its own position", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  const [, , headSha] = await threeRounds(hub, 7, base);
+  const page = await snapshotDuringReviewUpdate(
+    hub,
+    { views: ["work"], limit: 1 },
+    () =>
+      commitReview(
+        hub,
+        WIDGETS,
+        { prNumber: 7, headSha, observedAtMs: base + 8 * HOUR },
+        [reviewThread("t-3", [base + 7 * HOUR + 1_000])],
+      ),
+  );
+  expect(page.rows[0]?.reviewRounds).toEqual(earlyRounds);
+  const batch = await read<ViewerBatchReply["payload"]>(
+    hub,
+    "/feed/changes",
+    "viewer.changes",
+    { cursor: page.cursor },
+    asking,
+  );
+  expect(
+    batch.updates.find((row) => row.workId === pullId(7))?.reviewRounds,
+  ).toEqual(laterRounds);
+});
+
+test("a kept snapshot page and its rounds stay at one position", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  const numbers = [7, 8];
+  const updates: { prNumber: number; headSha: string }[] = [];
+  for (const prNumber of numbers) {
+    const [, , headSha] = await threeRounds(hub, prNumber, base);
+    updates.push({ prNumber, headSha });
+  }
+  const first = await snapshotDuringReviewUpdate(
+    hub,
+    { views: ["work"], limit: 1 },
+    async () => {
+      for (const [index, { prNumber, headSha }] of updates.entries())
+        await commitReview(
+          hub,
+          WIDGETS,
+          {
+            prNumber,
+            headSha,
+            observedAtMs: base + 8 * HOUR + index,
+          },
+          [reviewThread(`t-3-${prNumber}`, [base + 7 * HOUR + 1_000])],
+        );
+    },
+  );
+  expect(first.page.hasMore).toBe(true);
+  const next = await read<ViewerSnapshotReply["payload"]>(
+    hub,
+    "/feed/snapshot",
+    "viewer.snapshot",
+    { views: ["work"], limit: 1, pageCursor: first.page.nextCursor },
+    asking,
+  );
+  const rows = [...first.rows, ...next.rows];
+  for (const prNumber of numbers)
+    expect(
+      rows.find((row) => row.workId === pullId(prNumber))?.reviewRounds,
+    ).toEqual(earlyRounds);
+  const batch = await read<ViewerBatchReply["payload"]>(
+    hub,
+    "/feed/changes",
+    "viewer.changes",
+    { cursor: first.cursor },
+    asking,
+  );
+  for (const prNumber of numbers)
+    expect(
+      batch.updates.find((row) => row.workId === pullId(prNumber))
+        ?.reviewRounds,
+    ).toEqual(laterRounds);
 });
 
 test("a burst coalesces by row and stays off a feed that did not ask for rounds", async () => {
