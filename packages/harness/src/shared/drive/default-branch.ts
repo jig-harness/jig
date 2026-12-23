@@ -46,6 +46,7 @@ async function ghAnswer(
   cwd?: string,
   timeoutSec?: number,
   repository?: string,
+  signal?: AbortSignal,
 ): Promise<
   | { ok: true; value: string }
   | { ok: false; reason: string; outbound: OutboundFailure }
@@ -56,6 +57,7 @@ async function ghAnswer(
     env: ghRepoEnvFor(repository ?? null),
     ...(cwd === undefined ? {} : { cwd }),
     ...(timeoutSec === undefined ? {} : { timeoutSec }),
+    ...(signal === undefined ? {} : { signal }),
   });
   const outbound = ghRunFailure(r, currentMs() - began);
   if (outbound === null) return ok(r.stdout);
@@ -74,10 +76,11 @@ async function gh<Code extends string>(
   cwd?: string,
   timeoutSec?: number,
   repository?: string,
+  signal?: AbortSignal,
 ): Promise<
   { ok: true; value: string } | { ok: false; failure: CausedFailure<Code> }
 > {
-  const answer = await ghAnswer(args, cwd, timeoutSec, repository);
+  const answer = await ghAnswer(args, cwd, timeoutSec, repository, signal);
   return answer.ok ? answer : failedBy(code, answer.outbound, answer.reason);
 }
 
@@ -96,8 +99,16 @@ async function ghJson(
   cwd?: string,
   timeoutSec?: number,
   repository?: string,
+  signal?: AbortSignal,
 ): Promise<Outcome<unknown, "unreadable">> {
-  const text = await gh(args, "unreadable", cwd, timeoutSec, repository);
+  const text = await gh(
+    args,
+    "unreadable",
+    cwd,
+    timeoutSec,
+    repository,
+    signal,
+  );
   return text.ok ? parsed(text.value, what) : text;
 }
 
@@ -156,6 +167,7 @@ function repoJson(
   repo: ForgeRepo,
   path: string,
   what: string,
+  signal?: AbortSignal,
 ): Promise<Outcome<unknown, "unreadable">> {
   return ghJson(
     ["api", `repos/${repo.slug}/${path}`],
@@ -163,6 +175,7 @@ function repoJson(
     undefined,
     undefined,
     repo.slug,
+    signal,
   );
 }
 
@@ -174,9 +187,15 @@ function repoJson(
 async function branchCommit(
   repo: ForgeRepo,
   branch: string,
+  signal?: AbortSignal,
 ): Promise<Outcome<string, "unreadable">> {
   const where = `the branch ${branch} of ${repo.slug}`;
-  const read = await repoJson(repo, `git/ref/heads/${pathPart(branch)}`, where);
+  const read = await repoJson(
+    repo,
+    `git/ref/heads/${pathPart(branch)}`,
+    where,
+    signal,
+  );
   if (!read.ok)
     return failed(
       "unreadable",
@@ -359,10 +378,11 @@ export async function branchPolicy(
   repo: ForgeRepo,
   branch: string,
   path: string = OVERLAY_RELPATH,
+  signal?: AbortSignal,
 ): Promise<Outcome<BranchPolicy, "unreadable">> {
-  const commit = await branchCommit(repo, branch);
+  const commit = await branchCommit(repo, branch, signal);
   if (!commit.ok) return commit;
-  const config = await fileAt(repo, commit.value, path);
+  const config = await fileAt(repo, commit.value, path, signal);
   return config.ok
     ? ok({ branch, commit: commit.value, config: config.value })
     : config;
@@ -376,11 +396,16 @@ async function fileAt(
   repo: ForgeRepo,
   commit: string,
   path: string,
+  signal?: AbortSignal,
 ): Promise<Outcome<string | null, "unreadable">> {
   const where = `${path} on ${repo.slug}@${commit}`;
   const r = await ghCall(
     ["api", `repos/${repo.slug}/contents/${pathPart(path)}?ref=${commit}`],
-    { stderr: "pipe", env: ghRepoEnv() },
+    {
+      stderr: "pipe",
+      env: ghRepoEnv(),
+      ...(signal === undefined ? {} : { signal }),
+    },
   );
   const outbound = ghRunFailure(r);
   if (outbound !== null) {

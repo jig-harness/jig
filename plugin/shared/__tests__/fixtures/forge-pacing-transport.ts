@@ -73,6 +73,19 @@ if (scenario.startsWith("probe-")) {
   probe.resolve();
   await first;
   console.log(JSON.stringify({ sends, countBeforeRelease, admissions, result }));
+} else if (scenario === "ungoverned-cancel" || scenario === "ungoverned-deadline") {
+  setForgeGovernor(null);
+  let virtualMs = currentMs();
+  Temporal.Now.instant = () => Temporal.Instant.fromEpochMilliseconds(virtualMs);
+  const pending = run(["api", "repos/example/repository"], {
+    env: { ...env, JIG_FORGE_BUDGET: "off" },
+    signal: controller.signal,
+    timeoutSec: 1,
+  });
+  if (scenario === "ungoverned-cancel") controller.abort();
+  else virtualMs += 1000;
+  const result = await pending;
+  console.log(JSON.stringify({ sends, admissions, result }));
 } else if (scenario === "cancel" || scenario === "changed-budget") {
   const claim = claimForgeSlot(key, currentMs(), path);
   if (!claim.ok || claim.value !== 0) process.exit(4);

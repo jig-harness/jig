@@ -67,3 +67,15 @@ for (const name of ["probe-cancel", "probe-deadline"]) {
     );
   });
 }
+
+for (const [mode, code] of [
+  ["cancel", "unreachable"],
+  ["deadline", "too-costly"],
+]) {
+  it(`refuses an ungoverned send after ${mode}`, async () => {
+    const result = await scenario(`ungoverned-${mode}`);
+    expect(result.sends).toEqual([]);
+    expect(result.admissions).toBe(0);
+    expect(result.result.held.code).toBe(code);
+  });
+}

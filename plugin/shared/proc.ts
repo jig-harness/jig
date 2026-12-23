@@ -1,5 +1,6 @@
 import { armProcessDeadline, stopOnCancel } from "./process-deadline.ts";
 import { spawnCommand } from "./windows-command.ts";
+import { currentMs } from "./time.ts";
 export {
   lastBytes,
   MAX_BUFFER_BYTES,
@@ -61,6 +62,7 @@ import { fail } from "./cli.ts";
 import { traceEnv, traceGhRunner, traceRunner } from "./trace.ts";
 import { JigError } from "./errors.ts";
 import { detachedTreeRecord } from "./driven-tree.ts";
+import { endedFailure } from "./outbound/forge-pacing.ts";
 import { type OutboundFailure, outboundFailure } from "./outbound/failure.ts";
 import {
   guardedRunner,
@@ -232,6 +234,8 @@ export function writeChildInput(
 }
 
 export interface RunOptions {
+  /** Absolute deadline in epoch milliseconds, including time spent waiting to start. */
+  deadlineAt?: number;
   /** Seconds before the child is killed. Omit for no deadline. */
   timeoutSec?: number;
   /** A last check right before the start, after any proof of what the run publishes; it throws to stop the run. */
@@ -589,11 +593,39 @@ export function heldRun(failure: OutboundFailure): RunResult {
  */
 export function spawnOrFailure(
   argv: string[],
-  spawnOpts: SpawnOptions,
-  windows: ReturnType<typeof windowsProcessLifecycle>,
-): { child: ReturnType<typeof spawnCommand> } | { failure: RunResult } {
+  opts: Pick<
+    RunOptions,
+    "cwd" | "env" | "deadlineAt" | "signal" | "timeoutSec"
+  >,
+  spawn: Pick<SpawnOptions, "stdio" | "windowsHide"> & { detached: boolean },
+):
+  | {
+      child: ReturnType<typeof spawnCommand>;
+      windows: ReturnType<typeof windowsProcessLifecycle>;
+      timeoutSec: number | undefined;
+    }
+  | { failure: RunResult } {
+  const { deadlineAt, signal, timeoutSec } = opts;
+  const windows = windowsProcessLifecycle(opts.env);
+  const spawnOpts: SpawnOptions = {
+    cwd: opts.cwd,
+    env: traceEnv(windows.env) as NodeJS.ProcessEnv,
+    ...spawn,
+  };
+  if (deadlineAt !== undefined) {
+    const late = endedFailure(
+      deadlineAt,
+      signal,
+      "before starting the process",
+    );
+    if (late !== null) {
+      windows.dispose();
+      return { failure: heldRun(late) };
+    }
+  }
+  let child: ReturnType<typeof spawnCommand>;
   try {
-    return { child: spawnCommand(argv, spawnOpts) };
+    child = spawnCommand(argv, spawnOpts);
   } catch (e) {
     windows.dispose();
     const message = e instanceof Error ? e.message : String(e);
@@ -604,13 +636,25 @@ export function spawnOrFailure(
         stderr: message,
         timedOut: false,
         bufferExceeded: false,
-        // `spawn` threw before any child existed: the synchronous half of the
-        // same fact `child.on('error')` reports asynchronously.
+        // A synchronous throw is the same failure an asynchronous 'error'
+        // event reports when no child exists.
         spawnFailed: true,
         stderrTail: lastBytes(message),
       },
     };
   }
+  windows.bind(child, spawn.detached);
+  return {
+    child,
+    windows,
+    timeoutSec:
+      deadlineAt === undefined
+        ? timeoutSec
+        : Math.min(
+            timeoutSec ?? Infinity,
+            Math.max(0, (deadlineAt - currentMs()) / 1000),
+          ),
+  };
 }
 
 function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
@@ -650,10 +694,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
       (opts.timeoutSec !== undefined ||
         (opts.signal !== undefined && !inheritsTerminal)) &&
       process.platform !== "win32";
-    const windows = windowsProcessLifecycle(opts.env);
-    const spawnOpts: SpawnOptions = {
-      cwd: opts.cwd,
-      env: traceEnv(windows.env) as NodeJS.ProcessEnv,
+    const spawned = spawnOrFailure(argv, opts, {
       detached,
       stdio: [
         opts.stdinInherit
@@ -664,15 +705,12 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
         opts.stdout ?? "pipe",
         accountingStderr(opts.stderr),
       ],
-    };
-    const spawned = spawnOrFailure(argv, spawnOpts, windows);
+    });
     if ("failure" in spawned) {
       resolve(spawned.failure);
       return;
     }
-    const child = spawned.child;
-
-    windows.bind(child, detached);
+    const { child, windows } = spawned;
 
     // Tracked for the whole time it is live, so a signal to this process is
     // forwarded into the group `detached` just put it beyond reach of. Only a
@@ -737,7 +775,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     armProcessDeadline(
       child,
       timers,
-      opts.timeoutSec,
+      spawned.timeoutSec,
       deadlineGraceMs,
       () => {
         timedOut = true;

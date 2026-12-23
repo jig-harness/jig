@@ -561,6 +561,52 @@ describe("discovery is bounded and reused", () => {
     expect((await first).verified).toBe(true);
   });
 
+  it("cancels each caller's own wait and retries a cancelled initiator's discovery for a live follower", async () => {
+    const release = Promise.withResolvers<void>();
+    let lookups = 0;
+    const machine = processOn(
+      databasePath(),
+      async (_env, _deadlineMs, _cwd, wait) => {
+        if (++lookups === 1) {
+          await release.promise;
+          if (wait?.signal?.aborted)
+            return {
+              failure: {
+                code: "unreachable",
+                reason: "cancelled before discovery sent",
+              },
+              unsent: true,
+            };
+        }
+        return { user: { id: 7, login: "user7" } };
+      },
+    );
+    const env = { GH_TOKEN: "token-b" };
+    const initiator = new AbortController();
+    const follower = new AbortController();
+    const first = machine.owners.resolve(env, undefined, null, undefined, {
+      signal: initiator.signal,
+    });
+    const second = machine.owners.resolve(env, 100, null, undefined, {
+      signal: follower.signal,
+    });
+    const third = machine.owners.resolve(env);
+    follower.abort();
+    try {
+      expect((await second).discoveryFailure?.reason).toContain(
+        "ended before it finished",
+      );
+      expect(lookups).toBe(1);
+    } finally {
+      initiator.abort();
+      release.resolve();
+      await Promise.all([first, third]);
+    }
+    expect((await first).verified).toBe(false);
+    expect((await third).login).toBe("user7");
+    expect(lookups).toBe(2);
+  });
+
   it("bounds a call's wait for another call's probe by its own deadline", async () => {
     const path = join(scratch(), "unanswered.json");
     try {

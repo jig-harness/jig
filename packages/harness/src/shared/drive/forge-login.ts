@@ -19,7 +19,7 @@ type DirectLoginRead = LoginRead & { unsent?: true };
 
 let directLogin: Promise<DirectLoginRead> | undefined;
 
-/** Let one collector stop waiting without cancelling the shared identity lookup. */
+/** Let one collector stop waiting while the identity lookup settles. */
 async function whileActive<T>(
   pending: Promise<T>,
   signal: AbortSignal | undefined,
@@ -48,7 +48,12 @@ export async function readLogin(
   // visit repositories routed to different accounts in the same process.
   if (!forgeIdentityReused()) return readDirectLogin(timeoutSec, signal);
   const login = await whileActive(
-    forgeLogin(timeoutSec === undefined ? undefined : timeoutSec * 1000),
+    forgeLogin(
+      timeoutSec === undefined ? undefined : timeoutSec * 1000,
+      undefined,
+      undefined,
+      signal,
+    ),
     signal,
     () => undefined,
   );

@@ -9,7 +9,6 @@ import {
   clearProcessTimers,
   observedStdio,
 } from "../process-output.ts";
-import { windowsProcessLifecycle } from "../windows-process.ts";
 import { processTable } from "../process-table.ts";
 /**
  * Process spawning with deadlines — the TypeScript successor to
@@ -40,8 +39,7 @@ import { processTable } from "../process-table.ts";
  * quietly floored.
  */
 
-import type { SpawnOptions } from "node:child_process";
-import { traceRunner, traceEnv, traceGhRunner } from "../trace.ts";
+import { traceRunner, traceGhRunner } from "../trace.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import {
@@ -416,6 +414,10 @@ export interface RunHandle {
 }
 
 export interface RunOptions {
+  /** Cancellation while a forge call is waiting to start. */
+  signal?: AbortSignal;
+  /** Absolute deadline in epoch milliseconds, including time spent waiting to start. */
+  deadlineAt?: number;
   /** Seconds before the child is killed. Omit for no deadline. */
   timeoutSec?: number;
   /** A last check right before the start, after any proof of what the run publishes; it throws to stop the run. */
@@ -758,22 +760,16 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     const detached =
       opts.detached === true ||
       (process.platform !== "win32" && opts.timeoutSec !== undefined);
-    const windows = windowsProcessLifecycle(opts.env);
-    const spawnOpts: SpawnOptions = {
-      cwd: opts.cwd,
-      env: traceEnv(windows.env) as NodeJS.ProcessEnv,
+    const spawned = spawnOrFailure(argv, opts, {
       detached,
       windowsHide: true,
       stdio: observedStdio(opts),
-    };
-    const spawned = spawnOrFailure(argv, spawnOpts, windows);
+    });
     if ("failure" in spawned) {
       resolve(spawned.failure);
       return;
     }
-    const child = spawned.child;
-
-    windows.bind(child, detached);
+    const { child, windows } = spawned;
 
     // Tracked for the whole time it is live, so a signal to this process is
     // forwarded into the group `detached` just put it beyond reach of. Only a
@@ -938,7 +934,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     armProcessDeadline(
       child,
       timers,
-      opts.timeoutSec,
+      spawned.timeoutSec,
       () => KILL_ESCALATE_MS,
       () => {
         timedOut = true;
