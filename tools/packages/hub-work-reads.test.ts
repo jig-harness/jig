@@ -33,6 +33,7 @@ import {
   terms,
 } from "./hub-viewer-requests.ts";
 import {
+  bothReads,
   cliToken,
   client,
   FORGE,
@@ -72,14 +73,6 @@ async function shownHistory(hub: TestHub) {
   const { coverage, events } = approvalHistory;
   return { coverage, ids: events.map(({ eventId }) => eventId) };
 }
-
-/** One item as it is read alone, and as the list has it. */
-const bothReads = (hub: TestHub, workId: string) => [
-  hub.hub.workItem(workId, [WIDGETS.repositoryId]),
-  hub.hub
-    .openWorkItems([WIDGETS.repositoryId], 100, 0)
-    .items.find((item) => item.workId === workId),
-];
 
 const show = (
   hub: TestHub,
@@ -474,7 +467,7 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
   // However much there is to say, the history's coverage is never cut off.
   storeWork(hub, (db) => {
     db.run(`UPDATE attempt SET attempt_no=${Number.MAX_SAFE_INTEGER},
-      terminal='released:${"a".repeat(55)}'`);
+      terminal='finished:${"a".repeat(55)}'`);
     db.run("UPDATE control_request SET disposition=NULL");
     db.run(
       "INSERT INTO control_request VALUES ('work','hold-2',?,'hold','hub',1,'{}',NULL)",
