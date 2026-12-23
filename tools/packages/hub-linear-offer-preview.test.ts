@@ -13,12 +13,14 @@ import {
   pickupTerms,
   trackerIssueWork,
 } from "../../packages/hub/src/program/issue-offers.ts";
+import { linearIssueNames } from "../../packages/hub/src/program/pickup-input.ts";
 import { recordTakeover } from "../../packages/hub/src/storage/pull-takeover.ts";
 import {
   type RecoveredHubStorage,
   repoPartition,
   trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
+import type { PickupWorkState } from "../../packages/hub/src/storage/pickups.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import {
   buildInstalledHub,
@@ -242,6 +244,48 @@ test("check preview reports recorded stops, holds, and running attempts without 
       .map(([action]) => action),
   ).toEqual(["hold", "stop"]);
   expect(db.query("SELECT COUNT(*) AS n FROM attempt").get()).toEqual({ n: 1 });
+
+  // The poller decides from `pickupWork`; the preview from `pickupWorkStates`.
+  // Both read the same stored stop, hold, and running attempt.
+  const { workIdOf } = linearIssueNames("github.com", {
+    organizationId: ORG_ID,
+    teams: [],
+  });
+  const evidence = (state: Omit<PickupWorkState, "coveredByTakeover">) => ({
+    workId: state.workId,
+    stopped: state.stopped,
+    hold: state.hold,
+    evaluation: state.evaluation,
+    record: state.record,
+    offer: state.offer,
+    attempt: state.attempt,
+  });
+  const polled = storage.pickupWork({
+    partition,
+    repositoryIds: [TEAM_ENG_ID],
+    label: "ready-for-hub",
+    workIdOf,
+  });
+  const previewed = storage.pickupWorkStates({
+    partition,
+    items: ["iss-hold", "iss-lease", "iss-stop"].map((id) =>
+      issueTarget(TEAM_ENG_ID, id),
+    ),
+    workIdOf,
+  });
+  expect(previewed.states.map(evidence)).toEqual(polled.issues.map(evidence));
+  expect(
+    polled.issues.map(({ workId, stopped, hold, attempt }) => [
+      workId,
+      stopped,
+      hold !== undefined,
+      attempt !== undefined,
+    ]),
+  ).toEqual([
+    [held, false, true, false],
+    [leased, false, false, true],
+    [stopped, true, false, false],
+  ]);
 });
 
 function setDatabasePath(hubConfigPath: string, databasePath: string) {
