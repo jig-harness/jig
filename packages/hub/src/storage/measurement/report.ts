@@ -137,7 +137,8 @@ function insertSignals(
 }
 
 /** Where everything that was reported of a run, and of the runs below it, is
- * counted. A parent that includes its children changes what they add. */
+ * counted. A parent that includes its children changes what they add. The line
+ * down goes on past runs whose reports were trimmed. */
 function changesBelow(
   tx: Queries,
   boundaries: BoundaryReader,
@@ -149,7 +150,10 @@ function changesBelow(
       sql`WITH RECURSIVE below(run) AS (
           VALUES(${runId})
           UNION SELECT o.run_id FROM below JOIN observation AS o ON o.parent_id=below.run
-            WHERE o.p='work' AND o.run_id IS NOT NULL)
+            WHERE o.p='work' AND o.run_id IS NOT NULL
+          UNION SELECT json_extract(n.lineage,'$.run') FROM below JOIN trimmed_evidence AS n
+            ON n.p='work' AND json_extract(n.lineage,'$.parent')=below.run
+            WHERE json_extract(n.lineage,'$.run') IS NOT NULL)
         SELECT DISTINCT COALESCE(o.occurred_ms,o.observed_ms) AS at,o.work_id,o.boundary
         FROM below JOIN observation AS o ON o.run_id=below.run WHERE o.p='work'`,
     )

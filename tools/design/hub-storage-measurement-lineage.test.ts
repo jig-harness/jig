@@ -318,3 +318,39 @@ test("the month of an old day trimmed without its lineage is withdrawn", async (
     { ...LINE, ...withdrawn(m) },
   ]);
 });
+
+test("a grandparent reported after its middle run was trimmed takes the grandchild's figure in", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(BOTH);
+  await m.report(ALPHA, {
+    usage: usageOf(lineOf()),
+    runEvidence: runOf("middle", { parentRunId: "top" }),
+  });
+  m.clock.ms = DAY_ONE + 40 * DAY;
+  await m.settle();
+  const bottom = DAY_ONE + 35 * DAY;
+  await m.report(BETA, {
+    completedAtMs: bottom,
+    usage: usageOf(lineOf()),
+    runEvidence: runOf("bottom", { parentRunId: "middle" }),
+  });
+  expect(figures(m, reader, "input-tokens", bottom)).toEqual([
+    { ...LINE, total: 100, count: 1 },
+  ]);
+  const next = { ...BETA, leaseId: "c".repeat(32) };
+  await m.startAttempt(next, 2);
+  await m.report(next, {
+    attempt: 2,
+    completedAtMs: bottom + DAY,
+    usage: usageOf(lineOf({ inputTokens: 300 })),
+    runEvidence: runOf("top", { includesChildren: true }),
+  });
+  expect(figures(m, reader, "input-tokens", bottom + DAY)).toEqual([
+    { ...LINE, total: 300, count: 1 },
+  ]);
+  expect(figures(m, reader, "input-tokens", bottom)).toEqual([
+    { kind: "absent", missing: 0 },
+  ]);
+});
