@@ -264,6 +264,40 @@ describe("drive-status.ts structural-churn brake", () => {
     expect(r.json.work).toMatchObject({ unresolvedThreads: 1 });
   });
 
+  it("reports a standing churn park before an unfinished reviewer check", async () => {
+    const head = "d5a".padEnd(40, "0");
+    const fx = writeFixture({
+      head,
+      checkRuns: [
+        {
+          name: "AI review (shadow)",
+          status: "in_progress",
+          conclusion: null,
+          app: "example-review",
+        },
+        {
+          name: "AI review",
+          status: "completed",
+          conclusion: "skipped",
+          app: "github-actions",
+        },
+      ],
+      threads: [],
+    });
+    await park(
+      fx.stateDir,
+      "structural-churn-r1",
+      "finding",
+      "structural-churn",
+    );
+    const r = await probeIn(fx.dir, fx.stateDir, head, ["--bump-attempt"], {
+      env: ENV,
+    });
+    expectSpawnExit(exitOf(r), 8);
+    expect(r.state).toBe("HITL_PARKED");
+    expect(r.json.reason).toContain("structural-churn-r1");
+  });
+
   it("records the park but reports PR_CONFLICTING when the round that trips it conflicts", async () => {
     const { stateDir, repo } = await rounds(
       ["medium", "low", "medium"],
@@ -396,6 +430,7 @@ describe("drive-status.ts structural-churn brake", () => {
     expectSpawnExit(exitOf(r4), 1);
     expect(r4.state).toBe("INDETERMINATE");
     expect(r4.json.reason).toContain("cut from the drive ledger");
+    expect(readState(scoped, "999")?.churnEvidenceLost).toBeUndefined();
 
     // Once surviving rounds 2..5 form a full 4-round streak, the brake parks
     // normally and clears the incomplete-evidence flag.

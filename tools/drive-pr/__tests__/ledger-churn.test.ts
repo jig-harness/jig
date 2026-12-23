@@ -13,7 +13,7 @@ import {
   renderLedger,
   seedFromLedger,
 } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger.ts";
-import { ROUND_PATHS_WINDOW } from "../../../packages/harness/src/skills/drive-pr/lib/state/round-paths.ts";
+import { structuralEscalationArmed } from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";
 import {
   type DriveState,
   freshState,
@@ -53,15 +53,12 @@ function ledger(over: Partial<Ledger> = {}): Ledger {
 describe("ledger structural-churn evidence", () => {
   it("persists and restores bounded roundPaths and churnAckRound across clones", () => {
     const blob = (n: number) => `${String(n).padStart(2, "0")}`.repeat(20);
-    const manyRounds = Array.from(
-      { length: ROUND_PATHS_WINDOW + 3 },
-      (_, i) => ({
-        round: i + 1,
-        paths: ["src/a.ts"],
-        severe: false,
-        blobs: { "src/a.ts": blob(i + 1) },
-      }),
-    );
+    const manyRounds = Array.from({ length: 15 }, (_, i) => ({
+      round: i + 1,
+      paths: ["src/a.ts"],
+      severe: false,
+      blobs: { "src/a.ts": blob(i + 1) },
+    }));
     const source: DriveState = {
       ...driveState(),
       rounds: manyRounds.length,
@@ -79,8 +76,8 @@ describe("ledger structural-churn evidence", () => {
       narrative: [],
       claims: [],
     });
-    expect(built.roundPaths).toHaveLength(ROUND_PATHS_WINDOW);
-    expect(built.roundPaths?.[0]?.round).toBe(4);
+    expect(built.roundPaths).toHaveLength(manyRounds.length);
+    expect(built.roundPaths?.[0]?.round).toBe(1);
     expect(built.churnAckRound).toBe(10);
 
     const rendered = renderLedger(built);
@@ -95,9 +92,7 @@ describe("ledger structural-churn evidence", () => {
     // streak still trips the brake on the next round.
     const freshSeeded = seedFromLedger(freshState(999), parsed.ledger);
     if ("error" in freshSeeded) throw new Error(freshSeeded.error);
-    expect(freshSeeded.state.roundPaths).toEqual(
-      manyRounds.slice(-ROUND_PATHS_WINDOW),
-    );
+    expect(freshSeeded.state.roundPaths).toEqual(manyRounds);
     expect(freshSeeded.state.churnAckRound).toBe(10);
     expect(structuralChurn(freshSeeded.state, { rounds: 4 })?.rounds).toEqual([
       12, 13, 14, 15,
@@ -254,5 +249,68 @@ describe("ledger structural-churn evidence", () => {
     );
     if ("error" in onlyAckCut) throw new Error(onlyAckCut.error);
     expect(onlyAckCut.state.churnEvidenceLost).toBeUndefined();
+  });
+
+  it("keeps unacknowledged escalation entries beyond the churn window", () => {
+    const entries = Array.from({ length: 14 }, (_, i) => ({
+      round: i + 1,
+      paths: ["src/a.ts"],
+      severe: false,
+      blobs: { "src/a.ts": "c".repeat(40) },
+    }));
+    const source: DriveState = {
+      ...driveState(),
+      rounds: 14,
+      roundPaths: entries,
+      lastEscalatedRound: 8,
+      churnAckRound: 9,
+    };
+    const built = ledgerFromState(source, {
+      generation: 5,
+      driver: {
+        actor: ACTOR_A,
+        clone: "clone-a",
+        heartbeat: "2026-10-01T11:00:00.000Z",
+        state: "running",
+      },
+      narrative: [],
+      claims: [],
+    });
+    expect(built.roundPaths?.map((e) => e.round)).toEqual(
+      entries.map((e) => e.round),
+    );
+    const rendered = renderLedger(built);
+    if ("error" in rendered) throw new Error(rendered.error);
+    const parsed = parseLedger(rendered.body);
+    if (parsed?.kind !== "ledger") throw new Error("expected ledger");
+    const seeded = seedFromLedger(freshState(999), parsed.ledger);
+    if ("error" in seeded) throw new Error(seeded.error);
+    expect(seeded.state.roundPaths.map((e) => e.round)).toEqual(
+      entries.map((e) => e.round),
+    );
+    expect(structuralEscalationArmed(seeded.state)).toBe(true);
+  });
+
+  it("writes an empty roundPaths array so it is distinct from a legacy ledger", () => {
+    const built = ledgerFromState(
+      { ...driveState(), roundPaths: [] },
+      {
+        generation: 5,
+        driver: {
+          actor: ACTOR_A,
+          clone: "clone-a",
+          heartbeat: "2026-10-01T11:00:00.000Z",
+          state: "running",
+        },
+        narrative: [],
+        claims: [],
+      },
+    );
+    expect(built.roundPaths).toEqual([]);
+    const rendered = renderLedger(built);
+    if ("error" in rendered) throw new Error(rendered.error);
+    const parsed = parseLedger(rendered.body);
+    if (parsed?.kind !== "ledger") throw new Error("expected ledger");
+    expect(parsed.ledger.roundPaths).toEqual([]);
   });
 });

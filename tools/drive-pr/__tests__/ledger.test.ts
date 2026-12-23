@@ -831,7 +831,26 @@ describe("seeding", () => {
     expect("churnAckRound" in seeded.state).toBe(false);
   });
 
-  it("keeps this clone's round records when the ledger's rounds are not behind them", () => {
+  it("keeps this clone's round records when a legacy ledger omits them", () => {
+    const { roundPaths: _legacy, ...legacy } = ledger();
+    const local: DriveState = {
+      ...freshState(999),
+      rounds: 2,
+      lastEscalatedRound: 2,
+      lastEscalatedInvariant: "the parser reads once",
+      roundPaths: [{ round: 2, paths: ["src/parser.ts"] }],
+    };
+    const seeded = seedFromLedger(local, legacy);
+    if ("error" in seeded) throw new Error(seeded.error);
+    expect(seeded.state).toMatchObject({
+      rounds: 3,
+      lastEscalatedRound: 2,
+      lastEscalatedInvariant: "the parser reads once",
+      roundPaths: [{ round: 2, paths: ["src/parser.ts"] }],
+    });
+  });
+
+  it("replaces this clone's round records with a ledger's explicit empty list", () => {
     const local: DriveState = {
       ...freshState(999),
       rounds: 2,
@@ -845,7 +864,7 @@ describe("seeding", () => {
       rounds: 3,
       lastEscalatedRound: 2,
       lastEscalatedInvariant: "the parser reads once",
-      roundPaths: [{ round: 2, paths: ["src/parser.ts"] }],
+      roundPaths: [],
     });
   });
 

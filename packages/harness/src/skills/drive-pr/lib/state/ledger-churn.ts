@@ -5,11 +5,7 @@
  * oldest-first without dropping `churnAckRound`, and how a takeover restores
  * both onto a clone's state.
  */
-import {
-  isUsableRoundPaths,
-  ROUND_PATHS_WINDOW,
-  type RoundPaths,
-} from "./round-paths.ts";
+import { isUsableRoundPaths, type RoundPaths } from "./round-paths.ts";
 import {
   OLDER_ROUND_EVIDENCE_CUT,
   ROUND_EVIDENCE_CUT,
@@ -41,9 +37,14 @@ export function ledgerChurnFields(s: {
   churnAckRound?: number;
   roundEvidence?: LedgerRoundObservation[];
 } {
-  const roundPaths = s.roundPaths.slice(-ROUND_PATHS_WINDOW);
+  // Carry the whole stored history: the state already pruned it with
+  // `lastEscalatedRound` (`pruneRoundPaths`), preserving older entries that
+  // still arm the separate structural escalation. Slicing to the churn
+  // window here would drop them from a clone that seeds from the ledger.
+  // An empty array stays present, distinct from a legacy ledger that never
+  // carried the field.
   return {
-    ...(roundPaths.length === 0 ? {} : { roundPaths }),
+    roundPaths: [...s.roundPaths],
     ...(s.churnAckRound === undefined
       ? {}
       : { churnAckRound: s.churnAckRound }),
@@ -64,7 +65,9 @@ export function isOptionalLedgerRoundPaths(
     Number.isInteger(round) &&
     round >= 0 &&
     Array.isArray(value) &&
-    value.length <= ROUND_PATHS_WINDOW &&
+    // No length cut here: entries outside the churn window may still arm
+    // structural escalation, so validate the same ascending, bounded shape
+    // with no escalation acknowledgment known to the ledger.
     isUsableRoundPaths(value, round, 0)
   );
 }

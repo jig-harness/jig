@@ -51,7 +51,6 @@ export { isLeftOpenThread } from "./thread-evidence.ts";
 import { readPrState } from "../pr-state.ts";
 import { readPrSnapshot } from "./pr-snapshot.ts";
 import {
-  readParkedSets,
   standingProvisionalKeys,
   unlistedParkDetails,
 } from "../provisional.ts";
@@ -89,7 +88,7 @@ import {
 } from "./reviewed-sha.ts";
 import { readHeldEvidence, isFindingHoldCurrent } from "./held-evidence.ts";
 import { roundEvidence } from "./round-evidence.ts";
-import { churnParkReason } from "./churn-brake.ts";
+import { standingParkGate } from "./standing-park.ts";
 import {
   incompleteReviewReason,
   judgeReviewObject,
@@ -598,6 +597,17 @@ async function evaluateFresh(
   // announce-merge-ready already refuses to announce on. A listing cut short
   // by a deadline or its page bound has its own state: reading it again can
   // succeed, and the reason says how far it got.
+  const standing = await standingParkGate(
+    ctx,
+    report,
+    conflicting,
+    stillOnHead,
+  );
+  if (standing.parked === null) return standing.stop as number;
+  const parked = standing.parked;
+  if (standing.stop !== null) return standing.stop;
+  const parkedKeys = parked.keys;
+
   const listing = await checkRunListing(
     ctx.owner,
     ctx.repo,
@@ -898,15 +908,6 @@ async function evaluateFresh(
   // drive-state's stderr is PASSED THROUGH: it writes there only what a human
   // must act on (a malformed state, a database a newer plugin needs a newer
   // reader for).
-  const parked = await readParkedSets(ctx);
-  if (parked === null) {
-    return terminal(
-      report,
-      "INDETERMINATE",
-      `cannot read the parked set for #${ctx.pr} — an unreadable parked set would re-arm work a human parked`,
-    );
-  }
-  const parkedKeys = parked.keys;
   report.parkedItemKeys = [...parkedKeys].sort();
   report.threadsParked = threads.filter((t) =>
     parkedKeys.has(String(t.threadId)),
@@ -1028,21 +1029,6 @@ async function evaluateFresh(
   // re-arming without answering it must not run the rounds it stopped. A
   // conflict is still reported first, as for any park, so conflict repair
   // runs while the decision waits.
-  report.churnParkKeys = [...parked.selfParked].sort((a, b) =>
-    a.localeCompare(b),
-  );
-  const braked = churnParkReason(parked.selfParked);
-  if (braked !== null) {
-    const rc = await stillOnHead();
-    if (rc !== 0) return rc;
-    return conflicting
-      ? terminal(
-          report,
-          "PR_CONFLICTING",
-          `${conflictsWith} and ${braked} (${liveWork} live item(s) held on ${report.apiHead}). ${mergeBase}`,
-        )
-      : terminal(report, "HITL_PARKED", `${braked} — answer it, then re-arm`);
-  }
   if (mayEndWithoutWork(liveWork, sync, conflicting)) {
     // Resolve a conflict before handing back the parked decisions.
     // The conflict reason also names any parked review findings.

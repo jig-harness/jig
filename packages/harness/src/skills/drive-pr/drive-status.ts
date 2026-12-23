@@ -1803,25 +1803,25 @@ async function main(
             return 1;
           }
         }
-        // This round's finding anchors, filed against the round the bump above
-        // just counted; see the function for what a failed write costs.
+        // File this round's finding anchors against the round the bump counted.
         const recorded =
           backlogVerification === null ? await recordRoundPaths() : true;
-        // The structural-churn brake: park before the pass when the recorded
-        // rounds churn, and stop when this round's evidence did not land
-        // (`lib/status/churn-brake.ts`); never on a re-read.
+        // The structural-churn brake (`lib/status/churn-brake.ts`): park when
+        // the recorded rounds churn; a transient stop retries like exit 1.
         const braked =
           noCount || backlogVerification !== null
             ? null
             : await runChurnBrake(ctx, report, recorded, sweepReconciled);
         if (braked !== null) {
-          await emit(braked);
-          return braked;
+          const stop = braked === 1 ? await degrade(report.reason) : null;
+          if (stop !== null) return stop;
+          if (braked !== 1) {
+            await emit(braked);
+            return braked;
+          }
+          continue;
         }
-        // `--bump-attempt`: record this PASS before `emit` computes
-        // `reflectDue`, so the field it reports is never one pass stale. This
-        // is what the flag exists for — see its own doc comment above for the
-        // failure it closes.
+        // `--bump-attempt`: record this PASS before `emit` computes `reflectDue`.
         //
         // Skipped when `$DRIVE_PR_TARGET` is set: that env var is only ever
         // present when `drive.ts` spawned this process as one round's pass, and

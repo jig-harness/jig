@@ -249,7 +249,6 @@ async function withdrawEvidence(
   ctx: BrakeContext,
   report: BrakeReport,
   round: number,
-  judged?: { severe?: boolean; blobs?: Record<string, string> },
 ): Promise<number | null> {
   const withdrawn = await runDriveState(
     ["record-paths", ctx.pr, "--stdin-json"],
@@ -257,26 +256,16 @@ async function withdrawEvidence(
       stdin: JSON.stringify({
         paths: report.openThreadPaths ?? [],
         round,
-        ...(judged === undefined ? {} : { judged }),
+        withdraw: true,
       }),
       stderr: "pipe",
       timeoutSec: ctx.helperTimeoutSec,
       scriptPath: ctx.driveStateScript,
     },
   );
-  if (withdrawn.code === 0 || withdrawn.code === 3) return null;
+  if (withdrawn.code === 4) return null;
   if (withdrawn.stderr) process.stderr.write(withdrawn.stderr);
   return withdrawn.code;
-}
-
-type JudgedFacts = { severe?: boolean; blobs?: Record<string, string> };
-
-function judgedFactsFor(state: ChurnEvidence, round: number): JudgedFacts {
-  const entry = state.roundPaths?.find((e) => e.round === round);
-  return {
-    ...(entry?.severe === undefined ? {} : { severe: entry.severe }),
-    ...(entry?.blobs === undefined ? {} : { blobs: { ...entry.blobs } }),
-  };
 }
 
 function snapshotMoved(
@@ -306,7 +295,6 @@ async function verifyPrStillOnHead(
   report: BrakeReport,
   trip: ChurnTrip,
   round: number,
-  judgedFacts: JudgedFacts,
 ): Promise<number | null> {
   if (ctx.owner === undefined || ctx.repo === undefined) return null;
   const now = await readPrSnapshot(
@@ -320,7 +308,7 @@ async function verifyPrStillOnHead(
   if (!now.ok) {
     // The PR may have moved: the evidence the verdict rested on is
     // uncertified, so it is withdrawn as for a confirmed change.
-    const failedCode = await withdrawEvidence(ctx, report, round, judgedFacts);
+    const failedCode = await withdrawEvidence(ctx, report, round);
     const withdrawnNote =
       failedCode === null
         ? `round ${round}'s evidence was withdrawn`
@@ -333,7 +321,7 @@ async function verifyPrStillOnHead(
   if (!snapshotMoved(now.snapshot, report)) return null;
   // The verdict is withheld, so the facts it rested on must not stay
   // durable: a later gate would judge an entry nothing certified.
-  const failedCode = await withdrawEvidence(ctx, report, round, judgedFacts);
+  const failedCode = await withdrawEvidence(ctx, report, round);
   if (failedCode !== null)
     return indeterminate(
       report,
@@ -444,11 +432,30 @@ export async function runChurnBrake(
     );
   const trip = structuralChurn(state.value, { rounds: n });
   if (trip === null) {
-    if (state.value.churnEvidenceLost === true)
+    if (state.value.churnEvidenceLost === true) {
+      // Fail closed once, then clear the marker so a person who inspected
+      // the recent rounds and re-armed spends this round rather than
+      // repeating the same INDETERMINATE forever.
+      const cleared = await runDriveState(
+        ["clear-churn-evidence-lost", ctx.pr],
+        {
+          stderr: "pipe",
+          timeoutSec: ctx.helperTimeoutSec,
+          scriptPath: ctx.driveStateScript,
+        },
+      );
+      if (cleared.code !== 0) {
+        if (cleared.stderr) process.stderr.write(cleared.stderr);
+        return indeterminate(
+          report,
+          `prior structural-churn evidence for #${ctx.pr} was cut from the drive ledger, and clearing its inspection marker failed (drive-state exited ${cleared.code}); inspect the pull request's recent rounds and re-arm`,
+        );
+      }
       return indeterminate(
         report,
         `prior structural-churn evidence for #${ctx.pr} was cut from the drive ledger, so the brake cannot rule out a ${CHURN_CLASS} trip; inspect the pull request's recent rounds and re-arm`,
       );
+    }
     // A round recorded without facts (the sweep did not complete, or no
     // severity was read) that would finish a streak is not a measured
     // non-trip: it must not run as though the brake had judged it.
@@ -471,13 +478,7 @@ export async function runChurnBrake(
       `${describeTrip(trip)}, but the replied-thread reconciliation sweep did not complete on #${ctx.pr}, so the ${CHURN_CLASS} park is withheld; the drive stops here, so re-arm it for a counting pass`,
     );
   const round = state.value.rounds;
-  const moved = await verifyPrStillOnHead(
-    ctx,
-    report,
-    trip,
-    round,
-    judgedFactsFor(state.value, round),
-  );
+  const moved = await verifyPrStillOnHead(ctx, report, trip, round);
   if (moved !== null) return moved;
   return recordChurnPark(ctx, report, trip, round, n);
 }

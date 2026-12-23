@@ -8,8 +8,10 @@
  * "evidence"?: {…}}`, `churn-facts.ts`). `evidence` is what the gate observed
  * of the round, kept beside the paths for the dashboard (`round-records.ts`).
  * A `round` binds the write to that round: when a later round was counted, the
- * entry is kept and the judged round's facts are stripped (exit 3) so evidence
- * the recheck rejected cannot be judged later.
+ * entry is kept (exit 3) so evidence the recheck rejected cannot be judged
+ * later. `judged` withdraws exactly the facts a gate judged (exit 4, or exit 5
+ * when another gate's measurement stands), and `withdraw` removes every
+ * measured fact the round still carries when the pull request moved (exit 4).
  * The first two record paths alone, as they always have; only the JSON form
  * records the facts.
  */
@@ -37,6 +39,7 @@ import {
 import type { RoundPaths } from "./round-paths.ts";
 import { type RoundObservation, withObservedRound } from "./round-records.ts";
 import type { StateStore } from "./store.ts";
+import type { DriveState } from "./schema.ts";
 
 interface RecordPathsArgs {
   paths: string[];
@@ -49,6 +52,7 @@ async function readInput(a: RecordPathsArgs): Promise<{
   facts: RoundFacts;
   round?: number;
   judged?: RoundFacts;
+  withdraw?: boolean;
   evidence?: RoundObservation;
   roundEvidence?: RecordedRoundEvidence;
 }> {
@@ -146,6 +150,7 @@ export async function recordPathsCommand(
     facts,
     round: expectedRound,
     judged,
+    withdraw,
     evidence,
     roundEvidence,
   } = await readInput(a);
@@ -166,60 +171,81 @@ export async function recordPathsCommand(
   // under the same lock that writes it: when the drive has counted a later
   // round, the entry it meant to replace is already gone, and writing now
   // would overwrite the newer observation with the older one.
-  let stale = false;
-  // A write that names the facts it judged strips only an entry still
-  // carrying exactly those: a replacement measurement of the same round
-  // (a retry on the same head) is another gate's evidence and stays.
-  const sameFacts = (e: RoundPaths): boolean =>
-    judged === undefined ||
-    (e.severe === judged.severe &&
-      JSON.stringify(
-        Object.entries(e.blobs ?? {}).sort(([a], [b]) => a.localeCompare(b)),
-      ) ===
+  //
+  // A withdrawal names either the exact facts it judged (`judged`) or, when
+  // the pull request moved after the evidence was published (`withdraw`),
+  // every fact the judged round still carries. The bound write never folds
+  // the caller's current paths over the stored entry: a withdrawal on the
+  // same round strips the stored facts in place and keeps the stored paths.
+  let outcome: { code: number; message: string } = { code: 0, message: "" };
+  const stripFacts = (s: DriveState, round: number): DriveState => ({
+    ...s,
+    roundPaths: s.roundPaths.map((e) => {
+      if (e.round !== round) return e;
+      const { severe: _s, blobs: _b, ...rest } = e;
+      return rest;
+    }),
+  });
+  const hasFacts = (e: RoundPaths): boolean =>
+    e.severe !== undefined || e.blobs !== undefined;
+  await store.update((s) => {
+    const stale = expectedRound !== undefined && s.rounds !== expectedRound;
+    const entry =
+      expectedRound === undefined
+        ? undefined
+        : s.roundPaths.find((e) => e.round === expectedRound);
+    if (withdraw === true) {
+      if (expectedRound === undefined)
+        fail(2, "record-paths: withdraw requires round");
+      const recorded = entry !== undefined && hasFacts(entry);
+      outcome = {
+        code: 4,
+        message: `record-paths: #${pr} round ${expectedRound}'s measured facts were withdrawn`,
+      };
+      return recorded ? stripFacts(s, expectedRound) : s;
+    }
+    if (judged !== undefined) {
+      if (expectedRound === undefined)
+        fail(2, "record-paths: judged requires round");
+      if (entry === undefined || !hasFacts(entry)) {
+        outcome = {
+          code: 4,
+          message: `record-paths: #${pr} round ${expectedRound}'s judged facts were withdrawn`,
+        };
+        return s;
+      }
+      const same =
+        entry.severe === judged.severe &&
         JSON.stringify(
-          Object.entries(judged.blobs ?? {}).sort(([a], [b]) =>
+          Object.entries(entry.blobs ?? {}).sort(([a], [b]) =>
             a.localeCompare(b),
           ),
-        ));
-  const hasFacts = (s: { roundPaths: readonly RoundPaths[] }): boolean =>
-    s.roundPaths.some(
-      (e) =>
-        e.round === expectedRound &&
-        (e.severe !== undefined || e.blobs !== undefined) &&
-        sameFacts(e),
-    );
-  if (
-    expectedRound !== undefined &&
-    store.read().state.rounds !== expectedRound &&
-    !hasFacts(store.read().state)
-  ) {
-    printCliErr(
-      `record-paths: #${pr} is at round ${store.read().state.rounds}, not the round ${expectedRound} this write was bound to — the judged round's facts were withdrawn`,
-    );
-    return 3;
-  }
-  await store.update((s) => {
-    stale = expectedRound !== undefined && s.rounds !== expectedRound;
-    // The same round, but another gate's measurement stands: keep it.
-    if (
-      judged !== undefined &&
-      expectedRound !== undefined &&
-      !stale &&
-      s.roundPaths.some((e) => e.round === expectedRound && !sameFacts(e))
-    )
-      return s;
-    // A later round was counted: keep its entry, and strip the judged
-    // round's facts so a later gate cannot park on evidence the recheck
-    // rejected.
-    if (stale)
-      return {
-        ...s,
-        roundPaths: s.roundPaths.map((e) => {
-          if (e.round !== expectedRound || !sameFacts(e)) return e;
-          const { severe: _s, blobs: _b, ...rest } = e;
-          return rest;
-        }),
+        ) ===
+          JSON.stringify(
+            Object.entries(judged.blobs ?? {}).sort(([a], [b]) =>
+              a.localeCompare(b),
+            ),
+          );
+      if (!same) {
+        outcome = {
+          code: 5,
+          message: `record-paths: #${pr} round ${expectedRound} carries another gate's measurement; it was left in place, not withdrawn`,
+        };
+        return s;
+      }
+      outcome = {
+        code: 4,
+        message: `record-paths: #${pr} round ${expectedRound}'s judged facts were withdrawn`,
       };
+      return stripFacts(s, expectedRound);
+    }
+    if (stale) {
+      outcome = {
+        code: 3,
+        message: `record-paths: #${pr} is at round ${s.rounds}, not the round ${expectedRound} this write was bound to — nothing was written`,
+      };
+      return s;
+    }
     const observedRounds = withObservedRound(s, evidence, currentIso());
     const recordedRound = observedRounds.roundRecords?.find(
       (entry) => entry.round === s.rounds,
@@ -242,12 +268,8 @@ export async function recordPathsCommand(
       ),
     };
   });
-  if (stale) {
-    printCliErr(
-      `record-paths: #${pr} is at round ${store.read().state.rounds}, not the round ${expectedRound} this write was bound to — the judged round's facts were withdrawn`,
-    );
-    return 3;
-  }
+  if (outcome.message !== "") printCliErr(outcome.message);
+  if (outcome.code !== 0) return outcome.code;
   writeCliStdout(`${JSON.stringify(store.read().state.roundPaths)}\n`);
   return 0;
 }
