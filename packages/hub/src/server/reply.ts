@@ -79,6 +79,7 @@ export function viewerRowFields(
     workAttemptContact,
     reviewOpenComments,
     workIdentity,
+    workParentRef,
   }: Pick<
     HubRequest,
     | "workTiming"
@@ -86,6 +87,7 @@ export function viewerRowFields(
     | "workAttemptContact"
     | "reviewOpenComments"
     | "workIdentity"
+    | "workParentRef"
   >,
 ): HubReply {
   if (
@@ -93,7 +95,8 @@ export function viewerRowFields(
     workRunFacts &&
     workAttemptContact &&
     reviewOpenComments &&
-    workIdentity
+    workIdentity &&
+    workParentRef
   )
     return reply;
   const message = object(reply.message);
@@ -105,6 +108,7 @@ export function viewerRowFields(
     const row = object(value);
     if (!row) return value;
     const fields = { ...row };
+    if (!workParentRef) delete fields.parentIssueRef;
     if (!workIdentity) {
       delete fields.assigneeId;
       delete fields.assignees;

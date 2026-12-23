@@ -2,6 +2,7 @@ import {
   ACTIVE_WORK_HEADER,
   type ErrorEnvelope,
   VIEWER_ICONS_ACCEPT,
+  WORK_PARENT_REF_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
 import type { BrowserCalls } from "@jig/protocol/bindings/browser";
@@ -422,6 +423,7 @@ export class ViewerProtocol {
       "x-jig-work-ran-on": "1",
       "x-jig-work-rounds": "1",
       "x-jig-work-identity": "1",
+      [WORK_PARENT_REF_HEADER]: "1",
       "x-jig-work-outside": "1",
       "x-jig-shown-occurrence": "1",
       "x-jig-hub-questions": "1",
