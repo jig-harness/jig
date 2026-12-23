@@ -228,6 +228,42 @@ function batchAnswer(
   return repositoryAnswer(Object.fromEntries(fields));
 }
 
+function mergeabilityAnswer(
+  query: string,
+  pull: (number: number) => object | undefined,
+) {
+  const aliases = [...query.matchAll(/(p\d+): pullRequest\(number: (\d+)\)/g)];
+  const fields = aliases.map(([, alias, number]) => {
+    const data = object(object(pull(Number(number)))?.data);
+    const found = object(object(data?.repository)?.pullRequest);
+    if (!found) return [String(alias), null];
+    const base = object(object(found.baseRef)?.target)?.oid ?? found.baseRefOid;
+    return [
+      String(alias),
+      {
+        number: found.number,
+        state: found.state,
+        headRefOid: found.headRefOid,
+        baseRefName: found.baseRefName,
+        baseRefOid: found.baseRefOid,
+        mergeable: found.mergeable,
+        mergeStateStatus: found.mergeStateStatus,
+        baseRef: { target: { oid: base } },
+      },
+    ];
+  });
+  return {
+    data: {
+      r0: {
+        databaseId: REPO_ID,
+        nameWithOwner: "example-owner/sample",
+        owner: OWNER,
+        ...Object.fromEntries(fields),
+      },
+    },
+  };
+}
+
 interface SourceState {
   down: boolean;
   /** Answers for a GitHub App that gives out tokens. */
@@ -395,11 +431,15 @@ export async function openSources(
     query: string,
     variables: Parameters<(typeof ANSWERS)[string]>[1],
   ) {
-    return operation === "JigPullBatch"
-      ? batchAnswer(query, (number) =>
-          answers.JigPullReadiness?.(state, { number }),
-        )
-      : (answers[operation]?.(state, variables) ?? { data: null });
+    if (operation === "JigPullBatch")
+      return batchAnswer(query, (number) =>
+        answers.JigPullReadiness?.(state, { number }),
+      );
+    if (operation === "JigBaseMergeability")
+      return mergeabilityAnswer(query, (number) =>
+        (answers.JigPullReadiness ?? answers.JigPull)?.(state, { number }),
+      );
+    return answers[operation]?.(state, variables) ?? { data: null };
   }
 
   async function answer(request: Request): Promise<Response> {

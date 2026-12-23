@@ -1,9 +1,11 @@
 // Scope: the bounded fields a source diagnostic may expose to the operator.
+import { createHash } from "node:crypto";
 import type {
   LogEventRegistry,
   LogField,
   LogInput,
 } from "../core/log-record.ts";
+import { safeIdentifier } from "../core/redact.ts";
 import type { IntakeDefect } from "../intake/index.ts";
 import { parseTarget } from "../intake/targets.ts";
 import { commitSha, stableId } from "../intake/values.ts";
@@ -39,6 +41,16 @@ export const SOURCE_LOG_EVENTS = {
   },
 } satisfies LogEventRegistry;
 
+/** Preserve a readable identifier when the shared logger accepts it, or emit a
+ * bounded deterministic digest for valid stable IDs the scrubber rejects. */
+function logRef(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  return (
+    safeIdentifier(value) ??
+    `sha256:${createHash("sha256").update(value).digest("hex").slice(0, 16)}`
+  );
+}
+
 /** Use the coordinates of the read. The source reply never supplies a log field. */
 function targetFields(
   partition: string,
@@ -48,13 +60,15 @@ function targetFields(
     /^(repo|tracker):(.*)$/.exec(partition) ?? [];
   const identity: unknown = prefix === "repo" ? parseStoredJson(key) : [key];
   const [source, repository] = Array.isArray(identity) ? identity : [];
-  const sourceId = stableId(source);
+  const sourceId = logRef(stableId(source));
   const item =
     typeof target === "string" ? parseTarget({ partition, target }) : target;
-  const namespace = stableId(
-    item?.kind === "issue" || item?.kind === "issues"
-      ? item.namespace
-      : repository,
+  const namespace = logRef(
+    stableId(
+      item?.kind === "issue" || item?.kind === "issues"
+        ? item.namespace
+        : repository,
+    ),
   );
   let itemId: string | undefined;
   switch (item?.kind) {
@@ -65,7 +79,7 @@ function targetFields(
       itemId = commitSha(item.headSha)?.slice(0, 12);
       break;
     case "issue":
-      itemId = stableId(item.itemId);
+      itemId = logRef(stableId(item.itemId));
       break;
   }
   return {

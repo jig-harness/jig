@@ -1,9 +1,14 @@
+import { createHash } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import {
   createHarness,
   TRACKER,
 } from "../../packages/hub/src/core/__tests__/harness.ts";
-import { projectLogRecord } from "../../packages/hub/src/core/log-record.ts";
+import {
+  encodeEntry,
+  projectLogRecord,
+} from "../../packages/hub/src/core/log-record.ts";
+import { safeIdentifier } from "../../packages/hub/src/core/redact.ts";
 import {
   SOURCE_LOG_EVENTS,
   sourceDefect,
@@ -205,6 +210,110 @@ describe("a read that gives no facts", () => {
           namespace: String(REPO_ID),
           targetKind: "pull",
           itemId: "7",
+        },
+      },
+    });
+  });
+
+  test("preserves bounded references for long, opaque and secret-shaped stable IDs", () => {
+    const digest = (value: string) =>
+      `sha256:${createHash("sha256").update(value).digest("hex").slice(0, 16)}`;
+    const longSource = `source-${"s".repeat(90)}`;
+    const opaqueTeam = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
+    const secretLikeItem = "ghp_0123456789abcdefghijklmnopqrstuvwxyz1234";
+    const uuid = "123e4567-e89b-12d3-a456-426614174000";
+
+    // The shared logger's identifier guard stays strict.
+    expect(safeIdentifier(longSource)).toBeNull();
+    expect(safeIdentifier(opaqueTeam)).toBeNull();
+    expect(safeIdentifier(secretLikeItem)).toBeNull();
+    expect(safeIdentifier(uuid)).toBe(uuid);
+
+    const projected = projectLogRecord(
+      sourceDefect({
+        stage: "read",
+        partition: `tracker:${longSource}`,
+        target: { kind: "issues", namespace: opaqueTeam },
+        cause: "incomplete-read",
+      }),
+      CLOCK_MS,
+      SOURCE_LOG_EVENTS,
+    );
+    expect(projected).toEqual({
+      droppedFields: 0,
+      entry: {
+        atMs: CLOCK_MS,
+        level: "error",
+        event: "hub.source",
+        fields: {
+          stage: "read",
+          family: "tracker",
+          fault: "incomplete-read",
+          sourceId: digest(longSource),
+          namespace: digest(opaqueTeam),
+          targetKind: "issues",
+        },
+      },
+    });
+    const encodedListing = projected.entry ? encodeEntry(projected.entry) : "";
+    expect(encodedListing).not.toContain(longSource);
+    expect(encodedListing).not.toContain(opaqueTeam);
+
+    const itemProjected = projectLogRecord(
+      sourceDefect({
+        stage: "read",
+        partition: `tracker:${uuid}`,
+        target: JSON.stringify([opaqueTeam, secretLikeItem]),
+        cause: "invalid-reply",
+      }),
+      CLOCK_MS,
+      SOURCE_LOG_EVENTS,
+    );
+    expect(itemProjected).toEqual({
+      droppedFields: 0,
+      entry: {
+        atMs: CLOCK_MS,
+        level: "error",
+        event: "hub.source",
+        fields: {
+          stage: "read",
+          family: "tracker",
+          fault: "invalid-reply",
+          sourceId: uuid,
+          namespace: digest(opaqueTeam),
+          targetKind: "issue",
+          itemId: digest(secretLikeItem),
+        },
+      },
+    });
+    const encodedItem = itemProjected.entry
+      ? encodeEntry(itemProjected.entry)
+      : "";
+    expect(encodedItem).not.toContain(secretLikeItem);
+    expect(encodedItem).not.toContain(opaqueTeam);
+
+    // Values outside the accepted 128-character stable ID domain remain omitted.
+    const invalidProjected = projectLogRecord(
+      sourceDefect({
+        stage: "read",
+        partition: `tracker:${"x".repeat(129)}`,
+        target: { kind: "issues", namespace: "has space" },
+        cause: "invalid-reply",
+      }),
+      CLOCK_MS,
+      SOURCE_LOG_EVENTS,
+    );
+    expect(invalidProjected).toEqual({
+      droppedFields: 0,
+      entry: {
+        atMs: CLOCK_MS,
+        level: "error",
+        event: "hub.source",
+        fields: {
+          stage: "read",
+          family: "tracker",
+          fault: "invalid-reply",
+          targetKind: "issues",
         },
       },
     });

@@ -20,16 +20,30 @@ export interface MergeabilityRequest {
 export const MERGEABILITY_LIMIT = 200;
 export const MERGEABILITY_OPERATION = "JigBaseMergeability";
 
+export type InvalidMergeability = (
+  repositoryId: string,
+  number: number,
+) => void;
+
 type Batch = {
   readonly repository: GithubRepository;
   readonly numbers: readonly number[];
 };
 
-function answerOf(value: unknown, number: number): MergeabilityAnswer {
+function answerOf(
+  value: unknown,
+  number: number,
+): MergeabilityAnswer | undefined {
   const pull = object(value);
-  if (!pull || pull.number !== number) return null;
+  if (!pull || pull.number !== number) return undefined;
   if (pull.state === "CLOSED" || pull.state === "MERGED") {
     const ref = text(pull.baseRefName, 255);
+    if (
+      pull.baseRefName !== undefined &&
+      pull.baseRefName !== null &&
+      ref === undefined
+    )
+      return undefined;
     return {
       number,
       ended: pull.state === "MERGED" ? "merged" : "closed",
@@ -39,7 +53,7 @@ function answerOf(value: unknown, number: number): MergeabilityAnswer {
   const base = commitSha(object(object(pull.baseRef)?.target)?.oid);
   const head = commitSha(pull.headRefOid);
   const ref = text(pull.baseRefName, 255);
-  if (!base || !head || !ref || pull.state !== "OPEN") return null;
+  if (!base || !head || !ref || pull.state !== "OPEN") return undefined;
   return {
     number,
     base,
@@ -56,6 +70,7 @@ export function readRepositoryMergeability(
     first: GithubRepository,
     others: readonly GithubRepository[],
   ) => PageReader,
+  onInvalid?: InvalidMergeability,
 ) {
   const batches = requests.flatMap(({ repositoryId, numbers }) => {
     const repository = repositories.get(repositoryId);
@@ -69,6 +84,7 @@ export function readRepositoryMergeability(
           batches.slice(1).map(({ repository }) => repository),
         ),
         batches,
+        onInvalid,
       )
     : Promise.resolve(unread("outside-scope"));
 }
@@ -76,6 +92,7 @@ export function readRepositoryMergeability(
 async function readBaseMergeability(
   pages: PageReader,
   batches: readonly Batch[],
+  onInvalid?: InvalidMergeability,
 ) {
   const first = batches[0];
   const count = batches.reduce(
@@ -134,7 +151,13 @@ async function readBaseMergeability(
             path.length === 0 ||
             (path[0] === key && (path.length === 1 || path[1] === field)),
         );
-        return failed ? null : answerOf(found?.[field], number);
+        if (failed) return null;
+        const answer = found ? answerOf(found[field], number) : undefined;
+        if (answer === undefined) {
+          onInvalid?.(repository.repositoryId, number);
+          return null;
+        }
+        return answer;
       });
     }),
   );

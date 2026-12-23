@@ -943,13 +943,14 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         open(repository, signal, origin),
       );
     },
-    readMergeability: (requests, signal) =>
+    readMergeability: (requests, signal, onInvalid) =>
       readRepositoryMergeability(
         requests,
         byId,
         (first, others) =>
           open(first, signal, undefined, false, false, others.map(subject))
             .pages,
+        onInvalid,
       ),
     async openIssues(repositoryId, cursor, signal) {
       const repository = byId.get(repositoryId);
