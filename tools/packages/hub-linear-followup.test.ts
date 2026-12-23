@@ -41,6 +41,34 @@ async function mergedPull(world: World) {
   return { issue, pull, mergeSha, common };
 }
 
+function followupSummary(world: World, prNumber: number) {
+  using db = new Database(world.hub.config.databasePath, { readonly: true });
+  const row = db
+    .query(
+      `SELECT json_extract(proposal,'$.followupSummary') AS summary
+        FROM attempt WHERE p='work' AND work_id=?
+        ORDER BY attempt_no DESC LIMIT 1`,
+    )
+    .get(`pull:github.com:${REPO_ID}:${prNumber}`) as {
+    summary: string | null;
+  };
+  return row.summary;
+}
+
+/** Run `change` once the follow-up is prepared, right before its first write
+ * looks for a filed issue. Preparing reads the filed issues twice. */
+function onceAfterPreparation(world: World, change: () => void) {
+  let reads = 0;
+  world.linear.answerEarly((query) => {
+    if (query.includes("JigHostLinearFiled")) {
+      reads += 1;
+      if (reads === 3) change();
+    }
+    return undefined;
+  });
+  return () => reads;
+}
+
 test("a Linear follow-up files one related issue without pickup labels and links it in the comment", async () => {
   await using world = await openE2eWorld(false);
   const { issue, pull, common } = await mergedPull(world);
@@ -128,19 +156,10 @@ test("a refused Linear filing leaves the comment listing what was left and the r
   expect(comment).toContain("Left for later, and not filed as an issue:");
   expect(comment).toContain("### Deferred item");
   expect(comment).not.toContain("filed as [");
-  using db = new Database(world.hub.config.databasePath, { readonly: true });
-  const row = db
-    .query(
-      `SELECT json_extract(proposal,'$.followupSummary') AS summary
-        FROM attempt WHERE p='work' AND work_id=?
-        ORDER BY attempt_no DESC LIMIT 1`,
-    )
-    .get(`pull:github.com:${REPO_ID}:${pull.number}`) as {
-    summary: string | null;
-  };
-  expect(row.summary).toContain("Left out: create-followup");
-  expect(row.summary).toContain("was not filed");
-  expect(row.summary).toContain("Linear answered 400");
+  const summary = followupSummary(world, pull.number);
+  expect(summary).toContain("Left out: create-followup");
+  expect(summary).toContain("was not filed");
+  expect(summary).toContain("Linear answered 400");
 }, 60_000);
 
 async function waitForEscalated(
@@ -474,5 +493,104 @@ test("a host killed after issueCreate reconciles the missing relation when Linea
     expect.objectContaining({ type: "related", issueId: filed?.id }),
   );
   expect(issue.comments.at(-1)?.body).toContain(filed?.url ?? "");
+  expect(issue.state.name).toBe("Done");
+}, 60_000);
+
+for (const foundBy of ["the look before the write", "a refused issueCreate"]) {
+  test(`a filing for other work found by ${foundBy} keeps the deferrals in the comment`, async () => {
+    await using world = await openE2eWorld(false);
+    const { issue, pull, mergeSha, common } = await mergedPull(world);
+    const marks = marksOf(
+      publisherDirectory(world.stateDir),
+      REPO,
+      pull.number,
+      mergeSha,
+    );
+    const isRefused = foundBy === "a refused issueCreate";
+    // The title and so the mark are the same. Only the work differs.
+    const other = makeLinearIssue("lin-900", {
+      identifier: "ENG-900",
+      title: "Deferred item",
+      description: `Other work.\n\n${marks.filed("Deferred item")}`,
+      inverseRelations: isRefused
+        ? []
+        : [
+            {
+              type: "related",
+              issueId: issue.id,
+              identifier: issue.identifier,
+              title: issue.title,
+              url: issue.url,
+              teamId: TEAM_A,
+            },
+          ],
+    });
+    const appear = () => world.linear.issues.set(other.id, other);
+    if (isRefused)
+      world.linear.answerEarly((query) => {
+        if (!query.includes("issueCreate")) return undefined;
+        appear();
+        return Response.json({
+          data: { issueCreate: { success: false, issue: null } },
+        });
+      });
+    else onceAfterPreparation(world, appear);
+    const outcome = await runChildHost({
+      ...common,
+      mode: "followup",
+      followupComment: "Merged.",
+    });
+    expectSpawnExit(outcome, 0, "followup beside a filing for other work");
+    expect(world.linear.issues.has(other.id)).toBe(true);
+    expect(world.linear.mutations.createIssues).toBe(0);
+    expect(world.linear.mutations.relationCreates).toBe(isRefused ? 1 : 0);
+    expect(world.linear.mutations.commentCreates).toBe(1);
+    const comment = issue.comments.at(-1)?.body ?? "";
+    expect(comment).toContain("Left for later, and not filed as an issue:");
+    expect(comment).toContain("### Deferred item\n\nLeft for later.");
+    expect(comment).not.toContain(other.url);
+    expect(followupSummary(world, pull.number)).toContain(
+      `"Deferred item" was not filed: this merge already has a follow-up issue for other work, ${other.url}`,
+    );
+    expect(issue.state.name).toBe("Done");
+  }, 60_000);
+}
+
+test("an unrelated earlier filing that disappears before its repair is not filed again", async () => {
+  await using world = await openE2eWorld(false);
+  const { issue, pull, mergeSha, common } = await mergedPull(world);
+  const marks = marksOf(
+    publisherDirectory(world.stateDir),
+    REPO,
+    pull.number,
+    mergeSha,
+  );
+  const prior = makeLinearIssue("lin-900", {
+    identifier: "ENG-900",
+    title: "Earlier deferral",
+    description: `Earlier work.\n\n${marks.filed("Earlier deferral")}`,
+  });
+  world.linear.issues.set(prior.id, prior);
+  const reads = onceAfterPreparation(world, () =>
+    world.linear.issues.delete(prior.id),
+  );
+  const outcome = await runChildHost({
+    ...common,
+    mode: "followup",
+    followupComment: "Merged retry.",
+  });
+  expectSpawnExit(outcome, 0, "followup after the earlier filing disappeared");
+  expect(reads()).toBeGreaterThanOrEqual(3);
+  expect(world.linear.mutations.createIssues).toBe(0);
+  expect(world.linear.mutations.relationCreates).toBe(0);
+  expect(world.linear.mutations.commentCreates).toBe(1);
+  const comment = issue.comments.at(-1)?.body ?? "";
+  expect(comment).toContain("Left for later, and not filed as an issue:");
+  expect(comment).toContain("### Deferred item\n\nLeft for later.");
+  const summary = followupSummary(world, pull.number);
+  expect(summary).toContain(
+    'the earlier issue "Earlier deferral" was not related',
+  );
+  expect(summary).toContain("Linear answered 404");
   expect(issue.state.name).toBe("Done");
 }, 60_000);

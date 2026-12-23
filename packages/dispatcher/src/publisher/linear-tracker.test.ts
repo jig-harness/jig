@@ -458,8 +458,65 @@ test("reconciling a Linear follow-up rechecks after a refused issueCreate", asyn
     `Details\n\n${mark}`,
     mark,
   );
+  // The caller can tell that the issue holds other work than it asked for.
   expect(written).toMatchObject({
     url: "https://linear.example/issue/ENG-1001",
+    filed: {
+      title: "Earlier deferral",
+      body: "Plain description without HTML",
+    },
   });
   expect(relationCreates).toBe(1);
+});
+
+/** An upper bound of the complexity that Linear counts for a query whose
+ * connections all name their page size: 0.1 for a property, 1 for an object,
+ * and everything inside a connection times its page size. It reads names,
+ * aliases, arguments without nested parentheses and selections, and refuses
+ * any other syntax. */
+function queryComplexity(query: string): number {
+  const text = query.slice(query.indexOf("{"));
+  const tokens =
+    /\s*(?:(?:\w+:\s*)?(?<name>\w+)(?<args>\([^()]*\))?|(?<open>\{)|(?<close>\}))\s*/y;
+  const costs = [0];
+  const pages: number[] = [];
+  let page: number | undefined;
+  while (tokens.lastIndex < text.length) {
+    const at = tokens.lastIndex;
+    const found = tokens.exec(text)?.groups;
+    if (!found) throw new Error(`Unmodeled query syntax: ${text.slice(at)}`);
+    if (found.name) {
+      page = Number(/\bfirst: (\d+)/.exec(found.args ?? "")?.[1] ?? 1);
+      costs.push((costs.pop() ?? 0) + 0.1);
+    } else if (found.open) {
+      pages.push(page ?? 1);
+      costs.push(0);
+    } else {
+      const inside = costs.pop() ?? 0;
+      costs.push((costs.pop() ?? 0) + 1 + inside * (pages.pop() ?? 1));
+    }
+  }
+  return costs[0] ?? 0;
+}
+
+test("the lookup of a filed follow-up stays below Linear's query complexity limit", async () => {
+  expect(
+    queryComplexity("query Q { a(first: 50) { nodes { id b { id } } } }"),
+  ).toBeGreaterThan(50 * 2.2);
+  const queries: string[] = [];
+  await using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async (req) => {
+      queries.push(((await req.json()) as { query: string }).query);
+      return filedResponse([], true);
+    },
+  });
+  const client = linearClient("org", server.url.href, () => "sample-token");
+  // More issues than the page holds are never read as "not filed".
+  await expect(
+    client.filed("team", "src-1", "<!-- jig:followup abc 123 -->", 0),
+  ).rejects.toThrow("more matching issues than one page");
+  expect(queries).toHaveLength(1);
+  expect(queryComplexity(queries[0] ?? "")).toBeLessThan(5_000);
 });

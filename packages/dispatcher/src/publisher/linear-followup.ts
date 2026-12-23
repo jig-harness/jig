@@ -98,6 +98,15 @@ const FILED_ISSUE_FIELDS = `id
     pageInfo { hasNextPage }
   }`;
 
+/** Linear refuses a query above 10,000 complexity points. It counts 0.1 for a
+ * property and 1 for an object, and multiplies what a connection holds by its
+ * page size (https://linear.app/developers/rate-limiting#understanding-query-complexity).
+ * Two pages of 50 relations make up nearly all of what an issue costs here.
+ * With this page and the issue read by ID, a generous count of the query stays
+ * near 4,000 points, and a test holds it below 5,000. Only filings of one merge
+ * carry its mark, and a further page fails closed. */
+const MARK_PAGE = 10;
+
 const FILED_QUERY = `query JigHostLinearFiled($team: String!, $id: ID!, $mark: String!) {
   organization { id }
   team(id: $team) {
@@ -105,7 +114,7 @@ const FILED_QUERY = `query JigHostLinearFiled($team: String!, $id: ID!, $mark: S
     byId: issues(first: 1, includeArchived: true, filter: { id: { eq: $id } }) {
       nodes { ${FILED_ISSUE_FIELDS} }
     }
-    byMark: issues(first: 50, includeArchived: true, filter: { description: { containsIgnoreCase: $mark } }) {
+    byMark: issues(first: ${MARK_PAGE}, includeArchived: true, filter: { description: { containsIgnoreCase: $mark } }) {
       nodes { ${FILED_ISSUE_FIELDS} }
       pageInfo { hasNextPage }
     }
@@ -150,8 +159,11 @@ function isRelatedTo(node: LinearJson, relatedIssueId: string): boolean {
 const observedFollowup = ({
   revision,
   url,
-}: Pick<FoundFollowup, "revision" | "url">): ObservedWrite => ({
+  title,
+  description,
+}: FoundFollowup): ObservedWrite => ({
   revision,
+  filed: { title, body: description },
   ...(url ? { url } : {}),
 });
 
@@ -315,6 +327,29 @@ export function linearFollowupOperations({
       signal,
     );
     if ("refused" in target) return target;
+    return await relate(teamId, relatedIssueId, target, mark, signal);
+  }
+
+  /** Relate a filing that an earlier follow-up left without its relation. An
+   * issue that is gone by now is not filed again. */
+  async function relateFollowup(
+    teamId: string,
+    relatedIssueId: string,
+    mark: string,
+    signal?: AbortSignal,
+  ): Promise<Written> {
+    const target = await findFiled(teamId, relatedIssueId, mark, signal);
+    if (!target) return { refused: 404 };
+    return await relate(teamId, relatedIssueId, target, mark, signal);
+  }
+
+  async function relate(
+    teamId: string,
+    relatedIssueId: string,
+    target: FoundFollowup,
+    mark: string,
+    signal?: AbortSignal,
+  ): Promise<Written> {
     if (target.related) return observedFollowup(target);
     const related = await sendLinearMutation(
       graphql,
@@ -339,5 +374,5 @@ export function linearFollowupOperations({
     return observedFollowup(target);
   }
 
-  return { filed, incompleteFiling, createFollowup };
+  return { filed, incompleteFiling, createFollowup, relateFollowup };
 }

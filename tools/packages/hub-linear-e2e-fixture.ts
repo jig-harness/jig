@@ -90,6 +90,14 @@ export const DEFAULT_STATES: readonly StandInLinearState[] = [
   { id: "st-backlog", name: "Backlog", type: "backlog" },
 ];
 
+/** A description without the follow-up mark that ends it. */
+function withoutFollowupMark(description: string): string {
+  const at = description.lastIndexOf("\n\n<!-- jig:followup ");
+  return at >= 0 && description.endsWith(" -->")
+    ? description.slice(0, at)
+    : description;
+}
+
 export function makeLinearIssue(
   id: string,
   overrides: Partial<StandInLinearIssue> = {},
@@ -462,7 +470,7 @@ export function startStandInLinearServer(
       title: String(input.title ?? ""),
       description: keepsHiddenText
         ? rawDescription
-        : rawDescription.replaceAll(/<!--.*?-->/gs, ""),
+        : withoutFollowupMark(rawDescription),
       url: `https://linear.example/issue/ENG-${number}`,
       priority: 0,
       trashed: false,
@@ -799,7 +807,8 @@ export function startStandInLinearServer(
     answerEarly(fn: typeof answerEarly) {
       answerEarly = fn;
     },
-    /** Drop HTML comments from what is posted from now on. */
+    /** From now on, drop HTML comments from posted comments and the follow-up
+     * mark from filed issues. */
     dropHiddenText() {
       keepsHiddenText = false;
     },

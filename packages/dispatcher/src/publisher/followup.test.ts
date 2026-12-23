@@ -467,6 +467,7 @@ test("an incomplete Linear filing recovers its relation and keeps new deferrals 
     action: "create-followup",
     title: "Earlier deferral",
     body: "Earlier work.",
+    relatesOnly: true,
   });
   expect(changed.body).toContain("Left for later, and not filed as an issue:");
   expect(changed.body).toContain("### Second\n\nFound later.");

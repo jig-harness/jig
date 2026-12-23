@@ -54,6 +54,9 @@ export type TrackerWrite =
       readonly body: string;
       /** Hidden in the body. It finds the write again after a crash. */
       readonly mark: string;
+      /** The issue exists already and only lacks its relation to the source
+       * issue. When it is gone, nothing is filed in its place. */
+      readonly relatesOnly?: true;
     }
   | {
       readonly action: "comment";

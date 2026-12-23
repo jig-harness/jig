@@ -127,6 +127,9 @@ function linearFollowupTracker(
     ): Promise<Written> =>
       client.createFollowup(teamId, itemId, title, body, mark, signal),
 
+    relateFiling: (mark: string, signal?: AbortSignal): Promise<Written> =>
+      client.relateFollowup(teamId, itemId, mark, signal),
+
     canPark: (number: string, state: string) =>
       client.canPark(teamId, number, state),
 
@@ -246,6 +249,11 @@ export type FollowupTracker = Omit<
   ) => Promise<
     { readonly title: string; readonly description: string } | undefined
   >;
+  /** Relate the filing that `incompleteFiling` found. It never files one. */
+  readonly relateFiling?: (
+    mark: string,
+    signal?: AbortSignal,
+  ) => Promise<Written>;
   readonly file: (
     title: string,
     body: string,

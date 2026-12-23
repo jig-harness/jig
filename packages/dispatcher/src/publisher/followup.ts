@@ -180,6 +180,7 @@ async function filing(
         title: incomplete.title,
         body: incomplete.description,
         mark: prefix,
+        relatesOnly: true as const,
       },
     };
   if (!first) return { prior, leftOut };
@@ -804,6 +805,11 @@ export function makeWrite(
 ): Promise<Written> {
   switch (write.action) {
     case "create-followup":
+      if (write.relatesOnly)
+        return (
+          tracker.relateFiling?.(write.mark, signal) ??
+          Promise.resolve({ refused: 404 })
+        );
       return tracker.file(write.title, write.body, write.mark, signal);
     case "comment":
       return tracker.comment(issue, write.body, write.mark);

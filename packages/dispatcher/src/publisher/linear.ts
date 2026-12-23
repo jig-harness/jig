@@ -711,6 +711,7 @@ export function linearClient(
     filed: followup.filed,
     incompleteFiling: followup.incompleteFiling,
     createFollowup: followup.createFollowup,
+    relateFollowup: followup.relateFollowup,
 
     async canPark(teamId: string, itemId: string, state: string) {
       const read = await readIssue(teamId, itemId, { openOnly: false });

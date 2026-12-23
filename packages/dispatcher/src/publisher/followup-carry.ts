@@ -287,6 +287,25 @@ function commentWithFiledLink(
   };
 }
 
+const oneSpaced = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/** Whether the issue found or made for a filing holds what the filing asks
+ * for. Text that somebody edited or Linear reformatted counts as other work:
+ * the comment then keeps the deferrals, and none is lost. A tracker that does
+ * not say what the issue holds finds it by a mark that names the title. */
+function holdsFiling(
+  write: TrackerWrite & { action: "create-followup" },
+  { filed }: ObservedWrite,
+): boolean {
+  if (!filed) return true;
+  // Linear can drop the hidden mark from a description.
+  const asked = oneSpaced(write.body.replace(write.mark, () => ""));
+  return (
+    oneSpaced(filed.title) === oneSpaced(write.title) &&
+    oneSpaced(filed.body).includes(asked)
+  );
+}
+
 function refusedFilingNote(
   write: TrackerWrite,
   followup: PreparedFollowup,
@@ -296,6 +315,8 @@ function refusedFilingNote(
   if (!(error instanceof PublicationProblem)) return undefined;
   if (publicationRefusalCode(error.message) !== "write-refused")
     return undefined;
+  if (write.relatesOnly)
+    return `create-followup: the earlier issue "${write.title}" was not related: ${error.message}`;
   const hasFallback = followup.writes.some(
     (one) => one.action === "comment" && one.filedLink,
   );
@@ -340,8 +361,12 @@ export async function carryFollowup(
         write,
       );
       if (result.stays) return ended(result.stays.message);
-      if (write.action === "create-followup" && result.written?.url)
-        filedUrl = result.written.url;
+      if (write.action !== "create-followup" || !result.written?.url) continue;
+      if (holdsFiling(write, result.written)) filedUrl = result.written.url;
+      else if (!write.relatesOnly)
+        leftOut.push(
+          `create-followup: "${write.title}" was not filed: this merge already has a follow-up issue for other work, ${result.written.url}`,
+        );
     } catch (error) {
       const note = refusedFilingNote(write, followup, error);
       if (!note) throw error;
