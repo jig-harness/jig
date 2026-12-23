@@ -74,8 +74,12 @@ export function createRecoveredWorkProjection({
     return { name, ...(place ? { place } : {}) };
   }
 
-  const reads: WorkReads = {
-    "work.show"({ workId }, { access }) {
+  const reads = {
+    "work.show"(
+      { workId }: Parameters<WorkReads["work.show"]>[0],
+      { access }: Parameters<WorkReads["work.show"]>[1],
+      atMs = now(),
+    ) {
       const work = storage.workItem(workId, visible(access));
       const history = work && approvalHistory(work.item);
       const row =
@@ -83,7 +87,7 @@ export function createRecoveredWorkProjection({
         rowOf(
           work,
           access,
-          now(),
+          atMs,
           // The contract has no field for the coverage of an issue's history.
           history ? "" : `History coverage: ${work.item.historyCoverage}.`,
         );
@@ -98,7 +102,7 @@ export function createRecoveredWorkProjection({
         activeAttempt: attempt?.terminal === null ? attempt.number : null,
       });
     },
-  };
+  } satisfies WorkReads;
 
   return {
     ...reads,

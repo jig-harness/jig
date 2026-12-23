@@ -893,7 +893,7 @@ test("a busy and a quiet repository of one owner can both offer a repair round b
         ({ repositoryId }) => repositoryId === id,
       );
       assert(repository);
-      return store.pullsToRead(
+      return store.capturePullsToRead(
         repoPartition(FORGE, id),
         repoOf(repository),
         clock.wallMs(),

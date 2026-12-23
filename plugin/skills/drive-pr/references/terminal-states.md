@@ -771,7 +771,9 @@ or when a file's blob returned to an earlier value after a different one
 `drive-state.ts`) and `churnAckRound`, which consumes the evidence up to that round, land in
 one state update; a park that does not land, or a round whose evidence
 `record-paths` did not record, ends the gate
-[`INDETERMINATE`](../../../protocol/drive-exits.md). An unanswered
+[`INDETERMINATE`](../../../protocol/drive-exits.md). A
+forge reread certifies the pull request's head and base before the gate
+stores severity and blobs. An unanswered
 `structural-churn` park reports `HITL_PARKED` even with live work, so a
 re-arm without an answer runs no round; on a pull request that conflicts
 with its base it reports [`PR_CONFLICTING`](../../../protocol/drive-exits.md)

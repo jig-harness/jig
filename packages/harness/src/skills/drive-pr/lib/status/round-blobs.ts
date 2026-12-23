@@ -10,17 +10,11 @@
  * head this clone lacks, a failed batch or a malformed answer is `failed:
  * true` instead: the round is recorded without facts, said on stderr with
  * git's exit and its last error line, and with the brake on the counting
- * gate ends `INDETERMINATE` (`recordRoundPaths`, `runChurnBrake`).
+ * gate ends `INDETERMINATE` (`persistRoundPaths`, `runChurnBrake`).
  */
 import { isObjectId } from "../state/churn-facts.ts";
-import { normalizeRoundPaths } from "../state/round-paths.ts";
-import { runDriveState } from "../state/client.ts";
 import { gitIdentityEnv } from "../../../../../../../plugin/shared/git-env.ts";
 import { git } from "../../../../../../../plugin/shared/drive/proc.ts";
-import { writeCliStderr } from "../../../../../../../plugin/shared/drive/cli.ts";
-import { churnRoundsSetting } from "./churn-brake.ts";
-import { roundObservation } from "./round-observation.ts";
-import { roundObservationOf, type StatusReport } from "./status-report.ts";
 
 /**
  * The blobs read, and whether the read failed as a whole: a failed batch is
@@ -116,61 +110,4 @@ export async function readRoundBlobs(
   const parsed = parseBlobEntries(head, asked, lines);
   if ("problem" in parsed) return reportUnusable(head, parsed.problem);
   return { blobs: Object.fromEntries(parsed.entries), failed: false };
-}
-
-/**
- * Record this round's finding anchors (and structural-churn facts when the
- * brake is on, the sweep reconciled, and the head was reviewed) into durable
- * state. Returns whether the write landed (`true` when none was owed).
- */
-export async function recordRoundPathsFor(params: {
-  pr: string;
-  noCount: boolean;
-  sweepReconciled: boolean;
-  report: StatusReport;
-  driveStateScript: string;
-  helperTimeoutSec: number;
-}): Promise<boolean> {
-  if (params.noCount) return true;
-  const paths = params.report.openThreadPaths;
-  if (paths === null) return true;
-  const setting = churnRoundsSetting();
-  const brakeOn = !setting.ok || setting.value > 0;
-  const withFacts =
-    brakeOn &&
-    params.sweepReconciled &&
-    params.report.reviewedSha === params.report.apiHead;
-  const read = withFacts
-    ? await readRoundBlobs(
-        params.report.apiHead,
-        normalizeRoundPaths(paths),
-        params.helperTimeoutSec,
-      )
-    : { blobs: {}, failed: false };
-  const r = await runDriveState(["record-paths", params.pr, "--stdin-json"], {
-    stderr: "inherit",
-    timeoutSec: params.helperTimeoutSec,
-    scriptPath: params.driveStateScript,
-    stdin: JSON.stringify({
-      paths,
-      blobs: read.blobs,
-      evidence: roundObservation(params.report),
-      roundEvidence: roundObservationOf(params.report),
-      ...(!withFacts || read.failed || params.report.roundSevere === null
-        ? {}
-        : { severe: params.report.roundSevere }),
-    }),
-  });
-  if (r.code !== 0) {
-    writeCliStderr(
-      `drive-status: could not record this round's finding anchors for #${params.pr} (record-paths exited ${r.code}) — structuralEscalationDue is reporting the previous round's durable state, not this one, and the structural-churn brake cannot judge this round\n`,
-    );
-  }
-  if (r.code === 0 && read.failed) {
-    writeCliStderr(
-      `drive-status: the structural-churn brake has no file contents for #${params.pr}'s round, so it cannot judge it\n`,
-    );
-    return false;
-  }
-  return r.code === 0;
 }

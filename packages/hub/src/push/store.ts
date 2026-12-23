@@ -564,6 +564,21 @@ export class PushStore implements Disposable {
     this.#db.transaction(() => this.#deleteOne(subscriptionId)).immediate();
   }
 
+  /** Deletes the subscription only while it still has `expectedVersion`. */
+  deleteIfVersion(subscriptionId: string, expectedVersion: number): void {
+    this.#db
+      .transaction(() => {
+        const current = this.#db
+          .query<{ version: number }, [string, string]>(
+            "SELECT version FROM push_subscription WHERE instance_id=? AND subscription_id=?",
+          )
+          .get(this.#instanceId, subscriptionId);
+        if (current && Number(current.version) === expectedVersion)
+          this.#deleteOne(subscriptionId);
+      })
+      .immediate();
+  }
+
   #deleteOne(subscriptionId: string): void {
     this.#db.run(
       "DELETE FROM push_subscription WHERE instance_id=? AND subscription_id=?",

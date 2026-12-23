@@ -24,6 +24,7 @@ const LEASED_COMMANDS: ReadonlySet<string> = new Set([
   "set-escalated",
   "park",
   "park-churn",
+  "clear-churn-evidence-lost",
   "park-budget",
   "park-verified-finding",
   "unpark",

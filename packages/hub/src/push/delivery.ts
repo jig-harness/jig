@@ -23,6 +23,7 @@ import { encryptWebPush, validatePushKeys } from "./crypto.ts";
 import {
   type DeltaScan,
   groupByKey,
+  drainWithin,
   InFlightTracker,
   type OpeningsReader,
   openingsReader,
@@ -98,8 +99,9 @@ export interface PushDeliveryHandle extends AsyncDisposable {
   cancelViewer(viewer: string): void;
   /** Aborts any in-flight unsent sends for one `subscriptionId` immediately. */
   cancelSubscription(subscriptionId: string): void;
-  /** Stops the worker and aborts in-flight outbound sends. */
-  stop(): Promise<void>;
+  /** Stops new sends and waits for dispatched sends to settle; after
+   * `budgetMs`, aborts them as after a deadline. */
+  stop(budgetMs?: number): Promise<void>;
 }
 
 type ViewerEligibility =
@@ -433,12 +435,12 @@ function settleOutcome(input: {
   switch (outcome.kind) {
     case "delivered":
     case "uncertain":
-      // At-most-once guarantee: if the POST was already written when a timeout
-      // occurred (`uncertain`), record receipts so we never duplicate notices.
+      // Suppress retries when a dispatched POST timed out and may have arrived.
       store.recordSuccess(sub.subscriptionId, sub.version, keys, nowMs);
       return;
     case "gone":
-      store.deleteById(sub.subscriptionId);
+      // A renewal during the send keeps the ID; only the version sent is gone.
+      store.deleteIfVersion(sub.subscriptionId, sub.version);
       return;
     case "aborted":
       return;
@@ -618,7 +620,7 @@ export function startPushDelivery(
     subs: readonly StoredPushSubscription[],
     events: readonly PushCandidateEvent[],
     nowMs: number,
-  ): Promise<StoredPendingPush[]> {
+  ): Promise<StoredPendingPush[] | undefined> {
     if (events.length === 0 || subs.length === 0) return [];
     const byRepo = groupByKey(events, (event) => event.repoId);
     const byViewer = groupByKey(subs, (sub) => sub.viewer);
@@ -627,7 +629,8 @@ export function startPushDelivery(
     for (const [viewerId, viewerSubs] of byViewer) {
       processed += 1;
       if (processed % YIELD_EVERY_ITEMS === 0) await yieldTurn();
-      if (stopping.signal.aborted) break;
+      // A partial batch must not advance the cursor past the viewers it skipped.
+      if (stopping.signal.aborted) return undefined;
       const viewer = activePushViewer(storage, viewerId, nowMs);
       if (!viewer) continue;
       const viewerEvents = visibleEventsForViewer(storage, viewer, byRepo);
@@ -721,6 +724,7 @@ export function startPushDelivery(
       stamped,
       nowMs,
     );
+    if (pendingEntries === undefined) return;
     store.commitPendingAndCursor(cursor, pendingEntries, nowMs);
   }
 
@@ -745,11 +749,7 @@ export function startPushDelivery(
       return false;
     }
 
-    const tracked = inFlight.track(
-      sub.viewer,
-      sub.subscriptionId,
-      stopping.signal,
-    );
+    const tracked = inFlight.track(sub.viewer, sub.subscriptionId);
     try {
       const outcome = await transport.send({
         endpoint: sub.endpoint,
@@ -757,6 +757,7 @@ export function startPushDelivery(
         authorization: built.authorization,
         topic: built.topic,
         signal: tracked.signal,
+        stopBeforeWrite: stopping.signal,
         authorizeBeforeWrite: async () => {
           if (tracked.signal.aborted || !(await storage.ready())) return false;
           const freshSub = store.findById(sub.subscriptionId);
@@ -781,7 +782,6 @@ export function startPushDelivery(
           );
         },
       });
-      if (stopping.signal.aborted) return false;
       settleOutcome({
         outcome,
         sub,
@@ -789,6 +789,7 @@ export function startPushDelivery(
         store,
         nowMs: clock.wallMs(),
       });
+      if (stopping.signal.aborted) return false;
       return outcome.kind === "delivered" || outcome.kind === "uncertain";
     } finally {
       tracked.release();
@@ -958,8 +959,8 @@ export function startPushDelivery(
   }, RETRY_SWEEP_MS);
   retryTimer.unref?.();
 
-  async function stop(): Promise<void> {
-    if (stopping.signal.aborted) return;
+  async function stop(budgetMs?: number): Promise<void> {
+    if (stopping.signal.aborted) return running;
     stopping.abort();
     unsubscribeDecision();
     if (timer !== undefined) {
@@ -970,7 +971,8 @@ export function startPushDelivery(
       clearInterval(retryTimer);
       retryTimer = undefined;
     }
-    await running;
+    if (running === undefined || budgetMs === undefined) return running;
+    await drainWithin(running, budgetMs, () => inFlight.abortAll());
   }
 
   return {
