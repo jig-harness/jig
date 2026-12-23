@@ -121,6 +121,7 @@ table leaves out.
 | `pull-settlement` | Pull that an attempt opened or an owner handed over, in its repository partition, with one revision for each change of its end | The pull | The `outcome` (`merged`, `closed` or `reopened`) and, for a merge, the `mergeSha` GitHub names. A merge is final | `OP-SRC-03` | The Hub, to offer the one follow-up of a merge, and Work and Merge reads |
 | `pull-takeover` | Pull that an attempt did not open and an owner handed over, in its repository partition, with one revision for each change of the issue behind it | The work ID of the issue behind it | Its `repo`, `branch` and `baseBranch`, the work ID of the `issue` behind it (its own number when there is none), and the `actor`, `configured-author` when nobody named it | The hub, through the operator's `take-over` command, or by itself for an author that the configuration lists | The hub, wherever it asks whether it looks after the pull: repair rounds, the follow-up, merges, and Work and Merge reads |
 | `owner-priorities` | The one individual setting, in the directory partition, with one revision for each change | The setting itself | The `revision` that the individual priorities record states, the `record` and the `weights` as JSON text, and the operating-system `actor`. A `record` of null says that the setting was removed. No version is removed | The hub, through the operator's `priorities` command | The hub, wherever it orders issues to offer |
+| `inbox-message` | One sender's message under one idempotency key, in the work partition, written once | The repository, in lower case | The `sender`'s principal, the `repoId`, the `workId` it concerns or null, the `kind` (`message` or `question`), the `dueAtMs` and the `device` (`phone` or `computer`), each null when not stated, and the `contentDigest` of its free text: the message, what an answer frees and where to answer. The text is sensitive evidence beside the log, under the message and its post time. Every ten minutes the Hub's upkeep purges the text of messages posted 14 days or more before, then removes their records; a failed purge leaves the record for the next pass. It never answers a parked decision, authorizes a write or changes what is eligible | `OP-EXT-12` | `OP-EXT-13`, the Inbox |
 | `coverage-gap` | Source target, or the whole scope of a scan, in its source partition | The target | The `status` (`open` or `closed`), the closed-list `reason` nobody could read it, `holdUntilAtMs` for the earliest retry when known, and the `watermark` the target had when the gap was written | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-08` | `OP-SRC-03`, `OP-SRC-04`, through the refresh queue |
 | `link` | Item, producer, source scope and fact family, in the item's partition | The item | One change to a producer's set of links: `producer`, `scope`, `factFamily`, `sourceRevision`, the whole set now `asserted` and the links `retracted` | `OP-SRC-03`, `OP-SRC-04`, `OP-SRC-05`, `OP-SRC-08` | The hub, for the history behind `item_edge` |
 | `linear-listing` | Team, in the tracker workspace partition | The team | The `backfill` position and the `changes` window. The Hub keeps the latest revision so a restart can resume both listings | `OP-SRC-04` | `OP-SRC-04` |
@@ -787,6 +788,30 @@ opens. Cancel old challenges and cursors. Quarantine at least six
 minutes, reconcile outstanding effects to settlement or explicit
 escalation with locks, then advance and verify external authority
 bindings before admitting work. Follow [the recovery sequence](../hub-protocol/ordering-and-recovery.md).
+
+### Push seed boundary and decision transitions
+
+The Hub database keeps the Push seed boundary (`push_seed_boundary`) and the
+baseline entries captured at that boundary (`push_seed_capture`) inside the
+boundary transaction. Later decisions wait for the capture to commit. A failure
+to begin that transaction, including a database lock held elsewhere, or a read,
+write, or commit failure during capture pauses the Hub writer until recovery.
+Startup captures a missing or expired baseline before it admits new decisions.
+A failed seal in the companion store leaves the committed capture for a restart
+to resume at the same serial. The Hub clears the capture once the companion
+store applies the seed. Returning to schema 7 requires that the capture has
+been cleared.
+
+The Hub installs the Push inspector when it opens recovered storage, so the
+first decision after startup uses it. Before appending a decision, the writer
+inspects its work at the decision's time. A failed inspection rolls back the
+decision before it can enter the recovery log. Each decision inspected for Push
+also updates a `decision-clock` row in `event_record` in its own partition, with
+the decision serial and time. Replay uses that time to reconstruct the keys
+even when the evidence has since expired. Older entries without a decision
+clock use the recovery time. The resulting transition keys remain derived
+state in the Hub database and its backups. Device endpoints, delivery receipts
+and VAPID keys stay outside the Hub database.
 
 ### A recovery log in a file
 

@@ -13,7 +13,8 @@ import { checked, diagnostic, primary, Refusal } from "./failure.ts";
 import { connectRecovery, connectRehearsal } from "./recovery.ts";
 import { verifyBindings } from "./restore-bindings.ts";
 import { unconfirmedOwners } from "./source-binding-commands.ts";
-import { configuredSubjects } from "./sources-config.ts";
+import { configuredSubjects, mergeRepositories } from "./sources-config.ts";
+import { pushTransitionKeysFor } from "../push/delivery.ts";
 
 // Only closed codes, scrubbed causes and names from the operator's own
 // configuration reach this log, so a command prints them as they are.
@@ -100,6 +101,9 @@ async function restore(config: Config) {
   if (!existsSync(storage.databasePath))
     throw new Refusal("unprovisioned-database");
   const clock = createSystemClock();
+  const pushTransitionKeys = config.vapidKey
+    ? pushTransitionKeysFor(mergeRepositories(sources))
+    : undefined;
   let refusedSources: readonly string[] = [];
   let kept: ReadonlySet<string> = new Set();
   await using restored = await connectRecovery(
@@ -109,6 +113,7 @@ async function restore(config: Config) {
     logger,
     "restore",
     {
+      ...(pushTransitionKeys ? { pushTransitionKeys } : {}),
       // The log can hold an owner's first binding that the backup lacks.
       onRehearsed(db) {
         if (sources) kept = keptAfter(sources, db);

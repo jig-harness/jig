@@ -148,3 +148,33 @@
   /* Mine and Everyone break only between words; the repository yields room. */
   .work-filter-scope > .work-filter-value { overflow-wrap: normal; }
 }
+
+/* The items of a figure of Last 24 hours, in place of the choices above. */
+.work-ended {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  min-height: 44px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent-panel);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.work-ended[hidden] {
+  display: none;
+}
+
+.work-ended button {
+  min-height: 36px;
+}
+
+@media (pointer: coarse) {
+  .work-ended button {
+    min-height: 44px;
+  }
+}

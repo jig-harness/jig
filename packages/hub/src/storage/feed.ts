@@ -29,7 +29,7 @@ import { expiredReviewPermissions } from "./pull-readiness.ts";
 import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
 import { repairWaitDeadlinesAfter } from "./round-waits.ts";
 import { parseStoredJson } from "./records.ts";
-import { readPosition } from "./recover.ts";
+import { readPosition } from "./recovery-position.ts";
 import { sourceIneligibleDeadlinesAfter } from "./repo-hold-labels.ts";
 import type { SourceItemView } from "./source-model.ts";
 import { controlInForce } from "./work.ts";

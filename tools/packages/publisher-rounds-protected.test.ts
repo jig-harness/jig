@@ -4,6 +4,7 @@
 import { expect, test } from "bun:test";
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
+import type { WorkPublicationApprovedEvent } from "../../packages/protocol/src/contract/entry.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   BRANCH,
@@ -148,6 +149,108 @@ test("a round changing a protected path waits and shows protected files without 
   expect(proposed?.idempotencyKey).toEndWith(":dashboard");
   expect(proposed?.idempotencyKey).not.toEndWith(":unasked");
 });
+
+test.each([
+  ["review", true],
+  ["checks", true],
+  ["conflict", true],
+  ["checks", false],
+] as const)(
+  "a %s round asks again after the base protects a changed file (dashboard %p)",
+  async (kind, dashboardApproval) => {
+    await using host = publisherScratch();
+    const makeRequest = () => {
+      if (kind === "conflict") {
+        host.remote.commit(POLICY, protecting(""));
+        host.remote.git("push", "--quiet", "origin", "main");
+        const { base, head, resolved, claim } = host.conflict();
+        const patch = resolved({
+          "README.md": "updated\n",
+          "NOTES.md": "new\n",
+        });
+        return {
+          baseSha: base,
+          headSha: head,
+          request: host.request(host.propose(patch), claim),
+        };
+      }
+      const pull = openPull(host, protecting(""));
+      return {
+        ...pull,
+        request: roundRequest(host, {
+          ...pull,
+          patch: patchFor(host, "README.md", "updated\n"),
+          reply: kind === "review",
+        }),
+      };
+    };
+    const { baseSha, headSha, request } = makeRequest();
+    host.effects.beforeHandOver = () => {
+      host.effects.beforeHandOver = undefined;
+      host.remote.git("switch", "--quiet", "main");
+      host.remote.commit(POLICY, protecting("README.md, NOTES.md"));
+      host.remote.git("push", "--quiet", "origin", "main");
+    };
+
+    let decision: WorkPublicationApprovedEvent | undefined;
+    host.onWait((_count, nowMs) => {
+      expect(host.remote.show("rev-parse", BRANCH)).toBe(headSha);
+      expect(host.effects.handOvers).toEqual([]);
+      const [initial, replacement] = host.reports;
+      expect(initial).not.toHaveProperty("approvalId");
+      if (replacement?.resultKind !== "proposal" || !replacement.approvalId)
+        throw new Error("Missing replacement approval");
+      const { approvalId, publicationPreview } = replacement;
+      if (!dashboardApproval) {
+        expect(publicationPreview).toBeUndefined();
+        expectSpawnExit(host.cli("approve", approvalId), 0);
+        return;
+      }
+      expect(publicationPreview).toMatchObject({
+        protectedFiles: ["README.md"],
+        round: {
+          prNumber: 41,
+          headSha,
+          baseSha,
+          patchDigest: replacement.patchDigest,
+        },
+      });
+      if (!publicationPreview) throw new Error("Missing replacement preview");
+      if (kind === "conflict")
+        expect(publicationPreview.round?.conflict).toMatchObject({
+          outside: [],
+          files: [{ path: "README.md" }],
+        });
+      decision = {
+        kind: "work.publication.approved",
+        v: 1,
+        id: "replacement-decision",
+        payload: {
+          workId: request.claim.workId,
+          attempt: request.claim.attempt,
+          approvalId,
+          digest: publicationPreview.digest,
+          expiresAtMs: nowMs + 60_000,
+        },
+      };
+    });
+
+    expect(
+      await host
+        .start({
+          settings: { dashboardApproval },
+          dashboardDecision: () => decision,
+        })
+        .publish(request),
+    ).toEqual(published);
+    expect(host.remote.show("show", `${BRANCH}:README.md`)).toBe("updated");
+    if (kind === "review") expect(host.forge.threadReplies).toHaveLength(1);
+    if (kind === "conflict")
+      expect(host.remote.show("show", "-s", "--format=%P", BRANCH)).toBe(
+        `${headSha} ${baseSha}`,
+      );
+  },
+);
 
 test("a conflict round with an unchanged symlink conflict path waits for approval", async () => {
   await using host = publisherScratch();

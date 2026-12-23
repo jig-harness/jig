@@ -25,7 +25,11 @@ import {
 } from "./charges.ts";
 import { readDeliveredUsage } from "./delivered.ts";
 import { purgeObject } from "./erased.ts";
-import { readHostMetrics } from "./host-metrics.ts";
+import {
+  type EndedOutcome,
+  readEndedWork,
+  readHostMetrics,
+} from "./host-metrics.ts";
 import { withdrawUnlinked } from "./lineage.ts";
 import { reconcileCycleTimes } from "./cycle-upkeep.ts";
 import { wrote } from "./model.ts";
@@ -191,6 +195,12 @@ function reading(read: Queries, clock: () => number) {
       readQuery(() => readFirstMerge(read, reader, clock())),
     hostMetrics24h: (reader: MeasurementReader, hostId: string) =>
       readQuery(() => readHostMetrics(read, reader, hostId, clock())),
+    /** The items whose attempts of one outcome ended on a host lately. */
+    endedWork24h: (
+      reader: MeasurementReader,
+      hostId: string,
+      outcome: EndedOutcome,
+    ) => readQuery(() => readEndedWork(read, reader, hostId, outcome, clock())),
     workRounds: (reader: MeasurementReader, workId: string) =>
       readQuery(() => readWorkRounds(read, reader, workId, clock())),
     rowRounds: (reader: MeasurementReader, workIds: readonly string[]) =>

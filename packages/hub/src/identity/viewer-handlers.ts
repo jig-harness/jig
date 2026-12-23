@@ -89,6 +89,12 @@ export function viewerHandlers(
       access.capabilities.includes("work.operate")
         ? { githubPickupLabel }
         : {}),
+      // Only a reader of the whole fleet's day may ask for its items.
+      ...(access.fleetScope === "all" &&
+      (access.capabilities.includes("health.read") ||
+        access.capabilities.includes("fleet.read"))
+        ? { workFilters: ["endedOn" as const] }
+        : {}),
     });
   };
 

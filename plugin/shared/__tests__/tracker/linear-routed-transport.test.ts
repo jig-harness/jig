@@ -15,6 +15,7 @@ import {
   memoryBudgetStore,
 } from "../../outbound/budget.ts";
 import { failureOf } from "../../outbound/failure.ts";
+import { holdUnanswered, stopHolding } from "../../outbound/hold.ts";
 import { type CallRecord, withLedgerWriter } from "../../outbound/ledger.ts";
 import { ok } from "../../outcome.ts";
 import {
@@ -235,6 +236,96 @@ describe("Linear calls with an application beside the personal key", () => {
       "Linear: team ENG is visible to the application; its reads go on the application token",
     ]);
     expect(JSON.stringify([records, notes])).not.toContain(SECRET);
+  });
+
+  it.each(["first", "second"] as const)(
+    "cancelling the %s read leaves one team probe for the other",
+    async (which) => {
+      const linear = fakeLinear();
+      const entered = Promise.withResolvers<AbortSignal | undefined>();
+      const reply = Promise.withResolvers<void>();
+      let probes = 0;
+      const { transport } = routed(linear, {
+        application: () => async (query, _, signal) => {
+          if (documentOperation(query) !== TEAM_VISIBLE_OPERATION)
+            return "application";
+          probes++;
+          entered.resolve(signal);
+          await reply.promise;
+          signal?.throwIfAborted();
+          return { teams: { nodes: [{ id: "team" }] } };
+        },
+      });
+      const caller = new AbortController();
+      const first = transport(
+        QUEUE,
+        {},
+        which === "first" ? caller.signal : undefined,
+      );
+      const sentSignal = await entered.promise;
+      const second = transport(
+        QUEUE,
+        {},
+        which === "second" ? caller.signal : undefined,
+      );
+      const [stopped, active] =
+        which === "first" ? [first, second] : [second, first];
+      caller.abort(new Error("reader stopped"));
+      try {
+        expect(sentSignal?.aborted).toBe(false);
+        await expect(stopped).rejects.toThrow("reader stopped");
+      } finally {
+        reply.resolve();
+        await Promise.allSettled([stopped, active]);
+      }
+      expect(await active).toBe("application");
+      expect(probes).toBe(1);
+      expect(linear.sent).toEqual([]);
+    },
+  );
+
+  it("can read with the personal key after the only team probe caller cancels", async () => {
+    const linear = fakeLinear();
+    const entered = Promise.withResolvers<void>();
+    const fetchImpl = (async (url, init) => {
+      if (
+        String(url) !== LINEAR_TOKEN_URL &&
+        String(init?.body).includes(TEAM_VISIBLE_OPERATION)
+      ) {
+        const signal = init?.signal;
+        if (!signal) throw new Error("the probe must have a signal");
+        entered.resolve();
+        return new Promise<never>((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          });
+        });
+      }
+      return linear.fetchImpl(url, init);
+    }) as typeof fetch;
+    const holds = join(scratch(), "holds.json");
+    // Make the visibility query the probe of the earlier GraphQL outage.
+    writeFileSync(
+      holds,
+      JSON.stringify({
+        linear: { at: "2026-12-09T12:00:00.000Z", reason: "Earlier outage" },
+      }),
+    );
+    holdUnanswered(holds);
+    try {
+      const { transport } = routed({ ...linear, fetchImpl });
+      const caller = new AbortController();
+      const probing = transport(QUEUE, {}, caller.signal);
+      await entered.promise;
+      caller.abort(new Error("reader stopped"));
+      await expect(probing).rejects.toThrow("reader stopped");
+      expect(await transport(VIEWER, {})).toEqual({ ok: "TrackerViewer" });
+      expect(linear.sent).toEqual([
+        { auth: PERSONAL, operation: "TrackerViewer" },
+      ]);
+    } finally {
+      stopHolding();
+    }
   });
 
   it("obtains a refused token again once and resends the read, with no person's step", async () => {

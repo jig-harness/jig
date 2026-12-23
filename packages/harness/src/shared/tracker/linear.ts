@@ -726,18 +726,8 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       return parseIssue(issue);
     },
 
-    async archiveStatus(key, signal) {
-      const issue = await issueRead.issueOrNull(
-        transport,
-        issueRead.ARCHIVE_STATUS_QUERY,
-        key,
-        signal,
-      );
-      if (issue === null) return null;
-      return {
-        archivedAt: optTimestamp(issue.archivedAt, `issue ${key}.archivedAt`),
-      };
-    },
+    archiveStatus: (key, signal) =>
+      issueRead.archiveStatus(transport, key, signal),
 
     async listComments(key, signal) {
       const nodes = await pageAll(
