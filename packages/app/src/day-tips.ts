@@ -79,7 +79,7 @@ export class DayTips {
     });
     area.addEventListener("pointermove", (event) => {
       if (event.pointerType === "touch") return;
-      const figure = this.#aimed(event.clientX, event.clientY, AIM_PX);
+      const figure = this.#point(event, AIM_PX);
       if (figure)
         this.#show(figure, this.#pinned && figure.dataset.tip === this.#open);
       else if (!this.#pinned) this.close();
@@ -134,8 +134,15 @@ export class DayTips {
     return this.#figures().find(({ dataset }) => dataset.tip === key);
   }
 
-  #aimed(x: number, y: number, aim: number): HTMLElement | undefined {
-    return aimed(this.#figures(), x, y, aim);
+  #point(event: MouseEvent, aim: number): HTMLElement | undefined {
+    const target = (event.target as Element).closest<HTMLElement>(FIGURE);
+    if (!target)
+      return aimed(this.#figures(), event.clientX, event.clientY, aim);
+    // A neighbouring figure must not take a press from text or another bar.
+    const track = target.closest(".act-seg[data-tip]")?.parentElement;
+    if (!track) return target;
+    const parts = [...track.querySelectorAll<HTMLElement>(FIGURE)];
+    return aimed(parts, event.clientX, event.clientY, aim) ?? target;
   }
 
   #click(event: MouseEvent): void {
@@ -150,11 +157,7 @@ export class DayTips {
     const pressed = event.detail === 0;
     const figure = pressed
       ? target.closest<HTMLElement>(FIGURE)
-      : this.#aimed(
-          event.clientX,
-          event.clientY,
-          this.#touch ? TOUCH_AIM_PX : AIM_PX,
-        );
+      : this.#point(event, this.#touch ? TOUCH_AIM_PX : AIM_PX);
     if (!figure) {
       this.close();
       return;

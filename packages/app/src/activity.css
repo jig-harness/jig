@@ -20,6 +20,8 @@
 /* Each figure is a button that says what it is; it looks like its text. */
 .act-tip { margin: 0; padding: 0; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; line-height: inherit; text-align: start; cursor: help; }
 .act-tip:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.act-single { grid-column: 2 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; min-height: 1em; }
+.act-single .act-count { color: inherit; font: inherit; font-weight: 700; }
 .act-track { display: flex; height: 11px; border-radius: 3px; background: var(--raised); }
 .act-track .act-seg { flex: none; height: 100%; min-width: 2px; border-radius: 0; border-inline-end: 1px solid var(--panel); }
 .act-track .act-seg:first-child { border-start-start-radius: 3px; border-end-start-radius: 3px; }

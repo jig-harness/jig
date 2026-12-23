@@ -672,7 +672,9 @@ test("each machine shows attempts and slot use, and timestamps missing figures",
     expect(
       view.root.querySelector(".act-row time")?.getAttribute("datetime"),
     ).toBe(new Date(NOW - 24 * 60 * minute).toISOString());
-    const parts = [...view.root.querySelectorAll(".act-seg")];
+    const parts = [
+      ...view.root.querySelectorAll(".act-seg[data-tip], .act-single"),
+    ];
     expect(parts.map((part) => part.getAttribute("aria-label"))).toEqual([
       "Completed: 6 attempts on Cedar ended with a result in the last 24 hours.",
       "Failed: 3 attempts on Cedar ended with an error in the last 24 hours.",
@@ -726,6 +728,38 @@ const figures = (view: Activity) => [
 const popover = (view: Activity) =>
   view.root.querySelector<HTMLElement>(".act-pop");
 
+test("the empty attempts bar explains a measured zero", () => {
+  const { view } = open(
+    stateOf(
+      [],
+      [
+        {
+          ...shared,
+          displayName: "Cedar",
+          metrics24h: {
+            ...metrics,
+            completedAttempts: 0,
+            failedAttempts: 0,
+            abortedAttempts: 0,
+            slotUtilizationPct: 0,
+          },
+        },
+      ],
+    ),
+  );
+  try {
+    const empty = view.root.querySelector(".act-measure button[data-tip]");
+    expect(empty?.tagName).toBe("BUTTON");
+    expect(empty?.getAttribute("aria-label")).toBe(
+      "Attempts: 0 attempts ended on Cedar in the last 24 hours.",
+    );
+    expect(empty?.querySelector(".act-seg")).toBeNull();
+    expect(empty?.querySelector(".act-count")?.textContent).toBe("0");
+  } finally {
+    view.dispose();
+  }
+});
+
 test("every figure of the last day says what it is, in one place, and the legend is gone", () => {
   const { view } = open(stateOf([], hosts));
   document.body.append(view.root);
@@ -758,10 +792,6 @@ test("every figure of the last day says what it is, in one place, and the legend
         "Of the 10 attempts that ended on Cedar in the last 24 hours, 6 completed, 3 failed, 1 aborted, in the order of the bar.",
       ],
       [
-        "",
-        "Slot use: on average 76% of Cedar's slots ran an attempt in the last 24 hours.",
-      ],
-      [
         "76%",
         "Slot use: on average 76% of Cedar's slots ran an attempt in the last 24 hours.",
       ],
@@ -773,6 +803,7 @@ test("every figure of the last day says what it is, in one place, and the legend
         ),
       ],
     ]);
+    expect(popover(view)?.getAttribute("aria-hidden")).toBe("true");
     // Each is a control a finger, a key or a pointer can reach.
     expect(figures(view).every((figure) => figure.tagName === "BUTTON")).toBe(
       true,

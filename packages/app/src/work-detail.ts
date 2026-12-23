@@ -349,9 +349,9 @@ export class WorkDetail {
     this.#body.tabIndex = -1;
     this.root.append(
       this.#body,
+      this.#publication.root,
       this.#rounds.root,
       this.#later,
-      this.#publication.root,
       actions.root,
       this.#merge.dialog,
     );

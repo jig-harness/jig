@@ -104,6 +104,20 @@ function segment(figure: DayFigure, kind: string, share: number) {
   return part;
 }
 
+/** A bar with a single value and its printed number share one control. */
+function singleMeasure(figure: DayFigure, slotUse = 0) {
+  const fill = h("span", "act-seg");
+  fill.dataset.kind = "utilization";
+  fill.style.width = `${slotUse}%`;
+  return said(
+    "button",
+    "act-single",
+    { ...figure, text: "" },
+    h("span", "act-track", slotUse > 0 && fill),
+    h("span", "act-count", figure.text),
+  );
+}
+
 const activityTime = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "short",
@@ -133,6 +147,19 @@ function hostRow(
     );
   }
   const ended = attemptsOf(metrics);
+  const total = totalFigure(host, metrics);
+  const parts = outcomes.flatMap((outcome, index) => {
+    const count = ended[index] ?? 0;
+    return count
+      ? [
+          segment(
+            outcomeFigure(host, outcome, count),
+            outcome.toLowerCase(),
+            (count * 100) / peak,
+          ),
+        ]
+      : [];
+  });
   const slotUse = metrics.slotUtilizationPct;
   const slots = slotFigure(host, slotUse);
   return h(
@@ -143,21 +170,9 @@ function hostRow(
       "div",
       "act-measure",
       h("span", "", "Attempts"),
-      bar(
-        outcomes.flatMap((outcome, index) => {
-          const count = ended[index] ?? 0;
-          return count
-            ? [
-                segment(
-                  outcomeFigure(host, outcome, count),
-                  outcome.toLowerCase(),
-                  (count * 100) / peak,
-                ),
-              ]
-            : [];
-        }),
-      ),
-      said("button", "act-count", totalFigure(host, metrics)),
+      ...(parts.length
+        ? [bar(parts), said("button", "act-count", total)]
+        : [singleMeasure(total)]),
       said("button", "act-breakdown", breakdownFigure(host, metrics)),
     ),
     slotUse === null
@@ -166,8 +181,7 @@ function hostRow(
           "div",
           "act-measure",
           h("span", "", "Slot use"),
-          bar([segment(slots, "utilization", slotUse)]),
-          said("button", "act-count", { ...slots, key: `${slots.key}:pct` }),
+          singleMeasure(slots, slotUse),
         ),
   );
 }
