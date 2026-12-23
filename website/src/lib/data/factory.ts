@@ -216,7 +216,7 @@ export const EVERY_STAGE: Actor[] = [
 export const HUB_STARTS: Readonly<Record<string, string>> = {
   "A pickup": "b1",
   "A review round": "b4",
-  "A repair round": "b5",
+  "A conflict round": "b5",
   "The follow-up": "b7",
 };
 
@@ -450,10 +450,33 @@ function listAfter(text: string, verb: RegExp): string[] {
     .filter(Boolean);
 }
 
+/** FACTORY.md's section on the hub lost a part its page and figures draw. */
+class HubShapeError extends Error {}
+
+/** Refuses a section that would draw an empty figure or lose a start. */
+function checkedUnattended(u: Unattended): Unattended {
+  const lists = {
+    "opening paragraphs": u.lead,
+    'list of what the hub reads, after "reads" in "What it starts"': u.reads,
+    'items of "What it starts"': u.starts,
+    'list after "settle:" in "What reaches a person"': u.tells,
+    'items of "What it never does"': u.never,
+  };
+  for (const [what, list] of Object.entries(lists))
+    if (list.length === 0)
+      throw new HubShapeError(`FACTORY.md: "With a hub" has no ${what}`);
+  const lost = u.starts.find((s) => !s.station);
+  if (lost)
+    throw new HubShapeError(
+      `FACTORY.md: "What it starts" lists "${lost.lead}", which HUB_STARTS maps to no station`,
+    );
+  return u;
+}
+
 function unattendedParts(body: string): Unattended {
   const [own, ...subs] = sections(body, 3);
   const starting = section(subs, "What it starts");
-  return {
+  return checkedUnattended({
     lead: paragraphs(own?.body ?? ""),
     parts: subs.map((p) => ({
       id: partId(p.title),
@@ -474,7 +497,7 @@ function unattendedParts(body: string): Unattended {
       lead: leadOf(i.text),
       body: i.body,
     })),
-  };
+  });
 }
 
 function designStation(item: {

@@ -2,6 +2,7 @@
 import CrossSection from "../../components/CrossSection.astro";
 import Boundary from "../../components/factory/Boundary.astro";
 import Stations from "../../components/factory/Stations.astro";
+import HubStatus from "../../components/HubStatus.astro";
 import Plate from "../../components/Plate.astro";
 import Relay from "../../layouts/Relay.astro";
 import { factory } from "../../lib/data/index.ts";
@@ -36,6 +37,7 @@ const pages = (NAV.find((n) => n.href === "/factory/")?.pages ?? []).slice(1);
       <span class="intro-plate"><Plate name="hall" tone={0.72} /></span>
     </div>
     <CrossSection variant="full" />
+    <div class="status"><HubStatus /></div>
     <section class="factory-pages" aria-labelledby="fp-head">
       <h2 id="fp-head" class="label">The factory, page by page</h2>
       <ol>
@@ -76,6 +78,9 @@ const pages = (NAV.find((n) => n.href === "/factory/")?.pages ?? []).slice(1);
 
 <style>
   /* The overview's list of the factory's pages, after figure 1. */
+  .status {
+    margin-top: 18px;
+  }
   .factory-pages {
     margin: 28px 0 0;
   }

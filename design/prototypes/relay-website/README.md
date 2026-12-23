@@ -69,7 +69,7 @@ when that reader needs the exact field.
 | Surface | Handoff and authority |
 |---|---|
 | Opening and actions | [Home copy](index.html) and [step copy](home.js) are proposals. Verify against [the delivery contract](../../website.md#the-message-the-delivery-line) before changing any visitor document. |
-| Station map and timing | Derive stations, actors, handoffs and dispatcher connections from [FACTORY.md](../../../FACTORY.md) with the [existing parser](../../../website/src/lib/data/factory.ts). Keep the teaching examples apart from any record of a real run. |
+| Station map and timing | Derive stations, actors, handoffs and what a hub starts from [FACTORY.md](../../../FACTORY.md) with the [existing parser](../../../website/src/lib/data/factory.ts). Keep the teaching examples apart from any record of a real run. |
 | Decisions and recovery | Check the [drive](../../../plugin/skills/drive-pr/README.md) guide. A missing report cannot authorize a recovery. |
 | Configuration, routes and search | The route inventory uses Jig v0.426.0, commit `fdd6efb57dde3bd0f1f755975e23731c45428e95`. Regenerate from the target revision's [route mappings](../../../website/src/lib/routes.ts), catalogs and [configuration](../../../plugin/CONFIGURATION.md). |
 | Configuration guide and builder | The example field and builder use Jig v0.427.0, commit `760af669d64643a486cc4315aa521cc6b83f3087`. [Regenerate the snapshot](builder/README.md#regenerate-the-snapshot) and review the extra file rules and examples before changing the target. |

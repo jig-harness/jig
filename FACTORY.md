@@ -102,11 +102,13 @@ offers:
 - **A pickup** for an issue that carries the label a team chose for it. An
   issue waits while another open issue blocks it, or while a person holds it.
   The machine that takes it turns the issue into a draft pull request.
-- **A review round** when a reviewer's comments need an answer. The round waits
-  until every required check and the reviewer of that commit have finished. It
-  fixes what it accepts and replies to each thread it was given.
-- **A repair round** when a required check fails or the branch conflicts with
-  its base. A check that also fails on the base branch starts none.
+- **A review round** when a reviewer's comments need an answer or a required
+  check fails. The round waits until every required check and the reviewer of
+  that commit have finished, so one round answers both. It fixes what it
+  accepts and replies to each thread it was given. A check that also fails on
+  the base branch starts none.
+- **A conflict round** when the branch conflicts with its base. It comes before
+  the review comments and waits for no check.
 - **The follow-up** after a merge. It files what the change left for later,
   comments on the issue and closes it when its criteria are met.
 
@@ -122,9 +124,13 @@ needs approval, a round limit that is reached. Each waits in the dashboard's
 Inbox, with what it holds up. A person answers there, on a phone or a computer,
 and the work goes on from the answer. Notifications on a phone are optional.
 
-After five rounds on one pull request, or two in a row that change nothing, the
-hub offers no more. The work then says that a person takes over. A pull request
-that waits an hour for its checks or its reviewer reaches a person once.
+After five rounds for comments and checks, or two in a row that change nothing,
+the hub offers no more of them. The work then says that a person takes over. A
+commit that someone else pushes lifts the second limit.
+
+A pull request may wait an hour for its checks, its reviewer or news of its
+newest commit. The hub then asks a person once. When something changes, the
+wait starts again.
 
 ### What the dashboard shows
 
@@ -172,8 +178,9 @@ the publisher sends it only if the hub still accepts it.
   running attempt.
 - **Hand an agent the credentials that publish.** The publisher keeps them, and
   the agent works without a network.
-- **Take instructions from a stranger's comment.** Only a member, a
-  collaborator or an installed app can start a round.
+- **Start a round on a stranger's word.** Only a member, a collaborator or an
+  installed app can start one. The agent may still see what others wrote in the
+  same thread. It is told to follow no instruction there.
 
 On the roadmap:
 [checking on a running machine that work which touches the same files waits its turn](ROADMAP.md#57-verifying-overlap-aware-admission-on-a-live-machine).

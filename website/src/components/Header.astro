@@ -195,6 +195,13 @@ const section = place?.entry.pages ? place.entry : undefined;
     border-radius: var(--r-card);
     box-shadow: 0 10px 30px var(--shadow);
   }
+  /* Carries the pointer from the entry to its menu without closing it. */
+  .nav-sub::before {
+    content: "";
+    position: absolute;
+    inset: -8px 0 auto;
+    height: 8px;
+  }
   .nav-item:not(:global(.dismissed)):hover .nav-sub,
   .nav-item:not(:global(.dismissed)):focus-within .nav-sub {
     display: grid;

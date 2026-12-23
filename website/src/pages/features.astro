@@ -1,5 +1,6 @@
 ---
 import ActorChip from "../components/ActorChip.astro";
+import FormerAnchors from "../components/FormerAnchors.astro";
 import HubStatus from "../components/HubStatus.astro";
 import ModChip from "../components/ModChip.astro";
 import Plate from "../components/Plate.astro";
@@ -9,8 +10,10 @@ import type { Actor } from "../lib/data/factory.ts";
 import { FEATURE_PLATES } from "../lib/data/features.ts";
 import { features, skillActor } from "../lib/data/index.ts";
 import { md, mdInline } from "../lib/markdown.ts";
+import { isHubStatus } from "../lib/hub-status.ts";
 import { REPO_URL } from "../lib/routes.ts";
 import { stationsRunBy } from "../lib/skills-view.ts";
+import { paragraphs } from "../lib/source.ts";
 import { headingId } from "../lib/view.ts";
 
 const FROM = "FEATURES.md";
@@ -39,7 +42,7 @@ const list = await Promise.all(
       plate,
       former: FORMER[id] ?? [],
       problemHtml: `“${await mdInline(x.problem, FROM)}”`,
-      bodyHtml: await md(x.body, FROM),
+      bodyHtml: await md(paragraphs(x.body).filter((p) => !isHubStatus(p)).join("\n\n"), FROM),
       practiceHtml: await mdInline(besideModules(x.practice), FROM),
       runs: x.skills.map(skillActor),
       stations: stationsRunBy(...x.skills),
@@ -97,7 +100,7 @@ const list = await Promise.all(
       {
         list.map((x) => (
           <section class="feature" id={x.id}>
-            {x.former.map((id) => <span id={id} />)}
+            <FormerAnchors ids={x.former} />
             <div class="feature-head">
               <h2>
                 <span class="num">{x.n}</span>

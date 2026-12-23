@@ -1,6 +1,6 @@
 # The jig's model
 
-The home page's jig is a self-centering doweling jig: two jaws on guide
+The jig is a self-centering doweling jig: two jaws on guide
 rods close on a board when the T-handle turns, drill bushings drop into
 the guide block on top, and a bit descends through the centre bushing. It
 holds the work and guides the tool, which is the sentence the hero makes.
@@ -32,18 +32,17 @@ bunx @gltf-transform/cli optimize website/models/doweling-jig/doweling-jig.glb w
 ```
 
 The second step compresses the mesh (the threaded screw is most of it)
-from about a megabyte to a quarter of that; the page decodes it with
-three.js's meshopt decoder. The page draws the model itself
-(`src/scripts/jig-model.ts`): the GLB's materials are not used, only its
-parts (`Board`, `JawNear`, `JawFar`, `RodLeft`, `RodRight`, `Screw`,
-`Handle`, `Block`, `BushingCentre`, `BushingLeft`, `BushingRight`, `Bit`)
-and its `close` clip, which the page scrubs by scroll.
+from about a megabyte to a quarter of that, in meshopt's format. No page draws
+the model; its file and the still made from it (`public/plates/jig-still.webp`)
+keep their addresses. The file holds the parts (`Board`, `JawNear`, `JawFar`,
+`RodLeft`, `RodRight`, `Screw`, `Handle`, `Block`, `BushingCentre`,
+`BushingLeft`, `BushingRight`, `Bit`) and a `close` clip that shuts the jaws.
 
 Every part but the screw also carries a [UV map](../../../GLOSSARY.md)
 (`TEXCOORD_0`): its surface unfolded flat, so every point on it has two
 coordinates, U and V, measured on the unfolded surface. `uv_map.py`
 unwraps it at one unit of those coordinates per 100 mm of surface, with U
-running along the board's length and around the cylinders, so the page can
+running along the board's length and around the cylinders, so a renderer can
 draw engraved grain and hatching from it without image textures. `uv_skip` in `parameters.json`
 names the parts left without one: the screw's thread draws itself through
 its edges, and its UVs would be most of the exported file.

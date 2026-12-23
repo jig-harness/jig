@@ -4,13 +4,14 @@ import HubStatus from "../../components/HubStatus.astro";
 import Plate from "../../components/Plate.astro";
 import Relay from "../../layouts/Relay.astro";
 import { factory } from "../../lib/data/index.ts";
+import { isHubStatus } from "../../lib/hub-status.ts";
 import { FACTORY_PAGE_NOTES } from "../../lib/llms.ts";
 import { mdInline } from "../../lib/markdown.ts";
 import "../../styles/factory.css";
 
 // The document's sentence on how far the hub is gives way to HubStatus, which
 // names the version.
-const own = factory().unattended.lead.filter((p) => !p.startsWith("The hub runs Jig's own development"));
+const own = factory().unattended.lead.filter((p) => !isHubStatus(p));
 const lead = await Promise.all(own.map((p) => mdInline(p, "FACTORY.md")));
 const note = FACTORY_PAGE_NOTES["/factory/unattended/"] ?? "";
 ---

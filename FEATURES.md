@@ -120,9 +120,11 @@ machine or on a team's server
 ([what it starts, and what it never does](FACTORY.md#with-a-hub)).
 
 The hub runs Jig's own development and has no public release. The
-[version you can install](CHANGELOG.md) runs Jig in your session: `do-item`
-picks up an item, `drive-pr` drives its pull request, and `followup` settles
-what the merge owes. A person starts each one, or a scheduler of their own does.
+[version you can install](CHANGELOG.md) runs Jig in your session.
+
+In your session, `do-item` picks up an item, `drive-pr` drives its pull
+request, and `followup` settles what the merge owes. A person starts each one,
+or a scheduler of their own does.
 
 - **Skills:** [`do-item`](plugin/skills/do-item/SKILL.md),
   [`drive-pr`](plugin/skills/drive-pr/README.md),

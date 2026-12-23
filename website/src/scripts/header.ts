@@ -64,21 +64,24 @@ document.addEventListener("click", (event) => {
 // reader is on.
 {
   const row = document.querySelector<HTMLElement>(".section-row");
-  const here = row?.querySelector<HTMLElement>("a[aria-current='page']");
+  const here = row?.querySelector<HTMLElement>("a[aria-current]");
   if (row && here && here.offsetLeft + here.offsetWidth > row.clientWidth)
     row.scrollLeft = here.offsetLeft - (row.clientWidth - here.offsetWidth) / 2;
 }
 
 // ---------- a header sub-menu closes on Escape ----------
-// Escape closes the open menu and puts focus on its entry. Hover and focus
+// Escape closes the open menu, wherever focus is; from inside the menu it puts
+// focus on its entry. Hover and focus
 // each open the menu, so it stays closed until both the pointer and focus
 // have left the entry, and opens again the next time either comes back.
 for (const item of document.querySelectorAll<HTMLElement>(".nav-item")) {
   const reopen = () => item.classList.remove("dismissed");
-  item.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || item.classList.contains("dismissed")) return;
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !item.matches(":hover, :focus-within"))
+      return;
+    const focused = item.matches(":focus-within");
     item.classList.add("dismissed");
-    item.querySelector<HTMLElement>(".has-sub")?.focus();
+    if (focused) item.querySelector<HTMLElement>(".has-sub")?.focus();
   });
   item.addEventListener("mouseleave", () => {
     if (!item.contains(document.activeElement)) reopen();
@@ -109,13 +112,16 @@ for (const menu of document.querySelectorAll<HTMLDetailsElement>(
 }
 
 // ---------- search ----------
+/** How long the index may take before search says it did not load. */
+const LOAD_MS = 10_000;
 let index: Promise<SearchEntry[] | undefined> | undefined;
 /** The index, or undefined when it did not arrive; the next try asks again. */
 function loadIndex(): Promise<SearchEntry[] | undefined> {
-  index ??= fetch("/search.json")
+  index ??= fetch("/search.json", { signal: AbortSignal.timeout(LOAD_MS) })
     .then((r) => (r.ok ? r.json() : undefined))
     .catch(() => undefined)
-    .then((entries: SearchEntry[] | undefined) => {
+    .then((body: unknown) => {
+      const entries = Array.isArray(body) ? (body as SearchEntry[]) : undefined;
       if (!entries) index = undefined;
       return entries;
     });
