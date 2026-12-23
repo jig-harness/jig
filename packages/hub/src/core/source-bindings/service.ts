@@ -32,11 +32,16 @@ import {
   type PublicationInput,
   publicationProblem,
 } from "./publication.ts";
-import { coverageProblem, type RegistryLocation } from "./registry-location.ts";
 import { type Refusal, refuse, settle } from "./refusals.ts";
+import { coverageProblem, type RegistryLocation } from "./registry-location.ts";
 import type { CheckpointPublicKey } from "./signing.ts";
-import { idProblem, type SourceSubject, subjectProblem } from "./subjects.ts";
-import { type Registry, readSubject } from "./verify.ts";
+import {
+  idProblem,
+  type SourceSubject,
+  subjectProblem,
+  type TrackerSubject,
+} from "./subjects.ts";
+import { type Registry, readSubjectState, requireBinding } from "./verify.ts";
 
 export interface SourceBindings {
   /** Whether this registry holds `subject`, from its location alone (no read). */
@@ -46,26 +51,37 @@ export interface SourceBindings {
     subject: SourceSubject,
     signal?: AbortSignal,
   ): Promise<VerifiedBinding | Refusal>;
+  /** Inspect a tracker before enrollment. Null means no record and confers no authority. */
+  inspectTrackerEnrollment(
+    subject: TrackerSubject,
+  ): Promise<VerifiedBinding | null | Refusal>;
   /** Each version of the subject's record, oldest first, back to the latest
    * checkpoint or to the first one. */
   history(subject: SourceSubject): Promise<readonly ModeRecord[] | Refusal>;
   /** Carry over the versions the registry lacks, all of them or none. */
   extend(
     histories: readonly SourceHistory[],
+    signal?: AbortSignal,
   ): Promise<{ readonly added: number } | Refusal>;
   activate(
     subject: SourceSubject,
     input: ActivationInput,
+    signal?: AbortSignal,
   ): Promise<VerifiedBinding | Refusal>;
   transfer(
     subject: SourceSubject,
     input: TransferInput,
+    signal?: AbortSignal,
   ): Promise<VerifiedBinding | Refusal>;
   remove(
     subject: SourceSubject,
     input: RemovalInput,
+    signal?: AbortSignal,
   ): Promise<VerifiedBinding | Refusal>;
-  checkpoint(input: CheckpointInput): Promise<VerifiedCheckpoint | Refusal>;
+  checkpoint(
+    input: CheckpointInput,
+    signal?: AbortSignal,
+  ): Promise<VerifiedCheckpoint | Refusal>;
   checkPublication(
     input: PublicationInput,
   ): Promise<PublicationAllowed | Refusal>;
@@ -110,19 +126,21 @@ function activate(
   registry: Registry,
   subject: SourceSubject,
   input: ActivationInput,
+  signal?: AbortSignal,
 ) {
   requireNoUnresolvedSends(input.unresolvedSends);
   requireId("the instance", input.instanceId);
   if (input.authorityGeneration !== undefined)
     requireCount("the requested generation", input.authorityGeneration);
   requireTrackerBinding(subject, input.trackerBinding);
-  return applyChange(registry, subject, activation(input));
+  return applyChange(registry, subject, activation(input), signal);
 }
 
 function moveBinding(
   registry: Registry,
   subject: SourceSubject,
   input: TransferInput,
+  signal?: AbortSignal,
 ) {
   requireNoUnresolvedSends(input.unresolvedSends);
   if (input.drained !== true)
@@ -133,13 +151,14 @@ function moveBinding(
   requireId("the new instance", input.toInstanceId);
   requireCount("the expected generation", input.expectedGeneration);
   requireTrackerBinding(subject, input.trackerBinding);
-  return applyChange(registry, subject, transfer(input));
+  return applyChange(registry, subject, transfer(input), signal);
 }
 
 function removeBinding(
   registry: Registry,
   subject: SourceSubject,
   input: RemovalInput,
+  signal?: AbortSignal,
 ) {
   requireNoUnresolvedSends(input.unresolvedSends);
   const drained = input.drainedRemoval;
@@ -155,6 +174,7 @@ function removeBinding(
     registry,
     subject,
     removal({ ...input, drainedRemoval: drained }),
+    signal,
   );
 }
 
@@ -166,7 +186,7 @@ async function checkPublication(
   if (problem !== null) refuse(`invalid-publication: ${problem}`);
   const bindings: VerifiedBinding[] = [];
   for (const subject of affectedSubjects(input.target))
-    bindings.push((await readSubject(registry, subject)).binding);
+    bindings.push(requireBinding(await readSubjectState(registry, subject)));
   return decidePublication(input, bindings, registry.nowMs());
 }
 
@@ -209,20 +229,23 @@ export function createSourceBindings(options: {
       subjectProblem(subject) === null &&
       coverageProblem(registry.location, subject) === null,
     verify: (subject, signal) =>
-      settle(
-        async () => (await readSubject(registry, subject, signal)).binding,
+      settle(async () =>
+        requireBinding(await readSubjectState(registry, subject, signal)),
       ),
+    inspectTrackerEnrollment: (subject) =>
+      settle(async () => (await readSubjectState(registry, subject)).binding),
     history: (subject) =>
-      settle(async () => (await readSubject(registry, subject)).versions),
-    extend: (histories) =>
-      settle(async () => extendRegistry(registry, histories)),
-    activate: (subject, input) =>
-      settle(async () => activate(registry, subject, input)),
-    transfer: (subject, input) =>
-      settle(async () => moveBinding(registry, subject, input)),
-    remove: (subject, input) =>
-      settle(async () => removeBinding(registry, subject, input)),
-    checkpoint: (input) => settle(async () => applyCheckpoint(registry, input)),
+      settle(async () => (await readSubjectState(registry, subject)).versions),
+    extend: (histories, signal) =>
+      settle(async () => extendRegistry(registry, histories, signal)),
+    activate: (subject, input, signal) =>
+      settle(async () => activate(registry, subject, input, signal)),
+    transfer: (subject, input, signal) =>
+      settle(async () => moveBinding(registry, subject, input, signal)),
+    remove: (subject, input, signal) =>
+      settle(async () => removeBinding(registry, subject, input, signal)),
+    checkpoint: (input, signal) =>
+      settle(async () => applyCheckpoint(registry, input, signal)),
     checkPublication: (input) =>
       settle(async () => checkPublication(registry, input)),
   };

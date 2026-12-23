@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "postinstall": "bun ../scripts/protect-installed-dependencies.ts",
     "dev": "bun --bun astro dev",
     "build": "bun --bun astro build && bun scripts/markdown-twins.ts && bun scripts/check-links.ts",
     "check": "bun --bun astro check",

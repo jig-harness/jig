@@ -92,6 +92,7 @@ function comment(
     login: "maintainer",
     association: "MEMBER",
     authorRepositoryWriter: true,
+    createdAt: "2026-10-01T11:00:00Z",
     updatedAt: "2026-10-01T11:00:00Z",
     ...over,
   };
@@ -568,6 +569,30 @@ describe("takeover claims", () => {
     expect(parseClaim(claimBody("clone-b", 4))?.clone).toBe("clone-b");
   });
 
+  it("reads an app bot's takeover claim for another credential instead of failing the snapshot", () => {
+    const snap = snapshotFrom(
+      [
+        comment(150, claimBody("clone-b", 4), {
+          login: "drive-app[bot]",
+          association: "NONE",
+          authorRepositoryWriter: null,
+        }),
+      ],
+      "drive-bot",
+    );
+    expect(snap.unreadable).toEqual([]);
+    expect(snap.claims.map((c) => c.id)).toEqual([150]);
+  });
+
+  it("does not weigh a claim whose forge creation time cannot be read", () => {
+    const snap = snapshotFrom(
+      [comment(150, claimBody("clone-b", 4), { createdAt: "" })],
+      null,
+    );
+    expect(snap.claims).toEqual([]);
+    expect(snap.unreadableClaims.map((c) => c.id)).toEqual([150]);
+  });
+
   it("counts only the earliest claim on a generation", () => {
     const snap = snapshotFrom(
       [
@@ -605,16 +630,22 @@ describe("takeover claims", () => {
     expect(newerClaim(later, 200, "clone-c", own)).toBeNull();
   });
 
-  it("lets a claim posted past the lease window replace an abandoned winner", () => {
+  it("lets a claim posted past the lease window replace an abandoned winner, ignoring author-controlled at", () => {
     const at = (iso: string): string =>
       renderClaim({ actor: ACTOR_A, clone: "clone-c", generation: 4, at: iso });
     const snap = snapshotFrom(
       [
-        comment(150, claimBody("clone-b", 4)),
-        // Within the window of the winner: it lost.
-        comment(200, at("2026-10-01T13:00:00.000Z")),
-        // Past the window (240 minutes by default): the winner was abandoned.
-        comment(300, at("2026-10-01T16:30:00.000Z")),
+        comment(150, at("2099-01-01T00:00:00.000Z"), {
+          createdAt: "2026-10-01T12:00:00.000Z",
+        }),
+        // Within the window of the winner by createdAt, even with a far-future body `at`: it lost.
+        comment(200, at("2099-01-01T00:00:00.000Z"), {
+          createdAt: "2026-10-01T13:00:00.000Z",
+        }),
+        // Past the window (240 minutes by default) by createdAt: the winner was abandoned.
+        comment(300, at("2026-10-01T12:00:00.000Z"), {
+          createdAt: "2026-10-01T16:30:00.000Z",
+        }),
       ],
       null,
     );
@@ -633,9 +664,15 @@ describe("takeover claims", () => {
     const claims = (beatSeconds?: number) =>
       snapshotFrom(
         [
-          comment(150, at("clone-b", "2026-10-01T12:00:00.000Z", beatSeconds)),
-          comment(200, at("clone-c", "2026-10-01T12:08:00.000Z", 180)),
-          comment(300, at("clone-d", "2026-10-01T12:10:00.000Z", 180)),
+          comment(150, at("clone-b", "2026-10-01T12:00:00.000Z", beatSeconds), {
+            createdAt: "2026-10-01T12:00:00.000Z",
+          }),
+          comment(200, at("clone-c", "2026-10-01T12:08:00.000Z", 180), {
+            createdAt: "2026-10-01T12:08:00.000Z",
+          }),
+          comment(300, at("clone-d", "2026-10-01T12:10:00.000Z", 180), {
+            createdAt: "2026-10-01T12:10:00.000Z",
+          }),
         ],
         null,
       ).claims;

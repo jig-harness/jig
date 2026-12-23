@@ -9,7 +9,7 @@ import type { LiveState } from "../live-viewer.ts";
 import { ViewerError } from "../protocol.ts";
 import { passingMs, WorkDetail } from "../work-detail.ts";
 import { WorkList } from "../work-list.ts";
-import { tableRow } from "../work-table.ts";
+import { paintWorkTable, tableRow } from "../work-table.ts";
 import { h } from "../dom.ts";
 import { until, useDocument } from "./dom.ts";
 import { NOW, ready, scope, snapshot } from "./fixtures.ts";
@@ -34,6 +34,25 @@ const line = (row: ViewerRowUpdate, hosts = new Map<string, string>()) =>
   tableRow(row, { now: NOW, listed: false, hosts, selected: undefined });
 const cell = (row: ViewerRowUpdate, name: string) =>
   line(row).querySelector(`.record-${name}`)?.textContent;
+
+test("repainting an unchanged Work table keeps the mounted rows and focus", () => {
+  const first = h("ul", "work-rows", line(issue));
+  const panel = h("div", "", h("div", "table-head"), first);
+  document.body.append(panel);
+  const title = first.querySelector<HTMLElement>(".record-title");
+  title?.focus();
+  paintWorkTable(panel, h("ul", "work-rows", line(issue)), [
+    h("div", "table-head"),
+  ]);
+  expect(panel.lastElementChild).toBe(first);
+  expect(document.activeElement).toBe(title);
+
+  const changed = h("ul", "work-rows", line({ ...issue, title: "New title" }));
+  paintWorkTable(panel, changed, [h("div", "table-head")]);
+  expect(panel.lastElementChild).toBe(changed);
+  expect(panel.querySelector(".record-title")?.textContent).toBe("New title");
+  expect(document.activeElement).toBe(changed.querySelector(".record-title"));
+});
 
 function visibleText(element: Element | null | undefined): string | undefined {
   const copy = element?.cloneNode(true) as Element | undefined;

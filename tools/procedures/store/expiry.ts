@@ -49,15 +49,19 @@ export function clearExpired(
   asOfMs: number,
   cutoff: string,
 ): number {
+  const now = isoFromMs(asOfMs);
   const cleared = db
     .query(
-      "UPDATE bundles SET content = NULL, expired_at = ? WHERE content IS NOT NULL AND at <= ?",
+      "UPDATE bundle_contents SET content = NULL, content_first_at = NULL, expired_at = ? WHERE content IS NOT NULL AND at <= ?",
     )
-    .run(isoFromMs(asOfMs), cutoff).changes;
-  if (cleared > 0) db.run("UPDATE store_meta SET revision = revision + 1");
-  db.query(
-    `UPDATE store_meta SET expired_through = ?, expired_at = ?
-     WHERE expired_through IS NULL OR expired_through < ?`,
-  ).run(cutoff, isoFromMs(asOfMs), cutoff);
+    .run(now, cutoff).changes;
+  const advanced = db
+    .query(
+      `UPDATE store_meta SET expired_through = ?, expired_at = ?
+       WHERE expired_through IS NULL OR expired_through < ?`,
+    )
+    .run(cutoff, now, cutoff).changes;
+  if (cleared > 0 || advanced > 0)
+    db.run("UPDATE store_meta SET revision = revision + 1");
   return cleared;
 }

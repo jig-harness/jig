@@ -23,7 +23,7 @@ import { recordCiAttempt } from "./ci-attempt-record.ts";
 import { afterTakeover, repairCommand } from "./ci-repair-pass.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 import { mirrorNow } from "./ledger.ts";
-import { readDriveState } from "./rearm.ts";
+import { readDriveState, rearmPass } from "./rearm.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
 import { handleRepairProviderWall } from "./review-quota.ts";
 import type { DriveRoundContext } from "./round-context.ts";
@@ -270,9 +270,10 @@ async function stopWithDiagnosis(
 ): Promise<number> {
   return (await record(pr, head, detail))
     ? CI_REPAIR_SPENT_EXIT
-    : // The receipt is a local drive-state write; a re-drive re-reads the
-      // head's attempts and records it again.
-      stopFinalCi("record CI diagnosis", detail, "tool", true);
+    : // Leaving the started reservation in place makes a re-drive read the
+      // diagnosis as interrupted instead of reconstructing this outcome, so a
+      // failed write stops for a person rather than advertising retry-safe.
+      stopFinalCi("record CI diagnosis", detail, "tool");
 }
 
 /**
@@ -374,6 +375,9 @@ export async function diagnoseCi(
       names,
       context.mailboxCheckpoint,
       { ...channel, diagnosisReport: report, diagnosisHead: head },
+      undefined,
+      undefined,
+      rearmPass(context),
     );
     if (driverRuntime.compromised !== "") return await afterTakeover(context);
     if (!result.dispatched) {
@@ -387,7 +391,6 @@ export async function diagnoseCi(
           "record CI diagnosis",
           "could not record the skipped pass",
           "tool",
-          true,
         );
       return result.resumed ? "continue" : result.code;
     }
@@ -578,7 +581,7 @@ async function settleDiagnosis(
     // The decision the receipt names stays open: hand it back, not a failure.
     return (await reportOutcome(pr, head, detail))
       ? DRIVE_EXIT.HITL_PARKED
-      : stopFinalCi("record CI diagnosis park", detail, "tool", true);
+      : stopFinalCi("record CI diagnosis park", detail, "tool");
   }
   const note = result.code === 0 ? "" : ` (pass exit ${result.code})`;
   return await pushedHeadOutcome(pr, head, receipt, note);
@@ -620,7 +623,7 @@ async function standDownOutcome(
     );
     return recorded
       ? "continue"
-      : stopFinalCi("record CI diagnosis", STOOD_DOWN_FOR_REVIEW, "tool", true);
+      : stopFinalCi("record CI diagnosis", STOOD_DOWN_FOR_REVIEW, "tool");
   }
   const disagreement = `its gate read open review work (threads: ${namedThreads(receipt.threads)}) that the driver's read (${read?.state ?? "not taken"}) does not count`;
   if (earlier + 1 >= STAND_DOWN_LIMIT)
@@ -637,7 +640,7 @@ async function standDownOutcome(
   );
   return recorded
     ? "continue"
-    : stopFinalCi("record CI diagnosis", STOOD_DOWN, "tool", true);
+    : stopFinalCi("record CI diagnosis", STOOD_DOWN, "tool");
 }
 
 /** The pass reported that the pull request left the failing head. */
@@ -659,7 +662,6 @@ async function staleHeadOutcome(
           "record CI diagnosis",
           `could not record the move to ${current.value.head}`,
           "tool",
-          true,
         );
   }
   return await stopWithDiagnosis(
@@ -706,7 +708,6 @@ async function pushedHeadOutcome(
           "record CI diagnosis",
           "could not record the pass's report of no replacement head",
           "tool",
-          true,
         );
   }
   const current = await readPrSnapshot(pr, null);
@@ -718,8 +719,7 @@ async function pushedHeadOutcome(
     `${diagnosis} ${redactReportText(outcome)}`,
   );
   if (current.ok && current.value.state !== "OPEN") return 5;
-  if (!recorded)
-    return stopFinalCi("record CI diagnosis", outcome, "tool", true);
+  if (!recorded) return stopFinalCi("record CI diagnosis", outcome, "tool");
   // An open park outranks a verified push: the decision the receipt names is
   // still a person's to make.
   return verified && !parked ? "continue" : exit;

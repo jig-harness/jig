@@ -304,7 +304,7 @@ export interface HarnessUsage {
   model: string | null;
   /** The cost of the whole usage in US dollars, `null` when the harness reports none. */
   costUsd: number | null;
-  /** Where `costUsd` is `null` because only some of the requests reported a cost. */
+  /** Where `costUsd` is `null` because only some of the requests reported a cost or some events could not be read. */
   partlyReported?: PartlyReported;
   /** The same usage by kind of token, where the harness's output separates them; absent where it does not. */
   tokens?: TokenBuckets;
@@ -349,12 +349,22 @@ export interface SubagentTranscript {
   role: string | null;
 }
 
-/** The cost some requests reported, US dollars, and the tokens of those that reported none. */
-export interface PartlyReported {
-  costUsd: number;
-  unpricedInputTokens: number;
-  unpricedOutputTokens: number;
-}
+/**
+ * The cost some requests reported, US dollars, and the tokens of those that
+ * reported none (`null` when some step or event could not be read, so the
+ * pass's total cannot be priced from tokens).
+ */
+export type PartlyReported =
+  | {
+      costUsd: number;
+      unpricedInputTokens: number;
+      unpricedOutputTokens: number;
+    }
+  | {
+      costUsd: number;
+      unpricedInputTokens: null;
+      unpricedOutputTokens: null;
+    };
 
 /** One usage window of a quota reading: how much of it is spent and when it reopens. */
 export interface QuotaWindowReading {
