@@ -26,6 +26,7 @@ export interface Report {
     | "REFUSED_COMMIT_PREFIX"
     | "TRIAGE_CHECK_FAILED"
     | "PR_NOT_OPEN"
+    | "PUSH_HELD"
     | "PUSH_FAILED"
     | "CI_HOLD_WAIT"
     | "CI_HOLD_FAILED"
