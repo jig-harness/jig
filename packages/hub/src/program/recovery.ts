@@ -43,7 +43,7 @@ export interface RecoveryPorts {
   /** The package that starts, for a handover that was prepared to it. */
   readonly hubDigest?: string;
   /** Inspects replayed decisions so Push keeps transition first positions. */
-  readonly pushTransitionKeys?: PushTransitionKeys;
+  readonly pushTransitionKeys?: PushTransitionKeys | undefined;
 }
 
 function verified<T>(

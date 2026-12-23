@@ -175,6 +175,19 @@ function githubPolicy({
   };
 }
 
+function fixturePushTransitions(
+  options: {
+    readonly push?: PushRuntimeConfig;
+    readonly pushTransitionKeys?: HubRecoveryOptions["pushTransitionKeys"];
+  },
+  repositories: Parameters<typeof pushTransitionKeysFor>[0],
+) {
+  return (
+    options.pushTransitionKeys ??
+    (options.push ? pushTransitionKeysFor(repositories) : undefined)
+  );
+}
+
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -201,6 +214,7 @@ export async function openHub(
     readonly repositories?: WorkReadOptions["repositories"];
     /** What the Hub reads of GitHub when an owner decides an effect. */
     readonly workDiff?: PullDiffReader;
+    readonly pushTransitionKeys?: HubRecoveryOptions["pushTransitionKeys"];
     readonly forge?: HubIdentityOptions["forge"];
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
@@ -282,9 +296,7 @@ export async function openHub(
     assert(fence.ok);
     const log = options.recovery?.log ?? anchor;
     const repositories = options.repositories ?? [];
-    const pushTransitionKeys = options.push
-      ? pushTransitionKeysFor(repositories)
-      : undefined;
+
     const recovered = await recoverHubStorage(config, {
       log: options.wrapLog?.(log) ?? log,
       coordinator,
@@ -292,7 +304,7 @@ export async function openHub(
       reason,
       now: scratch.clock.now,
       ...starting.recovery,
-      ...(pushTransitionKeys ? { pushTransitionKeys } : {}),
+      pushTransitionKeys: fixturePushTransitions(options, repositories),
     });
     assert(recovered.ok, JSON.stringify(recovered));
     const hub = recovered.value;

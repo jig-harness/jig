@@ -77,6 +77,7 @@ import {
   pushRuntimeConfig,
   startOptionalPushDelivery,
 } from "../push/runtime.ts";
+import { preparePushSeed } from "../push/seed.ts";
 
 function viewerPickupLabels(source: IssueSource | undefined): string[] {
   return [source?.pickupLabel, source?.linear?.pickupLabel].filter(
@@ -159,6 +160,26 @@ function logDeliveryRepair(logger: BoundedLogger, { sources }: Config) {
     });
 }
 
+function recoveryPushTransitions(
+  pushConfig: ReturnType<typeof pushRuntimeConfig>,
+  repositories: ReturnType<typeof mergeRepositories>,
+) {
+  return pushConfig ? pushTransitionKeysFor(repositories) : undefined;
+}
+
+async function capturePushAtStartup(
+  ...input: Parameters<typeof preparePushSeed>
+): Promise<void> {
+  const ready = await observeLoopPass("startup.push-seed", async () => {
+    try {
+      return await preparePushSeed(...input);
+    } catch (error) {
+      throw new Refusal("recovery-unavailable", error);
+    }
+  });
+  if (!ready) throw new Refusal("recovery-unavailable");
+}
+
 async function serve(
   config: Config,
   clock: ReturnType<typeof createSystemClock>,
@@ -186,16 +207,24 @@ async function serve(
     config.pushFrontTermDays,
   );
   const repositories = mergeRepositories(config.sources);
-  const pushTransitionKeys = pushConfig
-    ? pushTransitionKeysFor(repositories)
-    : undefined;
   await using anchor = await observeLoopPass("startup.recovery", () =>
     connectRecovery(config.recovery, storage, clock, logger, "reconcile", {
       hubDigest,
-      ...(pushTransitionKeys ? { pushTransitionKeys } : {}),
+      pushTransitionKeys: recoveryPushTransitions(pushConfig, repositories),
     }),
   );
   const { authority } = anchor;
+  using pushStore = openOptionalPushStore(
+    storage.databasePath,
+    storage.instance.instanceId,
+    pushConfig,
+  );
+  await capturePushAtStartup(
+    authority,
+    pushStore,
+    repositories,
+    clock.wallMs(),
+  );
   await observeLoopPass("startup.admission", async () => {
     const settled = await authority.settleHubStart(hubDigest);
     if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
@@ -252,11 +281,6 @@ async function serve(
     releases,
   } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
-  using pushStore = openOptionalPushStore(
-    storage.databasePath,
-    storage.instance.instanceId,
-    pushConfig,
-  );
   let pushDelivery: PushDeliveryHandle | undefined;
   const getPushDelivery = () => pushDelivery;
   const identityOptions = {

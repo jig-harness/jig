@@ -41,6 +41,7 @@ import { newId, type Order, readIncoming, replyBody } from "./protocol.ts";
 import { ASKED_REPLY } from "./question.ts";
 import { keepRefusedHandIn, type RefusedHandIn } from "./refused-handin.ts";
 import { resetText } from "./codex-sign-in.ts";
+import type { ClaudeAccountRefusal } from "./claude-refusal.ts";
 import {
   errorName,
   EXIT,
@@ -308,22 +309,25 @@ function accountRefusal(
     const reported = opencodeStdoutRefusal(stdout);
     if (reported !== undefined) return reported;
   }
-  switch (TOOLS[tool].refusedWith?.(stdout)) {
-    case 401:
-      return refuse(
-        "unauthorized",
-        `the model's service refused the sign-in of ${tool} while the agent ran`,
-      );
-    case 402:
-    case 429:
-      return limitReached(
-        "budget-exhausted",
-        `the usage limit of ${tool} was reached while the agent ran; ${resetText(undefined)}`,
-        undefined,
-      );
-    default:
-      return undefined;
-  }
+  const account = TOOLS[tool].refusedWith?.(stdout, now());
+  return account === undefined ? undefined : refusalOfAccount(tool, account);
+}
+
+/** The refusal for what the model's account did to a run, in fixed words. */
+function refusalOfAccount(
+  tool: ToolId,
+  account: ClaudeAccountRefusal,
+): Refusal {
+  if (account.kind === "sign-in")
+    return refuse(
+      "unauthorized",
+      `the model's service refused the sign-in of ${tool} while the agent ran`,
+    );
+  return limitReached(
+    "budget-exhausted",
+    `the usage limit of ${tool} was reached while the agent ran; ${resetText(account.resetsAtMs)}`,
+    account.resetsAtMs,
+  );
 }
 
 /** An answer to the order, written and not yet sent. */

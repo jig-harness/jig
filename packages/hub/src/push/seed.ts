@@ -1,10 +1,11 @@
 // Scope: capture transition keys at a fixed Hub decision boundary, then
 // rebuild the ready-count index in bounded turns before delivery resumes.
+import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
+import { FEED_DECISIONS } from "../storage/feed-changes.ts";
 import type { FeedPosition, RecoveredHubStorage } from "../storage/index.ts";
 import type { PushSeedCapture } from "../storage/push-seed.ts";
 import type { SharedPullOpenings } from "../storage/publication.ts";
-import type { SourceItemRef } from "../storage/source-model.ts";
 import { inspectChangedWork, type PullReadyUpdate } from "./events.ts";
 import type { SeedPull } from "./seed-store.ts";
 import type { PushStore } from "./store.ts";
@@ -16,22 +17,22 @@ type PushWorkReads = Pick<
   RecoveredHubStorage,
   "workItem" | "escalatedEffectsOf" | "mergeWishOf"
 >;
-type PushSeedReads = PushWorkReads &
-  Pick<RecoveredHubStorage, "openPullIds" | "pushTransitionsSince">;
+type PushSeedReads = PushWorkReads & Pick<RecoveredHubStorage, "openPullIds">;
 
 export interface PushWorkScope {
   readonly repoNames: ReadonlyMap<string, string>;
   readonly allRepositoryIds: readonly string[];
 }
 
-/** What one boundary showed. It is kept in memory until the store has sealed
- * it, so that a retry does not take a later boundary in its place. */
-interface SeedCapture {
-  readonly at: FeedPosition;
-  readonly entries: SeedPull[];
-  /** The last item that was read. */
-  after?: SourceItemRef | undefined;
-  complete: boolean;
+export function pushWorkScope(
+  repositories: readonly BoundRepository[],
+): PushWorkScope {
+  return {
+    repoNames: new Map(
+      repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+    ),
+    allRepositoryIds: repositories.map(({ repositoryId }) => repositoryId),
+  };
 }
 
 interface SeedEnvironment extends PushWorkScope {
@@ -77,10 +78,9 @@ function nextTurn(): Promise<void> {
 async function* openPullPages(
   reads: PushSeedReads,
   scope: PushWorkScope,
-  start?: SourceItemRef,
   signal?: AbortSignal,
 ) {
-  let after = start;
+  let after: Parameters<PushSeedReads["openPullIds"]>[1];
   do {
     await nextTurn();
     if (signal?.aborted) return;
@@ -110,12 +110,7 @@ export async function refreshReadyPulls(
     await nextTurn();
     if (signal.aborted) return;
   }
-  for await (const { workIds } of openPullPages(
-    env.storage,
-    env,
-    undefined,
-    signal,
-  )) {
+  for await (const { workIds } of openPullPages(env.storage, env, signal)) {
     measureLoopWork(() => {
       for (const workId of workIds) {
         const ready = inspectPushWork(
@@ -131,37 +126,60 @@ export async function refreshReadyPulls(
   }
 }
 
-/** The baseline entries of one page. A resumed capture can meet a pull that
- * was decided on after its boundary. Those keys stay out of the baseline, and
- * the replay from the boundary finds them again. */
+/** Capture the baseline while the Hub writer holds the boundary. */
 function captureEntries(
   reads: PushSeedReads,
   scope: PushWorkScope,
   workIds: readonly string[],
-  boundary: number,
-  nowMs: number,
+  { serial, atMs }: FeedPosition,
 ): SeedPull[] {
-  const found = workIds.flatMap((workId) => {
-    const work = inspectPushWork(reads, scope, workId, boundary, nowMs);
-    return work?.readyPull
-      ? [
-          {
-            ...work.readyPull,
-            keys: work.events.map((event) => event.dedupKey),
-          },
-        ]
+  return workIds.flatMap((workId) => {
+    const work = inspectPushWork(reads, scope, workId, serial, atMs);
+    if (!work?.readyPull) return [];
+    const keys = work.events.map((event) => event.dedupKey);
+    return work.readyPull.expiresAtMs !== null || keys.length > 0
+      ? [{ ...work.readyPull, keys }]
       : [];
   });
-  const later = reads.pushTransitionsSince(
-    boundary,
-    found.flatMap(({ keys }) => keys),
+}
+
+function capturePushSeed(
+  storage: SeedEnvironment["storage"],
+  scope: PushWorkScope,
+  signal?: AbortSignal,
+): Promise<PushSeedCapture | undefined> {
+  return storage.withPushSeedBoundary(async (reads, at) => {
+    if (signal?.aborted) return undefined;
+    const entries: SeedPull[] = [];
+    for await (const { workIds } of openPullPages(reads, scope)) {
+      measureLoopWork(() => {
+        entries.push(...captureEntries(reads, scope, workIds, at));
+      });
+    }
+    return { at, entries };
+  });
+}
+
+/** Capture a missing or expired baseline before startup can decide new work.
+ * The delivery worker stages and applies the committed capture afterwards. */
+export async function preparePushSeed(
+  storage: SeedEnvironment["storage"] &
+    Pick<RecoveredHubStorage, "feedPosition">,
+  store: PushStore | undefined,
+  repositories: readonly BoundRepository[],
+  nowMs: number,
+): Promise<boolean> {
+  if (!store || store.seed.boundary()) return true;
+  const last = store.lastSerial();
+  if (
+    last !== undefined &&
+    storage.feedPosition(nowMs).serial - last <= FEED_DECISIONS
+  )
+    return true;
+  return Boolean(
+    storage.pushSeedBoundary() ??
+      (await capturePushSeed(storage, pushWorkScope(repositories))),
   );
-  return found
-    .map((entry) => ({
-      ...entry,
-      keys: entry.keys.filter((key) => !later.has(key)),
-    }))
-    .filter(({ expiresAtMs, keys }) => expiresAtMs !== null || keys.length > 0);
 }
 
 /** Seeds the companion store from one boundary. Each call goes on from where
@@ -169,16 +187,7 @@ function captureEntries(
  * once the store holds all of it. */
 export function createPushSeed(env: SeedEnvironment) {
   const seed = env.store.seed;
-  let capture: SeedCapture | undefined;
-
-  function storedCapture(): SeedCapture | undefined {
-    const durable = env.storage.pushSeedBoundary();
-    return durable
-      ? { at: durable.at, entries: [...durable.entries], complete: true }
-      : undefined;
-  }
-
-  async function save({ at, entries }: SeedCapture): Promise<void> {
+  async function save({ at, entries }: PushSeedCapture): Promise<void> {
     while (
       measureLoopWork(() => seed.discardUnsealedBatch(SEED_WRITES_PER_TURN))
     )
@@ -190,54 +199,14 @@ export function createPushSeed(env: SeedEnvironment) {
       );
     }
     measureLoopWork(() => seed.seal(at));
-    capture = undefined;
-  }
-
-  async function read(
-    reads: PushSeedReads,
-    current: SeedCapture,
-    nowMs: number,
-  ) {
-    for await (const { workIds, after } of openPullPages(
-      reads,
-      env,
-      current.after,
-    )) {
-      measureLoopWork(() => {
-        const { serial } = current.at;
-        current.entries.push(
-          ...captureEntries(reads, env, workIds, serial, nowMs),
-        );
-        current.after = after;
-      });
-    }
-    current.complete = true;
   }
 
   async function resumeOrCapture(signal: AbortSignal): Promise<void> {
     if (seed.boundary()) return;
-    if (capture?.complete) {
-      await save(capture);
-      return;
-    }
-    const durable = storedCapture();
-    if (durable) {
-      await save(durable);
-      return;
-    }
-    await env.storage.withPushSeedBoundary(async (reads, at) => {
-      if (signal.aborted) return undefined;
-      // Finish storing once capture starts, even on a graceful stop. A process
-      // exit before the boundary is stored also stops the writer at this
-      // boundary.
-      capture ??= { at, entries: [], complete: false };
-      await read(reads, capture, at.atMs);
-      return {
-        at: capture.at,
-        entries: capture.entries,
-      } satisfies PushSeedCapture;
-    });
-    if (capture?.complete) await save(capture);
+    const durable =
+      env.storage.pushSeedBoundary() ??
+      (await capturePushSeed(env.storage, env, signal));
+    if (durable) await save(durable);
   }
 
   return async (signal: AbortSignal): Promise<number | undefined> => {

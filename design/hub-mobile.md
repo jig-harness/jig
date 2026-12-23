@@ -292,8 +292,9 @@ The Hub keeps the Push seed boundary and its captured baseline entries in
 its own database, inside the transaction that fixes the boundary and before
 the companion store seals them. A failed stage or seal therefore leaves the
 same serial and entries to resume after a restart instead of taking a later
-boundary that would count the decisions in between as backlog. The Hub
-clears this capture once the companion store applies it. The capture is
+boundary that would count the decisions in between as backlog. If the Hub
+cannot commit the capture, it pauses writes until recovery. The Hub clears
+the capture once the companion store applies it. The capture is
 derived from Hub decisions and holds no device endpoint or VAPID key, but it
 is included in Hub database backups; device subscriptions, delivery receipts
 and the feed cursor remain in the companion store and its backups.
@@ -302,8 +303,10 @@ A decision's transition keys are worked out before the Hub appends the
 decision to the recovery log. If that inspection fails, the decision is
 rolled back and refused without being appended, so no later edit can move a
 transition's first position. After a crash between the log append and the
-local commit, replay works out the transition keys again from the applied
-decision, using the Push inspection the Hub passes into recovery.
+local commit, replay inspects each decision at its recorded time so expired
+evidence still gives the transition its original position. The recovered
+writer inspects decisions from the start, including those made before the Push
+worker starts.
 
 ### Post-1.0 extension path: thin native shell over the Hub URL (not built)
 

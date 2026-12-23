@@ -543,7 +543,7 @@ if (childCase) {
     });
   }
 
-  test("a replay keeps the first serial of a transition before a same-pull edit", async () => {
+  test("replay after readiness expires keeps the first serial before a same-head refresh", async () => {
     using parent = enrollmentScratch();
     using scratch = at(parent.directory, NOW);
     let config: ListenerStorageConfig;
@@ -592,36 +592,129 @@ if (childCase) {
     );
     const fence = await anchor.readCoordinator(config.instance.instanceId);
     assert(fence.ok);
+    scratch.advance(60 * 60_000);
+    const now = scratch.clock.now;
     const recovered = await recoverHubStorage(config, {
       coordinator: anchor,
       log: anchor,
       expectedFence: fence.value,
       reason: "reconcile",
-      now: scratch.clock.now,
+      now,
       pushTransitionKeys: pushTransitionKeysFor([WIDGETS, SECRETS]),
     });
     assert(recovered.ok, JSON.stringify(recovered));
     using hub = recovered.value;
-    const replayedSerial = hub.feedPosition(NOW).serial;
+    const replayedSerial = hub.feedPosition(now()).serial;
     expect(replayedSerial).toBeGreaterThan(earlySerial);
+    const workId = `pull:${FORGE}:${WIDGETS.repositoryId}:31`;
+    const headSha = "c".repeat(40);
+    const expires = hub.workItem(workId, [WIDGETS.repositoryId])?.item
+      .readinessExpiresAtMs;
+    assert(expires !== undefined && expires !== null && expires < now());
+    expect(
+      hub
+        .pushTransitionsSince(earlySerial, [`pr-ready:${workId}:${headSha}`])
+        .get(`pr-ready:${workId}:${headSha}`),
+    ).toBe(replayedSerial);
     using store = new PushStore(path, config.instance.instanceId);
-    subscribeDirect(hub, store, "late", NOW);
-    hub.keepPushTransitions(pushTransitionKeysFor([WIDGETS, SECRETS]));
-    scratch.advance(LATER - NOW);
-    await keepReadyPull({ hub, config } as unknown as TestHub, LATER - 1, {
+    const early = store.findForViewerEndpoint(
+      principalOfAlice,
+      "https://push.example.test/early",
+    );
+    assert(early);
+    store.recordRateLimit(early.subscriptionId, 1, now() + 60_000);
+    subscribeDirect(hub, store, "late", now());
+    scratch.advance(1_000);
+    await keepReadyPull({ hub, config }, now() - 1, {
       prNumber: 31,
-      headSha: "c".repeat(40),
+      headSha,
       title: "Edited title",
     });
     await using delivery = start(hub, store, scratch);
     await delivery.flush();
-    expect(pendingOf(store, "early", LATER)).toEqual([
-      `pull:${FORGE}:${WIDGETS.repositoryId}:31`,
-    ]);
-    expect(pendingOf(store, "late", LATER)).toEqual([]);
+    expect(pendingOf(store, "early", now())).toEqual([workId]);
+    expect(pendingOf(store, "late", now())).toEqual([]);
   });
 
-  for (const step of ["read", "stage", "seal"] as const) {
+  test("recovered storage tracks decisions before the Push worker starts", async () => {
+    using scratch = enrollmentScratch();
+    await using opened = await openWork(scratch, {
+      pushTransitionKeys: pushTransitionKeysFor([WIDGETS, SECRETS]),
+    });
+    const { hub, config } = opened;
+    const now = scratch.clock.now;
+    using store = new PushStore(
+      pushStorePath(config.databasePath),
+      config.instance.instanceId,
+    );
+    // A prior run had already seeded the companion store.
+    const boundary = hub.feedPosition(now());
+    store.seed.seal(boundary);
+    expect(store.seed.applyBatch(boundary, 8)).toBe(true);
+    subscribe(opened, store, "early", now());
+    scratch.advance(1_000);
+    await keepReadyPull(opened, now());
+    const first = hub.feedPosition(now()).serial;
+    subscribe(opened, store, "late", now());
+    const key = `pr-ready:${PULL}:${"a".repeat(40)}`;
+    expect(hub.pushTransitionsSince(boundary.serial, [key]).get(key)).toBe(
+      first,
+    );
+    await using delivery = start(hub, store, scratch);
+    scratch.advance(1_000);
+    await keepReadyPull(opened, now(), { title: "Edited title" });
+    await delivery.flush();
+    expect(pendingOf(store, "early", now())).toEqual([PULL]);
+    expect(pendingOf(store, "late", now())).toEqual([]);
+  });
+
+  for (const step of ["read", "write", "commit"] as const) {
+    test(`a failed seed ${step} refuses later decisions until recovery`, async () => {
+      using scratch = enrollmentScratch();
+      await using fixture = await openWork(scratch);
+      const now = scratch.clock.now;
+      const before = fixture.hub.feedPosition(now()).serial;
+      if (step !== "read")
+        storeWork(fixture, (db) => {
+          if (step === "write") {
+            db.exec(`CREATE TRIGGER break_seed AFTER INSERT ON push_seed_boundary BEGIN
+            SELECT RAISE(ABORT, 'seed write failed');
+          END`);
+          } else {
+            db.exec(`CREATE TABLE fail_seed (
+            p TEXT REFERENCES partition_head(p) DEFERRABLE INITIALLY DEFERRED
+          );
+          CREATE TRIGGER break_seed AFTER INSERT ON push_seed_boundary BEGIN
+            INSERT INTO fail_seed VALUES ('absent');
+          END`);
+          }
+        });
+      const capture = fixture.hub.withPushSeedBoundary(async (reads, at) => {
+        reads.openPullIds([WIDGETS.repositoryId], undefined, 1);
+        if (step === "read") throw new Error("seed read failed");
+        return { at, entries: [] };
+      });
+      await expect(capture).rejects.toThrow();
+      expect(fixture.hub.pushSeedBoundary()).toBeUndefined();
+      expect(await fixture.hub.ready()).toBe(false);
+      await expect(keepReadyPull(fixture, now())).rejects.toThrow();
+      expect(fixture.hub.feedPosition(now()).serial).toBe(before);
+      if (step !== "read")
+        storeWork(fixture, (db) => {
+          db.exec("DROP TRIGGER break_seed; DROP TABLE IF EXISTS fail_seed");
+        });
+      await fixture.restart();
+      await fixture.hub.withPushSeedBoundary(async (_reads, at) => ({
+        at,
+        entries: [],
+      }));
+      expect(fixture.hub.pushSeedBoundary()?.at.serial).toBe(before);
+      await keepReadyPull(fixture, now());
+      expect(fixture.hub.feedPosition(now()).serial).toBeGreaterThan(before);
+    });
+  }
+
+  for (const step of ["stage", "seal"] as const) {
     test(`a capture that fails to ${step} keeps its boundary for the retry`, async () => {
       using scratch = enrollmentScratch();
       await using hub = await openWork(scratch);
@@ -658,28 +751,7 @@ if (childCase) {
         seal(captured);
         sealed.push(captured.serial);
       };
-      const storage: RecoveredHubStorage =
-        step === "read"
-          ? {
-              ...hub.hub,
-              withPushSeedBoundary: (capture) =>
-                hub.hub.withPushSeedBoundary((reads, captured) =>
-                  capture(
-                    {
-                      ...reads,
-                      openPullIds(repositoryIds, after, limit) {
-                        // Pull 10 is on the first page, and pull 7 on the last.
-                        if (after) failOnce();
-                        return reads.openPullIds(repositoryIds, after, limit);
-                      },
-                    },
-                    captured,
-                  ),
-                ),
-            }
-          : hub.hub;
-
-      await using delivery = start(storage, store, scratch);
+      await using delivery = start(hub.hub, store, scratch);
       await delivery.flush();
       assert(decided);
       await decided;

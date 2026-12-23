@@ -71,6 +71,7 @@ import {
 } from "./push-reads.ts";
 import {
   type PushSeedCapture,
+  type PushTransitionKeys,
   pushTransitionReads,
   readPushSeedCapture,
   writePushSeedCapture,
@@ -95,9 +96,9 @@ import {
   insertPartition,
   type FailureContext,
   type HubRecoveryOptions,
-  readPosition,
   recoverDatabase,
 } from "./recover.ts";
+import { readPosition, recordDecisionTime } from "./recovery-position.ts";
 import { rolloutFileOperations } from "./rollout-files.ts";
 import { rolloutHandoverOperations } from "./rollout-handover.ts";
 import { rolloutHostOperations } from "./rollout-switch.ts";
@@ -169,9 +170,7 @@ function coordinatorWriter(
 ) {
   const { db, sqlite, reader, fence, capture, writes, run: file } = connection;
   const listeners = new Set<() => void>();
-  let transitionsOf:
-    | ((change: FeedChange) => Promise<readonly string[]>)
-    | undefined;
+  let keysOf = options.pushTransitionKeys;
   let turn = Promise.resolve();
   let pending = 0;
   let paused = false;
@@ -278,11 +277,17 @@ function coordinatorWriter(
    * decision enters the log, so a failure refuses it without recording a
    * position that a later edit would hide. */
   async function transitionsAt(
-    change: FeedChange,
+    inspect: PushTransitionKeys | undefined,
+    change: FeedChange | undefined,
+    atMs: number,
     context: FailureContext,
   ): Promise<readonly string[]> {
+    if (!inspect || !change) return [];
     try {
-      return (await transitionsOf?.(change)) ?? [];
+      const reads = pushTransitionReads(db, () => atMs);
+      return await collectPushTransitions(db, change, (workId) =>
+        inspect(reads, workId, atMs),
+      );
     } catch (error) {
       diagnose(options.onFailure, error, context);
       throw error;
@@ -311,16 +316,16 @@ function coordinatorWriter(
       const changes = capture(partition);
       const outcome = decide(db, opId);
       if (!outcome.ok || !outcome.changed) return outcome;
+      const atMs = now();
+      const inspect = keysOf;
+      if (inspect) recordDecisionTime(db, partition, serial, atMs);
       const payload = changes();
       const feedChange = feedChangeOf(writes(partition, payload));
       const entry = { partition, seq };
       // Read the Push transition keys while the decision's rows are still
       // uncommitted and before the log holds it. A failure rolls the decision
       // back, so no later edit can move a transition's first position.
-      const keys =
-        feedChange && transitionsOf
-          ? await transitionsAt(feedChange, entry)
-          : [];
+      const keys = await transitionsAt(inspect, feedChange, atMs, entry);
       if (paused || disposed) return refuse("recovery-paused");
       const evidence = config?.evidence?.();
       const request: AppendRecoveryEntry = {
@@ -479,9 +484,9 @@ function coordinatorWriter(
    * reads this database only, and nothing is sent without a new one. */
   async function withPushSeedBoundary(
     capture: (at: FeedPosition) => Promise<PushSeedCapture | undefined>,
-  ): Promise<void> {
-    if (!(await ready())) return;
-    await exclusively(async () => {
+  ): Promise<PushSeedCapture | undefined> {
+    if (!(await ready())) return undefined;
+    return exclusively(async () => {
       if (paused || disposed) return;
       sqlite.run("BEGIN IMMEDIATE");
       const position = ownsPosition();
@@ -490,10 +495,18 @@ function coordinatorWriter(
         serial: storedInteger(position.serial, "Push seed serial"),
         atMs: now(),
       };
-      const captured = await capture(at);
-      if (!captured || paused || disposed) return;
-      measureLoopWork(() => writePushSeedCapture(db, captured));
-      file.commit();
+      try {
+        const captured = await capture(at);
+        if (!captured || paused || disposed) return;
+        measureLoopWork(() => writePushSeedCapture(db, captured));
+        file.commit();
+        return captured;
+      } catch (error) {
+        // A restart can take the same boundary only if no later decision
+        // enters the log after a failed capture.
+        pause(error);
+        throw error;
+      }
     });
   }
 
@@ -560,8 +573,8 @@ function coordinatorWriter(
     clearPushSeedBoundary,
     onDecision,
     /** Until the storage closes, keep what this finds after each decision. */
-    keepTransitions(find: (change: FeedChange) => Promise<readonly string[]>) {
-      transitionsOf = find;
+    keepPushTransitions(inspect: PushTransitionKeys) {
+      keysOf = inspect;
     },
     serving: () => !paused && !disposed,
     ready,
@@ -588,8 +601,6 @@ export async function recoverHubStorage(
     writer.foldLog,
   );
   const feed = feedOperations(read, writer.keepDerived);
-  const pushReads = (db: Queries, atMs: () => number) =>
-    pushTransitionReads(db, atMs);
   const held = heldSources(fence.recoveryEpoch, config.registrySources);
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
   // A recovered Hub claims by request key, so the unkeyed claim is left out.
@@ -696,13 +707,13 @@ export async function recoverHubStorage(
       onDecision: writer.onDecision,
       withPushSeedBoundary: (
         capture: (
-          reads: ReturnType<typeof pushReads>,
+          reads: ReturnType<typeof pushTransitionReads>,
           at: FeedPosition,
         ) => Promise<PushSeedCapture | undefined>,
       ) =>
         writer.withPushSeedBoundary((at) =>
           capture(
-            pushReads(read, () => at.atMs),
+            pushTransitionReads(read, () => at.atMs),
             at,
           ),
         ),
@@ -711,21 +722,7 @@ export async function recoverHubStorage(
       /** Keep, with every later decision, the transition keys that `keysOf`
        * finds on the work it changed. This goes on after the Push worker stops,
        * because its next start replays the decisions made in between. */
-      keepPushTransitions(
-        keysOf: (
-          reads: ReturnType<typeof pushReads>,
-          workId: string,
-          nowMs: number,
-        ) => readonly string[],
-      ) {
-        writer.keepTransitions((change) => {
-          const nowMs = now();
-          const reads = pushReads(connection.db, () => nowMs);
-          return collectPushTransitions(connection.db, change, (workId) =>
-            keysOf(reads, workId, nowMs),
-          );
-        });
-      },
+      keepPushTransitions: writer.keepPushTransitions,
       snapshotWork: snapshotWork(readViewer),
       readViewer,
       recordNonce: writer.recordNonce,

@@ -60,6 +60,7 @@ import { collectPushTransitions, recordPushTransitions } from "./push-reads.ts";
 import { type PushTransitionKeys, pushTransitionReads } from "./push-seed.ts";
 import { handoverUnproven } from "./rollout-handover.ts";
 import { recoveryRows } from "./row-changes.ts";
+import { readDecisionTime, readPosition } from "./recovery-position.ts";
 import { keepStatements } from "./statements.ts";
 
 export interface HubRecoveryOptions {
@@ -77,24 +78,12 @@ export interface HubRecoveryOptions {
   readonly onRehearsed?: (read: Queries) => void;
   /** Inspects the work each replayed decision changed, so Push keeps the
    * first position of a transition recorded before a crash. */
-  readonly pushTransitionKeys?: PushTransitionKeys;
+  readonly pushTransitionKeys?: PushTransitionKeys | undefined;
 }
 
 interface SerialPosition {
   readonly serial: number;
   readonly opId: string | null;
-}
-
-export function readPosition(db: Queries) {
-  return first<{
-    serial: bigint;
-    op_id: string | null;
-    fence: bigint;
-    epoch: bigint;
-  }>(
-    db,
-    sql`SELECT serial,op_id,fence,epoch FROM recovery_position WHERE singleton=1`,
-  );
 }
 
 export function checkpoint(
@@ -674,7 +663,6 @@ async function applyReplay(
     insertPartition(db, partition);
   }
   const rows = recoveryRows(sqlite);
-  const atMs = nowMs;
   for (const entry of entries) {
     place.at(entry.partition, entry.seq);
     let change: FeedChange | undefined;
@@ -686,6 +674,7 @@ async function applyReplay(
       advanceHead(db, entry.partition, entry, entry.opId);
     });
     if (change && pushTransitionKeys) {
+      const atMs = readDecisionTime(db, entry.partition, serial) ?? nowMs;
       const reads = pushTransitionReads(db, () => atMs);
       const keys = await collectPushTransitions(db, change, (workId) =>
         pushTransitionKeys(reads, workId, atMs),

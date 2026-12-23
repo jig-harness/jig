@@ -34,6 +34,7 @@ import { buildPushPayload, type PushCandidateEvent } from "./events.ts";
 import {
   createPushSeed,
   inspectPushWork,
+  pushWorkScope,
   type PushWorkScope,
   refreshReadyPulls,
 } from "./seed.ts";
@@ -504,7 +505,7 @@ function activePushViewer(
 }
 
 /** The transition keys of the events one work item shows at `nowMs`. */
-export function pushTransitionKeys(scope: PushWorkScope): PushTransitionKeys {
+function pushTransitionKeys(scope: PushWorkScope): PushTransitionKeys {
   return (reads, workId, nowMs) =>
     inspectPushWork(reads, scope, workId, 0, nowMs)?.events.map(
       ({ dedupKey }) => dedupKey,
@@ -514,12 +515,7 @@ export function pushTransitionKeys(scope: PushWorkScope): PushTransitionKeys {
 export function pushTransitionKeysFor(
   repositories: readonly BoundRepository[],
 ): PushTransitionKeys {
-  return pushTransitionKeys({
-    repoNames: new Map(
-      repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
-    ),
-    allRepositoryIds: repositories.map(({ repositoryId }) => repositoryId),
-  });
+  return pushTransitionKeys(pushWorkScope(repositories));
 }
 
 /** Starts the non-blocking Web Push delivery loop. Callers never await push
@@ -542,10 +538,7 @@ export function startPushDelivery(
   const env: InspectionEnv = {
     storage,
     store,
-    repoNames: new Map(
-      repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
-    ),
-    allRepositoryIds: repositories.map(({ repositoryId }) => repositoryId),
+    ...pushWorkScope(repositories),
     ownerRepos: ownerReposMap(options.sources),
   };
 

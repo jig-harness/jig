@@ -70,13 +70,18 @@ export function withoutRollouts(db: Database): string | undefined {
     db.query(`SELECT 1 FROM ${table} LIMIT 1`).get(),
   );
   if (used) return used;
+  const version = Number(db.query("PRAGMA user_version").values()[0]?.[0]);
+  if (
+    version >= 10 &&
+    db.query("SELECT 1 FROM push_seed_boundary LIMIT 1").get()
+  )
+    return "push_seed_boundary";
   db.exec("DROP INDEX IF EXISTS open_work_groups");
   db.exec("DROP INDEX IF EXISTS work_tracker_assignee");
   db.exec("DROP INDEX IF EXISTS work_forge_assignee");
   db.exec("DROP INDEX IF EXISTS work_pickup_labels");
   db.exec("DROP INDEX IF EXISTS work_legacy_assignee");
-  if (Number(db.query("PRAGMA user_version").values()[0]?.[0]) >= 9)
-    db.exec("ALTER TABLE source_item DROP COLUMN assignee_id");
+  if (version >= 9) db.exec("ALTER TABLE source_item DROP COLUMN assignee_id");
   for (const table of ROLLOUT_TABLES) db.exec(`DROP TABLE ${table}`);
   db.exec("DROP TABLE IF EXISTS push_seed_capture");
   db.exec("DROP TABLE IF EXISTS push_seed_boundary");

@@ -778,17 +778,24 @@ bindings before admitting work. Follow [the recovery sequence](../hub-protocol/o
 
 The Hub database keeps the Push seed boundary (`push_seed_boundary`) and the
 baseline entries captured at that boundary (`push_seed_capture`) inside the
-boundary transaction. A restart resumes that serial and those entries after
-a failed companion-store seal instead of taking a later boundary. The Hub
-clears them once the companion store applies the seed. The Push inspection
-also runs before a decision is appended to the recovery log, so a failed
-inspection refuses and rolls back the decision without appending it. A
-replayed decision after a crash between the log append and the local commit
-runs the Push inspection again and records its transition keys at the
-decision's serial. These rows are local derived state, not decisions in the
-recovery log, and they enter Hub database backups. They hold no device
-endpoint or VAPID key; device subscriptions and delivery receipts remain
-outside the Hub database in the companion store.
+boundary transaction. Later decisions wait for the capture to commit. A read,
+write, or commit failure during capture pauses the Hub writer until recovery.
+Startup captures a missing or expired baseline before it admits new decisions.
+A failed seal in the companion store leaves the committed capture for a restart
+to resume at the same serial. The Hub clears the capture once the companion
+store applies the seed. Returning to schema 7 requires that the capture has
+been cleared.
+
+The Hub installs the Push inspector when it opens recovered storage, so the
+first decision after startup uses it. Before appending a decision, the writer
+inspects its work at the decision's time. A failed inspection rolls back the
+decision before it can enter the recovery log. Each decision inspected for Push
+also updates a `decision-clock` row in `event_record` in its own partition, with
+the decision serial and time. Replay uses that time to reconstruct the keys
+even when the evidence has since expired. Older entries without a decision
+clock use the recovery time. The resulting transition keys remain derived
+state in the Hub database and its backups. Device endpoints, delivery receipts
+and VAPID keys stay outside the Hub database.
 
 ### A recovery log in a file
 

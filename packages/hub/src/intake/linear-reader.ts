@@ -6,8 +6,14 @@ import { object } from "../server/wire.ts";
 import { trackerPartition } from "../storage/records.ts";
 import type { CoverageGapReason } from "../storage/source-model.ts";
 import type { ListedIssues } from "./github-reader.ts";
-import { answerErrors, nextCursor } from "./graphql.ts";
-import { type LinkedForge, linearFacts, linearLabels } from "./linear-facts.ts";
+import { answerErrors, nextCursor, wholeList } from "./graphql.ts";
+import {
+  type LinkedForge,
+  linearBlockers,
+  linearFacts,
+  linearLabels,
+  linearParent,
+} from "./linear-facts.ts";
 import {
   type GovernedSource,
   type InventoryAnswer,
@@ -21,7 +27,7 @@ import {
   unread,
 } from "./read.ts";
 import { issueTarget, parseTarget, scopeNamespace } from "./targets.ts";
-import { instantMs, type Json, stableId } from "./values.ts";
+import { instantMs, type Json, stableId, stated } from "./values.ts";
 
 export interface LinearReaderOptions extends GovernedSource {
   /** The stable ID of the Linear organization this reader's token belongs to. */
@@ -217,7 +223,10 @@ async function readIssue(
   return facts ? ok(facts) : unread("invalid-reply");
 }
 
-function listedIssue(issue: Json): ListedIssues["issues"][number] | undefined {
+function listedIssue(
+  issue: Json,
+  organizationId: string,
+): ListedIssues["issues"][number] | undefined {
   const itemId = stableId(issue.id);
   const updatedAtMs = instantMs(issue.updatedAt);
   if (itemId === undefined || updatedAtMs === undefined) return undefined;
@@ -226,6 +235,8 @@ function listedIssue(issue: Json): ListedIssues["issues"][number] | undefined {
     itemId,
     updatedAtMs,
     labels: linearLabels(issue) ?? null,
+    ...stated("parentIssueId", linearParent(issue)),
+    blockedBy: wholeList(linearBlockers(issue, organizationId)) ?? null,
     ...(typeof state?.name === "string" ? { state: state.name } : {}),
     closed:
       typeof state?.type === "string" &&
@@ -243,7 +254,7 @@ function listedIssues(
     const issue = object(node);
     if (!issue) return undefined;
     if (issue.trashed === true) continue;
-    const listed = listedIssue(issue);
+    const listed = listedIssue(issue, context.organizationId);
     if (!listed) return undefined;
     const teamId = stableId(object(issue.team)?.id);
     if (teamId !== undefined && teamId !== context.teamId) return undefined;
