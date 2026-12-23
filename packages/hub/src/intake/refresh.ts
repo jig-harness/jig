@@ -9,7 +9,7 @@ import type {
   SourceTarget,
   StorageRefusal,
 } from "../storage/index.ts";
-import { faultKind } from "./defect.ts";
+import { faultKind, reportReadFailure } from "./defect.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
 import {
   readSent,
@@ -259,10 +259,9 @@ export function createSourceRefresher(
   ): Promise<RefreshResult | undefined> {
     const { readinessRequestAtMs } = answer;
     if (!answer.ok) {
-      const { partition } = captured;
-      const { code, holdUntilAtMs, cause } = answer.failure;
-      if (cause !== undefined)
-        options.onDefect?.({ stage: "read", partition, cause });
+      const { partition, target } = captured;
+      const { code, holdUntilAtMs } = answer.failure;
+      reportReadFailure(options.onDefect, partition, target, answer.failure);
       return unlessOvertaken(
         await leaveGap(
           captured,

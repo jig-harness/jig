@@ -161,7 +161,7 @@ test("Hub offers no issue with a repository-configured hold label, and Work says
     inTurn,
   });
   await expect(dispatch({ repo: REPO, number: "12" })).rejects.toThrow(
-    "ops:hold",
+    "The issue has the label ops:hold. Remove that label in the tracker, then dispatch again.",
   );
   await expect(dispatch({ repo: REPO, number: "13" })).rejects.toThrow(
     "checks:held",
