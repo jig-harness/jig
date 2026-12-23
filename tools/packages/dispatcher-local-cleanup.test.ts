@@ -469,3 +469,42 @@ process.exitCode = status.exitCode;
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("an unused Git filter does not hold a clean checkout", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-cleanup-"));
+  try {
+    const host = fixture(root);
+    git(host.checkout, ["config", "filter.jig-test.clean", "false"]);
+    await failRemovalAtRelease(host);
+    host.list();
+
+    await host.open().sweepCleanup();
+
+    expect(existsSync(host.directory)).toBe(false);
+    expect(host.slot.read()).toBeUndefined();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an applicable Git filter holds the checkout", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-cleanup-"));
+  try {
+    const host = fixture(root);
+    git(host.checkout, ["config", "filter.jig-test.clean", "false"]);
+    const attributes = join(host.checkout, ".git", "info", "attributes");
+    writeFileSync(attributes, "tracked filter=jig-test\n");
+    await failRemovalAtRelease(host);
+    host.list();
+
+    const dispatcher = host.open();
+    await dispatcher.sweepCleanup();
+    expect(existsSync(host.dependency)).toBe(true);
+
+    rmSync(attributes);
+    await dispatcher.sweepCleanup();
+    expect(existsSync(host.directory)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

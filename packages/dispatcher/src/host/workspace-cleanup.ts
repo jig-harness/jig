@@ -89,6 +89,30 @@ const ATTEMPT_FILES = new Set([
 
 const GIT_MS = 5_000;
 
+async function usesFilter(
+  read: (args: readonly string[], input?: string) => Promise<string>,
+  index: string,
+) {
+  const settings = await read(["config", "--name-only", "--null", "--list"]);
+  if (!/(?:^|\0)filter\./.test(settings) || index === "") return false;
+  // Keep the checkout if filenames cannot round-trip through Git's text
+  // output. -z preserves valid paths containing whitespace and newlines.
+  if (index.includes("\uFFFD")) return true;
+  const paths = index
+    .split("\0")
+    .slice(0, -1)
+    .map((entry) => entry.slice(entry.indexOf("\t") + 1));
+  const attributes = await read(
+    ["check-attr", "--stdin", "-z", "--all"],
+    `${paths.join("\0")}\0`,
+  );
+  const fields = attributes.split("\0");
+  return (
+    fields.length % 3 !== 1 ||
+    fields.some((field, position) => position % 3 === 1 && field === "filter")
+  );
+}
+
 /** Use the configured clone to verify the linked worktree before reading it
  * with Git. The offered detached commit is the known safe starting point. */
 async function cleanWorkspace(
@@ -140,7 +164,7 @@ async function cleanWorkspace(
 
   // Read against the registration just checked. Suppress optional index
   // writes and fsmonitor hooks during the read.
-  const read = (args: readonly string[]) =>
+  const read = (args: readonly string[], input?: string) =>
     runTool(
       git,
       [
@@ -158,14 +182,14 @@ async function cleanWorkspace(
         signal,
         timeoutMs: GIT_MS,
         env: { GIT_OPTIONAL_LOCKS: "0" },
+        input,
       },
     );
   const index = await read(["ls-files", "-v", "--stage", "-z"]);
   // An index can hide changes. A submodule or filter may run code outside
   // the Git registration just verified.
   if (/(?:^|\0)(?:[a-zS] |. 160000 )/.test(index)) return false;
-  const settings = await read(["config", "--name-only", "--list"]);
-  if (/^filter\./m.test(settings)) return false;
+  if (await usesFilter(read, index)) return false;
   const reflog = (await read(["reflog", "show", "--format=%H", "HEAD"]))
     .trimEnd()
     .split("\n");
