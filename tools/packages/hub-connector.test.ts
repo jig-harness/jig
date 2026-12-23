@@ -9,7 +9,9 @@ import type { IntakeTransport } from "../../packages/integration/src/intake.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { digestBytes } from "../../packages/hub/src/recovery-log/integrity.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
+import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import { host } from "../../packages/protocol/src/bindings/host.ts";
+import { observation } from "../design/hub-storage-fixture.ts";
 import {
   type Connector,
   enrollConnector,
@@ -21,7 +23,13 @@ import {
   TRACKER,
   trackerBinding,
 } from "./hub-connector-fixture.ts";
-import { enrollmentScratch, openHub } from "./hub-enrollment-fixture.ts";
+import { reserveLaunch } from "./hub-enrollment-effects.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+  signedBy,
+} from "./hub-enrollment-fixture.ts";
 
 const report = (connector: Connector, ids: string[], id?: string) =>
   connector.call(
@@ -216,8 +224,48 @@ test("keeps source intake open during a recovery hold", async () => {
       },
     ]),
   );
+  const holder = openHost(scratch, hub, "holder");
+  const held = await holder.join();
+  await hub.hub.addPartition(trackerPartition(observation.sourceInstanceId));
+  const launch = await reserveLaunch(
+    hub.hub,
+    {
+      hostId: held.hostId,
+      boot: held.incarnation,
+      grantRevision: held.grantRevision,
+    },
+    scratch.clock.now(),
+    "restored-intake-hold",
+  );
+  expect(await hub.hub.consumeEffect(launch)).toMatchObject({ ok: true });
   await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
-  expect(hub.hub.quarantine()).toMatchObject({ active: true });
+  scratch.advance(360_000);
+  expect(hub.hub.quarantine()).toEqual({ active: true, endsAtMs: null });
+  const claim = signedBy(
+    held,
+    hub.pin,
+    scratch.clock,
+    "/v1/work/claim",
+    {
+      kind: "work.claim",
+      v: 1,
+      id: "claim-hold",
+      payload: {
+        idempotencyKey: "claim-hold",
+        offerId: "a".repeat(32),
+        workId: "test-work",
+        expectedEvidenceRevision: 1,
+        evaluationGeneration: 1,
+        grantRevision: held.grantRevision,
+      },
+    },
+    { "x-jig-recovery-epoch": String(hub.hub.fence.recoveryEpoch) },
+  );
+  expect(await claim()).toMatchObject({
+    status: 503,
+    kind: "error",
+    payload: { code: "quarantine-active" },
+  });
   expect(await report(connector, ["a"])).toMatchObject({
     kind: "intake.accepted",
     payload: { acceptedCount: 1 },
@@ -271,6 +319,7 @@ test("keeps source intake open during a recovery hold", async () => {
       "submit",
     ),
   ).toMatchObject({ kind: "intake.accepted" });
+  expect(hub.hub.quarantine()).toEqual({ active: true, endsAtMs: null });
 });
 
 describe("the transport", () => {

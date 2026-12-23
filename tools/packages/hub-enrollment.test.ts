@@ -51,20 +51,81 @@ test("a host joins, inspects its status and leaves", async () => {
   expect(hub.admin.hosts()).toMatchObject([{ status: "revoked" }]);
 });
 
+async function holdWithRestoredEffect(
+  hub: Awaited<ReturnType<typeof openHub>>,
+  scratch: ReturnType<typeof enrollmentScratch>,
+  enrollment: { hostId: string; incarnation: string; grantRevision: number },
+  id: string,
+) {
+  await hub.hub.addPartition(trackerPartition(observation.sourceInstanceId));
+  const launch = await reserveLaunch(
+    hub.hub,
+    {
+      hostId: enrollment.hostId,
+      boot: enrollment.incarnation,
+      grantRevision: enrollment.grantRevision,
+    },
+    scratch.clock.now(),
+    id,
+  );
+  expect(await hub.hub.consumeEffect(launch)).toMatchObject({ ok: true });
+}
+
+function claimDuringHold(
+  enrollment: Parameters<typeof signedBy>[0],
+  hub: Awaited<ReturnType<typeof openHub>>,
+  scratch: ReturnType<typeof enrollmentScratch>,
+  id: string,
+) {
+  return signedBy(
+    enrollment,
+    hub.pin,
+    scratch.clock,
+    "/v1/work/claim",
+    {
+      kind: "work.claim",
+      v: 1,
+      id,
+      payload: {
+        idempotencyKey: id,
+        offerId: "a".repeat(32),
+        workId: "test-work",
+        expectedEvidenceRevision: 1,
+        evaluationGeneration: 1,
+        grantRevision: enrollment.grantRevision,
+      },
+    },
+    { "x-jig-recovery-epoch": String(hub.hub.fence.recoveryEpoch) },
+  )();
+}
+
 test("a hello reports a restored Hub's quarantine, which keeps a leave open through the hold", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");
+  const holder = openHost(scratch, hub, "holder");
+  const held = await holder.join();
   const host = openHost(scratch, hub);
   const { hostId } = await host.join();
   const other = openHost(scratch, hub, "other");
-  await other.join();
+  const otherEnrollment = await other.join();
+  await holdWithRestoredEffect(hub, scratch, held, "leave-hold");
   await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
   expect(await host.status()).toMatchObject({
     quarantineActive: true,
     recoveryEpoch: 1,
   });
   scratch.advance(359_999);
+  expect(hub.hub.quarantine().endsAtMs).not.toBeNull();
   expect(await host.status()).toMatchObject({ quarantineActive: true });
+  scratch.advance(1);
+  expect(hub.hub.quarantine()).toEqual({ active: true, endsAtMs: null });
+  expect(
+    await claimDuringHold(otherEnrollment, hub, scratch, "claim-leave"),
+  ).toMatchObject({
+    status: 503,
+    kind: "error",
+    payload: { code: "quarantine-active" },
+  });
   expect(await host.leave("operator-leave")).toMatchObject({
     hostId,
     alreadyRevoked: false,
@@ -74,9 +135,8 @@ test("a hello reports a restored Hub's quarantine, which keeps a leave open thro
       expect.objectContaining({ hostId, status: "revoked" }),
     ]),
   );
+  expect(hub.hub.quarantine()).toEqual({ active: true, endsAtMs: null });
   expect(await other.status()).toMatchObject({ quarantineActive: true });
-  scratch.advance(1);
-  expect(await other.status()).toMatchObject({ quarantineActive: false });
 });
 
 test("a host refreshes its credential during a recovery hold", async () => {
@@ -85,13 +145,24 @@ test("a host refreshes its credential during a recovery hold", async () => {
   const host = openHost(scratch, hub);
   const enrollment = await host.join();
   scratch.advance(77 * DAY);
+  await holdWithRestoredEffect(hub, scratch, enrollment, "refresh-hold");
   await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  scratch.advance(360_000);
+  expect(hub.hub.quarantine()).toEqual({ active: true, endsAtMs: null });
   expect(await host.status()).toMatchObject({ quarantineActive: true });
+  expect(
+    await claimDuringHold(enrollment, hub, scratch, "claim-refresh"),
+  ).toMatchObject({
+    status: 503,
+    kind: "error",
+    payload: { code: "quarantine-active" },
+  });
   expect(await host.rotate()).toMatchObject({
     quarantineActive: true,
     grantRevision: 2,
   });
   expect(host.state.read()?.privateKey).not.toBe(enrollment.privateKey);
+  expect(hub.hub.quarantine()).toEqual({ active: true, endsAtMs: null });
 });
 
 test("an approval needs both fingerprints and grants at most what was asked", async () => {
