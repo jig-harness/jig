@@ -27,9 +27,30 @@ const PRIVATE = {
   repositoryId: "2001",
   name: "example-owner/private",
 };
+const GITHUB_PRIVATE = {
+  sourceInstanceId: "github.com",
+  repositoryId: "2002",
+  name: "example-owner/github-private",
+};
+const COLLIDING = {
+  sourceInstanceId: "forge.example",
+  repositoryId: "1001",
+  name: "example-owner/colliding",
+};
+const AMBIGUOUS = {
+  sourceInstanceId: "forge.example",
+  repositoryId: "2003",
+  name: NATIVE,
+};
 const NATIVE_WORK = "pull:github.com:1001:7";
 const connectorWork = (number: number) =>
   `pull:${PRIVATE.sourceInstanceId}:${PRIVATE.repositoryId}:${number}`;
+const githubPrivateWork = (number: number) =>
+  `pull:${GITHUB_PRIVATE.sourceInstanceId}:${GITHUB_PRIVATE.repositoryId}:${number}`;
+const collidingWork = (number: number) =>
+  `pull:${COLLIDING.sourceInstanceId}:${COLLIDING.repositoryId}:${number}`;
+const ambiguousWork = (number: number) =>
+  `pull:${AMBIGUOUS.sourceInstanceId}:${AMBIGUOUS.repositoryId}:${number}`;
 
 function reader(feed: string, identity: string) {
   return async (kind: "list" | "show" | "rounds", payload: object) => {
@@ -81,7 +102,9 @@ test("installed work reads page through connector and native work within each vi
     const overrides = {
       ...logIn(config),
       sources: sourcesConfig(cwd, apis.registry),
-      connectors: { repositories: [PRIVATE] },
+      connectors: {
+        repositories: [PRIVATE, GITHUB_PRIVATE, COLLIDING, AMBIGUOUS],
+      },
       authMode: "both",
       frontSecretFile,
     };
@@ -97,13 +120,13 @@ test("installed work reads page through connector and native work within each vi
           scope: {
             repositories: [],
             queues: [],
-            sourceBindings: [
-              {
-                sourceInstanceId: PRIVATE.sourceInstanceId,
-                scope: PRIVATE.name,
+            sourceBindings: [PRIVATE, GITHUB_PRIVATE, COLLIDING, AMBIGUOUS].map(
+              (repo) => ({
+                sourceInstanceId: repo.sourceInstanceId,
+                scope: repo.name,
                 factFamilies: ["forge"],
-              },
-            ],
+              }),
+            ),
           },
         });
         const connector = connectorCalls(
@@ -114,25 +137,61 @@ test("installed work reads page through connector and native work within each vi
             now: clock.now,
           }),
         );
-        expect(
-          await connector.call("forge.observed", {
-            observations: [7, 8].map((prNumber) => ({
-              sourceInstanceId: PRIVATE.sourceInstanceId,
-              repo: PRIVATE.name,
+        for (const [sourceInstanceId, repo, observations] of [
+          [
+            PRIVATE.sourceInstanceId,
+            PRIVATE.name,
+            [7, 8].map((prNumber) => ({
               prNumber,
-              sourceRevision: 1,
-              observedAtMs: clock.now(),
-              headSha: "a".repeat(40),
-              baseSha: "b".repeat(40),
-              mergeableState: "clean",
-              unresolvedThreadCount: 0,
               title: `Add private sample ${prNumber}`,
             })),
-          }),
-        ).toMatchObject({
-          kind: "intake.accepted",
-          payload: { acceptedCount: 2 },
-        });
+          ],
+          [
+            GITHUB_PRIVATE.sourceInstanceId,
+            GITHUB_PRIVATE.name,
+            [
+              {
+                prNumber: 9,
+                author: "Alice",
+                title: "Add github private sample 9",
+              },
+              {
+                prNumber: 10,
+                author: "other-author",
+                title: "Add github private sample 10",
+              },
+            ],
+          ],
+          [
+            COLLIDING.sourceInstanceId,
+            COLLIDING.name,
+            [{ prNumber: 7, title: "Add colliding sample 7" }],
+          ],
+          [
+            AMBIGUOUS.sourceInstanceId,
+            AMBIGUOUS.name,
+            [{ prNumber: 7, title: "Add ambiguous sample 7" }],
+          ],
+        ] as const) {
+          expect(
+            await connector.call("forge.observed", {
+              observations: observations.map((item) => ({
+                sourceInstanceId,
+                repo,
+                sourceRevision: 1,
+                observedAtMs: clock.now(),
+                headSha: "a".repeat(40),
+                baseSha: "b".repeat(40),
+                mergeableState: "clean",
+                unresolvedThreadCount: 0,
+                ...item,
+              })),
+            }),
+          ).toMatchObject({
+            kind: "intake.accepted",
+            payload: { acceptedCount: observations.length },
+          });
+        }
 
         const deliver = await sendRequest(new URL(webhooks), {
           path: "/webhooks/github",
@@ -152,16 +211,35 @@ test("installed work reads page through connector and native work within each vi
         );
         expect(native).toEqual({ repo: "1001" });
 
-        for (const [identity, repositories] of [
-          ["alice@example.com", [NATIVE, PRIVATE.name]],
-          ["bob@example.com", [PRIVATE.name]],
-          ["carol@example.com", [NATIVE]],
+        for (const [identity, scope] of [
+          [
+            "alice@example.com",
+            {
+              capabilities: ["work.read"],
+              repositories: [
+                NATIVE,
+                PRIVATE.name,
+                GITHUB_PRIVATE.name,
+                COLLIDING.name,
+              ],
+              forgeLogin: "alice",
+              workIdentities: [{ source: "linear", id: "alice-linear" }],
+            },
+          ],
+          [
+            "bob@example.com",
+            {
+              capabilities: ["work.read"],
+              repositories: [PRIVATE.name, COLLIDING.name],
+            },
+          ],
+          [
+            "carol@example.com",
+            { capabilities: ["work.read"], repositories: [NATIVE] },
+          ],
         ] as const) {
           const scopeFile = "work-viewer.json";
-          writeFileSync(
-            join(cwd, scopeFile),
-            JSON.stringify({ capabilities: ["work.read"], repositories }),
-          );
+          writeFileSync(join(cwd, scopeFile), JSON.stringify(scope));
           expect(
             await programs.administer([
               "allow",
@@ -187,6 +265,25 @@ test("installed work reads page through connector and native work within each vi
             },
           },
         );
+        expect(await alice("show", { workId: collidingWork(7) })).toMatchObject(
+          {
+            status: 200,
+            message: {
+              payload: {
+                row: {
+                  workId: collidingWork(7),
+                  repoId: COLLIDING.name,
+                  title: "Add colliding sample 7",
+                },
+              },
+            },
+          },
+        );
+        expect(await alice("show", { workId: ambiguousWork(7) })).toMatchObject(
+          {
+            status: 404,
+          },
+        );
         expect(await alice("show", { workId: NATIVE_WORK })).toMatchObject({
           status: 200,
           message: {
@@ -203,14 +300,79 @@ test("installed work reads page through connector and native work within each vi
           NATIVE_WORK,
           connectorWork(7),
           connectorWork(8),
+          githubPrivateWork(9),
+          githubPrivateWork(10),
+          collidingWork(7),
         ]);
+        expect(
+          await alice("list", {
+            filter: {
+              group: "pulls",
+              workScope: "everyone",
+              repoIds: [GITHUB_PRIVATE.name],
+            },
+          }),
+        ).toMatchObject({
+          status: 200,
+          message: {
+            payload: {
+              page: { totalEstimate: 2 },
+              groupCounts: { pulls: 2 },
+            },
+          },
+        });
+        expect(
+          await alice("list", {
+            filter: {
+              group: "pulls",
+              workScope: "mine",
+              repoIds: [GITHUB_PRIVATE.name],
+            },
+          }),
+        ).toMatchObject({
+          status: 200,
+          message: {
+            payload: {
+              items: [
+                {
+                  workId: githubPrivateWork(9),
+                  repoId: GITHUB_PRIVATE.name,
+                },
+              ],
+              page: { totalEstimate: 1 },
+              groupCounts: { pulls: 1 },
+            },
+          },
+        });
         const bob = reader(feed, "bob@example.com");
         expect(await bob("show", { workId: NATIVE_WORK })).toMatchObject({
           status: 404,
         });
-        await expectPages(bob, [connectorWork(7), connectorWork(8)]);
+        expect(await bob("show", { workId: collidingWork(7) })).toMatchObject({
+          status: 200,
+          message: {
+            payload: {
+              row: { workId: collidingWork(7), repoId: COLLIDING.name },
+            },
+          },
+        });
+        await expectPages(bob, [
+          connectorWork(7),
+          connectorWork(8),
+          collidingWork(7),
+        ]);
         const carol = reader(feed, "carol@example.com");
         expect(await carol("show", { workId: connectorWork(7) })).toMatchObject(
+          {
+            status: 404,
+          },
+        );
+        expect(await carol("show", { workId: collidingWork(7) })).toMatchObject(
+          {
+            status: 404,
+          },
+        );
+        expect(await carol("show", { workId: ambiguousWork(7) })).toMatchObject(
           {
             status: 404,
           },

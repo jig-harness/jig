@@ -202,6 +202,7 @@ export function createRecoveredWorkList({
                 forgeLogins: access,
                 everyone: workScope === "everyone",
                 repositoryNames: names,
+                repositoryNameOf: nameOf,
                 pickupLabels,
               },
             }),

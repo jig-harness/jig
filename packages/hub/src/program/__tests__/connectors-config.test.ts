@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { connectorGrants } from "../../identity/connector-grant.ts";
 import type { StoredEnrollment } from "../../storage/enrollment-records.ts";
-import { readConnectors, snapshotKeyOf } from "../connectors-config.ts";
+import {
+  readConnectors,
+  snapshotKeyOf,
+  viewerRepositories,
+} from "../connectors-config.ts";
 
 const known = [
   {
@@ -84,10 +88,6 @@ describe("the connectors of a configuration", () => {
       "another ID for a repository the Hub reads",
       { repositories: [{ ...known[0], repositoryId: "9" }] },
     ],
-    [
-      "the same repository ID as a native repository on another forge",
-      { repositories: [{ ...gadgets, repositoryId: "1" }] },
-    ],
     ["two keys of one provider", { snapshotKeys: [snapshotKey, snapshotKey] }],
     [
       "a key of another form",
@@ -97,21 +97,77 @@ describe("the connectors of a configuration", () => {
     expect(() => readConnectors(value, known)).toThrow();
   });
 
-  test.each([
-    { sourceInstanceId: "forge", repositoryId: "3", name: "sample/widgets" },
-    {
-      sourceInstanceId: "github.com",
+  test("keep coinciding numeric IDs across forges while scoping viewer tracker work to native bindings", () => {
+    const colliding = { ...gadgets, repositoryId: "1" };
+    const config = readConnectors({ repositories: [colliding] }, known);
+    expect(config.repositories).toEqual([...known, colliding]);
+    expect(
+      viewerRepositories(config, [
+        { repositoryId: "1", repoId: "sample/widgets" },
+      ]),
+    ).toEqual([
+      {
+        repositoryId: "1",
+        repoId: "sample/widgets",
+        workPartition: 'repo:["github.com","1"]',
+        trackerWork: true,
+      },
+      {
+        repositoryId: "1",
+        repoId: "sample/gadgets",
+        workPartition: 'repo:["forge","1"]',
+        trackerWork: false,
+      },
+    ]);
+  });
+
+  test("accept ambiguous viewer grant names for intake and exclude colliding connectors from viewer reads", () => {
+    const sameAsNative = {
+      sourceInstanceId: "forge",
       repositoryId: "3",
+      name: "sample/widgets",
+    };
+    const caseOfNative = {
+      sourceInstanceId: "github.com",
+      repositoryId: "4",
       name: "Sample/Widgets",
-    },
-  ])(
-    "rejects a repository whose current name matches a viewer grant for another repository",
-    (repository) => {
-      expect(() =>
-        readConnectors({ repositories: [repository] }, known),
-      ).toThrow("A repository name matches multiple viewer bindings");
-    },
-  );
+    };
+    const sharedA = {
+      sourceInstanceId: "forge-a",
+      repositoryId: "5",
+      name: "sample/shared",
+    };
+    const sharedB = {
+      sourceInstanceId: "forge-b",
+      repositoryId: "6",
+      name: "Sample/Shared",
+    };
+    const config = readConnectors(
+      {
+        repositories: [gadgets, sameAsNative, caseOfNative, sharedA, sharedB],
+      },
+      known,
+    );
+    expect(config.repositories).toHaveLength(6);
+    expect(
+      viewerRepositories(config, [
+        { repositoryId: "1", repoId: "sample/widgets" },
+      ]),
+    ).toEqual([
+      {
+        repositoryId: "1",
+        repoId: "sample/widgets",
+        workPartition: 'repo:["github.com","1"]',
+        trackerWork: true,
+      },
+      {
+        repositoryId: "2",
+        repoId: "sample/gadgets",
+        workPartition: 'repo:["forge","2"]',
+        trackerWork: false,
+      },
+    ]);
+  });
 });
 
 describe("the grant of a connector", () => {

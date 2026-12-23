@@ -6,6 +6,7 @@ import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { ConnectorRepository } from "../identity/connector-grant.ts";
 import { repoPartition } from "../storage/records.ts";
 import { contractId, exact, fail, forgeName, list } from "./fields.ts";
+import { GITHUB_FORGE } from "./sources-config.ts";
 
 const MAX_REPOSITORIES = 500;
 const MAX_FORMER_NAMES = 20;
@@ -95,10 +96,7 @@ export function readConnectors(
   value: unknown,
   known: readonly ConnectorRepository[],
 ): ConnectorsConfig {
-  if (value === undefined) {
-    checkViewerIdentities(known);
-    return { repositories: known, snapshotKeys: [] };
-  }
+  if (value === undefined) return { repositories: known, snapshotKeys: [] };
   if (!value || typeof value !== "object" || Array.isArray(value))
     return fail("Invalid connectors");
   const { repositories, snapshotKeys, ...rest } = value as Record<
@@ -120,7 +118,6 @@ export function readConnectors(
         )),
   ];
   checkIdentities(all);
-  checkViewerIdentities(all);
   return {
     repositories: all,
     snapshotKeys:
@@ -137,30 +134,31 @@ export function readConnectors(
   };
 }
 
-function checkViewerIdentities(repositories: readonly ConnectorRepository[]) {
-  // Grants name repositories across the Hub. Feed and measurement records also
-  // use the unqualified IDs, so configuration must keep those IDs unambiguous.
-  const ids = new Set(repositories.map(({ repositoryId }) => repositoryId));
-  if (ids.size !== repositories.length)
-    fail("A repository ID is shared by multiple sources");
-  const names = new Set(repositories.map(({ name }) => name.toLowerCase()));
-  if (names.size !== repositories.length)
-    fail("A repository name matches multiple viewer bindings");
-}
-
 /** Pulls use their forge partition. Only native sources assign tracker work to
- * these repository IDs. */
+ * these repository IDs. Connector repositories whose viewer grant name collides
+ * (ignoring case) with another binding are omitted from viewer work reads. */
 export function viewerRepositories(
   { repositories }: ConnectorsConfig,
   native: readonly BoundRepository[],
 ): readonly BoundRepository[] {
-  const trackerIds = new Set(native.map(({ repositoryId }) => repositoryId));
-  return repositories.map(({ sourceInstanceId, repositoryId, name }) => ({
-    repositoryId,
-    repoId: name.toLowerCase(),
-    workPartition: repoPartition(sourceInstanceId, repositoryId),
-    trackerWork: trackerIds.has(repositoryId),
-  }));
+  const nativePartitions = new Set(
+    native.map(
+      ({ repositoryId, workPartition }) =>
+        workPartition ?? repoPartition(GITHUB_FORGE, repositoryId),
+    ),
+  );
+  const nameCounts = new Map<string, number>();
+  for (const { name } of repositories) {
+    const repoId = name.toLowerCase();
+    nameCounts.set(repoId, (nameCounts.get(repoId) ?? 0) + 1);
+  }
+  return repositories.flatMap(({ sourceInstanceId, repositoryId, name }) => {
+    const repoId = name.toLowerCase();
+    const workPartition = repoPartition(sourceInstanceId, repositoryId);
+    const trackerWork = nativePartitions.has(workPartition);
+    if (!trackerWork && (nameCounts.get(repoId) ?? 0) > 1) return [];
+    return [{ repositoryId, repoId, workPartition, trackerWork }];
+  });
 }
 
 /** The pinned key of one provider for one source. */

@@ -3148,9 +3148,11 @@ the Hub has to know. The whole part and each of its fields are optional:
 - **`repositories`** gives the stable ID of each repository that only a
   connector reads. Reports about one the Hub does not know are refused. Those
   under `sources.github` are known already as `github.com` and are not repeated.
-  A report may still use one of the `formerNames`. A grant may not.
-  Current repository names must be unique across the Hub, ignoring case.
-  Repository IDs must also be unique across the configured sources.
+  A report may still use one of the `formerNames`. A grant may not. Existing
+  configurations with matching IDs across forges or matching grant names stay
+  accepted for startup and connector intake; viewer `work.list` and `work.show`
+  scope pull requests by forge and omit connector repositories whose current
+  name collides (ignoring case) with another binding.
 - **`snapshotKeys`** pins the key of a provider that signs whole inventories. It
   is a public key, so it stands in the file itself.
 

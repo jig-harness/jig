@@ -16,6 +16,7 @@ import type {
   MeasurementReader,
   RecoveredHubStorage,
 } from "../storage/index.ts";
+import { repoPartition } from "../storage/records.ts";
 import { viewerSubject } from "../storage/viewers.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
@@ -53,12 +54,27 @@ export function withReviewRounds(
   const names = new Map(
     repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
   );
+  const allowed = new Set(access.repositories.map((r) => r.toLowerCase()));
+  const roundRepos = repositories.filter((repo) =>
+    allowed.has(repo.repoId.toLowerCase()),
+  );
+  const isRoundPull = (workId: string, repoId: string) => {
+    const [, forge = "", id = ""] = workId.split(":");
+    return roundRepos.some(
+      (repo) =>
+        repo.repositoryId === id &&
+        repo.repoId === repoId &&
+        (!repo.workPartition ||
+          repo.workPartition === repoPartition(forge, id)),
+    );
+  };
   const found = hub.rowRounds(
     readerOf(access, repositories),
     rows
-      .filter(
-        ({ workId, linkedPulls }) =>
-          workId.startsWith("pull:") || linkedPulls?.length,
+      .filter(({ workId, repoId, linkedPulls }) =>
+        workId.startsWith("pull:")
+          ? isRoundPull(workId, repoId)
+          : Boolean(linkedPulls?.length),
       )
       .map(({ workId }) => workId),
   );

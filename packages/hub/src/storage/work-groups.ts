@@ -11,6 +11,7 @@ import { controlInForce } from "./controls-in-force.ts";
 import { linkedWork } from "./linked-work.ts";
 import { askedDispatch, waitingDispatch } from "./offers.ts";
 import { publicationLinks } from "./publication-links.ts";
+import { repoPartition } from "./records.ts";
 import type { LinkedItems } from "./work-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
@@ -49,6 +50,9 @@ export interface WorkGroupScope {
   readonly forgeLogins?: ForgeLogins;
   readonly everyone: boolean;
   readonly repositoryNames: ReadonlyMap<string, string>;
+  readonly repositoryNameOf?: (
+    item: Pick<SourceItemView, "partition" | "repositoryId">,
+  ) => string | undefined;
   readonly outsideProgress?: boolean;
   readonly pickupLabels?: readonly string[];
 }
@@ -311,7 +315,7 @@ function* putPulls(
   pullRefs: readonly Ref[],
   linked: ReadonlyMap<string, LinkedItems>,
   repositories: readonly WorkRepository[],
-  names: WorkGroupScope["repositoryNames"],
+  nameOf: (partition: string, repositoryId: string) => string | undefined,
   mine: boolean,
   ownership: ReturnType<typeof workOwnership>,
   pulls: Map<string, Ref>,
@@ -326,7 +330,7 @@ function* putPulls(
     const assignees = readPeople(pull.people);
     const { issues, relatedToViewer } = yield* pullIssues(
       peers,
-      names.get(repo),
+      nameOf(pull.partition, repo),
       assignees.length === 0,
       ownership,
     );
@@ -422,6 +426,7 @@ function namedIssues(
       forIdentity(repositories, source, id),
     ),
     ...repositories.flatMap((binding) => {
+      if (typeof binding !== "string" && !binding.trackerWork) return [];
       const repo = typeof binding === "string" ? binding : binding.repositoryId;
       const login = forgeLogins.get(repo);
       return login ? forIdentity([binding], "github.com", login) : [];
@@ -439,13 +444,26 @@ export function* readWorkGroups(
   linkedRepositories: readonly WorkRepository[],
   scope: WorkGroupScope,
 ): Generator<void, WorkGroups> {
+  const nameOf = (partition: string, repositoryId: string) =>
+    scope.repositoryNameOf
+      ? scope.repositoryNameOf({ partition, repositoryId })
+      : scope.repositoryNames.get(repositoryId);
   const forgeLogins = new Map(
     linkedRepositories.flatMap((binding): Array<[string, string]> => {
-      if (typeof binding !== "string" && !binding.trackerWork) return [];
       const repo = typeof binding === "string" ? binding : binding.repositoryId;
+      const partition =
+        typeof binding === "string"
+          ? repoPartition("github.com", repo)
+          : binding.partition;
+      if (
+        typeof binding !== "string" &&
+        !binding.trackerWork &&
+        partition !== repoPartition("github.com", repo)
+      )
+        return [];
       const login = forgeLoginFor(
         scope.forgeLogins ?? {},
-        scope.repositoryNames.get(repo) ?? "",
+        nameOf(partition, repo) ?? "",
       );
       return login ? [[repo, login.toLowerCase()]] : [];
     }),
@@ -532,7 +550,7 @@ export function* readWorkGroups(
     pullRefs,
     linked,
     repositories,
-    scope.repositoryNames,
+    nameOf,
     mine,
     ownership,
     pulls,

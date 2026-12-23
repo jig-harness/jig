@@ -43,7 +43,8 @@ import { armShutdownDeadline, listenerDrainMs } from "./shutdown.ts";
 import { connectPriorities } from "./priorities-command.ts";
 import { createTakeOver } from "./take-over.ts";
 import { connectSources } from "./sources.ts";
-import { mergeRepositories } from "./sources-config.ts";
+import { GITHUB_FORGE, mergeRepositories } from "./sources-config.ts";
+import { repoPartition } from "../storage/records.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
 import { answerActions } from "../viewer/answer-actions.ts";
 import { publicationActions } from "../viewer/publication-actions.ts";
@@ -321,7 +322,10 @@ async function serve(
     ...workReadHandlers({
       ...views,
       repositories: workRepositories,
-      roundRepositories: repositories,
+      roundRepositories: repositories.map((repo) => ({
+        ...repo,
+        workPartition: repoPartition(GITHUB_FORGE, repo.repositoryId),
+      })),
       pickupLabels,
     }),
     ...rolloutStatusHandler({ ...views, rollout }),
