@@ -385,11 +385,12 @@ export class WorkList {
 
   dispose(): void {
     this.#facets.dispose();
-    this.suspend();
+    this.#cancelRead();
   }
 
   /** Stop the read while the browser keeps this list and its filters. */
   suspend(): void {
+    this.#needsRefresh ||= this.#signal !== undefined;
     this.#cancelRead();
   }
 
