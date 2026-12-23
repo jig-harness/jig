@@ -7,13 +7,16 @@
  * its partial progress in `--cohort-cache` so the next run continues it.
  */
 import {
+  closeSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { errnoCode, swallow } from "../../../../../../plugin/shared/errors.ts";
 import { isoFromMs, parseMs } from "../../../../../../plugin/shared/time.ts";
@@ -112,11 +115,11 @@ export function firstParents(
     "--first-parent",
     "-z",
     ...(since === null ? [] : [`--since-as-filter=${isoFromMs(since * 1000)}`]),
-    "--format=%H%x1f%P%x1f%ct%x1f%at%x1f%s",
+    "--format=%H%x1f%P%x1f%ct%x1f%at%x1f%B",
     ref,
   ]);
   return splitNul(out).flatMap((record) => {
-    const [commit = "", parents = "", ct = "", at = "", subject = ""] =
+    const [commit = "", parents = "", ct = "", at = "", ...message] =
       record.split("\x1f");
     const time = Number(ct);
     if (
@@ -129,7 +132,7 @@ export function firstParents(
       {
         commit,
         parents: parents.split(" ").filter((p) => p !== ""),
-        subject,
+        message: message.join("\x1f").trimEnd(),
         authorTime: Number(at),
       },
     ];
@@ -227,22 +230,40 @@ function replayStart(
   return Math.max(earliest, since - REPLAY_LOOKBACK_MS);
 }
 
-/**
- * Write `text` to `path` through a temporary file renamed into place, so a
- * reader never sees half of it. A temporary file left by a killed write is
- * removed before the next one.
- */
+const TEMP_OWNER =
+  /^([1-9]\d*)\.[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.tmp$/;
+
+/** A missing owner can be cleaned up. Unknown or recycled owners keep their files. */
+function ownerGone(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid > 0x7fffffff) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return errnoCode(error) === "ESRCH";
+  }
+}
+
+/** Replace a file atomically and remove abandoned writes for this destination on this host. */
 export function writeWhole(path: string, text: string): void {
   const dir = dirname(path);
-  const prefix = `${basename(path)}.`;
+  const marker = `.jig-rates-${encodeURIComponent(hostname())}.`;
+  const prefix = `${basename(path)}${marker}`;
   mkdirSync(dir, { recursive: true });
-  for (const name of readdirSync(dir)) {
-    if (name.startsWith(prefix) && name.endsWith(".tmp"))
-      rmSync(join(dir, name), { force: true });
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.startsWith(prefix)) continue;
+    const owner = TEMP_OWNER.exec(entry.name.slice(prefix.length));
+    if (owner !== null && ownerGone(Number(owner[1])))
+      rmSync(join(dir, entry.name), { force: true });
   }
-  const temporary = `${path}.${crypto.randomUUID()}.tmp`;
+  const temporary = `${path}${marker}${process.pid}.${crypto.randomUUID()}.tmp`;
+  const fd = openSync(temporary, "wx");
   try {
-    writeFileSync(temporary, text);
+    try {
+      writeFileSync(fd, text);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(temporary, path);
   } finally {
     rmSync(temporary, { force: true });

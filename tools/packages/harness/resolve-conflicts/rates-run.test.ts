@@ -12,8 +12,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExited } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   Git,
   ReplayError,
@@ -78,6 +79,16 @@ describe("the first-parent walk", () => {
       firstParents(repo, "refs/heads/main", null, null).map((c) => c.commit),
     ).toEqual([recent, old]);
   });
+
+  it("preserves line breaks and field separators in a commit message", () => {
+    const message =
+      "Start here\nContinue here\n\nA body with a field separator \x1f inside.";
+    git(["checkout", "-q", "-b", "multiline", recent]);
+    git(["commit", "-q", "--allow-empty", "-m", message]);
+    const [walked] = firstParents(repo, "refs/heads/multiline", null, null);
+    expect(walked?.message).toBe(message);
+    git(["checkout", "-q", "main"]);
+  });
 });
 
 describe("the first-parent walk over an early-epoch window", () => {
@@ -106,15 +117,29 @@ describe("the first-parent walk over dates that run backwards", () => {
 });
 
 describe("writing a file whole", () => {
-  it("removes temporary files a killed write left beside it", () => {
+  it("removes only abandoned temporary files for this destination", async () => {
+    const child = Bun.spawn([process.execPath, "-e", ""], {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    await expectSpawnExited(child, 0, "temporary file owner");
     const path = join(dir, "rates.json");
-    const half = `${path}.${crypto.randomUUID()}.tmp`;
-    const next = `${path}.next.${crypto.randomUUID()}.tmp`;
-    writeFileSync(half, "half");
-    writeFileSync(next, "half");
+    const temporary = (destination: string, pid: number) =>
+      `${destination}.jig-rates-${encodeURIComponent(hostname())}.${pid}.${crypto.randomUUID()}.tmp`;
+    const abandoned = temporary(path, child.pid);
+    const active = temporary(path, process.pid);
+    const unrelated = temporary(`${path}.next`, child.pid);
+    const unowned = `${path}.${crypto.randomUUID()}.tmp`;
+    const foreign = abandoned.replace(".jig-rates-", ".jig-rates-other-");
+    for (const candidate of [abandoned, active, unrelated, unowned, foreign])
+      writeFileSync(candidate, "half");
     writeWhole(path, "whole\n");
-    expect(existsSync(half)).toBe(false);
-    expect(existsSync(next)).toBe(false);
+    expect(existsSync(abandoned)).toBe(false);
+    expect(readFileSync(active, "utf8")).toBe("half");
+    expect(readFileSync(unrelated, "utf8")).toBe("half");
+    expect(readFileSync(unowned, "utf8")).toBe("half");
+    expect(readFileSync(foreign, "utf8")).toBe("half");
     expect(readFileSync(path, "utf8")).toBe("whole\n");
   });
 });

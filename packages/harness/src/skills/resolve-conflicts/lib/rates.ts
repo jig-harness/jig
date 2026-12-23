@@ -45,7 +45,7 @@ export type Observation = "conflicted" | "clean" | "unknown";
 export interface FirstParent {
   commit: string;
   parents: string[];
-  subject: string;
+  message: string;
   /** Author date, seconds since the epoch: a rebase keeps it. */
   authorTime: number;
 }
@@ -105,20 +105,12 @@ const RATES_LIMITS = [
   "A rate counts pull requests, not conflicts: one that met a conflict on any path counts as conflicted for every path it changed.",
 ];
 
-/** Whether a forge headline is a git subject: exact, cut short by the forge, or the first line of a subject several lines long. */
-function sameSubject(subject: string, headline: string): boolean {
-  if (headline === subject) return true;
-  if (headline.endsWith("…") && subject.startsWith(headline.slice(0, -1)))
-    return true;
-  return headline !== "" && subject.startsWith(`${headline} `);
-}
-
-/** Whether `commit` is one of `pr`'s branch commits, by subject and author date. */
+/** Whether `commit` is one of `pr`'s branch commits, by message and author date. */
 function rebasedFrom(pr: CohortPr, commit: FirstParent): boolean {
   return pr.commits.some(
     (c) =>
       Math.floor(parseMs(c.authoredAt) / 1000) === commit.authorTime &&
-      sameSubject(commit.subject, c.subject),
+      commit.message === c.message.trimEnd(),
   );
 }
 
@@ -151,7 +143,7 @@ function commitsOf(
  * no pull request accounts for. A pull request accounts for its merge
  * commit, and, when that commit has one parent and the branch had more than
  * one commit, for the commits just before it that are its branch's commits
- * rebased (same subject and author date), up to its commit count: a rebase
+ * rebased (matching message and author date), up to its commit count: a rebase
  * merge's. Another pull request's merge commit ends the run.
  */
 export function mapFirstParents(

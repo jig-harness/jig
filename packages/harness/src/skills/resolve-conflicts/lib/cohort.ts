@@ -5,23 +5,22 @@
  *
  * One listing of the repository's merged pull requests, the most recently
  * updated first, each with its merge commit, its head, the files it changed,
- * its commits' subjects and author dates (which tell the first-parent
+ * its commit messages and author dates (which tell the first-parent
  * commits of a rebase merge apart) and whether its branch was force-pushed.
  * A merged pull request is updated no earlier than it merged, so the listing
  * stops at the first one updated before the window: every one after it
  * merged before the window too.
  *
- * What a listing read is kept (`CohortCache`), by pull request and merge
- * commit: a merged pull request does not change. The next listing over a
- * window the kept one covers stops at the first pull request updated before
+ * A cache (`CohortCache`) keeps the pull requests a listing read. The next
+ * listing over a window it covers stops at the first pull request updated before
  * the kept listing began, less `RELIST_MARGIN_MS`, and takes the rest from
  * what was kept. A listing that reaches `COHORT_LIMIT` pull requests before
  * it stops is cut, and does not read: a cohort read in part would count too
  * few pull requests for the paths it missed. A cut listing keeps what it read
- * and where it stopped in its cache, and the next run continues from there,
- * so a repository past the bound reaches its rates within a bounded number of
- * runs. A listing read exactly to the bound reads one more pull request to
- * tell whether it ends there.
+ * and where it stopped in its cache. A resumed scan reads updates from the
+ * head before the cohort is complete. Both scans share one run's budget.
+ * A listing read exactly to the bound reads one more pull request to tell
+ * whether it ends there.
  */
 import {
   isRecord,
@@ -74,7 +73,7 @@ const QUERY = `query ${COHORT_QUERY_NAME}($owner: String!, $name: String!, $firs
         number createdAt updatedAt mergedAt headRefOid baseRefName
         mergeCommit { oid }
         files(first: ${ITEMS}) { pageInfo { hasNextPage } nodes { path } }
-        commits(first: ${ITEMS}) { totalCount nodes { commit { messageHeadline authoredDate committedDate } } }
+        commits(first: ${ITEMS}) { totalCount nodes { commit { message authoredDate committedDate } } }
         timelineItems(first: 1, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { nodes { __typename } }
       }
     }
@@ -83,7 +82,7 @@ const QUERY = `query ${COHORT_QUERY_NAME}($owner: String!, $name: String!, $firs
 
 /** One commit of a pull request's branch, as the forge lists it. */
 export interface CohortCommit {
-  subject: string;
+  message: string;
   authoredAt: string;
   committedAt: string;
 }
@@ -110,7 +109,10 @@ export interface CohortPr {
 
 /** Where a listing cut at its bound stopped: the cursor of the next page, and what it read so far. */
 export interface CohortCursor {
-  after: string;
+  /** Null when the refresh has yet to start. */
+  after: string | null;
+  /** The update time to reach when resuming an incremental read. */
+  refreshFrom?: string | undefined;
   /** Pull requests the cut listing returned, those merged before the window included. */
   listed?: number;
   pages?: number;
@@ -155,11 +157,6 @@ export interface Cohort {
 
 export type CohortCode = "unreadable" | "cut";
 
-/** A listing cut at its bound, carrying the partial listing to continue on the next run. */
-export interface CohortCutFailure extends Failure<"cut"> {
-  cache?: CohortCache;
-}
-
 export type CohortFailure = Failure<CohortCode> & { cache?: CohortCache };
 
 export type CohortRead =
@@ -177,14 +174,23 @@ const text = isString;
 const instant = (v: unknown): v is string =>
   text(v) && Number.isFinite(parseMs(v));
 
+function commitDetails(
+  message: unknown,
+  authoredAt: unknown,
+  committedAt: unknown,
+): CohortCommit | null {
+  return text(message) && instant(authoredAt) && instant(committedAt)
+    ? { message, authoredAt, committedAt }
+    : null;
+}
+
 function commitOf(node: unknown): CohortCommit | null {
   const commit = field(node, "commit");
-  const subject = field(commit, "messageHeadline");
-  const authoredAt = field(commit, "authoredDate");
-  const committedAt = field(commit, "committedDate");
-  if (!text(subject) || !instant(authoredAt) || !instant(committedAt))
-    return null;
-  return { subject, authoredAt, committedAt };
+  return commitDetails(
+    field(commit, "message"),
+    field(commit, "authoredDate"),
+    field(commit, "committedDate"),
+  );
 }
 
 /** The files a pull request lists and whether it lists them all; null when either does not read, the forge's own answer on more pages included. */
@@ -245,18 +251,14 @@ function cachedPr(value: unknown): CohortPr | null {
   const v = value;
   const strings = (list: unknown) =>
     Array.isArray(list) && list.every((s) => text(s));
+  // Refresh caches that only hold headlines, which lack the message we compare.
   const commits = Array.isArray(v.commits)
     ? v.commits.map((c) =>
-        isRecord(c) &&
-        text(c.subject) &&
-        instant(c.authoredAt) &&
-        instant(c.committedAt)
-          ? {
-              subject: c.subject,
-              authoredAt: c.authoredAt,
-              committedAt: c.committedAt,
-            }
-          : null,
+        commitDetails(
+          field(c, "message"),
+          field(c, "authoredAt"),
+          field(c, "committedAt"),
+        ),
       )
     : null;
   if (
@@ -296,21 +298,26 @@ const nonNegative = (v: unknown): v is number =>
 function cursorOf(value: unknown): CohortCursor | null | undefined {
   if (value === undefined || value === null) return null;
   if (text(value)) return value === "" ? undefined : { after: value };
-  if (!isRecord(value) || !text(value.after) || value.after === "")
-    return undefined;
+  if (!isRecord(value)) return undefined;
+  const { after, refreshFrom } = value;
+  if (after !== null && (!text(after) || after === "")) return undefined;
+  if (refreshFrom !== undefined && !instant(refreshFrom)) return undefined;
+  if (after === null && refreshFrom === undefined) return undefined;
+  const counts = cursorCounts(value);
+  return counts === null ? undefined : { after, refreshFrom, ...counts };
+}
+
+function cursorCounts(value: Record<string, unknown>) {
   const listed = value.listed ?? 0;
   const pages = value.pages ?? 0;
   const cost = value.cost ?? null;
+  if (!nonNegative(listed) || !nonNegative(pages)) return null;
   if (
-    !nonNegative(listed) ||
-    !nonNegative(pages) ||
-    !(
-      cost === null ||
-      (typeof cost === "number" && Number.isFinite(cost) && cost >= 0)
-    )
+    cost !== null &&
+    (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0)
   )
-    return undefined;
-  return { after: value.after, listed, pages, cost };
+    return null;
+  return { listed, pages, cost };
 }
 
 /** A kept listing, or null when it does not read: a listing that is not reused. */
@@ -461,32 +468,46 @@ interface Walk {
   cost: number | null;
   stopAt: number;
   reusing: boolean;
-  continuing: boolean;
-  /** When the whole listing began. */
+  /** The start of this scan's update range, when narrower than the window. */
+  refreshFrom: number | null;
+  /** When the current scan began. */
   listedAt: number;
 }
 
-/** Read one page into `walk`; whether the listing is done. */
-function takePage(
+function refreshFloor(walk: Walk, since: number | null): number {
+  return Math.max(
+    since ?? Number.NEGATIVE_INFINITY,
+    walk.refreshFrom ?? Number.NEGATIVE_INFINITY,
+  );
+}
+
+function readPage(
   walk: Walk,
   page: Page,
   kept: CohortCache | null,
   since: number | null,
-): Outcome<boolean, "unreadable"> {
-  if (walk.repository === null) {
-    walk.repository = page.repository;
-    walk.defaultBranch = page.defaultBranch;
-    walk.reusing = !walk.continuing && covers(kept, page.repository, since);
-    if (walk.reusing && kept !== null) walk.carried = kept.prs;
-    const floor = since ?? Number.NEGATIVE_INFINITY;
-    walk.stopAt = walk.continuing
-      ? floor
-      : walk.reusing && kept !== null
-        ? Math.max(floor, parseMs(kept.listedAt) - RELIST_MARGIN_MS)
-        : floor;
+): Outcome<boolean, "unreadable" | "foreign-cache"> {
+  if (walk.repository !== null && page.repository !== walk.repository) {
+    return failed(
+      walk.count === 0 && kept?.cursor != null ? "foreign-cache" : "unreadable",
+      "the merged pull request listing changed repository",
+    );
   }
+  if (walk.repository === null && covers(kept, page.repository, since)) {
+    walk.reusing = true;
+    walk.carried = kept.prs;
+    walk.refreshFrom = parseMs(kept.listedAt) - RELIST_MARGIN_MS;
+  }
+  walk.repository = page.repository;
+  walk.defaultBranch = page.defaultBranch;
+  walk.stopAt = refreshFloor(walk, since);
   walk.pages += 1;
   if (page.cost !== null) walk.cost = (walk.cost ?? 0) + page.cost;
+  return takePage(walk, page);
+}
+
+/** Read one page into `walk`; whether the listing is done. */
+function takePage(walk: Walk, page: Page): Outcome<boolean, "unreadable"> {
   for (const node of page.nodes) {
     const updated = field(node, "updatedAt");
     if (!instant(updated))
@@ -547,7 +568,7 @@ function startWalk(now: number): Walk {
     cost: null,
     stopAt: Number.NEGATIVE_INFINITY,
     reusing: false,
-    continuing: false,
+    refreshFrom: null,
     listedAt: now,
   };
 }
@@ -578,80 +599,89 @@ async function pastBound(
 
 type Walked =
   | { ok: true; value: Walk }
-  | { ok: false; failure: Failure<"unreadable"> }
+  | { ok: false; failure: Failure<"unreadable" | "foreign-cache"> }
   | {
       ok: false;
       failure: Failure<"cut">;
       cut: { walk: Walk; after: string | null };
     };
 
-/** Page through the listing until it stops; `cut` at the bound, `unreadable` when a page does not read. */
-async function walkListing(
-  input: CohortInput,
-  kept: CohortCache | null,
-): Promise<Walked> {
-  const started = input.pageSize ?? COHORT_PAGE;
-  let size = started;
-  const limit = input.limit ?? COHORT_LIMIT;
-  const partial =
-    kept !== null &&
-    kept.cursor != null &&
-    reachesWindow(kept.since, input.since)
-      ? kept
-      : null;
+function resumeWalk(input: CohortInput, kept: CohortCache | null): Walk {
   const walk = startWalk(input.now);
-  if (partial !== null && partial.cursor != null) {
-    walk.continuing = true;
-    walk.carried = partial.prs;
-    walk.listedAt = parseMs(partial.listedAt);
-    walk.totalListed = partial.cursor.listed ?? 0;
-    walk.pages = partial.cursor.pages ?? 0;
-    walk.cost = partial.cursor.cost ?? null;
-  }
-  let after: string | null = partial?.cursor?.after ?? null;
-  const cut = (): Walked => ({
+  const cursor = kept?.cursor;
+  if (kept === null || cursor == null) return walk;
+  walk.repository = kept.repository;
+  walk.carried = kept.prs;
+  walk.totalListed = cursor.listed ?? 0;
+  walk.pages = cursor.pages ?? 0;
+  walk.cost = cursor.cost ?? null;
+  if (cursor.after !== null) walk.listedAt = parseMs(kept.listedAt);
+  if (cursor.refreshFrom !== undefined)
+    walk.refreshFrom = parseMs(cursor.refreshFrom);
+  walk.stopAt = refreshFloor(walk, input.since);
+  return walk;
+}
+
+function cutWalk(walk: Walk, after: string | null, limit: number): Walked {
+  return {
     ok: false,
     failure: {
       code: "cut",
-      reason: `the merged pull request listing reached its bound of ${limit} pull requests before it reached the window's start`,
+      reason: `the merged pull request listing reached its bound of ${limit} pull requests before it read the full window`,
     },
     cut: { walk, after },
-  });
-  for (;;) {
-    if (walk.count >= limit) {
-      const done = await pastBound(walk, input.ask, after);
-      if (!done.ok) return done;
-      return done.value ? ok(walk) : cut();
-    }
+  };
+}
+
+/** Consume this run's remaining budget, stopping at the scan's update floor. */
+async function scan(
+  input: CohortInput,
+  walk: Walk,
+  kept: CohortCache | null,
+  start: string | null,
+): Promise<Walked> {
+  const limit = input.limit ?? COHORT_LIMIT;
+  let after = start;
+  let size = input.pageSize ?? COHORT_PAGE;
+  while (walk.count < limit) {
     const page = await askPage(
       input.ask,
       after,
       Math.min(size, limit - walk.count),
     );
     if (!page.ok) return page;
-    size = Math.min(size, page.value.size);
-    if (
-      walk.repository === null &&
-      walk.continuing &&
-      kept !== null &&
-      page.value.repository !== kept.repository
-    ) {
-      walk.continuing = false;
-      walk.carried = [];
-      walk.listedAt = input.now;
-      walk.totalListed = 0;
-      walk.pages = 0;
-      walk.cost = null;
-      walk.stopAt = Number.NEGATIVE_INFINITY;
-      after = null;
-      size = started;
-      continue;
-    }
-    const done = takePage(walk, page.value, kept, input.since);
+    const done = readPage(walk, page.value, kept, input.since);
     if (!done.ok) return done;
     if (done.value) return ok(walk);
     after = page.value.next;
+    size = page.value.size;
   }
+  if (after === null) return cutWalk(walk, after, limit);
+  const done = await pastBound(walk, input.ask, after);
+  if (!done.ok) return done;
+  return done.value ? ok(walk) : cutWalk(walk, after, limit);
+}
+
+async function walkListing(
+  input: CohortInput,
+  cache: CohortCache | null,
+): Promise<Walked> {
+  const kept =
+    cache !== null && reachesWindow(cache.since, input.since) ? cache : null;
+  const after = kept?.cursor?.after ?? null;
+  const walk = resumeWalk(input, kept);
+  const read = await scan(input, walk, kept, after);
+  if (!read.ok)
+    return read.failure.code === "foreign-cache"
+      ? walkListing(input, null)
+      : read;
+  if (after === null) return read;
+  // Updates can move a PR ahead of a saved cursor while the scan is paused.
+  // Read that interval from the head before treating the combined data as complete.
+  // The forge reports whole seconds, so include the second the scan began.
+  walk.refreshFrom = Math.floor(walk.listedAt / 1000) * 1000;
+  walk.listedAt = input.now;
+  return scan(input, walk, null, null);
 }
 
 /** The pull requests the kept listing and the walk give together, merged inside the window. */
@@ -709,18 +739,23 @@ export async function readCohort(input: CohortInput): Promise<CohortRead> {
   const walk = await walkListing(input, kept);
   if (!walk.ok) {
     if ("cut" in walk) {
-      if (walk.cut.after !== null) {
-        const cache = cacheOf(walk.cut.walk, input.since, {
-          after: walk.cut.after,
-          listed: walk.cut.walk.totalListed,
-          pages: walk.cut.walk.pages,
-          cost: walk.cut.walk.cost,
+      const { walk: partial, after } = walk.cut;
+      if (partial.repository !== null) {
+        const cache = cacheOf(partial, input.since, {
+          after,
+          refreshFrom:
+            partial.refreshFrom === null
+              ? undefined
+              : isoFromMs(partial.refreshFrom),
+          listed: partial.totalListed,
+          pages: partial.pages,
+          cost: partial.cost,
         });
         return { ok: false, failure: { ...walk.failure, cache } };
       }
       return { ok: false, failure: walk.failure };
     }
-    return walk;
+    return failed("unreadable", walk.failure.reason, walk.failure.cause);
   }
   return ok(cohortOf(walk.value, input));
 }

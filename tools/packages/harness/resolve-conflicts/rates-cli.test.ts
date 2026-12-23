@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
-import { isoFromMs } from "../../../../plugin/shared/time.ts";
+import { currentMs, isoFromMs } from "../../../../plugin/shared/time.ts";
 import { Scratch } from "./scratch.ts";
 
 let s: Scratch;
@@ -225,10 +225,14 @@ describe("history.ts --rates", () => {
     ).toHaveLength(21);
   });
 
-  it("continues a cut listing on the next run and writes the rates", () => {
+  it("continues a cut listing and includes new and moved pull requests in the rates", () => {
     const [template] = history();
+    const mergedAt = isoFromMs(currentMs() - 3_600_000);
     const nodes = Array.from({ length: 1001 }, (_, i) => ({
       ...template,
+      createdAt: mergedAt,
+      mergedAt,
+      updatedAt: mergedAt,
       number: i + 1,
     }));
     writeFileSync(forgeFile, JSON.stringify({ nodes }));
@@ -238,14 +242,25 @@ describe("history.ts --rates", () => {
     expectSpawnExit(first, 3, "a cut listing");
     expect(existsSync(out)).toBe(false);
     expect(JSON.parse(readFileSync(cache, "utf8")).cursor.after).toBe("1000");
+    const now = isoFromMs(currentMs());
+    writeFileSync(
+      forgeFile,
+      JSON.stringify({
+        nodes: [
+          { ...template, number: 1002, mergedAt: now, updatedAt: now },
+          { ...nodes[1000], updatedAt: now },
+          ...nodes.slice(0, 1000),
+        ],
+      }),
+    );
     const second = run(["--out", out, "--cohort-cache", cache]);
     expectSpawnExit(second, 0, "a continued listing");
     const rates = JSON.parse(readFileSync(out, "utf8"));
-    expect(rates.cohort.pullRequests).toBe(1001);
-    expect(rates.cohort.listing).toMatchObject({
-      listed: 1001,
-      reused: 1000,
-    });
+    expect(rates.cohort.pullRequests).toBe(1002);
+    expect(
+      rates.pullRequests.slice(-2).map((pr: { number: number }) => pr.number),
+    ).toEqual([1001, 1002]);
+    expect(JSON.parse(readFileSync(cache, "utf8")).cursor).toBeNull();
   });
 
   it("refuses --out without --rates, and --rates beside --propose-serialize", () => {

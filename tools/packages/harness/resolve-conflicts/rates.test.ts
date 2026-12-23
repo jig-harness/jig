@@ -52,12 +52,12 @@ function pr(
 const parent = (
   commit: string,
   parents: string[],
-  subject: string,
+  message: string,
   authorMs: number,
 ): FirstParent => ({
   commit,
   parents,
-  subject,
+  message,
   authorTime: Math.floor(authorMs / 1000),
 });
 
@@ -92,17 +92,18 @@ describe("the first-parent commits of the integration branch", () => {
       commitCount: 3,
       commits: [
         {
-          subject: "a first step whose headline the forge cut short…",
+          message:
+            "a first step whose headline the forge cut short at its length",
           authoredAt: at(authored + 1000),
           committedAt: at(authored + 1000),
         },
         {
-          subject: "second step",
+          message: "second step",
           authoredAt: at(authored + 2000),
           committedAt: at(authored + 2000),
         },
         {
-          subject: "third step",
+          message: "third step",
           authoredAt: at(authored + 3000),
           committedAt: at(authored + 3000),
         },
@@ -113,12 +114,12 @@ describe("the first-parent commits of the integration branch", () => {
       commitCount: 2,
       commits: [
         {
-          subject: "hotfix",
+          message: "hotfix",
           authoredAt: at(authored - 9000),
           committedAt: at(authored - 9000),
         },
         {
-          subject: "wip",
+          message: "wip",
           authoredAt: at(authored - 8000),
           committedAt: at(authored - 8000),
         },
@@ -135,32 +136,59 @@ describe("the first-parent commits of the integration branch", () => {
     expect(mapped.unknown).toEqual([oid("e")]);
   });
 
-  it("matches a rebase commit whose first paragraph spans several lines to the forge's first-line headline", () => {
-    const authored = NOW - 5 * DAY;
+  it("matches a multiline rebase commit before the merge commit", () => {
+    const message = "first line\nsecond line\n\nBody";
     const multiline = pr(20, {
       mergeCommit: oid("a"),
-      commitCount: 1,
+      commitCount: 2,
       commits: [
         {
-          subject: "first line",
+          message,
+          authoredAt: at(authored),
+          committedAt: at(authored),
+        },
+        {
+          message: "last step",
+          authoredAt: at(authored + 1000),
+          committedAt: at(authored + 1000),
+        },
+      ],
+    });
+    const earlier = parent(oid("b"), [oid("0")], message, authored);
+    const mapped = mapFirstParents(
+      [multiline],
+      [parent(oid("a"), [oid("b")], "last step", authored + 1000), earlier],
+    );
+    expect(mapped.byPr.get(20)).toEqual([oid("a"), oid("b")]);
+    expect(mapped.whole.has(20)).toBe(true);
+  });
+
+  it("leaves a direct commit with a matching headline prefix and author time unknown", () => {
+    const message = "fix cache\ncorruption";
+    const branch = pr(20, {
+      mergeCommit: oid("a"),
+      commitCount: 2,
+      commits: [
+        {
+          message,
           authoredAt: at(authored),
           committedAt: at(authored),
         },
       ],
     });
+    const direct = parent(
+      oid("b"),
+      [oid("0")],
+      "fix cache corruption",
+      authored,
+    );
     const mapped = mapFirstParents(
-      [multiline],
-      [
-        parent(
-          oid("a"),
-          [oid("0")],
-          "first line second line third line",
-          authored,
-        ),
-      ],
+      [branch],
+      [parent(oid("a"), [oid("b")], "last step", authored + 1000), direct],
     );
     expect(mapped.byPr.get(20)).toEqual([oid("a")]);
-    expect(mapped.unknown).toEqual([]);
+    expect(mapped.whole.has(20)).toBe(false);
+    expect(mapped.unknown).toEqual([oid("b")]);
   });
 
   it("never takes another pull request's merge commit into a rebase run", () => {
@@ -170,12 +198,12 @@ describe("the first-parent commits of the integration branch", () => {
       commits:
         prs[1]?.commits.concat([
           {
-            subject: "hotfix",
+            message: "hotfix",
             authoredAt: at(authored),
             committedAt: at(authored),
           },
           {
-            subject: "Squashed (#3)",
+            message: "Squashed (#3)",
             authoredAt: at(authored - 1000),
             committedAt: at(authored - 1000),
           },
@@ -255,8 +283,8 @@ describe("the rates", () => {
   const rebased = {
     ...(prs[5] as CohortPr),
     commits: [
-      { subject: "rebased one", authoredAt: at(NOW), committedAt: at(NOW) },
-      { subject: "rebased two", authoredAt: at(NOW), committedAt: at(NOW) },
+      { message: "rebased one", authoredAt: at(NOW), committedAt: at(NOW) },
+      { message: "rebased two", authoredAt: at(NOW), committedAt: at(NOW) },
     ],
   };
   const cohort = [...prs.slice(0, 5), rebased];
@@ -389,8 +417,8 @@ describe("the rates", () => {
     });
 
     it("leaves a rebase unknown when one of its commits cannot be read, or one is not mapped", () => {
-      const sub = (subject: string) => ({
-        subject,
+      const sub = (message: string) => ({
+        message,
         authoredAt: at(NOW),
         committedAt: at(NOW),
       });

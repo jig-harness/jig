@@ -26,9 +26,8 @@
  *                   those met a conflict before they merged. The merged pull
  *                   requests are read from the forge, one listing of the range
  *                   (`lib/cohort.ts`); `--cohort-cache <file>` keeps that
- *                   listing, so the next run lists only what changed since,
- *                   and a listing cut at its bound keeps what it read so the
- *                   next run continues from there.
+ *                   listing. Reuse the same cache to continue a cut listing
+ *                   and check for updates before writing rates.
  *                   `--out <file>` writes the rates there, whole or not at
  *                   all, instead of printing them.
  *

@@ -664,8 +664,9 @@ in one area. It reaches admission in two ways:
   from the forge through its governed transport: one listing of the window,
   kept by pull request and merge commit, bounded in count, recorded with
   its cost. A cohort that cannot be read keeps the previous file and says
-  so; a listing cut at its bound keeps its partial progress and continues
-  on the next run; a commit mapped to no pull request is unknown, as above.
+  so. With a cache file, a listing cut at its bound saves its progress. The
+  next run continues the listing and checks for updates before writing rates.
+  A commit mapped to no pull request is unknown, as above.
   The tick refreshes the file under the
   dispatch state directory at most once a day, after its act phase, so a
   slow replay never delays a launch. A refresh that runs past its deadline

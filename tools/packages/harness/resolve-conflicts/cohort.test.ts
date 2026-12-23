@@ -48,7 +48,7 @@ function node(n: number, o: NodeOptions): Record<string, unknown> {
       nodes: [
         {
           commit: {
-            messageHeadline: `change ${n}`,
+            message: `change ${n}`,
             authoredDate: at(o.merged - DAY),
             committedDate: at(o.merged - DAY),
           },
@@ -156,7 +156,7 @@ describe("the merged-pull-request cohort", () => {
       forcePushed: true,
       filesCut: true,
       commitCount: 1,
-      commits: [{ subject: "change 4" }],
+      commits: [{ message: "change 4" }],
     });
   });
 
@@ -303,16 +303,120 @@ describe("the merged-pull-request cohort", () => {
     });
     if (!read.ok) throw new Error(read.failure.reason);
     expect(read.value.prs.map((p) => p.number)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(second.asked).toEqual([{ after: "4", size: 2 }]);
+    expect(second.asked).toEqual([
+      { after: "4", size: 2 },
+      { after: null, size: 2 },
+    ]);
     expect(read.value.listing).toMatchObject({
-      pages: 4,
-      listed: 6,
-      reused: 4,
-      cost: 4,
+      pages: 5,
+      listed: 7,
+      reused: 3,
+      cost: 5,
       from: "window",
     });
     expect(read.value.cache.cursor).toBeNull();
-    expect(read.value.cache.listedAt).toBe(at(NOW - DAY));
+    expect(read.value.cache.listedAt).toBe(at(NOW));
+  });
+
+  it("refreshes entries that moved ahead of a saved cursor before completing", async () => {
+    const options = { since: SINCE, until: null, pageSize: 2, limit: 6 };
+    const listedAt = NOW - DAY + 500;
+    const original = Array.from({ length: 7 }, (_, i) =>
+      node(i + 1, { merged: listedAt - (i + 1) * DAY }),
+    );
+    const cut = await readCohort({
+      ...options,
+      now: listedAt,
+      cache: null,
+      ask: forge(original).ask,
+    });
+    if (cut.ok) throw new Error("expected a cut listing");
+    const fresh = [
+      node(8, { merged: NOW }),
+      node(1, { merged: listedAt - DAY, updated: NOW - 1, files: ["new.ts"] }),
+      // The update crossed the cursor in the second the scan started.
+      node(7, { merged: listedAt - 7 * DAY, updated: listedAt - 500 }),
+      ...original.slice(1, 6),
+    ];
+    const read = await readCohort({
+      ...options,
+      now: NOW,
+      cache: cut.failure.cache,
+      ask: forge(fresh).ask,
+    });
+    if (!read.ok) throw new Error(read.failure.reason);
+    expect(read.value.prs.map((pr) => pr.number)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8,
+    ]);
+    expect(read.value.prs[0]?.files).toEqual(["new.ts"]);
+    expect(read.value.cache.cursor).toBeNull();
+  });
+
+  it("checkpoints a cut refresh and checks changes during that refresh before completing", async () => {
+    const options = { since: SINCE, until: null, pageSize: 1, limit: 3 };
+    const listedAt = NOW - 2 * DAY;
+    const original = Array.from({ length: 4 }, (_, i) =>
+      node(i + 1, { merged: listedAt - (i + 1) * DAY }),
+    );
+    const first = await readCohort({
+      ...options,
+      now: listedAt,
+      cache: null,
+      ask: forge(original).ask,
+    });
+    if (first.ok) throw new Error("expected a cut listing");
+    const fresh = [
+      node(7, { merged: listedAt + DAY - 1 }),
+      node(6, { merged: listedAt + DAY - 2 }),
+      node(5, { merged: listedAt + DAY - 3 }),
+      ...original,
+    ];
+    const tail = await readCohort({
+      ...options,
+      now: listedAt + DAY,
+      cache: first.failure.cache,
+      ask: forge(fresh).ask,
+    });
+    if (tail.ok) throw new Error("expected the tail to be cut again");
+    expect(tail.failure.cache?.cursor?.after).toBe("6");
+
+    const refreshAt = listedAt + DAY + 1000;
+    const pending = await readCohort({
+      ...options,
+      limit: 1,
+      now: refreshAt,
+      cache: tail.failure.cache,
+      ask: forge(fresh).ask,
+    });
+    if (pending.ok) throw new Error("expected a refresh to be pending");
+    expect(pending.failure.cache?.cursor).toMatchObject({
+      after: null,
+      refreshFrom: at(listedAt),
+    });
+
+    const cut = await readCohort({
+      ...options,
+      limit: 2,
+      now: refreshAt,
+      cache: JSON.parse(JSON.stringify(pending.failure.cache)) as unknown,
+      ask: forge(fresh).ask,
+    });
+    if (cut.ok) throw new Error("expected a cut refresh");
+    expect(cut.failure.cache?.cursor?.after).toBe("2");
+
+    const latest = [node(8, { merged: NOW }), ...fresh];
+    const done = await readCohort({
+      ...options,
+      limit: 5,
+      now: NOW,
+      cache: cut.failure.cache,
+      ask: forge(latest).ask,
+    });
+    if (!done.ok) throw new Error(done.failure.reason);
+    expect(done.value.prs.map((pr) => pr.number)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8,
+    ]);
+    expect(done.value.cache.cursor).toBeNull();
   });
 
   it("bounds the listing at the forge's own count by default", () => {
@@ -481,6 +585,27 @@ describe("the merged-pull-request cohort", () => {
       expect(read.value.listing.from).toBe("window");
       expect(read.value.prs.map((p) => p.number)).toEqual([1, 2]);
     }
+  });
+
+  it("relists a cached branch whose commit evidence only has a headline", async () => {
+    const { ask } = forge([node(1, { merged: NOW - 2 * DAY })]);
+    const options = { since: SINCE, until: null, now: NOW - DAY, ask };
+    const first = await readCohort({ ...options, cache: null });
+    if (!first.ok) throw new Error(first.failure.reason);
+    const cache = {
+      ...first.value.cache,
+      prs: first.value.cache.prs.map((pr) => ({
+        ...pr,
+        commits: pr.commits.map(({ message, ...dates }) => ({
+          ...dates,
+          subject: message,
+        })),
+      })),
+    };
+    const next = await readCohort({ ...options, now: NOW, cache });
+    if (!next.ok) throw new Error(next.failure.reason);
+    expect(next.value.listing.from).toBe("window");
+    expect(next.value.prs[0]?.commits[0]?.message).toBe("change 1");
   });
 
   it("refuses a kept listing that does not read", () => {
