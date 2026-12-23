@@ -46,6 +46,14 @@ export interface OpenedPull {
   readonly hostId: string;
 }
 
+type ExtractedJson = string | number | bigint | null;
+
+export interface SharedPullOpenings {
+  readonly pulls: readonly OpenedPull[];
+  /** Bases of matching effects, including effects without publication details. */
+  readonly bases: readonly ExtractedJson[];
+}
+
 const APPROVAL = /^[a-f0-9]{24}$/;
 
 // The host proves what it opened. After an interruption the owner may have found
@@ -108,9 +116,13 @@ export function matchesOpeningBase(
   db: Queries,
   ref: SourceItemRef,
   observedBase: string | null | undefined,
+  opened?: SharedPullOpenings,
 ): boolean {
   const taken = takeoverOf(db, ref);
   if (taken) return taken.baseBranch === observedBase;
+  if (opened) {
+    return opened.bases.every((base) => base === (observedBase ?? null));
+  }
   const opening = opensPull(workIdOf(ref) ?? "");
   return !first(
     db,
@@ -191,8 +203,8 @@ export function startedRepairRounds(db: Queries, pullId: string) {
   };
 }
 
-const pullNumber = (recordId: string | null) =>
-  recordId && /^[1-9]\d{0,14}$/.test(recordId) ? Number(recordId) : undefined;
+const pullNumber = (recordId: ExtractedJson) =>
+  /^[1-9]\d{0,14}$/.test(String(recordId)) ? Number(recordId) : undefined;
 
 export const publicationBranch = sql`(SELECT json_extract(t.value,'$.id') FROM attempt_recovery AS r
   JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
@@ -280,8 +292,15 @@ export function managedPulls(
   if (id === undefined) return [];
   const own = takeoverOf(db, ref);
   const taken = own ? [{ ...own, pullId: id }] : takenFor(db, id);
+  const openings = opened ?? readOpenedPulls(db, id);
   return [
-    ...(opened ?? readOpenedPulls(db, id)),
+    ...openings.map(({ workId, attempt, pullId, repoId, hostId }) => ({
+      workId,
+      attempt,
+      pullId,
+      repoId,
+      hostId,
+    })),
     ...taken.map(({ pullId, issue: workId, repo: repoId }) => ({
       workId,
       pullId,
@@ -339,86 +358,99 @@ export function managedPullsOf(
 export const allOpenedPulls = (db: Queries): readonly OpenedPull[] =>
   readOpenedPulls(db);
 
+interface OpeningRow {
+  readonly work_id: string;
+  readonly attempt_no: bigint;
+  readonly number: ExtractedJson;
+  readonly repo: string | null;
+  readonly host_id: string | null;
+  readonly branch_target: string | null;
+  readonly base_branch: ExtractedJson;
+}
+
+// The repository batch retains effects with no attempt to compare their bases.
+function readOpeningRows(db: Queries, sought: SQL, repositoryBatch = false) {
+  return db.all<OpeningRow>(
+    sql`SELECT e.work_id,e.attempt_no,${openedPullNumber} AS number,
+        json_extract(e.target_body,'$.repo') AS repo,a.host_id,
+        ${repositoryBatch ? sql`NULL` : publicationBranch} AS branch_target,
+        ${repositoryBatch ? sql`json_extract(e.target_body,'$.baseBranch')` : sql`NULL`} AS base_branch
+      FROM effect AS e ${repositoryBatch ? sql`LEFT JOIN` : sql`JOIN`} attempt AS a
+        ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
+      WHERE ${openedPullEffect} AND ${sought} ORDER BY e.work_id,e.attempt_no`,
+  );
+}
+
+function openedPullOf(row: OpeningRow, pullId: string): OpenedPull | undefined {
+  if (!row.repo || row.host_id === null) return undefined;
+  return {
+    workId: row.work_id,
+    attempt: storedInteger(row.attempt_no, "attempt.attempt_no", 1),
+    pullId,
+    repoId: row.repo,
+    hostId: row.host_id,
+  };
+}
+
 /** Group one repository's opening effects using the same scope as a lookup
  * by pull ID, including attempts on issues from an external tracker. */
-export function openedPullsIn(db: Queries, forge: string, repository: string) {
-  const found = new Map<string, OpenedPull[]>();
-  for (const pull of readOpenedPulls(db, undefined, sql`1`, [
-    forge,
-    repository,
-  ])) {
-    const previous = found.get(pull.pullId);
-    if (previous) previous.push(pull);
-    else found.set(pull.pullId, [pull]);
+export function openedPullsIn(
+  db: Queries,
+  forge: string,
+  repository: string,
+): ReadonlyMap<string, SharedPullOpenings> {
+  const found = new Map<
+    string,
+    { pulls: OpenedPull[]; bases: ExtractedJson[] }
+  >();
+  for (const row of readOpeningRows(
+    db,
+    opensPullInRepo(forge, repository),
+    true,
+  )) {
+    // The single-pull predicate compares the extracted number with text.
+    if (typeof row.number !== "string") continue;
+    const number = pullNumber(row.number);
+    if (number === undefined) continue;
+    const pullId = `pull:${forge}:${repository}:${number}`;
+    let openings = found.get(pullId);
+    if (!openings) {
+      openings = { pulls: [], bases: [] };
+      found.set(pullId, openings);
+    }
+    openings.bases.push(row.base_branch);
+    const opened = openedPullOf(row, pullId);
+    if (opened) openings.pulls.push(opened);
   }
   return found;
+}
+
+function pullIdFromOpening(row: OpeningRow): string | undefined {
+  const [, workSource, workScope] = row.work_id.split(":");
+  const branch = row.branch_target
+    ? (parseStoredJson(row.branch_target) as readonly unknown[])
+    : undefined;
+  const forge = typeof branch?.[0] === "string" ? branch[0] : workSource;
+  const repository = typeof branch?.[1] === "string" ? branch[1] : workScope;
+  const number = pullNumber(row.number);
+  const id = `pull:${forge}:${repository}:${number}`;
+  return sourceItemOf(id) ? id : undefined;
 }
 
 function readOpenedPulls(
   db: Queries,
   id?: string,
   among = sql`1`,
-  scope?: readonly [string, string],
 ): readonly OpenedPull[] {
-  const [kind, forge = "", repository = "", number = ""] =
-    id?.split(":") ?? (scope ? ["pull", ...scope] : []);
-  const sought =
-    kind === "pull"
-      ? sql`${id === undefined ? sql`1` : sql`${openedPullNumber}=${number}`}
-          AND ${opensPullInRepo(forge, repository)}`
-      : id === undefined
-        ? among
-        : sql`e.work_id=${id}`;
-  const found =
-    kind === "pull" && id !== undefined
-      ? (pullId: string) => pullId === id
-      : sourceItemOf;
-  return db
-    .all<{
-      work_id: string;
-      attempt_no: bigint;
-      number: string | null;
-      repo: string | null;
-      host_id: string;
-      branch_target: string | null;
-    }>(
-      sql`SELECT e.work_id,e.attempt_no,${openedPullNumber} AS number,json_extract(e.target_body,'$.repo') AS repo,a.host_id,
-          ${publicationBranch} AS branch_target
-        FROM effect AS e JOIN attempt AS a
-          ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
-        WHERE ${openedPullEffect} AND ${sought} ORDER BY e.work_id,e.attempt_no`,
-    )
-    .flatMap(
-      ({
-        work_id: workId,
-        attempt_no,
-        number: recordId,
-        repo,
-        host_id,
-        branch_target,
-      }) => {
-        const attempt = storedInteger(attempt_no, "attempt.attempt_no", 1);
-        const [, workSource, workScope] = workId.split(":");
-        const branchParts = branch_target
-          ? (parseStoredJson(branch_target) as readonly unknown[])
-          : undefined;
-        const source =
-          kind === "pull"
-            ? forge
-            : typeof branchParts?.[0] === "string"
-              ? branchParts[0]
-              : workSource;
-        const scope =
-          kind === "pull"
-            ? repository
-            : typeof branchParts?.[1] === "string"
-              ? branchParts[1]
-              : workScope;
-        const opened = pullNumber(recordId);
-        const pullId = `pull:${source}:${scope}:${opened}`;
-        return opened !== undefined && repo && found(pullId)
-          ? [{ workId, attempt, pullId, repoId: repo, hostId: host_id }]
-          : [];
-      },
-    );
+  const pullId = id?.startsWith("pull:") ? id : undefined;
+  const sought = pullId
+    ? opensPull(pullId)
+    : id === undefined
+      ? among
+      : sql`e.work_id=${id}`;
+  return readOpeningRows(db, sought).flatMap((row) => {
+    const openedId = pullId ?? pullIdFromOpening(row);
+    const opened = openedId && openedPullOf(row, openedId);
+    return opened ? [opened] : [];
+  });
 }
