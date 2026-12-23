@@ -116,6 +116,8 @@ export async function follow(
   const lifecycle = hostLifecycle(state, digest, clock, installed);
   const hub = hostHub(state, clock, {
     greet: (incarnation) => lifecycle.greet(incarnation).then(() => undefined),
+    connectivity: (reachable) =>
+      log(reachable ? "hub-reconnected" : "hub-disconnected"),
   });
   const shutdown = new AbortController();
   const events = new EventTarget();
