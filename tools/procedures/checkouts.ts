@@ -136,21 +136,30 @@ function declaresBareRepository(dir: string): boolean {
   const config = readTrimmedFile(join(dir, "config"));
   if (config === null || /\\\r?\n/.test(config)) return false;
   const sections = config.split(/(?=^[ \t]*\[)/m);
-  const core = sections.filter((section) => /^\s*\[core\]/i.test(section));
+  const [core, ...otherCore] = sections.filter((section) =>
+    /^\s*\[core\]/i.test(section),
+  );
   if (
-    core.length !== 1 ||
+    core === undefined ||
+    otherCore.length > 0 ||
     sections.some((section) => /^\s*\[include(?:if)?(?=[.\s\]])/i.test(section))
   )
     return false;
-  const [header, ...entries] = core[0]!.split(/\r?\n/);
+  const [header, ...entries] = core.split(/\r?\n/);
   if (header?.trim().toLowerCase() !== "[core]") return false;
   if (
     entries.some((line) => /^\s*worktree\b/i.test(line)) ||
     /^\s*worktreeconfig\b/im.test(config)
   )
     return false;
-  const bare = entries.filter((line) => /^\s*bare\b/i.test(line));
-  return bare.length === 1 && /^\s*bare\s*=\s*true\s*$/i.test(bare[0]!);
+  const [bare, ...otherBare] = entries.filter((line) =>
+    /^\s*bare\b/i.test(line),
+  );
+  return (
+    bare !== undefined &&
+    otherBare.length === 0 &&
+    /^\s*bare\s*=\s*true\s*$/i.test(bare)
+  );
 }
 
 /** The Git directory a known checkout actually points to. */
