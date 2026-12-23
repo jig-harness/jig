@@ -4,6 +4,7 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import { pullReadinessOperations } from "../../packages/hub/src/storage/pull-readiness.ts";
+import { authoredNumbers } from "../../packages/hub/src/storage/pull-takeover.ts";
 import { openIntakeStorage, REPO_PARTITION } from "./hub-intake-fixture.ts";
 
 test("the pull poll visits only pull keys and seeks each candidate by its full key", () => {
@@ -36,11 +37,13 @@ test("the pull poll visits only pull keys and seeks each candidate by its full k
   expect(
     plans.find((line) => /^(SEARCH|SCAN) source_item\s/.test(line)),
   ).toMatch(/^SEARCH source_item .*\(p=\? AND item>\? AND item<\?\)/);
-  plans.length = 0;
   expect(polls.pullsToRead(REPO_PARTITION, "example/project", nowMs)).toEqual(
     [],
   );
-  expect(plans.some((line) => /^(SEARCH|SCAN) source_item\s/.test(line))).toBe(
-    false,
-  );
+  const emptyAuthors = db
+    .all<{ detail: string }>(
+      sql`EXPLAIN QUERY PLAN ${authoredNumbers(REPO_PARTITION, [])}`,
+    )
+    .map(({ detail }) => detail);
+  expect(emptyAuthors).toEqual(["SCAN CONSTANT ROW"]);
 });
