@@ -241,6 +241,11 @@ function rowReason(
   lastSentence: string,
   epicWork: readonly string[],
 ) {
+  if (
+    work.repair?.decision.kind === "person" &&
+    work.repair.decision.reason === "wait-expired"
+  )
+    return fitted(repairText(work), "");
   if (work.pullJudgment?.unansweredSinceMs !== undefined) {
     const at = work.pullJudgment.unansweredAtMs;
     if (at === undefined) return "The forge gave no answer.";

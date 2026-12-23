@@ -836,3 +836,163 @@ test("repair round handed to a person appears in inbox and leaves when PR closes
   expect(removed.inboxRemovals).toContain(roundInboxId);
   expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
 });
+
+test.each(["checks", "reviewer", "review-witness", "evidence"] as const)(
+  "a repair wait for %s expires once and clears on progress or a new head",
+  async (reason) => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    await hub.admin.allowViewer({ ...terms, ...mine });
+    const noticeReason = reason === "review-witness" ? "reviewer" : reason;
+    const policy = {
+      ...OPEN_POLICY,
+      requiredChecks: reason === "checks" ? ["gates"] : [],
+      reviewerPattern: reason === "reviewer" ? "^review$" : null,
+      reviewWitness:
+        reason === "review-witness"
+          ? {
+              mode: "review_object" as const,
+              logins: ["reviewer"],
+              requireBot: true,
+              stickyMarker: "",
+              shaMarker: "",
+            }
+          : null,
+    };
+    const read = async (
+      headSha: string,
+      phase: "waiting" | "finished" | "incomplete" = "waiting",
+    ) => {
+      const { facts, readiness } = readyPullFacts({
+        headSha,
+        unresolvedThreadCount: 1,
+      });
+      await keepPull(hub, scratch.clock.now(), undefined, {
+        facts,
+        readiness: {
+          ...readiness,
+          earlierLine: {},
+          policy: phase === "finished" ? OPEN_POLICY : policy,
+          checks:
+            phase !== "finished" &&
+            (phase === "incomplete" || reason === "evidence")
+              ? null
+              : [],
+          points:
+            reason === "review-witness" && phase !== "finished"
+              ? []
+              : [{ id: "thread-1", revision: 1 }],
+        },
+      });
+    };
+    const available = () => hub.hub.roundsToOffer(FORGE, WIDGETS.repositoryId);
+    await read(HEAD_A);
+    await takeOver(hub, 7);
+    expect(available()).toEqual([]);
+
+    scratch.advance(59 * MINUTE);
+    await read(HEAD_A, "incomplete");
+    scratch.advance(MINUTE - 1);
+    await read(HEAD_A);
+    const before = await snapshot(hub, { views: ["work", "inbox"] });
+    expect(before.inbox).toEqual([]);
+
+    scratch.advance(1);
+    const added = await changes(hub, before.cursor);
+    expect(added.inboxUpdates).toEqual([
+      expect.objectContaining({
+        workId: PULL,
+        summary: expect.stringContaining(noticeReason),
+      }),
+    ]);
+    expect(added.updates).toContainEqual(
+      expect.objectContaining({
+        workId: PULL,
+        reason: expect.stringContaining(noticeReason),
+        blockerKinds: expect.arrayContaining(["human-decision"]),
+      }),
+    );
+    expect(available()).toEqual([]);
+    const inboxId = added.inboxUpdates?.[0]?.inboxId;
+    assert(inboxId && added.cursor);
+
+    scratch.advance(MINUTE);
+    await read(HEAD_A);
+    const unchanged = await changes(hub, added.cursor);
+    expect(unchanged.inboxUpdates ?? []).toEqual([]);
+    expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([
+      expect.objectContaining({ inboxId }),
+    ]);
+
+    await read(HEAD_A, "finished");
+    const progressed = await changes(hub, unchanged.cursor ?? added.cursor);
+    expect(progressed.inboxRemovals).toContain(inboxId);
+    expect(available()).toEqual([PULL]);
+
+    await read(HEAD_A);
+    scratch.advance(60 * MINUTE);
+    await read(HEAD_A);
+    const waitingAgain = await snapshot(hub, { views: ["inbox"] });
+    expect(waitingAgain.inbox).toEqual([
+      expect.objectContaining({
+        workId: PULL,
+        inboxId: expect.not.stringMatching(inboxId),
+      }),
+    ]);
+
+    await read("d".repeat(40));
+    const moved = await changes(hub, waitingAgain.cursor);
+    expect(moved.inboxRemovals).toContain(waitingAgain.inbox[0]?.inboxId);
+    expect(available()).toEqual([]);
+    expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
+  },
+);
+
+test("an unanswered readiness fetch only ages the head it asked about", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  await hub.admin.allowViewer({ ...terms, ...mine });
+  const ready = readyPullFacts();
+  await keepPull(hub, scratch.clock.now(), undefined, {
+    ...ready,
+    readiness: { ...ready.readiness, earlierLine: {} },
+  });
+  await takeOver(hub, 7);
+  const ref = sourceItemOf(PULL);
+  assert(ref);
+  const failRead = () =>
+    hub.hub.recordReadinessAttempt({
+      ...hub.hub.captureSourceTarget({
+        partition: ref.partition,
+        target: ref.item,
+      }),
+      atMs: scratch.clock.now(),
+      sent: false,
+    });
+
+  scratch.advance(MINUTE);
+  await keepPull(hub, scratch.clock.now(), undefined, {
+    facts: { ...ready.facts, headSha: "d".repeat(40) },
+  });
+  await failRead();
+  scratch.advance(59 * MINUTE);
+  const before = await snapshot(hub, { views: ["inbox"] });
+  expect(before.inbox).toEqual([]);
+  await failRead();
+  scratch.advance(MINUTE);
+  const expired = await changes(hub, before.cursor);
+  expect(expired.inboxUpdates).toEqual([
+    expect.objectContaining({
+      workId: PULL,
+      summary: expect.stringContaining("evidence"),
+    }),
+  ]);
+  const inboxId = expired.inboxUpdates?.[0]?.inboxId;
+  assert(expired.cursor && inboxId);
+  const thirdHead = { ...ready.facts, headSha: "e".repeat(40) };
+  await keepPull(hub, scratch.clock.now(), undefined, { facts: thirdHead });
+  await failRead();
+  const moved = await changes(hub, expired.cursor);
+  expect(moved.inboxRemovals).toEqual([inboxId]);
+  expect(hub.hub.roundsToOffer(FORGE, WIDGETS.repositoryId)).toEqual([]);
+});

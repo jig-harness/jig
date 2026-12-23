@@ -27,6 +27,7 @@ import {
 import { managedPulls } from "./publication.ts";
 import { expiredReviewPermissions } from "./pull-readiness.ts";
 import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
+import { repairWaitDeadlinesAfter } from "./round-waits.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recover.ts";
 import { sourceIneligibleDeadlinesAfter } from "./repo-hold-labels.ts";
@@ -164,7 +165,8 @@ function lapsed(
       WHERE p>='repo:' AND p<'repo;' AND source_kind='pull'
         AND readiness_expires>${fromMs} AND readiness_expires<=${toMs}
       UNION ${expiredReviewPermissions(fromMs, toMs, repositoryIds)}
-      UNION SELECT partition,item FROM (${readinessDeadlinesAfter(fromMs)}) WHERE at<=${toMs}`,
+      UNION SELECT partition,item FROM (${readinessDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
+      UNION SELECT partition,item FROM (${repairWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}`,
   );
   const targets = db.all<{ id: string }>(
     sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'
@@ -648,7 +650,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
                   AND ${within(repositoryIds)}
                   AND (i.readiness_expires IS NOT NULL OR i.forge_decision='changes-requested'
                     OR EXISTS (SELECT 1 FROM event_record e WHERE e.p=i.p AND e.entity=i.item
-                      AND e.family IN ('pull-readiness','pull-settlement'))
+                      AND e.family IN ('pull-readiness','pull-settlement','readiness-attempt'))
                     OR EXISTS (SELECT 1 FROM attempt a WHERE a.p='work' AND a.work_id=${pullId})
                     OR EXISTS (SELECT 1 FROM partition_head h CROSS JOIN event_record e
                       WHERE h.p>='repo:' AND h.p<'repo;' AND e.p=h.p

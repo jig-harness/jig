@@ -53,6 +53,7 @@ import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
 import { sourceItemOf } from "./work-id.ts";
+import { roundWaitHandoff } from "./round-waits.ts";
 
 /** An effect that may still act, or whose end only a person can say. */
 const UNSETTLED = sql.raw(
@@ -448,7 +449,13 @@ export function roundState(
     answered: answeredPoints(db, workId),
     rounds: bound,
   };
-  const decision = decideRound(db, ref, facts, rounds, counted);
+  const decision = roundWaitHandoff(
+    db,
+    ref,
+    headSha,
+    decideRound(db, ref, facts, rounds, counted),
+    nowMs,
+  );
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
   return {
