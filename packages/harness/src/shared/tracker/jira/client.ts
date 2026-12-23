@@ -12,6 +12,7 @@
  */
 
 import { waitFor } from "../../wait-for.ts";
+import { sharedRead as sharedReadOf } from "../shared-read.ts";
 import { dispatchTransport } from "./dispatch-transport.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import { TrackerConfigError } from "../../../../../../plugin/shared/tracker/config-error.ts";
@@ -248,61 +249,9 @@ function until<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-/**
- * One read shared by its callers. It runs under a controller of its own, which
- * aborts the read in flight once every caller holding a signal has given up
- * (a caller with none keeps it running); a failed or abandoned read is
- * forgotten, so the next caller starts afresh.
- */
-function sharedRead<T>(run: (signal: AbortSignal) => Promise<T>) {
-  interface Op {
-    promise: Promise<T>;
-    control: AbortController;
-    waiters: number;
-    done: boolean;
-  }
-  let op: Op | undefined;
-  return (signal?: AbortSignal): Promise<T> => {
-    if (signal?.aborted === true) return Promise.reject(abortedError(signal));
-    if (op === undefined) {
-      const control = new AbortController();
-      const started: Op = {
-        promise: run(control.signal),
-        control,
-        waiters: 0,
-        done: false,
-      };
-      op = started;
-      started.promise.then(
-        () => {
-          started.done = true;
-        },
-        () => {
-          started.done = true;
-          if (op === started) op = undefined;
-        },
-      );
-    }
-    const current = op;
-    current.waiters++;
-    if (signal === undefined || current.done) return current.promise;
-    return new Promise<T>((resolve, reject) => {
-      const abort = () => {
-        current.waiters--;
-        if (current.waiters === 0 && !current.done) {
-          current.control.abort(signal.reason);
-          if (op === current) op = undefined;
-        }
-        reject(abortedError(signal));
-      };
-      signal.addEventListener("abort", abort, { once: true });
-      current.promise
-        .then(resolve, reject)
-        .finally(() => signal.removeEventListener("abort", abort));
-      if (signal.aborted) abort();
-    });
-  };
-}
+/** A read of this client shared by its callers (../shared-read.ts). */
+const sharedRead = <T>(run: (signal: AbortSignal) => Promise<T>) =>
+  sharedReadOf(run, abortedError);
 
 export function jiraClient(opts: ClientOptions): Client {
   const { project, site, model, settings } = opts;
