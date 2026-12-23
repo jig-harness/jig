@@ -99,7 +99,7 @@ function claimDuringHold(
   )();
 }
 
-test("a hello reports a restored Hub's quarantine, which keeps a leave open through the hold", async () => {
+test.each([359_999, 360_000])("allows leave after %i ms", async (elapsed) => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");
   const holder = openHost(scratch, hub, "holder");
@@ -114,11 +114,13 @@ test("a hello reports a restored Hub's quarantine, which keeps a leave open thro
     quarantineActive: true,
     recoveryEpoch: 1,
   });
-  scratch.advance(359_999);
-  expect(hub.hub.quarantine().endsAtMs).not.toBeNull();
-  expect(await host.status()).toMatchObject({ quarantineActive: true });
-  scratch.advance(1);
-  expect(hub.hub.quarantine()).toEqual({ active: true, endsAtMs: null });
+  const deadline = scratch.clock.now() + 360_000;
+  scratch.advance(elapsed);
+  const quarantine = {
+    active: true,
+    endsAtMs: elapsed < 360_000 ? deadline : null,
+  };
+  expect(hub.hub.quarantine()).toEqual(quarantine);
   expect(
     await claimDuringHold(otherEnrollment, hub, scratch, "claim-leave"),
   ).toMatchObject({
@@ -135,11 +137,23 @@ test("a hello reports a restored Hub's quarantine, which keeps a leave open thro
       expect.objectContaining({ hostId, status: "revoked" }),
     ]),
   );
-  expect(hub.hub.quarantine()).toEqual({ active: true, endsAtMs: null });
+  expect(hub.hub.quarantine()).toEqual(quarantine);
   expect(await other.status()).toMatchObject({ quarantineActive: true });
 });
 
-test("a host refreshes its credential during a recovery hold", async () => {
+test("a restored Hub without outstanding effects reopens at the deadline", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  const host = openHost(scratch, hub);
+  await host.join();
+  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  scratch.advance(359_999);
+  expect(await host.status()).toMatchObject({ quarantineActive: true });
+  scratch.advance(1);
+  expect(await host.status()).toMatchObject({ quarantineActive: false });
+});
+
+test.each([0, 360_000])("allows refresh after %i ms", async (elapsed) => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");
   const host = openHost(scratch, hub);
@@ -147,8 +161,13 @@ test("a host refreshes its credential during a recovery hold", async () => {
   scratch.advance(77 * DAY);
   await holdWithRestoredEffect(hub, scratch, enrollment, "refresh-hold");
   await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
-  scratch.advance(360_000);
-  expect(hub.hub.quarantine()).toEqual({ active: true, endsAtMs: null });
+  const deadline = scratch.clock.now() + 360_000;
+  scratch.advance(elapsed);
+  const quarantine = {
+    active: true,
+    endsAtMs: elapsed < 360_000 ? deadline : null,
+  };
+  expect(hub.hub.quarantine()).toEqual(quarantine);
   expect(await host.status()).toMatchObject({ quarantineActive: true });
   expect(
     await claimDuringHold(enrollment, hub, scratch, "claim-refresh"),
@@ -162,7 +181,7 @@ test("a host refreshes its credential during a recovery hold", async () => {
     grantRevision: 2,
   });
   expect(host.state.read()?.privateKey).not.toBe(enrollment.privateKey);
-  expect(hub.hub.quarantine()).toEqual({ active: true, endsAtMs: null });
+  expect(hub.hub.quarantine()).toEqual(quarantine);
 });
 
 test("an approval needs both fingerprints and grants at most what was asked", async () => {

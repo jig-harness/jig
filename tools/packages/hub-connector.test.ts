@@ -193,7 +193,7 @@ describe("a report", () => {
   });
 });
 
-test("keeps source intake open during a recovery hold", async () => {
+test.each([0, 360_000])("allows intake after %i ms", async (elapsed) => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub", {
     connectors: {
@@ -239,8 +239,13 @@ test("keeps source intake open during a recovery hold", async () => {
   );
   expect(await hub.hub.consumeEffect(launch)).toMatchObject({ ok: true });
   await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
-  scratch.advance(360_000);
-  expect(hub.hub.quarantine()).toEqual({ active: true, endsAtMs: null });
+  const deadline = scratch.clock.now() + 360_000;
+  scratch.advance(elapsed);
+  const quarantine = {
+    active: true,
+    endsAtMs: elapsed < 360_000 ? deadline : null,
+  };
+  expect(hub.hub.quarantine()).toEqual(quarantine);
   const claim = signedBy(
     held,
     hub.pin,
@@ -319,7 +324,7 @@ test("keeps source intake open during a recovery hold", async () => {
       "submit",
     ),
   ).toMatchObject({ kind: "intake.accepted" });
-  expect(hub.hub.quarantine()).toEqual({ active: true, endsAtMs: null });
+  expect(hub.hub.quarantine()).toEqual(quarantine);
 });
 
 describe("the transport", () => {

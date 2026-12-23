@@ -2221,10 +2221,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "4784f276b5ce6488eeb074df334b5102cf6847b445aad2f22bac3036ed59b858",
+      "specSha256": "0242fec253a9f31ed85854b39247320d6ad47f01e58b4780f23494edf4d0195e",
       "disposition": "modeled",
       "rules": ["access"],
-      "unchangedReason": "The catalog section now states that credential.refresh stays allowed during quarantine-active and a long recovery hold without extending the current credential or admitting work or an effect. The access model covers grant-revision checks at admission and partition closure on revocation, not quarantine or recovery holds."
+      "unchangedReason": "The access model does not model timed quarantine or staged credentials. Activation still creates and propagates a new grant revision with the same scope."
     },
     {
       "id": "OP-ID-08",
