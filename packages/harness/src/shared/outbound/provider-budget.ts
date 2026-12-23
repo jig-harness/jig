@@ -42,8 +42,17 @@ import { BUDGET_MIGRATIONS } from "../../../../../plugin/shared/outbound/schema.
 /** How long settled passes and reservations from the retired dispatcher are kept. */
 const RETENTION_MS = 8 * 24 * 3_600_000;
 
-/** The report and admission count the same account rows on a cap day. */
-const ACCOUNT_DAY = "account = ? AND (day = ? OR source = 'reserved')";
+/**
+ * The rows of account `?1` that the report and admission count on cap day
+ * `?2`: that day's rows, and its reservations still open from other days. Two
+ * queries rather than one `OR`, for which SQLite reads all the account's rows.
+ */
+export const ACCOUNT_DAY_ROWS = `(
+  SELECT stage, source, reserved, cost FROM provider_pass
+  WHERE account = ?1 AND day = ?2
+  UNION ALL
+  SELECT stage, source, reserved, cost FROM provider_pass
+  WHERE account = ?1 AND source = 'reserved' AND day <> ?2)`;
 
 /** How many of an account's latest passes with a known cost its reservation is the mean of. */
 const MEAN_OF_PASSES = 20;
@@ -478,7 +487,7 @@ function daySpendOf(db: Database, account: string, day: string): DaySpend {
        COALESCE(SUM(CASE WHEN source = 'unknown' THEN reserved END), 0) AS retained,
        COUNT(CASE WHEN source <> 'reserved' THEN 1 END) AS passes,
        COUNT(CASE WHEN source = 'unknown' THEN 1 END) AS unknown
-     FROM provider_pass WHERE ${ACCOUNT_DAY}`,
+     FROM ${ACCOUNT_DAY_ROWS}`,
     )
     .get(account, day) as {
     spent: number;
@@ -517,20 +526,41 @@ export function meanPassCost(
   });
 }
 
-/** The account's rows that count on `day`, newest first. */
-export function dayPasses(
+/** What one stage's rows of one cost source count on a day. */
+export interface StageDay {
+  stage: string;
+  source: CostSource;
+  passes: number;
+  /** What the rows count against the cap: a known cost, else the reservation; an unknown cost counts both its reservation and its reported part. */
+  usedMicros: number;
+  /** The rows' known costs, the reported parts of unknown ones included. */
+  costMicros: number;
+  /** Rows whose known cost passed the ceiling. */
+  overCeiling: number;
+}
+
+/** The account's rows that count on `day`, summed by stage and cost source; `ceilingMicros` is the per-run ceiling, `null` for none. */
+export function dayStages(
   account: string,
   day: string,
+  ceilingMicros: number | null,
   path = currentLedgerPath(),
-): ProviderPass[] {
-  return reading(path, [] as ProviderPass[], (db) =>
-    (
+): StageDay[] {
+  return reading(
+    path,
+    [] as StageDay[],
+    (db) =>
       db
         .query(
-          `SELECT * FROM provider_pass WHERE ${ACCOUNT_DAY} ORDER BY started_at DESC`,
+          `SELECT stage, source, COUNT(*) AS passes,
+             SUM(CASE WHEN source = 'unknown' THEN reserved + COALESCE(cost, 0)
+                      WHEN source = 'reserved' THEN reserved
+                      ELSE COALESCE(cost, reserved) END) AS usedMicros,
+             COALESCE(SUM(cost), 0) AS costMicros,
+             COUNT(CASE WHEN cost > ?3 THEN 1 END) AS overCeiling
+           FROM ${ACCOUNT_DAY_ROWS} GROUP BY stage, source`,
         )
-        .all(account, day) as RawPass[]
-    ).map(passOf),
+        .all(account, day, ceilingMicros) as StageDay[],
   );
 }
 
