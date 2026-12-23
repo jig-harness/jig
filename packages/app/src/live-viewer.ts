@@ -494,6 +494,10 @@ export class LiveViewer {
   healthDeliveries = (days: 7 | 14, signal: AbortSignal) =>
     this.#call("health.deliveries", { days }, signal);
 
+  workDiff(workId: string, signal: AbortSignal) {
+    return this.#call("work.diff", { workId }, signal);
+  }
+
   workRounds(workId: string, signal: AbortSignal) {
     return this.#call("work.rounds", { workId }, signal);
   }
