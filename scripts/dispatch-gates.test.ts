@@ -49,6 +49,12 @@ const UNDER_5S_MS = 5_000;
 // carries other jobs' load, so its bound is looser and only checks that a
 // stage completes rather than waiting on something.
 const STAGE_BUDGET_MS = process.env.CI ? 30_000 : UNDER_5S_MS;
+// The scratch build is a full package build, not the incremental work the
+// stage budgets measure: it outlives Bun's five-second hook deadline under
+// CPU contention. Give the child its own bounded deadline and leave the hook
+// long enough for the child to time out and report its own diagnostics.
+const SCRATCH_WARM_TIMEOUT_MS = 180_000;
+const SCRATCH_HOOK_TIMEOUT_MS = 240_000;
 
 const scratchDirs: string[] = [];
 afterAll(() => {
@@ -351,40 +357,48 @@ describe.skipIf(
     return runStageCaptured(ratchetStage, stageEnv);
   }
 
-  beforeAll(() => {
-    const scratch = realpathSync.native(
-      mkdtempSync(join(tmpdir(), "jig-dispatch-ws-")),
-    );
-    scratchDirs.push(scratch);
-    ws = join(scratch, "ws");
-    mkdirSync(ws);
-    copyWorkspace(repoRoot, ws);
-    // Add the configuration and ratchet wiring a dispatched run reads.
-    cpSync(join(repoRoot, ".config/jig.yaml"), join(ws, ".config/jig.yaml"));
-    cpSync(join(repoRoot, ".fallowrc.jsonc"), join(ws, ".fallowrc.jsonc"));
-    mkdirSync(join(ws, "tools/quality"), { recursive: true });
-    cpSync(
-      join(repoRoot, "tools/quality/ratchet.jsonc"),
-      join(ws, "tools/quality/ratchet.jsonc"),
-    );
-    mkdirSync(join(ws, "scripts"), { recursive: true });
-    cpSync(join(repoRoot, "scripts/audit.ts"), join(ws, "scripts/audit.ts"));
-    symlinkSync(join(repoRoot, "modules"), join(ws, "modules"), "dir");
-    writeFileSync(
-      join(ws, ".git/info/exclude"),
-      `${readFileSync(join(ws, ".git/info/exclude"), "utf8")}/modules\n`,
-    );
-    commitAll(ws, "add dispatched gate config");
-    runGit(ws, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    // Warm the package build once so subsequent single-package runs measure
-    // the real incremental developer loop.
-    const warm = Bun.spawnSync([process.execPath, "run", "packages", "--all"], {
-      cwd: ws,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expectSpawnExit(warm, 0, "warm scratch packages");
-  });
+  beforeAll(
+    () => {
+      const scratch = realpathSync.native(
+        mkdtempSync(join(tmpdir(), "jig-dispatch-ws-")),
+      );
+      scratchDirs.push(scratch);
+      ws = join(scratch, "ws");
+      mkdirSync(ws);
+      copyWorkspace(repoRoot, ws);
+      // Add the configuration and ratchet wiring a dispatched run reads.
+      cpSync(join(repoRoot, ".config/jig.yaml"), join(ws, ".config/jig.yaml"));
+      cpSync(join(repoRoot, ".fallowrc.jsonc"), join(ws, ".fallowrc.jsonc"));
+      mkdirSync(join(ws, "tools/quality"), { recursive: true });
+      cpSync(
+        join(repoRoot, "tools/quality/ratchet.jsonc"),
+        join(ws, "tools/quality/ratchet.jsonc"),
+      );
+      mkdirSync(join(ws, "scripts"), { recursive: true });
+      cpSync(join(repoRoot, "scripts/audit.ts"), join(ws, "scripts/audit.ts"));
+      symlinkSync(join(repoRoot, "modules"), join(ws, "modules"), "dir");
+      writeFileSync(
+        join(ws, ".git/info/exclude"),
+        `${readFileSync(join(ws, ".git/info/exclude"), "utf8")}/modules\n`,
+      );
+      commitAll(ws, "add dispatched gate config");
+      runGit(ws, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+      // Warm the package build once so subsequent single-package runs measure
+      // the real incremental developer loop.
+      const warm = Bun.spawnSync(
+        [process.execPath, "run", "packages", "--all"],
+        {
+          cwd: ws,
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: SCRATCH_WARM_TIMEOUT_MS,
+          killSignal: "SIGKILL",
+        },
+      );
+      expectSpawnExit(warm, 0, "warm scratch packages");
+    },
+    { timeout: SCRATCH_HOOK_TIMEOUT_MS },
+  );
 
   test("dispatched run on a package change runs the package gate and fails on a dropped replay obligation in under 5 s", async () => {
     resetToMain("dropped-obligation");
