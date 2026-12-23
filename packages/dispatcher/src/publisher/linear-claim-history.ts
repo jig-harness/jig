@@ -128,35 +128,27 @@ const changedByOther = (
   );
 
 /** Whether an entry by the intent's user after its read set the value it asked
- * for, on a page that reaches back to the first intent. */
+ * for. */
 const setByIntent = (
   history: ClaimHistory,
-  first: ClaimIntent,
   field: ClaimField,
   intent: ClaimIntent | undefined,
-) => {
-  const reachesBack = !(
-    history.hasNextPage &&
-    history.entries.every(({ createdAtMs }) => createdAtMs >= first.sinceMs)
+) =>
+  intent !== undefined &&
+  history.entries.some(
+    (entry) =>
+      entry.actorId === intent.viewerId &&
+      entry.createdAtMs > intent.sinceMs &&
+      setTo(entry, field) === intent.toId,
   );
-  return (
-    reachesBack &&
-    intent !== undefined &&
-    history.entries.some(
-      (entry) =>
-        entry.actorId === intent.viewerId &&
-        entry.createdAtMs > intent.sinceMs &&
-        setTo(entry, field) === intent.toId,
-    )
-  );
-};
 
 /** Whose change each `written` field shows since the claim's first intent:
  * - `person` when anybody but the intents' user changed that field since;
+ * - else `unknown` when the page may not reach back to the first intent;
  * - else `mine` for a field with a mutation answer, and for one of
  *   `unanswered` only when an entry by that user after its own intent's read
  *   set the value the claim asked for;
- * - else `unknown`, also when the page may not reach back to the first intent.
+ * - else `unknown`.
  * A token that people also use reads their edits as the claim's. */
 export function claimVerdict(
   history: ClaimHistory,
@@ -167,11 +159,18 @@ export function claimVerdict(
   const all = Object.values(intents).filter((intent) => intent !== undefined);
   const first = all.toSorted((a, b) => a.sinceMs - b.sinceMs)[0];
   const known = first && all.every((i) => i.viewerId === first.viewerId);
+  const reachesBack = !(
+    history.hasNextPage &&
+    history.entries.every(
+      ({ createdAtMs }) => first && createdAtMs >= first.sinceMs,
+    )
+  );
   const verdict = (field: ClaimField): Verdict => {
     const answered = !unanswered.includes(field);
     if (!first || !known) return answered ? "mine" : "unknown";
     if (changedByOther(history, first, field)) return "person";
-    return answered || setByIntent(history, first, field, intents[field])
+    if (!reachesBack) return "unknown";
+    return answered || setByIntent(history, field, intents[field])
       ? "mine"
       : "unknown";
   };
