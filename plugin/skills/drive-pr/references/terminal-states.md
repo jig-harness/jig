@@ -1793,13 +1793,17 @@ false "green":
   the same workflow on the head, started no earlier, has completed with a
   result: by start time, because a concurrency group can cancel the higher run
   id in favour of a lower one started in the same second; with a job that
-  ran, because a run that skipped everything has looked at nothing. A cancelled
-  job stays unknown when the replacing run reports its name as skipped without
-  completing successfully, or reports it only under its matrix's expanded
-  names and any of them has no result except a skip by a run that completed
-  successfully. A successful replacing run's skip of a cancelled job replaces
-  it, since that run left the job out by design; a failed, cancelled or
-  never-started replacing run does not. A
+  ran (in its latest attempt for a re-run), because a run that skipped
+  everything has looked at nothing. A cancelled job stays unknown when the
+  replacing run reports its name as skipped without completing successfully,
+  when a partial re-run retains only an earlier attempt's report, or when it
+  reports a plain name only under prefix-extending names and any of them has no
+  result. A successful replacing run's skip of an ordinary cancelled job
+  replaces it by exact name or by matching expanded legs of an unexpanded
+  matrix template, since that run left the job out by design; a failed,
+  cancelled or never-started replacing run does not, and timeout evidence and
+  post-request cancellations are preserved before a skip can retire the check.
+  A
   failed job in a cancelled run still counts as failing, regardless of when it
   started; when every failing check is such a job, with no failing commit
   status beside them, and at least one cancelled job still lacks a replacement,

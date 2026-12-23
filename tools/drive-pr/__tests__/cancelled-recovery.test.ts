@@ -305,7 +305,7 @@ describe("a successor that skipped the cancelled run's jobs", () => {
       ),
     ).toEqual([]);
   });
-  test("replaces it when the successful run skipped the job under its matrix names", async () => {
+  test("does not replace a plain job when the successful run only skipped prefix-extending names", async () => {
     expect(
       await selected(
         later(2, [
@@ -314,7 +314,7 @@ describe("a successor that skipped the cancelled run's jobs", () => {
           ["lint", "success"],
         ]),
       ),
-    ).toEqual([]);
+    ).toEqual([1]);
     expect(
       await selected(
         later(2, [
@@ -322,7 +322,7 @@ describe("a successor that skipped the cancelled run's jobs", () => {
           ["gate (macos)", "skipped"],
         ]),
       ),
-    ).toEqual([]);
+    ).toEqual([1]);
   });
   test("does not replace it when the failed run skipped it", async () => {
     expect(
@@ -553,23 +553,27 @@ describe("a requested re-run is judged by the runs it re-ran", () => {
     const done = succeeded(start);
     // E started before the request but was cancelled after it.
     const late = { ...wf(5, 10, requested - 4_000), updatedAt: at(start) };
-    // The re-run's failed attempt skips E's job, so the cancellation is
-    // retained.
+    // The successful attempt skips E's job, yet E was cancelled after the
+    // request, so the cancellation stays open for recovery to request E.
     const skip = { ...check(1, start, "skipped"), name: "gate-5" };
     const jobs = [...done.checks, skip, check(5, requested - 4_000)];
+    const runs = [...done.runs, late];
     f.advance(120_000);
-    await recoverCancelled(
-      "5",
-      "head",
-      jobs,
-      [
-        A(start, "completed", "failure", 2),
-        B(start, "completed", "success", 2),
-        late,
-      ],
-      f.deps,
+    expect(await recoverCancelled("5", "head", jobs, runs, f.deps)).toBe(
+      "wait",
     );
     expect(f.calls).toEqual([1, 2, 1, 2, 5]);
+    // While E has no new attempt yet, A's earlier skip still does not clear it.
+    f.advance(60_000);
+    expect(await recoverCancelled("5", "head", jobs, runs, f.deps)).toBe(
+      "wait",
+    );
+    expect(f.calls).toEqual([1, 2, 1, 2, 5]);
+    f.advance(REPLACEMENT_WINDOW_MS);
+    expect(await recoverCancelled("5", "head", jobs, runs, f.deps)).toBe(
+      "parked",
+    );
+    expect(f.parks[0]).toContain("Cancelled CI on head head: run 5:");
   });
 
   test("a re-run whose results supersede every cancellation clears it", async () => {

@@ -3,6 +3,7 @@ import { failed, ok } from "../../../plugin/shared/outcome.ts";
 import type { CheckRunLite } from "../../../packages/harness/src/skills/drive-pr/lib/ci-hold.ts";
 import { parseCheckRuns } from "../../../packages/harness/src/skills/drive-pr/lib/ci-hold.ts";
 import {
+  skipKeptTimeoutIds,
   timedOutJobs,
   timeLimitOf,
   timeoutWording,
@@ -224,6 +225,65 @@ describe("which cancelled jobs ran out of time", () => {
         return ok(TIMEOUT);
       },
     );
+    expect(asked).toEqual([]);
+  });
+
+  test("skipKeptTimeoutIds holds timed-out and unreadable jobs out of skip replacement while retiring ordinary cancellations", async () => {
+    const successor: WorkflowRun = {
+      ...(RUNS[0] as WorkflowRun),
+      id: 401,
+      checkSuiteId: 41,
+      conclusion: "success",
+      startedAt: "2026-09-10T10:35:00Z",
+    };
+    const jobs = [
+      job({ id: 11, name: "tests", suiteId: 40, annotationsCount: 1 }),
+      job({
+        id: 21,
+        name: "lint",
+        conclusion: "success",
+        suiteId: 41,
+        annotationsCount: 0,
+      }),
+      job({
+        id: 22,
+        name: "tests",
+        conclusion: "skipped",
+        suiteId: 41,
+        annotationsCount: 0,
+      }),
+    ];
+    expect(
+      await skipKeptTimeoutIds(jobs, [...RUNS, successor], {
+        read: async () => ok(TIMEOUT),
+      }),
+    ).toEqual(new Set([11]));
+    expect(
+      await skipKeptTimeoutIds(jobs, [...RUNS, successor], {
+        read: async () => failed("server-fault", "HTTP 502"),
+      }),
+    ).toEqual(new Set([11]));
+    expect(
+      await skipKeptTimeoutIds(jobs, [...RUNS, successor], {
+        read: async () => ok(annotation("The operation was canceled.")),
+      }),
+    ).toEqual(new Set());
+    const asked: number[] = [];
+    expect(
+      await skipKeptTimeoutIds(
+        [
+          job({ id: 11, name: "tests", suiteId: 40, annotationsCount: 0 }),
+          ...jobs.slice(1),
+        ],
+        [...RUNS, successor],
+        {
+          read: async (id) => {
+            asked.push(id);
+            return ok(TIMEOUT);
+          },
+        },
+      ),
+    ).toEqual(new Set());
     expect(asked).toEqual([]);
   });
 });

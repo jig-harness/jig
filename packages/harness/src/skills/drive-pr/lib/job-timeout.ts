@@ -21,7 +21,12 @@ import { parseMs } from "../../../../../../plugin/shared/time.ts";
 import type { CheckRunLite } from "./ci-hold.ts";
 import { ghReadJson } from "./ci-hold-state.ts";
 import type { ForgeReadCode } from "./forge-read.ts";
-import type { FailedRun, WorkflowRun } from "./status/workflow-runs.ts";
+import {
+  type FailedRun,
+  type JobEvidence,
+  skipRetiredCancelledJobs,
+  type WorkflowRun,
+} from "./status/workflow-runs.ts";
 
 /** A workflow job the runner stopped at its time limit. */
 export interface TimedOutJob {
@@ -94,14 +99,14 @@ const CACHE_ENTRIES = 1024;
  * as the first did whatever the messages said, and a long drive holds a
  * bounded amount.
  */
-const readBefore = new Map<number, { count: number; limitMs: number | null }>();
+const readBefore = new Map<string, { count: number; limitMs: number | null }>();
 
-function remember(checkRunId: number, annotations: readonly unknown[]): void {
+function remember(key: string, annotations: readonly unknown[]): void {
   if (readBefore.size >= CACHE_ENTRIES) {
     const oldest = readBefore.keys().next();
     if (!oldest.done) readBefore.delete(oldest.value);
   }
-  readBefore.set(checkRunId, {
+  readBefore.set(key, {
     count: annotations.length,
     limitMs: timeLimitOf(annotations),
   });
@@ -116,28 +121,36 @@ function recalled(entry: { count: number; limitMs: number | null }): unknown[] {
 }
 
 /** A check run's annotations, page by page until one is short or the time-limit message is found. */
-const readAnnotations: AnnotationsRead = async (checkRunId) => {
-  const cached = readBefore.get(checkRunId);
-  if (cached !== undefined) return ok(recalled(cached));
-  const all: unknown[] = [];
-  for (let page = 1; page <= MAX_PAGES; page += 1) {
-    const decoded = await ghReadJson(
-      [
-        "api",
-        `repos/{owner}/{repo}/check-runs/${checkRunId}/annotations?per_page=${PAGE_SIZE}&page=${page}`,
-      ],
-      "gh api check-run annotations",
-      "the annotations answer is not JSON",
-    );
-    if (!decoded.ok) return decoded;
-    if (!Array.isArray(decoded.value))
-      return failed("malformed", "the annotations answer is not a list");
-    all.push(...decoded.value);
-    if (decoded.value.length < PAGE_SIZE || timeLimitOf(all) !== null) break;
-  }
-  remember(checkRunId, all);
-  return ok(all);
-};
+function readAnnotationsFor(
+  owner = "{owner}",
+  repo = "{repo}",
+): AnnotationsRead {
+  return async (checkRunId) => {
+    const key = `${owner}/${repo}:${checkRunId}`;
+    const cached = readBefore.get(key);
+    if (cached !== undefined) return ok(recalled(cached));
+    const all: unknown[] = [];
+    for (let page = 1; page <= MAX_PAGES; page += 1) {
+      const decoded = await ghReadJson(
+        [
+          "api",
+          `repos/${owner}/${repo}/check-runs/${checkRunId}/annotations?per_page=${PAGE_SIZE}&page=${page}`,
+        ],
+        "gh api check-run annotations",
+        "the annotations answer is not JSON",
+      );
+      if (!decoded.ok) return decoded;
+      if (!Array.isArray(decoded.value))
+        return failed("malformed", "the annotations answer is not a list");
+      all.push(...decoded.value);
+      if (decoded.value.length < PAGE_SIZE || timeLimitOf(all) !== null) break;
+    }
+    remember(key, all);
+    return ok(all);
+  };
+}
+
+const readAnnotations: AnnotationsRead = readAnnotationsFor();
 
 /** Whether a run of the job's workflow is still going on the head. */
 function workflowGoing(
@@ -184,6 +197,7 @@ export async function timedOutJobs(
   jobs: readonly CheckRunLite[],
   runs: readonly WorkflowRun[],
   read: AnnotationsRead = readAnnotations,
+  onReadFailure?: (checkRunId: number) => void,
 ): Promise<TimedOutJob[]> {
   const timedOut: TimedOutJob[] = [];
   for (const job of jobs) {
@@ -199,6 +213,7 @@ export async function timedOutJobs(
       console.error(
         `cancelled CI recovery: the annotations of check run ${job.id} (${job.name}) did not read (${annotations.failure.code}: ${annotations.failure.reason}); it stays a cancellation`,
       );
+      onReadFailure?.(job.id);
       continue;
     }
     const limitMs = timeLimitOf(annotations.value);
@@ -218,6 +233,46 @@ export async function timedOutJobs(
     });
   }
   return timedOut;
+}
+
+/** Job evidence carrying optional annotation counts for timeout classification. */
+export interface AnnotatedJobEvidence extends JobEvidence {
+  annotationsCount?: number | null;
+}
+
+/**
+ * Check-run ids among `jobs` that a successful successor's skip would retire,
+ * yet must stay because their annotations name a runner time limit or could
+ * not be read to rule one out. Jobs with zero or unknown annotation counts
+ * spend no API call.
+ */
+export async function skipKeptTimeoutIds(
+  jobs: readonly AnnotatedJobEvidence[],
+  runs: readonly WorkflowRun[] | null,
+  opts: { owner?: string; repo?: string; read?: AnnotationsRead } = {},
+): Promise<Set<number>> {
+  const kept = new Set<number>();
+  if (runs === null) return kept;
+  const candidates = skipRetiredCancelledJobs(jobs, runs).filter(
+    (job): job is AnnotatedJobEvidence & { id: number } =>
+      job.id !== undefined && (job.annotationsCount ?? 0) > 0,
+  );
+  if (candidates.length === 0) return kept;
+  const read =
+    opts.read ??
+    readAnnotationsFor(opts.owner ?? "{owner}", opts.repo ?? "{repo}");
+  for (const job of candidates) {
+    const annotations = await read(job.id);
+    if (!annotations.ok) {
+      console.error(
+        `cancelled CI recovery: the annotations of check run ${job.id} (${job.name ?? "unnamed"}) did not read (${annotations.failure.code}: ${annotations.failure.reason}); a skip does not retire it`,
+      );
+      kept.add(job.id);
+      continue;
+    }
+    if (timeLimitOf(annotations.value) !== null) kept.add(job.id);
+  }
+  return kept;
 }
 
 /** `30m 4s`, `1h 2m 3s`, `45s`: whole seconds. */

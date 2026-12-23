@@ -13,6 +13,7 @@ import {
 import { labelWriteTimes } from "./label-cancelled-runs.ts";
 import { readTimeline } from "./pr-timeline.ts";
 import {
+  laterCancelledSuiteIds,
   recoverCancelled,
   RERUN_OPTION,
   type RecoveryDeps,
@@ -40,7 +41,11 @@ import {
 } from "./state/lease.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import { holdLabelPolicy } from "../../../../../../plugin/shared/drive/ci-policy.ts";
-import { readWorkflowRuns, withoutSuperseded } from "./status/workflow-runs.ts";
+import {
+  readWorkflowRuns,
+  skipRetiredCancelledJobs,
+  withoutSuperseded,
+} from "./status/workflow-runs.ts";
 import { currentMs } from "../../../../../../plugin/shared/time.ts";
 
 /** Thrown by a guarded mutation when the drive passed to another driver; the recovery stands down. */
@@ -58,6 +63,7 @@ const live: Omit<RecoveryDeps, "rerunnable" | "labelWrites" | "park"> & {
   ): Promise<void>;
 } = {
   now: currentMs,
+  read: readCancellation,
   observe: observeCancellation,
   claim: claimCancellation,
   extend: extendCancellation,
@@ -341,14 +347,42 @@ export async function recoverCancelledOnHead(
   // Filter after supersession so a newer reviewer/app result still retires
   // its older check before we decide whether a workflow cancellation is
   // orphaned.
-  const relevant = withoutSuperseded(jobs, runs).filter(
-    (job) =>
-      (required === undefined || required.includes(job.name)) &&
-      runs.some((run) => run.checkSuiteId === job.suiteId),
+  // Classify runner timeouts before allowing a successful successor's skip to
+  // retire a cancelled check: a timed-out job is a failure to repair, not a
+  // cancellation a skip may drop.
+  const workflowRelevant = (list: readonly CheckRunLite[]) =>
+    list.filter(
+      (job) =>
+        (required === undefined || required.includes(job.name)) &&
+        runs.some((run) => run.checkSuiteId === job.suiteId),
+    );
+  const unskipped = workflowRelevant(
+    withoutSuperseded(jobs, runs, { allowSkipReplacement: false }),
   );
+  const unreadableTimeoutIds = new Set<number>();
   const timedOut = await timedOutJobs(
-    unreplacedCancelledJobs(relevant, runs),
+    unreplacedCancelledJobs(unskipped, runs, { allowSkipReplacement: false }),
     runs,
+    undefined,
+    (id) => unreadableTimeoutIds.add(id),
+  );
+  const skipRetired = skipRetiredCancelledJobs(jobs, runs);
+  if (
+    skipRetired.some(
+      (job) => job.id !== undefined && unreadableTimeoutIds.has(job.id),
+    )
+  )
+    return "unknown";
+  const keepOnSkip = new Set(timedOut.map((job) => job.checkRunId));
+  const keepSuitesOnSkip =
+    skipRetired.length > 0
+      ? laterCancelledSuiteIds(runs, await readCancellation(pr, head))
+      : undefined;
+  const relevant = workflowRelevant(
+    withoutSuperseded(jobs, runs, {
+      keepOnSkip,
+      ...(keepSuitesOnSkip === undefined ? {} : { keepSuitesOnSkip }),
+    }),
   );
   const answer = await recoverRelevant(
     pr,
@@ -385,10 +419,13 @@ export async function timedOutOnHead(head: string): Promise<TimedOutJob[]> {
   const provenance = await headWorkflowRuns(head);
   if (!provenance.ok) return [];
   const runs = provenance.value;
-  const relevant = withoutSuperseded(checks.value, runs).filter((job) =>
-    runs.some((run) => run.checkSuiteId === job.suiteId),
+  const relevant = withoutSuperseded(checks.value, runs, {
+    allowSkipReplacement: false,
+  }).filter((job) => runs.some((run) => run.checkSuiteId === job.suiteId));
+  return await timedOutJobs(
+    unreplacedCancelledJobs(relevant, runs, { allowSkipReplacement: false }),
+    runs,
   );
-  return await timedOutJobs(unreplacedCancelledJobs(relevant, runs), runs);
 }
 
 /**

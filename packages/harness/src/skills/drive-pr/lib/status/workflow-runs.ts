@@ -190,14 +190,52 @@ export async function workflowRunsBehind(
   return toExplain ? workflowRunsFor(owner, repo, sha, read) : [];
 }
 
+/** Options that narrow when a successful successor's skip may retire a cancelled job. */
+export interface WithoutSupersededOptions {
+  /**
+   * Whether a successful successor's skip may replace a cancelled job. Default
+   * `true`; pass `false` to inspect cancellations before skips can retire them.
+   */
+  allowSkipReplacement?: boolean;
+  /**
+   * Cancelled check-run ids that a successor's skip must not retire (e.g.
+   * timed-out jobs or checks whose timeout annotations could not be read).
+   */
+  keepOnSkip?: ReadonlySet<number>;
+  /**
+   * Cancelled check-suite ids that a successor's skip must not retire (e.g.
+   * runs cancelled after a standing recovery request).
+   */
+  keepSuitesOnSkip?: ReadonlySet<number>;
+}
+
+/**
+ * Jobs belonging to `run`'s latest attempt. On attempt 1 every job in the check
+ * suite belongs to the run; on a re-run (`attempt > 1`), GitHub retains earlier
+ * attempts' check runs in the same suite, so only checks started at or after
+ * the latest attempt's `startedAt` belong to it.
+ */
+function attemptJobsOf(
+  run: WorkflowRun,
+  jobs: readonly JobEvidence[],
+): JobEvidence[] {
+  const ofSuite = jobs.filter((other) => other.suiteId === run.checkSuiteId);
+  if (run.attempt <= 1) return ofSuite;
+  const floor = parseMs(run.startedAt);
+  if (!Number.isFinite(floor)) return [];
+  return ofSuite.filter((other) => {
+    const started = parseMs(other.started ?? other.startedAt ?? "");
+    return Number.isFinite(started) && started >= floor;
+  });
+}
+
 function hasResult(run: WorkflowRun, jobs: readonly JobEvidence[]): boolean {
   return (
     run.status === "completed" &&
     run.conclusion !== null &&
     RESULT_CONCLUSIONS.has(run.conclusion) &&
-    jobs.some(
+    attemptJobsOf(run, jobs).some(
       (job) =>
-        job.suiteId === run.checkSuiteId &&
         job.status === "completed" &&
         job.conclusion !== null &&
         RESULT_CONCLUSIONS.has(job.conclusion),
@@ -241,48 +279,93 @@ function replacedSuites(
 /**
  * Whether a replaced run's job stays as evidence. It goes when a successor
  * reports its name with a result, when a successful successor skips a
- * cancelled job (that run completed and left the job out by design), or when
- * no successor reports the name at all, nor any name of its matrix (a check
- * the later run does not have). A successor that reports the name without a
- * result (it skipped) answers nothing for a failed job, or when the successor
- * run did not complete successfully (it failed, was cancelled or never got
- * going), so the job stays, unless another successor did supply a result. A
- * successor that reports it only under its matrix's expanded names
- * (`tests (1/2)` for `tests`) answers it only when every one of them has a
- * result or, for a cancelled job, was skipped by a successful run: a matrix
- * whose legs a successful run skipped by design has replaced the job, while
- * one skipped by a run that did not succeed has not. A separate job whose
- * name merely extends this one's reads as a leg, so the ambiguity keeps the
- * check rather than passing it. Jobs that passed never stay.
+ * cancelled job (by exact name, or by expanding an unexpanded matrix template
+ * whose literal parts match every skipped leg), or when no successor reports
+ * the name at all, nor any name of its matrix (a check the later run does not
+ * have). For a re-run successor (`attempt > 1`), only the latest attempt's
+ * reports can satisfy the check; a retained earlier-attempt report still marks
+ * the job as belonging to the workflow so a partial re-run that omitted it
+ * does not retire another run's cancellation. A successor that reports the name
+ * without a result (it skipped) answers nothing for a failed job, when the
+ * successor run did not complete successfully (it failed, was cancelled or
+ * never got going), or when `opts` holds the check out of skip replacement, so
+ * the job stays unless another successor did supply a result. A successor that
+ * reports a plain name only under prefix-extending names (`tests (1/2)` or
+ * `tests (integration)` for `tests`) answers it only when every one of them
+ * has a result: without an unexpanded template, a separate job whose name
+ * merely extends this one's reads as a leg, so the ambiguity keeps the check
+ * rather than passing it. Jobs that passed never stay.
  */
 function answeredBySkip(
   job: JobEvidence,
   successors: readonly WorkflowRun[],
   jobs: readonly JobEvidence[],
+  suiteJobs: readonly JobEvidence[] = jobs,
+  opts?: WithoutSupersededOptions,
 ): boolean {
   if (job.name === undefined) return false;
   if (job.conclusion !== null && PASSING_CONCLUSIONS.has(job.conclusion))
     return false;
-  const prefix = `${matrixTemplate(job.name)} (`;
+  const template = matrixTemplate(job.name);
+  const isMatrixTemplate = template !== job.name;
+  const prefix = `${template} (`;
+  const skipAllowed =
+    opts?.allowSkipReplacement !== false &&
+    (job.id === undefined || !(opts?.keepOnSkip?.has(job.id) ?? false)) &&
+    (job.suiteId === undefined ||
+      job.suiteId === null ||
+      !(opts?.keepSuitesOnSkip?.has(job.suiteId) ?? false));
   // Judged within each successor: one successor's skipped report must not hide
   // the completed legs another successor ran.
   let reported = false;
   for (const successor of successors) {
     const suite = successor.checkSuiteId;
-    const named = jobs.filter(
+    const namedAttempt = attemptJobsOf(successor, jobs).filter(
+      (other) => other.name !== undefined,
+    );
+    const namedSuite = suiteJobs.filter(
       (other) => other.name !== undefined && other.suiteId === suite,
     );
-    const exact = named.filter((other) => other.name === job.name);
-    const reports =
-      exact.length > 0
-        ? exact
-        : named.filter((other) => other.name?.startsWith(prefix) === true);
-    if (reports.length === 0) continue;
+    const exactAttempt = namedAttempt.filter(
+      (other) => other.name === job.name,
+    );
+    const exactSuite = namedSuite.filter((other) => other.name === job.name);
+    let reports: JobEvidence[];
+    let isExact: boolean;
+    if (exactAttempt.length > 0) {
+      reports = exactAttempt;
+      isExact = true;
+    } else if (exactSuite.length > 0) {
+      // An earlier attempt reported the job and the latest attempt did not (a
+      // partial re-run of other jobs): it neither ran nor skipped the job.
+      reported = true;
+      continue;
+    } else {
+      const prefixAttempt = namedAttempt.filter(
+        (other) => other.name?.startsWith(prefix) === true,
+      );
+      const prefixSuite = namedSuite.filter(
+        (other) => other.name?.startsWith(prefix) === true,
+      );
+      if (prefixAttempt.length === 0 && prefixSuite.length === 0) continue;
+      reported = true;
+      const attemptNames = new Set(prefixAttempt.map((other) => other.name));
+      if (
+        prefixAttempt.length === 0 ||
+        prefixSuite.some((other) => !attemptNames.has(other.name))
+      )
+        continue;
+      reports = prefixAttempt;
+      isExact = false;
+    }
     reported = true;
-    // A successful run's skip is by design for a cancelled job; any other
-    // successor's skip, or a failed job's, answers nothing.
-    const skipReplaces =
-      job.conclusion === "cancelled" && successor.conclusion === "success";
+    // A successful run's skip is by design for a cancelled job when it names
+    // the job directly or expands an unexpanded matrix template; a plain-name
+    // prefix match cannot tell a matrix leg from an independent job.
+    const canSkipReplace =
+      skipAllowed &&
+      job.conclusion === "cancelled" &&
+      successor.conclusion === "success";
     // Reports sharing a name are separate legs (a matrix axis the name omits),
     // so every one of them needs a result, not any one.
     const complete = reports.every(
@@ -290,13 +373,54 @@ function answeredBySkip(
         (other.status === "completed" &&
           other.conclusion !== null &&
           RESULT_CONCLUSIONS.has(other.conclusion)) ||
-        (skipReplaces &&
+        (canSkipReplace &&
+          (isExact ||
+            (isMatrixTemplate &&
+              other.name !== undefined &&
+              matchesTemplate(job.name as string, other.name))) &&
           other.status === "completed" &&
           other.conclusion === "skipped"),
     );
     if (complete) return false;
   }
   return reported;
+}
+
+/**
+ * Whether `candidate` matches an unexpanded GitHub Actions name template's
+ * literal parts (outside `${{ … }}` expressions) in order. Returns `false`
+ * when `template` contains no complete `${{ … }}` expression.
+ */
+function matchesTemplate(template: string, candidate: string): boolean {
+  const parts: string[] = [];
+  let start = 0;
+  for (let i = 0; i < template.length; i++) {
+    if (!template.startsWith("${{", i)) continue;
+    const end = expressionEnd(template, i + 3);
+    if (end === -1) return false;
+    parts.push(template.slice(start, i));
+    start = end + 2;
+    i = end + 1;
+  }
+  if (parts.length === 0) return false;
+  parts.push(template.slice(start));
+  const head = parts[0] as string;
+  const tail = parts[parts.length - 1] as string;
+  if (
+    candidate.length < head.length + tail.length ||
+    !candidate.startsWith(head) ||
+    !candidate.endsWith(tail)
+  )
+    return false;
+  let cursor = head.length;
+  const limit = candidate.length - tail.length;
+  for (let i = 1; i < parts.length - 1; i++) {
+    const middle = parts[i] as string;
+    const found = candidate.indexOf(middle, cursor);
+    if (found === -1 || found + middle.length > limit) return false;
+    cursor = found + middle.length;
+  }
+  return true;
 }
 
 /**
@@ -360,17 +484,42 @@ function expressionEnd(name: string, from: number): number {
 export function withoutSuperseded<T extends JobEvidence>(
   jobs: readonly T[],
   workflowRuns: readonly WorkflowRun[] | null,
+  opts?: WithoutSupersededOptions,
 ): T[] {
   if (workflowRuns === null) return [...jobs];
   const current = jobs.filter(
-    (job) => !replacedAttempt(job, jobs, workflowRuns),
+    (job) => !replacedAttempt(job, jobs, workflowRuns, opts),
   );
   const replaced = replacedSuites(current, workflowRuns);
   return current.filter((job) => {
     if (job.suiteId === undefined || job.suiteId === null) return true;
     const successors = replaced.get(job.suiteId);
-    return successors === undefined || answeredBySkip(job, successors, current);
+    return (
+      successors === undefined ||
+      answeredBySkip(job, successors, current, jobs, opts)
+    );
   });
+}
+
+/**
+ * The completed `cancelled` jobs in `jobs` that would be retired only because a
+ * successful successor skipped them (or their unexpanded matrix template).
+ */
+export function skipRetiredCancelledJobs<T extends JobEvidence>(
+  jobs: readonly T[],
+  workflowRuns: readonly WorkflowRun[] | null,
+): T[] {
+  if (workflowRuns === null) return [];
+  const withoutSkips = withoutSuperseded(jobs, workflowRuns, {
+    allowSkipReplacement: false,
+  });
+  const withSkips = new Set(withoutSuperseded(jobs, workflowRuns));
+  return withoutSkips.filter(
+    (job) =>
+      job.status === "completed" &&
+      job.conclusion === "cancelled" &&
+      !withSkips.has(job),
+  );
 }
 
 /** A completed later attempt can expand a matrix without retaining its template name. */
@@ -378,6 +527,7 @@ function replacedAttempt(
   job: JobEvidence,
   jobs: readonly JobEvidence[],
   runs: readonly WorkflowRun[],
+  opts?: WithoutSupersededOptions,
 ): boolean {
   if (job.conclusion !== "cancelled") return false;
   const run = runs.find((run) => run.checkSuiteId === job.suiteId);
@@ -393,12 +543,10 @@ function replacedAttempt(
   const started = parseMs(job.started ?? job.startedAt ?? "");
   if (!Number.isFinite(started) || !Number.isFinite(floor) || started >= floor)
     return false;
-  const latest = jobs.filter(
-    (other) =>
-      other.suiteId === job.suiteId &&
-      parseMs(other.started ?? other.startedAt ?? "") >= floor,
+  const latest = attemptJobsOf(run, jobs);
+  return (
+    hasResult(run, latest) && !answeredBySkip(job, [run], latest, latest, opts)
   );
-  return hasResult(run, latest) && !answeredBySkip(job, [run], latest);
 }
 
 /**
