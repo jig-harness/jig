@@ -191,6 +191,19 @@ function blocks(text: string): string[][][] {
   return found;
 }
 
+/** Add a legend table's codes to the access or retention legend it heads. */
+function addLegend(codes: Legends, heading: string, body: string[][]): void {
+  const legend =
+    heading === "Access rule"
+      ? codes.access
+      : /^Retention rule(?: \(\[[^\]]+\]\([^)]+\)\))?$/.test(heading)
+        ? codes.retention
+        : undefined;
+  assert(legend, `unexpected legend table ${heading}`);
+  for (const row of body)
+    for (const code of ticked(row[0] ?? "")) legend.add(code);
+}
+
 /** Split the document into legend codes and fact rows, numbering each table. */
 function tables(text: string): { codes: Legends; rows: FactRow[] } {
   const codes: Legends = { access: new Set(), retention: new Set() };
@@ -198,11 +211,7 @@ function tables(text: string): { codes: Legends; rows: FactRow[] } {
   blocks(text).forEach(([header = [], ...body], table) => {
     // Legend tables define the access and retention codes rows may cite.
     if (header[0] === "Code") {
-      const legend = /^Access/.test(header[1] ?? "")
-        ? codes.access
-        : codes.retention;
-      for (const row of body)
-        for (const code of ticked(row[0] ?? "")) legend.add(code);
+      addLegend(codes, header[1] ?? "", body);
       return;
     }
     assert.deepEqual(
@@ -215,6 +224,48 @@ function tables(text: string): { codes: Legends; rows: FactRow[] } {
   return { codes, rows };
 }
 
+/** Fail unless the storage table has the named column. */
+function checkColumn(
+  db: Database,
+  fact: string,
+  token: string,
+  table: string,
+  column: string,
+): void {
+  const names = db.query(`PRAGMA table_info(${table})`).all() as {
+    name: string;
+  }[];
+  assert(
+    names.some((c) => c.name === column),
+    `${fact}: no column ${token}`,
+  );
+}
+
+/**
+ * Fail unless the wire path resolves and sits under a definition one of the
+ * cited operations carries, in the schema file a single producer pins; a row
+ * naming the hub may also cite hub-read replies.
+ */
+function checkWire(
+  fact: string,
+  token: string,
+  file: string,
+  path: string,
+  ops: string[],
+  pinned: string | undefined,
+  source: SchemaSource,
+  context: FactMatrixContext,
+): void {
+  const [root = ""] = path.split(".");
+  assert(
+    (pinned === undefined || pinned === file) &&
+      (ops.length === 0 ||
+        source.carried(ops, context.registry).has(`${file}#${root}`)),
+    `${fact}: ${token} is not carried by ${ops.join(", ")}`,
+  );
+  assert(source.resolves(file, path), `${fact}: no wire field ${token}`);
+}
+
 /**
  * Count the storage columns a location cell names; fail on any unknown, and
  * on a wire path outside the schema file its producer pins.
@@ -224,6 +275,7 @@ function checkLocation(
   fact: string,
   location: string,
   ops: string[],
+  pinned: string | undefined,
   source: SchemaSource,
   context: FactMatrixContext,
 ): number {
@@ -233,29 +285,20 @@ function checkLocation(
     const wire = /^([a-z]+\.schema\.json)#([A-Za-z.[\]]+)$/.exec(token);
     assert(column || wire, `${fact}: unrecognized location ${token}`);
     if (column) {
-      const names = db.query(`PRAGMA table_info(${column[1]})`).all() as {
-        name: string;
-      }[];
-      assert(
-        names.some((c) => c.name === column[2]),
-        `${fact}: no column ${token}`,
-      );
+      checkColumn(db, fact, token, column[1] ?? "", column[2] ?? "");
       storage += 1;
     }
-    if (wire) {
-      // The path must sit under a definition one of the cited operations
-      // carries; a row naming the hub may also cite hub-read replies.
-      const [root = ""] = (wire[2] ?? "").split(".");
-      assert(
-        ops.length === 0 ||
-          source.carried(ops, context.registry).has(`${wire[1]}#${root}`),
-        `${fact}: ${token} is not carried by ${ops.join(", ")}`,
+    if (wire)
+      checkWire(
+        fact,
+        token,
+        wire[1] ?? "",
+        wire[2] ?? "",
+        ops,
+        pinned,
+        source,
+        context,
       );
-      assert(
-        source.resolves(wire[1] ?? "", wire[2] ?? ""),
-        `${fact}: no wire field ${token}`,
-      );
-    }
   }
   return storage;
 }
@@ -265,18 +308,43 @@ function checkLocation(
  * schema file its wire paths must come from when one operation family
  * produces the fact; a row naming the hub or several families may cite any.
  */
+function schemaFileOf(op: {
+  requestSchemaRef?: string;
+  replySchemaRef?: string;
+}): string | undefined {
+  for (const ref of [op.requestSchemaRef, op.replySchemaRef])
+    if (ref) return ref.split("#")[0];
+  return undefined;
+}
+
 function checkProducer(
   fact: string,
   producer: string,
   context: FactMatrixContext,
-): { ops: string[]; hub: boolean } {
-  const operations = new Set(context.registry.operations.map((op) => op.opId));
+): { ops: string[]; hub: boolean; pinned: string | undefined } {
+  const operations = new Map(
+    context.registry.operations.map((op) => [op.opId, op]),
+  );
+  const fileOf = (op: string) =>
+    schemaFileOf(
+      operations.get(op) as {
+        requestSchemaRef?: string;
+        replySchemaRef?: string;
+      },
+    );
   const ops = producer.match(/OP-[A-Z]+-\d+/g) ?? [];
   for (const op of ops)
     assert(operations.has(op), `${fact}: unknown producer ${op}`);
   const hub = /\bhub\b/i.test(producer);
   assert(ops.length > 0 || hub || producer === "None", `${fact}: no producer`);
-  return { ops, hub };
+  // One operation family pins its wire paths to its own schema file; a row
+  // naming the hub or several families may cite any schema it reaches.
+  const files = new Set(ops.map(fileOf));
+  const pinned =
+    !hub && files.size === 1 && !files.has(undefined)
+      ? [...files][0]
+      : undefined;
+  return { ops, hub, pinned };
 }
 
 /** A kept fact names where; a deferred or unsupported one says None. */
@@ -320,10 +388,10 @@ function checkRow(
     `${fact}: empty cell`,
   );
   // The whole leading word is the decision: `StoredUnexpected` is not one.
-  const word = /^\**([A-Za-z]+)/.exec(decision)?.[1];
+  const word = /^\**([A-Za-z0-9_-]+)/.exec(decision)?.[1];
   const kind = DECISIONS.find((d) => d === word);
   assert(kind, `${fact}: decision must start with ${DECISIONS.join(", ")}`);
-  const { ops } = checkProducer(fact, producer, context);
+  const { ops, pinned } = checkProducer(fact, producer, context);
   const cited = ticked(access);
   // Each cited code is known, with at least one from each legend.
   assert(
@@ -338,7 +406,7 @@ function checkRow(
     fact,
     kind,
     location,
-    checkLocation(db, fact, location, ops, source, context),
+    checkLocation(db, fact, location, ops, pinned, source, context),
   );
   return kind;
 }
