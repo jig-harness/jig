@@ -9,7 +9,7 @@ import { type answerErrors, wholeList } from "./graphql.ts";
 import { instantMs, itemNumber, type Json, stated } from "./values.ts";
 
 export const PRIORITY_POLICY =
-  "priorityPolicy: object(expression: $policy) { ... on Blob { text isTruncated } }";
+  "priorityPolicy: object(expression: $policy) { ... on Blob { oid text isTruncated } }";
 
 export const ISSUE_FIELD_VALUES = `issueFieldValues(first: 25) {
   nodes {

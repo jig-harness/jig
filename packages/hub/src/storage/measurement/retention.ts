@@ -23,6 +23,7 @@ import {
   newestSql,
   readEvidence,
 } from "./model.ts";
+import { lineageOf } from "./lineage.ts";
 import { horizons } from "./periods.ts";
 import { progressOf } from "./publish.ts";
 import { checkDigest, isDisputed } from "./samples.ts";
@@ -40,17 +41,20 @@ interface Remains {
   readonly digest: string;
   readonly countedAtMs: number;
   readonly disputed: boolean;
+  /** The run it was about and the run above it, as `lineageOf` writes them. */
+  readonly lineage: string;
 }
 
 function remember(tx: Queries, fact: Remains) {
-  tx.run(sql`INSERT INTO trimmed_evidence(p,source,event_id,revision,kind,boundary,digest,counted_ms,disputed)
+  tx.run(sql`INSERT INTO trimmed_evidence(p,source,event_id,revision,kind,boundary,digest,counted_ms,disputed,lineage)
     VALUES (${fact.partition},${fact.source},${fact.eventId},${fact.revision},${fact.kind},${fact.boundary},
-      ${fact.digest},${fact.countedAtMs},${Number(fact.disputed)})
+      ${fact.digest},${fact.countedAtMs},${Number(fact.disputed)},${fact.lineage})
     ON CONFLICT(p,source,event_id,revision) DO UPDATE SET
       boundary=excluded.boundary,digest=excluded.digest,counted_ms=excluded.counted_ms,
-      disputed=max(trimmed_evidence.disputed,excluded.disputed)
+      disputed=max(trimmed_evidence.disputed,excluded.disputed),lineage=excluded.lineage
     WHERE trimmed_evidence.boundary<>excluded.boundary OR trimmed_evidence.digest<>excluded.digest
-      OR trimmed_evidence.counted_ms<>excluded.counted_ms OR trimmed_evidence.disputed<excluded.disputed`);
+      OR trimmed_evidence.counted_ms<>excluded.counted_ms OR trimmed_evidence.disputed<excluded.disputed
+      OR trimmed_evidence.lineage IS NOT excluded.lineage`);
 }
 
 /** Delete a fact with its earlier revisions. The rows that belong to it go
@@ -142,6 +146,7 @@ function trimFacts(
         digest: contentDigest(fact),
         countedAtMs,
         disputed: isDisputed(fact),
+        lineage: lineageOf(fact),
       });
     removeFact(tx, fact);
   }
@@ -189,6 +194,7 @@ function trimChecks(
         digest: checkDigest(newest),
         countedAtMs: countedAt(report),
         disputed: isDisputed(newest),
+        lineage: "{}",
       });
     removeFact(tx, report);
   }
@@ -218,6 +224,7 @@ function trimCharges(
       boundary: boundaryKey(boundaries.ofWork(charge)),
       digest: chargeDigest(charge),
       disputed: charge.conflicted,
+      lineage: "{}",
     };
     for (const kind of ["charge", "merged"] as const)
       remember(tx, {

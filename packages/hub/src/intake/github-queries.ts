@@ -61,6 +61,8 @@ export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $
   }
 }`;
 
+export const EPIC_SUMMARY = "subIssuesSummary { total completed }";
+
 export const ISSUE_QUERY = `query JigIssue($owner: String!, $name: String!, $number: Int!, $policy: String!) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
@@ -68,6 +70,8 @@ export const ISSUE_QUERY = `query JigIssue($owner: String!, $name: String!, $num
     ${PRIORITY_POLICY}
     issue(number: $number) {
       number title url state stateReason updatedAt closedAt
+      issueType { name }
+      ${EPIC_SUMMARY}
       author { ${ACTOR} }
       ${ASSIGNEES}
       labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
@@ -150,7 +154,7 @@ export const OPEN_ISSUES_QUERY = `query JigOpenIssues($owner: String!, $name: St
     ${PRIORITIES_RECORD}
     issues(first: 100, after: $cursor, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
-        number updatedAt
+        number updatedAt ${EPIC_SUMMARY}
         labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
         ${ISSUE_FIELD_VALUES}
         ${issueRelations(16)}

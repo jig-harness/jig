@@ -61,6 +61,17 @@ export const issuePolicyRef = ({ baseBranch }: GithubRepository) =>
 /** Where an issue/base answer holds the `.config/jig.yaml` blob. */
 const ISSUE_POLICY_PATH = ["repository", "priorityPolicy"];
 
+/** Use defaults only for a policy GitHub confirms does not exist. */
+export function issuePolicyBlob(
+  enclosing: Json,
+  errors: ReturnType<typeof answerErrors>,
+) {
+  const failures = errors.filter(priorityPolicyError);
+  if (failures.some((error) => !missing(error, ISSUE_POLICY_PATH)))
+    return undefined;
+  return failures.length ? null : enclosing.priorityPolicy;
+}
+
 const SHA = /^[a-f0-9]{40}$/;
 
 /** An integration branch cannot be a branch the publisher may write. */

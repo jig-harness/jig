@@ -18,7 +18,8 @@ import {
   storedFacts,
   trimmedFacts,
 } from "./facts.ts";
-import { contentDigest, digestOf, type Fields } from "./model.ts";
+import { trimmedClaimsOf, trimmedRelativesOf } from "./lineage.ts";
+import { contentDigest, digestOf, type Fields, fields } from "./model.ts";
 import { type Change, changeOf, evidenceChanged } from "./publish.ts";
 import { claimsOf, otherReport } from "./samples.ts";
 
@@ -136,7 +137,8 @@ function insertSignals(
 }
 
 /** Where everything that was reported of a run, and of the runs below it, is
- * counted. A parent that includes its children changes what they add. */
+ * counted. A parent that includes its children changes what they add. The line
+ * down goes on past runs whose reports were trimmed. */
 function changesBelow(
   tx: Queries,
   boundaries: BoundaryReader,
@@ -148,7 +150,10 @@ function changesBelow(
       sql`WITH RECURSIVE below(run) AS (
           VALUES(${runId})
           UNION SELECT o.run_id FROM below JOIN observation AS o ON o.parent_id=below.run
-            WHERE o.p='work' AND o.run_id IS NOT NULL)
+            WHERE o.p='work' AND o.run_id IS NOT NULL
+          UNION SELECT json_extract(n.lineage,'$.run') FROM below JOIN trimmed_evidence AS n
+            ON n.p='work' AND json_extract(n.lineage,'$.parent')=below.run
+            WHERE json_extract(n.lineage,'$.run') IS NOT NULL)
         SELECT DISTINCT COALESCE(o.occurred_ms,o.observed_ms) AS at,o.work_id,o.boundary
         FROM below JOIN observation AS o ON o.run_id=below.run WHERE o.p='work'`,
     )
@@ -232,6 +237,11 @@ function keepRun(tx: Queries, accepted: AcceptedResult) {
       ...stored.map((row) => changeOf(boundaries, row)),
       ...trimmed.map(({ countedAtMs: atMs, boundary }) => ({ atMs, boundary })),
       ...changesBelow(tx, boundaries, named.runId),
+      ...trimmedRelativesOf(
+        tx,
+        named,
+        fields(named.details.run)?.includesChildren === true,
+      ),
     ],
     receivedAtMs,
   );
@@ -297,10 +307,12 @@ function keepClaims(
       },
       { nowMs: accepted.receivedAtMs },
     );
-    // Another report of this charge may have stood for it until now.
+    // Another report of this charge may have stood for it until now, or
+    // counted it before it was trimmed.
     if (kept === "stored" || kept === "disputed")
       changes.push(
         ...claimsOf(tx, { ...charge }).map((row) => changeOf(boundaries, row)),
+        ...trimmedClaimsOf(tx, { ...charge }),
       );
   }
   if (changes.length === 0) return;
