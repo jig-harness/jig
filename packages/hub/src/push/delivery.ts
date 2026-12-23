@@ -18,6 +18,7 @@ import type { SourcesConfig } from "../program/sources-config.ts";
 import { FEED_DECISIONS } from "../storage/feed-changes.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import type { SharedPullOpenings } from "../storage/publication.ts";
+import type { PushTransitionKeys } from "../storage/push-seed.ts";
 import type { StoredViewer } from "../storage/viewers.ts";
 import { encryptWebPush, validatePushKeys } from "./crypto.ts";
 import {
@@ -66,6 +67,8 @@ export interface PushDeliveryStorage
     | "changedWorkSince"
     | "openPullIds"
     | "withPushSeedBoundary"
+    | "pushSeedBoundary"
+    | "clearPushSeedBoundary"
     | "keepPushTransitions"
     | "pushTransitionsSince"
     | "workItem"
@@ -500,6 +503,25 @@ function activePushViewer(
   return valid ? viewer : undefined;
 }
 
+/** The transition keys of the events one work item shows at `nowMs`. */
+export function pushTransitionKeys(scope: PushWorkScope): PushTransitionKeys {
+  return (reads, workId, nowMs) =>
+    inspectPushWork(reads, scope, workId, 0, nowMs)?.events.map(
+      ({ dedupKey }) => dedupKey,
+    ) ?? [];
+}
+
+export function pushTransitionKeysFor(
+  repositories: readonly BoundRepository[],
+): PushTransitionKeys {
+  return pushTransitionKeys({
+    repoNames: new Map(
+      repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+    ),
+    allRepositoryIds: repositories.map(({ repositoryId }) => repositoryId),
+  });
+}
+
 /** Starts the non-blocking Web Push delivery loop. Callers never await push
  * sends on the request/decision path. */
 export function startPushDelivery(
@@ -527,12 +549,7 @@ export function startPushDelivery(
     ownerRepos: ownerReposMap(options.sources),
   };
 
-  storage.keepPushTransitions(
-    (reads, workId, nowMs) =>
-      inspectPushWork(reads, env, workId, 0, nowMs)?.events.map(
-        ({ dedupKey }) => dedupKey,
-      ) ?? [],
-  );
+  storage.keepPushTransitions(pushTransitionKeys(env));
   const seedBoundary = createPushSeed(env);
   const stopping = new AbortController();
   const inFlight = new InFlightTracker();
@@ -838,6 +855,14 @@ export function startPushDelivery(
       if (lastSerial === undefined || store.seed.boundary()) {
         await seed();
         return;
+      }
+      const durable = storage.pushSeedBoundary();
+      if (durable) {
+        if (durable.at.serial > lastSerial) {
+          await seed();
+          return;
+        }
+        await storage.clearPushSeedBoundary();
       }
       if (!(await storage.ready()) || stopping.signal.aborted) return;
       const nowMs = clock.wallMs();

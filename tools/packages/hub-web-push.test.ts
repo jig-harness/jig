@@ -300,7 +300,13 @@ describe("Hub Web Push end-to-end", () => {
       )
       .all()
       .map((r) => r.name);
-    expect(tables.some((name) => name.includes("push"))).toBe(false);
+    // Only the Hub's own seed boundary stays; device subscriptions and
+    // delivery receipts remain in the companion store outside the backup.
+    expect(
+      tables.filter(
+        (name) => name.includes("push") && !name.startsWith("push_seed_"),
+      ),
+    ).toEqual([]);
   });
 
   test("delivers once per transition across repeated webhooks and Hub restarts, suppresses old backlog, and keeps lock screen private", async () => {

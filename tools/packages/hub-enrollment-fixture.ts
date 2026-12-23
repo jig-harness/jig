@@ -67,7 +67,10 @@ import { prioritiesStatusHandler } from "../../packages/hub/src/viewer/prioritie
 import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
 import type { SourcesConfig } from "../../packages/hub/src/program/sources-config.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
-import type { PushDeliveryHandle } from "../../packages/hub/src/push/delivery.ts";
+import {
+  type PushDeliveryHandle,
+  pushTransitionKeysFor,
+} from "../../packages/hub/src/push/delivery.ts";
 import {
   openOptionalPushStore,
   optionalPushHandlers,
@@ -274,6 +277,10 @@ export async function openHub(
     const fence = await coordinator.readCoordinator(instanceId);
     assert(fence.ok);
     const log = options.recovery?.log ?? anchor;
+    const repositories = options.repositories ?? [];
+    const pushTransitionKeys = options.push
+      ? pushTransitionKeysFor(repositories)
+      : undefined;
     const recovered = await recoverHubStorage(config, {
       log: options.wrapLog?.(log) ?? log,
       coordinator,
@@ -281,12 +288,12 @@ export async function openHub(
       reason,
       now: scratch.clock.now,
       ...starting.recovery,
+      ...(pushTransitionKeys ? { pushTransitionKeys } : {}),
     });
     assert(recovered.ok, JSON.stringify(recovered));
     const hub = recovered.value;
     await starting.settle(hub);
     assert((await hub.resumeGrants()).ok);
-    const repositories = options.repositories ?? [];
     const { repositoryOf } = createRecoveredWorkProjection({
       storage: hub,
       repositories,

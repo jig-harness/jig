@@ -2,6 +2,7 @@
 // rebuild the ready-count index in bounded turns before delivery resumes.
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import type { FeedPosition, RecoveredHubStorage } from "../storage/index.ts";
+import type { PushSeedCapture } from "../storage/push-seed.ts";
 import type { SharedPullOpenings } from "../storage/publication.ts";
 import type { SourceItemRef } from "../storage/source-model.ts";
 import { inspectChangedWork, type PullReadyUpdate } from "./events.ts";
@@ -35,7 +36,13 @@ interface SeedCapture {
 
 interface SeedEnvironment extends PushWorkScope {
   readonly storage: PushSeedReads &
-    Pick<RecoveredHubStorage, "ready" | "withPushSeedBoundary">;
+    Pick<
+      RecoveredHubStorage,
+      | "ready"
+      | "withPushSeedBoundary"
+      | "pushSeedBoundary"
+      | "clearPushSeedBoundary"
+    >;
   readonly store: PushStore;
 }
 
@@ -164,6 +171,13 @@ export function createPushSeed(env: SeedEnvironment) {
   const seed = env.store.seed;
   let capture: SeedCapture | undefined;
 
+  function storedCapture(): SeedCapture | undefined {
+    const durable = env.storage.pushSeedBoundary();
+    return durable
+      ? { at: durable.at, entries: [...durable.entries], complete: true }
+      : undefined;
+  }
+
   async function save({ at, entries }: SeedCapture): Promise<void> {
     while (
       measureLoopWork(() => seed.discardUnsealedBatch(SEED_WRITES_PER_TURN))
@@ -200,19 +214,34 @@ export function createPushSeed(env: SeedEnvironment) {
     current.complete = true;
   }
 
-  return async (signal: AbortSignal): Promise<number | undefined> => {
-    if (!seed.boundary()) {
-      if (capture?.complete) await save(capture);
-      else
-        await env.storage.withPushSeedBoundary(async (reads, at) => {
-          if (signal.aborted) return;
-          // Finish sealing once capture starts, even on a graceful stop. A
-          // process exit before sealing also stops the writer at this boundary.
-          capture ??= { at, entries: [], complete: false };
-          await read(reads, capture, at.atMs);
-          await save(capture);
-        });
+  async function resumeOrCapture(signal: AbortSignal): Promise<void> {
+    if (seed.boundary()) return;
+    if (capture?.complete) {
+      await save(capture);
+      return;
     }
+    const durable = storedCapture();
+    if (durable) {
+      await save(durable);
+      return;
+    }
+    await env.storage.withPushSeedBoundary(async (reads, at) => {
+      if (signal.aborted) return undefined;
+      // Finish storing once capture starts, even on a graceful stop. A process
+      // exit before the boundary is stored also stops the writer at this
+      // boundary.
+      capture ??= { at, entries: [], complete: false };
+      await read(reads, capture, at.atMs);
+      return {
+        at: capture.at,
+        entries: capture.entries,
+      } satisfies PushSeedCapture;
+    });
+    if (capture?.complete) await save(capture);
+  }
+
+  return async (signal: AbortSignal): Promise<number | undefined> => {
+    await resumeOrCapture(signal);
 
     const captured = seed.boundary();
     if (!captured || !(await env.storage.ready())) return undefined;
@@ -221,8 +250,10 @@ export function createPushSeed(env: SeedEnvironment) {
       if (signal.aborted) return undefined;
       if (
         measureLoopWork(() => seed.applyBatch(captured, SEED_WRITES_PER_TURN))
-      )
+      ) {
+        await env.storage.clearPushSeedBoundary();
         return captured.atMs;
+      }
     }
     return undefined;
   };

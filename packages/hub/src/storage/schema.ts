@@ -25,6 +25,7 @@ import rollouts from "./migrations/0008_rollouts.sql" with { type: "text" };
 import workGroups from "./migrations/0009_work_groups.sql" with {
   type: "text",
 };
+import pushSeed from "./migrations/0010_push_seed.sql" with { type: "text" };
 
 import {
   BACKUP_APPLICATION_ID,
@@ -44,6 +45,7 @@ const migrations = [
   mergeWishes,
   rollouts,
   workGroups,
+  pushSeed,
 ];
 
 const ROLLOUT_TABLES = [
@@ -76,6 +78,8 @@ export function withoutRollouts(db: Database): string | undefined {
   if (Number(db.query("PRAGMA user_version").values()[0]?.[0]) >= 9)
     db.exec("ALTER TABLE source_item DROP COLUMN assignee_id");
   for (const table of ROLLOUT_TABLES) db.exec(`DROP TABLE ${table}`);
+  db.exec("DROP TABLE IF EXISTS push_seed_capture");
+  db.exec("DROP TABLE IF EXISTS push_seed_boundary");
   assert(
     schema(db) === expectedSchemas()[BEFORE_ROLLOUTS - 1],
     "Hub schema mismatch",

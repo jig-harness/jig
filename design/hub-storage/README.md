@@ -774,6 +774,22 @@ minutes, reconcile outstanding effects to settlement or explicit
 escalation with locks, then advance and verify external authority
 bindings before admitting work. Follow [the recovery sequence](../hub-protocol/ordering-and-recovery.md).
 
+### Push seed boundary and decision transitions
+
+The Hub database keeps the Push seed boundary (`push_seed_boundary`) and the
+baseline entries captured at that boundary (`push_seed_capture`) inside the
+boundary transaction. A restart resumes that serial and those entries after
+a failed companion-store seal instead of taking a later boundary. The Hub
+clears them once the companion store applies the seed. The Push inspection
+also runs before a decision is appended to the recovery log, so a failed
+inspection refuses and rolls back the decision without appending it. A
+replayed decision after a crash between the log append and the local commit
+runs the Push inspection again and records its transition keys at the
+decision's serial. These rows are local derived state, not decisions in the
+recovery log, and they enter Hub database backups. They hold no device
+endpoint or VAPID key; device subscriptions and delivery receipts remain
+outside the Hub database in the companion store.
+
 ### A recovery log in a file
 
 The log can be a second SQLite file instead of a PostgreSQL service. No server

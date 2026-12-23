@@ -51,7 +51,13 @@ import {
   outstandingEffect,
   parseStoredJson,
 } from "./records.ts";
-import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
+import {
+  type FeedChange,
+  feedChangeOf,
+  recordFeedChange,
+} from "./feed-changes.ts";
+import { collectPushTransitions, recordPushTransitions } from "./push-reads.ts";
+import { type PushTransitionKeys, pushTransitionReads } from "./push-seed.ts";
 import { handoverUnproven } from "./rollout-handover.ts";
 import { recoveryRows } from "./row-changes.ts";
 import { keepStatements } from "./statements.ts";
@@ -69,6 +75,9 @@ export interface HubRecoveryOptions {
   readonly onFailure?: (error: unknown, context?: FailureContext) => void;
   /** A rehearsal that succeeded shows what the recovery would leave. */
   readonly onRehearsed?: (read: Queries) => void;
+  /** Inspects the work each replayed decision changed, so Push keeps the
+   * first position of a transition recorded before a crash. */
+  readonly pushTransitionKeys?: PushTransitionKeys;
 }
 
 interface SerialPosition {
@@ -651,27 +660,38 @@ async function readReplay(
 type Replay = Awaited<ReturnType<typeof readReplay>>;
 
 /** Write what the database misses. This checks each row it replaces. */
-function applyReplay(
+async function applyReplay(
   sqlite: Database,
   db: Queries,
   { adopted, entries, markers, position }: Replay,
   fence: RecoveryFence,
   place: RecoveryPlace,
+  pushTransitionKeys?: PushTransitionKeys,
+  nowMs = 0,
 ) {
   for (const partition of adopted) {
     place.at(partition, 0);
     insertPartition(db, partition);
   }
   const rows = recoveryRows(sqlite);
+  const atMs = nowMs;
   for (const entry of entries) {
     place.at(entry.partition, entry.seq);
-    rows.apply(entry.partition, entry.payload);
-    recordFeedChange(
-      db,
-      decodeDecision(entry.decidedTransition, entry.seq).serial,
-      feedChangeOf(rows.writes(entry.partition, entry.payload)),
-    );
-    advanceHead(db, entry.partition, entry, entry.opId);
+    let change: FeedChange | undefined;
+    const serial = decodeDecision(entry.decidedTransition, entry.seq).serial;
+    measureLoopWork(() => {
+      rows.apply(entry.partition, entry.payload);
+      change = feedChangeOf(rows.writes(entry.partition, entry.payload));
+      recordFeedChange(db, serial, change);
+      advanceHead(db, entry.partition, entry, entry.opId);
+    });
+    if (change && pushTransitionKeys) {
+      const reads = pushTransitionReads(db, () => atMs);
+      const keys = await collectPushTransitions(db, change, (workId) =>
+        pushTransitionKeys(reads, workId, atMs),
+      );
+      measureLoopWork(() => recordPushTransitions(db, serial, keys));
+    }
   }
   place.context = appliedEntry(db);
   if (holdsReason(db)) throw new RecoveryStopped("invalid-input");
@@ -690,13 +710,15 @@ export interface FailureContext {
 
 /** Apply a replay to a copy that is then deleted. Only writing it proves that
  * the rows of this database are the ones that the log expects. */
-function tryReplay(
+async function tryReplay(
   config: ListenerStorageConfig,
   { foreignLog, backup }: DatabaseFiles,
   replay: Replay,
   fence: RecoveryFence,
   place: RecoveryPlace,
   onRehearsed: HubRecoveryOptions["onRehearsed"],
+  pushTransitionKeys?: PushTransitionKeys,
+  nowMs?: number,
 ) {
   const directory = mkdtempSync(`${config.databasePath}-rehearsal-`);
   const databasePath = join(directory, "hub.sqlite");
@@ -706,7 +728,15 @@ function tryReplay(
     const { sqlite, db } = connect({ ...config, databasePath });
     try {
       sqlite.run("BEGIN IMMEDIATE");
-      applyReplay(sqlite, db, replay, fence, place);
+      await applyReplay(
+        sqlite,
+        db,
+        replay,
+        fence,
+        place,
+        pushTransitionKeys,
+        nowMs,
+      );
       onRehearsed?.(db);
     } finally {
       sqlite.close();
@@ -760,7 +790,16 @@ export async function rehearseRecovery(
     const current = await currentGeneration(config, options);
     verifyGeneration(local, current, options.reason);
     if (replay.adopted.length + replay.entries.length)
-      tryReplay(config, files, replay, next, place, options.onRehearsed);
+      await tryReplay(
+        config,
+        files,
+        replay,
+        next,
+        place,
+        options.onRehearsed,
+        options.pushTransitionKeys,
+        options.now?.(),
+      );
     else if (options.onRehearsed)
       readStored(
         config,
@@ -809,8 +848,15 @@ export async function recoverDatabase(
     const local = localPositions(db);
     const replay = await readReplay(options, fence, local, place);
     verifyGeneration(local, current, options.reason);
-    const rows = measureLoopWork(() =>
-      applyReplay(connected.sqlite, db, replay, fence, place),
+    const now = safeInteger((options.now ?? Date.now)(), "quarantine start");
+    const rows = await applyReplay(
+      connected.sqlite,
+      db,
+      replay,
+      fence,
+      place,
+      options.pushTransitionKeys,
+      now,
     );
     // This writes to the log, so no rehearsal can do it.
     await repeatLostPurges(db, options.log, fence, replay.markers);
@@ -831,7 +877,6 @@ export async function recoverDatabase(
       sql`SELECT 1 AS found FROM instance_root
         WHERE singleton=1 AND quarantine_until=0`,
     );
-    const now = safeInteger((options.now ?? Date.now)(), "quarantine start");
     if (
       options.reason === "restore" ||
       fresh ||

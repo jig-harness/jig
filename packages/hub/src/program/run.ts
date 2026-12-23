@@ -60,7 +60,10 @@ import { workRoundsHandler } from "../viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
-import type { PushDeliveryHandle } from "../push/delivery.ts";
+import {
+  type PushDeliveryHandle,
+  pushTransitionKeysFor,
+} from "../push/delivery.ts";
 import {
   createWebhookLedger,
   WEBHOOK_LOG_EVENTS,
@@ -177,9 +180,18 @@ async function serve(
   );
   // Refuse before the anchor's fence moves, which would stop a running hub.
   await using reserved = await reserveListeners(server.listeners);
+  const pushConfig = pushRuntimeConfig(
+    config.vapidKey,
+    config.pushFrontTermDays,
+  );
+  const repositories = mergeRepositories(config.sources);
+  const pushTransitionKeys = pushConfig
+    ? pushTransitionKeysFor(repositories)
+    : undefined;
   await using anchor = await observeLoopPass("startup.recovery", () =>
     connectRecovery(config.recovery, storage, clock, logger, "reconcile", {
       hubDigest,
+      ...(pushTransitionKeys ? { pushTransitionKeys } : {}),
     }),
   );
   const { authority } = anchor;
@@ -191,7 +203,6 @@ async function serve(
     if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
   });
   const { sources, sourceSecrets } = config;
-  const repositories = mergeRepositories(sources);
   const { repositoryOf } = createRecoveredWorkProjection({
     storage: authority,
     repositories,
@@ -236,10 +247,6 @@ async function serve(
     repoIcons,
   } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
-  const pushConfig = pushRuntimeConfig(
-    config.vapidKey,
-    config.pushFrontTermDays,
-  );
   using pushStore = openOptionalPushStore(
     storage.databasePath,
     storage.instance.instanceId,
