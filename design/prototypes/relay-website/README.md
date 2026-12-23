@@ -1,10 +1,10 @@
 # Jig website · Relay
 
-**Design for review.** Open [index.html](index.html) from a local checkout
+**Accepted design.** Open [index.html](index.html) from a local checkout
 in a browser. Keep this directory together. The example runs without a build
 or a server. Links marked ↗ open the public website or source online. The
-[website design](../../website.md) describes the delivery and publication
-decisions. A person still needs to accept the rendered design and copy.
+[website design](../../website.md) decides the copy, the pages and their
+publication wherever it differs from this prototype.
 
 ## One change
 
@@ -78,8 +78,9 @@ when that reader needs the exact field.
 
 The local pages are the editable design reference. Production should
 render the same station data and copy into static pages and their Markdown
-counterparts. Layer controls and motion over those readings. Confirm the
-[review results](../relay-website.scorecard.md) before accepting the design.
+counterparts. Layer controls and motion over those readings. The
+[review results](../relay-website.scorecard.md) name the check that is left
+to the page work.
 
 ## Check the handoff
 

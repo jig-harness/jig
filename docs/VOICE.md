@@ -32,9 +32,14 @@ into the site alone ([Which document wins](README.md#which-document-wins)).
   the exact rule.
 - **An agent.** A coding agent sent to the site. It reads the Markdown copy
   the site serves beside each page.
+- **The head of information security (CISO).** They decide what an agent may
+  reach. They ask what data leaves, who holds the credentials and what is
+  missing. Each point on a page for them states its own gap.
 
-Visitor pages serve the evaluator. Reference pages serve the adopter and the
-agent.
+The Security page serves the head of information security. The other visitor
+pages serve the evaluator. Reference pages serve the adopter and the agent.
+The [site map](../design/website.md#the-site-map) names the reader and the
+question of each part of the site.
 
 ## The voice
 
@@ -71,7 +76,9 @@ What they share:
 - A workshop image appears once, to name a thing, and goes no further.
 - The tense is the present.
 - The home page and the adoption pages say "you". Every other page names a
-  generic actor: a team, a maintainer, an agent.
+  generic actor: a team, a maintainer, an agent. The
+  [message texts](../design/website.md#the-message-the-delivery-line) and the
+  hub's status keep their "you" on any page.
 - No adjective sells.
 
 ## Names
@@ -89,13 +96,15 @@ A reader meets these names for Jig's parts
 Harness, dispatcher, runner, front, station, line and Relay are the words of
 the code, the designs and the maintainers' documents. Existing visitor pages
 still keep the factory story ("station", "line"), "harness", and `v0.442.6`'s
-"dispatcher" until rewritten; new user-facing text avoids them.
+"dispatcher" until rewritten; new user-facing text avoids them. The page
+name "The line" stays.
 
 Jig comes in two steps, and a page that says how Jig runs tells both
 ([ADR-0016 § v1.17](adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-22--two-steps-in-your-session-and-with-a-hub-v117)):
 Jig in your session (outside managed scope), and Jig with a hub. Where the
 hub runs and how it hears of a change for each source are settings of the
-second step, never levels.
+second step, never levels. A page that describes the hub carries the
+[hub's status](../design/website.md#the-message-the-delivery-line).
 
 ## Banned on visitor pages
 
@@ -106,6 +115,7 @@ second step, never levels.
 - A term of art before its plain meaning. Say what the thing does, then give
   its name and link the glossary.
   This rule covers terms Jig coins, not terms a reader brings, such as “software factory”.
+- "Software factory" in the site's headline or opening.
 - A sentence over 30 words.
 - Two semicolons in one sentence.
 - A parenthesis that holds more than three items.

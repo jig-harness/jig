@@ -4896,6 +4896,9 @@ make, use the entry's term instead.
   fixer reinstalls from it ([resolve-conflicts](plugin/skills/resolve-conflicts/SKILL.md)).
 - **Frozen install** — a dependency installation that uses the versions pinned
   in its lockfile and refuses inputs that would require rewriting that file.
+- **CISO (chief information security officer)** — the head of information
+  security in an organization: the person who decides which systems and data
+  a tool may reach, and who answers for that decision.
 - **WCAG (Web Content Accessibility Guidelines)** — the W3C's standard for
   making web pages usable by people with disabilities. Its levels A, AA and
   AAA are increasingly strict.
