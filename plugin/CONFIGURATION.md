@@ -501,25 +501,43 @@ protection) still decide its lane:
    `package.json` can declare lifecycle scripts that run on install, and a
    lockfile decides which packages resolve. Without `update_types`, a bare
    login is not restricted to the dependency fields of those files, so set
-   `update_types` to bind the manifest diff to dependency updates. Listing
+   `update_types` to bind the manifest document comparison to dependency
+   updates. Listing
    CI definitions (`.github/workflows/**`) lets a merged change run with the
    repository's secrets: do it only on purpose.
-4. Where `update_types` is set, every dependency change the manifest diff
-   shows is one of them, so a pull request grouping a minor and a patch
-   update needs both listed: `major`, `minor` or `patch` by the version
-   numbers before and after (with the same range operator), `pin` for a
-   range made exact with a full version (a bare partial version such as
-   `1.3` is a range of its own and never equals an exact one), `lockfile` when only lockfiles
-   changed. A change inside a section other than the dependency sections,
-   a hunk that does not show the root-level section opener with no closing
-   brace before the line, a patch the forge cut short (its added and
-   removed line counts differ from the file's), a file the forge reports as moved or copied to a lockfile
-   name from a name that is not a recognized lockfile (a copy the forge lists as a plain addition is judged on its destination alone), a decrease, a
-   prerelease version, or a range change that moves the operator with the
-   numbers does not read. The branch, title and description are not read:
-   they are text the bot or the upstream wrote. A manifest other than
-   `package.json`, a dependency added or removed, or a range that is not a
-   version does not read.
+4. Where `update_types` is set, the forge's base and head `package.json`
+   documents are read in full at the verified base and head commits and
+   compared as JSON, and every dependency change is one of them, so a pull
+   request grouping a minor and a patch update needs both listed: `major`,
+   `minor` or `patch` by the version numbers before and after (with the
+   same range operator), `pin` for a range made exact with a full version
+   (a bare partial version such as `1.3` is a range of its own and never
+   equals an exact one), `lockfile` when only lockfiles changed. Both
+   documents must be strict JSON objects, so a document that is not JSON or
+   repeats a key does not read. Any added, removed or modified top-level
+   field outside the four root dependency sections (`dependencies`,
+   `devDependencies`, `peerDependencies`, `optionalDependencies`) does not
+   read, whatever its formatting or indentation: `scripts`, `overrides`,
+   `exports` or a nested object named like a dependency section withholds
+   the exception. Inside those sections, every changed entry must be an
+   update of an existing string version range: a dependency added or
+   removed, a changed non-string value, a decrease, a prerelease version,
+   or a range change that moves the operator with the numbers does not
+   read. Formatting-only changes outside or inside the dependency sections
+   neither hide a semantic edit nor count as one. A file the forge reports
+   as moved or copied to a lockfile name from a name that is not a
+   recognized lockfile does not read (a copy the forge lists as a plain
+   addition is judged on its destination alone). The branch, title and
+   description are not read: they are text the bot or the upstream wrote.
+   A changed file other than a lockfile that is not named `package.json`
+   does not read.
+
+   The manifest reads are cold-path forge calls through the same transport
+   and shared deadline as the pull request's reads, at most 20 changed
+   manifests' base and head pairs and 1 MiB per document. A failed read, an
+   oversized answer or a document that does not parse withholds the
+   exception, and a completed read is reused while the head and base commit
+   are unchanged.
 
    A lockfile may accompany an allowed manifest update without `lockfile`
    being listed; `lockfile` is needed only when lockfiles alone change. The
@@ -527,43 +545,21 @@ protection) still decide its lane:
    accompanies a manifest update or is the only change, and never checks it
    against the manifest. Every changed `package.json`, a renamed or copied
    one included, must show at least one classifiable change to an existing
-   dependency's version or range; a formatting-only edit to one manifest
-   withholds the exception for the whole pull request even when another
-   manifest holds an allowed bump. An edit outside the recognized
-   dependency-line shape, a version change it cannot classify, or a
-   dependency added or removed, also disqualifies the whole manifest. The
-   classifier reads only the manifest's textual patch, so these limits
-   rest on the operator:
-
-   - It does not compare file modes: review a file-mode change separately.
-   - It cannot determine the effective value of a duplicate. Keep the
-     top-level dependency section names, and the keys within each section,
-     unique.
-   - It needs the patch to show the root-level dependency section's opener
-     at the manifest's own indentation. Two-space and one-tab layouts are
-     supported; a layout whose opener reads as nested (three or more
-     leading spaces, such as four-space indentation) withholds the
-     exception. The card then says the dependency "sits in a hunk that does
-     not show its section, so its containing object is not proven", or, for
-     a dependency line indented too little to be inside a section, that it
-     is "not inside a dependency section". Unchanged hunk context outside the patch grammar
-     the classifier reads (such as an inline array, `"files": ["dist"],`)
-     withholds it too, and the card then says "the forge gives no diff", the
-     same reason as for a patch the forge did not return: read the
-     manifest's patch before concluding the forge withheld it.
-   - It judges a moved or copied manifest by the patch alone, so review the
-     effective install configuration at both locations, and the
-     destination's whole contents: unchanged fields such as
-     `packageManager` can change their effect at the new location (a
-     manifest moved to the repository root can start to govern root
-     lockfile selection) and moving a manifest away can remove the preference
-     from its former directory. A lockfile-only change can qualify when
-     `update_types` is unset or includes `lockfile`, subject to the other
-     trust rules.
-   - A withheld exception changes only the exception; a qualifying approval
-     can still allow merge now, and the ordinary placement rules still
-     apply to a behind branch or another blocker, and to forge facts that
-     are incomplete or a mergeability not yet known.
+   dependency's version or range; a manifest with no dependency version
+   change withholds the exception for the whole pull request even when
+   another manifest holds an allowed bump. The document comparison does not
+   see file modes, so review a file-mode change separately, and it judges a
+   moved or copied manifest at its old and new paths, so review the
+   effective install configuration at both locations: unchanged fields such
+   as `packageManager` can change their effect at the new location (a
+   manifest moved to the repository root can start to govern root lockfile
+   selection) and moving a manifest away can remove the preference from its
+   former directory. A lockfile-only change can qualify when `update_types`
+   is unset or includes `lockfile`, subject to the other trust rules. A
+   withheld exception changes only the exception; a qualifying approval can
+   still allow merge now, and the ordinary placement rules still apply to a
+   behind branch or another blocker, and to forge facts that are incomplete
+   or a mergeability not yet known.
 
 **The drive can install dependencies before the Ready decision.** To review
 install inputs before a listed bot's drive starts, set

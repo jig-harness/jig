@@ -1,6 +1,12 @@
 /**
  * The forge read behind trusted automation (`trusted-automation.ts`): a
- * listed bot's pull request's commits and files, pinned to its head and base.
+ * listed bot's pull request's commits and files, and each changed manifest's
+ * base and head documents at the verified base and head commits, pinned to
+ * those commits. Every request, including the cold-path manifest blob reads,
+ * goes through `ghApiJson` under one shared read deadline (ADR-0021); the
+ * blobs are bounded in number and size, fail closed when they cannot be read
+ * or parsed, and are kept with the read in `AutomationCache` so subsequent
+ * ticks reuse them while the head and base commit are unchanged.
  */
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import {
@@ -17,12 +23,17 @@ import {
 } from "./merge-ready.ts";
 import {
   type AutomationFacts,
+  type AutomationFile,
   LISTING_PAGE,
   checkCommitPage,
   checkFilePage,
   parseListings,
   trustedEntryFor,
 } from "../../../shared/drive/trusted-automation.ts";
+import {
+  MANIFEST,
+  parseManifestDocument,
+} from "../../../shared/drive/trusted-manifest.ts";
 
 type BoundedGet = (
   path: string,
@@ -173,14 +184,128 @@ function checkSnapshotCounts(
   return ok(undefined);
 }
 
+/** The most manifest blobs one read fetches: the base and head document of each changed manifest. */
+export const MAX_MANIFEST_BLOBS = 40;
+
+/** The largest manifest blob read, in bytes. */
+export const MAX_MANIFEST_BYTES = 1024 * 1024;
+
+/** A repository-relative path, each part encoded for a URL path. */
+const pathPart = (path: string) =>
+  path.split("/").map(encodeURIComponent).join("/");
+
+/** Whether a changed file is a manifest whose base and head documents the policy compares. */
+function isManifest(file: AutomationFile): boolean {
+  return (file.path.split("/").at(-1) ?? "") === MANIFEST;
+}
+
+/** One manifest blob's text, decoded from the forge's base64 answer within the size bound and parsed strictly. */
+async function readManifestBlob(
+  get: BoundedGet,
+  repo: string,
+  path: string,
+  ref: string,
+  label: string,
+): Promise<Outcome<string, "unreadable">> {
+  const read = await get(
+    `repos/${repo}/contents/${pathPart(path)}?ref=${ref}`,
+    label,
+  );
+  if (!read.ok) return read;
+  const file = read.value;
+  if (
+    !isRecord(file) ||
+    file.type !== "file" ||
+    file.encoding !== "base64" ||
+    typeof file.content !== "string"
+  )
+    return failed("unreadable", `the ${label} answer carries no file content`);
+  const size = file.size;
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0)
+    return failed("unreadable", `the ${label} answer carries no usable size`);
+  if (size > MAX_MANIFEST_BYTES)
+    return failed(
+      "unreadable",
+      `the ${label} blob is ${size} bytes, over the ${MAX_MANIFEST_BYTES}-byte bound`,
+    );
+  const compact = file.content.replace(/\s/g, "");
+  // Base64 writes four characters for every three bytes, so an answer whose
+  // text passes that bound holds more bytes than the size bound allows.
+  if (compact.length > Math.ceil(MAX_MANIFEST_BYTES / 3) * 4)
+    return failed(
+      "unreadable",
+      `the ${label} content is over the ${MAX_MANIFEST_BYTES}-byte bound`,
+    );
+  if (compact.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(compact))
+    return failed("unreadable", `the ${label} answer is not base64`);
+  const bytes = Buffer.from(compact, "base64");
+  if (bytes.length > MAX_MANIFEST_BYTES)
+    return failed(
+      "unreadable",
+      `the ${label} blob is ${bytes.length} bytes, over the ${MAX_MANIFEST_BYTES}-byte bound`,
+    );
+  if (bytes.length !== size)
+    return failed(
+      "unreadable",
+      `the ${label} blob is ${bytes.length} bytes, not the ${size} it reports`,
+    );
+  const text = bytes.toString("utf8");
+  const parsed = parseManifestDocument(text);
+  if (!parsed.ok)
+    return failed("unreadable", `the ${label} blob ${parsed.failure.reason}`);
+  return ok(text);
+}
+
+/** Read the base and head documents of every changed manifest, within the blob count bound. */
+async function withManifestBlobs(
+  files: readonly AutomationFile[],
+  get: BoundedGet,
+  repo: string,
+  head: string,
+  baseOid: string,
+): Promise<Outcome<AutomationFile[], "unreadable">> {
+  const manifests = files.filter(isManifest);
+  if (manifests.length * 2 > MAX_MANIFEST_BLOBS)
+    return failed(
+      "unreadable",
+      `the pull request changes ${manifests.length} manifests, over the ${MAX_MANIFEST_BLOBS / 2}-manifest bound`,
+    );
+  const out: AutomationFile[] = [];
+  for (const file of files) {
+    if (!isManifest(file)) {
+      out.push(file);
+      continue;
+    }
+    const before = await readManifestBlob(
+      get,
+      repo,
+      file.previous ?? file.path,
+      baseOid,
+      `${file.path} at the base`,
+    );
+    if (!before.ok) return before;
+    const after = await readManifestBlob(
+      get,
+      repo,
+      file.path,
+      head,
+      `${file.path} at the head`,
+    );
+    if (!after.ok) return after;
+    out.push({ ...file, before: before.value, after: after.value });
+  }
+  return ok(out);
+}
+
 /**
  * A pull request's commits and files at `head`, from the forge's listings of
  * the pull request itself, so they describe the pull request's own diff and
  * commits and not a comparison the forge may compute from another merge
  * base. The commit listing ends at the head, which pins what it read; a
- * listing that fills its page does not read whole. With `slug` `null` the
- * repository is the one the forge client's own view of the working directory
- * names.
+ * listing that fills its page does not read whole. Each changed manifest's
+ * base and head documents are read at the verified base and head commits
+ * through the same deadline. With `slug` `null` the repository is the one
+ * the forge client's own view of the working directory names.
  */
 async function readAutomationFacts(
   slug: string | null,
@@ -226,7 +351,16 @@ async function readAutomationFacts(
     commits.value.count,
   );
   if (!matched.ok) return matched;
-  return parseListings(commits.value.value, files.value.value, head);
+  const listings = parseListings(commits.value.value, files.value.value, head);
+  if (!listings.ok) return listings;
+  const blobs = await withManifestBlobs(
+    listings.value.files,
+    get,
+    repo,
+    head,
+    baseOid,
+  );
+  return blobs.ok ? ok({ ...listings.value, files: blobs.value }) : blobs;
 }
 
 /** The key prefix of a kept read; the repository's slug and the pull request's number follow. */

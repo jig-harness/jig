@@ -23,7 +23,10 @@ client's admission in `github-budget.ts`, documented under `outbound_share`
 in the [configuration reference](../plugin/CONFIGURATION.md)), conditional requests
 for some forge reads (`plugin/shared/gh-conditional.ts`), among them the paged
 REST reads a drive pass observes, revalidated page by page and shared within
-an evaluation (`plugin/shared/outbound/observed-pages.ts`), a deadline on
+an evaluation (`plugin/shared/outbound/observed-pages.ts`), trusted
+automation's cold-path package manifest blob reads, fetched through the same
+`ghApiJson` transport under one read deadline, bounded in count and size and
+kept with the automation read (`packages/harness/src/skills/drive-pr/lib/trusted-automation-read.ts`), a deadline on
 every call, the page that shrinks (`paging`), and the ledger with its command, tick reports and low-quota need, and the failure classes with
 one retry for a read (`failure`, `retry`, `hold`): the tracker transports
 and the forge client's `ghCall` wrappers fail as the classes, and the tick
