@@ -2,6 +2,8 @@
 // single-machine host: enable or disable `--owner-eligible`, keep an opt-in
 // across the 90-day grant renewal, and check the publisher token's rights
 // before enabling. The default install stays non-owner-eligible.
+import { type HostScope, isHostScope } from "@jig/protocol/contract";
+import { readEnrollmentFile } from "@jig/protocol/enrollment-file";
 import {
   chmodSync,
   chownSync,
@@ -26,11 +28,6 @@ import {
   readHostConfig,
   type HostConfig,
 } from "../../packages/dispatcher/src/host/config.ts";
-import {
-  type HostScope,
-  isHostScope,
-} from "../../packages/protocol/src/contract/entry.ts";
-import { readEnrollmentFile } from "../../packages/protocol/src/enrollment-file.ts";
 import {
   type OwnerChoreName,
   ownerChoreNames,

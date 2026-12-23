@@ -398,6 +398,12 @@ test("unbundled sources do not add their imports to the build model", () => {
   expect(inputs.paths.has("design/lib.ts")).toBe(true);
 });
 
+test("the build input model can be resolved from the checkout", () => {
+  const inputs = checkInputs(workingTree(jig), STAGE_MODELS);
+  expect(inputs.unbounded).toBeUndefined();
+  expect(inputs.paths.has("tools/hub-install/owner-chores.ts")).toBe(true);
+});
+
 test("grouped input entries apply code exclusions independently", () => {
   const { root } = fixture();
   const entry = { check: "fixture-command", source: ["tools/**"], outputs: [] };

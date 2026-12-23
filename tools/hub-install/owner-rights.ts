@@ -1,5 +1,6 @@
 // Scope: whether the publisher's credentials can do the owner's chores that
 // each repository opts into, checked before the host becomes eligible.
+import type { HostScope } from "@jig/protocol/contract";
 import { lstatSync, readFileSync } from "node:fs";
 import { swallow } from "../../plugin/shared/errors.ts";
 import type { OwnerChoreRepository } from "../../packages/dispatcher/src/host/owner-chores.ts";
@@ -9,7 +10,6 @@ import {
   SettingsProblem,
   tokenFileOf,
 } from "../../packages/dispatcher/src/publisher/settings.ts";
-import type { HostScope } from "../../packages/protocol/src/contract/entry.ts";
 import type { OwnerChoresOptIn } from "../../packages/protocol/src/owner-chores.ts";
 import {
   parseToken,
