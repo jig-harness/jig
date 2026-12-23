@@ -244,6 +244,7 @@ describe("listingFromAnswers", () => {
     expect(listingFromAnswers(whole())).toEqual({
       found: true,
       parentLabels: ["epic"],
+      parentState: { name: "In Progress", type: "started" },
       parentNativeType: null,
       children: [
         {

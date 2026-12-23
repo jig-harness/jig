@@ -24,6 +24,7 @@
 
 import type { TrackerLabels } from "../../../../../plugin/shared/tracker-labels.ts";
 import {
+  classifyChildState,
   KNOWN_STATE_TYPES,
   stateNameEquals,
 } from "../../shared/pickup/child-state.ts";
@@ -258,6 +259,18 @@ export function reconcileParentStatus(
       : [{ child, states: own, disposition }];
   });
 
+  if (
+    remaining.length > 0 &&
+    input.parentState !== undefined &&
+    classifyChildState(input.parentState, states) === "completed"
+  ) {
+    return decide(
+      "reopen_parent",
+      "in_progress",
+      `The parent is completed while it still has open sub-issues — the merge or tracker integration closed it ahead of them. Revert it: transition the parent back to "${states.in_progress}" and comment that it was closed while its sub-issues are still open.`,
+    );
+  }
+
   if (remaining.length === 0) {
     const block = acceptanceBlock(input);
     if (block !== null) return decide(block.verdict, null, block.reason);
@@ -409,6 +422,17 @@ export function isReconcileInputShape(value: unknown): value is ReconcileInput {
       ));
 
   if (v.parentNativeType != null && typeof v.parentNativeType !== "string")
+    return false;
+  if (
+    v.parentState !== undefined &&
+    (typeof v.parentState !== "object" ||
+      v.parentState === null ||
+      Array.isArray(v.parentState) ||
+      ((v.parentState as Record<string, unknown>).name !== undefined &&
+        typeof (v.parentState as Record<string, unknown>).name !== "string") ||
+      ((v.parentState as Record<string, unknown>).type !== undefined &&
+        typeof (v.parentState as Record<string, unknown>).type !== "string"))
+  )
     return false;
   if (v.parentIsEpic !== undefined && typeof v.parentIsEpic !== "boolean")
     return false;

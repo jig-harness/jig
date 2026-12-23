@@ -178,6 +178,7 @@ ladder is `in_progress` < `in_review` < `ops_pending`; `done` is completed.
 | Every open sub-issue is a tail, including a person check in `ops_pending` | Eligible for the epic closure sweep |
 | Every sub-issue is merged-and-parked (`done`, `ops_pending`, `in_review`) or abandoned | The least advanced of those (any sub-issue in `in_review` → `in_review`; otherwise `ops_pending`) |
 | Any sub-issue still in progress, with its pull request open (`pr_open`), to do or blocked (`blocked`, or blocked by another issue) | Keep `in_progress`; continue with Step 4b |
+| The parent is already in a completed state while any sub-issue is still open (a merge or tracker integration closed it ahead of its sub-issues) | Revert the parent: transition it back to `in_progress` and comment that it was closed while its sub-issues are still open |
 
 A sub-issue in the tracker's name for `pr_open` is active work. Where that
 name is shared with `in_review`, the tracker cannot say which wait the
@@ -368,6 +369,7 @@ refuses an outdated one, which needs a fresh `/jig:accept-epic`.
    | `skipped` | Report `decision.reason`; leave the parent in its current state because its own workflow has no target state |
    | `listing_failed` | **Stop**: report that the tracker refresh failed or was incomplete; do not change the parent's status |
    | `keep_in_progress` | Go to Step 4b |
+   | `reopen_parent` | Revert the parent: transition it back to `decision.parentStateName` (`in_progress`) and comment that it was closed while its sub-issues are still open |
    | `extract_and_close_eligible` | For an epic, report eligibility and use the on-demand sweep procedure. |
    | `acceptance_required` | Leave the epic open and report `decision.reason`: run `/jig:accept-epic`. A newest `REJECT` or invalid verdict is not overridden by a waiver. |
    | `followups_required` | Leave the epic open and report `decision.reason`: remove the status-page entries in a pull request and merge it, then settle the follow-ups with the sweep's `--settle-followups`, and run a fresh `/jig:accept-epic`. |

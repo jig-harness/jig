@@ -352,8 +352,17 @@ bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git 
 
 When a branch of that name already exists for this batch, switch to it
 rather than creating a second one. When the harness has already created the
-working branch and its instructions forbid renaming it, keep that branch and
-say so, as `/jig:do-item` does. Never commit the batch on the integration
+working branch and its instructions forbid renaming it, keep that branch only
+when the issue key it carries is one of the batch's `Closes` rows, and say
+so, as `/jig:do-item` does. Run
+`work-batch branch-check --branch "<current branch>" --closes "<row keys>"`
+to read the key the branch names under `pull_requests.branch_name`; it
+exits `3` when that key is not a row. A
+tracker integration closes every issue key in a branch name when the pull
+request merges, so never keep a branch named after another issue (the epic
+the workspace was opened from, for example): switch to the name `pr-plan
+branch` prints for the batch, or, where the harness instructions forbid
+renaming it, stop and say why. Never commit the batch on the integration
 branch or on another task's branch.
 
 For each issue, in rank order: read it in full again if step 2 was long ago;
@@ -505,6 +514,14 @@ steps a single issue gets after its pull request merges, not only the first.
    after its children's statuses moved, run `/jig:do-item`
    [Step 5a](../do-item/SKILL.md#step-5a-all-sub-issues-complete)'s
    reconciliation (`do-item reconcile_parent_status`) and act on its decision.
+   An integration closes every issue key it finds in a branch name or a
+   closing keyword in a commit message when the pull request merges, so a
+   parent the batch's pull request names can arrive in a completed state
+   while its children are still open. When the reconciliation returns
+   `reopen_parent` (the parent is completed with open sub-issues), revert
+   it: transition the parent back to `in_progress` with `do-item tracker
+   transition "<parent key>" in_progress`, comment on it that it was closed
+   while its sub-issues are still open, and report the reverted parent.
 4. **The deferred findings**: every `deferred` outcome in the review
    rounds should have become a follow-up issue (the follow-up label). Re-list
    the review threads, resolved and unresolved, and the reviewer's summary

@@ -239,7 +239,9 @@ reconciliation.
    `../do-item/SKILL.md` Step 5a feeds it, with the epic's comments from `do-item list_comments` with `--verified`). Closure
    needs verified scope and a clean `ACCEPT` or waiver: `acceptance_required` leaves the
    epic open for `/jig:accept-epic`, `followups_required` for the sweep's `--settle-followups`
-   and a fresh one. When eligible, direct the coordinator to assess the scope, then sweep (Step 5a).
+   and a fresh one. `reopen_parent` means the merge closed the parent while its
+   sub-issues are still open: transition it back to `in_progress` and comment
+   that it was closed while its sub-issues are still open. When eligible, direct the coordinator to assess the scope, then sweep (Step 5a).
    Before recommending closure, read the instructions file of each of the
    repository's own arms (`followup.arms`) that this run applies and that
    has one (the `instructions` command, § The repository's own arms)

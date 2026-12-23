@@ -242,9 +242,11 @@ export function listingFromAnswers(input: AnswersInput): ReconcileInput {
     childOf(key, answer),
   );
   if (children.some((c) => c === null)) return TRUNCATED;
+  const parentState = readableState(parent.state);
   return {
     found: true,
     parentLabels,
+    ...(parentState === null ? {} : { parentState }),
     parentNativeType:
       typeof parent.nativeType === "string" ? parent.nativeType : null,
     ...(typeof parent.isEpic === "boolean"

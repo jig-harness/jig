@@ -78,6 +78,13 @@ export interface ReconcileInput {
   truncated?: boolean;
   /** The PARENT issue's own labels (checked for the manual-operations label). */
   parentLabels: LabelLike[];
+  /**
+   * The parent's current state, where the caller's answers carry it. A parent
+   * in a completed state while a sub-issue is still open was closed ahead of
+   * its sub-issues (by a merge naming its key in the branch or a commit
+   * message, for example) and is reverted to `in_progress`.
+   */
+  parentState?: { name?: string; type?: string };
   /** Every sub-issue, already paginated to completion by the caller. */
   children: ReconcileChildInput[];
   /**
@@ -93,6 +100,7 @@ export type ReconcileVerdict =
   | "skipped"
   | "listing_failed"
   | "keep_in_progress"
+  | "reopen_parent"
   | "extract_and_close_eligible"
   | "acceptance_required"
   | "followups_required"
