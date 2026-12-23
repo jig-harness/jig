@@ -2,6 +2,7 @@ import type { GitHubParking } from "../../../../plugin/shared/tracker/github/par
 // Scope: the one follow-up that a merge of a pull request of this Hub is owed:
 // whether it is due, whether an offered or a running one still stands, and what
 // its attempt may change. All of it is decided again from the stored facts.
+import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import type { EffectTarget } from "@jig/protocol/contract";
 import {
   DEFAULT_HOLD_LABELS,
@@ -11,9 +12,19 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { holdsWork } from "./lapse.ts";
-import { madeEffect, managedPulls, type OpenedPull } from "./publication.ts";
-import { readinessFacts } from "./pull-readiness.ts";
-import { settlementOf } from "./pull-settlement.ts";
+import {
+  madeEffect,
+  managedPulls,
+  managedPullsOf,
+  type ManagedPull,
+  type OpenedPull,
+} from "./publication.ts";
+import { readinessFacts, storedReadinessBody } from "./pull-readiness.ts";
+import {
+  settlementIn,
+  settlementOf,
+  storedSettlementBody,
+} from "./pull-settlement.ts";
 import { takeoverOf } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import {
@@ -24,8 +35,9 @@ import {
 } from "./repo-hold-labels.ts";
 import { hasRetrySlot } from "./retry.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import { eventBody } from "./source-events.ts";
 import type { SourceItemRef } from "./source-model.ts";
-import { sourceItemOf } from "./work-id.ts";
+import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 /** Follow-ups of one merge that the Hub offers by itself. A person may ask for
  * another one. */
@@ -142,6 +154,13 @@ function followedUpElsewhere(
   if (!takeoverOf(tx, ref)) return undefined;
   const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
   const facts = item && readinessFacts(tx, item, 0, true);
+  return earlierFollowup(facts, mergeSha);
+}
+
+function earlierFollowup(
+  facts: PullReadinessFacts | undefined,
+  mergeSha: string,
+) {
   if (facts?.mergeSha !== mergeSha || !facts.earlierLine) return "person";
   const { followedUp, followupUnproven } = facts.earlierLine;
   if (followedUp) return "done";
@@ -181,6 +200,76 @@ export function followupState(
   if (tries >= FOLLOWUP_TRIES && !hasRetrySlot(tx, workId))
     return { kind: "person" };
   return { kind: "due", followup, repo: opened.repoId.toLowerCase() };
+}
+
+interface MergeProof extends SourceItemRef {
+  readonly settlement: string | null;
+  readonly readiness: string | null;
+  readonly attempted: bigint;
+}
+
+/** Batched proofs of completed merges and follow-ups. A merge with no
+ * authoritative completion remains unfinished even while no offer exists. */
+export function rosterFollowups(
+  tx: Queries,
+  repositoryIds: readonly string[],
+  nowMs: number,
+) {
+  const members: string[] = [];
+  const inbox: string[] = [];
+  let needsFreshSource = false;
+  const proofs = new Map(
+    tx
+      .all<MergeProof>(sql`
+      SELECT i.p AS partition,i.item,${storedSettlementBody} AS settlement,
+        ${storedReadinessBody} AS readiness,
+        EXISTS (SELECT 1 FROM attempt a WHERE a.p='work'
+          AND a.work_id='pull:' || json_extract(substr(i.p,6),'$[0]') ||
+             ':' || i.repo || ':' || i.pr_number) AS attempted
+      FROM partition_head AS h CROSS JOIN source_item AS i USING(p)
+      WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_kind='pull'
+        AND (i.source_state='merged' OR json_extract(${storedSettlementBody},'$.outcome')='merged')
+        AND i.repo IN
+          (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))
+    `)
+      .flatMap((proof) => {
+        const id = workIdOf(proof);
+        return id ? [[id, proof] as const] : [];
+      }),
+  );
+  if (!proofs.size) return { members, inbox, needsFreshSource };
+  for (const [id, managed] of managedPullsOf(tx, [...proofs.keys()])) {
+    const proof = proofs.get(id);
+    if (!proof || !managed.length) continue;
+    const state = rosterFollowup(tx, id, proof, managed, nowMs);
+    if (state !== "done") {
+      members.push(id);
+      needsFreshSource ||= proof.attempted !== 0n;
+    }
+    if (state === "person") inbox.push(id);
+  }
+  return { members, inbox, needsFreshSource };
+}
+
+function rosterFollowup(
+  tx: Queries,
+  id: string,
+  proof: MergeProof,
+  managed: readonly ManagedPull[],
+  nowMs: number,
+) {
+  // Any attempt can change precedence or exhaust the retry budget. Ask the
+  // same decision that would offer the follow-up in that case.
+  if (proof.attempted) return followupState(tx, id, nowMs)?.kind;
+  const settled = settlementIn(
+    proof.settlement ? eventBody(proof.settlement) : undefined,
+  );
+  const taken = managed.some(({ attempt }) => attempt === undefined);
+  if (!taken || settled?.outcome !== "merged") return undefined;
+  const facts =
+    proof.readiness &&
+    (eventBody(proof.readiness).facts as PullReadinessFacts | undefined);
+  return earlierFollowup(facts || undefined, settled.mergeSha);
 }
 
 /** A hold or recent refusal of the issue also keeps the follow-up waiting. */

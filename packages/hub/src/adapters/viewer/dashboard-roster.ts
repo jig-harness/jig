@@ -16,14 +16,21 @@ export function dashboardRows(
   scoped: readonly string[],
   candidates: ReadonlyMap<string, WorkItem | undefined> | undefined,
   atMs: number,
+  projected?: Map<string, ViewerRowUpdate | null>,
 ) {
   const { rowOf } = workRows({ storage, repositories });
   return async (ids: Iterable<string>): Promise<ViewerRowUpdate[]> => {
     const rows: ViewerRowUpdate[] = [];
     for (const id of ids) {
+      const saved = projected?.get(id);
+      if (saved !== undefined) {
+        if (saved) rows.push(saved);
+        continue;
+      }
       await turn();
       const work = candidates?.get(id) ?? storage.workItem(id, scoped);
       const row = work && rowOf(work, access, atMs);
+      if (projected && projected.size < 128) projected.set(id, row ?? null);
       if (row) rows.push(row);
     }
     return rows;

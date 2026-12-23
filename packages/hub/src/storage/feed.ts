@@ -12,10 +12,11 @@ import {
   storedInteger,
 } from "./connection.ts";
 import {
-  dashboardAttentionWorkIds,
+  dashboardUnfinishedWork,
   dashboardDeadline,
 } from "./dashboard-attention.ts";
 import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
+import type { rosterFollowups } from "./followup.ts";
 import { measurementPurgeStamp } from "./measurement/erased.ts";
 import { liveMergeWish } from "./merge-pulls.ts";
 import {
@@ -555,10 +556,25 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           .filter((wish): wish is StoredMergeWish => wish !== undefined),
       ),
 
-    dashboardAttentionWorkIds: (
+    dashboardUnfinishedWork: (
       repositoryIds: readonly string[],
       nowMs: number,
-    ) => readQuery(() => dashboardAttentionWorkIds(db, repositoryIds, nowMs)),
+      previousFollowups?: ReturnType<typeof rosterFollowups>,
+    ) =>
+      readQuery(() =>
+        dashboardUnfinishedWork(db, repositoryIds, nowMs, previousFollowups),
+      ),
+
+    /** Reuse stored decisions only across reads of existing issues. A missing
+     * journal window or any decision forces a read. */
+    dashboardIssueReads: (serial: number): readonly string[] | undefined =>
+      readQuery(() => {
+        if (!reaches(serial, serialNow())) return undefined;
+        const entries = entriesSince(serial);
+        if (!entries.every(({ onlyIssueReads }) => onlyIssueReads))
+          return undefined;
+        return entries.flatMap(({ items }) => items);
+      }),
 
     dashboardDeadline: (nowMs: number) =>
       readQuery(() => dashboardDeadline(db, nowMs)),
@@ -568,6 +584,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     inboxCandidateWorkIds: (
       repositoryIds: readonly string[],
       nowMs: number,
+      followupInbox?: readonly string[],
     ): readonly string[] =>
       readQuery(() => {
         if (repositoryIds.length === 0) return [];
@@ -626,10 +643,12 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             )
             .map(({ work_id }) => work_id),
         );
-        const failedFollowups = inRepos(
-          db
-            .all<{ work_id: string }>(
-              sql`SELECT a.work_id
+        const failedFollowups =
+          followupInbox ??
+          inRepos(
+            db
+              .all<{ work_id: string }>(
+                sql`SELECT a.work_id
                   FROM attempt AS a
                   JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
                   JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
@@ -638,9 +657,9 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
                   GROUP BY a.work_id
                   HAVING SUM(CASE WHEN a.terminal='completed' OR a.terminal IS NULL THEN 1 ELSE 0 END)=0
                      AND SUM(CASE WHEN a.terminal IS NOT NULL AND a.terminal<>'released:tracker-rate-limited' THEN 1 ELSE 0 END)>=3`,
-            )
-            .map(({ work_id }) => work_id),
-        );
+              )
+              .map(({ work_id }) => work_id),
+          );
         const exhausted = inRepos(
           db
             .all<{ work_id: string }>(
@@ -659,9 +678,11 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             .map(({ work_id }) => work_id),
           true,
         );
-        const takenMerged = db
-          .all<{ partition: string; item: string }>(
-            sql`SELECT DISTINCT e.p AS partition, e.entity AS item
+        const takenMerged = followupInbox
+          ? []
+          : db
+              .all<{ partition: string; item: string }>(
+                sql`SELECT DISTINCT e.p AS partition, e.entity AS item
                 FROM event_record AS e
                 JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
                 WHERE e.p>='repo:' AND e.p<'repo;' AND e.family='pull-takeover'
@@ -671,9 +692,9 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
                     WHERE s.p=e.p AND s.family='pull-settlement' AND s.entity=e.entity
                       AND json_extract(s.body,'$.outcome')='merged'
                   )`,
-          )
-          .map(workIdOf)
-          .filter((id): id is string => id !== undefined);
+              )
+              .map(workIdOf)
+              .filter((id): id is string => id !== undefined);
         const completedTaken = takenMerged.length
           ? new Set(
               db

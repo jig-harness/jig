@@ -22,6 +22,9 @@ export interface FeedChange {
   readonly work: readonly string[];
   /** What a hold or a stop names: work, or the target of some. */
   readonly targets: readonly string[];
+  /** Only existing issue observations changed. The Inbox may reuse its read
+   * if none of its subjects changed. */
+  readonly onlyIssueReads?: true;
   /** The repository some work belonged to before and does not any more. */
   readonly left: Readonly<Record<string, string>>;
   /** The items some work linked to before and does not any more. */
@@ -132,6 +135,39 @@ const escalatedMoved = (write: RowWrite) =>
     write.after?.status === "escalated") &&
   statusMoved(write);
 
+function isOrdinaryIssueRead({ table, before, after }: RowWrite) {
+  switch (table) {
+    case "source_item":
+      return (
+        before?.source_kind === "issue" &&
+        after?.source_kind === "issue" &&
+        before.repo === after.repo
+      );
+    case "work_input":
+    case "source_fence":
+    case "invalidation":
+    case "observation":
+    case "event_record":
+      return (
+        String((after ?? before)?.p ?? "").startsWith("tracker:") &&
+        (table !== "event_record" ||
+          (after ?? before)?.family === "trusted-confirmation")
+      );
+    default:
+      return false;
+  }
+}
+
+function optionalFeedItems(
+  waiting: ReadonlySet<string>,
+  rounds: ReadonlySet<string>,
+) {
+  return {
+    ...(waiting.size ? { waiting: [...waiting] } : {}),
+    ...(rounds.size ? { rounds: [...rounds] } : {}),
+  };
+}
+
 export function feedChangeOf(
   writes: readonly RowWrite[],
 ): FeedChange | undefined {
@@ -182,7 +218,11 @@ export function feedChangeOf(
    * that failed or came back decides whether the present round is known. */
   function event(row: StoredCells) {
     if (row.family === ATTEMPT_CONTACT) attempt(String(row.entity));
-    if (row.family === "pull-takeover" || row.family === "mergeability-attempt")
+    if (
+      row.family === "pull-takeover" ||
+      row.family === "pull-settlement" ||
+      row.family === "mergeability-attempt"
+    )
       touch(row.p, row.entity);
     const isPull = String(row.entity).startsWith('["pull",');
     if (row.family === "coverage-gap" && isPull) add(rounds, row.p, row.entity);
@@ -267,12 +307,12 @@ export function feedChangeOf(
         targets.add(String(row.target));
     }
   }
-  if (![items, waiting, rounds, work, targets].some(({ size }) => size > 0))
-    return undefined;
+  const onlyIssueReads = writes.every(isOrdinaryIssueRead);
+  if (!writes.length) return undefined;
   return {
+    ...(onlyIssueReads ? { onlyIssueReads: true } : {}),
     items: [...items],
-    ...(waiting.size ? { waiting: [...waiting] } : {}),
-    ...(rounds.size ? { rounds: [...rounds] } : {}),
+    ...optionalFeedItems(waiting, rounds),
     work: [...work],
     targets: [...targets],
     left: Object.fromEntries(left),

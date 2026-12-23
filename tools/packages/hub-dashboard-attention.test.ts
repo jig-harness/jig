@@ -6,6 +6,7 @@ import type {
 import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
+import { publishSeededWork } from "./hub-viewer-inbox-fixture.ts";
 import { asAlice, ask, browser, frame, terms } from "./hub-viewer-requests.ts";
 import {
   FORGE,
@@ -62,7 +63,7 @@ async function grantMine(hub: TestHub) {
 }
 
 for (const kind of ["stop", "hold", "timed hold"] as const) {
-  test(`${kind} outside Mine enters a feed and fresh snapshot until released or expired`, async () => {
+  test(`${kind} outside Mine releases its hold but keeps an unfinished run visible`, async () => {
     using scratch = enrollmentScratch();
     await using hub = await openWork(scratch);
     await grantMine(hub);
@@ -135,10 +136,12 @@ for (const kind of ["stop", "hold", "timed hold"] as const) {
       );
       expect(released.status).toBe(200);
     }
-    expect((await changes(hub, entered.cursor)).removals).toContain(ISSUE);
-    expect(
-      (await snapshot(hub)).rows.some(({ workId }) => workId === ISSUE),
-    ).toBe(false);
+    expect((await changes(hub, entered.cursor)).removals).not.toContain(ISSUE);
+    const released = (await snapshot(hub)).rows.find(
+      ({ workId }) => workId === ISSUE,
+    );
+    expect(released).toBeDefined();
+    expect(released?.holds ?? []).toEqual([]);
   });
 }
 
@@ -189,6 +192,7 @@ for (const kind of [
         ...(kind === "hold label" ? { issueLabels: ["jig:hold"] } : {}),
       });
     }
+    if (kind !== "hold label") await publishSeededWork(hub, 1);
     const entered = await changes(hub, prior.cursor);
     expect(entered.updates.map(({ workId }) => workId)).toContain(ISSUE);
     expect(entered.updates.map(({ workId }) => workId)).not.toContain(HIDDEN);
@@ -197,17 +201,14 @@ for (const kind of [
     );
     if (kind !== "hold label") {
       storeWork(hub, (db) => {
-        if (kind === "publication refusal") {
-          db.run(
-            "UPDATE control_request SET disposition='superseded' WHERE target=?",
-            [ISSUE],
-          );
-        } else {
-          db.run(
-            "UPDATE work_order SET remaining=1,next_due=? WHERE work_id=?",
-            [scratch.clock.now(), ISSUE],
-          );
-        }
+        db.run("UPDATE attempt SET terminal='completed' WHERE work_id=?", [
+          ISSUE,
+        ]);
+        db.run("UPDATE work_order SET remaining=1 WHERE work_id=?", [ISSUE]);
+        db.run(
+          "UPDATE control_request SET disposition='superseded' WHERE target=?",
+          [ISSUE],
+        );
       });
     }
     scratch.advance(1);
@@ -262,6 +263,7 @@ test("an outside decision still has a row beyond the Inbox card limit", async ()
     ...outside,
     title: "A newer decision",
   });
+  await publishSeededWork(hub, 1);
   const next = await changes(hub, prior.cursor);
   expect(next.inboxUpdates ?? []).toEqual([]);
   expect(next.updates.map(({ workId }) => workId)).toContain(ISSUE);

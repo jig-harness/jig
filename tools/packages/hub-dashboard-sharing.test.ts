@@ -5,6 +5,7 @@ import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.t
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import {
   FORGE,
+  HIDDEN,
   ISSUE,
   keepIssue,
   openWork,
@@ -105,6 +106,12 @@ test("same grant and query share a pinned Inbox and roster while each cursor get
     assignee: "bob",
     workflowState: "backlogged",
   });
+  // A placement label changed in another repository invalidates the stored
+  // Inbox even though these readers cannot see the label's issue.
+  scratch.advance(1);
+  await keepIssue(hub, HIDDEN, scratch.clock.now(), {
+    issueLabels: ["jig:hold"],
+  });
   groups = 0;
   inbox = 0;
   journal = 0;
@@ -125,6 +132,17 @@ test("same grant and query share a pinned Inbox and roster while each cursor get
   await delta(scoped);
   await delta(separate, another);
   expect({ groups, inbox }).toEqual({ groups: 3, inbox: 3 });
+
+  scratch.advance(1);
+  await keepIssue(hub, ISSUE, scratch.clock.now(), {
+    assignee: "bob",
+    workflowState: "backlogged",
+    title: "Ordinary backlog read",
+  });
+  const unrelated = await delta(b.cursor);
+  expect(unrelated.updates).toEqual([]);
+  expect(groups).toBe(4);
+  expect(inbox).toBe(3);
 });
 
 test("a hold that expires during snapshot authorization withholds current confirmation", async () => {

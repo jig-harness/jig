@@ -20,7 +20,7 @@ import {
   scope,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
-import { MINUTE, WIDGETS } from "./hub-work-fixture.ts";
+import { HIDDEN, MINUTE, WIDGETS } from "./hub-work-fixture.ts";
 
 export async function enrollHost(
   hub: TestHub,
@@ -208,4 +208,20 @@ export async function escalatePush(
   assert(escalated);
   void hub;
   return escalated;
+}
+
+/** Directly seeded rows bypass the journal. Make a separate real Hub decision
+ * in the hidden repository so a reader checks storage again. */
+export async function publishSeededWork(hub: TestHub, sequence: number) {
+  const ref = sourceItemOf(HIDDEN);
+  assert(ref);
+  const target = { partition: ref.partition, target: ref.item };
+  const captured = hub.hub.captureSourceTarget(target);
+  const result = await hub.hub.keepDispatchBaseRefusal(
+    { workId: HIDDEN, target: JSON.stringify([ref.partition, ref.item]) },
+    target,
+    captured.watermark,
+    `Fixture decision ${sequence}`,
+  );
+  expect(result).toMatchObject({ ok: true, changed: true });
 }

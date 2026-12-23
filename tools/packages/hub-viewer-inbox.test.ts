@@ -252,7 +252,7 @@ test("escalated write appears with item name in snapshot and changes, and leaves
   expect(removed.inboxRemovals).toContain(escalated.inboxItemId);
   expect(removed.inboxUpdates ?? []).toEqual([]);
 
-  await compact(false);
+  await compact(true);
   const after = await snapshot(hub, { views: ["inbox"] });
   expect(after.inbox).toEqual([]);
 });
@@ -323,14 +323,23 @@ test("publication waiting for approval appears for visible host, hides from non-
     capabilities: ["work.read", "health.read", "fleet.read"],
     fleetScope: "all",
   });
-  const liveCompact = await watchOutsideAttention(hub, ISSUE, true);
   const liveSnap = await snapshot(hub, { views: ["inbox"] });
   expect(liveSnap.inbox.map((i) => i.inboxId)).toContain(pubInboxId);
 
   scratch.advance(11 * MINUTE);
   const expired = await changes(hub, liveSnap.cursor);
   expect(expired.inboxRemovals).toContain(pubInboxId);
-  await liveCompact(false);
+  const retained = await askSnapshot(
+    hub,
+    { views: ["work", "inbox"] },
+    compactHeaders,
+  );
+  expect(
+    (retained.payload as unknown as Snapshot).rows.map(({ workId }) => workId),
+  ).toContain(ISSUE);
+  expect(
+    (await askChanges(hub, { cursor: liveSnap.cursor }, compactHeaders)).status,
+  ).toBe(200);
   const after = await snapshot(hub, { views: ["inbox"] });
   expect(after.inbox).toEqual([]);
 });
@@ -501,7 +510,7 @@ test("follow-up handed to a person on a merged PR appears even though PR is clos
   expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
 });
 
-test("a stopped follow-up remains in the compact roster until release", async () => {
+test("a stopped follow-up remains in the compact roster after release", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   await enrollHost(hub, scratch);
@@ -550,7 +559,7 @@ test("a stopped follow-up remains in the compact roster until release", async ()
     ]);
   });
   expect((await detail()).reason).toContain("Its follow-up is next");
-  const compact = await watchOutsideAttention(hub, PULL);
+  const compact = await watchOutsideAttention(hub, PULL, true);
   scratch.advance(1);
   const stop = await ask(
     hub,
@@ -585,7 +594,7 @@ test("a stopped follow-up remains in the compact roster until release", async ()
     }),
   );
   expect(release.status).toBe(200);
-  await compact(false);
+  await compact(true);
 });
 
 test("inbox items are ordered by priority: escalated write, waiting publication, handed-off round/followup, merge-ready, exhausted issue", async () => {
@@ -964,8 +973,126 @@ test("repair round handed to a person appears in inbox and leaves when PR closes
     "closed",
   );
   assert(added.cursor);
-  await compact(false);
+  await compact(true);
   const removed = await changes(hub, added.cursor);
   expect(removed.inboxRemovals).toContain(roundInboxId);
   expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
 });
+
+test.each(["taken over", "published"])(
+  "a closed issue holding a merged follow-up stays visible when its pull was %s",
+  async (origin) => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    await enrollHost(hub, scratch);
+    await hub.admin.allowViewer({ ...terms, ...mine });
+    assignOutsideMine(hub);
+    const watchPull = await watchOutsideAttention(hub, PULL);
+    const watchIssue = await watchOutsideAttention(hub, ISSUE);
+    await keepManagedPull(
+      hub,
+      scratch.clock.now(),
+      7,
+      "Follow-up work",
+      "feat/followup",
+      "open",
+      {},
+      [ISSUE],
+    );
+    if (origin === "taken over") {
+      await takeOver(hub, 7);
+    } else {
+      storeWork(hub, (db) => {
+        db.run("INSERT INTO work_order VALUES ('work',?, ?,1,1,NULL,1,'{}')", [
+          ISSUE,
+          ISSUE,
+        ]);
+        db.run(
+          "INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'lease',1,NULL,NULL,'published',1)",
+          [ISSUE, "a".repeat(32)],
+        );
+        db.run(
+          `INSERT INTO effect VALUES ('work','opening',?,1,?,'forge.write',
+          '{"action":"pr-open","repo":"sample/widgets","baseBranch":"main"}',
+          'digest',1,'confirmed-applied','{"appliedProof":{"forgeRecordId":"7"}}',1)`,
+          [ISSUE, "1".repeat(32)],
+        );
+      });
+    }
+    const detail = async () => {
+      const reply = await ask(
+        hub,
+        "feed",
+        "/feed/work/show",
+        asAlice,
+        frame("work.show", { workId: PULL }),
+      );
+      expect(reply.status).toBe(200);
+      return (reply.payload as unknown as { row: { reason: string } }).row
+        .reason;
+    };
+    scratch.advance(1_000);
+    await keepIssue(hub, ISSUE, scratch.clock.now(), {
+      state: "closed",
+      assignee: "bob",
+      issueLabels: ["jig:hold"],
+    });
+    scratch.advance(1_000);
+    await keepManagedPull(
+      hub,
+      scratch.clock.now(),
+      7,
+      "Follow-up work",
+      "feat/followup",
+      "merged",
+      { mergeSha: MERGE_SHA },
+    );
+    expect(await detail()).toContain(
+      "Its follow-up waits until the hold or stop is released",
+    );
+    await watchPull(true);
+    await watchIssue(true);
+    scratch.advance(1_000);
+    await keepIssue(hub, ISSUE, scratch.clock.now(), {
+      state: "closed",
+      assignee: "bob",
+      issueLabels: [],
+    });
+    expect(await detail()).toContain("Its follow-up is next");
+    await watchPull(true);
+    await watchIssue(false);
+
+    storeWork(hub, (db) => {
+      db.run("INSERT INTO work_order VALUES ('work',?, ?,1,1,NULL,1,'{}')", [
+        PULL,
+        PULL,
+      ]);
+      db.run(
+        "INSERT INTO offer VALUES ('work','followup',?,'boot',?,1,1,'claimed',1,?)",
+        [
+          "a".repeat(32),
+          PULL,
+          JSON.stringify({ followup: { mergeSha: MERGE_SHA, issue: ISSUE } }),
+        ],
+      );
+      db.run(
+        "INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'followup-lease',1,NULL,NULL,'completed',1)",
+        [PULL, "a".repeat(32)],
+      );
+      db.run("INSERT INTO attempt_recovery VALUES ('work',?,1,'followup',1)", [
+        PULL,
+      ]);
+    });
+    scratch.advance(1_000);
+    await keepManagedPull(
+      hub,
+      scratch.clock.now(),
+      7,
+      "Follow-up complete",
+      "feat/followup",
+      "merged",
+      { mergeSha: MERGE_SHA },
+    );
+    await watchPull(false);
+  },
+);

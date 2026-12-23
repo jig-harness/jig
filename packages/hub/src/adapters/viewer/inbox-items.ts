@@ -52,6 +52,8 @@ export interface InboxSnapshot {
   readonly truncated: boolean;
   readonly candidates?: ReadonlyMap<string, WorkItem | undefined>;
   readonly attention?: ReadonlySet<string>;
+  readonly reusableSubjects?: ReadonlySet<string>;
+  readonly followups?: Followups;
 }
 
 const MAX_SUMMARY = 256;
@@ -64,7 +66,7 @@ export type InboxStorage = Pick<
   | "needsPersonMergeWishes"
   | "hasLiveMergeWish"
   | "inboxCandidateWorkIds"
-  | "dashboardAttentionWorkIds"
+  | "dashboardUnfinishedWork"
 >;
 
 interface RankedItem {
@@ -429,33 +431,21 @@ function exhaustedEntry(
   };
 }
 
-/** These states keep a row even when no Inbox card is emitted for it. A
- * failed run with a scheduled retry or offer is handled by the Hub. A parked
- * question and a refused publication keep their holds until a decision. */
-function waitsForPerson(
-  work: WorkItem,
-  labelled: boolean,
-  nowMs: number,
-): boolean {
-  if (work.settled?.followup === "held" && work.controls.length > 0)
-    return true;
-  return (
-    work.open &&
-    (work.controls.length > 0 ||
-      labelled ||
-      work.holdLabel !== undefined ||
-      work.pullJudgment?.reasons.includes("hold") === true ||
-      work.order?.baseRefusal !== undefined ||
-      (!isOpenPull(work.item) &&
-        work.attempt?.terminal === "failed" &&
-        work.order?.nextDueAtMs === undefined &&
-        work.offeredUntilMs === undefined &&
-        work.order?.waitingStage === undefined &&
-        work.settled === undefined) ||
-      (isOpenPull(work.item) &&
-        work.pullJudgment?.reasons.includes("human-gate") === true &&
-        !isLiveAttempt(work, nowMs)))
-  );
+type Followups = ReturnType<
+  InboxStorage["dashboardUnfinishedWork"]
+>["followups"];
+
+function independentInbox(
+  followups: Followups | undefined,
+  attention: ReadonlySet<string>,
+  works: ReadonlyMap<string, WorkItem | undefined>,
+): ReadonlySet<string> | undefined {
+  // A pull's card can depend on reads of its linked issue. An already owed
+  // follow-up with no attempts has independent membership even when held.
+  if (!followups || followups.needsFreshSource) return undefined;
+  const subjects = new Set([...attention, ...works.keys()]);
+  for (const id of works.keys()) if (id.startsWith("pull:")) return undefined;
+  return subjects;
 }
 
 export function createInboxItems({
@@ -582,6 +572,7 @@ export function createInboxItems({
     repositoryIds: readonly string[],
     nowMs: number,
     keepCandidates = false,
+    previousFollowups?: Followups,
   ): Generator<void, InboxSnapshot> {
     if (!repositoryIds.length) return { items: [], truncated: false };
     const works = new Map<string, WorkItem | undefined>();
@@ -590,29 +581,29 @@ export function createInboxItems({
     ];
     const merges = yield* escalatedMergeEntries(repositoryIds, works);
     entries.push(...merges.entries);
-    const attention = new Set<string>();
     const stored = keepCandidates
-      ? storage.dashboardAttentionWorkIds(repositoryIds, nowMs)
+      ? storage.dashboardUnfinishedWork(repositoryIds, nowMs, previousFollowups)
       : undefined;
-    const candidates = new Set([
-      ...storage.inboxCandidateWorkIds(repositoryIds, nowMs),
-      ...(stored?.records ?? []),
-      ...(stored?.labelled ?? []),
-    ]);
+    const followups = stored?.followups;
+    const attention = stored?.members ?? new Set<string>();
+    const candidates = storage.inboxCandidateWorkIds(
+      repositoryIds,
+      nowMs,
+      followups?.inbox,
+    );
     for (const workId of candidates) {
       yield;
       const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
       entries.push(...workEntries(work, repoId, access, nowMs, merges.pullIds));
-      if (stored && waitsForPerson(work, stored.labelled.has(workId), nowMs))
-        attention.add(workId);
     }
     // The Inbox caps cards for a reply. All their subjects still need rows.
     if (keepCandidates)
       entries.forEach(({ item }) => {
         attention.add(item.workId);
       });
+    const reusableSubjects = independentInbox(followups, attention, works);
     entries.sort(
       (a, b) =>
         a.rank - b.rank ||
@@ -624,7 +615,14 @@ export function createInboxItems({
         entries.slice(0, MAX_INBOX).map(({ item }) => item),
       ),
       truncated: entries.length > MAX_INBOX,
-      ...(keepCandidates ? { candidates: works, attention } : {}),
+      ...(keepCandidates
+        ? {
+            candidates: works,
+            attention,
+            ...(followups ? { followups } : {}),
+            ...(reusableSubjects ? { reusableSubjects } : {}),
+          }
+        : {}),
     };
   }
 

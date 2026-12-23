@@ -162,7 +162,8 @@ export function readChangesInSlices({
         access,
         scoped,
         inbox.candidates,
-        position.atMs,
+        state.position.atMs,
+        state.projectedRows,
       ),
     );
     if (!delta || delta.deltas.length > MAX_CHANGES) return empty;

@@ -142,6 +142,11 @@ export function recordPullReadiness(
   settlePull(db, ref, pull.state, pullReadiness, observedAtMs);
 }
 
+/** The latest governed read of a pull in an alias named i. */
+export const storedReadinessBody = sql`(SELECT body FROM event_record
+  WHERE p=i.p AND entity=i.item AND family=${FAMILY}
+  ORDER BY revision DESC LIMIT 1)`;
+
 /** The last governed read of a pull, and whether its facts are still what the
  * item says now. */
 function lastRead(db: Queries, item: SourceItemView, nowMs: number) {

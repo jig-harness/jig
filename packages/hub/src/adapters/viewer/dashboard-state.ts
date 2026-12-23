@@ -1,3 +1,4 @@
+import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type {
   FeedChanges,
@@ -20,6 +21,27 @@ interface DashboardState {
   readonly inbox: InboxSnapshot;
   readonly size: number;
   readonly changes: Map<string, FeedChanges | undefined>;
+  readonly projectedRows: Map<string, ViewerRowUpdate | null>;
+}
+
+function precedingInbox(
+  storage: Storage,
+  position: FeedPosition,
+  previous?: DashboardState,
+) {
+  if (
+    !previous ||
+    previous.position.purgeStamp !== position.purgeStamp ||
+    position.atMs >= previous.deadline
+  )
+    return {};
+  const changed = storage.dashboardIssueReads(previous.position.serial);
+  if (!changed) return {};
+  const { inbox } = previous;
+  const subjects = inbox.reusableSubjects;
+  if (subjects && !changed.some((id) => subjects.has(id))) return { inbox };
+  const followups = inbox.followups;
+  return { followups: followups?.needsFreshSource ? undefined : followups };
 }
 
 /** The viewer read queue pins one SQLite position at a time. Readers of the
@@ -48,11 +70,19 @@ export function dashboardState(
     visible: readonly string[],
     query: FeedQuery,
     position: FeedPosition,
+    previous?: DashboardState,
   ): Promise<DashboardState> {
-    const inbox = await createInboxItems({
-      storage,
-      repositories,
-    }).itemsInSlices(turn, access, scoped, position.atMs, true);
+    const preceding = precedingInbox(storage, position, previous);
+    const inbox =
+      preceding.inbox ??
+      (await createInboxItems({ storage, repositories }).itemsInSlices(
+        turn,
+        access,
+        scoped,
+        position.atMs,
+        true,
+        preceding.followups,
+      ));
     await turn(true);
     const { names } = workRows({ storage, repositories });
     const reading = storage.dashboardGroups(scoped, visible, {
@@ -87,8 +117,15 @@ export function dashboardState(
       members,
       inbox,
       changes: new Map<string, FeedChanges | undefined>(),
+      projectedRows: new Map<string, ViewerRowUpdate | null>(),
       deadline,
-      size: members.size + (inbox.candidates?.size ?? 0) + inbox.items.length,
+      size:
+        members.size +
+        (inbox.candidates?.size ?? 0) +
+        inbox.items.length +
+        (inbox.reusableSubjects?.size ?? 0) +
+        (inbox.followups?.members.length ?? 0) +
+        (inbox.followups?.inbox.length ?? 0),
     };
   }
 
@@ -125,6 +162,7 @@ export function dashboardState(
       visible,
       query,
       position,
+      match,
     );
     if (current.size <= maxRows) {
       saved.set(key, current);
