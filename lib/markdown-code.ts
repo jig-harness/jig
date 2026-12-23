@@ -368,6 +368,52 @@ function fitLabel(
   return { markedFlat, plainFlat, trims };
 }
 
+/**
+ * The marked probe rendered, when it renders to the outline it must keep;
+ * `readIds` also records which marks reached the output.
+ */
+function renderProbe(
+  doc: MarkedDoc | undefined,
+  plain: CodeRender,
+  structure: () => string,
+  codec: MarkerCodec,
+  readIds?: (text: string) => number[],
+): CodeRender | undefined {
+  if (doc === undefined) return undefined;
+  const expectedOutline = expectedOutlineOf(doc, plain, structure, codec);
+  if (expectedOutline === undefined) return undefined;
+  const rendered = renderCodePass(doc.marked, codec.strip, readIds);
+  return rendered.outline === expectedOutline ? rendered : undefined;
+}
+
+/**
+ * The outline a marked probe must render to: the plain document's, or, when
+ * labels were trimmed to fit, the trimmed plain document's, provided the trim
+ * kept the document's structure.
+ */
+function expectedOutlineOf(
+  doc: MarkedDoc,
+  plain: CodeRender,
+  structure: () => string,
+  codec: MarkerCodec,
+): string | undefined {
+  if (doc.plainTrimmed === undefined) return plain.outline;
+  if (renderStructure(doc.plainTrimmed) !== structure()) return undefined;
+  return renderCodePass(doc.plainTrimmed, codec.strip).outline;
+}
+
+/** Add the definition `[flat]: tail` once; an empty label adds nothing. */
+function addDefinition(
+  seen: Set<string>,
+  out: string[],
+  flat: string,
+  tail: string,
+): void {
+  if (flat === "" || seen.has(flat)) return;
+  seen.add(flat);
+  out.push(`[${flat}]: ${tail}`);
+}
+
 function applyMarksWithRefs(
   content: string,
   sites: MarkSite[],
@@ -400,17 +446,11 @@ function applyMarksWithRefs(
       insertions,
     );
     if (fitted === undefined) return undefined;
-    if (fitted.markedFlat !== "" && !seenMarked.has(fitted.markedFlat)) {
-      seenMarked.add(fitted.markedFlat);
-      syntheticMarked.push(`[${fitted.markedFlat}]: ${label.def.rawTail}`);
-    }
-    if (fitted.trims.length > 0) {
-      allTrims.push(...fitted.trims);
-      if (fitted.plainFlat !== "" && !seenPlain.has(fitted.plainFlat)) {
-        seenPlain.add(fitted.plainFlat);
-        syntheticPlain.push(`[${fitted.plainFlat}]: ${label.def.rawTail}`);
-      }
-    }
+    const tail = label.def.rawTail;
+    addDefinition(seenMarked, syntheticMarked, fitted.markedFlat, tail);
+    if (fitted.trims.length === 0) continue;
+    allTrims.push(...fitted.trims);
+    addDefinition(seenPlain, syntheticPlain, fitted.plainFlat, tail);
   }
   const marked = prependDefinitions(
     applyInsertionsAndTrims(content, allInsertions, allTrims),
@@ -554,16 +594,7 @@ function renderWithMarks(
   };
   const tryIds = (ids: number[]): CodeRender | undefined => {
     const doc = applyMarksWithRefs(content, sites, ids, codec.write, refs);
-    if (doc === undefined) return undefined;
-    const expectedOutline =
-      doc.plainTrimmed === undefined
-        ? plain.outline
-        : renderStructure(doc.plainTrimmed) === structure()
-          ? renderCodePass(doc.plainTrimmed, codec.strip).outline
-          : undefined;
-    if (expectedOutline === undefined) return undefined;
-    const rendered = renderCodePass(doc.marked, codec.strip);
-    return rendered.outline === expectedOutline ? rendered : undefined;
+    return renderProbe(doc, plain, structure, codec);
   };
   const primaryIds: number[] = [];
   const fallbackIds: number[] = [];
@@ -759,13 +790,9 @@ function buildHiddenProbe(
 
   for (const def of refs.defList) {
     const flat = flattenLabel(content.slice(def.labelStart, def.labelEnd));
-    if (flat === "" || utf8Bytes(flat) > MAX_LABEL_LEN) continue;
-    if (!seenMarked.has(flat)) {
-      seenMarked.add(flat);
-      syntheticMarked.push(`[${flat}]: ${def.rawTail}`);
-    }
+    if (utf8Bytes(flat) > MAX_LABEL_LEN) continue;
+    addDefinition(seenMarked, syntheticMarked, flat, def.rawTail);
   }
-  let hasFullRefTrim = false;
   const fullRefTrims: TrimRange[] = [];
   for (const id of ids) {
     const cand = candidates[id] as HiddenCandidate;
@@ -774,26 +801,18 @@ function buildHiddenProbe(
     const fitted = fitLabel(content, cand.labelStart, cand.labelEnd, [ins]);
     if (fitted === undefined) return undefined;
     trims.push(...fitted.trims);
-    if (cand.kind === "full-ref") {
-      if (fitted.markedFlat !== "" && !seenMarked.has(fitted.markedFlat)) {
-        seenMarked.add(fitted.markedFlat);
-        syntheticMarked.push(`[${fitted.markedFlat}]: ${cand.def.rawTail}`);
-      }
-      if (fitted.trims.length > 0) {
-        hasFullRefTrim = true;
-        fullRefTrims.push(...fitted.trims);
-        if (fitted.plainFlat !== "" && !seenPlain.has(fitted.plainFlat)) {
-          seenPlain.add(fitted.plainFlat);
-          syntheticPlain.push(`[${fitted.plainFlat}]: ${cand.def.rawTail}`);
-        }
-      }
-    }
+    if (cand.kind !== "full-ref") continue;
+    const tail = cand.def.rawTail;
+    addDefinition(seenMarked, syntheticMarked, fitted.markedFlat, tail);
+    if (fitted.trims.length === 0) continue;
+    fullRefTrims.push(...fitted.trims);
+    addDefinition(seenPlain, syntheticPlain, fitted.plainFlat, tail);
   }
   const marked = prependDefinitions(
     applyInsertionsAndTrims(content, insertions, trims),
     syntheticMarked,
   );
-  if (!hasFullRefTrim) return { marked };
+  if (fullRefTrims.length === 0) return { marked };
   const plainTrimmed = prependDefinitions(
     applyInsertionsAndTrims(content, [], fullRefTrims),
     syntheticPlain,
@@ -836,16 +855,8 @@ function verifyHiddenLabels(
   let acceptedIds: number[] = [];
   const accepted = keepOutline(allIds, (ids) => {
     const doc = buildHiddenProbe(content, candidates, ids, codec.write, refs);
-    if (doc === undefined) return undefined;
-    const expectedOutline =
-      doc.plainTrimmed === undefined
-        ? plain.outline
-        : renderStructure(doc.plainTrimmed) === structure()
-          ? renderCodePass(doc.plainTrimmed, codec.strip).outline
-          : undefined;
-    if (expectedOutline === undefined) return undefined;
-    const rendered = renderCodePass(doc.marked, codec.strip, codec.readIds);
-    if (rendered.outline !== expectedOutline) return undefined;
+    const rendered = renderProbe(doc, plain, structure, codec, codec.readIds);
+    if (rendered === undefined) return undefined;
     acceptedIds = ids;
     return rendered;
   });

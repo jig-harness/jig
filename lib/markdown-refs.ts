@@ -708,34 +708,7 @@ function resolveCandidates(
 ): { labels: RefLabel[]; fullRefLabels: RefLabel[] } {
   const labels: RefLabel[] = [];
   const fullRefLabels: RefLabel[] = [];
-  if (candidates.length === 0) return { labels, fullRefLabels };
-
-  const anyDefNonAscii = scan.defList.some((def) =>
-    hasNonAscii(content.slice(def.labelStart, def.labelEnd)),
-  );
-  const needsBun: { candidate: RefCandidate; flat: string }[] = [];
-  const resolved = new Map<RefCandidate, LinkDef>();
-  for (const candidate of candidates) {
-    const raw = content.slice(candidate.labelStart, candidate.labelEnd);
-    const useBun = anyDefNonAscii || hasNonAscii(raw);
-    if (!useBun) {
-      const def = scan.defs.get(candidate.key);
-      if (def !== undefined) resolved.set(candidate, def);
-      continue;
-    }
-    needsBun.push({ candidate, flat: flattenLabel(raw) });
-  }
-  if (needsBun.length > 0) {
-    const byFlat = resolveFlatsWithBun(
-      content,
-      scan.defList,
-      needsBun.map((item) => item.flat),
-    );
-    for (const { candidate, flat } of needsBun) {
-      const def = byFlat.get(flat);
-      if (def !== undefined) resolved.set(candidate, def);
-    }
-  }
+  const resolved = resolveCandidateDefs(content, scan, candidates);
   for (const candidate of candidates) {
     const def = resolved.get(candidate);
     if (def === undefined) continue;
@@ -749,6 +722,44 @@ function resolveCandidates(
     else labels.push(entry);
   }
   return { labels, fullRefLabels };
+}
+
+/**
+ * The definition each candidate label matches: by its normalized key when
+ * every label involved is ASCII, otherwise by asking Bun's parser.
+ */
+function resolveCandidateDefs(
+  content: string,
+  scan: DefScan,
+  candidates: RefCandidate[],
+): Map<RefCandidate, LinkDef> {
+  const resolved = new Map<RefCandidate, LinkDef>();
+  if (candidates.length === 0) return resolved;
+  const anyDefNonAscii = scan.defList.some((def) =>
+    hasNonAscii(content.slice(def.labelStart, def.labelEnd)),
+  );
+  const needsBun: { candidate: RefCandidate; flat: string }[] = [];
+  for (const candidate of candidates) {
+    const raw = content.slice(candidate.labelStart, candidate.labelEnd);
+    const useBun = anyDefNonAscii || hasNonAscii(raw);
+    if (!useBun) {
+      const def = scan.defs.get(candidate.key);
+      if (def !== undefined) resolved.set(candidate, def);
+      continue;
+    }
+    needsBun.push({ candidate, flat: flattenLabel(raw) });
+  }
+  if (needsBun.length === 0) return resolved;
+  const byFlat = resolveFlatsWithBun(
+    content,
+    scan.defList,
+    needsBun.map((item) => item.flat),
+  );
+  for (const { candidate, flat } of needsBun) {
+    const def = byFlat.get(flat);
+    if (def !== undefined) resolved.set(candidate, def);
+  }
+  return resolved;
 }
 
 export interface TrimRange {
@@ -782,6 +793,40 @@ function inBacktickSpan(text: string): boolean[] {
   return inside;
 }
 
+const ALNUM = /[A-Za-z0-9]/;
+const LETTER = /\p{L}/u;
+const UNSAFE_NEIGHBOR = /[&;:@<>/.~_*\\`[\]]/;
+
+interface LabelChar {
+  start: number;
+  end: number;
+  ch: string;
+  prev: string;
+  next: string;
+  /** Neither neighbour is a character that could change the label's syntax. */
+  safe: boolean;
+}
+
+function* labelChars(text: string): Generator<LabelChar> {
+  for (let i = 0; i < text.length; ) {
+    const [start, end] = codePointSpan(text, i);
+    const prev = i > 0 ? (text[i - 1] ?? "") : "";
+    const next = end < text.length ? (text[end] ?? "") : "";
+    const safe = !UNSAFE_NEIGHBOR.test(prev) && !UNSAFE_NEIGHBOR.test(next);
+    yield { start, end, ch: text.slice(start, end), prev, next, safe };
+    i = end;
+  }
+}
+
+/** Which trim tier an ASCII letter or digit falls in, if any. */
+function alnumTier(c: LabelChar, inCode: boolean): 1 | 2 | 3 | undefined {
+  if (!ALNUM.test(c.ch)) return undefined;
+  const flanked = ALNUM.test(c.prev) && ALNUM.test(c.next);
+  if (inCode) return flanked ? 2 : undefined;
+  if (!c.safe) return undefined;
+  return flanked ? 1 : 3;
+}
+
 function pushInteriorAlnum(
   text: string,
   inside: boolean[],
@@ -789,28 +834,10 @@ function pushInteriorAlnum(
   tier2: TrimRange[],
   tier3: TrimRange[],
 ): void {
-  const alnum = /[A-Za-z0-9]/;
-  for (let i = 0; i < text.length; ) {
-    const [start, end] = codePointSpan(text, i);
-    const ch = text.slice(start, end);
-    const prev = i > 0 ? (text[i - 1] ?? "") : "";
-    const next = end < text.length ? (text[end] ?? "") : "";
-    const safeNeighbor =
-      !/[&;:@<>/.~_*\\`[\]]/.test(prev) && !/[&;:@<>/.~_*\\`[\]]/.test(next);
-    if (!inside[i] && alnum.test(ch) && safeNeighbor) {
-      if (alnum.test(prev) && alnum.test(next)) tier1.push({ start, end });
-      else tier3.push({ start, end });
-    } else if (
-      inside[i] &&
-      ch !== "`" &&
-      !/\s/.test(ch) &&
-      alnum.test(ch) &&
-      alnum.test(prev) &&
-      alnum.test(next)
-    ) {
-      tier2.push({ start, end });
-    }
-    i = end;
+  const tiers = { 1: tier1, 2: tier2, 3: tier3 };
+  for (const c of labelChars(text)) {
+    const tier = alnumTier(c, inside[c.start] === true);
+    if (tier !== undefined) tiers[tier].push({ start: c.start, end: c.end });
   }
 }
 
@@ -819,22 +846,12 @@ function pushFallbackChars(
   inside: boolean[],
   target: TrimRange[],
 ): void {
-  const letter = /\p{L}/u;
-  for (let i = 0; i < text.length; ) {
-    const [start, end] = codePointSpan(text, i);
-    const ch = text.slice(start, end);
-    const prev = i > 0 ? (text[i - 1] ?? "") : "";
-    const next = end < text.length ? (text[end] ?? "") : "";
-    if (
-      !inside[i] &&
-      letter.test(ch) &&
-      !/[&;:@<>/.~_*\\`[\]]/.test(prev) &&
-      !/[&;:@<>/.~_*\\`[\]]/.test(next)
-    )
-      target.push({ start, end });
-    else if (inside[i] && ch !== "`" && !/\s/.test(ch))
-      target.push({ start, end });
-    i = end;
+  for (const c of labelChars(text)) {
+    const trimmable =
+      inside[c.start] === true
+        ? c.ch !== "`" && !/\s/.test(c.ch)
+        : LETTER.test(c.ch) && c.safe;
+    if (trimmable) target.push({ start: c.start, end: c.end });
   }
 }
 
