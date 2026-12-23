@@ -13,7 +13,7 @@ import {
   prioritiesRef,
 } from "./github-priorities-record.ts";
 import {
-  failedListedPriority,
+  failedListingField,
   issuePriority,
   listedIssue,
   priorityPolicyError,
@@ -28,6 +28,7 @@ import { answerErrors, nextCursor, nodesOf } from "./graphql.ts";
 import { type PageReader, type ReadOutcome, unread } from "./read.ts";
 
 interface OpenIssueRead {
+  readonly forgeId: string;
   readonly pages: PageReader;
   readonly repository: GithubRepository;
   readonly keepPriorities: KeepPriorities;
@@ -38,7 +39,13 @@ interface OpenIssueRead {
 }
 
 export async function listOpenIssues(
-  { pages, repository, rememberHoldLabels, keepPriorities }: OpenIssueRead,
+  {
+    forgeId,
+    pages,
+    repository,
+    rememberHoldLabels,
+    keepPriorities,
+  }: OpenIssueRead,
   cursor: string | null,
   onBase?: (base: ManagedBase) => void,
 ): Promise<ReadOutcome<ListedIssues>> {
@@ -69,24 +76,28 @@ export async function listOpenIssues(
   if (base.ok) onBase?.({ ...base.value, ...withHolds });
   const nodes = nodesOf(enclosing.issues);
   const next = nextCursor(enclosing.issues);
-  const failed = new Set(errors.map(failedListedPriority));
+  const fields = errors
+    .filter((error) => !priorityPolicyError(error))
+    .map(failedListingField);
+  if (!fields.every((field) => field !== undefined))
+    return unread("incomplete-read");
+  const failed = Map.groupBy(fields, ({ index }) => index);
   const rank = issuePriority(
     errors.some(priorityPolicyError) ? null : enclosing.priorityPolicy,
   );
   const issues = nodes?.flatMap((node, index) => {
     const summary = epicSummary(object(node)?.subIssuesSummary)?.key;
-    return listedIssue(node, rank, failed.has(index)).map((issue) =>
+    return listedIssue(
+      node,
+      rank,
+      failed.get(index)?.map(({ field }) => field),
+      { forgeId, repositoryId: repository.repositoryId },
+    ).map((issue) =>
       summary === undefined ? issue : { ...issue, epicSummary: summary },
     );
   });
-  // A missing issue can look closed, but a missing priority leaves it visible.
-  return issues &&
-    issues.length === nodes?.length &&
-    next !== undefined &&
-    errors.every(
-      (error) =>
-        priorityPolicyError(error) || failedListedPriority(error) !== undefined,
-    )
+  // An unreadable issue can look closed. An unreadable field leaves it visible.
+  return issues && issues.length === nodes?.length && next !== undefined
     ? ok({ issues, next, ...withHolds })
     : unread("incomplete-read");
 }

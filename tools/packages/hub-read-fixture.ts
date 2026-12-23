@@ -327,6 +327,7 @@ export const openIssuesAnswer = (
   labels: Readonly<Record<string, readonly string[]>> = {},
   /** In place of the labels of every issue. */
   allLabels?: object,
+  relationships: Readonly<Record<string, object>> = {},
 ) =>
   success(
     repositoryData({
@@ -336,6 +337,7 @@ export const openIssuesAnswer = (
           updatedAt,
           labels:
             allLabels ?? list((labels[number] ?? []).map((name) => ({ name }))),
+          ...relationships[number],
         })),
         next,
       ),
