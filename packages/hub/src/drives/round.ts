@@ -88,7 +88,9 @@ export type RoundDecision =
   | { readonly kind: "wait"; readonly reason: RoundWait }
   | {
       readonly kind: "person";
-      readonly reason: "round-limit" | "no-progress";
+      /** `refused-at-source` says that hosts keep finding the pull request held
+       * or closed, which the Hub's own reads do not show. */
+      readonly reason: "round-limit" | "no-progress" | "refused-at-source";
     }
   | { readonly kind: "round"; readonly round: DriveRound };
 

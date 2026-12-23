@@ -14,6 +14,7 @@ import {
 import { roundHeld, roundOfAttempt, roundRuns } from "./drive-rounds.ts";
 import { grantContinues } from "./enrollment-records.ts";
 import { followupOfAttempt, issueControls } from "./followup.ts";
+import { giveBackInterruptedTry, writeUnderWay } from "./lapse.ts";
 import {
   pullRepositoryId,
   recordSourceIneligible,
@@ -156,10 +157,8 @@ function leaseControls(
 
 function markLeaseReleased(
   tx: Queries,
-  workId: string,
-  attempt: number,
-  leaseId: string,
-  reason: string,
+  { workId, attempt, leaseId, reason }: LeaseRelease,
+  lease: StoredLease,
   nowMs: number,
 ): void {
   tx.run(
@@ -167,10 +166,20 @@ function markLeaseReleased(
   );
   if (reason === "tracker-rate-limited" || reason === "source-ineligible")
     returnPickupBudget(tx, workId, attempt, reason);
-  if (reason === "runner-budget-exhausted")
+  if (
+    reason === "runner-budget-exhausted" ||
+    reason === "runner-tool-unavailable"
+  )
     returnRunnerBudget(tx, workId, attempt, nowMs);
   if (reason === "source-ineligible" && !hasLaunchEffect(tx, workId, attempt))
     recordSourceIneligible(tx, workId, attempt, leaseId, nowMs);
+  if (
+    reason === "host-shutdown" &&
+    workId.startsWith("issue:") &&
+    lease.proposal === null &&
+    !writeUnderWay(tx, workId, attempt)
+  )
+    giveBackInterruptedTry(tx, workId, attempt, nowMs);
 }
 
 /** Renew a lease that an earlier process held, or say why it may not. A lapsed
@@ -307,7 +316,7 @@ function hasLaunchEffect(
   );
 }
 
-/** A host reporting an account refusal can return the try of its own pickup
+/** A host reporting an account or startup refusal can return the try of its own pickup
  * once. An unsettled launch still holds its targets until it is reconciled. */
 function returnRunnerBudget(
   tx: Queries,
@@ -430,7 +439,7 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
           const lease = storedLease(tx, request);
           if (lease?.host_id !== hostId) return refuse("not-found");
           if (lease.terminal === null)
-            markLeaseReleased(tx, workId, attempt, leaseId, reason, nowMs);
+            markLeaseReleased(tx, request, lease, nowMs);
           recordAttemptContact(tx, workId, attempt, nowMs);
           const value: LeaseReleaseReceipt = {
             leaseId,

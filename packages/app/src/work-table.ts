@@ -12,6 +12,7 @@ import {
 import type { RepoIcons } from "./repo.ts";
 import { roundsCell } from "./round-spark.ts";
 import { relayHref } from "./routes.ts";
+import { outsideWorkHref } from "./work-groups.ts";
 import { clock, elapsed, readableTime, waitingTime } from "./work-time.ts";
 
 function diffCell(row: ViewerRowUpdate): HTMLElement {
@@ -90,6 +91,7 @@ function report(
 }
 
 export interface RowContext {
+  readonly outside?: boolean;
   readonly now: number;
   readonly listed: boolean;
   readonly hosts: ReadonlyMap<string, string>;
@@ -99,10 +101,13 @@ export interface RowContext {
 
 export function tableRow(
   row: ViewerRowUpdate,
-  { now, listed, hosts, selected, repoIcons }: RowContext,
+  { now, listed, hosts, selected, repoIcons, outside }: RowContext,
 ): HTMLLIElement {
   const active = selected === row.workId;
-  const title = recordTitle(row, relayHref("work", row.workId));
+  const title = recordTitle(
+    row,
+    outside ? outsideWorkHref(row.workId) : relayHref("work", row.workId),
+  );
   if (active) title.setAttribute("aria-current", "true");
   const state = statusBadges(row, now, listed);
   if ((row.autoMergeUntilMs ?? 0) > now)

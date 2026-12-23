@@ -38,6 +38,10 @@ reconciliation, the cache policy, and the install test that runs each built
 artifact in an isolated directory outside the checkout.
 [outcome-check/](outcome-check/README.md) is an experimental, read-only
 study of one delivery goal's handoff to a later outcome check.
+[post-merge-outcomes/](post-merge-outcomes/README.md) is an experimental,
+read-only study of merged changes: how often a later change reverts or
+repairs one in a declared follow-up window, with candidate rates, bounds,
+coverage, a seeded audit sheet and local git history only.
 [procedures/](procedures/README.md) is an experimental library for replaying
 maintenance checks over past changes: it freezes the evidence of a change, runs
 a check in a sandbox and asks a model for a second opinion within a fixed

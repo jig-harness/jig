@@ -751,7 +751,9 @@ describe("condition 8 for trusted automation", () => {
           verified: true,
         },
       ],
-      files: [{ path: "pnpm-lock.yaml", previous: null, patch: null }],
+      files: [
+        { path: "pnpm-lock.yaml", previous: null, before: null, after: null },
+      ],
     }),
     ...over,
   });

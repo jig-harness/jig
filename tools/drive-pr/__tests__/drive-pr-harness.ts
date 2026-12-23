@@ -783,6 +783,7 @@ export function writeFixture(
     headRepository: { name: "example-repo" },
     nameWithOwner: "example-org/example-repo",
     url: "https://github.com/example-org/example-repo/pull/999",
+    ...(f.createdAt === undefined ? {} : { createdAt: f.createdAt }),
   });
   w("pr-view.json", prView(head, baseHead));
   if (f.dirtyOnFinalVerify) {

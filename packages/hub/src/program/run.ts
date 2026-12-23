@@ -6,7 +6,6 @@ import { createSystemClock } from "../adapters/system-clock.ts";
 import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
 import { createHubIdentity } from "../identity/index.ts";
 import type { IntakeDefect } from "../intake/index.ts";
-import type { LogInput } from "../core/log-record.ts";
 import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { hostFeed } from "../offers/feed.ts";
 import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
@@ -42,6 +41,12 @@ import { armShutdownDeadline, listenerDrainMs } from "./shutdown.ts";
 import { connectPriorities } from "./priorities-command.ts";
 import { createTakeOver } from "./take-over.ts";
 import { connectSources } from "./sources.ts";
+import {
+  familyOf,
+  faultFields,
+  SOURCE_LOG_EVENTS,
+  sourceDefect,
+} from "./source-log.ts";
 import { mergeRepositories } from "./sources-config.ts";
 import { feedReads } from "../viewer/feed-reads.ts";
 import { answerActions } from "../viewer/answer-actions.ts";
@@ -51,6 +56,7 @@ import { healthStallHandler } from "../viewer/health-stall.ts";
 import { healthTotalsHandler } from "../viewer/health-totals.ts";
 import { healthUseHandler } from "../viewer/health-use.ts";
 import { prioritiesStatusHandler } from "../viewer/priorities-status.ts";
+import { workDiffHandler } from "../viewer/work-diff.ts";
 import { workRoundsHandler } from "../viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
@@ -136,35 +142,6 @@ function termination(
       listenerDrainMs(shutdownMs, startedAtMs, clock.monotonicMs()),
     [Symbol.dispose]() {
       for (const signal of signals) process.off(signal, notify);
-    },
-  };
-}
-
-const FAMILY: Readonly<Record<string, string>> = {
-  repo: "repository",
-  tracker: "tracker",
-};
-
-/** The leading codes of a cause, never the prose behind them. */
-function faultFields(cause: string) {
-  const [fault = "", detail = ""] = cause.split(/[\s:]+/);
-  return { fault, ...(detail === "" ? {} : { detail }) };
-}
-
-/** The kind of a partition, which says nothing about the repository itself. */
-const familyOf = (partition: string) =>
-  FAMILY[partition.split(":")[0] ?? ""] ?? "work";
-
-/** What the log may keep of an intake fault: its step, the kind of partition
- * and the leading codes of its cause. */
-function sourceDefect({ stage, partition, cause }: IntakeDefect): LogInput {
-  return {
-    level: "error",
-    event: "hub.source",
-    fields: {
-      stage,
-      family: familyOf(partition),
-      ...faultFields(cause),
     },
   };
 }
@@ -258,6 +235,7 @@ async function serve(
     sourceHealth,
     followupThreads,
     repoIcons,
+    workDiff,
   } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
   const pushConfig = pushRuntimeConfig(
@@ -307,8 +285,10 @@ async function serve(
   };
   const inTurn = takeTurns();
   const priorities = connectPriorities(authority, clock, issueSource);
+  const pickupLabels = viewerPickupLabels(issueSource);
   const feed = feedReads({
     ...views,
+    pickupLabels,
     budgetHealth,
     sourceHealth: withWebhookRefusals(sourceHealth, repositories, webhooks),
     repoIcons,
@@ -316,7 +296,7 @@ async function serve(
   const viewReads = {
     ...workReadHandlers({
       ...views,
-      pickupLabels: viewerPickupLabels(issueSource),
+      pickupLabels,
     }),
     ...rolloutStatusHandler({ ...views, rollout }),
     ...healthTotalsHandler(views),
@@ -324,6 +304,7 @@ async function serve(
     ...deliveredUsageHandler(views),
     ...healthUseHandler(views),
     ...workRoundsHandler(views),
+    ...workDiffHandler({ ...views, workDiff }),
     ...prioritiesStatusHandler({ ...views, overview: priorities.overview }),
     ...optionalPushHandlers({
       ...views,
@@ -525,7 +506,12 @@ async function serve(
         }),
     }),
   );
-  await using _push = pushDelivery;
+  const delivery = pushDelivery;
+  // Push disposes before the listeners; give it half of their drain share so
+  // a slow send cannot spend the budget the listeners and stores still need.
+  await using _push = delivery && {
+    [Symbol.asyncDispose]: () => delivery.stop(Math.floor(stop.drainMs() / 2)),
+  };
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
@@ -602,14 +588,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           attempt: "finite",
           try: { codes: ["given-back", "spent"] },
         },
-        "hub.source": {
-          stage: {
-            codes: ["delivery", "drain", "read", "refresh", "repair", "scope"],
-          },
-          family: { labels: ["repository", "tracker", "work"] },
-          fault: "identifier",
-          detail: "identifier",
-        },
+        ...SOURCE_LOG_EVENTS,
         "hub.source-budget-exhausted": {
           source: "identifier",
           retryAtMs: "finite",

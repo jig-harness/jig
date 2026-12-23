@@ -699,12 +699,9 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       async (key, signal) => (await issueIdAndTeam(key, signal)).id,
     ),
 
-    async getIssue(key) {
-      const issue = await issueRead.issueOrNull(
-        transport,
-        issueQuery(estimates.fields),
-        key,
-      );
+    async getIssue(key, signal) {
+      const query = issueQuery(estimates.fields);
+      const issue = await issueRead.issueOrNull(transport, query, key, signal);
       if (issue === null) return null;
       const children = record(issue.children, `issue ${key}.children`);
       if (!complete(children)) {
@@ -716,6 +713,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
           { id: key },
           (d) => record(d.issue, `issue ${key}`).children,
           `children of ${key}`,
+          signal,
         );
         return parseIssue({
           ...issue,

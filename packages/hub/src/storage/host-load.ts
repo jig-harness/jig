@@ -38,6 +38,7 @@ export interface HostLoad {
   /** The offers to it that it may still claim, by stage. */
   readonly stageWaiting: Readonly<Record<HostStage, number>>;
   readonly runnerProviderRoutes?: StatusSample["runnerProviderRoutes"];
+  readonly testPostgresMajors?: StatusSample["testPostgresMajors"];
   /** The usable slots of a present host, or its legacy degraded sample. */
   readonly capacity:
     | Pick<
@@ -129,6 +130,7 @@ function loadOf(
       ]),
     ) as Record<HostStage, number>,
     runnerProviderRoutes: status?.payload.runnerProviderRoutes,
+    testPostgresMajors: status?.payload.testPostgresMajors,
     capacity: reportedCapacity(status, nowMs, askedAtMs),
   };
 }
@@ -191,7 +193,7 @@ export function hostLoadOperations(read: Queries, now: () => number) {
                   WHERE p='work' AND work_id=${workId}
                 UNION ALL SELECT a.host_id,0,a.attempt_no FROM effect AS e
                   JOIN attempt AS a ON a.p=e.p AND a.work_id=e.work_id
-                    AND a.attempt_no=e.attempt_no WHERE ${opensPull(workId)})
+                    AND a.attempt_no=e.attempt_no WHERE ${opensPull(read, workId)})
               ORDER BY own DESC,attempt_no DESC LIMIT 1`,
           )?.host_id,
       ),

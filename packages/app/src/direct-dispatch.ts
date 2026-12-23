@@ -30,6 +30,45 @@ export type Place = {
   linear?: true;
 };
 
+/** Dispatch uses the current feed row or a fresh scoped read for an item
+ * that the active roster leaves outside. */
+export async function dispatchEvidence(
+  viewer: LiveViewer,
+  workId: string,
+  signal: AbortSignal,
+) {
+  const view = viewer.state.view;
+  const row = view?.rows.get(workId);
+  if (row || !view?.activeWork) return row;
+  const fresh = await viewer.show(workId, signal);
+  return (
+    viewer.state.view?.rows.get(workId) ??
+    (viewer.state.view?.activeWork ? fresh.row : undefined)
+  );
+}
+
+export function dispatchPlaceFor(
+  now: ViewerRowUpdate | undefined,
+  pinned: ViewerRowUpdate,
+  state: LiveState,
+  refuse: (reason: string) => never,
+): Place {
+  if (
+    !now?.issueRef ||
+    !pinned.issueRef ||
+    now.repoId !== pinned.repoId ||
+    !sameIssue(now.issueRef, pinned.issueRef) ||
+    now.evidenceRevision !== pinned.evidenceRevision
+  )
+    return refuse("The issue changed. Review it before dispatching.");
+  const fault = dispatchFault(now, state);
+  if (fault) refuse(fault);
+  return (
+    dispatchPlace(now, state.authority?.githubPickupLabel) ??
+    refuse("Dispatch from the browser supports GitHub and bound Linear issues.")
+  );
+}
+
 export function isPlace(value: unknown): value is Place {
   if (typeof value !== "object" || value === null) return false;
   const read = value as Record<string, unknown>;
@@ -95,7 +134,7 @@ export function issuePlace(ref: IssueDependencyRef): Place | undefined {
 
 /** Labels move without a new evidence revision, so what is sent must come from
  * the row the Hub has just shown. */
-export function dispatchPlace(
+function dispatchPlace(
   row: ViewerRowUpdate,
   label?: string,
 ): Place | undefined {
@@ -122,10 +161,7 @@ export function dispatchPlace(
   };
 }
 
-export function sameIssue(
-  a: IssueDependencyRef,
-  b: IssueDependencyRef,
-): boolean {
+function sameIssue(a: IssueDependencyRef, b: IssueDependencyRef): boolean {
   return (
     a.trackerInstanceId === b.trackerInstanceId &&
     a.namespace === b.namespace &&
@@ -157,6 +193,9 @@ function hostedWaiting(row: ViewerRowUpdate): boolean {
   );
 }
 
+const dispatchHeld =
+  "A stop or hold is active on this issue. In Work, use Release a hold or stop, or release a related or wider control at its source (or ask whoever runs the hub). If a label holds the issue, remove it in the tracker, or ask the repository administrator to fix an invalid hold-label policy. Only a person can release a stop. Then choose Dispatch again.";
+
 export function activeWork(row: ViewerRowUpdate): string | undefined {
   if (
     row.state === "stopped" ||
@@ -164,7 +203,7 @@ export function activeWork(row: ViewerRowUpdate): string | undefined {
     row.driveState === "held" ||
     row.blockerKinds?.some((kind) => kind === "stopped" || kind === "hold")
   )
-    return "A stop or hold is active on this issue.";
+    return dispatchHeld;
   if (
     row.prNumber !== undefined ||
     row.driveState !== undefined ||
@@ -190,7 +229,7 @@ function hostedDispatchFault(
     return "Jig is recovering and not starting new work yet. Try again in a few minutes.";
   if (!row.issueLabels) return "Issue labels are unknown.";
   if (row.issueLabels.includes("jig:hold"))
-    return "A stop or hold is active on this issue.";
+    return "This issue has the jig:hold label. Remove it in the tracker, then choose Dispatch.";
   return undefined;
 }
 
@@ -222,7 +261,7 @@ export function dispatchFault(
 }
 
 const HUB_DISPATCH_REASONS: Readonly<Record<string, string>> = {
-  "work-stopped": "A stop or hold is active on this issue.",
+  "work-stopped": dispatchHeld,
   "effect-forbidden": "An open dependency blocks this issue.",
   "outside-scope": "Your Jig access does not allow dispatch.",
   "quarantine-active":

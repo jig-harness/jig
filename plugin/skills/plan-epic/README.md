@@ -88,27 +88,34 @@ in the order the relations and the block allow. The stage is described in
   unexamined. Its rule priority, and any edge a session gives it, wait for the
   approval. While they wait, `apply` still writes the rest and a section that
   leaves them out, holding every child they touch; the approved run lifts the
-  hold. `propose` and `apply` name each placed child, so a person can give it an
-  edge.
+  hold. `propose` and `apply` name each [placed child](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#placed-child), so a person can give it an
+  edge. The field is described in
+  [references/plan-schema.md](references/plan-schema.md#children-added-after-planning-placed).
 - **A child the plan leaves out** is reported by `lint` as `not-in-plan`: the
   dispatcher holds it until the epic is planned again.
 - **Work the epic's scope does not need** ([ADR-0031](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
   `lint` and `propose` list a not-started child that carries a mechanical sign
-  (its priority is below what the rule gives the epic's children, or it waits on
-  an unfinished issue outside the epic) as a scope candidate. Whether the epic's
-  goal is met without it is the session's judgment. A move to a follow-up epic
+  (its live priority is set and both its live and rule-derived priorities are
+  below the rule's baseline for the epic's children, or it waits on
+  an unfinished issue outside the epic) as a [scope candidate](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#scope-candidate). Whether the epic's
+  goal is met without it is the session's judgment. A move to a [follow-up epic](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#follow-up-epic)
   (or the backlog) is always an approval row, never applied on a rule alone, and
   `apply` writes it only for a child that has still not started: it records the
   move on the epic, links the follow-up epic and the child with `related`, and
   reparents last, so a rerun finishes it without filing a second epic. A new
   follow-up epic is filed unassigned and without a priority: a person sets its
-  priority and decides when it starts.
+  priority and decides when it starts. The field is described in
+  [references/plan-schema.md](references/plan-schema.md#moving-work-out-moves).
 
 A dispatched pass has nobody to approve: it applies the mechanical rows and parks
 the rest as one decision that names the digest (`decision` writes it). The answer
 "approve as shown" runs `apply` with that digest, which writes nothing if the epic
 moved since; after two such mismatches the pass asks a person to run the planner
 instead.
+
+When an epic was filed with its sub-issues and has no rendered plan yet, the
+handoff is described in
+[references/filing-handoff.md](references/filing-handoff.md).
 
 ## Configuration
 

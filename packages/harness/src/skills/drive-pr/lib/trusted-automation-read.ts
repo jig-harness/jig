@@ -1,7 +1,15 @@
 /**
  * The forge read behind trusted automation (`trusted-automation.ts`): a
- * listed bot's pull request's commits and files, pinned to its head and base.
+ * listed bot's pull request's commits and files, and, where the bot's entry
+ * sets `update_types`, each changed manifest's base and head documents at the
+ * verified base and head commits, pinned to those commits. Every request,
+ * including the cold-path manifest blob reads, goes through `ghApiJson` under
+ * one shared read deadline (ADR-0021); the blobs are bounded in number and
+ * size, fail closed when they cannot be read or parsed, and are kept with the
+ * read in `AutomationCache` so subsequent ticks reuse them while the head and
+ * base commit are unchanged.
  */
+import { isUtf8 } from "node:buffer";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import {
   failed,
@@ -17,12 +25,18 @@ import {
 } from "./merge-ready.ts";
 import {
   type AutomationFacts,
+  type AutomationFile,
   LISTING_PAGE,
+  type TrustedAuthor,
   checkCommitPage,
   checkFilePage,
   parseListings,
   trustedEntryFor,
 } from "../../../shared/drive/trusted-automation.ts";
+import {
+  MANIFEST,
+  parseManifestDocument,
+} from "../../../shared/drive/trusted-manifest.ts";
 
 type BoundedGet = (
   path: string,
@@ -173,12 +187,130 @@ function checkSnapshotCounts(
   return ok(undefined);
 }
 
+/** The most manifest blobs one read fetches: the base and head document of each changed manifest. */
+export const MAX_MANIFEST_BLOBS = 40;
+
+/** The largest manifest blob read, in bytes. */
+export const MAX_MANIFEST_BYTES = 1024 * 1024;
+
+/** A repository-relative path, each part encoded for a URL path. */
+const pathPart = (path: string) =>
+  path.split("/").map(encodeURIComponent).join("/");
+
+/** Whether a changed file is a manifest whose base and head documents the policy compares. */
+function isManifest(file: AutomationFile): boolean {
+  return (file.path.split("/").at(-1) ?? "") === MANIFEST;
+}
+
+/** One manifest blob's text, decoded from the forge's base64 answer within the size bound and parsed strictly. */
+async function readManifestBlob(
+  get: BoundedGet,
+  repo: string,
+  path: string,
+  ref: string,
+  label: string,
+): Promise<Outcome<string, "unreadable">> {
+  const read = await get(
+    `repos/${repo}/contents/${pathPart(path)}?ref=${ref}`,
+    label,
+  );
+  if (!read.ok) return read;
+  const file = read.value;
+  if (
+    !isRecord(file) ||
+    file.type !== "file" ||
+    file.encoding !== "base64" ||
+    typeof file.content !== "string"
+  )
+    return failed("unreadable", `the ${label} answer carries no file content`);
+  const size = file.size;
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0)
+    return failed("unreadable", `the ${label} answer carries no usable size`);
+  if (size > MAX_MANIFEST_BYTES)
+    return failed(
+      "unreadable",
+      `the ${label} blob is ${size} bytes, over the ${MAX_MANIFEST_BYTES}-byte bound`,
+    );
+  const compact = file.content.replace(/\s/g, "");
+  // Base64 writes four characters for every three bytes, so an answer whose
+  // text passes that bound holds more bytes than the size bound allows.
+  if (compact.length > Math.ceil(MAX_MANIFEST_BYTES / 3) * 4)
+    return failed(
+      "unreadable",
+      `the ${label} content is over the ${MAX_MANIFEST_BYTES}-byte bound`,
+    );
+  if (compact.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(compact))
+    return failed("unreadable", `the ${label} answer is not base64`);
+  const bytes = Buffer.from(compact, "base64");
+  if (bytes.length > MAX_MANIFEST_BYTES)
+    return failed(
+      "unreadable",
+      `the ${label} blob is ${bytes.length} bytes, over the ${MAX_MANIFEST_BYTES}-byte bound`,
+    );
+  if (bytes.length !== size)
+    return failed(
+      "unreadable",
+      `the ${label} blob is ${bytes.length} bytes, not the ${size} it reports`,
+    );
+  // Decoding replaces malformed bytes, so two different documents could read alike.
+  if (!isUtf8(bytes))
+    return failed("unreadable", `the ${label} blob is not UTF-8 text`);
+  const text = bytes.toString("utf8");
+  const parsed = parseManifestDocument(text);
+  if (!parsed.ok)
+    return failed("unreadable", `the ${label} blob ${parsed.failure.reason}`);
+  return ok(text);
+}
+
+/** Read the base and head documents of every changed manifest, within the blob count bound. */
+async function withManifestBlobs(
+  files: readonly AutomationFile[],
+  get: BoundedGet,
+  repo: string,
+  head: string,
+  baseOid: string,
+): Promise<Outcome<AutomationFile[], "unreadable">> {
+  const manifests = files.filter(isManifest);
+  if (manifests.length * 2 > MAX_MANIFEST_BLOBS)
+    return failed(
+      "unreadable",
+      `the pull request changes ${manifests.length} manifests, over the ${MAX_MANIFEST_BLOBS / 2}-manifest bound`,
+    );
+  const out: AutomationFile[] = [];
+  for (const file of files) {
+    if (!isManifest(file)) {
+      out.push(file);
+      continue;
+    }
+    const before = await readManifestBlob(
+      get,
+      repo,
+      file.previous ?? file.path,
+      baseOid,
+      `${file.path} at the base`,
+    );
+    if (!before.ok) return before;
+    const after = await readManifestBlob(
+      get,
+      repo,
+      file.path,
+      head,
+      `${file.path} at the head`,
+    );
+    if (!after.ok) return after;
+    out.push({ ...file, before: before.value, after: after.value });
+  }
+  return ok(out);
+}
+
 /**
  * A pull request's commits and files at `head`, from the forge's listings of
  * the pull request itself, so they describe the pull request's own diff and
  * commits and not a comparison the forge may compute from another merge
  * base. The commit listing ends at the head, which pins what it read; a
- * listing that fills its page does not read whole. With `slug` `null` the
+ * listing that fills its page does not read whole. With `manifests`, each
+ * changed manifest's base and head documents are read at the verified base
+ * and head commits through the same deadline. With `slug` `null` the
  * repository is the one the forge client's own view of the working directory
  * names.
  */
@@ -187,6 +319,7 @@ async function readAutomationFacts(
   number: number,
   head: string,
   baseOid: string,
+  manifests: boolean,
   timeoutSec: number,
   ended: () => boolean = () => false,
 ): Promise<Outcome<AutomationFacts, "unreadable">> {
@@ -226,7 +359,16 @@ async function readAutomationFacts(
     commits.value.count,
   );
   if (!matched.ok) return matched;
-  return parseListings(commits.value.value, files.value.value, head);
+  const listings = parseListings(commits.value.value, files.value.value, head);
+  if (!listings.ok || !manifests) return listings;
+  const blobs = await withManifestBlobs(
+    listings.value.files,
+    get,
+    repo,
+    head,
+    baseOid,
+  );
+  return blobs.ok ? ok({ ...listings.value, files: blobs.value }) : blobs;
 }
 
 /** The key prefix of a kept read; the repository's slug and the pull request's number follow. */
@@ -238,16 +380,24 @@ export interface AutomationCache {
   set(key: string, value: unknown): void;
 }
 
-/** A kept read: the head and the base commit it was read at, and what it read. */
+/** A kept read: the head and the base commit it was read at, whether it holds the manifests' documents, and what it read. */
 interface Kept {
   head: string;
   baseOid: string;
+  manifests: boolean;
   facts: AutomationFacts;
 }
 
-function keptOf(value: unknown, head: string, baseOid: string): Kept | null {
+/** The kept read for this head and base commit; `null` where `manifests` are needed and it holds none. */
+function keptOf(
+  value: unknown,
+  head: string,
+  baseOid: string,
+  manifests: boolean,
+): Kept | null {
   if (!isRecord(value) || value.head !== head || value.baseOid !== baseOid)
     return null;
+  if (manifests && value.manifests !== true) return null;
   const facts = value.facts;
   if (
     !isRecord(facts) ||
@@ -260,30 +410,35 @@ function keptOf(value: unknown, head: string, baseOid: string): Kept | null {
 }
 
 /**
- * Whether the Ready predicate needs a pull request's commits and files: its
+ * The listed entry whose rules need a pull request's commits and files, or
+ * `null` where the Ready predicate needs none of them. It needs them when its
  * author is a bot the list names, and its head is known to be in the
  * repository (a fork, or a head not known to be in the repository, already
  * fails the rule), and condition 8 does not already hold through verified
  * repository write access or a qualifying approval.
  */
-function needsAutomation(facts: ForgeFacts, rules: ReadyRules): boolean {
+function entryNeedingRead(
+  facts: ForgeFacts,
+  rules: ReadyRules,
+): TrustedAuthor | null {
   const list = rules.trustedAutomation;
-  return (
-    // With no reviewer app a person's approval is the review witness, so the
-    // exception cannot change the lane and the reads are not made.
-    rules.reviewerApp !== null &&
+  // With no reviewer app a person's approval is the review witness, so the
+  // exception cannot change the lane and the reads are not made.
+  return rules.reviewerApp !== null &&
     list?.ok === true &&
-    trustedEntryFor(facts.author, list.value) !== null &&
     facts.crossRepository === false &&
     !authorSatisfied(facts)
-  );
+    ? trustedEntryFor(facts.author, list.value)
+    : null;
 }
 
 /**
  * The commits and files the Ready predicate needs for a pull request by a
  * listed bot, read at its head; `undefined` when it needs none
- * (`needsAutomation`). A head's commits and files never change, so a read
- * kept in `cache` for the same head and base commit is reused.
+ * (`entryNeedingRead`). The manifests' documents are read only where the
+ * bot's entry sets `update_types`, the one rule that compares them. A head's
+ * commits and files never change, so a read kept in `cache` for the same head
+ * and base commit is reused, unless it lacks documents the entry now needs.
  */
 export async function automationFor(
   slug: string | null,
@@ -293,7 +448,9 @@ export async function automationFor(
   cache?: AutomationCache,
   ended?: () => boolean,
 ): Promise<Outcome<AutomationFacts, "unreadable"> | undefined> {
-  if (!needsAutomation(facts, rules)) return undefined;
+  const entry = entryNeedingRead(facts, rules);
+  if (entry === null) return undefined;
+  const manifests = entry.updateTypes !== null;
   const baseOid = facts.baseOid ?? "";
   if (!/^[0-9a-f]{40}$/.test(baseOid))
     return failed("unreadable", "its base commit was not read");
@@ -302,13 +459,14 @@ export async function automationFor(
   const kept =
     cache === undefined
       ? null
-      : keptOf(cache.get<unknown>(key), facts.head, baseOid);
+      : keptOf(cache.get<unknown>(key), facts.head, baseOid, manifests);
   if (kept !== null) return ok(kept.facts);
   const read = await readAutomationFacts(
     slug,
     facts.number,
     facts.head,
     baseOid,
+    manifests,
     timeoutSec,
     ended,
   );
@@ -317,6 +475,7 @@ export async function automationFor(
     cache.set(key, {
       head: facts.head,
       baseOid,
+      manifests,
       facts: read.value,
     } satisfies Kept);
   return read;

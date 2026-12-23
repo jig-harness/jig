@@ -3,6 +3,7 @@
 ## Contents
 
 - [Change note](#change-note)
+- [Repair origin](#repair-origin)
 - [Pre-PR code review gate](#pre-pr-code-review-gate)
 - [Pre-push hook failure protocol](#pre-push-hook-failure-protocol)
 - [Out-of-tree follow-ups and epic carve-outs](#out-of-tree-follow-ups-and-epic-carve-outs)
@@ -37,6 +38,23 @@ changelog or the version is converted first
 (`bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill changelog convert --base <remote>/<base>`,
 the same base as the check, so a stacked branch moves only its own edits), and
 the result reviewed.
+
+## Repair origin
+
+When the issue's work type is `bug`, a repair change states which change
+introduced the defect it repairs. The statement is one `Repair-Origin`
+commit trailer, read from history alone without a call to the forge:
+
+- `Repair-Origin: #123 (bisect)` or `Repair-Origin: <40-hex-commit> (blamed lines)` — a change: the pull request or commit that introduced the defect, and how it was established (a bisect, a base probe, the blamed lines);
+- `Repair-Origin: none` — the defect is not a regression (present since the code was first written, or caused outside the repository);
+- `Repair-Origin: unknown` — the origin was looked for and not established.
+
+One change carries exactly one statement. `unknown` is always acceptable,
+so the statement costs nothing to satisfy honestly; never guess an origin.
+The pull request opening plan reports a bug-type pull request whose commits
+carry no statement, names the three values, and refuses nothing. Add the
+trailer to the repair's commit message before the push, and repeat the
+warning in the status message when the plan reports it.
 
 ## Pre-PR code review gate
 

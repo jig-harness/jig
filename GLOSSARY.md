@@ -182,9 +182,11 @@ make, use the entry's term instead.
   item before the items it is blocked by are finished. A claim refuses an
   item with an open blocker; in an interactive session the person may claim
   it anyway with a reason (`do-item tracker claim --override-blockers`), which
-  clears that refusal alone. The claim states what starting early risks,
-  then records who decided, why and which blockers were open, on the item
-  and in its pull request. An agent never decides one on its own
+  clears refusals for open blockers. The claim states what starting early
+  risks. The tracker record names the identity used to claim the item,
+  the person's reason and the open blocker keys. The pull request gives
+  the reason and any blocker keys as merge advice. The decision belongs
+  to the person
   ([do-item](plugin/skills/do-item/README.md#starting-ahead-of-open-blockers)).
 - **Tracker namespace** — the stable name of the tracker collection whose
   served assignments a repository reads: `linear:<team>` for Linear, or
@@ -1007,6 +1009,27 @@ make, use the entry's term instead.
   touching the same file is only overlap. A revert someone states, and a person
   correcting their own change, are kept apart from an undo between different
   owners.
+- <a id="post-merge-repair"></a>**Post-merge repair** — a later merged change
+  that reverts or repairs an earlier merged change within a declared follow-up
+  window, reported as a stated revert, a stated repair or a candidate repair.
+  A planned follow-up and a mechanical change are never repairs. A candidate
+  is a lead to check, not a verdict
+  ([M11](modules/M11-process-observability/README.md#what-happens-after-the-merge)).
+- <a id="stated-revert"></a>**Stated revert** — a later change whose message
+  says it reverts an earlier change. It is kept apart from a candidate repair
+  and from a stated repair.
+- <a id="stated-repair"></a>**Stated repair** — a later change that names an
+  earlier change as the origin of the defect it repairs. It is kept apart
+  from a candidate repair.
+- <a id="candidate-repair"></a>**Candidate repair** — a later change of a
+  declared repair type that modifies or deletes an earlier change's lines
+  above declared thresholds for how many lines, what share of the later
+  change and how soon. It is a lead, not a verdict, and its rate is reported
+  unadjudicated; a seeded audit sheet hides each row's group so a person can
+  grade a sample and the report can state precision.
+- <a id="planned-follow-up"></a>**Planned follow-up** — a later change that
+  settles a review finding an earlier change deferred. It is expected work
+  and never counts as a repair.
 - <a id="delivery-unit"></a>**Delivery Unit (DU)** — a proposed estimate of
   the engineering work represented by a delivery. Compare scores under
   the same policy revision and a comparable *workload mix*. Measure time,
@@ -1298,24 +1321,25 @@ make, use the entry's term instead.
   unparented and moved to the standing destination for its kind. New review
   deferrals go straight to the backlog with related links; they never become
   children merely because their origin belongs to the epic.
-- **Follow-up epic** — an *epic* that holds work found while another epic
+- <a id="follow-up-epic"></a>**Follow-up epic** — an *epic* that holds work found while another epic
   was under way, which that epic's designed scope does not need. It is
   linked to the original epic by a `related` relation, never as its child,
   may have another type (quality work beside a feature, for example), and
   starts only when a person assigns it or opts the host in, since ranking
   grants no authority to start
   ([ADR-0031](docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
-- **Placed child** — an open child of an *epic* that was added after the
+- <a id="placed-child"></a>**Placed child** — an open child of an *epic* that was added after the
   epic's *execution plan* was last rendered. `/jig:plan-epic` places it in a
   lane of its own with no edge, since plans default to parallel, and holds it
   as a *human gate* until a planning session has read it against its open
   siblings, so an open step with no blocking edge never becomes eligible
   unexamined.
-- **Scope candidate** — a not-started child of an *epic* that carries a
-  mechanical sign its designed scope may not need it: its priority is below
-  what the epic's priority rule gives the epic's children, or it waits on an
-  unfinished issue outside the epic. A sign is evidence for a person to weigh;
-  a move to a *follow-up epic* is always an approval row
+- <a id="scope-candidate"></a>**Scope candidate** — a not-started child of an *epic* that carries a
+  mechanical sign its designed scope may not need it: its live priority is set
+  and both its live and rule-derived priorities are below the baseline the
+  epic's priority rule gives its children, or it waits on an unfinished issue
+  outside the epic. A sign is evidence for a person to weigh; a move to a
+  *follow-up epic* is always an approval row
   ([ADR-0031](docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
 - **Person-checks list** — one standing open issue that holds the checks only
   a person can perform after an epic's designed scope is delivered. At
@@ -1651,6 +1675,20 @@ make, use the entry's term instead.
   failure), and a failed fetch is never read as a pass
   ([M14](modules/M14-testing-strategy/README.md); `fix-ci` ships it as
   `probe-base.ts`).
+
+<a id="repair-origin"></a>
+
+- **Repair origin** — the change that introduced a defect a repair change
+  fixes, stated in the repair's commit message as one `Repair-Origin`
+  trailer: a change (`#<PR>` or a commit id, with how it was established),
+  `none` when the defect is not a regression, or `unknown` when the origin
+  was looked for and not established. One change carries one statement,
+  read from history alone; `unknown` is always acceptable, and a guessed
+  origin is worse than `unknown`. The statement lets the cost of a merged
+  change be counted and traced to the check that let the defect through
+  ([M8](modules/M8-learning-loop/README.md#a-cause-that-returns),
+  [M11](modules/M11-process-observability/README.md#rework-across-runs-a-worked-example)).
+
 - **Evidence record** — the kept proof that a check ran: the command, the
   working tree it ran against (every tracked file, with its staged and
   unstaged changes, and every untracked file Git does not ignore), its exit
@@ -2041,6 +2079,18 @@ make, use the entry's term instead.
   as is, narrow the change or keep driving; a round with a `high` or
   `blocker` finding never counts toward the same-file streak
   ([drive-pr](plugin/skills/drive-pr/README.md#the-structural-churn-park)).
+- **Change growth and the growth advisory** — how much a *PR drive loop*'s
+  change at a round's head has grown since the head at which the pull
+  request became ready for review, by the *size budget*'s counting rule,
+  with test lines reported apart. The gate report's **growth advisory**
+  (`growthEscalationDue`) raises, changing no state and no exit code, when
+  grown non-test lines cross the declared ratio and floor after the
+  declared rounds. The *size budget* is rechecked each round; a head that
+  crossed it after opening is brought back under, or parked under the
+  `scope` *decision class* with the structural-churn park's framed choice.
+  The **growth replay** measures the distribution of growth over merged
+  pull requests, with cohort metadata, denominators and coverage
+  ([drive-pr](plugin/skills/drive-pr/README.md#change-growth-and-the-size-budget-recheck)).
 - **Session-framed decision, dispatcher-framed decision** — the *framed
   decision* a need on the dispatcher's line carries when it is not a
   *park*. A **session-framed decision** is the one a dispatched follow-up's

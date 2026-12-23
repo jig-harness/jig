@@ -1,4 +1,5 @@
 // Scope: validate the base branch, tip and hold-label policy returned by GitHub.
+import { isTestPostgres, type TestPostgres } from "@jig/protocol/contract";
 import {
   DEFAULT_HOLD_LABELS,
   parseHoldLabels,
@@ -112,6 +113,20 @@ function locatePolicyDocument(
   return { ok: true, doc: Bun.YAML.parse(blob.text) };
 }
 
+/** Undefined is no service. Null is a declaration that cannot be honored. */
+function testPostgresFrom(doc: unknown): TestPostgres | undefined | null {
+  const setting = object(object(doc)?.dispatch)?.test_postgres;
+  if (setting === undefined) return undefined;
+  const config = object(setting);
+  if (
+    !config ||
+    Object.keys(config).some((key) => key !== "major" && key !== "url_env")
+  )
+    return null;
+  const requested = { major: config.major, urlEnv: config.url_env };
+  return isTestPostgres(requested) ? requested : null;
+}
+
 export function baseAt(
   found: Json,
   configured: string | undefined,
@@ -189,6 +204,19 @@ function validateBaseAnswer(
   if (!holdLabels)
     return { ok: false, invalidPolicy: true, failure: INVALID_POLICY };
   const policyDoc = locatePolicyDocument(found);
+  const testPostgres = testPostgresFrom(
+    policyDoc.ok ? policyDoc.doc : undefined,
+  );
+  if (testPostgres === null)
+    return {
+      ok: false,
+      invalidPolicy: false,
+      failure: unread(
+        "invalid-reply",
+        null,
+        "dispatch.test_postgres must give a PostgreSQL major and distinct database URL variable names in url_env.",
+      ),
+    };
   const githubParking = policyDoc.ok
     ? githubParkingFrom(policyDoc.doc)
     : undefined;
@@ -200,6 +228,7 @@ function validateBaseAnswer(
     base: {
       ...base.value,
       allowedProviders: providerPolicy.providers,
+      ...(testPostgres ? { testPostgres } : {}),
       ...(githubParking ? { githubParking } : {}),
       ...(githubCloseLabels ? { githubCloseLabels } : {}),
     },

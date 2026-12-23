@@ -1,6 +1,7 @@
 // Scope: a binding assembled from the contract declarations at run time. A
 // clean checkout's test run holds no generated modules, so tests read this
-// instead of a generated audience binding.
+// instead of a generated audience binding, checking each message with the
+// compiled validator of its definition.
 import type {
   AudienceBinding,
   CallMap,
@@ -8,13 +9,14 @@ import type {
 } from "../../src/contract/binding-runtime.ts";
 import type { PlannedBinding } from "./bindings.ts";
 
-/** A planned binding with checks that accept any message of its route's kind. */
+/** A planned binding with each message checked by its definition's compiled check. */
 export function runtimeBinding<C extends CallMap = CallMap>(
   binding: PlannedBinding,
+  checkOf: (schemaRef: string) => (value: unknown) => boolean,
 ): AudienceBinding<C> {
-  const message = (m: { kind: string }): MessageBinding => ({
+  const message = (m: { kind: string; schemaRef: string }): MessageBinding => ({
     kind: m.kind,
-    check: () => true,
+    check: checkOf(m.schemaRef),
   });
   return {
     name: binding.declaration.name,

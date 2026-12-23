@@ -16,6 +16,7 @@ import {
 } from "../../../packages/harness/src/skills/drive-pr/lib/state/churn.ts";
 import { churnDecision } from "../../../packages/harness/src/skills/drive-pr/lib/state/churn-decision.ts";
 import { parseRoundInput } from "../../../packages/harness/src/skills/drive-pr/lib/state/churn-facts.ts";
+import { roundEvidence } from "../../../packages/harness/src/skills/drive-pr/lib/status/round-evidence.ts";
 import { churnRoundsSetting } from "../../../packages/harness/src/skills/drive-pr/lib/status/churn-brake.ts";
 import {
   foldRoundPaths,
@@ -392,6 +393,65 @@ describe("parseRoundInput", () => {
       const r = input({ paths: ["a.ts"], blobs });
       expect("problem" in r).toBe(true);
     }
+  });
+
+  it("requires round with judged and refuses judged alongside new facts", () => {
+    expect(
+      "problem" in
+        input({
+          paths: ["a.ts"],
+          judged: { severe: false, blobs: { "a.ts": blob(1) } },
+        }),
+    ).toBe(true);
+    expect(
+      "problem" in
+        input({
+          paths: ["a.ts"],
+          round: 1,
+          severe: false,
+          judged: { severe: false, blobs: { "a.ts": blob(1) } },
+        }),
+    ).toBe(true);
+    expect(
+      "problem" in
+        input({
+          paths: ["a.ts"],
+          round: 1,
+          blobs: { "a.ts": blob(1) },
+          judged: { severe: false },
+        }),
+    ).toBe(true);
+  });
+
+  it("validates every judged blob value as an object id", () => {
+    for (const judged of [
+      { severe: false, blobs: { "a.ts": 12 } },
+      { severe: false, blobs: { "a.ts": "not-a-blob" } },
+    ])
+      expect("problem" in input({ paths: ["a.ts"], round: 1, judged })).toBe(
+        true,
+      );
+  });
+
+  it("marks an unknown severity unmeasured rather than non-severe", () => {
+    expect(
+      roundEvidence([], [{ path: "a.ts", severity: "unknown" }]),
+    ).toMatchObject({
+      paths: ["a.ts"],
+      severe: null,
+    });
+    expect(
+      roundEvidence([], [{ path: "a.ts", severity: "medium" }]),
+    ).toMatchObject({
+      paths: ["a.ts"],
+      severe: false,
+    });
+    expect(
+      roundEvidence([], [{ path: "a.ts", severity: "high" }]),
+    ).toMatchObject({
+      paths: ["a.ts"],
+      severe: true,
+    });
   });
 });
 

@@ -110,6 +110,23 @@ describe("a scan that does not see the whole scope", () => {
     expect(gap(reads, PULLS, REPO_PARTITION)).toBe(undefined);
   });
 
+  test("reports the requested scope when a page omits its items", async () => {
+    using reads = await openReads();
+    reads.answer("JigPulls", () => pagelessPulls);
+    expect(await reads.scanner.scan(SCAN)).toEqual({
+      kind: "interrupted",
+      reason: "incomplete-read",
+    });
+    expect(reads.defects).toEqual([
+      {
+        stage: "read",
+        partition: REPO_PARTITION,
+        target: PULLS,
+        cause: "incomplete-read",
+      },
+    ]);
+  });
+
   test("because its boundary ran out deletes nothing", async () => {
     let nowMs = CLOCK_MS;
     using reads = await openReads({ nowMs: () => nowMs });

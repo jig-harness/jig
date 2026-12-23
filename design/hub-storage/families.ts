@@ -113,6 +113,15 @@ export const EVENT_FAMILIES = {
     writers: ["OP-SRC-03"],
     readers: ["OP-SRC-03", "OP-VIEW-02", "OP-VIEW-03"],
   },
+  "readiness-attempt": {
+    name: "readiness-attempt",
+    entity: "Pull, in its repository partition",
+    binding: "The pull",
+    body: "The watermark, when the current run of unsuccessful full readiness reads started and when the forge last received one",
+    bodyFields: ["watermark", "since", "asked"],
+    writers: ["OP-SRC-03"],
+    readers: ["OP-SRC-03", "OP-VIEW-02", "OP-VIEW-03"],
+  },
   "publisher-base-move": {
     name: "publisher-base-move",
     entity: "Repository",

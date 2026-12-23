@@ -3,9 +3,10 @@
 import { expect, test } from "bun:test";
 import { h, link } from "../dom.ts";
 import { Keyboard, LetterKeys, nextRow } from "../keyboard.ts";
-import type { LiveViewer } from "../live-viewer.ts";
+import type { LiveState, LiveViewer } from "../live-viewer.ts";
 import { SearchPalette } from "../palette.ts";
 import { until, useDocument } from "./dom.ts";
+import { ready, snapshot } from "./fixtures.ts";
 
 useDocument();
 
@@ -254,6 +255,49 @@ test("search restores a row replaced while the dialog is open", async () => {
   opener.replaceWith(updated);
   palette.root.close();
   await until(() => document.activeElement === updated);
+});
+
+test("an open search refreshes outside results while keeping the selected link", async () => {
+  let state = {
+    phase: "live",
+    current: true,
+    now: 0,
+    view: { activeWork: true },
+  } as LiveState;
+  let title = "Fabricated first result";
+  const viewer = {
+    get state() {
+      return state;
+    },
+    list: () =>
+      Promise.resolve({ items: [{ ...ready, title }], page: snapshot.page }),
+  } as unknown as LiveViewer;
+  const palette = new SearchPalette(
+    viewer,
+    h("button"),
+    () => [],
+    new LetterKeys(storage()),
+  );
+  document.body.append(palette.root);
+  try {
+    palette.open();
+    const input = palette.root.querySelector("input");
+    if (!input) throw new Error("Missing search input");
+    input.value = "fabricated";
+    input.dispatchEvent(new Event("input"));
+    await until(() => palette.root.textContent?.includes(title) === true);
+    const result = palette.root.querySelector("a");
+    if (!result) throw new Error("Missing search result");
+    result.focus();
+    title = "Fabricated revised result";
+    state = { ...state, now: 20_000 };
+    palette.update(state, false);
+    await until(
+      () => document.activeElement?.textContent?.includes(title) === true,
+    );
+  } finally {
+    palette.clear();
+  }
 });
 
 test("search stays open while Enter confirms IME text", () => {

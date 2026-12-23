@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { EpicView } from "../epic-view.ts";
+import { readKeptWork } from "../kept-work.ts";
 import { LiveViewer, type LiveState } from "../live-viewer.ts";
 import { WorkList } from "../work-list.ts";
 import { ViewerError, ViewerProtocol } from "../protocol.ts";
@@ -149,6 +150,35 @@ test("Work keeps the active keyset page across health updates and rereads unknow
   }
 });
 
+test("Work retries a list read interrupted by page suspension", async () => {
+  const fixture = setup();
+  const read = spyOn(fixture.viewer, "list").mockImplementationOnce(
+    (_query, signal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      }),
+  );
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  try {
+    const signal = read.mock.calls[0]?.[1];
+    expect(signal?.aborted).toBe(false);
+    work.suspend();
+    expect(signal?.aborted).toBe(true);
+    work.update(
+      { ...fixture.state, phase: "offline", current: false },
+      undefined,
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+    work.update(fixture.state, undefined);
+    expect(read).toHaveBeenCalledTimes(2);
+    await until(() => work.root.textContent?.includes(first.title));
+  } finally {
+    work.dispose();
+  }
+});
+
 test("Work shows recently done list results outside the committed roster", async () => {
   const done: ViewerRowUpdate = {
     workId: "w9",
@@ -180,6 +210,62 @@ test("Work shows recently done list results outside the committed roster", async
     if (!form) throw new Error("Query form unavailable");
     form.requestSubmit();
     await until(() => work.root.textContent?.includes("Completed issue"));
+  } finally {
+    work.dispose();
+  }
+});
+
+test("Everyone and epic pages refresh results beyond the active feed on a heartbeat", async () => {
+  const outside = {
+    ...second,
+    workId: "outside",
+    title: "Work outside the feed",
+  };
+  let rows = [outside];
+  const fixture = setup(() => ({ items: rows }));
+  window.localStorage.setItem("jig-work-scope", "everyone");
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  const epic = new EpicView(fixture.viewer, "epic");
+  try {
+    await until(() => work.root.textContent?.includes(outside.title));
+    await until(() => epic.root.textContent?.includes(outside.title));
+    const title = "Revised work outside the feed";
+    rows = [{ ...outside, title }];
+    const view = fixture.state.view;
+    if (!view) throw new Error("Missing test snapshot");
+    const state = {
+      ...fixture.state,
+      view: { ...view, activeWork: true as const },
+      now: NOW + 20_000,
+    };
+    work.update(state, undefined);
+    epic.updateEpic(state);
+    await until(() => work.root.textContent?.includes(title));
+    await until(() => epic.root.textContent?.includes(title));
+    expect(fixture.starts).toHaveLength(4);
+  } finally {
+    window.localStorage.removeItem("jig-work-scope");
+    work.dispose();
+    epic.dispose();
+  }
+});
+
+test("default Mine keeps listening to its active rows without querying on a heartbeat", async () => {
+  const fixture = setup();
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  try {
+    await until(() => work.root.textContent?.includes(first.title));
+    const view = fixture.state.view;
+    if (!view) throw new Error("Missing test snapshot");
+    work.update(
+      {
+        ...fixture.state,
+        view: { ...view, activeWork: true },
+        now: NOW + 20_000,
+      },
+      undefined,
+    );
+    expect(fixture.starts).toHaveLength(1);
   } finally {
     work.dispose();
   }
@@ -740,7 +826,7 @@ test("Work starts with active work and search can jump to another group", async 
         active: 0,
         pulls: 0,
         queue: 0,
-        outside: filter?.query ? 1 : 0,
+        outsideProgress: filter?.query ? 1 : 0,
       },
     };
   });
@@ -764,11 +850,11 @@ test("Work starts with active work and search can jump to another group", async 
       () =>
         [...list.root.querySelectorAll("button")].some(
           (item) =>
-            item.textContent === "1 more outside your work" && !item.hidden,
+            item.textContent === "In progress outside Jig (1)" && !item.hidden,
         ),
       1500,
     );
-    control(list.root, "1 more outside your work").click();
+    control(list.root, "In progress outside Jig (1)").click();
     await until(() => workTitles(list).includes(second.title));
     expect(calls.at(-1)).toEqual({
       query: "second",
@@ -776,12 +862,42 @@ test("Work starts with active work and search can jump to another group", async 
       workScope: "mine",
     });
     expect(new URLSearchParams(location.hash.split("?")[1]).get("work")).toBe(
-      "active",
+      "outside",
     );
     expect(window.localStorage.getItem("jig-work-group")).toBe("active");
   } finally {
     list.dispose();
   }
+});
+
+test("the device accepts kept groups only from a hub that reports outside progress", () => {
+  const page = {
+    ...scope,
+    items: [first],
+    page: snapshot.page,
+    groupCounts: { active: 1, pulls: 0, queue: 0 },
+  };
+  const grant = {
+    ...scope,
+    instanceId: hello.instanceId,
+    principalId: hello.principalId,
+  };
+  const entry = {
+    group: "active",
+    scope: "mine",
+    readAtMs: NOW,
+    page,
+  } as const;
+  expect(
+    readKeptWork({ identified: true, pages: [entry] }, grant, NOW),
+  ).toBeUndefined();
+  const updated = {
+    ...entry,
+    page: { ...page, groupCounts: { ...page.groupCounts, outsideProgress: 0 } },
+  };
+  expect(
+    readKeptWork({ identified: true, pages: [updated] }, grant, NOW)?.pages,
+  ).toEqual([updated]);
 });
 
 test("Work retries an older hub with the original list filter", async () => {

@@ -1,3 +1,4 @@
+import { ACTIVE_WORK_HEADER } from "@jig/protocol/contract";
 import { randomUUID } from "node:crypto";
 import {
   isEffectAdmittedReply,
@@ -78,6 +79,7 @@ export function viewerRowFields(
     workAttemptContact,
     reviewOpenComments,
     workIdentity,
+    workParentRef,
   }: Pick<
     HubRequest,
     | "workTiming"
@@ -85,6 +87,7 @@ export function viewerRowFields(
     | "workAttemptContact"
     | "reviewOpenComments"
     | "workIdentity"
+    | "workParentRef"
   >,
 ): HubReply {
   if (
@@ -92,7 +95,8 @@ export function viewerRowFields(
     workRunFacts &&
     workAttemptContact &&
     reviewOpenComments &&
-    workIdentity
+    workIdentity &&
+    workParentRef
   )
     return reply;
   const message = object(reply.message);
@@ -104,6 +108,7 @@ export function viewerRowFields(
     const row = object(value);
     if (!row) return value;
     const fields = { ...row };
+    if (!workParentRef) delete fields.parentIssueRef;
     if (!workIdentity) {
       delete fields.assigneeId;
       delete fields.assignees;
@@ -141,6 +146,14 @@ const hostCapacityRows = new Map([
   ["viewer.batch", "healthDelta"],
 ]);
 
+function healthEnvelope(reply: HubReply) {
+  const message = object(reply.message);
+  const payload = object(message?.payload);
+  if (!message || !payload || typeof message.kind !== "string")
+    return undefined;
+  return { message, payload, section: hostCapacityRows.get(message.kind) };
+}
+
 /** Older viewers use a closed schema for hosts in pages and Health. */
 export function hostCapacityFields(
   reply: HubReply,
@@ -150,10 +163,9 @@ export function hostCapacityFields(
   }: Pick<HubRequest, "hostCapacityReason" | "partialHostMetrics">,
 ): HubReply {
   if (hostCapacityReason && partialHostMetrics) return reply;
-  const message = object(reply.message);
-  const payload = object(message?.payload);
-  if (!message || !payload || typeof message.kind !== "string") return reply;
-  const section = hostCapacityRows.get(message.kind);
+  const envelope = healthEnvelope(reply);
+  if (!envelope) return reply;
+  const { message, payload, section } = envelope;
   const container = section ? object(payload[section]) : payload;
   const field = section ? "hosts" : "items";
   if ((!section && message.kind !== "host.capacity") || !container)
@@ -348,10 +360,9 @@ export function withoutHubQuestions(reply: HubReply): HubReply {
 /** Older viewers use a closed schema for `viewerHealthSummary`, so a field
  * added to it goes only to a viewer that asks for it. */
 function withoutHealthField(reply: HubReply, field: string): HubReply {
-  const message = object(reply.message);
-  const payload = object(message?.payload);
-  if (!message || !payload || typeof message.kind !== "string") return reply;
-  const section = hostCapacityRows.get(message.kind);
+  const envelope = healthEnvelope(reply);
+  if (!envelope) return reply;
+  const { message, payload, section } = envelope;
   const container = section ? object(payload[section]) : undefined;
   if (!section || !container || !(field in container)) return reply;
   const { [field]: _field, ...rest } = container;
@@ -416,6 +427,13 @@ export function frameReply(
     }),
     bytes,
   };
+  if (reply.activeWork) frame.headers.set(ACTIVE_WORK_HEADER, reply.activeWork);
+  if (replyKind(reply.message).kind === "viewer.hello") {
+    frame.headers.set(ACTIVE_WORK_HEADER, "1");
+    frame.headers.set("X-Jig-View-Position", "1");
+  }
+  if (reply.viewPosition)
+    frame.headers.set("X-Jig-View-Position", reply.viewPosition);
   if (reply.linearPickupLabel)
     frame.headers.set("X-Jig-Linear-Pickup-Label", reply.linearPickupLabel);
   if (reply.clearSession)

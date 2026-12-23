@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { runShell, timeoutSec } from "./bounded-shell.ts";
+import { expectSpawnExited } from "./test-helpers/expect-spawn-exit.ts";
+import { DRAIN_GRACE_MS } from "./tree-root.ts";
 
 const cwd = tmpdir();
 
@@ -119,3 +122,64 @@ test("the deadline comes from the environment and refuses nonsense", () => {
     "positive number",
   );
 });
+
+test.skipIf(process.platform === "win32")(
+  "a successful cleanup that outlasts the drain grace still returns complete output",
+  async () => {
+    const dir = mkdtempSync(join(cwd, "jig-slow-cleanup-"));
+    try {
+      const delayMs = DRAIN_GRACE_MS + 300;
+      writeFileSync(
+        join(dir, "taskkill"),
+        `#!/bin/sh
+exec "${process.execPath}" -e '
+  const args = process.argv.slice(2);
+  const pidIndex = args.indexOf("/PID");
+  const pid = Number(args[pidIndex + 1]);
+  await Bun.sleep(${delayMs});
+  process.kill(pid, "SIGKILL");
+' "$@"
+`,
+        { mode: 0o755 },
+      );
+      const boundedShellPath = join(import.meta.dir, "bounded-shell.ts");
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          "-e",
+          `
+          Object.defineProperty(process, "platform", { value: "win32" });
+          const { runShell } = await import(${JSON.stringify(boundedShellPath)});
+          const result = await runShell(
+            [process.execPath, "-e", "process.stdout.write('123\\\\n')"],
+            { cwd: ${JSON.stringify(dir)}, timeoutSec: 1 },
+          );
+          if (
+            result.exitCode !== 0 ||
+            result.stdout !== "123\\n" ||
+            result.incomplete !== false ||
+            result.timedOut !== false ||
+            result.cleanupError !== undefined
+          ) {
+            console.error(JSON.stringify(result));
+            process.exitCode = 1;
+          }
+        `,
+        ],
+        {
+          cwd: dir,
+          env: {
+            ...process.env,
+            PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      await expectSpawnExited(child, 0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  20_000,
+);

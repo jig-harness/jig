@@ -109,8 +109,31 @@ function judgedProblem(judged: unknown): string | null {
   if (!isRecord(judged)) return "judged must be an object";
   if (judged.severe !== undefined && typeof judged.severe !== "boolean")
     return "judged.severe must be true or false";
-  if (judged.blobs !== undefined && !isRecord(judged.blobs))
-    return "judged.blobs must map each path to an object id";
+  if (judged.blobs !== undefined) {
+    if (!isRecord(judged.blobs))
+      return "judged.blobs must map each path to an object id";
+    for (const [path, id] of Object.entries(judged.blobs)) {
+      if (!isObjectId(id))
+        return `judged.blobs gives ${JSON.stringify(path)} ${JSON.stringify(id)}, which is not a git object id`;
+    }
+  }
+  return null;
+}
+
+/** Why `withdraw` in `--stdin-json` is malformed, or `null`. */
+function withdrawProblem(value: Record<string, unknown>): string | null {
+  if (value.withdraw === undefined) return null;
+  if (typeof value.withdraw !== "boolean")
+    return "withdraw must be true or false";
+  if (value.withdraw && value.round === undefined)
+    return "withdraw requires round";
+  if (
+    value.withdraw &&
+    (value.judged !== undefined ||
+      value.severe !== undefined ||
+      value.blobs !== undefined)
+  )
+    return "withdraw cannot be combined with judged, severe or blobs";
   return null;
 }
 
@@ -166,6 +189,7 @@ function optionalRoundFields(
 ): {
   round?: number;
   judged?: RoundFacts;
+  withdraw?: boolean;
   evidence?: RoundObservation;
   roundEvidence?: RecordedRoundEvidence;
 } {
@@ -173,6 +197,7 @@ function optionalRoundFields(
     ...(value.judged === undefined
       ? {}
       : { judged: value.judged as RoundFacts }),
+    ...(value.withdraw === true ? { withdraw: true } : {}),
     ...(value.round === undefined ? {} : { round: value.round as number }),
     ...(value.evidence === undefined
       ? {}
@@ -194,6 +219,7 @@ export function parseRoundInput(text: string):
       facts: RoundFacts;
       round?: number;
       judged?: RoundFacts;
+      withdraw?: boolean;
       evidence?: RoundObservation;
       roundEvidence?: RecordedRoundEvidence;
     }
@@ -209,7 +235,15 @@ export function parseRoundInput(text: string):
   if (!isRecord(value)) return { problem: "not a JSON object" };
   const problem =
     inputProblem(value) ??
+    withdrawProblem(value) ??
     judgedProblem(value.judged) ??
+    (value.judged !== undefined && value.round === undefined
+      ? "judged requires round"
+      : null) ??
+    (value.judged !== undefined &&
+    (value.severe !== undefined || value.blobs !== undefined)
+      ? "judged cannot be combined with severe or blobs"
+      : null) ??
     observationProblem(value.evidence);
   if (problem !== null) return { problem };
   const roundEvidence = parseRecordedRoundEvidence(value.roundEvidence);

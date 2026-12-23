@@ -263,6 +263,31 @@ test("a Hub refusal (hold, open blocker, no grant, quarantine) shows its reason 
   }
 });
 
+test("dispatch rereads work that the active roster leaves outside", async () => {
+  const { fixture } = await openHosted();
+  const view = fixture.state.view;
+  if (!view) throw new Error("Missing test view");
+  fixture.set({ view: { ...view, activeWork: true, rows: new Map() } });
+  let calls = 0;
+  Object.defineProperty(fixture.viewer, "show", {
+    value: async () => {
+      calls += 1;
+      return { row: fixture.hub.row };
+    },
+  });
+  await expect(
+    fixture.writes.prepareDispatch(hostedRow, signal),
+  ).resolves.toMatchObject({ row: hostedRow });
+  expect(calls).toBe(2);
+  fixture.hub.row = {
+    ...hostedRow,
+    evidenceRevision: hostedRow.evidenceRevision + 1,
+  };
+  await expect(
+    fixture.writes.prepareDispatch(hostedRow, signal),
+  ).rejects.toThrow("The issue changed");
+});
+
 test("if the label write fails after Hub dispatch, Work says so, survives reload, and adds the label without re-dispatching", async () => {
   const { fixture, actions, calls, confirm, reload } = await openHosted();
   fixture.github.onWrite = () => new Response("", { status: 403 });
@@ -444,10 +469,44 @@ test("Dispatch button is hidden (never disabled) when the person lacks work.oper
     { ...hostedRow, state: "queued" as const },
     { ...hostedRow, state: "closed" as const },
     { ...hostedRow, prNumber: 9, state: "waiting" as const },
+    { ...hostedRow, prNumber: 9, state: "stopped" as const },
+    {
+      ...hostedRow,
+      state: "stopped" as const,
+      driveState: "driving" as const,
+    },
+    {
+      ...hostedRow,
+      state: "running" as const,
+      driveState: "held" as const,
+    },
   ]) {
     fixture.rows(row);
     actions.update(fixture.state, row);
     expect(find(actions.root, "Dispatch")).toBeUndefined();
+    const panel = actions.root.querySelector<HTMLElement>(".send-panel");
+    expect(panel?.hidden).toBe(true);
+    expect(panel?.textContent).toBe("");
+  }
+
+  // Held or stopped unstarted rows -> recovery guidance shown, no Dispatch button
+  for (const row of [
+    { ...hostedRow, state: "stopped" as const },
+    { ...hostedRow, driveState: "held" as const },
+    { ...hostedRow, driveState: "stopped" as const },
+    { ...hostedRow, blockerKinds: ["hold" as const] },
+  ]) {
+    fixture.rows(row);
+    actions.update(fixture.state, row);
+    expect(find(actions.root, "Dispatch")).toBeUndefined();
+    const panel = actions.root.querySelector<HTMLElement>(".send-panel");
+    expect(panel?.hidden).toBe(false);
+    const text = panel?.textContent ?? "";
+    expect(text).toContain("In Work, use Release a hold or stop");
+    expect(text).toContain("release a related or wider control at its source");
+    expect(text).toContain("invalid hold-label policy");
+    expect(text).toContain("Only a person can release a stop.");
+    expect(text).toContain("Then choose Dispatch again.");
   }
 
   // Open blocker -> reason shown, no Dispatch button
@@ -572,7 +631,10 @@ test.each(["confirmed", "unconfirmed"])(
 test.each([
   ["effect-forbidden", "still in Linear’s Triage"],
   ["exclusivity-held", "assigned to it in Linear"],
-  ["work-stopped", "A stop or hold is active"],
+  [
+    "work-stopped",
+    "In Work, use Release a hold or stop, or release a related or wider control at its source",
+  ],
   ["attempt-closed", "closed or already completed"],
 ])("a Linear dispatch refused with %s says why", async (code, reason) => {
   const { fixture, actions, confirm } = await openHosted({ row: linearRow });

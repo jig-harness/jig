@@ -179,6 +179,16 @@ test("reader and writer admission exclude each other", async () => {
   );
   expect(readdirSync(join(dir, "scratch"))).toEqual([]);
 });
+test("expired startup admission leaves the scratch writer free", async () => {
+  const dir = root();
+  await expect(
+    exclusiveGcLock("scratch", async () => undefined, dir, {
+      admissionDeadline: performance.now() - 1,
+    }),
+  ).rejects.toThrow("admission deadline elapsed");
+  expect(readdirSync(join(dir, "scratch"))).toEqual([]);
+  sharedGcLock("scratch", dir)();
+});
 test("a writer whose process exited blocks collectors, not creators", async () => {
   const dir = root();
   const child = Bun.spawnSync([process.execPath, "-e", "0"]);

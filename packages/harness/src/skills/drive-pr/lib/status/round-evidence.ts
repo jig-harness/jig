@@ -77,14 +77,16 @@ function severeGrounds(
  *
  * A finding with no path still counts toward `severe`: a `high` finding on
  * the pull request as a whole is real work all the same. An unknown
- * severity counts as not severe.
+ * severity cannot state that no finding was severe: `null` marks the round
+ * unmeasured, so the brake fails closed rather than counting it toward a
+ * streak as though it had read `severe: false`.
  */
 export function roundEvidence(
   threads: readonly UnresolvedThread[],
   summary: readonly SummaryFindingLike[],
 ): {
   paths: string[];
-  severe: boolean;
+  severe: boolean | null;
   grounds: SevereFindingGrounds[];
 } {
   const paths = [
@@ -103,9 +105,15 @@ export function roundEvidence(
     if (a < b) return -1;
     return a > b ? 1 : 0;
   });
-  const severe =
-    threads.some((t) => SEVERE.has(severityOfRecord(t as LabelledRecord))) ||
-    summary.some((f) => SEVERE.has(f.severity));
+  const severities = [
+    ...threads.map((t) => severityOfRecord(t as LabelledRecord)),
+    ...summary.map((f) => f.severity),
+  ];
+  const severe = severities.some((v) => SEVERE.has(v))
+    ? true
+    : severities.some((v) => v === "unknown")
+      ? null
+      : false;
   return { paths, severe, grounds: severeGrounds(threads, summary) };
 }
 

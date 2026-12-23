@@ -46,7 +46,7 @@ export function readKeptWork(
       !["mine", "everyone"].includes(entry.scope) ||
       !Number.isSafeInteger(entry.readAtMs) ||
       !eligibleWorkPage(entry, now) ||
-      !entry.page?.groupCounts ||
+      entry.page?.groupCounts?.outsideProgress === undefined ||
       entry.page.scopeDigest !== grant.scopeDigest ||
       entry.page.grantRevision !== grant.grantRevision
     )
@@ -63,5 +63,5 @@ export function readKeptWork(
       }),
     ).ok;
   });
-  return { identified: value.identified, pages };
+  return pages.length ? { identified: value.identified, pages } : undefined;
 }

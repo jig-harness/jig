@@ -90,9 +90,10 @@ async function waitForBuild(page: Page, expected: string): Promise<void> {
 
 function dashboardLoads(page: Page, origin: string): () => number {
   let loads = 0;
-  page.on("framenavigated", (frame) => {
-    if (frame === page.mainFrame() && new URL(frame.url()).origin === origin)
-      loads += 1;
+  // The Work choice updates the address fragment without loading a document.
+  page.on("domcontentloaded", () => {
+    const { origin: loadedOrigin, pathname } = new URL(page.url());
+    if (loadedOrigin === origin && pathname === "/") loads += 1;
   });
   return () => loads;
 }

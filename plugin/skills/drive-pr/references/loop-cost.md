@@ -4,6 +4,7 @@
 
 - [What the loop cost](#what-the-loop-cost)
   - [Defect escape — did anything we declined come back?](#defect-escape--did-anything-we-declined-come-back)
+  - [Change growth — is the change growing after review begins?](#change-growth--is-the-change-growing-after-review-begins)
   - [The whole program — is the delivery process bending the curves?](#the-whole-program--is-the-delivery-process-bending-the-curves)
   - [Ceremony versus progress — is the loop still producing product?](#ceremony-versus-progress--is-the-loop-still-producing-product)
 
@@ -168,6 +169,35 @@ severity silently
 It is a report and nothing acts on it: no gate consumes it, no round changes
 because of it, and `drive.ts` calls it best-effort — a converged drive still
 exits 0 with a note in place of the block if the read fails.
+
+### Change growth — is the change growing after review begins?
+
+A drive can grow a small change into a subsystem round by round, and no
+single round looks wrong. This replay measures how growth since the
+ready-for-review head is distributed over a window of merged pull requests,
+against the head at which each became ready for review, by the size budget's
+counting rule with test lines reported apart. It also relates growth to
+rounds spent (bot-reviewed heads) and to post-merge repair (a later merged
+revert in the window naming the pull request, with its coverage).
+
+**exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
+
+```bash
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr growth-replay [--days N] [--until YYYY-MM-DD] [--limit N] [--json]
+```
+
+The report prints the declared thresholds first (`drive.growth_rounds`,
+`drive.growth_ratio`, `drive.growth_floor_lines`), then the distribution
+by grown non-test lines with its measured denominator, the share of measured
+pull requests the signal would raise, its median and p90, the median rounds
+spent for raised and other pull requests, and the post-merge repair share
+with its denominator and coverage. Every share names its denominator, and an
+empty denominator is `n/a`, never `0%`.
+
+A park on growth alone is **future** until this result is read: this command
+reports and changes no drive state or brake. Whether growth becomes a third
+kind of the structural-churn brake is decided on the replay's result; until
+then the growth signal stays advisory and the brake keeps its two kinds.
 
 ### Defect escape — did anything we declined come back?
 

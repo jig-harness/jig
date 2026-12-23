@@ -153,7 +153,7 @@ export interface CoreTracker
       options?: FacetReadOptions,
     ): Promise<CorePoolIssue>;
   };
-  getIssue(key: string): Promise<CoreIssue | null>;
+  getIssue(key: string, signal?: AbortSignal): Promise<CoreIssue | null>;
   openIssues(query: PoolQuery): Promise<CorePoolIssue[]>;
   openChildren(key: string): Promise<CorePoolIssue[]>;
   poolIssue(
@@ -735,8 +735,8 @@ export function withFacets(
       core.configKey === undefined
         ? JSON.stringify(facets)
         : JSON.stringify([core.configKey, facets]),
-    async getIssue(key) {
-      const issue = await rest.getIssue(key);
+    async getIssue(key, signal) {
+      const issue = await rest.getIssue(key, signal);
       return issue === null ? null : withValues(issue);
     },
     async openIssues(query) {

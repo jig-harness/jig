@@ -23,6 +23,7 @@ import {
 import { HEALTH_TOTALS_ROUTE } from "@jig/protocol/health-totals";
 import { HEALTH_USE_ROUTE } from "@jig/protocol/health-use";
 import { PRIORITIES_STATUS_ROUTE } from "@jig/protocol/priorities-status";
+import { WORK_DIFF_ROUTE } from "@jig/protocol/work-diff";
 import { WORK_ROUNDS_ROUTE } from "@jig/protocol/work-rounds";
 import { ROLLOUT_STATUS_ROUTE } from "@jig/protocol/rolling-upgrade-viewer";
 import { PUSH_ROUTES } from "@jig/protocol/web-push";
@@ -159,6 +160,10 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
   mountBinding(tables, "browser", {
     name: "rollout",
     routes: { [ROLLOUT_STATUS_ROUTE.name]: ROLLOUT_STATUS_ROUTE },
+  });
+  mountBinding(tables, "browser", {
+    name: "work-diff",
+    routes: { [WORK_DIFF_ROUTE.name]: WORK_DIFF_ROUTE },
   });
   mountBinding(tables, "browser", {
     name: "health-stall",
