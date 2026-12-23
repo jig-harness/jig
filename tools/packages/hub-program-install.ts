@@ -15,7 +15,7 @@ import {
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
-import { waitForProgramOutput } from "./hub-program-output.ts";
+import { readProgramLine, waitForProgramOutput } from "./hub-program-output.ts";
 import { signInInside } from "./hub-program-sign-in.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
@@ -353,7 +353,7 @@ async function install(
     try {
       const stdout = await waitForProgramOutput(
         child,
-        readLine(child.stdout),
+        readProgramLine(child.stdout),
         errors,
         "Hub start before listeners",
         10_000,
@@ -478,17 +478,4 @@ Date.now = read;
     freeze,
     now: () => now(),
   };
-}
-
-async function readLine(output: ReadableStream<Uint8Array>) {
-  const reader = output.getReader();
-  const decoder = new TextDecoder();
-  let text = "";
-  while (!text.includes("\n")) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    text += decoder.decode(value, { stream: true });
-  }
-  // A line cut short by a closed pipe is no readiness line.
-  return text.includes("\n") ? text : undefined;
 }

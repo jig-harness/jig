@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
 import { withProgram } from "./hub-program-install.ts";
-import { waitForProgramOutput } from "./hub-program-output.ts";
+import { readProgramLine, waitForProgramOutput } from "./hub-program-output.ts";
 
 const unexpectedReady = async () => assert.fail("Hub reported listeners");
 
@@ -82,7 +82,7 @@ test("an enrollment subprocess that exits silently reports its exit before the j
   }
 });
 
-for (const name of ["auth", "host"] as const) {
+for (const name of ["auth", "feed", "host", "webhooks"] as const) {
   test(`restart on a fresh ${name} port and still refuse an explicitly occupied port`, async () => {
     await withProgram(async ({ cwd, config, run, serve }) => {
       const recovery = {
@@ -114,16 +114,11 @@ for (const name of ["auth", "host"] as const) {
         { stdout: "pipe", stderr: "pipe" },
       );
       const errors = holder.stderr.text();
-      const output = holder.stdout.getReader();
       try {
         expect(
           await waitForProgramOutput(
             holder,
-            output
-              .read()
-              .then(
-                ({ value }) => value && new TextDecoder().decode(value).trim(),
-              ),
+            readProgramLine(holder.stdout).then((line) => line?.trim()),
             errors,
             "port holder",
             5_000,
@@ -154,7 +149,6 @@ for (const name of ["auth", "host"] as const) {
         holder.kill("SIGKILL");
         await holder.exited;
         await errors;
-        output.releaseLock();
       }
     });
   }, 30_000);

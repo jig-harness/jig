@@ -34,3 +34,20 @@ export async function waitForProgramOutput(
     `${label}: ${reason} (${state})\nstderr: ${stderr || "(empty)"}`,
   );
 }
+
+/** Wait for a whole readiness line. A crash can close the pipe mid-line. */
+export async function readProgramLine(output: ReadableStream<Uint8Array>) {
+  const reader = output.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (!text.includes("\n")) {
+      const { value, done } = await reader.read();
+      if (done) return undefined;
+      text += decoder.decode(value, { stream: true });
+    }
+    return text;
+  } finally {
+    reader.releaseLock();
+  }
+}
