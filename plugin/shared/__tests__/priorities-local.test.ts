@@ -298,25 +298,19 @@ objectives:
         keys: ["#100"]
 `;
 
-  function checkout(): string {
+  function checkout(
+    origin: string | null = "https://github.com/acme/widgets.git",
+  ): string {
     const dir = home();
     expectSpawnExit(git(dir, "init", "-q"), 0);
-    expectSpawnExit(
-      git(
-        dir,
-        "remote",
-        "add",
-        "origin",
-        "https://github.com/acme/widgets.git",
-      ),
-      0,
-    );
+    if (origin !== null)
+      expectSpawnExit(git(dir, "remote", "add", "origin", origin), 0);
     mkdirSync(join(dir, ".config"), { recursive: true });
     writeFileSync(join(dir, ".config", "priorities.yaml"), REPOSITORY);
     return dir;
   }
 
-  function validate(cwd: string, scope: string) {
+  function validate(cwd: string, scope: string, id = "missing") {
     const text = INDIVIDUAL.replace(
       `    epics:
       - scope: ${SCOPE}
@@ -325,7 +319,7 @@ objectives:
       `    refs:
       - level: repository
         scope: ${scope}
-        id: missing
+        id: ${id}
 `,
     );
     return Bun.spawnSync(
@@ -340,10 +334,58 @@ objectives:
     expect(out.stdout.toString()).toContain("repository:acme/widgets:missing");
   });
 
+  test("a reference to an existing objective naming the checkout by its real slug passes", () => {
+    const out = validate(checkout(), "acme/widgets", "focus");
+    expectSpawnExit(out, 0);
+    expect(out.stdout.toString()).toContain(
+      "valid individual priorities record",
+    );
+  });
+
   test("a reference naming the checkout by its record's scope is refused", () => {
     const out = validate(checkout(), "platform");
     expectSpawnExit(out, 1);
     expect(out.stdout.toString()).toContain("repository:platform:missing");
+  });
+
+  test("a reference to another scope is refused when origin is unavailable", () => {
+    const out = validate(checkout(null), "acme/widgets", "missing");
+    expectSpawnExit(out, 1);
+    expect(out.stdout.toString()).toContain("identity is unavailable");
+    expect(out.stdout.toString()).toContain("repository:acme/widgets:missing");
+  });
+
+  test("an existing reference to another scope is refused when origin is unavailable", () => {
+    const out = validate(checkout(null), "acme/widgets", "focus");
+    expectSpawnExit(out, 1);
+    expect(out.stdout.toString()).toContain("identity is unavailable");
+    expect(out.stdout.toString()).toContain("repository:acme/widgets:focus");
+  });
+
+  test("a reference naming the readable record's own scope passes without origin", () => {
+    const out = validate(checkout(null), "platform", "focus");
+    expectSpawnExit(out, 0);
+    expect(out.stdout.toString()).toContain(
+      "valid individual priorities record",
+    );
+  });
+
+  test("a record with selectors only passes without origin", () => {
+    const out = Bun.spawnSync(
+      [
+        "bun",
+        SCRIPT,
+        "validate",
+        "--local",
+        "--file",
+        write(home(), INDIVIDUAL),
+      ],
+      { cwd: checkout(null), stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(out, 0);
+    expect(out.stdout.toString()).toContain(
+      "valid individual priorities record",
+    );
   });
 });
 
@@ -510,5 +552,84 @@ describe("the records a repository's ranking uses", () => {
       blocked: null,
       governs: false,
     });
+  });
+
+  test("a reference by checkout slug resolves and flattens against a differently scoped record", () => {
+    const platformRecord = { ...repoRecord, scope: "platform" };
+    const aliasedRepo = {
+      slug: "acme/widgets",
+      scope: "platform",
+      record: platformRecord,
+    };
+    const mixedCaseLocal: LocalPrioritiesRead = {
+      ...VALID,
+      record: {
+        ...VALID.record,
+        objectives: [
+          {
+            id: "theirs",
+            class: "peripheral",
+            purpose: "p",
+            endState: "e",
+            owner: "me",
+            refs: [
+              { level: "repository", scope: "Acme/Widgets", id: "core-goal" },
+            ],
+          },
+        ],
+      },
+    };
+    const out = effectiveRecords(mixedCaseLocal, aliasedRepo, null);
+    expect(out.governs).toBe(true);
+    expect(out.blocked).toBeNull();
+    expect(out.records[0]?.objectives[0]).toMatchObject({
+      id: "theirs",
+      class: "peripheral",
+      epics: [{ scope: SCOPE, keys: ["#100"] }],
+    });
+    expect(out.records[0]?.objectives[0]?.refs).toBeUndefined();
+  });
+
+  test("a cycle crossing between the record scope and checkout slug blocks allocation", () => {
+    const cyclicRecord = {
+      ...repoRecord,
+      scope: "platform",
+      objectives: [
+        {
+          id: "loop",
+          class: "core" as const,
+          purpose: "p",
+          endState: "e",
+          owner: "o",
+          refs: [
+            { level: "repository" as const, scope: "acme/widgets", id: "loop" },
+          ],
+        },
+      ],
+    };
+    const cyclicRepo = {
+      slug: "acme/widgets",
+      scope: "platform",
+      record: cyclicRecord,
+    };
+    const local: LocalPrioritiesRead = {
+      ...VALID,
+      record: {
+        ...VALID.record,
+        objectives: [
+          {
+            id: "front",
+            class: "core",
+            purpose: "p",
+            endState: "e",
+            owner: "me",
+            refs: [{ level: "repository", scope: "platform", id: "loop" }],
+          },
+        ],
+      },
+    };
+    const out = effectiveRecords(local, cyclicRepo, null);
+    expect(out.governs).toBe(true);
+    expect(out.blocked).toContain("cycle");
   });
 });
