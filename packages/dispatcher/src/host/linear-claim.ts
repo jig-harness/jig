@@ -50,6 +50,10 @@ type ClaimEffect = {
   >;
 };
 
+/** Whether the work is an issue of Linear and not of GitHub. */
+export const isLinear = (workId: string) =>
+  workId.startsWith("issue:") && !workId.startsWith("issue:github.com:");
+
 /** Observe a pickup claim `tracker.write` directly on Linear (before any
  * publication exists on disk), so a crash right after the write settles cleanly. */
 export async function observeLinearClaim(

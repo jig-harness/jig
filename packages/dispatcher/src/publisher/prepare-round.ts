@@ -1,4 +1,5 @@
 // Scope: prepare a repair round and check its comparison before publication.
+import { matchedHoldLabel, parseHoldLabels } from "@jig/protocol/hold-labels";
 import {
   combineFiles,
   ownFiles,
@@ -38,6 +39,8 @@ type Round = NonNullable<PublicationClaim["round"]>;
 type Alone = <T>(run: () => Promise<T>) => Promise<T>;
 
 const RETARGETED = "The pull request was retargeted to a different base branch";
+const HOLDS_INVALID = "The base branch's hold labels are invalid";
+const HOLDS_UNREADABLE = "The base branch's hold labels could not be read";
 
 /** A fixed subject, because the agent writes none for a round. */
 const roundTitle = (
@@ -82,8 +85,8 @@ async function roundParents(
   if (!hasComparison && claim.baseBranch !== undefined)
     await forge.requireBase(prNumber, branch, baseBranch);
   await alone(async () => {
-    if (merges) await git.prepare(baseBranch, merges, BASE_MOVED);
     await git.prepare(branch, claim.baseSha, BRANCH_MOVED);
+    if (merges) await git.roundBaseTip(baseBranch, merges);
   });
   return baseBranch;
 }
@@ -100,6 +103,7 @@ async function comparisonTip(
     merges?: string | undefined;
   },
   signal?: AbortSignal,
+  exactBase = false,
 ) {
   const reference = await forge.roundComparison(expected.prNumber, signal);
   if (reference.branch !== expected.branch)
@@ -112,12 +116,32 @@ async function comparisonTip(
   }
   if (reference.baseBranch !== expected.baseBranch)
     throw new PublicationProblem("failed", RETARGETED);
-  if (expected.merges) {
-    if ((await git.head(expected.baseBranch, signal)) !== expected.merges)
-      throw new PublicationProblem("failed", BASE_MOVED);
-    return expected.merges;
-  }
-  return await git.roundBaseTip(expected.baseBranch, expected.baseSha);
+  const exact = exactBase ? expected.merges : undefined;
+  if (exact && (await git.head(expected.baseBranch, signal)) !== exact)
+    throw new PublicationProblem("failed", BASE_MOVED);
+  // Fetch the exact base too: the policy read below needs its commit in the
+  // publisher's copy, which an earlier attempt may not have fetched.
+  if (exact) await git.prepare(expected.baseBranch, exact, BASE_MOVED);
+  const tip =
+    exact ??
+    (await git.roundBaseTip(
+      expected.baseBranch,
+      expected.merges ?? expected.baseSha,
+    ));
+  // A hold label, or a hold rule the base gained, can reach GitHub before the
+  // Hub observes it: read both at their source before any write of the round.
+  const policy = await git.readPublicationPolicy(tip);
+  if (policy.status === "unreadable")
+    throw new PublicationProblem("failed", HOLDS_UNREADABLE);
+  const holds = parseHoldLabels(policy.status === "ok" ? policy.text : null);
+  if (!holds) throw new PublicationProblem("failed", HOLDS_INVALID);
+  const held = matchedHoldLabel(reference.labels, holds);
+  if (held)
+    throw new PublicationProblem(
+      "failed",
+      `The pull request carries the hold label ${held}`,
+    );
+  return tip;
 }
 
 /** Re-read the conflict's pull request and exact base before starting its worker. */
@@ -139,6 +163,7 @@ export async function checkConflictOffer(
       merges: round.merges,
     },
     signal,
+    true,
   );
 }
 
@@ -365,11 +390,9 @@ export async function requireRoundPush(
     comparisonBaseSha,
   );
   const previous = prepared.protectedFiles ?? prepared.preview?.protectedFiles;
-  if (!tip || !previous || prepared.round?.merges) return;
-  const paths = protectedPaths(
-    prepared.files,
-    await services.git.publicationPolicy(tip),
-  );
+  if (!tip || !previous) return;
+  const own = await ownFiles(services.git, prepared, prepared.round?.merges);
+  const paths = protectedPaths(own, await services.git.publicationPolicy(tip));
   const covered = new Set(previous);
   if (paths.some((path) => !covered.has(path)))
     throw new RoundProtectionChanged(

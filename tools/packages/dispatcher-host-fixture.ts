@@ -216,9 +216,10 @@ export async function openExecutionHost(
     fleet?: FleetFixture;
     totalSlots?: number;
     liveRepo?: string;
+    repositories?: NonNullable<Parameters<typeof openHub>[2]>["repositories"];
   } = {},
 ) {
-  const { fleet, totalSlots, liveRepo } = options;
+  const { fleet, totalSlots, liveRepo, repositories } = options;
   const repo = liveRepo ?? REPO;
   const scratch = enrollmentScratch({ realTime: true });
   const at = (...parts: string[]) => join(scratch.directory, ...parts);
@@ -246,6 +247,7 @@ export async function openExecutionHost(
     fleet?.hub ??
     (await openHub(scratch, "hub", {
       hostPackage,
+      ...(repositories ? { repositories } : {}),
       ...(liveRepo
         ? {}
         : {

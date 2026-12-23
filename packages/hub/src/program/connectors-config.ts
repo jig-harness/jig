@@ -52,7 +52,7 @@ function repository(value: unknown): ConnectorRepository {
             "formerNames",
             MAX_FORMER_NAMES,
             repositoryName,
-            (name) => name,
+            (name) => name.toLowerCase(),
           ),
   };
 }
@@ -84,7 +84,7 @@ function checkIdentities(repositories: readonly ConnectorRepository[]): void {
   const names = repositories.flatMap(
     ({ sourceInstanceId, name, formerNames }) =>
       [name, ...formerNames].map((one) =>
-        JSON.stringify([sourceInstanceId, one]),
+        JSON.stringify([sourceInstanceId, one.toLowerCase()]),
       ),
   );
   if (new Set(ids).size !== ids.length || new Set(names).size !== names.length)
@@ -96,7 +96,10 @@ export function readConnectors(
   value: unknown,
   known: readonly ConnectorRepository[],
 ): ConnectorsConfig {
-  if (value === undefined) return { repositories: known, snapshotKeys: [] };
+  if (value === undefined) {
+    checkIdentities(known);
+    return { repositories: known, snapshotKeys: [] };
+  }
   if (!value || typeof value !== "object" || Array.isArray(value))
     return fail("Invalid connectors");
   const { repositories, snapshotKeys, ...rest } = value as Record<

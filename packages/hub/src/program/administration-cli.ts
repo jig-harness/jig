@@ -33,6 +33,7 @@ const COMMANDS = [
   "take-back",
   "rollout",
   "model-performance",
+  "releases",
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -101,6 +102,10 @@ const messages: Record<
   "model-performance": {
     takes: 0,
     message: () => ({ command: "model-performance" }),
+  },
+  releases: {
+    takes: 1,
+    message: (_values, [repository]) => ({ command: "releases", repository }),
   },
   approve: {
     takes: 1,
