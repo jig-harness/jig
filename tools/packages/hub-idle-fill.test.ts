@@ -4,6 +4,7 @@ import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import type { Effect } from "../../packages/dispatcher/src/effects/ledger.ts";
 import { digestOf } from "../../packages/dispatcher/src/publisher/proposal.ts";
 import { launch } from "./hub-effects-fixture.ts";
+import { providerRefusalFor } from "../../packages/hub/src/program/provider-policy.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { issueTarget } from "../../packages/hub/src/intake/index.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
@@ -91,6 +92,9 @@ async function openIdleQueue() {
   ).toMatchObject({ status: 200 });
   return {
     ...offers,
+    configured,
+    setLabels: (number: number, labels: readonly string[]) =>
+      items.set(number, labels),
     evaluate: () => pickups.evaluate(signal),
     async read(number: number, labels: readonly string[]) {
       items.set(number, labels);
@@ -237,4 +241,18 @@ test("readiness must be the current label application by a writer", async () => 
   expect(await read([mark], false)).toBeUndefined();
   expect(await read([mark, { __typename: "ReopenedEvent" }])).toBeUndefined();
   expect(await read([mark, { ...mark, label: null }])).toBeUndefined();
+});
+
+test("adding the ordinary pickup label at the source withdraws an idle pickup", async () => {
+  await using queue = await openIdleQueue();
+  await queue.read(14, [readyLabel]);
+  await queue.evaluate();
+  const {
+    events: [fill],
+  } = await queue.feed.poll(null);
+  if (fill?.kind !== "work.offered") throw new Error("Expected an idle offer");
+  const refusal = providerRefusalFor({ ...queue.configured, pickupLabel });
+  expect(await refusal(fill.payload, signal)).toBeUndefined();
+  queue.setLabels(14, [readyLabel, pickupLabel]);
+  expect(await refusal(fill.payload, signal)).toBeString();
 });

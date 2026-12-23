@@ -2,7 +2,11 @@
 import type { Effect, EffectLedger } from "../effects/ledger.ts";
 import { githubApi, object } from "../publisher/forge.ts";
 import { Unanswered } from "../publisher/problem.ts";
-import { type PublisherSettings, tokenUse } from "../publisher/settings.ts";
+import {
+  type PublisherSettings,
+  SettingsProblem,
+  tokenUse,
+} from "../publisher/settings.ts";
 import { digestOf } from "../publisher/proposal.ts";
 import { momentOf } from "../publisher/tracker.ts";
 import type { Grant } from "./hub.ts";
@@ -159,7 +163,7 @@ export async function observeGithubFillClaim(
   return undefined;
 }
 
-export async function claimGithubFill(
+async function performGithubFill(
   settings: PublisherSettings,
   ledger: EffectLedger,
   offer: Offer,
@@ -224,4 +228,17 @@ export async function claimGithubFill(
     throw new IssueIneligible(
       "The idle pickup changed while the factory took it",
     );
+}
+
+/** Expected forge failures end this pickup while the ledger retains any uncertain write. */
+export async function claimGithubFill(
+  ...inputs: Parameters<typeof performGithubFill>
+) {
+  try {
+    await performGithubFill(...inputs);
+  } catch (error) {
+    if (error instanceof Unanswered || error instanceof SettingsProblem)
+      throw new IssueIneligible(error.message);
+    throw error;
+  }
 }

@@ -60,6 +60,7 @@ async function idleFillRefusal(
     const holds = new Set(
       policy.holdLabels?.map((label) => label.toLowerCase()),
     );
+    if (source.pickupLabel) holds.add(source.pickupLabel.toLowerCase());
     if (
       !evidence ||
       !policy.holdLabels ||

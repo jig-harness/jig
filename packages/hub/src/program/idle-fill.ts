@@ -1,6 +1,7 @@
 // Scope: consider the optional idle lane after the ordinary pickup pass.
 import type { GithubRepository } from "../intake/index.ts";
 import type { PickupIssue } from "../storage/index.ts";
+import type { PickupQuery } from "../storage/pickups.ts";
 import { hostChoice, offerToHost } from "./host-choice.ts";
 import { matchesIdleFill } from "./idle-fill-policy.ts";
 import { pickupTerms, repoName, repositorySubject } from "./issue-offers.ts";
@@ -24,7 +25,6 @@ function mayFill(
     issue.remaining !== 0 &&
     item.presence.assignee === "null" &&
     item.assignees.length === 0 &&
-    item.priority !== null &&
     !item.labels.includes(normalLabel ?? "") &&
     item.families.blockedBy?.coverage === "complete" &&
     issue.blockers.every(
@@ -69,7 +69,15 @@ function pullWorkCanStart(options: PickupOptions) {
   });
 }
 
-export function createIdleFill(options: PickupOptions) {
+export function createIdleFill(
+  options: PickupOptions,
+  readBlockers: (
+    names: ReturnType<typeof issueNames>,
+    query: PickupQuery,
+    unread: readonly string[],
+    signal: AbortSignal,
+  ) => Promise<void>,
+) {
   const { source, storage, clock, label, random, priorities } = options;
   const repositories = source.repositories.filter(
     ({ idleFill }) => idleFill !== undefined,
@@ -98,12 +106,19 @@ export function createIdleFill(options: PickupOptions) {
       ).host
     )
       return;
-    const { issues } = storage.pickupWork({
+    const query = {
       partition: names.partition,
       repositoryIds: [repositoryId],
       label: policy.readyLabel,
       workIdOf: names.workIdOf,
-    });
+    };
+    await readBlockers(
+      names,
+      query,
+      storage.unreadPickupBlockers(query),
+      signal,
+    );
+    const { issues } = storage.pickupWork(query);
     const candidates = issues
       .filter((issue) => mayFill(issue, label, repositoryId))
       .sort(

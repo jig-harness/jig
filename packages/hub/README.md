@@ -2375,7 +2375,8 @@ the Hub reads only the other.
   this label is [offered without a command](#offers-without-the-command). It is
   compared exactly, has at most 64 characters, and cannot be `jig:hold`.
   Without it only `dispatch` makes GitHub offers.
-- **`idleFill`** is optional on an entry in `github.repositories`. Set
+- [Idle fill](../../GLOSSARY.md#idle-fill) is optional on an entry in
+  `github.repositories`. Set
   `readyLabel` to a label distinct from `pickupLabel` and `limit` to the
   maximum concurrent idle pickups for the repository. Optionally add `states`
   (workflow labels), `types` (GitHub issue types), `labels` (any of these),

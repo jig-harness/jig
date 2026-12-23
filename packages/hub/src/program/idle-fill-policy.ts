@@ -79,9 +79,10 @@ export function matchesIdleFill(
 ): boolean {
   const { priority, type, inCoreObjective } = candidate;
   return (
-    priority !== null &&
-    priority >= 1 &&
-    priority <= (policy.lowestPriority ?? 4) &&
+    (policy.lowestPriority === undefined ||
+      (priority !== null &&
+        priority >= 1 &&
+        priority <= policy.lowestPriority)) &&
     (priority === 1 ||
       (priority === 2 && type?.toLowerCase() === "bug") ||
       inCoreObjective) &&

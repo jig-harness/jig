@@ -88,3 +88,21 @@ test("idle fill is absent by default and rejects malformed policy", () => {
     expect(() => idleFillPolicy(invalid)).toThrow();
   }
 });
+
+test("core work needs a priority only when the repository sets a floor", () => {
+  const noFloor = idleFillPolicy({ readyLabel: "ready for fill", limit: 1 });
+  expect(
+    matchesIdleFill(noFloor, {
+      ...candidate,
+      priority: null,
+      inCoreObjective: true,
+    }),
+  ).toBe(true);
+  expect(
+    matchesIdleFill(noFloor, {
+      ...candidate,
+      priority: null,
+      inCoreObjective: false,
+    }),
+  ).toBe(false);
+});

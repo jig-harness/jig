@@ -9,6 +9,12 @@ make, use the entry's term instead.
 
 ## Core ideas
 
+<a id="idle-fill"></a>
+
+- **Idle fill** — starting approved, unassigned work only when ordinary work
+  leaves a machine with spare capacity. A repository opts into this lane and
+  limits the work it may take.
+
 <a id="fresh-reader"></a>
 
 - **Fresh reader** — a person or model that evaluates an artifact without the

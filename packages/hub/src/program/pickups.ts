@@ -176,7 +176,7 @@ export function decidePickups(
 
 export function createPickups(options: PickupOptions) {
   const { storage, clock, random, source, priorities } = options;
-  const idleFill = createIdleFill(options);
+  const idleFill = createIdleFill(options, readPartitionBlockers);
   const bindingWaitMs = options.bindingWaitMs ?? BINDING_WAIT_MS;
   const bindings = createPickupBindings({
     source,
