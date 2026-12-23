@@ -1,5 +1,5 @@
 import { scriptArgv } from "../scripts.ts";
-import { parkZeroWorkflowRuns } from "../missing-required-run-live.ts";
+import { zeroRunWitness } from "./zero-run-witness.ts";
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
 import { specialCiDisposition } from "./special-ci.ts";
 /** Release held CI, establish fresh evidence, repair actionable failures and bound witness polling. */
@@ -724,10 +724,9 @@ async function waitForCiWitness(
   const witnessSpent = witnessBoundSpent(reviewedHead, context);
   let zeroRunGrace = false;
   if (!context.dryRun) {
-    const zeroRun = await parkZeroWorkflowRuns(
+    const zeroRun = await zeroRunWitness(
       context.pr,
       reviewedHead,
-      await ciPolicy(context.pr),
       context.finalCiWait.witnessObservedAt(),
     );
     if (zeroRun === "parked") return DRIVE_EXIT.HITL_PARKED;

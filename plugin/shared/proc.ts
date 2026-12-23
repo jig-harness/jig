@@ -1,4 +1,9 @@
-import { armProcessDeadline, stopOnCancel } from "./process-deadline.ts";
+import {
+  armProcessDeadline,
+  isDeadlined,
+  onAbort,
+  stopOnCancel,
+} from "./process-deadline.ts";
 import { spawnCommand } from "./windows-command.ts";
 import { currentMs } from "./time.ts";
 export {
@@ -691,8 +696,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     // the command inherits terminal stdin, so it can still open /dev/tty.
     const inheritsTerminal = opts.stdinInherit && process.stdin.isTTY;
     const detached =
-      (opts.timeoutSec !== undefined ||
-        (opts.signal !== undefined && !inheritsTerminal)) &&
+      (isDeadlined(opts) || (opts.signal !== undefined && !inheritsTerminal)) &&
       process.platform !== "win32";
     const spawned = spawnOrFailure(argv, opts, {
       detached,
@@ -722,6 +726,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     let spawnFailed = false;
     let groupSurvived = false;
     let terminationSignal: NodeJS.Signals | undefined;
+    let unsubscribe: (() => void) | undefined;
 
     const { timers, output } = captureRun(child, opts, {
       timedOut: () => timedOut,
@@ -733,7 +738,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
       windows.finish(() => {
         output.finish();
         clearProcessTimers(timers);
-        opts.signal?.removeEventListener("abort", stopOnAbort);
+        unsubscribe?.();
         // Untracked here rather than on 'close', because `settle` is also the
         // deadline's own exit path — which fires while the group may still be
         // dying. A stale pgid in the set would have a later cancellation signal
@@ -767,10 +772,9 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     //
     const signalTree = (sig: NodeJS.Signals) =>
       windows.signal(child, detached, sig);
-    const stopOnAbort = () =>
-      stopOnCancel(child, timers, signalTree, () => settle(timedOut ? 124 : 1));
-    if (opts.signal?.aborted) stopOnAbort();
-    else opts.signal?.addEventListener("abort", stopOnAbort, { once: true });
+    unsubscribe = onAbort(opts.signal, () =>
+      stopOnCancel(child, timers, signalTree, () => settle(timedOut ? 124 : 1)),
+    );
 
     armProcessDeadline(
       child,

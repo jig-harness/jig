@@ -80,13 +80,15 @@ async function workflowFiles(
 /**
  * Park after review when no workflow was created for the exact head, or
  * (`skipped-required-run`) when a required check's runs since the hold's
- * release on it are all skips.
+ * release on it are all skips. `signal` ends the read of the base branch's
+ * labels setting; an ended read parks nothing.
  */
 export async function parkZeroWorkflowRuns(
   pr: string,
   head: string,
   policy: CiPolicy,
   observedAt: number,
+  signal?: AbortSignal,
 ): Promise<"parked" | "grace" | "none"> {
   // A release's own run that skipped a required job leaves nothing to wait
   // for either: no event starts a real run on this head.
@@ -97,7 +99,10 @@ export async function parkZeroWorkflowRuns(
   if (typeof missing === "string") return missing;
   // The hold label is the `dispatch.labels` of the branch this pull request
   // merges into, whatever its own configuration says.
-  const labels = await baseBranchLabels(process.cwd(), { pr: Number(pr) });
+  const labels = await baseBranchLabels(process.cwd(), {
+    pr: Number(pr),
+    ...(signal === undefined ? {} : { signal }),
+  });
   if (!labels.ok) return zeroRunUnread(labels.failure.reason);
   const live = await readPrSnapshot(
     pr,
