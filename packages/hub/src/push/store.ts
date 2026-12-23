@@ -1,3 +1,4 @@
+import { hasReviewerAlarm, rememberReviewerAlarm } from "./reviewer-alarms.ts";
 // Scope: ephemeral local SQLite store for Web Push device subscriptions,
 // persisted bounded pending deliveries, transition first-seen serials,
 // delivery deduplication receipts, incremental feed cursor, and per-viewer
@@ -635,49 +636,75 @@ export class PushStore implements Disposable {
   ): void {
     this.#db
       .transaction(() => {
-        const touchedSubs = new Set<string>();
-        for (const entry of entries) {
-          const exists = this.#db
-            .query<{ one: number }, [string, string]>(
-              "SELECT 1 AS one FROM push_subscription WHERE instance_id=? AND subscription_id=?",
-            )
-            .get(this.#instanceId, entry.subscriptionId);
-          if (!exists) continue;
-          touchedSubs.add(entry.subscriptionId);
-          this.#db.run(
-            `INSERT OR IGNORE INTO push_pending(
-               instance_id, subscription_id, dedup_key, work_id, repo_id,
-               kind, path, serial, requires_host_id, alert, enqueued_at_ms
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              this.#instanceId,
-              entry.subscriptionId,
-              entry.dedupKey,
-              entry.workId,
-              entry.repoId,
-              entry.kind,
-              entry.path,
-              entry.serial,
-              entry.requiresHostId ?? null,
-              entry.alert ?? null,
-              nowMs,
-            ],
-          );
-        }
-        for (const subId of touchedSubs) {
-          this.#db.run(
-            `DELETE FROM push_pending WHERE rowid IN (
-               SELECT rowid FROM push_pending
-               WHERE instance_id=? AND subscription_id=?
-               ORDER BY enqueued_at_ms DESC, rowid DESC LIMIT -1 OFFSET ?
-             )`,
-            [this.#instanceId, subId, MAX_PENDING_PER_SUB],
-          );
-        }
+        this.#keepPending(entries, nowMs);
         this.#db.run(
           "UPDATE push_state SET last_serial=? WHERE instance_id=? AND last_serial<?",
           [nextSerial, this.#instanceId, nextSerial],
         );
+      })
+      .immediate();
+  }
+
+  #keepPending(entries: readonly StoredPendingPush[], nowMs: number): void {
+    const touchedSubs = new Set<string>();
+    for (const entry of entries) {
+      const exists = this.#db
+        .query<{ one: number }, [string, string]>(
+          "SELECT 1 AS one FROM push_subscription WHERE instance_id=? AND subscription_id=?",
+        )
+        .get(this.#instanceId, entry.subscriptionId);
+      if (!exists) continue;
+      touchedSubs.add(entry.subscriptionId);
+      this.#db.run(
+        `INSERT OR IGNORE INTO push_pending(
+           instance_id, subscription_id, dedup_key, work_id, repo_id,
+           kind, path, serial, requires_host_id, alert, enqueued_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          this.#instanceId,
+          entry.subscriptionId,
+          entry.dedupKey,
+          entry.workId,
+          entry.repoId,
+          entry.kind,
+          entry.path,
+          entry.serial,
+          entry.requiresHostId ?? null,
+          entry.alert ?? null,
+          nowMs,
+        ],
+      );
+    }
+    for (const subId of touchedSubs) {
+      this.#db.run(
+        `DELETE FROM push_pending WHERE rowid IN (
+           SELECT rowid FROM push_pending
+           WHERE instance_id=? AND subscription_id=?
+           ORDER BY enqueued_at_ms DESC, rowid DESC LIMIT -1 OFFSET ?
+         )`,
+        [this.#instanceId, subId, MAX_PENDING_PER_SUB],
+      );
+    }
+  }
+
+  /** Record an incident and queue its deliveries in one local transaction. */
+  commitReviewerAlarm(
+    repoId: string,
+    incidentMs: number,
+    entries: () => readonly StoredPendingPush[],
+    nowMs: number,
+  ): void {
+    if (hasReviewerAlarm(this.#db, this.#instanceId, repoId, incidentMs))
+      return;
+    this.#db
+      .transaction(() => {
+        const changes = rememberReviewerAlarm(
+          this.#db,
+          this.#instanceId,
+          repoId,
+          incidentMs,
+        );
+        if (changes) this.#keepPending(entries(), nowMs);
       })
       .immediate();
   }

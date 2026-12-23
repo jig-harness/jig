@@ -1,3 +1,5 @@
+import type { configuredReviewer } from "../core/reviewer-health.ts";
+import type { Json } from "./values.ts";
 import type {
   InvalidMergeability,
   MergeabilityRequest,
@@ -31,8 +33,16 @@ export interface GithubRepository {
   readonly takeOverAuthors?: readonly string[];
 }
 
+export type GithubEpicChildren = (
+  repositoryId: string,
+  numbers: readonly number[],
+  signal?: AbortSignal,
+  timeoutMs?: number,
+) => Promise<ReadOutcome<readonly Json[]>>;
+
 export interface GithubReaderOptions extends GovernedSource {
   readonly forgeId: string;
+  readonly readEpicChildFacts?: GithubEpicChildren;
   readonly repositories: readonly GithubRepository[];
   readonly comparisonFiles?: boolean;
   readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
@@ -44,6 +54,11 @@ export interface GithubReaderOptions extends GovernedSource {
   /** Whether a delivery said that this target's pickup or hold label changed. */
   readonly relabelled?: (target: SourceTarget) => boolean;
   /** A pull request that carries the mark of a Hub, this one or another. */
+  readonly onManagedReviewer?: (
+    repositoryId: string,
+    base: ManagedBase,
+    observedAtMs: number,
+  ) => Promise<void>;
   readonly onHubMark?: (mark: HubMark) => Promise<void>;
 }
 
@@ -58,6 +73,9 @@ export interface ListedIssues {
 }
 
 export interface ManagedBase {
+  readonly reviewerPolicy?: NonNullable<
+    ReturnType<typeof configuredReviewer>
+  > | null;
   readonly allowedProviders?: AllowedProviders | null;
   readonly testPostgres?: TestPostgres;
   /** The managed branch authorizes changing these workflow labels to park an issue. */
@@ -73,6 +91,7 @@ export interface ManagedBase {
 }
 
 export interface GithubReader extends SourceReader {
+  readonly readEpicChildFacts: GithubEpicChildren;
   releaseInventory(
     repositoryId: string,
     signal?: AbortSignal,

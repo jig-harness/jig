@@ -33,6 +33,7 @@ const COMMANDS = [
   "take-back",
   "rollout",
   "model-performance",
+  "reviewer-health",
   "releases",
 ] as const;
 type Command = (typeof COMMANDS)[number];
@@ -99,6 +100,10 @@ const messages: Record<
 > = {
   joins: { takes: 0, message: () => ({ command: "joins" }) },
   hosts: { takes: 0, message: () => ({ command: "hosts" }) },
+  "reviewer-health": {
+    takes: 0,
+    message: () => ({ command: "reviewer-health" }),
+  },
   "model-performance": {
     takes: 0,
     message: () => ({ command: "model-performance" }),

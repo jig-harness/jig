@@ -236,6 +236,7 @@ under the same key. The [epic closure sweep](skills/do-item/README.md#the-epic-c
 | `review.scanner_apps` | list of GitHub App slugs | `[sonarqubecloud]` | resolve-review-comments | Apps whose check-run annotations are findings to triage: a static-analysis app that decorates the pull request with annotations instead of review threads (SonarQube Cloud does). Listed by `list-scanner-annotations.ts`, which waits for each configured app to report on the head; the default app is read only where it runs |
 | `review.reviewer_app` | GitHub App slug | none | drive-pr, dispatch | App whose check runs and `<app>[bot]` summary comment or pull-request reviews are the AI reviewer's evidence. Setting it, or `review.reviewer_check_pattern`, is what makes the drive expect an AI reviewer; with neither, the drive waits for none and converges on threads and CI. An app Jig knows brings its own check name, evidence and default bot login, so naming it is enough: `coderabbitai` (CodeRabbit) implies `reviewer_check_pattern: "^CodeRabbit$"`, `reviewer_evidence: review_object` and `bots: ["coderabbitai[bot]"]` when `review.bots` is omitted. `DRIVE_PR_REVIEWER_APP` overrides it |
 | `review.reviewer_check_pattern` | anchored regular expression | The known app's own (`^CodeRabbit$` for `coderabbitai`), else `^ai[ _-]?review(\s*\(.+\))?$`, used once a reviewer is expected | drive-pr, dispatch | Name of the posting reviewer's check run. Matched case-insensitively, so `^ai review$` also matches `AI Review`; POSIX classes such as `[[:space:]]` are accepted. Without `review.reviewer_app`, reviewer checks are recognised by name from any app and the summary comment is accepted only from `review.bots`. `DRIVE_PR_REVIEWER_CHECK` overrides it |
+| `review.reviewer_silent_pulls` | integer from 2 to 100 | 3 | hub | The number of distinct monitored heads on the managed base that must each have waited for the configured reviewer for at least 30 minutes. The hub monitors pull requests it opens or takes over, including those from configured authors. If GitHub shows no activity from that reviewer in the same interval, Jig holds new pickups and affected repair rounds until the reviewer reports again or no heads wait. Drafts count when `drive.reviews_drafts` is true or the reviewer has a pending check on the head. |
 | `review.reviewer_evidence` | `sticky` or `review_object` | The known app's own (`review_object` for `coderabbitai`), else `sticky` | drive-pr, dispatch | Where the reviewer records the commit it reviewed. `sticky`: a summary comment carrying `review.sticky_marker`, stamped with `review.reviewed_sha_marker`. `review_object`: the pull-request reviews `<app>[bot]` submits, each naming its commit, read with the reviewer's check run on the head: a review naming the head, or a run completed on the head with no later review, is a review of it, and the findings in those reviews' bodies that no thread carries (CodeRabbit's outside-diff, nitpick, duplicate and follow-up comments) are summary-only findings the drive answers before it converges (only for a reviewer whose built-in profile names a body format, today `coderabbitai`, whether it is the configured reviewer or a named draft-skipping reviewer; another review-object reviewer's bodies are not read); a run titled `Review paused…` or `Review skipped…` stops the drive with [`REVIEW_SKIPPED`](protocol/drive-exits.md), except a draft skip, which on a draft the drive marks Ready and waits on, and on a Ready PR waits on. With no check run, CodeRabbit's current skip comment from `<app>[bot]` is a draft skip only when it includes the `Draft PR not reviewed` heading. `review_object` needs `review.reviewer_app`, and where a reviewer is expected (`review.reviewer_app` or a check-run pattern is set), `arm-drive.ts` refuses it without an app, or `sticky` for an app known to submit reviews. `DRIVE_PR_REVIEWER_EVIDENCE` overrides it |
 | `review.draft_skipping_reviewers` | list of GitHub App slugs | none | drive-pr | Reviewers that skip draft pull requests. A drive that converges on a Ready pull request (one it just marked Ready included) waits until each has a check run on the head that started after the pull request was last marked Ready (the newest `ready_for_review` event on its timeline): a known app's run recognised by its check name, any other by its app. It then gates once more so what they posted is worked like any other round's findings, and only then reports convergence. The wait is bounded per head by `DRIVE_PR_READY_REVIEW_WAIT` (default 1800 seconds, `0` stops on the first reviewer that has not reported); when it is spent the drive exits `4`, or `1` when the forge could not be read. A reviewer that answers the Ready pull request with a run titled `Review paused…` or `Review skipped…` ends the drive at once with exit `4`. The wait comes before the CI hold is released and before a red final CI is repaired. Name only a reviewer that really runs on every Ready head: one that skips or pauses keeps the drive from converging. The merge-ready announcement (`announce-merge-ready.ts`) waits, exiting `4`, on the same condition. Listing the app that supplies the `review_object` evidence is redundant when convergence already waited for its run after the latest Ready mark. If the same commit is marked Ready again, a run after the new Ready mark is needed. Read only from the base branch's `.config/jig.yaml` (the commit in `$DRIVE_PR_POLICY_BASE`, which a standalone status gate, announcement or summary enumeration resolves itself), so the user file, `JIG_OVERLAY`, `JIG__` variables and the pull request's own file never set it; a stacked layer's list adds to the integration branch's. A drive that cannot read the base policy uses the list it last read there, or before that the list in its user or environment configuration (never the pull request's own checkout or an overlay), and says so; when neither names it, the drive fails closed (exit `1`) rather than converge without knowing which reviewers it must wait for. A named reviewer whose built-in profile names a review-body format has its review-body summary-only findings read beside the configured reviewer's. The first positive observation on a head gates once more, even when the drive had not waited, so findings posted between the converged gate and that check are read; the re-gate is bounded to one per head |
 | `review.reviewer_poll_max_seconds` | positive integer | `300` | drive-pr | Ceiling for the wait between polls on the same head in `AWAITING_REVIEWER` or `STALE_REVIEW`. It starts at `--interval` (30 seconds by default) and doubles after each poll until it reaches the ceiling. Set the ceiling at or below `--interval` to keep a fixed interval |
@@ -1049,18 +1050,14 @@ everything that acts for a person on the personal key:
 
 | Operation | Credential |
 |-----------|------------|
-| Queue and pool reads, the assigned lane, issues and their children, parents and relations, assignment and state history (with the standing in the configured team of the person who made each change), comments and attachments read, labels, states, projects and fields | the application token |
-| The user the key acts as (`viewer`), a claim's read-back of its own assignment, a person looked up for an assignment, a person's standing in the team asked on its own | the personal key |
+| Queue and pool reads, the assigned lane, issues and their children, parents and relations, comments and attachments read, labels, states, projects and fields | the application token |
+| The user the key acts as (`viewer`), a claim's read-back of its own assignment, a person looked up for an assignment, team membership, assignment and state history | the personal key |
 | Every write: claims, starts and assignment changes, comments, issues created or updated, relations, attachments | the personal key |
 
-Every operation the adapter sends is named in one map
-(`shared/tracker/linear-credential-routes.ts`), which a
-test holds to the adapter's documents, so a new operation must choose its
-credential; one it does not name goes on the personal key. The history
-reads judge whether the person who assigned an issue or moved its state is a
-member or a guest of the configured team on the application token. That
-answer is the same on either credential, since the configured team is read
-on the application only when the application can see it.
+Every operation the adapter sends has a credential in its routing table.
+An operation outside the table uses the personal key. Assignment and state
+history use the personal key to read the team membership of the person who
+made the change.
 
 - **The token.** It is asked for with scope `read`, lasts about 30 days and
   comes with no refresh token. It is kept for the host in
@@ -1072,19 +1069,19 @@ on the application only when the application can see it.
   see; never the client id or secret. A new token is obtained once less
   than a day of its lifetime is left (a tenth of the lifetime when that is
   shorter), under a machine-local lock, so processes that need one at once
-  ask Linear once.
-- **When the token cannot be used.** A token Linear refuses (HTTP 401, or
-  an authentication error) is replaced once and the read sent once more. A
-  token request that fails, a reference the credential command cannot
-  resolve, a `$JIG_HOME/linear-app/` that cannot be locked or written, or a
-  second refusal sends that read on the personal key, and the process says
-  so on standard error once per reason, never naming the secret, and sends
-  its application reads on the personal key for five minutes before it
-  asks again. A process that waits for another to obtain the token, past
-  its wait, sends that one read on the personal key and asks again on its
-  next. A cache that cannot be written never fails a read. A spent application limit
-  fails the read as a spent personal key does; its reads never move onto
-  the person's limit.
+  ask Linear once. Callers in a process share an in-flight renewal. Cancelling
+  a caller ends its wait, and any remaining callers still get the answer.
+- **When the token cannot be used.** A token Linear refuses (HTTP 401 or
+  an authentication error) is replaced once, and the read is tried again.
+  If Linear refuses the replacement, the token request fails, a credential
+  reference cannot be resolved, or the cache lock cannot be created, the
+  process logs the reason once and uses the personal key for application
+  reads for five minutes. The OAuth endpoint has its own outage hold, so the
+  fallback can still reach the GraphQL API. If another process holds the
+  cache lock past its wait, the one read uses the personal key and the next
+  can try again. A token fetched successfully stays usable in the process
+  even if it cannot be saved to disk. A spent application allowance fails
+  the read on that credential.
 - **A changed application.** The cache is keyed by the reference to the
   client id, so pointing that reference at another application's id leaves
   the old token in use until it expires; the team records are dropped when
@@ -1093,7 +1090,8 @@ on the application only when the application can see it.
 - **Private teams.** An application sees public teams only. Before its
   first read, the adapter asks on the application token whether it can see
   `issue_tracker.team`, keeps the answer in the cache and asks again after a
-  day. A team it cannot see is read through the personal key, said once
+  day. Concurrent reads share the probe while their callers are still waiting.
+  A team it cannot see is read through the personal key, said once
   when the answer is new or changes, not on every tick: a private team
   needs the personal key. A read of one issue of a team the application
   cannot see, reached from the configured one, answers it "not found" (or
@@ -2530,7 +2528,13 @@ lanes:
 weight: they come first and next and count toward no share. A report ranks the
 pickups the tick read (an Urgent issue outside that pool is not in it) and lists
 the first 10 positions of the shortlist; under `priorities.enforce` the ranking
-places every pickup the tick read, and the report lists the order they start in. A missing file or entry means the default.
+places every pickup the tick read, and the report lists the order they start in.
+A missing file or entry means the default. A blank or comment-only file means
+the defaults with no sections; an explicit `null` or `~`, or another
+non-mapping value, fails closed. `priorities.ts weights`
+([the `priorities` skill](skills/priorities/README.md)) refuses a dangling
+symbolic link, at the file or at a directory above it, as unreadable rather
+than reading it as a missing file.
 The file fails closed: an entry outside 0 to 100 takes that lane out of
 rotation, and an unknown lane or section, or a file that is not YAML, takes
 every weighted lane out. The tick report names each problem. Under
@@ -2651,6 +2655,7 @@ review:
     provenance_label: pr-followup
     epic_label: epic
   reviewer_app: example-review
+  reviewer_silent_pulls: 3
   reviewer_check_pattern: "^ai[ _-]?review(\\s*\\(.+\\))?$"
   reviewer_evidence: sticky             # sticky | review_object
   reviewer_poll_max_seconds: 300

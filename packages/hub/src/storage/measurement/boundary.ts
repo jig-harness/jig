@@ -32,9 +32,17 @@ export function ofRepository(partition: string): Boundary {
   return typeof repository === "string" ? [repository] : UNKNOWN;
 }
 
+const qualifiedRepository = (partition: string): Boundary =>
+  ofRepository(partition).length === 0 ? UNKNOWN : [partition];
+
 /** The repository of an item, or null when the item has no row. */
-function ofItem(tx: Queries, partition: string, item: string): Boundary | null {
-  if (partition.startsWith("repo:")) return ofRepository(partition);
+function ofItem(
+  tx: Queries,
+  partition: string,
+  item: string,
+  repository = ofRepository,
+): Boundary | null {
+  if (partition.startsWith("repo:")) return repository(partition);
   const row = first<{ repo: string | null }>(
     tx,
     sql`SELECT repo FROM source_item WHERE p=${partition} AND item=${item}`,
@@ -73,20 +81,25 @@ export const workInputs = (tx: Queries, workId: string): WorkInput[] =>
 
 /** The repositories of everything a work order was ever offered on, as they are
  * now. An attempt does not say which offer it took, so all of them count. */
-export function workBoundary(tx: Queries, workId: string | null): Boundary {
+export function workBoundary(
+  tx: Queries,
+  workId: string | null,
+  repository = ofRepository,
+): Boundary {
   if (workId === null) return UNKNOWN;
   return union(
     offeredInputs(tx, workId).map((inputs) =>
       union(
         inputs.map(
-          ({ partition, target }) => ofItem(tx, partition, target) ?? UNKNOWN,
+          ({ partition, target }) =>
+            ofItem(tx, partition, target, repository) ?? UNKNOWN,
         ),
       ),
     ),
   );
 }
 
-/** `workBoundary` of many work orders, in two reads however many there are. */
+/** Forge-qualified boundaries of many work orders, in two reads. */
 export function workBoundaries(
   tx: Queries,
   workIds: readonly string[],
@@ -117,7 +130,8 @@ export function workBoundaries(
   for (const { workId, inputs } of offered) {
     const boundary = union(
       inputs.map(({ partition, target }) => {
-        if (partition.startsWith("repo:")) return ofRepository(partition);
+        if (partition.startsWith("repo:"))
+          return qualifiedRepository(partition);
         const repo = repositories.get(itemKey(partition, target));
         return repo ? [repo] : UNKNOWN;
       }),
@@ -169,6 +183,7 @@ export function boundaryReader(
 ) {
   const items = new Map<string, Boundary | null>(given);
   const works = new Map<string | null, Boundary>();
+  const qualifiedWorks = new Map<string | null, Boundary>();
   const ofInputs = (workId: string | null) => {
     const found = works.get(workId) ?? workBoundary(tx, workId);
     works.set(workId, found);
@@ -184,6 +199,14 @@ export function boundaryReader(
   return {
     /** The repositories that the inputs of a work order belong to now. */
     ofInputs,
+    /** The same inputs with their forge partitions for read authorization. */
+    qualifiedInputs(workId: string | null) {
+      const found =
+        qualifiedWorks.get(workId) ??
+        workBoundary(tx, workId, qualifiedRepository);
+      qualifiedWorks.set(workId, found);
+      return found;
+    },
     /** Those that a fact about work had when it was recorded. */
     ofWork,
     of(
@@ -209,6 +232,7 @@ export const boundaryOf = (key: string) => parseStoredJson(key) as Boundary;
 export interface BoundRepository {
   readonly repositoryId: string;
   readonly repoId: string;
+  readonly workPartition?: string;
 }
 
 export interface MeasurementReader {
@@ -224,6 +248,8 @@ export interface Sight {
   readonly covers: readonly string[];
   /** Whether a fact shows only these, only others, or some of both. */
   of(boundary: Boundary): "visible" | "hidden" | "mixed" | "unknown";
+  /** Whether a forge repository partition is bound and visible to this reader. */
+  seesPartition(partition: string): boolean;
 }
 
 const GRANTED = "repository:";
@@ -233,6 +259,11 @@ export const TOTALS_CAPABILITIES = [
   "capability:health.read",
   "capability:fleet.read",
 ] as const;
+
+export const repositoryPartitions = (tx: Queries) =>
+  tx
+    .all<{ p: string }>(sql`SELECT p FROM partition_head WHERE kind='repo'`)
+    .map(({ p }) => p);
 
 /** The reader's repositories under the grant that both the directory and the
  * work partition hold now. Any other revision reads nothing, and neither does
@@ -275,13 +306,42 @@ export function sightOf(
       repoId.toLowerCase(),
     ]),
   );
+  const partitions = new Set(
+    seen.flatMap(({ repositoryId, workPartition }) =>
+      workPartition && ofRepository(workPartition)[0] === repositoryId
+        ? [workPartition]
+        : [],
+    ),
+  );
+  const legacy = new Set(
+    seen.flatMap(({ workPartition, repositoryId }) =>
+      workPartition === undefined ? [repositoryId] : [],
+    ),
+  );
+  if (legacy.size) {
+    // ID-only bindings can authorize a partition only when the ID identifies
+    // a single partition in storage.
+    const byId = Map.groupBy(
+      repositoryPartitions(tx),
+      (p) => ofRepository(p)[0],
+    );
+    for (const id of legacy) {
+      const matches = byId.get(id);
+      if (matches?.length === 1 && matches[0]) partitions.add(matches[0]);
+    }
+  }
   return {
     covers: seen.map(({ repoId }) => repoId),
     of(boundary) {
       if (boundary.length === 0) return "unknown";
-      const shown = boundary.filter((name) => names.has(name)).length;
+      const shown = boundary.filter((name) =>
+        name.startsWith("repo:") ? partitions.has(name) : names.has(name),
+      ).length;
       if (shown === boundary.length) return "visible";
       return shown === 0 ? "hidden" : "mixed";
+    },
+    seesPartition(partition) {
+      return partitions.has(partition);
     },
   };
 }
@@ -293,6 +353,8 @@ export const maySee = (
   boundaries: BoundaryReader,
   fact: Evidence,
 ): boolean =>
+  (!fact.partition.startsWith("repo:") ||
+    sight.seesPartition(fact.partition)) &&
   sight.of(boundaries.of(fact)) === "visible" &&
   (fact.partition !== "work" ||
-    sight.of(boundaries.ofInputs(fact.workId)) === "visible");
+    sight.of(boundaries.qualifiedInputs(fact.workId)) === "visible");

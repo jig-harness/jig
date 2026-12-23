@@ -33,6 +33,40 @@ const fixturePull = () => ({
   ...CLOSES_NOTHING,
 });
 
+test("head check cursors preserve mixed-version merge evidence", () => {
+  const check = {
+    __typename: "CheckRun",
+    databaseId: 1,
+    conclusion: "SUCCESS",
+  };
+  const checked = (nodes: readonly object[], pageInfo: object) => ({
+    ...fixturePull(),
+    headRef: {
+      target: {
+        oid: target.headSha,
+        statusCheckRollup: { contexts: { nodes, pageInfo } },
+      },
+    },
+  });
+  const legacyPage = { hasNextPage: false };
+  const currentPage = { ...legacyPage, endCursor: "opaque-cursor" };
+  const legacyEvidence =
+    "sha256:3bbd99c8938aa95498e56d9c80b746d83ad78b38222e5dc4608de0ed938cb448";
+  expect(mergeReadFingerprint(checked([check], legacyPage))).toBe(
+    legacyEvidence,
+  );
+  expect(mergeReadFingerprint(checked([check], currentPage))).toBe(
+    legacyEvidence,
+  );
+
+  const late = { ...check, databaseId: 101 };
+  expect(mergeReadFingerprint(checked([check, late], currentPage))).not.toBe(
+    mergeReadFingerprint(
+      checked([check, { ...late, conclusion: "FAILURE" }], currentPage),
+    ),
+  );
+});
+
 test("publisher mode requires the exact GitHub CLEAN comparison and requester write access", async () => {
   const pull = fixturePull();
   let permission = "write";
@@ -66,6 +100,10 @@ test("publisher mode requires the exact GitHub CLEAN comparison and requester wr
   for (const [patch, code] of [
     [{ mergeStateStatus: "HAS_HOOKS" }, "rules-blocked"],
     [{ headRefOid: "d".repeat(40) }, "moved"],
+    [
+      { headRef: { target: { oid: appCommit, statusCheckRollup: null } } },
+      "moved",
+    ],
     [{ isDraft: true }, "draft"],
     [{ reviewThreads: { ...empty, totalCount: 1 } }, "github-unread"],
     [{ baseRef: { target: { oid: appCommit } } }, "moved"],
@@ -76,6 +114,248 @@ test("publisher mode requires the exact GitHub CLEAN comparison and requester wr
   }
   permission = "read";
   expect(await forge.inspect(target)).toEqual({ kind: "access-ended" });
+});
+
+test("the publisher follows checks and review threads beyond the first page", async () => {
+  const headPage = (nodes: readonly object[], next?: string) => ({
+    target: {
+      oid: target.headSha,
+      statusCheckRollup: {
+        contexts: {
+          nodes,
+          pageInfo: {
+            hasNextPage: next !== undefined,
+            endCursor: next ?? null,
+          },
+        },
+      },
+    },
+  });
+  let first = {
+    ...fixturePull(),
+    headRef: headPage([], "checks-next"),
+    reviewThreads: {
+      nodes: [],
+      totalCount: 1,
+      pageInfo: { hasNextPage: true, endCursor: "threads-next" },
+    },
+  };
+  const thread = {
+    id: "thread-1",
+    isResolved: false,
+    comments: { totalCount: 0, nodes: [] },
+  };
+  const check = {
+    __typename: "CheckRun",
+    databaseId: 1,
+    name: "gates",
+    status: "COMPLETED",
+    conclusion: "SUCCESS",
+    isRequired: true,
+    checkSuite: { app: { slug: "github-actions" } },
+  };
+  const second = {
+    ...fixturePull(),
+    headRef: headPage([check]),
+    reviewThreads: {
+      nodes: [thread],
+      totalCount: 1,
+      pageInfo: { hasNextPage: false, endCursor: null },
+    },
+  };
+  const variables: Record<string, unknown>[] = [];
+  let nextHead = second.headRef;
+  let replayFirst = first.headRef;
+  const request = async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/permission"))
+      return Response.json({ permission: "write" });
+    if (url.includes("/rules/branches/")) return Response.json([]);
+    const body = JSON.parse(String(init?.body)) as {
+      query: string;
+      variables: Record<string, unknown>;
+    };
+    variables.push(body.variables);
+    return Response.json({
+      data: {
+        repository: {
+          databaseId: 1001,
+          nameWithOwner: "Sample/Widgets",
+          mergeCommitAllowed: true,
+          squashMergeAllowed: true,
+          pullRequest: body.query.includes("query JigPullCheckReplay")
+            ? { ...first, checkPage0: replayFirst, checkPage1: nextHead }
+            : body.variables.checks !== undefined ||
+                body.variables.threads !== undefined
+              ? { ...second, headRef: nextHead }
+              : first,
+        },
+      },
+    });
+  };
+  const forge = mergeGithub({
+    api: origin,
+    identity: "publisher",
+    token: () => "fake",
+    fetch: request as typeof fetch,
+  });
+  expect(await forge.inspect(target)).toEqual({
+    kind: "waiting",
+    code: "threads-open",
+  });
+  expect(variables).toHaveLength(3);
+  expect(variables[1]).toMatchObject({
+    checks: "checks-next",
+    threads: "threads-next",
+  });
+  expect(variables[2]).toMatchObject({ check0: null, check1: "checks-next" });
+
+  replayFirst = headPage([], "changed-cursor");
+  expect(await forge.inspect(target)).toEqual({
+    kind: "waiting",
+    code: "github-unread",
+  });
+
+  replayFirst = first.headRef;
+  thread.isResolved = true;
+  const before = await forge.inspect(target);
+  expect(before.kind).toBe("ready");
+  nextHead = headPage([{ ...check, conclusion: "FAILURE" }]);
+  const after = await forge.inspect(target);
+  expect(after.kind).toBe("ready");
+  expect(after).not.toEqual(before);
+
+  nextHead = { target: { ...second.headRef.target, oid: appCommit } };
+  expect(await forge.inspect(target)).toEqual({
+    kind: "waiting",
+    code: "github-unread",
+  });
+
+  // Even when all checks fit on one page, a thread continuation can
+  // report that one of those checks has changed.
+  first = { ...first, headRef: headPage([check]) };
+  nextHead = first.headRef;
+  expect((await forge.inspect(target)).kind).toBe("ready");
+  nextHead = headPage([{ ...check, conclusion: "FAILURE" }]);
+  expect(await forge.inspect(target)).toEqual({
+    kind: "waiting",
+    code: "github-unread",
+  });
+});
+
+test("the publisher accepts a check replay larger than any one page", async () => {
+  const pages = Array.from({ length: 19 }, (_, page) => ({
+    target: {
+      oid: target.headSha,
+      statusCheckRollup: {
+        contexts: {
+          nodes: Array.from({ length: 100 }, (_, index) => ({
+            __typename: "CheckRun",
+            databaseId: page * 100 + index + 1,
+            name: "integration / ".repeat(12),
+            title: "All integration tests passed. ".repeat(12),
+            status: "COMPLETED",
+            conclusion: "SUCCESS",
+            isRequired: true,
+            startedAt: "2026-12-16T10:00:00Z",
+            completedAt: "2026-12-16T10:00:02Z",
+            checkSuite: { app: { slug: "github-actions" } },
+          })),
+          pageInfo: { hasNextPage: page < 18, endCursor: String(page + 1) },
+        },
+      },
+    },
+  }));
+  const wrap = (pullRequest: object) => ({
+    data: {
+      repository: {
+        databaseId: 1001,
+        nameWithOwner: "Sample/Widgets",
+        squashMergeAllowed: true,
+        mergeCommitAllowed: true,
+        pullRequest,
+      },
+    },
+  });
+  const replay = wrap({
+    ...fixturePull(),
+    ...Object.fromEntries(
+      pages.map((ref, index) => [`checkPage${index}`, ref]),
+    ),
+  });
+  expect(JSON.stringify(replay).length).toBeGreaterThan(1024 * 1024);
+  const request = async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/permission"))
+      return Response.json({ permission: "write" });
+    if (url.includes("/rules/branches/")) return Response.json([]);
+    const { query, variables } = JSON.parse(String(init?.body));
+    return Response.json(
+      query.includes("query JigPullCheckReplay")
+        ? replay
+        : wrap({
+            ...fixturePull(),
+            headRef: pages[Number(variables.checks ?? 0)],
+          }),
+    );
+  };
+  const forge = mergeGithub({
+    api: origin,
+    identity: "publisher",
+    token: () => "fake",
+    fetch: request as typeof fetch,
+  });
+  expect((await forge.inspect(target)).kind).toBe("ready");
+});
+
+test("a checks page the publisher cannot read leaves the merge unknown", async () => {
+  const first = {
+    ...fixturePull(),
+    headRef: {
+      target: {
+        oid: target.headSha,
+        statusCheckRollup: {
+          contexts: {
+            nodes: [],
+            pageInfo: { hasNextPage: true, endCursor: "checks-next" },
+          },
+        },
+      },
+    },
+  };
+  let continuation: unknown;
+  const request = async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/permission"))
+      return Response.json({ permission: "write" });
+    if (url.includes("/rules/branches/")) return Response.json([]);
+    const body = JSON.parse(String(init?.body)) as {
+      variables: Record<string, unknown>;
+    };
+    if (body.variables.checks !== undefined) {
+      continuation = body.variables.checks;
+      return Response.json({ errors: [{ message: "cut short" }] });
+    }
+    return Response.json({
+      data: {
+        repository: {
+          databaseId: 1001,
+          nameWithOwner: "Sample/Widgets",
+          mergeCommitAllowed: true,
+          squashMergeAllowed: true,
+          pullRequest: first,
+        },
+      },
+    });
+  };
+  const forge = mergeGithub({
+    api: origin,
+    identity: "publisher",
+    token: () => "fake",
+    fetch: request as typeof fetch,
+  });
+  expect(await forge.inspect(target)).toEqual({
+    kind: "waiting",
+    code: "github-unread",
+  });
+  expect(continuation).toBe("checks-next");
 });
 
 test("the dedicated App requires evidence of installation and enforceable branch protection", async () => {

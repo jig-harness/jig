@@ -10,6 +10,7 @@ import { type RunFile, writeRun } from "./run.ts";
 export function clearArchiveReferenceEvidence(dir: string, run: RunFile): void {
   const {
     archivedReferences: _archivedReferences,
+    closedAtMergeReferences: _closedAtMergeReferences,
     archiveReferenceFailures: _archiveReferenceFailures,
     ...clearedRun
   } = run;

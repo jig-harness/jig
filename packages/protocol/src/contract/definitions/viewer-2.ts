@@ -2,6 +2,7 @@
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/viewer.schema.json.
 import { Type } from "typebox";
 import { BoundedCode, OneOf } from "../portable.ts";
+import { endedAttempts } from "./viewer-ended.ts";
 
 export const viewerPart2 = {
   workListSortSpec: Type.Object(
@@ -67,6 +68,7 @@ export const viewerPart2 = {
             maxItems: 200,
           }),
           page: Type.Ref("common.schema.json#/$defs/pageInfo"),
+          endedAttempts,
           // Counts open work in the three choices. A search also counts
           // matching rows outside those choices for older pages. A page opting
           // into tracker progress gets its separate count, incl. on a search.

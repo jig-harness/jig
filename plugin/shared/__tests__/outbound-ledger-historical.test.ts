@@ -149,7 +149,13 @@ test("an earlier ledger writer's retention sweep also prunes row ownership", () 
   closeDatabase(path);
   const earlier = openDatabase({
     path,
-    migrations: BUDGET_MIGRATIONS.slice(0, -1),
+    // The schema before row ownership.
+    migrations: BUDGET_MIGRATIONS.slice(
+      0,
+      BUDGET_MIGRATIONS.findIndex((m) =>
+        m.sql.startsWith("CREATE TABLE outbound_cost_once_row "),
+      ),
+    ),
   });
   if (!earlier.ok) throw new Error(earlier.failure.reason);
   const owner = earlier.value.query(

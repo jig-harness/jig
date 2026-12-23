@@ -32,6 +32,12 @@ import {
   type HealthUseRequest,
 } from "@jig/protocol/health-use";
 import {
+  INBOX_LIST_ROUTE,
+  type InboxListReply,
+  type InboxListRequest,
+  MAX_INBOX_LIST_BYTES,
+} from "@jig/protocol/inbox-post";
+import {
   MAX_PRIORITIES_STATUS_BYTES,
   PRIORITIES_STATUS_ROUTE,
   type PrioritiesStatusReply,
@@ -90,6 +96,10 @@ export type ViewerCalls = BrowserCalls & {
     request: PrioritiesStatusRequest;
     reply: PrioritiesStatusReply | ErrorEnvelope;
   };
+  "inbox.list": {
+    request: InboxListRequest;
+    reply: InboxListReply | ErrorEnvelope;
+  };
   "work.diff": {
     request: WorkDiffRequest;
     reply: WorkDiffReply | ErrorEnvelope;
@@ -120,7 +130,10 @@ export type ViewerDataRoute =
   | "host.capacity"
   | "receipt.get"
   | "thread.get";
-export type ViewerStatusRoute = "rollout.status" | "priorities.status";
+export type ViewerStatusRoute =
+  | "rollout.status"
+  | "priorities.status"
+  | "inbox.list";
 export type ViewerSessionRoute =
   | ViewerDataRoute
   | "viewer.snapshot"
@@ -159,6 +172,7 @@ type Route =
   | "work.diff"
   | "work.rounds"
   | "priorities.status"
+  | "inbox.list"
   | "viewer.token.list"
   | "push.config"
   | Mutation;
@@ -180,6 +194,13 @@ export type Mutation =
   | "push.unsubscribe";
 
 type Reply<N extends Route> = Exclude<ViewerCalls[N]["reply"], ErrorEnvelope>;
+
+/** Reads that the Hub answers on the session listener only with the
+ * session's synchronizer token. */
+export const SIGNED_READS: ReadonlySet<string> = new Set([
+  "health.stall",
+  "inbox.list",
+]);
 
 /** The time a snapshot page has before its read is aborted. */
 export const SNAPSHOT_TIMEOUT_MS = 5_000;
@@ -212,6 +233,7 @@ const limits: Record<
   "work.diff": [5_000, 1_048_576],
   "work.rounds": [5_000, 1_048_576],
   "priorities.status": [5_000, MAX_PRIORITIES_STATUS_BYTES],
+  "inbox.list": [5_000, MAX_INBOX_LIST_BYTES],
   "viewer.token.list": [2_000, 1_048_576],
   "viewer.token.issue": [2_000, 65_536],
   "viewer.token.revoke": [2_000, 16_384],
@@ -245,26 +267,33 @@ export class ViewerError extends Error {
 /** The Hub said no, or was never asked: it recorded nothing. */
 export class ViewerRefusal extends ViewerError {}
 
+/** No answer began: neither the gateway nor the Hub was heard from. A call that
+ * runs out of time is not one of these, since its answer may only be slow. */
+export class Unreachable extends TypeError {}
+
 export type ViewerTransport = (
   wire: Wire,
   headers: Headers,
   signal: AbortSignal,
 ) => Promise<Response>;
 
-function send(
+async function send(
   wire: Wire,
   headers: Headers,
   signal: AbortSignal,
 ): Promise<Response> {
-  return fetch(wire.path, {
+  const response = await fetch(wire.path, {
     method: wire.method,
     body: wire.body,
     credentials: "same-origin",
-    redirect: "error",
+    // "error" would make a gateway's sign-in redirect look like no network.
+    redirect: "manual",
     cache: "no-store",
     headers,
     signal,
   });
+  if (response.type === "opaqueredirect") throw new ViewerError("redirected");
+  return response;
 }
 
 export async function boundedBody(
@@ -343,6 +372,7 @@ function withExtensions({
       [WORK_DIFF_ROUTE.name]: extend(WORK_DIFF_ROUTE),
       [WORK_ROUNDS_ROUTE.name]: extend(WORK_ROUNDS_ROUTE),
       [PRIORITIES_STATUS_ROUTE.name]: extend(PRIORITIES_STATUS_ROUTE),
+      [INBOX_LIST_ROUTE.name]: extend(INBOX_LIST_ROUTE),
       "push.config": extend(PUSH_ROUTES["push.config"]),
       "push.subscribe": extend(PUSH_ROUTES["push.subscribe"]),
       "push.unsubscribe": extend(PUSH_ROUTES["push.unsubscribe"]),
@@ -433,6 +463,7 @@ export class ViewerProtocol {
       "x-jig-host-capacity-reason": "1",
       "x-jig-token-renewals": "1",
       "x-jig-webhook-refusals": "1",
+      "x-jig-reviewer-health": "1",
       "x-jig-work-ran-on": "1",
       "x-jig-work-rounds": "1",
       "x-jig-work-identity": "1",
@@ -462,7 +493,13 @@ export class ViewerProtocol {
       { versions: [1], capabilities },
       async (wire) => {
         asked = true;
-        const response = await this.#transport(wire, headers, deadline);
+        const response = await this.#transport(wire, headers, deadline).catch(
+          (error: unknown) => {
+            throw error instanceof TypeError
+              ? new Unreachable(error.message, { cause: error })
+              : error;
+          },
+        );
         status = response.status;
         answerHeaders = response.headers;
         return boundedBody(response, responseBytes);

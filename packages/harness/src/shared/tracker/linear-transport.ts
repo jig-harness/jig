@@ -103,7 +103,10 @@ function cancelled(signal: AbortSignal | undefined): signal is AbortSignal {
 }
 
 /** The error for a request the caller's signal ended: no answer came. */
-function abortedError(signal: AbortSignal, sent = false): LinearApiError {
+export function abortedError(
+  signal: AbortSignal,
+  sent = false,
+): LinearApiError {
   const reason: unknown = signal.reason;
   return new LinearApiError(
     `Linear request cancelled: ${reason instanceof Error ? reason.message : String(reason)}`,
@@ -494,10 +497,8 @@ function limited(err: LinearApiError, answer: BudgetAnswer): LinearApiError {
 }
 
 /**
- * A failure met by a call a cancellation may have cut: the caller's own
- * cancellation throws, the deadline's is returned as the answer. A
- * cancellation that met no request keeps nothing sent; one a dispatched
- * request met, or that an attempt already marked, keeps that fact.
+ * A caller cancellation or deadline is returned as an error answer. Keep
+ * whether a request was sent, so a cancelled write can be reconciled.
  */
 function cutShort(
   err: unknown,
@@ -506,7 +507,7 @@ function cutShort(
   bound: AbortSignal,
 ): LinearApiError {
   const sent = dispatched || (err instanceof LinearApiError && err.sent);
-  if (cancelled(signal)) throw abortedError(signal, sent);
+  if (cancelled(signal)) return abortedError(signal, sent);
   if (cancelled(bound)) return abortedError(bound, sent);
   throw err;
 }
@@ -532,12 +533,11 @@ async function call(
   send: (signal: AbortSignal) => Promise<Answer>,
   query: string,
   signal: AbortSignal | undefined,
+  bound = waitSignal(signal),
 ): Promise<unknown> {
   if (cancelled(signal)) throw abortedError(signal);
+  if (cancelled(bound)) throw abortedError(bound);
   if (isMutation(query)) await assertPublishable();
-  const deadline = AbortSignal.timeout(LINEAR_TIMEOUT_MS);
-  const bound =
-    signal === undefined ? deadline : AbortSignal.any([deadline, signal]);
   const deadlineAt = currentMs() + LINEAR_TIMEOUT_MS;
   // Once an attempt has begun, a cancellation may have cut a request that
   // landed: `retryRead` throws the bare reason, which carries no marker.
@@ -560,6 +560,7 @@ async function call(
     failureOfAnswer,
     heldAnswer,
     bound,
+    (answer) => answer instanceof LinearApiError && cancelled(signal),
   ).catch((err: unknown): Answer => cutShort(err, dispatched, signal, bound));
   if (answer instanceof LinearApiError) throw answer;
   return answer.data;
@@ -858,6 +859,7 @@ export function cliTransport(
               );
             },
             query,
+            signal,
             deadline,
           ),
         (keyless) => refusedKeyless(keyless, query),
