@@ -24,8 +24,6 @@ export function checkRunOutput(c: { title?: string; summary?: string }): {
 
 export interface Fixture {
   prState?: string;
-  /** The pull request's node id, as the closing-reference update names it. */
-  pullRequestId?: string;
   /** The pull request's description; empty when unset. */
   body?: string;
   /** The pull request's head branch name. */
@@ -34,8 +32,6 @@ export interface Fixture {
   closingIssuesReferences?: Array<{ number: number; repository?: string }>;
   /** Model a closing-references connection with another page behind it. */
   closingReferencesIncomplete?: boolean;
-  /** Move the description on the second closing-reference read. */
-  closingReferenceMovesOnce?: boolean;
   head?: string;
   createdAt?: string;
   ciHeld?: boolean;

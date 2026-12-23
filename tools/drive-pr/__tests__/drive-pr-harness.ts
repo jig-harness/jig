@@ -746,9 +746,6 @@ export function writeFixture(
   if (f.dirtyOnFinalVerify) {
     writeFileSync(join(dir, "dirty-on-final-verify"), "");
   }
-  if (f.closingReferenceMovesOnce) {
-    writeFileSync(join(dir, "closing-reference-moves-once"), "");
-  }
   if (f.checkRunsHang) writeFileSync(join(dir, "check-runs-hang"), "");
   if (f.checkRunsSecondPageHangs)
     writeFileSync(join(dir, "check-runs-second-page-hangs"), "");

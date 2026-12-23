@@ -300,12 +300,9 @@ function unusableMarkWhy(res: RunResult): string {
 }
 
 async function readDurableMark(pr: string): Promise<string> {
-  // The durable claim is read FIRST, before the PR is even looked at. A drive
-  // that already marked this PR owes nothing regardless of what the live flag
-  // now says — and "what the live flag now says" is exactly the case that must
-  // not re-fire: a human who converted the PR back to draft made a deliberate
-  // decision. Retry an unreadable record before deciding whether there is any
-  // transition to perform.
+  // Read the durable mark before checking the live PR. A recorded transition
+  // rules out firing it again, including after a human returns the PR to draft.
+  // Retry an unreadable record before deciding whether a transition is due.
   const readMark = () =>
     runDriveState(["ready-marked", pr], {
       stderr: "inherit",
@@ -371,6 +368,7 @@ async function confirmDurableMark(
   // leases behind. Reconcile those leases on the durable-success path; the
   // cleanup verifies their current holder before removing either row.
   await (await standaloneReadyCleanup(pr))();
+  await guardClosingReferences(pr);
   printCliErr(
     `mark-ready.ts: PR #${pr} was already marked Ready by this drive (round ${markedRaw}) — not re-marking.`,
   );
@@ -378,13 +376,7 @@ async function confirmDurableMark(
   return 0;
 }
 
-/**
- * Report and repair closing keywords that would close an issue the pull
- * request does not deliver. A draft is only marked Ready once its description
- * names the pull request's own items (and a batch's) after closing keywords,
- * never an unrelated issue in prose; the forge's own closing references are
- * what decides.
- */
+/** Check the live forge links before reporting a successful Ready result. */
 async function guardClosingReferences(pr: string): Promise<void> {
   const result = await enforcePullClosingReferences(pr);
   if (!result.ok) {
@@ -394,16 +386,6 @@ async function guardClosingReferences(pr: string): Promise<void> {
       `Refusing to mark PR #${pr} Ready while its merge could close an issue it does not deliver.`,
     );
   }
-  const { extras, rewritten } = result.value;
-  if (extras.length === 0) return;
-  for (const extra of extras)
-    printCliErr(
-      `mark-ready.ts: PR #${pr}'s merge would close ${extra.label}, which this pull request does not deliver.`,
-    );
-  if (rewritten)
-    printCliErr(
-      `mark-ready.ts: rewrote PR #${pr}'s description so ${extras.length === 1 ? "that issue is" : "those issues are"} referenced instead of closed.`,
-    );
 }
 
 export function executeMarkReady(

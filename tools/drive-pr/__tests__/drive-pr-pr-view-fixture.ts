@@ -11,7 +11,6 @@ export function prViewFixture(
   isDraftOverride?: boolean,
 ) {
   return {
-    id: f.pullRequestId ?? "PR_999",
     number: 999,
     state: state !== undefined ? state : (f.prState ?? "OPEN"),
     // `null` (not omitted) models GitHub answering the field WITH a null

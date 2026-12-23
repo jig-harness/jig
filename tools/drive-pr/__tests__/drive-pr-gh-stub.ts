@@ -157,34 +157,9 @@ if [[ "$query" == *"query DispatchBoard"* ]]; then
 fi
 
 # Closing-reference check (lib/closing-references.ts): the pull request's
-# description, branch, id and forge closing issues, from pr-view.json.
+# description, branch and forge closing issues, from pr-view.json.
 if [[ "$query" == *"query DriveClosingReferences"* ]]; then
-  if [ -f "$F/closing-reference-moves-once" ]; then
-    n=0
-    [ -f "$F/closing-reference-reads" ] && n=$(< "$F/closing-reference-reads")
-    n=$(( n + 1 ))
-    printf '%s' "$n" > "$F/closing-reference-reads"
-    if [ "$n" -eq 2 ]; then
-      jq -c '{data:{repository:{nameWithOwner:(.nameWithOwner // "example-org/example-repo"),pullRequest:{id:(.id // "PR_999"),body:((.body // "") + "\n\nedited meanwhile"),updatedAt:"2026-09-10T10:00:02Z",headRefName:(.headRefName // "feature/ENG-9999-probe"),closingIssuesReferences:{pageInfo:{hasNextPage:false},nodes:(.closingIssuesReferences // [])}}}}}' "$F/pr-view.json"
-      exit 0
-    fi
-  fi
-  jq -c '{data:{repository:{nameWithOwner:(.nameWithOwner // "example-org/example-repo"),pullRequest:{id:(.id // "PR_999"),body:(.body // ""),updatedAt:(.updatedAt // "2026-09-10T10:00:00Z"),headRefName:(.headRefName // "feature/ENG-9999-probe"),closingIssuesReferences:{pageInfo:{hasNextPage:((.closingIssuesReferencesPageNext // false) == true)},nodes:(.closingIssuesReferences // [])}}}}}' "$F/pr-view.json"
-  exit 0
-fi
-
-if [[ "$query" == *"mutation DriveUpdatePullRequestBody"* ]]; then
-  new_body=""
-  pr_id=""
-  for a in "$@"; do
-    case "$a" in
-      body=*) new_body="\${a#body=}" ;;
-      id=*) pr_id="\${a#id=}" ;;
-    esac
-  done
-  [ -n "$pr_id" ] || { echo 'gh-stub: the mutation declares $id but no id variable was sent' >&2; exit 1; }
-  jq --arg b "$new_body" '.body = $b | .updatedAt = "2026-09-10T10:00:01Z"' "$F/pr-view.json" > "$F/pr-view.json.tmp" && mv "$F/pr-view.json.tmp" "$F/pr-view.json"
-  printf '{"data":{"updatePullRequest":{"pullRequest":{"id":"%s","body":%s}}}}' "$pr_id" "$(printf '%s' "$new_body" | jq -Rs .)"
+  jq -c '{data:{repository:{nameWithOwner:(.nameWithOwner // "example-org/example-repo"),pullRequest:{body:(.body // ""),headRefName:(.headRefName // "feature/ENG-9999-probe"),closingIssuesReferences:{pageInfo:{hasNextPage:((.closingIssuesReferencesPageNext // false) == true)},nodes:(.closingIssuesReferences // [])}}}}}' "$F/pr-view.json"
   exit 0
 fi
 

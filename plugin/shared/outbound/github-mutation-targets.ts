@@ -18,7 +18,6 @@ const TARGET: Readonly<Record<string, string>> = {
   addBlockedBy: "issueId",
   removeBlockedBy: "issueId",
   addRelatesTo: "issueId",
-  updatePullRequest: "pullRequestId",
 };
 
 // Only a single operation and a single root field, with either an input
