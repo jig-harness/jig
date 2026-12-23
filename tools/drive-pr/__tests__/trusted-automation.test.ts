@@ -882,6 +882,8 @@ ${padding}
     ["1", "-1"],
     ["1", "10"],
     ["1", '"1e0"'],
+    ["1.00e-9007199254740991", "1e-9007199254740990"],
+    ["10.00e+9007199254740990", "1e+9007199254740990"],
   ])(
     "refuses a number outside the sections changed from %s to %s",
     (before, after) => {
@@ -899,12 +901,17 @@ ${padding}
     ["100", "1E+2"],
     ["0.5", "50e-2"],
     ["0", "0.0e5"],
+    ["1.00e-9007199254740991", "1e-9007199254740991"],
+    ["10.00e+9007199254740990", "1e+9007199254740991"],
   ])("reads the number %s respelled as %s as unchanged", (before, after) => {
     expect(read([withValue(before, after)])).toEqual(ok("patch"));
   });
 
-  it("refuses a number whose exponent cannot be held exactly", () => {
-    const huge = "1e-9007199254740993";
+  it.each([
+    "1e-9007199254740993",
+    "1.2e-9007199254740991",
+    "10e+9007199254740991",
+  ])("refuses a number whose exponent cannot be held exactly (%s)", (huge) => {
     const result = read([withValue(huge, huge)]);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.failure.reason).toContain("exponent");

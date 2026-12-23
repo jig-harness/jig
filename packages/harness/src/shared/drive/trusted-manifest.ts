@@ -61,6 +61,9 @@ export type ManifestDocument = Map<string, Json>;
 /** A JSON number token, anchored at the parser's position. */
 const NUMBER = /^(-?)(0|[1-9]\d*)(?:\.(\d+))?(?:[eE]([+-]?\d+))?/;
 
+/** The largest absolute exponent `exactNumber` holds. */
+const MAX_EXPONENT = /* @__PURE__ */ BigInt(Number.MAX_SAFE_INTEGER);
+
 /**
  * The exact value of a matched number token as `<sign><digits>e<exponent>`,
  * without leading or trailing zeros, so `1`, `1.0` and `10e-1` read alike;
@@ -75,8 +78,10 @@ function exactNumber(match: RegExpExecArray): JsonNumber | null {
   let end = digits.length;
   while (digits[end - 1] === "0") end--;
   const written = Number(match[4] ?? 0);
-  const exponent = written - fraction.length + (digits.length - end);
-  return Number.isSafeInteger(written) && Number.isSafeInteger(exponent)
+  if (!Number.isSafeInteger(written)) return null;
+  const exponent =
+    BigInt(written) - BigInt(fraction.length) + BigInt(digits.length - end);
+  return exponent >= -MAX_EXPONENT && exponent <= MAX_EXPONENT
     ? new JsonNumber(`${match[1] ?? ""}${digits.slice(start, end)}e${exponent}`)
     : null;
 }
