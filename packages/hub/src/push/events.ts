@@ -197,6 +197,10 @@ const SINGLE_COPY: Record<
     title: "Result waits for approval",
     body: "An agent result is waiting for your approval.",
   },
+  "reviewer-silent": {
+    title: "A reviewer stopped reporting",
+    body: "Open Jig Health to see what is waiting.",
+  },
   "token-renewal": {
     title: "GitHub token renewal alarm",
     body: "Open Jig Health to check token renewal.",
@@ -209,6 +213,7 @@ const BURST_PATH: Record<PushEventKind, string> = {
   "followup-failed": "/#work",
   "publication-waiting": "/#work",
   "token-renewal": "/#health",
+  "reviewer-silent": "/#health",
 };
 
 function burstTitle(kind: PushEventKind, count: number): string {
@@ -221,6 +226,8 @@ function burstTitle(kind: PushEventKind, count: number): string {
       return `${count} follow-ups failed`;
     case "publication-waiting":
       return `${count} results wait for approval`;
+    case "reviewer-silent":
+      return `${count} reviewers stopped reporting`;
     case "token-renewal":
       return `${count} GitHub token renewals need attention`;
   }

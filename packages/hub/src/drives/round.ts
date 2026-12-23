@@ -78,6 +78,7 @@ export type RoundWait =
   | "evidence"
   | "checks"
   | "reviewer"
+  | "reviewer-silent"
   | "comparison-refused"
   | "earlier-line"
   | "base-red"

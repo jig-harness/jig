@@ -40,6 +40,7 @@ import {
   baseAt,
   createHoldLabelCache,
   issuePolicyRef,
+  managedBaseOf,
   locateHoldLabels,
   readBase,
   visibleRepository,
@@ -128,6 +129,7 @@ type Found = {
   readonly item: Json;
   readonly repo: string;
   readonly partial: boolean;
+  readonly managedBase: string | undefined;
   readonly policy: unknown;
   readonly priority: number | null | undefined;
   readonly holdLabels: readonly string[] | null | undefined;
@@ -176,6 +178,7 @@ function locate(
           item,
           repo,
           partial: errors.length > 0,
+          managedBase: managedBaseOf(repository, enclosing),
           priority:
             field === "issue"
               ? readIssuePriority(enclosing, item, optional)
@@ -912,6 +915,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       const answer = await readBase(
         open(repository, signal, undefined, true),
         visibleRepository,
+        options.onManagedReviewer,
       );
       if (answer.ok) rememberBase(repository, answer.value);
       return answer;

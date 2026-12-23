@@ -16,6 +16,7 @@ import {
   reviewPoints,
   sameAcrossPages,
 } from "./github-readiness.ts";
+import { reviewerFacts } from "./github-review-witness.ts";
 import { Gathered } from "./graphql.ts";
 import { type ReadOutcome, type TargetAnswer, unread } from "./read.ts";
 import type { Json } from "./values.ts";
@@ -45,6 +46,7 @@ export interface PullPageFound {
   readonly item: Json;
   readonly repo: string;
   readonly partial: boolean;
+  readonly managedBase: string | undefined;
   readonly policy: unknown;
 }
 
@@ -276,6 +278,12 @@ export class PullRead<F extends PullPageFound> {
             ...facts,
             pullReadiness: {
               ...readiness,
+              ...reviewerFacts(
+                combined,
+                this.#timeline.nodes,
+                readiness.policy?.reviewWitness,
+                found.managedBase,
+              ),
               points: reviewPoints(combined, this.threads.nodes),
             },
           }
