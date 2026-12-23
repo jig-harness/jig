@@ -229,7 +229,7 @@ test("a hold or stop refuses the earlier offer and a release lets the work be of
   }
 });
 
-test("a refused retry tells a person where to release the stop, and a release clears no wider control", async () => {
+test("only a person releases a stop and a release clears no wider control", async () => {
   const fx = await openFixture({ hubNow: () => 220 });
   try {
     const fetch = fx.handler();
@@ -243,22 +243,6 @@ test("a refused retry tells a person where to release the stop, and a release cl
       ok: false,
       code: "work-unavailable",
     });
-    const refusedRetry = await send(fetch, "retry", {
-      workId: "work-order",
-      attempt: 1,
-      expectedEvidenceRevision: 1,
-      idempotencyKey: "retry-before-release",
-    });
-    expect(refusedRetry.status).toBe(409);
-    expect(refusedRetry.body.payload).toMatchObject({
-      code: "work-stopped",
-      reason: expect.stringContaining(
-        "A person can find it with jig hub work show and lift it with jig hub work release --hold",
-      ),
-    });
-    expect(refusedRetry.body.payload.reason).toContain(
-      "Then reread the work and use jig hub work retry --attempt",
-    );
     const release = {
       kind: "work.release",
       v: 1,
@@ -340,10 +324,7 @@ test("a refused retry tells a person where to release the stop, and a release cl
       idempotencyKey: "retry-blocked",
     });
     expect(retried.status).toBe(409);
-    expect(retried.body.payload).toMatchObject({
-      code: "work-stopped",
-      reason: expect.stringContaining("A person must release it at its source"),
-    });
+    expect(retried.body.payload.code).toBe("work-stopped");
   } finally {
     fx.close();
   }

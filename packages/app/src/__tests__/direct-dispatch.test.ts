@@ -469,10 +469,44 @@ test("Dispatch button is hidden (never disabled) when the person lacks work.oper
     { ...hostedRow, state: "queued" as const },
     { ...hostedRow, state: "closed" as const },
     { ...hostedRow, prNumber: 9, state: "waiting" as const },
+    { ...hostedRow, prNumber: 9, state: "stopped" as const },
+    {
+      ...hostedRow,
+      state: "stopped" as const,
+      driveState: "driving" as const,
+    },
+    {
+      ...hostedRow,
+      state: "running" as const,
+      driveState: "held" as const,
+    },
   ]) {
     fixture.rows(row);
     actions.update(fixture.state, row);
     expect(find(actions.root, "Dispatch")).toBeUndefined();
+    const panel = actions.root.querySelector<HTMLElement>(".send-panel");
+    expect(panel?.hidden).toBe(true);
+    expect(panel?.textContent).toBe("");
+  }
+
+  // Held or stopped unstarted rows -> recovery guidance shown, no Dispatch button
+  for (const row of [
+    { ...hostedRow, state: "stopped" as const },
+    { ...hostedRow, driveState: "held" as const },
+    { ...hostedRow, driveState: "stopped" as const },
+    { ...hostedRow, blockerKinds: ["hold" as const] },
+  ]) {
+    fixture.rows(row);
+    actions.update(fixture.state, row);
+    expect(find(actions.root, "Dispatch")).toBeUndefined();
+    const panel = actions.root.querySelector<HTMLElement>(".send-panel");
+    expect(panel?.hidden).toBe(false);
+    const text = panel?.textContent ?? "";
+    expect(text).toContain("In Work, use Release a hold or stop");
+    expect(text).toContain("release a related or wider control at its source");
+    expect(text).toContain("invalid hold-label policy");
+    expect(text).toContain("Only a person can release a stop.");
+    expect(text).toContain("Then choose Dispatch again.");
   }
 
   // Open blocker -> reason shown, no Dispatch button
@@ -597,7 +631,10 @@ test.each(["confirmed", "unconfirmed"])(
 test.each([
   ["effect-forbidden", "still in Linear’s Triage"],
   ["exclusivity-held", "assigned to it in Linear"],
-  ["work-stopped", "In Work, use Release a hold or stop"],
+  [
+    "work-stopped",
+    "In Work, use Release a hold or stop, or release a related or wider control at its source",
+  ],
   ["attempt-closed", "closed or already completed"],
 ])("a Linear dispatch refused with %s says why", async (code, reason) => {
   const { fixture, actions, confirm } = await openHosted({ row: linearRow });

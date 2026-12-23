@@ -194,7 +194,7 @@ function hostedWaiting(row: ViewerRowUpdate): boolean {
 }
 
 const dispatchHeld =
-  "A stop or hold is active on this issue. In Work, use Release a hold or stop. If a label holds the issue, remove it in the tracker. Then choose Dispatch again.";
+  "A stop or hold is active on this issue. In Work, use Release a hold or stop, or release a related or wider control at its source (or ask whoever runs the hub). If a label holds the issue, remove it in the tracker, or ask the repository administrator to fix an invalid hold-label policy. Only a person can release a stop. Then choose Dispatch again.";
 
 export function activeWork(row: ViewerRowUpdate): string | undefined {
   if (
