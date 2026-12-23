@@ -2310,10 +2310,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "bbfe49bdd9850942e3c9ce3eb39029c52c25a5adb092174ff69bc1cdea1a47f5",
+      "specSha256": "29d7e18fb3357882b47737273dcf1b38787f205562236d74666b0d6b554114bc",
       "disposition": "modeled",
       "rules": ["decisions", "source-intake"],
-      "unchangedReason": "The section now says that a delivery records its event, the watermark and the obligation, and that the governed read updates the source facts. The model already keeps deliveries and reads apart."
+      "unchangedReason": "The clarification separates the base-move decision that the source-intake and mergeability models already describe; no route, state, response or obligation the model checks changes."
     },
     {
       "id": "OP-SRC-02",
@@ -2321,10 +2321,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "74077d78bef9731c73869150e033e409a0f10ec450c5c68316854b7a9956e359",
+      "specSha256": "6ca8deee01790c710d6ea6fdc6bd9174e5a71aec99ff6ae5210fc432914bbe68",
       "disposition": "modeled",
       "rules": ["decisions", "source-intake"],
-      "unchangedReason": "The section now says that a delivery records its event, the watermark and the obligation, and that the governed read updates the tracker facts. The model already keeps deliveries and reads apart, and covers when the acknowledgement follows the commit, not its status code."
+      "unchangedReason": "The clarification states the duplicate acknowledgement the model already has: one obligation per authenticated event key, and no route, state or response the model checks changes."
     },
     {
       "id": "OP-SRC-03",
