@@ -104,6 +104,18 @@ function writeRawFrame(socket: Duplex, frame: ReplyFrame): void {
   socket.end(Buffer.concat([Buffer.from(headers), frame.bytes]));
 }
 
+/** Transport errors: the peer went away, it sent nothing the parser refused. */
+const BROKEN_OFF = new Set([
+  "ECONNRESET",
+  "EPIPE",
+  "ECONNABORTED",
+  "ETIMEDOUT",
+  "ERR_STREAM_PREMATURE_CLOSE",
+]);
+
+const brokenOff = (error: Error) =>
+  BROKEN_OFF.has((error as NodeJS.ErrnoException).code ?? "");
+
 async function refusedProtocol(
   context: DispatchContext,
   listener: HubListener,
@@ -134,7 +146,7 @@ async function refusedProtocol(
       context,
       listener,
       correlation,
-      requestFailure("invalid-request"),
+      { ...requestFailure("invalid-request"), check: "http" },
       sign,
     ),
   );
@@ -225,7 +237,13 @@ function listenerServer(
     },
   );
   // Handle parser and protocol refusals before Node can emit an unsigned reply.
-  server.on("clientError", (_error, socket) => {
+  // A connection that broke off carried no request to refuse, and nobody
+  // would read the reply: a proxy that drops its idle connections does so.
+  server.on("clientError", (error, socket) => {
+    if (brokenOff(error)) {
+      socket.destroy();
+      return;
+    }
     void refusedProtocol(context, listener).then(
       (frame) => writeRawFrame(socket, unframed(listener, relay, frame)),
       () => socket.destroy(),

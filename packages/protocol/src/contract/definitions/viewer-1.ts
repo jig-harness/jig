@@ -562,6 +562,43 @@ export const viewerPart1 = {
           { maxItems: 250 },
         ),
       ),
+      webhookRefusals: Type.Optional(
+        Type.Array(
+          Type.Object(
+            {
+              source: OneOf([
+                Type.Literal("github"),
+                Type.Literal("linear"),
+                Type.Literal("unknown"),
+              ]),
+              event: Type.String({
+                pattern: "^[A-Za-z][A-Za-z0-9_.]{0,63}$",
+              }),
+              check: OneOf(
+                [
+                  "http",
+                  "route",
+                  "size",
+                  "signature",
+                  "body",
+                  "shape",
+                  "scope",
+                  "busy",
+                  "deadline",
+                  "sender-left",
+                  "other",
+                ].map((check) => Type.Literal(check)),
+              ),
+              code: Type.String({ pattern: "^[a-z][a-z-]{0,63}$" }),
+              status: Type.Integer({ minimum: 100, maximum: 599 }),
+              count: Type.Integer({ minimum: 1, maximum: 10000 }),
+              lastAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+            },
+            { additionalProperties: false },
+          ),
+          { maxItems: 32 },
+        ),
+      ),
       escalatedEffects: Type.Integer({ minimum: 0, maximum: 10000 }),
       accounts: Type.Optional(
         Type.Array(Type.Ref("common.schema.json#/$defs/accountBudget"), {

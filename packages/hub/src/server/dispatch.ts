@@ -28,6 +28,7 @@ import {
   type RequestFailure,
   requestFailure,
   RequestRefusal,
+  failedCheck,
 } from "./refusal.ts";
 import {
   checkReply,
@@ -39,6 +40,7 @@ import {
   withoutShownOccurrence,
   withoutHubQuestions,
   withoutTokenRenewals,
+  withoutWebhookRefusals,
   viewerRowFields,
   withoutWorkRanOn,
 } from "./reply.ts";
@@ -114,8 +116,8 @@ async function authenticate(
     const first = candidates[0];
     const source: WebhookSource | undefined =
       first?.audience === "native" ? first.source : undefined;
+    if (!source) throw failedCheck("route", "unauthorized");
     if (
-      !source ||
       (await context.auth.webhook?.(
         {
           source,
@@ -127,7 +129,7 @@ async function authenticate(
         deadline.deadlineAtMs,
       )) !== true
     ) {
-      throw new RequestRefusal("unauthorized");
+      throw failedCheck("signature", "unauthorized");
     }
     return { kind: "webhook", source };
   }
@@ -141,16 +143,45 @@ async function authenticate(
   );
 }
 
+function webhookBody(rawBody: Uint8Array) {
+  try {
+    return decodeBody(rawBody);
+  } catch (error) {
+    if (error instanceof RequestRefusal)
+      throw failedCheck("body", error.failure.code);
+    throw error;
+  }
+}
+
+/** The event kind a webhook source names in its unsigned header, only as a
+ * short identifier, so a log line never carries what a caller wrote. */
+function webhookEventOf(headers: Headers): string | undefined {
+  const event = headers.get("x-github-event") ?? headers.get("linear-event");
+  return event !== null && /^[A-Za-z][A-Za-z0-9_.]{0,63}$/.test(event)
+    ? event
+    : undefined;
+}
+
+function webhookSourceOf(path: string): WebhookSource | "unknown" {
+  if (path === "/webhooks/github") return "github";
+  if (path === "/webhooks/linear") return "linear";
+  return "unknown";
+}
+
 function deliveryHint(
   listener: HubListener,
   headers: Headers,
-): Pick<HubRequest, "deliveryHint"> {
+): Pick<HubRequest, "deliveryHint" | "webhookEvent"> {
   if (listener !== "webhooks") return {};
   const hint =
     headers.get("x-github-delivery") ?? headers.get("linear-delivery");
-  return hint !== null && /^[A-Za-z0-9._-]{1,128}$/.test(hint)
-    ? { deliveryHint: hint }
-    : {};
+  const webhookEvent = webhookEventOf(headers);
+  return {
+    ...(hint !== null && /^[A-Za-z0-9._-]{1,128}$/.test(hint)
+      ? { deliveryHint: hint }
+      : {}),
+    ...(webhookEvent === undefined ? {} : { webhookEvent }),
+  };
 }
 
 function challengeFrom(
@@ -253,10 +284,14 @@ function decodeRequestMessage(
   correlation: ReplyCorrelation,
 ) {
   const { listener, path, principal, rawBody } = request;
-  const body = rawBody.byteLength ? decodeBody(rawBody) : undefined;
-  if (!body && (listener === "webhooks" || path === "/mcp")) {
-    throw new RequestRefusal("invalid-request");
-  }
+  const body = rawBody.byteLength
+    ? listener === "webhooks"
+      ? webhookBody(rawBody)
+      : decodeBody(rawBody)
+    : undefined;
+  if (!body && listener === "webhooks")
+    throw failedCheck("body", "invalid-request");
+  if (!body && path === "/mcp") throw new RequestRefusal("invalid-request");
   const tool = path === "/mcp" && body ? parseToolCall(body) : undefined;
   const message = tool?.message ?? body;
   if (isId(message?.id)) correlation.replyTo = message.id;
@@ -347,9 +382,12 @@ async function dispatchMessage(
   const withQuestions = request.hubQuestions
     ? withAccounts
     : withoutHubQuestions(withAccounts);
-  const reply = request.tokenRenewals
+  const withRenewals = request.tokenRenewals
     ? withQuestions
     : withoutTokenRenewals(withQuestions);
+  const reply = request.webhookRefusals
+    ? withRenewals
+    : withoutWebhookRefusals(withRenewals);
   checkReply(reply, route, correlation.replyTo);
   return tool
     ? {
@@ -449,6 +487,7 @@ async function authenticateRequest(
     workRanOn: headers.get("x-jig-work-ran-on") === "1",
     hubQuestions: headers.get("x-jig-hub-questions") === "1",
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
+    webhookRefusals: headers.get("x-jig-webhook-refusals") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
     accountDetails: headers.get("x-jig-account-details") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
@@ -577,6 +616,11 @@ export async function dispatch(
   let route: RoutedRequest | undefined;
   try {
     headers = readHeaders(raw);
+    if (listener === "webhooks")
+      correlation.webhook = {
+        source: webhookSourceOf(raw.url ?? ""),
+        event: webhookEventOf(headers) ?? "unknown",
+      };
     route = routeRequest(listener, raw, headers, correlation);
     if (!context.accepting()) throw new RequestRefusal("recovery-paused");
     const reply = await runRequest(

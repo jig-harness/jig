@@ -1565,6 +1565,110 @@
           },
           "maxItems": 250
         },
+        "webhookRefusals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "source",
+              "event",
+              "check",
+              "code",
+              "status",
+              "count",
+              "lastAtMs"
+            ],
+            "properties": {
+              "source": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "github"
+                  },
+                  {
+                    "type": "string",
+                    "const": "linear"
+                  },
+                  {
+                    "type": "string",
+                    "const": "unknown"
+                  }
+                ]
+              },
+              "event": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.]{0,63}$"
+              },
+              "check": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "http"
+                  },
+                  {
+                    "type": "string",
+                    "const": "route"
+                  },
+                  {
+                    "type": "string",
+                    "const": "size"
+                  },
+                  {
+                    "type": "string",
+                    "const": "signature"
+                  },
+                  {
+                    "type": "string",
+                    "const": "body"
+                  },
+                  {
+                    "type": "string",
+                    "const": "shape"
+                  },
+                  {
+                    "type": "string",
+                    "const": "scope"
+                  },
+                  {
+                    "type": "string",
+                    "const": "busy"
+                  },
+                  {
+                    "type": "string",
+                    "const": "deadline"
+                  },
+                  {
+                    "type": "string",
+                    "const": "sender-left"
+                  },
+                  {
+                    "type": "string",
+                    "const": "other"
+                  }
+                ]
+              },
+              "code": {
+                "type": "string",
+                "pattern": "^[a-z][a-z-]{0,63}$"
+              },
+              "status": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 599
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "lastAtMs": {
+                "$ref": "common.schema.json#/$defs/epochMs"
+              }
+            },
+            "additionalProperties": false
+          },
+          "maxItems": 32
+        },
         "escalatedEffects": {
           "type": "integer",
           "minimum": 0,

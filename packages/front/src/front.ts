@@ -68,6 +68,7 @@ const PASSED = [
   "x-jig-inbox-replaced",
   "x-jig-instance-id",
   "x-jig-token-renewals",
+  "x-jig-webhook-refusals",
   "x-jig-merge-wait-reason",
   "x-jig-shown-occurrence",
   "x-jig-round-reads",

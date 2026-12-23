@@ -4,7 +4,7 @@
 // before the reply says so.
 import { createHash } from "node:crypto";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
-import { RequestRefusal } from "../server/refusal.ts";
+import { failedCheck, RequestRefusal } from "../server/refusal.ts";
 import type {
   HubHandler,
   HubReply,
@@ -39,6 +39,9 @@ export interface WebhookHandlerOptions extends WorkNotice {
   };
   /** Told which label a recorded GitHub event put on an item or took off it. */
   readonly onLabel?: (target: SourceTarget, label: string) => void;
+  /** Told of a signed delivery answered 2xx with nothing to read: a kind the
+   * Hub does not use, or an item it keeps no row of. */
+  readonly onIgnored?: (source: WebhookSource, event: string) => void;
 }
 
 const RETRY_MS = 2_000;
@@ -66,7 +69,7 @@ async function served<Concern extends { readonly subject: SourceSubject }>(
     }
     if (answer.kind === "served") kept.push(concern);
   }
-  if (kept.length === 0) throw new RequestRefusal("unauthorized");
+  if (kept.length === 0) throw failedCheck("scope", "unauthorized");
   return kept;
 }
 
@@ -205,30 +208,34 @@ async function intake(
 ): Promise<HubReply> {
   const { message, rawBody } = request;
   const payload = object(message);
-  if (!payload) throw new RequestRefusal("invalid-request");
+  if (!payload) throw failedCheck("body", "invalid-request");
   if (
     source === "linear" &&
     options.linear &&
     payload.organizationId !== options.linear.organizationId
   )
-    throw new RequestRefusal("unauthorized");
+    throw failedCheck("scope", "unauthorized");
+  const ignored = () => {
+    options.onIgnored?.(source, request.webhookEvent ?? "unknown");
+    return REPLY.ignored;
+  };
   const bodyDigest = eventDigest(source, payload, rawBody);
   const mapped = map(payload, bodyDigest);
-  if (mapped.kind === "invalid") throw new RequestRefusal("invalid-request");
-  if (mapped.kind === "unscoped") return REPLY.ignored;
+  if (mapped.kind === "invalid") throw failedCheck("shape", "invalid-request");
+  if (mapped.kind === "unscoped") return ignored();
   if (mapped.kind === "untracked") {
     const concerns = configuredConcerns(options, [mapped]);
     if (concerns.length > 0) await served(options, concerns);
-    return REPLY.ignored;
+    return ignored();
   }
   const items = configuredConcerns(options, await itemsOf(options, mapped));
-  if (items.length === 0) return REPLY.ignored;
+  if (items.length === 0) return ignored();
   const kept = new Set<Kept>();
   const label = source === "github" ? changedGithubLabel(payload) : undefined;
   for (const item of await served(options, items))
     kept.add(await record(options, item, bodyDigest, request, label));
   if (kept.has("recorded")) return recordedFor(source);
-  return kept.has("duplicate") ? REPLY.duplicate : REPLY.ignored;
+  return kept.has("duplicate") ? REPLY.duplicate : ignored();
 }
 
 /** The handlers for `HubHandlers.webhooks`, by the listener's source name. */
