@@ -376,20 +376,23 @@ describe("an epic by its issue type", () => {
   });
 });
 
-describe("warnings", () => {
-  test("more labels of a category than its max warn, without failing", () => {
+describe("a category's max", () => {
+  test("more labels of a category than its max are rejected", () => {
     const result = check(
       ...base,
       "agent:backend",
       "agent:frontend",
       "agent:devops",
     );
-    expect(result.valid).toBe(true);
-    expect(result.warnings).toEqual([
-      "3 labels of category 'agent', more than its recommended 2",
+    expect(result.valid).toBe(false);
+    expect(result.errors).toEqual([
+      "3 labels of category 'agent', more than its max 2",
     ]);
+    expect(result.warnings).toEqual([]);
   });
+});
 
+describe("warnings", () => {
   test("a recommended category with no label warns, without failing", () => {
     const result = check("feature", "small", "app");
     expect(result.valid).toBe(true);

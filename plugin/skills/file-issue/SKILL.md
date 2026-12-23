@@ -360,8 +360,9 @@ Then complete the issue, in both cases:
 - at least one label of every **required category** (an area), except on an
   issue its `not_required_on` exempts;
 - a label of every **recommended category** that fits, within its `max`;
-- a label of a non-recommended category whose `notes` name the work, within
-  its `max`; `field_only: true` values likewise, in the draft only (rule 2);
+- a label of a non-recommended category when the issue is the work its
+  category's or its label's `notes` name, within its `max`;
+  `field_only: true` values likewise, in the draft only (rule 2);
 - the **flags** whose condition holds, scoped as rule 3 says, with what
   each label in `requires` and at least one label in `requires_one_of`
   beside it, when those rules are set;

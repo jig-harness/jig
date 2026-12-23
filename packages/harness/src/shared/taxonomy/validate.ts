@@ -13,9 +13,9 @@
  *   - none of a required category, with the same exemption;
  *   - a category's or flag's `requires` or `requires_one_of` unmet (a facet
  *     without its umbrella, a choice the set carries none of);
- *   - a flag's `requires_category` unmet (a flag without any of its facets).
+ *   - a flag's `requires_category` unmet (a flag without any of its facets);
+ *   - more labels of a category than its `max`.
  * Warnings (the label set may be written):
- *   - more labels of a category than its `max`;
  *   - no label of a `recommended` category;
  *   - a label of a `field_only` category: the taxonomy knows it, but its
  *     value is set on the tracker field after filing, so it is listed in
@@ -349,7 +349,7 @@ function oneOfError(
   ];
 }
 
-/** A category's `requires` and `required` (errors), `max` and `recommended` (warnings). */
+/** A category's `requires`, `required` and `max` (errors), and `recommended` (warnings). */
 function categoryChecks(
   category: LabelCategory,
   found: string[],
@@ -370,8 +370,8 @@ function categoryChecks(
     ),
   );
   if (category.max !== null && found.length > category.max)
-    warnings.push(
-      `${found.length} labels of category '${category.id}', more than its recommended ${category.max}`,
+    errors.push(
+      `${found.length} labels of category '${category.id}', more than its max ${category.max}`,
     );
   if (found.length === 0) {
     const absent = absentCategory(category, present);
