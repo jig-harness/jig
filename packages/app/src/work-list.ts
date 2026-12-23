@@ -388,6 +388,12 @@ export class WorkList {
     this.#cancelRead();
   }
 
+  /** Stop the read while the browser keeps this list and its filters. */
+  suspend(): void {
+    this.#needsRefresh ||= this.#signal !== undefined;
+    this.#cancelRead();
+  }
+
   #cancelRead(): void {
     this.#signal?.abort();
     this.#signal = undefined;
