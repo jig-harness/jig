@@ -176,18 +176,14 @@ function readColdPage(
   return same.length ? same.concat(later) : later;
 }
 
-function recordPage(
-  target: StatusRow[],
-  page: readonly StatusRow[],
-  topSequence: number,
-): number {
-  let highest = topSequence;
-  for (const row of page) {
-    target.push(row);
-    if (row.sequence > highest) highest = row.sequence;
-  }
-  return highest;
-}
+const observationTop = (read: Queries) =>
+  storedInteger(
+    first<{ top: bigint | null }>(
+      read,
+      sql`SELECT max(rowid) AS top FROM observation`,
+    )?.top ?? 0n,
+    "last observation",
+  );
 
 function* readColdHistory(
   read: Queries,
@@ -196,11 +192,11 @@ function* readColdHistory(
   budget: PieceBudget,
 ): Generator<void, { rows: StatusRow[]; topSequence: number }> {
   const rows: StatusRow[] = [];
-  let topSequence = 0;
+  const topSequence = observationTop(read);
   let after: StatusCursor | undefined;
   for (;;) {
     const page = readQuery(() => readColdPage(read, hostId, fromMs, after));
-    topSequence = recordPage(rows, page, topSequence);
+    rows.push(...page);
     if (page.length < STATUS_PIECE) break;
     const last = page[page.length - 1] as StatusRow;
     after = { at: last.at, sequence: last.sequence };
@@ -220,15 +216,8 @@ function* readAddedHistory(
   void,
   { added: StatusRow[]; topSequence: number; rebuild: boolean }
 > {
-  const top = storedInteger(
-    first<{ top: bigint | null }>(
-      read,
-      sql`SELECT max(rowid) AS top FROM observation`,
-    )?.top ?? 0n,
-    "last observation",
-  );
+  const top = observationTop(read);
   const added: StatusRow[] = [];
-  let topSequence = lastSequence;
   let prevAt = lastAt;
   for (let cursor = lastSequence; cursor < top; cursor += STATUS_PIECE) {
     const until = Math.min(top, cursor + STATUS_PIECE);
@@ -238,14 +227,14 @@ function* readAddedHistory(
         .map(toStatusRow),
     );
     for (const row of page) {
-      if (row.at < prevAt) return { added: [], topSequence, rebuild: true };
+      if (row.at < prevAt)
+        return { added: [], topSequence: lastSequence, rebuild: true };
       prevAt = row.at;
       added.push(row);
-      if (row.sequence > topSequence) topSequence = row.sequence;
     }
     if (until < top) yield* yieldTurn(budget);
   }
-  return { added, topSequence, rebuild: false };
+  return { added, topSequence: Math.max(lastSequence, top), rebuild: false };
 }
 
 function* copyRows(

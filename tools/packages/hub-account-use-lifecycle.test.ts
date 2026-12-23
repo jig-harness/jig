@@ -183,6 +183,43 @@ test("a warm status read rebuilds from the index when a backdated report arrives
   );
 });
 
+test("a silent host never scans the same unrelated observations twice", async () => {
+  await using setup = await attemptOnHub();
+  const { hub, enrollment, scratch } = setup;
+  const nowMs = scratch.clock.now();
+  const atMs = () => nowMs - HOUR;
+  const unrelated = 3 * STATUS_PIECE;
+  using db = new Database(hub.config.databasePath, { readwrite: true });
+  insertStatusRows(db, enrollment.hostId, enrollment.incarnation, 1, atMs);
+  insertStatusRows(db, "other-host", "other-boot", unrelated, atMs);
+  let pages = 0;
+  using readDb = new Database(hub.config.databasePath, { safeIntegers: true });
+  const reader = drizzle(readDb, {
+    logger: {
+      logQuery(query) {
+        if (query.includes("observation o NOT INDEXED")) pages += 1;
+      },
+    },
+  });
+  const use = accountUseOperations(reader);
+  const expected = use.accountUse(nowMs);
+  const refresh = () => {
+    pages = 0;
+    expect(use.accountUse(nowMs)).toEqual(expected);
+    return pages;
+  };
+  const afterCold = refresh();
+  insertStatusRows(
+    db,
+    "other-host",
+    "other-boot",
+    unrelated,
+    atMs,
+    unrelated + 1,
+  );
+  expect([afterCold, refresh(), refresh()]).toEqual([0, 3, 0]);
+});
+
 test("launch, grouping, and tally loops yield every STATUS_PIECE steps even without capacity spans", async () => {
   await using setup = await attemptOnHub();
   const { hub, lease, scratch } = setup;
