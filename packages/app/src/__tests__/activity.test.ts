@@ -278,7 +278,7 @@ test("a read that began before an issue closed does not complete the count", asy
   expect(told()).toEqual(["Loading recently closed work…"]);
   second.resolve({ items: [closed(3), closed(4)] });
   await until(() => said(".act-note strong")[0] === "3");
-  expect(told()).toEqual(["Closed in last 14 days included", "66% done"]);
+  expect(told()).toEqual(["Closed in last 14 days included", "2/3 done"]);
   view.dispose();
 });
 
@@ -561,7 +561,7 @@ test("an epic shows its repository, ID, rank and share, once all is counted", as
     "#work/issue%3Agithub.com%3A1001%3A50",
   );
   await until(() => said(".epic-open .epic-part").length > 0);
-  expect(said(".epic-open .epic-part")).toEqual(["50% done"]);
+  expect(said(".epic-open .epic-part")).toEqual(["1/2 done"]);
   expect(view.root.querySelectorAll(".epic-open .repo-icon")).toHaveLength(1);
   view.dispose();
 });
@@ -600,58 +600,93 @@ test("a record leads to its epic, itself or by its issue", () => {
   ]);
 });
 
-test("a host's day is shown to scale, and an unknown one is never zero", () => {
+test("selecting a different item follows its epic and respects a manual pick", async () => {
+  const unrelated = issue(22, "Unrelated");
+  const second = issue(10, "Data export");
+  const exporting = issue(11, "Export invoice", { parentIssueId: "10" });
+  const linked = {
+    ...ready,
+    linkedIssues: [{ ...ref(11), linkSource: "pr-body" as const }],
+  };
+  const state = stateOf([
+    epic,
+    part(2),
+    part(3),
+    second,
+    exporting,
+    unrelated,
+    linked,
+  ]);
+  const { view, said } = open(state, () => ({ items: [closed(4)] }));
+  try {
+    await until(() => !!view.root.querySelector(".epic-part"));
+    expect(said(".epic-name")).toEqual(["Account access"]);
+    view.update(state, linked.workId);
+    expect(said(".epic-name")).toEqual(["Data export"]);
+    view.pickEpic();
+    view.root.querySelector<HTMLElement>(".epic-list li")?.click();
+    expect(said(".epic-name")).toEqual(["Account access"]);
+    view.update({ ...state, now: NOW + 1000 }, linked.workId);
+    view.update(state, unrelated.workId);
+    expect(said(".epic-name")).toEqual(["Account access"]);
+    view.update(state, exporting.workId);
+    expect(said(".epic-name")).toEqual(["Data export"]);
+    view.update(state, epic.workId);
+    expect(said(".epic-name")).toEqual(["Account access"]);
+  } finally {
+    view.dispose();
+  }
+});
+
+test("each machine shows attempts and slot use, and timestamps missing figures", () => {
   const { view, said } = open(
     stateOf(
       [],
       [
-        { ...shared, displayName: "Cedar", metrics24h: metrics },
+        {
+          ...shared,
+          displayName: "Cedar",
+          metrics24h: { ...metrics, medianAttemptDurationMs: null },
+        },
         {
           ...shared,
           displayName: "Elm",
-          metrics24h: { ...metrics, failedAttempts: 0, abortedAttempts: 0 },
+          metrics24h: { ...metrics, slotUtilizationPct: null },
         },
-        // An offline host has only an old day to tell of.
         {
           ...shared,
           displayName: "Pine",
           status: "offline",
           lastSeenAtMs: NOW - 32 * minute,
-          metrics24h: metrics,
         },
       ],
     ),
   );
-  expect(panels(view)).toEqual([true, false]);
-  expect(said(".act-row")).toEqual([
-    "Cedar106 / 3 / 1",
-    "Elm66 / 0 / 0",
-    "PineUnavailable · last report 32m",
-  ]);
-  const widths = () =>
-    [...view.root.querySelectorAll<HTMLElement>(".act-track")].map((track) => [
-      track.getAttribute("aria-label"),
-      [...track.children].map((bar) => (bar as HTMLElement).style.width),
+  try {
+    expect(panels(view)).toEqual([true, false]);
+    expect(view.root.querySelector("select")).toBeNull();
+    expect(said(".act-row")[0]).toContain("76%");
+    expect(said(".act-row")[1]).toContain("Slot use unavailable");
+    expect(said(".act-row")[2]).toContain("No figures in window since");
+    expect(
+      view.root.querySelector(".act-row time")?.getAttribute("datetime"),
+    ).toBe(new Date(NOW - 24 * 60 * minute).toISOString());
+    const bars = [...view.root.querySelectorAll(".act-track")];
+    expect(bars.map((bar) => bar.getAttribute("aria-label"))).toEqual([
+      "Completed 6, Failed 3, Aborted 1",
+      "Slot utilization 76%",
+      "Completed 6, Failed 3, Aborted 1",
     ]);
-  expect(widths()).toEqual([
-    ["Completed 6, Failed 3, Aborted 1", ["60%", "30%", "10%"]],
-    ["Completed 6, Failed 0, Aborted 0", ["60%", "0%", "0%"]],
-  ]);
-  expect(said("details li")[0]).toContain("Cedar · 26m median attempt");
-  expect(said("details li")[2]).toContain("Pine · Duration unavailable");
-  const menu = view.root.querySelector("select");
-  if (!menu) throw new Error("No menu of figures");
-  menu.value = "slots";
-  menu.dispatchEvent(new Event("change"));
-  expect(widths()[0]).toEqual(["Slot utilization 76%", ["75.6%"]]);
-  view.dispose();
+    expect(said("details li")[0]).toContain("Cedar · Duration unavailable");
+  } finally {
+    view.dispose();
+  }
 });
 
-test("nothing reported leaves the whole place out", () => {
+test("a machine with no figures still appears, and a Hub without feeds has no activity", () => {
   const { view } = open(stateOf([issue(2, "Alone")], [{ ...shared }]));
-  expect(view.root.hidden).toBe(true);
+  expect(view.root.hidden).toBe(false);
   view.dispose();
-  // A Hub without feeds lists open work alone.
   const bare = open(stateOf([epic, part(2)], undefined, { listed: 2 }));
   expect(bare.view.root.hidden).toBe(true);
   expect(bare.asked).toHaveLength(0);
