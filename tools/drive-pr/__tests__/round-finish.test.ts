@@ -75,6 +75,7 @@ describe("round finishes", () => {
   it("gives a stall held by a known state its cause, any other unknown", () => {
     expect(finishCause("CI_HOLD_WAIT")).toBe("environment");
     expect(finishCause("REFUSED_UNCLEAN")).toBe("refused");
+    expect(finishCause("PUSH_HELD")).toBe("environment");
     expect(finishCause("PUSH_FAILED")).toBe("tool-failed");
     expect(finishCause("SOMETHING_NEW")).toBe("unknown");
   });
