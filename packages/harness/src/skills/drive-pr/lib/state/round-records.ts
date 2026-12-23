@@ -135,13 +135,15 @@ const optionalCounts = (v: Record<string, unknown>): boolean =>
 const optionalFlags = (v: Record<string, unknown>): boolean =>
   [v.buildFailed, v.conflict].every(nullOr(isFlag));
 
+/** The counted identity and time of a retained observation. */
+function hasRoundIdentity(v: Record<string, unknown>): boolean {
+  return isCount(v.round) && v.round >= 1 && isHead(v.head) && isTime(v.at);
+}
+
 function isRoundRecord(v: unknown): v is RoundRecord {
   return (
     isRecord(v) &&
-    isCount(v.round) &&
-    v.round >= 1 &&
-    isHead(v.head) &&
-    isTime(v.at) &&
+    hasRoundIdentity(v) &&
     optionalCounts(v) &&
     optionalFlags(v) &&
     isGaps(v.gaps) &&

@@ -13,8 +13,7 @@
  *
  * A reviewer may emit the grounds as labelled fields (`Where:`, `What:`,
  * `When:`, `So what:`), which this reader reads directly. A reviewer that
- * posts prose is read by the triaging pass, which records its reading; the
- * prose cues below are a conservative fallback and a positive reading only.
+ * posts prose relies on the triaging pass for a positive reading.
  */
 import { isRecord } from "../guards.ts";
 
@@ -72,15 +71,6 @@ export function unreadableGrounds(): FindingGrounds {
   return reading("unreadable", "unreadable");
 }
 
-/** The reading a triaging pass records for an overall status it judged from prose. */
-export function groundsForStatus(status: GroundStatus): FindingGrounds {
-  return status === "present"
-    ? reading("present", "present")
-    : status === "absent"
-      ? reading("absent", "absent")
-      : unreadableGrounds();
-}
-
 export function isGroundStatus(value: unknown): value is GroundStatus {
   return value === "present" || value === "absent" || value === "unreadable";
 }
@@ -136,49 +126,24 @@ function labelValue(raw: string): GroundStatus {
   return "present";
 }
 
-/**
- * The grounds this text states as labelled fields: `Where:`, `What:`, `When:`
- * and `So what:`, with Markdown emphasis and a list bullet allowed around the
- * label. A labelled field decides its ground: blank or placeholder content is
- * absent and `unreadable` content stays unreadable, never filled in from the
- * prose around it. A present field wins over a later blank one.
- */
+/** Read a labelled field or its immediate continuation in Markdown. */
 function labelledGrounds(
   text: string,
 ): Partial<Record<GroundName, GroundStatus>> {
   const found: Partial<Record<GroundName, GroundStatus>> = {};
+  let pending: GroundName | undefined;
   for (const line of text.split(/\r?\n/)) {
     const stripped = line.replace(/\*\*|__/g, "").replace(/^\s*[-*+]\s+/, "");
     const colon = stripped.indexOf(":");
-    if (colon < 1) continue;
-    const label = stripped.slice(0, colon).trim();
-    const match = LABELS.find(([pattern]) => pattern.test(label));
-    if (match === undefined) continue;
-    const value = labelValue(stripped.slice(colon + 1));
-    if (found[match[1]] !== "present") found[match[1]] = value;
+    const label = colon > 0 ? stripped.slice(0, colon).trim() : "";
+    const name = LABELS.find(([pattern]) => pattern.test(label))?.[1];
+    const field = name ?? pending;
+    const raw = name === undefined ? stripped : stripped.slice(colon + 1);
+    pending = raw.trim() === "" ? name : undefined;
+    if (field !== undefined && found[field] !== "present")
+      found[field] = labelValue(raw);
   }
   return found;
-}
-
-const FILE_PATH =
-  /(?:^|[\s(`'"[])(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8}(?::\d+(?:-\d+)?)?(?=[\s)`'",;:]|$)/;
-const LINE_REF = /(?:^|[\s(`'[])(?:line|lines)\s+\d+|#L\d+/i;
-const CODE_FENCE = /```[\s\S]+?```/;
-const CODE_SPAN = /`[^`\n]*[^\s`][^`\n]*`/;
-const QUOTE_BLOCK = /^\s*>\s+\S/m;
-const TRIGGER_CUE =
-  /\b(?:when|whenever|if|after|once|given|while|trigger(?:s|ed|ing)?|input|state|sequence|call(?:s|ed)?\s+with|pass(?:es|ed)?|receiv(?:es|ed|ing)|request(?:s|ed)?)\b/i;
-const CONSEQUENCE_CUE =
-  /\b(?:consequence|impact|result(?:s|ing)?|caus(?:e|es|ing)|leads?\s+to|breaks?|crashes?|panics?|throws?|fails?|corrupt(?:s|ed|ing)?|loses?|data loss|wrong|incorrect|silently|security|vulnerab(?:le|ility)|user(?:s)? (?:see|sees|would)|operator)\b/i;
-
-function proseWhere(text: string): boolean {
-  return FILE_PATH.test(text) || LINE_REF.test(text);
-}
-
-function proseWhat(text: string): boolean {
-  return (
-    CODE_FENCE.test(text) || CODE_SPAN.test(text) || QUOTE_BLOCK.test(text)
-  );
 }
 
 /**
@@ -194,13 +159,11 @@ export function readFindingGrounds(text: unknown): FindingGrounds {
   )
     return unreadableGrounds();
   const labelled = labelledGrounds(text);
-  const prose = (found: boolean): GroundStatus =>
-    found ? "present" : "absent";
   const grounds: Record<GroundName, GroundStatus> = {
-    where: labelled.where ?? prose(proseWhere(text)),
-    what: labelled.what ?? prose(proseWhat(text)),
-    when: labelled.when ?? prose(TRIGGER_CUE.test(text)),
-    soWhat: labelled.soWhat ?? prose(CONSEQUENCE_CUE.test(text)),
+    where: labelled.where ?? "absent",
+    what: labelled.what ?? "absent",
+    when: labelled.when ?? "absent",
+    soWhat: labelled.soWhat ?? "absent",
   };
   if (GROUND_NAMES.every((name) => grounds[name] === "present"))
     return { status: "present", grounds };

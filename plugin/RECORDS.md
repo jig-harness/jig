@@ -105,9 +105,13 @@ finding (`high` or `blocker`) the round enumerated: beside its `severity`,
 (`where`, `what`, `when`, `soWhat`) each read the same. A text that cannot be
 read is `unreadable`, never `absent` or `present`. It is a recorded
 observation only: no outcome, ladder verdict, brake, park or exit code reads
-it, and an old record without the field still loads. The triaging pass stores
-its reading beside the severity in the drive's ladder verdicts
-(`ladderVerdicts`), which also carries optional `severity` and `grounds`.
+it, and an old record without the field still loads. The drive's keyed
+`ladderVerdicts` can carry `severity`, an automatic field reading in
+`grounds`, or the pass's aggregate judgment in `passGrounds`. For an
+absent reading with a measured ladder round, `loweredStance` records the
+counterfactual with the same policy and inputs. A severe `roundPaths` entry
+can carry `loweredSevere`, measured with that entry's own severity and
+anchors and replaced or withdrawn with those facts.
 
 No gate, brake or re-arm reads these records, and they cost nothing else its
 place. A ledger too large for its comment first keeps the newest three entries

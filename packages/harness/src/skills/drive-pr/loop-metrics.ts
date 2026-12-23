@@ -90,10 +90,6 @@ import { readLedgerSnapshot, resolveLogin } from "./lib/state/ledger-forge.ts";
 import type { Ledger } from "./lib/state/ledger.ts";
 import { isUsableState } from "./lib/state/schema.ts";
 import type { GroundsReplayInput } from "./lib/grounds-metrics.ts";
-import {
-  defaultConfigPath,
-  loadLadder,
-} from "../../shared/review-threads/ladder.ts";
 import { churnRoundsSetting } from "./lib/status/churn-brake.ts";
 import { type PrSample, resolveRepo, samplePr } from "./lib/sample.ts";
 
@@ -389,60 +385,42 @@ export interface ReportDeps {
   write: (s: string) => void;
 }
 
-/** The fields of a usable drive state that the grounds simulation reads, or none. */
-function groundsEvidenceOf(
-  parsed: unknown,
-  pr: number,
-): Pick<GroundsReplayInput, "roundPaths" | "roundRecords" | "churnAckRound"> {
-  if (!isUsableState(parsed, pr)) return {};
-  const s = parsed as {
-    roundPaths?: GroundsReplayInput["roundPaths"];
-    roundRecords?: GroundsReplayInput["roundRecords"];
-    churnAckRound?: number;
-  };
-  return {
-    ...(s.roundPaths === undefined ? {} : { roundPaths: s.roundPaths }),
-    ...(s.roundRecords === undefined ? {} : { roundRecords: s.roundRecords }),
-    ...(typeof s.churnAckRound === "number"
-      ? { churnAckRound: s.churnAckRound }
-      : {}),
-  };
-}
+type GroundsEvidence = Pick<
+  GroundsReplayInput,
+  "roundPaths" | "ladderVerdicts" | "churnAckRound"
+>;
 
-/** The durable round evidence this clone holds for `pr`, or none when unreadable. */
-async function durableGroundsEvidence(
-  pr: string,
-): Promise<
-  Pick<GroundsReplayInput, "roundPaths" | "roundRecords" | "churnAckRound">
-> {
+/** The observations this clone holds for the requested PR, when readable. */
+async function durableGroundsEvidence(pr: string): Promise<GroundsEvidence> {
   const r = await runDriveState(["get", pr], { stderr: "pipe" });
   if (r.code !== 0) return {};
   try {
-    return groundsEvidenceOf(JSON.parse(r.stdout), Number.parseInt(pr, 10));
+    const state: unknown = JSON.parse(r.stdout);
+    if (!isUsableState(state, Number.parseInt(pr, 10))) return {};
+    return {
+      roundPaths: state.roundPaths,
+      ...(state.ladderVerdicts === undefined
+        ? {}
+        : { ladderVerdicts: state.ladderVerdicts }),
+      ...(state.churnAckRound === undefined
+        ? {}
+        : { churnAckRound: state.churnAckRound }),
+    };
   } catch (error) {
     swallow(error, "drive-state.ts get printed no JSON");
     return {};
   }
 }
 
-/**
- * The grounds simulation's inputs, best-effort: the local decline-ladder
- * config, this clone's durable round paths/records and churn setting. Each
- * unreadable input leaves its replay unavailable with a reason, never
- * failing the economy report.
- */
+/** Read the recorded observations and resolve the current brake setting. */
 async function resolveGroundsReplay(pr: string): Promise<GroundsReplayInput> {
   const setting = churnRoundsSetting();
-  const input: GroundsReplayInput = {};
-  try {
-    input.ladder = await loadLadder(defaultConfigPath());
-  } catch (error) {
-    swallow(error, "the decline-ladder config could not be read");
-    input.ladder = null;
-  }
-  if (setting.ok) input.churnRounds = setting.value;
-  else input.churnRoundsProblem = setting.failure.reason;
-  return { ...input, ...(await durableGroundsEvidence(pr)) };
+  return {
+    ...(await durableGroundsEvidence(pr)),
+    ...(setting.ok
+      ? { churnRounds: setting.value }
+      : { churnRoundsProblem: setting.failure.reason }),
+  };
 }
 
 const defaultDeps: ReportDeps = {

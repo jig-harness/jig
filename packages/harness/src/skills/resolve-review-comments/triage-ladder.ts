@@ -109,10 +109,9 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
 import {
-  type FindingGrounds,
-  groundsForStatus,
   isGroundStatus,
   isSevereSeverity,
+  lowerSeverity,
   readFindingGrounds,
   unreadableGrounds,
 } from "../../../../../plugin/shared/drive/finding-grounds.ts";
@@ -148,6 +147,7 @@ import {
   POLICY_BOUND_VARIABLE,
 } from "../../../../../plugin/shared/autonomy.ts";
 import { skillArgv } from "../self.ts";
+import type { RecordedLadderVerdict } from "../drive-pr/lib/state/ladder-verdict-model.ts";
 
 /** The exact tokens `severityOf` (harness:skills/drive-pr/summary-findings.ts) can
  * produce — a malformed value (`urgent`, a typo) must not silently reach the
@@ -526,8 +526,10 @@ export async function main(): Promise<number> {
   verdict.anomalies = [...anomalies, ...verdict.anomalies];
   for (const line of verdict.anomalies) console.error(`triage-ladder: ${line}`);
   if (key !== "") {
-    const recordedGrounds = severeGroundsReading(
-      severity,
+    const recordedGrounds = ladderGrounds(
+      input,
+      loaded,
+      obligatory,
       findingText,
       groundsRaw,
     );
@@ -539,9 +541,7 @@ export async function main(): Promise<number> {
           stance: verdict.stance,
           round: verdict.round,
           severity,
-          ...(recordedGrounds === undefined
-            ? {}
-            : { grounds: recordedGrounds }),
+          ...recordedGrounds,
         }),
         timeoutSec: 60,
       },
@@ -589,25 +589,35 @@ function readFindingText(path: string): string | null {
   }
 }
 
-/**
- * The grounds reading recorded beside the severity for a `high` or `blocker`
- * finding. A missing, oversized or non-regular text or a missing reading
- * records `unreadable`, never absent or present, so recall comes first; no
- * verdict, park or exit reads it.
- */
-function severeGroundsReading(
-  severity: string,
+/** Store the pass's aggregate judgment or the automatic reading, with a
+ * comparison made under the same inputs and policy as the real verdict. */
+function ladderGrounds(
+  input: LadderInput,
+  loaded: LoadResult,
+  obligatory: boolean,
   findingText: string,
   groundsRaw: string,
-): FindingGrounds | undefined {
-  if (!isSevereSeverity(severity)) return undefined;
-  if (findingText !== "") {
-    const text = readFindingText(findingText);
-    return text === null ? unreadableGrounds() : readFindingGrounds(text);
-  }
-  if (groundsRaw !== "")
-    return groundsForStatus(groundsRaw as "present" | "absent" | "unreadable");
-  return unreadableGrounds();
+): Pick<RecordedLadderVerdict, "grounds" | "passGrounds" | "loweredStance"> {
+  if (!isSevereSeverity(input.severity)) return {};
+  const reading = isGroundStatus(groundsRaw)
+    ? { passGrounds: groundsRaw }
+    : {
+        grounds:
+          findingText === ""
+            ? unreadableGrounds()
+            : readFindingGrounds(readFindingText(findingText)),
+      };
+  if (
+    (reading.passGrounds ?? reading.grounds?.status) !== "absent" ||
+    loaded.config === null ||
+    input.round === 0
+  )
+    return reading;
+  const lowered = { ...input, severity: lowerSeverity(input.severity) };
+  return {
+    ...reading,
+    loweredStance: resolveStance(loaded, lowered, obligatory).stance,
+  };
 }
 
-export { interpretRoundResult, severeGroundsReading };
+export { interpretRoundResult, ladderGrounds };

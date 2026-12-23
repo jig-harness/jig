@@ -125,7 +125,14 @@ export async function persistRoundPaths(
   const entry = { paths: normalized, round: countedRound };
   return {
     ok,
-    publishFacts: () => writePaths(ctx, { ...entry, ...facts }),
+    publishFacts: () =>
+      writePaths(ctx, {
+        ...entry,
+        ...facts,
+        ...(report.roundLoweredSevere === null
+          ? {}
+          : { loweredSevere: report.roundLoweredSevere }),
+      }),
     withdrawFacts: (moved) =>
       writePaths(ctx, {
         ...entry,

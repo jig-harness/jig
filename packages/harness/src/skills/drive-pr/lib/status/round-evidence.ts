@@ -24,8 +24,6 @@ interface SummaryFindingLike {
   text?: string;
 }
 
-const SEVERE = new Set(["high", "blocker"]);
-
 /** The finding text a thread carries: its first comment's body, or `null` when unreadable. */
 function threadText(t: UnresolvedThread): string | null {
   const comments = t.comments;
@@ -88,6 +86,7 @@ export function roundEvidence(
   paths: string[];
   severe: boolean | null;
   grounds: SevereFindingGrounds[];
+  loweredSevere: boolean | null;
 } {
   const paths = [
     ...new Set([
@@ -109,12 +108,25 @@ export function roundEvidence(
     ...threads.map((t) => severityOfRecord(t as LabelledRecord)),
     ...summary.map((f) => f.severity),
   ];
-  const severe = severities.some((v) => SEVERE.has(v))
-    ? true
-    : severities.some((v) => v === "unknown")
-      ? null
-      : false;
-  return { paths, severe, grounds: severeGrounds(threads, summary) };
+  const unknown = severities.includes("unknown");
+  const grounds = severeGrounds(threads, summary);
+  return {
+    paths,
+    severe: grounds.length > 0 ? true : unknown ? null : false,
+    grounds,
+    loweredSevere: loweredSeverity(grounds, unknown),
+  };
+}
+
+/** Unknown severity or unreadable grounds can still keep the round severe. */
+function loweredSeverity(
+  grounds: readonly SevereFindingGrounds[],
+  unknown: boolean,
+): boolean | null {
+  if (grounds.length === 0) return null;
+  if (grounds.some((g) => g.severity === "blocker" || g.status !== "absent"))
+    return true;
+  return unknown ? null : false;
 }
 
 /**
@@ -126,10 +138,12 @@ export function applyRoundEvidence(
     openThreadPaths: string[] | null;
     roundSevere: boolean | null;
     roundGrounds: SevereFindingGrounds[] | null;
+    roundLoweredSevere: boolean | null;
   },
   evidence: ReturnType<typeof roundEvidence>,
 ): void {
   report.openThreadPaths = evidence.paths;
   report.roundSevere = evidence.severe;
   report.roundGrounds = evidence.grounds;
+  report.roundLoweredSevere = evidence.loweredSevere;
 }

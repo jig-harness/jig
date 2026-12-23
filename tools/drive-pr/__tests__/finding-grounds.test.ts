@@ -12,7 +12,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  groundsForStatus,
   isSevereFindingGrounds,
   lowerSeverity,
   readFindingGrounds,
@@ -39,7 +38,7 @@ import {
   type LadderConfig,
   type LoadResult,
 } from "../../../packages/harness/src/shared/review-threads/ladder.ts";
-import { severeGroundsReading } from "../../../packages/harness/src/skills/resolve-review-comments/triage-ladder.ts";
+import { ladderGrounds } from "../../../packages/harness/src/skills/resolve-review-comments/triage-ladder.ts";
 import type {
   PrSample,
   ReviewSample,
@@ -181,11 +180,20 @@ describe("the finding grounds reader", () => {
     });
   });
 
+  it("does not mistake incidental words in a question for four grounds", () => {
+    const question = "When can you explain the impact of `app.ts`?";
+    expect(readFindingGrounds(question).status).toBe("absent");
+  });
+
+  it("reads a field whose value continues on the next line", () => {
+    const text = ALL_FOUR.replace("**What:** ", "**What:**\n");
+    expect(readFindingGrounds(text).status).toBe("present");
+  });
+
   it("lowers one severity step and keeps the rest", () => {
     expect(lowerSeverity("blocker")).toBe("high");
     expect(lowerSeverity("high")).toBe("medium");
     expect(lowerSeverity("medium")).toBe("medium");
-    expect(groundsForStatus("present").status).toBe("present");
   });
 });
 
@@ -286,7 +294,7 @@ describe("the round record holds the grounds reading", () => {
       expect(
         (await state(dir, ["bump-round", "999", "--head", SHA])).stdout,
       ).toBe("1");
-      const grounds = groundsForStatus("unreadable");
+      const grounds = unreadableGrounds();
       const r = await state(
         dir,
         ["record-ladder", "999"],
@@ -398,29 +406,6 @@ describe("the loop-economy grounds report", () => {
     threads: [],
     ...over,
   });
-  const config: LadderConfig = {
-    severityOrder: ["low", "medium", "high", "blocker"],
-    severityMapping: null,
-    categories: ["correctness", "data-integrity"],
-    inertWhenUnknown: ["severity"],
-    bands: [
-      {
-        id: "strict",
-        fromRound: 1,
-        throughRound: null,
-        minimalDiff: true,
-        accept: { minSeverity: "high", categories: ["data-integrity"] },
-      },
-    ],
-    marker: "test",
-    wontFixTemplate: "**wont-fix** {marker} {band} {round}",
-    deferredTemplate: "**deferred** {marker} {band} {round}",
-  };
-  const loaded: LoadResult = {
-    config,
-    anomaly: "",
-    configLabel: "test",
-  };
   const roundPaths: RoundPaths[] = [1, 2, 3, 4].map((round) => ({
     round,
     paths: ["a.ts"],
@@ -463,6 +448,7 @@ describe("the loop-economy grounds report", () => {
           }),
           thread({
             startedBy: "bot-app",
+            threadId: "blocker",
             severity: "blocker",
             body: NONE,
             reviewedHeadOid: "head-5",
@@ -480,6 +466,7 @@ describe("the loop-economy grounds report", () => {
             reviewedHeadOid: "head-5",
           }),
           thread({
+            threadId: "other",
             startedBy: "other-bot",
             severity: "high",
             body: NONE,
@@ -491,9 +478,28 @@ describe("the loop-economy grounds report", () => {
       new Set(),
       null,
       {
-        ladder: loaded,
-        roundPaths,
-        roundRecords: [1, 2, 3, 4].map(ungroundedRecord),
+        ladderVerdicts: [
+          {
+            key: "blocker",
+            severity: "blocker",
+            round: 5,
+            stance: "accepted",
+            passGrounds: "absent",
+            loweredStance: "accepted",
+          },
+          {
+            key: "other",
+            severity: "high",
+            round: 5,
+            stance: "accepted",
+            passGrounds: "absent",
+            loweredStance: "declined",
+          },
+        ],
+        roundPaths: roundPaths.map((entry) => ({
+          ...entry,
+          loweredSevere: false,
+        })),
         churnRounds: 4,
       },
     );
@@ -507,6 +513,7 @@ describe("the loop-economy grounds report", () => {
       absent: 1,
       unreadable: 1,
       groundedShare: 1 / 3,
+      passJudged: 1,
     });
     expect(m.grounds.byAuthor["other-bot"]).toEqual({
       severe: 1,
@@ -514,11 +521,12 @@ describe("the loop-economy grounds report", () => {
       absent: 1,
       unreadable: 0,
       groundedShare: 0,
+      passJudged: 1,
     });
     expect(m.grounds.replay.ladder).toMatchObject({
       available: true,
       ungrounded: 3,
-      wouldDecline: 2,
+      wouldDecline: 1,
       changed: true,
     });
     expect(m.grounds.replay.brake.available).toBe(true);
@@ -534,7 +542,7 @@ describe("the loop-economy grounds report", () => {
     expect(out).toContain("thresholds declared before the replay is read");
     expect(out).toContain("simulation (NOT applied");
     expect(out).toContain(
-      "2/3 ungrounded severe claim(s) would lose a band's severity-clause admission; the full stance is not replayed (simulated)",
+      "1/2 compared ungrounded severe claim(s) would switch from accepted to declined; 1 without a recorded comparison (simulated)",
     );
     expect(out).toContain(
       "churn predicate would trip over the final retained window: same-file",
@@ -547,21 +555,17 @@ describe("the loop-economy grounds report", () => {
 
   const replayOf = (input: Parameters<typeof computeLoopMetrics>[4]) =>
     computeLoopMetrics(sample(), null, new Set(), null, input).grounds.replay;
-  const blockerRecord = (round: number): RoundRecord => {
-    const r = ungroundedRecord(round);
-    return {
-      ...r,
-      grounds: (r.grounds ?? []).map((g) => ({
-        ...g,
-        severity: "blocker" as const,
-      })),
-    };
-  };
-
   it("keeps a round severe when an ungrounded blocker is only lowered to high", () => {
+    const blocker = roundEvidence(
+      [],
+      [{ path: "a.ts", severity: "blocker", text: NONE }],
+    );
+    expect(blocker.loweredSevere).toBe(true);
     const brake = replayOf({
-      roundPaths,
-      roundRecords: [1, 2, 3, 4].map(blockerRecord),
+      roundPaths: roundPaths.map((entry) => ({
+        ...entry,
+        loweredSevere: blocker.loweredSevere!,
+      })),
       churnRounds: 4,
     }).brake;
     expect(brake.available).toBe(true);
@@ -570,30 +574,18 @@ describe("the loop-economy grounds report", () => {
     expect(brake.wouldPark).toBeNull();
   });
 
-  it("leaves the brake replay unavailable when a severe round has no grounds reading", () => {
-    const missing = replayOf({
-      roundPaths,
-      roundRecords: [1, 2, 3].map(ungroundedRecord),
-      churnRounds: 4,
-    }).brake;
+  it("withholds the brake comparison for older rounds recorded without it", () => {
+    const missing = replayOf({ roundPaths, churnRounds: 4 }).brake;
     expect(missing.available).toBe(false);
-    expect(missing.reason).toBe("1 severe round(s) carry no grounds reading");
-    const empty = replayOf({
-      roundPaths,
-      roundRecords: [
-        ...[1, 2, 3].map(ungroundedRecord),
-        { ...ungroundedRecord(4), grounds: [] },
-      ],
-      churnRounds: 4,
-    }).brake;
-    expect(empty.available).toBe(false);
-    expect(empty.wouldPark).toBeNull();
+    expect(missing.reason).toBe(
+      "4 round(s) carry no matching grounds comparison",
+    );
+    expect(missing.wouldPark).toBeNull();
   });
 
   it("leaves the brake replay unavailable when the churn setting could not be read", () => {
     const m = computeLoopMetrics(sample(), null, new Set(), null, {
       roundPaths,
-      roundRecords: [1, 2, 3, 4].map(ungroundedRecord),
       churnRoundsProblem: "DRIVE_PR_CHURN_ROUNDS is not a count",
     });
     expect(m.grounds.replay.brake.available).toBe(false);
@@ -602,7 +594,7 @@ describe("the loop-economy grounds report", () => {
     );
   });
 
-  it("leaves a finding whose round cannot be attributed out of the ladder replay", () => {
+  it("withholds the ladder comparison for claims without recorded verdicts", () => {
     const m = computeLoopMetrics(
       sample({
         threads: [
@@ -613,7 +605,6 @@ describe("the loop-economy grounds report", () => {
       null,
       new Set(),
       null,
-      { ladder: loaded },
     );
     expect(m.grounds.replay.ladder).toMatchObject({
       ungrounded: 2,
@@ -621,8 +612,147 @@ describe("the loop-economy grounds report", () => {
       wouldDecline: 0,
     });
     expect(renderLoopMetrics(m)).toContain(
-      "no severity-clause change over 0 ungrounded severe claim(s); 2 left out, their round unattributed (simulated)",
+      "no comparisons were recorded with these findings' ladder verdicts; 2 without a recorded comparison",
     );
+  });
+
+  it("reports the recorded pass judgment and actual-round ladder comparison", () => {
+    const m = computeLoopMetrics(
+      sample({
+        threads: [
+          thread({ threadId: "judged", severity: "high", body: NONE }),
+          thread({
+            threadId: "lowered",
+            severity: "high",
+            body: ALL_FOUR,
+            reviewedHeadOid: "head-1",
+          }),
+          thread({ threadId: "older", severity: "high", body: NONE }),
+        ],
+      }),
+      null,
+      new Set(),
+      null,
+      {
+        ladderVerdicts: [
+          {
+            key: "judged",
+            severity: "high",
+            round: 7,
+            stance: "accepted",
+            passGrounds: "present",
+          },
+          {
+            key: "lowered",
+            severity: "high",
+            round: 7,
+            stance: "accepted",
+            passGrounds: "absent",
+            loweredStance: "declined",
+          },
+          {
+            key: "older",
+            severity: "blocker",
+            round: 6,
+            stance: "accepted",
+            passGrounds: "present",
+          },
+        ],
+      },
+    );
+    expect(m.grounds.byAuthor["bot-app"]).toMatchObject({
+      severe: 3,
+      grounded: 1,
+      passJudged: 2,
+    });
+    expect(m.grounds.replay.ladder).toMatchObject({
+      available: true,
+      ungrounded: 2,
+      unattributed: 1,
+      wouldDecline: 1,
+    });
+  });
+
+  it("replaces the brake comparison on retry while preserving the original round record", async () => {
+    await withStateDir(async (dir) => {
+      for (const entry of roundPaths) {
+        expectSpawnExit(
+          await state(dir, [
+            "bump-round",
+            "999",
+            "--head",
+            String(entry.round).repeat(40),
+          ]),
+          0,
+        );
+        const first = {
+          ...entry,
+          loweredSevere: false,
+          evidence: {
+            head: String(entry.round).repeat(40),
+            comments: [],
+            replies: [],
+            unresolved: 1,
+            buildFailed: false,
+            conflict: false,
+            gaps: {},
+            grounds: ungroundedRecord(entry.round).grounds,
+          },
+        };
+        expectSpawnExit(
+          await state(
+            dir,
+            ["record-paths", "999", "--stdin-json"],
+            JSON.stringify(first),
+          ),
+          0,
+        );
+      }
+
+      const read = async () =>
+        JSON.parse((await state(dir, ["get", "999"])).stdout) as {
+          roundPaths: RoundPaths[];
+          roundRecords: RoundRecord[];
+        };
+      expect(replayOf(await read()).brake.wouldPark?.kind).toBe("same-file");
+
+      const last = roundPaths[3]!;
+      const retry = { ...last, loweredSevere: true };
+      expectSpawnExit(
+        await state(
+          dir,
+          ["record-paths", "999", "--stdin-json"],
+          JSON.stringify(retry),
+        ),
+        0,
+      );
+      const measured = await read();
+      expect(measured.roundRecords[3]?.grounds).toEqual(
+        ungroundedRecord(4).grounds,
+      );
+      expect(replayOf(measured).brake).toMatchObject({
+        available: true,
+        wouldPark: null,
+        changed: false,
+      });
+
+      const withdraw = { paths: last.paths, round: last.round, withdraw: true };
+      expectSpawnExit(
+        {
+          ...(await state(
+            dir,
+            ["record-paths", "999", "--stdin-json"],
+            JSON.stringify(withdraw),
+          )),
+          stderr: "",
+        },
+        4,
+      );
+      expect((await read()).roundPaths[3]).toEqual({
+        round: last.round,
+        paths: last.paths,
+      });
+    });
   });
 
   it("counts an unreadable text apart from absent and keeps it ungrounded", () => {
@@ -644,9 +774,13 @@ describe("the loop-economy grounds report", () => {
 });
 
 describe("recording grounds changes no outcome, ladder verdict, park or exit code", () => {
-  it("keeps the triage-ladder verdict and exit code identical with recording on", () => {
-    const dir = mkdtempSync(join(tmpdir(), "finding-grounds-cli-"));
-    try {
+  it("records the comparison without changing the keyed ladder verdict or exit", async () => {
+    await withStateDir(async (dir) => {
+      for (const head of ["a", "b", "c", "d"])
+        expectSpawnExit(
+          await state(dir, ["bump-round", "999", "--head", head.repeat(40)]),
+          0,
+        );
       const configPath = join(dir, "review-triage.yaml");
       writeFileSync(
         configPath,
@@ -667,7 +801,7 @@ bands:
     through_round: null
     minimal_diff: true
     accept_if:
-      min_severity: blocker
+      min_severity: high
 reply:
   marker: "test ladder"
   wont_fix: >-
@@ -684,8 +818,10 @@ reply:
       const textPath = join(dir, "finding.txt");
       writeFileSync(textPath, ALL_FOUR);
       const base = [
-        "--round",
-        "5",
+        "--pr",
+        "999",
+        "--key",
+        "thread-1",
         "--severity",
         "high",
         "--tier",
@@ -701,22 +837,34 @@ reply:
         const r = spawnSync(
           process.execPath,
           [join(REVIEW_SCRIPTS, "triage-ladder.ts"), ...base, ...extra],
-          { encoding: "utf8" },
+          {
+            encoding: "utf8",
+            env: { ...process.env, DRIVE_PR_STATE_DIR: dir },
+          },
         );
         return { code: r.status, stdout: r.stdout, stderr: r.stderr };
       };
       const off = run([]);
       const present = run(["--grounds", "present"]);
-      const absent = run(["--grounds", "absent"]);
       const text = run(["--finding-text", textPath]);
+      const absent = run(["--grounds", "absent"]);
       expect(off.code).toBe(0);
       expect(present).toEqual({ ...off, stderr: present.stderr });
       expect(absent).toEqual({ ...off, stderr: absent.stderr });
       expect(text).toEqual({ ...off, stderr: text.stderr });
-      expect(JSON.parse(off.stdout).stance).toBe("declined");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+      expect(JSON.parse(off.stdout).stance).toBe("accepted");
+      const stored = JSON.parse((await state(dir, ["get", "999"])).stdout);
+      expect(stored.ladderVerdicts).toEqual([
+        {
+          key: "thread-1",
+          severity: "high",
+          round: 4,
+          stance: "accepted",
+          passGrounds: "absent",
+          loweredStance: "declined",
+        },
+      ]);
+    });
   });
 
   it("keeps the ladder verdict and the structural-churn park unchanged", () => {
@@ -791,7 +939,7 @@ reply:
                 roundGrounds: [
                   {
                     severity: "high" as const,
-                    ...groundsForStatus("present"),
+                    ...readFindingGrounds(ALL_FOUR),
                   },
                 ],
               }
@@ -832,40 +980,99 @@ reply:
     expect(on.hasGrounds).toBe(true);
   });
 
+  const input = {
+    round: 7,
+    severity: "high",
+    category: "correctness",
+    tier: 3,
+    selfInflicted: false,
+  };
+  const withoutPolicy: LoadResult = {
+    config: null,
+    anomaly: "unreadable",
+    configLabel: "test",
+  };
+
   it("reads a finding-text file only when it is a bounded regular file", () => {
     const dir = mkdtempSync(join(tmpdir(), "finding-text-"));
     try {
       const small = join(dir, "small.md");
       writeFileSync(small, ALL_FOUR);
-      expect(severeGroundsReading("high", small, "")).toEqual(
-        readFindingGrounds(ALL_FOUR),
-      );
+      expect(
+        ladderGrounds(input, withoutPolicy, false, small, "").grounds,
+      ).toEqual(readFindingGrounds(ALL_FOUR));
       const large = join(dir, "large.md");
       writeFileSync(large, `${ALL_FOUR}\n${"x".repeat(300 * 1024)}`);
-      expect(severeGroundsReading("high", large, "")).toEqual(
-        unreadableGrounds(),
-      );
-      expect(severeGroundsReading("high", dir, "")).toEqual(
-        unreadableGrounds(),
-      );
+      expect(
+        ladderGrounds(input, withoutPolicy, false, large, "").grounds,
+      ).toEqual(unreadableGrounds());
+      expect(
+        ladderGrounds(input, withoutPolicy, false, dir, "").grounds,
+      ).toEqual(unreadableGrounds());
       const fifo = join(dir, "pipe");
       const made = spawnSync("mkfifo", [fifo]);
       if (made.status === 0)
-        expect(severeGroundsReading("high", fifo, "")).toEqual(
-          unreadableGrounds(),
-        );
+        expect(
+          ladderGrounds(input, withoutPolicy, false, fifo, "").grounds,
+        ).toEqual(unreadableGrounds());
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("records the triage reading beside the severity for a severe finding only", () => {
-    const grounds = groundsForStatus("present");
-    expect(severeGroundsReading("high", "", "present")).toEqual(grounds);
-    expect(severeGroundsReading("blocker", "", "absent")).toEqual(
-      groundsForStatus("absent"),
-    );
-    expect(severeGroundsReading("high", "", "")).toEqual(unreadableGrounds());
-    expect(severeGroundsReading("medium", "", "present")).toBeUndefined();
+  it("records the pass's aggregate judgment without inventing four absent grounds", () => {
+    expect(ladderGrounds(input, withoutPolicy, false, "", "absent")).toEqual({
+      passGrounds: "absent",
+    });
+    expect(ladderGrounds(input, withoutPolicy, false, "", "")).toEqual({
+      grounds: unreadableGrounds(),
+    });
+    expect(
+      ladderGrounds(
+        { ...input, severity: "medium" },
+        withoutPolicy,
+        false,
+        "",
+        "present",
+      ),
+    ).toEqual({});
+  });
+
+  it("compares the real stance including the self-inflicted clause", () => {
+    const config: LadderConfig = {
+      severityOrder: ["low", "medium", "high", "blocker"],
+      severityMapping: null,
+      categories: ["correctness"],
+      inertWhenUnknown: ["severity"],
+      bands: [
+        {
+          id: "strict",
+          fromRound: 7,
+          throughRound: null,
+          minimalDiff: true,
+          accept: { minSeverity: "high", selfInflicted: true },
+        },
+      ],
+      marker: "test ladder",
+      wontFixTemplate: "**wont-fix** {marker} {band} {round}",
+      deferredTemplate: "**deferred** {marker} {band} {round}",
+    };
+    const loaded: LoadResult = {
+      config,
+      anomaly: "",
+      configLabel: "bound policy",
+    };
+    expect(
+      ladderGrounds(input, loaded, false, "", "absent").loweredStance,
+    ).toBe("declined");
+    expect(
+      ladderGrounds(
+        { ...input, selfInflicted: true },
+        loaded,
+        false,
+        "",
+        "absent",
+      ).loweredStance,
+    ).toBe("accepted");
   });
 });

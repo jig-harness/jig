@@ -1,7 +1,9 @@
 /** Stored decline-ladder evidence and its validation, independent of state I/O. */
 import {
   isFindingGrounds,
+  isGroundStatus,
   type FindingGrounds,
+  type GroundStatus,
 } from "../../../../../../../plugin/shared/drive/finding-grounds.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 
@@ -19,8 +21,23 @@ export interface RecordedLadderVerdict {
   round: number;
   /** The severity the triaging pass read for the finding, beside its verdict. */
   severity?: (typeof SEVERITY_TOKENS)[number];
-  /** For a `high` or `blocker` finding, whether its four grounds were present, absent or unreadable. */
+  /** Automatic reading of the individual grounds in a severe finding's text. */
   grounds?: FindingGrounds;
+  /** The pass's aggregate judgment, which may leave individual grounds unknown. */
+  passGrounds?: GroundStatus;
+  /** The stance with one severity step lowered under the same policy and inputs. */
+  loweredStance?: RecordedLadderVerdict["stance"];
+}
+
+function usableGrounds(value: Record<string, unknown>): boolean {
+  const { grounds, passGrounds, loweredStance } = value;
+  if (passGrounds !== undefined && !isGroundStatus(passGrounds)) return false;
+  if (grounds !== undefined && !isFindingGrounds(grounds)) return false;
+  if (loweredStance === undefined) return true;
+  return (
+    (loweredStance === "accepted" || loweredStance === "declined") &&
+    (passGrounds ?? grounds?.status) === "absent"
+  );
 }
 
 export function isVerdict(value: unknown): value is RecordedLadderVerdict {
@@ -36,7 +53,7 @@ export function isVerdict(value: unknown): value is RecordedLadderVerdict {
     (value.severity === undefined ||
       (typeof value.severity === "string" &&
         (SEVERITY_TOKENS as readonly string[]).includes(value.severity))) &&
-    (value.grounds === undefined || isFindingGrounds(value.grounds))
+    usableGrounds(value)
   );
 }
 

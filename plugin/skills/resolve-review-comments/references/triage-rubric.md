@@ -116,21 +116,18 @@ fact. A design or maintainability concern is advisory unless the choice is a
 [one-way door](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#one-way-door)
 (such as a published interface, a stored format or a migration).
 
-For every finding claimed `high` or `blocker`, the triaging pass records
-whether the four grounds are present, absent or unreadable, beside the
-severity it read (`--grounds present|absent|unreadable`, or
-`--finding-text <file>` for a text the reader can read). A text that cannot
-be read records `unreadable`, never `absent` or `present`. This is a recorded
-observation only: it changes no outcome, no ladder verdict and
-no brake, park or exit code. Recall comes first: a finding whose text cannot
-be read is not a question and stays blocking until someone reads it; a
-missing or unreadable ground never lowers a severity silently, and any later
-change that lets grounds affect the ladder or the brake is a separate
-decision on the replay's result. The pass's reading is stored with its ladder
-verdict. Separately, the round record and `drive-pr`'s loop-economy report
-read the same prose with the cue reader, and the report prints the grounded
-share per reviewer with denominators and the simulated replay on the ladder
-and the brake.
+For a keyed ladder verdict on a `high` or `blocker` finding, record the
+pass's judgment with `--grounds present|absent|unreadable`. To read labelled
+fields automatically, use `--finding-text <file>`. The round record reads
+labelled fields for each severe finding it enumerates. The loop-economy
+report prefers the pass's judgment when it matches the finding and
+severity, and presents the share and its ladder and brake comparisons with
+denominators.
+
+An unreadable finding keeps its claimed severity and stays blocking until
+someone reads it. Recording grounds changes no outcome, verdict, brake,
+park or exit code. Any later change to how the ladder or brake uses grounds
+requires a separate decision based on the simulation.
 
 ### The decline ladder
 

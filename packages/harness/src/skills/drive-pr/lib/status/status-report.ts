@@ -135,6 +135,7 @@ export interface StatusReport extends CiReport {
   roundSevere: boolean | null;
   /** The grounds reading of each severe finding the round enumerated; `null` when not measured. */
   roundGrounds: SevereFindingGrounds[] | null;
+  roundLoweredSevere: boolean | null;
 }
 
 /** On `CHECK_RUNS_UNREADABLE`: what the driver records on its stop. */
@@ -248,6 +249,7 @@ export function emptyReport(): StatusReport {
     openThreadPaths: null,
     roundSevere: null,
     roundGrounds: null,
+    roundLoweredSevere: null,
     ci: "",
     failingCheckNames: null,
     failingCheckRunNames: null,

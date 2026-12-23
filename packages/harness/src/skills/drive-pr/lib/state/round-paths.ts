@@ -31,6 +31,8 @@ export interface RoundPaths {
    * which the structural-churn brake never counts toward a same-file streak.
    */
   severe?: boolean;
+  /** The comparison measured with this entry's severity and anchor facts. */
+  loweredSevere?: boolean;
   /**
    * For each recorded path that could be read, the git blob id of that file
    * at the head the round was evaluated on: what tells a file rewritten
@@ -155,7 +157,9 @@ function usableEntry(rp: unknown, rounds: number): { round: number } | null {
   const round = entryRound(e, rounds);
   const paths = storedPaths(e.paths);
   if (round === null || paths === null) return null;
-  return isRoundFacts(e.severe, e.blobs, paths) ? { round } : null;
+  return isRoundFacts(e.severe, e.blobs, e.loweredSevere, paths)
+    ? { round }
+    : null;
 }
 
 /**

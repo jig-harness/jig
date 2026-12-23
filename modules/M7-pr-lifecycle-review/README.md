@@ -50,14 +50,12 @@ automation, and the human checkpoints kept explicit.
 > design or maintainability concern is advisory unless the choice is a
 > [one-way door](../../GLOSSARY.md#one-way-door). A finding whose text is
 > missing, truncated or otherwise unreadable is not a question: it keeps the
-> severity it claims and stays blocking until someone reads it. Triage
-> records, for every `high` or `blocker` finding, whether the four grounds
-> are present, absent or unreadable beside the severity it read, and stores
-> that reading with its ladder verdict; separately, the round record and the
-> loop-economy report read the same text with the cue reader in
-> [`finding-grounds.ts`](../../plugin/shared/drive/finding-grounds.ts), and
-> the report prints the grounded share per reviewer and the replayed effect
-> on the ladder and the brake as a declared simulation. Recording changes no
+> severity it claims and stays blocking until someone reads it. The round
+> record reads the labelled grounds of every enumerated `high` or `blocker`
+> finding. Where triage records a keyed ladder verdict, it can also record
+> the pass's judgment. The loop-economy report uses that judgment when it
+> matches the finding and severity. It prints the grounded share per reviewer
+> and simulates the effect on the ladder and the brake. Recording changes no
 > outcome, verdict, park or exit code; a missing or unreadable ground never
 > lowers a severity silently.
 
@@ -273,17 +271,14 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
    (such as a published interface, a stored format or a migration). A finding
    whose text is missing, truncated or otherwise unreadable is not a
    question: it keeps the severity it claims and stays blocking until someone
-   reads it. The triaging pass records whether the four grounds are present,
-   absent or unreadable for every `high` or `blocker` finding, beside the
-   severity it read, and stores that reading with its ladder verdict.
-   Separately, the round record and the loop-economy report read the same
-   text with the cue reader in
-   [`finding-grounds.ts`](../../plugin/shared/drive/finding-grounds.ts); the
-   report prints the grounded share per reviewer with denominators and what
-   the churn brake and the ladder would have done had ungrounded claims been
-   read one severity lower, labelled as a simulation with its thresholds
-   declared before the replay is read. This is a recorded observation only:
-   it changes no triage outcome, ladder verdict, brake, park or exit code.
+   reads it. The round record stores the automatic reading for every severe
+   finding it enumerates. The keyed ladder verdict stores the pass's judgment
+   when one is supplied. The loop-economy report prefers a matching pass
+   judgment and reports how many it used. It prints the grounded share per
+   reviewer and simulates reading ungrounded claims one severity lower.
+   It declares the thresholds before showing the replay. Recording these
+   observations changes no triage outcome, ladder verdict, brake, park or
+   exit code.
    Recall comes first: a missing or unreadable ground never lowers a
    severity silently, and any later change that lets grounds affect the
    ladder or the brake is a separate decision on the replay's result. The
@@ -400,12 +395,12 @@ justify a larger trial ([Future](#future)).
   a post-merge stage settles each class of residual obligation as owed (filed
   or done) or not owed (with evidence), including that every deferred reply
   produced a tracked item; and a finding claimed blocking states its four
-  [finding grounds](../../GLOSSARY.md#finding-grounds), the triage pass
-  records their reading for every `high` or `blocker` finding in its ladder
-  verdict, the round record and the loop-economy report read the same prose
-  with the cue reader, and the report prints the grounded share per reviewer
-  and the simulated ladder/brake replay, without any outcome, verdict, park
-  or exit code reading it.
+  [finding grounds](../../GLOSSARY.md#finding-grounds). The round record
+  includes the grounds for each severe finding it reads. Keyed ladder verdicts
+  can carry the pass's judgment, and the economy report prints the grounded
+  share per reviewer and simulated ladder and brake comparisons. The
+  observations leave each disposition, verdict, park and exit code as
+  decided by the live gate.
 - **Strict** — the unresolved-threads gate and the PR-target safety lint run in
   CI (the authority); the declared verdict is validated by whatever *posts* the
   reply, at write time, with an opt-out for replies that are not verdicts; the
@@ -542,11 +537,11 @@ a profile for. Teams that drive with drive-pr need a reviewer that produces that
 each reviewer Jig knows of meets. The same table's **Finding grounds**
 column says whether a reviewer emits the four grounds as labelled fields the
 drive can read, or the triaging pass must judge them from prose. The pass
-records its judgment of a prose finding with its ladder verdict, while the
-round record and the loop-economy report read the same text with the cue
-reader in
-[`finding-grounds.ts`](../../plugin/shared/drive/finding-grounds.ts), an
-automatic reading rather than the pass's.
+records its judgment of a prose finding with its keyed ladder verdict. The
+round record reads labelled fields with
+[`finding-grounds.ts`](../../plugin/shared/drive/finding-grounds.ts).
+The economy report prefers a matching pass judgment and includes its
+coverage alongside the automatic readings.
 
 Jig's **reference reviewer** implements the contract
 ([ADR-0027](../../docs/adr/ADR-0027-jig-ships-a-reference-reviewer.md)). It

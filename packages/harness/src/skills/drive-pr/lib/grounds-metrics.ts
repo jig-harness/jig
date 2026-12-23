@@ -12,21 +12,13 @@
  */
 import {
   isSevereSeverity,
-  lowerSeverity,
   readFindingGrounds,
   type GroundStatus,
-  type SevereFindingGrounds,
 } from "../../../../../../plugin/shared/drive/finding-grounds.ts";
-import {
-  bandFor,
-  type LadderConfig,
-  type LoadResult,
-} from "../../../shared/review-threads/ladder.ts";
-import type { PrSample, ReviewSample, ThreadSample } from "./sample.ts";
-import { initiatingBotReviews } from "./sample.ts";
+import type { PrSample, ThreadSample } from "./sample.ts";
 import { structuralChurn, type ChurnTrip } from "./state/churn.ts";
-import type { RoundPaths } from "./state/round-paths.ts";
-import type { RoundRecord } from "./state/round-records.ts";
+import type { RecordedLadderVerdict } from "./state/ladder-verdict-model.ts";
+import { ROUND_PATHS_WINDOW, type RoundPaths } from "./state/round-paths.ts";
 
 /** Declared before the replay is read: thresholds for acting on the grounds report. */
 const GROUNDS_REPLAY_THRESHOLDS = {
@@ -47,15 +39,14 @@ export interface ReviewerGrounds {
   absent: number;
   unreadable: number;
   groundedShare: number | null;
+  passJudged: number;
 }
 
 export interface GroundsReplayInput {
-  /** The decline-ladder config read best-effort; `null` or absent leaves the ladder replay unavailable. */
-  ladder?: LoadResult | null;
+  /** Verdicts and their comparisons from the policy that decided each finding. */
+  ladderVerdicts?: readonly RecordedLadderVerdict[];
   /** The durable per-round anchor evidence, for the churn-brake replay. */
   roundPaths?: readonly RoundPaths[];
-  /** The round records holding each round's grounds reading. */
-  roundRecords?: readonly RoundRecord[];
   churnAckRound?: number;
   churnRounds?: number;
   /** Why the churn-brake setting could not be read; the brake replay is then unavailable with this reason. */
@@ -66,7 +57,7 @@ export interface LadderReplay {
   available: boolean;
   reason: string;
   ungrounded: number;
-  /** Ungrounded findings whose round could not be attributed: left out of the replay, not counted as unchanged. */
+  /** Ungrounded claims with no comparison from their triage round. */
   unattributed: number;
   wouldDecline: number;
   changed: boolean;
@@ -93,39 +84,9 @@ export interface GroundsMetrics {
   absent: number;
   unreadable: number;
   groundedShare: number | null;
+  passJudged: number;
   byAuthor: Record<string, ReviewerGrounds>;
   replay: GroundsReplay;
-}
-
-/** The round each distinct bot-reviewed head was: its order among initiating bot reviews. */
-function roundByHead(reviews: readonly ReviewSample[]): Map<string, number> {
-  const map = new Map<string, number>();
-  for (const r of initiatingBotReviews(reviews))
-    if (!map.has(r.oid)) map.set(r.oid, map.size + 1);
-  return map;
-}
-
-/**
- * Whether a lowered finding would fall below a band's severity clause, given
- * the finding's own round and category. This is the severity clause alone:
- * the full stance (`max_tier`, `self_inflicted`, the fail-open rule) is not
- * replayed, so a loss of this clause's admission is not a decline.
- */
-function severityFloorDeclines(
-  config: LadderConfig,
-  round: number,
-  severity: string,
-  category: string,
-): boolean {
-  const band = bandFor(config, round);
-  if (band === null) return false;
-  const accept = band.accept;
-  if (accept.unconditional || accept.minSeverity === undefined) return false;
-  const rank = config.severityOrder.indexOf(severity);
-  const floor = config.severityOrder.indexOf(accept.minSeverity);
-  if (rank === -1 || floor === -1 || rank >= floor) return false;
-  if (accept.categories?.includes(category) === true) return false;
-  return true;
 }
 
 function sameTrip(a: ChurnTrip | null, b: ChurnTrip | null): boolean {
@@ -137,112 +98,44 @@ function sameTrip(a: ChurnTrip | null, b: ChurnTrip | null): boolean {
   );
 }
 
-/** Whether a finding is still severe once an ungrounded one is read one severity lower. */
-function severeAfterLowering(g: SevereFindingGrounds): boolean {
-  return g.status === "present" || isSevereSeverity(lowerSeverity(g.severity));
-}
-
-/**
- * The round evidence with each severe round's fact recomputed from its
- * findings after the one-step lowering, or the count of severe rounds whose
- * grounds reading is missing or empty: a replay over partial evidence would
- * report an outcome the evidence cannot support.
- */
-function loweredRounds(
-  roundPaths: readonly RoundPaths[],
-  roundRecords: readonly RoundRecord[],
-): { ok: true; rounds: RoundPaths[] } | { ok: false; missing: number } {
-  const byRound = new Map<number, RoundRecord>();
-  for (const r of roundRecords) byRound.set(r.round, r);
+/** Replace severity only with a comparison published alongside the same facts. */
+function loweredRounds(roundPaths: readonly RoundPaths[]): {
+  rounds: RoundPaths[];
+  missing: number;
+} {
   let missing = 0;
-  const rounds = roundPaths.map((e) => {
-    if (e.severe !== true) return e;
-    const grounds = byRound.get(e.round)?.grounds;
-    if (grounds === undefined || grounds.length === 0) {
+  const rounds = roundPaths.map((entry) => {
+    if (entry.severe === false) return entry;
+    if (entry.loweredSevere === undefined) {
       missing += 1;
-      return e;
+      return entry;
     }
-    return grounds.some(severeAfterLowering) ? e : { ...e, severe: false };
+    return { ...entry, severe: entry.loweredSevere };
   });
-  return missing === 0 ? { ok: true, rounds } : { ok: false, missing };
-}
-
-/** Where the ladder's severity clause alone would change over the ungrounded findings. */
-interface LadderCounts {
-  wouldDecline: number;
-  /** Ungrounded findings whose round could not be attributed: left out, not counted as unchanged. */
-  unattributed: number;
-}
-
-function ladderDeclines(
-  config: LadderConfig,
-  ungrounded: ReadonlyArray<{ thread: ThreadSample }>,
-  rounds: ReadonlyMap<string, number>,
-): LadderCounts {
-  let wouldDecline = 0;
-  let unattributed = 0;
-  for (const { thread } of ungrounded) {
-    const round =
-      thread.reviewedHeadOid === null
-        ? undefined
-        : rounds.get(thread.reviewedHeadOid);
-    if (round === undefined) {
-      unattributed += 1;
-      continue;
-    }
-    const category = thread.category;
-    if (
-      !severityFloorDeclines(config, round, thread.severity, category) &&
-      severityFloorDeclines(
-        config,
-        round,
-        lowerSeverity(thread.severity),
-        category,
-      )
-    )
-      wouldDecline += 1;
-  }
-  return { wouldDecline, unattributed };
+  return { rounds, missing };
 }
 
 function ladderReplayOf(
-  sample: PrSample,
-  ungrounded: ReadonlyArray<{ thread: ThreadSample }>,
-  loaded: LoadResult | null | undefined,
+  ungrounded: readonly (RecordedLadderVerdict | undefined)[],
 ): LadderReplay {
-  const config = loaded?.config ?? null;
-  if (config === null)
-    return {
-      available: false,
-      reason: loaded?.anomaly || "no decline-ladder config was read",
-      ungrounded: ungrounded.length,
-      unattributed: 0,
-      wouldDecline: 0,
-      changed: false,
-    };
-  const counts = ladderDeclines(
-    config,
-    ungrounded,
-    roundByHead(sample.reviews),
-  );
+  const compared = ungrounded.filter((v) => v?.loweredStance !== undefined);
+  const wouldDecline = compared.filter(
+    (v) => v?.stance === "accepted" && v.loweredStance === "declined",
+  ).length;
+  const available = compared.length > 0 || ungrounded.length === 0;
   return {
-    available: true,
-    reason: "",
+    available,
+    reason: available
+      ? ""
+      : "no comparisons were recorded with these findings' ladder verdicts",
     ungrounded: ungrounded.length,
-    ...counts,
-    changed: counts.wouldDecline > 0,
+    unattributed: ungrounded.length - compared.length,
+    wouldDecline,
+    changed: wouldDecline > 0,
   };
 }
 
 function brakeReplayOf(input: GroundsReplayInput): BrakeReplay {
-  if (input.roundPaths === undefined || input.roundPaths.length === 0)
-    return {
-      available: false,
-      reason: "no durable round evidence was read",
-      actualPark: null,
-      wouldPark: null,
-      changed: false,
-    };
   const unavailable = (reason: string): BrakeReplay => ({
     available: false,
     reason,
@@ -254,20 +147,19 @@ function brakeReplayOf(input: GroundsReplayInput): BrakeReplay {
     return unavailable(
       `the churn-brake setting could not be read: ${input.churnRoundsProblem}`,
     );
-  if (input.roundRecords === undefined)
-    return unavailable("no round records with grounds were read");
-  const lowered = loweredRounds(input.roundPaths, input.roundRecords);
-  if (!lowered.ok)
-    return unavailable(
-      `${lowered.missing} severe round(s) carry no grounds reading`,
-    );
   const opts = { rounds: input.churnRounds ?? 4 };
-  const base = {
-    roundPaths: input.roundPaths,
-    ...(input.churnAckRound === undefined
-      ? {}
-      : { churnAckRound: input.churnAckRound }),
-  };
+  const ack = input.churnAckRound ?? 0;
+  const paths = (input.roundPaths?.filter((p) => p.round > ack) ?? []).slice(
+    -ROUND_PATHS_WINDOW,
+  );
+  if (paths.length === 0)
+    return unavailable("no durable round evidence was read");
+  const lowered = loweredRounds(paths);
+  if (opts.rounds !== 0 && lowered.missing > 0)
+    return unavailable(
+      `${lowered.missing} round(s) carry no matching grounds comparison`,
+    );
+  const base = { roundPaths: paths };
   const actualPark = structuralChurn(base, opts);
   const wouldPark = structuralChurn(
     { ...base, roundPaths: lowered.rounds },
@@ -290,6 +182,7 @@ function emptyGrounds(): ReviewerGrounds {
     absent: 0,
     unreadable: 0,
     groundedShare: null,
+    passJudged: 0,
   };
 }
 
@@ -309,27 +202,48 @@ function total(
   return buckets.reduce((n, bucket) => n + pick(bucket), 0);
 }
 
+/** A recorded judgment applies only to the same finding and claimed severity. */
+function verdictFor(
+  thread: ThreadSample,
+  verdicts: ReadonlyMap<string, RecordedLadderVerdict>,
+): RecordedLadderVerdict | undefined {
+  const verdict = verdicts.get(thread.threadId);
+  return verdict?.severity === thread.severity ? verdict : undefined;
+}
+
+function readBotGrounds(
+  sample: PrSample,
+  records: GroundsReplayInput["ladderVerdicts"],
+) {
+  const byAuthor: Record<string, ReviewerGrounds> = Object.create(null);
+  const verdicts = new Map(records?.map((record) => [record.key, record]));
+  const ungrounded: (RecordedLadderVerdict | undefined)[] = [];
+  const severe = sample.threads.filter(
+    (thread) => thread.startedByBot && isSevereSeverity(thread.severity),
+  );
+  for (const thread of severe) {
+    const author = thread.startedBy ?? "(unknown author)";
+    const bucket = (byAuthor[author] ??= emptyGrounds());
+    const verdict = verdictFor(thread, verdicts);
+    const pass = verdict?.passGrounds;
+    const status = pass ?? readFindingGrounds(thread.body).status;
+    bucket.passJudged += Number(pass !== undefined);
+    tallyGrounds(bucket, status);
+    if (status !== "present")
+      ungrounded.push(status === "absent" ? verdict : undefined);
+  }
+  return { byAuthor, ungrounded };
+}
+
 /** Read the grounds share per reviewer and the simulated ladder and brake replay. */
 export function computeGroundsMetrics(
   sample: PrSample,
   input: GroundsReplayInput = {},
 ): GroundsMetrics {
-  const byAuthor: Record<string, ReviewerGrounds> = Object.create(
-    null,
-  ) as Record<string, ReviewerGrounds>;
-  const ungrounded: Array<{ thread: ThreadSample }> = [];
-  for (const t of sample.threads) {
-    if (!t.startedByBot || !isSevereSeverity(t.severity)) continue;
-    const author = t.startedBy ?? "(unknown author)";
-    byAuthor[author] ??= emptyGrounds();
-    const reading = readFindingGrounds(t.body);
-    tallyGrounds(byAuthor[author], reading.status);
-    if (reading.status !== "present") ungrounded.push({ thread: t });
-  }
+  const { byAuthor, ungrounded } = readBotGrounds(sample, input.ladderVerdicts);
   const buckets = Object.values(byAuthor);
   for (const bucket of buckets)
-    bucket.groundedShare =
-      bucket.severe === 0 ? null : bucket.grounded / bucket.severe;
+    bucket.groundedShare = bucket.grounded / bucket.severe;
   const severe = total(buckets, (b) => b.severe);
   const grounded = total(buckets, (b) => b.grounded);
   return {
@@ -339,9 +253,10 @@ export function computeGroundsMetrics(
     absent: total(buckets, (b) => b.absent),
     unreadable: total(buckets, (b) => b.unreadable),
     groundedShare: severe === 0 ? null : grounded / severe,
+    passJudged: total(buckets, (b) => b.passJudged),
     byAuthor,
     replay: {
-      ladder: ladderReplayOf(sample, ungrounded, input.ladder),
+      ladder: ladderReplayOf(ungrounded),
       brake: brakeReplayOf(input),
     },
   };
@@ -352,15 +267,13 @@ function pct(v: number | null): string {
 }
 
 function renderLadderReplay(l: LadderReplay): string {
-  if (!l.available) return `unavailable (${l.reason}) (simulated)`;
-  const unattributed =
+  const missing =
     l.unattributed > 0
-      ? `; ${l.unattributed} left out, their round unattributed`
+      ? `; ${l.unattributed} without a recorded comparison`
       : "";
+  if (!l.available) return `unavailable (${l.reason}${missing}) (simulated)`;
   const replayed = l.ungrounded - l.unattributed;
-  if (l.wouldDecline > 0)
-    return `${l.wouldDecline}/${replayed} ungrounded severe claim(s) would lose a band's severity-clause admission; the full stance is not replayed${unattributed} (simulated)`;
-  return `no severity-clause change over ${replayed} ungrounded severe claim(s)${unattributed} (simulated)`;
+  return `${l.wouldDecline}/${replayed} compared ungrounded severe claim(s) would switch from accepted to declined${missing} (simulated)`;
 }
 
 function describePark(trip: ChurnTrip): string {
@@ -388,7 +301,7 @@ export function renderGroundsMetrics(m: GroundsMetrics): string[] {
   const share =
     m.severe === 0
       ? "no severe bot findings to read"
-      : `${m.grounded}/${m.severe} severe bot findings grounded (${pct(m.groundedShare)}) · ${m.unreadable} unreadable · ${m.absent} absent`;
+      : `${m.grounded}/${m.severe} severe bot findings grounded (${pct(m.groundedShare)}) · ${m.unreadable} unreadable · ${m.absent} absent · ${m.passJudged} judged by the pass`;
   lines.push(`  grounds    ${share}`);
   lines.push(
     "             (severe = high or blocker; grounds = where, what, when and so what; inline threads only)",
@@ -398,7 +311,7 @@ export function renderGroundsMetrics(m: GroundsMetrics): string[] {
   );
   for (const [author, b] of authors)
     lines.push(
-      `             ${author} — ${b.grounded}/${b.severe} severe claims grounded (${pct(b.groundedShare)}) · ${b.unreadable} unreadable · ${b.absent} absent`,
+      `             ${author} — ${b.grounded}/${b.severe} severe claims grounded (${pct(b.groundedShare)}) · ${b.unreadable} unreadable · ${b.absent} absent · ${b.passJudged} judged by the pass`,
     );
   lines.push(`             ${declareGroundsThresholds()}`);
   lines.push(

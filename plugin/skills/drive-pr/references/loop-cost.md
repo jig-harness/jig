@@ -57,12 +57,12 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
              post-review 3273+/553- over 22 commits after review started
              post-review share of authored additions: 99.5% (temporal, not causal)
   merged     net diff 2777+/45- across 2 files (net, not churn — not comparable to the churn figures above)
-  grounds    2/3 severe bot findings grounded (66.7%) · 1 unreadable · 0 absent
+  grounds    2/3 severe bot findings grounded (66.7%) · 1 unreadable · 0 absent · 2 judged by the pass
              (severe = high or blocker; grounds = where, what, when and so what; inline threads only)
-             bot-app — 2/3 severe claims grounded (66.7%) · 1 unreadable · 0 absent
+             bot-app — 2/3 severe claims grounded (66.7%) · 1 unreadable · 0 absent · 2 judged by the pass
              thresholds declared before the replay is read: act on a reviewer with 1+ severe claim(s) whose grounded share is below 50.0%, or when the simulated ladder or churn-brake outcome changes
   simulation (NOT applied — what the ladder and the churn brake would have done had ungrounded severe claims been read one severity lower):
-    ladder   no severity-clause change over 1 ungrounded severe claim(s) (simulated)
+    ladder   unavailable (no comparisons were recorded with these findings' ladder verdicts; 1 without a recorded comparison) (simulated)
     brake    churn predicate would trip over the final retained window: same-file on a.ts in rounds 1, 2, 3, 4 (simulated)
   defect-escape anchor: N/M declined findings escaped (≈X.X%), measured YYYY-MM-DD → YYYY-MM-DD — <baseline document> (policy: drive-pr references/loop-cost.md)
 ```
@@ -141,30 +141,25 @@ What is load-bearing about the numbers:
   summary-only ladder entries go silently `unknown` — the printed block says
   so on every run rather than leaving the gap to a source comment.
 
-**The `grounds` block is the severe-finding grounds reading, made visible.**
-For every reviewer, it prints the grounded share of its `high` and `blocker`
-findings with denominator (`grounded/severe`), with `unreadable` counted apart
-from `absent`; a finding whose text could not be read is `unreadable`, never
-`absent` or grounded. The threshold declaration comes **before** the replay
-is read, so a reader cannot choose a threshold after seeing the result. The
-`simulation` lines are explicitly NOT applied: they print what the decline
-ladder and the structural-churn brake would have done had ungrounded severe
-claims been read one severity lower (one step: `blocker` → `high`, `high` →
-`medium`), using the local `.config/review-triage.yaml`, this clone's durable
-round records/paths and the churn setting, each best-effort; an unavailable
-input says why. The block reads bot-started inline review threads only, not
-summary findings (`scope: "inline-threads"` in `--json`). The ladder line
-replays a band's severity clause alone, not the full stance (`max_tier`,
-`self_inflicted`, the fail-open rule), so it reports a loss of that clause's
-admission rather than a decline, and leaves out findings whose round cannot
-be attributed. The brake line compares the churn predicate over the final
-retained window, not the gate's decision at each round; it is unavailable
-when the churn setting cannot be read or a severe round carries no grounds
-reading. Recording grounds changes no triage outcome, ladder verdict,
-brake, park or exit code, and an unreadable or missing ground never lowers a
-severity silently
-([triage rubric](../../resolve-review-comments/references/triage-rubric.md#finding-grounds),
-[M7](https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/README.md#core-pieces)).
+The `grounds` block covers bot-started inline review threads
+(`scope: "inline-threads"` in JSON). For each reviewer it prints the
+grounded share of `high` and `blocker` claims, counts unreadable and absent
+grounds separately, and says how many judgments came from the triaging
+pass. When a matching pass judgment is unavailable, the report reads
+labelled fields on the finding. Summary-only findings contribute to the
+round evidence used by the brake, outside the per-reviewer denominator.
+
+The thresholds appear before the simulation. The ladder comparison uses the
+verdict and counterfactual recorded during triage under the same policy,
+round and other inputs. It reports how many observed ungrounded claims
+would switch from accepted to declined after one severity step and how many
+lack a comparison. The brake compares the churn predicate over the final
+retained window using the current churn setting. Each lowered-severity fact
+is recorded with the same observation as the severity and paths it describes.
+The report withholds the comparison when that evidence or the setting is
+unavailable. The counterfactual keeps unreadable findings at their claimed
+severity. Recording the observations leaves every live disposition and exit
+code as decided by the gate.
 
 It is a report and nothing acts on it: no gate consumes it, no round changes
 because of it, and `drive.ts` calls it best-effort — a converged drive still

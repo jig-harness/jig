@@ -298,16 +298,16 @@ criteria:
     statement: >-
       A finding is treated as blocking only when it shows its four finding
       grounds (where, what, when and so what); a design or maintainability
-      concern is advisory unless it is a one-way door. The triaging pass
-      records, for every high or blocker finding, whether the four grounds
-      are present, absent or unreadable beside the severity it read; the
-      round record holds that reading, and the loop-economy report prints the
-      grounded share per reviewer with denominators and the simulated effect
-      on the ladder and the brake — recording changes no triage outcome,
-      ladder verdict, park or exit code.
+      concern is advisory unless it is a one-way door. The round record
+      holds the grounds reading for every severe finding it enumerates.
+      A keyed ladder verdict can record the pass's judgment alongside
+      severity. The loop-economy report prints the grounded share per
+      reviewer with denominators and the simulated effect on the ladder
+      and brake. Recording changes no triage outcome, ladder verdict,
+      park or exit code.
     observe:
       - "the lifecycle doc states the four grounds (where, what, when, so what), that a finding which cannot say what breaks and how is a question, and that a design or maintainability concern is advisory unless it is a one-way door"
-      - "the triaging pass records the grounds reading for every high or blocker finding beside its severity (present, absent or unreadable), and the round record holds it"
+      - "the round record holds an automatic grounds reading for every severe finding it enumerates and the keyed ladder verdict can record the pass’s own judgment"
       - "the loop-economy report prints the grounded share per reviewer with denominators, unreadable counted apart, and the replayed ladder and brake effect labelled as a simulation, with its thresholds declared before the replay is read"
       - "a test shows that no triage outcome, ladder verdict, park or exit code differs with the recording on"
       - "the reviewer mapping table has a finding-grounds column saying whether each reviewer supplies the grounds as fields or the pass judges them from prose"

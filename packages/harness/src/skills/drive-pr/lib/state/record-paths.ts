@@ -219,7 +219,7 @@ export async function recordPathsCommand(
     ...s,
     roundPaths: s.roundPaths.map((e) => {
       if (e.round !== round) return e;
-      const { severe: _s, blobs: _b, ...rest } = e;
+      const { severe: _s, blobs: _b, loweredSevere: _l, ...rest } = e;
       return rest;
     }),
   });
