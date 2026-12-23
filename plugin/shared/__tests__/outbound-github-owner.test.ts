@@ -762,6 +762,76 @@ describe("records an earlier release kept", () => {
     expect(store.read(found.owner)?.limitedUntil).toBe(until);
   });
 
+  it("wait for a refused carry before a known owner is used, asking nothing, until the caller's deadline or cancellation", async () => {
+    const path = databasePath();
+    const env = { GH_TOKEN: "ghs_a", JIG_GITHUB_INSTALLATION_ID: "77" };
+    const store = sqliteBudgetStore(path);
+    let refusals = Number.POSITIVE_INFINITY;
+    const controller = new AbortController();
+    let now = currentMs();
+    let onSleep: (() => void) | undefined;
+    const { discover, asked } = discovery({});
+    const owners = githubOwnerResolver({
+      owners: sqliteOwnerStore(path, () => now),
+      budget: {
+        ...store,
+        update: (key, change, nonblocking) => {
+          if (refusals-- > 0)
+            throw Object.assign(new Error("database is locked"), {
+              code: "SQLITE_BUSY",
+            });
+          return store.update(key, change, nonblocking);
+        },
+      },
+      discover,
+      clock: () => now,
+      sleep: async (ms) => {
+        now += ms;
+        onSleep?.();
+      },
+    });
+    const until = now + 600_000;
+    store.update(legacyGithubCredential(env), () => held(until));
+    const owner = installationOwner("github.com", 77);
+
+    const deadline = now + 100;
+    expect((await owners.knownSettled(env, deadline))?.owner).toBe(owner);
+    expect(now).toBe(deadline);
+    expect(store.read(owner)).toBeNull();
+
+    onSleep = () => controller.abort();
+    const before = now;
+    await owners.knownSettled(env, now + 5_000, controller.signal);
+    expect(now - before).toBeLessThan(100);
+    expect(store.read(owner)).toBeNull();
+
+    onSleep = undefined;
+    refusals = 3;
+    await owners.knownSettled(env, now + 5_000);
+    expect(store.read(owner)?.limitedUntil).toBe(until);
+    expect(asked).toEqual([]);
+    expect(
+      await owners.knownSettled({ GH_TOKEN: "never-asked" }, now + 5_000),
+    ).toBeNull();
+  });
+
+  it("carries a refusal received on the token record after owner discovery", async () => {
+    const path = databasePath();
+    const env = { GH_TOKEN: "token-a" };
+    const budget = sqliteBudgetStore(path);
+    const owners = githubOwnerResolver({
+      owners: sqliteOwnerStore(path, currentMs),
+      budget,
+      discover: discovery({ "token-a": 3 }).discover,
+    });
+    const { owner } = await owners.resolve(env);
+    const until = currentMs() + 600_000;
+    // HTTPS took the token key before discovery, then received its answer.
+    budget.update(legacyGithubCredential(env), () => held(until));
+    await owners.resolve(env);
+    expect(budget.read(owner)?.limitedUntil).toBe(until);
+  });
+
   it("give up on a carry the lock keeps refusing once the call's one deadline passes, discovery and settling together", async () => {
     const path = databasePath();
     const env = { GH_TOKEN: "token-a" };

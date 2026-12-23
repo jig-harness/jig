@@ -21,6 +21,7 @@ export interface SourceTarget {
 /** A target with the fence it had before a read started; 0 before any fence. */
 export interface CapturedTarget extends SourceTarget {
   readonly watermark: number;
+  readonly baseRevision?: number;
 }
 
 /** One item, as its own partition and item key name it. */

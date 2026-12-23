@@ -119,6 +119,94 @@ test("a malformed category is refused before the fallback writes", async () => {
   expect(calls).toEqual([]);
 });
 
+test("defer-batch refuses adding a label that exceeds a category max on an existing batch", async () => {
+  const root = mkdtempSync(join(tmpdir(), "drive-deferral-max-"));
+  try {
+    const config = JSON.stringify({
+      autonomy: { level: "attended" },
+      issue_tracker: { adapter: "github" },
+      review: {
+        repo_slug: "example/project",
+        taxonomy: { categories: ["correctness"] },
+      },
+    });
+    const taxonomy = [
+      "version: 1",
+      "types:",
+      "  - id: bug",
+      "statuses:",
+      "  - id: backlog",
+      "groups:",
+      "  - id: size",
+      "    labels:",
+      "      - id: small",
+      "categories:",
+      "  - id: program",
+      '    prefix: "program:"',
+      "    max: 1",
+      "    labels:",
+      "      - id: alpha",
+      "      - id: beta",
+      "flags:",
+      "  - id: pr-followup",
+      "    fires: deferred review finding",
+      "    scope: shipping-item",
+      "    apply_when: a review finding is deferred",
+      "",
+    ].join("\n");
+    mkdirSync(join(root, ".config"));
+    mkdirSync(join(root, "home"));
+    writeFileSync(join(root, ".config/jig.yaml"), config);
+    writeFileSync(join(root, "label-taxonomy.yaml"), taxonomy);
+    const capture = join(root, "capture.md");
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--preload",
+        preload,
+        script,
+        "42",
+        "bug",
+        "--thread-url",
+        `${PR_URL}#discussion_r2`,
+        "--reason",
+        "Needs a separate refactor",
+        "--severity",
+        "high",
+        "--category",
+        "correctness",
+        "--originating",
+        "none",
+        "--labels",
+        "program:beta",
+      ],
+      {
+        cwd: root,
+        env: {
+          PATH: process.env.PATH ?? "",
+          SYSTEMROOT: process.env.SYSTEMROOT ?? "",
+          JIG_HOME: join(root, "home"),
+          JIG_CONSUMER_ROOT: root,
+          JIG_TEST_DEFERRAL_CAPTURE: capture,
+          JIG_TEST_DEFERRAL_EXISTING_LABELS: "pr-followup,program:alpha",
+          ...commitPolicyBase(root, config),
+        },
+        stdin: Buffer.from("The finding itself"),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    await expectSpawnExited(child, 1);
+    const stderr = await new Response(child.stderr).text();
+    expect(stderr).toContain(
+      "Batch labels contradict the taxonomy: 2 labels of category 'program', more than its max 1",
+    );
+    expect(await Bun.file(capture).exists()).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("the drive records, replies and resolves in order after filing without confirmation", async () => {
   const protocol = await Bun.file(
     join(

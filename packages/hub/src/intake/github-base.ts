@@ -27,7 +27,22 @@ import {
   type SourceAnswer,
   unread,
 } from "./read.ts";
-import type { Json } from "./values.ts";
+import { type Json, stableId } from "./values.ts";
+
+/** The expected repository in an answer. A missing one, another repository
+ * under the same name, or the same repository under another owner (it was
+ * transferred) means the expected one is not visible. */
+export function visibleRepository(
+  answer: SourceAnswer,
+  repository: GithubRepository,
+): Json | undefined {
+  const found = object(object(answer.data)?.repository);
+  return found &&
+    stableId(found.databaseId) === repository.repositoryId &&
+    stableId(object(found.owner)?.databaseId) === repository.ownerId
+    ? found
+    : undefined;
+}
 
 /** Git object expression for `.config/jig.yaml` on the repository's base branch. */
 export const issuePolicyRef = ({ baseBranch }: GithubRepository) =>

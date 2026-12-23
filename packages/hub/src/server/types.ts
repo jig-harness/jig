@@ -207,6 +207,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly workTiming?: boolean;
   readonly workRunFacts?: boolean;
   readonly workAttemptContact?: boolean;
+  readonly attemptDecline?: boolean;
   readonly roundReads?: boolean;
   readonly reviewOpenComments?: boolean;
   readonly partialHostMetrics?: boolean;
@@ -223,6 +224,7 @@ export interface HubRequest extends HubRateLimitRequest {
   /** Asks for the refused webhooks of the last hour in Health. */
   readonly webhookRefusals?: boolean;
   readonly mergeWaitReason?: boolean;
+  readonly askMergeAgain?: boolean;
   /** Asks for the names that a press brings back, so that it acts on what was
    * shown. */
   readonly shownOccurrence?: boolean;

@@ -507,6 +507,11 @@
           "minLength": 1,
           "maxLength": 256
         },
+        "attemptDecline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
         "checking": {
           "type": "boolean"
         },
@@ -704,6 +709,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256
+        },
+        "attemptDecline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
         },
         "createdAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"

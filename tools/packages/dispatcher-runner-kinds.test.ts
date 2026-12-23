@@ -496,8 +496,11 @@ describe("dispatcher runner kinds", () => {
           refused: {
             code: "budget-exhausted",
             runner: "provider",
-            retryAtMs: resetsAtMs,
-            stamp: expect.any(String),
+            account: {
+              untilMs: resetsAtMs,
+              revision: 0,
+              key: expect.any(String),
+            },
           },
         },
       ]);

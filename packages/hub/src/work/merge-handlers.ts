@@ -14,7 +14,9 @@ import { checkAuthority } from "../viewer/recovery-authority.ts";
 export type MergeOptions = Pick<
   MergeDecisionScope,
   "repositories" | "readiness" | "isolatedHost"
->;
+> & {
+  readonly looked?: (repo: string, pull: number, again: boolean) => void;
+};
 
 function scopeFor(request: HubRequest, options: MergeOptions) {
   const { access } = sessionOf(request);
@@ -97,6 +99,11 @@ export function mergeHandlers(
       const shown = hub.showMergeWishes(message.payload.workIds, scope);
       await checkAuthority(hub, request.signal);
       viewerValue(verifyAccess(scope.access));
+      const again =
+        request.askMergeAgain === true &&
+        scope.access.capabilities.includes("work.merge");
+      for (const { repoId, prNumber } of shown.items)
+        options.looked?.(repoId, prNumber, again);
       return reply(context, message, "merge.status", {
         ...shown,
         ...(request.mergeWaitReason

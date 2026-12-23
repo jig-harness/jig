@@ -982,7 +982,23 @@ sign-in changes. When nobody says how long, the host tries again after an hour.
 The journal says `runner-skipped` with the reason, and Work names the runner
 beside an issue that is offered. The host asks `jig limits` before each claim
 and again just before the start. An answer it cannot read stops nothing: then
-the host learns of the limit when an agent ends.
+the host learns of the limit when an agent ends. All runners that share a
+sign-in share the learned wait. A successful reading taken after the refusal
+can end the wait when it comes from the quota source associated with the
+refusal and shows capacity in every affected window. When the dispatcher
+cannot identify the affected window, the reading
+must cover every window in the relevant quota group.
+
+After a wait ends, one trial runs for the account before normal concurrency
+resumes. The first retry is at least one minute after the refusal. Continued
+refusals space trials by at least 15, 30 and then 60 minutes. These intervals
+use elapsed time and survive dispatcher restarts and credential refreshes.
+
+When usage cannot be read, pause and drain the dispatcher, stop it, and run
+`clear-limit --config <file> --runner <name>` with the dispatcher's sign-in
+settings. The command names every runner sharing the account whose wait it
+cleared. Start the dispatcher and resume claims. The trial interval and any
+outside consumer's report still apply.
 
 An attempt moves to another runner only while no agent was started for it. When
 no runner can work, a claimed attempt keeps its lease and waits. An agent that
@@ -1823,8 +1839,11 @@ offers it again as one of its three tries, and the new host writes it unasked.
 Then `proposals` lists the texts under `followup.writes`, and `approve <id>`
 releases them. The publisher makes these writes in order:
 
-1. It files one issue for everything that the change left for later. For a
-   Linear issue it files none, and the comment lists what was left.
+1. It files one issue for everything that the change left for later. On
+   Linear it files the issue in the source issue's team, in a triage or
+   backlog state, unassigned, with no pickup label, and related to the
+   source issue; the comment links to it. When Linear refuses the filing,
+   the comment lists what was left and the result says why.
 2. It comments on the issue.
 3. It closes the issue, when the agent found its criteria met and nothing about
    the issue blocked. It leaves the issue open when the pull request says only
@@ -3870,9 +3889,10 @@ Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
   `(destination, occurrence)` in the Hub's `pending_delivery` table and sends
   through `governedCall` under the circuit breaker, shared outbound budget, and
   a 5-second default deadline without storing or returning the webhook URL. It
-  posts only to Slack's webhook hosts and follows no redirect. A post whose
-  outcome is unknown is not sent again, but a Hub that dies between a post and
-  its stored receipt sends that one notice again.
+  posts only to Slack's webhook hosts and follows no redirect. A sent marker is
+  persisted before each webhook post leaves, so a post whose outcome is unknown
+  or whose process crashes before recording its receipt is not sent again
+  automatically.
 - **Slack Socket Mode action bridge (`createSlackActionBridge`,
   `createSqliteChatLinkStore`, `createSqliteInteractionJournal`,
   `startSlackSocketModeClient`).** Opens an outbound Socket Mode WebSocket via
@@ -3881,12 +3901,29 @@ Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
   [`chat-link` record](../../GLOSSARY.md#chat-link) (stored
   in `event_record` family `chat-link`), and live rights through the
   `ChatActorDirectory` port. Admits each interaction durably before acknowledging
-  within Slack's 3-second budget and turns each verified interaction—including
-  redeliveries—into one checked Hub request receipt (`OP-VIEW-09`–`OP-VIEW-12`
-  or the named bridge decision port under ADR-0022). The recorded request names
-  the linked principal as its actor, and its retry key names the workspace and
-  the interaction. The private reply states the limits a viewer command states:
-  a stop ends running work within about a minute, and a hold lets it finish. The links and the interaction
-  journal are not in the recovery log yet. Live directory grants,
+  within Slack's 3-second budget, and records the successful acknowledgement
+  send before crash recovery (`recoverPending`) may execute an admission. If
+  the send's outcome was never durably recorded, the pending action waits ten
+  minutes for a Slack redelivery, and recovery then refuses it without running
+  it. The journal stores personal and
+  free-text fields in erasable recovery-log evidence. Settlement purges input,
+  while retention pruning and subject erasure purge settled evidence. The
+  bridge turns each verified interaction, including redeliveries, into one
+  checked Hub request receipt (`OP-VIEW-09`–`OP-VIEW-12` or the named bridge decision
+  port under ADR-0022). The recorded request names the linked principal as its
+  actor, carries durable chat attribution in the request and recovery record,
+  and keys replay on the workspace and interaction. The private reply states the
+  limits a viewer command states: a stop ends running work within about a
+  minute, and a hold lets it finish. `startSlackSocketModeClient` owns the
+  startup and periodic recovery loop (with keyset pagination and retry backoff
+  over `pending_delivery.due_ms`) and the bounded settled-row retention loop
+  (`pruneExpired`, defaulting to `CHAT_INTERACTION_RETENTION.defaultSettledRetentionMs`);
+  direct bridge embedders own calling both methods. Both `chat-link` directory
+  records (erasing historical revisions separately from any reassigned active
+  binding) and the interaction journal run through the Hub's fenced coordinator
+  and independent recovery log, with explicit retention classifications and
+  executed erasure. Restoring a backup can replay pruning, erasure, or receipt
+  conversion of legacy rows using their locators and non-personal metadata.
+  Their private fields stay out of new replay entries. Live directory grants,
   source-raised notices, owner-duty notice routing (`OP-HOST-10`), and program
   mounting plug into these ports as their upstream waves land.

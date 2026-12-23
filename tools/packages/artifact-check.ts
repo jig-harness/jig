@@ -104,9 +104,9 @@ export const EXTRA_MODULES: ReadonlyMap<string, ExtraModules> = new Map([
   [
     "@jig/hub",
     {
-      modules: ["net"],
+      modules: ["net", "async_hooks"],
       reason:
-        "the installed Hub holds its listening sockets from before the recovery fence moves until its servers take them over, which node:http alone cannot do",
+        "the installed Hub holds its listening sockets from before the recovery fence moves until its servers take them over (net) and keeps a fixed operation name across awaited work for stall attribution (async_hooks)",
     },
   ],
   [

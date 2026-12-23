@@ -9,6 +9,7 @@ import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
 import { readHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
+import type { AttemptRunners } from "../../packages/dispatcher/src/host/runners.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
@@ -101,11 +102,14 @@ for await (const line of rl) {
 }
 
 /** Runner checks for a test that does not depend on a runner's account limits. */
-export function stubRunners() {
+export function stubRunners(): AttemptRunners {
   return {
     isUsable: () => true,
     canLaunch: () => true,
+    capacityUntil: () => undefined,
     ready: async () => ({}),
+    start: () => true,
+    ended: () => undefined,
     learn: () => undefined,
     savedRefusal:
       (runner: { readonly name: string }) =>
@@ -163,7 +167,7 @@ export function openAttempts(
       () => true,
       () => undefined,
     ),
-    stubRunners() as never,
+    stubRunners(),
     shutdown.signal,
   );
   async function newestOffer() {
