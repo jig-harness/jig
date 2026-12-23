@@ -3,6 +3,7 @@
 // of it is enough to know it again. Some evidence stays longer, because later
 // reads are compared with it or later facts rest on it.
 import { type SQL, sql } from "drizzle-orm/sql";
+import { trimApprovalReceipts } from "../approval-receipt.ts";
 import type { Queries } from "../connection.ts";
 
 import {
@@ -244,6 +245,8 @@ export function trimEvidence(tx: Queries, partition: string, nowMs: number) {
   trimFacts(tx, cut, boundaries);
   trimChecks(tx, cut, boundaries);
   trimReports(tx, cut, evidenceMs);
+  if (partition.startsWith("repo:"))
+    trimApprovalReceipts(tx, partition, evidenceMs, BATCH);
   if (partition === "work") trimCharges(tx, cut, boundaries);
 }
 
