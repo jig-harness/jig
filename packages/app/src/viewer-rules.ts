@@ -133,6 +133,13 @@ export interface SnapshotLoad {
   /** The most rows growth asks for: full size, or less below a page that was
    * too large for the link's byte limit. */
   cap: number;
+  /** The size that last missed the deadline. Growth stops below it until
+   * enough fast pages have answered. */
+  slow: number;
+  /** Fast pages answered since growth stopped below the slow size. */
+  fast: number;
+  /** Fast pages that must answer before the slow size is tried again. */
+  patience: number;
   /** Refusals in a row that the load waited out. */
   waits: number;
 }
@@ -140,7 +147,7 @@ export interface SnapshotLoad {
 /** The most rows the contract lets one snapshot page carry. The Hub counts
  * requests per person and minute, so small pages would spend that count on a
  * few page loads of a long history. */
-export const SNAPSHOT_ROWS = 200;
+const SNAPSHOT_ROWS = 200;
 
 /** The fewest rows that a slow first page is asked for with. Every later page
  * is as small, so fewer would turn one slow answer into hundreds of requests. */
@@ -149,6 +156,25 @@ const FIRST_ROWS_MIN = 50;
 /** A page that answered within this share of its deadline leaves the link
  * room for more rows; a slower one is not asked for more. */
 const WELL_WITHIN_SHARE = 4;
+
+/** The fast pages that must answer before a load first goes back to a size
+ * that missed its deadline. Each further try takes twice as many, so a size
+ * that is always too slow costs few deadlines however long the load is. */
+const RETRY_AFTER_PAGES = 4;
+
+/** The page sizes a load starts with. */
+export function fullPages(): Pick<
+  SnapshotLoad,
+  "size" | "cap" | "slow" | "fast" | "patience"
+> {
+  return {
+    size: SNAPSHOT_ROWS,
+    cap: SNAPSHOT_ROWS,
+    slow: Number.POSITIVE_INFINITY,
+    fast: 0,
+    patience: RETRY_AFTER_PAGES,
+  };
+}
 
 /** What a failed snapshot page asks of its load, if anything but its end. */
 export function pageFailure(
@@ -171,22 +197,36 @@ export function pageFailure(
 
 /** Halves a page that was too large or too slow. A page over the link's byte
  * limit also lowers the load's cap, so growth does not ask for that size
- * again at once and swing between one that fits and one that does not. */
+ * again at once and swing between one that fits and one that does not. A page
+ * that missed its deadline only delays growth, because a link can recover. */
 export function pageSmaller(load: SnapshotLoad, error: unknown): void {
   if (error instanceof ViewerError && error.code === "payload-too-large")
     load.cap = Math.min(
       load.cap,
       load.size - Math.max(1, Math.floor(load.size / 4)),
     );
+  else {
+    load.slow = load.size;
+    load.fast = 0;
+  }
   load.size = Math.floor(load.size / 2);
 }
 
 /** Grows a page that answered well within its deadline. Doubling reaches
- * full-size pages quickly after a stall, and the cap keeps a page over the
- * byte limit from being asked for again at once. */
+ * full-size pages quickly once a link has recovered. The cap keeps out a page
+ * over the byte limit, and a size that missed its deadline is tried again only
+ * after a number of fast pages that doubles each time. */
 export function pageAnswered(load: SnapshotLoad, tookMs: number): void {
   if (tookMs > SNAPSHOT_TIMEOUT_MS / WELL_WITHIN_SHARE) return;
-  load.size = Math.min(load.cap, load.size * 2);
+  const next = Math.min(load.cap, load.size * 2);
+  if (next >= load.slow) {
+    load.fast += 1;
+    if (load.fast < load.patience) return;
+    load.slow = Number.POSITIVE_INFINITY;
+    load.fast = 0;
+    load.patience *= 2;
+  }
+  load.size = next;
 }
 
 export const noInbox: CommittedView["inbox"] = new Map();

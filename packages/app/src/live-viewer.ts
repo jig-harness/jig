@@ -45,7 +45,7 @@ import {
   noHealth,
   hasHealth,
   snapshotViews,
-  SNAPSHOT_ROWS,
+  fullPages,
   withActiveWork,
   scopeMatches,
   checkPage,
@@ -288,8 +288,7 @@ export class LiveViewer {
       authority,
       signal,
       resumable,
-      size: SNAPSHOT_ROWS,
-      cap: SNAPSHOT_ROWS,
+      ...fullPages(),
       waits: 0,
     };
     let cursor = resumed?.cursor;

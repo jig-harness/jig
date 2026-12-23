@@ -3,6 +3,7 @@ import { LiveViewer } from "../live-viewer.ts";
 import { ServerClock } from "../merge-evidence.ts";
 import { ViewerError } from "../protocol.ts";
 import {
+  fullPages,
   pageAnswered,
   pageFailure,
   pageSmaller,
@@ -17,8 +18,7 @@ function load(): SnapshotLoad {
     authority: {} as SnapshotLoad["authority"],
     signal: new AbortController().signal,
     resumable: true,
-    size: 200,
-    cap: 200,
+    ...fullPages(),
     waits: 0,
   };
 }
@@ -51,7 +51,8 @@ test("pages grow back to full size after a stall", () => {
   expect(page.size).toBe(1);
   pageAnswered(page, 250);
   expect(page.size).toBe(2);
-  for (const expected of [4, 8, 16, 32, 64, 128, 200]) {
+  // Three rows missed the deadline, so asking for more waits for fast pages.
+  for (const expected of [2, 2, 2, 4, 8, 16, 32, 64, 128, 200]) {
     pageAnswered(page, 10);
     expect(page.size).toBe(expected);
   }
@@ -60,6 +61,35 @@ test("pages grow back to full size after a stall", () => {
   expect(page.size).toBe(100);
   pageAnswered(page, 4_000);
   expect(page.size).toBe(100);
+});
+
+test("a size that always misses its deadline is tried again ever less often", () => {
+  const page = load();
+  const late = new DOMException("late", "TimeoutError");
+  const missedAt: number[] = [];
+  // 100 rows answer at once, and 200 never answer in time.
+  for (let answered = 0; answered < 100; ) {
+    if (page.size > 100) {
+      missedAt.push(answered);
+      expect(pageFailure(late, page, "page-two")).toBe("smaller");
+      pageSmaller(page, late);
+      continue;
+    }
+    expect(page.size).toBe(100);
+    pageAnswered(page, 500);
+    answered += 1;
+  }
+  expect(missedAt).toEqual([0, 4, 12, 28, 60]);
+});
+
+test("only pages well within the deadline count towards a slow size", () => {
+  const page = load();
+  pageSmaller(page, new DOMException("late", "TimeoutError"));
+  for (let i = 0; i < 3; i += 1) pageAnswered(page, 10);
+  pageAnswered(page, 4_000);
+  expect(page.size).toBe(100);
+  pageAnswered(page, 10);
+  expect(page.size).toBe(200);
 });
 
 test("a page over the byte limit is not grown back to the size that failed", () => {
@@ -77,7 +107,6 @@ test("a page over the byte limit is not grown back to the size that failed", () 
 test("a page too large or too slow for the link is asked for again in smaller parts", async () => {
   const asked: [string | undefined, number | undefined][] = [];
   const total = 7;
-  let elapsed = 0;
   const viewer = new LiveViewer(
     fixture((message, signal) => {
       if (message.kind === "viewer.hello")
@@ -87,17 +116,13 @@ test("a page too large or too slow for the link is asked for again in smaller pa
         asked.push([pageCursor, limit]);
         const from = Number(pageCursor ?? 0);
         // A page over the link's byte limit is asked for in smaller parts;
-        // more than three on a later page are slower than its deadline.
+        // more than three on a later page stall until its deadline aborts them.
         if (limit > 6)
           return new Response(`{"rows":"${"x".repeat(4_194_304)}"}`, {
             status: 200,
             headers: { "content-type": "application/json" },
           });
-        if (from > 0 && limit > 3) {
-          elapsed += 5_000;
-          return Promise.reject(new DOMException("late", "TimeoutError"));
-        }
-        elapsed += 10;
+        if (from > 0 && limit > 3) return pending(signal);
         const to = Math.min(total, from + limit);
         return respond(message, "viewer.snapshot", {
           ...snapshot,
@@ -116,7 +141,7 @@ test("a page too large or too slow for the link is asked for again in smaller pa
       if (message.payload.waitMs) return pending(signal);
       return respond(message, "viewer.batch", heartbeat);
     }),
-    new ServerClock(() => elapsed),
+    new ServerClock(() => 0),
   );
   try {
     viewer.setActive(true);
@@ -138,7 +163,7 @@ test("a page too large or too slow for the link is asked for again in smaller pa
   } finally {
     viewer.dispose();
   }
-});
+}, 20_000);
 
 test("a stalled load grows its pages back to full size after the link recovers", async () => {
   const asked: number[] = [];
@@ -183,7 +208,8 @@ test("a stalled load grows its pages back to full size after the link recovers",
     expect(state.view?.rows.size).toBe(pages);
     expect(stalls).toBe(7);
     expect(asked).toEqual([
-      200, 200, 100, 50, 25, 12, 6, 3, 1, 2, 4, 8, 16, 32, 64, 128, 200,
+      200, 200, 100, 50, 25, 12, 6, 3, 1, 2, 2, 2, 2, 4, 8, 16, 32, 64, 128,
+      200,
     ]);
   } finally {
     viewer.dispose();
