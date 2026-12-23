@@ -114,10 +114,12 @@ interface MergeKey {
 
 interface MergeDay {
   readonly start: number;
-  readonly keys: readonly MergeKey[];
-  readonly offset: number;
+  readonly remaining: Iterator<MergeKey>;
+  readonly pending?: readonly MergeKey[];
   readonly totals: ReadonlyMap<string, Total>;
 }
+
+type DayKeys = Map<string, Set<number>>;
 
 interface Sweep {
   through: number;
@@ -125,7 +127,7 @@ interface Sweep {
   loaded: boolean;
   after?: MergeKey;
   day?: MergeDay;
-  readonly keys: Map<number, Map<string, MergeKey>>;
+  readonly keys: Map<number, DayKeys>;
   readonly dirty: Set<number>;
   readonly inputs: Map<number, Set<string>>;
 }
@@ -142,12 +144,29 @@ function markInputs(sweep: Sweep, workId: string) {
 
 function keepKey(sweep: Sweep, day: number, key: MergeKey, live: boolean) {
   if (day < sweep.retained) return;
-  const keys = sweep.keys.get(day) ?? new Map<string, MergeKey>();
-  const id = canonicalJson([key.eventId, key.revision]);
-  if (live) keys.set(id, key);
-  else keys.delete(id);
+  const keys = sweep.keys.get(day) ?? new Map<string, Set<number>>();
+  const revisions = keys.get(key.eventId) ?? new Set<number>();
+  if (live) revisions.add(key.revision);
+  else revisions.delete(key.revision);
+  if (revisions.size > 0) keys.set(key.eventId, revisions);
+  else keys.delete(key.eventId);
   if (keys.size > 0) sweep.keys.set(day, keys);
   else sweep.keys.delete(day);
+}
+
+function* keysOf(keys: DayKeys | undefined) {
+  for (const [eventId, revisions] of keys ?? [])
+    for (const revision of revisions) yield { eventId, revision };
+}
+
+function takeKeys(remaining: Iterator<MergeKey>): MergeKey[] {
+  const keys: MergeKey[] = [];
+  while (keys.length < MERGES_PER_STEP) {
+    const next = remaining.next();
+    if (next.done) break;
+    keys.push(next.value);
+  }
+  return keys;
 }
 
 /** Discover keys without testing dates before the limit. The only range is
@@ -290,7 +309,7 @@ export function cycleUpkeep() {
     )
       return;
     const active = sweep.day;
-    if (active?.keys.some(({ eventId }) => eventId === row.event_id))
+    if (active && sweep.keys.get(active.start)?.has(row.event_id))
       markDay(sweep, active.start);
     const day = dayOf(at);
     keepKey(
@@ -375,12 +394,12 @@ export function cycleUpkeep() {
   ) {
     const day = sweep.day ?? {
       start,
-      keys: [...(sweep.keys.get(start)?.values() ?? [])],
-      offset: 0,
+      remaining: keysOf(sweep.keys.get(start)),
       totals: new Map<string, Total>(),
     };
-    const offset = day.offset + MERGES_PER_STEP;
-    const keys = day.keys.slice(day.offset, offset);
+    const keys = day.pending ?? takeKeys(day.remaining);
+    // Keep an unread page if SQLite refuses a read or calculation throws.
+    sweep.day = { ...day, pending: keys };
     const rows = keys.length > 0 ? mergePage(tx, partition, keys) : [];
     const inputs = sweep.inputs.get(start) ?? new Set<string>();
     sweep.inputs.set(start, inputs);
@@ -400,10 +419,8 @@ export function cycleUpkeep() {
         rows,
       ).values(),
     ]);
-    if (offset < day.keys.length) {
-      sweep.day = { ...day, offset, totals };
-      return;
-    }
+    sweep.day = { start, remaining: day.remaining, totals };
+    if (keys.length === MERGES_PER_STEP) return;
     // Revisit this page after the durable write is confirmed.
     if (settleCycleDay(tx, partition, start, nowMs, totals)) return;
     delete sweep.day;

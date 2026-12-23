@@ -55,11 +55,18 @@ test("upkeep bounds settled merge reads and skips the finished scans on the next
   let mergeRows = 0;
   let approvalReads = 0;
   let rows = 0;
+  let mergePages = 0;
+  const interrupted = new Error("interrupted merge page");
   const plans = new Map<string, readonly { detail: string }[]>();
   const counted: Queries = {
     all<T>(query: SQL) {
-      const result = db.all<T>(query);
       const { sql: statement, params } = dialect.sqlToQuery(query);
+      if (
+        statement.includes("CROSS JOIN observation AS o") &&
+        ++mergePages === 2
+      )
+        throw interrupted;
+      const result = db.all<T>(query);
       rows += result.length;
       if (statement.includes("o.source='forge-landed'")) {
         mergeRows += result.length;
@@ -89,9 +96,16 @@ test("upkeep bounds settled merge reads and skips the finished scans on the next
 
   let maxMergeRows = 0;
   let done = false;
+  let interruptions = 0;
   for (let step = 0; step < 100; step++) {
     mergeRows = 0;
-    const outcome = await storage.maintainMeasurements(partition);
+    const outcome = await storage
+      .maintainMeasurements(partition)
+      .catch((error: unknown) => {
+        expect(error).toBe(interrupted);
+        interruptions++;
+      });
+    if (!outcome) continue;
     expect(outcome.ok).toBe(true);
     maxMergeRows = Math.max(maxMergeRows, mergeRows);
     if (outcome.ok && !outcome.changed && !("more" in outcome)) {
@@ -100,7 +114,15 @@ test("upkeep bounds settled merge reads and skips the finished scans on the next
     }
   }
   expect(done).toBe(true);
+  expect(interruptions).toBe(1);
   expect(maxMergeRows).toBe(16);
+  expect(
+    fixture.db
+      .query(
+        "SELECT json_extract(stats,'$.missing') AS missing FROM period_summary WHERE p=? AND start_ms=? AND measure='cycle-time-ms'",
+      )
+      .get(partition, DAY_ONE),
+  ).toEqual({ missing: 180 });
   const mergePlans = [...plans.values()].flat().map(({ detail }) => detail);
   expect(
     mergePlans.some((detail) =>

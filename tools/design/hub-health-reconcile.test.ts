@@ -140,65 +140,73 @@ function readCycle(
   return out.groups.map((g) => g.value);
 }
 
-test("late launch proof reconciles settled cycle-time-ms day and month totals", async () => {
-  using f = recoveryFixture();
-  const m = await startedHub(f);
-  using _hub = m.hub;
-  const reader = await m.grantReader(["owner/repository"]);
+test.each([false, true])(
+  "late launch proof reconciles settled cycle times (upkeep ran before merge: %s)",
+  async (warm) => {
+    using f = recoveryFixture();
+    const m = await startedHub(f);
+    using _hub = m.hub;
+    const reader = await m.grantReader(["owner/repository"]);
 
-  // PR #7 was claimed on DAY_ONE (launch reserved/consumed, not yet settled)
-  // and merged at NOON + 4h; DAY_ONE and January settle BEFORE the late launch
-  // proof arrives.
-  const pullWork = deliveryOf("pull:forge:repository:7", "repository", "d");
-  await m.startAttempt(pullWork, 1, [ALPHA.pull]);
-  const launchBase = await reserveAndConsumeLaunch(m, {
-    work: pullWork,
-    tag: "late-launch",
-    reservationId: "1".repeat(32),
-    invocationId: "2".repeat(32),
-    workspaceDigit: "1",
-    deadlineMs: Date.UTC(2026, 2, 1),
-    nowMs: NOON + HOUR,
-  });
-  await m.readPull(ALPHA, {
-    state: "merged",
-    landed: {
-      eventId: "merge",
-      revision: 1,
-      occurredAtMs: NOON + 4 * HOUR,
-      beforeSha: sha("b"),
-      afterSha: sha("e"),
-    },
-  });
-  m.clock.ms = Date.UTC(2026, 1, 2, 12, 0, 0);
-  await m.settle();
-  const monthStart = Date.UTC(2026, 0, 1, 0, 0, 0);
-  expect(readCycle(m, reader, "day", DAY_ONE)).toEqual([
-    { kind: "absent", missing: 1 },
-  ]);
-  expect(readCycle(m, reader, "month", monthStart)).toEqual([
-    { kind: "absent", missing: 1 },
-  ]);
+    // PR #7 was claimed on DAY_ONE (launch reserved/consumed, not yet settled)
+    // and merged at NOON + 4h; DAY_ONE and January settle BEFORE the late launch
+    // proof arrives.
+    const pullWork = deliveryOf("pull:forge:repository:7", "repository", "d");
+    await m.startAttempt(pullWork, 1, [ALPHA.pull]);
+    const launchBase = await reserveAndConsumeLaunch(m, {
+      work: pullWork,
+      tag: "late-launch",
+      reservationId: "1".repeat(32),
+      invocationId: "2".repeat(32),
+      workspaceDigit: "1",
+      deadlineMs: Date.UTC(2026, 2, 1),
+      nowMs: NOON + HOUR,
+    });
+    if (warm) {
+      await m.readPull(ALPHA, { state: "open" });
+      m.clock.ms = NOON + 2 * HOUR;
+      await m.settle();
+    }
+    await m.readPull(ALPHA, {
+      state: "merged",
+      landed: {
+        eventId: "merge",
+        revision: 1,
+        occurredAtMs: NOON + 4 * HOUR,
+        beforeSha: sha("b"),
+        afterSha: sha("e"),
+      },
+    });
+    m.clock.ms = Date.UTC(2026, 1, 2, 12, 0, 0);
+    await m.settle();
+    const monthStart = Date.UTC(2026, 0, 1, 0, 0, 0);
+    expect(readCycle(m, reader, "day", DAY_ONE)).toEqual([
+      { kind: "absent", missing: 1 },
+    ]);
+    expect(readCycle(m, reader, "month", monthStart)).toEqual([
+      { kind: "absent", missing: 1 },
+    ]);
 
-  // Late launch proof arrives; repo upkeep reconciles BOTH day and month.
-  await settleLaunchStarted(m, launchBase, {
-    tag: "late-launch",
-    workerRunId: "worker-late-1",
-    startedAtMs: NOON + HOUR,
-    nowMs: m.clock.ms,
-  });
-  await m.settle();
-  const expected = [
-    expect.objectContaining({
-      kind: "measured",
-      count: 1,
-      total: 3 * HOUR,
-      missing: 0,
-    }),
-  ];
-  expect(readCycle(m, reader, "day", DAY_ONE)).toEqual(expected);
-  expect(readCycle(m, reader, "month", monthStart)).toEqual(expected);
-});
+    // Late launch proof arrives; repo upkeep reconciles BOTH day and month.
+    await settleLaunchStarted(m, launchBase, {
+      tag: "late-launch",
+      workerRunId: "worker-late-1",
+      startedAtMs: NOON + HOUR,
+      nowMs: m.clock.ms,
+    });
+    await m.settle();
+    const expected = [
+      expect.objectContaining({
+        kind: "measured",
+        count: 1,
+        total: 3 * HOUR,
+        missing: 0,
+      }),
+    ];
+    expect(readCycle(m, reader, "day", DAY_ONE)).toEqual(expected);
+    expect(readCycle(m, reader, "month", monthStart)).toEqual(expected);
+  },
+);
 
 test("cycle-time-ms carries contributing cross-repo launch boundary and withholds from narrowed viewers", async () => {
   using f = recoveryFixture();
