@@ -125,18 +125,12 @@ if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
   exit 0
 fi
 OUT=""
-LEGACY_EFFORT=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --add-dir) OUT="$2"; shift 2 ;;
-    model_reasoning_effort=*) LEGACY_EFFORT="$1"; shift ;;
     *) shift ;;
   esac
 done
-if [ "${mode}" = "no-legacy-effort" ] && [ -n "$LEGACY_EFFORT" ]; then
-  echo "error: unknown configuration field \`model_reasoning_effort\` for -c/--config. Use --effort <LEVEL>." >&2
-  exit 2
-fi
 if [ "${mode}" = "bad-settings" ]; then
   echo "error: unknown option '--strict-mcp-config'" >&2
   exit 2
@@ -168,12 +162,18 @@ if [ "$1" = "login" ] && [ "$2" = "status" ]; then
   exit 0
 fi
 OUT=""
+LEGACY_EFFORT=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --add-dir) OUT="$2"; shift 2 ;;
+    model_reasoning_effort=*) LEGACY_EFFORT="$1"; shift ;;
     *) shift ;;
   esac
 done
+if [ "${mode}" = "no-legacy-effort" ] && [ -n "$LEGACY_EFFORT" ]; then
+  echo "error: unknown configuration field 'model_reasoning_effort' for -c/--config. Use --effort <LEVEL>." >&2
+  exit 2
+fi
 if [ "${mode}" = "bad-settings" ]; then
   echo "error: --strict-config: unknown key skills.include_instructions" >&2
   exit 2
