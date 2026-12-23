@@ -268,9 +268,6 @@ export async function runHost(
         await attempts.askClaim(slot, found.offer, found.claim);
     }
     await patiently(ports.takeOver);
-    // Beside everything else: the chores are optional, so neither a refusal
-    // nor a Hub that does not answer may keep ordinary work waiting.
-    owning = keepOwnerLeases(config, hub, clock, log, ending);
     await Promise.all(
       left.map(async (slot) => {
         const held = slot.read();
@@ -292,6 +289,11 @@ export async function runHost(
           await attempts.release(slot, held.offer, held.grant, reason);
       }
     }
+    // Beside everything else: the chores are optional, so neither a refusal
+    // nor a Hub that does not answer may keep ordinary work waiting. Only once
+    // the earlier process's attempts are settled: a fetch of the opt-in that
+    // ran beside that settling left a killed process's launch running.
+    owning = keepOwnerLeases(config, hub, clock, log, ending);
   }
 
   /** Carry on with a saved publication. Its agent has ended, so it counts
