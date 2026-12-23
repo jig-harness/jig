@@ -22,8 +22,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
-import { identityOf } from "../lib/test-reap-children.ts";
+import { identityOf, reapOwnedIdentities } from "../lib/test-reap-children.ts";
 import { readBounded } from "../lib/tree-root.ts";
+import { localRunner } from "../packages/harness/src/shared/orca-workspace/runner.ts";
+import { cwdHolders } from "../packages/harness/src/shared/process-cwd.ts";
+import { processTable } from "../plugin/shared/process-table.ts";
 import { git as runGit } from "../tools/plugin/artifact.ts";
 import {
   CLEANUP_BUDGET_MS,
@@ -67,6 +70,10 @@ const SCRATCH_REPORT_RESERVE_MS = 30_000;
 // larger than `CLEANUP_BUDGET_MS` so the runner finishes its own bounded
 // cleanup before the watchdog steps in to end the whole tree.
 const WARM_KILL_GRACE_MS = CLEANUP_BUDGET_MS + 5_000;
+// How long ending what an exited runner left in the workspace may take. With
+// the kill grace, the watchdog's cleanup and the drain grace it fits in
+// `SCRATCH_REPORT_RESERVE_MS`.
+const ORPHAN_BUDGET_MS = 10_000;
 
 const scratchDirs: string[] = [];
 afterAll(() => {
@@ -80,6 +87,41 @@ function writeFixture(root: string, path: string, text: string): void {
 }
 
 /**
+ * End every process still working in `ws` and witness it gone; why that could
+ * not be done, if so. Once the runner has exited, a descendant in a group of
+ * its own has no parent link or group left to find it by, but it keeps its
+ * working directory, and only the runner's descendants work in the scratch
+ * copy. Scanned again after each reap, for what one started meanwhile.
+ */
+async function endOrphans(ws: string): Promise<string | undefined> {
+  const deadline = performance.now() + ORPHAN_BUDGET_MS;
+  const left = (): number => Math.max(1, deadline - performance.now());
+  try {
+    while (performance.now() < deadline) {
+      const holders = cwdHolders(
+        (argv, cwd) =>
+          localRunner(argv, {
+            timeoutMs: Math.ceil(left()),
+            ...(cwd === undefined ? {} : { cwd }),
+          }),
+        ws,
+      );
+      if ("unknown" in holders) return holders.unknown;
+      if (holders.pids.length === 0) return undefined;
+      const rows = await processTable(left() / 1000);
+      if (rows === null) return "the process table could not be read";
+      await reapOwnedIdentities(
+        rows.filter((row) => holders.pids.includes(String(row.pid))),
+        { timeoutMs: left() },
+      );
+    }
+    return `processes still work in ${ws} after ${ORPHAN_BUDGET_MS} ms`;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/**
  * Build every package of the workspace copy `ws` within `budgetMs`. The
  * package runner's own deadline is the primary one: it ends Turborepo with
  * its tasks and prints what they wrote. The runner starts Turborepo twice (the
@@ -89,6 +131,8 @@ function writeFixture(root: string, path: string, text: string): void {
  * still has not exited after `killGraceMs`, the watchdog ends the runner's
  * whole descendant tree (including any groups already stopped during cleanup)
  * and `readBounded` caps how long stray descendants may hold stdout or stderr.
+ * A stream still held then fails the warm-up whatever the runner's exit code,
+ * after `endOrphans` has ended the descendants left in the workspace.
  */
 async function warmPackages(
   ws: string,
@@ -155,13 +199,22 @@ async function warmPackages(
       readBounded(warm.stderr, exited),
       exited,
     ]);
-    if (!stdout.complete || !stderr.complete)
+    const complete = stdout.complete && stderr.complete;
+    if (!complete) {
       label += " (output streams stayed open past drain grace)";
+      const cleanupError = await endOrphans(ws);
+      if (cleanupError !== undefined)
+        label += ` (cleanup error: ${cleanupError})`;
+    }
     expectSpawnExit(
       { exitCode: warm.exitCode, stdout: stdout.text, stderr: stderr.text },
       0,
       label,
     );
+    if (!complete)
+      throw new Error(
+        `${label}: exit 0 with incomplete output\n${stdout.text}\n${stderr.text}`,
+      );
   } finally {
     clearTimeout(terminate);
     clearTimeout(kill);
@@ -473,11 +526,13 @@ setInterval(() => undefined, 60_000);
   30_000,
 );
 
-test.skipIf(
-  skipsOnWindows("process-lifecycle", "needs sleep and detached descendants"),
-)(
-  "warmPackages settles within the drain grace when a descendant retains stdout and stderr",
-  async () => {
+test
+  .skipIf(
+    skipsOnWindows("process-lifecycle", "needs sleep and detached descendants"),
+  )
+  .each([0, 1])(
+  "warmPackages fails within the drain grace and ends a detached descendant that retains stdout and stderr when the runner exits %i",
+  async (exitCode) => {
     const root = mkdtempSync(join(tmpdir(), "jig-dispatch-warm-stdio-"));
     scratchDirs.push(root);
     const pidFile = join(root, "child.pid");
@@ -491,7 +546,7 @@ const child = Bun.spawn(["sleep", "60"], {
 });
 writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
 child.unref();
-process.exit(1);
+process.exit(${exitCode});
 `,
     );
     let childPid: number | undefined;
@@ -505,13 +560,16 @@ process.exit(1);
         new Promise<string>((resolve) => {
           guard = setTimeout(
             () => resolve("warmPackages hung on stdio"),
-            8_000,
+            20_000,
           );
         }),
       ]);
       childPid = Number(readFileSync(pidFile, "utf8").trim());
       expect(outcome).not.toBe("warmPackages hung on stdio");
       expect(outcome).toContain("output streams stayed open past drain grace");
+      expect(outcome).not.toContain("cleanup error");
+      expect(childPid).toBeGreaterThan(0);
+      expect(await identityOf(childPid)).toBeNull();
     } finally {
       clearTimeout(guard);
       if (childPid && childPid > 0) {

@@ -40,15 +40,11 @@ function signalGroup(pgid: number, signal: NodeJS.Signals): string | undefined {
 export const CLEANUP_BUDGET_MS = 5_000;
 
 /**
- * The process groups of `pid` and its descendants now, or why the processes
- * could not be listed. Read here rather than through the plugin's
- * process table, whose imports would all join the packages' cache key.
+ * Every process's pid, parent and group now, or why the processes could not be
+ * listed. Read here rather than through the plugin's process table, whose
+ * imports would all join the packages' cache key.
  */
-function descendantGroups(
-  pid: number,
-  timeoutMs: number,
-): Set<number> | string {
-  let table: string;
+function listProcesses(timeoutMs: number): number[][] | string {
   try {
     const listed = Bun.spawnSync(["ps", "-A", "-o", "pid=,ppid=,pgid="], {
       stdout: "pipe",
@@ -66,15 +62,27 @@ function descendantGroups(
             : "did not finish";
       return stderr ? `ps ${status}: ${stderr}` : `ps ${status}`;
     }
-    table = listed.stdout.toString();
+    return listed.stdout
+      .toString()
+      .trim()
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/).map(Number));
   } catch (error) {
     // No `ps` to run: the caller still ends the groups it knows, and says so.
     return `ps could not start: ${error instanceof Error ? error.message : String(error)}`;
   }
-  const rows = table
-    .trim()
-    .split("\n")
-    .map((line) => line.trim().split(/\s+/).map(Number));
+}
+
+/**
+ * The process groups of `pid` and its descendants now, or why the processes
+ * could not be listed.
+ */
+function descendantGroups(
+  pid: number,
+  timeoutMs: number,
+): Set<number> | string {
+  const rows = listProcesses(timeoutMs);
+  if (typeof rows === "string") return rows;
   const tree = new Set([pid]);
   // A set also visits what is added while it is walked.
   for (const parent of tree)
