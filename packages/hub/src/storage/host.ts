@@ -16,6 +16,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { lastReports } from "./host-reports.ts";
 import {
   canonicalJson,
   type CheckedHost,
@@ -109,8 +110,8 @@ export function hostWord(
 ): { skipped: SkippedRunner[]; unplaced?: string } {
   const row = first<{ details: string }>(
     db,
-    sql`SELECT details FROM observation WHERE p=${hostPartition(hostId)}
-      AND source='host-status' ORDER BY observed_ms DESC,revision DESC LIMIT 1`,
+    sql`SELECT o.details FROM ${lastReports(hostId)}
+      ORDER BY o.observed_ms DESC,o.revision DESC LIMIT 1`,
   );
   if (!row) return { skipped: [] };
   const { payload } = parseStoredJson(row.details) as {

@@ -191,7 +191,7 @@ export function hostLoadOperations(read: Queries, now: () => number) {
                   WHERE p='work' AND work_id=${workId}
                 UNION ALL SELECT a.host_id,0,a.attempt_no FROM effect AS e
                   JOIN attempt AS a ON a.p=e.p AND a.work_id=e.work_id
-                    AND a.attempt_no=e.attempt_no WHERE ${opensPull(workId)})
+                    AND a.attempt_no=e.attempt_no WHERE ${opensPull(read, workId)})
               ORDER BY own DESC,attempt_no DESC LIMIT 1`,
           )?.host_id,
       ),

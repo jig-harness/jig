@@ -91,7 +91,7 @@ export function viewerRead(
       reader
         .query("SELECT generation FROM instance_root WHERE singleton=1")
         .get();
-      const db = observedQueries(drizzle(reader));
+      const db = observedQueries(drizzle(reader), new Map());
       const readRows: WorkReadRows = function* <Row>(query: SQL) {
         const { sql, params } = dialect.sqlToQuery(query);
         for (const row of reader

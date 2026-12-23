@@ -35,7 +35,8 @@ const finished = (tx: Queries, hostId: string, nowMs: number) =>
 
 /** Every newest report of the attempt that this one ends. A host that proposes a
  * result says there how long the agent ran and what it used, and its last
- * report only how the attempt ended. */
+ * report only how the attempt ended. The `+` keeps SQLite off the index that is
+ * sorted by time, where it would walk every report ever kept to find these few. */
 const reportsOfAttempt = (tx: Queries, last: Evidence): Reports =>
   last.workId === null || last.attempt === null
     ? [last]
@@ -45,7 +46,7 @@ const reportsOfAttempt = (tx: Queries, last: Evidence): Reports =>
           tx,
           sql`o.p='work' AND o.work_id=${last.workId} AND o.attempt_no=${last.attempt}
             AND o.source=${last.source} AND (o.event_id<>${last.eventId} OR o.run_id IS NOT ${last.runId}) AND ${newestSql}
-            ORDER BY ${countedSql} DESC`,
+            ORDER BY +${countedSql} DESC`,
         ).filter(({ kind }) => kind === "run"),
       ];
 

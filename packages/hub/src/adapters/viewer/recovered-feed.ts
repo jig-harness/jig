@@ -2,7 +2,6 @@
 // and Merge are one set of rows, read at one position, so a change reaches both
 // in one batch. Every reply is built within the viewer's repositories, and a
 // cursor serves only the viewer, the grant and the query that it was made for.
-import { createHash } from "node:crypto";
 import type {
   ViewerBatchReply,
   ViewerChangesRequest,
@@ -33,6 +32,13 @@ import type {
 import { dashboardRosters } from "./dashboard-roster.ts";
 import { dashboardState } from "./dashboard-state.ts";
 import { heldFeedBatches, splitBatch } from "./feed-batch.ts";
+import {
+  canSeeHealth,
+  createFirstHealth,
+  healthStampOf,
+  watchesHealth,
+  watchesInbox,
+} from "./feed-health.ts";
 import {
   feedDelta,
   type FeedAccess,
@@ -126,12 +132,6 @@ export interface RecoveredFeedOptions {
   ) => Readonly<Record<string, string>>;
 }
 
-const healthStampOf = (health: ViewerHealthSummary) =>
-  createHash("sha256").update(JSON.stringify(health)).digest("base64url");
-const watchesHealth = (views: readonly View[]) =>
-  views.includes("health") || views.includes("work") || views.includes("inbox");
-const watchesInbox = (views: readonly View[]) => views.includes("inbox");
-
 const PAGE = 50;
 /** Rows one snapshot may have. The Hub refuses more, and never cuts a list. */
 const MAX_ROWS = 10_000;
@@ -162,6 +162,7 @@ export function createRecoveredFeed({
   const rosters = dashboardRosters();
   const dashboard = dashboardState(repositories, pickupLabels, recoveryEpoch);
   const copySnapshot = queueWorkSnapshots();
+  const firstHealth = createFirstHealth(now);
   const fleet = createHostCapacity({
     storage,
     repositories,
@@ -192,11 +193,6 @@ export function createRecoveredFeed({
 
   const feedCursor = (content: FeedCursor) =>
     cursors.seal("viewer.changes", content);
-
-  const canSeeHealth = (access: ViewerAccess, views: readonly View[]) =>
-    views.includes("health") &&
-    (access.capabilities.includes("health.read") ||
-      access.capabilities.includes("fleet.read"));
 
   const wantsIcons = (
     access: ViewerAccess,
@@ -467,7 +463,6 @@ export function createRecoveredFeed({
     { watermark, sort, workId, roster }: Omit<PageCursor, "owner">,
     includeIcons: boolean,
     allowIcons: boolean,
-    initialHealth?: ViewerHealthSummary,
   ): ViewerResult<Snapshot> | undefined {
     const found = storage.snapshotPage(
       snapshotKey(access, query),
@@ -486,7 +481,7 @@ export function createRecoveredFeed({
         { ...found, roster },
         includeIcons,
         allowIcons,
-        initialHealth,
+        firstHealth.of(watermark),
       )
     );
   }
@@ -627,6 +622,7 @@ export function createRecoveredFeed({
       persistWorkSnapshot(storage, snapshotKey(access, query), built, now()),
     );
     if (!kept.ok) return kept;
+    firstHealth.remember(kept.value, initialHealth);
     const reader = await renew();
     const shown = keptPage(
       reader,
@@ -635,7 +631,6 @@ export function createRecoveredFeed({
       { watermark: kept.value, roster, sort: "", workId: "" },
       true,
       allowIcons,
-      initialHealth,
     );
     return (
       shown ??
