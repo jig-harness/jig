@@ -261,7 +261,7 @@ export class Activity {
   readonly #toggle = button("", "act-toggle");
   readonly #toggleText = h("span");
   readonly #panels = h("div", "act-panels");
-  readonly #hosts = h("section", "act-hosts");
+  readonly #hosts = h("section", "act-day");
   readonly #chart = h("div", "act-chart");
   readonly #tips: DayTips;
   readonly #reports = h("ul");

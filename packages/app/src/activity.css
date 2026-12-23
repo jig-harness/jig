@@ -24,7 +24,7 @@
 .act-track .act-seg { flex: none; height: 100%; min-width: 2px; border-radius: 0; border-inline-end: 1px solid var(--panel); }
 .act-track .act-seg:first-child { border-start-start-radius: 3px; border-end-start-radius: 3px; }
 .act-track .act-seg:focus-visible { outline-offset: 1px; }
-.act-hosts { position: relative; }
+.act-day { position: relative; }
 .act-pop { position: absolute; z-index: 30; width: max-content; max-width: min(18rem, calc(100vw - 16px)); padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 20px rgb(0 0 0 / 22%); color: var(--text); font-size: 13px; line-height: 1.4; pointer-events: none; }
 .act-pop[hidden] { display: none; }
 .act-key { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; margin-block-start: 8px; }

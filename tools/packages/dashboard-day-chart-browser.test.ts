@@ -136,7 +136,7 @@ async function check(
     await page.addStyleTag({ content: code.style });
     await page.addScriptTag({ content: code.script });
     if (phone) await page.click(".act-toggle");
-    if (await page.$(".act-hosts .act-key")) fail("the legend is still there");
+    if (await page.$(".act-day .act-key")) fail("the legend is still there");
 
     // Rounds: what stands below does not move when they arrive.
     const below = ["#with .detail-later", "#none .detail-later"];

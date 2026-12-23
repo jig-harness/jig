@@ -730,7 +730,7 @@ test("every figure of the last day says what it is, in one place, and the legend
   const { view } = open(stateOf([], hosts));
   document.body.append(view.root);
   try {
-    expect(view.root.querySelector(".act-hosts .act-key")).toBeNull();
+    expect(view.root.querySelector(".act-day .act-key")).toBeNull();
     const said = figures(view).map((figure) => [
       figure.textContent,
       figure.getAttribute("aria-label"),
