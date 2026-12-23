@@ -1,4 +1,5 @@
 // Scope: reads of the projected source items, their facets and their links.
+import { isIssueDependencyRef } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import {
   first,
@@ -141,6 +142,19 @@ const FIELDS = {
   ],
 } as const;
 
+/** An older Hub can update the local parent without changing the facet. */
+function parentRefOf(row: ItemRow, value: string | undefined) {
+  const prefix = `${row.families.parentIssueId?.revision}:`;
+  if (!value?.startsWith(prefix)) return {};
+  const parent = parseStoredJson(value.slice(prefix.length));
+  if (!isIssueDependencyRef(parent))
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored issue parent",
+    );
+  return { parentIssueRef: parent };
+}
+
 function viewOf(
   row: ItemRow,
   facets: ReadonlyMap<string, readonly string[]>,
@@ -168,6 +182,7 @@ function viewOf(
     priority: whole(row, "priority"),
     epicId: text(row, "epic_id"),
     parentId: text(row, "parent_id"),
+    ...parentRefOf(row, facet("issue-parent")[0]),
     assignee: text(row, "assignee"),
     assigneeId: text(row, "assignee_id"),
     assignees: facet("assignee"),

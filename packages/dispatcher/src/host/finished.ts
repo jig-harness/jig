@@ -110,7 +110,7 @@ export type UndoClaim = (
   liveHolds?: () => boolean,
 ) => Promise<void>;
 
-/** Keep a question, a pickup's budget refusal, or a claimed issue's refusal on
+/** Keep a question, a pickup's runner refusal, or a claimed issue's refusal on
  * disk before anything else is done. The slot still names the process, which
  * may still run. */
 function keepAnswer(
@@ -122,7 +122,10 @@ function keepAnswer(
   refused: Refused | undefined,
 ) {
   if (answer.kind === "asked") ports.asked?.({ offer, grant }, answer);
-  if (!refused || (!claim && !refused.account && !isBudgetRefusal(refused)))
+  if (
+    !refused ||
+    (!claim && !refused.account && !pickupRefusalRelease(refused))
+  )
     return;
   const held = slot.read();
   if (held?.phase !== "launched") return;
@@ -169,9 +172,12 @@ export function workerEnd(
   };
 }
 
-/** Whether the work was refused because the runner had no budget left. */
-export const isBudgetRefusal = ({ code }: Refused) =>
-  code === "budget-exhausted";
+/** A pickup the runner could not start has no result for the publisher. */
+export function pickupRefusalRelease({ code, toolUnavailable }: Refused) {
+  if (toolUnavailable) return "runner-tool-unavailable";
+  if (code === "budget-exhausted") return "runner-budget-exhausted";
+  return undefined;
+}
 
 export const reportWorkerExit = (
   ledger: Pick<LaunchLedger, "exited">,
@@ -235,8 +241,8 @@ export async function interruptedLaunch(
   return "runner-budget-exhausted";
 }
 
-/** Keep the proposal before asking the Hub to record the launch's end, then
- * hand the answer to publication. */
+/** Save the proposal before reporting the worker exit, then hand it to
+ * publication. Return the pickup if the runner could not start. */
 export async function finishExecution(
   ports: Pick<HostPorts, "config" | "finish" | "outlives">,
   result: Pick<
@@ -262,7 +268,8 @@ export async function finishExecution(
   if (offer.target.targetKind === "pickup" && answer.kind === "refused") {
     // Without a worker the lease can run out here while the signal stays open.
     await undoClaim?.(signal, lease.live, lease.live);
-    if (isBudgetRefusal(answer)) return "runner-budget-exhausted";
+    const reason = pickupRefusalRelease(answer);
+    if (reason) return reason;
   }
   const measured = measuredIn(root, grant);
   if (!signal.aborted)

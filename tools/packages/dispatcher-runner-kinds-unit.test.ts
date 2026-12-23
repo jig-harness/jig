@@ -81,6 +81,43 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
   };
   const claude: Runner = { ...RUNNER, name: "claude", kind: "claude" };
 
+  test("a tool hold is local to one runner, is logged once, and expires for a retry", () => {
+    let atMs = nowMs;
+    const events: string[] = [];
+    const peer = { ...codex, name: "peer" };
+    const runners = openRunners({
+      config: {
+        harness: harness("exit 2"),
+        runners: [codex, peer],
+      },
+      unitSignIn: {},
+      clock: { ...clock, now: () => atMs },
+      log: (event) => events.push(event),
+      changed: () => undefined,
+    });
+    const refusal = {
+      kind: "refused" as const,
+      code: "dependency-unavailable",
+      reason: "The installed program could not be started",
+      toolUnavailable: true as const,
+    };
+    runners.learnSaved(runners.savedRefusal(codex)(refusal));
+    runners.learn(codex, refusal);
+    expect(runners.isUsable(codex)).toBe(false);
+    expect(runners.isUsable(peer)).toBe(true);
+    expect(runners.toolHolds()).toEqual([
+      { scope: "selected", name: codex.name, retryAtMs: nowMs + 300_000 },
+    ]);
+    expect(events.filter((event) => event === "runner-skipped")).toHaveLength(
+      1,
+    );
+    atMs += 300_000;
+    runners.lookAgain();
+    expect(runners.isUsable(codex)).toBe(true);
+    expect(runners.toolHolds()).toEqual([]);
+    expect(events).toContain("runner-tool-recheck");
+  });
+
   test.each([
     [
       "echo 'jig: version-incompatible: the installation record is inside the current working directory' >&2; exit 4",

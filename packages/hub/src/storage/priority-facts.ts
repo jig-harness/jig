@@ -51,9 +51,13 @@ export function priorityFactOperations(read: Queries, now: () => number) {
     const seen = new Set([issue.item]);
     let child = issue;
     for (;;) {
-      const { presence, parentId, partition, item } = child;
+      const { presence, parentId, parentIssueRef, partition, item } = child;
       if (parentId === null)
-        return { above, parentUnread: presence.parentIssueId === "absent" };
+        return {
+          above,
+          parentUnread:
+            parentIssueRef !== undefined || presence.parentIssueId === "absent",
+        };
       const name = parseStoredJson(item);
       const namespace = Array.isArray(name) ? name[0] : null;
       const parent = canonicalJson([namespace, parentId]);
