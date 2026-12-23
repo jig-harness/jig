@@ -981,6 +981,29 @@ test("repair round handed to a person appears in inbox and leaves when PR closes
   expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
 });
 
+function seedPublishedPull(hub: TestHub, number: string) {
+  storeWork(hub, (db) => {
+    db.run("INSERT INTO work_order VALUES ('work',?, ?,1,1,NULL,1,'{}')", [
+      ISSUE,
+      ISSUE,
+    ]);
+    db.run(
+      "INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'lease',1,NULL,NULL,'published',1)",
+      [ISSUE, "a".repeat(32)],
+    );
+    db.run(
+      `INSERT INTO effect VALUES ('work','opening',?,1,?,'forge.write',
+          '{"action":"pr-open","repo":"sample/widgets","baseBranch":"main"}',
+          'digest',1,'confirmed-applied',?,1)`,
+      [
+        ISSUE,
+        "1".repeat(32),
+        JSON.stringify({ appliedProof: { forgeRecordId: number } }),
+      ],
+    );
+  });
+}
+
 test.each(["taken over", "published"])(
   "a closed issue holding a merged follow-up stays visible when its pull was %s",
   async (origin) => {
@@ -1004,22 +1027,7 @@ test.each(["taken over", "published"])(
     if (origin === "taken over") {
       await takeOver(hub, 7);
     } else {
-      storeWork(hub, (db) => {
-        db.run("INSERT INTO work_order VALUES ('work',?, ?,1,1,NULL,1,'{}')", [
-          ISSUE,
-          ISSUE,
-        ]);
-        db.run(
-          "INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,'lease',1,NULL,NULL,'published',1)",
-          [ISSUE, "a".repeat(32)],
-        );
-        db.run(
-          `INSERT INTO effect VALUES ('work','opening',?,1,?,'forge.write',
-          '{"action":"pr-open","repo":"sample/widgets","baseBranch":"main"}',
-          'digest',1,'confirmed-applied','{"appliedProof":{"forgeRecordId":"7"}}',1)`,
-          [ISSUE, "1".repeat(32)],
-        );
-      });
+      seedPublishedPull(hub, "7");
     }
     const detail = async () => {
       const reply = await ask(
@@ -1175,4 +1183,30 @@ test("the feed refreshes an active pull when review permission expires", async (
   );
   expect(reply.status).toBe(200);
   expect((reply.payload as unknown as Batch).updates).toContainEqual(skipped);
+});
+
+test("an invalid opening record cannot pick another pull by its numeric prefix", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  await hub.admin.allowViewer({ ...terms, ...mine });
+  scratch.advance(1_000);
+  await keepPull(hub, scratch.clock.now(), undefined, {
+    facts: { author: "bob", mergeableState: "dirty" },
+  });
+  const reply = await askSnapshot(
+    hub,
+    { views: ["work", "inbox"] },
+    compactHeaders,
+  );
+  expect(reply.status).toBe(200);
+  const { cursor, rows } = reply.payload as unknown as Snapshot;
+  expect(rows.map(({ workId }) => workId)).not.toContain(PULL);
+  seedPublishedPull(hub, "7bad");
+  await publishSeededWork(hub, 1);
+  const next = await askChanges(hub, { cursor }, compactHeaders);
+  expect(next.status).toBe(200);
+  expect(
+    (next.payload as unknown as Batch).updates.map(({ workId }) => workId),
+  ).not.toContain(PULL);
+  await watchOutsideAttention(hub, PULL);
 });

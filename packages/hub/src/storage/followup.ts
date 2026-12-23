@@ -225,6 +225,7 @@ function managedProofs(tx: Queries, repositoryIds: readonly string[]) {
       FROM (${managedNumbers(forge, repo)}) AS managed
       CROSS JOIN source_item AS i ON i.p=${p} AND i.repo=${repo}
         AND i.pr_number=CAST(managed.number AS INTEGER)
+        AND CAST(i.pr_number AS TEXT)=CAST(managed.number AS TEXT)
       WHERE i.source_state IS NOT 'closed' OR json_extract(${storedSettlementBody},'$.outcome')='merged'
     `),
   );
