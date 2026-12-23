@@ -772,6 +772,14 @@ describe.skipIf(
       scratchDirs.push(copy.scratch);
       const pids = join(copy.scratch, "pids");
       writeFixture(copy.ws, "tools/packages/task.ts", stalledTask(pids));
+      // Start the stall as the protocol's generate task. Running the real
+      // generator first can spend the deadline before the stall begins.
+      const protocolManifest = join(copy.ws, "packages/protocol/package.json");
+      const protocol = JSON.parse(readFileSync(protocolManifest, "utf8")) as {
+        scripts: { generate: string };
+      };
+      protocol.scripts.generate = "bun ../../tools/packages/task.ts generate";
+      writeFileSync(protocolManifest, JSON.stringify(protocol));
       commitAll(copy.ws, "stall every package task");
 
       const failure = await warmPackages(copy.ws, budgetMs, {
@@ -783,6 +791,8 @@ describe.skipIf(
       );
       for (const report of reports) expect(failure).toContain(report);
 
+      if (!existsSync(pids))
+        throw new Error(`Stalled task recorded no PIDs.\n${failure}`);
       const started = readFileSync(pids, "utf8").trim().split(/\s+/);
       expect(started.length).toBeGreaterThanOrEqual(2);
       const deadline = performance.now() + 5_000;
