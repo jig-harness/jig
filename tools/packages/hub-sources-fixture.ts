@@ -2,14 +2,18 @@
 // secrets and a `sources` configuration, a registry on the fake GitHub that
 // binds one repository and one team to it, and a loopback server that answers
 // for both source APIs.
-import { object } from "../../packages/hub/src/server/wire.ts";
 import { Database } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { administrationSocket } from "../../packages/hub/src/program/administration-channel.ts";
+import { unmanagedRecordText } from "../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { isRefusal } from "../../packages/hub/src/core/source-bindings/refusals.ts";
 import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
-import type { SourceSubject } from "../../packages/hub/src/core/source-bindings/subjects.ts";
+import {
+  registryPath,
+  type SourceSubject,
+} from "../../packages/hub/src/core/source-bindings/subjects.ts";
+import { administrationSocket } from "../../packages/hub/src/program/administration-channel.ts";
+import { object } from "../../packages/hub/src/server/wire.ts";
 import {
   repoPartition,
   trackerPartition,
@@ -327,7 +331,12 @@ async function bind(
   instanceId: string,
   readme = "Source bindings.\n",
 ) {
-  seed(registry.repository, [{ "README.md": readme }]);
+  seed(registry.repository, [
+    {
+      "README.md": readme,
+      [await registryPath(REPOSITORY)]: unmanagedRecordText(),
+    },
+  ]);
   const bindings = ownerOf(registry);
   for (const subject of [REPOSITORY, TEAM_ISSUES]) {
     const bound = await bindings.activate(subject, {

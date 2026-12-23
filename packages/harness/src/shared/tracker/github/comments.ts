@@ -135,6 +135,12 @@ export async function readComments(
     const createdAt = str(n.createdAt, `comments of ${key}[${i}].createdAt`);
     if (!Number.isFinite(parseMs(createdAt)))
       throw new GitHubApiError(`issue ${key}: an unreadable comment node`);
+    if (
+      n.lastEditedAt !== undefined &&
+      n.lastEditedAt !== null &&
+      typeof n.lastEditedAt !== "string"
+    )
+      throw new GitHubApiError(`issue ${key}: an unreadable comment node`);
     const node: CommentNode = {
       id: str(n.id, `comments of ${key}[${i}].id`),
       body: str(n.body, `comments of ${key}[${i}].body`),

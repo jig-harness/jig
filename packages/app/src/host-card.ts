@@ -190,9 +190,18 @@ function rollingResults(host: HostCapacityEntry): (HTMLElement | false)[] {
       ["Aborted attempts", reported(metrics.abortedAttempts)],
       [
         "Median attempt",
-        attempts ? duration(metrics.medianAttemptDurationMs) : "No attempts",
+        attempts
+          ? metrics.medianAttemptDurationMs === null
+            ? "Not reported"
+            : duration(metrics.medianAttemptDurationMs)
+          : "No attempts",
       ],
-      ["Slot use", `${Math.round(metrics.slotUtilizationPct)}%`],
+      [
+        "Slot use",
+        metrics.slotUtilizationPct === null
+          ? "Not reported"
+          : `${Math.round(metrics.slotUtilizationPct)}%`,
+      ],
     ),
     tokens
       ? facts(

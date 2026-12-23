@@ -17,6 +17,11 @@
  *   transcript carries no cost. Its input includes the cached input, which
  *   it counts apart (`cached_input_tokens`) and which is read from the
  *   cache; it counts no cache writes, and its output includes reasoning.
+ *   A total that went down started again, as did the first one after a
+ *   `session_meta` whose own request (`last_token_usage`) is the whole of
+ *   it; a repeated `session_meta` otherwise continues the total. Where the
+ *   record lacks valid request counts, a total that did not go down may be
+ *   either, so the usage is unavailable rather than a floor.
  *
  * Each also reports its tokens by kind (`tokens`): the uncached input, the
  * cache-written and cache-read input, and the output; and, where more than
@@ -36,6 +41,7 @@ import type {
   NotSupplied,
   SourcedUsage,
 } from "./port.ts";
+import { codexDelta, sinceMeta } from "./session-telemetry.ts";
 
 type Line = Record<string, unknown>;
 
@@ -304,19 +310,6 @@ export function claudeCodeUsage(
   return read.ok ? ok(read.value.usage) : read;
 }
 
-/** How far a session's running total rose, which `model` used. */
-function riseOf(
-  before: CodexTotal | null,
-  total: CodexTotal,
-  model: string | null,
-): ModelUsage {
-  return {
-    model,
-    inputTokens: Math.max(0, total.input - (before?.input ?? 0)),
-    outputTokens: Math.max(0, total.output - (before?.output ?? 0)),
-  };
-}
-
 /**
  * What several Codex rollouts report together: the sum of each one's own read,
  * so no running total or model carries from one into the next. Unavailable
@@ -368,7 +361,7 @@ function codexTotalOf(rollouts: readonly CodexRollout[]): HarnessUsage {
   };
 }
 
-/** What a Codex rollout reports a pass used: each of its sessions' last running total. */
+/** What a Codex rollout reports a pass used, counting each rise once. */
 export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
   const read = codexRollout(text);
   return read.ok ? ok(read.value.usage) : read;
@@ -381,12 +374,31 @@ function turnContextModel(record: Line): string | null {
   return typeof model === "string" && model !== "" ? model : null;
 }
 
+/**
+ * What a record's `total` adds to `before`. `null` when it is the first after
+ * a `session_meta` and nothing tells whether the counter started again: the
+ * difference is then only a floor, which must not be priced as the usage.
+ */
+function codexRise(
+  record: Line,
+  total: CodexTotal,
+  before: CodexTotal | null,
+  afterMeta: boolean,
+): CodexTotal | null {
+  if (!afterMeta || before === null) return codexDelta(before, total);
+  const since = sinceMeta(mapping(mapping(record.payload)?.info), total);
+  const delta = codexDelta(since === "restarted" ? null : before, total);
+  const whole = delta.input === total.input && delta.output === total.output;
+  return since === "unknown" && !whole ? null : delta;
+}
+
 /** One rollout's usage, and each rise of its running totals under the model that used it. */
 function codexRollout(text: string): Outcome<CodexRollout, NotSupplied> {
   let input = 0;
   let cached = 0;
   let output = 0;
-  let session: CodexTotal | null = null;
+  let before: CodexTotal | null = null;
+  let afterMeta = false;
   let model: string | null = null;
   let counted = false;
   const rises: ModelUsage[] = [];
@@ -394,28 +406,30 @@ function codexRollout(text: string): Outcome<CodexRollout, NotSupplied> {
   if (transcript === null)
     return failed("not-supplied", "the transcript is malformed or incomplete");
   for (const record of transcript) {
-    if (record.type === "session_meta" && session !== null) {
-      input += session.input;
-      cached += session.cached;
-      output += session.output;
-      counted = true;
-      session = null;
-    }
+    if (record.type === "session_meta") afterMeta = true;
     const named = turnContextModel(record);
     if (named !== null) model = named;
     const total = codexTotal(record);
     if (total === "invalid")
       return failed("not-supplied", "the transcript has invalid token counts");
-    if (total !== null) {
-      rises.push(riseOf(session, total, model));
-      session = total;
-    }
-  }
-  if (session !== null) {
-    input += session.input;
-    cached += session.cached;
-    output += session.output;
+    if (total === null) continue;
+    const delta = codexRise(record, total, before, afterMeta);
+    if (delta === null)
+      return failed(
+        "not-supplied",
+        "the transcript does not say whether its total started again",
+      );
+    afterMeta = false;
+    before = total;
     counted = true;
+    input += delta.input;
+    cached += delta.cached;
+    output += delta.output;
+    rises.push({
+      model,
+      inputTokens: delta.input,
+      outputTokens: delta.output,
+    });
   }
   if (!counted)
     return failed("not-supplied", "the transcript reports no usage");

@@ -1,9 +1,11 @@
 // Scope: stand-in Linear GraphQL server (validated against Linear's published
 // schema) and stand-in GitHub binding registry loopback server for installed
 // `bind-source` tests, including mid-flight SIGKILL hooks around `updateRefs`.
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { unmanagedRecordText } from "../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { isRecord } from "../../plugin/shared/guards.ts";
 import { buildPackage } from "./build-package.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
@@ -232,12 +234,31 @@ function labelFilterOf(filter: unknown, defects: string[]): string | undefined {
 
 export function startStandInWorld(options?: {
   readonly ownerTokens?: Readonly<Record<string, readonly string[]>>;
+  readonly emptyTracker?: boolean;
 }): StandInWorld {
   const registry = githubRegistry();
-  seed(registry.repository, [{ "README.md": "Source bindings.\n" }]);
+  const trackerRecords = options?.emptyTracker
+    ? {}
+    : Object.fromEntries(
+        [TEAM_ENG_ID, TEAM_OPS_ID].map((id) => [
+          `trackers/${createHash("sha256").update(`${ORG_ID}\n${id}`).digest("hex")}.json`,
+          unmanagedRecordText(),
+        ]),
+      );
+  seed(registry.repository, [
+    {
+      "README.md": "Source bindings.\n",
+      ...trackerRecords,
+      [`repos/${REPO_ID}.json`]: unmanagedRecordText(),
+      [`repos/${OTHER_REPO_ID}.json`]: unmanagedRecordText(),
+    },
+  ]);
   const secondRegistry = githubRegistry({ location: SECOND_OWNER_LOCATION });
   seed(secondRegistry.repository, [
-    { "README.md": "Second owner bindings.\n" },
+    {
+      "README.md": "Second owner bindings.\n",
+      [`repos/${SECOND_OWNER_REPO_ID}.json`]: unmanagedRecordText(),
+    },
   ]);
   const githubAuthLog: { owner: string; auth: string }[] = [];
 
@@ -510,6 +531,34 @@ export function startStandInWorld(options?: {
     return { owner: LOCATION.owner, reg: registry };
   }
 
+  function targetRegistryForToken(token: string) {
+    const owner = Object.entries(options?.ownerTokens ?? {}).find(
+      ([, tokens]) => tokens.includes(token),
+    )?.[0];
+    if (owner === undefined) return undefined;
+    return { owner, reg: owner === SECOND_OWNER ? secondRegistry : registry };
+  }
+
+  function githubRequest(request: Request, path: string, rawBody?: string) {
+    const auth = request.headers.get("authorization") ?? "";
+    const token = auth.replace(/^Bearer\s+/i, "");
+    const { owner, reg } =
+      targetRegistryForToken(token) ?? targetRegistryForGitHub(path, rawBody);
+    githubAuthLog.push({ owner, auth });
+    const allowed = options?.ownerTokens?.[owner];
+    if (allowed !== undefined && !allowed.includes(token))
+      return Response.json(
+        { message: "Bad credentials for owner" },
+        { status: 401 },
+      );
+    const headers = new Headers(request.headers);
+    if (options?.ownerTokens) {
+      const mapped = token.includes("write") ? "writer" : "reader";
+      headers.set("authorization", `Bearer ${mapped}`);
+    }
+    return { reg, headers };
+  }
+
   async function handleGitHub(
     request: Request,
     path: string,
@@ -519,24 +568,9 @@ export function startStandInWorld(options?: {
       request.method === "GET" || request.method === "HEAD"
         ? undefined
         : await request.text();
-    const { owner, reg } = targetRegistryForGitHub(path, rawBody);
-    const auth = request.headers.get("authorization") ?? "";
-    githubAuthLog.push({ owner, auth });
-    const allowed = options?.ownerTokens?.[owner];
-    if (allowed !== undefined) {
-      const token = auth.replace(/^Bearer\s+/i, "");
-      if (!allowed.includes(token))
-        return Response.json(
-          { message: "Bad credentials for owner" },
-          { status: 401 },
-        );
-    }
-    const headers = new Headers(request.headers);
-    if (options?.ownerTokens) {
-      const token = auth.replace(/^Bearer\s+/i, "");
-      const mapped = token.includes("write") ? "writer" : "reader";
-      headers.set("authorization", `Bearer ${mapped}`);
-    }
+    const authenticated = githubRequest(request, path, rawBody);
+    if (authenticated instanceof Response) return authenticated;
+    const { reg, headers } = authenticated;
     const isUpdateRefs =
       path === "graphql" && rawBody?.includes("updateRefs") === true;
     if (isUpdateRefs && (await onBeforeUpdateRefs?.()) === true)

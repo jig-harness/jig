@@ -4,7 +4,10 @@ import {
   VIEWER_ICONS_ACCEPT,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
-import { ROUND_READS_HEADER } from "@jig/protocol/work-rounds";
+import {
+  OPEN_COMMENTS_HEADER,
+  ROUND_READS_HEADER,
+} from "@jig/protocol/work-rounds";
 import type { IncomingMessage } from "node:http";
 import {
   type AuthContext,
@@ -36,7 +39,7 @@ import {
   type ReplyCorrelation,
   replyTraceId,
   accountFields,
-  withoutHostCapacityReason,
+  hostCapacityFields,
   withoutShownOccurrence,
   withoutHubQuestions,
   withoutTokenRenewals,
@@ -368,9 +371,7 @@ async function dispatchMessage(
     request.shownOccurrence || tool ? answer : withoutShownOccurrence(answer),
     request,
   );
-  const withReason = request.hostCapacityReason
-    ? withFields
-    : withoutHostCapacityReason(withFields);
+  const withReason = hostCapacityFields(withFields, request);
   const withPlace = request.workRanOn
     ? withReason
     : withoutWorkRanOn(withReason);
@@ -480,6 +481,8 @@ async function authenticateRequest(
     workRunFacts: headers.get("x-jig-work-run-facts") === "1",
     workAttemptContact: headers.get("x-jig-work-attempt-contact") === "1",
     roundReads: headers.get(ROUND_READS_HEADER) === "1",
+    reviewOpenComments: headers.get(OPEN_COMMENTS_HEADER) === "1",
+    partialHostMetrics: headers.get("x-jig-partial-machine-metrics") === "1",
     workRounds: headers.get("x-jig-work-rounds") === "1",
     inboxReplaced: headers.get("x-jig-inbox-replaced") === "1",
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,

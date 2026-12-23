@@ -76,9 +76,14 @@ export function viewerRowFields(
     workTiming,
     workRunFacts,
     workAttemptContact,
-  }: Pick<HubRequest, "workTiming" | "workRunFacts" | "workAttemptContact">,
+    reviewOpenComments,
+  }: Pick<
+    HubRequest,
+    "workTiming" | "workRunFacts" | "workAttemptContact" | "reviewOpenComments"
+  >,
 ): HubReply {
-  if (workTiming && workRunFacts && workAttemptContact) return reply;
+  if (workTiming && workRunFacts && workAttemptContact && reviewOpenComments)
+    return reply;
   const message = object(reply.message);
   const field =
     typeof message?.kind === "string" && viewerRows.get(message.kind);
@@ -101,6 +106,11 @@ export function viewerRowFields(
       delete fields.agentAccount;
       delete fields.lastContactAtMs;
     }
+    const rounds = !reviewOpenComments && object(fields.reviewRounds);
+    if (rounds && "openComments" in rounds) {
+      const { openComments: _openComments, ...known } = rounds;
+      fields.reviewRounds = known;
+    }
     return fields;
   };
   const rows = payload[field];
@@ -117,7 +127,14 @@ const hostCapacityRows = new Map([
 ]);
 
 /** Older viewers use a closed schema for hosts in pages and Health. */
-export function withoutHostCapacityReason(reply: HubReply): HubReply {
+export function hostCapacityFields(
+  reply: HubReply,
+  {
+    hostCapacityReason,
+    partialHostMetrics,
+  }: Pick<HubRequest, "hostCapacityReason" | "partialHostMetrics">,
+): HubReply {
+  if (hostCapacityReason && partialHostMetrics) return reply;
   const message = object(reply.message);
   const payload = object(message?.payload);
   if (!message || !payload || typeof message.kind !== "string") return reply;
@@ -131,7 +148,15 @@ export function withoutHostCapacityReason(reply: HubReply): HubReply {
   const stripped = rows.map((value: unknown) => {
     const row = object(value);
     if (!row) return value;
-    const { limitedBy: _limitedBy, ...rest } = row;
+    const rest = { ...row };
+    if (!hostCapacityReason) delete rest.limitedBy;
+    const metrics = !partialHostMetrics && object(rest.metrics24h);
+    if (
+      metrics &&
+      (metrics.medianAttemptDurationMs === null ||
+        metrics.slotUtilizationPct === null)
+    )
+      delete rest.metrics24h;
     return rest;
   });
   const result = { ...container, [field]: stripped };

@@ -22,7 +22,7 @@ import { beatWindowMs } from "../../packages/harness/src/skills/drive-pr/lib/led
 const AT = "2026-12-21T10:00:00.000Z";
 const START = Temporal.Instant.from(AT).epochMilliseconds;
 const read = (...bodies: string[]): EarlierLine =>
-  earlierLineOf(bodies.map((body) => ({ body, vouched: true })));
+  earlierLineOf(bodies.map((body) => ({ body, createdAt: AT, vouched: true })));
 
 function ledger(state: "running" | "stopped", beatSeconds?: number) {
   const rendered = renderLedger(
@@ -60,12 +60,39 @@ test("a drive counts for exactly as long as that line counts it", () => {
     const { lapseMs } = claimRule();
     if (typeof lapseMs !== "function") throw new Error("a fixed window");
     const payload = beat === undefined ? {} : { beatSeconds: beat };
-    expect(lapseMs({ id: 1, key: "takeover:2", at: AT, payload })).toBe(
+    expect(lapseMs({ id: 1, key: "takeover:2", createdAt: AT, payload })).toBe(
       until - START,
     );
     expect(isDriven(read(claim(beat)), until - 1)).toBe(true);
     expect(isDriven(read(claim(beat)), until)).toBe(false);
   }
+});
+
+test("a claim counts from the forge creation time, not the at in its body", () => {
+  const oldBody = renderClaim({
+    actor: "tree",
+    clone: "clone",
+    generation: 2,
+    at: "2020-01-01T00:00:00.000Z",
+  });
+  expect(
+    earlierLineOf([{ body: oldBody, createdAt: AT, vouched: true }]),
+  ).toEqual({ drivenUntilMs: START + beatWindowMs(undefined) });
+
+  const freshBody = renderClaim({
+    actor: "tree",
+    clone: "clone",
+    generation: 2,
+    at: "2099-01-01T00:00:00.000Z",
+  });
+  const oldForge = Temporal.Instant.from(
+    "2020-01-01T00:00:00.000Z",
+  ).epochMilliseconds;
+  expect(
+    earlierLineOf([
+      { body: freshBody, createdAt: "2020-01-01T00:00:00.000Z", vouched: true },
+    ]),
+  ).toEqual({ drivenUntilMs: oldForge + beatWindowMs(undefined) });
 });
 
 test("a drive that ended does not count, and a damaged record does", () => {
@@ -81,7 +108,9 @@ test("a drive that ended does not count, and a damaged record does", () => {
 test("a follow-up counts by the word of somebody who can write there", () => {
   const body = `${FOLLOWUP_CLAIM.opens}\nIt is taken.`;
   const by = (...vouched: boolean[]) =>
-    earlierLineOf(vouched.map((one) => ({ body, vouched: one })));
+    earlierLineOf(
+      vouched.map((one) => ({ body, createdAt: AT, vouched: one })),
+    );
   expect(by(true)).toEqual({ followedUp: true });
   expect(by(false)).toEqual({ followupUnproven: true });
   expect(by(false, true)).toEqual({ followedUp: true });

@@ -37,8 +37,8 @@ import { indexedRecords } from "./view-store-idb.ts";
 import { destinations } from "./shortcuts.ts";
 import {
   clearDashboardServiceWorkerCache,
+  notifyDashboardFeedState,
   registerDashboardServiceWorker,
-  updateDashboardServiceWorker,
 } from "./sw-register.ts";
 import { onWake } from "./wake.ts";
 import { WorkActions } from "./work-actions.ts";
@@ -260,7 +260,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     const activity = new Activity(viewer, letters);
     pickEpic = () => activity.pickEpic();
     refresh = () => {
-      activity.update(state);
+      activity.update(state, route.workId);
       list.update(state, route.workId, opensFirst());
     };
     content = {
@@ -689,11 +689,7 @@ function syncWorkerAfterState(
   if (new URLSearchParams(location.search).has("token")) return;
   const dropped = next.phase === "unavailable" && prior.phase !== "unavailable";
   if (scopeChanged || dropped) void clearDashboardServiceWorkerCache();
-  if (
-    next.phase === "unavailable" &&
-    next.problem?.includes("(version-incompatible)")
-  )
-    void updateDashboardServiceWorker();
+  notifyDashboardFeedState(prior, next);
 }
 
 const root =

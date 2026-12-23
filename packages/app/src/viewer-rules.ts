@@ -37,6 +37,8 @@ export interface LiveState {
   readonly now: number;
   readonly scopeEpoch: number;
   readonly dataVersion: number;
+  /** Dashboard build named by the Hub on `viewer.hello` (`jig-relay-...` or `"off"`). */
+  readonly relayBuild?: string | undefined;
 }
 
 /** The longest wait between two tries of a feed that failed. A page has one

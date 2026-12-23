@@ -547,6 +547,14 @@ describe("what cannot be told is refused", () => {
 });
 
 describe("a run that jig run started", () => {
+  beforeEach(() => {
+    seed(
+      registry,
+      [{ ...trees[1], "repos/1002.json": recordText(UNMANAGED) }],
+      head(),
+    );
+  });
+
   const launched = async (pull?: number): Promise<string> => {
     const proof = await provenTargets(
       [
@@ -578,16 +586,6 @@ describe("a run that jig run started", () => {
   test("each child of a local run refuses a destination absent from the launch proof", async () => {
     const initialProof = await launched();
     estate.repository("archive", 1002);
-    seed(
-      registry,
-      [
-        {
-          ...trees[1],
-          "repos/1002.json": recordText(UNMANAGED),
-        },
-      ],
-      head(),
-    );
     for (let invocation = 0; invocation < 2; invocation++) {
       install({ [LAUNCH_PROOF]: initialProof });
       expect(
