@@ -11,6 +11,7 @@ import type { WebhookRefusal, WebhookSource } from "../server/types.ts";
 import type { SourceHealth } from "./source-health.ts";
 
 const HOUR_MS = 3_600_000;
+const SECOND_MS = 1_000;
 const MINUTE_MS = 60_000;
 /** Groups Health shows, the largest first; the total counts every group. */
 const MAX_HEALTH_ROWS = 32;
@@ -46,14 +47,14 @@ export interface WebhookLedger {
 
 interface Group {
   readonly refusal: WebhookRefusal;
-  /** Refusals by the minute they came in. */
-  readonly minutes: Map<number, number>;
+  /** Refusals by the second they came in. */
+  readonly seconds: Map<number, number>;
   lastAtMs: number;
 }
 
-/** Counts by group and minute: the sender, kind and check come from closed
- * sets, so the groups are few, and each keeps at most the minutes of one
- * hour, whether or not anyone reads Health. */
+/** Counts by group and second: the sender, kind and check come from closed
+ * sets, so the groups are few, and a sweep once a minute keeps each to the
+ * seconds of about one hour, whether or not anyone reads Health. */
 export function createWebhookLedger(options: {
   readonly nowMs: () => number;
   readonly log: (input: LogInput) => void;
@@ -62,16 +63,13 @@ export function createWebhookLedger(options: {
   let refusals = 0;
   let ignored = 0;
   let sweptMinute = Number.NEGATIVE_INFINITY;
-  /** A minute counts while any of it lies within the last hour, so no refusal
-   * of the hour is dropped; the hour so reaches up to a minute further back. */
-  const firstKept = (nowMs: number) =>
-    Math.floor((nowMs - HOUR_MS) / MINUTE_MS);
-  /** Drop a group's minutes before the hour and return what remains. */
+  /** Drop a group's seconds that ended an hour ago or more, and return what
+   * remains: the last hour, to the second. */
   const prune = (group: Group, nowMs: number) => {
-    const first = firstKept(nowMs);
+    const first = Math.floor((nowMs - HOUR_MS) / SECOND_MS) + 1;
     let count = 0;
-    for (const [minute, n] of group.minutes)
-      if (minute < first) group.minutes.delete(minute);
+    for (const [second, n] of group.seconds)
+      if (second < first) group.seconds.delete(second);
       else count += n;
     return count;
   };
@@ -92,11 +90,12 @@ export function createWebhookLedger(options: {
       const key = JSON.stringify([source, event, check, code, status]);
       const group = groups.get(key) ?? {
         refusal: { source, event, check, code, status },
-        minutes: new Map<number, number>(),
+        seconds: new Map<number, number>(),
         lastAtMs: nowMs,
       };
+      const second = Math.floor(nowMs / SECOND_MS);
+      group.seconds.set(second, (group.seconds.get(second) ?? 0) + 1);
       const minute = Math.floor(nowMs / MINUTE_MS);
-      group.minutes.set(minute, (group.minutes.get(minute) ?? 0) + 1);
       group.lastAtMs = nowMs;
       groups.set(key, group);
       // Memory stays bounded whether or not anyone reads Health.

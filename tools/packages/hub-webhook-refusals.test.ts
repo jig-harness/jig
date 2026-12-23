@@ -285,12 +285,14 @@ test("the ledger logs each refusal and counts the last hour exactly for Health",
       { ...signature, count: 1, lastAtMs: 1_060_000 },
     ],
   });
-  // A minute counts while any of it is within the hour: none is dropped early.
-  nowMs = 1_000_000 + 3_600_000;
+  // The hour is counted to the second, neither early nor late.
+  nowMs = 1_000_000 + 3_599_000;
   expect(ledger.lastHour()?.total).toBe(3);
-  nowMs = 1_020_000 + 3_600_000;
+  nowMs = 1_000_000 + 3_600_000;
   expect(ledger.lastHour()?.total).toBe(2);
-  nowMs = 1_080_000 + 3_600_000;
+  nowMs = 1_060_000 + 3_599_000;
+  expect(ledger.lastHour()?.total).toBe(2);
+  nowMs = 1_060_000 + 3_600_000;
   expect(ledger.lastHour()).toBeUndefined();
 });
 

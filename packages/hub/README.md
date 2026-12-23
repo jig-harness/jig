@@ -2967,7 +2967,7 @@ drops an idle connection, is no refusal and is not logged. A signed delivery
 of a kind the Hub does not use is answered 2xx and counted in
 `hub.webhook.ignored` by sender and kind. Health shows the exact number of
 the last hour's refusals and their largest groups by sender, kind and check,
-counted by the minute, to a viewer who sees every
+counted to the second, to a viewer who sees every
 repository this Hub serves and sends `X-Jig-Webhook-Refusals: 1`. An error
 message could quote a credential, so the event holds only the kind of the
 error and the leading codes of a refusal.
