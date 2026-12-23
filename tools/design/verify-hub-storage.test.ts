@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   checkDelivery,
+  deliveredTwice,
+  type Expectation,
   type WorkedDelivery,
 } from "../../design/hub-storage/check-delivery.ts";
 import {
@@ -65,6 +67,42 @@ describe("worked delivery replay", () => {
         if (divergent) divergent.refusedAnyOf = [["check-b-divergent"]];
       }),
     ).toThrow(/divergent redelivery \([^)]+\) differs:\n\s+refused/);
+  });
+
+  test("replays a doubled variation whole and in every order it allows", () => {
+    const arrivals = [1000, 2000].map((at) => ({
+      label: `at-${at}`,
+      at,
+      caller: "c",
+      message: { kind: "ci.observed", v: 1, id: `m${at}`, payload: {} },
+    }));
+    const worked = structuredClone(fixture) as unknown as WorkedDelivery;
+    const one: Expectation = {
+      name: "v",
+      arrivals,
+      verified: [],
+      verdicts: worked.ledger.verdicts,
+      offers: worked.ledger.offers,
+      expected: worked.expected,
+      ordered: false,
+    };
+    const twice = deliveredTwice(one);
+    expect(twice.arrivals.map((arrival) => arrival.label)).toEqual([
+      "at-1000",
+      "at-2000",
+      "at-1000",
+      "at-2000",
+    ]);
+    expect(twice.ordered).toBe(false);
+    expect(deliveredTwice({ ...one, ordered: true }).ordered).toBe(true);
+    // Unordered streams replay in five orders, ordered ones in one; the
+    // whole stream is also delivered twice in arrival order.
+    const orders = (ordered: boolean | undefined) => (ordered ? 1 : 5);
+    expect(checkDelivery(structuredClone(fixture)).replays).toBe(
+      orders(false) +
+        1 +
+        fixture.cases.reduce((sum, c) => sum + 2 * orders(c.ordered), 0),
+    );
   });
 
   test("rejects a message its request schema refuses", () => {
@@ -147,6 +185,16 @@ describe("fact matrix", () => {
     [
       "| Code | Retention rule ([measurement horizons](README.md#facts-to-keep-from-cutover)) |",
       "| Code | Retention note |",
+      /unexpected legend table/,
+    ],
+    [
+      "| Code | Retention rule ([measurement horizons](README.md#facts-to-keep-from-cutover)) |",
+      "| Code | Retention rulebook |",
+      /unexpected legend table/,
+    ],
+    [
+      "| Code | Retention rule ([measurement horizons](README.md#facts-to-keep-from-cutover)) |",
+      "| Code | Retention rule (measurement horizons) |",
       /unexpected legend table/,
     ],
   ])("rejects a drifted cell %s", (from, to, message) => {
@@ -514,6 +562,7 @@ describe("storage regressions", () => {
       provider = "github-actions",
       sourceInstanceId = "ci",
       headSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      runId = "ci-1",
     ) => ({
       label,
       at,
@@ -529,7 +578,7 @@ describe("storage regressions", () => {
               sourceInstanceId,
               repo: "sample/app",
               provider,
-              runId: "ci-1",
+              runId,
               runAttempt: 1,
               headSha,
               checkName: "test",
@@ -577,6 +626,62 @@ describe("storage regressions", () => {
       ]),
     ]);
     expect(moved.checksAtMerge["forge:sample/app#1"]).toBeNull();
+    // Another run disputed at its highest revision between the merged head
+    // and another head withholds the check in either arrival order.
+    const between = [
+      ci(
+        "ci-2-merged-head",
+        2,
+        "passed",
+        3_303_000,
+        "github-actions",
+        "ci",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "ci-2",
+      ),
+      {
+        ...ci(
+          "ci-2-other-head",
+          2,
+          "passed",
+          3_303_000,
+          "github-actions",
+          "ci",
+          "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "ci-2",
+        ),
+        caller: "connector2",
+      },
+    ];
+    for (const order of [between, between.toReversed()])
+      expect(
+        projection(worked, arrivalsOf(worked, order)).checksAtMerge[
+          "forge:sample/app#1"
+        ],
+      ).toBeNull();
+  });
+
+  test("a required check reported only by another source stays unknown", () => {
+    const worked = structuredClone(fixture) as unknown as WorkedDelivery;
+    const impostor = {
+      label: "ci-pr1-impostor",
+      at: 3_303_000,
+      caller: "connector",
+      message: worked.stream.find((entry) => entry.label === "ci-pr1")?.message,
+      set: {
+        id: "ci-pr1-impostor",
+        "payload.idempotencyKey": "ci-pr1-impostor",
+        "payload.observations.0.sourceInstanceId": "other-ci",
+        "payload.observations.0.provider": "other-provider",
+      },
+    };
+    const kept = projection(worked, arrivalsOf(worked));
+    expect(kept.checksAtMerge["forge:sample/app#1"]).toBe("passed");
+    const alone = projection(
+      worked,
+      arrivalsOf(worked, [impostor], ["ci-pr1"]),
+    );
+    expect(alone.checksAtMerge["forge:sample/app#1"]).toBeNull();
   });
 
   test("a head subtotal counts a charge only at its folded revision", () => {
@@ -627,6 +732,38 @@ describe("storage regressions", () => {
     const result = projection(worked, arrivalsOf(worked, [correction]));
     expect(result.reviewAttempts.A?.confirmedMicros).toBeNull();
     expect(result.reviewAttempts.B?.confirmedMicros).toBe(3_500_000);
+  });
+
+  test("a charge two heads report at one revision has no head subtotal", () => {
+    const worked = structuredClone(fixture) as unknown as WorkedDelivery;
+    const late = worked.stream.find(
+      (entry) => entry.label === "late-review-a",
+    ) as unknown as {
+      message: {
+        payload: { runEvidence: { charges: Record<string, unknown>[] } };
+      };
+    };
+    expect(late).toBeDefined();
+    const before = projection(worked, arrivalsOf(worked));
+    expect(before.reviewAttempts.B?.confirmedMicros).toBe(3_000_000);
+    // The same charge1 revision 1 payload B's attempt already reports.
+    late.message.payload.runEvidence.charges = [
+      {
+        provider: "engine",
+        accountId: "bill",
+        chargeId: "charge1",
+        revision: 1,
+        amountMicros: 1_000_000,
+        currency: "USD",
+        occurredAtMs: 2_401_000,
+      },
+    ];
+    const result = projection(worked, arrivalsOf(worked));
+    expect(result.reviewAttempts.A?.confirmedMicros).toBeNull();
+    expect(result.reviewAttempts.B?.confirmedMicros).toBeNull();
+    expect(result.cost.confirmedSubtotalMicros).toBe(
+      before.cost.confirmedSubtotalMicros,
+    );
   });
 
   test("acceptance time is the verdict settlement time", () => {

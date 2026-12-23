@@ -132,7 +132,11 @@
       }
     ],
     "requiredChecks": [
-      "test"
+      {
+        "sourceInstanceId": "ci",
+        "provider": "github-actions",
+        "checkName": "test"
+      }
     ],
     "verdicts": [
       {

@@ -196,7 +196,7 @@ function addLegend(codes: Legends, heading: string, body: string[][]): void {
   const legend =
     heading === "Access rule"
       ? codes.access
-      : heading.startsWith("Retention rule")
+      : /^Retention rule(?: \(\[[^\]]+\]\([^)]+\)\))?$/.test(heading)
         ? codes.retention
         : undefined;
   assert(legend, `unexpected legend table ${heading}`);

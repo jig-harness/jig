@@ -3,14 +3,14 @@
 import type { Database } from "bun:sqlite";
 import { isRecord } from "../../lib/record.ts";
 import { EVENT_FAMILIES } from "./families.ts";
-import { chargeKey, pullId } from "./fold-delivery.ts";
-import { disputeKey, type Hub } from "./replay-delivery.ts";
+import { chargeKey, pullId, tuple } from "./fold-delivery.ts";
+import { disputeKey, type Hub, type RequiredCheck } from "./replay-delivery.ts";
 
 export interface Settings {
   epochMs: number;
   names: Record<string, string>;
   stateMapping: { revision: number; committed: string[]; done: string[] };
-  requiredChecks: readonly string[];
+  requiredChecks: readonly RequiredCheck[];
   verified: readonly {
     provider: string;
     accountId: string;
@@ -162,7 +162,7 @@ interface View {
   minute(ms: number): number;
   off: ReadonlySet<string>;
   confirmed(works: string[]): number | null;
-  confirmedBy(attempts: Attempt[]): number | null;
+  confirmedBy(attempts: Attempt[], elsewhere: Attempt[]): number | null;
 }
 
 function viewOf({ db, epic, disputedKeys }: Hub, s: Settings): View {
@@ -184,23 +184,36 @@ function viewOf({ db, epic, disputedKeys }: Hub, s: Settings): View {
           )
         : null,
     // Only charges the attempts themselves reported count for them, so one
-    // work's spend on another head is never added to this one.
-    confirmedBy: (attempts) =>
+    // work's spend on another head is never added to this one. A charge an
+    // attempt on another head also reported at its folded revision has no
+    // single head, so the subtotal is withheld rather than counting it twice.
+    confirmedBy: (attempts, elsewhere) =>
       attempts.length
         ? one<number>(
             db,
-            `SELECT CASE WHEN max(conflicted)=0 THEN sum(amount_micro) END FROM charge c
-          WHERE binding=? AND currency='USD' AND EXISTS (
-            SELECT 1 FROM observation o, json_each(?) j
-            WHERE json_extract(o.event_id,'$[0]')='charge'
-              AND json_extract(o.event_id,'$[1]')=c.provider
-              AND json_extract(o.event_id,'$[2]')=c.account_id
-              AND json_extract(o.event_id,'$[3]')=c.charge_id
-              AND o.work_id=json_extract(j.value,'$[0]')
-              AND o.attempt_no=json_extract(j.value,'$[1]')
-              AND o.revision=c.revision)`,
-            epic,
+            `WITH heads AS (
+              SELECT json_extract(value,'$[0]') AS work_id, json_extract(value,'$[1]') AS attempt_no, 1 AS own
+              FROM json_each(?)
+              UNION ALL
+              SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]'), 0
+              FROM json_each(?)),
+            per AS (
+              SELECT c.amount_micro, c.conflicted,
+                sum(h.own=1) AS own, sum(h.own=0) AS other
+              FROM charge c JOIN observation o
+                ON json_extract(o.event_id,'$[0]')='charge'
+                AND json_extract(o.event_id,'$[1]')=c.provider
+                AND json_extract(o.event_id,'$[2]')=c.account_id
+                AND json_extract(o.event_id,'$[3]')=c.charge_id
+                AND o.revision=c.revision
+              JOIN heads h ON h.work_id=o.work_id AND h.attempt_no=o.attempt_no
+              WHERE c.binding=? AND c.currency='USD'
+              GROUP BY c.binding, c.provider, c.account_id, c.charge_id)
+          SELECT CASE WHEN max(conflicted)=0 AND max(other)=0 THEN sum(amount_micro) END
+          FROM per WHERE own>0`,
             JSON.stringify(attempts),
+            JSON.stringify(elsewhere),
+            epic,
           )
         : null,
   };
@@ -389,17 +402,24 @@ function reviewAttemptsOf(
   checks: Latest[],
 ): Projection["reviewAttempts"] {
   const reviewAttempts: Projection["reviewAttempts"] = {};
+  const attemptsAt = (keep: (head: string) => boolean) => [
+    ...new Map(
+      checks
+        .filter((row) => keep(name(row.d.headSha)))
+        .map((row): [string, Attempt] => [
+          attemptOf(row),
+          [String(row.work_id), Number(row.attempt_no)],
+        ]),
+    ).values(),
+  ];
   for (const head of sorted(checks.map((row) => name(row.d.headSha)))) {
-    const at = checks.filter((row) => name(row.d.headSha) === head);
-    const attempts = new Map(
-      at.map((row): [string, Attempt] => [
-        attemptOf(row),
-        [String(row.work_id), Number(row.attempt_no)],
-      ]),
-    );
+    const attempts = attemptsAt((other) => other === head);
     reviewAttempts[head] = {
-      attempts: attempts.size,
-      confirmedMicros: confirmedBy([...attempts.values()]),
+      attempts: attempts.length,
+      confirmedMicros: confirmedBy(
+        attempts,
+        attemptsAt((other) => other !== head),
+      ),
     };
   }
   return reviewAttempts;
@@ -520,6 +540,7 @@ function ciAtMerge(
   ci: CiRow[],
   repo: string,
   merge: { at: number; head: string },
+  off: ReadonlySet<string>,
 ): CiRow[] {
   const identities = new Map<string, CiRow>();
   for (const row of ci) {
@@ -535,26 +556,35 @@ function ciAtMerge(
     const prior = identities.get(key);
     if (!prior || row.revision > prior.revision) identities.set(key, row);
   }
-  return [...identities.values()].filter((row) => row.head === merge.head);
+  // A disputed highest revision keeps whichever report arrived last, and
+  // its rivals may name other heads, so it stays on every head it could
+  // affect and withholds the check there.
+  return [...identities.values()].filter(
+    (row) =>
+      row.head === merge.head ||
+      off.has(disputeKey(row.p, row.source, row.event, row.revision)),
+  );
 }
 
 /**
- * One required check's status at the merge, or undefined when no single
- * source reports it or its newest run is disputed. A disputed highest
- * revision withholds that check instead of falling back to a lower revision.
+ * One required check's status at the merge, or undefined when its own source
+ * and provider did not report it, another source reports the same name, or
+ * its newest run is disputed. A disputed highest revision withholds that
+ * check instead of falling back to a lower revision.
  */
 function requiredStatusOf(
   current: CiRow[],
-  check: string,
+  check: RequiredCheck,
   off: ReadonlySet<string>,
 ): string | undefined {
-  const found = current.filter((row) => row.name === check);
+  const found = current.filter((row) => row.name === check.checkName);
   // A different source instance or provider reporting the same name is
-  // another check, not this required check's identity.
-  const sources = new Set(
-    found.map((row) => JSON.stringify([row.p, row.source, row.provider])),
-  );
-  if (sources.size !== 1) return undefined;
+  // another check, not this required check's identity; a report from it
+  // alone is not this check's status.
+  const bound = (row: CiRow) =>
+    row.source === tuple("ci", check.sourceInstanceId, row.binding) &&
+    row.provider === check.provider;
+  if (found.length === 0 || !found.every(bound)) return undefined;
   const winner = found
     .sort((a, b) => a.observed - b.observed || a.revision - b.revision)
     .at(-1);
@@ -584,7 +614,7 @@ function checksAtMergeOf(
     const info = pulls.get(pull);
     checksAtMerge[pull] = null;
     if (!merge || !info || s.requiredChecks.length === 0) continue;
-    const current = ciAtMerge(ci, info.repo, merge);
+    const current = ciAtMerge(ci, info.repo, merge, off);
     const last = s.requiredChecks.map((check) =>
       requiredStatusOf(current, check, off),
     );

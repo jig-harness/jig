@@ -46,6 +46,14 @@ export interface Arrival {
   caller: string;
   message: Message;
 }
+
+/** A check the hub requires of a merge, bound to the source that runs it. */
+export interface RequiredCheck {
+  sourceInstanceId: string;
+  provider: string;
+  checkName: string;
+}
+
 export interface Ledger {
   work: { workId: string; kind: string }[];
   attempts: {
@@ -66,8 +74,8 @@ export interface Ledger {
     atMs: number;
   }[];
   verifiedCharges: (ChargeKey & { workId: string })[];
-  /** Checks the hub itself requires of a merge. */
-  requiredChecks: string[];
+  /** Checks the hub itself requires of a merge, each bound to its source. */
+  requiredChecks: RequiredCheck[];
   /** Verdicts the hub published and settled for an acceptance duty. */
   verdicts: {
     workId: string;

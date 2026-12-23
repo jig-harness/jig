@@ -234,7 +234,7 @@ function replay(
   }
 }
 
-interface Expectation {
+export interface Expectation {
   name: string;
   arrivals: readonly Arrival[];
   verified: readonly Verified[];
@@ -369,6 +369,19 @@ function variationOf(
   };
 }
 
+/**
+ * A variation delivered twice changes nothing, like the whole stream: the
+ * second copy follows the complete first one, and an unordered variation is
+ * still replayed in every order.
+ */
+export function deliveredTwice(one: Expectation): Expectation {
+  return {
+    ...one,
+    name: `${one.name}, delivered twice`,
+    arrivals: [...one.arrivals, ...one.arrivals],
+  };
+}
+
 export function checkDelivery(
   worked = workedDelivery,
   root = resolvePath(import.meta.dir, "..", ".."),
@@ -408,13 +421,7 @@ export function checkDelivery(
   for (const variation of worked.cases) {
     const one = variationOf(worked, stream, variation, check, protocol);
     replays += expectAll(worked, one);
-    // A variation delivered twice changes nothing, like the whole stream.
-    replays += expectAll(worked, {
-      ...one,
-      name: `${one.name}, delivered twice`,
-      arrivals: [...one.arrivals, ...one.arrivals],
-      ordered: true,
-    });
+    replays += expectAll(worked, deliveredTwice(one));
   }
   return { variations: worked.cases.length, replays };
 }
