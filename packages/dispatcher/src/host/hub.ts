@@ -117,10 +117,10 @@ export const isDisowned = (error: unknown): boolean =>
   error instanceof HubRefusal && ENDED.includes(error.code);
 
 /** The forms of a status to try in turn, each with whether it reports room:
- * as sampled, then for a Hub before room by stage without it, then for a Hub
- * before the account reasons without those too. */
+ * as sampled, then with the account windows and capacity older Hubs know. */
 function statusForms(
   sample: HostStatusRequest["payload"],
+  withoutDuration: HostStatusRequest["payload"],
   plain: HostStatusRequest["payload"],
 ) {
   const total = ({
@@ -129,8 +129,9 @@ function statusForms(
   }: HostStatusRequest["payload"]) => payload;
   const byStage = sample.stageSlots !== undefined;
   const forms = [sample];
-  if (byStage) forms.push(total(sample));
-  if (plain !== sample) forms.push(byStage ? total(plain) : plain);
+  if (withoutDuration !== sample) forms.push(withoutDuration);
+  if (byStage) forms.push(total(withoutDuration));
+  if (plain !== withoutDuration) forms.push(byStage ? total(plain) : plain);
   return forms.map((payload) => ({
     payload,
     capacity:
@@ -138,6 +139,25 @@ function statusForms(
       payload.limitedBy !== undefined ||
       payload.stageSlots !== undefined,
   }));
+}
+
+function withoutDurations(
+  sample: HostStatusRequest["payload"],
+): HostStatusRequest["payload"] {
+  const { accountBudgets } = sample;
+  if (
+    !accountBudgets?.some(({ windows }) =>
+      windows.some(({ durationMs }) => durationMs !== undefined),
+    )
+  )
+    return sample;
+  return {
+    ...sample,
+    accountBudgets: accountBudgets.map(({ windows, ...account }) => ({
+      ...account,
+      windows: windows.map(({ durationMs: _duration, ...window }) => window),
+    })),
+  };
 }
 
 /** The sample as a Hub knows it that cannot say why a reading is missing. */
@@ -407,7 +427,8 @@ export function hostHub(
       const { testPostgresMajors, ...withSettings } = withPostgres;
       const { runnerSettingsRevision, ...withRoutes } = withSettings;
       const { runnerProviderRoutes, ...known } = withRoutes;
-      const plain = withoutReasons(known);
+      const withoutDuration = withoutDurations(known);
+      const plain = withoutReasons(withoutDuration);
       const { usableSlots, limitedBy, stageSlots, ...prior } = plain;
       const { accountBudgets, quotaWaits, quotaBlockedUntilMs, ...legacy } =
         prior;
@@ -449,7 +470,7 @@ export function hostHub(
           capacityReports = hadCapacity;
           return;
         }
-      for (const form of statusForms(known, plain))
+      for (const form of statusForms(known, withoutDuration, plain))
         if (await send(form.payload, hadCapacity || hadBudgets)) {
           capacityReports = form.capacity;
           return;

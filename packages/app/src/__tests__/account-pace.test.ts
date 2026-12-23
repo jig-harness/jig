@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import type { AccountBudgetWindow } from "@jig/protocol/contract";
-import { accountPace, leadingWindow, WEEK_MS } from "../account-pace.ts";
+import {
+  accountPace,
+  budgetGaps,
+  leadingWindow,
+  WEEK_MS,
+} from "../account-pace.ts";
 
 const hour = 3_600_000;
 const now = Date.parse("2026-03-08T07:30:00Z");
@@ -13,7 +18,11 @@ const weekly = (
   resetsAtMs,
   reservePercent,
   usedPercent,
+  durationMs: WEEK_MS,
 });
+
+const withoutDuration = ({ durationMs: _, ...window }: AccountBudgetWindow) =>
+  window;
 
 test("uses elapsed milliseconds at the reading and projects up to the reserve", () => {
   const reading = now - 60_000;
@@ -54,7 +63,8 @@ test("does not extrapolate new, reset, stale, interrupted or unmeasured windows"
     [weekly(100), now - 300_000, false, "reading"],
     [weekly(25), now, true, "reading"],
     [weekly(null), now, false, "reading"],
-    [{ ...weekly(25), name: "short" }, now, false, "duration"],
+    [{ ...withoutDuration(weekly(25)), name: "short" }, now, false, "duration"],
+    [withoutDuration(weekly(25)), now, false, "duration"],
   ] as const)
     expect(accountPace(window, readAt, now, interrupted)).toMatchObject({
       kind: "unavailable",
@@ -94,7 +104,11 @@ test("distinguishes no spend, on pace, and a reached cap", () => {
 test("projects the known five-hour windows and selects the first window to bind", () => {
   const long = accountPace(weekly(85), now, now);
   const short = accountPace(
-    { ...weekly(80, now + 2 * hour), name: "short", group: "gemini" },
+    {
+      ...withoutDuration(weekly(80, now + 2 * hour)),
+      name: "short",
+      group: "gemini",
+    },
     now,
     now,
   );
@@ -121,4 +135,48 @@ test("an unused model group has no Jig reserve", () => {
       now,
     ),
   ).toMatchObject({ kind: "forecast", left: 40, reserve: 0 });
+});
+
+test("uses a supplied duration even for a nonweekly window classified as weekly", () => {
+  const reading = {
+    ...weekly(75, now + 24 * hour),
+    durationMs: 48 * hour,
+  };
+  expect(accountPace(reading, now, now)).toMatchObject({
+    kind: "forecast",
+    reaches: now + 8 * hour,
+  });
+  const unused = accountPace(
+    { ...reading, applies: false, usedPercent: 100 },
+    now,
+    now,
+  );
+  const configured = accountPace(reading, now, now);
+  expect(leadingWindow([unused, configured])).toBe(configured);
+  expect(leadingWindow([unused])).toBeUndefined();
+});
+
+test("overlapping windows keep the account constrained until both reset", () => {
+  const short = accountPace(
+    { ...weekly(80, now + 2 * hour), durationMs: 5 * hour },
+    now,
+    now,
+  );
+  const longer = accountPace(
+    { ...weekly(90, now + 9 * hour), durationMs: 20 * hour },
+    now,
+    now,
+  );
+  const later = accountPace(
+    { ...weekly(90, now + 12 * hour), durationMs: 36 * hour },
+    now,
+    now,
+  );
+  expect(budgetGaps([longer, short], now, now + hour)).toEqual([
+    { starts: now, ends: now + 9 * hour },
+  ]);
+  expect(budgetGaps([later, short], now, null)).toEqual([
+    { starts: now + 0.75 * hour, ends: now + 2 * hour },
+    { starts: now + (8 / 3) * hour, ends: now + 12 * hour },
+  ]);
 });

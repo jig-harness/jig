@@ -31,6 +31,9 @@ export const accountBudgetDefinitions = {
       applies: Type.Optional(Type.Boolean()),
       usedPercent: OneOf([percent, Type.Null()]),
       resetsAtMs: Type.Ref("#/$defs/nullableEpochMs"),
+      durationMs: Type.Optional(
+        Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+      ),
       reservePercent: OneOf([percent, Type.Null()]),
     },
     { additionalProperties: false },

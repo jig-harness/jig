@@ -210,6 +210,7 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "X-Forwarded-For": "192.0.2.1",
     "Tailscale-User-Name": "Alice",
     "X-Jig-Account-Reasons": "1",
+    "X-Jig-Account-Window-Duration": "1",
     "X-Jig-Host-Capacity-Reason": "1",
     "X-Jig-Token-Renewals": "1",
     "X-Jig-Webhook-Refusals": "1",
@@ -237,6 +238,7 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
   expect(headers).toEqual({
     host: "hub.example.test",
     "x-jig-account-reasons": "1",
+    "x-jig-account-window-duration": "1",
     "x-jig-front-secret": FRONT_SECRET,
     "x-jig-host-capacity-reason": "1",
     "x-jig-token-renewals": "1",

@@ -66,6 +66,7 @@ const PASSED = [
   "traceparent",
   "x-jig-account-reasons",
   "x-jig-account-details",
+  "x-jig-account-window-duration",
   "x-jig-active-work",
   "x-jig-csrf",
   "x-jig-host-capacity-reason",

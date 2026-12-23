@@ -40,10 +40,13 @@ export function currentReading(readAt: number | null, now: number): boolean {
   return readAt !== null && readAt <= now && now - readAt < STALE_MS;
 }
 
-function duration(window: AccountBudgetWindow): number | undefined {
-  if (window.name === "weekly") return WEEK_MS;
-  // The host's grouped short readings come from the provider's 5h buckets.
-  return window.group ? 5 * HOUR_MS : undefined;
+export function windowDuration(
+  window: AccountBudgetWindow,
+): number | undefined {
+  if (window.durationMs !== undefined) return window.durationMs;
+  // Grouped readings come from provider buckets with fixed durations.
+  if (!window.group) return undefined;
+  return window.name === "weekly" ? WEEK_MS : 5 * HOUR_MS;
 }
 
 export function accountPace(
@@ -72,7 +75,7 @@ export function accountPace(
 
   const allowance = 100 - reserve;
   if (usedPercent >= allowance) return { ...reading, kind: "reached" };
-  const length = duration(window);
+  const length = windowDuration(window);
   if (length === undefined)
     return { ...reading, kind: "unavailable", reason: "duration" };
 
@@ -108,12 +111,40 @@ function headroom(pace: AccountPace): number {
 
 export function leadingWindow(
   windows: readonly AccountPace[],
+  includeUnused = false,
 ): AccountPace | undefined {
-  return windows.toSorted(
-    (a, b) =>
-      bindingAt(a) - bindingAt(b) ||
-      headroom(a) - headroom(b) ||
-      (b.kind === "reached" ? (b.reset ?? 0) - (a.reset ?? 0) : 0) ||
-      (a.left ?? Infinity) - (b.left ?? Infinity),
-  )[0];
+  return windows
+    .filter(({ window }) => includeUnused || window.applies !== false)
+    .sort(
+      (a, b) =>
+        bindingAt(a) - bindingAt(b) ||
+        headroom(a) - headroom(b) ||
+        (b.kind === "reached" ? (b.reset ?? 0) - (a.reset ?? 0) : 0) ||
+        (a.left ?? Infinity) - (b.left ?? Infinity),
+    )[0];
+}
+
+export type BudgetGap = { starts: number; ends: number };
+
+export function budgetGaps(
+  windows: readonly AccountPace[],
+  now: number,
+  heldUntil: number | null,
+): BudgetGap[] {
+  const gaps: BudgetGap[] = [];
+  if (heldUntil !== null) gaps.push({ starts: now, ends: heldUntil });
+  for (const pace of windows) {
+    if (pace.reset === null) continue;
+    if (pace.kind === "reached") gaps.push({ starts: now, ends: pace.reset });
+    else if (pace.kind === "forecast" && pace.reaches !== null)
+      gaps.push({ starts: Math.max(now, pace.reaches), ends: pace.reset });
+  }
+  const combined: BudgetGap[] = [];
+  for (const gap of gaps.sort((a, b) => a.starts - b.starts)) {
+    const prior = combined.at(-1);
+    if (prior && gap.starts <= prior.ends)
+      prior.ends = Math.max(prior.ends, gap.ends);
+    else combined.push(gap);
+  }
+  return combined;
 }

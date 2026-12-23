@@ -196,13 +196,28 @@ export function hostCapacityFields(
   };
 }
 
+function accountWindows(
+  value: unknown,
+  withDetails: boolean,
+  withDuration: boolean,
+) {
+  if (!Array.isArray(value)) return value;
+  const windows = withDetails
+    ? value
+    : value
+        .filter((window: unknown) => !object(window)?.group)
+        .map(without("applies"));
+  return withDuration ? windows : windows.map(without("durationMs"));
+}
+
 /** Older viewers use a closed schema for the accounts in Health. */
 export function accountFields(
   reply: HubReply,
   withReasons: boolean,
   withDetails: boolean,
+  withDuration: boolean,
 ): HubReply {
-  if (withReasons && withDetails) return reply;
+  if (withReasons && withDetails && withDuration) return reply;
   const message = object(reply.message);
   const payload = object(message?.payload);
   const section =
@@ -220,12 +235,7 @@ export function accountFields(
       const { noReading, models, windows, ...rest } = account;
       return {
         ...rest,
-        windows:
-          !withDetails && Array.isArray(windows)
-            ? windows
-                .filter((value: unknown) => !object(value)?.group)
-                .map(without("applies"))
-            : windows,
+        windows: accountWindows(windows, withDetails, withDuration),
         ...(withReasons && noReading ? { noReading } : {}),
         ...(withDetails && models ? { models } : {}),
       };
