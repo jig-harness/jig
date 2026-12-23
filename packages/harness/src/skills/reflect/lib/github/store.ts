@@ -6,9 +6,10 @@
  *
  * Only a comment whose author can write to the repository is read as a
  * record, as the author's effective repository permission is verified;
- * GitHub's author association alone is not enough. A lookup GitHub cannot
- * answer fails the read; an author GitHub answers for but cannot vouch for
- * (an app's bot) is withheld. The signed-in credential's own
+ * GitHub's author association alone is not enough. A permission lookup that
+ * fails in any way fails the read; an author GitHub cannot vouch for (an
+ * app's bot) is withheld. Only an issue opened by a writer has its title and
+ * description rewritten. The signed-in credential's own
  * comments are trusted without that lookup. An event-shaped comment by
  * anyone else is ignored, and `diagnose` reports it.
  */
@@ -252,22 +253,27 @@ function issueOf(node: unknown, trusted: boolean): IssueRead {
  * Whether an author can write to the repository, read afresh for each read
  * of the store and shared per login within it: no permission is kept
  * between reads, so a revoked writer's records stop counting at the next
- * read. Each lookup goes through the client's read retries; one GitHub
- * could not answer even then fails the read, as any incomplete read does,
- * rather than withholding the author's records from a listing that
- * `append` and `list` rely on being whole. A permission GitHub answered
- * but cannot vouch for (an app's bot) is withheld, and `diagnose` shows it.
+ * read. Each lookup goes through the client's read retries. A lookup that
+ * fails in any way (GitHub could not answer even then, refused the query,
+ * or answered in a shape that names no definite permission) fails the
+ * read, as any incomplete read does, rather than withholding the author's
+ * records from a listing that `append` and `list` rely on being whole. Only
+ * a definite permission decides: a non-writer's records are withheld, as
+ * are those of an app's bot, whose permission GitHub cannot vouch for
+ * (`repositoryAuthorTrust` answers it without a lookup); `diagnose` shows
+ * both.
  */
 function storeTrust(
   client: GitHubClient,
   repo: Repository,
 ): RepositoryAuthorTrust {
-  let unavailable: GitHubApiError | null = null;
+  let failure: { login: string; error: GitHubApiError } | null = null;
   const trust = repositoryAuthorTrust(repo.nameWithOwner, {
     permissionStore: null,
     readPermission: async (_repo, login, options) => {
+      let permission: string | null;
       try {
-        return await collaboratorPermission(
+        permission = await collaboratorPermission(
           {
             home: { owner: repo.owner, name: repo.name },
             transport: (query, variables) => client.read(query, variables),
@@ -276,18 +282,35 @@ function storeTrust(
           options.signal,
         );
       } catch (error) {
-        if (error instanceof GitHubApiError && error.unavailable)
-          unavailable ??= error;
+        failure ??= {
+          login,
+          error:
+            error instanceof GitHubApiError
+              ? error
+              : new GitHubApiError(messageOf(error), { cause: error }),
+        };
         throw error;
       }
+      if (permission === null)
+        failure ??= {
+          login,
+          error: new GitHubApiError(
+            "GitHub named no definite repository permission",
+          ),
+        };
+      return permission;
     },
   });
   return async (...args) => {
     const writer = await trust(...args);
-    if (unavailable !== null)
+    if (failure !== null)
       throw new GitHubApiError(
-        `the repository permission of a record's author could not be read: ${unavailable.message}`,
-        { code: unavailable.code, until: unavailable.until },
+        `the repository permission of ${failure.login}, a record's author, could not be read: ${failure.error.message}`,
+        {
+          code: failure.error.code,
+          until: failure.error.until,
+          cause: failure.error,
+        },
       );
     return writer;
   };
@@ -552,6 +575,9 @@ interface ToSync {
 function syncOf(target: Target): ToSync[] {
   const added = target.lines.map((line) => line.event.id);
   const { issue, created, key } = target;
+  // An issue opened by someone who cannot write is not the store's to
+  // describe, whatever records a writer left on it.
+  if (issue !== null && !issue.trusted) return [];
   if (issue !== null)
     return [
       {

@@ -536,9 +536,10 @@ the command above).
   trusting the comment, since GitHub's author association alone can name a
   member or collaborator with read-only access. The signed-in account's own
   comments are trusted without that lookup. A lookup is retried like any
-  read, and one GitHub still cannot answer fails the read, so no record is
-  dropped from a listing for want of an answer; a permission GitHub answers
-  but cannot vouch for (an app's bot) is withheld like anyone else's.
+  read, and one that still fails (GitHub cannot answer, refuses the query,
+  or names no definite permission) fails the read, so no record is dropped
+  from a listing for want of an answer; an app's bot, whose permission
+  GitHub cannot vouch for, is withheld like anyone else's.
   Anyone else's comment is ignored, and `diagnose` reports it
   (`untrusted-record`, with the comment, its author and the association) so
   a person sees it. Permissions are read afresh on every read of the store
@@ -553,7 +554,9 @@ the command above).
   store computes it), highest severity, classes, components, repository,
   issue, branch, pull request, skills, harness, model, Jig version, first and
   last reflected, and a line per finding. An edit to them is replaced at the
-  next write. The store never closes, reopens, relabels or edits anything
+  next write. Only an issue opened by someone who can write is described
+  this way; one opened by anyone else keeps its own title and description,
+  whatever records a writer left on it. The store never closes, reopens, relabels or edits anything
   else. An update that fails leaves the events stored and says so on
   standard error; the next append, of any event, or
   `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill reflect github-store --repository <owner/name> repair`

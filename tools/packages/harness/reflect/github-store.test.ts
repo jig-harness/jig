@@ -235,11 +235,11 @@ describe("the GitHub store", () => {
     fake.setPermission("contractor", "WRITE");
     const byContractor = sampleFinding(ID(3), "by a write-capable contractor");
     fake.addComment(issue, storeComment([byContractor]), "contractor", "NONE");
-    // An author whose permission cannot be verified is withheld.
-    fake.setPermission("unreadable", null);
-    const byUnreadable = sampleFinding(ID(4), "by an unverifiable owner");
-    fake.addComment(issue, storeComment([byUnreadable]), "unreadable", "OWNER");
+    // An app's bot, whose permission GitHub cannot vouch for, is withheld.
+    const byBot = sampleFinding(ID(4), "by an app's bot");
+    fake.addComment(issue, storeComment([byBot]), "helper[bot]", "NONE");
     expect(await listed()).toEqual([eventText(a), eventText(byContractor)]);
+    expect(fake.countRequests("TrackerCollaborator")).toBe(2);
 
     const r = await store("diagnose");
     expectSpawnExit(spawnResult(r), 0, "diagnose");
@@ -255,10 +255,30 @@ describe("the GitHub store", () => {
       }),
       expect.objectContaining({
         kind: "untrusted-record",
-        author: "unreadable",
-        association: "OWNER",
+        author: "helper[bot]",
+        association: "NONE",
       }),
     ]);
+  });
+
+  it("fails the read when GitHub refuses a permission lookup or names no definite permission", async () => {
+    const a = sampleFinding(ID(1), "first");
+    await append([a]);
+    const issue = fake.issues[0] as (typeof fake.issues)[number];
+    fake.setPermission("maintainer", null);
+    const b = sampleFinding(ID(2), "by a maintainer");
+    fake.addComment(issue, storeComment([b]), "maintainer", "OWNER");
+    for (const op of ["list", "diagnose"] as const) {
+      const r = await store(op);
+      expectSpawnExit(spawnResult(r), EXIT.failed, op);
+      expect(r.stderr).toContain("maintainer");
+    }
+    const r = await store("append", jsonl([sampleDecision(ID(3), b.id, "no")]));
+    expectSpawnExit(spawnResult(r), EXIT.failed, "append");
+    expect(issue.comments).toHaveLength(2);
+
+    fake.setPermission("maintainer", "SOMETHING-NEW");
+    expectSpawnExit(spawnResult(await store("list")), EXIT.failed, "list");
   });
 
   it("trusts the signed-in identity's own records when its permission cannot be read", async () => {
@@ -304,6 +324,29 @@ describe("the GitHub store", () => {
     expect(planted.comments).toHaveLength(1);
     expect(fake.issues).toHaveLength(2);
     expect(await listed()).toEqual([eventText(a), eventText(d)]);
+  });
+
+  it("does not rewrite the title or description of an issue a read-only member opened", async () => {
+    fake.setPermission("org-member", "READ");
+    const planted = fake.addIssue(
+      "planted",
+      "their own words",
+      "MEMBER",
+      ["jig-reflection"],
+      "org-member",
+    );
+    const a = sampleFinding(ID(1), "first");
+    fake.setPermission("maintainer", "WRITE");
+    fake.addComment(planted, storeComment([a]), "maintainer", "MEMBER");
+    await append([sampleDecision(ID(2), a.id, "not actionable")]);
+    const r = await run([...command(), "repair"], { env, timeoutSec: 60 });
+    expectSpawnExit(
+      { exitCode: r.code, stdout: r.stdout, stderr: r.stderr },
+      0,
+      "repair",
+    );
+    expect(planted.title).toBe("planted");
+    expect(planted.body).toBe("their own words");
   });
 
   it("stops counting an author's records once their write permission is revoked", async () => {
