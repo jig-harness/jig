@@ -331,16 +331,19 @@ test("Work saves an independently confirmed page in the existing format once Liv
 });
 
 test("a change of viewer leaves the filters following the width of the page", () => {
-  const phone = Object.assign(document.createElement("div"), {
+  const target = document.createElement("div");
+  const phone = {
     matches: false,
-  });
+    addEventListener: target.addEventListener.bind(target),
+    removeEventListener: target.removeEventListener.bind(target),
+  };
   const media = spyOn(window, "matchMedia").mockReturnValue(phone as never);
   const work = delayedWork();
   const list = new WorkList(work.viewer, "work", () => undefined);
   try {
     list.update({ ...work.state, scopeEpoch: 1 }, undefined);
     phone.matches = true;
-    phone.dispatchEvent(new Event("change"));
+    target.dispatchEvent(new Event("change"));
     expect(list.root.querySelector(".work-filter-scope")).not.toBeNull();
   } finally {
     list.dispose();
