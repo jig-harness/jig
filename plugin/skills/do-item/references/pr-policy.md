@@ -76,11 +76,14 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
   base-commit pull-request instructions (`pull_requests.instructions`) the
   plan prints, put the issue-link line in it, and repeat every warning in the
   status message.
-  When the item's claim overrode its blockers (its claim JSON carried
-  `"override"`), add a `## Blocker override` section: the person's reason,
-  and one advisory line, `Merge after: <blocker keys>`, naming the blockers
-  it was started ahead of. It is advice for the reviewer and the person who
-  merges, not a merge gate. Then run each `afterCreate` command.
+  When the item's claim overrode its blockers, add a `## Blocker override`
+  section with the person's reason and the advisory line
+  `Merge after: <blocker keys>` when there are blocker keys. Use the claim
+  JSON or the evidence recovered when
+  [resuming a claim](claim-and-delegation.md#blocker-override).
+  Display the reason and keys as literal text using the same inline code
+  spans as the tracker comment. The merge order is advice to the reviewer
+  and the person who merges. Then run each `afterCreate` command.
 
 ## Exit codes and policy refusals
 

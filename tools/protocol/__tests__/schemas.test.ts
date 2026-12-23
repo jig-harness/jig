@@ -393,6 +393,36 @@ describe("stable JSON writers", () => {
       expectSchemaRejects(published(name as string), { ...json, v: 999 });
     }
   });
+  test("the claim marker schema describes the override written by a claim", () => {
+    const override = {
+      attempt: "override-attempt",
+      person: "example",
+      reason: "Approved by the owner",
+      blockers: [{ key: "#3", state: null }],
+      preflight: "blockers",
+    } as const;
+    const json = markerJson(
+      claimMarkerBody({
+        at,
+        session: "session",
+        branch: "branch",
+        claimant: "example",
+        override: { ...override, blockers: [...override.blockers] },
+      }),
+      "jig-claim-data",
+    );
+    const schema = published("tracker-claim-marker");
+    expectSchemaAccepts(schema, json);
+    expectSchemaRejects(schema, {
+      ...json,
+      override: { preflight: "blockers" },
+    });
+    expectSchemaRejects(schema, {
+      ...json,
+      override: { ...override, preflight: "waits on #3" },
+    });
+  });
+
   test("tick, manual and completed follow-up claims fit their published forms", () => {
     for (const draft of [
       tickClaim("20260101T000000Z-01234567", { pr: 12, writer, at }),

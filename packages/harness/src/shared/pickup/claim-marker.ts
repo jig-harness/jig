@@ -47,7 +47,8 @@ import { localWriter } from "../../../../../plugin/shared/records/writer.ts";
 import { type Infer, matches } from "../../../../../plugin/shared/shapes.ts";
 import {
   CLAIM_MARKER_PAYLOAD_SHAPE,
-  CLAIM_OVERRIDE_SHAPE,
+  CLAIM_OVERRIDE_READ_SHAPE,
+  type CLAIM_OVERRIDE_SHAPE,
   CLAIM_OUTCOME_PAYLOAD_SHAPE,
   type CLAIM_OUTCOMES,
 } from "../../../../../plugin/shared/records/marker-shapes.ts";
@@ -60,7 +61,7 @@ const CLAIM_MARKER_VERSION = 1;
 /** What a claim marker claims: the item it is on. */
 const CLAIM_MARKER_KEY = "claim";
 
-export interface ClaimMarkerFacts {
+export interface ClaimMarkerFacts<Override = MarkerOverride> {
   /**
    * The claim attempt the marker stands for, unique to it, so the claim
    * finds its own comment when it reads the item's markers back; absent on
@@ -74,11 +75,12 @@ export interface ClaimMarkerFacts {
   /** Who the item is now assigned to. */
   claimant: string;
   /** A claim started ahead of the item's open blockers on a person's decision. */
-  override?: MarkerOverride;
+  override?: Override;
   at: string;
 }
 
 export type MarkerOverride = Infer<typeof CLAIM_OVERRIDE_SHAPE>;
+type ReadMarkerOverride = Infer<typeof CLAIM_OVERRIDE_READ_SHAPE>;
 
 const OUTCOME_DATA = "jig-claim-outcome";
 
@@ -139,7 +141,7 @@ export function claimMarkerBody(facts: ClaimMarkerFacts): string {
 export function readClaimMarker(
   body: string,
   host?: string,
-): ClaimMarkerFacts | null {
+): ClaimMarkerFacts<ReadMarkerOverride> | null {
   if (!body.includes(`<!-- ${CLAIM_DATA}`)) return null;
   const read = decodeMarker(body, CLAIM_DATA, CLAIM_MARKER_KIND);
   if (
@@ -155,7 +157,7 @@ export function readClaimMarker(
     session,
     branch,
     claimant,
-    ...(matches(CLAIM_OVERRIDE_SHAPE, override) ? { override } : {}),
+    ...(matches(CLAIM_OVERRIDE_READ_SHAPE, override) ? { override } : {}),
     at: read.value.envelope.at,
   };
 }

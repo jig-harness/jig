@@ -14,11 +14,9 @@ import {
   markerOverride,
   openBlockers,
   overrideAttemptInBody,
-  overrideAttemptsIn,
   overrideComment,
   overrideMarkerLine,
   overrideStatement,
-  postCommentChecked,
   recordOverride,
 } from "../../../../packages/harness/src/shared/pickup/blocker-override.ts";
 import {
@@ -135,7 +133,7 @@ describe("blocker metadata redaction by shared visibility", () => {
     );
     // Persistent comment keeps ONLY the blocker key.
     const comment = overrideComment("ENG-5", override);
-    expect(comment).toContain("- SEC-9\n");
+    expect(comment).toContain("- `SEC-9`\n");
     expect(comment).not.toContain("Restricted security fix");
     expect(comment).not.toContain("alice");
     expect(comment).not.toContain("In Progress");
@@ -183,14 +181,42 @@ describe("blocker metadata redaction by shared visibility", () => {
       blockers,
     };
     const comment = overrideComment("#5", override);
-    expect(comment).toContain('- #3 "Public API": Todo, assigned to bob');
-    expect(comment).toContain("- acme/private#9\n");
+    expect(comment).toContain(
+      '- `#3` "`Public API`": `Todo`, assigned to `bob`',
+    );
+    expect(comment).toContain("- `acme/private#9`\n");
     expect(comment).not.toContain("Private secret");
     expect(comment).not.toContain("carol");
     expect(markerOverride(override).override?.blockers).toEqual([
       { key: "#3", state: "Todo" },
       { key: "acme/private#9", state: null },
     ]);
+  });
+
+  it("renders untrusted text as literal Markdown in the persistent comment", () => {
+    const body = overrideComment("#5", {
+      attempt: "att-4",
+      person: "@owner",
+      reason: "`ok` ![image](https://example.test/x)\u2028next",
+      blockers: [
+        {
+          key: "#3",
+          title: "**title**",
+          state: "<state>",
+          assignee: "@other",
+          sharedVisibility: true,
+        },
+      ],
+      preflight: "~~internal~~",
+    });
+    const html = Bun.markdown.html(body);
+    expect(html).toContain("<code>@owner</code>");
+    expect(html).toContain(
+      "<code>`ok` ![image](https://example.test/x) next</code>",
+    );
+    for (const field of ["#5", "#3", "**title**", "&lt;state&gt;", "@other"])
+      expect(html).toContain(`<code>${field}</code>`);
+    expect(html).not.toContain("internal");
   });
 
   it("escapes bidi and Unicode separator controls in every display field and rejects zero-width-only reasons", () => {
@@ -285,9 +311,9 @@ describe("idempotent blocker-override comment recording", () => {
       attempt: "attempt-123",
     });
     expect(world.posted).toHaveLength(1);
-    expect(overrideAttemptsIn(world.posted[0] as string)).toEqual([
+    expect(overrideAttemptInBody(world.posted[0] as string)).toBe(
       "attempt-123",
-    ]);
+    );
   });
 
   it("reports indeterminate and refuses to post when existing comments cannot be read", async () => {
@@ -411,7 +437,18 @@ describe("idempotent blocker-override comment recording", () => {
     expect(world.posted).toHaveLength(1);
   });
 
-  it("refuses malformed or repeated override markers in comment bodies instead of blindly posting", async () => {
+  it("treats marker mentions and quoted examples as ordinary comments", () => {
+    const marker = overrideMarkerLine("demo");
+    expect(overrideAttemptInBody("See jig:blocker-override.")).toBeNull();
+    expect(
+      overrideAttemptInBody("<!-- jig:blocker-override-example -->"),
+    ).toBeNull();
+    expect(overrideAttemptInBody(`Example: ${marker}`)).toBeNull();
+    expect(overrideAttemptInBody(`> ${marker}`)).toBeNull();
+    expect(overrideAttemptInBody(`\`\`\`md\n${marker}\n\`\`\``)).toBeNull();
+  });
+
+  it("refuses malformed or repeated override footers", () => {
     expect(() =>
       overrideAttemptInBody("<!-- jig:blocker-override {bad json} -->"),
     ).toThrow(UsageError);
@@ -420,15 +457,6 @@ describe("idempotent blocker-override comment recording", () => {
         `${overrideMarkerLine("a")}\n${overrideMarkerLine("b")}`,
       ),
     ).toThrow(UsageError);
-    const world = commentTracker({});
-    await expect(
-      postCommentChecked(
-        world.tracker,
-        "#5",
-        "## Blocker override\n<!-- jig:blocker-override broken -->",
-      ),
-    ).rejects.toThrow(UsageError);
-    expect(world.posted).toEqual([]);
   });
 });
 
@@ -487,10 +515,15 @@ describe("SKILL.md blocker-override shell quoting and native Linear guidance", (
   });
 
   it("routes any item with open blockers away from the native Linear shortcut", () => {
-    expect(skill).not.toContain("is set or the item has blockers");
-    expect(skill).toContain("is set and the item has no open blockers");
-    expect(skill).toContain(
-      "including an epic, any issue with sub-issues, or an open blocker",
+    const guidance = readFileSync(
+      join(skillPath, "../references/claim-and-delegation.md"),
+      "utf8",
     );
+    expect(skill).toContain("[native Linear checks]");
+    expect(guidance).toContain("Follow each");
+    expect(guidance).toContain(
+      "`blocked_by` relation and verify its issue is completed, canceled or duplicate.",
+    );
+    expect(guidance).toContain("stop the native claim");
   });
 });

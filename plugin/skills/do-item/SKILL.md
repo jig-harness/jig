@@ -286,8 +286,9 @@ pre-flight.
    ([references/claim-and-delegation.md § Blocker override](references/claim-and-delegation.md#blocker-override)).
    On native Linear, use `mcp__linear__save_issue` only where none of
    `do_item.preflight_command`, `do_item.claim_from` and `do_item.claim_marker`
-   is set and the item has no open blockers; read the issue and stop on the
-   same refusals, including an epic, any issue with sub-issues, or an open blocker.
+   is set and the
+   [native Linear checks](references/claim-and-delegation.md#blocker-override)
+   verify every blocker is finished. Apply the same issue and sub-issue refusals.
    Immediately re-read it and stand down if it disappeared, changed state, or
    was assigned to someone else.
 

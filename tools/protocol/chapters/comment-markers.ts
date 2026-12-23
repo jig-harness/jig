@@ -144,7 +144,8 @@ export const NON_JSON_MARKERS: Readonly<Record<string, string>> = {
   "deferred-batch": "A batch key on a marker line.",
   "tracker-related": "Relation keys on marker lines.",
   "tracker-blocked": "A prose state-transition marker.",
-  "tracker-blocker-override": "An attempt id on a marker line.",
+  "tracker-blocker-override":
+    "An attempt id in a final standalone marker line.",
   "followup-reference-comment":
     "A marker line naming the merged pull request and its merge commit, with no JSON body.",
   "issue-fields-sweep": "A prose facet-sweep marker.",
@@ -429,7 +430,7 @@ export const COMMENT_MARKERS: Chapter = {
   title: "Hidden comment markers on the forge and the tracker",
   summary:
     "The hidden markers Jig writes and reads in comments and bodies on the forge and the tracker: what record each marks, who writes it, its version and what it means.",
-  version: 6,
+  version: 7,
   status: "stable",
   planItems: [],
   module: "tools/protocol/chapters/comment-markers.ts",
