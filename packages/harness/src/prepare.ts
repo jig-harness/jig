@@ -115,9 +115,12 @@ async function toolProbePrecheck(
         checkpoint,
         inbox: session.inbox,
       }),
-    // Only a probe that ran out of time; one that says "signed out" is final.
+    // Retry an unanswered sign-in probe, but return a known startup failure.
     (came) =>
-      came !== undefined && "code" in came && came.code === "deadline-passed",
+      came !== undefined &&
+      "code" in came &&
+      came.code === "deadline-passed" &&
+      !came.toolUnavailable,
     order,
     session,
   );
