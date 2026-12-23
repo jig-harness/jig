@@ -168,6 +168,8 @@ test("a truncated GitHub blocker set asks for a full read and never clears edges
 
   state.listedRelationships[12] = { blockedBy: connection([], "blockers-2") };
   reads.answer("JigIssue", () => refused("invalid-reply"));
+  expect((await list()).issues).toEqual([]);
+  await reads.clock.advance(3_600_000);
   expect((await list()).issues).toEqual([12]);
   expect(blockers()).toEqual([target(14)]);
 
@@ -177,6 +179,8 @@ test("a truncated GitHub blocker set asks for a full read and never clears edges
   );
   expect((await list()).issues).toEqual([12]);
   expect(blockers()).toEqual([target(15)]);
+  await reads.clock.advance(300_000);
+  expect((await list()).issues).toEqual([]);
 });
 
 test("an unreadable GitHub parent leaves its known value and the other issues visible", async () => {

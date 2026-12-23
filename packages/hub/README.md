@@ -2389,13 +2389,15 @@ the Hub reads only the other.
   use spare background capacity. An allowance of one or two calls is shared.
 - **Issue relationships.** Every five minutes, the GitHub open-issue listing
   reads each page's parents and up to 16 blockers per issue. A changed parent
-  or blocker set, or a truncated blocker set, makes an issue due for a direct
-  read in the existing limit of 100 issue reads per pass. The listing adds no
-  page requests and adds one blocker connection per issue in the GraphQL query.
+  or complete blocker set makes an issue due for a direct read in the existing
+  limit of 100 issue reads per pass. The listing adds one blocker connection per
+  issue to the existing GraphQL request for each page.
   Linear's marked, changed and open-issue pages already include relationships.
   An unmarked Linear issue whose timestamp stays the same is checked when the
   open-issue listing reaches it. A complete Linear page answer is used without
-  a separate request. A truncated answer uses the existing direct-read allowance.
+  a separate request. If the blocker set is truncated, either source can use
+  its existing direct-read allowance to recheck it once an hour. Other changes
+  can still prompt a read sooner.
   Both sources can take several passes to cover a large repository or team.
   Rate limits and failed reads can delay discovery. A partial set never proves
   a blocker was removed. The hosted reader supports GitHub and Linear.
