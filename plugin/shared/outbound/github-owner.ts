@@ -597,6 +597,7 @@ export function githubOwnerResolver(deps: {
       admit,
       signal,
     );
+    if (signal?.aborted) return stopped(env);
     if ("unsent" in answer)
       return withDiscoveryFailure(current, answer.failure);
     const user = "user" in answer ? answer.user : null;

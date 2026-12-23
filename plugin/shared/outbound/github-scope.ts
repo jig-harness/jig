@@ -539,11 +539,12 @@ export async function ghRunScopeForCall(
   const named = ghRunScope(args, env, cwd, null);
   if (named !== null || githubToken(env) !== null) return named;
   const at = resolve(cwd ?? process.cwd());
-  if (env !== process.env) return originRepoFresh(at, env, opts);
   const known = origins.get(at);
   if (known !== undefined && currentMs() - known.at < ORIGIN_TTL_MS)
     return known.repo;
-  const repo = await originRepoFresh(at, env, opts);
+  // Match originRepo's Git environment and cache. The invocation's forge
+  // environment determines the explicit scope above and may be a copy.
+  const repo = await readOriginRepoAsync(at, process.env, opts);
   return repo === null ? null : keep(at, repo);
 }
 

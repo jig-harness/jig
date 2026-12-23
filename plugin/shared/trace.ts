@@ -379,6 +379,7 @@ async function ghRequest<T extends GhRun, O extends GhBounds>(
           refuse,
           controller.signal,
           (r) =>
+            external?.aborted === true ||
             refusedHere.has(r) ||
             (r.held !== undefined && r.held.sent !== true),
         ),
