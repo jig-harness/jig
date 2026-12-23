@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { AssigneeNames, OneOf, OpaqueMap } from "../portable.ts";
 import { capacityEntry } from "./viewer-capacity.ts";
 import { viewerRowParts } from "./viewer-holds.ts";
+import { webhookRefusals } from "./viewer-webhooks.ts";
 
 export const viewerPart1 = {
   viewerMergeTarget: Type.Object(
@@ -581,55 +582,7 @@ export const viewerPart1 = {
           { maxItems: 250 },
         ),
       ),
-      webhookRefusals: Type.Optional(
-        Type.Object(
-          {
-            total: Type.Integer({
-              minimum: 1,
-              maximum: Number.MAX_SAFE_INTEGER,
-            }),
-            groups: Type.Array(
-              Type.Object(
-                {
-                  source: OneOf([
-                    Type.Literal("github"),
-                    Type.Literal("linear"),
-                    Type.Literal("unknown"),
-                  ]),
-                  event: Type.String({
-                    pattern: "^[A-Za-z][A-Za-z0-9_]{0,63}$",
-                  }),
-                  check: OneOf(
-                    [
-                      "http",
-                      "route",
-                      "size",
-                      "signature",
-                      "body",
-                      "shape",
-                      "scope",
-                      "busy",
-                      "deadline",
-                      "sender-left",
-                      "other",
-                    ].map((check) => Type.Literal(check)),
-                  ),
-                  code: Type.String({ pattern: "^[a-z][a-z-]{0,63}$" }),
-                  status: Type.Integer({ minimum: 100, maximum: 599 }),
-                  count: Type.Integer({
-                    minimum: 1,
-                    maximum: Number.MAX_SAFE_INTEGER,
-                  }),
-                  lastAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
-                },
-                { additionalProperties: false },
-              ),
-              { maxItems: 32 },
-            ),
-          },
-          { additionalProperties: false },
-        ),
-      ),
+      webhookRefusals,
       escalatedEffects: Type.Integer({ minimum: 0, maximum: 10000 }),
       accounts: Type.Optional(
         Type.Array(Type.Ref("common.schema.json#/$defs/accountBudget"), {
@@ -742,6 +695,11 @@ export const viewerPart1 = {
             Type.Ref("common.schema.json#/$defs/base64UrlToken"),
           ),
           workIdentities: Type.Optional(Type.Ref("#/$defs/workIdentities")),
+          repositories: Type.Optional(
+            Type.Array(Type.Ref("common.schema.json#/$defs/repoSlug"), {
+              maxItems: 500,
+            }),
+          ),
           githubPickupLabel: Type.Optional(
             Type.String({ minLength: 1, maxLength: 64 }),
           ),

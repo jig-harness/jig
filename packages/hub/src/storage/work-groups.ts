@@ -60,6 +60,7 @@ type Ref = SourceItemRef & {
   readonly assignee_id: string | null;
   readonly people: string;
   readonly author: string | null;
+  readonly mergeable_state: string | null;
 };
 
 function readPeople(value: string): string[] {
@@ -80,6 +81,7 @@ function withId(ref: Omit<Ref, "workId">): Ref[] {
 export interface WorkGroups {
   readonly active: ReadonlyMap<string, SourceItemRef>;
   readonly pulls: ReadonlyMap<string, SourceItemRef>;
+  readonly mergePulls: readonly string[];
   readonly queue: ReadonlyMap<string, SourceItemRef>;
   readonly outside: ReadonlyMap<string, SourceItemRef>;
   readonly representedByPull: ReadonlySet<string>;
@@ -142,7 +144,7 @@ function sourceRefs(
   return db
     .all<Omit<Ref, "workId">>(
       sql`
-      SELECT i.p AS partition,i.item,i.repo,i.assignee,i.assignee_id,i.author,
+      SELECT i.p AS partition,i.item,i.repo,i.assignee,i.assignee_id,i.author,i.mergeable_state,
         ${todoWorkflow} AS todoWorkflow,
         ${outsideWorkflow} AS outsideWorkflow,
         (SELECT coalesce(json_group_array(value_text),'[]') FROM item_facet
@@ -428,7 +430,8 @@ export function* readWorkGroups(
           : !scope.outsideProgress || outside.has(workId)
             ? "outside"
             : undefined;
-  const result = () => ({
+  const result = (mergePulls: readonly string[] = []) => ({
+    mergePulls,
     active,
     pulls,
     queue,
@@ -525,5 +528,12 @@ export function* readWorkGroups(
       scope.outsideProgress ? outside : undefined,
     );
   }
-  return result();
+  return result(
+    pullRefs
+      .filter(
+        ({ repo, mergeable_state }) =>
+          repositories.includes(repo) && mergeable_state !== "dirty",
+      )
+      .map(({ workId }) => workId),
+  );
 }

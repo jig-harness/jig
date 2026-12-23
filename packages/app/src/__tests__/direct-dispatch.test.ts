@@ -263,6 +263,31 @@ test("a Hub refusal (hold, open blocker, no grant, quarantine) shows its reason 
   }
 });
 
+test("dispatch rereads work that the active roster leaves outside", async () => {
+  const { fixture } = await openHosted();
+  const view = fixture.state.view;
+  if (!view) throw new Error("Missing test view");
+  fixture.set({ view: { ...view, activeWork: true, rows: new Map() } });
+  let calls = 0;
+  Object.defineProperty(fixture.viewer, "show", {
+    value: async () => {
+      calls += 1;
+      return { row: fixture.hub.row };
+    },
+  });
+  await expect(
+    fixture.writes.prepareDispatch(hostedRow, signal),
+  ).resolves.toMatchObject({ row: hostedRow });
+  expect(calls).toBe(2);
+  fixture.hub.row = {
+    ...hostedRow,
+    evidenceRevision: hostedRow.evidenceRevision + 1,
+  };
+  await expect(
+    fixture.writes.prepareDispatch(hostedRow, signal),
+  ).rejects.toThrow("The issue changed");
+});
+
 test("if the label write fails after Hub dispatch, Work says so, survives reload, and adds the label without re-dispatching", async () => {
   const { fixture, actions, calls, confirm, reload } = await openHosted();
   fixture.github.onWrite = () => new Response("", { status: 403 });

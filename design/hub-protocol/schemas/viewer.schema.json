@@ -1934,6 +1934,13 @@
             "workIdentities": {
               "$ref": "#/$defs/workIdentities"
             },
+            "repositories": {
+              "type": "array",
+              "items": {
+                "$ref": "common.schema.json#/$defs/repoSlug"
+              },
+              "maxItems": 500
+            },
             "githubPickupLabel": {
               "type": "string",
               "minLength": 1,

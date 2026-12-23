@@ -46,6 +46,7 @@ import {
 } from "./work-groups.ts";
 import { paintWorkTable, tableHead, tableRow } from "./work-table.ts";
 import { tick } from "./work-time.ts";
+import { onDemandReadDue } from "./viewer-rules.ts";
 
 type ListPage = WorkListReply["payload"];
 const queueReadiness = ["ready", "checking", "blocked"] as const;
@@ -116,6 +117,7 @@ export class WorkList {
   #workOrder: string[] = [];
   #restoreWhenSettled = false;
   #state: LiveState;
+  #askedAt = 0;
   #signal: AbortController | undefined;
   #message: string | undefined;
   #selection: string | undefined;
@@ -228,11 +230,24 @@ export class WorkList {
     if (state.phase !== "live") {
       this.#needsRefresh ||= !!this.#signal;
       this.dispose();
-    } else if (this.#needsRefresh) {
+    } else if (this.#needsRefresh || this.#outsideReadDue(state)) {
       this.#request(true);
     }
     this.#render();
   };
+
+  #outsideReadDue(state: LiveState): boolean {
+    const filter = this.#query.filter;
+    return (
+      this.#section === "work" &&
+      !this.#signal &&
+      onDemandReadDue(state, this.#askedAt) &&
+      (this.#scope === "everyone" ||
+        this.#group === "outside" ||
+        hasWorkSearch(filter) ||
+        filter.includeRecentlyDone === true)
+    );
+  }
 
   restoreGroupFromAddress(): void {
     if (!this.#groups) return;
@@ -353,6 +368,7 @@ export class WorkList {
       this.#render();
       return;
     }
+    this.#askedAt = this.#state.now;
     const controller = new AbortController();
     this.#signal = controller;
     this.#message = undefined;

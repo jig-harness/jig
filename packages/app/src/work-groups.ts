@@ -101,7 +101,7 @@ export function makeWorkGroups(
   const note = h(
     "p",
     "work-scope-note",
-    "No accounts are linked. Showing hub work and pull requests.",
+    "No accounts are linked. Showing work Jig started or queued, and pull requests.",
   );
 
   const root = h(

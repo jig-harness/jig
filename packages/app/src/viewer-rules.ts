@@ -43,6 +43,17 @@ export interface LiveState {
   readonly relayBuild?: string | undefined;
 }
 
+/** A compact feed cannot report changes to an item outside its roster.
+ * Refresh a view that requested those items on an ordinary live heartbeat. */
+export function onDemandReadDue(state: LiveState, askedAt: number): boolean {
+  return (
+    state.view?.activeWork === true &&
+    state.phase === "live" &&
+    state.current &&
+    state.now - askedAt >= 15_000
+  );
+}
+
 /** The longest wait between two tries of a feed that failed. A page has one
  * feed, so this is little to ask of a Hub that comes back. */
 const RETRY_MAX_MS = 4_000;
@@ -134,6 +145,33 @@ export const noHealth: CommittedView["health"] = {
   degradedSources: [],
   escalatedEffects: 0,
 };
+
+export function withActiveWork(
+  view: CommittedView,
+  snapshot: {
+    readonly active: boolean;
+    readonly resumable: boolean;
+    readonly current: boolean;
+    readonly cursor: string | undefined;
+  },
+): CommittedView {
+  if (!snapshot.active || !snapshot.resumable) return view;
+  return {
+    ...view,
+    activeWork: true,
+    ...(snapshot.current && snapshot.cursor === undefined
+      ? { currentActiveWork: true }
+      : {}),
+  };
+}
+
+export function snapshotViews(
+  capabilities: readonly string[],
+): ViewerSnapshotRequest["payload"]["views"] {
+  return hasHealth(capabilities)
+    ? ["work", "merge", "inbox", "health"]
+    : ["work", "merge", "inbox"];
+}
 
 export function hasHealth(capabilities: readonly string[]): boolean {
   return capabilities.some(

@@ -186,6 +186,62 @@ test("Work shows recently done list results outside the committed roster", async
   }
 });
 
+test("Everyone and epic pages refresh results beyond the active feed on a heartbeat", async () => {
+  const outside = {
+    ...second,
+    workId: "outside",
+    title: "Work outside the feed",
+  };
+  let rows = [outside];
+  const fixture = setup(() => ({ items: rows }));
+  window.localStorage.setItem("jig-work-scope", "everyone");
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  const epic = new EpicView(fixture.viewer, "epic");
+  try {
+    await until(() => work.root.textContent?.includes(outside.title));
+    await until(() => epic.root.textContent?.includes(outside.title));
+    const title = "Revised work outside the feed";
+    rows = [{ ...outside, title }];
+    const view = fixture.state.view;
+    if (!view) throw new Error("Missing test snapshot");
+    const state = {
+      ...fixture.state,
+      view: { ...view, activeWork: true as const },
+      now: NOW + 20_000,
+    };
+    work.update(state, undefined);
+    epic.updateEpic(state);
+    await until(() => work.root.textContent?.includes(title));
+    await until(() => epic.root.textContent?.includes(title));
+    expect(fixture.starts).toHaveLength(4);
+  } finally {
+    window.localStorage.removeItem("jig-work-scope");
+    work.dispose();
+    epic.dispose();
+  }
+});
+
+test("default Mine keeps listening to its active rows without querying on a heartbeat", async () => {
+  const fixture = setup();
+  const work = new WorkList(fixture.viewer, "work", () => undefined);
+  try {
+    await until(() => work.root.textContent?.includes(first.title));
+    const view = fixture.state.view;
+    if (!view) throw new Error("Missing test snapshot");
+    work.update(
+      {
+        ...fixture.state,
+        view: { ...view, activeWork: true },
+        now: NOW + 20_000,
+      },
+      undefined,
+    );
+    expect(fixture.starts).toHaveLength(1);
+  } finally {
+    work.dispose();
+  }
+});
+
 test("Work and Merge keep active list results outside the committed roster", async () => {
   const target = {
     forgeId: "forge",

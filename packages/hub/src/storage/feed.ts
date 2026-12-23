@@ -11,7 +11,12 @@ import {
   readQuery,
   storedInteger,
 } from "./connection.ts";
+import {
+  dashboardUnfinishedWork,
+  dashboardDeadline,
+} from "./dashboard-attention.ts";
 import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
+import type { managedPullRoster } from "./followup.ts";
 import { measurementPurgeStamp } from "./measurement/erased.ts";
 import { liveMergeWish } from "./merge-pulls.ts";
 import {
@@ -20,8 +25,10 @@ import {
   type StoredMergeWish,
 } from "./merge-wish-rows.ts";
 import { managedPulls } from "./publication.ts";
+import { expiredReviewPermissions } from "./pull-readiness.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recover.ts";
+import { sourceIneligibleDeadlinesAfter } from "./repo-hold-labels.ts";
 import type { SourceItemView } from "./source-model.ts";
 import { controlInForce } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
@@ -129,11 +136,17 @@ function storedHeader(body: string): {
 
 /** Work whose lease, offer or readiness ended in this time, and the targets of
  * the holds that did. */
-function lapsed(db: Queries, fromMs: number, toMs: number) {
+function lapsed(
+  db: Queries,
+  fromMs: number,
+  toMs: number,
+  repositoryIds?: readonly string[],
+) {
   const ended = sql`expires_ms>${fromMs} AND expires_ms<=${toMs}`;
   const work = db.all<{ id: string }>(
     sql`SELECT work_id AS id FROM attempt WHERE p='work' AND terminal IS NULL AND ${ended}
       UNION SELECT work_id FROM offer WHERE p='work' AND status='pending' AND ${ended}
+      UNION SELECT id FROM (${sourceIneligibleDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
       UNION SELECT pull_id FROM merge_wish WHERE p='work'
         AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending')
         AND json_extract(body,'$.wish.endsAtMs')>${fromMs}
@@ -141,7 +154,9 @@ function lapsed(db: Queries, fromMs: number, toMs: number) {
   );
   const unready = db.all<{ partition: string; item: string }>(
     sql`SELECT p AS partition,item FROM source_item
-      WHERE readiness_expires>${fromMs} AND readiness_expires<=${toMs}`,
+      WHERE p>='repo:' AND p<'repo;' AND source_kind='pull'
+        AND readiness_expires>${fromMs} AND readiness_expires<=${toMs}
+      UNION ${expiredReviewPermissions(fromMs, toMs, repositoryIds)}`,
   );
   const targets = db.all<{ id: string }>(
     sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'
@@ -265,7 +280,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     includeRounds: boolean,
   ) {
     const entries = entriesSince(since.serial);
-    const ended = lapsed(db, since.atMs, nowMs);
+    const ended = lapsed(db, since.atMs, nowMs, repositoryIds);
     const targets = new Set([
       ...entries.flatMap((entry) => entry.targets),
       ...ended.targets,
@@ -550,11 +565,38 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           .filter((wish): wish is StoredMergeWish => wish !== undefined),
       ),
 
+    dashboardUnfinishedWork: (
+      repositoryIds: readonly string[],
+      nowMs: number,
+      previousManagedPulls?: ReturnType<typeof managedPullRoster>,
+    ) =>
+      readQuery(() =>
+        dashboardUnfinishedWork(db, repositoryIds, nowMs, previousManagedPulls),
+      ),
+
+    /** Reuse stored decisions only across reads of existing issues. A missing
+     * journal window or any decision forces a read. */
+    dashboardIssueReads: (serial: number) =>
+      readQuery(() => {
+        if (!reaches(serial, serialNow())) return undefined;
+        const entries = entriesSince(serial);
+        if (!entries.every(({ onlyIssueReads }) => onlyIssueReads))
+          return undefined;
+        return {
+          items: entries.flatMap(({ items }) => items),
+          sameWorkGroups: entries.every(({ sameWorkGroups }) => sameWorkGroups),
+        };
+      }),
+
+    dashboardDeadline: (nowMs: number) =>
+      readQuery(() => dashboardDeadline(db, nowMs)),
+
     /** Candidate work IDs within `repositoryIds` that may produce an Inbox
      * item, without scanning idle backlog issues or unrelated repositories. */
     inboxCandidateWorkIds: (
       repositoryIds: readonly string[],
       nowMs: number,
+      followupInbox?: readonly string[],
     ): readonly string[] =>
       readQuery(() => {
         if (repositoryIds.length === 0) return [];
@@ -613,10 +655,12 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             )
             .map(({ work_id }) => work_id),
         );
-        const failedFollowups = inRepos(
-          db
-            .all<{ work_id: string }>(
-              sql`SELECT a.work_id
+        const failedFollowups =
+          followupInbox ??
+          inRepos(
+            db
+              .all<{ work_id: string }>(
+                sql`SELECT a.work_id
                   FROM attempt AS a
                   JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
                   JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
@@ -625,9 +669,9 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
                   GROUP BY a.work_id
                   HAVING SUM(CASE WHEN a.terminal='completed' OR a.terminal IS NULL THEN 1 ELSE 0 END)=0
                      AND SUM(CASE WHEN a.terminal IS NOT NULL AND a.terminal<>'released:tracker-rate-limited' THEN 1 ELSE 0 END)>=3`,
-            )
-            .map(({ work_id }) => work_id),
-        );
+              )
+              .map(({ work_id }) => work_id),
+          );
         const exhausted = inRepos(
           db
             .all<{ work_id: string }>(
@@ -646,9 +690,11 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             .map(({ work_id }) => work_id),
           true,
         );
-        const takenMerged = db
-          .all<{ partition: string; item: string }>(
-            sql`SELECT DISTINCT e.p AS partition, e.entity AS item
+        const takenMerged = followupInbox
+          ? []
+          : db
+              .all<{ partition: string; item: string }>(
+                sql`SELECT DISTINCT e.p AS partition, e.entity AS item
                 FROM event_record AS e
                 JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
                 WHERE e.p>='repo:' AND e.p<'repo;' AND e.family='pull-takeover'
@@ -658,9 +704,9 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
                     WHERE s.p=e.p AND s.family='pull-settlement' AND s.entity=e.entity
                       AND json_extract(s.body,'$.outcome')='merged'
                   )`,
-          )
-          .map(workIdOf)
-          .filter((id): id is string => id !== undefined);
+              )
+              .map(workIdOf)
+              .filter((id): id is string => id !== undefined);
         const completedTaken = takenMerged.length
           ? new Set(
               db
