@@ -9,6 +9,7 @@
 import { describe, expect, it } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { currentMs, isoFromMs } from "../../../plugin/shared/time.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   type DriveEvent,
@@ -132,7 +133,15 @@ console.log("BEATEN BY " + l.newerClaim(snap.claims, own.id, "clone-b", own)?.id
     // The rival claimed and never wrote the ledger: its claim lapsed.
     writeFileSync(
       join(forge.dir, "race-on-claim"),
-      JSON.stringify(forgeComment(50, claim("clone-c", 3, 300), "other-bot")),
+      JSON.stringify(
+        forgeComment(
+          50,
+          claim("clone-c", 3, 300),
+          "other-bot",
+          "MEMBER",
+          isoFromMs(currentMs() - 300 * 60_000),
+        ),
+      ),
     );
     const r = await probe(
       forge,
@@ -183,7 +192,7 @@ const env = JSON.parse(process.env.DRIVE_PR_LEDGER_DRIVER);
 console.log("OWN " + env.claim?.id + " FLOOR " + env.floor);
 console.log("FIRST " + (await t.standDownOnNewerClaim("999")));
 const all = JSON.parse(fs.readFileSync(process.env.LEDGER_FAKE_DIR + "/comments.json", "utf8"));
-all.push({ id: 900, body: ${JSON.stringify(claim("clone-c", 2))}, user: { login: "other" }, author_association: "MEMBER", updated_at: "2026-10-01T12:00:00Z" });
+all.push({ id: 900, body: ${JSON.stringify(claim("clone-c", 2))}, user: { login: "other" }, author_association: "MEMBER", created_at: new Date().toISOString(), updated_at: "2026-10-01T12:00:00Z" });
 fs.writeFileSync(process.env.LEDGER_FAKE_DIR + "/comments.json", JSON.stringify(all));
 console.log("SECOND " + (await t.standDownOnNewerClaim("999")));`,
     );

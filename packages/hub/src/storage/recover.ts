@@ -1,3 +1,5 @@
+import { observedQueries } from "./observed-queries.ts";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -791,9 +793,9 @@ export async function recoverDatabase(
         throw new RecoveryStopped("restore-required");
       admitAlone(databasePath, files.backup);
     }
-    const connected = connect(config);
+    const connected = measureLoopWork(() => connect(config));
     sqlite = connected.sqlite;
-    const { db } = connected;
+    const db = observedQueries(connected.db);
     // Bun SQLite is synchronous. A busy wait could stall an in-process writer
     // awaiting the anchor. Refuse contention before append and let it finish.
     sqlite.run("PRAGMA busy_timeout=0");
@@ -807,7 +809,9 @@ export async function recoverDatabase(
     const local = localPositions(db);
     const replay = await readReplay(options, fence, local, place);
     verifyGeneration(local, current, options.reason);
-    const rows = applyReplay(sqlite, db, replay, fence, place);
+    const rows = measureLoopWork(() =>
+      applyReplay(connected.sqlite, db, replay, fence, place),
+    );
     // This writes to the log, so no rehearsal can do it.
     await repeatLostPurges(db, options.log, fence, replay.markers);
     if (options.reason === "restore") {
@@ -844,7 +848,11 @@ export async function recoverDatabase(
       );
     }
     const capture = rows.capture();
-    required(await options.log.withCurrentFence(fence, () => run.commit()));
+    required(
+      await options.log.withCurrentFence(fence, () =>
+        measureLoopWork(() => run.commit()),
+      ),
+    );
     reader = new Database(databasePath, {
       readonly: true,
       safeIntegers: true,
@@ -855,7 +863,7 @@ export async function recoverDatabase(
       sqlite,
       db,
       reader,
-      read: drizzle(reader),
+      read: observedQueries(drizzle(reader)),
       fence,
       capture,
       writes: rows.writes,

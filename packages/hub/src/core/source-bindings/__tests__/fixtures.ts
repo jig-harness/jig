@@ -8,7 +8,11 @@ import { MemoryGitRefStore } from "../memory-git-ref-store.ts";
 import { type ModeRecord, serializeModeRecord } from "../mode-record.ts";
 import type { RegistryLocation } from "../registry-location.ts";
 import { createSourceBindings, type SourceBindings } from "../service.ts";
-import type { RepositorySubject, TrackerSubject } from "../subjects.ts";
+import {
+  registryPath,
+  type RepositorySubject,
+  type TrackerSubject,
+} from "../subjects.ts";
 
 export const BRANCH = "main";
 export const START_MS = 1_700_000_000_000;
@@ -105,6 +109,26 @@ export async function seededStore(
   return store;
 }
 
+/** An explicit unmanaged record at generation zero, before its first activation. */
+export function unmanagedRecordText(
+  overrides: Partial<ModeRecord> = {},
+): string {
+  return recordText({
+    mode: "unmanaged",
+    pinnedInstanceId: null,
+    authorityGeneration: 0,
+    ...overrides,
+  });
+}
+
+/** A protected in-memory registry whose root commit holds `TRACKER`'s explicit unmanaged record. */
+export async function seededTrackerStore(): Promise<MemoryGitRefStore> {
+  return seededStore({
+    "README.md": "Source bindings.\n",
+    [await registryPath(TRACKER)]: unmanagedRecordText(),
+  });
+}
+
 /** A record's canonical text: managed by `hub-a` at generation 1 unless overridden. */
 export function recordText(overrides: Partial<ModeRecord> = {}): string {
   return serializeModeRecord({
@@ -133,16 +157,18 @@ export function delegate(
   overrides: Partial<GitRefStore> = {},
 ): GitRefStore {
   return {
-    protection: (branch) => store.protection(branch),
-    readRef: (branch) => store.readRef(branch),
-    readCommit: (oid) => store.readCommit(oid),
-    readFile: (oid, path) => store.readFile(oid, path),
-    listFiles: (oid) => store.listFiles(oid),
-    isAncestor: (ancestor, descendant) =>
-      store.isAncestor(ancestor, descendant),
-    writeCommit: (input) => store.writeCommit(input),
-    updateRef: (branch, next, expected) =>
-      store.updateRef(branch, next, expected),
+    protection: (branch, bounds) => store.protection(branch, bounds),
+    readRef: (branch, bounds) => store.readRef(branch, bounds),
+    readCommit: (oid, bounds) => store.readCommit(oid, bounds),
+    readFile: (oid, path, bounds) => store.readFile(oid, path, bounds),
+    listFiles: (oid, bounds) => store.listFiles(oid, bounds),
+    isAncestor: (ancestor, descendant, bounds) =>
+      store.isAncestor(ancestor, descendant, bounds),
+    repositoryTransferred: (subject, bounds) =>
+      store.repositoryTransferred(subject, bounds),
+    writeCommit: (input, bounds) => store.writeCommit(input, bounds),
+    updateRef: (branch, next, expected, bounds) =>
+      store.updateRef(branch, next, expected, bounds),
     ...overrides,
   };
 }
@@ -156,13 +182,13 @@ export function racing(store: GitRefStore, count: number): GitRefStore {
   let waiting = count;
   const { promise: gate, resolve: release } = Promise.withResolvers<void>();
   return delegate(store, {
-    async updateRef(branch, next, expected) {
+    async updateRef(branch, next, expected, bounds) {
       if (waiting > 0) {
         waiting -= 1;
         if (waiting === 0) release();
         await gate;
       }
-      return store.updateRef(branch, next, expected);
+      return store.updateRef(branch, next, expected, bounds);
     },
   });
 }

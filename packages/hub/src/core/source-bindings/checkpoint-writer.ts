@@ -25,14 +25,20 @@ import {
   versionsOf,
 } from "./history.ts";
 import { isCount, type OrgDefault } from "./mode-record.ts";
-import { isPathList, isTextOrNull, type Pass, read } from "./reader.ts";
+import {
+  checkStopped,
+  isPathList,
+  isTextOrNull,
+  type Pass,
+  read,
+} from "./reader.ts";
 import { messageOf, refuse } from "./refusals.ts";
 import {
   ED25519_SIGNATURE_BYTES,
   encodeBase64Url,
   verifyEd25519Signature,
 } from "./signing.ts";
-import { idProblem, ORG_DEFAULT_PATH, CHECKPOINT_PATH } from "./subjects.ts";
+import { CHECKPOINT_PATH, idProblem, ORG_DEFAULT_PATH } from "./subjects.ts";
 import {
   baselineForDeclaration,
   baselineForSubject,
@@ -344,6 +350,7 @@ async function checkpointLanded(
 export async function applyCheckpoint(
   registry: Registry,
   input: CheckpointInput,
+  signal?: AbortSignal,
 ): Promise<VerifiedCheckpoint> {
   checkRegistryConfig(registry);
   if (input.deadlineMs !== undefined && !isCount(input.deadlineMs))
@@ -361,7 +368,7 @@ export async function applyCheckpoint(
 
   let lastFailure: { failed: string; cause?: unknown } | null = null;
   for (let attempt = 1; attempt <= MAX_SWAPS; attempt += 1) {
-    const pass = newPass(registry, input.deadlineMs);
+    const pass = newPass(registry, input.deadlineMs, signal);
     const continuity = registry.continuity.begin();
     const loaded = await loadVerifiedHead(registry, pass);
     const loadedAtCommit = loaded.checkpoint?.checkpoint.atCommit ?? null;
@@ -415,6 +422,7 @@ export async function applyCheckpoint(
       refuse(
         "readback-mismatch: the checkpoint update landed but could not be verified on readback",
       );
+    checkStopped(signal);
   }
 
   if (lastFailure !== null)

@@ -408,15 +408,15 @@ export function classifyCheckIssues(options: {
 }
 
 export const bindingSummary = (
-  binding: VerifiedBinding,
+  binding: VerifiedBinding | null,
   instanceId: string,
 ) => ({
-  mode: binding.mode,
+  mode: binding?.mode ?? ("unrecorded" as const),
   pinnedInstanceId:
-    binding.mode === "managed" ? binding.pinnedInstanceId : null,
-  authorityGeneration: binding.authorityGeneration,
+    binding?.mode === "managed" ? binding.pinnedInstanceId : null,
+  authorityGeneration: binding?.authorityGeneration ?? 0,
   boundToThisHub:
-    binding.mode === "managed" && binding.pinnedInstanceId === instanceId,
+    binding?.mode === "managed" && binding.pinnedInstanceId === instanceId,
 });
 
 export function formatStates(setup: VerifiedLinearSetup) {
@@ -451,15 +451,19 @@ export function printBindPlan(result: {
   readonly dryRun: boolean;
   readonly action: "activate" | "unchanged";
   readonly setup: VerifiedLinearSetup;
-  readonly before: VerifiedBinding;
+  readonly before: VerifiedBinding | null;
   readonly repoBinding: VerifiedBinding;
   readonly instanceId: string;
 }) {
   const { dryRun, action, setup, before, repoBinding, instanceId } = result;
+  const { mode, authorityGeneration: generation } = bindingSummary(
+    before,
+    instanceId,
+  );
   const repo = `${setup.repository.owner}/${setup.repository.name}`;
   const header =
     action === "unchanged"
-      ? `Linear team ${setup.team.key} (${setup.team.id}) is already bound to ${instanceId} at generation ${before.authorityGeneration} (no change).`
+      ? `Linear team ${setup.team.key} (${setup.team.id}) is already bound to ${instanceId} at generation ${generation} (no change).`
       : dryRun
         ? `[dry-run] Would bind Linear team ${setup.team.key} (${setup.team.id}) -> ${repo}`
         : `Plan: bind Linear team ${setup.team.key} (${setup.team.id}) -> ${repo} to ${instanceId}`;
@@ -491,10 +495,10 @@ export function printBindPlan(result: {
       "  publisher:    not checked (pass --publisher <publisher.json> to verify claim/settle states and repository)",
     );
   console.log(
-    `  binding:      ${before.mode}@${before.authorityGeneration} -> ${
+    `  binding:      ${mode}@${generation} -> ${
       action === "activate"
-        ? `managed(${instanceId})@${before.authorityGeneration + 1}`
-        : `managed(${instanceId})@${before.authorityGeneration}`
+        ? `managed(${instanceId})@${generation + 1}`
+        : `managed(${instanceId})@${generation}`
     }`,
   );
 }
@@ -503,7 +507,7 @@ export function emitJsonPlan(
   action: "activate" | "remove",
   instanceId: string,
   team: LinearTeamInfo,
-  before: VerifiedBinding,
+  before: VerifiedBinding | null,
   repository?: string,
 ) {
   console.error(
@@ -514,7 +518,7 @@ export function emitJsonPlan(
       team,
       ...(repository === undefined ? {} : { repository }),
       before: bindingSummary(before, instanceId),
-      plannedGeneration: before.authorityGeneration + 1,
+      plannedGeneration: (before?.authorityGeneration ?? 0) + 1,
     }),
   );
 }

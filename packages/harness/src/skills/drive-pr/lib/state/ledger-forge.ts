@@ -30,6 +30,7 @@ import {
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 import { localWriter } from "../../../../../../../plugin/shared/records/writer.ts";
+import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 import { ghObservedSlurp } from "../gh-conditional.ts";
 import {
   CLAIM_MARKER,
@@ -100,6 +101,7 @@ function forgeComment(c: unknown): ForgeComment | null {
       c.authorRepositoryWriter === null
         ? null
         : c.authorRepositoryWriter === true,
+    createdAt: typeof c.created_at === "string" ? c.created_at : "",
     updatedAt: typeof c.updated_at === "string" ? c.updated_at : "",
     body: typeof c.body === "string" ? c.body : "",
   };
@@ -261,6 +263,10 @@ export async function readCompleteLedgerSnapshot(
 export const AUTHOR_PERMISSION_UNREAD =
   "a ledger author permission could not be read";
 
+/** How a snapshot read begins its reason when a claim's forge creation time could not be read. */
+export const CLAIM_TIME_UNREAD =
+  "a takeover claim's comment creation time could not be read";
+
 function snapshotFromComments(
   comments: ForgeComment[] | string,
   selfLogin: string | null,
@@ -270,20 +276,31 @@ function snapshotFromComments(
   const snapshot = snapshotFrom(comments, selfLogin);
   if (snapshot.unreadable.length > 0)
     return `${AUTHOR_PERMISSION_UNREAD} (comment ids ${snapshot.unreadable.map((comment) => comment.id).join(", ")})`;
+  if (snapshot.unreadableClaims.length > 0)
+    return `${CLAIM_TIME_UNREAD} (comment ids ${snapshot.unreadableClaims.map((comment) => comment.id).join(", ")})`;
   return snapshot;
 }
 
-/** The id of a comment just posted, or why the post failed. */
-async function postComment(pr: string, body: string): Promise<number | string> {
+/** The id and forge creation time of a comment just posted, or why the post failed. */
+async function postComment(
+  pr: string,
+  body: string,
+): Promise<{ id: number; createdAt: string } | string> {
   const r = await forge(
     ["api", `repos/{owner}/{repo}/issues/${pr}/comments`, "--input", "-"],
     JSON.stringify({ body }),
   );
   if (!r.ok) return r.why;
   const posted = json(r.stdout, "the posted comment");
-  return isRecord(posted) && typeof posted.id === "number"
-    ? posted.id
-    : "the forge answered the post without a comment id";
+  if (!isRecord(posted) || typeof posted.id !== "number")
+    return "the forge answered the post without a comment id";
+  if (
+    typeof posted.created_at !== "string" ||
+    posted.created_at === "" ||
+    !Number.isFinite(parseMs(posted.created_at))
+  )
+    return "the forge answered the post without a usable comment creation time";
+  return { id: posted.id, createdAt: posted.created_at };
 }
 
 async function patchComment(id: number, body: string): Promise<string> {
@@ -477,10 +494,13 @@ async function writeOnce(
   if ("kind" in next) return next;
   const canonical = snapshot.canonical?.comment ?? null;
   if (canonical === null) {
-    const id = await postComment(pr, next.body);
-    return typeof id === "string"
-      ? { kind: "failed", reason: `the ledger comment was not created (${id})` }
-      : written(id, next.ledger);
+    const posted = await postComment(pr, next.body);
+    return typeof posted === "string"
+      ? {
+          kind: "failed",
+          reason: `the ledger comment was not created (${posted})`,
+        }
+      : written(posted.id, next.ledger);
   }
   const reread = await readLedgerSnapshot(pr, selfLogin);
   if (typeof reread === "string" || moved(reread, canonical))
@@ -492,10 +512,10 @@ async function writeOnce(
   return patchAndVerify(pr, selfLogin, reread, canonical, final);
 }
 
-/** Post a takeover claim: its comment id, or why the post failed. */
+/** Post a takeover claim: its comment id and forge creation time, or why the post failed. */
 export function postClaim(
   pr: string,
   claim: TakeoverClaim,
-): Promise<number | string> {
+): Promise<{ id: number; createdAt: string } | string> {
   return postComment(pr, renderClaim(claim));
 }

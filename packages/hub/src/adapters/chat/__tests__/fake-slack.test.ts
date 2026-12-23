@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { FULL_MEMBER } from "../../../core/chat/__tests__/full-member.ts";
 import { createScriptedWorkStore } from "../../../core/chat/__tests__/scripted-work-store.ts";
 import { describe, expect, test } from "bun:test";
+import { openRecoveredChatFixture } from "./recovered-chat-fixture.ts";
 import { createMemoryBreakerStore } from "../../memory-breaker-store.ts";
 import { createMemoryBudget } from "../../memory-budget.ts";
 import { createMemoryActorDirectory } from "../memory-chat-links.ts";
@@ -217,14 +218,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
     });
     socketServerPort = fakeSlack.port ?? 0;
 
-    using db = new Database(":memory:");
-    migrateHub(db);
-    db.run(
-      "INSERT INTO instance_root VALUES (1, 'hub-socket-1', 1, 'manifest', 0)",
-    );
-    db.run(
-      "INSERT INTO partition_head VALUES ('directory', 'directory', 0, NULL, NULL), ('work', 'work', 0, NULL, NULL)",
-    );
+    const fx = await openRecoveredChatFixture("hub-socket-1");
 
     const clock = createScriptedClock({ wallMs: 1_800_000_000_000 });
     const works = new Map<string, ScopedWork>([
@@ -244,7 +238,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
     const { store, entries } = createScriptedWorkStore(works, () =>
       clock.wallMs(),
     );
-    const linkStore = createSqliteChatLinkStore(db);
+    const linkStore = createSqliteChatLinkStore(fx.storage);
     await linkStore.upsertLink(
       {
         workspaceId: "T0123456789",
@@ -281,7 +275,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
       linkStore,
       directory,
       workRequests: createWorkRequests(store),
-      journal: createSqliteInteractionJournal(db),
+      journal: createSqliteInteractionJournal(fx.storage),
     });
 
     const clientResult = await startSlackSocketModeClient({
@@ -386,6 +380,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
     } finally {
       await client.stop();
       await fakeSlack.stop(true);
+      fx.close();
     }
   });
 
@@ -496,16 +491,9 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
     });
     ssrfPort = fakeSlack.port ?? 0;
 
-    const db = new Database(":memory:");
-    migrateHub(db);
-    db.run(
-      "INSERT INTO instance_root VALUES (1, 'hub-ssrf-1', 1, 'manifest', 0)",
-    );
-    db.run(
-      "INSERT INTO partition_head VALUES ('directory', 'directory', 0, NULL, NULL), ('work', 'work', 0, NULL, NULL)",
-    );
+    const fx = await openRecoveredChatFixture("hub-ssrf-1");
     const clock = createScriptedClock({ wallMs: 1_700_000_000_000 });
-    const linkStore = createSqliteChatLinkStore(db);
+    const linkStore = createSqliteChatLinkStore(fx.storage);
     await linkStore.upsertLink(
       {
         workspaceId: "T0123456789",
@@ -558,7 +546,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
         },
       ]),
       workRequests: createWorkRequests(store),
-      journal: createSqliteInteractionJournal(db),
+      journal: createSqliteInteractionJournal(fx.storage),
     });
 
     const wrappedFetch = Object.assign(
@@ -639,6 +627,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
     } finally {
       await clientResult.value.stop();
       await fakeSlack.stop(true);
+      fx.close();
     }
   });
 });

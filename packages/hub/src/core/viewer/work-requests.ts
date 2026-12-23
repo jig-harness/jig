@@ -58,6 +58,18 @@ export interface RequestKey {
   key: string;
 }
 
+/** Durable attribution when a work request enters through a named bridge (ADR-0022). */
+export interface WorkRequestAttribution {
+  readonly via: "chat";
+  readonly bridgeIdentity: string;
+  readonly workspaceId: string;
+  readonly enterpriseId: string | null;
+  readonly chatUserId: string;
+  readonly forgeLogin: string;
+  readonly principalId: string;
+  readonly interactionId: string;
+}
+
 export interface AcceptedWorkRequest {
   key: RequestKey;
   payloadDigest: string;
@@ -65,6 +77,7 @@ export interface AcceptedWorkRequest {
   repoId: string;
   receipt: RequestReceipt;
   attempt: number | null;
+  attribution?: WorkRequestAttribution;
 }
 
 /** A request's retry identity and the digest of its canonical arguments. */
@@ -116,6 +129,51 @@ const canonicalWorkArguments = (payload: WorkRequest["payload"]): string =>
       .filter((key) => key !== "idempotencyKey")
       .sort(compareStrings),
   );
+
+function nonEmptyWellFormed(value: unknown): value is string {
+  return (
+    typeof value === "string" && value.trim().length > 0 && value.isWellFormed()
+  );
+}
+
+function validAttribution(
+  attribution: WorkRequestAttribution,
+  principalId: string,
+): boolean {
+  return (
+    attribution.via === "chat" &&
+    attribution.principalId === principalId &&
+    nonEmptyWellFormed(attribution.bridgeIdentity) &&
+    nonEmptyWellFormed(attribution.workspaceId) &&
+    (attribution.enterpriseId === null ||
+      nonEmptyWellFormed(attribution.enterpriseId)) &&
+    nonEmptyWellFormed(attribution.chatUserId) &&
+    nonEmptyWellFormed(attribution.forgeLogin) &&
+    nonEmptyWellFormed(attribution.principalId) &&
+    nonEmptyWellFormed(attribution.interactionId)
+  );
+}
+
+function canonicalWorkDigestInput(
+  payload: WorkRequest["payload"],
+  attribution?: WorkRequestAttribution,
+): string {
+  const base = canonicalWorkArguments(payload);
+  if (attribution === undefined) return base;
+  return JSON.stringify({
+    arguments: base,
+    attribution: {
+      bridgeIdentity: attribution.bridgeIdentity,
+      chatUserId: attribution.chatUserId,
+      enterpriseId: attribution.enterpriseId,
+      forgeLogin: attribution.forgeLogin,
+      interactionId: attribution.interactionId,
+      principalId: attribution.principalId,
+      via: attribution.via,
+      workspaceId: attribution.workspaceId,
+    },
+  });
+}
 
 /** In code points, as the protocol contract counts them. */
 const reasonLimits: Readonly<Record<string, number>> = {
@@ -182,6 +240,7 @@ export function createWorkRequests(store: ViewerWorkStore) {
       access: ViewerAccess,
       request: WorkRequest,
       signal: AbortSignal,
+      options?: { readonly attribution?: WorkRequestAttribution },
     ): Promise<ViewerResult<RequestReceipt>> {
       if (
         !access.capabilities.includes("work.operate") ||
@@ -202,6 +261,15 @@ export function createWorkRequests(store: ViewerWorkStore) {
           "invalid-request",
           "The request arguments must contain well-formed Unicode.",
         );
+      const attribution = options?.attribution;
+      if (
+        attribution !== undefined &&
+        !validAttribution(attribution, access.principalId)
+      )
+        return refuse(
+          "invalid-request",
+          "The work request attribution is incomplete or does not match the caller.",
+        );
       const tooLong = overlongReason(request.kind, payload.reason);
       if (tooLong !== undefined) return tooLong;
       const key: RequestKey = {
@@ -210,7 +278,9 @@ export function createWorkRequests(store: ViewerWorkStore) {
         operation: request.kind,
         key: payload.idempotencyKey,
       };
-      const payloadDigest = await sha256(canonicalWorkArguments(payload));
+      const payloadDigest = await sha256(
+        canonicalWorkDigestInput(payload, attribution),
+      );
       return store.write(
         access,
         { ...key, payloadDigest },
@@ -259,6 +329,7 @@ export function createWorkRequests(store: ViewerWorkStore) {
             repoId: work.value.repoId,
             receipt,
             attempt: work.value.activeAttempt,
+            ...(attribution === undefined ? {} : { attribution }),
           });
           return recorded.ok ? succeed(receipt) : recorded;
         },

@@ -10,6 +10,7 @@ import {
   type LinearTransport,
   linearTracker,
 } from "../../../../packages/harness/src/shared/tracker/linear.ts";
+import { parseMs } from "../../../../plugin/shared/time.ts";
 
 import { failureExit } from "../../../../packages/harness/src/shared/pickup/failure-exit.ts";
 import { issueResult } from "../../../../packages/harness/src/skills/do-item/get_issue.ts";
@@ -93,6 +94,60 @@ describe("Linear adapter: comment authors", () => {
     ]);
     const { comments } = await t.issueComments("ENG-1");
     expect(comments[0]?.editedAt).toBe("not-a-time");
+  });
+
+  it("rejects a present non-string editedAt in issueComments and commentsContaining", async () => {
+    const { t } = tracker([
+      {
+        id: "c1",
+        body: "<!-- epic-acceptance-verdict: ACCEPT -->",
+        createdAt: "2026-09-02T00:00:00.000Z",
+        editedAt: 12345,
+        user: {
+          id: "u-dana",
+          name: "Dana Lee",
+          guest: false,
+          teams: { nodes: [{ key: "ENG" }] },
+        },
+      },
+    ]);
+    await expect(t.issueComments("ENG-1")).rejects.toThrow(
+      /unreadable comment node/,
+    );
+    const searchTracker = linearTracker({
+      team: "ENG",
+      states: STATES,
+      transport: async () => ({
+        comments: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [
+            {
+              id: "c1",
+              body: "<!-- epic-acceptance-verdict: ACCEPT -->",
+              createdAt: "2026-09-02T00:00:00.000Z",
+              editedAt: { at: "2026-09-02T01:00:00.000Z" },
+              issue: { identifier: "ENG-1" },
+              user: {
+                id: "u-dana",
+                name: "Dana Lee",
+                guest: false,
+                teams: { nodes: [{ key: "ENG" }] },
+              },
+            },
+          ],
+        },
+      }),
+    });
+    await expect(
+      searchTracker.commentsContaining({
+        text: "epic-acceptance-verdict",
+        issueLabel: "epic",
+        createdIn: {
+          sinceMs: parseMs("2026-09-01T00:00:00Z"),
+          untilMs: parseMs("2026-09-10T00:00:00Z"),
+        },
+      }),
+    ).rejects.toThrow(/unreadable node/);
   });
 
   it("names each comment's author, its link and its last edit, in one request", async () => {
