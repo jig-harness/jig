@@ -7,6 +7,7 @@ import { READINESS_ATTEMPT } from "./readiness-attempt.ts";
 import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
 import type { Queries } from "./connection.ts";
 import { kindOf } from "./measurement/model.ts";
+import type { PickupRecord } from "./offers.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import type { RowWrite, StoredCells } from "./row-changes.ts";
 import { workIdOf } from "./work-id.ts";
@@ -54,17 +55,15 @@ const moved = ({ before, after }: RowWrite, columns: readonly string[]) =>
   columns.some((column) => before[column] !== after[column]);
 
 const orderFacts = (eligibility: unknown) => {
-  const value = parseStoredJson(String(eligibility ?? "null")) as {
-    waitingStage?: string;
-    pickupPosition?: number;
-    baseRefusal?: string;
-    dispatchBaseRefusal?: string;
-  } | null;
+  const value = parseStoredJson(
+    String(eligibility ?? "null"),
+  ) as PickupRecord | null;
   return JSON.stringify([
     value?.waitingStage,
     value?.pickupPosition,
     value?.baseRefusal,
     value?.dispatchBaseRefusal,
+    value?.waiting?.reasons.find(({ code }) => code === "lane-paused")?.lane,
   ]);
 };
 
