@@ -39,6 +39,7 @@ function decline(
   { hub, host, scratch }: Offers,
   offerId: string,
   reason: Reason = "policy-refused",
+  toolRetryInMs?: number,
 ) {
   return signedBy(
     host.state.current(),
@@ -53,6 +54,7 @@ function decline(
         offerId,
         workId: WORK_ID,
         reason,
+        toolRetryInMs,
         idempotencyKey: `decline:${offerId}`,
       },
     },
@@ -438,6 +440,50 @@ test("a harness that missed its handshake gets the issue again from the same hos
   );
   offers.scratch.advance(1);
   expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId: id });
+});
+
+test("a tool decline measures the retry delay on the Hub clock", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  const { offerId } = await offers.dispatch(ISSUE);
+  const delayMs = 12_000;
+  expect(
+    await decline(offers, offerId, "tool-mismatch", delayMs),
+  ).toMatchObject({ status: 200 });
+  expect(await status(offers, 2, 1)).toMatchObject({ status: 200 });
+  offers.scratch.advance(delayMs - 1);
+  expect(await decline(offers, offerId, "tool-mismatch", 1)).toMatchObject({
+    status: 200,
+  });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("tool-mismatch"),
+  );
+  offers.scratch.advance(1);
+  expect(await offers.dispatch(ISSUE)).toMatchObject({
+    hostId: offers.host.state.current().hostId,
+  });
+});
+
+test("a timed tool decline gives way to reloaded runner settings", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  expect(
+    await status(offers, 1, 1, [], undefined, { runnerSettingsRevision: 1 }),
+  ).toMatchObject({ status: 200 });
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId, "tool-mismatch", 0)).toMatchObject({
+    status: 200,
+  });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("tool-mismatch"),
+  );
+  expect(
+    await status(offers, 2, 1, [], undefined, { runnerSettingsRevision: 2 }),
+  ).toMatchObject({ status: 200 });
+  expect(await offers.dispatch(ISSUE)).toMatchObject({
+    hostId: offers.host.state.current().hostId,
+  });
 });
 
 test("a lasting decline outlives the passing bound and later samples", async () => {
