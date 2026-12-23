@@ -183,7 +183,14 @@ export function offerBody(
       "invalid-input",
       "a work offer requires exclusive targets and source evidence",
     );
-  if (input.ownerDuty !== undefined && !isOwnerDuty(input.ownerDuty))
+  if (
+    input.ownerDuty !== undefined &&
+    (!isOwnerDuty(input.ownerDuty) ||
+      input.automatic ||
+      input.addedLabel !== undefined ||
+      input.followup !== undefined ||
+      input.round !== undefined)
+  )
     throw new HubStorageError("invalid-input", "invalid owner duty");
   const targets = input.targets
     .map(targetKey)
@@ -379,6 +386,20 @@ export function ownerDutyOfOffer(tx: Queries, offerId: string) {
   const row = first<{ duty: string | null }>(
     tx,
     sql`SELECT payload -> '$.ownerDuty' AS duty FROM offer WHERE p='work' AND offer_id=${offerId}`,
+  );
+  return readOwnerDuty(row?.duty);
+}
+
+export function ownerDutyOfAttempt(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+) {
+  const row = first<{ duty: string | null }>(
+    tx,
+    sql`SELECT o.payload -> '$.ownerDuty' AS duty FROM attempt_recovery AS r
+      JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+      WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}`,
   );
   return readOwnerDuty(row?.duty);
 }

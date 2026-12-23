@@ -62,14 +62,13 @@ import {
   workAdmissionRefusal,
 } from "./replay.ts";
 import { spentEffectReceipt } from "./spent-effect-receipt.ts";
-import { type ExclusiveTarget, targetKey } from "./work.ts";
+import { type ExclusiveTarget, ownerDutyOfAttempt, targetKey } from "./work.ts";
 
 import {
   bindPublisherLease,
   checkEffectDuty,
   type EffectAttempt,
   opensPullRequest,
-  ownerDutyOfAttempt,
   pushedHead,
   readyAttempt,
   threadWrite,
@@ -643,7 +642,7 @@ export function effectOperations(
               tx,
               input,
               target,
-              ownerDutyOfAttempt(tx, input),
+              ownerDutyOfAttempt(tx, workId, attempt),
             );
             return ownership.ok
               ? replayReservation(checked.replay.outcome)
@@ -846,10 +845,11 @@ export function effectOperations(
               effect.status !== "possibly-sent")
           )
             return failure("invalid-input");
-          const duty = ownerDutyOfAttempt(read, {
-            workId: effect.work_id,
-            attempt: storedInteger(effect.attempt_no, "effect attempt", 1),
-          });
+          const duty = ownerDutyOfAttempt(
+            read,
+            effect.work_id,
+            storedInteger(effect.attempt_no, "effect attempt", 1),
+          );
           if (duty) {
             const ownership = checkDutyLease(
               read,

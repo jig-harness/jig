@@ -1,3 +1,4 @@
+import type { WorkGrantedReply } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
@@ -29,6 +30,7 @@ import {
   type ClaimEvidence,
   decideWorkClaim,
   offeredScopeRefusal,
+  ownerDutyOfAttempt,
   ownerDutyOfOffer,
   type WorkClaim,
 } from "./work.ts";
@@ -102,16 +104,12 @@ function replayClaim(tx: Queries, input: KeyedWorkClaim, outcome: unknown) {
   if (!attempt || attempt.terminal !== null) return conflict("attempt-closed");
   if (attempt.host_id !== input.hostId || attempt.boot !== input.boot)
     return grantStale;
-  const ownership = checkDutyLease(
-    tx,
-    input,
-    ownerDutyOfOffer(tx, input.offerId),
-    input,
-  );
-  if (!ownership.ok) return ownership;
   const expiresAtMs = storedInteger(attempt.expires_ms, "stored lease expiry");
-  if (Math.min(value.leaseExpiresAtMs, expiresAtMs) > input.nowMs)
-    return { ...unchanged, value };
+  if (Math.min(value.leaseExpiresAtMs, expiresAtMs) > input.nowMs) {
+    const duty = ownerDutyOfOffer(tx, input.offerId);
+    const ownership = checkDutyLease(tx, input, duty, input);
+    return ownership.ok ? { ...unchanged, value } : ownership;
+  }
   if (expiresAtMs > input.nowMs || attempt.proposal !== null)
     return conflict("lease-expired");
 
@@ -153,11 +151,28 @@ function endOfferForProviderPolicy(
 
 export function claimOperations(
   mutate: RecoveryMutation,
+  read: Queries,
   now: () => number,
   held: HeldSources,
   repositories: readonly ConfiguredRepository[] = [],
 ) {
   return {
+    /** Called under the reply's signing fence, after the claim has committed. */
+    claimOwnerLive(claim: WorkGrantedReply["payload"]) {
+      const duty = ownerDutyOfAttempt(read, claim.workId, claim.attempt);
+      const ownerTarget = "dutyKind" in claim.target;
+      if (!duty) return !ownerTarget;
+      return (
+        ownerTarget &&
+        checkDutyLease(
+          read,
+          { ...claim, boot: claim.incarnation, nowMs: now() },
+          duty,
+          duty,
+        ).ok
+      );
+    },
+
     async claimWork(request: KeyedWorkClaim, providerRefusal?: string) {
       const {
         workId,

@@ -148,8 +148,8 @@ export function ownerLeaseRefusal(tx: Queries, input: OwnerLease) {
   return undefined;
 }
 
-/** Whether the former owner may still act: its lease has not drained, or an
- * attempt of it in this repository, or in one that cannot be read, is open. */
+/** The former owner's drain, open attempts and unsettled admissions all hold
+ * the repository. Releasing an attempt does not recall a signed admission. */
 function formerOwnerHolds(
   tx: Queries,
   repository: string,
@@ -161,16 +161,31 @@ function formerOwnerHolds(
     "owner lease drain start",
   );
   if (nowMs - endedAtMs < OWNER_DRAIN_MS) return true;
-  return !!first(
-    tx,
-    sql`SELECT 1 FROM attempt AS a
-      LEFT JOIN attempt_recovery AS r USING (p,work_id,attempt_no)
-      LEFT JOIN stream_delta AS s ON s.p=r.p AND s.audience='dispatcher'
-        AND s.binding=a.host_id AND json_extract(s.delta,'$.offerId')=r.offer_id
-      WHERE a.p='work' AND a.host_id=${prior.host_id} AND a.boot=${prior.boot}
-        AND a.terminal IS NULL
-        AND COALESCE(json_extract(s.delta,'$.repo'),${repository})=${repository}
-      LIMIT 1`,
+  return (
+    !!first(
+      tx,
+      sql`SELECT 1 FROM attempt AS a
+        LEFT JOIN attempt_recovery AS r USING (p,work_id,attempt_no)
+        LEFT JOIN stream_delta AS s ON s.p=r.p AND s.audience='dispatcher'
+          AND s.binding=a.host_id AND json_extract(s.delta,'$.offerId')=r.offer_id
+        WHERE a.p='work' AND a.host_id=${prior.host_id} AND a.boot=${prior.boot}
+          AND a.terminal IS NULL
+          AND COALESCE(json_extract(s.delta,'$.repo'),${repository})=${repository}
+        LIMIT 1`,
+    ) ||
+    !!first(
+      tx,
+      sql`SELECT 1 FROM effect AS e INDEXED BY expiry_due
+        JOIN attempt AS a USING (p,work_id,attempt_no)
+        JOIN attempt_recovery AS r USING (p,work_id,attempt_no)
+        JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+        WHERE e.p='work' AND e.status IN ('possibly-started','running','possibly-sent','escalated')
+          AND e.consumed_ms IS NOT NULL AND a.host_id=${prior.host_id} AND a.boot=${prior.boot}
+          AND json_extract(o.payload,'$.ownerDuty.repo')=${repository}
+          AND json_extract(o.payload,'$.ownerDuty.ownerLeaseId')=${prior.lease_id}
+          AND json_extract(o.payload,'$.ownerDuty.ownerGeneration')=${prior.generation}
+        LIMIT 1`,
+    )
   );
 }
 

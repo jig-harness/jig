@@ -4,6 +4,7 @@ import {
   journalGenesis,
 } from "../../packages/protocol/src/effect-journal.ts";
 import { OWNER_DRAIN_MS } from "../../packages/hub/src/storage/owner-leases.ts";
+import { offerBody } from "../../packages/hub/src/storage/work.ts";
 import {
   accepted,
   assignment,
@@ -51,7 +52,12 @@ async function dutyOffer(hub: Hub) {
   return { ...claim, leaseId: claimLeaseId };
 }
 
-function acquire(hub: Hub, owner = runner, leaseId = ownerLeaseId) {
+function acquire(
+  hub: Hub,
+  owner = runner,
+  leaseId = ownerLeaseId,
+  expiresAtMs = owner === runner ? expires : workEnds,
+) {
   return hub.grantOwnerLease({
     ...owner,
     authorityGeneration: instance.generation,
@@ -59,7 +65,7 @@ function acquire(hub: Hub, owner = runner, leaseId = ownerLeaseId) {
     idempotencyKey: `grant-${leaseId}`,
     leaseId,
     repository: repo,
-    expiresAtMs: owner === runner ? expires : workEnds,
+    expiresAtMs,
   });
 }
 
@@ -216,6 +222,109 @@ test("claim replay and launch reservation refuse an owner lease at its expiry", 
   expect(
     await hub.reserveEffect(requests(claim, launch).reserve),
   ).toMatchObject(expired);
+});
+
+test("replaying an expired owner duty closes the expired attempt that made no reservation", async () => {
+  using f = recoveryFixture();
+  enroll(f);
+  let now = 220;
+  using hub = await open(f, { now: () => now });
+  const claim = { ...(await dutyOffer(hub)), ...proof, expiresAtMs: expires };
+  expect(await acquire(hub)).toMatchObject(accepted);
+  expect(await hub.claimWork(claim)).toMatchObject(accepted);
+  now = expires;
+  expect(await hub.claimWork(claim)).toMatchObject(expired);
+  expect(f.db.query("SELECT terminal FROM attempt").get()).toEqual({
+    terminal: "released:refused-before-launch",
+  });
+  expect(f.db.query("SELECT 1 FROM exclusive_target").get()).toBeNull();
+});
+
+test("an owner duty cannot be stored with an ordinary offer's options", () => {
+  expect(() =>
+    offerBody({
+      targets: [branch],
+      inputs: [{ partition: "tracker:tracker", target: "item", watermark: 1 }],
+      ownerDuty,
+      automatic: true,
+    }),
+  ).toThrow("invalid owner duty");
+});
+
+test("a successor waits for the previous owner's admitted launch even after the attempt releases", async () => {
+  using f = recoveryFixture();
+  enroll(f);
+  enroll(f, nextHost);
+  let now = 220;
+  using hub = await open(f, { now: () => now });
+  const claim = { ...(await dutyOffer(hub)), ...proof };
+  await addSuccessor(hub);
+  expect(await acquire(hub, runner, ownerLeaseId, workEnds)).toMatchObject(
+    accepted,
+  );
+  expect(await hub.claimWork(claim)).toMatchObject(accepted);
+  const start = requests(claim, launch);
+  expect(
+    await hub.reserveEffect({
+      ...start.reserve,
+      evidenceDeadlineAtMs: workEnds,
+    }),
+  ).toMatchObject(accepted);
+  const admission = await hub.consumeEffect(start.consume);
+  if (!admission.ok) throw new Error(admission.code);
+  expect(
+    await hub.signAdmission(admission.value, () => "signed"),
+  ).toMatchObject({ ok: true });
+  expect(
+    await hub.releaseLease({
+      ...claim,
+      attempt: 1,
+      id: "release-work",
+      idempotencyKey: "release-work",
+      reason: "host-shutdown",
+    }),
+  ).toMatchObject({ ...accepted, value: { exclusivityStillHeld: true } });
+  f.db.run("UPDATE owner_lease SET released_ms=?", [now]);
+  now += OWNER_DRAIN_MS;
+  const successorId = "8".repeat(32);
+  expect(await acquire(hub, nextHost, successorId)).toMatchObject({
+    ok: false,
+    code: "lease-unavailable",
+  });
+  const settled = {
+    ...start.consume,
+    id: "started",
+    idempotencyKey: "started",
+  };
+  expect(
+    await hub.settleEffect(settled, {
+      resolution: "confirmed-applied",
+      appliedProof: {
+        kind: "launch-started",
+        workerRunId: "worker",
+        startedAtMs: 221,
+      },
+    }),
+  ).toMatchObject(accepted);
+  expect(
+    await hub.settleEffect(
+      { ...settled, id: "exited", idempotencyKey: "exited" },
+      {
+        resolution: "confirmed-applied",
+        appliedProof: {
+          kind: "launch-exited",
+          workerRunId: "worker",
+          exitedAtMs: 222,
+          exitCode: 0,
+          zeroLiveProcesses: true,
+        },
+      },
+    ),
+  ).toMatchObject(accepted);
+  expect(await acquire(hub, nextHost, successorId)).toMatchObject({
+    ...accepted,
+    value: { ownerGeneration: 2 },
+  });
 });
 
 test("loss between claim and launch refuses consumption even with a reserved launch", async () => {

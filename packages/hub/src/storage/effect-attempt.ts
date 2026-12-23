@@ -31,19 +31,6 @@ export interface EffectAttempt extends CheckedHost, OwnerProof {
   readonly expectedEvidenceRevision: number;
 }
 
-export function ownerDutyOfAttempt(
-  tx: Queries,
-  { workId, attempt }: Pick<EffectAttempt, "workId" | "attempt">,
-) {
-  const row = first<{ duty: string | null }>(
-    tx,
-    sql`SELECT o.payload -> '$.ownerDuty' AS duty FROM attempt_recovery AS r
-      JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
-      WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}`,
-  );
-  return readOwnerDuty(row?.duty);
-}
-
 /** Every effect inherits the fence of the claim, even when its target carries
  * no repository or workflow. The request cannot select a different duty. */
 export function checkEffectDuty(
