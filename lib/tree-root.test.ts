@@ -367,10 +367,10 @@ test.skipIf(process.platform === "win32")(
   20_000,
 );
 
-test("endWindowsTree falls back to killing the shim and reports failure when taskkill throws or fails", () => {
+test("endWindowsTree falls back to killing the shim and reports failure when taskkill throws or fails", async () => {
   const killed: number[] = [];
   expect(
-    endWindowsTree(
+    await endWindowsTree(
       42,
       () => ({ success: true, exitCode: 0, stderr: "" }),
       (pid) => killed.push(pid),
@@ -378,7 +378,7 @@ test("endWindowsTree falls back to killing the shim and reports failure when tas
   ).toBeUndefined();
   expect(killed).toEqual([]);
 
-  const threw = endWindowsTree(
+  const threw = await endWindowsTree(
     43,
     () => {
       throw new TaskkillStartError("spawn ENOENT");
@@ -389,7 +389,7 @@ test("endWindowsTree falls back to killing the shim and reports failure when tas
   expect(threw).toContain("spawn ENOENT");
   expect(killed).toEqual([43]);
 
-  const failed = endWindowsTree(
+  const failed = await endWindowsTree(
     44,
     () => ({ success: false, exitCode: 128, stderr: "access denied" }),
     (pid) => killed.push(pid),
@@ -397,6 +397,23 @@ test("endWindowsTree falls back to killing the shim and reports failure when tas
   expect(failed).toContain("taskkill exited 128");
   expect(failed).toContain("access denied");
   expect(killed).toEqual([43, 44]);
+});
+
+test("endWindowsTree awaits an asynchronous taskkill without blocking the caller", async () => {
+  const order: string[] = [];
+  const pending = endWindowsTree(
+    45,
+    async () => {
+      await Bun.sleep(20);
+      order.push("taskkill");
+      return { success: true, exitCode: 0, stderr: "" };
+    },
+    (pid) => order.push(`kill ${pid}`),
+  );
+  expect(pending).toBeInstanceOf(Promise);
+  order.push("returned");
+  expect(await pending).toBeUndefined();
+  expect(order).toEqual(["returned", "taskkill"]);
 });
 
 test.skipIf(process.platform === "win32")(

@@ -189,24 +189,28 @@ test("a version that is not major.minor.patch is a finding", () => {
   ]);
 });
 
+/** A `PATH` for a child whose stubs run beside Bun, git and `rm`. */
+function stubPath(bin: string): string {
+  const git = requireUnshimmedGit();
+  const rm = Bun.which("rm") ?? "/bin/rm";
+  return [bin, dirname(process.execPath), dirname(git), dirname(rm)].join(
+    delimiter,
+  );
+}
+
 /**
- * Run the gate in a child whose `PATH` holds a stub `claude` (exiting
- * `stubExit`) or none, beside Bun and git.
+ * Run the gate in a child whose `PATH` holds a stub `claude` script or none,
+ * beside Bun, git and `rm`.
  */
-function runGate(
-  stubExit: number | null,
+function runGateWithScript(
+  script: string | null,
   env: Record<string, string> = {},
   repository = root,
 ): { status: number | null; stdout: string; stderr: string } {
   const bin = mkdtempSync(join(tmpdir(), "jig-check-plugin-"));
   try {
-    if (stubExit !== null)
-      writeFileSync(
-        join(bin, "claude"),
-        `#!/bin/sh\necho "stub validator: $*"\nexit ${stubExit}\n`,
-        { mode: 0o755 },
-      );
-    const git = requireUnshimmedGit();
+    if (script !== null)
+      writeFileSync(join(bin, "claude"), script, { mode: 0o755 });
     const result = spawnSync(
       process.execPath,
       [join(root, "scripts/check-plugin.ts"), repository],
@@ -216,7 +220,7 @@ function runGate(
           GITHUB_ACTIONS: "",
           JIG_REQUIRE_CLAUDE: "",
           ...env,
-          PATH: [bin, dirname(process.execPath), dirname(git)].join(delimiter),
+          PATH: stubPath(bin),
         },
         timeout: 60_000,
       },
@@ -229,6 +233,24 @@ function runGate(
   } finally {
     rmSync(bin, { recursive: true, force: true });
   }
+}
+
+/**
+ * Run the gate in a child whose `PATH` holds a stub `claude` (exiting
+ * `stubExit`) or none.
+ */
+function runGate(
+  stubExit: number | null,
+  env: Record<string, string> = {},
+  repository = root,
+): { status: number | null; stdout: string; stderr: string } {
+  return runGateWithScript(
+    stubExit === null
+      ? null
+      : `#!/bin/sh\necho "stub validator: $*"\nexit ${stubExit}\n`,
+    env,
+    repository,
+  );
 }
 
 test.skipIf(process.platform === "win32")(
@@ -351,7 +373,7 @@ function serialSlot(): <T>(fn: () => Promise<T>) => Promise<T> {
   };
 }
 
-async function runWithVanishingClaude(exitCode: number): Promise<{
+async function runWithClaudeStub(script: string): Promise<{
   code: number;
   stderr: string;
   warnings: string;
@@ -367,17 +389,12 @@ async function runWithVanishingClaude(exitCode: number): Promise<{
   });
   const logSpy = spyOn(console, "log").mockImplementation(() => undefined);
   try {
-    writeFileSync(
-      join(bin, "claude"),
-      `#!/bin/sh\nrm -f "$0"\necho "vanishing validator: $*"\nexit ${exitCode}\n`,
-      { mode: 0o755 },
-    );
-    const git = requireUnshimmedGit();
+    writeFileSync(join(bin, "claude"), script, { mode: 0o755 });
     const env = {
       ...withoutLeakyGitEnv(),
       GITHUB_ACTIONS: "",
       JIG_REQUIRE_CLAUDE: "",
-      PATH: [bin, dirname(process.execPath), dirname(git)].join(delimiter),
+      PATH: stubPath(bin),
     };
     const code = await checkPlugin(root, env, { withSlot: serialSlot() });
     return {
@@ -393,6 +410,16 @@ async function runWithVanishingClaude(exitCode: number): Promise<{
   }
 }
 
+async function runWithVanishingClaude(exitCode: number): Promise<{
+  code: number;
+  stderr: string;
+  warnings: string;
+}> {
+  return runWithClaudeStub(
+    `#!/bin/sh\nrm -f "$0"\necho "vanishing validator: $*"\nexit ${exitCode}\n`,
+  );
+}
+
 test.skipIf(process.platform === "win32")(
   "mixed validator results surface findings and fail closed when claude disappears mid-run",
   async () => {
@@ -402,12 +429,55 @@ test.skipIf(process.platform === "win32")(
       "claude plugin validate --strict fails as installed",
     );
     expect(withFinding.stderr).toContain("vanishing validator:");
+    expect(withFinding.stderr).toContain(
+      "claude could not be started for plugin after running for another target",
+    );
     expect(withFinding.warnings).not.toContain("claude is not on PATH");
 
     const afterPass = await runWithVanishingClaude(0);
     expect(afterPass.code).toBe(2);
-    expect(afterPass.stderr).toContain("claude could not be started for");
+    expect(afterPass.stderr).toContain(
+      "claude could not be started for plugin after running for another target",
+    );
     expect(afterPass.warnings).not.toContain("claude is not on PATH");
+  },
+  60_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "a validator tree the command kills before reporting is not a plugin finding",
+  () => {
+    const result = runGateWithScript("#!/bin/sh\nkill -KILL $PPID\nexit 0\n");
+    expectSpawnExit({ ...result, exitCode: result.status }, 2);
+    expect(result.stderr).not.toContain(
+      "claude plugin validate --strict fails as installed",
+    );
+    expect(result.stderr).toContain("ended without reporting its exit status");
+  },
+  60_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "a validator failure keeps the sibling validator's finding",
+  async () => {
+    const result = await runWithClaudeStub(
+      [
+        "#!/bin/sh",
+        'case "$*" in',
+        '  *"/plugin") kill -KILL $PPID ;;',
+        '  *) echo "stub validator: $*"; exit 1 ;;',
+        "esac",
+        "",
+      ].join("\n"),
+    );
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(
+      "claude plugin validate --strict fails as installed",
+    );
+    expect(result.stderr).toContain(
+      "claude plugin validate --strict could not run:",
+    );
+    expect(result.stderr).toContain("ended without reporting its exit status");
   },
   60_000,
 );

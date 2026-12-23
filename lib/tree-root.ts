@@ -64,6 +64,7 @@ interface OwnedTree {
   child: Bun.Subprocess<"ignore", "pipe" | "inherit", "pipe" | "inherit">;
   endTree: TreeEnder;
   cleanupError?: string | undefined;
+  ending?: Promise<void> | undefined;
 }
 
 /**
@@ -98,22 +99,33 @@ export interface TaskkillResult {
 export type TreeEnder = (
   pid: number,
   signal: NodeJS.Signals,
-) => string | undefined;
+) => string | undefined | Promise<string | undefined>;
 
 /** How long `taskkill` may take to end a tree before the caller moves on. */
 const TASKKILL_TIMEOUT_MS = 10_000;
 
-function runTaskkillSync(pid: number): TaskkillResult {
-  const result = Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], {
-    timeout: TASKKILL_TIMEOUT_MS,
-    stdout: "pipe",
+async function runTaskkillAsync(pid: number): Promise<TaskkillResult> {
+  const child = Bun.spawn(["taskkill", "/PID", String(pid), "/T", "/F"], {
+    stdin: "ignore",
+    stdout: "ignore",
     stderr: "pipe",
   });
-  return {
-    success: result.success,
-    exitCode: result.exitCode,
-    stderr: result.stderr.toString().trim(),
-  };
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    child.kill("SIGKILL");
+  }, TASKKILL_TIMEOUT_MS);
+  try {
+    const exitCode = await child.exited;
+    const stderr = await readBounded(child.stderr, child.exited);
+    return {
+      success: !timedOut && exitCode === 0,
+      exitCode: timedOut ? null : exitCode,
+      stderr: stderr.text.trim(),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function killShimFallback(pid: number): void {
@@ -126,14 +138,16 @@ function killShimFallback(pid: number): void {
  * return the failure reason so callers fail closed even if the shim exits
  * while descendants may still be running.
  */
-export function endWindowsTree(
+export async function endWindowsTree(
   pid: number,
-  runTaskkill: (pid: number) => TaskkillResult = runTaskkillSync,
+  runTaskkill: (
+    pid: number,
+  ) => TaskkillResult | Promise<TaskkillResult> = runTaskkillAsync,
   killPid: (pid: number) => void = killShimFallback,
-): string | undefined {
+): Promise<string | undefined> {
   let failure: string;
   try {
-    const result = runTaskkill(pid);
+    const result = await runTaskkill(pid);
     if (result.success) return undefined;
     const detail = result.stderr ? `: ${result.stderr}` : "";
     failure = `taskkill exited ${result.exitCode ?? "unknown"}${detail}`;
@@ -170,20 +184,26 @@ function endPosixTree(pid: number, signal: NodeJS.Signals): string | undefined {
 function endPlatformTree(
   pid: number,
   signal: NodeJS.Signals,
-): string | undefined {
+): string | undefined | Promise<string | undefined> {
   return POSIX ? endPosixTree(pid, signal) : endWindowsTree(pid);
 }
 
 /** End an owned tree if it is still live and its root has not exited. */
 function endOwned(entry: OwnedTree, signal: NodeJS.Signals): void {
   if (!live.has(entry) || exited(entry.child)) return;
-  let failure: string | undefined;
+  const record = (failure: string | undefined): void => {
+    if (failure !== undefined) entry.cleanupError ??= failure;
+  };
+  const fail = (error: unknown): void => {
+    entry.cleanupError ??= `tree cleanup threw: ${errorMessage(error)}`;
+  };
   try {
-    failure = entry.endTree(entry.child.pid, signal);
+    const failure = entry.endTree(entry.child.pid, signal);
+    if (failure instanceof Promise) entry.ending = failure.then(record, fail);
+    else record(failure);
   } catch (error) {
-    failure = `tree cleanup threw: ${errorMessage(error)}`;
+    fail(error);
   }
-  if (failure !== undefined) entry.cleanupError ??= failure;
 }
 
 let forwarding = false;
@@ -378,11 +398,15 @@ export function spawnRooted<
       endOwned(entry, signal);
     },
     rootExited: async () => {
-      if (exited(child)) return true;
+      if (exited(child) && entry.ending === undefined) return true;
       let stop: (() => void) | undefined;
+      const rootGone = exited(child)
+        ? Promise.resolve(true)
+        : child.exited.then(() => true);
+      const cleaned = entry.ending ?? Promise.resolve();
       try {
         return await Promise.race([
-          child.exited.then(() => true),
+          Promise.all([rootGone, cleaned]).then(([gone]) => gone),
           new Promise<boolean>((settle) => {
             stop = afterGrace(KILL_GRACE_MS, () => settle(false));
           }),

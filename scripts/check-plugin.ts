@@ -277,9 +277,13 @@ async function spawnClaude(
       throw new PluginValidatorError(
         `claude ${args.join(" ")} output was not read to its end`,
       );
+    if (!end.reported)
+      throw new PluginValidatorError(
+        `claude ${args.join(" ")} ended without reporting its exit status`,
+      );
     return {
       missing: false,
-      code: end.reported ? end.code : null,
+      code: end.code,
       output: claudeOutput(stdout, stderr),
     };
   } finally {
@@ -294,7 +298,8 @@ type ValidateOutcome =
 type ValidatorResult =
   | { kind: "skipped" }
   | { kind: "checked"; findings: Finding[] }
-  | { kind: "incomplete"; findings: Finding[]; missingTargets: string[] };
+  | { kind: "incomplete"; findings: Finding[]; missingTargets: string[] }
+  | { kind: "failed"; findings: Finding[]; failures: string[] };
 
 /** Run `claude plugin validate --strict` on `target`; a finding when it fails. */
 async function validate(
@@ -351,30 +356,32 @@ async function validatorFindings(
     validate(join(out, PLUGIN_DIR), PLUGIN_DIR, env, withSlot),
   ]);
   const outcomes: ValidateOutcome[] = [];
-  let failed = false;
-  let failure: unknown;
+  const failures: string[] = [];
   for (const outcome of settled) {
     if (outcome.status === "rejected") {
-      failed = true;
-      failure ??= outcome.reason;
+      failures.push(
+        outcome.reason instanceof Error
+          ? outcome.reason.message
+          : String(outcome.reason),
+      );
       continue;
     }
     outcomes.push(outcome.value);
   }
-  // Let the sibling validator finish (or release its slot) before the caller
-  // removes the artifact, then report the original error.
-  if (failed) throw failure;
   const missingTargets = outcomes
     .filter(
       (outcome): outcome is Extract<ValidateOutcome, { kind: "missing" }> =>
         outcome.kind === "missing",
     )
     .map((outcome) => outcome.target);
-  if (outcomes.length > 0 && missingTargets.length === outcomes.length)
-    return { kind: "skipped" };
   const findings = outcomes
     .map((outcome) => (outcome.kind === "finding" ? outcome.finding : null))
     .filter((found): found is Finding => found !== null);
+  // One validator's failure never discards the sibling validator's finding;
+  // the caller reports the finding and still fails closed.
+  if (failures.length > 0) return { kind: "failed", findings, failures };
+  if (outcomes.length > 0 && missingTargets.length === outcomes.length)
+    return { kind: "skipped" };
   if (missingTargets.length > 0)
     return { kind: "incomplete", findings, missingTargets };
   return { kind: "checked", findings };
@@ -447,12 +454,22 @@ export async function checkPlugin(
         console.error(
           `${RULE}: claude could not be started for ${validated.missingTargets.join(", ")} after running for another target`,
         );
+      if (validated.kind === "failed")
+        console.error(
+          `${RULE}: claude plugin validate --strict could not run: ${validated.failures.join("; ")}`,
+        );
       return 1;
     }
     if (validated.kind === "incomplete")
       return couldNotCheck(
         RULE,
         `claude could not be started for ${validated.missingTargets.join(", ")} after running for another target`,
+        env,
+      );
+    if (validated.kind === "failed")
+      return couldNotCheck(
+        RULE,
+        `claude plugin validate --strict could not run: ${validated.failures.join("; ")}`,
         env,
       );
     console.log(

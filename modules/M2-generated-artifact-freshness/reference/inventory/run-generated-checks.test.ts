@@ -652,3 +652,63 @@ test("a spawn wrapper that throws for one check leaves that check undecided and 
     ["exit 7", "cannot-start", "cannot wrap"],
   ]);
 });
+
+test("an invalid maxConcurrency is refused", async () => {
+  const stale = join(fixtures, "stale");
+  const entries = parseInventory({
+    generated: [
+      {
+        outputs: ["out/report.txt"],
+        source: ["src/*.txt"],
+        command: "true",
+        check: "exit 0",
+      },
+    ],
+  });
+  for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+    await expect(
+      runChecks(entries, stale, { maxConcurrency: bad }),
+    ).rejects.toThrow("maxConcurrency must be a positive finite number");
+});
+
+test("a concurrency limiter rejection leaves that check cannot-start and runs the rest", async () => {
+  const stale = join(fixtures, "stale");
+  const entries = parseInventory({
+    generated: [
+      {
+        outputs: ["out/a.txt"],
+        source: ["src/*.txt"],
+        command: "true",
+        check: "echo first",
+        parallel: true,
+      },
+      {
+        outputs: ["out/b.txt"],
+        source: ["src/*.txt"],
+        command: "true",
+        check: "echo second",
+        parallel: true,
+      },
+      {
+        outputs: ["out/c.txt"],
+        source: ["src/*.txt"],
+        command: "true",
+        check: "echo third",
+      },
+    ],
+  });
+  let calls = 0;
+  const results = await runChecks(entries, stale, {
+    withSlot: async <T>(fn: () => Promise<T>): Promise<T> => {
+      calls += 1;
+      if (calls === 2) throw new Error("limiter refused");
+      return fn();
+    },
+  });
+  expect(results.map((r) => [r.check, r.outcome])).toEqual([
+    ["echo first", "passed"],
+    ["echo second", "cannot-start"],
+    ["echo third", "passed"],
+  ]);
+  expect(results[1]?.reason).toBe("limiter refused");
+});

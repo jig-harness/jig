@@ -61,6 +61,8 @@ export interface ShellResult {
   timedOut: boolean;
   /** The shell could not parse the command, so it never started. */
   cannotParse: boolean;
+  /** Why whole-tree cleanup failed, when it did. */
+  cleanupError?: string | undefined;
 }
 
 const POSIX = process.platform !== "win32";
@@ -161,6 +163,7 @@ export async function runShell(
     timedOut: root.timedOut(),
     cannotParse:
       end.code === CANNOT_PARSE && stderr.text.includes(CANNOT_PARSE_MARK),
+    cleanupError,
   };
 }
 

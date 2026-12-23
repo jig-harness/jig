@@ -402,17 +402,29 @@ async function runCheck(
   try {
     const result = await runShell(check, { cwd, echo });
     const outcome = outcomeOf(result.exitCode, result.stderr, result);
+    const cleanup =
+      result.cleanupError === undefined
+        ? undefined
+        : `process tree cleanup failed: ${result.cleanupError}`;
     const reason = result.timedOut
       ? "timed out"
       : result.cannotParse
         ? "the shell cannot parse it"
-        : result.incomplete
-          ? "its output was cut off before it ended"
-          : undefined;
+        : cleanup !== undefined
+          ? cleanup
+          : result.incomplete
+            ? "its output was cut off before it ended"
+            : undefined;
     return {
       result: { exitCode: result.exitCode, outcome, reason },
       stdout: echo ? "" : result.stdout,
-      stderr: echo ? "" : result.stderr,
+      // The live stream has already shown the command's output, but the
+      // cleanup diagnostic is appended to the shell result after it ends.
+      stderr: echo
+        ? cleanup === undefined
+          ? ""
+          : `${cleanup}\n`
+        : result.stderr,
       stdoutTruncated: !echo && result.stdoutTruncated,
       stderrTruncated: !echo && result.stderrTruncated,
     };
@@ -492,6 +504,11 @@ export async function runChecks(
   cwd: string,
   options: RunChecksOptions = {},
 ): Promise<CheckResult[]> {
+  const limit = options.maxConcurrency ?? 4;
+  if (!Number.isFinite(limit) || limit < 1)
+    throw new InputError(
+      `maxConcurrency must be a positive finite number, not ${limit}`,
+    );
   const byCheck = new Map<string, GeneratedEntry[]>();
   for (const entry of entries)
     byCheck.set(entry.check, [...(byCheck.get(entry.check) ?? []), entry]);
@@ -504,10 +521,9 @@ export async function runChecks(
       index,
     }));
   const total = items.length;
-  const limit = options.maxConcurrency ?? 4;
   const concurrency = Math.max(
     1,
-    Math.min(limit, availableParallelism(), total || 1),
+    Math.min(Math.floor(limit), availableParallelism(), total || 1),
   );
   // The wrapper is applied inside the per-check boundary: one that throws
   // for a check is that check's `cannot-start`, and the others still run.
@@ -520,10 +536,17 @@ export async function runChecks(
     }
     return runCheck(command, cwd, echo);
   };
-  const run = (check: string, echo: boolean): Promise<ExecutedCheck> =>
-    options.withSlot
-      ? options.withSlot(() => attempt(check, echo))
-      : attempt(check, echo);
+  const run = async (check: string, echo: boolean): Promise<ExecutedCheck> => {
+    try {
+      return options.withSlot
+        ? await options.withSlot(() => attempt(check, echo))
+        : await attempt(check, echo);
+    } catch (error) {
+      // A limiter that refuses a slot is this check's cannot-start, so the
+      // completed checks are still reported and the later ones still run.
+      return cannotStart(error);
+    }
+  };
   const results: CheckResult[] = [];
   const heading = (item: CheckItem) =>
     console.log(`[${item.index + 1}/${total}] ${item.check}`);
@@ -570,6 +593,7 @@ export async function runChecks(
     await flush();
     heading(item);
     const executed = await run(item.check, true);
+    flushBufferedOutput(executed);
     console.log(`  ${describe(executed.result)}`);
     record(item, executed);
   }

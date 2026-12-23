@@ -6,7 +6,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
@@ -568,52 +568,55 @@ test("a command stage runs with exactly the environment it names", async () => {
   expectSpawnExit(exit(unnamed?.status), 1, "unnamed");
 });
 
-test("runStages preserves stage order and fail-closed verdicts across concurrent stages", async () => {
-  const { runStages, verdict } = await import("./gates.ts");
-  const dir = mkdtempSync(join(tmpdir(), "jig-gates-runner-"));
-  roots.push(dir);
-  const started = join(dir, "slow-started");
-  const ended = join(dir, "slow-ended");
-  const observed = join(dir, "observed");
-  const outcomes = await runStages(
-    [
-      {
-        name: "slow-pass",
-        command: [
-          "-e",
-          `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(started)}, ""); await Bun.sleep(100); fs.writeFileSync(${JSON.stringify(ended)}, "");`,
-        ],
-      },
-      {
-        // Witness real overlap: this stage only starts once the slow stage
-        // has started, and records whether the slow stage had already ended.
-        name: "overlap-witness",
-        command: [
-          "-e",
-          `const fs = require("node:fs"); const deadline = Date.now() + 2_000; while (!fs.existsSync(${JSON.stringify(started)}) && Date.now() < deadline) await Bun.sleep(5); fs.writeFileSync(${JSON.stringify(observed)}, fs.existsSync(${JSON.stringify(ended)}) ? "after" : "overlap");`,
-        ],
-      },
-      { name: "fast-fail", command: ["-e", "process.exit(1);"] },
-      {
-        name: "throws",
-        check: () => {
-          throw new Error("boom");
+test.skipIf(availableParallelism() < 2)(
+  "runStages preserves stage order and fail-closed verdicts across concurrent stages",
+  async () => {
+    const { runStages, verdict } = await import("./gates.ts");
+    const dir = mkdtempSync(join(tmpdir(), "jig-gates-runner-"));
+    roots.push(dir);
+    const started = join(dir, "slow-started");
+    const ended = join(dir, "slow-ended");
+    const observed = join(dir, "observed");
+    const outcomes = await runStages(
+      [
+        {
+          name: "slow-pass",
+          command: [
+            "-e",
+            `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(started)}, ""); await Bun.sleep(100); fs.writeFileSync(${JSON.stringify(ended)}, "");`,
+          ],
         },
-      },
-      { name: "check-pass", check: () => 0 },
-    ],
-    dir,
-  );
-  expect(readFileSync(observed, "utf8")).toBe("overlap");
-  expect(outcomes).toEqual([
-    { name: "slow-pass", status: 0 },
-    { name: "overlap-witness", status: 0 },
-    { name: "fast-fail", status: 1 },
-    { name: "throws", status: 2 },
-    { name: "check-pass", status: 0 },
-  ]);
-  expect(verdict(outcomes)).toBe(1);
-});
+        {
+          // Witness real overlap: this stage only starts once the slow stage
+          // has started, and records whether the slow stage had already ended.
+          name: "overlap-witness",
+          command: [
+            "-e",
+            `const fs = require("node:fs"); const deadline = Date.now() + 2_000; while (!fs.existsSync(${JSON.stringify(started)}) && Date.now() < deadline) await Bun.sleep(5); fs.writeFileSync(${JSON.stringify(observed)}, fs.existsSync(${JSON.stringify(ended)}) ? "after" : "overlap");`,
+          ],
+        },
+        { name: "fast-fail", command: ["-e", "process.exit(1);"] },
+        {
+          name: "throws",
+          check: () => {
+            throw new Error("boom");
+          },
+        },
+        { name: "check-pass", check: () => 0 },
+      ],
+      dir,
+    );
+    expect(readFileSync(observed, "utf8")).toBe("overlap");
+    expect(outcomes).toEqual([
+      { name: "slow-pass", status: 0 },
+      { name: "overlap-witness", status: 0 },
+      { name: "fast-fail", status: 1 },
+      { name: "throws", status: 2 },
+      { name: "check-pass", status: 0 },
+    ]);
+    expect(verdict(outcomes)).toBe(1);
+  },
+);
 
 test("the protocol generate stage runs alone before the stages that read its output", async () => {
   const { runStages } = await import("./gates.ts");
