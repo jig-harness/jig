@@ -45,7 +45,7 @@ lease of each opted-in repository.
 sudo env HOME=/var/lib/jig-agents "$(bun -p process.execPath)" --no-env-file \
   tools/hub-install/owner-chores.ts enable \
   --installed /opt/jig/<commit> \
-  --host-config /var/lib/jig-agents/.jig/dispatcher/host.json
+  --host-config /var/lib/jig-agents/host.json
 ```
 
 During the 90-day grant renewal, run the same command with `renew` in place of

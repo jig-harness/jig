@@ -45,7 +45,7 @@ Run the command from the trusted checkout as root:
 sudo env HOME=/var/lib/jig-agents "$(bun -p process.execPath)" --no-env-file \
   tools/hub-install/owner-chores.ts enable \
   --installed /opt/jig/<commit> \
-  --host-config /var/lib/jig-agents/.jig/dispatcher/host.json
+  --host-config /var/lib/jig-agents/host.json
 ```
 
 Root is needed because the host's settings, the Hub's administration socket and
