@@ -18,7 +18,8 @@ import {
   storedFacts,
   trimmedFacts,
 } from "./facts.ts";
-import { contentDigest, digestOf, type Fields } from "./model.ts";
+import { trimmedClaimsOf, trimmedRelativesOf } from "./lineage.ts";
+import { contentDigest, digestOf, type Fields, fields } from "./model.ts";
 import { type Change, changeOf, evidenceChanged } from "./publish.ts";
 import { claimsOf, otherReport } from "./samples.ts";
 
@@ -232,6 +233,11 @@ function keepRun(tx: Queries, accepted: AcceptedResult) {
       ...stored.map((row) => changeOf(boundaries, row)),
       ...trimmed.map(({ countedAtMs: atMs, boundary }) => ({ atMs, boundary })),
       ...changesBelow(tx, boundaries, named.runId),
+      ...trimmedRelativesOf(
+        tx,
+        named,
+        fields(named.details.run)?.includesChildren === true,
+      ),
     ],
     receivedAtMs,
   );
@@ -297,10 +303,12 @@ function keepClaims(
       },
       { nowMs: accepted.receivedAtMs },
     );
-    // Another report of this charge may have stood for it until now.
+    // Another report of this charge may have stood for it until now, or
+    // counted it before it was trimmed.
     if (kept === "stored" || kept === "disputed")
       changes.push(
         ...claimsOf(tx, { ...charge }).map((row) => changeOf(boundaries, row)),
+        ...trimmedClaimsOf(tx, { ...charge }),
       );
   }
   if (changes.length === 0) return;

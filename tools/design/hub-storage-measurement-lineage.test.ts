@@ -1,0 +1,232 @@
+// What is left of trimmed evidence keeps the run it was about and the run above
+// it, so that a run, a claim or a charge reported after its relative was
+// trimmed counts nothing twice. A total that cannot be worked out is withdrawn,
+// never stored as zero.
+import { expect, test } from "bun:test";
+import {
+  ALPHA,
+  BETA,
+  claimOf,
+  confirmedOf,
+  DAY,
+  DAY_ONE,
+  DOLLAR,
+  figures,
+  lineOf,
+  MONTH_ONE,
+  type MeasuredHub,
+  runOf,
+  startedHub,
+  usageOf,
+} from "./hub-measurement-fixture.ts";
+import { accepted } from "./hub-storage-fixture.ts";
+import { recoveryFixture } from "./hub-storage-recovery-fixture.ts";
+import { sha } from "./hub-storage-read-fixture.ts";
+
+const BOTH = ["owner/repository", "owner/other"];
+const LINE = { provider: "anthropic", model: "model-a", stage: "implement" };
+const SPEND = { currency: "USD", stage: "implement" };
+const SECOND = DAY_ONE + DAY;
+const withdrawn = (m: MeasuredHub) => ({ kind: "withdrawn", atMs: m.clock.ms });
+
+test("a child reported after its parent was trimmed takes the parent's day back", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(BOTH);
+  await m.report(BETA, {
+    usage: usageOf(lineOf({ inputTokens: 150 })),
+    runEvidence: runOf("parent", { includesChildren: true }),
+  });
+  m.clock.ms += 40 * DAY;
+  await m.settle();
+  expect(figures(m, reader, "input-tokens")).toEqual([
+    { ...LINE, total: 150, count: 1 },
+  ]);
+  await m.report(ALPHA, {
+    completedAtMs: SECOND,
+    usage: usageOf(lineOf()),
+    runEvidence: runOf("child", { parentRunId: "parent" }),
+  });
+  // The parent's 150 held the child's 100: the two days together would say 250.
+  expect(figures(m, reader, "input-tokens")).toEqual([
+    { ...LINE, ...withdrawn(m) },
+  ]);
+  expect(figures(m, reader, "input-tokens", SECOND)).toEqual([
+    { ...LINE, total: 100, count: 1 },
+  ]);
+  expect(figures(m, reader, "input-tokens", MONTH_ONE, "month")).toEqual([
+    { ...LINE, ...withdrawn(m) },
+  ]);
+});
+
+test("a parent reported after its child was trimmed takes the child's day back", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(BOTH);
+  await m.report(ALPHA, {
+    usage: usageOf(lineOf()),
+    runEvidence: runOf("child", { parentRunId: "parent" }),
+  });
+  m.clock.ms += 40 * DAY;
+  await m.settle();
+  await m.report(BETA, {
+    completedAtMs: SECOND,
+    usage: usageOf(lineOf({ inputTokens: 150 })),
+    runEvidence: runOf("parent", { includesChildren: true }),
+  });
+  expect(figures(m, reader, "input-tokens")).toEqual([
+    { ...LINE, ...withdrawn(m) },
+  ]);
+  expect(figures(m, reader, "input-tokens", SECOND)).toEqual([
+    { ...LINE, total: 150, count: 1 },
+  ]);
+});
+
+test("a parent that leaves its children out takes nothing back", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(BOTH);
+  await m.report(ALPHA, {
+    usage: usageOf(lineOf()),
+    runEvidence: runOf("child", { parentRunId: "parent" }),
+  });
+  m.clock.ms += 40 * DAY;
+  await m.settle();
+  await m.report(BETA, {
+    completedAtMs: SECOND,
+    usage: usageOf(lineOf({ inputTokens: 150 })),
+    runEvidence: runOf("parent"),
+  });
+  expect(figures(m, reader, "input-tokens")).toEqual([
+    { ...LINE, total: 100, count: 1 },
+  ]);
+});
+
+test("a claim of a charge whose other claim was trimmed takes that day back", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(BOTH);
+  await m.report(BETA, {
+    runEvidence: runOf("beta-run", { charges: [claimOf("shared")] }),
+  });
+  m.clock.ms += 40 * DAY;
+  await m.settle();
+  expect(figures(m, reader, "reported-spend")).toEqual([
+    { ...SPEND, total: DOLLAR, count: 1 },
+  ]);
+  await m.report(ALPHA, {
+    completedAtMs: SECOND,
+    runEvidence: runOf("alpha-run", {
+      charges: [claimOf("shared", { occurredAtMs: SECOND })],
+    }),
+  });
+  expect(figures(m, reader, "reported-spend")).toEqual([
+    { ...SPEND, ...withdrawn(m) },
+  ]);
+  expect(figures(m, reader, "reported-spend", SECOND)).toEqual([
+    { ...SPEND, total: DOLLAR, count: 1 },
+  ]);
+});
+
+test("a child's claim after its parent's claim was trimmed takes the parent's day back", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(BOTH);
+  await m.report(BETA, {
+    runEvidence: runOf("parent", {
+      includesChildren: true,
+      charges: [claimOf("parent", { amountMicros: 2 * DOLLAR })],
+    }),
+  });
+  m.clock.ms += 40 * DAY;
+  await m.settle();
+  await m.report(ALPHA, {
+    completedAtMs: SECOND,
+    runEvidence: runOf("child", {
+      parentRunId: "parent",
+      charges: [claimOf("child", { occurredAtMs: SECOND })],
+    }),
+  });
+  expect(figures(m, reader, "reported-spend")).toEqual([
+    { ...SPEND, ...withdrawn(m) },
+  ]);
+  expect(figures(m, reader, "reported-spend", SECOND)).toEqual([
+    { ...SPEND, total: DOLLAR, count: 1 },
+  ]);
+});
+
+test("the days of evidence trimmed without its lineage are withdrawn once", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(BOTH);
+  await m.report(BETA, {
+    usage: usageOf(lineOf({ inputTokens: 150 })),
+    runEvidence: runOf("parent", { includesChildren: true }),
+  });
+  m.clock.ms += 40 * DAY;
+  await m.settle();
+  // What a Hub before schema 10 trimmed names no run.
+  f.db.run("UPDATE trimmed_evidence SET lineage=NULL");
+  await m.settle();
+  expect(figures(m, reader, "input-tokens")).toEqual([
+    { ...LINE, ...withdrawn(m) },
+  ]);
+  expect(
+    f.db
+      .query("SELECT count(*) AS n FROM trimmed_evidence WHERE lineage IS NULL")
+      .get(),
+  ).toEqual({ n: 0 });
+  // The withdrawal stays, and nothing is withdrawn again.
+  const at = m.clock.ms;
+  m.clock.ms += DAY;
+  await m.settle();
+  expect(figures(m, reader, "input-tokens")).toEqual([
+    { ...LINE, kind: "withdrawn", atMs: at },
+  ]);
+});
+
+test("charge upkeep moves a bounded number of charges in one decision", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const claims = Array.from({ length: 130 }, (_, n) => claimOf(`charge-${n}`));
+  await m.report(ALPHA, {
+    runEvidence: runOf("alpha-run", { charges: claims }),
+  });
+  for (const claim of claims)
+    expect(await m.hub.confirmCharge(confirmedOf(ALPHA, claim))).toEqual(
+      accepted,
+    );
+  await m.settle();
+  await m.readPull(ALPHA, {
+    state: "merged",
+    landed: {
+      eventId: "landed",
+      revision: 1,
+      occurredAtMs: m.clock.ms,
+      beforeSha: sha("b"),
+      afterSha: sha("e"),
+    },
+  });
+  const moved = () =>
+    (
+      f.db
+        .query("SELECT count(*) AS n FROM charge WHERE merge_ms IS NOT NULL")
+        .get() as { n: number }
+    ).n;
+  let before = moved();
+  for (;;) {
+    const step = await m.hub.maintainMeasurements("work");
+    expect(step.ok).toBe(true);
+    expect(moved() - before).toBeLessThanOrEqual(100);
+    before = moved();
+    if (step.ok && !step.changed && !("more" in step)) break;
+  }
+  expect(moved()).toBe(130);
+});

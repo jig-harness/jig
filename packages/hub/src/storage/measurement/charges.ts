@@ -153,7 +153,7 @@ export function foldCharge(
     return undefined;
   fold(tx, work.target, boundaryKey(bound), charge);
   if (known?.revision === charge.revision) conflict(tx, charge);
-  transferMerged(tx, nowMs, charge.workId);
+  transferMerged(tx, nowMs, charge.workId, TRANSFER_BATCH, charge);
   const after = heldCharge(tx, charge);
   if (canonicalJson(after ?? null) === canonicalJson(before ?? null))
     return undefined;
@@ -264,22 +264,53 @@ function mergedAt(tx: Queries, workId: string): number | undefined {
     : undefined;
 }
 
-/** Move the charges of merged work to the period of its merge. A charge that
- * has moved stays where it is, whatever is reported about the merge later. */
-function transferMerged(tx: Queries, nowMs: number, workId: string) {
+/** Move up to `limit` charges of merged work to the period of its merge, the
+ * one charge named first. A charge that has moved stays where it is, whatever
+ * is reported about the merge later. Says how many moved and whether more of
+ * this work wait. */
+function transferMerged(
+  tx: Queries,
+  nowMs: number,
+  workId: string,
+  limit = TRANSFER_BATCH,
+  named?: ConfirmedCharge,
+): { readonly moved: number; readonly more: boolean } {
   const at = mergedAt(tx, workId);
-  if (at === undefined) return;
-  const moving = readCharges(tx, sql`work_id=${workId} AND merge_ms IS NULL`);
-  if (moving.length === 0) return;
-  tx.run(
-    sql`UPDATE charge SET merge_ms=${at} WHERE p='work' AND work_id=${workId} AND merge_ms IS NULL`,
+  if (at === undefined || limit <= 0) return { moved: 0, more: false };
+  const pending = sql`work_id=${workId} AND merge_ms IS NULL`;
+  const one = named
+    ? readCharges(
+        tx,
+        sql`${pending} AND provider=${named.provider} AND account_id=${named.accountId}
+          AND charge_id=${named.chargeId}`,
+      )
+    : [];
+  const others = readCharges(
+    tx,
+    sql`${pending} ORDER BY rowid LIMIT ${limit + 1}`,
+  )
+    .filter(
+      (charge) => !one.some((each) => chargeKey(each) === chargeKey(charge)),
+    )
+    .slice(0, limit - one.length);
+  const moving = [...one, ...others];
+  if (moving.length === 0) return { moved: 0, more: false };
+  for (const { provider, accountId, chargeId } of moving)
+    tx.run(sql`UPDATE charge SET merge_ms=${at} WHERE p='work' AND provider=${provider}
+      AND account_id=${accountId} AND charge_id=${chargeId} AND merge_ms IS NULL`);
+  const more = !!first(
+    tx,
+    sql`SELECT 1 FROM charge WHERE p='work' AND ${pending} LIMIT 1`,
   );
   const moved = moving.map((charge) => ({ ...charge, mergedAtMs: at }));
   chargesAdded(tx, boundaryReader(tx), "merged", moved, nowMs);
+  return { moved: moving.length, more };
 }
 
-/** Continue past work that has not merged yet. This cursor only orders checks.
- * Charge transfers themselves are durable and idempotent. */
+/** Continue past work that has not merged yet. One decision moves at most
+ * one batch of charges, and work with more of them is taken up again next.
+ * This cursor only orders checks. Charge transfers themselves are durable and
+ * idempotent. */
 export function chargeUpkeep() {
   let after: string | null = null;
   return (tx: Queries, partition: string, nowMs: number) => {
@@ -289,9 +320,23 @@ export function chargeUpkeep() {
     const open = tx.all<{ work_id: string }>(sql`
       SELECT DISTINCT work_id FROM charge WHERE p='work' AND merge_ms IS NULL
         AND ${later} ORDER BY work_id LIMIT ${TRANSFER_BATCH}`);
-    for (const { work_id } of open) transferMerged(tx, nowMs, work_id);
-    const more = open.length === TRANSFER_BATCH;
-    after = more ? (open.at(-1)?.work_id ?? null) : null;
+    let left = TRANSFER_BATCH;
+    let done = after;
+    let more = open.length === TRANSFER_BATCH;
+    for (const { work_id } of open) {
+      const step = transferMerged(tx, nowMs, work_id, left);
+      left -= step.moved;
+      if (step.more) {
+        more = true;
+        break;
+      }
+      done = work_id;
+      if (left === 0) {
+        more = true;
+        break;
+      }
+    }
+    after = more ? done : null;
     return more;
   };
 }
