@@ -655,7 +655,10 @@ export async function guardHostFrame(
   const late = () =>
     correlation.deadlineAtMs !== undefined &&
     context.now() >= correlation.deadlineAtMs;
-  const lapsed = () => claim && context.now() >= claim.payload.leaseExpiresAtMs;
+  const lapsed = () =>
+    claim &&
+    (context.now() >= claim.payload.leaseExpiresAtMs ||
+      !authority.claimOwnerLive(claim.payload));
   let refused: RefusalCode | undefined;
   function render() {
     if (late()) refused = "deadline-passed";

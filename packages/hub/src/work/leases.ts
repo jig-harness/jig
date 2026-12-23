@@ -6,7 +6,7 @@ import {
   isLeaseRenewRequest,
   isWorkClaimRequest,
   isWorkDeclineRequest,
-  type WorkOfferedEvent,
+  type WorkGrantedReply,
 } from "@jig/protocol/contract";
 import type { IdentityContext } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
@@ -15,7 +15,7 @@ import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { Decision } from "../storage/connection.ts";
 import { WORK_LEASE_MS } from "../storage/lease.ts";
 
-export type OfferedTarget = WorkOfferedEvent["payload"]["target"];
+export type OfferedTarget = WorkGrantedReply["payload"]["target"];
 
 export interface LeaseHandlerOptions extends IdentityContext {
   /** What an offer asks for, as the host was told. The offer's writer keeps it. */
@@ -24,7 +24,8 @@ export interface LeaseHandlerOptions extends IdentityContext {
 
 /** The feed negotiates the pickup label. Every host can read the claim reply. */
 function grantTarget(target: OfferedTarget): OfferedTarget {
-  if (target.targetKind !== "followup") return target;
+  if (!("targetKind" in target) || target.targetKind !== "followup")
+    return target;
   const {
     clearStateLabels: _cleanup,
     pickupLabel: _label,
@@ -42,8 +43,10 @@ const REFUSED: Partial<Record<Refused["code"], RefusalCode>> = {
   "exclusive-target-conflict": "exclusivity-held",
   "grant-stale": "grant-stale",
   "grant-unavailable": "grant-stale",
+  "incarnation-fenced": "incarnation-fenced",
   "key-reused": "key-reused",
   "lease-expired": "lease-expired",
+  "lease-lost": "lease-expired",
   "not-found": "not-found",
   "outside-scope": "outside-scope",
   "owner-ineligible": "owner-ineligible",
@@ -111,10 +114,7 @@ export function leaseHandlers(
       const { message } = request;
       if (!isWorkClaimRequest(message))
         throw new RequestRefusal("invalid-request");
-      const { ownerLeaseId, ownerGeneration, ...claim } = message.payload;
-      // Owner duties are claimed under an owner lease, and the Hub offers none yet.
-      if (ownerLeaseId !== undefined || ownerGeneration !== undefined)
-        throw new RequestRefusal("outside-scope");
+      const { payload: claim } = message;
       const host = callingHost(context, request);
       // Asked first, so that a claim nobody could answer grants nothing.
       const target = context.offeredTarget(claim.offerId);
