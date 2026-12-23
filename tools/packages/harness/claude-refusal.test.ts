@@ -179,7 +179,7 @@ describe("claudeAccountRefusal", () => {
     expect(claudeAccountRefusal("not json\n", NOW)).toBeUndefined();
     expect(
       claudeAccountRefusal(
-        `${result({ result: "Not logged in · Please run /login" })}${result({ result: "Done." })}`,
+        `${result({ is_error: true, result: "Not logged in · Please run /login" })}${result({ result: "Done." })}`,
         NOW,
       ),
     ).toBeUndefined();
