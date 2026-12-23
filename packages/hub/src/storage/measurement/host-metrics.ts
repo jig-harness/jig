@@ -229,10 +229,6 @@ export function readHostMetrics(
 
 export type EndedOutcome = "completed" | "failed" | "aborted";
 
-/** Which items the attempts of one outcome that ended on a host in the last
- * 24 hours belong to, with how many attempts each, as the day's counts read
- * them. Only attempts the reader may see are named. Whether any other attempt
- * of the window stays unnamed says `partial`; no count of those is given. */
 /** The repositories that the inputs of a work order's offers belong to now, as
  * `workBoundary` reads them (or qualified by their forge partitions), or
  * unknown. */
@@ -244,6 +240,12 @@ function inputBoundary(stored: string | null): Boundary {
     : [];
 }
 
+/** Which items the attempts of one outcome that ended on a host in the last
+ * 24 hours belong to, with how many attempts each, as the day's counts read
+ * them. Only attempts the reader may see are named. Whether any other attempt
+ * of the window stays unnamed says `partial`; no count of those is given.
+ * While a purge stands in the window the day's figures are withheld, and so
+ * is every item behind them. */
 function endedWorkOf(
   tx: Queries,
   hostId: string,
@@ -251,6 +253,8 @@ function endedWorkOf(
   sight: Sight,
   nowMs: number,
 ) {
+  if (purgedSince(tx, nowMs - DAY_MS))
+    return { attempts: new Map<string, number>(), partial: true };
   // `finished` and both of `maySee`'s input boundaries in one read, a row per
   // work order and recorded boundary. An input without a repository reads as ''.
   const ended = tx.all<{
@@ -289,7 +293,7 @@ function endedWorkOf(
     SELECT e.work_id,e.boundary,e.attempts,e.disputed,f.inputs,f.qualified
     FROM ended AS e LEFT JOIN offered AS f ON f.work_id=e.work_id`,
   );
-  let partial = purgedSince(tx, nowMs - DAY_MS);
+  let partial = false;
   const attempts = new Map<string, number>();
   for (const { work_id: workId, disputed, ...row } of ended) {
     if (disputed > 0n) partial = true;
