@@ -19,6 +19,14 @@ interface Turn {
   endedAt: number;
   rows: number;
   bytes: number;
+  nested?: NestedWork;
+}
+
+interface NestedWork {
+  milliseconds: number;
+  longest: number;
+  rows: number;
+  bytes: number;
 }
 
 interface Pass {
@@ -40,6 +48,48 @@ const scheduleFlush: ScheduleFlush = (flush) => {
   immediate.unref();
   return () => clearImmediate(immediate);
 };
+
+/** Report a combined turn when each named part is below the limit. */
+function overLimit(pass: Pass, limit: number) {
+  const { turn, name } = pass;
+  if (!turn) return undefined;
+  if (turn.milliseconds > limit) return { name, turn };
+  const part = turn.nested;
+  if (
+    !part ||
+    part.longest > limit ||
+    turn.milliseconds + part.milliseconds <= limit
+  )
+    return undefined;
+  return {
+    name: "loop.combined",
+    turn: {
+      ...turn,
+      milliseconds: turn.milliseconds + part.milliseconds,
+      rows: turn.rows + part.rows,
+      bytes: turn.bytes + part.bytes,
+    },
+  };
+}
+
+function addNested(caller: Turn, work: Omit<NestedWork, "longest">) {
+  caller.nested ??= {
+    milliseconds: 0,
+    longest: 0,
+    rows: 0,
+    bytes: 0,
+  };
+  const part = caller.nested;
+  part.milliseconds += work.milliseconds;
+  part.longest = Math.max(part.longest, work.milliseconds);
+  part.rows += work.rows;
+  part.bytes += work.bytes;
+}
+
+const readsOf = (turn: Turn) => ({
+  rows: turn.rows + (turn.nested?.rows ?? 0),
+  bytes: turn.bytes + (turn.nested?.bytes ?? 0),
+});
 
 function monitor(
   emit: (stall: LoopStall) => void,
@@ -67,10 +117,7 @@ function monitor(
     }
   }
 
-  function publish(
-    { name }: Pass,
-    { milliseconds, rows, bytes, endedAt }: Turn,
-  ) {
+  function publish(name: string, { milliseconds, rows, bytes, endedAt }: Turn) {
     const stall = { name, milliseconds: Math.ceil(milliseconds), rows, bytes };
     expire();
     // A longer, newer sample outlives every smaller sample ahead of it.
@@ -85,17 +132,45 @@ function monitor(
 
   function finish() {
     cancelFlush = undefined;
-    const slow: { pass: Pass; turn: Turn }[] = [];
+    const slow: { name: string; turn: Turn }[] = [];
     for (const pass of pending) {
-      const turn = pass.turn;
+      const sample = overLimit(pass, limitMs);
       pass.turn = undefined;
-      if (turn && turn.milliseconds > limitMs) slow.push({ pass, turn });
+      if (sample) slow.push(sample);
     }
     pending.clear();
-    for (const { pass, turn } of slow.sort(
+    for (const { name, turn } of slow.sort(
       (a, b) => a.turn.endedAt - b.turn.endedAt,
     ))
-      publish(pass, turn);
+      publish(name, turn);
+  }
+
+  function time<T>(turn: Turn, work: () => T): T {
+    const started = now();
+    turn.startedAt = started;
+    // A named step can run inside another pass. Suspend the caller's clock
+    // until the step returns, so the two accounts do not include the same work.
+    const caller = measuringTurn;
+    const before = caller && readsOf(turn);
+    if (caller) caller.milliseconds += started - caller.startedAt;
+    measuringTurn = turn;
+    try {
+      return work();
+    } finally {
+      const ended = now();
+      turn.milliseconds += ended - turn.startedAt;
+      turn.endedAt = ended;
+      if (caller && before) {
+        caller.startedAt = ended;
+        const after = readsOf(turn);
+        addNested(caller, {
+          milliseconds: ended - started,
+          rows: after.rows - before.rows,
+          bytes: after.bytes - before.bytes,
+        });
+      }
+      measuringTurn = caller;
+    }
   }
 
   return {
@@ -112,22 +187,10 @@ function monitor(
         pending.add(pass);
         cancelFlush ??= schedule(finish);
       }
-      const turn = pass.turn;
       pass.measuring = true;
-      turn.startedAt = now();
-      // A named step can run inside another pass. Suspend the caller's clock
-      // until the step returns, so the two accounts do not include the same work.
-      const caller = measuringTurn;
-      if (caller) caller.milliseconds += turn.startedAt - caller.startedAt;
-      measuringTurn = turn;
       try {
-        return work();
+        return time(pass.turn, work);
       } finally {
-        const ended = now();
-        turn.milliseconds += ended - turn.startedAt;
-        turn.endedAt = ended;
-        if (caller) caller.startedAt = ended;
-        measuringTurn = caller;
         pass.measuring = false;
       }
     },
