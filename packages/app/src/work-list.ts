@@ -12,6 +12,14 @@ import {
 } from "./facets.ts";
 import { eligibleWorkPage } from "./kept-work.ts";
 import { deviceNow } from "./wall-time.ts";
+import { endedSummary } from "./day-words.ts";
+import {
+  type EndedOn,
+  endedAtAddress,
+  leaveEndedAddress,
+  outcomeOf,
+  sameEnded,
+} from "./ended-filter.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { type MergeStatus, mergeStatus } from "./merge-evidence.ts";
 import { candidate, Suggestions } from "./merge-order.ts";
@@ -97,6 +105,13 @@ function pageSummary(
   return single ? items : `${items} · Page ${page}`;
 }
 
+/** What an empty list of a figure's items says, once the hub answered. */
+const endedEmpty = (page: ListPage | undefined) =>
+  page &&
+  (page.endedAttempts?.partial
+    ? "None of these items is shown to you."
+    : "None: these attempts are no longer in the last 24 hours.");
+
 export class WorkList {
   readonly root: HTMLElement;
   readonly #list: HTMLElement;
@@ -119,6 +134,15 @@ export class WorkList {
   readonly #outside = button("In progress outside Jig");
   readonly #outsideBack = button("Back to Queue");
   #groupSupported: boolean | undefined;
+  /** The items of a figure of Last 24 hours, named by the address. */
+  #ended: EndedOn | undefined;
+  readonly #endedText = h("span", "work-ended-text");
+  readonly #endedChip = h(
+    "div",
+    "work-ended",
+    this.#endedText,
+    button("Show all work"),
+  );
   #groupCounts: ListPage["groupCounts"];
   #page: ListPage | undefined;
   #pageQuery: ListQuery | undefined;
@@ -158,6 +182,11 @@ export class WorkList {
     this.#onPick = onPick;
     this.#onGroup = onGroup;
     if (section === "work") {
+      this.#ended = endedAtAddress();
+      this.#endedText.setAttribute("role", "status");
+      this.#endedChip
+        .querySelector("button")
+        ?.addEventListener("click", () => this.#leaveEnded());
       this.#group = workGroupAtAddress();
       rememberWorkGroup(this.#group, false);
       this.#groups = makeWorkGroups(
@@ -205,6 +234,7 @@ export class WorkList {
       "list-column",
       this.#facets.form,
       this.#groups?.root,
+      section === "work" && this.#endedChip,
       section === "work" && h("div", "work-outside", this.#outsideBack),
       this.#list,
       this.#navigation,
@@ -274,6 +304,7 @@ export class WorkList {
       !this.#signal &&
       onDemandReadDue(state, this.#askedAt) &&
       (this.#scope === "everyone" ||
+        this.#ended !== undefined ||
         this.#group === "outside" ||
         hasWorkSearch(filter) ||
         filter.includeRecentlyDone === true)
@@ -283,9 +314,21 @@ export class WorkList {
   restoreGroupFromAddress(): void {
     if (!this.#groups) return;
     const group = workGroupAtAddress();
+    const ended = endedAtAddress();
     rememberWorkGroup(group, false);
-    if (group === this.#group) return;
+    if (group === this.#group && sameEnded(ended, this.#ended)) return;
+    this.#ended = ended;
     this.#resetGroup(group);
+  }
+
+  #leaveEnded(): void {
+    leaveEndedAddress();
+    this.#ended = undefined;
+    this.#selection = undefined;
+    this.#resetGroup(this.#group);
+    this.#request();
+    this.#onGroup?.();
+    this.#groups?.focus(this.#group);
   }
 
   #pickGroup(group: WorkGroup): void {
@@ -425,9 +468,12 @@ export class WorkList {
       ? this.#query.filter
       : (({ hostIds: _hostIds, ...rest }) => rest)(this.#query.filter);
     const group =
-      this.#groups && this.#groupSupported !== false ? this.#group : undefined;
-    const filter: WorkListFilter =
-      this.#section === "merge" && !baseFilter.mergeReadiness
+      this.#groups && this.#groupSupported !== false && !this.#ended
+        ? this.#group
+        : undefined;
+    const filter: WorkListFilter = this.#ended
+      ? { endedOn: this.#ended }
+      : this.#section === "merge" && !baseFilter.mergeReadiness
         ? {
             ...baseFilter,
             mergeReadiness: [...queueReadiness],
@@ -603,7 +649,9 @@ export class WorkList {
   }
 
   #defaultPage(): boolean {
-    return this.#query === this.#start && this.#pages.index === 1;
+    return (
+      !this.#ended && this.#query === this.#start && this.#pages.index === 1
+    );
   }
 
   #listedRow(result: ViewerRowUpdate, roster: Roster): ListedRow | undefined {
@@ -731,6 +779,8 @@ export class WorkList {
   #emptyMessage(): string {
     if (this.#message) return this.#message;
     if (this.#signal) return "Loading work…";
+    const ended = this.#ended && endedEmpty(this.#page);
+    if (ended) return ended;
     const plain = this.#section === "work" && this.#page && this.#defaultPage();
     if (this.#groupSupported && plain) return emptyGroup[this.#group];
     if (this.#listed || plain) return "No open work in your repositories.";
@@ -816,6 +866,7 @@ export class WorkList {
         selected: this.#selected,
         repoIcons: this.#state.view?.repoIcons,
         outside: this.#group === "outside",
+        ended: this.#ended,
       };
       const table = h(
         "ul",
@@ -862,6 +913,20 @@ export class WorkList {
     this.#outsideBack.hidden = this.#group !== "outside";
   }
 
+  /** Which figure the list shows, its counts once read, and the way back. */
+  #renderEnded(hosts: readonly { hostId: string; displayName: string }[]) {
+    const ended = this.#ended;
+    this.#endedChip.hidden = !ended;
+    if (!ended) return;
+    const machine =
+      hosts.find(({ hostId }) => hostId === ended.hostId)?.displayName ??
+      "a machine";
+    const counted = this.#signal ? undefined : this.#page?.endedAttempts;
+    const text = endedSummary(outcomeOf(ended), machine, counted);
+    if (this.#endedText.textContent !== text)
+      this.#endedText.textContent = text;
+  }
+
   #render(): void {
     this.#restoreOnReturn();
     const state = this.#state;
@@ -872,11 +937,12 @@ export class WorkList {
       state,
     );
     const availableHosts = visibleHosts(state);
-    this.#facets.form.hidden = this.#listed;
+    this.#facets.form.hidden = this.#listed || !!this.#ended;
+    this.#renderEnded(availableHosts);
     this.#groups?.update(
       this.#group,
       this.#offlineWork ? this.#savedPage?.page.groupCounts : this.#groupCounts,
-      this.#listed || this.#groupSupported === false,
+      this.#listed || this.#groupSupported === false || !!this.#ended,
       this.#scope,
       this.#identified,
       (live && this.#groupSupported === true) || !!state.keptWork,
