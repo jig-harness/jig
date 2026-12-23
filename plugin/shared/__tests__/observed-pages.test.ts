@@ -201,10 +201,10 @@ function reader(
     cacheDir: () => (cacheOn ? dir : null),
     repoScope,
   });
-  return (path: string) =>
+  return (path: string, opts?: ObservedOptions) =>
     withLedgerWriter(
       (row) => rows.push(row),
-      () => ghObservedSlurp(path, { env: ENV, ...extra }),
+      () => ghObservedSlurp(path, { env: ENV, ...extra, ...opts }),
     );
 }
 
@@ -646,10 +646,10 @@ describe("guarding reads", () => {
     expect(namedRepository("/repos/o/r/issues/7/comments")).toBe("o/r");
   });
 
-  it("end when the caller's signal fires: the page under way is stopped and no whole read follows", async () => {
+  it("passes the caller's signal to each page and skips fallback after cancellation", async () => {
     github.lists.set(route(COMMENTS), items("c", 5));
     const controller = new AbortController();
-    const stopped: string[] = [];
+    const signals: Array<AbortSignal | undefined> = [];
     const sent: string[][] = [];
     const { ghObservedSlurp } = createObservedPages({
       defaultTimeoutSec: () => 30,
@@ -657,7 +657,7 @@ describe("guarding reads", () => {
       repoScope: async () => "scope",
       ghCall: async (argv, opts) => {
         sent.push(argv);
-        opts?.onSpawn?.({ stop: () => stopped.push(argv.at(-1) ?? "") });
+        signals.push(opts?.signal);
         if (sent.length === 2) {
           controller.abort();
           return { ...unreachable, code: 143 };
@@ -672,7 +672,7 @@ describe("guarding reads", () => {
     });
     expect(read.code).not.toBe(0);
     expect(read.aborted).toBe(true);
-    expect(stopped).toHaveLength(1);
+    expect(signals).toEqual([controller.signal, controller.signal]);
     expect(sent).toHaveLength(2);
     expect(sent.some((argv) => argv.includes("--paginate"))).toBe(false);
   });
@@ -701,70 +701,16 @@ describe("guarding reads", () => {
     expect(calls).toBe(2);
   });
 
-  it("leave no stop behind on the caller's signal once the read ends, however many children it started", async () => {
-    cacheOn = false;
-    github.lists.set(route(COMMENTS), items("c", 5));
+  it("refuses an aborted observation even when the evaluation already has a complete reading", async () => {
+    github.lists.set(route(COMMENTS), items("c", 1));
     const controller = new AbortController();
-    const stopped: string[] = [];
-    const { ghObservedSlurp } = createObservedPages({
-      defaultTimeoutSec: () => 30,
-      cacheDir: () => null,
-      repoScope: async () => "scope",
-      ghCall: async (argv, opts) => {
-        // A whole read the forge client pages: one child per page.
-        for (const page of ["1", "2", "3"])
-          opts?.onSpawn?.({ stop: () => stopped.push(page) });
-        return {
-          ...unreachable,
-          code: 0,
-          stdout: JSON.stringify(github.slurped(COMMENTS)),
-          stderr: "",
-          stderrTail: "",
-          argv,
-        };
-      },
+    const read = reader();
+    await withObservedEvaluation(async () => {
+      expect((await read(COMMENTS)).code).toBe(0);
+      const pending = read(COMMENTS, { signal: controller.signal });
+      controller.abort();
+      expect(await pending).toMatchObject({ code: 130, aborted: true });
     });
-    const read = await ghObservedSlurp(COMMENTS, {
-      env: ENV,
-      guarding: true,
-      signal: controller.signal,
-    });
-    expect(read.code).toBe(0);
-    controller.abort();
-    expect(stopped).toEqual([]);
-  });
-
-  it("releases settled page stops while a paged whole read is still running", async () => {
-    cacheOn = false;
-    const controller = new AbortController();
-    const stopped: string[] = [];
-    const pending = Promise.withResolvers<void>();
-    const { ghObservedSlurp } = createObservedPages({
-      defaultTimeoutSec: () => 30,
-      cacheDir: () => null,
-      repoScope: async () => "scope",
-      ghCall: async (_argv, opts) => {
-        opts?.onSpawn?.({
-          stop: () => stopped.push("settled"),
-          exited: Promise.resolve(),
-        });
-        await Promise.resolve();
-        opts?.onSpawn?.({
-          stop: () => stopped.push("live"),
-          exited: pending.promise,
-        });
-        controller.abort();
-        return { ...unreachable, code: 143 };
-      },
-    });
-    const read = await ghObservedSlurp(COMMENTS, {
-      env: ENV,
-      guarding: true,
-      signal: controller.signal,
-    });
-    pending.resolve();
-    expect(read.aborted).toBe(true);
-    expect(stopped).toEqual(["live"]);
   });
 });
 

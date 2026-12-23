@@ -527,6 +527,26 @@ export function ghRunScope(
   );
 }
 
+/** Resolve the same scope with a cancellable Git probe when the call has bounds. */
+export async function ghRunScopeForCall(
+  args: readonly string[],
+  env: Env,
+  cwd: string | undefined,
+  opts: OriginReadOptions,
+): Promise<string | null> {
+  if (opts.signal === undefined && opts.deadlineAt === undefined)
+    return ghRunScope(args, env, cwd);
+  const named = ghRunScope(args, env, cwd, null);
+  if (named !== null || githubToken(env) !== null) return named;
+  const at = resolve(cwd ?? process.cwd());
+  if (env !== process.env) return originRepoFresh(at, env, opts);
+  const known = origins.get(at);
+  if (known !== undefined && currentMs() - known.at < ORIGIN_TTL_MS)
+    return known.repo;
+  const repo = await originRepoFresh(at, env, opts);
+  return repo === null ? null : keep(at, repo);
+}
+
 /**
  * The key a stored login's owner is kept under for the repository `scope`:
  * the credential's own key when the run has no scope, so a mapping kept
