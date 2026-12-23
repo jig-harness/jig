@@ -8,7 +8,7 @@ import { sleep } from "../../../../../../../plugin/shared/drive/cli.ts";
 import { currentMs } from "../../../../../../../plugin/shared/time.ts";
 import { startDetachedDrive } from "../detached-drive.ts";
 import { outputTail } from "../detached-output.ts";
-import { liveLocalLoop } from "../state/local-loops.ts";
+import { type LiveLocalLoop, liveLocalLoop } from "../state/local-loops.ts";
 
 /** What `drive-local.ts --detach` prints. */
 export interface LocalLaunch {
@@ -33,16 +33,7 @@ export async function launchLocalLoop(launch: {
   const { pr, stateDir } = launch;
   const held = liveLocalLoop(stateDir, pr);
   if (held !== null)
-    return {
-      report: {
-        status: "already-live",
-        reason: "a local loop already holds the pull request",
-        pid: held.lease.pid,
-        log: null,
-        tail: [],
-      },
-      exit: 0,
-    };
+    return confirmExistingLoop(stateDir, pr, held, launch.confirmMs);
   const started = await startDetachedDrive(launch.argv, launch.cwd, pr);
   if (!started.ok)
     return {
@@ -87,6 +78,45 @@ export async function launchLocalLoop(launch: {
       return answer(
         "unconfirmed",
         `started local loop PID ${child.pid}, but it has not been admitted yet`,
+      );
+    await sleep(0.25);
+  }
+}
+
+async function confirmExistingLoop(
+  stateDir: string,
+  pr: string,
+  held: LiveLocalLoop,
+  confirmMs: number,
+): Promise<Answer> {
+  const deadline = currentMs() + confirmMs;
+  const answer = (
+    status: LocalLaunch["status"],
+    reason: string,
+    exit: number,
+  ): Answer => ({
+    report: { status, reason, pid: held.lease.pid, log: null, tail: [] },
+    exit,
+  });
+  for (;;) {
+    const current = liveLocalLoop(stateDir, pr);
+    if (current?.generation !== held.generation)
+      return answer(
+        "failed",
+        "the existing local loop ended before confirmation",
+        1,
+      );
+    if (current.admitted)
+      return answer(
+        "already-live",
+        "a local loop already holds the pull request",
+        0,
+      );
+    if (currentMs() >= deadline)
+      return answer(
+        "unconfirmed",
+        "the existing local loop has not been admitted yet",
+        1,
       );
     await sleep(0.25);
   }

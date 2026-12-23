@@ -5,7 +5,7 @@
  * alive; a row counts only for the lease generation it was written under.
  */
 import { driveDb } from "./db.ts";
-import { type Lease, liveLeasesFor } from "./lease.ts";
+import { type Lease, leaseAlive, leaseRefsFor, readLease } from "./lease.ts";
 import { canonicalPr } from "./store.ts";
 
 /** A level-1 loop that holds its pull request now. */
@@ -14,7 +14,7 @@ export interface LiveLocalLoop {
   /** The driver generation a `stop` names to end this loop alone. */
   generation: number;
   mailbox: string;
-  /** Whether the loop read the pull request's ledger and began its rounds. */
+  /** Whether the loop wrote its ownership to the pull request's ledger. */
   admitted: boolean;
 }
 
@@ -53,11 +53,8 @@ export function admitLocalLoop(
   );
 }
 
-/** The level-1 loop holding `pr`, `null` when none does or it has not published itself yet. */
-export function liveLocalLoop(
-  stateDir: string,
-  pr: string,
-): LiveLocalLoop | null {
+/** Read the matching lease without treating an expired heartbeat as a release. */
+export function localLoop(stateDir: string, pr: string): LiveLocalLoop | null {
   const drive = driveDb(stateDir);
   const row = drive.db
     .query(
@@ -70,9 +67,11 @@ export function liveLocalLoop(
     admitted: number;
   } | null;
   if (row === null) return null;
-  const lease = liveLeasesFor(stateDir, pr).find(
-    (l) => l.generation === row.lease_generation,
-  );
+  const lease = leaseRefsFor(stateDir, pr)
+    .map(readLease)
+    .find(
+      (l): l is Lease => l !== null && l.generation === row.lease_generation,
+    );
   return lease === undefined
     ? null
     : {
@@ -81,4 +80,13 @@ export function liveLocalLoop(
         mailbox: row.mailbox,
         admitted: row.admitted === 1,
       };
+}
+
+/** The level-1 loop with a current lease, for launcher admission. */
+export function liveLocalLoop(
+  stateDir: string,
+  pr: string,
+): LiveLocalLoop | null {
+  const loop = localLoop(stateDir, pr);
+  return loop !== null && leaseAlive(loop.lease) ? loop : null;
 }

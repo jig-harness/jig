@@ -20,7 +20,8 @@ export const DRIVE_PR: Scripts = {
   "defect-escape": async () => (await import("../defect-escape.ts")).main,
   "dependency-install": async () =>
     (await import("../dependency-install.ts")).main,
-  "drive-local": async () => (await import("../drive-local.ts")).main,
+  "drive-local": async () =>
+    (await import("../drive-local.ts")).executeDriveLocal,
   "driver-presence": async () => {
     const { main } = await import("../driver-presence.ts");
     return () => main(process.argv.slice(2));

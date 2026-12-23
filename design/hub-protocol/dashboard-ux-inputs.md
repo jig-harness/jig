@@ -73,7 +73,11 @@ merged delivery without switching between the tracker and the forge.
     `blockerKinds[]` (`human-decision`, `conflict`, `ci-failing`, `stopped`,
     `hold`, `review-needed`, `dependency-blocked`) and `mergeReadiness`
     (`ready`, `checking`, `blocked`) sourced directly from the hub's work
-    partition rather than scraped from pull request labels.
+    partition rather than scraped from pull request labels. A pickup held by
+    a paused weighted priority lane (`core`, `tactical`, `peripheral` or
+    `bug-other`) carries `pausedLane` and says so in `reason`; the Queue
+    shows it as held apart from work that can start. The Hub includes
+    `pausedLane` only when the viewer sends `X-Jig-Paused-Lane: 1`.
 - **One-click dispatch authority boundary:**
   - **At cutover:** One-click dispatch executes the existing direct personal
     tracker write (`OP-VIEW-14`, `ADR-0019` / `ADR-0023`), assigning or

@@ -3,11 +3,10 @@
  * ([ADR-0026](../../../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)):
  * what Jig asks of the program that runs a model as an agent. Claude Code,
  * Codex and OpenCode implement it (`claude-code.ts`, `codex.ts`,
- * `opencode.ts`), and the registry (`index.ts`) lists them; the native
- * Antigravity CLI adapter (`antigravity.ts`) supplies the operations but
- * is not listed until its launch boundary can enforce the opt-in read-only
- * settings and its seat, scope, host and version admission. Code outside
- * this directory holds a harness through the interface and names none by value.
+ * `opencode.ts`), and the registry (`index.ts`) lists them. Antigravity
+ * supplies running-session discovery here and launches through the
+ * standalone harness. Code outside this directory holds a harness
+ * through the interface and names none by value.
  *
  * Each operation is a function from facts the caller holds to a value or an
  * `Outcome`. An operation no caller needs yet answers through
@@ -92,6 +91,23 @@ export interface TranscriptQuery {
 
 /** The environment a launch starts from, as the host gave it. */
 export type HostEnvironment = Record<string, string | undefined>;
+
+/** A session this process runs inside. The harness may expose only its name. */
+export interface RunningSession {
+  harness: HarnessName;
+  session: string | null;
+}
+
+/**
+ * Discovery gives every reader one shared deadline: a reader that throws,
+ * rejects or answers late counts as not detected.
+ */
+export type RunningSessionReader = (
+  env: HostEnvironment,
+) =>
+  | { session: string | null }
+  | null
+  | Promise<{ session: string | null } | null>;
 
 /** How a claimed provider profile registers Jig's installed plugin. */
 export type ProviderPluginMode = "claude-plugin";
@@ -508,6 +524,8 @@ export interface AgentHarness {
     firstAt: number | null,
   ): string[];
   readonly environment: HarnessEnvironment;
+  /** Reads the environment of a running session. Returns null when this harness was not detected. */
+  runningSession?: RunningSessionReader;
   /** The account a pass started in `env` bills against, read from the harness's own login state. */
   accountIdentity(env: Record<string, string | undefined>): AccountIdentity;
   /** The key of the quota adapter that reads this harness's walls (drive-pr's quota registry); `null` when none does. */

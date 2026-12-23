@@ -90,6 +90,7 @@ export function claudeCommand(passArgs: readonly string[]): string[] {
 export function commandAgent(
   nowMs: () => number,
   command: readonly string[] = claudeCommand([]),
+  signal?: AbortSignal,
 ): AgentRunner {
   return async (req) => {
     const p = req.order.payload;
@@ -105,7 +106,11 @@ export function commandAgent(
           : ["--model", p.execution.model]),
         roundPrompt(req),
       ],
-      { cwd: req.workspace, timeoutSec },
+      {
+        cwd: req.workspace,
+        timeoutSec,
+        ...(signal === undefined ? {} : { signal }),
+      },
     );
     const result = jsonResult(r.stdout);
     const text = (

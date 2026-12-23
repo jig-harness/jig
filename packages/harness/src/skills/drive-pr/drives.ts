@@ -635,10 +635,19 @@ async function stop(
   reason: string,
 ): Promise<number> {
   const row = readLock(stateDir, "pr", pr);
-  if (row.state !== "live") {
-    const local = await stopLocalLoop(stateDir, pr, expectStarted, reason);
-    if (local !== null) return local;
-  }
+  const local =
+    row.state === "live"
+      ? null
+      : await stopLocalLoop(stateDir, pr, expectStarted, reason);
+  return local ?? stopDriver(row, expectStarted, reason);
+}
+
+async function stopDriver(
+  row: LockRow,
+  expectStarted: string,
+  reason: string,
+): Promise<number> {
+  const { key: pr, stateDir } = row;
   const retained = await retainedStopMessage(row);
   if (retained !== null) {
     console.log(retained);

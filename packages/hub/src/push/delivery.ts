@@ -17,16 +17,13 @@ import {
   observeLoopPass,
 } from "../adapters/loop-stalls.ts";
 import { visibleHosts } from "../adapters/viewer/recovered-directory.ts";
-import {
-  type BoundRepository,
-  repositoryNameOf,
-  repositoryScope,
-} from "../adapters/viewer/work-rows.ts";
+import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
 import { FEED_DECISIONS } from "../storage/feed-changes.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import type { SharedPullOpenings } from "../storage/publication.ts";
+import type { PushTransitionKeys } from "../storage/push-seed.ts";
 import type { StoredViewer } from "../storage/viewers.ts";
 import { encryptWebPush, validatePushKeys } from "./crypto.ts";
 import {
@@ -42,6 +39,7 @@ import { buildPushPayload, type PushCandidateEvent } from "./events.ts";
 import {
   createPushSeed,
   inspectPushWork,
+  pushWorkScope,
   type PushWorkScope,
   refreshReadyPulls,
 } from "./seed.ts";
@@ -74,6 +72,8 @@ export interface PushDeliveryStorage
       | "changedWorkSince"
       | "openPullIds"
       | "withPushSeedBoundary"
+      | "pushSeedBoundary"
+      | "clearPushSeedBoundary"
       | "keepPushTransitions"
       | "pushTransitionsSince"
       | "workItem"
@@ -516,6 +516,20 @@ function activePushViewer(
   return valid ? viewer : undefined;
 }
 
+/** The transition keys of the events one work item shows at `nowMs`. */
+function pushTransitionKeys(scope: PushWorkScope): PushTransitionKeys {
+  return (reads, workId, nowMs) =>
+    inspectPushWork(reads, scope, workId, 0, nowMs)?.events.map(
+      ({ dedupKey }) => dedupKey,
+    ) ?? [];
+}
+
+export function pushTransitionKeysFor(
+  repositories: readonly BoundRepository[],
+): PushTransitionKeys {
+  return pushTransitionKeys(pushWorkScope(repositories));
+}
+
 /** Starts the non-blocking Web Push delivery loop. Callers never await push
  * sends on the request/decision path. */
 export function startPushDelivery(
@@ -536,20 +550,14 @@ export function startPushDelivery(
   const env: InspectionEnv = {
     storage,
     store,
+    ...pushWorkScope(repositories),
     repoNames: new Map(
       repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
     ),
-    repoNameOf: repositoryNameOf(repositories),
-    allRepositories: repositoryScope(repositories),
     ownerRepos: ownerReposMap(options.sources),
   };
 
-  storage.keepPushTransitions(
-    (reads, workId, nowMs) =>
-      inspectPushWork(reads, env, workId, 0, nowMs)?.events.map(
-        ({ dedupKey }) => dedupKey,
-      ) ?? [],
-  );
+  storage.keepPushTransitions(pushTransitionKeys(env));
   const seedBoundary = createPushSeed(env);
   const stopping = new AbortController();
   const inFlight = new InFlightTracker();
@@ -831,6 +839,14 @@ export function startPushDelivery(
       if (lastSerial === undefined || store.seed.boundary()) {
         await seed();
         return;
+      }
+      const durable = storage.pushSeedBoundary();
+      if (durable) {
+        if (durable.at.serial > lastSerial) {
+          await seed();
+          return;
+        }
+        await storage.clearPushSeedBoundary();
       }
       if (!(await storage.ready()) || stopping.signal.aborted) return;
       const nowMs = clock.wallMs();

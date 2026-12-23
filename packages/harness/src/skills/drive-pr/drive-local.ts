@@ -26,7 +26,8 @@
  *                         admitted or ends, and print JSON: `status` (`armed`,
  *                         `already-live`, `finished`, `unconfirmed` or
  *                         `failed`), `reason`, `pid`, `log` and `tail`. Exits
- *                         with the loop's code when it ended, else 0
+ *                         with the loop's code when it ended. An existing
+ *                         loop that cannot be confirmed returns 1.
  *
  * Exit codes, from the drive's vocabulary (`plugin/protocol/drive-exits.md`):
  *   0  CONVERGED: no conflict, failed or pending check, or unresolved review
@@ -42,13 +43,16 @@
  *   13 DRIVE_HELD_BY_OTHER_WORKTREE: another working tree's live lease holds it
  *   18 MAILBOX_STOPPED: a person's mailbox stop (`drives.ts --stop`) ended it
  *   19 MAILBOX_PAUSE_TIMEOUT: a mailbox pause outlasted --wait-min
+ *   130/143  SIGINT/SIGTERM: cancelled the active round and closed the ledger
  */
 import { join } from "node:path";
+import { registerSignalHandler } from "../../../../../plugin/shared/cleanup.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 import {
   fail,
   positiveIntArg,
   runMain,
+  sleep,
   testPacing,
 } from "../../../../../plugin/shared/drive/cli.ts";
 import { decide } from "./lib/local/decide.ts";
@@ -157,7 +161,7 @@ async function detachLocal(pr: number, argv: string[]): Promise<number> {
   return exit;
 }
 
-export async function main(): Promise<number> {
+export async function executeDriveLocal(): Promise<number> {
   const argv = process.argv.slice(2);
   const args = parseArgs(argv);
   const command = agentCommand(args.passArgs);
@@ -180,6 +184,29 @@ export async function main(): Promise<number> {
     console.log(JSON.stringify(decide(read.view)));
     return 0;
   }
+  return driveInSession(args, forge, command);
+}
+
+async function driveInSession(
+  args: Args,
+  forge: Awaited<ReturnType<typeof ghForge>>,
+  command: string[],
+): Promise<number> {
+  const cancellation = new AbortController();
+  const result = driveLoop(args, forge, command, cancellation.signal);
+  using _signals = registerSignalHandler(async (signal) => {
+    cancellation.abort(signal);
+    await result;
+  });
+  return await result;
+}
+
+async function driveLoop(
+  args: Args,
+  forge: Awaited<ReturnType<typeof ghForge>>,
+  command: string[],
+  signal: AbortSignal,
+): Promise<number> {
   // This process is the drive's session, admitted as a driver's is: its pid
   // spans every round and ends when the drive does.
   process.env.DRIVE_PR_SESSION = String(process.pid);
@@ -194,7 +221,7 @@ export async function main(): Promise<number> {
   });
   const clock = {
     nowMs: currentMs,
-    sleep: (ms: number) => Bun.sleep(ms),
+    sleep: (ms: number) => sleep(ms / 1000, signal),
   };
   const outcome = await runLocalLoop(
     {
@@ -210,7 +237,11 @@ export async function main(): Promise<number> {
     {
       forge,
       records,
-      task: { agent: commandAgent(currentMs, command), nowMs: currentMs },
+      task: {
+        agent: commandAgent(currentMs, command, signal),
+        nowMs: currentMs,
+      },
+      signal,
       clock,
       log: (line) => console.log(`drive-local: ${line}`),
     },
@@ -218,4 +249,4 @@ export async function main(): Promise<number> {
   return outcome.exit;
 }
 
-if (import.meta.main) runMain("drive-local.ts", main);
+if (import.meta.main) runMain("drive-local.ts", executeDriveLocal);

@@ -107,6 +107,7 @@ describe("drive-local stop and records", () => {
       "ledger",
       "ledger",
       "ledger",
+      "ledger",
     ]);
     const last = parsed.at(-1);
     if (last?.kind !== "ledger") return;

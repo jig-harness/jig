@@ -10,6 +10,7 @@
 
 import { consumerRoot, remoteName } from "../../consumer.ts";
 import { swallow } from "../../errors.ts";
+import { GITHUB_OWNER_SOURCE } from "../../forge-logins.ts";
 import { gitIdentityEnv } from "../../proc.ts";
 import { TrackerConfigError } from "../config-error.ts";
 import { TrackerRequestError } from "../port.ts";
@@ -47,10 +48,15 @@ export function keyOf(ref: IssueRef, home: Repo): string {
 
 const NUMBER = "([1-9]\\d*)";
 const LOCAL = new RegExp(`^#?${NUMBER}$`);
-const QUALIFIED = new RegExp(`^([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)#${NUMBER}$`);
+const QUALIFIED = new RegExp(
+  `^(${GITHUB_OWNER_SOURCE})/([A-Za-z0-9._-]+)#${NUMBER}$`,
+);
 const WEB = new RegExp(
-  `^https://github\\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/issues/${NUMBER}(?:[/?#].*)?$`,
+  `^https://github\\.com/(${GITHUB_OWNER_SOURCE})/([A-Za-z0-9._-]+)/issues/${NUMBER}(?:[/?#].*)?$`,
   "i",
+);
+const REMOTE = new RegExp(
+  String.raw`^(?:git@github\.com:|ssh://git@github\.com/|https://(?:[^@/]+@)?github\.com/)(${GITHUB_OWNER_SOURCE})/([A-Za-z0-9._-]+?)(?:\.git)?/?$`,
 );
 
 /** The issue a key names, or `null` when it is not a key. */
@@ -84,10 +90,7 @@ export function requireRef(input: string, home: Repo): IssueRef {
  * `https://github.com/owner/name.git`.
  */
 export function repoFromRemote(url: string): Repo | null {
-  const m =
-    /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/(?:[^@/]+@)?github\.com\/)([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(
-      url.trim(),
-    );
+  const m = REMOTE.exec(url.trim());
   return m === null ? null : { owner: m[1] as string, name: m[2] as string };
 }
 

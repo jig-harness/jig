@@ -8,25 +8,18 @@ through the [line](../GLOSSARY.md) (`/jig:do-item`, `/jig:work-batch`,
 closure. Once an epic's children are running, a person who wants to see how the
 whole epic is moving must stitch together the tracker, the
 [execution plan](../GLOSSARY.md), the [dispatcher](../GLOSSARY.md)'s queue,
-open pull requests, and parked needs by hand. When the last child merges, the
-epic stalls silently in an open state: the dispatcher drops finished-but-open
-epics from its pickup walk without raising a need or starting an acceptance
-review, and no skill in Jig performs the fresh-context acceptance review that
+open pull requests, and parked needs by hand. The Hub's
+[read-only Work view](#read-only-completion-in-the-hub) can show that a GitHub
+epic's children are finished. A person can run `/jig:accept-epic` for the
+fresh-context review that
 [M9](../modules/M9-tasks-memory/README.md#an-epic-closes-on-an-accepted-verdict)
-requires before an epic closes. With this built, Jig closes the epic loop
-through coordinated layers: an **epic acceptance stage** (`/jig:accept-epic`
-plus a deterministic dispatcher trigger when an epic finishes its children)
-that verifies delivered code, tests, docs, plan removal, and open
-[tail](../GLOSSARY.md) issues against the epic's designed scope; and a
-**line-steering coordinator** (`/jig:do-epic`, backed by a read-only
-`jig ask --epic <KEY>` view) that lets a person steer one epic from planning
-through acceptance closure without replacing the dispatcher's scheduling,
-parallelism, or merge guards.
+requires before closure. The planned acceptance trigger brings that review
+to the person when work finishes. A line-steering coordinator
+(`/jig:do-epic`, backed by a read-only `jig ask --epic <KEY>` view) would
+help a person manage the epic from planning through acceptance closure.
 
-This is the design of [plan.md](plan.md) item 61. Nothing in its build order is
-built yet. The `plugin/dispatch/` paths below belong to the frozen `main`
-release; they document the former integration boundary, not files an
-implementer can use on this branch. Existing pieces it builds on:
+This is the design of [plan.md](plan.md) item 61. The `plugin/dispatch/` paths
+below describe the former integration. Existing pieces it builds on:
 
 - the verdict and waiver reader in `plugin/shared/epic-closure.ts`
   (`epicChildCensus`, `newestEpicVerdict`, `hasEpicWaiver`), repository
@@ -471,6 +464,29 @@ closure invariant consistently for epics:
   shared-login hosts.
 - Ordinary non-epic parents (`parentIsEpic === false`) keep their existing
   `set_status` behavior unchanged.
+
+### Read-only completion in the Hub
+
+Work details shows **Epic work is complete** for an open GitHub epic once the
+Hub has read at least one child and every child is closed or can be handed off
+under the repository's tracker policy. The policy supplies the epic label or
+native type, the extractable-tail labels, and the distinct operator-check
+state when GitHub workflow states are labels. A viewer needs access to every
+child's repository to see this statement.
+
+The governed issue read verifies each page and checks the children's state
+through their own repositories' readers. A missing child, a moved parent,
+a truncated page walk or a spent budget leaves completion unconfirmed. The
+Hub compares child counts on its existing open-issue listing and re-reads the
+children after a change to the epic, a child, or the policy file. Unchanged listings reuse
+conclusive readings and retry unread pages after a bounded wait. A delivery
+from a known child withdraws the previous result immediately. Before saving
+completion, the Hub checks for newer evidence on every child, including
+children discovered during the read.
+
+Acceptance scheduling, re-review requests and Inbox verdicts wait until the
+Hub can verify the acting machine holds the repository owner's current lease.
+Pickup eligibility for epics is tracked separately.
 
 ### Dispatcher trigger for finished-but-open and tail-only epics
 

@@ -14,6 +14,7 @@ import {
   diagnosticDetail,
   type Mutation,
   type ViewerAnswer,
+  SIGNED_READS,
   Unreachable,
   ViewerError,
   type ViewerCalls,
@@ -587,8 +588,7 @@ export class LiveViewer {
         payload,
         authority.capabilities,
         active,
-        csrfToken ??
-          (kind === "health.stall" ? authority.csrfToken : undefined),
+        csrfToken ?? (SIGNED_READS.has(kind) ? authority.csrfToken : undefined),
         onHeaders,
         askMergeAgain,
       );

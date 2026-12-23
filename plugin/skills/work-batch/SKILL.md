@@ -351,10 +351,10 @@ bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git 
 ```
 
 When a branch of that name already exists for this batch, switch to it
-rather than creating a second one. When the harness has already created the
-working branch and its instructions forbid renaming it, keep that branch and
-say so, as `/jig:do-item` does. Never commit the batch on the integration
-branch or on another task's branch.
+rather than creating a second one; keep one the harness created only when it
+passes [the branch check](references/working-branch.md), run before the first commit on any branch:
+every issue key in its name must be a row, or the merge closes that issue. Exit `3` means switch as that page says; any other nonzero exit stops the batch.
+Never commit the batch on the integration branch or on another task's branch.
 
 For each issue, in rank order: read it in full again if step 2 was long ago;
 when it is a bug that can recur elsewhere and carries no pattern evidence,
@@ -387,7 +387,7 @@ this order:
    `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker states` maps a name to its canonical key) and restore the
    recorded assignee. If someone changed either since the claim, leave that
    change in place and name the issue in your report for a person to settle.
-   Either way, comment on it that it left the batch and why.
+   Either way, comment on it that it left the batch and why. Then, when rows remain, rerun the branch check above on them; with none left, go straight to substep 3.
 3. **Stop if nothing remains.** Undo everything step 3 wrote: the issues are
    released by substep 2; remove this session's intent-chain copy, so
    [Refocus](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) stops putting released issues in front of you, and drop the
@@ -414,7 +414,7 @@ this order:
 
 Run the validation plan over the whole batch diff, then `/jig:do-item`'s
 pre-PR code review gate (Step 4a) once over the union, with every mandatory
-review gate any issue's labels or paths name. Then plan the pull request:
+review gate any issue's labels or paths name. Rerun step 4's branch check on the final rows, then plan the pull request:
 
 ```bash
 bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item pr-plan open --issue "<highest-priority KEY>" --issue-json <that issue's JSON file> [--json]
@@ -502,7 +502,7 @@ steps a single issue gets after its pull request merges, not only the first.
 3. **Each parent once**: for every distinct parent of the processed rows,
    after its children's statuses moved, run `/jig:do-item`
    [Step 5a](../do-item/SKILL.md#step-5a-all-sub-issues-complete)'s
-   reconciliation (`do-item reconcile_parent_status`) and act on its decision.
+   reconciliation (`do-item reconcile_parent_status`) and act on its decision (report a parent `reopen_parent` moved back).
 4. **The deferred findings**: every `deferred` outcome in the review
    rounds should have become a follow-up issue (the follow-up label). Re-list
    the review threads, resolved and unresolved, and the reviewer's summary

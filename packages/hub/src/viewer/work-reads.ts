@@ -44,6 +44,7 @@ export function workReadHandlers({
   const list = createRecoveredWorkList({
     storage: hub,
     repositories,
+    measuredRepositories: roundRepositories,
     cursorKey: viewers.feedKey,
     recoveryEpoch: hub.fence.recoveryEpoch,
     pickupLabels,

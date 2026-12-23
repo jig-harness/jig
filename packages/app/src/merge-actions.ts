@@ -760,6 +760,9 @@ export class MergeActions {
       this.#note,
       this.#sending,
       this.#live,
+      // Before the feed is live only a Merge button may show; the switch and
+      // "Ask again" come with the live feed, even for an unchanged answer.
+      this.#state.phase === "live",
       !!this.#retry,
       this.#allowed,
       this.#canLift,

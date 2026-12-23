@@ -202,6 +202,32 @@ describe("hub-admission vectors", () => {
     expect(rules).toContain("absent-settlement-backed");
   });
 
+  for (const outcome of ["confirmed-applied", "definite-refusal"] as const) {
+    test(`catch a ${outcome} settlement without a counted handoff`, () => {
+      const tampered = structuredClone(scenario("external_write_applied"));
+      tampered.steps = tampered.steps.filter(
+        (s) => s.event.op !== "host.record-handoff",
+      );
+      const settle = tampered.steps.find(
+        (s) => s.event.op === "effect.reconcile",
+      );
+      if (settle === undefined || settle.decision.kind !== "settled")
+        throw new Error("no settled step");
+      settle.event.evidence = outcome;
+      settle.decision.state = outcome;
+      settle.decision.evidence = outcome;
+      const row = settle.state.reservations[0];
+      if (row === undefined) throw new Error("no reservation");
+      row.state = outcome;
+      row.evidence = outcome;
+      expect(safetyViolations(tampered)).toContainEqual({
+        rule: "settlement-requires-handoff",
+        step: tampered.steps.indexOf(settle),
+        detail: "reservation 0",
+      });
+    });
+  }
+
   test("catch an admission recorded with the model's audit flag forged", () => {
     const tampered = structuredClone(scenario("widened_grant_live_lease"));
     const last = tampered.steps.at(-1);

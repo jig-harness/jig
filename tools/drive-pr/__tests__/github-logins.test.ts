@@ -6,11 +6,12 @@
  * answers with the login under test.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { runWithFakeGh } from "../../../lib/test-helpers/run-with-fake-gh.ts";
+import { pidAlive } from "../../../plugin/shared/drive/pid-alive.ts";
 import {
   GITHUB_LOGIN_SOURCE,
   LEGACY_GITHUB_LOGIN_SOURCE,
@@ -167,6 +168,14 @@ describe("the ledger reader that asks the forge client", () => {
     import.meta.dir,
     "../../../packages/harness/src/skills/drive-pr/lib/state/ledger-forge.ts",
   );
+  const LEDGER = join(
+    import.meta.dir,
+    "../../../plugin/shared/outbound/ledger.ts",
+  );
+  const GITHUB_BUDGET = join(
+    import.meta.dir,
+    "../../../plugin/shared/outbound/github-budget.ts",
+  );
 
   /** What `gh api user` answers, `-i` (headers first) or `--jq .login`. */
   const gh = (login: string) => `#!/usr/bin/env bun
@@ -176,17 +185,30 @@ if (args.includes("--jq")) console.log(login);
 else process.stdout.write("HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + JSON.stringify({ login, id: 1 }));
 `;
 
-  async function read(login: string): Promise<unknown> {
+  async function read(
+    login: string,
+    opts: { budget?: "on" | "off"; reuse?: boolean } = {},
+  ): Promise<unknown> {
     const dir = mkdtempSync(join(tmpdir(), "jig-github-login-"));
     try {
       const result = await runWithFakeGh({
         dir,
-        unset: ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_REPO"],
+        unset: [
+          "GH_TOKEN",
+          "GITHUB_TOKEN",
+          "GH_HOST",
+          "GH_REPO",
+          "JIG_FORGE_BUDGET",
+          "JIG_GITHUB_INSTALLATION_ID",
+        ],
         gh: gh(login),
         code: `process.env.JIG_GH_CACHE = "off";
-process.env.JIG_FORGE_BUDGET = "off";
+process.env.JIG_FORGE_BUDGET = ${JSON.stringify(opts.budget ?? "off")};
+const { setDefaultLedgerPath } = await import(${JSON.stringify(LEDGER)});
+setDefaultLedgerPath(${JSON.stringify(join(dir, "budget.sqlite"))});
+${opts.reuse === true ? `const { reuseForgeIdentity } = await import(${JSON.stringify(GITHUB_BUDGET)});\nreuseForgeIdentity();` : ""}
 const ledger = await import(${JSON.stringify(LEDGER_FORGE)});
-console.log(JSON.stringify({ resolved: await ledger.resolveLogin() }));`,
+console.log(JSON.stringify({ read: await ledger.readLogin(), resolved: await ledger.resolveLogin() }));`,
       });
       expectSpawnExit(result, 0);
       return JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "");
@@ -197,11 +219,324 @@ console.log(JSON.stringify({ resolved: await ledger.resolveLogin() }));`,
 
   test("resolveLogin takes an Enterprise Managed User and a bot", async () => {
     for (const login of ["mona_acme", "example-bot[bot]"])
-      expect(await read(login)).toEqual({ resolved: login });
+      expect(await read(login)).toEqual({
+        read: { ok: true, value: login },
+        resolved: login,
+      });
   });
 
   test("resolveLogin refuses a login that is malformed", async () => {
     for (const login of ["_mona", "mona/acme"])
-      expect(await read(login)).toEqual({ resolved: null });
+      expect(await read(login)).toEqual({
+        read: {
+          ok: false,
+          failure: { code: "malformed", reason: "the answer names no login" },
+        },
+        resolved: null,
+      });
+  });
+
+  test("the governed reader takes an Enterprise Managed User", async () => {
+    expect(await read("mona_acme", { budget: "on", reuse: true })).toEqual({
+      read: { ok: true, value: "mona_acme" },
+      resolved: "mona_acme",
+    });
+  });
+
+  test("the governed reader maps an invalid login to malformed", async () => {
+    expect(await read("_mona", { budget: "on", reuse: true })).toEqual({
+      read: {
+        ok: false,
+        failure: {
+          code: "malformed",
+          reason: "GET /user answered with no user",
+        },
+      },
+      resolved: null,
+    });
+  });
+});
+
+describe("callers of the shared direct login read", () => {
+  const LEDGER_FORGE = join(
+    import.meta.dir,
+    "../../../packages/harness/src/skills/drive-pr/lib/state/ledger-forge.ts",
+  );
+  const GITHUB_BUDGET = join(
+    import.meta.dir,
+    "../../../plugin/shared/outbound/github-budget.ts",
+  );
+  const PID_ALIVE = join(
+    import.meta.dir,
+    "../../../plugin/shared/drive/pid-alive.ts",
+  );
+
+  /** A `gh api user` that records its pid atomically, sleeps, then answers. */
+  const slowGh = (
+    login: string,
+    delayMs: number,
+    marker: string,
+    finished: string,
+  ) =>
+    `#!/usr/bin/env bun
+const { renameSync, writeFileSync } = require("node:fs");
+writeFileSync(${JSON.stringify(`${marker}.tmp`)}, String(process.pid));
+renameSync(${JSON.stringify(`${marker}.tmp`)}, ${JSON.stringify(marker)});
+await Bun.sleep(${delayMs});
+writeFileSync(${JSON.stringify(finished)}, "");
+console.log(${JSON.stringify(login)});
+`;
+
+  async function run(
+    delayMs: number,
+    code: (marker: string, finished: string) => string,
+    opts: { gh?: (dir: string) => string; ghCallTimeoutSec?: number } = {},
+  ): Promise<{
+    out: unknown;
+    elapsedMs: number;
+    markerExists: boolean;
+    markerPid: number | null;
+    finishedExists: boolean;
+  }> {
+    const dir = mkdtempSync(join(tmpdir(), "jig-github-login-"));
+    try {
+      const marker = join(dir, "started");
+      const finished = join(dir, "finished");
+      const began = Date.now();
+      const result = await runWithFakeGh({
+        dir,
+        unset: [
+          "GH_TOKEN",
+          "GITHUB_TOKEN",
+          "GH_HOST",
+          "GH_REPO",
+          "GH_CALL_TIMEOUT",
+          "JIG_FORGE_BUDGET",
+          "JIG_GITHUB_INSTALLATION_ID",
+        ],
+        gh:
+          opts.gh === undefined
+            ? slowGh("mona_acme", delayMs, marker, finished)
+            : opts.gh(dir),
+        code: `process.env.JIG_GH_CACHE = "off";
+process.env.JIG_FORGE_BUDGET = "off";
+${opts.ghCallTimeoutSec === undefined ? "" : `process.env.GH_CALL_TIMEOUT = ${JSON.stringify(String(opts.ghCallTimeoutSec))};`}
+const { existsSync, readFileSync } = require("node:fs");
+const { reuseForgeIdentity } = await import(${JSON.stringify(GITHUB_BUDGET)});
+const { pidAlive } = await import(${JSON.stringify(PID_ALIVE)});
+reuseForgeIdentity();
+const ledger = await import(${JSON.stringify(LEDGER_FORGE)});
+const wait = async (path) => {
+  const until = Date.now() + 5000;
+  while (!existsSync(path) && Date.now() < until) await Bun.sleep(10);
+  if (!existsSync(path)) throw new Error("the slow gh never started");
+};
+const waitGone = async (pid) => {
+  const until = Date.now() + 3000;
+  while (pidAlive(pid, "") && Date.now() < until) await Bun.sleep(20);
+  return !pidAlive(pid, "");
+};
+${code(JSON.stringify(marker), JSON.stringify(finished))}`,
+      });
+      const elapsedMs = Date.now() - began;
+      expectSpawnExit(result, 0);
+      const markerExists = existsSync(marker);
+      const rawPid = markerExists ? readFileSync(marker, "utf8").trim() : "";
+      const parsedPid = Number.parseInt(rawPid, 10);
+      return {
+        out: JSON.parse(result.stdout.trim().split("\n").at(-1) ?? ""),
+        elapsedMs,
+        markerExists,
+        markerPid: Number.isFinite(parsedPid) ? parsedPid : null,
+        finishedExists: existsSync(finished),
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("a later caller's deadline bounds its wait", async () => {
+    const { out } = await run(
+      1200,
+      (marker) => `const first = ledger.readLogin(5);
+await wait(${marker});
+const began = Date.now();
+const second = await ledger.readLogin(0.2);
+const waited = Date.now() - began;
+console.log(JSON.stringify({ second, waited, first: await first }));`,
+    );
+    const typed = out as {
+      second: { ok: boolean };
+      waited: number;
+      first: unknown;
+    };
+    expect(typed.second).toMatchObject({
+      ok: false,
+      failure: { code: "unreadable" },
+    });
+    expect(typed.waited).toBeLessThan(800);
+    expect(typed.first).toEqual({ ok: true, value: "mona_acme" });
+  });
+
+  test("the initiating caller's deadline does not stop the read for a joining caller", async () => {
+    const { out } = await run(
+      600,
+      (marker) => `const first = ledger.readLogin(0.15);
+const second = ledger.readLogin(5);
+await wait(${marker});
+console.log(JSON.stringify({ first: await first, second: await second }));`,
+    );
+    expect(out).toMatchObject({
+      first: {
+        ok: false,
+        failure: {
+          code: "unreadable",
+          reason: "the GitHub login lookup exceeded its deadline",
+        },
+      },
+      second: { ok: true, value: "mona_acme" },
+    });
+  });
+
+  test("one caller's abort does not fail the shared read for another", async () => {
+    const { out } = await run(
+      400,
+      (marker) => `const controller = new AbortController();
+const first = ledger.readLogin(5, controller.signal);
+const second = ledger.readLogin(5);
+await wait(${marker});
+controller.abort();
+console.log(
+  JSON.stringify({ first: await first, second: await second }),
+);`,
+    );
+    expect(out).toMatchObject({
+      first: { ok: false, failure: { code: "unreadable" } },
+      second: { ok: true, value: "mona_acme" },
+    });
+  });
+
+  test("a sole caller's deadline stops the shared gh child instead of holding the process open", async () => {
+    const runResult = await run(
+      8000,
+      () => `const result = await ledger.readLogin(0.15);
+console.log(JSON.stringify(result));`,
+      { ghCallTimeoutSec: 8 },
+    );
+    expect(runResult.out).toEqual({
+      ok: false,
+      failure: {
+        code: "unreadable",
+        reason: "the GitHub login lookup exceeded its deadline",
+      },
+    });
+    expect(runResult.markerExists).toBe(true);
+    const pid = runResult.markerPid;
+    expect(pid).toBeTypeOf("number");
+    expect(runResult.finishedExists).toBe(false);
+    expect(runResult.elapsedMs).toBeLessThan(4000);
+    if (typeof pid === "number") expect(pidAlive(pid, "")).toBe(false);
+  });
+
+  test("aborting the last active caller stops the shared gh child and lets a later caller start fresh", async () => {
+    const runResult = await run(
+      0,
+      (_marker, finished) => `const firstController = new AbortController();
+const secondController = new AbortController();
+const first = ledger.readLogin(5, firstController.signal);
+const second = ledger.readLogin(5, secondController.signal);
+await wait(${finished}.replace(/finished$/, "started-1"));
+const pid1 = Number.parseInt(
+  readFileSync(${finished}.replace(/finished$/, "started-1"), "utf8").trim(),
+  10,
+);
+firstController.abort();
+const firstResult = await first;
+const aliveAfterFirst = pidAlive(pid1, "");
+secondController.abort();
+const secondResult = await second;
+const stoppedAfterLast = await waitGone(pid1);
+const thirdResult = await ledger.readLogin(5);
+console.log(
+  JSON.stringify({
+    firstResult,
+    aliveAfterFirst,
+    secondResult,
+    stoppedAfterLast,
+    thirdResult,
+  }),
+);`,
+      {
+        ghCallTimeoutSec: 8,
+        gh: (dir) => {
+          const started1 = join(dir, "started-1");
+          const started2 = join(dir, "started-2");
+          const finished = join(dir, "finished");
+          return `#!/usr/bin/env bun
+const { existsSync, renameSync, writeFileSync } = require("node:fs");
+if (!existsSync(${JSON.stringify(started1)})) {
+  writeFileSync(${JSON.stringify(`${started1}.tmp`)}, String(process.pid));
+  renameSync(${JSON.stringify(`${started1}.tmp`)}, ${JSON.stringify(started1)});
+  await Bun.sleep(8000);
+  writeFileSync(${JSON.stringify(finished)}, "");
+  console.log("stale_login");
+} else {
+  writeFileSync(${JSON.stringify(`${started2}.tmp`)}, String(process.pid));
+  renameSync(${JSON.stringify(`${started2}.tmp`)}, ${JSON.stringify(started2)});
+  console.log("mona_acme");
+}
+`;
+        },
+      },
+    );
+    expect(runResult.out).toEqual({
+      firstResult: {
+        ok: false,
+        failure: {
+          code: "unreadable",
+          reason: "the collector deadline passed",
+        },
+      },
+      aliveAfterFirst: true,
+      secondResult: {
+        ok: false,
+        failure: {
+          code: "unreadable",
+          reason: "the collector deadline passed",
+        },
+      },
+      stoppedAfterLast: true,
+      thirdResult: { ok: true, value: "mona_acme" },
+    });
+    expect(runResult.finishedExists).toBe(false);
+  });
+
+  test("a non-positive deadline fails immediately without spawning gh, while a cached login still answers", async () => {
+    const uncached = await run(
+      0,
+      () => `const zero = await ledger.readLogin(0);
+const negative = await ledger.readLogin(-1);
+console.log(JSON.stringify({ zero, negative }));`,
+    );
+    const expired = {
+      ok: false,
+      failure: {
+        code: "unreadable",
+        reason: "the GitHub login lookup exceeded its deadline",
+      },
+    };
+    expect(uncached.out).toEqual({ zero: expired, negative: expired });
+    expect(uncached.markerExists).toBe(false);
+
+    const cached = await run(
+      0,
+      () => `const resolved = await ledger.readLogin(5);
+const again = await ledger.readLogin(0);
+console.log(JSON.stringify({ resolved, again }));`,
+    );
+    expect(cached.out).toEqual({
+      resolved: { ok: true, value: "mona_acme" },
+      again: { ok: true, value: "mona_acme" },
+    });
   });
 });
