@@ -1,5 +1,5 @@
 ---
-import Base from "../../layouts/Base.astro";
+import Relay from "../../layouts/Relay.astro";
 import { md } from "../../lib/markdown.ts";
 import { protocolChapters, protocolResources } from "../../lib/protocol-source.ts";
 import { chapterBody } from "../../lib/protocol.ts";
@@ -15,7 +15,7 @@ const html = await md(chapterBody(read(from), chapter), from);
 const resources = protocolResources().filter((r) => r.route.startsWith(`${chapter.chapter}/v${chapter.version}/`));
 ---
 
-<Base title={chapter.title} description={`${chapter.title}, version ${chapter.version} of the Jig Protocol.`}>
+<Relay title={chapter.title} description={`${chapter.title}, version ${chapter.version} of the Jig Protocol.`}>
   <section class="page wrap">
     <article class="main" style="--main-max:1000px">
       <nav class="crumbs" aria-label="Breadcrumb"><a href="/protocol/">Protocol</a></nav>
@@ -29,7 +29,7 @@ const resources = protocolResources().filter((r) => r.route.startsWith(`${chapte
       <p class="source"><a href={`${REPO_URL}/blob/main/${from}`}>Source: {from}</a></p>
     </article>
   </section>
-</Base>
+</Relay>
 
 <style>
   .status { display: inline-block; border: 1px solid currentColor; border-radius: 4px; padding: 2px 8px; font-size: .85em; }

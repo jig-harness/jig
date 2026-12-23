@@ -1,6 +1,6 @@
 ---
 import SideIndex from "../../components/SideIndex.astro";
-import Base from "../../layouts/Base.astro";
+import Relay from "../../layouts/Relay.astro";
 import { md, mdInline } from "../../lib/markdown.ts";
 import { START_SECTIONS } from "../../lib/plugin-guide.ts";
 import { REPO_URL } from "../../lib/routes.ts";
@@ -29,7 +29,7 @@ const rest = await Promise.all(
 const introHtml = await md(intro.slice(0, 2).join("\n\n"), FROM);
 ---
 
-<Base title="The jig plugin" description="How the plugin works once installed: the drive loop, Codex notes, updating, where it works and troubleshooting.">
+<Relay title="The jig plugin" description="How the plugin works once installed: the drive loop, Codex notes, updating, where it works and troubleshooting.">
   <section class="page wrap with-side">
     <SideIndex title="On this page" items={rest.map((r) => ({ label: r.label, href: `#${r.id}` }))} />
     <article class="main">
@@ -48,7 +48,7 @@ const introHtml = await md(intro.slice(0, 2).join("\n\n"), FROM);
       <p class="source"><a class="out" href={`${REPO_URL}/blob/main/${FROM}`}>Source: {FROM}</a></p>
     </article>
   </section>
-</Base>
+</Relay>
 
 <style>
   h1 {
@@ -67,8 +67,8 @@ const introHtml = await md(intro.slice(0, 2).join("\n\n"), FROM);
     margin-top: 32px;
   }
   .part h2 {
-    font-family: var(--serif);
-    font-weight: 500;
+    font-family: var(--sans);
+    font-weight: 650;
     font-size: 24px;
     margin: 0 0 12px;
   }

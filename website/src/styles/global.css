@@ -1,22 +1,29 @@
-/* The site's palette, type and reading system. Two themes: each token holds
-   its light and dark value (light-dark()), and `color-scheme` picks one: the
-   reader's system setting, unless the theme switch set `data-theme` on
-   <html>. Every color on the site is one of these tokens. */
+/* Relay, the site's look: its palette, type and reading system. Two themes:
+   each token holds its light and dark value (light-dark()), and
+   `color-scheme` picks one: the reader's system setting, unless the theme
+   switch set `data-theme` on <html>. Every color on the site is one of these
+   tokens. One typeface, Manrope, serves headings, text and controls; exact
+   evidence (commits, commands, identifiers) is set in the monospace. */
+@font-face {
+  font-family: Manrope;
+  src: url(/fonts/manrope.woff2) format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+
 :root {
-  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua",
-    "URW Palladio L", Georgia, serif;
-  --sans: system-ui, -apple-system, "Segoe UI", Ubuntu, Cantarell, "Noto Sans",
-    sans-serif;
+  --sans: Manrope, system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas,
     "Liberation Mono", monospace;
-  --r-tag: 4px;
-  --r: 8px;
-  --r-card: 12px;
-  --r-panel: 14px;
+  /* A control's corner is 9px; a grouped surface's is 14 to 17px. */
+  --r-tag: 5px;
+  --r: 9px;
+  --r-card: 14px;
+  --r-panel: 17px;
   --tap: 44px;
-  /* The content column: 1200px wide, with a gutter that never drops below
+  /* The content column: 1240px wide, with a gutter that never drops below
      16px. Bands still run the full width. */
-  --gutter: max(clamp(16px, 3vw, 40px), calc((100vw - 1200px) / 2));
+  --gutter: max(clamp(16px, 5vw, 72px), calc((100vw - 1240px) / 2));
 }
 
 /* `hidden` hides, whatever display a component's own rule sets: a profile's
@@ -27,22 +34,28 @@
 
 :root {
   color-scheme: light dark;
-  --outer: light-dark(#e8e4dd, #0d0b09);
-  --bg: light-dark(#f9f6f1, #1a1713);
-  --card: light-dark(#fffdfa, #23201c);
-  --sunk: light-dark(#f0ece5, #13100d);
-  --ink: light-dark(#251e18, #ebe7e0);
-  --muted: light-dark(#59514a, #b8b3ac);
-  --line: light-dark(#d5d0c8, #433f3a);
-  --line-strong: light-dark(#867f77, #847f78);
-  --accent: light-dark(#1a6444, #82d2a8);
-  --accent-hover: light-dark(#005031, #9fe7c0);
-  --on-accent: light-dark(#fcfaf6, #0e1913);
-  --accent-soft: light-dark(#dbf2e4, #1b3427);
-  --hl: light-dark(#f7e8af, #4e3e09);
-  --hl-line: light-dark(#815b1f, #ddc276);
-  --focus: light-dark(#0267c7, #7dbaff);
-  --shadow: light-dark(rgba(37, 30, 24, 0.12), rgba(0, 0, 0, 0.45));
+  --outer: light-dark(#e8f1f5, #050c14);
+  --bg: light-dark(#f4f9fc, #08111c);
+  --card: light-dark(#ffffff, #0e1e2b);
+  --sunk: light-dark(#e8f1f5, #0b1824);
+  --raised: light-dark(#e8f1f5, #142837);
+  --ink: light-dark(#091d30, #f4f9ff);
+  --muted: light-dark(#465e72, #a9bdce);
+  --line: light-dark(#c5d8e2, #273d50);
+  --line-strong: light-dark(#66808f, #6b8599);
+  /* Mint marks the route: links, the current choice, a pass. */
+  --accent: light-dark(#006e60, #81ffe0);
+  --accent-hover: light-dark(#005247, #b3ffec);
+  --on-accent: light-dark(#ffffff, #06201e);
+  --accent-soft: light-dark(#d9f0ec, #113038);
+  /* The status hues, each paired with text and a shape: review, repair, stop. */
+  --blue: light-dark(#095dad, #8acaff);
+  --amber: light-dark(#8a4804, #ffbf77);
+  --red: light-dark(#b13126, #ff9e92);
+  --hl: light-dark(#ffe8cc, #43301b);
+  --hl-line: var(--amber);
+  --focus: var(--accent);
+  --shadow: light-dark(rgba(9, 29, 48, 0.12), rgba(0, 0, 0, 0.45));
 }
 
 /* Syntax highlighting: Shiki's css-variables theme reads these. Each is a
@@ -81,10 +94,10 @@
 /* Where a sticky rail or an anchor jump stops: below the sticky header, and
    below the section bar it holds on a page of a section. */
 :root {
-  --sticky-top: 84px;
+  --sticky-top: 88px;
 }
 :root:has(.section-bar) {
-  --sticky-top: 128px;
+  --sticky-top: 132px;
 }
 
 html {
@@ -96,7 +109,11 @@ html {
 body {
   margin: 0;
   font-family: var(--sans);
-  font-size: 17px;
+  font-size: 16.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  /* Manrope draws "(c)" in a list as a copyright sign. */
+  font-variant-ligatures: no-common-ligatures;
   line-height: 1.62;
   -webkit-font-smoothing: antialiased;
 }
@@ -236,11 +253,11 @@ details > summary::-webkit-details-marker {
 
 /* ---------- type ---------- */
 .eyebrow {
-  font-family: var(--sans);
+  font-family: var(--mono);
   font-size: 12px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--accent);
 }
 
@@ -254,10 +271,11 @@ details > summary::-webkit-details-marker {
 }
 
 .display {
-  font-family: var(--serif);
-  font-weight: 500;
-  line-height: 1.08;
-  letter-spacing: -0.005em;
+  font-family: var(--sans);
+  font-weight: 650;
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+  word-spacing: 0.06em;
   text-wrap: balance;
   margin: 0;
 }
@@ -301,10 +319,10 @@ h2.display {
 .prose h3,
 .prose h4,
 .prose h5 {
-  font-family: var(--serif);
-  font-weight: 500;
+  font-family: var(--sans);
+  font-weight: 650;
   line-height: 1.25;
-  letter-spacing: -0.005em;
+  letter-spacing: -0.03em;
   text-wrap: balance;
   margin: 32px 0 12px;
 }
@@ -797,7 +815,7 @@ a.out::after {
 }
 
 .num {
-  font-family: var(--serif);
+  font-family: var(--sans);
   font-size: 13px;
   padding-top: 3px;
 }
@@ -811,8 +829,8 @@ a.out::after {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: var(--serif);
-  font-weight: 500;
+  font-family: var(--sans);
+  font-weight: 650;
   font-size: 15px;
 }
 

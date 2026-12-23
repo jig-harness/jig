@@ -1,7 +1,7 @@
 ---
 import Flywheel from "../../components/factory/Flywheel.astro";
 import Plate from "../../components/Plate.astro";
-import Base from "../../layouts/Base.astro";
+import Relay from "../../layouts/Relay.astro";
 import { factory } from "../../lib/data/index.ts";
 import { mdInline } from "../../lib/markdown.ts";
 import "../../styles/factory.css";
@@ -11,7 +11,7 @@ const learningHtml = await mdInline(f.learning, "FACTORY.md");
 const moreHtml = await Promise.all([...f.learningMore, f.audit].filter(Boolean).map((p) => mdInline(p, "FACTORY.md")));
 ---
 
-<Base title="The loop that sharpens it" description="How a miss a station should have caught becomes a proven check: the miss-to-lens flywheel from M8, and its two companion cycles.">
+<Relay title="The loop that sharpens it" description="How a miss a station should have caught becomes a proven check: the miss-to-lens flywheel from M8, and its two companion cycles.">
   <section class="page wrap">
     <div class="intro-row">
       <div class="intro" id="learning">
@@ -24,4 +24,4 @@ const moreHtml = await Promise.all([...f.learningMore, f.audit].filter(Boolean).
     </div>
     <Flywheel />
   </section>
-</Base>
+</Relay>
