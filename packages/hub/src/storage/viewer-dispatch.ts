@@ -139,8 +139,13 @@ function isClosed(item: SourceItemView, tracked: boolean): boolean {
   return closedAtMs !== null || workflow === "done" || workflow === "cancelled";
 }
 
-function checkTrackerQueue({ workflow, assignee, presence }: SourceItemView) {
-  if (workflow === "in-progress" || assignee !== null)
+export function checkTrackerQueue({
+  workflow,
+  assignee,
+  assigneeId,
+  presence,
+}: SourceItemView) {
+  if (workflow === "in-progress" || assignee !== null || assigneeId !== null)
     return refuse("already-claimed");
   if (
     presence.assignee !== "null" ||

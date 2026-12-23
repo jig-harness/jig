@@ -71,6 +71,7 @@ export interface RankCandidate {
   readonly objectiveId?: string | undefined;
   readonly objectiveIndex?: number | undefined;
   readonly epicPosition?: number | undefined;
+  readonly dispatched?: boolean | undefined;
 }
 
 export interface RankedItem {
@@ -325,7 +326,7 @@ function unallocatedHoldReason(
   policy: UnallocatedPolicy,
   candidate: RankCandidate,
 ): string | null {
-  if (policy === "start") return null;
+  if (policy === "start" || candidate.dispatched === true) return null;
   if (policy === "hold-unless-urgent" && candidate.priority === 1) return null;
   if (typeof policy === "string")
     return `unallocated work is held by policy (${policy})${DISPATCH}`;

@@ -548,6 +548,9 @@
           "minLength": 1,
           "maxLength": 128
         },
+        "parentIssueRef": {
+          "$ref": "common.schema.json#/$defs/issueDependencyRef"
+        },
         "workflowState": {
           "$ref": "common.schema.json#/$defs/workflowState"
         },

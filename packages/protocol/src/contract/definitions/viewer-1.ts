@@ -245,6 +245,9 @@ export const viewerPart1 = {
       trackerState: Type.Optional(
         Type.String({ minLength: 1, maxLength: 128 }),
       ),
+      parentIssueRef: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/issueDependencyRef"),
+      ),
       workflowState: Type.Optional(
         Type.Ref("common.schema.json#/$defs/workflowState"),
       ),

@@ -1,6 +1,7 @@
 // Scope: the trusted front for one person's private network. Tailscale names
 // the person, this program proves itself to the Hub, and the browser can do
 // neither for itself. Only what is listed here passes in either direction.
+import { WORK_PARENT_REF_HEADER } from "@jig/protocol/contract";
 import {
   createServer,
   type IncomingMessage,
@@ -84,6 +85,7 @@ const PASSED = [
   "x-jig-work-ran-on",
   "x-jig-work-rounds",
   "x-jig-work-identity",
+  WORK_PARENT_REF_HEADER,
   "x-jig-work-outside",
   "x-jig-review-open-comments",
   "x-jig-partial-machine-metrics",
