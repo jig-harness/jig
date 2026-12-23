@@ -1,7 +1,7 @@
 ---
 import Unattended from "../../components/factory/Unattended.astro";
 import Plate from "../../components/Plate.astro";
-import Base from "../../layouts/Base.astro";
+import Relay from "../../layouts/Relay.astro";
 import { factory } from "../../lib/data/index.ts";
 import { FACTORY_PAGE_NOTES } from "../../lib/llms.ts";
 import { mdInline } from "../../lib/markdown.ts";
@@ -11,7 +11,7 @@ const lead = await Promise.all(factory().unattended.lead.map((p) => mdInline(p, 
 const note = FACTORY_PAGE_NOTES["/factory/unattended/"] ?? "";
 ---
 
-<Base title="With nobody at the keyboard" description={note.charAt(0).toUpperCase() + note.slice(1) + "."}>
+<Relay title="With nobody at the keyboard" description={note.charAt(0).toUpperCase() + note.slice(1) + "."}>
   <section class="page wrap">
     <div class="intro-row">
       <div class="intro">
@@ -24,4 +24,4 @@ const note = FACTORY_PAGE_NOTES["/factory/unattended/"] ?? "";
     </div>
     <Unattended />
   </section>
-</Base>
+</Relay>

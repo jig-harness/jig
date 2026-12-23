@@ -1,5 +1,5 @@
 ---
-import Base from "../layouts/Base.astro";
+import Relay from "../layouts/Relay.astro";
 import { changelog, roadmap } from "../lib/data/index.ts";
 import { md, mdInline } from "../lib/markdown.ts";
 import { REPO_URL } from "../lib/routes.ts";
@@ -37,7 +37,7 @@ const groups = await Promise.all(
 );
 ---
 
-<Base title="What's new" description="Every release of the jig plugin, and the open roadmap.">
+<Relay title="What's new" description="Every release of the jig plugin, and the open roadmap.">
   <section class="page wrap">
     <div class="intro">
       <span class="eyebrow">What's new and what's next</span>
@@ -112,7 +112,7 @@ const groups = await Promise.all(
       </aside>
     </div>
   </section>
-</Base>
+</Relay>
 
 <style>
   .intro summary {
@@ -164,10 +164,10 @@ const groups = await Promise.all(
     letter-spacing: -0.02em;
   }
   .unreleased {
-    font-family: var(--serif);
+    font-family: var(--sans);
     margin: 0;
     font-size: 22px;
-    font-weight: 500;
+    font-weight: 650;
   }
   .pending {
     font-size: 12px;
@@ -205,10 +205,10 @@ const groups = await Promise.all(
     margin-top: 14px;
   }
   .group h3 {
-    font-family: var(--serif);
+    font-family: var(--sans);
     margin: 0 0 4px;
     font-size: 16px;
-    font-weight: 500;
+    font-weight: 650;
   }
   .group-intro {
     font-size: 14.5px;
@@ -234,7 +234,7 @@ const groups = await Promise.all(
     color: var(--accent-hover);
   }
   .n {
-    font-family: var(--serif);
+    font-family: var(--sans);
     font-size: 12.5px;
     padding-top: 2px;
   }

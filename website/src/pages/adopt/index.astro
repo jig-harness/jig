@@ -1,7 +1,7 @@
 ---
 import SideIndex from "../../components/SideIndex.astro";
 import SkillCommand from "../../components/SkillCommand.astro";
-import Base from "../../layouts/Base.astro";
+import Relay from "../../layouts/Relay.astro";
 import { md } from "../../lib/markdown.ts";
 import { START_SECTIONS } from "../../lib/plugin-guide.ts";
 import { REPO_URL } from "../../lib/routes.ts";
@@ -34,7 +34,7 @@ const stations = await Promise.all(
 const auditStation = `st-${stations.length + 1}`;
 ---
 
-<Base title="Get started with Jig" description="Hand the setup to your agent, or do it yourself: from nothing installed to your first audit, then the guide for your repository.">
+<Relay title="Get started with Jig" description="Hand the setup to your agent, or do it yourself: from nothing installed to your first audit, then the guide for your repository.">
   <section class="page wrap with-side">
     <SideIndex
       title="Getting started"
@@ -94,7 +94,7 @@ const auditStation = `st-${stations.length + 1}`;
       <p class="source"><a class="out" href={`${REPO_URL}/blob/main/${FROM}`}>Source: {FROM}</a> · <a href="/adopt/plugin/">The rest of the plugin guide</a> · <a href="/adopt/configuration/">Every configuration field</a></p>
     </article>
   </section>
-</Base>
+</Relay>
 
 <style>
   h1 {
@@ -118,8 +118,8 @@ const auditStation = `st-${stations.length + 1}`;
   .agent h2,
   .yourself,
   .guides h2 {
-    font-family: var(--serif);
-    font-weight: 500;
+    font-family: var(--sans);
+    font-weight: 650;
     font-size: 26px;
     margin: 4px 0 12px;
   }
@@ -132,8 +132,8 @@ const auditStation = `st-${stations.length + 1}`;
     margin-top: 28px;
   }
   .station h3 {
-    font-family: var(--serif);
-    font-weight: 500;
+    font-family: var(--sans);
+    font-weight: 650;
     font-size: 22px;
     margin: 0 0 12px;
     display: flex;

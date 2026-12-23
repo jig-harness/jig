@@ -1,12 +1,12 @@
 ---
 import ModuleMap from "../../components/ModuleMap.astro";
-import Base from "../../layouts/Base.astro";
+import Relay from "../../layouts/Relay.astro";
 import { modules } from "../../lib/data/index.ts";
 
 const count = modules().length;
 ---
 
-<Base title="The module map" description={`${count} modules, three levels each, and how much of them each profile needs.`}>
+<Relay title="The module map" description={`${count} modules, three levels each, and how much of them each profile needs.`}>
   <section class="page wrap">
     <div class="intro">
       <span class="eyebrow">The module map</span>
@@ -25,7 +25,7 @@ const count = modules().length;
       </p>
     </div>
   </section>
-</Base>
+</Relay>
 
 <style>
   .after {

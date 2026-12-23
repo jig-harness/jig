@@ -1,5 +1,5 @@
 ---
-import Base from "../layouts/Base.astro";
+import Relay from "../layouts/Relay.astro";
 import { anchorFor } from "../lib/glossary.ts";
 import { codeStats, glossary, modules, skills } from "../lib/data/index.ts";
 import {
@@ -59,7 +59,7 @@ const parentLabel = (p: string) => (p ? `${p}/` : "top-level folders");
 const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
 ---
 
-<Base
+<Relay
   title="Code statistics"
   description="What Jig's repository is made of: its files by area, kind, language and module, counted by the code-stats skill at the commit the site was built from."
 >
@@ -333,7 +333,7 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
       <a class="out" href={config}>Jig's code-stats configuration</a>
     </p>
   </section>
-</Base>
+</Relay>
 
 <script>
   // The module table's controls: sort by a column, and show the modules of
@@ -432,9 +432,9 @@ const config = `${REPO_URL}/blob/main/.config/jig.yaml`;
     margin: 0 0 8px;
   }
   .h2 {
-    font-family: var(--serif);
+    font-family: var(--sans);
     font-size: clamp(24px, 2.4vw, 32px);
-    font-weight: 500;
+    font-weight: 650;
     margin: 44px 0 8px;
     padding-top: 12px;
     border-top: 1px solid var(--line);

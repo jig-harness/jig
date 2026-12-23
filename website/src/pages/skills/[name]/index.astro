@@ -4,7 +4,7 @@ import SideIndex from "../../../components/SideIndex.astro";
 import SkillCommand from "../../../components/SkillCommand.astro";
 import StatusMark from "../../../components/StatusMark.astro";
 import TermInfo from "../../../components/TermInfo.astro";
-import Base from "../../../layouts/Base.astro";
+import Relay from "../../../layouts/Relay.astro";
 import { skills } from "../../../lib/data/index.ts";
 import { type Doc as DocEntry, docsMatching } from "../../../lib/docs.ts";
 import { md, mdInline } from "../../../lib/markdown.ts";
@@ -38,7 +38,7 @@ const agent = skill?.agent ?? name === "review-arbiter";
 const hasContract = entry.id.endsWith("/README");
 ---
 
-<Base title={name} description={skill?.purpose.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[`*]/g, "")}>
+<Relay title={name} description={skill?.purpose.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[`*]/g, "")}>
   <section class="page wrap with-side">
     <SideIndex
       title={`${all.filter((s) => !s.agent).length} skills, 1 agent`}
@@ -79,7 +79,7 @@ const hasContract = entry.id.endsWith("/README");
       </p>
     </article>
   </section>
-</Base>
+</Relay>
 
 <style>
   .chip-gap {

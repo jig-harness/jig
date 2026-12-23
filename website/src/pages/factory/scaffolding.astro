@@ -1,7 +1,7 @@
 ---
 import Provides from "../../components/factory/Provides.astro";
 import Scaffold from "../../components/factory/Scaffold.astro";
-import Base from "../../layouts/Base.astro";
+import Relay from "../../layouts/Relay.astro";
 import { factory } from "../../lib/data/index.ts";
 import { countWord } from "../../lib/view.ts";
 import "../../styles/factory.css";
@@ -9,7 +9,7 @@ import "../../styles/factory.css";
 const jobs = factory().jobs.length;
 ---
 
-<Base title="What it stands on" description={`The ${countWord(jobs)} jobs a repository's scaffolding does for a factory of agents, the modules that build each, and what Jig provides to build it.`}>
+<Relay title="What it stands on" description={`The ${countWord(jobs)} jobs a repository's scaffolding does for a factory of agents, the modules that build each, and what Jig provides to build it.`}>
   <section class="page wrap">
     <div class="intro">
       <span class="eyebrow">Jig as a software factory · the scaffolding</span>
@@ -19,4 +19,4 @@ const jobs = factory().jobs.length;
     <Scaffold />
     <Provides />
   </section>
-</Base>
+</Relay>

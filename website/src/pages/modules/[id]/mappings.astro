@@ -1,5 +1,5 @@
 ---
-import Base from "../../../layouts/Base.astro";
+import Relay from "../../../layouts/Relay.astro";
 import { moduleMeta, modules } from "../../../lib/data/index.ts";
 import { md } from "../../../lib/markdown.ts";
 import { REPO_URL } from "../../../lib/routes.ts";
@@ -19,7 +19,7 @@ const text = read(from);
 const html = await md(withoutTitle(text), from);
 ---
 
-<Base title={titleLine(text)}>
+<Relay title={titleLine(text)}>
   <section class="page wrap" style="max-width:calc(860px + 2 * var(--gutter))">
     <nav class="crumbs" aria-label="Breadcrumb"><a href="/modules/">Modules</a><span aria-hidden="true">/</span><a href={`/modules/${id}/`}>{id}</a><span aria-hidden="true">/</span><span>mappings</span></nav>
     <span class="eyebrow">{id} {meta.title} · in your tools</span>
@@ -27,7 +27,7 @@ const html = await md(withoutTitle(text), from);
     <div class="prose" set:html={html} />
     <p class="source"><a class="out" href={`${REPO_URL}/blob/main/${from}`}>Source: {from}</a></p>
   </section>
-</Base>
+</Relay>
 
 <style>
   h1 {

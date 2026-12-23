@@ -3,7 +3,7 @@ import ActorLine from "../../components/ActorLine.astro";
 import ModChip from "../../components/ModChip.astro";
 import StatusMark from "../../components/StatusMark.astro";
 import TermInfo from "../../components/TermInfo.astro";
-import Base from "../../layouts/Base.astro";
+import Relay from "../../layouts/Relay.astro";
 import { type Actor, DESIGN_NOT_BUILT, stationLabel } from "../../lib/data/factory.ts";
 import { factory, skills } from "../../lib/data/index.ts";
 import { mdInline } from "../../lib/markdown.ts";
@@ -45,7 +45,7 @@ const unrun: { station: string; href: string; actors: Actor[] }[] = [...f.pipeli
 unrun.push({ station: "Design · every stage", href: "/factory/#station-band", actors: [{ kind: "person", note: "accepts each stage's artifact" }, ...DESIGN_NOT_BUILT.everyStage] });
 ---
 
-<Base title="Skills" description="The skills that run Jig's modules for you, and the stations no skill runs.">
+<Relay title="Skills" description="The skills that run Jig's modules for you, and the stations no skill runs.">
   <section class="page wrap">
     <div class="intro">
       <span class="eyebrow">Skills · {all.filter((s) => !s.agent).length} skills and 1 agent</span>
@@ -114,7 +114,7 @@ unrun.push({ station: "Design · every stage", href: "/factory/#station-band", a
       }
     </ul>
   </section>
-</Base>
+</Relay>
 
 <style>
   .th,
@@ -188,9 +188,9 @@ unrun.push({ station: "Design · every stage", href: "/factory/#station-band", a
     font-size: 13.5px;
   }
   .h2 {
-    font-family: var(--serif);
+    font-family: var(--sans);
     font-size: 21px;
-    font-weight: 500;
+    font-weight: 650;
     margin: 34px 0 4px;
   }
   .small {

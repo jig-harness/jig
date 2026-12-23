@@ -337,4 +337,15 @@ const starts = `stations ${tapped.slice(0, -1).join(", ")} and ${tapped.at(-1)}`
       grid-template-columns: minmax(0, 1fr);
     }
   }
+  /* "Requirements" and "Architecture" need half a phone's width each. */
+  @media (max-width: 480px) {
+    .five,
+    .mini .five {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .seven,
+    .mini .seven {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
 </style>

@@ -1,5 +1,5 @@
 ---
-import Base from "../../layouts/Base.astro";
+import Relay from "../../layouts/Relay.astro";
 import { md } from "../../lib/markdown.ts";
 import { protocolChapters } from "../../lib/protocol-source.ts";
 import { indexBody } from "../../lib/protocol.ts";
@@ -9,7 +9,7 @@ const from = "plugin/protocol/README.md";
 const html = await md(indexBody(read(from), protocolChapters()), from);
 ---
 
-<Base title="The Jig Protocol" description="The Jig Protocol: the contracts that tools and readers outside the skills can depend on.">
+<Relay title="The Jig Protocol" description="The Jig Protocol: the contracts that tools and readers outside the skills can depend on.">
   <section class="page wrap">
     <article class="main" style="--main-max:1000px">
       <span class="eyebrow">Reference · Protocol</span>
@@ -18,4 +18,4 @@ const html = await md(indexBody(read(from), protocolChapters()), from);
       <p class="source"><a href={`${REPO_URL}/blob/main/${from}`}>Source: {from}</a></p>
     </article>
   </section>
-</Base>
+</Relay>

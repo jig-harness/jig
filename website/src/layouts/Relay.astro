@@ -1,0 +1,151 @@
+---
+import "../styles/global.css";
+import GithubMark from "../components/GithubMark.astro";
+import Header from "../components/Header.astro";
+import Logo from "../components/Logo.astro";
+import { REPO_URL } from "../lib/routes.ts";
+import { currentRelease } from "../lib/site.ts";
+
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const {
+  title,
+  description = "Delivery practices for teams that build and maintain software with AI coding agents.",
+} = Astro.props;
+const release = currentRelease();
+const released = release.date
+  ? new Date(`${release.date}T12:00:00Z`).toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    })
+  : "";
+const repoName = new URL(REPO_URL).pathname.slice(1);
+const pageTitle = title === "Jig" ? "Jig Harness — delivery practices for teams building with AI coding agents" : `${title} · Jig Harness`;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <title>{pageTitle}</title>
+    <script is:inline>
+      // The reader's theme choice, applied before the page paints.
+      try {
+        const t = localStorage.getItem("jig-theme");
+        if (t === "light" || t === "dark")
+          document.documentElement.dataset.theme = t;
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <Header />
+
+    <main id="main">
+      <slot />
+    </main>
+
+    <footer class="foot wrap">
+      <div class="foot-id">
+        <a class="foot-home" href="/" aria-label="Jig home"><Logo width={88} height={44} /></a>
+        <span>
+          Delivery practices for teams that build and maintain software with AI
+          coding agents. Distilled from a production codebase built with AI
+          agents.
+        </span>
+      </div>
+      <div class="foot-links">
+        <a href="/factory/">How it works</a>
+        <a href="/features/">What you get</a>
+        <a href="/factory/unattended/">With a hub</a>
+        <a href="/adopt/">Getting started</a>
+        <a href="/adopt/existing/">Existing repository</a>
+        <a href="/adopt/greenfield/">New project</a>
+      </div>
+      <div class="foot-links">
+        <a href="/docs/">All reference</a>
+        <a href="/modules/">Modules</a>
+        <a href="/skills/">Skills</a>
+        <a href="/principles/">Principles</a>
+        <a href="/glossary/">Glossary</a>
+        <a href="/stats/">Code statistics</a>
+      </div>
+      <div class="foot-links">
+        <a class="foot-version" href="/whats-new/">plugin v{release.version} · {released} · what's new</a>
+        <a class="foot-repo" href={REPO_URL}><GithubMark />{repoName}</a>
+        <span class="muted">Created by Ophir Radnitz.</span>
+        <span class="muted">The pages are built from the repository's own documents.</span>
+        <span class="muted">
+          Thanks to the <a href={`${REPO_URL}#thanks`}>services Jig's repository relies on</a>.
+        </span>
+        <span class="muted">
+          Licensed under the <a href={`${REPO_URL}/blob/main/LICENSE`}>Apache License 2.0</a>;
+          template files under <a href={`${REPO_URL}/blob/main/LICENSE-MIT-0`}>MIT No Attribution</a>.
+        </span>
+      </div>
+    </footer>
+
+    <div class="tip" role="tooltip" id="term-tip" hidden data-tip></div>
+
+    <script>
+      import "../scripts/site.ts";
+    </script>
+  </body>
+</html>
+
+<style>
+  .skip {
+    position: absolute;
+    left: -9999px;
+  }
+  .skip:focus {
+    left: 16px;
+    top: 8px;
+    z-index: 50;
+    background: var(--card);
+    padding: 6px 10px;
+    border-radius: var(--r);
+  }
+
+  .foot {
+    background: var(--sunk);
+    border-top: 1px solid var(--line);
+    padding-block: 32px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+    gap: 24px;
+    font-size: 14.5px;
+    line-height: 1.5;
+  }
+  .foot-id {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    align-items: flex-start;
+  }
+  .foot-home {
+    flex: none;
+  }
+  .foot-links {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .foot-version {
+    font-size: 13px;
+    color: var(--accent);
+  }
+  .foot-repo {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+</style>
