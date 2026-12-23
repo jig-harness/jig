@@ -389,7 +389,7 @@ function decideRound(
   if (
     next.round.task !== "conflict.resolve" &&
     reviewer &&
-    reviewerHold(db, ref.partition)?.key === reviewer.key
+    reviewerHold(db, ref.partition, pull.baseBranch)?.key === reviewer.key
   )
     return { kind: "wait", reason: "reviewer-silent" };
   return next;

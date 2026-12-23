@@ -970,6 +970,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       const answer = await readBase(
         open(repository, signal, undefined, true),
         visibleRepository,
+        options.onManagedReviewer,
       );
       if (answer.ok) rememberBase(repository, answer.value);
       return answer;

@@ -165,7 +165,17 @@ export function recordPullReadiness(
   });
   // Keep the changed comparison so a merge wish can end even if the pull
   // is later retargeted back. Only a merge into the recorded base can settle.
-  if (!sameBase) return withholdPullReadiness(db, { partition, target });
+  if (!sameBase) {
+    withholdPullReadiness(db, { partition, target });
+    return recordReviewerHealth(
+      db,
+      partition,
+      pull,
+      pullReadiness,
+      nowMs,
+      false,
+    );
+  }
   db.run(sql`UPDATE source_item SET readiness_expires=${current ? expiresAtMs : null}
     WHERE p=${partition} AND item=${target}`);
   recordReviewerHealth(db, partition, pull, pullReadiness, nowMs, complete);

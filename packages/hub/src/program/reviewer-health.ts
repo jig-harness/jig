@@ -35,3 +35,19 @@ export function reviewerHealthFor(
     });
   };
 }
+
+export function reviewerHealthSummary(
+  rows: NonNullable<ViewerHealthSummary["reviewers"]>,
+) {
+  const max = 64;
+  const reviewers = [...rows]
+    .sort(
+      (a, b) =>
+        Number(b.silentSinceMs !== null) - Number(a.silentSinceMs !== null),
+    )
+    .slice(0, max);
+  return {
+    reviewers,
+    ...(rows.length > max ? { reviewersOmitted: rows.length - max } : {}),
+  };
+}

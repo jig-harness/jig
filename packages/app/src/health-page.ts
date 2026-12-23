@@ -134,7 +134,10 @@ function sourcesFact(health: ViewerHealthSummary, live: boolean) {
 const reportTime = (at: number | null) =>
   at === null ? "No report seen" : utcText(at);
 
-function reviewersFact(health: ViewerHealthSummary): HTMLElement[] {
+function reviewersFact(
+  health: ViewerHealthSummary,
+  live: boolean,
+): HTMLElement[] {
   const reviewers = health.reviewers ?? [];
   if (reviewers.length === 0) return [];
   return [
@@ -156,7 +159,7 @@ function reviewersFact(health: ViewerHealthSummary): HTMLElement[] {
               ? h(
                   "p",
                   "",
-                  `Silent since ${reportTime(row.silentSinceMs)}. Starts and affected rounds are held.`,
+                  `Silent since ${reportTime(row.silentSinceMs)}. ${live ? "Starts and affected rounds are held." : "Starts and affected rounds were held at the last report."}`,
                 )
               : row.recoveredAtMs !== null &&
                   h(
@@ -167,6 +170,12 @@ function reviewersFact(health: ViewerHealthSummary): HTMLElement[] {
           ),
         ),
       ),
+      !!health.reviewersOmitted &&
+        h(
+          "p",
+          "muted",
+          `${health.reviewersOmitted} more reviewer readings are available from the hub CLI.`,
+        ),
     ),
   ];
 }
@@ -218,7 +227,7 @@ export function healthFacts(
   return [
     holdsFact(health, now, live),
     sourcesFact(health, live),
-    ...reviewersFact(health),
+    ...reviewersFact(health, live),
     ...tokenRenewalFacts(health, live),
     ...sourceBudgetFacts(health, now),
     ...webhookRefusalFacts(health),

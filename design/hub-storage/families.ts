@@ -145,9 +145,9 @@ export const EVENT_FAMILIES = {
     entity: "The managed base, in its repository partition",
     binding: "The managed base",
     body: "Waiting heads, the last reviewer report and the current or recovered incident",
-    bodyFields: ["health"],
+    bodyFields: ["health", "policyObservedAtMs"],
     writers: ["OP-SRC-03"],
-    readers: ["OP-HOST-01", "OP-HOST-04", "OP-VIEW-05"],
+    readers: ["OP-HOST-01", "OP-HOST-04", "OP-VIEW-02", "OP-VIEW-03"],
   },
   "pull-settlement": {
     name: "pull-settlement",

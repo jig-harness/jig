@@ -41,16 +41,17 @@ function latestReport(previous: number, report: number | null, now: number) {
   return Math.max(previous, reported) || null;
 }
 
-function recoveredFrom(
+function clearedByReport(
   previous: ReviewerHealth | null,
   lastReportAtMs: number | null,
+  now: number,
 ) {
   const since = previous?.silentSinceMs;
   // A fresh report published just before the alarm can arrive on a later poll.
   return (
     since != null &&
     lastReportAtMs !== null &&
-    lastReportAtMs > since - GRACE_MS &&
+    lastReportAtMs > now - GRACE_MS &&
     lastReportAtMs > (previous?.lastReportAtMs ?? 0)
   );
 }
@@ -69,7 +70,7 @@ export function reviewHealth(
   );
   const waitingHeads = new Set(pulls.map(({ head }) => head)).size;
   const since = previous?.silentSinceMs ?? null;
-  const recovered = recoveredFrom(previous, lastReportAtMs);
+  const cleared = clearedByReport(previous, lastReportAtMs, now);
   const overdue = new Set(
     pulls
       .filter(({ since, fresh }) => fresh && since <= now - GRACE_MS)
@@ -77,15 +78,19 @@ export function reviewHealth(
   ).size;
   const silent =
     waitingHeads > 0 &&
-    !recovered &&
+    !cleared &&
     (since !== null ||
       (overdue >= threshold && (lastReportAtMs ?? 0) <= now - GRACE_MS));
   return {
     waitingHeads,
     lastReportAtMs,
     silentSinceMs: silent ? (since ?? now) : null,
-    recoveredAtMs: recovered
-      ? lastReportAtMs
-      : (previous?.recoveredAtMs ?? null),
+    recoveredAtMs:
+      cleared &&
+      since !== null &&
+      lastReportAtMs !== null &&
+      lastReportAtMs > since
+        ? lastReportAtMs
+        : (previous?.recoveredAtMs ?? null),
   };
 }

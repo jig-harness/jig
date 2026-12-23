@@ -653,6 +653,16 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
                 storage.isTakenOver(workId) || isByListedAuthor(workId),
               relabelled: (target) =>
                 (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
+              onManagedReviewer: async (id, base, observedAtMs) => {
+                if (base.reviewerPolicy !== undefined)
+                  await storage.recordReviewerBase(
+                    GITHUB_FORGE,
+                    id,
+                    base.baseBranch,
+                    base.reviewerPolicy,
+                    observedAtMs,
+                  );
+              },
               onHubMark: noteHub,
             }),
           ];

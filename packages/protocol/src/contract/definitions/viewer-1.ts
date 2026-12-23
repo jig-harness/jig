@@ -583,6 +583,9 @@ export const viewerPart1 = {
         ),
       ),
       webhookRefusals,
+      reviewersOmitted: Type.Optional(
+        Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+      ),
       reviewers: Type.Optional(
         Type.Array(
           Type.Object(

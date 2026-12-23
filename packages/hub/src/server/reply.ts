@@ -375,7 +375,10 @@ export const withoutWebhookRefusals = (reply: HubReply) =>
   withoutHealthField(reply, "webhookRefusals");
 
 export const withoutReviewerHealth = (reply: HubReply) =>
-  withoutHealthField(reply, "reviewers");
+  withoutHealthField(
+    withoutHealthField(reply, "reviewers"),
+    "reviewersOmitted",
+  );
 
 export function checkReply(
   reply: HubReply,

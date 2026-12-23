@@ -35,9 +35,8 @@ describe("repository reviewer health", () => {
         .silentSinceMs,
     ).toBeNull();
     expect(
-      reviewHealth(null, [pull("a"), pull("a"), pull("b")], null, now, 3)
-        .waitingHeads,
-    ).toBe(2);
+      reviewHealth(null, [pull("a"), pull("a"), pull("b")], null, now, 3),
+    ).toMatchObject({ waitingHeads: 2, silentSinceMs: null });
   });
 
   test("keeps a single incident across polls and recovers on newer evidence", () => {
@@ -56,6 +55,26 @@ describe("repository reviewer health", () => {
     expect(reviewHealth(recovered, heads, now + 10, now + grace, 3)).toEqual(
       recovered,
     );
+  });
+
+  test("does not mistake late evidence of an old report for recovery", () => {
+    const incident = reviewHealth(null, heads, null, now, 3);
+    const lateEvidence = reviewHealth(
+      incident,
+      heads,
+      now - 25 * 60_000,
+      now + 20 * 60_000,
+      3,
+    );
+    expect(lateEvidence).toMatchObject({
+      silentSinceMs: now,
+      recoveredAtMs: null,
+    });
+    const stillRecent = reviewHealth(incident, heads, now - 1, now + 10, 3);
+    expect(stillRecent).toMatchObject({
+      silentSinceMs: null,
+      recoveredAtMs: null,
+    });
   });
 
   test("clears an incident when there is no demand and excludes future reports", () => {

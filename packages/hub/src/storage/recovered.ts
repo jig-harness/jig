@@ -612,7 +612,7 @@ export async function recoverHubStorage(
       Object.assign(
         sourceGapOperations(read),
         pullReadinessOperations(read),
-        reviewerHealthOperations(read),
+        reviewerHealthOperations(read, writer.mutate, now),
       ),
     ),
     Object.assign(

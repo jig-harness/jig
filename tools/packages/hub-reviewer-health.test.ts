@@ -189,6 +189,34 @@ test("silence stops an already-offered pickup and a fresh report allows its clai
   });
 });
 
+test("a trusted managed-base policy retires the incident and fences older pull reads", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  for (const number of pulls)
+    await keep(hub, FORGE, WIDGETS, scratch.clock.now(), number);
+
+  scratch.advance(31 * MINUTE);
+  const old = scratch.clock.now();
+  for (const number of pulls) await keep(hub, FORGE, WIDGETS, old, number);
+  expect(
+    hub.hub.reviewerHealth(FORGE, WIDGETS.repositoryId)?.silentSinceMs,
+  ).toBe(old);
+
+  scratch.advance(1000);
+  expect(
+    await hub.hub.recordReviewerBase(
+      FORGE,
+      WIDGETS.repositoryId,
+      "main",
+      null,
+      scratch.clock.now(),
+    ),
+  ).toMatchObject({ ok: true, changed: true });
+  expect(hub.hub.reviewerHealth(FORGE, WIDGETS.repositoryId)).toBeUndefined();
+  await keep(hub, FORGE, WIDGETS, old, 14);
+  expect(hub.hub.reviewerHealth(FORGE, WIDGETS.repositoryId)).toBeUndefined();
+});
+
 test("an outage holds review-dependent rounds and still allows conflict repairs", async () => {
   await using world = await pullOnHub();
   const repo = { repositoryId: String(REPO_ID), repoId: REPO };

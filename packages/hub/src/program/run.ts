@@ -1,4 +1,4 @@
-import { reviewerHealthFor } from "./reviewer-health.ts";
+import { reviewerHealthFor, reviewerHealthSummary } from "./reviewer-health.ts";
 import { enableLoopStalls, observeLoopPass } from "../adapters/loop-stalls.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -297,7 +297,7 @@ async function serve(
     budgetHealth,
     sourceHealth: (ids) => ({
       ...externalHealth(ids),
-      reviewers: reviewerHealth(ids).slice(0, 64),
+      ...reviewerHealthSummary(reviewerHealth(ids)),
     }),
     repoIcons,
   });

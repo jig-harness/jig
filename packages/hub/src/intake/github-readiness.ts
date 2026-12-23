@@ -1,3 +1,4 @@
+import { configuredReviewer } from "../core/reviewer-health.ts";
 import {
   DEFAULT_HOLD_LABELS,
   holdLabelsFromConfig,
@@ -179,6 +180,14 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
     holdLabels: holds,
     ...driveLabels(root),
   };
+}
+
+/** Reviewer settings already read from the repository's managed base. */
+export function managedReviewerPolicy(doc: unknown) {
+  const policy = doc === null ? DEFAULT_POLICY : settings(doc);
+  return policy
+    ? (configuredReviewer({ ...policy, revision: null }) ?? null)
+    : undefined;
 }
 
 function readPolicy(value: unknown): MergePolicy | null {

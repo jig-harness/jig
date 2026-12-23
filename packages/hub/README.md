@@ -2883,14 +2883,17 @@ renewal fails or recovers" on the Account page.
 ### Reviewer health
 
 Health and `jig hub reviewer-health <configuration>` show when GitHub last
-reported a review or reviewer check and how many commits are waiting for each
-repository's configured reviewer. Once the number of overdue heads reaches
-`review.reviewer_silent_pulls` (3 by default), Jig holds new pickups and repair
-rounds that need that reviewer. It sends one notice per incident to each
-device subscribed to reviewer notices with Health access to the repository.
-The next report releases the hold and Jig goes back to its normal scheduling
-order. Health shows the recovery. The reading comes from GitHub and describes
-what the hub can observe about the reviews and check runs it reads.
+reported a review or reviewer check and how many commits are waiting. The hub
+counts pull requests it opens or takes over, including those from configured
+authors. It holds new pickups and affected repair rounds when fresh reads show
+at least `review.reviewer_silent_pulls` overdue heads (3 by default) and no
+reviewer report for 30 minutes. A report, the end of demand or a policy change
+can release the hold. Work resumes in its usual order, and Health shows when
+the reviewer reported again.
+
+Devices subscribed to reviewer notices with Work and Health access to the
+repository get one Web Push notification per active incident. Jig drops the notice
+if the hold ends before delivery. Health shows up to 64 reviewers, with active holds first. The server CLI lists every observed reviewer.
 
 
 To update an existing renewal timer after upgrading the Hub, replace

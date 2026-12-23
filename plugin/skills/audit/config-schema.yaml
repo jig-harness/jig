@@ -782,7 +782,7 @@ fields:
     min: 2
     max: 100
     default: 3
-    read_by: [dispatch]
+    read_by: [hub]
     since: next
   review.reviewer_poll_max_seconds:
     type: integer

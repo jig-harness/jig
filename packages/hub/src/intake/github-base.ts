@@ -1,3 +1,4 @@
+import { managedReviewerPolicy } from "./github-readiness.ts";
 // Scope: validate the base branch, tip and hold-label policy returned by GitHub.
 import { isTestPostgres, type TestPostgres } from "@jig/protocol/contract";
 import {
@@ -14,7 +15,11 @@ import {
   type KeepPriorities,
   prioritiesRef,
 } from "./github-priorities-record.ts";
-import type { GithubRepository, ManagedBase } from "./github-reader-types.ts";
+import type {
+  GithubReaderOptions,
+  GithubRepository,
+  ManagedBase,
+} from "./github-reader-types.ts";
 import { priorityPolicyError } from "./github-priority.ts";
 import { BASE_QUERY } from "./github-queries.ts";
 import {
@@ -232,12 +237,18 @@ function validateBaseAnswer(
     base: {
       ...base.value,
       allowedProviders: providerPolicy.providers,
+      ...reviewerPolicyField(policyDoc.ok ? policyDoc.doc : undefined),
       ...(testPostgres ? { testPostgres } : {}),
       ...(githubParking ? { githubParking } : {}),
       ...(githubCloseLabels ? { githubCloseLabels } : {}),
     },
     holdLabels,
   };
+}
+
+function reviewerPolicyField(doc: unknown) {
+  const reviewerPolicy = managedReviewerPolicy(doc);
+  return reviewerPolicy === undefined ? {} : { reviewerPolicy };
 }
 
 /** Fenced in-memory cache of repository hold labels, keyed by repository ID.
@@ -287,6 +298,7 @@ export async function readBase(
     answer: SourceAnswer,
     repository: GithubRepository,
   ) => Json | undefined,
+  onManagedReviewer?: GithubReaderOptions["onManagedReviewer"],
 ): Promise<ReadOutcome<ManagedBase>> {
   const configured = repository.baseBranch;
   const invalid =
@@ -316,9 +328,11 @@ export async function readBase(
     return checked.failure;
   }
   rememberHoldLabels(checked.holdLabels, pages.startedAtMs);
-  return ok({
+  const base = {
     ...checked.base,
     holdLabels: checked.holdLabels,
     holdLabelsObservedAtMs: pages.startedAtMs,
-  });
+  };
+  await onManagedReviewer?.(repository.repositoryId, base, pages.startedAtMs);
+  return ok(base);
 }

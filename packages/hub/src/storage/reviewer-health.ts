@@ -5,8 +5,14 @@ import {
   reviewHealth,
   type ReviewerHealth,
 } from "../core/reviewer-health.ts";
-import { type Queries, storedInteger } from "./connection.ts";
-import { canonicalJson, repoPartition } from "./records.ts";
+import {
+  changed,
+  type Queries,
+  storedInteger,
+  unchanged,
+} from "./connection.ts";
+import type { RecoveryMutation } from "./recovered.ts";
+import { canonicalJson, decidedNow, repoPartition } from "./records.ts";
 import { readQuery } from "./connection.ts";
 import { appendEvent, latestEvent } from "./source-events.ts";
 import type { TrustedRead } from "./source-model.ts";
@@ -26,6 +32,7 @@ interface StoredReviewerHealth extends ReviewerHealth {
   readonly key: string;
   readonly reviewer: string;
   readonly base: string;
+  readonly threshold: number;
 }
 
 function storedReviewerHealth(db: Queries, partition: string) {
@@ -84,6 +91,8 @@ function reviewerWaiting(
   if (
     !complete ||
     facts.checks === null ||
+    facts.mergeable === "UNKNOWN" ||
+    facts.mergeable === null ||
     facts.reviewerWitnessComplete !== true
   )
     return continues ? waiting : undefined;
@@ -109,6 +118,7 @@ export function reviewerReadFields(
         reviewerReadComplete:
           complete &&
           facts.checks !== null &&
+          facts.mergeable === "MERGEABLE" &&
           facts.reviewerWitnessComplete === true,
       }
     : {};
@@ -166,7 +176,7 @@ function readHealth(
   db: Queries,
   partition: string,
   base: string,
-  facts: PullReadinessFacts,
+  report: number | null,
   { key, reviewer, threshold }: Reviewer,
   now: number,
   previous: StoredReviewerHealth | undefined,
@@ -175,18 +185,48 @@ function readHealth(
     key,
     reviewer,
     base,
+    threshold,
     ...reviewHealth(
       previous?.key === key && previous.base === base ? previous : null,
       waitingHeads(db, partition, base, key, now),
-      lastReport(facts, now),
+      report,
       now,
       threshold,
     ),
   };
 }
 
-/** A decision writes the outage once, along with the forge evidence that
- * opened or ended it. Replaying a read does not create another incident. */
+function keepHealth(
+  db: Queries,
+  partition: string,
+  health: StoredReviewerHealth | null,
+  now: number,
+  policyObservedAtMs: number,
+) {
+  const event = latestEvent(db, partition, FAMILY, ENTITY);
+  if (
+    canonicalJson(health) === canonicalJson(event?.body.health ?? null) &&
+    policyObservedAtMs === (event?.body.policyObservedAtMs ?? 0)
+  )
+    return unchanged;
+  appendEvent(db, {
+    partition,
+    family: FAMILY,
+    entity: ENTITY,
+    binding: ENTITY,
+    occurredAtMs: now,
+    body: { health, policyObservedAtMs },
+  });
+  return changed;
+}
+
+function policyFence(db: Queries, partition: string): number {
+  const time = latestEvent(db, partition, FAMILY, ENTITY)?.body
+    .policyObservedAtMs;
+  return typeof time === "number" ? time : 0;
+}
+
+/** Fold the activity and demand observed in a pull read. */
 export function recordReviewerHealth(
   db: Queries,
   partition: string,
@@ -195,30 +235,86 @@ export function recordReviewerHealth(
   now: number,
   complete: boolean,
 ) {
-  if (!complete) return;
-  const base = facts.managedBase;
-  if (!base || base !== pull.approvalEvidence?.baseRef || !facts.policy) return;
+  const fence = policyFence(db, partition);
+  if (pull.observedAtMs < fence) return;
   const prev = storedReviewerHealth(db, partition);
-  const reviewer = configuredReviewer(facts.policy);
-  const health = reviewer
-    ? readHealth(db, partition, base, facts, reviewer, now, prev)
-    : null;
-  if (canonicalJson(health) === canonicalJson(prev ?? null)) return;
-  appendEvent(db, {
-    partition,
-    family: FAMILY,
-    entity: ENTITY,
-    binding: ENTITY,
-    occurredAtMs: now,
-    body: { health },
-  });
+  const base = facts.managedBase;
+  if (
+    base &&
+    base === pull.approvalEvidence?.baseRef &&
+    complete &&
+    facts.policy
+  ) {
+    const reviewer = configuredReviewer(facts.policy);
+    const health = reviewer
+      ? readHealth(
+          db,
+          partition,
+          base,
+          lastReport(facts, now),
+          reviewer,
+          now,
+          prev,
+        )
+      : null;
+    const policyChanged =
+      prev?.key !== reviewer?.key || (prev !== undefined && prev.base !== base);
+    keepHealth(
+      db,
+      partition,
+      health,
+      now,
+      policyChanged ? pull.observedAtMs : fence,
+    );
+  } else if (prev) {
+    // A closure or retargeting can remove demand without reporting a review.
+    keepHealth(
+      db,
+      partition,
+      readHealth(db, partition, prev.base, null, prev, now, prev),
+      now,
+      fence,
+    );
+  }
 }
 
-export function reviewerHealthOperations(db: Queries) {
+export function reviewerHealthOperations(
+  db: Queries,
+  mutate: RecoveryMutation,
+  now: () => number,
+) {
   return {
     reviewerHealth: (forge: string, repository: string) =>
       readQuery(() =>
         storedReviewerHealth(db, repoPartition(forge, repository)),
       ),
+    recordReviewerBase(
+      forge: string,
+      repository: string,
+      base: string,
+      policy: Reviewer | null,
+      observedAtMs: number,
+    ) {
+      const partition = repoPartition(forge, repository);
+      return mutate(partition, [], (tx) => {
+        const fence = policyFence(tx, partition);
+        if (observedAtMs < fence) return unchanged;
+        const prior = storedReviewerHealth(tx, partition);
+        if (!policy && !prior) return unchanged;
+        const { nowMs } = decidedNow({ nowMs: observedAtMs }, now);
+        const health = policy
+          ? readHealth(tx, partition, base, null, policy, nowMs, prior)
+          : null;
+        const policyChanged =
+          prior?.key !== policy?.key || prior?.base !== base;
+        return keepHealth(
+          tx,
+          partition,
+          health,
+          nowMs,
+          policyChanged ? observedAtMs : fence,
+        );
+      });
+    },
   };
 }

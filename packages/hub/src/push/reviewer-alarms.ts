@@ -91,7 +91,9 @@ export function ingestReviewerAlarms(
 export function notificationBatches(events: readonly PushCandidateEvent[]) {
   return [
     events.filter(({ kind }) => kind === "token-renewal"),
-    events.filter(({ kind }) => kind === "reviewer-silent"),
+    ...events
+      .filter(({ kind }) => kind === "reviewer-silent")
+      .map((event) => [event]),
     events.filter(
       ({ kind }) => kind !== "token-renewal" && kind !== "reviewer-silent",
     ),
