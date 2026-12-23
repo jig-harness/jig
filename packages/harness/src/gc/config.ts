@@ -209,13 +209,20 @@ function collectionPolicy(
     | "min_free_bytes"
     | "archive_max_bytes"
     | "verifier_roots"
+    | "prune_idle_days"
   >
 > {
   const times = schedule(gc);
   if (!times.ok) return times;
   const roots = verifierRoots(gc.verifier_roots);
   if (!roots.ok) return roots;
-  return ok({ ...times.value, verifier_roots: roots.value });
+  const prune = pruneIdleDays(gc.prune_idle_days);
+  if (!prune.ok) return prune;
+  return ok({
+    ...times.value,
+    verifier_roots: roots.value,
+    ...(prune.value === undefined ? {} : { prune_idle_days: prune.value }),
+  });
 }
 /** 0 turns pruning off; otherwise, like `idle_days`, the guard can only tighten the default. */
 function pruneIdleDays(value: unknown): Configured<number | undefined> {
@@ -260,15 +267,12 @@ export function parseMachine(value: unknown): Configured<MachineConfig> {
   if (!disabled.ok) return disabled;
   const policy = collectionPolicy(gc);
   if (!policy.ok) return policy;
-  const prune = pruneIdleDays(gc.prune_idle_days);
-  if (!prune.ok) return prune;
   return ok({
     repositories: repositories.value,
     disabled: disabled.value,
     idle_days: idle_days.value,
     receipts: gc.receipts === true,
     ...policy.value,
-    ...(prune.value === undefined ? {} : { prune_idle_days: prune.value }),
     ...(orca.value === undefined ? {} : { orca: orca.value }),
   });
 }

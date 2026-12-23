@@ -1,5 +1,5 @@
 /** Inventory is safe without the session opener's lifecycle and lock protocol. */
-import { existsSync, realpathSync, rmSync } from "node:fs";
+import { realpathSync, rmSync } from "node:fs";
 import { isMapping } from "../../../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
 import {
@@ -47,7 +47,7 @@ import {
   supersededClaims,
 } from "./worktree-guard.ts";
 import {
-  markingSince,
+  legacyPolicy,
   type Archived,
   type ArchivePolicy,
   type LegacyPolicy,
@@ -101,17 +101,7 @@ import {
   reviewBaseProof,
   reviewSessionBases,
 } from "./review-base.ts";
-import {
-  plannable,
-  prunable,
-  pruneRetained,
-  retainedDetails,
-  retainedForPruning,
-  SpaceLedger,
-  targetsInDetails,
-  type PrunePlan,
-  type PruneTarget,
-} from "./worktree-caches.ts";
+import { RetainedPruning } from "./worktree-caches.ts";
 
 /** Seconds `orca worktree rm` may take: it deletes the checkout's files. */
 const ORCA_REMOVE_TIMEOUT_SEC = 300;
@@ -125,8 +115,6 @@ const ORCA_REMOVAL_LIMIT_MS = 30 * 60_000;
 const AGENT_TOOL = "agent-tool";
 /** Seconds `git worktree remove` may take: it deletes the checkout's files, dependency directories included. */
 const GIT_REMOVE_TIMEOUT_SEC = 300;
-/** The most one run spends checking kept worktrees before pruning them. */
-const PRUNE_PLANNING_LIMIT_MS = 20 * 60_000;
 
 /** A worktree Orca manages: its id, and its path exactly as Orca reports it. */
 interface OrcaWorktree {
@@ -671,31 +659,6 @@ function archiveNote(archived: Archived | null): string {
     ? ""
     : ` archived ${archived.paths.length} ignored path(s), ${archived.bytes} bytes, to ${archived.path},`;
 }
-/**
- * The archive policy with the instant marking began on this host, read once
- * per run; undefined, so nothing is archived, without a policy or when the
- * instant cannot be read or recorded.
- */
-function legacyPolicy(
-  archive: ArchivePolicy | undefined,
-): () => LegacyPolicy | undefined {
-  let read: { value: LegacyPolicy | undefined } | undefined;
-  return () => {
-    if (read === undefined) {
-      // Stamped even while archiving is off, so enabling it later does not
-      // date the worktrees made meanwhile as older than marking.
-      const since =
-        archive === undefined ? undefined : markingSince(archive.root);
-      read = {
-        value:
-          archive !== undefined && archive.maxBytes > 0 && since?.ok
-            ? { ...archive, since: since.value }
-            : undefined,
-      };
-    }
-    return read.value;
-  };
-}
 /** A worktree as the inventory lists it, before any proof. */
 type Listed = { id: string; details: Record<string, unknown> };
 /**
@@ -793,62 +756,13 @@ export function worktreesKind(
   pruneIdleDays: number = idleDays,
 ): CollectionKind {
   const legacy = legacyPolicy(archive);
-  // Kept worktrees' space across this run, and the pruning each may take.
-  const ledger = new SpaceLedger();
-  const plans = new Map<
-    string,
-    { identity: WorktreeIdentity; targets: PruneTarget[] }
-  >();
-  const pruneGuardMs = pruneIdleDays * 86_400_000;
-  // The time this run spends planning pruning; past the limit, later
-  // worktrees wait for the next run, which skips those already pruned.
-  let planningMs = 0;
-  const verifiedPaths = [...(verifiedFiles?.keys() ?? [])];
-  /**
-   * A kept worktree's proof with its pruning plan and measured space. A
-   * worktree this run removes whole gets neither.
-   */
-  const withRetained = async (
-    resource: Resource,
-    proof: Proof,
-  ): Promise<Proof> => {
-    plans.delete(resource.id);
-    if (!plannable(resource) || proof.state === "gone") return proof;
-    if (proof.state === "dead" && proof.reportOnly === undefined) return proof;
-    if (!existsSync(resource.id)) return proof;
-    const targets = retainedForPruning(proof)
-      ? targetsInDetails(proof.details, verifiedPaths)
-      : [];
-    let plan: PrunePlan | null = null;
-    if (targets.length > 0 && pruneIdleDays === 0)
-      plan = { targets, protected: "pruning is off (gc.prune_idle_days: 0)" };
-    else if (targets.length > 0 && planningMs >= PRUNE_PLANNING_LIMIT_MS)
-      plan = {
-        targets,
-        protected: "this run's pruning time is spent; a later run continues",
-      };
-    else if (targets.length > 0) {
-      const started = currentMs();
-      const ready = await prunable(resource.id, pruneGuardMs);
-      planningMs += currentMs() - started;
-      if (ready.ok) {
-        plans.set(resource.id, { identity: ready.value, targets });
-        plan = { targets };
-      } else plan = { targets, protected: ready.failure.reason };
-    }
-    const space = ledger.measure(
-      resource.id,
-      plan !== null && plan.protected === undefined
-        ? targets.map((target) => target.path)
-        : [],
-    );
-    const added = retainedDetails(plan, space);
-    if (Object.keys(added).length === 0) return proof;
-    return {
-      ...proof,
-      details: { ...(isMapping(proof.details) ? proof.details : {}), ...added },
-    };
-  };
+  // Kept worktrees' pruning and space across this run.
+  const retained = new RetainedPruning({
+    regenerablePaths,
+    verified: [...(verifiedFiles?.keys() ?? [])],
+    idleDays: pruneIdleDays,
+    processOwned: isProcessOwned,
+  });
   // What each agent tool or Orca tree's latest proof saw, for its collection.
   const proved = new Map<
     string,
@@ -1029,25 +943,9 @@ export function worktreesKind(
       ]);
     },
     prove: async (resource) =>
-      withRetained(resource, await proveWorktree(resource)),
-    tidy: async (resource) => {
-      const plan = plans.get(resource.id);
-      plans.delete(resource.id);
-      if (plan === undefined) return null;
-      const pruned = await pruneRetained(
-        resource.id,
-        plan,
-        { regenerablePaths },
-        isProcessOwned(resource),
-        pruneGuardMs,
-        verifiedPaths,
-      );
-      return {
-        details: { pruned },
-        ...(pruned.outcome === "failed" ? { failure: pruned.reason } : {}),
-      };
-    },
-    summary: () => ledger.summary(),
+      retained.withRetained(resource, await proveWorktree(resource)),
+    tidy: (resource) => retained.tidy(resource),
+    summary: () => retained.summary(),
     collect: async (resource) => {
       const settled =
         orca === undefined ? null : settledClaim(resource, repository);

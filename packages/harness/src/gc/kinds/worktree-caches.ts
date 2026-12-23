@@ -15,7 +15,7 @@
  * free: those whose every link lies inside a path to prune.
  */
 import {
-  type BigIntStats,
+  existsSync,
   lstatSync,
   readdirSync,
   realpathSync,
@@ -29,14 +29,13 @@ import {
   type Outcome,
 } from "../../../../../plugin/shared/outcome.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
-import type { Proof, Resource } from "../types.ts";
+import type { Proof, Resource, Tidied } from "../types.ts";
 import { holderOf, verifiedWorktreeActivity } from "./worktree-git.ts";
 import type { IgnoredContent, SetAside } from "./worktree-ignored.ts";
 import {
   ignoredContentOf,
   trackedState,
   worktreeIdentity,
-  type WorktreeContentPolicy,
   type WorktreeIdentity,
 } from "./worktree-proof.ts";
 
@@ -100,7 +99,7 @@ export function pruneTargets(
   return outer;
 }
 /** The targets a proof's receipt details name, from the lists `withSetAside` records. */
-export function targetsInDetails(
+function targetsInDetails(
   details: unknown,
   verified: readonly string[],
 ): PruneTarget[] {
@@ -125,7 +124,7 @@ export function targetsInDetails(
  * own proof found it short of preservation proof (`finding`) or eligible but
  * report-only. A live or unverified checkout stays as it is.
  */
-export function retainedForPruning(proof: Proof): boolean {
+function retainedForPruning(proof: Proof): boolean {
   return (
     proof.state === "finding" ||
     (proof.state === "dead" && proof.reportOnly !== undefined)
@@ -133,7 +132,7 @@ export function retainedForPruning(proof: Proof): boolean {
 }
 
 /** Why a kept worktree is not pruned now, or its identity when it may be. */
-export async function prunable(
+async function prunable(
   path: string,
   guardMs: number,
 ): Promise<Outcome<WorktreeIdentity, string>> {
@@ -228,60 +227,79 @@ export function removePinned(
     process.chdir(home);
   }
 }
-export interface PruneOutcome {
+interface PruneOutcome {
   outcome: "pruned" | "kept" | "failed";
   reason: string;
   removed: PruneTarget[];
   skipped: { path: string; reason: string }[];
 }
-/**
- * Prune a kept worktree's planned targets once more evidence agrees: the
- * same identity as the plan, still idle and unchanged, the targets still
- * listed as ignored and still proved rebuildable by the same rule, and no
- * process holding the tree. Each target is removed without following links.
- */
-export async function pruneRetained(
-  path: string,
-  planned: { identity: WorktreeIdentity; targets: PruneTarget[] },
-  policy: WorktreeContentPolicy,
-  processOwned: boolean,
-  guardMs: number,
-  verified: readonly string[],
-): Promise<PruneOutcome> {
-  const kept = (reason: string): PruneOutcome => ({
+/** What a prune attempt keeps: the reason, and the planned paths it set aside. */
+function keptOutcome(
+  reason: string,
+  skipped: PruneOutcome["skipped"] = [],
+): PruneOutcome {
+  return {
     outcome: "kept",
     reason: `kept rebuildable content: ${reason}`,
     removed: [],
-    skipped: [],
-  });
-  const ready = await prunable(path, guardMs);
-  if (!ready.ok) return kept(ready.failure.reason);
+    skipped,
+  };
+}
+/**
+ * The planned targets the fresh evidence still allows: the same identity as
+ * the plan, still idle and unchanged, each path still listed as ignored and
+ * proved rebuildable by the same rule, and no process holding the tree.
+ */
+async function currentTargets(
+  path: string,
+  planned: { identity: WorktreeIdentity; targets: PruneTarget[] },
+  check: PruneCheck,
+): Promise<
+  { targets: PruneTarget[]; skipped: PruneOutcome["skipped"] } | PruneOutcome
+> {
+  const ready = await prunable(path, check.guardMs);
+  if (!ready.ok) return keptOutcome(ready.failure.reason);
   if (
     ready.value.head !== planned.identity.head ||
     ready.value.name !== planned.identity.name
   )
-    return kept("the worktree's commit or branch moved since its proof");
+    return keptOutcome("the worktree's commit or branch moved since its proof");
   const content = await ignoredContentOf(
     path,
-    { regenerablePaths: policy.regenerablePaths },
-    processOwned,
+    { regenerablePaths: check.regenerablePaths },
+    check.processOwned,
   );
   if (!content.ok)
-    return kept(`ignored content unreadable: ${content.failure.reason}`);
-  const fresh = pruneTargets(content.value, verified);
-  const targets = planned.targets.filter((target) =>
-    fresh.some((now) => now.path === target.path && now.rule === target.rule),
-  );
+    return keptOutcome(`ignored content unreadable: ${content.failure.reason}`);
+  const fresh = pruneTargets(content.value, check.verified);
+  const still = (target: PruneTarget) =>
+    fresh.some((now) => now.path === target.path && now.rule === target.rule);
+  const targets = planned.targets.filter(still);
   const skipped = planned.targets
-    .filter((target) => !targets.includes(target))
+    .filter((target) => !still(target))
     .map((target) => ({
       path: target.path,
       reason: "no longer proved rebuildable by the same rule",
     }));
   if (targets.length === 0)
-    return { ...kept("no planned path is still proved rebuildable"), skipped };
+    return keptOutcome("no planned path is still proved rebuildable", skipped);
   const free = await unheld(path);
-  if (!free.ok) return { ...kept(free.failure.reason), skipped };
+  return free.ok
+    ? { targets, skipped }
+    : keptOutcome(free.failure.reason, skipped);
+}
+/** Error codes that leave one target in place without failing the run. */
+const SKIPPED_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "EACCES",
+]);
+/** Remove each target from its pinned parent; a removal that fails stops the rest. */
+function removeTargets(
+  path: string,
+  targets: PruneTarget[],
+  skipped: PruneOutcome["skipped"],
+): PruneOutcome {
   const realRoot = realpathSync.native(path);
   const removed: PruneTarget[] = [];
   for (const target of targets) {
@@ -289,33 +307,49 @@ export async function pruneRetained(
     try {
       done = removePinned(path, realRoot, target.path);
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR" || code === "EACCES") {
-        skipped.push({ path: target.path, reason: `not removed: ${code}` });
-        continue;
-      }
-      return {
-        outcome: "failed",
-        reason: `pruning ${target.path} failed: ${error instanceof Error ? error.message : String(error)}`,
-        removed,
-        skipped,
-      };
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (!SKIPPED_CODES.has(code))
+        return {
+          outcome: "failed",
+          reason: `pruning ${target.path} failed: ${error instanceof Error ? error.message : String(error)}`,
+          removed,
+          skipped,
+        };
+      done = { skipped: `not removed: ${code}` };
     }
-    if ("skipped" in done) {
+    if ("skipped" in done)
       skipped.push({ path: target.path, reason: done.skipped });
-      continue;
-    }
-    removed.push(target);
+    else removed.push(target);
   }
+  if (removed.length === 0)
+    return keptOutcome("no target could be removed safely", skipped);
   return {
-    outcome: removed.length > 0 ? "pruned" : "kept",
-    reason:
-      removed.length > 0
-        ? `pruned ${removed.length} rebuildable path(s); the checkout and protected content stay`
-        : "kept rebuildable content: no target could be removed safely",
+    outcome: "pruned",
+    reason: `pruned ${removed.length} rebuildable path(s); the checkout and protected content stay`,
     removed,
     skipped,
   };
+}
+/** What a prune attempt rechecks against. */
+interface PruneCheck {
+  regenerablePaths: readonly string[] | undefined;
+  processOwned: boolean;
+  guardMs: number;
+  verified: readonly string[];
+}
+/**
+ * Prune a kept worktree's planned targets once fresh evidence agrees
+ * (`currentTargets`), each removed from its pinned parent without following
+ * links.
+ */
+async function pruneRetained(
+  path: string,
+  planned: { identity: WorktreeIdentity; targets: PruneTarget[] },
+  check: PruneCheck,
+): Promise<PruneOutcome> {
+  const current = await currentTargets(path, planned, check);
+  if ("outcome" in current) return current;
+  return removeTargets(path, current.targets, current.skipped);
 }
 
 /** One inode's allocation and where its links were seen. */
@@ -346,6 +380,98 @@ export interface RetainedSpace {
 }
 const ENTRY_LIMIT_MS = 30_000;
 const RUN_LIMIT_MS = 10 * 60_000;
+interface WalkEntry {
+  path: string;
+  rel: string;
+  inTarget: boolean;
+}
+/** One worktree's walk: every entry by `lstat`, never following a link, until its deadline. */
+class TreeWalk {
+  partial = false;
+  private readonly own = new Map<string, number>();
+  private readonly pruned = new Set<string>();
+  private readonly stack: WalkEntry[];
+  private readonly targets: ReadonlySet<string>;
+  private readonly deadline: number;
+  private readonly record: (
+    key: string,
+    blocks: number,
+    links: number,
+    inTarget: boolean,
+  ) => void;
+  constructor(
+    root: string,
+    targets: readonly string[],
+    deadline: number,
+    record: (
+      key: string,
+      blocks: number,
+      links: number,
+      inTarget: boolean,
+    ) => void,
+  ) {
+    this.stack = [{ path: root, rel: "", inTarget: false }];
+    this.targets = new Set(targets);
+    this.deadline = deadline;
+    this.record = record;
+  }
+  run(): void {
+    while (this.stack.length > 0) {
+      if (currentMs() > this.deadline) {
+        this.partial = true;
+        return;
+      }
+      this.visit(this.stack.pop() as WalkEntry);
+    }
+  }
+  /** The worktree's own figures: each inode once, those under targets apart. */
+  space(): WorktreeSpace {
+    let allocatedBytes = 0;
+    for (const blocks of this.own.values()) allocatedBytes += blocks;
+    let prunableBytes = 0;
+    for (const key of this.pruned) prunableBytes += this.own.get(key) ?? 0;
+    return {
+      allocatedBytes,
+      prunableBytes,
+      ...(this.partial ? { partial: true } : {}),
+    };
+  }
+  private visit(entry: WalkEntry): void {
+    const stat = this.read(() => lstatSync(entry.path, { bigint: true }));
+    if (stat === null) return;
+    const key = `${stat.dev}:${stat.ino}`;
+    const blocks = Number(stat.blocks) * 512;
+    // A directory has no hard links of its own; its link count counts children.
+    const links = stat.isDirectory() ? 1 : Number(stat.nlink);
+    this.record(key, blocks, links, entry.inTarget);
+    this.own.set(key, blocks);
+    if (entry.inTarget) this.pruned.add(key);
+    if (stat.isDirectory()) this.enter(entry);
+  }
+  private enter(entry: WalkEntry): void {
+    const names = this.read(() => readdirSync(entry.path));
+    for (const name of names ?? []) {
+      // A linked worktree's Git file; its objects live in the clone.
+      if (entry.rel === "" && name === ".git") continue;
+      const rel = entry.rel === "" ? name : `${entry.rel}/${name}`;
+      this.stack.push({
+        path: join(entry.path, name),
+        rel,
+        inTarget: entry.inTarget || this.targets.has(rel),
+      });
+    }
+  }
+  /** A read that tolerates an entry gone since its directory was listed; any other failure leaves a gap. */
+  private read<T>(body: () => T): T | null {
+    try {
+      return body();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+        this.partial = true;
+      return null;
+    }
+  }
+}
 /**
  * Allocated space across the kept worktrees of one run. A file's blocks are
  * counted once however many of its links the walks meet; its link count
@@ -371,70 +497,17 @@ export class SpaceLedger {
       return null;
     }
     const started = currentMs();
-    const deadline =
-      started + Math.min(this.entryLimitMs, this.runLimitMs - this.spent);
-    const own = new Map<string, number>();
-    const pruned = new Set<string>();
-    let partial = false;
-    const stack: { path: string; rel: string; inTarget: boolean }[] = [
-      { path: root, rel: "", inTarget: false },
-    ];
-    while (stack.length > 0) {
-      if (currentMs() > deadline) {
-        partial = true;
-        break;
-      }
-      const { path, rel, inTarget } = stack.pop() as (typeof stack)[number];
-      let stat: BigIntStats;
-      try {
-        stat = lstatSync(path, { bigint: true });
-      } catch (error) {
-        // Gone since its directory was read; anything else leaves a gap.
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") partial = true;
-        continue;
-      }
-      const key = `${stat.dev}:${stat.ino}`;
-      const blocks = Number(stat.blocks) * 512;
-      const links = stat.isDirectory() ? 1 : Number(stat.nlink);
-      const entry = this.inodes.get(key);
-      if (entry === undefined)
-        this.inodes.set(key, { blocks, links, inTargets: inTarget ? 1 : 0 });
-      else {
-        entry.links = Math.max(entry.links, links);
-        if (inTarget) entry.inTargets++;
-      }
-      own.set(key, blocks);
-      if (inTarget) pruned.add(key);
-      if (!stat.isDirectory()) continue;
-      let names: string[];
-      try {
-        names = readdirSync(path);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") partial = true;
-        continue;
-      }
-      for (const name of names) {
-        const childRel = rel === "" ? name : `${rel}/${name}`;
-        // A linked worktree's Git file; its objects live in the clone.
-        if (rel === "" && name === ".git") continue;
-        stack.push({
-          path: join(path, name),
-          rel: childRel,
-          inTarget: inTarget || targets.includes(childRel),
-        });
-      }
-    }
+    const walk = new TreeWalk(
+      root,
+      targets,
+      started + Math.min(this.entryLimitMs, this.runLimitMs - this.spent),
+      (key, blocks, links, inTarget) =>
+        this.record(key, blocks, links, inTarget),
+    );
+    walk.run();
     this.spent += currentMs() - started;
-    if (partial) this.incomplete++;
-    let allocatedBytes = 0;
-    for (const blocks of own.values()) allocatedBytes += blocks;
-    let prunableBytes = 0;
-    for (const key of pruned) prunableBytes += own.get(key) ?? 0;
-    return {
-      allocatedBytes,
-      prunableBytes,
-      ...(partial ? { partial: true } : {}),
-    };
+    if (walk.partial) this.incomplete++;
+    return walk.space();
   }
   /** The run's totals, or undefined when no kept worktree was measured. */
   summary(): RetainedSpace | undefined {
@@ -456,16 +529,30 @@ export class SpaceLedger {
       ...(this.incomplete > 0 ? { incomplete: this.incomplete } : {}),
     };
   }
+  private record(
+    key: string,
+    blocks: number,
+    links: number,
+    inTarget: boolean,
+  ): void {
+    const entry = this.inodes.get(key);
+    if (entry === undefined) {
+      this.inodes.set(key, { blocks, links, inTargets: inTarget ? 1 : 0 });
+      return;
+    }
+    entry.links = Math.max(entry.links, links);
+    if (inTarget) entry.inTargets++;
+  }
 }
 
 /** A kept worktree's pruning plan, as its receipt line names it. */
-export interface PrunePlan {
+interface PrunePlan {
   targets: PruneTarget[];
   /** Why nothing is pruned now; absent when the plan is eligible. */
   protected?: string;
 }
 /** What the prune plan and the space of a kept worktree add to its receipt details. */
-export function retainedDetails(
+function retainedDetails(
   plan: PrunePlan | null,
   space: WorktreeSpace | null,
 ): Record<string, unknown> {
@@ -475,7 +562,7 @@ export function retainedDetails(
   };
 }
 /** Whether a resource is a worktree the kind may plan pruning for. */
-export function plannable(resource: Resource): boolean {
+function plannable(resource: Resource): boolean {
   return (
     isMapping(resource.details) &&
     resource.details.locked !== true &&
@@ -483,4 +570,98 @@ export function plannable(resource: Resource): boolean {
     resource.details.runtime !== "review-base" &&
     resource.details.inventoryFailure === undefined
   );
+}
+
+/** The most one run spends checking kept worktrees before pruning them. */
+const PRUNE_PLANNING_LIMIT_MS = 20 * 60_000;
+/** What the worktrees kind's pruning is configured with. */
+export interface RetainedOptions {
+  regenerablePaths: readonly string[];
+  /** The files `gc.verified_files` covers, relative to each worktree. */
+  verified: readonly string[];
+  /** The pruning idle guard in days; 0 turns pruning off. */
+  idleDays: number;
+  processOwned: (resource: Resource) => boolean;
+}
+/**
+ * The worktrees kind's pruning and space accounting for one run: each kept
+ * worktree's plan, made at its proof, and the space its walk measured.
+ */
+export class RetainedPruning {
+  private readonly ledger = new SpaceLedger();
+  private readonly plans = new Map<
+    string,
+    { identity: WorktreeIdentity; targets: PruneTarget[] }
+  >();
+  // Past the limit, later worktrees wait for the next run, which finds
+  // nothing left to prune in those already pruned.
+  private planningMs = 0;
+  private readonly options: RetainedOptions;
+  constructor(options: RetainedOptions) {
+    this.options = options;
+  }
+  /** A kept worktree's proof with its pruning plan and measured space; a worktree this run removes whole gets neither. */
+  async withRetained(resource: Resource, proof: Proof): Promise<Proof> {
+    this.plans.delete(resource.id);
+    if (!this.kept(resource, proof)) return proof;
+    const targets = retainedForPruning(proof)
+      ? targetsInDetails(proof.details, this.options.verified)
+      : [];
+    const plan =
+      targets.length === 0 ? null : await this.plan(resource.id, targets);
+    const eligible = plan !== null && plan.protected === undefined;
+    const space = this.ledger.measure(
+      resource.id,
+      eligible ? targets.map((target) => target.path) : [],
+    );
+    const added = retainedDetails(plan, space);
+    if (Object.keys(added).length === 0) return proof;
+    return {
+      ...proof,
+      details: { ...(isMapping(proof.details) ? proof.details : {}), ...added },
+    };
+  }
+  /** Prune what the worktree's plan named, once fresh evidence agrees; null without a plan. */
+  async tidy(resource: Resource): Promise<Tidied | null> {
+    const plan = this.plans.get(resource.id);
+    this.plans.delete(resource.id);
+    if (plan === undefined) return null;
+    const pruned = await pruneRetained(resource.id, plan, {
+      regenerablePaths: this.options.regenerablePaths,
+      processOwned: this.options.processOwned(resource),
+      guardMs: this.guardMs(),
+      verified: this.options.verified,
+    });
+    return {
+      details: { pruned },
+      ...(pruned.outcome === "failed" ? { failure: pruned.reason } : {}),
+    };
+  }
+  summary(): RetainedSpace | undefined {
+    return this.ledger.summary();
+  }
+  private guardMs(): number {
+    return this.options.idleDays * 86_400_000;
+  }
+  /** Whether the worktree stays after this run, so its content and space count. */
+  private kept(resource: Resource, proof: Proof): boolean {
+    if (!plannable(resource) || proof.state === "gone") return false;
+    if (proof.state === "dead" && proof.reportOnly === undefined) return false;
+    return existsSync(resource.id);
+  }
+  private async plan(path: string, targets: PruneTarget[]): Promise<PrunePlan> {
+    if (this.options.idleDays === 0)
+      return { targets, protected: "pruning is off (gc.prune_idle_days: 0)" };
+    if (this.planningMs >= PRUNE_PLANNING_LIMIT_MS)
+      return {
+        targets,
+        protected: "this run's pruning time is spent; a later run continues",
+      };
+    const started = currentMs();
+    const ready = await prunable(path, this.guardMs());
+    this.planningMs += currentMs() - started;
+    if (!ready.ok) return { targets, protected: ready.failure.reason };
+    this.plans.set(path, { identity: ready.value, targets });
+    return { targets };
+  }
 }
