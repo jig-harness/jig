@@ -1,0 +1,240 @@
+---
+// A figure the reader steps through. The steps are an ordered list that reads
+// on its own; the figure beside it is drawn whole, as it stands after the last
+// step. With JavaScript the reader walks it: Previous, Next, a button for each
+// step, and the arrow keys, Home and End while focus is inside. Nothing moves
+// by itself, and with reduced motion each step simply appears.
+//
+// The figure (the default slot) marks what belongs to which step:
+//   data-from="3"               appears at step 3 and stays
+//   data-from="1" data-until="2"  appears at step 1 and is gone after step 2;
+//                               the still picture leaves it out
+interface Step {
+  title: string;
+  text: string;
+}
+interface Props {
+  id: string;
+  /** What the figure shows, for a screen reader's list of regions. */
+  label: string;
+  steps: readonly Step[];
+}
+const { id, label, steps } = Astro.props;
+---
+
+<div class="stepped" id={id} role="group" aria-label={label} data-stepped>
+  <div class="steps-side">
+    <div class="controls" data-controls hidden>
+      <div class="direct" style={`--n: ${steps.length}`}>
+        {
+          steps.map((step, i) => (
+            <button type="button" data-go={i + 1} aria-label={`Step ${i + 1}: ${step.title}`}>
+              {i + 1}
+            </button>
+          ))
+        }
+      </div>
+      <div class="walk">
+        <button type="button" data-prev><span aria-hidden="true">←</span> Previous</button>
+        <button type="button" class="next" data-next>Next <span aria-hidden="true">→</span></button>
+      </div>
+    </div>
+    <ol class="steps">
+      {
+        steps.map((step, i) => (
+          <li data-step={i + 1}>
+            <span class="n" aria-hidden="true">{i + 1}</span>
+            <div>
+              <strong>{step.title}</strong>
+              <p>{step.text}</p>
+            </div>
+          </li>
+        ))
+      }
+    </ol>
+    <p class="vh" role="status" data-said></p>
+  </div>
+  <div class="stage"><slot /></div>
+</div>
+
+<script>
+  import "../scripts/stepped.ts";
+</script>
+
+<style>
+  .stepped {
+    display: grid;
+    gap: 20px;
+    scroll-margin-top: var(--sticky-top);
+  }
+  .stage {
+    min-width: 0;
+    padding: clamp(12px, 2.4vw, 28px);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--r-panel);
+  }
+  .steps-side {
+    min-width: 0;
+  }
+
+  .controls {
+    display: grid;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .direct {
+    display: grid;
+    grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+    gap: 4px;
+  }
+  .walk {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .controls button {
+    height: var(--tap);
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r);
+    background: var(--card);
+    color: var(--ink);
+    font: 650 14.5px var(--sans);
+    cursor: pointer;
+  }
+  .controls button:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .controls button[aria-current] {
+    border: 2px solid var(--accent);
+    background: var(--accent-soft);
+  }
+  .controls .next {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .controls .next:hover {
+    background: var(--accent-hover);
+  }
+  .controls button[aria-disabled="true"] {
+    border: 1px dashed var(--line-strong);
+    background: transparent;
+    color: var(--muted);
+    cursor: default;
+  }
+
+  .steps {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .steps li {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr);
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: var(--r-card);
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  .steps strong {
+    font-weight: 650;
+    font-size: 16px;
+  }
+  .steps p {
+    margin: 2px 0 0;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  .n {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 1.5px solid var(--line-strong);
+    border-radius: 50%;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .steps li[aria-current] {
+    background: var(--raised);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .steps li[aria-current] .n {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .steps li[aria-current] p {
+    color: var(--ink);
+  }
+
+  /* A narrow page shows the current step alone. All steps share one cell, so
+     the figure below keeps its place whichever is shown. */
+  @media (width < 1000px) {
+    .stepped:global(.live) .steps li {
+      grid-area: 1 / 1;
+    }
+    .stepped:global(.live) .steps li:not([aria-current]) {
+      visibility: hidden;
+    }
+  }
+  @media (width >= 1000px) {
+    .stepped {
+      grid-template-columns: minmax(0, 1fr) clamp(320px, 31%, 390px);
+      gap: clamp(20px, 2.4vw, 36px);
+      align-items: start;
+    }
+    .steps-side {
+      order: 2;
+    }
+  }
+  @media print {
+    .controls {
+      display: none;
+    }
+  }
+</style>
+
+<style is:global>
+  /* What a step has not reached is out of the picture; what it brings draws
+     itself in, once, in under half a second. */
+  .stage [data-until] {
+    visibility: hidden;
+  }
+  @media screen {
+    .stepped.live [data-from] {
+      visibility: hidden;
+    }
+    .stepped.live [data-from].shown {
+      visibility: visible;
+    }
+    .stepped.live.forward [data-from].now {
+      animation: step-in 280ms ease-out both;
+    }
+    .stepped.live.forward [data-from].now .draw {
+      stroke-dasharray: 1;
+      animation: step-draw 440ms ease-in-out both;
+    }
+  }
+  @keyframes step-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  @keyframes step-draw {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+</style>

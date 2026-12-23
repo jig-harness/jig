@@ -1,0 +1,33 @@
+---
+// A small card in a figure: a record, a state or an answer. Its symbol says
+// the same as its color, and its words say both.
+import type { Tone } from "./icons.ts";
+import Icon from "./Icon.astro";
+
+interface Props {
+  x: number;
+  y: number;
+  w: number;
+  h?: number;
+  /** One line each. */
+  text: string | readonly string[];
+  tone?: Tone;
+  /** The text's size in the drawing's units. */
+  size?: number;
+  from?: number;
+  until?: number;
+}
+const { x, y, w, h = 36, text, tone = "plain", size = 14, from, until } = Astro.props;
+const lines = typeof text === "string" ? [text] : text;
+const lead = size * 1.25;
+const top = y + h / 2 - ((lines.length - 1) * lead) / 2 + size * 0.35;
+const mark = tone === "plain" ? 0 : size + 8;
+---
+
+<g data-from={from} data-until={until}>
+  <g class:list={["chip", tone]}>
+    <rect x={x} y={y} width={w} height={h} rx="9" />
+    {tone !== "plain" && <Icon name={tone} x={x + 8} y={y + h / 2 - size * 0.6} size={size * 1.2} />}
+    {lines.map((line, i) => <text x={x + 10 + mark} y={top + i * lead} font-size={size}>{line}</text>)}
+  </g>
+</g>

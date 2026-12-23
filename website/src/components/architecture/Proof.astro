@@ -1,0 +1,60 @@
+---
+// What a figure rests on, folded under it: each statement linked to the test,
+// proof or document that holds it.
+import type { Evidence } from "../../lib/architecture.ts";
+import { REPO_URL } from "../../lib/routes.ts";
+
+interface Props {
+  evidence: readonly Evidence[];
+}
+const { evidence } = Astro.props;
+---
+
+<details class="proof">
+  <summary>What this rests on</summary>
+  <ul>
+    {
+      evidence.map(({ says, file }) => (
+        <li>
+          {says}: <a href={`${REPO_URL}/blob/main/${file}`}>{file.split("/").at(-1)}</a>
+        </li>
+      ))
+    }
+  </ul>
+</details>
+
+<style>
+  .proof {
+    margin-top: 16px;
+    font-size: 15px;
+  }
+  summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: var(--tap);
+    font-weight: 650;
+  }
+  summary::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border: solid var(--accent);
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+  }
+  .proof[open] summary::before {
+    transform: rotate(45deg);
+  }
+  summary:hover {
+    color: var(--accent);
+  }
+  ul {
+    margin: 4px 0 0;
+    padding-left: 18px;
+  }
+  li {
+    margin-bottom: 6px;
+    overflow-wrap: anywhere;
+  }
+</style>

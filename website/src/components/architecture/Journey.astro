@@ -1,0 +1,145 @@
+---
+// Figure 2: one issue's way from offer to done. The route runs through the
+// four places where work leaves something behind, and each step's records stay
+// beside it. What proves it: FIGURES.journey in lib/architecture.ts.
+import type { IconName } from "./icons.ts";
+import Chip from "./Chip.astro";
+import Icon from "./Icon.astro";
+import Stop from "./Stop.astro";
+import Wire from "./Wire.astro";
+
+const PLACES: readonly { name: string; short: string; icon: IconName }[] = [
+  { name: "Issue tracker", short: "Tracker", icon: "tracker" },
+  { name: "The hub", short: "Hub", icon: "hub" },
+  { name: "The machine", short: "Machine", icon: "machine" },
+  { name: "Pull request", short: "Pull req.", icon: "pull" },
+];
+/** Each step: the place it happens at, and what it leaves in which place. */
+const STEPS: readonly { at: number; leaves: readonly (readonly [number, string, string?])[] }[] = [
+  { at: 0, leaves: [[0, "The issue"], [1, "Offer for one", "machine"]] },
+  { at: 1, leaves: [[1, "Lease,", "five minutes"], [0, "In progress,", "assigned"]] },
+  { at: 2, leaves: [[2, "Proposed patch"], [1, "Its fingerprint"]] },
+  { at: 3, leaves: [[3, "Branch and draft", "pull request"], [1, "Permission for", "each write"]] },
+  { at: 3, leaves: [[3, "Fix commit,", "replies"], [1, "The repair round"]] },
+  { at: 3, leaves: [[3, "Merge commit"], [1, "Merge seen"]] },
+  { at: 0, leaves: [[0, "Comment and link,", "issue done"], [1, "Follow-up result"]] },
+];
+
+const label =
+  "One issue's journey in seven steps, through the issue tracker, the hub, a machine and the pull request, then back to the tracker. Each step leaves records in those places. The list of steps describes each.";
+
+/** The route from one stop to the next: down, across in the gap, down. */
+function route(x0: number, y0: number, x1: number, y1: number, turn: number, r: number) {
+  if (x0 === x1) return `M${x0} ${y0}V${y1}`;
+  const way = x1 > x0 ? r : -r;
+  return `M${x0} ${y0}V${turn - r}Q${x0} ${turn} ${x0 + way} ${turn}H${x1 - way}Q${x1} ${turn} ${x1} ${turn + r}V${y1}`;
+}
+
+const wide = { x: (lane: number) => 20 + lane * 190, y: (row: number) => 84 + row * 80, r: 14 };
+const slim = { x: (lane: number) => 12 + lane * 24, y: (row: number) => 66 + row * 78, r: 11 };
+const legs = (at: typeof wide, drop: number) =>
+  STEPS.slice(1).map((step, i) => {
+    const from = STEPS[i]?.at ?? 0;
+    const y0 = at.y(i) + at.r;
+    const y1 = at.y(i + 1) - at.r;
+    return route(at.x(from), y0, at.x(step.at), y1, y1 - drop, 8);
+  });
+---
+
+<div class="fig">
+  <svg class="wide" viewBox="0 0 764 600" role="img" aria-label={label}>
+    {
+      PLACES.map((place, i) => (
+        <g>
+          <line class="life" x1={wide.x(i)} x2={wide.x(i)} y1="44" y2="590" />
+          <g class="place"><Icon name={place.icon} x={wide.x(i) - 13} y={8} size={26} /></g>
+          <text x={wide.x(i) + 22} y="27" font-size="16">{place.name}</text>
+        </g>
+      ))
+    }
+    {legs(wide, 26).map((d, i) => <Wire d={d} from={i + 2} />)}
+    {
+      STEPS.map((step, row) => (
+        <>
+          {step.leaves.map(([lane, ...text]) => (
+            <Chip x={wide.x(lane) + 22} y={wide.y(row) - 23} w={150} h={46} text={text.filter((t) => t !== undefined)} from={row + 1} />
+          ))}
+          <Stop n={row + 1} x={wide.x(step.at)} y={wide.y(row)} r={wide.r} />
+        </>
+      ))
+    }
+  </svg>
+  <svg class="slim" viewBox="0 0 288 582" role="img" aria-label={label}>
+    {
+      PLACES.map((place, i) => (
+        <g>
+          <line class="life" x1={slim.x(i)} x2={slim.x(i)} y1="28" y2="570" />
+          <g class="place"><Icon name={place.icon} x={slim.x(i) - 9} y={4} size={18} /></g>
+        </g>
+      ))
+    }
+    <text class="quiet" x="108" y="18" font-size="13.5">What each step leaves</text>
+    {legs(slim, 14).map((d, i) => <Wire d={d} from={i + 2} />)}
+    {
+      STEPS.map((step, row) => (
+        <>
+          <g data-from={row + 1}>
+            <g>
+              <rect class="row" x="102" y={slim.y(row) - 32} width="186" height="64" rx="10" />
+              {[...step.leaves].sort(([a], [b]) => a - b).map(([lane, ...text], i) => {
+                const place = PLACES[lane];
+                return (
+                  place && (
+                    <>
+                      <g class="place"><Icon name={place.icon} x={109} y={slim.y(row) - 24 + i * 28} size={18} /></g>
+                      <text x="133" y={slim.y(row) - 10 + i * 28} font-size={13}>{text.filter((t) => t !== undefined).join(" ")}</text>
+                    </>
+                  )
+                );
+              })}
+            </g>
+          </g>
+          <Stop n={row + 1} x={slim.x(step.at)} y={slim.y(row)} r={slim.r} />
+        </>
+      ))
+    }
+  </svg>
+  <p class="key">
+    {PLACES.map((place) => <span><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><Icon name={place.icon} x={0} y={0} size={24} /></svg>{place.name}</span>)}
+  </p>
+</div>
+
+<style>
+  .place {
+    color: var(--accent);
+  }
+  .row {
+    fill: var(--sunk);
+    stroke: var(--line);
+  }
+  .now .row {
+    stroke: var(--accent);
+    stroke-width: 2;
+  }
+  .key {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 12px;
+    margin: 12px 0 0;
+    font-size: 14px;
+  }
+  .key span {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .key svg {
+    color: var(--accent);
+    flex: none;
+  }
+  @container (width >= 600px) {
+    .key {
+      display: none;
+    }
+  }
+</style>

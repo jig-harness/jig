@@ -1,0 +1,176 @@
+---
+// Figure 1, still: Jig in your session beside Jig with a hub, on one skeleton,
+// so the eye compares part with part. What proves it: FIGURES.twoSteps in
+// lib/architecture.ts.
+import Icon from "./Icon.astro";
+import Node from "./Node.astro";
+import Chip from "./Chip.astro";
+import Wire from "./Wire.astro";
+
+const session =
+  "Jig in your session. You start an agent on your own machine. It keeps its records there and publishes to the issue tracker and the pull request with your own sign-ins. No server runs.";
+const hub =
+  "Jig with a hub. You decide through the hub, on a server your team runs. The hub hands work to machines. On each, an isolated worker without a GitHub sign-in passes a proposal to a publisher, which asks the hub before each write and publishes.";
+---
+
+<div class="pair">
+  <figure>
+    <figcaption><strong>In your session</strong><span>You start the work and stay with it.</span></figcaption>
+    <div class="fig">
+      <svg class="wide" viewBox="0 0 560 560" role="img" aria-label={session}>
+        <Wire d="M145 74V298" tip={[145, 307, 90]} label="starts it, answers it" at={[158, 178]} anchor="start" size={15} />
+        <Node x={20} y={8} w={250} h={66} icon="person" name="You" lines={["Start, answer, merge"]} size={15} />
+        <rect class="frame none" x="306" y="112" width="234" height="120" rx="17" />
+        <text class="quiet" x="423" y="177" font-size="15" text-anchor="middle">No server runs</text>
+        <rect class="frame" x="20" y="276" width="520" height="174" rx="17" />
+        <text class="frame-name" x="292" y="300" font-size="14">Your machine</text>
+        <Node x={34} y={310} w={236} h={126} icon="agent" name="Your agent" lines={["Follows Jig's rules,", "runs its skills", "and checks"]} size={15} strong />
+        <g class="holds">
+          <rect x="290" y="312" width="236" height="56" rx="12" /><Icon name="records" x={302} y={329} />
+          <text x="334" y="336" font-size="15">Records</text><text class="quiet" x="334" y="356" font-size="14">On this machine</text>
+          <rect x="290" y="380" width="236" height="56" rx="12" /><Icon name="key" x={302} y={397} />
+          <text x="334" y="404" font-size="15">Credentials</text><text class="quiet" x="334" y="424" font-size="14">Your own sign-ins</text>
+        </g>
+        <Wire d="M145 450V480" tip={[145, 489, 90]} />
+        <Wire d="M415 450V480" tip={[415, 489, 90]} label="publishes as you" at={[430, 475]} anchor="start" size={15} />
+        <Node x={20} y={490} w={250} h={62} icon="tracker" name="Issue tracker" lines={["Issue and comments"]} size={14} />
+        <Node x={290} y={490} w={250} h={62} icon="pull" name="Pull request" lines={["Commits, review, merge"]} size={14} />
+      </svg>
+      <svg class="slim" viewBox="0 0 288 486" role="img" aria-label={session}>
+        <Wire d="M40 58V147" tip={[40, 156, 90]} label="starts it," at={[54, 98]} anchor="start" size={13.5} />
+        <text x="54" y="116" font-size="13.5">answers it</text>
+        <Node x={2} y={2} w={284} h={56} icon="person" name="You" lines={["Start, answer, merge"]} size={13.5} />
+        <rect class="frame none" x="140" y="76" width="146" height="54" rx="14" />
+        <text class="quiet" x="213" y="108" font-size="13.5" text-anchor="middle">No server runs</text>
+        <rect class="frame" x="2" y="156" width="284" height="236" rx="17" />
+        <text class="frame-name" x="16" y="178" font-size="13.5">Your machine</text>
+        <Node x={14} y={190} w={260} h={74} icon="agent" name="Your agent" lines={["Follows Jig's rules, runs", "its skills and checks"]} size={13.5} strong />
+        <g class="holds">
+          <rect x="14" y="274" width="260" height="48" rx="12" /><Icon name="records" x={24} y={287} />
+          <text x="54" y="294" font-size="13.5">Records</text><text class="quiet" x="54" y="312" font-size="13.5">On this machine</text>
+          <rect x="14" y="332" width="260" height="48" rx="12" /><Icon name="key" x={24} y={345} />
+          <text x="54" y="352" font-size="13.5">Credentials</text><text class="quiet" x="54" y="370" font-size="13.5">Your own sign-ins</text>
+        </g>
+        <Wire d="M40 392V430" tip={[40, 439, 90]} label="publishes as you" at={[144, 420]} size={13.5} />
+        <Wire d="M248 392V430" tip={[248, 439, 90]} />
+        <Node x={2} y={440} w={138} h={44} icon="tracker" name="Issue tracker" size={12.2} />
+        <Node x={148} y={440} w={138} h={44} icon="pull" name="Pull request" size={12.2} />
+      </svg>
+    </div>
+  </figure>
+
+  <figure>
+    <figcaption><strong>With a hub</strong><span>The hub starts the work and brings you the decisions.</span></figcaption>
+    <div class="fig">
+      <svg class="wide" viewBox="0 0 560 560" role="img" aria-label={hub}>
+        <Node x={20} y={8} w={250} h={66} icon="person" name="You" lines={["Decide, answer, merge"]} size={15} />
+        <rect class="frame" x="20" y="104" width="520" height="128" rx="17" />
+        <Wire d="M145 74V132" tip={[145, 141, 90]} />
+        <text class="frame-name" x="292" y="126" font-size="14">A server your team runs</text>
+        <Node x={34} y={142} w={236} h={78} icon="hub" name="The hub" lines={["Hands out work, permits", "each write"]} size={15} strong />
+        <g class="holds">
+          <rect x="290" y="136" width="236" height="40" rx="12" /><Icon name="records" x={300} y={145} />
+          <text x="330" y="161" font-size="14">Offers, leases, decisions</text>
+          <rect x="290" y="181" width="236" height="40" rx="12" /><Icon name="key" x={300} y={190} />
+          <text x="330" y="206" font-size="14">Tokens to read sources</text>
+        </g>
+        <Wire d="M100 232V297" tip={[100, 306, 90]} label="work" at={[112, 258]} anchor="start" size={15} />
+        <Wire d="M420 308V241" tip={[420, 232, -90]} label="may I write this?" at={[408, 258]} anchor="end" size={15} />
+        <rect class="frame" x="20" y="276" width="520" height="174" rx="17" style="fill: none" />
+        <text class="frame-name" x="526" y="298" font-size="14" text-anchor="end">Machine</text>
+        <Node x={34} y={308} w={206} h={78} icon="agent" name="Worker" lines={["Builds in an isolated", "checkout"]} size={15} strong />
+        <Wire d="M240 347H311" tip={[320, 347, 0]} label="proposal" at={[279, 337]} size={14} />
+        <Node x={320} y={308} w={206} h={78} icon="publisher" name="Publisher" lines={["Checks, then sends", "the change"]} size={15} strong />
+        <g class="holds">
+          <rect x="34" y="396" width="206" height="42" rx="12" /><Icon name="stop" x={44} y={406} />
+          <text x="74" y="422" font-size="14">No GitHub sign-in</text>
+          <rect x="320" y="396" width="206" height="42" rx="12" /><Icon name="key" x={330} y={406} />
+          <text x="360" y="422" font-size="14">Token to publish</text>
+        </g>
+        <Wire d="M415 450V480" tip={[415, 489, 90]} label="publishes" at={[430, 475]} anchor="start" size={15} />
+        <Wire d="M345 450V470H145V480" tip={[145, 489, 90]} />
+        <Node x={20} y={490} w={250} h={62} icon="tracker" name="Issue tracker" lines={["Issue and comments"]} size={14} />
+        <Node x={290} y={490} w={250} h={62} icon="pull" name="Pull request" lines={["Commits, review, merge"]} size={14} />
+      </svg>
+      <svg class="slim" viewBox="0 0 288 690" role="img" aria-label={hub}>
+        <Node x={2} y={2} w={284} h={56} icon="person" name="You" lines={["Decide, answer, merge"]} size={13.5} />
+        <rect class="frame" x="2" y="76" width="284" height="202" rx="17" />
+        <Wire d="M248 58V101" tip={[248, 110, 90]} />
+        <text class="frame-name" x="16" y="98" font-size="13.5">A server your team runs</text>
+        <Node x={14} y={110} w={260} h={74} icon="hub" name="The hub" lines={["Hands out work,", "permits each write"]} size={13.5} strong />
+        <g class="holds">
+          <rect x="14" y="192" width="260" height="34" rx="12" /><Icon name="records" x={24} y={198} />
+          <text x="54" y="214" font-size="13.5">Offers, leases, decisions</text>
+          <rect x="14" y="234" width="260" height="34" rx="12" /><Icon name="key" x={24} y={240} />
+          <text x="54" y="256" font-size="13.5">Tokens to read sources</text>
+        </g>
+        <Wire d="M40 278V313" tip={[40, 322, 90]} label="work" at={[52, 304]} anchor="start" size={13.5} />
+        <Wire d="M248 322V287" tip={[248, 278, -90]} label="may I write this?" at={[238, 304]} anchor="end" size={13.5} />
+        <rect class="frame" x="2" y="322" width="284" height="272" rx="17" />
+        <text class="frame-name" x="16" y="344" font-size="13.5">Machine</text>
+        <Node x={14} y={354} w={260} h={56} icon="agent" name="Worker" lines={["Builds in an isolated checkout"]} size={13.5} strong />
+        <g class="holds">
+          <rect x="14" y="416" width="260" height="34" rx="12" /><Icon name="stop" x={24} y={422} />
+          <text x="54" y="438" font-size="13.5">No GitHub sign-in</text>
+        </g>
+        <Wire d="M40 450V475" tip={[40, 484, 90]} label="proposal" at={[52, 472]} anchor="start" size={13.5} />
+        <Node x={14} y={484} w={260} h={56} icon="publisher" name="Publisher" lines={["Checks, then sends"]} size={13.5} strong />
+        <g class="holds">
+          <rect x="14" y="548" width="260" height="34" rx="12" /><Icon name="key" x={24} y={554} />
+          <text x="54" y="570" font-size="13.5">Token to publish</text>
+        </g>
+        <Wire d="M40 594V632" tip={[40, 641, 90]} label="publishes" at={[144, 622]} size={13.5} />
+        <Wire d="M248 594V632" tip={[248, 641, 90]} />
+        <Node x={2} y={642} w={138} h={44} icon="tracker" name="Issue tracker" size={12.2} />
+        <Node x={148} y={642} w={138} h={44} icon="pull" name="Pull request" size={12.2} />
+      </svg>
+    </div>
+  </figure>
+</div>
+
+<style>
+  .pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+    gap: clamp(16px, 2.4vw, 32px);
+  }
+  figure {
+    margin: 0;
+    min-width: 0;
+    padding: clamp(12px, 2vw, 24px);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--r-panel);
+  }
+  figcaption {
+    display: grid;
+    gap: 2px;
+    margin-bottom: 16px;
+    color: var(--muted);
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  figcaption strong {
+    color: var(--ink);
+    font-size: 21px;
+    font-weight: 650;
+    letter-spacing: -0.03em;
+  }
+  .holds {
+    color: var(--muted);
+  }
+  .holds rect {
+    fill: var(--card);
+    stroke: var(--line);
+  }
+  /* Two figures share the row, so each turns to its phone drawing later than
+     a figure that has the row to itself. */
+  @container (width >= 400px) {
+    .fig > .wide {
+      display: block;
+    }
+    .fig > .slim {
+      display: none;
+    }
+  }
+</style>

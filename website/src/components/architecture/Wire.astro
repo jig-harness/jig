@@ -1,0 +1,24 @@
+---
+// A line of a figure, with its head at `tip`: solid for what counts, dashed
+// for what came to nothing, with the words that say so on it.
+interface Props {
+  d: string;
+  /** Where the head points: x, y and its direction in degrees (0 is right). */
+  tip?: readonly [number, number, number];
+  dashed?: boolean;
+  label?: string;
+  at?: readonly [number, number];
+  size?: number;
+  anchor?: "start" | "middle" | "end";
+  from?: number;
+}
+const { d, tip, dashed, label, at, size = 14, anchor = "middle", from } = Astro.props;
+---
+
+<g data-from={from}>
+  <g class:list={["wire", { dashed }]}>
+    <path class:list={["line", { draw: !dashed }]} pathLength={dashed ? undefined : 1} d={d} />
+    {tip && <path class="tip-head" transform={`translate(${tip[0]} ${tip[1]}) rotate(${tip[2]})`} d="M0 0-9-5v10Z" />}
+    {label && at && <text x={at[0]} y={at[1]} font-size={size} text-anchor={anchor}>{label}</text>}
+  </g>
+</g>
