@@ -124,7 +124,11 @@ export function leadingWindow(
     )[0];
 }
 
-export type BudgetGap = { starts: number; ends: number; observed: boolean };
+export type BudgetGap = {
+  starts: number;
+  ends: number;
+  observedUntil: number | null;
+};
 
 /** Gaps for one model group, or for an account whose windows cover the same work. */
 export function budgetGaps(
@@ -138,16 +142,16 @@ export function budgetGaps(
     : groupWindows.filter(({ window }) => window.applies !== false);
   const gaps: BudgetGap[] = [];
   if (heldUntil !== null && heldUntil > now)
-    gaps.push({ starts: now, ends: heldUntil, observed: true });
+    gaps.push({ starts: now, ends: heldUntil, observedUntil: heldUntil });
   for (const pace of windows) {
     if (pace.reset === null || pace.reset <= now) continue;
     if (pace.kind === "reached")
-      gaps.push({ starts: now, ends: pace.reset, observed: true });
+      gaps.push({ starts: now, ends: pace.reset, observedUntil: pace.reset });
     else if (pace.kind === "forecast" && pace.reaches !== null)
       gaps.push({
         starts: Math.max(now, pace.reaches),
         ends: pace.reset,
-        observed: false,
+        observedUntil: null,
       });
   }
   return mergeOverlappingGaps(gaps);
@@ -159,7 +163,8 @@ function mergeOverlappingGaps(gaps: BudgetGap[]): BudgetGap[] {
     const prior = combined.at(-1);
     if (prior && gap.starts <= prior.ends) {
       prior.ends = Math.max(prior.ends, gap.ends);
-      prior.observed ||= gap.observed;
+      prior.observedUntil =
+        Math.max(prior.observedUntil ?? 0, gap.observedUntil ?? 0) || null;
     } else combined.push(gap);
   }
   return combined;

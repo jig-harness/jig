@@ -176,11 +176,15 @@ test("overlapping windows keep the account constrained until both reset", () => 
     now,
   );
   expect(budgetGaps([longer, short], now, now + hour)).toEqual([
-    { starts: now, ends: now + 9 * hour, observed: true },
+    { starts: now, ends: now + 9 * hour, observedUntil: now + hour },
   ]);
   expect(budgetGaps([later, short], now, null)).toEqual([
-    { starts: now + 0.75 * hour, ends: now + 2 * hour, observed: false },
-    { starts: now + (8 / 3) * hour, ends: now + 12 * hour, observed: false },
+    { starts: now + 0.75 * hour, ends: now + 2 * hour, observedUntil: null },
+    {
+      starts: now + (8 / 3) * hour,
+      ends: now + 12 * hour,
+      observedUntil: null,
+    },
   ]);
 });
 
@@ -195,9 +199,9 @@ test("expires old holds and distinguishes estimates from observed gaps", () => {
   const unused = accountPace({ ...weekly(100), applies: false }, now, now);
   expect(forecast).toMatchObject({ kind: "forecast" });
   expect(budgetGaps([unused, forecast], now, before)).toEqual([
-    { starts: now, ends: now + hour, observed: false },
+    { starts: now, ends: now + hour, observedUntil: null },
   ]);
   expect(budgetGaps([unused], now, before, true)).toEqual([
-    { starts: now, ends: now + WEEK_MS / 2, observed: true },
+    { starts: now, ends: now + WEEK_MS / 2, observedUntil: now + WEEK_MS / 2 },
   ]);
 });
