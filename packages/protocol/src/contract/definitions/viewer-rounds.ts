@@ -25,6 +25,12 @@ export const viewerRoundParts = {
         minItems: 1,
         maxItems: 20,
       }),
+      openComments: Type.Optional(
+        Type.Array(Type.Ref("#/$defs/roundCount"), {
+          minItems: 1,
+          maxItems: 20,
+        }),
+      ),
       comments: Type.Ref("#/$defs/roundCount"),
       partial: Type.Optional(Type.Literal(true)),
       openThreads: Type.Ref("#/$defs/roundCount"),

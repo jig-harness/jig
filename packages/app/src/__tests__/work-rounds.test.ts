@@ -1,11 +1,12 @@
 import { expect, spyOn, test } from "bun:test";
 import type { WorkRoundsPayload } from "@jig/protocol/work-rounds";
 import { type LiveState, LiveViewer } from "../live-viewer.ts";
+import { roundsCell } from "../round-spark.ts";
 import { ViewerError, ViewerProtocol } from "../protocol.ts";
 import { WorkRoundsSection } from "../work-rounds-section.ts";
 import { browser } from "./binding.ts";
 import { until, useDocument } from "./dom.ts";
-import { hello, NOW, scope, snapshot } from "./fixtures.ts";
+import { hello, NOW, ready, scope, snapshot } from "./fixtures.ts";
 
 useDocument();
 
@@ -66,6 +67,7 @@ test("WorkRoundsSection renders rounds plot, distinguishes measured zero from un
         endedAtMs: NOW - 2 * HOUR,
         newComments: { kind: "measured", count: 4 },
         openThreads: { kind: "measured", count: 2 },
+        openComments: { kind: "measured", count: 1 },
         failures: { kind: "measured", count: 1 },
         conflicts: { kind: "measured", count: 1 },
       },
@@ -97,6 +99,7 @@ test("WorkRoundsSection renders rounds plot, distinguishes measured zero from un
     section.update(state, "pull:github.com:123:7");
     await until(() => section.root.querySelector("svg.wr-svg") !== null);
 
+    expect(section.root.querySelector("rect.wr-bar-open")).not.toBeNull();
     // Defaults to latest round (Round 3 = unread gap, never zero!).
     expect(section.root.textContent).toContain("3 rounds");
     expect(section.root.textContent).toContain("4 comments (partial)");
@@ -309,3 +312,82 @@ test.each([60, 500])(
     }
   },
 );
+
+test("the row chart distinguishes currently open comments from historical totals", () => {
+  const cell = roundsCell({
+    ...ready,
+    reviewRounds: {
+      count: 3,
+      newComments: [5, 3, 0],
+      openComments: [1, "absent", 0],
+      comments: 8,
+      openThreads: 1,
+    },
+  });
+  expect(
+    cell.querySelector(".round-bar-open")?.hasAttribute("stroke-dasharray"),
+  ).toBe(true);
+  expect(
+    cell
+      .querySelector(".round-bar:not(.round-bar-open)")
+      ?.hasAttribute("stroke-dasharray"),
+  ).toBe(false);
+  expect(cell.querySelectorAll(".round-bar-open")).toHaveLength(1);
+  expect(cell.querySelectorAll(".round-bar-unknown")).toHaveLength(1);
+  expect(cell.querySelector("svg")?.getAttribute("aria-label")).toContain(
+    "1 open",
+  );
+});
+
+test("the detail chart distinguishes unavailable open status from a measured zero", async () => {
+  const viewer = new LiveViewer(new ViewerProtocol(browser));
+  const state = liveState();
+  spyOn(viewer, "state", "get").mockReturnValue(state);
+  spyOn(viewer, "workRounds").mockResolvedValue(
+    makePayload([
+      {
+        round: 1,
+        headSha: SHA1,
+        startedAtMs: NOW - HOUR,
+        endedAtMs: NOW - 1000,
+        newComments: { kind: "measured", count: 4 },
+        openThreads: { kind: "measured", count: 2 },
+        failures: { kind: "absent" },
+        conflicts: { kind: "absent" },
+      },
+      {
+        round: 2,
+        headSha: SHA2,
+        startedAtMs: NOW - 1000,
+        endedAtMs: null,
+        newComments: { kind: "measured", count: 4 },
+        openComments: { kind: "measured", count: 2 },
+        openThreads: { kind: "measured", count: 2 },
+        failures: { kind: "absent" },
+        conflicts: { kind: "absent" },
+      },
+    ]),
+  );
+  const section = new WorkRoundsSection(viewer);
+  try {
+    section.update(state, "pull:github.com:123:7");
+    await until(() => section.root.querySelector("svg.wr-svg") !== null);
+    expect(
+      section.root
+        .querySelector(".wr-bar-open")
+        ?.hasAttribute("stroke-dasharray"),
+    ).toBe(true);
+    expect(
+      section.root
+        .querySelector(".wr-bar:not(.wr-bar-open)")
+        ?.hasAttribute("stroke-dasharray"),
+    ).toBe(false);
+    expect(section.root.querySelectorAll(".wr-bar-unknown")).toHaveLength(1);
+    section.root.querySelector<HTMLButtonElement>(".wr-step-btn")?.click();
+    expect(section.root.querySelector(".wr-reading")?.textContent).toContain(
+      "Open status unknown",
+    );
+  } finally {
+    section.dispose();
+  }
+});
