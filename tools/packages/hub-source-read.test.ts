@@ -3,6 +3,11 @@ import {
   createHarness,
   TRACKER,
 } from "../../packages/hub/src/core/__tests__/harness.ts";
+import { projectLogRecord } from "../../packages/hub/src/core/log-record.ts";
+import {
+  SOURCE_LOG_EVENTS,
+  sourceDefect,
+} from "../../packages/hub/src/program/source-log.ts";
 import { startRead } from "../../packages/hub/src/intake/read.ts";
 import { pullTarget } from "../../packages/hub/src/intake/targets.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
@@ -168,6 +173,41 @@ describe("a read that gives no facts", () => {
     });
     expect(gaps(reads)).toMatchObject([{ ...PULL, reason }]);
     expect(pullRow(reads)).toEqual(before);
+  });
+
+  test("reports the requested pull when the reply describes another", async () => {
+    using reads = await openReads();
+    reads.answer("JigPull", () =>
+      pullAnswer({ number: 8, title: "private-reply" }),
+    );
+    expect(await reads.refresher.refresh(PULL)).toMatchObject({
+      kind: "unread",
+      reason: "invalid-reply",
+    });
+    expect(reads.defects).toEqual([
+      { stage: "read", ...PULL, cause: "invalid-reply" },
+    ]);
+    const [defect] = reads.defects;
+    if (!defect) throw new Error("Missing read diagnostic");
+    expect(
+      projectLogRecord(sourceDefect(defect), CLOCK_MS, SOURCE_LOG_EVENTS),
+    ).toEqual({
+      droppedFields: 0,
+      entry: {
+        atMs: CLOCK_MS,
+        level: "error",
+        event: "hub.source",
+        fields: {
+          stage: "read",
+          family: "repository",
+          fault: "invalid-reply",
+          sourceId: FORGE,
+          namespace: String(REPO_ID),
+          targetKind: "pull",
+          itemId: "7",
+        },
+      },
+    });
   });
 
   test("because its transport broke is a reported defect", async () => {

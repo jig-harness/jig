@@ -9,7 +9,7 @@ import type {
   SourceTarget,
 } from "../storage/index.ts";
 import { trackerPartition } from "../storage/index.ts";
-import type { OnDefect } from "./defect.ts";
+import { type OnDefect, reportReadFailure } from "./defect.ts";
 import type { ListedIssues } from "./github-reader.ts";
 import type { ReadHold, ReadOutcome } from "./read.ts";
 import type { SourceRefresher } from "./refresh.ts";
@@ -155,12 +155,13 @@ export function createIssueLister(options: IssueListerOptions): IssueLister {
       since: complete ? started : since,
     });
     function failedPage(
-      { cause, code, holdUntilAtMs }: ReadHold & { code: CoverageGapReason },
+      failure: ReadHold & { code: CoverageGapReason },
       cursor: string | null,
     ) {
+      const { code, holdUntilAtMs } = failure;
       if (RETRY_PAGE.includes(code)) resumeAt(cursor);
-      if (cause !== undefined)
-        options.onDefect({ stage: "read", partition, cause });
+      const scope = { kind: "issues", namespace } as const;
+      reportReadFailure(options.onDefect, partition, scope, failure);
       return { listing: listing(false), holdUntilAtMs, short: true };
     }
     let cursor = earlier?.cursor ?? null;
