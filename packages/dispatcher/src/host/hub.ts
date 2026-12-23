@@ -342,9 +342,10 @@ export function hostHub(
       onLegacy?: () => void,
     ): Promise<void> {
       sample = checkedSample(sample, () => state.current().scope.repositories);
-      const { runnerSettingsRevision, ...withRoutes } = sample;
+      const { testPostgresMajors, ...withSettings } = sample;
+      const { runnerSettingsRevision, ...withRoutes } = withSettings;
       const { runnerProviderRoutes, ...known } = withRoutes;
-      const plain = withoutReasons(runnerProviderRoutes ? known : withRoutes);
+      const plain = withoutReasons(known);
       const { usableSlots, limitedBy, stageSlots, ...prior } = plain;
       const { accountBudgets, quotaWaits, quotaBlockedUntilMs, ...legacy } =
         prior;
@@ -375,18 +376,17 @@ export function hostHub(
         }
       }
 
-      if (runnerSettingsRevision !== undefined && (await send(sample, true))) {
-        capacityReports = hadCapacity;
-        return;
-      }
-      if (runnerProviderRoutes && (await send(withRoutes, true))) {
-        capacityReports = hadCapacity;
-        return;
-      }
-      for (const form of statusForms(
-        runnerProviderRoutes ? known : withRoutes,
-        plain,
-      ))
+      const extended = [
+        { feature: testPostgresMajors, payload: sample },
+        { feature: runnerSettingsRevision, payload: withSettings },
+        { feature: runnerProviderRoutes, payload: withRoutes },
+      ];
+      for (const { feature, payload } of extended)
+        if (feature !== undefined && (await send(payload, true))) {
+          capacityReports = hadCapacity;
+          return;
+        }
+      for (const form of statusForms(known, plain))
         if (await send(form.payload, hadCapacity || hadBudgets)) {
           capacityReports = form.capacity;
           return;

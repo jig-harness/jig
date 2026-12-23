@@ -7,6 +7,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import {
   isAccountBudgetName,
   isAccountBudgetProvider,
+  isTestPostgresMajors,
   type AccountBudget,
 } from "@jig/protocol/contract";
 import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
@@ -89,6 +90,8 @@ export interface HostConfig {
   /** Package registries that a repository's setup may reach beside the public
    * ones of its package managers, as `host:port`. */
   readonly registries: Readonly<Record<string, readonly string[]>>;
+  /** PostgreSQL versions the operator enables for isolated pickup tests. */
+  readonly testPostgresMajors?: readonly number[];
   /** In the order in which a new attempt takes the first free slot. */
   readonly runners: readonly Runner[];
   /** The most attempts this host holds at once, with those whose agent has
@@ -591,6 +594,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     "installation",
     "repositories",
     "registries",
+    "testPostgresMajors",
     "execution",
     "runners",
     "limit",
@@ -611,6 +615,14 @@ export function parseHostConfig(value: unknown): HostConfig {
       : path(config, "state");
   const repositories = readRepositories(config.repositories);
   const pauseFile = join(state, `${instance}.paused`);
+  const { testPostgresMajors } = config;
+  if (
+    testPostgresMajors !== undefined &&
+    !isTestPostgresMajors(testPostgresMajors)
+  )
+    throw invalid(
+      '"testPostgresMajors" must list distinct PostgreSQL major versions from 10 to 99',
+    );
   return {
     instance,
     state,
@@ -620,6 +632,7 @@ export function parseHostConfig(value: unknown): HostConfig {
       : { installation: path(config, "installation") }),
     repositories,
     registries: readRegistries(config.registries ?? {}, repositories),
+    ...(testPostgresMajors === undefined ? {} : { testPostgresMajors }),
     ...readRunners(config, Object.keys(repositories)),
     ...(config.memory === undefined
       ? {}

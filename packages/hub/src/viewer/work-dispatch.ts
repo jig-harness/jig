@@ -379,6 +379,7 @@ export function workDispatchActions(
             watermark,
             clock.wallMs(),
             base.allowedProviders,
+            base.testPostgres,
           ),
         );
         if (base.holdLabels !== undefined)

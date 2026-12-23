@@ -438,11 +438,18 @@ async function runGuarded(
     process.env[USAGE_FILE],
     session.say,
   );
+  const testPostgres =
+    order.kind === "pickup.execute" ? order.payload.testPostgres : undefined;
+  if (testPostgres && isolatedTool(prepared.tool.id) === undefined)
+    return refuse(
+      "dependency-unavailable",
+      "PostgreSQL pickup tests need agent isolation.",
+    );
   const isolation =
     isolatedTool(prepared.tool.id) === undefined
       ? ok(undefined)
       : await isolate(
-          prepared,
+          { ...prepared, ...(testPostgres ? { testPostgres } : {}) },
           join(session.root, order.payload.snapshot.snapshotRef),
           verified.binding,
           session.installed.record,

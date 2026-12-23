@@ -2153,6 +2153,8 @@ says only what the key is.
 | `dispatch.pickup_within` | duration | How long a pickup may take to open a pull request (default `2h`) |
 | `dispatch.pickup_deadline` | duration | The deadline of a pickup's headless `do-item` pass (default `3h`) |
 | `dispatch.allowed_providers` | list of provider names | The model providers the repository's code and tracker text may go to; without a list, the local dispatcher uses Claude and OpenAI subscription accounts only, and a hosted Hub [restricts no provider](https://github.com/jig-harness/jig/blob/main/packages/hub/README.md#several-agents-at-once). The audit reads it |
+| `dispatch.test_postgres.major` | PostgreSQL major version | A hosted Hub pickup needs a host that provides this major. Omit `dispatch.test_postgres` when pickups need no database. Set both fields to request a database |
+| `dispatch.test_postgres.url_env` | list of environment variable names | A hosted Hub pickup sets each variable to the same URL for its private PostgreSQL database. Give up to eight distinct names, each up to 64 characters, using `DATABASE_URL`, `DB_URL` or either with an uppercase prefix such as `TEST_DATABASE_URL` |
 | `dispatch.epic_width` | retired | Accepted and ignored |
 | `dispatch.overlap.max_per_file` | integer, `0` or more | The most work in flight that may change one file before a pickup waits (default `4`) |
 | `dispatch.overlap.patience` | priority to duration | How long overlapping pickups of each priority wait |
@@ -2554,6 +2556,9 @@ dispatch:
   pickup_within: 2h
   pickup_deadline: 3h
   allowed_providers: [anthropic, openai]
+  test_postgres:                         # only when hosted pickups need a database
+    major: 16
+    url_env: [TEST_DATABASE_URL]
   overlap:
     max_per_file: 4
     patience: { urgent: 0s, high: 30m, medium: 2h, low: 6h, none: 6h }

@@ -6,6 +6,13 @@ import { providerRouting } from "./provider-routing.ts";
 
 export const hostPart1 = {
   ...providerRouting,
+  testPostgresMajors: Type.Array(
+    Type.Ref("common.schema.json#/$defs/postgresMajor"),
+    {
+      maxItems: 90,
+      uniqueItems: true,
+    },
+  ),
   workOfferTarget: OneOf([
     Type.Object(
       {
@@ -18,6 +25,9 @@ export const hostPart1 = {
           }),
         ),
         baseSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
+        testPostgres: Type.Optional(
+          Type.Ref("common.schema.json#/$defs/testPostgres"),
+        ),
         // Offers recorded by earlier Hubs have only the commit.
         baseBranch: Type.Optional(
           Type.Ref("common.schema.json#/$defs/branchName"),
@@ -914,6 +924,9 @@ export const hostPart1 = {
           ),
           runnerProviderRoutes: Type.Optional(
             Type.Ref("#/$defs/runnerProviderRoutes"),
+          ),
+          testPostgresMajors: Type.Optional(
+            Type.Ref("#/$defs/testPostgresMajors"),
           ),
           runnerSettingsRevision: Type.Optional(
             Type.Ref("common.schema.json#/$defs/posSeq"),

@@ -38,6 +38,7 @@ export interface HostLoad {
   /** The offers to it that it may still claim, by stage. */
   readonly stageWaiting: Readonly<Record<HostStage, number>>;
   readonly runnerProviderRoutes?: StatusSample["runnerProviderRoutes"];
+  readonly testPostgresMajors?: StatusSample["testPostgresMajors"];
   /** The usable slots of a present host, or its legacy degraded sample. */
   readonly capacity:
     | Pick<
@@ -129,6 +130,7 @@ function loadOf(
       ]),
     ) as Record<HostStage, number>,
     runnerProviderRoutes: status?.payload.runnerProviderRoutes,
+    testPostgresMajors: status?.payload.testPostgresMajors,
     capacity: reportedCapacity(status, nowMs, askedAtMs),
   };
 }
