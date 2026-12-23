@@ -119,7 +119,10 @@ export function statusReport(
       ...counts,
       ...capacity,
       degraded: paused || skipped.length > 0,
-      ...toolStatus(toolHolds(), capacity.limitedBy),
+      ...toolStatus(
+        toolHolds(),
+        skipped.length === 0 ? capacity.limitedBy : undefined,
+      ),
       ...(budgets
         ? {
             accountBudgets: budgets.accounts(),

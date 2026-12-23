@@ -24,6 +24,7 @@ test("the Hub pages named hosts, keeps an unreported host distinct from zero, an
     label: "Workshop",
   });
   const retryAtMs = scratch.clock.now() + 300_000;
+  const hostClockOffsetMs = -600_000;
   const unreported = await openHost(scratch, hub, "second").join({
     ...request,
     label: "192.0.2.1",
@@ -35,12 +36,18 @@ test("the Hub pages named hosts, keeps an unreported host distinct from zero, an
     "/v1/status",
     frame("host.status", {
       hostSampleSeq: 1,
-      sampledAtMs: scratch.clock.now(),
+      sampledAtMs: scratch.clock.now() + hostClockOffsetMs,
       totalSlots: 4,
       availableSlots: 4,
       activeAttempts: 0,
       degraded: true,
-      runnerToolHolds: [{ scope: "selected", name: "codex", retryAtMs }],
+      runnerToolHolds: [
+        {
+          scope: "selected",
+          name: "codex",
+          retryAtMs: retryAtMs + hostClockOffsetMs,
+        },
+      ],
     }),
   );
   expect((await send()).status).toBe(200);

@@ -2707,8 +2707,8 @@
             "workId": {
               "$ref": "common.schema.json#/$defs/subjectId"
             },
-            "toolRetryAtMs": {
-              "$ref": "common.schema.json#/$defs/epochMs"
+            "toolRetryInMs": {
+              "$ref": "common.schema.json#/$defs/durationMs"
             },
             "reason": {
               "enum": [

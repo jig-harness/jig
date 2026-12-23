@@ -34,6 +34,7 @@ import {
 import { waitsItOut } from "../enrollment/join.ts";
 import { signer } from "../enrollment/lifecycle.ts";
 import type { EnrollmentState } from "../enrollment/state.ts";
+import { TOOL_RETRY_MS } from "./tool-holds.ts";
 
 const FEED_WAIT_MS = 30_000;
 /** The hub answers a held poll within this. */
@@ -410,6 +411,13 @@ export function hostHub(
       signal: AbortSignal,
       toolRetryAtMs?: number,
     ): Promise<boolean> {
+      const toolRetryInMs =
+        toolRetryAtMs === undefined
+          ? undefined
+          : Math.min(
+              TOOL_RETRY_MS,
+              Math.max(0, Math.ceil(toolRetryAtMs - clock.now())),
+            );
       try {
         const { payload } = await ask(
           "/v1/work/decline",
@@ -419,7 +427,7 @@ export function hostHub(
             workId,
             reason,
             idempotencyKey: `decline:${offerId}`,
-            ...(toolRetryAtMs === undefined ? {} : { toolRetryAtMs }),
+            ...(toolRetryInMs === undefined ? {} : { toolRetryInMs }),
           },
           isWorkDeclineReply,
           { deadlineMs: 2_000, signal },

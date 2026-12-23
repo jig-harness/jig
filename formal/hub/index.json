@@ -1954,10 +1954,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "aeb33587aa23468c3654bd74f5fa8ed824272ec5bcd0889f98b3f0d7f049a8ef",
+      "specSha256": "042cb421b187fa44c436331739cb90542aa40932fc38cae344339b499c5494f6",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "The host sample reports a coding-tool hold and its retry time. Scheduling still consumes the reported usable capacity."
+      "unchangedReason": "Health displays the remaining coding-tool hold using the time of the status sample. Scheduling still consumes the reported usable capacity."
     },
     {
       "id": "OP-HOST-04",
@@ -2142,10 +2142,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "4e7e907d1cd41bacfd01077d0f275129e829aa8c27bd7ae1c19793afe129acc8",
+      "specSha256": "88de9fb3e3231bfd41e6255c7ee9abf43f1607603376758fd08000e62e6e3789",
       "disposition": "modeled",
       "rules": ["scheduling"],
-      "unchangedReason": "The tool retry time bounds the existing decline. The scheduling model treats the host as ineligible until its decline is lifted."
+      "unchangedReason": "The tool retry delay bounds the existing decline. The scheduling model treats the host as ineligible until its decline is lifted."
     },
     {
       "id": "OP-ID-01",

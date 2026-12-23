@@ -3132,7 +3132,7 @@ export const WorkDeclineRequest = RequestEnvelope(
       idempotencyKey: SubjectId,
       offerId: Hex128,
       workId: SubjectId,
-      toolRetryAtMs: Type.Optional(EpochMs),
+      toolRetryInMs: Type.Optional(DurationMs),
       reason: Type.Union([
         Type.Literal("no-capacity"),
         Type.Literal("account-wall"),

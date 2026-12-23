@@ -210,8 +210,8 @@ export const hostPart2 = {
           idempotencyKey: Type.Ref("common.schema.json#/$defs/subjectId"),
           offerId: Type.Ref("common.schema.json#/$defs/hex128"),
           workId: Type.Ref("common.schema.json#/$defs/subjectId"),
-          toolRetryAtMs: Type.Optional(
-            Type.Ref("common.schema.json#/$defs/epochMs"),
+          toolRetryInMs: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/durationMs"),
           ),
           reason: Type.Enum(
             [
