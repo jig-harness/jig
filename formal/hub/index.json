@@ -2413,10 +2413,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "28e6474e3f842898c6c07b1b1a1dcc8e8f4ae3667165d463e56ba5f804a99426",
+      "specSha256": "d5f0f3e6bebe5ef1e9fa4495c3012abcda01e9f438d32e2f5360eac27f9f6e53",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "Displaying a bounded decline reason within the existing viewer scope adds no permission or state transition."
+      "unchangedReason": "Naming a paused weighted priority lane on a Work row adds no permission or state transition."
     },
     {
       "id": "OP-VIEW-03",
