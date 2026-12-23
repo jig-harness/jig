@@ -315,14 +315,41 @@ if (childCase) {
     using scratch = enrollmentScratch();
     await using hub = await openWork(scratch);
     const now = scratch.clock.now;
-    await keepReadyPull(hub, now() - 1);
+    for (let prNumber = 10; prNumber < 15; prNumber++)
+      await keepReadyPull(hub, now() - 1, { prNumber });
     const path = pushStorePath(hub.config.databasePath);
     using store = new PushStore(path, hub.config.instance.instanceId);
     using db = new Database(path, { readonly: true });
-    await using delivery = start(hub.hub, store, scratch);
+    let pages = 0;
+    let pagesBeforeYield = 0;
+    let canRead = true;
+    const storage: RecoveredHubStorage = {
+      ...hub.hub,
+      withPushSeedBoundary: (capture) =>
+        hub.hub.withPushSeedBoundary((reads, boundary) =>
+          capture(
+            {
+              ...reads,
+              openPullIds(...args) {
+                pages += 1;
+                if (!canRead) pagesBeforeYield += 1;
+                canRead = false;
+                setImmediate(() => {
+                  canRead = true;
+                });
+                return reads.openPullIds(...args);
+              },
+            },
+            boundary,
+          ),
+        ),
+    };
+    await using delivery = start(storage, store, scratch);
     expect(db.query("SELECT last_serial FROM push_state").get()).toBeNull();
     await delivery.flush();
-    expect(store.countReadyPulls([WIDGETS.repoId], now())).toBe(1);
+    expect(store.countReadyPulls([WIDGETS.repoId], now())).toBe(5);
+    expect(pages).toBeGreaterThan(1);
+    expect(pagesBeforeYield).toBe(0);
   });
 
   for (const [edit, keepEdit] of [

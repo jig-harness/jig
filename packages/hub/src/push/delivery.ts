@@ -192,7 +192,14 @@ function inspectOneWork(
   nowMs: number,
   sharedOpenings?: SharedPullOpenings,
 ): readonly PushCandidateEvent[] {
-  const found = inspectPushWork(env.storage, env, workId, serial, nowMs, sharedOpenings);
+  const found = inspectPushWork(
+    env.storage,
+    env,
+    workId,
+    serial,
+    nowMs,
+    sharedOpenings,
+  );
   const ready = found?.readyPull;
   if (ready?.expiresAtMs != null)
     env.store.setReadyPull(workId, ready.repoId, ready.expiresAtMs);
@@ -835,7 +842,11 @@ export function startPushDelivery(
       if (!(await storage.ready()) || stopping.signal.aborted) return;
       const nowMs = clock.wallMs();
       const openings = openingsReader(storage);
-      if (!(await measureLoopWork(() => ingestDeltaChanges(lastSerial, nowMs, openings))))
+      if (
+        !(await measureLoopWork(() =>
+          ingestDeltaChanges(lastSerial, nowMs, openings),
+        ))
+      )
         return;
       const subs = measureLoopWork(() => {
         const found = store.listSubscriptions();
