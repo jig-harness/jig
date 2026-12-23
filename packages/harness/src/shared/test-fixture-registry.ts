@@ -10,7 +10,15 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import {
   exclusiveFixtureGcLock,
   retryFixtureGcAdmission,
@@ -70,6 +78,14 @@ export interface FixtureScope {
   registry: string;
   createdAt: string;
   registeredBy: ProcessIdentity;
+}
+/** Whether `scope` is `root` itself or a scope nested inside it. */
+export function withinFixtureRoot(root: string, scope: FixtureScope): boolean {
+  const path = relative(root, scope.root);
+  return (
+    path === "" ||
+    (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path))
+  );
 }
 type NodeRecord = {
   version: 1;

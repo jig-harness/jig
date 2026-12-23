@@ -1,7 +1,6 @@
 import {
   registeredFixtureResources,
   fixtureScopeWithinBounds,
-  withinFixtureRoot,
 } from "./fixture-scratch-inventory.ts";
 import { type Dirent, lstatSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -30,6 +29,7 @@ import {
   nextFixtureRegistryPage,
   testFixtureRegistryRoot,
   type FixtureScope,
+  withinFixtureRoot,
 } from "../../shared/test-fixture-registry.ts";
 import { fixtureRetirement } from "./fixture-retirement.ts";
 import {

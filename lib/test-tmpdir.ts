@@ -33,7 +33,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { withinFixtureRoot } from "../packages/harness/src/gc/kinds/fixture-scratch-inventory.ts";
 import {
   exclusiveGcLock,
   sharedFixtureGcLock,
@@ -49,6 +48,7 @@ import {
   retireFixtureScope,
   testFixtureRegistryRoot,
   type FixtureScope,
+  withinFixtureRoot,
 } from "../packages/harness/src/shared/test-fixture-registry.ts";
 import { errnoCode, swallow } from "../plugin/shared/errors.ts";
 import { isAliveSync, ownIdentity } from "../plugin/shared/liveness.ts";
@@ -297,28 +297,44 @@ function abandonedRoots(systemTmpdir: string): string[] {
  * running out of time is no proof.
  */
 function ownersGone(root: string, deadline: number): boolean {
-  const directories = [root];
-  let rootOwner = false;
-  for (const directory of directories) {
+  const walk = { directories: [root], rootOwner: false };
+  for (const directory of walk.directories) {
     if (currentMs() >= deadline) return false;
-    let entries: Dirent[];
-    try {
-      entries = readdirSync(directory, { withFileTypes: true });
-    } catch (error) {
-      // A directory removed during the walk holds nothing left to protect.
-      if (errnoCode(error) === "ENOENT") continue;
-      swallow(error, "an unreadable test scratch scope keeps its tree");
-      return false;
-    }
-    for (const entry of entries) {
-      if (entry.isDirectory()) directories.push(join(directory, entry.name));
-      else if (entry.name === SCRATCH_OWNER_FILE) {
-        if (!ownerGone(directory, deadline)) return false;
-        if (directory === root) rootOwner = true;
-      }
-    }
+    const entries = scopeEntries(directory);
+    if (entries === null) return false;
+    for (const entry of entries)
+      if (!visitScopeEntry(root, directory, entry, walk, deadline))
+        return false;
   }
-  return rootOwner;
+  return walk.rootOwner;
+}
+
+/** A directory's entries; `null` when it cannot be read, which keeps the tree. */
+function scopeEntries(directory: string): Dirent[] | null {
+  try {
+    return readdirSync(directory, { withFileTypes: true });
+  } catch (error) {
+    // A directory removed during the walk holds nothing left to protect.
+    if (errnoCode(error) === "ENOENT") return [];
+    swallow(error, "an unreadable test scratch scope keeps its tree");
+    return null;
+  }
+}
+
+/** Queue a subdirectory or judge an owner record; false when that owner may live. */
+function visitScopeEntry(
+  root: string,
+  directory: string,
+  entry: Dirent,
+  walk: { directories: string[]; rootOwner: boolean },
+  deadline: number,
+): boolean {
+  if (entry.isDirectory()) walk.directories.push(join(directory, entry.name));
+  else if (entry.name === SCRATCH_OWNER_FILE) {
+    if (!ownerGone(directory, deadline)) return false;
+    if (directory === root) walk.rootOwner = true;
+  }
+  return true;
 }
 
 async function fixturesGone(
