@@ -12,6 +12,7 @@ import { pause } from "./lease.ts";
 import { providerRoutes } from "./provider-routes.ts";
 import type { Runners, Skip } from "./runners.ts";
 import { noStageSlots, type Seats } from "./seats.ts";
+import { availableTestPostgres } from "./test-postgres.ts";
 
 const RETRY_MS = 5_000;
 const REPORT_MS = 30_000;
@@ -24,6 +25,18 @@ type Sample = HostStatusRequest["payload"];
 const mayPass = (error: unknown) =>
   mayAnswerLater(error) ||
   (error instanceof HubRefusal && error.code === "grant-stale");
+
+function toolStatus(
+  holds: ReturnType<Runners["toolHolds"]>,
+  limitedBy?: string,
+) {
+  if (!holds.length) return {};
+  return {
+    runnerToolHolds: holds.slice(0, 32),
+    degraded: true,
+    ...(limitedBy === "accounts" ? { limitedBy: "coding-tools" } : {}),
+  };
+}
 
 export function statusReport(
   {
@@ -40,11 +53,9 @@ export function statusReport(
   budgets?: {
     accounts: Runners["accountBudgets"];
     blockedUntil: () => number | undefined;
+    toolHolds?: Runners["toolHolds"];
   },
 ) {
-  const routing = budgets
-    ? { runnerProviderRoutes: providerRoutes(config) }
-    : {};
   let paused = config.isPaused();
   let skipped: readonly Skip[] = [];
   /** Why no runner takes an offer, by its work, the newest last. */
@@ -55,11 +66,14 @@ export function statusReport(
   const waits = new Map<string, number>();
   let hasNews = false;
   let seq = 0;
+  let settingsRevision = 0;
+  let harnessProvidesPostgres = false;
   /** What the Hub holds, or nothing while that is not known. */
   let reported: string | undefined;
   let sentAtMs = 0;
   let legacyReported = false;
   let sending: Promise<void> | undefined;
+  const toolHolds = budgets?.toolHolds ?? (() => []);
 
   function activeWaits() {
     const nowMs = clock.now();
@@ -90,22 +104,38 @@ export function statusReport(
         resetsAtMs: why === "limit" ? untilMs : null,
       }));
     const hasStages = seats.stageSlots !== undefined;
+    const testPostgresMajors = harnessProvidesPostgres
+      ? availableTestPostgres(config)
+      : [];
+    const capacity = paused
+      ? {
+          availableSlots: 0,
+          usableSlots: 0,
+          limitedBy: counts.activeAttempts ? "draining" : "paused",
+          ...(hasStages ? { stageSlots: noStageSlots() } : {}),
+        }
+      : seats.capacity();
     return {
       ...counts,
-      ...(paused
-        ? {
-            availableSlots: 0,
-            usableSlots: 0,
-            limitedBy: counts.activeAttempts ? "draining" : "paused",
-            ...(hasStages ? { stageSlots: noStageSlots() } : {}),
-          }
-        : seats.capacity()),
+      ...capacity,
       degraded: paused || skipped.length > 0,
-      ...(budgets ? { accountBudgets: budgets.accounts() } : {}),
-      ...routing,
+      ...toolStatus(
+        toolHolds(),
+        skipped.length === 0 ? capacity.limitedBy : undefined,
+      ),
+      ...(budgets
+        ? {
+            accountBudgets: budgets.accounts(),
+            runnerProviderRoutes: providerRoutes(config),
+          }
+        : {}),
+      ...(settingsRevision > 0
+        ? { runnerSettingsRevision: settingsRevision }
+        : {}),
       ...(quotaBlockedUntilMs === undefined ? {} : { quotaBlockedUntilMs }),
       ...(quotaWaits.length ? { quotaWaits } : {}),
       accountWalls,
+      ...(testPostgresMajors.length ? { testPostgresMajors } : {}),
       ...(unplaced.size
         ? {
             unplacedWork: [...unplaced].map(
@@ -168,6 +198,19 @@ export function statusReport(
 
   return {
     say,
+    enableTestPostgres() {
+      harnessProvidesPostgres = true;
+      say(skipped);
+    },
+    /** Whether the pinned harness confirmed the optional feature this host
+     * advertises; an offer is admitted only on the same answer. */
+    providesTestPostgres: () => harnessProvidesPostgres,
+    settingsChanged(latest: readonly Skip[]) {
+      unplaced.clear();
+      waits.clear();
+      settingsRevision += 1;
+      say(latest);
+    },
     /** Repeat the last word now and then. The Hub believes a wait for an
      * account only while it is fresh, and another release of the Hub may have
      * started meanwhile that takes more fields, or fewer. */

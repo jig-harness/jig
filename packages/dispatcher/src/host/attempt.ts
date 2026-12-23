@@ -1,8 +1,6 @@
 // Scope: one offer, from asking whether this host may run it to giving its
 // lease back. Every step is on disk before it is taken (slot.ts). The launch
 // itself goes through the effect ledger, which never hands it over twice.
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
@@ -13,9 +11,11 @@ import {
   executionDetails,
   type FinishPorts,
   finishExecution,
-  workerEnd,
+  interruptedLaunch,
+  orderExecution,
   questionsOf,
   type UndoClaim,
+  workerEnd,
 } from "./finished.ts";
 import {
   type Answer,
@@ -23,7 +23,6 @@ import {
   answerOrHalt,
   type Halt,
   type HarnessSession,
-  incompatibility,
   type Order,
   startHarness,
   type Workflow,
@@ -55,10 +54,10 @@ import {
 } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
-import { workflowPushMissingFromFile } from "../publisher/workflow-right.ts";
 import { PROCEDURES, readRoundEvidence, roundOf } from "./round.ts";
 import { tierOf } from "./pickup-tier.ts";
-import { launchSelection, routedLaunch } from "./attempt-route.ts";
+import { routedLaunch } from "./attempt-route.ts";
+import { launchGuidance } from "./guidance.ts";
 import {
   type Decline,
   OfferMismatch,
@@ -75,10 +74,8 @@ import {
   type Evidence,
   holdLabelReads,
   issueReads,
-  OUTPUT,
   type Workspace,
   workspaceDigest,
-  WORKSPACE,
 } from "./workspace.ts";
 
 const READ_MS = 20_000;
@@ -160,6 +157,7 @@ export interface HostPorts extends FinishPorts {
   readonly measure?: (grant: Grant, measured: Measured) => Promise<void>;
   /** Why this host could not publish the work of an offer, or undefined. */
   readonly refuses?: (offer: Offer) => string | undefined;
+  readonly testPostgresReady?: () => boolean;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
   /** A refused conflict can be reported once any admitted launch is burned. */
@@ -220,8 +218,7 @@ export function hostAttempts(
   seats: Seats,
   runners: AttemptRunners,
   shutdown: AbortSignal,
-  /** Tells the Hub why no runner takes a work, or that one does. False when it
-   * knew that. */
+  /** Says why no runner takes a work, or that one does, when it knows. */
   place: (
     workId: string,
     reason?: string,
@@ -231,12 +228,8 @@ export function hostAttempts(
 ) {
   const { config, hub, slots, clock, log } = ports;
   const end = workerEnd(ports, runners);
-  const { refuse, unfit, unroutable, unavailableRunner } = offerRefusals(
-    ports,
-    seats,
-    runners,
-    place,
-  );
+  const { refuse, unfit, unroutable, unavailableRunner, checkHarness } =
+    offerRefusals(ports, seats, runners, place);
   const withHolds = holdLabelReads(config);
   const readGithubIssue = issueReads(config, withHolds);
   /** The runner each offered issue names. A changed issue is a new offer. */
@@ -252,18 +245,6 @@ export function hostAttempts(
 
   const workflowOf = (offer: Offer): Workflow | undefined =>
     WORKFLOWS[offer.target.targetKind] ?? roundOf(offer)?.kind;
-
-  async function harnessProblem(
-    workflow: Workflow,
-    signIn: SignIn,
-  ): Promise<string | undefined> {
-    const scratch = mkdtempSync(join(tmpdir(), "jig-probe-"));
-    try {
-      return await incompatibility(config.harness, scratch, workflow, signIn);
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
-  }
 
   /** Select from the issue's pin and the same route facts used by do-item. */
   async function wishOf({
@@ -447,25 +428,13 @@ export function hostAttempts(
     slot.clear();
   }
 
-  const execution = (
-    { model, effort, minutes }: Runner,
-    procedure: string,
-  ) => ({
-    workspaceRef: WORKSPACE,
-    outputDir: OUTPUT,
-    procedure,
-    model,
-    ...(effort ? { effort } : {}),
-    deadlineAtMs: clock.now() + minutes * 60_000,
-  });
-
   function pickup(
     offer: Offer,
     grant: Grant,
     target: Extract<Offer["target"], { targetKind: "pickup" }>,
     slot: Slot,
   ): Assignment {
-    const { itemId, baseSha } = target;
+    const { itemId, baseSha, testPostgres } = target;
     const linear = isLinear(grant.workId) ? ports.linear : undefined;
     const record: ClaimRecord = {};
     const save = () =>
@@ -504,8 +473,9 @@ export function hostAttempts(
           itemId,
           baseSha,
           snapshot: delivery,
-          execution: execution(runner, runner.procedure),
+          execution: orderExecution(clock, runner, runner.procedure),
           publicationMode: "proposal-only",
+          ...(testPostgres ? { testPostgres } : {}),
           ...questionsOf(offer),
         },
       }),
@@ -545,7 +515,7 @@ export function hostAttempts(
           mergeSha,
           owedArms,
           snapshot: delivery,
-          execution: execution(runner, FOLLOWUP_PROCEDURE),
+          execution: orderExecution(clock, runner, FOLLOWUP_PROCEDURE),
           publicationMode: "proposal-only",
         },
       }),
@@ -580,7 +550,7 @@ export function hostAttempts(
             attempt,
             authorityGeneration,
             snapshot: delivery,
-            execution: execution(runner, PROCEDURES[kind]),
+            execution: orderExecution(clock, runner, PROCEDURES[kind]),
           },
           snapshot,
         );
@@ -629,11 +599,12 @@ export function hostAttempts(
     },
   ) {
     const { workId, attempt, leaseId, grantRevision, evidenceRevision } = grant;
+    const guidance = launchGuidance(config, seat, offer.repo, signIn);
     const runId = randomId();
     let session: HarnessSession | undefined;
     let order: Order | undefined;
     let frozen = given;
-    let mismatch: string | undefined;
+    let mismatch: Awaited<ReturnType<HarnessSession["handshake"]>>;
     const verifyRunner = () => {
       if (!runners.canLaunch(seat.runner())) throw new RunnerLimited();
     };
@@ -671,7 +642,7 @@ export function hostAttempts(
           effectKind: "launch",
           target: {
             workflow,
-            ...launchSelection(seat, signIn),
+            ...guidance.selection(),
             workspaceDigest: workspaceDigest(offer.repo, commit),
             bindingAuthorityGeneration: grant.authorityGeneration,
           },
@@ -695,9 +666,7 @@ export function hostAttempts(
               { ...signIn, ...usageRequest(rootOf(grant)) },
               group && { group, clock },
               config.git,
-              workflowPushMissingFromFile(config.publisherFile, offer.repo)
-                ? { JIG_NO_WORKFLOW_PUSH: "1" }
-                : undefined,
+              guidance.env,
             );
           } catch (error) {
             if (!(error instanceof ProgramFailed)) throw error;
@@ -868,11 +837,24 @@ export function hostAttempts(
       process: session.name?.pid,
     });
     const beganAtMs = clock.now();
+    if (!mismatch && runners.accountWaiting(runner))
+      return interruptedLaunch(
+        ports,
+        runners,
+        { ...claimed, claim: assignment.claim },
+        session,
+        runId,
+        ledger,
+        lease,
+        assignment.undoClaim,
+        signal,
+      );
     const refresh = async () => (await read(REFRESH_MS, true)).delivery;
     const answer: Answer =
-      mismatch || signal.aborted
+      signal.aborted || (mismatch && !mismatch.toolUnavailable)
         ? { kind: "ended" }
-        : await answerOrHalt(session, order, refresh, halt, clock.now);
+        : (mismatch ??
+          (await answerOrHalt(session, order, refresh, halt, clock.now)));
     const exitCode = await end(claimed, session, answer, assignment.claim);
     const elapsedMs = clock.now() - beganAtMs;
     seat.agentEnded();
@@ -885,7 +867,8 @@ export function hostAttempts(
       zeroLiveProcesses: true,
       exitedAtMs: clock.now(),
     });
-    if (mismatch) throw new ProgramFailed(mismatch);
+    if (mismatch && !mismatch.toolUnavailable)
+      throw new ProgramFailed(mismatch.reason);
     return finishExecution(
       ports,
       {
@@ -968,8 +951,13 @@ export function hostAttempts(
         const signIn = await signInAt(seat, shutdown);
         if (!signIn) return unavailableRunner(offer, wish, route);
         place(offer.workId);
-        const problem = await harnessProblem(workflow, signIn);
-        if (problem) return refuse(offer, "tool-mismatch", problem);
+        const problem = await checkHarness(
+          offer,
+          workflow,
+          seat.runner(),
+          signIn,
+        );
+        if (problem) return problem;
         if (shutdown.aborted) return "refused";
         if (config.isPaused())
           return refuse(offer, "draining", "The host is paused", "interrupted");

@@ -125,11 +125,10 @@ function* opaqueFragments(line: string): Generator<string> {
  * in which case nothing is remembered.
  */
 function learnCommandOutput(
-  stdout: string,
-  stderrTail: string,
+  ...captured: string[]
 ): Outcome<string, CredentialCode> | null {
   const values = new Set<string>();
-  if (!learnPrinted(stdout, values) || !learnPrinted(stderrTail, values))
+  if (!captured.every((text) => learnPrinted(text, values)))
     return failed(
       "credential-command",
       `the credential command printed more than ${MOST_VALUES_PER_COMMAND} distinct values, more than can be kept out of what is recorded`,
@@ -317,17 +316,20 @@ export async function resolveCredential(
     ...(signal === undefined ? {} : { signal }),
     cwd: launch.value.cwd,
     env: launch.value.env,
-    // Keep only the bounded failure tail to teach the process what to mask;
-    // error output never appears in the outcome reason.
+    // Error output never appears in the outcome reason.
     stderr: "pipe",
     reapGroup: true,
   });
   // A cancelled caller never receives a value, whatever the command printed
-  // or exited with after the signal; what it did print is still learned, so
-  // a later record masks it.
+  // or exited with after the signal. Learn both bounded streams, including
+  // the diagnostic tail if a deadline or overflow stopped regular capture.
   if (signal?.aborted === true) {
-    learnCommandOutput(done.stdout, done.stderrTail);
-    return failed("credential-command", "the credential command was cancelled");
+    const lateStderr =
+      done.timedOut || done.bufferExceeded ? done.stderrTail : "";
+    return (
+      learnCommandOutput(done.stdout, done.stderr, lateStderr) ??
+      failed("credential-command", "the credential command was cancelled")
+    );
   }
   const failure = commandFailure(done, timeoutSec);
   if (failure !== null) return failure;

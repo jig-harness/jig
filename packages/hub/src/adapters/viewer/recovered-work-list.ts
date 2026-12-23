@@ -15,7 +15,7 @@ import {
 } from "../../core/viewer/ports.ts";
 import type { RecoveredHubStorage, WorkItems } from "../../storage/index.ts";
 import { scanWork } from "../../storage/viewer-read.ts";
-import type { WorkCandidate } from "../../storage/work-items.ts";
+import type { WorkCandidate, WorkItem } from "../../storage/work-items.ts";
 import {
   type CursorOwner,
   ownerOf,
@@ -66,13 +66,30 @@ const MAX_ITEMS = 10_000;
 /** How long the contract keeps ended work in the list. */
 const RECENTLY_DONE_MS = 14 * 24 * 60 * 60 * 1_000;
 
-function withAssignees(
+function groupedRow(
   row: ViewerRowUpdate,
-  item: Parameters<ReturnType<typeof workRows>["rowOf"]>[0]["item"],
+  item: WorkItem["item"],
+  showState: boolean,
 ) {
-  return item.presence.assignees === "absent"
-    ? row
-    : { ...row, assignees: [...item.assignees] };
+  const state = showState ? trackerState(item) : undefined;
+  return {
+    ...row,
+    ...(item.presence.assignees === "absent"
+      ? {}
+      : { assignees: [...item.assignees] }),
+    ...(state ? { trackerState: state } : {}),
+  };
+}
+
+function trackerState(item: WorkItem["item"]): string | undefined {
+  const name = item.state?.trim();
+  if (name && !["open", "reopened"].includes(name.toLowerCase()))
+    return [...name].slice(0, 128).join("");
+  const { labels } = item;
+  if (labels.includes("state:ops-pending")) return "Ops Pending";
+  if (labels.includes("state:in-review")) return "In Review";
+  if (labels.includes("state:in-progress")) return "In Progress";
+  return undefined;
 }
 
 function selectPage(
@@ -128,12 +145,14 @@ export function createRecoveredWorkList({
     order: readonly WorkOrderTerm[],
     access: ViewerAccess,
     nowMs: number,
+    outsideProgress: boolean,
     after?: SortKey,
   ) {
     const { repoIds, group, workScope, ...others } = filter;
     const whole = sort || pageCursor || group || Object.keys(others).length;
     const search = searchFilter(others, group !== undefined);
     const searchAll = group !== undefined && search !== undefined;
+    const showTrackerState = outsideProgress && group === "outside";
     const canSelect =
       whole &&
       !searchAll &&
@@ -170,6 +189,7 @@ export function createRecoveredWorkList({
               groups: {
                 selected: group,
                 searchAll,
+                outsideProgress,
                 principalId: access.principalId,
                 identities: access.workIdentities ?? [],
                 forgeLogins: access,
@@ -203,7 +223,10 @@ export function createRecoveredWorkList({
           if (searchCounts && work.group) searchCounts[work.group]++;
           if (group !== undefined && !matches({ group }, row, work)) continue;
           rows.push({
-            row: group === undefined ? row : withAssignees(row, work.item),
+            row:
+              group === undefined
+                ? row
+                : groupedRow(row, work.item, showTrackerState),
             key: sortKey(
               { ...row, pickupPosition: work.order?.pickupPosition ?? null },
               order,
@@ -214,26 +237,32 @@ export function createRecoveredWorkList({
     };
   }
 
-  function plan(query: Query, access: ViewerAccess, nowMs: number) {
+  function plan(
+    query: Query,
+    access: ViewerAccess,
+    nowMs: number,
+    outsideProgress = false,
+  ) {
     const { filter = {}, sort, pageCursor, limit = PAGE } = query;
     const order: readonly WorkOrderTerm[] =
       filter.group === "queue"
         ? [{ field: "pickupPosition", direction: "asc" }, ...orderOf(sort)]
         : orderOf(sort);
     const digest = createHash("sha256")
-      .update(JSON.stringify([filter, order]))
+      .update(JSON.stringify([filter, order, outsideProgress]))
       .digest("hex");
     const cursor =
       pageCursor === undefined ? undefined : opened(pageCursor, digest, access);
     if (cursor && !cursor.ok) return cursor;
     const after = cursor?.value.after;
     return succeed({
-      work: planRows(query, order, access, nowMs, after),
+      work: planRows(query, order, access, nowMs, outsideProgress, after),
       order,
       after,
       limit,
       digest,
       watermark: cursor?.value.watermark,
+      outsideProgress,
     });
   }
 
@@ -245,6 +274,7 @@ export function createRecoveredWorkList({
       limit,
       digest,
       watermark: prior,
+      outsideProgress,
     }: Extract<ReturnType<typeof plan>, { ok: true }>["value"],
     {
       total: candidates,
@@ -267,7 +297,15 @@ export function createRecoveredWorkList({
     const last = shown.at(-1);
     const hasMore = (remaining ?? (after ? rest.length : total)) > limit;
     const watermark = prior ?? revision;
-    const counts = work.searchCounts ?? groupCounts;
+    const counts =
+      work.searchCounts && outsideProgress
+        ? {
+            active: work.searchCounts.active,
+            pulls: work.searchCounts.pulls,
+            queue: work.searchCounts.queue,
+            outsideProgress: work.searchCounts.outside,
+          }
+        : (work.searchCounts ?? groupCounts);
     return succeed({
       ...(counts ? { groupCounts: counts } : {}),
       items: shown.map(({ row }): ViewerRowUpdate => row),
@@ -303,12 +341,13 @@ export function createRecoveredWorkList({
     access: ViewerAccess,
     readViewer: RecoveredHubStorage["readViewer"],
     signal: AbortSignal,
+    outsideProgress = false,
   ) => {
     let nowMs = 0;
     return await readViewer(
       () => (nowMs = now()),
       async (read, turn) => {
-        const wanted = plan(query, access, nowMs);
+        const wanted = plan(query, access, nowMs, outsideProgress);
         if (!wanted.ok) return wanted;
         const { work } = wanted.value;
         const position = read.feedPosition(nowMs, visible(access));

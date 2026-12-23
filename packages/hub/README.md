@@ -438,8 +438,11 @@ again to see it confirmed.
 ## Compare models by kind of work
 
 Run `bun main.js model-performance hub.json` on the Hub. Its administration
-socket returns one row per model and kind of work for launches in the past
-28 days. The report counts each attempt once. `sample` is `too few` below 30
+socket returns one row per model, kind of work and brief guidance digest for
+launches in the past 28 days. A run whose host gave its worker extra brief
+guidance records the text's digest in the launch route, so trials of two texts
+on the same stage and model family are compared apart. The report counts each
+attempt once. `sample` is `too few` below 30
 known outcomes, and a share or median of fewer than 30 values is `null`. It
 uses a model reported in token evidence when available and counts
 configured-model fallbacks separately. A run with several reported models counts
@@ -451,7 +454,7 @@ have an unknown outcome, and so has a repair that was cut short.
 `medianRounds` uses settled pulls opened by the Hub, including pulls with zero
 repair launches. `medianMinutes` uses recorded agent start and exit times.
 The report has no per-attempt identifiers, runner names, credentials or prompt
-text.
+text; a brief guidance digest names a text without showing it.
 
 A runner that uses a custom endpoint may set `supplier` to the provider's
 public name in lower case, such as `sample-provider`. The dispatcher records
@@ -608,7 +611,10 @@ start, so a host can still hand in what it finished while the Hub was away.
 The Hub gives an issue one retry across lease lapses and clean host shutdowns.
 A host that releases its lease on shutdown returns the try immediately if the
 attempt has no proposal and no unsettled write. Once the issue has used this
-retry, a later lapse or shutdown waits for `jig hub work retry`.
+retry, a later lapse or shutdown waits for `jig hub work retry`. If a
+`dispatch` started the attempt, the returned try is offered again by itself,
+even while an unallocated hold applies. A returned Linear issue has to be
+unassigned and in the queue or backlog before the Hub offers it again.
 After an explicit release, an unsettled launch still holds its targets until
 the host settles it.
 After a lapse, the agent launch stays for its host to settle when it returns, and
@@ -1080,6 +1086,92 @@ apply to work from the dispatcher unit.
 Before rolling back, remove `cpuCores` from `agentLimits` and remove the entire
 `agentLimits` object if it becomes empty. Older dispatchers reject the new field.
 Then restart with the older dispatcher.
+
+### PostgreSQL for pickup tests
+
+In the managed base branch's `.config/jig.yaml`, declare the PostgreSQL major
+and the variables your tests use to read its connection URL.
+
+```yaml
+dispatch:
+  test_postgres:
+    major: 16
+    url_env: [TEST_DATABASE_URL]
+```
+
+On an enrolled Linux dispatcher running as a non-root user, install the
+PostgreSQL server and client programs under `/usr/lib/postgresql/<major>/bin`,
+add the majors it can serve to its `host.json` (for example
+`"testPostgresMajors": [16]`) and restart the dispatcher. The dispatcher reports
+no major while it runs as root. Use a dispatcher and harness that both support
+this setting.
+Shortly after connecting, the dispatcher asks the pinned harness whether it
+supports this setting. Once the harness confirms, the dispatcher reports the
+enabled majors with executable server programs in a fresh status and in every
+later one. Its first status after connecting may come before that answer.
+Work shows a reason when every eligible host lacks the required major.
+
+The harness initializes an empty database inside the pickup agent's isolation.
+Each listed variable contains `postgresql://jig@127.0.0.1:5432/postgres` there.
+That address belongs to the attempt's private network and needs no password.
+The server uses the same process, memory and processor limits as the agent. Its
+data lives on the isolation's temporary filesystem, which disappears with the
+isolation, including on a forced stop.
+
+### Brief guidance by model family and stage
+
+A host may give its Claude Code and Codex workers a short extra text as system
+instructions, chosen by the runner's model family and the attempt's stage. Add
+`guidance` to the dispatcher's `host.json` and restart it:
+
+```json
+"guidance": {
+  "families": { "sonnet": "/home/jig/guidance/sonnet.md" },
+  "stages": {
+    "repair": "/home/jig/guidance/repair.md",
+    "review": { "terra": "/home/jig/guidance/review-terra.md" }
+  }
+}
+```
+
+- **Keys.** `families` takes the family aliases Jig knows for Claude Code
+  (`haiku`, `sonnet`, `opus`, `fable`) and Codex (`luna`, `terra`, `sol`,
+  `astra`). `stages` takes `pickup`, `repair`, `followup` and `review`; each
+  names one file for every family, or a file per family alias. The dispatcher
+  refuses to start with any other key.
+- **Which file applies.** A stage's single file comes first, then the stage's
+  file for the model's family, then the family's file in `families`. A model
+  outside the known families gets none, and so does an OpenCode or Antigravity
+  runner.
+- **The files.** Each value is an absolute path to a file on the host, read the
+  way the host reads its other local files: owned by the dispatcher's user or
+  `root`, writable by no one else along its path, and not tracked by Git. It
+  holds at most 64 KiB once JSON-escaped, is not blank and has no NUL byte. A
+  launch whose file fails these checks is refused rather than started without
+  it.
+
+The launch route records the digest of the text, and `model-performance`
+compares runs by it ([Compare models by kind of work](#compare-models-by-kind-of-work)).
+Use a dispatcher, harness and Hub that all support this setting.
+
+### Reload runner settings
+
+On a running dispatcher, save the changes to the host configuration file that
+the unit starts with. The dispatcher can reload `stages`, `tiers`,
+`stageCaps`, `reserve` and `weight`. Keep the runners in their existing
+order and leave the other settings as they are for a reload.
+
+```sh
+systemctl --user kill --kill-whom=main --signal=HUP jig-dispatcher.service
+journalctl --user -u jig-dispatcher
+```
+
+The dispatcher finishes checking any offer it is already taking, then uses the
+new settings for the next offer. Work it has already claimed continues with
+its original runner settings. The dispatcher reports the new slots and
+provider routes to the Hub. The journal records `runner-settings-reloaded`
+on success or `runner-settings-refused` with the reason. A refused reload
+keeps the previous settings in force.
 
 ### The workspace of an attempt
 
@@ -1561,8 +1653,9 @@ one of the labels and at least that priority. The Hub reads no issue types, so
 it refuses `types`. `hold_bug_other: true` does the same for bugs outside every
 objective that are not urgent nor an assigned High bug. A held issue waits with
 `unallocated-held` or `lane-paused`, which says so. A `dispatch` of the issue
-still starts it. The answer lists under `unused` what the Hub has no use for,
-such as `accounts`.
+still starts it. The returned try of a dispatched attempt that a host stop ended
+also starts past `unallocated-held`, while `lane-paused` still holds it. The
+answer lists under `unused` what the Hub has no use for, such as `accounts`.
 
 ## Take over a pull request
 
@@ -2630,9 +2723,12 @@ registry's records when a named registry holds every configured source, and
 otherwise asks the running Hub.
 
 `check` lists current Linear matches, exclusions, and possible dispatcher
-claim refusals. The running Hub also checks stops, holds, running work, limits,
-and host readiness, so it may offer fewer issues. With `--json`, see
-`linearMatches`, `linearExclusions`, and `hubOfferLimitations`.
+claim refusals. When a Hub has provisioned its store, the read-only preview
+also applies recorded stops, holds, pending offers, running attempts, and
+pull-request takeovers without writing; before that it checks the Linear
+workspace alone. The running Hub also checks host readiness and offer limits,
+so it may offer fewer issues. With `--json`, see `linearMatches`,
+`linearExclusions`, and `hubOfferLimitations`.
 
 `bind` pins the target repository by stable ID and records the Linear team's key
 and name. The Hub refuses a binding whose repository mapping changed, and
@@ -3265,9 +3361,12 @@ enabled grant is applied and that host settles or escalates it. When the host
 never returns, revoke it, also if it is revoked already. Its open effects are
 then escalated, and those that the Hub had let it begin go on holding
 admissions until you [decide them](#decide-an-effect-that-nothing-settles).
-Until admissions reopen, the Hub also refuses every other host operation that does not settle, release
-or report, including credential refresh and a leave. Do not edit the
-database to release an effect.
+Source intake, credential refresh and a host's leave stay open through a
+long hold. Intake records or reconciles observations. Refresh stages a
+replacement under the same enrollment, grant revision and scope. First use
+advances the grant revision for the same scope. Leaving revokes the
+enrollment and releases its leases. All three leave admissions closed.
+Use the effect decisions above to release a restored effect.
 
 `epoch.current` reports the same state. It gives no end time once only a
 restored effect holds admissions. During the quarantine the Hub answers
@@ -3867,6 +3966,21 @@ Hub's request path through `governedCall` with
 [DNS pinning](../../GLOSSARY.md#dns-pinning), HTTPS-only port-443 checks,
 private/loopback/link-local/metadata IP blocking, no redirects, and live
 grant/repository/host re-verification immediately before encryption.
+
+On a clean shutdown the Hub stops new sends and lets dispatched requests
+settle within their existing deadlines, but for no longer than half of the
+listeners' share of `shutdownMs`. A request still running then is aborted and
+handled as a timeout after dispatch. The Hub records confirmed acceptances
+before closing the delivery store. Retryable failures keep their backoff.
+If the Hub observes a timeout after dispatch, it treats the send as possibly
+accepted and records it to suppress a retry.
+
+If the process exits before it can record an outcome, the restarted Hub
+rechecks pending notices and retries those that are still due and relevant.
+An earlier attempt may already have reached the device. When a replay
+contains the same event or the same batch of events, the dashboard passes the
+same notification tag to the browser so it can replace a matching
+notification that is still displayed.
 
 A trusted front does not tell the Hub when it ends a person's access. A device
 subscribed through one therefore gets notices only for 7 days after the person

@@ -4,7 +4,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
-import type { WebhookStorage } from "../../packages/hub/src/intake/index.ts";
 import {
   createWebhookLedger,
   withWebhookRefusals,
@@ -104,7 +103,7 @@ test("a sender that leaves before the answer is reported as gone, not as a bad r
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   await using hub = await openIntake({
-    storage: (storage): WebhookStorage => ({
+    storage: (storage) => ({
       ...storage,
       async recordWebhookDelivery(delivery) {
         entered.resolve();
@@ -137,7 +136,7 @@ test("a stored delivery whose answer was lost is applied once on retry", async (
   const stored = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   await using hub = await openIntake({
-    storage: (storage): WebhookStorage => ({
+    storage: (storage) => ({
       ...storage,
       async recordWebhookDelivery(delivery) {
         const result = await storage.recordWebhookDelivery(delivery);
@@ -164,6 +163,10 @@ test("a stored delivery whose answer was lost is applied once on retry", async (
     status: 200,
     result: "duplicate",
   });
+  expect(written(hub.db).obligations).toMatchObject([
+    { watermark: 1, applied: 0 },
+  ]);
+  await hub.drain();
   const { deliveries, obligations, work } = written(hub.db);
   expect(deliveries).toHaveLength(1);
   expect(obligations).toMatchObject([{ watermark: 1, applied: 1 }]);
@@ -433,12 +436,31 @@ test("Health shows the refusals only to a viewer who sees every repository", () 
   const health = withWebhookRefusals(() => base, repositories, {
     lastHour: () => hour,
   });
-  expect(health?.(["101", "102"])).toEqual({ ...base, webhookRefusals: hour });
-  expect(health?.(["101"])).toEqual(base);
-  expect(health?.(["owner/one", "owner/two"])).toEqual(base);
+  expect(health(["101", "102"])).toEqual({ ...base, webhookRefusals: hour });
+  expect(health(["101"])).toEqual(base);
+  expect(health(["owner/one", "owner/two"])).toEqual(base);
   expect(
     withWebhookRefusals(() => base, repositories, {
       lastHour: () => undefined,
-    })?.(["101", "102"]),
+    })(["101", "102"]),
   ).toEqual(base);
+});
+
+test("Health shows the refusals without source health when the Hub reads no sources", () => {
+  const hour = { total: 1, groups: [{ ...refusal(), count: 1, lastAtMs: 5 }] };
+  const repositories = [
+    { repositoryId: "101", repoId: "owner/one" },
+    { repositoryId: "102", repoId: "owner/two" },
+  ];
+  const health = withWebhookRefusals(undefined, repositories, {
+    lastHour: () => hour,
+  });
+  expect(health(["101", "102"])).toEqual({ webhookRefusals: hour });
+  expect(health(["101"])).toEqual({});
+  expect(health(["owner/one", "owner/two"])).toEqual({});
+  expect(
+    withWebhookRefusals(undefined, repositories, {
+      lastHour: () => undefined,
+    })(["101", "102"]),
+  ).toEqual({});
 });

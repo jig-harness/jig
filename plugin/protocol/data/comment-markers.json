@@ -1,7 +1,7 @@
 {
   "chapter": "comment-markers",
   "title": "Hidden comment markers on the forge and the tracker",
-  "version": 6,
+  "version": 7,
   "status": "stable",
   "fields": {
     "kind": {
@@ -352,7 +352,7 @@
       "version": 0,
       "key": null,
       "writtenBy": "Jig",
-      "meaning": "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none."
+      "meaning": "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label and the description the planner writes. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none."
     },
     {
       "kind": "active",
@@ -378,7 +378,7 @@
       "version": 0,
       "key": null,
       "writtenBy": "Jig",
-      "meaning": "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting and never duplicates a comment whose response was lost."
+      "meaning": "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting. The check and the write are separate tracker calls, so another host or a lagging listing can still allow a duplicate."
     },
     {
       "kind": "active",
@@ -1723,7 +1723,9 @@
                   }
                 },
                 "roundPaths": true,
+                "olderRoundPaths": true,
                 "churnAckRound": true,
+                "cutEscalationRound": true,
                 "roundRecords": true,
                 "roundRecordsLost": true,
                 "roundEvidence": true,
@@ -2659,7 +2661,9 @@
                   }
                 },
                 "roundPaths": true,
+                "olderRoundPaths": true,
                 "churnAckRound": true,
+                "cutEscalationRound": true,
                 "roundRecords": true,
                 "roundRecordsLost": true,
                 "roundEvidence": true,
@@ -3539,7 +3543,9 @@
               }
             },
             "roundPaths": true,
+            "olderRoundPaths": true,
             "churnAckRound": true,
+            "cutEscalationRound": true,
             "roundRecords": true,
             "roundRecordsLost": true,
             "roundEvidence": true,
@@ -4415,7 +4421,9 @@
               }
             },
             "roundPaths": true,
+            "olderRoundPaths": true,
             "churnAckRound": true,
+            "cutEscalationRound": true,
             "roundRecords": true,
             "roundRecordsLost": true,
             "roundEvidence": true,
@@ -4648,7 +4656,48 @@
             "claimant": {
               "type": "string"
             },
-            "override": true
+            "override": {
+              "type": "object",
+              "properties": {
+                "attempt": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "person": {
+                  "type": "string"
+                },
+                "blockers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["key", "state"],
+                    "additionalProperties": true
+                  }
+                },
+                "preflight": {
+                  "const": "blockers"
+                }
+              },
+              "required": ["reason", "person", "blockers"],
+              "additionalProperties": true
+            }
           },
           "required": ["session", "branch", "claimant"],
           "additionalProperties": true
@@ -5748,6 +5797,105 @@
           },
           "required": ["childWatermark", "epicDescHash"],
           "additionalProperties": true
+        }
+      ]
+    },
+    "plan-epic-move-record": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string",
+              "minLength": 1
+            },
+            "issue": {
+              "type": "string",
+              "minLength": 1
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 1
+            },
+            "to": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "epic": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": ["epic"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "newEpic": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "type": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": ["title"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["newEpic"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "backlog": {
+                      "const": true
+                    }
+                  },
+                  "required": ["backlog"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": ["token", "issue", "digest", "to"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string",
+              "minLength": 1
+            },
+            "destination": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": ["token", "destination"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string",
+              "minLength": 1
+            },
+            "retracted": {
+              "const": true
+            }
+          },
+          "required": ["token", "retracted"],
+          "additionalProperties": false
         }
       ]
     }

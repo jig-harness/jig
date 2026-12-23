@@ -132,9 +132,10 @@ describe("runChurnBrake", () => {
       pr: "999",
       driveStateScript: join(notRepo, "absent.ts"),
       helperTimeoutSec: 5,
+      countedRound: 1,
     };
     expect(
-      await runChurnBrake(ctx, report, false, true, {
+      await runChurnBrake(ctx, report, { ok: false }, true, {
         DRIVE_PR_CHURN_ROUNDS: "4",
       }),
     ).toBe(1);

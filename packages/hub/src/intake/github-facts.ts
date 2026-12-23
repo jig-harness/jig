@@ -279,14 +279,22 @@ function soleAssignee(issue: Json): {
   return { assignee: assignees.values[0] ?? null, complete: true };
 }
 
-/** The parent inside the same repository. One elsewhere needs a namespace the
- * contract has no place for. */
-function parentOf(issue: Json, context: GithubContext) {
+/** Issue numbers are local to the repository that issued them. */
+function parentOf(issue: Json, { forgeId, repositoryId }: GithubContext) {
   if (issue.parent === null) return { parentIssueId: null, complete: true };
   const parent = issueIdentity(object(issue.parent) ?? {});
-  return parent?.namespace === context.repositoryId
-    ? { parentIssueId: parent.itemId, complete: true }
-    : { complete: false };
+  if (!parent) return { complete: false };
+  if (parent.namespace === repositoryId)
+    return { parentIssueId: parent.itemId, complete: true };
+  return {
+    parentIssueRef: {
+      trackerInstanceId: forgeId,
+      namespace: parent.namespace,
+      issueId: parent.itemId,
+      issueKey: parent.itemId,
+    },
+    complete: true,
+  };
 }
 
 /** The labels of an issue, if the answer holds them all. */
@@ -437,6 +445,18 @@ export function commitStatus(status: Json) {
     url: status.targetUrl,
     changedAt: status.createdAt,
   };
+}
+
+/** Every check of a commit, or undefined when one answer does not hold them
+ * all. GitHub answers null for a commit that has none. */
+export function checksOf(commit: Json): readonly unknown[] | undefined {
+  if (commit.statusCheckRollup === null) return [];
+  const contexts = members(
+    object(commit.statusCheckRollup)?.contexts,
+    (check) => check,
+    100,
+  );
+  return contexts.complete ? contexts.values : undefined;
 }
 
 /**

@@ -425,7 +425,7 @@ export const waitingDispatch = sql`o.evaluation=w.evaluation
 // A question ended the attempt of an explicit dispatch, and nothing holds the
 // work for it any more. `reofferDispatch` finds this offer stale, so its caller
 // renews the dispatch from a fresh read of the issue.
-const askedDispatch = sql`o.status='claimed' AND w.remaining>=1
+export const askedDispatch = sql`o.status='claimed' AND w.remaining>=1
   AND json_type(o.payload,'$.automatic') IS NULL
   AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
   AND EXISTS (SELECT 1 FROM attempt AS a JOIN attempt_recovery AS r
@@ -561,6 +561,7 @@ export function offerOperations(
         ? decodeOffer(row.payload).inputs.map(({ partition }) => partition)
         : [];
       const { offerId, workId, reason, hostId, nowMs } = input;
+      // The retry delay may shrink in transit. The first accepted decline owns its deadline.
       const identity = replayIdentity(
         hostId,
         "OP-HOST-21",

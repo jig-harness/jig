@@ -123,7 +123,9 @@ delete process.env.JIG_TEST_FIXTURE_NODE;
 const { scopeTestTmpdir } = await import(${JSON.stringify(TMPDIR_MODULE)});
 const scope = scopeTestTmpdir({ fixtureStartup: true });
 ${afterScope}
-fs.writeFileSync(${JSON.stringify(ready)}, JSON.stringify({ root: scope.root }));
+const ready = ${JSON.stringify(ready)};
+fs.writeFileSync(ready + '.tmp', JSON.stringify({ root: scope.root }));
+fs.renameSync(ready + '.tmp', ready);
 setInterval(() => {}, 1000);
 `,
   );
@@ -137,10 +139,12 @@ setInterval(() => {}, 1000);
 
 async function abandoned(f: ReturnType<typeof sandbox>) {
   const { proc, ready } = spawnScope(f, "");
-  await waitFor(ready, "scope publication");
-  const root = JSON.parse(readFileSync(ready, "utf8")).root as string;
-  await kill(proc);
-  return root;
+  try {
+    await waitFor(ready, "scope publication");
+    return JSON.parse(readFileSync(ready, "utf8")).root as string;
+  } finally {
+    await kill(proc);
+  }
 }
 
 test("the next run removes an abandoned scope and retires its registration", async () => {

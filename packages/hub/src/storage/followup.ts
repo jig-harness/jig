@@ -173,14 +173,17 @@ export function followupState(
   tx: Queries,
   workId: string,
   nowMs: number,
-  sweepOpenings?: (workId: string) => readonly OpenedPull[],
+  options?: {
+    readonly openings: () => readonly OpenedPull[];
+    readonly dueOnly?: boolean;
+  },
 ): FollowupState | undefined {
   const ref = workId.startsWith("pull:") ? sourceItemOf(workId) : undefined;
   const settled = ref && settlementOf(tx, ref);
   if (settled?.outcome !== "merged" || !ref) return undefined;
   const { prior, tries } = attemptsOn(tx, workId);
-  if (sweepOpenings && prior) return undefined;
-  const [opened] = managedPulls(tx, ref, sweepOpenings?.(workId));
+  if (options?.dueOnly && prior) return undefined;
+  const [opened] = managedPulls(tx, ref, options?.openings());
   if (!opened) return undefined;
   if (prior) return { kind: prior };
   const followup: Followup = {

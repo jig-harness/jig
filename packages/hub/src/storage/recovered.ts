@@ -44,8 +44,12 @@ import { evidenceOperations } from "./evidence.ts";
 import { grantStale } from "./replay.ts";
 import { requestReasonOperations } from "./request-reason.ts";
 import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
-import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
-import { feedOperations } from "./feed.ts";
+import {
+  type FeedChange,
+  feedChangeOf,
+  recordFeedChange,
+} from "./feed-changes.ts";
+import { type FeedPosition, feedOperations } from "./feed.ts";
 import { accountBudgetOperations } from "./account-budgets.ts";
 import { accountUseOperations } from "./account-use.ts";
 import { hostOperations } from "./host.ts";
@@ -60,6 +64,11 @@ import { joinOperations } from "./joins.ts";
 import { measurementOperations } from "./measurement/index.ts";
 import { modelPerformanceOperations } from "./measurement/model-performance.ts";
 import { purgedThrough } from "./purged.ts";
+import {
+  collectPushTransitions,
+  pushReadOperations,
+  recordPushTransitions,
+} from "./push-reads.ts";
 import { hostCapacityStorage } from "./host-capacity.ts";
 import { hostLoadOperations } from "./host-load.ts";
 import { lapseOperations } from "./lapse.ts";
@@ -153,6 +162,9 @@ function coordinatorWriter(
 ) {
   const { db, sqlite, reader, fence, capture, writes, run: file } = connection;
   const listeners = new Set<() => void>();
+  let transitionsOf:
+    | ((change: FeedChange) => Promise<readonly string[]>)
+    | undefined;
   let turn = Promise.resolve();
   let pending = 0;
   let paused = false;
@@ -255,6 +267,18 @@ function coordinatorWriter(
     });
   }
 
+  /** The transition keys to keep with a decision. The log already holds the
+   * decision, so a failure to read them must not end the run. The Push worker
+   * then takes the last change of the work as their position. */
+  async function transitionsAt(change: FeedChange): Promise<readonly string[]> {
+    try {
+      return (await transitionsOf?.(change)) ?? [];
+    } catch (error) {
+      diagnose(options.onFailure, error, recorded);
+      return [];
+    }
+  }
+
   function lockedHead(partition: string, alsoLock: readonly string[]) {
     for (const key of orderedPartitions([partition, ...alsoLock])) {
       if (!readHead(db, key)) return undefined;
@@ -304,12 +328,21 @@ function coordinatorWriter(
         disposed
       )
         return pause("unverified-append", entry);
-      return measureLoopWork(() => {
+      measureLoopWork(() => {
         advanceHead(db, partition, confirmed.value, opId);
         db.run(
           sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
         );
         recordFeedChange(db, serial, feedChange);
+      });
+      // Keep the transaction and writer turn until the keys are recorded.
+      // Yielding during projection lets other tasks run while the decision's
+      // state stays available to Push at this exact serial.
+      const keys =
+        feedChange && transitionsOf ? await transitionsAt(feedChange) : [];
+      if (paused || disposed) return pause("unverified-append", entry);
+      return measureLoopWork(() => {
+        recordPushTransitions(db, serial, keys);
         file.commit();
         recorded = entry;
         for (const decided of listeners) decided();
@@ -428,6 +461,27 @@ function coordinatorWriter(
     });
   }
 
+  /** Let the Push reader yield while it captures a boundary. Later decisions
+   * wait here until the companion store seals the captured keys and serial.
+   * The log proves the fence before the writer is taken, so a log that does
+   * not answer delays no decision. The capture itself needs no such proof: it
+   * reads this database only, and nothing is sent without a new one. */
+  async function withPushSeedBoundary(
+    capture: (at: FeedPosition) => Promise<void>,
+  ): Promise<void> {
+    if (!(await ready())) return;
+    await exclusively(async () => {
+      if (paused || disposed) return;
+      sqlite.run("BEGIN IMMEDIATE");
+      const position = ownsPosition();
+      if (!position) return;
+      await capture({
+        serial: storedInteger(position.serial, "Push seed serial"),
+        atMs: now(),
+      });
+    });
+  }
+
   /** Hear of every committed decision until the returned function is called. A
    * listener only notes it: it runs while the decision's caller still waits. */
   function onDecision(decided: () => void): () => void {
@@ -477,7 +531,12 @@ function coordinatorWriter(
     recordNonce,
     keepDerived,
     foldLog,
+    withPushSeedBoundary,
     onDecision,
+    /** Until the storage closes, keep what this finds after each decision. */
+    keepTransitions(find: (change: FeedChange) => Promise<readonly string[]>) {
+      transitionsOf = find;
+    },
     serving: () => !paused && !disposed,
     ready,
     stop,
@@ -502,6 +561,20 @@ export async function recoverHubStorage(
     writer.keepDerived,
     writer.foldLog,
   );
+  const feed = feedOperations(read, writer.keepDerived);
+  const pushReads = (db: Queries, atMs: () => number) => {
+    const { escalatedEffectsOf, mergeWishOf } = feedOperations(
+      db,
+      writer.keepDerived,
+    );
+    const { workItem } = workItemOperations(db, atMs);
+    return {
+      ...pushReadOperations(db),
+      escalatedEffectsOf,
+      mergeWishOf,
+      workItem,
+    };
+  };
   const held = heldSources(fence.recoveryEpoch, config.registrySources);
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
   // A recovered Hub claims by request key, so the unkeyed claim is left out.
@@ -592,7 +665,7 @@ export async function recoverHubStorage(
     ),
     Object.assign(
       workItemOperations(read, now),
-      feedOperations(read, writer.keepDerived),
+      Object.assign(feed, pushReadOperations(read)),
       Object.assign(
         load,
         rollouts,
@@ -601,6 +674,36 @@ export async function recoverHubStorage(
     ),
     {
       onDecision: writer.onDecision,
+      withPushSeedBoundary: (
+        capture: (
+          reads: ReturnType<typeof pushReads>,
+          at: FeedPosition,
+        ) => Promise<void>,
+      ) =>
+        writer.withPushSeedBoundary((at) =>
+          capture(
+            pushReads(read, () => at.atMs),
+            at,
+          ),
+        ),
+      /** Keep, with every later decision, the transition keys that `keysOf`
+       * finds on the work it changed. This goes on after the Push worker stops,
+       * because its next start replays the decisions made in between. */
+      keepPushTransitions(
+        keysOf: (
+          reads: ReturnType<typeof pushReads>,
+          workId: string,
+          nowMs: number,
+        ) => readonly string[],
+      ) {
+        writer.keepTransitions((change) => {
+          const nowMs = now();
+          const reads = pushReads(connection.db, () => nowMs);
+          return collectPushTransitions(connection.db, change, (workId) =>
+            keysOf(reads, workId, nowMs),
+          );
+        });
+      },
       snapshotWork: snapshotWork(readViewer),
       readViewer,
       recordNonce: writer.recordNonce,

@@ -242,6 +242,12 @@ export const viewerPart1 = {
           maxItems: 64,
         }),
       ),
+      trackerState: Type.Optional(
+        Type.String({ minLength: 1, maxLength: 128 }),
+      ),
+      parentIssueRef: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/issueDependencyRef"),
+      ),
       workflowState: Type.Optional(
         Type.Ref("common.schema.json#/$defs/workflowState"),
       ),
@@ -846,11 +852,6 @@ export const viewerPart1 = {
     },
     { additionalProperties: false },
   ),
-  // Outside is available only within a search. None of these groups extend
-  // a viewer's repositories or other access.
-  workGroup: Type.Enum(["active", "pulls", "queue", "outside"], {
-    type: "string",
-  }),
   workListFilter: Type.Object(
     {
       group: Type.Optional(Type.Ref("#/$defs/workGroup")),
