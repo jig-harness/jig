@@ -392,3 +392,26 @@ export async function takeOver(hub: TestHub, number: number) {
     }),
   ).toMatchObject({ ok: true, value: { taken: expect.any(Object) } });
 }
+
+export function readyPullFacts(overrides: Record<string, unknown> = {}) {
+  return {
+    facts: {
+      headSha: HEAD_A,
+      baseSha: BASE_B,
+      mergeableState: "clean" as const,
+      state: "open" as const,
+      isDraft: false,
+      pullLabels: [] as string[],
+      unresolvedThreadCount: 0,
+      title: "Ship clean export",
+      approvalEvidence: {
+        baseRef: "main",
+        forgeDecision: "none" as const,
+        coverage: "complete" as const,
+        events: [],
+      },
+      ...overrides,
+    },
+    readiness: BASE_READINESS,
+  };
+}

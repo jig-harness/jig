@@ -677,6 +677,9 @@ export async function run(command: "start" | "provision", args: string[]) {
         "hub.recovery": {
           kind: { codes: ["deadline", "database-error", ...LOG_FAULT_CODES] },
         },
+        "hub.recovery-copy": {
+          state: { codes: ["same-filesystem"] },
+        },
         "hub.recovery-failure": FAILURE_EVENT,
       },
     });
