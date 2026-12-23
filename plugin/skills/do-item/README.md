@@ -215,19 +215,25 @@ command marks as one for blockers alone, and nothing else. Before it
 writes, the claim prints the open blockers and what starting early risks:
 the work may depend on changes that do not exist yet or may still change,
 may need rework when they land, and may not be safe to merge before them.
-Once the claim lands, a comment records the claim's tracker identity, the
-reason and each blocker as literal text. It keeps blocker keys and adds
-titles, states and assignees where the adapter proves shared visibility.
-The final attempt marker (`jig:blocker-override`) lets retries check trusted
-comments before posting. The listing can lag, so an unconfirmed write is
-reported as indeterminate. Jig adds `do_item.override_label` where configured.
-The claim marker records the identity, reason and blocker keys. It includes
-blocker states where the adapter proves shared visibility. For an overridden preflight refusal it
-records `preflight: "blockers"`. The pull request's `## Blocker override`
-section carries the reason and any blocker keys as merge advice, including
-when a pickup resumes. The override is a person's decision alone: a dispatched or driven session and a `work-batch` member's claim
-cannot take it, and the agent never offers it
-on its own judgment or passes it without the person's word.
+Once the claim lands, Jig tries to post a comment recording the claim's
+tracker identity, reason and each blocker as literal text. It keeps blocker
+keys and adds titles, states and assignees where the adapter proves shared
+visibility. The final attempt marker (`jig:blocker-override`) lets retries
+check trusted comments before posting. The claim stands if the comment fails,
+and the claim result reports the failure or an indeterminate write. Jig tries
+to add `do_item.override_label` where configured.
+
+With `do_item.claim_marker` enabled, the claim marker records the identity,
+reason and blocker keys. It includes blocker states where the adapter proves
+shared visibility and records `preflight: "blockers"` if the preflight refusal
+was overridden. The pull request's `## Blocker override` section carries
+the reason and any blocker keys as merge advice. On resumption, recover those
+details from the saved claim result, a trusted comment or the claim marker.
+Confirm any missing details with the claimant.
+
+The override is a person's decision alone. A dispatched or driven session and
+a `work-batch` member's claim cannot take it. The agent never offers it on its
+own judgment or passes it without the person's word.
 
 When a call to the tracker fails, the tracker scripts say how: each
 [failure class](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) has its own exit code, from `5` for

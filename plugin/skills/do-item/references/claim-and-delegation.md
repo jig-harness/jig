@@ -272,7 +272,7 @@ The override clears only those refusals: the item's state, its assignment, the
 `blocked` state, `do_item.claim_from`, another claim's marker and every other
 preflight refusal still refuse. Before it writes, the claim prints the open
 blockers (key, title, state, assignee) and one consequence statement on stderr;
-show both to the person. Once the claim lands it posts an audit comment
+show both to the person. Once the claim lands Jig tries to post an audit comment
 with a stable attempt marker
 (`<!-- jig:blocker-override {"attempt":"<id>"} -->`), adds the label
 `do_item.override_label` names where the repository sets one (Jig never

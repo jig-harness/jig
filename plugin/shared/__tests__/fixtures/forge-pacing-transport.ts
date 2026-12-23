@@ -11,13 +11,9 @@ import { systemClock } from "../../clock.ts";
 
 const [path, scenario] = process.argv.slice(2);
 if (!path || !scenario) process.exit(2);
-// The reset scenarios assert what the answer's reset does to a second call, not
-// how long a call may take, yet each call has a one-second deadline that
-// pacing's wait runs against. On a stalled host the second call's deadline ran
-// out before it was admitted. Their clock is therefore virtual: it moves only
-// when a wait sleeps, so no stall of the process changes a deadline. The other
-// scenarios assert on real deadlines and cancellation and keep the real clock.
-if (scenario === "primary" || scenario === "secondary") {
+// These scenarios assert budget decisions after pacing. Advance time only
+// during pacing waits so a host stall cannot expire the call first.
+if (scenario === "changed-budget" || scenario === "primary" || scenario === "secondary") {
   let virtualMs = currentMs();
   Temporal.Now.instant = () => Temporal.Instant.fromEpochMilliseconds(virtualMs);
   systemClock.sleep = async (ms, signal) => {
