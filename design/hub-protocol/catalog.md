@@ -120,12 +120,18 @@ Every operation entry in the sub-chapters specifies these mandatory fields:
 | `OP-VIEW-22` | `work.answer` | `new` | `cutover` | `keyed-replay` | App → Hub | `POST /feed/work/answer` (`feed`/`auth`) |
 
 Repair-round publication binds the prepared patch and replies to the round's
-pull request, head and base. The viewer sees the round's assigned threads or
-failed checks. A conflict round identifies edits outside the conflict and
-the files kept wholesale from either parent. Its diff compares the result
-with the pull request's head. The Hub
-checks the decision before admitting each push or thread write. Withdrawal
-ends at the first consumption.
+pull request, head and the base commit it was offered for. A
+conflict-resolution round pushes its merge when the base branch advanced
+while still containing that merged base commit and the pull request's head and
+policy facts still match, asking for fresh checks; only a pull request that
+still conflicts then starts another conflict round. A moved head, retargeted
+pull request or rewritten base branch is refused, and changed gating policy
+facts are rechecked before publication. The viewer sees the round's assigned
+threads or failed checks. A
+conflict round identifies edits outside the conflict and the files kept
+wholesale from either parent. Its diff compares the result with the pull
+request's head. The Hub checks the decision before admitting each push or
+thread write. Withdrawal ends at the first consumption.
 
 ### Boundary 4: Hub and dispatcher
 

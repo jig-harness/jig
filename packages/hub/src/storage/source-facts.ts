@@ -193,7 +193,7 @@ export const readsClosed = (details: SQL) =>
     OR json_extract(${details},'$.observation.closedAtMs') IS NOT NULL
     OR json_extract(${details},'$.observation.workflowState') IN ('done','cancelled'))`;
 
-export function trackerFactFamilies(
+export function trackerFacts(
   o: TrackerObservation,
   source: FactSource,
 ): readonly FactFamily[] {
@@ -363,7 +363,7 @@ export function forgeFacts(
 export function reportedFamilies(input: SourceObservation): readonly string[] {
   switch (input.kind) {
     case "tracker":
-      return trackerFactFamilies(input.observation, input).map((f) => f.family);
+      return trackerFacts(input.observation, input).map((f) => f.family);
     case "forge":
       return forgeFacts(input.observation, input).map((f) => f.family);
     case "ci":
