@@ -16,6 +16,7 @@
     "./merge-readiness": "./src/merge-readiness.ts",
     "./package-digest": "./src/package-digest.ts",
     "./token-file": "./src/token-file.ts",
+    "./pinned-tools": "./src/pinned-tools.ts",
     "./protected-paths": "./src/protected-paths.ts",
     "./hold-labels": "./src/hold-labels.ts",
     "./snapshot-comments": "./src/snapshot-comments.ts",

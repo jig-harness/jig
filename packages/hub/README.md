@@ -1235,12 +1235,16 @@ Set this up on the host, once for the repositories it serves:
 
 - **Every program that the commands start, in `/usr/local/bin` or `/usr/bin`**:
   Bun for the derived install, or Node and `pnpm`, `uv`, Go, a compiler. Each is
-  a file and not a link into your home. The commands and the agent see the
-  system's programs and nothing of a runtime manager in your home. For Bun:
+  a file and not a link into your home. For Bun:
   `sudo install -m 755 "$(bun -p process.execPath)" /usr/local/bin/bun`. A
   program that needs files beside it, as Node's `npm` does, belongs below `/usr`
   as a whole. Use the versions the repository asks for: the dispatcher installs
-  no programs.
+  no programs. A tool that a repository pins in its `mise.toml` or `.mise.toml`
+  is different: when the host has that exact version installed under mise, it
+  is mounted read-only into the commands' isolation and the agent's, first on
+  their `PATH`. A pinned tool the host cannot provide is named and refuses the
+  attempt before its agent starts. Nothing is installed from inside either
+  sandbox.
 - **`--dependencies <name>` for each directory that the commands leave**, when
   you install the harness, such as `--dependencies node_modules --dependencies
   generated`. The harness refuses a worktree that holds anything else than its
@@ -1257,8 +1261,9 @@ Set this up on the host, once for the repositories it serves:
   add one itself. There is no sign-in, so a registry that asks for one does not
   work.
 
-The commands run in an isolation that holds the worktree, the system's programs
-and an empty home directory. They have none of your files, variables, sockets or
+The commands run in an isolation that holds the worktree, the system's programs,
+the matched mise installations that the repository pins, and an empty home
+directory. They have none of your files, variables, sockets or
 sign-ins, and reach nothing of your network but the registries. Everything else,
 such as a package from Git or from a web address, is refused. They can read the
 system's list of accounts (`/etc/passwd`, `/etc/group`), as the agent can.
@@ -1278,9 +1283,11 @@ configuration (at most 200).
 When a command fails, the agent is not started and the attempt is spent. The
 journal says `not-started` with the command, its exit code and the last lines it
 printed. The usual causes are a program that this host lacks (`pnpm: not found
-on this host`), a lockfile that does not fit its manifest, a registry that is not
-allowed (`403`), and the time limit. When the harness refuses the prepared
-worktree, its reason names the file that may not be there.
+on this host`), a pinned mise tool that the host does not have (`biome 2.1.3
+(.mise.toml) is not installed on this host under mise`), a lockfile that does
+not fit its manifest, a registry that is not allowed (`403`), and the time
+limit. When the harness refuses the prepared worktree, its reason names the file
+that may not be there.
 
 ## Publish what an attempt made
 

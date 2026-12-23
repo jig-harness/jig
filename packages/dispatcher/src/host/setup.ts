@@ -7,6 +7,11 @@ import {
   parseHoldLabels,
 } from "@jig/protocol/hold-labels";
 import {
+  MISE_FILES,
+  parsePinnedTools,
+  type PinnedTool,
+} from "@jig/protocol/pinned-tools";
+import {
   type ReviewSizeBounds,
   reviewSizeBounds,
 } from "../../../../plugin/shared/pickup/review-size.ts";
@@ -43,6 +48,8 @@ export interface Setup {
   readonly minutes: number;
   /** The paths of the lockfiles that the base commit holds. */
   readonly lockfiles: readonly string[];
+  /** The tools that the base commit's mise configuration pins. */
+  readonly tools?: readonly PinnedTool[];
 }
 
 /** The public registries that lockfiles ask for, as `host:port`. */
@@ -108,7 +115,7 @@ export async function readSetup(
   const listed = await git(
     [
       ...["diff-tree", "-r", "-z", EMPTY_TREE, base, "--"],
-      ...[CONFIG, ...names.map((name) => `:(glob)**/${name}`)],
+      ...[CONFIG, ...MISE_FILES, ...names.map((name) => `:(glob)**/${name}`)],
     ],
     signal,
   );
@@ -120,7 +127,23 @@ export async function readSetup(
   const said = files.includes(CONFIG)
     ? parseSetup(await git(["cat-file", "blob", `${base}:${CONFIG}`], signal))
     : { minutes: DEFAULT_MINUTES };
-  return { ...said, lockfiles: files.filter((path) => path !== CONFIG) };
+  const tools = new Map<string, PinnedTool>();
+  for (const file of MISE_FILES) {
+    if (!files.includes(file)) continue;
+    const text = await git(["cat-file", "blob", `${base}:${file}`], signal);
+    const parsed = parsePinnedTools(text, file);
+    if (!parsed.ok)
+      throw new ProgramFailed(
+        `The base commit's ${file} cannot be used: ${parsed.reason}`,
+      );
+    for (const tool of parsed.tools) tools.set(tool.name, tool);
+  }
+  const mise = new Set<string>(MISE_FILES);
+  return {
+    ...said,
+    lockfiles: files.filter((path) => path !== CONFIG && !mise.has(path)),
+    ...(tools.size === 0 ? {} : { tools: [...tools.values()] }),
+  };
 }
 
 /** Read the regular configuration file at the base commit, if present. */
