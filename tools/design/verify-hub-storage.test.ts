@@ -56,6 +56,17 @@ describe("worked delivery replay", () => {
     );
   });
 
+  test("rejects an order-dependent refusal its variation does not declare", () => {
+    expect(
+      variant((worked) => {
+        const divergent = worked.cases.find(
+          (one) => one.name === "divergent redelivery",
+        );
+        if (divergent) divergent.refusedAnyOf = [["check-b-divergent"]];
+      }),
+    ).toThrow(/divergent redelivery \([^)]+\) differs:\n\s+refused/);
+  });
+
   test("rejects a message its request schema refuses", () => {
     expect(
       variant((worked) => {
@@ -425,6 +436,74 @@ describe("storage regressions", () => {
     ]);
   });
 
+  test("a later forge report without approval evidence withholds forge approval", () => {
+    const worked = structuredClone(fixture) as unknown as WorkedDelivery;
+    const complete = {
+      label: "approval-b-on-pr1",
+      at: 4_683_000,
+      caller: "connector",
+      fixture: "delivery-merge.json",
+      set: {
+        id: "approval-b-on-pr1",
+        "payload.idempotencyKey": "approval-b-on-pr1",
+        "payload.observations.0.sourceRevision": 9,
+        "payload.observations.0.observedAtMs": 4_682_000,
+        "payload.observations.0.approvalEvidence": {
+          baseRef: "main",
+          forgeDecision: "approved",
+          coverage: "complete",
+          events: [
+            {
+              eventId: "review-a",
+              revision: 1,
+              occurredAtMs: 1_801_000,
+              action: "changes-requested",
+              reviewId: "ra",
+              actorId: "reviewer",
+              actorKind: "bot",
+              reviewerId: "reviewer",
+              reviewerKind: "bot",
+              reviewedHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            },
+            {
+              eventId: "review-b",
+              revision: 1,
+              occurredAtMs: 4_681_000,
+              action: "approved",
+              reviewId: "rb",
+              actorId: "reviewer",
+              actorKind: "bot",
+              reviewerId: "reviewer",
+              reviewerKind: "bot",
+              reviewedHeadSha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            },
+          ],
+        },
+      },
+    };
+    const silent = {
+      label: "silent-on-pr1",
+      at: 4_685_000,
+      caller: "connector",
+      fixture: "delivery-merge.json",
+      set: {
+        id: "silent-on-pr1",
+        "payload.idempotencyKey": "silent-on-pr1",
+        "payload.observations.0.sourceRevision": 10,
+        "payload.observations.0.observedAtMs": 4_684_000,
+      },
+    };
+    const known = projection(worked, arrivalsOf(worked, [complete]));
+    expect(known.reviews.coveringCurrentHead["forge:sample/app#1"]).toEqual([
+      "forge review-b",
+      "item/2",
+    ]);
+    const unknown = projection(worked, arrivalsOf(worked, [complete, silent]));
+    expect(unknown.reviews.coveringCurrentHead["forge:sample/app#1"]).toEqual([
+      "item/2",
+    ]);
+  });
+
   test("a CI correction at the highest revision wins and disputes withhold it", () => {
     const worked = structuredClone(fixture) as unknown as WorkedDelivery;
     const ci = (
@@ -434,6 +513,7 @@ describe("storage regressions", () => {
       at: number,
       provider = "github-actions",
       sourceInstanceId = "ci",
+      headSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     ) => ({
       label,
       at,
@@ -451,7 +531,7 @@ describe("storage regressions", () => {
               provider,
               runId: "ci-1",
               runAttempt: 1,
-              headSha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              headSha,
               checkName: "test",
               sourceRevision: revision,
               observedAtMs: 3_302_000,
@@ -481,6 +561,22 @@ describe("storage regressions", () => {
       ]),
     ]);
     expect(otherProvider.checksAtMerge["forge:sample/app#1"]).toBeNull();
+    // A correction moving the run to another head leaves the merged head
+    // without that check rather than crediting the older revision.
+    const moved = projection(worked, [
+      ...arrivalsOf(worked, [
+        ci(
+          "ci-pr1-moved",
+          2,
+          "passed",
+          3_303_000,
+          "github-actions",
+          "ci",
+          "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        ),
+      ]),
+    ]);
+    expect(moved.checksAtMerge["forge:sample/app#1"]).toBeNull();
   });
 
   test("a head subtotal counts a charge only at its folded revision", () => {
@@ -547,6 +643,60 @@ describe("storage regressions", () => {
     expect(result.commitmentToAcceptanceMinutes).toBe(100);
   });
 
+  test("the verdict in force is the one settled last", () => {
+    const worked = structuredClone(fixture) as unknown as WorkedDelivery;
+    const ledger = structuredClone(worked.ledger);
+    const [verdict] = ledger.verdicts;
+    expect(verdict).toBeDefined();
+    if (verdict) verdict.settledAtMs = 5_403_000;
+    // A second acceptance task for the older scope completes later but its
+    // verdict settles before the current one.
+    ledger.work.push({ workId: "accept-old", kind: "accept" });
+    ledger.attempts.push({
+      workId: "accept-old",
+      attempt: 1,
+      host: "h1",
+      leaseId: "77777777777777777777777777777777",
+      generation: 1,
+      grantedAtMs: 5_000_000,
+    });
+    ledger.offers.push({
+      ...(ledger.offers[0] as (typeof ledger.offers)[number]),
+      workId: "accept-old",
+    });
+    ledger.verdicts.push({
+      workId: "accept-old",
+      evidenceRevision: 5,
+      disposition: "accepted",
+      settledAtMs: 5_402_000,
+    });
+    const old = {
+      label: "accept-old",
+      at: 5_403_500,
+      caller: "h1",
+      message: {
+        kind: "work.result",
+        v: 1,
+        id: "accept-old",
+        payload: {
+          idempotencyKey: "accept-old",
+          workId: "accept-old",
+          attempt: 1,
+          leaseId: "77777777777777777777777777777777",
+          resultKind: "terminal",
+          outcome: "completed",
+          evidenceRevision: 5,
+          completedAtMs: 5_402_500,
+        },
+      },
+    };
+    const result = projection(worked, arrivalsOf(worked, [old]), ledger);
+    expect(result.acceptance).toEqual({
+      coversCurrentScope: true,
+      minute: 90,
+    });
+  });
+
   test("a conflicting observation dispute names every arrival label", () => {
     const worked = structuredClone(fixture) as unknown as WorkedDelivery;
     const message = (label: string, state: string) => ({
@@ -602,5 +752,18 @@ describe("storage regressions", () => {
     const second = run([message("two", "Done"), message("one", "Todo")]);
     expect(first.disputed).toEqual(second.disputed);
     expect(first.disputed).toHaveLength(2);
+    // A repeated payload is named too, whatever order the reports came in.
+    const repeated = run([
+      message("one", "Todo"),
+      message("two", "Todo"),
+      message("three", "Done"),
+    ]);
+    const reordered = run([
+      message("three", "Done"),
+      message("one", "Todo"),
+      message("two", "Todo"),
+    ]);
+    expect(repeated.disputed).toEqual(reordered.disputed);
+    expect(repeated.disputed).toHaveLength(3);
   });
 });

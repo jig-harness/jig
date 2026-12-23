@@ -84,8 +84,8 @@ export interface Hub {
   disputed: Set<string>;
   /** Observation identities (source, event, revision) whose content differs. */
   disputedKeys: Set<string>;
-  /** The first arrival label that wrote each observation identity. */
-  labels: Map<string, string>;
+  /** Every arrival label that wrote each observation identity. */
+  labels: Map<string, Set<string>>;
   apply(arrival: Arrival): void;
 }
 
@@ -327,8 +327,9 @@ function observer(hub: Hub, label: string): Observe {
   return (row) => {
     const details = canonical(row.details);
     const key = disputeKey(row.p, row.source, row.event, row.revision);
-    const first = hub.labels.get(key);
-    if (first === undefined) hub.labels.set(key, label);
+    const labels = hub.labels.get(key) ?? new Set<string>();
+    labels.add(label);
+    hub.labels.set(key, labels);
     const values = { ...UNSET, ...row, details };
     insert.run(
       Object.fromEntries(
@@ -341,11 +342,11 @@ function observer(hub: Hub, label: string): Observe {
     const stored = kept.get(row.p, row.source, row.event, row.revision) as {
       details: string;
     };
-    if (stored.details !== details) {
-      hub.disputed.add(`${first ?? label} ${row.event}`);
-      if (first !== undefined) hub.disputed.add(`${label} ${row.event}`);
-      hub.disputedKeys.add(key);
-    }
+    // A disputed identity names every arrival that wrote it, so the
+    // dispute is the same whatever order the arrivals came in.
+    if (stored.details !== details) hub.disputedKeys.add(key);
+    if (hub.disputedKeys.has(key))
+      for (const one of labels) hub.disputed.add(`${one} ${row.event}`);
   };
 }
 

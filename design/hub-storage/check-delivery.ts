@@ -292,6 +292,23 @@ function refusalOf(arrivals: readonly Arrival[]): string[] {
   return [...new Set(refused)].sort(byCodeUnit);
 }
 
+/**
+ * An order-dependent refusal is one of the outcomes the variation declares,
+ * and it refuses at least what this order's divergent or unknown arrivals
+ * demand; a declared refusal with another cause, such as an unleased
+ * attempt, may come on top.
+ */
+function refusedAsDeclared(
+  refused: readonly string[],
+  declared: readonly (readonly string[])[],
+  arrivals: readonly Arrival[],
+): boolean {
+  return (
+    declared.some((one) => isDeepStrictEqual(refused, one)) &&
+    refusalOf(arrivals).every((label) => refused.includes(label))
+  );
+}
+
 /** Replay in every order and compare; returns the number of replays. */
 function expectAll(worked: WorkedDelivery, e: Expectation): number {
   const orders = ordersOf(e.arrivals, e.ordered);
@@ -302,17 +319,11 @@ function expectAll(worked: WorkedDelivery, e: Expectation): number {
       Object.keys(e.expected).sort(byCodeUnit),
     );
     // Name the variation, order and each differing measure.
-    const wantedRefused =
-      e.refusedAnyOf === undefined ? undefined : refusalOf(list);
     const differ = (Object.keys(e.expected) as (keyof Projection)[])
-      .filter(
-        (key) =>
-          !isDeepStrictEqual(
-            actual[key],
-            key === "refused" && wantedRefused !== undefined
-              ? wantedRefused
-              : e.expected[key],
-          ),
+      .filter((key) =>
+        key === "refused" && e.refusedAnyOf !== undefined
+          ? !refusedAsDeclared(actual.refused, e.refusedAnyOf, list)
+          : !isDeepStrictEqual(actual[key], e.expected[key]),
       )
       .map(
         (key) =>

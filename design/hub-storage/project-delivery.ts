@@ -454,18 +454,8 @@ interface CiRow {
   attempt: string;
 }
 
-function checksAtMergeOf(
-  { db, s, off }: View,
-  required: string[],
-  pulls: Map<string, { head: string; repo: string }>,
-): Projection["checksAtMerge"] {
-  const landed = new Map(
-    latest(db, "landed", off).map((row) => [
-      row.binding,
-      { at: Number(row.occurred_ms), head: String(row.d.headSha) },
-    ]),
-  );
-  const ci = (
+function ciRowsOf(db: Database): CiRow[] {
+  return (
     db
       .query(`SELECT p, source, event_id, revision, binding,
         json_extract(details,'$.headSha'), json_extract(details,'$.status'), observed_ms,
@@ -515,62 +505,89 @@ function checksAtMergeOf(
       attempt,
     }),
   );
+}
+
+/**
+ * The check runs a merge can be credited with. A check observation carries no
+ * transition time (occurred_ms is null), so only a status already observed
+ * when the merge landed counts; a later observation, even of an earlier run,
+ * is not evidence the merge had. Within one check identity (source instance,
+ * provider, run, attempt and name) the highest revision wins even if it was
+ * observed earlier, and only then is its head compared: a correction that
+ * moves a run to another head takes it off the merged head.
+ */
+function ciAtMerge(
+  ci: CiRow[],
+  repo: string,
+  merge: { at: number; head: string },
+): CiRow[] {
+  const identities = new Map<string, CiRow>();
+  for (const row of ci) {
+    if (row.binding !== repo || row.observed > merge.at) continue;
+    const key = JSON.stringify([
+      row.p,
+      row.source,
+      row.provider,
+      row.run,
+      row.name,
+      row.attempt,
+    ]);
+    const prior = identities.get(key);
+    if (!prior || row.revision > prior.revision) identities.set(key, row);
+  }
+  return [...identities.values()].filter((row) => row.head === merge.head);
+}
+
+/**
+ * One required check's status at the merge, or undefined when no single
+ * source reports it or its newest run is disputed. A disputed highest
+ * revision withholds that check instead of falling back to a lower revision.
+ */
+function requiredStatusOf(
+  current: CiRow[],
+  check: string,
+  off: ReadonlySet<string>,
+): string | undefined {
+  const found = current.filter((row) => row.name === check);
+  // A different source instance or provider reporting the same name is
+  // another check, not this required check's identity.
+  const sources = new Set(
+    found.map((row) => JSON.stringify([row.p, row.source, row.provider])),
+  );
+  if (sources.size !== 1) return undefined;
+  const winner = found
+    .sort((a, b) => a.observed - b.observed || a.revision - b.revision)
+    .at(-1);
+  if (
+    !winner ||
+    off.has(disputeKey(winner.p, winner.source, winner.event, winner.revision))
+  )
+    return undefined;
+  return winner.status;
+}
+
+function checksAtMergeOf(
+  { db, s, off }: View,
+  required: string[],
+  pulls: Map<string, { head: string; repo: string }>,
+): Projection["checksAtMerge"] {
+  const landed = new Map(
+    latest(db, "landed", off).map((row) => [
+      row.binding,
+      { at: Number(row.occurred_ms), head: String(row.d.headSha) },
+    ]),
+  );
+  const ci = ciRowsOf(db);
   const checksAtMerge: Projection["checksAtMerge"] = {};
   for (const pull of required) {
     const merge = landed.get(pull);
     const info = pulls.get(pull);
     checksAtMerge[pull] = null;
     if (!merge || !info || s.requiredChecks.length === 0) continue;
-    // A check observation carries no transition time (occurred_ms is null),
-    // so the merge is credited only with a status already observed when it
-    // landed. A later observation, even of an earlier run, is not evidence
-    // the merge had; the status stays null rather than borrowed.
-    const repo = info.repo;
-    const asOf = ci.filter(
-      (row) =>
-        row.binding === repo &&
-        row.head === merge.head &&
-        row.observed <= merge.at,
+    const current = ciAtMerge(ci, info.repo, merge);
+    const last = s.requiredChecks.map((check) =>
+      requiredStatusOf(current, check, off),
     );
-    // Within one check identity (source instance, provider, run, attempt and
-    // name) the highest revision wins even if it was observed earlier. A
-    // disputed highest revision withholds that check instead of falling back
-    // to a lower revision.
-    const identities = new Map<string, CiRow>();
-    for (const row of asOf) {
-      const key = JSON.stringify([
-        row.p,
-        row.source,
-        row.provider,
-        row.run,
-        row.name,
-        row.attempt,
-      ]);
-      const prior = identities.get(key);
-      if (!prior || row.revision > prior.revision) identities.set(key, row);
-    }
-    const current = [...identities.values()];
-    const last = s.requiredChecks.map((check) => {
-      const found = current.filter((row) => row.name === check);
-      // A different source instance or provider reporting the same name is
-      // another check, not this required check's identity.
-      const sources = new Set(
-        found.map((row) => JSON.stringify([row.p, row.source, row.provider])),
-      );
-      if (sources.size !== 1) return undefined;
-      const ordered = found.sort(
-        (a, b) => a.observed - b.observed || a.revision - b.revision,
-      );
-      const winner = ordered.at(-1);
-      if (!winner) return undefined;
-      if (
-        off.has(
-          disputeKey(winner.p, winner.source, winner.event, winner.revision),
-        )
-      )
-        return undefined;
-      return winner.status;
-    });
     if (last.some((status) => status === undefined)) continue;
     checksAtMerge[pull] = last.every((status) => status === "passed")
       ? "passed"
@@ -722,7 +739,12 @@ function acceptanceOf(
       (entry) =>
         entry.settledAtMs !== null && accepts.has(String(entry.row.work_id)),
     )
-    .sort((a, b) => Number(a.row.occurred_ms) - Number(b.row.occurred_ms))
+    // The latest settlement is the verdict in force, whichever task completed last.
+    .sort(
+      (a, b) =>
+        Number(a.settledAtMs) - Number(b.settledAtMs) ||
+        Number(a.row.occurred_ms) - Number(b.row.occurred_ms),
+    )
     .at(-1);
   if (!verdict) return null;
   const settledAtMs = verdict.settledAtMs as number;

@@ -191,6 +191,19 @@ function blocks(text: string): string[][][] {
   return found;
 }
 
+/** Add a legend table's codes to the access or retention legend it heads. */
+function addLegend(codes: Legends, heading: string, body: string[][]): void {
+  const legend =
+    heading === "Access rule"
+      ? codes.access
+      : heading.startsWith("Retention rule")
+        ? codes.retention
+        : undefined;
+  assert(legend, `unexpected legend table ${heading}`);
+  for (const row of body)
+    for (const code of ticked(row[0] ?? "")) legend.add(code);
+}
+
 /** Split the document into legend codes and fact rows, numbering each table. */
 function tables(text: string): { codes: Legends; rows: FactRow[] } {
   const codes: Legends = { access: new Set(), retention: new Set() };
@@ -198,17 +211,7 @@ function tables(text: string): { codes: Legends; rows: FactRow[] } {
   blocks(text).forEach(([header = [], ...body], table) => {
     // Legend tables define the access and retention codes rows may cite.
     if (header[0] === "Code") {
-      const heading = header[1] ?? "";
-      const legend =
-        heading === "Access rule"
-          ? codes.access
-          : heading.startsWith("Retention rule")
-            ? codes.retention
-            : undefined;
-      assert(legend, `unexpected legend table ${heading}`);
-      if (!legend) return;
-      for (const row of body)
-        for (const code of ticked(row[0] ?? "")) legend.add(code);
+      addLegend(codes, header[1] ?? "", body);
       return;
     }
     assert.deepEqual(
@@ -219,6 +222,48 @@ function tables(text: string): { codes: Legends; rows: FactRow[] } {
     for (const row of body) rows.push({ table, cells: row });
   });
   return { codes, rows };
+}
+
+/** Fail unless the storage table has the named column. */
+function checkColumn(
+  db: Database,
+  fact: string,
+  token: string,
+  table: string,
+  column: string,
+): void {
+  const names = db.query(`PRAGMA table_info(${table})`).all() as {
+    name: string;
+  }[];
+  assert(
+    names.some((c) => c.name === column),
+    `${fact}: no column ${token}`,
+  );
+}
+
+/**
+ * Fail unless the wire path resolves and sits under a definition one of the
+ * cited operations carries, in the schema file a single producer pins; a row
+ * naming the hub may also cite hub-read replies.
+ */
+function checkWire(
+  fact: string,
+  token: string,
+  file: string,
+  path: string,
+  ops: string[],
+  pinned: string | undefined,
+  source: SchemaSource,
+  context: FactMatrixContext,
+): void {
+  const [root = ""] = path.split(".");
+  assert(
+    (pinned === undefined || pinned === file) &&
+      (ops.length === 0 ||
+        source.carried(ops, context.registry).has(`${file}#${root}`)),
+    `${fact}: ${token} is not carried by ${ops.join(", ")}`,
+  );
+  assert(source.resolves(file, path), `${fact}: no wire field ${token}`);
 }
 
 /**
@@ -240,30 +285,20 @@ function checkLocation(
     const wire = /^([a-z]+\.schema\.json)#([A-Za-z.[\]]+)$/.exec(token);
     assert(column || wire, `${fact}: unrecognized location ${token}`);
     if (column) {
-      const names = db.query(`PRAGMA table_info(${column[1]})`).all() as {
-        name: string;
-      }[];
-      assert(
-        names.some((c) => c.name === column[2]),
-        `${fact}: no column ${token}`,
-      );
+      checkColumn(db, fact, token, column[1] ?? "", column[2] ?? "");
       storage += 1;
     }
-    if (wire) {
-      // The path must sit under a definition one of the cited operations
-      // carries; a row naming the hub may also cite hub-read replies.
-      const [root = ""] = (wire[2] ?? "").split(".");
-      assert(
-        (pinned === undefined || pinned === wire[1]) &&
-          (ops.length === 0 ||
-            source.carried(ops, context.registry).has(`${wire[1]}#${root}`)),
-        `${fact}: ${token} is not carried by ${ops.join(", ")}`,
+    if (wire)
+      checkWire(
+        fact,
+        token,
+        wire[1] ?? "",
+        wire[2] ?? "",
+        ops,
+        pinned,
+        source,
+        context,
       );
-      assert(
-        source.resolves(wire[1] ?? "", wire[2] ?? ""),
-        `${fact}: no wire field ${token}`,
-      );
-    }
   }
   return storage;
 }

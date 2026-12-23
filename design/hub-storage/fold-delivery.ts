@@ -227,17 +227,20 @@ export function foldForge(db: Database, o: Forge, observe: Observe) {
       actor: event.actorId,
       details: event,
     });
-  if (o.approvalEvidence)
-    observe({
-      ...row,
-      event: tuple("approvalcov", o.sourceInstanceId, o.repo, o.prNumber),
-      revision: o.sourceRevision,
-      coverage: o.approvalEvidence.coverage ?? "unknown",
-      details: {
-        coverage: o.approvalEvidence.coverage ?? "unknown",
-        events: historySummary(o.approvalEvidence.events ?? []),
-      },
-    });
+  // Every observation reports its approval coverage. One without approval
+  // evidence says nothing of the lifecycle, so it records unknown coverage
+  // rather than leaving an older complete report in force.
+  const coverage = o.approvalEvidence?.coverage ?? "unknown";
+  observe({
+    ...row,
+    event: tuple("approvalcov", o.sourceInstanceId, o.repo, o.prNumber),
+    revision: o.sourceRevision,
+    coverage,
+    details: {
+      coverage,
+      events: historySummary(o.approvalEvidence?.events ?? []),
+    },
+  });
 }
 
 export function foldCi(o: Ci, observe: Observe) {
