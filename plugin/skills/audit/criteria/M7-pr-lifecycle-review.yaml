@@ -292,23 +292,23 @@ criteria:
           - "ci/pipeline*.yaml"
           - ".onedev-buildspec.yml"
 
+  # Scores the practice, whoever or whatever triages. Jig's round record, keyed
+  # ladder and loop-economy report are one implementation, never a requirement.
   - id: blocking-finding-grounds
     level: standard
     requires: convention
     statement: >-
-      A finding is treated as blocking only when it shows its four finding
-      grounds (where, what, when and so what); a design or maintainability
-      concern is advisory unless it is a one-way door. The round record
-      holds the grounds reading for every severe finding it enumerates.
-      A keyed ladder verdict can record the pass's judgment alongside
-      severity. The loop-economy report prints the grounded share per
-      reviewer with denominators and the simulated effect on the ladder
-      and brake. Recording changes no triage outcome, ladder verdict,
-      park or exit code.
+      A review finding is treated as blocking only when it shows its four
+      finding grounds: where (a concrete location), what (the code or text
+      quoted), when (the input, state or sequence that triggers it) and so
+      what (the consequence a user or operator would see). A finding that
+      cannot say what breaks and how is a question, a design or
+      maintainability concern is advisory unless it is a one-way door, and a
+      finding whose text cannot be read keeps the severity it claims.
     observe:
-      - "the lifecycle doc states the four grounds (where, what, when, so what), that a finding which cannot say what breaks and how is a question, and that a design or maintainability concern is advisory unless it is a one-way door"
-      - "the round record holds an automatic grounds reading for every severe finding it enumerates and the keyed ladder verdict can record the pass’s own judgment"
-      - "the loop-economy report prints the grounded share per reviewer with denominators, unreadable counted apart, and the replayed ladder and brake effect labelled as a simulation, with its thresholds declared before the replay is read"
-      - "a test shows that no triage outcome, ladder verdict, park or exit code differs with the recording on"
-      - "the reviewer mapping table has a finding-grounds column saying whether each reviewer supplies the grounds as fields or the pass judges them from prose"
+      - "the lifecycle doc or review policy states the four grounds (where, what, when, so what) for a blocking finding, in these or equivalent words, whether a person or a tool reviews"
+      - "it says that a finding which cannot say what breaks and how is a question, and that a design or maintainability concern is advisory unless it is a one-way door (a published interface, a stored format, a migration)"
+      - "it says that a finding whose text is missing, truncated or unreadable keeps the severity it claims until someone reads it"
+      - "the written rule meets this criterion; mechanical needs a check that runs on every change and fails when a finding is treated as blocking without its grounds, and a report or record that only observes is advisory"
+      - "optional evidence, only where the repository runs the plugin's /jig:drive-pr: its round records, keyed ladder verdicts and loop-economy report hold grounds readings; a repository with another review process is never scored down for lacking them"
     since: next

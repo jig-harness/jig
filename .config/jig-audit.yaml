@@ -560,10 +560,10 @@ criteria:
     score: absent
     evidence: "Neither check-pr-target-safety nor check-threads-resolved is applied to Jig; their self-tests cover example fixtures only"
   M7/blocking-finding-grounds:   # standard, requires convention
-    # A finding is treated as blocking only when it shows its four finding grounds (where, what, when and so what); a design or maintainability concern is advisory unless it is a one-way door. The triaging pass records, for every high or blocker finding, whether the four grounds are present, absent or unreadable beside the severity it read; the round record holds that reading, and the loop-economy report prints the grounded share per reviewer with denominators and the simulated effect on the ladder and the brake — recording changes no triage outcome, ladder verdict, park or exit code.
-    # prior: absent: at the record's commit M7 states the invariant without the four grounds, the round record carries no grounds reading and the loop-economy report prints no grounded share or replay; this change adds them
+    # A review finding is treated as blocking only when it shows its four finding grounds: where (a concrete location), what (the code or text quoted), when (the input, state or sequence that triggers it) and so what (the consequence a user or operator would see). A finding that cannot say what breaks and how is a question, a design or maintainability concern is advisory unless it is a one-way door, and a finding whose text cannot be read keeps the severity it claims.
+    # prior: absent: at the record's commit M7 states the invariant without the four grounds; this change adds them
     score: absent
-    evidence: "At the record's commit b144696 M7 stated the review invariant without finding grounds, the round record carried no grounds field, and loop-cost printed no grounded share or simulated ladder/brake replay; this change adds them"
+    evidence: "At the record's commit b144696 neither M7 nor its lifecycle template stated the four finding grounds a blocking finding must show; this change adds them"
   # M8 learning-loop
   M8/flywheel-documented:   # lite, requires convention
     # The miss->lens flywheel is written down (classify, file with a durable id, pre-fix fixture, additive lens, validate, measure) and referenced by the instructions.

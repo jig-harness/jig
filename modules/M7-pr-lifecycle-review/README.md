@@ -50,14 +50,8 @@ automation, and the human checkpoints kept explicit.
 > design or maintainability concern is advisory unless the choice is a
 > [one-way door](../../GLOSSARY.md#one-way-door). A finding whose text is
 > missing, truncated or otherwise unreadable is not a question: it keeps the
-> severity it claims and stays blocking until someone reads it. The round
-> record reads the labelled grounds of every enumerated `high` or `blocker`
-> finding. Where triage records a keyed ladder verdict, it can also record
-> the pass's judgment. The loop-economy report uses that judgment when it
-> matches the finding and severity. It prints the grounded share per reviewer
-> and simulates the effect on the ladder and the brake. Recording changes no
-> outcome, verdict, park or exit code; a missing or unreadable ground never
-> lowers a severity silently.
+> severity it claims and stays blocking until someone reads it; a missing or
+> unreadable ground never lowers a severity silently.
 
 Everything below is one tool-independent statement made mechanical; concrete
 per-forge, per-bot wiring lives in [mappings.md](mappings.md).
@@ -395,12 +389,9 @@ justify a larger trial ([Future](#future)).
   a post-merge stage settles each class of residual obligation as owed (filed
   or done) or not owed (with evidence), including that every deferred reply
   produced a tracked item; and a finding claimed blocking states its four
-  [finding grounds](../../GLOSSARY.md#finding-grounds). The round record
-  includes the grounds for each severe finding it reads. Keyed ladder verdicts
-  can carry the pass's judgment, and the economy report prints the grounded
-  share per reviewer and simulated ladder and brake comparisons. The
-  observations leave each disposition, verdict, park and exit code as
-  decided by the live gate.
+  [finding grounds](../../GLOSSARY.md#finding-grounds), under a written rule
+  that any review process can apply. Recording and reporting the grounds, as
+  Jig's drive does, is optional at this level.
 - **Strict** — the unresolved-threads gate and the PR-target safety lint run in
   CI (the authority); the declared verdict is validated by whatever *posts* the
   reply, at write time, with an opt-out for replies that are not verdicts; the

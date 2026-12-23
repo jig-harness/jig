@@ -24,3 +24,6 @@ the severity it read, without changing any outcome or verdict.
 - The reviewer mapping table carries a finding-grounds column saying whether
   each reviewer emits the grounds as fields or the pass judges them from
   prose ([M7 mappings](../modules/M7-pr-lifecycle-review/mappings.md#review-bots--harness-the-tool-registry)).
+- `/jig:audit` scores the written rule at M7's Standard level, for any review
+  process; Jig's own records and reports are optional evidence
+  ([M7 criteria](../plugin/skills/audit/criteria/M7-pr-lifecycle-review.yaml)).
