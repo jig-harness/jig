@@ -5,8 +5,10 @@
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import {
+  copyFileSync,
   existsSync,
   lutimesSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   realpathSync,
@@ -14,9 +16,10 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { thisHost } from "../liveness.ts";
 import { readResourceLockSamples } from "../resource-lock-samples.ts";
 import { lockOccupancy, resourceLockRuns } from "../resource-lock.ts";
 
@@ -38,6 +41,19 @@ function root(): string {
 function deadPid(): number {
   const child = Bun.spawnSync(["true"]);
   return child.pid;
+}
+
+/**
+ * Give the child's isolated home this process's host id where the machine
+ * has none of its own, so the waiter it writes is judged on this host.
+ */
+function shareHostId(dir: string): void {
+  thisHost();
+  const source = join(homedir(), ".local", "state", "jig", "host-id");
+  if (!existsSync(source)) return;
+  const state = join(dir, ".local", "state", "jig");
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  copyFileSync(source, join(state, "host-id"));
 }
 
 describe("the lock's occupancy", () => {
@@ -140,6 +156,7 @@ describe("the lock's occupancy", () => {
       const dir = root();
       const held = join(dir, "jig-lock.heavy");
       symlinkSync(String(process.pid), held);
+      shareHostId(dir);
       // A CI runner sets CI, which makes the lock run its command unlocked.
       const { CI: _ci, RESOURCE_LOCK_BYPASS: _bypass, ...env } = process.env;
       const lockEnv = {
