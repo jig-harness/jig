@@ -23,7 +23,7 @@ async function waitForFile(path: string, timeoutMs: number): Promise<void> {
   }
 }
 
-it("reports a cancelled command's output over the learning limit as the flood refusal", async () => {
+it.each([1, 2])("refuses a cancelled command's flood on fd %i", async (fd) => {
   const dir = mkdtempSync(join(tmpdir(), "jig-credential-cancel-flood-"));
   const ready = join(dir, "ready");
   const release = openSecretScope("credential-cancel-flood-test");
@@ -35,7 +35,7 @@ it("reports a cancelled command's output over the learning limit as the flood re
         // process, written before the child announces readiness.
         `const fs = require('node:fs');
 for (let i = 0; i < 300; i++)
-  fs.writeSync(1, 'value-' + i + '-aaaaaaaa\\n');
+  fs.writeSync(${fd}, 'value-' + i + '-aaaaaaaa\\n');
 process.on('SIGTERM', () => process.exit(0));
 fs.writeFileSync(${JSON.stringify(ready)}, '');
 setInterval(() => {}, 1000);`,
@@ -95,13 +95,10 @@ setInterval(() => {}, 1000);`,
     // is terminated, so the handler never runs.
     expect(existsSync(handled)).toBe(process.platform !== "win32");
     // What it printed is still learned, so a later record masks it.
-    try {
-      expect(redactExact("[sk-valid-looking-value]", "<r>")).toBe("[<r>]");
-      expect(redactExact("[sk-cancelled-stderr-value]", "<r>")).toBe("[<r>]");
-    } finally {
-      release();
-    }
+    expect(redactExact("[sk-valid-looking-value]", "<r>")).toBe("[<r>]");
+    expect(redactExact("[sk-cancelled-stderr-value]", "<r>")).toBe("[<r>]");
   } finally {
+    release();
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { processTable } from "../process-table.ts";
 import { run } from "../proc.ts";
 
@@ -43,6 +44,35 @@ function killLeftover(pid: number): void {
     }
   }
 }
+
+test.skipIf(process.platform !== "linux")(
+  "an interruptible command inheriting terminal stdin keeps its controlling terminal",
+  () => {
+    const proc = JSON.stringify(new URL("../proc.ts", import.meta.url).href);
+    const runner = `import { run } from ${proc};
+      const done = await run(["sh", "-c", ": < /dev/tty"], {
+        stdinInherit: true,
+        signal: new AbortController().signal,
+      });
+      process.stderr.write(done.stderr);
+      process.exitCode = done.code;`;
+    const result = Bun.spawnSync(
+      ["script", "-qec", 'exec "$TEST_BUN" -e "$TEST_RUNNER"', "/dev/null"],
+      {
+        env: {
+          ...process.env,
+          TEST_BUN: process.execPath,
+          TEST_RUNNER: runner,
+        },
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 10_000,
+      },
+    );
+    expectSpawnExit(result, 0);
+  },
+);
 
 test.skipIf(process.platform === "win32")(
   "an abort ends a child that ignores SIGTERM, without waiting for its deadline",

@@ -279,9 +279,9 @@ export interface RunOptions {
    * When the child exits, kill whatever is still alive in its process group
    * and report it as `groupSurvived`: for a command whose work must be over
    * when it returns, so a background job it left cannot write afterwards.
-   * On POSIX this requires `timeoutSec` or `signal`, either of which gives
-   * the child its own group; a descendant that left the group (`setsid`) is
-   * not reached.
+   * On POSIX this requires the child's own group, set by `timeoutSec` or
+   * by `signal` when the child does not inherit terminal stdin.
+   * A descendant that left the group (`setsid`) escapes this cleanup.
    * On Windows this reaps the registered foreground runners.
    */
   reapGroup?: boolean;
@@ -643,11 +643,12 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     // pass command — undeadlined and uncancelled, inherited stdio, the one
     // child a human actually interrupts — that would mean Ctrl-C killing the
     // driver and orphaning the agent. Plain children therefore stay in our
-    // group and keep the interrupt; deadlined or cancellable ones trade it for
-    // a kill that actually reaches the tree, and their deadline or signal is
-    // the thing that ends them anyway.
+    // group and keep the interrupt. A signal alone also keeps the group when
+    // the command inherits terminal stdin, so it can still open /dev/tty.
+    const inheritsTerminal = opts.stdinInherit && process.stdin.isTTY;
     const detached =
-      (opts.timeoutSec !== undefined || opts.signal !== undefined) &&
+      (opts.timeoutSec !== undefined ||
+        (opts.signal !== undefined && !inheritsTerminal)) &&
       process.platform !== "win32";
     const windows = windowsProcessLifecycle(opts.env);
     const spawnOpts: SpawnOptions = {

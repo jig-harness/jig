@@ -4,9 +4,8 @@ release: patch
 
 ### Fixed
 
-- Cancelling a credential command whose output holds more distinct values than
-  one command may teach the process now reports that refusal, instead of
-  replacing it with the cancellation.
-- Cancelling a run that has a cancellation signal but no deadline now ends the
-  descendants of the command on POSIX too: the command gets its own process
-  group, so the cancellation reaches its whole tree.
+- Cancelling a credential command now reports a flood refusal when its
+  captured output exceeds the limit on distinct values.
+- On POSIX, cancellation without a deadline now reaches descendants in the
+  command's process group. Commands inheriting terminal input keep their
+  controlling terminal and cancellation signals only the direct child.
