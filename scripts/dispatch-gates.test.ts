@@ -21,10 +21,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
+import { identityOf } from "../lib/test-reap-children.ts";
 import { git as runGit } from "../tools/plugin/artifact.ts";
 import {
   commitAll,
   copyWorkspace,
+  scratchWorkspace,
 } from "../tools/packages/scratch-workspace.ts";
 import {
   affectsPackages,
@@ -51,10 +53,12 @@ const UNDER_5S_MS = 5_000;
 const STAGE_BUDGET_MS = process.env.CI ? 30_000 : UNDER_5S_MS;
 // The scratch build is a full package build, not the incremental work the
 // stage budgets measure: it outlives Bun's five-second hook deadline under
-// CPU contention. Give the child its own bounded deadline and leave the hook
-// long enough for the child to time out and report its own diagnostics.
-const SCRATCH_WARM_TIMEOUT_MS = 180_000;
-const SCRATCH_HOOK_TIMEOUT_MS = 240_000;
+// CPU contention. The warm-up gets what the workspace preparation leaves of
+// the hook's deadline, less a reserve for ending it and reporting.
+const SCRATCH_HOOK_TIMEOUT_MS = 480_000;
+const SCRATCH_REPORT_RESERVE_MS = 30_000;
+// How long the package runner may take to end its trees once terminated.
+const WARM_KILL_GRACE_MS = 10_000;
 
 const scratchDirs: string[] = [];
 afterAll(() => {
@@ -65,6 +69,73 @@ function writeFixture(root: string, path: string, text: string): void {
   const file = join(root, path);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, text);
+}
+
+/**
+ * Build every package of the workspace copy `ws` within `budgetMs`. The
+ * package runner's own deadline is the primary one: it ends Turborepo with
+ * its tasks and prints what they wrote. The runner starts Turborepo twice (the
+ * plan, then the run), so each start gets two fifths of the budget and the
+ * runner's own work the rest. A runner that still outlives the budget is
+ * terminated, which also ends its trees, and is killed only when it does not
+ * answer: a kill first would leave Turborepo running.
+ */
+async function warmPackages(
+  ws: string,
+  budgetMs: number,
+  {
+    commandMs = budgetMs * 0.4,
+    env = process.env,
+  }: { commandMs?: number; env?: Record<string, string | undefined> } = {},
+): Promise<void> {
+  if (budgetMs <= 0)
+    throw new Error("the scratch preparation left no time to warm packages");
+  // The script itself, not `bun run packages`: the signal must reach it.
+  const warm = Bun.spawn(
+    [process.execPath, "tools/packages/check.ts", "--all"],
+    {
+      cwd: ws,
+      env: {
+        ...env,
+        JIG_COMMAND_TIMEOUT_SEC: String(commandMs / 1000),
+        // Under GitHub Actions Turborepo holds a task's output until the task
+        // ends, so a stalled task's output would be lost.
+        GITHUB_ACTIONS: undefined,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  let label = "warm scratch packages";
+  let kill: ReturnType<typeof setTimeout> | undefined;
+  const terminate = setTimeout(() => {
+    label += ` (stopped at the outer deadline of ${budgetMs} ms)`;
+    warm.kill("SIGTERM");
+    kill = setTimeout(() => warm.kill("SIGKILL"), WARM_KILL_GRACE_MS);
+  }, budgetMs);
+  try {
+    const [stdout, stderr] = await Promise.all([
+      new Response(warm.stdout).text(),
+      new Response(warm.stderr).text(),
+      warm.exited,
+    ]);
+    expectSpawnExit({ exitCode: warm.exitCode, stdout, stderr }, 0, label);
+  } finally {
+    clearTimeout(terminate);
+    clearTimeout(kill);
+  }
+}
+
+const STALL_MARK = "stalled task started";
+
+/** A package task that records its pid and its child's, then never ends in time. */
+function stalledTask(pids: string): string {
+  return `import { appendFileSync } from "node:fs";
+const child = Bun.spawn(["sleep", "120"]);
+appendFileSync(${JSON.stringify(pids)}, \`\${process.pid} \${child.pid}\\n\`);
+console.log(${JSON.stringify(STALL_MARK)});
+await child.exited;
+`;
 }
 
 test("affectsPackages triggers on packages/, tools/packages/, and shared package toolchain files", () => {
@@ -358,7 +429,8 @@ describe.skipIf(
   }
 
   beforeAll(
-    () => {
+    async () => {
+      const startedAt = performance.now();
       const scratch = realpathSync.native(
         mkdtempSync(join(tmpdir(), "jig-dispatch-ws-")),
       );
@@ -385,19 +457,61 @@ describe.skipIf(
       runGit(ws, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
       // Warm the package build once so subsequent single-package runs measure
       // the real incremental developer loop.
-      const warm = Bun.spawnSync(
-        [process.execPath, "run", "packages", "--all"],
-        {
-          cwd: ws,
-          stdout: "pipe",
-          stderr: "pipe",
-          timeout: SCRATCH_WARM_TIMEOUT_MS,
-          killSignal: "SIGKILL",
-        },
+      await warmPackages(
+        ws,
+        SCRATCH_HOOK_TIMEOUT_MS -
+          SCRATCH_REPORT_RESERVE_MS -
+          (performance.now() - startedAt),
       );
-      expectSpawnExit(warm, 0, "warm scratch packages");
     },
     { timeout: SCRATCH_HOOK_TIMEOUT_MS },
+  );
+
+  test.concurrent.each([
+    {
+      deadline: "package runner's",
+      budgetMs: 60_000,
+      commandMs: 8_000,
+      reports: ["turbo did not finish within its time limit", STALL_MARK],
+    },
+    {
+      deadline: "outer",
+      budgetMs: 10_000,
+      commandMs: 60_000,
+      reports: ["stopped at the outer deadline of 10000 ms"],
+    },
+  ])(
+    "a stalled warm-up ends at the $deadline deadline, says so and leaves no task running",
+    async ({ budgetMs, commandMs, reports }) => {
+      const copy = scratchWorkspace(repoRoot, "jig-dispatch-stall-");
+      scratchDirs.push(copy.scratch);
+      const pids = join(copy.scratch, "pids");
+      writeFixture(copy.ws, "tools/packages/task.ts", stalledTask(pids));
+      commitAll(copy.ws, "stall every package task");
+
+      const failure = await warmPackages(copy.ws, budgetMs, {
+        commandMs,
+        env: { ...process.env, GITHUB_ACTIONS: "true" },
+      }).then(
+        () => "the warm-up passed",
+        (error: unknown) => String(error),
+      );
+      for (const report of reports) expect(failure).toContain(report);
+
+      const started = readFileSync(pids, "utf8").trim().split(/\s+/);
+      expect(started.length).toBeGreaterThanOrEqual(2);
+      const deadline = performance.now() + 5_000;
+      let running = started;
+      while (running.length > 0 && performance.now() < deadline) {
+        const live = await Promise.all(
+          running.map(async (pid) => (await identityOf(Number(pid))) !== null),
+        );
+        running = running.filter((_, i) => live[i]);
+        if (running.length > 0) await Bun.sleep(50);
+      }
+      expect(running).toEqual([]);
+    },
+    60_000,
   );
 
   test("dispatched run on a package change runs the package gate and fails on a dropped replay obligation in under 5 s", async () => {

@@ -1,7 +1,11 @@
 // Scope: running one child process as the transient root of its own process
 // tree, with the repository's deadline and cleanup, and reading its output.
 import { timeoutSec } from "../../lib/bounded-shell.ts";
-import { readBounded, spawnRooted } from "../../lib/tree-root.ts";
+import {
+  readBounded,
+  spawnRooted,
+  type TreeEnder,
+} from "../../lib/tree-root.ts";
 
 /** A child process's output, its end, and how it ended. */
 export interface ChildRun {
@@ -15,6 +19,84 @@ export interface ChildRun {
   timeoutMs: number;
 }
 
+/** Signal the process group `pgid`; why that failed, unless it is gone. */
+function signalGroup(pgid: number, signal: NodeJS.Signals): string | undefined {
+  try {
+    process.kill(-pgid, signal);
+    return undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ESRCH")
+      return undefined;
+    return `signalling process group ${pgid} failed: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/**
+ * The process groups of `pid` and its descendants now, or why the processes
+ * could not be listed. Read here rather than through the plugin's
+ * process table, whose imports would all join the packages' cache key.
+ */
+function descendantGroups(pid: number): Set<number> | string {
+  let table: string;
+  try {
+    const listed = Bun.spawnSync(["ps", "-A", "-o", "pid=,ppid=,pgid="], {
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 5_000,
+      killSignal: "SIGKILL",
+    });
+    if (!listed.success)
+      return `ps exited ${listed.exitCode}: ${listed.stderr.toString().trim()}`;
+    table = listed.stdout.toString();
+  } catch (error) {
+    // No `ps` to run: the caller still ends the groups it knows, and says so.
+    return `ps could not start: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  const rows = table
+    .trim()
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/).map(Number));
+  const tree = new Set([pid]);
+  // A set also visits what is added while it is walked.
+  for (const parent of tree)
+    for (const [child, ppid] of rows)
+      if (ppid === parent && child !== undefined) tree.add(child);
+  const groups = new Set<number>();
+  for (const [member, , pgid] of rows)
+    if (member !== undefined && tree.has(member) && pgid) groups.add(pgid);
+  return groups;
+}
+
+/**
+ * End the POSIX tree rooted at `pid` with every process group its descendants
+ * lead: Turborepo starts each task in a group of its own, which a signal to
+ * the root's group does not reach. Each group is stopped as it is found, so
+ * none starts another process between the listing and the kill.
+ */
+const endWithDescendantGroups: TreeEnder = (pid, signal) => {
+  const groups = new Set<number>();
+  let found = [pid];
+  const failures: string[] = [];
+  const send = (pgid: number, sent: NodeJS.Signals): void => {
+    const failure = signalGroup(pgid, sent);
+    if (failure !== undefined) failures.push(failure);
+  };
+  while (found.length > 0) {
+    for (const pgid of found) {
+      groups.add(pgid);
+      send(pgid, "SIGSTOP");
+    }
+    const now = descendantGroups(pid);
+    if (typeof now === "string") {
+      failures.push(`descendants could not be listed: ${now}`);
+      break;
+    }
+    found = [...now].filter((pgid) => !groups.has(pgid));
+  }
+  for (const pgid of groups) send(pgid, signal);
+  return failures.length > 0 ? failures.join("; ") : undefined;
+};
+
 /** Run `argv` with `JIG_COMMAND_TIMEOUT_SEC`, end its tree, and read its output. */
 export async function runRooted(
   argv: string[],
@@ -26,17 +108,26 @@ export async function runRooted(
   },
 ): Promise<ChildRun> {
   const seconds = options.timeoutSec ?? timeoutSec();
+  // Once the command has reported, only its own group is left to end.
+  let commandEnded = false;
+  const endTree: TreeEnder = (pid, signal) =>
+    commandEnded
+      ? signalGroup(pid, signal)
+      : endWithDescendantGroups(pid, signal);
   const tree = spawnRooted(argv, {
     cwd: options.cwd,
     ...(options.env === undefined ? {} : { env: options.env }),
     stdout: "pipe",
     stderr: "pipe",
     timeoutSec: seconds,
+    // Windows ends descendants by parent, whatever their group.
+    ...(process.platform === "win32" ? {} : { endTree }),
   });
   // The tree's root holds the pipes until the tree is ended, so it is ended as
   // the command reports and the streams are then read to their end.
   let timedOut = false;
   const finished = tree.ended.then((end) => {
+    commandEnded = true;
     timedOut = tree.timedOut();
     tree.end("SIGKILL");
     return end;
@@ -47,10 +138,15 @@ export async function runRooted(
     finished,
   ]);
   tree.release();
+  const uncleaned = timedOut ? tree.cleanupError() : undefined;
+  const errors =
+    uncleaned === undefined
+      ? stderr.text
+      : `${stderr.text}\nprocesses may still be running: ${uncleaned}\n`;
   return {
     stdout: stdout.text,
-    stderr: stderr.text,
-    output: `${stdout.text}${stderr.text}`,
+    stderr: errors,
+    output: `${stdout.text}${errors}`,
     code: ended.code,
     // Output cut short can hide a file or a task, so it is no result.
     reported: ended.reported && stdout.complete && stderr.complete,
