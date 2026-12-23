@@ -166,22 +166,10 @@ import {
 const PR_LOCK = /^pr-drive-(\d+)$/;
 const WORKTREE_LOCK = /^pr-drive-worktree-([0-9a-f]+)$/;
 /**
- * What a real driver's command line looks like in the process table —
- * `drive.ts` as its own path token. Deliberately does NOT match `drives.ts`,
- * so this listing can never mistake itself (or a sibling listing) for a
- * driver.
- *
- * Defence in depth only: argv can prove "a drive.ts process", never "the
- * process that wrote THIS claim" — a pid recycled onto a different live driver
- * passes it. The authoritative identity check is the claim binding in `stop()`:
- * the pid's start time must not postdate the claim's acquisition timestamp.
- */
-
-/**
  * Slack for the claim binding's start-time comparison. POSIX creation times
  * have whole-second precision, so the sampled time can differ slightly — without slack
  * a legitimate owner could be refused. A genuinely recycled pid inside
- * this window would additionally have to pass DRIVER_CMD, and the old
+ * this window would additionally have to pass DRIVER_COMMAND, and the old
  * driver would have to have died within seconds of acquiring.
  */
 const START_SLACK_MS = 5_000;
