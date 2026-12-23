@@ -360,7 +360,8 @@ export function pullReadinessOperations(db: Queries) {
           UNION ${authoredNumbers(partition, authors)}
         )
         SELECT o.number FROM opened AS o
-        LEFT JOIN source_item AS i ON i.p=${partition} AND i.pr_number=CAST(o.number AS INTEGER)
+        LEFT JOIN source_item AS i ON i.p=${partition}
+          AND i.item=json_array('pull',CAST(o.number AS INTEGER))
         LEFT JOIN event_record AS readiness ON readiness.p=i.p AND readiness.entity=i.item
           AND readiness.family=${FAMILY} AND readiness.revision=(SELECT MAX(r.revision)
             FROM event_record AS r WHERE r.p=i.p AND r.entity=i.item AND r.family=${FAMILY})
