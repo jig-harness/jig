@@ -4,10 +4,9 @@ release: patch
 
 ### Fixed
 
-- `/jig:followup` now leaves for a person every item whose key the merged
-  branch carries and that was completed at or after the merge, also when the
-  item is archived: before, an archived item was reported read-only and
-  passed over, hiding a close the tracker's integration may have made by the
-  branch name. A merge or completion time that does not read as a timestamp
-  now counts as unknown, so the item is left for a person instead of being
-  read as completed before the merge.
+- `/jig:followup` leaves for a person each Linear item a merged pull request
+  contributes to whose key the branch carries and that was completed at or
+  after the merge, archived or not: the tracker's integration may have closed
+  it by the branch name. A merge time that does not read as a timestamp counts
+  as unknown, so such an item is left for a person too, and its report says
+  the merge time is unknown.
