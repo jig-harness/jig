@@ -16,9 +16,11 @@ import { endedSummary } from "./day-words.ts";
 import {
   type EndedOn,
   endedAtAddress,
+  endedEmpty,
   leaveEndedAddress,
   outcomeOf,
   sameEnded,
+  slideAgain,
 } from "./ended-filter.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { type MergeStatus, mergeStatus } from "./merge-evidence.ts";
@@ -105,13 +107,6 @@ function pageSummary(
   return single ? items : `${items} · Page ${page}`;
 }
 
-/** What an empty list of a figure's items says, once the hub answered. */
-const endedEmpty = (page: ListPage | undefined) =>
-  page &&
-  (page.endedAttempts?.partial
-    ? "None of these items is shown to you."
-    : "None: these attempts are no longer in the last 24 hours.");
-
 export class WorkList {
   readonly root: HTMLElement;
   readonly #list: HTMLElement;
@@ -152,6 +147,9 @@ export class WorkList {
   #state: LiveState;
   #askedAt = 0;
   #signal: AbortController | undefined;
+  readonly #slide = slideAgain(() => {
+    if (this.#ended && !this.#signal) this.#request(true);
+  });
   #message: string | undefined;
   #selection: string | undefined;
   #default: string | undefined;
@@ -319,6 +317,8 @@ export class WorkList {
     if (group === this.#group && sameEnded(ended, this.#ended)) return;
     this.#ended = ended;
     this.#resetGroup(group);
+    // A read still in flight answers for the address before.
+    if (this.#signal) this.#request();
   }
 
   #leaveEnded(): void {
@@ -429,6 +429,7 @@ export class WorkList {
   dispose(): void {
     this.#facets.dispose();
     this.#cancelRead();
+    this.#slide(false);
   }
 
   /** Stop the read while the browser keeps this list and its filters. */
@@ -585,6 +586,7 @@ export class WorkList {
     query: ListQuery,
     baseFilter: WorkListFilter,
   ): void {
+    this.#slide(!!this.#ended);
     // An answer to another question starts another order.
     if (this.#outdated) {
       this.#suggestions.forget();
@@ -654,6 +656,10 @@ export class WorkList {
     );
   }
 
+  get #keepsClosed(): boolean {
+    return !!this.#ended || this.#query.filter.includeRecentlyDone === true;
+  }
+
   #listedRow(result: ViewerRowUpdate, roster: Roster): ListedRow | undefined {
     const current = roster.get(result.workId);
     const recentlyClosed =
@@ -662,9 +668,9 @@ export class WorkList {
       ["done", "cancelled"].includes(result.workflowState ?? "");
     // The scoped list decides membership; the committed roster only supplies
     // the row whose evidence an action can use. A closed result outside the
-    // roster stays hidden until the query asks for recently done work.
-    if (!current && recentlyClosed && !this.#query.filter.includeRecentlyDone)
-      return undefined;
+    // roster stays hidden until the query asks for recently done work; a
+    // figure's items are those that ended, so it keeps them.
+    if (!current && recentlyClosed && !this.#keepsClosed) return undefined;
     const row =
       this.#section === "work" || this.#page?.readPosition
         ? result
@@ -865,7 +871,7 @@ export class WorkList {
         hosts,
         selected: this.#selected,
         repoIcons: this.#state.view?.repoIcons,
-        outside: this.#group === "outside",
+        outside: !this.#ended && this.#group === "outside",
         ended: this.#ended,
       };
       const table = h(

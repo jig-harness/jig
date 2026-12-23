@@ -1,7 +1,7 @@
 // Scope: Work opened on the items behind a figure of Last 24 hours: what it
 // asks the hub, what its chip says, and the way back by its button, the
 // address and the browser's back button.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { ViewerRowUpdate, WorkListRequest } from "@jig/protocol/contract";
 import { endedAtAddress, endedHref } from "../ended-filter.ts";
 import { WorkList } from "../work-list.ts";
@@ -27,6 +27,7 @@ test("a figure's address names its machine and outcome, and nothing else", () =>
     `#work?ended=${MACHINE}.running`,
     "#work?ended=host-1.failed",
     `#work?ended=${MACHINE.toUpperCase()}.failed`,
+    `#work?ended=${MACHINE}.failed.extra`,
   ])
     expect(endedAtAddress(hash)).toBeUndefined();
 });
@@ -41,8 +42,18 @@ const issue: ViewerRowUpdate = {
   updatedAtMs: snapshot.serverTimeMs,
 };
 
-async function openEnded(partial = false) {
-  window.history.replaceState(null, "", endedHref(failed));
+/** An item that ended and left the active work. */
+const closed: ViewerRowUpdate = {
+  ...issue,
+  workId: "issue:2",
+  issueKey: "13",
+  title: "Close the books",
+  state: "closed",
+  closedAtMs: snapshot.serverTimeMs - 60_000,
+};
+
+async function openEnded(partial = false, hash = endedHref(failed)) {
+  window.history.replaceState(null, "", hash);
   const fixture = await writesFixture();
   fixture.rows(issue, ready);
   const asked: WorkListRequest["payload"][] = [];
@@ -50,13 +61,13 @@ async function openEnded(partial = false) {
     asked.push(query);
     return {
       ...scope,
-      items: [issue, ready],
+      items: query.filter?.endedOn ? [issue, ready, closed] : [issue, ready],
       page: snapshot.page,
       ...(query.filter?.endedOn
         ? {
             endedAttempts: {
               attempts: 4,
-              items: 2,
+              items: 3,
               ...(partial ? { partial: true as const } : {}),
             },
           }
@@ -81,10 +92,10 @@ test("Work opens on a figure's items with a chip that counts them and a way back
     expect(asked[0]?.filter).toEqual({ endedOn: failed });
     expect(chip(list)?.hidden).toBe(false);
     await until(() =>
-      (chip(list)?.textContent ?? "").startsWith("4 attempts on 2 items"),
+      (chip(list)?.textContent ?? "").startsWith("4 attempts on 3 items"),
     );
     expect(chip(list)?.querySelector("[role=status]")?.textContent).toBe(
-      "4 attempts on 2 items · Failed on a machine · last 24 hours",
+      "4 attempts on 3 items · Failed on a machine · last 24 hours",
     );
     // The choices and filters of all work stand aside meanwhile.
     expect(list.root.querySelector<HTMLElement>(".work-groups")?.hidden).toBe(
@@ -125,9 +136,82 @@ test("the chip says when the hub shows only part of a figure's items", async () 
       (chip(list)?.textContent ?? "").includes("some are not shown to you"),
     );
     expect(chip(list)?.querySelector("[role=status]")?.textContent).toBe(
-      "4 attempts on 2 items · Failed on a machine · last 24 hours · some are not shown to you",
+      "4 attempts on 3 items · Failed on a machine · last 24 hours · some are not shown to you",
     );
   } finally {
+    list.dispose();
+    list.root.remove();
+    window.history.replaceState(null, "", "#work");
+  }
+});
+
+test("a figure lists its closed items, and opening one keeps the figure", async () => {
+  const { list } = await openEnded(
+    false,
+    `#work?work=outside&ended=${MACHINE}.failed`,
+  );
+  try {
+    await until(() => list.root.querySelectorAll(".work-row").length === 3);
+    const hrefs = [
+      ...list.root.querySelectorAll(".work-row .record-title"),
+    ].map((title) => title.getAttribute("href"));
+    expect(hrefs).toContain(endedHref(failed, closed.workId));
+    expect(hrefs.every((href) => href?.includes("?ended="))).toBe(true);
+  } finally {
+    list.dispose();
+    list.root.remove();
+    window.history.replaceState(null, "", "#work");
+  }
+});
+
+test("a figure chosen while all work is still loading asks for the figure", async () => {
+  window.history.replaceState(null, "", "#work");
+  const fixture = await writesFixture();
+  fixture.rows(issue, ready);
+  const asked: WorkListRequest["payload"][] = [];
+  const slow = Promise.withResolvers<never>();
+  fixture.viewer.list = async (query) => {
+    asked.push(query);
+    if (!query.filter?.endedOn) return slow.promise;
+    return { ...scope, items: [issue], page: snapshot.page };
+  };
+  const list = new WorkList(fixture.viewer, "work", () => undefined);
+  document.body.append(list.root);
+  try {
+    await until(() => asked.length === 1);
+    list.update(fixture.state, undefined, true);
+    window.history.replaceState(null, "", endedHref(failed));
+    list.restoreGroupFromAddress();
+    list.update(fixture.state, undefined, true);
+    await until(() => asked.length === 2);
+    expect(asked[1]?.filter).toEqual({ endedOn: failed });
+    await until(() => list.root.querySelectorAll(".work-row").length === 1);
+  } finally {
+    list.dispose();
+    list.root.remove();
+    window.history.replaceState(null, "", "#work");
+  }
+});
+
+test("a figure's items are asked again as the last 24 hours slide on", async () => {
+  const later: (() => void)[] = [];
+  const wait = globalThis.setTimeout;
+  const timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+    run: () => void,
+    ms?: number,
+  ) => {
+    if (ms === 60_000) later.push(run);
+    return wait(run, ms);
+  }) as typeof setTimeout);
+  const { list, asked } = await openEnded();
+  try {
+    await until(() => later.length > 0);
+    const before = asked.length;
+    later.at(-1)?.();
+    await until(() => asked.length === before + 1);
+    expect(asked.at(-1)?.filter).toEqual({ endedOn: failed });
+  } finally {
+    timers.mockRestore();
     list.dispose();
     list.root.remove();
     window.history.replaceState(null, "", "#work");

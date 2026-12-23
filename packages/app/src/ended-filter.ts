@@ -20,10 +20,10 @@ export function endedHref({ hostId, outcome }: EndedOn, workId?: string) {
 }
 
 export function endedAtAddress(hash = location.hash): EndedOn | undefined {
-  const [hostId = "", outcome] = (
+  const [hostId = "", outcome, ...rest] = (
     addressOf(hash).params.get(PARAM) ?? ""
-  ).split(".", 2);
-  if (!/^[a-f0-9]{32}$/.test(hostId)) return undefined;
+  ).split(".");
+  if (rest.length > 0 || !/^[a-f0-9]{32}$/.test(hostId)) return undefined;
   return outcome === "completed" ||
     outcome === "failed" ||
     outcome === "aborted"
@@ -49,3 +49,25 @@ export function leaveEndedAddress(): void {
 
 export const outcomeOf = ({ outcome }: EndedOn): Outcome =>
   outcomes.find((name) => name.toLowerCase() === outcome) ?? "Completed";
+
+/** The last 24 hours slide on with no change the feed would bring, so a
+ * figure's items are asked again after this long. */
+const SLIDE_MS = 60_000;
+
+/** Asks a figure's items again once the window has slid on, while `on`. */
+export function slideAgain(ask: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return (on: boolean) => {
+    clearTimeout(timer);
+    timer = on ? setTimeout(ask, SLIDE_MS) : undefined;
+  };
+}
+
+/** What an empty list of a figure's items says, once the hub answered. */
+export const endedEmpty = (
+  page: { readonly endedAttempts?: { readonly partial?: true } } | undefined,
+) =>
+  page &&
+  (page.endedAttempts?.partial
+    ? "None of these items is shown to you."
+    : "None: these attempts are no longer in the last 24 hours.");

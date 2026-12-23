@@ -109,10 +109,10 @@ export function tableRow(
   const active = selected === row.workId;
   const title = recordTitle(
     row,
-    outside
-      ? outsideWorkHref(row.workId)
-      : ended
-        ? endedHref(ended, row.workId)
+    ended
+      ? endedHref(ended, row.workId)
+      : outside
+        ? outsideWorkHref(row.workId)
         : relayHref("work", row.workId),
   );
   if (active) title.setAttribute("aria-current", "true");
