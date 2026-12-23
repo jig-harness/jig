@@ -17,6 +17,41 @@ test("a Hub that exits before opening its listeners reports its exit and stderr"
   });
 }, 30_000);
 
+test("a slow shutdown commit is logged before the Hub reports its stop", async () => {
+  await withProgram(async ({ cwd, run, serve }) => {
+    const recovery = {
+      recoveryLogPath: join(cwd, "recovery.sqlite"),
+      recoveryUrlFile: undefined,
+      recoveryOperatorUrlFile: undefined,
+    };
+    const preload = join(cwd, "slow-shutdown-commit.js");
+    writeFileSync(
+      preload,
+      `import { Database } from "bun:sqlite";
+      const marker = new Int32Array(new SharedArrayBuffer(4));
+      process.once("SIGTERM", () => {
+        const run = Database.prototype.run;
+        Database.prototype.run = function (statement, ...args) {
+          if (statement.startsWith("INSERT INTO database_origin"))
+            Atomics.wait(marker, 0, 0, 150);
+          return run.call(this, statement, ...args);
+        };
+      });`,
+    );
+    run("provision", recovery);
+    const logs = await serve(async () => undefined, {
+      overrides: recovery,
+      preload,
+    });
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        event: "hub.loop-stall",
+        fields: expect.objectContaining({ name: "storage.local-commit" }),
+      }),
+    );
+  });
+}, 30_000);
+
 test("a Hub still running at the listener deadline reports its state and stderr", async () => {
   await withProgram(async ({ cwd, serve }) => {
     const preload = join(cwd, "held.js");
