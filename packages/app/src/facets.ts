@@ -5,6 +5,7 @@ import type {
   WorkListSortSpec,
 } from "@jig/protocol/contract";
 import { button, choice, h, nameMenu, setChoices, words } from "./dom.ts";
+import { workFilterLayout, type WorkScopeMenu } from "./filter-menu.ts";
 import { icon } from "./icons.ts";
 import {
   blockerKinds,
@@ -203,6 +204,7 @@ function dateValue(control: HTMLInputElement): number | undefined {
 export function makeFacets(
   apply: (query: ListQuery) => void,
   section: "work" | "merge" = "work",
+  ownership?: WorkScopeMenu,
 ) {
   const merging = section === "merge";
   const start = merging ? mergeQuery : initialQuery;
@@ -274,6 +276,16 @@ export function makeFacets(
   toggle.append(h("span", "", "Filters"), count);
   toggle.setAttribute("aria-expanded", "false");
   toggle.setAttribute("aria-controls", "relay-filters");
+  const sortOptions = h(
+    "fieldset",
+    "facet-group",
+    h("legend", "", "Sort and page size"),
+    !merging && h("p", "", "Sorting does not affect scheduling."),
+    ...sort.map(({ property, direction }) =>
+      h("div", "sort-term", property, direction),
+    ),
+    field("Rows per page", limit),
+  );
   const group = h(
     "div",
     "facets",
@@ -317,16 +329,7 @@ export function makeFacets(
         field("Updated before (UTC)", before),
         field("Closed after (UTC)", closed),
       ),
-      h(
-        "fieldset",
-        "facet-group",
-        h("legend", "", "Sort and page size"),
-        !merging && h("p", "", "Sorting does not affect scheduling."),
-        ...sort.map(({ property, direction }) =>
-          h("div", "sort-term", property, direction),
-        ),
-        field("Rows per page", limit),
-      ),
+      sortOptions,
     ),
     h("div", "facet-actions", submit, reset),
   );
@@ -339,26 +342,31 @@ export function makeFacets(
   toggle.addEventListener("click", () => open(group.hidden !== false));
   // A browser cannot point at a wrong value in a panel that is closed.
   group.addEventListener("invalid", () => open(true), true);
-  const form = h(
-    "form",
-    "query-form",
+  const bar = h(
+    "div",
+    "query-bar",
     h(
-      "div",
-      "query-bar",
-      h(
-        "label",
-        "query-find",
-        icon("search", 16),
-        h("span", "sr-only", "Find work"),
-        query,
-      ),
+      "label",
+      "query-find",
+      icon("search", 16),
+      h("span", "sr-only", "Find work"),
+      query,
+    ),
+    repository,
+    order.control,
+    toggle,
+  );
+  const form = h("form", "query-form", bar, group, error);
+  const layout =
+    ownership &&
+    workFilterLayout(
+      ownership,
+      bar,
       repository,
       order.control,
       toggle,
-    ),
-    group,
-    error,
-  );
+      sortOptions,
+    );
   let live = false;
   let owed = false;
   let typing: ReturnType<typeof setTimeout> | undefined;
@@ -462,8 +470,11 @@ export function makeFacets(
   const clear = () => {
     clearTimeout(typing);
     owed = false;
+    const scope = ownership?.control.value;
     form.reset();
+    if (ownership && scope !== undefined) ownership.control.value = scope;
     order.follow(start.sort);
+    layout?.sync();
     count.textContent = "";
     fail("");
     apply(start);
@@ -482,10 +493,12 @@ export function makeFacets(
   return {
     form,
     clear,
+    dispose: () => layout?.dispose(),
     /** Without priorities the first order is only the Hub's own. */
     nameOrder(ranked: boolean): void {
       const [first] = order.control.options;
       if (first) first.text = ranked ? namedOrders[0][0] : "Default order";
+      layout?.sync();
     },
     update(
       visible: readonly HostCapacityEntry[],
@@ -499,6 +512,7 @@ export function makeFacets(
           if (form.isConnected) ask();
         });
       offerRepositories(repositories);
+      layout?.sync();
       submit.disabled = !live;
       reset.disabled = !live;
       hostField.hidden = visible.length === 0;
