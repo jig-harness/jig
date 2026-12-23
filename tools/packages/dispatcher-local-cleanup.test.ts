@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import { requireUnshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import {
   hostAttempts,
   type HostPorts,
@@ -451,7 +452,9 @@ test("a replacement that appears while Git removes a worktree is kept", async ()
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const args = process.argv.slice(2);
-const status = Bun.spawnSync(["/usr/bin/git", ...args], { stdout: "inherit", stderr: "inherit" });
+const status = Bun.spawnSync([${JSON.stringify(requireUnshimmedGit())}, ...args], {
+  stdin: "inherit", stdout: "inherit", stderr: "inherit",
+});
 if (status.exitCode === 0 && args.includes("worktree") && args.includes("remove")) {
   const original = ${JSON.stringify(host.directory)};
   if (existsSync(original)) renameSync(original, original + ".moved");
@@ -470,11 +473,18 @@ process.exitCode = status.exitCode;
   }
 });
 
-test("an unused Git filter does not hold a clean checkout", async () => {
+test("unused Git filters and unrelated attributes do not hold a clean checkout", async () => {
   const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-cleanup-"));
   try {
     const host = fixture(root);
     git(host.checkout, ["config", "filter.jig-test.clean", "false"]);
+    // Enumerating every attribute for both tracked paths exceeds the Git
+    // command's output limit even though none of them applies a filter.
+    const unrelated = Array.from(
+      { length: 2_100 },
+      (_, number) => `* jig-metadata-${number}=${"x".repeat(1_100)}\n`,
+    ).join("");
+    writeFileSync(join(host.checkout, ".git", "info", "attributes"), unrelated);
     await failRemovalAtRelease(host);
     host.list();
 

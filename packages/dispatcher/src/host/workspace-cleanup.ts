@@ -95,6 +95,9 @@ async function usesFilter(
 ) {
   const settings = await read(["config", "--name-only", "--null", "--list"]);
   if (!/(?:^|\0)filter\./.test(settings) || index === "") return false;
+  // Git prints "unspecified" both for an absent attribute and for a
+  // driver with that literal name. Keep the checkout in the latter case.
+  if (/(?:^|\0)filter\.unspecified\./.test(settings)) return true;
   // Keep the checkout if filenames cannot round-trip through Git's text
   // output. -z preserves valid paths containing whitespace and newlines.
   if (index.includes("\uFFFD")) return true;
@@ -103,13 +106,15 @@ async function usesFilter(
     .slice(0, -1)
     .map((entry) => entry.slice(entry.indexOf("\t") + 1));
   const attributes = await read(
-    ["check-attr", "--stdin", "-z", "--all"],
+    ["check-attr", "--stdin", "-z", "filter"],
     `${paths.join("\0")}\0`,
   );
   const fields = attributes.split("\0");
   return (
-    fields.length % 3 !== 1 ||
-    fields.some((field, position) => position % 3 === 1 && field === "filter")
+    fields.length !== paths.length * 3 + 1 ||
+    fields.some(
+      (field, position) => position % 3 === 2 && field !== "unspecified",
+    )
   );
 }
 
