@@ -57,8 +57,8 @@ interface EarlierRound {
   readonly round: DriveRound;
   readonly unrelatedChecks: readonly string[];
   readonly comparisonRefused: boolean;
-  /** Pre-launch refusal because GitHub showed the pull held or closed. */
-  readonly ineligible: boolean;
+  /** A release before its agent started, so it was no round at all. */
+  readonly releasedBeforeStart: boolean;
 }
 
 function storedUnrelatedChecks(value: unknown): readonly string[] {
@@ -80,27 +80,28 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
       round: string;
       moved: bigint | null;
       unrelated: string | null;
-      ineligible: bigint;
+      unstarted: bigint;
     }>(
       sql`SELECT r.attempt_no,json_extract(o.payload,'$.round') AS round,
         json_extract(a.proposal,'$.roundComparisonMoved') AS moved,
         json_extract(a.proposal,'$.unrelatedChecks') AS unrelated,
-        (a.terminal='released:source-ineligible' AND NOT EXISTS (
-          SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
-            AND e.attempt_no=a.attempt_no AND e.effect_kind='launch'
-        )) AS ineligible
+        (a.terminal LIKE 'released:%' AND a.terminal<>'released:completed'
+          AND NOT EXISTS (
+            SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
+              AND e.attempt_no=a.attempt_no AND e.effect_kind='launch'
+          )) AS unstarted
         FROM attempt_recovery AS r
         JOIN attempt AS a ON a.p=r.p AND a.work_id=r.work_id AND a.attempt_no=r.attempt_no
         JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
         WHERE r.p='work' AND r.work_id=${workId} AND json_extract(o.payload,'$.round') IS NOT NULL
         ORDER BY r.attempt_no`,
     )
-    .map(({ attempt_no, round, moved, unrelated, ineligible }) => ({
+    .map(({ attempt_no, round, moved, unrelated, unstarted }) => ({
       attempt: Number(attempt_no),
       round: parseStoredJson(round) as DriveRound,
       unrelatedChecks: storedUnrelatedChecks(unrelated),
       comparisonRefused: Number(moved) === 1,
-      ineligible: ineligible === 1n,
+      releasedBeforeStart: unstarted === 1n,
     }));
 }
 
@@ -318,7 +319,9 @@ export function roundState(
   const read = isWhole && readinessFacts(db, item, nowMs);
   const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
   const rounds = earlierRounds(db, workId);
-  const counted = rounds.filter(({ ineligible }) => !ineligible);
+  const counted = rounds.filter(
+    ({ releasedBeforeStart }) => !releasedBeforeStart,
+  );
   const bound = counted.map(({ round, unrelatedChecks }) => ({
     ...round,
     ...(unrelatedChecks.length ? { unrelatedChecks } : {}),

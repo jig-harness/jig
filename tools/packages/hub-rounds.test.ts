@@ -323,6 +323,59 @@ test("a round needs a read after the one that the round before began from", asyn
   expect(on.due()).toEqual([ROUND]);
 });
 
+const readAtHead = (head: string) => ({
+  headRefOid: head,
+  headRef: {
+    target: {
+      oid: head,
+      statusCheckRollup: checked("FAILURE").headRef.target.statusCheckRollup,
+    },
+  },
+});
+
+async function releaseBeforeStart(
+  on: Awaited<ReturnType<typeof pullOnHub>>,
+  reason: string,
+) {
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  expect(
+    await on.hub.hub.releaseLease({
+      workId: ROUND,
+      attempt: lease.attempt,
+      leaseId: lease.leaseId,
+      hostId: on.enrollment.hostId,
+      authorityGeneration: 1,
+      reason,
+      nowMs: on.scratch.clock.now(),
+      id: `release-${lease.leaseId}`,
+    }),
+  ).toMatchObject({ ok: true });
+}
+
+test("a round released before its agent started does not use up the idle rounds", async () => {
+  await using on = await pullOnHub();
+  const head = "b".repeat(40);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  for (const reason of ["stopped", "refused-before-launch"]) {
+    await releaseBeforeStart(on, reason);
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+    expect(on.due()).toEqual([ROUND]);
+  }
+});
+
+test("a round released before its agent started does not use up the round limit", async () => {
+  await using on = await pullOnHub();
+  for (const letter of ["b", "c", "d", "e", "f"]) {
+    const head = letter.repeat(40);
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+    await releaseBeforeStart(on, "stopped");
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+    expect(on.due()).toEqual([ROUND]);
+  }
+});
+
 test("a round whose host went away lapses and is offered again, its launch left open", async () => {
   await using on = await pullOnHub();
   const store = on.hub.hub;
