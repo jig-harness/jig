@@ -240,6 +240,12 @@ function githubSource(value: unknown) {
     repository,
     ({ repositoryId }) => repositoryId,
   );
+  if (
+    new Set(
+      repositories.map(({ owner, name }) => `${owner}/${name}`.toLowerCase()),
+    ).size !== repositories.length
+  )
+    return fail("Two GitHub repositories share a name");
   if (app !== undefined && repositories.length !== 1)
     return fail("GitHub delivery repair requires one repository");
   const named = githubOwners({ tokenFile, owners }, repositories);

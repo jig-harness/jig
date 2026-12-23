@@ -130,6 +130,7 @@ import {
 } from "./source-bindings.ts";
 import { giveBackOperations, giveBackReads } from "./source-give-back.ts";
 import { sourceOperations } from "./source.ts";
+import { repairTrackerAssignees } from "./tracker-assignees.ts";
 import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { viewerOperations } from "./viewers.ts";
 import { workOperations } from "./work.ts";
@@ -592,7 +593,12 @@ export async function recoverHubStorage(
   const held = heldSources(fence.recoveryEpoch, config.registrySources);
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
   // A recovered Hub claims by request key, so the unkeyed claim is left out.
-  const { claimWork: _unkeyed, ...work } = workOperations(read, mutate, now);
+  const { claimWork: _unkeyed, ...work } = workOperations(
+    read,
+    mutate,
+    now,
+    config.repositories,
+  );
   // Object.assign keeps its types up to three sources, so combine in groups.
   const directory = directoryOperations(read, mutate, now);
   const intake = Object.assign(
@@ -639,7 +645,7 @@ export async function recoverHubStorage(
   const decisions = Object.assign(
     work,
     Object.assign(
-      claimOperations(writer.mutate, now, held),
+      claimOperations(writer.mutate, now, held, config.repositories),
       offerOperations(writer.mutate, read, now, held),
       resultOperations(writer.mutate, now),
       Object.assign(
@@ -726,6 +732,7 @@ export async function recoverHubStorage(
       propagateGrant: (subject: string) =>
         propagateGrant(directory, subject, now),
       resumeGrants: () => resumeGrants(directory, now),
+      repairTrackerAssignees: () => repairTrackerAssignees(read, mutate),
     },
   );
   const effects = Object.assign(

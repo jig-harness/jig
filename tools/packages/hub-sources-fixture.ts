@@ -424,6 +424,7 @@ export async function openSources(
   if (bound) await bind(registry, instanceId);
   else seed(registry.repository, [{ "README.md": "Source bindings.\n" }]);
   const asked: string[] = [];
+  const refused: string[] = [];
   const state: SourceState = {
     down: false,
     issue: {},
@@ -447,6 +448,14 @@ export async function openSources(
     return answers[operation]?.(state, variables) ?? { data: null };
   }
 
+  /** Refuse a request for its credential. It need not be a query, so its body
+   * is not parsed. */
+  function refuse(body: string): Response {
+    const operation = /"query":"query (\w+)/.exec(body)?.[1];
+    if (operation !== undefined) refused.push(operation);
+    return Response.json({ message: "Bad credentials" }, { status: 401 });
+  }
+
   async function answer(request: Request): Promise<Response> {
     const { pathname, search } = new URL(request.url);
     const [, host = "", ...path] = pathname.split("/");
@@ -467,8 +476,7 @@ export async function openSources(
           ...(body === "" ? {} : { body }),
         },
       );
-    if (token !== `Bearer ${TOKENS[source]}`)
-      return Response.json({ message: "Bad credentials" }, { status: 401 });
+    if (token !== `Bearer ${TOKENS[source]}`) return refuse(body);
     if (request.method === "GET")
       return state.rest?.(path.join("/")) ?? Response.json({});
     const { query, variables } = JSON.parse(body);
@@ -507,6 +515,8 @@ export async function openSources(
     rewrite: () => bind(registry, instanceId, "Another history.\n"),
     /** The source queries so far, by operation name. */
     asked,
+    /** The source queries refused for their credential, by operation name. */
+    refused,
     state,
     /** What GitHub says of each pull request, beside the sample's fields. Only
      * the open ones are listed. */
