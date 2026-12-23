@@ -197,13 +197,14 @@ export async function openFrontSocket(
 export function changedRelay(
   relay: ReturnType<typeof loadRelay>,
   script: string,
+  transform: (app: string) => string = (app) => app,
 ): ReturnType<typeof loadRelay> {
   const file = (path: string) => Buffer.from(relay.get(path) ?? []).toString();
   const integrity = (text: string) =>
     `sha256-${createHash("sha256").update(text).digest("base64")}`;
   const oldApp = file("/relay.js");
   const oldPage = file("/relay.html");
-  const app = `${oldApp}\n${script}\n`;
+  const app = `${transform(oldApp)}\n${script}\n`;
   const digest = createHash("sha256").update(app).digest("hex").slice(0, 24);
   const build = `jig-relay-${digest}`;
   const page = oldPage
@@ -257,6 +258,7 @@ export async function openRelayStack(
   return {
     assets,
     feed,
+    hub,
     stopHub: () => hub[Symbol.asyncDispose](),
     close() {
       assets.close();

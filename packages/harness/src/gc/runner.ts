@@ -89,20 +89,21 @@ function refuseReportOnly(line: ReceiptLine, proof: Proof): boolean {
   line.reason = proof.reportOnly;
   return true;
 }
+/** Collect a resource whose proof, rechecked under the kind's lock, still holds; the final proof when it no longer does and the resource stays. */
 async function collectResource(
   kind: CollectionKind,
   resource: Resource,
   line: ReceiptLine,
   receipt: Receipt,
   persist: () => void,
-): Promise<void> {
-  await kind.exclusive(async () => {
+): Promise<Proof | null> {
+  return kind.exclusive(async () => {
     const final = await prove(kind, resource, receipt);
     line.reason = final.reason;
     line.outcome = outcome(final);
     const details = mergedDetails(resource.details, final.details);
     if (details !== undefined) line.details = details;
-    if (final.state !== "dead" || refuseReportOnly(line, final)) return;
+    if (final.state !== "dead" || refuseReportOnly(line, final)) return final;
     line.proof = final.reason;
     line.outcome = "unverified";
     line.reason = "collection started; completion not yet recorded";
@@ -112,6 +113,7 @@ async function collectResource(
     Object.assign(line, collected);
     const merged = mergedDetails(before, collected.details);
     if (merged !== undefined) line.details = merged;
+    return null;
   });
 }
 async function evaluate(
@@ -133,20 +135,56 @@ async function evaluate(
   if (details !== undefined) line.details = details;
   if (resource.bytes !== undefined) line.bytes = resource.bytes;
   receipt.resources.push(line);
-  if (
-    refuseReportOnly(line, proof) ||
-    !receipt.collect ||
-    proof.state !== "dead"
-  )
+  const reportOnly = refuseReportOnly(line, proof);
+  if (!receipt.collect) return;
+  if (reportOnly || proof.state !== "dead") {
+    await tidyResource(kind, resource, proof, line, receipt, persist);
     return;
+  }
+  let kept: Proof | null = null;
   try {
-    await collectResource(kind, resource, line, receipt, persist);
+    kept = await collectResource(kind, resource, line, receipt, persist);
   } catch (error) {
     line.outcome = "failed";
     line.reason = caught(error);
   }
+  // The proof under the lock kept the resource: it is maintained like any kept one.
+  if (kept !== null)
+    await tidyResource(kind, resource, kept, line, receipt, persist);
   if (line.outcome === "failed")
     failCollection(receipt, kind, "collection-failed", line.reason);
+}
+/** A kept resource's maintenance, recorded on its line; a failure fails the run. */
+async function tidyResource(
+  kind: CollectionKind,
+  resource: Resource,
+  proof: Proof,
+  line: ReceiptLine,
+  receipt: Receipt,
+  persist: () => void,
+): Promise<void> {
+  const tidy = kind.tidy?.bind(kind);
+  if (tidy === undefined) return;
+  const before = line.details;
+  try {
+    const tidied = await kind.exclusive(async () => {
+      // Recorded before anything is touched, as a collection's intent is.
+      line.details = mergedDetails(before, {
+        tidy: "started; completion not yet recorded",
+      });
+      persist();
+      return tidy(resource, proof);
+    });
+    line.details = before;
+    if (tidied === null) return;
+    const merged = mergedDetails(before, tidied.details);
+    if (merged !== undefined) line.details = merged;
+    if (tidied.failure !== undefined)
+      failCollection(receipt, kind, "tidy-failed", tidied.failure);
+  } catch (error) {
+    line.details = mergedDetails(before, { tidy: `failed: ${message(error)}` });
+    failCollection(receipt, kind, "tidy-failed", caught(error));
+  }
 }
 async function evaluateKind(
   kind: CollectionKind,
@@ -257,8 +295,11 @@ export async function runCollection(
     status: "run" as const,
   }));
   const journal = openReceipt(receipt, options.receiptRoot);
-  for (const kind of kinds) {
+  for (const [index, kind] of kinds.entries()) {
     await evaluateKind(kind, receipt, journal.update);
+    const space = kind.summary?.();
+    const record = receipt.kinds[index];
+    if (space !== undefined && record !== undefined) record.space = space;
     journal.update();
   }
   const verdict = options.verify?.(receipt);
@@ -267,6 +308,32 @@ export async function runCollection(
   receipt.finishedAt = currentIso();
   journal.update();
   return { receipt, path: journal.path };
+}
+/** The prune plan or result and the space of a kept worktree's line, for the human report. */
+function retainedLines(line: ReceiptLine): string[] {
+  if (!isMapping(line.details)) return [];
+  const out: string[] = [];
+  const { prune, pruned, space } = line.details;
+  if (isMapping(space))
+    out.push(
+      `  space: ${String(space.allocatedBytes)} bytes allocated, ${String(space.prunableBytes)} under rebuildable paths${space.partial === true ? " (partial)" : ""}`,
+    );
+  if (isMapping(pruned)) out.push(`  prune: ${String(pruned.reason)}`);
+  else if (isMapping(prune) && Array.isArray(prune.targets))
+    out.push(
+      `  prune: ${typeof prune.protected === "string" ? `kept — ${prune.protected}` : "would remove"} ${prune.targets
+        .filter(isMapping)
+        .map((target) => `${String(target.path)} (${String(target.rule)})`)
+        .join(", ")}`,
+    );
+  return out;
+}
+/** A kind's measured space, for the human report. */
+function spaceLine(space: unknown): string[] {
+  if (!isMapping(space)) return [];
+  return [
+    `  kept worktrees: ${String(space.worktrees)}, ${String(space.allocatedBytes)} bytes allocated (hard links counted once), ${String(space.sharedBytes)} shared by several links, ${String(space.reclaimableBytes)} pruning would free${typeof space.incomplete === "number" ? `; ${space.incomplete} not fully measured` : ""}`,
+  ];
 }
 function familyLines(line: ReceiptLine): string[] {
   if (!isMapping(line.details)) return [];
@@ -306,13 +373,14 @@ function claimNoteOf(line: ReceiptLine): string {
     : "";
 }
 export function formatReceipt(receipt: Receipt): string {
-  const declarations = receipt.kinds.map(
-    (kind) =>
-      `${kind.name} ${kind.repository ?? "machine"}: declaration ${kind.declaration}${kind.status === "failed" ? ` — failed: ${kind.reason ?? "no reason recorded"}` : ""}`,
-  );
+  const declarations = receipt.kinds.flatMap((kind) => [
+    `${kind.name} ${kind.repository ?? "machine"}: declaration ${kind.declaration}${kind.status === "failed" ? ` — failed: ${kind.reason ?? "no reason recorded"}` : ""}`,
+    ...spaceLine(kind.space),
+  ]);
   const lines = receipt.resources.flatMap((line) => [
     `${line.kind} ${line.repository ?? "machine"} ${line.resource}${runtimeOf(line)}: ${line.outcome} — ${line.reason}${claimNoteOf(line)}${line.bytes === undefined ? "" : ` (${line.bytes} bytes)`}`,
     ...familyLines(line),
+    ...retainedLines(line),
   ]);
   return [
     ...declarations,

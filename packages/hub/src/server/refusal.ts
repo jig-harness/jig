@@ -69,9 +69,27 @@ export type RefusalCode = keyof typeof REFUSALS;
 export const isRefusalCode = (code: string): code is RefusalCode =>
   Object.hasOwn(REFUSALS, code);
 
+/** The step a webhook delivery failed at, for the operator's log and Health. */
+export const WEBHOOK_CHECKS = [
+  "http",
+  "route",
+  "size",
+  "signature",
+  "body",
+  "shape",
+  "scope",
+  "busy",
+  "deadline",
+  "sender-left",
+  "other",
+] as const;
+export type WebhookCheck = (typeof WEBHOOK_CHECKS)[number];
+
 export interface RequestFailure extends Failure<RefusalCode> {
   readonly status: number;
   readonly retryMs?: number;
+  /** The webhook check that refused it, when the refusing step knows it. */
+  readonly check?: WebhookCheck;
 }
 
 export function requestFailure(
@@ -99,12 +117,45 @@ export class RequestRefusal extends Error {
     retryMs?: number,
     cause?: unknown,
     reason?: string,
+    check?: WebhookCheck,
   ) {
     const failure = {
       ...requestFailure(code, retryMs, cause),
       ...(reason === undefined ? {} : { reason }),
+      ...(check === undefined ? {} : { check }),
     };
     super(failure.reason, cause === undefined ? undefined : { cause });
     this.failure = failure;
+  }
+}
+
+/** A webhook refusal that names the check it failed. */
+export const failedCheck = (
+  check: WebhookCheck,
+  code: RefusalCode,
+  retryMs?: number,
+) => new RequestRefusal(code, retryMs, undefined, undefined, check);
+
+/** The check a webhook refusal failed when its step did not name one. */
+export function checkOf(failure: RequestFailure): WebhookCheck {
+  if (failure.check) return failure.check;
+  switch (failure.code) {
+    case "unauthorized":
+      return "signature";
+    case "not-found":
+    case "method-not-allowed":
+      return "route";
+    case "payload-too-large":
+      return "size";
+    case "deadline-passed":
+      return "deadline";
+    case "hub-busy":
+    case "rate-limited":
+    case "recovery-paused":
+    case "quarantine-active":
+    case "dependency-unavailable":
+      return "busy";
+    default:
+      return "other";
   }
 }

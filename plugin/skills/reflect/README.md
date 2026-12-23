@@ -531,20 +531,32 @@ the command above).
   hold a valid event is an error naming its comment. In the readable text,
   `@` and `#` are kept from mentioning people or linking issues.
 - **Only writers' records count.** A comment is read as a record only when
-  its author can write to the repository (GitHub's author association
-  `OWNER`, `MEMBER` or `COLLABORATOR`); anyone else's is ignored, and
-  `diagnose` reports it (`untrusted-record`, with the comment, its author and
-  the association) so a person sees it. GitHub works the association out
-  when the store is read, so the records of someone who loses access to the
-  repository stop counting: `diagnose` then shows them. An issue opened by
-  someone who cannot write is never the issue a change's events go to.
+  its author can write to the repository: the store verifies the author's
+  effective repository permission (an admin, maintainer or writer) before
+  trusting the comment, since GitHub's author association alone can name a
+  member or collaborator with read-only access. The signed-in account's own
+  comments are trusted without that lookup. A lookup is retried like any
+  read, and one that still fails (GitHub cannot answer, refuses the query,
+  or names no definite permission) fails the read, so no record is dropped
+  from a listing for want of an answer; an app's bot, whose permission
+  GitHub cannot vouch for, is withheld like anyone else's.
+  Anyone else's comment is ignored, and `diagnose` reports it
+  (`untrusted-record`, with the comment, its author and the association) so
+  a person sees it. Permissions are read afresh on every read of the store
+  and never kept between reads, so the records of someone who loses write
+  access stop counting at the next read, and `diagnose` then shows them. An
+  issue opened by someone who cannot write is never the issue a change's
+  events go to, decisions included, even when a writer filed a finding on
+  it.
 - **The title and description are a view.** They are recomputed from the
   events after every write, against the whole store's
   [computed state](#computed-state): the change's status (as the Notion
   store computes it), highest severity, classes, components, repository,
   issue, branch, pull request, skills, harness, model, Jig version, first and
   last reflected, and a line per finding. An edit to them is replaced at the
-  next write. The store never closes, reopens, relabels or edits anything
+  next write. Only an issue opened by someone who can write is described
+  this way; one opened by anyone else keeps its own title and description,
+  whatever records a writer left on it. The store never closes, reopens, relabels or edits anything
   else. An update that fails leaves the events stored and says so on
   standard error; the next append, of any event, or
   `bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill reflect github-store --repository <owner/name> repair`

@@ -63,7 +63,12 @@ function approval(reads: Reads) {
 describe("a refreshed pull request", () => {
   test("holds what the source said and leaves the queue", async () => {
     using reads = await openReads();
-    reads.answer("JigPull", () => pullAnswer());
+    reads.answer("JigPull", () =>
+      pullAnswer({
+        baseRef: { target: { oid: BASE } },
+        mergeable: "MERGEABLE",
+      }),
+    );
     deliver(reads.storage);
     expect(
       await reads.refresher.refreshPending(REPO_PARTITION, { limit: 10 }),

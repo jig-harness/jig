@@ -17,6 +17,7 @@ import {
   grant,
   host,
   offer,
+  ownerEnrollment,
   observation,
   propagate,
   sourcePosition,
@@ -299,6 +300,12 @@ test("acquires owner generation 2 only after the drain margin and former owner a
     ),
   ).toEqual(accepted);
 
+  ownerEnrollment(f.db, longGrant);
+  ownerEnrollment(f.db, {
+    ...longGrant,
+    subject: successor.hostId,
+    incarnation: successor.boot,
+  });
   const gen1 = {
     ...host,
     repository: "repository",

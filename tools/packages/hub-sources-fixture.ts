@@ -26,6 +26,8 @@ import {
 } from "./hub-intake-fixture.ts";
 import { issueData, linearIssue, pullData } from "./hub-read-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
+import { sendRequest } from "./hub-server-wire.ts";
+import { frame } from "./hub-viewer-requests.ts";
 import {
   attested,
   githubRegistry,
@@ -34,6 +36,17 @@ import {
 } from "./source-bindings/github-registry.ts";
 
 export const PRELOAD = join(import.meta.dirname, "hub-sources-preload.ts");
+
+export function webhookHealth(feed: string, token: string) {
+  return sendRequest(new URL(feed), {
+    path: "/feed/snapshot",
+    headers: [
+      ["Authorization", `Bearer ${token}`],
+      ["X-Jig-Webhook-Refusals", "1"],
+    ],
+    body: JSON.stringify(frame("viewer.snapshot", { views: ["health"] })),
+  });
+}
 
 const OWNER = { databaseId: Number(LOCATION.ownerId) };
 const REPO_ID = 1001;

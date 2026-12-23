@@ -142,7 +142,11 @@ test("a marked issue is offered once, and the offer and a wait outlive a restart
     tier3SinceMs: null,
     promotedMs: null,
   };
-  expect(record).toEqual({ offerId: offer?.offerId ?? "", wait });
+  expect(record).toEqual({
+    offerId: offer?.offerId ?? "",
+    pickupPosition: 0,
+    wait,
+  });
   expect(pickups.stored(14).record).toEqual({
     waiting: {
       status: "blocked",
@@ -237,15 +241,40 @@ test("nothing is offered during a quarantine, and the end of it counts", async (
   expect(pickups.stored(12).offer).toBeDefined();
 });
 
+test("a previously unknown closed dependency lets its issue receive an offer in this evaluation", async () => {
+  await using pickups = await openPickups();
+  pickups.set(9, { state: "CLOSED", labels: list([]) });
+  await pickups.change(12, { blockedBy: blockedBy(9) });
+  const before = pickups.reads.requests.length;
+  await pickups.evaluate();
+  expect(
+    pickups.reads.requests
+      .slice(before)
+      .map(({ variables }) => variables.number),
+  ).toContain(9);
+  expect(await pickups.offered()).toEqual([WORK_ID]);
+});
+
 test("a dependency holds its issue until it is closed, and again when it reopens", async () => {
   await using pickups = await openPickups();
-  const { reads } = pickups;
+  const { reads, options } = pickups;
   // Nothing ever named 9, which was closed long ago.
   pickups.set(9, { state: "CLOSED", labels: list([]) });
   await pickups.change(8, { labels: list([]) });
   await pickups.change(12, { blockedBy: blockedBy(8, 9) });
   const before = reads.requests.length;
-  await pickups.evaluate();
+  const evaluation = options();
+  const original = evaluation.storage;
+  let fullReads = 0;
+  const storage = {
+    ...original,
+    pickupWork(query: Parameters<typeof original.pickupWork>[0]) {
+      fullReads++;
+      return original.pickupWork(query);
+    },
+  };
+  await createPickups({ ...evaluation, storage }).evaluate(signal);
+  expect(fullReads).toBe(2);
   expect(
     reads.requests.slice(before).map(({ variables }) => variables.number),
   ).toEqual([9]);

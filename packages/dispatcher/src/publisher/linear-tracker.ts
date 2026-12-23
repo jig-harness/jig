@@ -17,6 +17,7 @@ import { type PublisherSettings, tokenUse } from "./settings.ts";
 import {
   githubMergeReader,
   githubTracker,
+  type ObservedWrite,
   type Tracker,
   type Written,
 } from "./tracker.ts";
@@ -109,12 +110,25 @@ function linearFollowupTracker(
     commented: (number: string, mark: string, _sinceMs: number) =>
       client.commented(teamId, number, mark),
 
-    filed: async () => undefined,
+    filed: (mark: string, sinceMs: number, signal?: AbortSignal) =>
+      client.filed(teamId, itemId, mark, sinceMs, signal),
+
+    incompleteFiling: (mark: string, _sinceMs: number, signal?: AbortSignal) =>
+      client.incompleteFiling(teamId, itemId, mark, signal),
 
     comment: (number: string, body: string, mark: string): Promise<Written> =>
       client.comment(teamId, number, body, mark),
 
-    file: async (): Promise<Written> => ({ refused: 400 }),
+    file: (
+      title: string,
+      body: string,
+      mark: string,
+      signal?: AbortSignal,
+    ): Promise<Written> =>
+      client.createFollowup(teamId, itemId, title, body, mark, signal),
+
+    relateFiling: (mark: string, signal?: AbortSignal): Promise<Written> =>
+      client.relateFollowup(teamId, itemId, mark, signal),
 
     canPark: (number: string, state: string) =>
       client.canPark(teamId, number, state),
@@ -219,7 +233,33 @@ export function followupTrackerFor(
   };
 }
 
-export type FollowupTracker = Omit<Tracker, "issue" | "close" | "comment"> & {
+export type FollowupTracker = Omit<
+  Tracker,
+  "issue" | "close" | "comment" | "filed" | "file"
+> & {
+  readonly filed: (
+    mark: string,
+    sinceMs: number,
+    signal?: AbortSignal,
+  ) => Promise<ObservedWrite | undefined>;
+  readonly incompleteFiling?: (
+    mark: string,
+    sinceMs: number,
+    signal?: AbortSignal,
+  ) => Promise<
+    { readonly title: string; readonly description: string } | undefined
+  >;
+  /** Relate the filing that `incompleteFiling` found. It never files one. */
+  readonly relateFiling?: (
+    mark: string,
+    signal?: AbortSignal,
+  ) => Promise<Written>;
+  readonly file: (
+    title: string,
+    body: string,
+    mark: string,
+    signal?: AbortSignal,
+  ) => Promise<Written>;
   readonly comment: (
     number: string,
     body: string,

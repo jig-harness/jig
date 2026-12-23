@@ -267,6 +267,28 @@ function managedComparison(
   };
 }
 
+function reviewPermissionFields(
+  read: Parameters<typeof reviewEvidenceAt>[0] | false | undefined,
+  readiness: Parameters<typeof reviewEvidenceAt>[0] | undefined,
+  nowMs: number,
+) {
+  let reviewExpiresAtMs: number | undefined;
+  for (const { expiresAtMs } of (read || undefined)?.reviewPermissionPoints ??
+    []) {
+    if (
+      expiresAtMs > nowMs &&
+      (reviewExpiresAtMs === undefined || expiresAtMs < reviewExpiresAtMs)
+    )
+      reviewExpiresAtMs = expiresAtMs;
+  }
+  return {
+    ...(reviewExpiresAtMs === undefined ? {} : { reviewExpiresAtMs }),
+    ...(readiness?.reviewPermissionSkipped
+      ? { reviewPermissionSkipped: true as const }
+      : {}),
+  };
+}
+
 /** Where the rounds of a pull request stand, or undefined when it is not one
  * that this Hub looks after. With `assumed`, as if it had been taken over. */
 export function roundState(
@@ -344,9 +366,7 @@ export function roundState(
   return {
     ref,
     rounds: rounds.length,
-    ...(readiness?.reviewPermissionSkipped
-      ? { reviewPermissionSkipped: true as const }
-      : {}),
+    ...reviewPermissionFields(read, readiness, nowMs),
     decision:
       refused && decision.kind === "round"
         ? ({ kind: "wait", reason: "comparison-refused" } as const)
@@ -361,6 +381,7 @@ export interface RoundView {
   readonly rounds: number;
   readonly decision: RoundDecision;
   readonly reviewPermissionSkipped?: true;
+  readonly reviewExpiresAtMs?: number;
   /** What the newest of them does, and its number among those of its kind. */
   readonly newest?: {
     readonly task: DriveRound["task"];

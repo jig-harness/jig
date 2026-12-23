@@ -27,6 +27,7 @@ import {
   isSourcePartition,
   quarantined,
 } from "./records.ts";
+import { readEnrollment } from "./enrollment-records.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
@@ -48,6 +49,7 @@ import {
   startedEvidenceMatches,
 } from "./source.ts";
 import { madeEffect } from "./publication.ts";
+import { sourceItemOf } from "./work-id.ts";
 
 export { blockingControls, controlInForce } from "./controls-in-force.ts";
 
@@ -434,11 +436,78 @@ function recordClaim(
 
 /** The feed records the target for both the first claim and claim replays. */
 export function offeredEventRow(tx: Queries, offerId: string) {
-  return first<{ delta: string; stream_seq: bigint }>(
+  return first<{ delta: string; stream_seq: bigint; binding: string }>(
     tx,
-    sql`SELECT delta,stream_seq FROM stream_delta
+    sql`SELECT delta,stream_seq,binding FROM stream_delta
     WHERE p='work' AND audience='dispatcher' AND json_extract(delta,'$.offerId')=${identifier(offerId)}`,
   );
+}
+
+/** Each locked resource must be part of the stored work. Tracker issues
+ * can be worked in their source repository or in one bound by a trusted read. */
+function targetsMatchWork(
+  tx: Queries,
+  workId: string,
+  { inputs, targets, followup }: ReturnType<typeof decodeOffer>,
+): boolean {
+  const ref = sourceItemOf(workId);
+  if (
+    !ref ||
+    !inputs.some(
+      ({ partition, target }) =>
+        partition === ref.partition && target === ref.item,
+    )
+  )
+    return false;
+  const pull = workId.startsWith("pull:");
+  const [, source, namespace] = workId.split(":");
+  const assignment = followup?.issue ?? (pull ? undefined : workId);
+  const assignmentKey = assignment
+    ? canonicalJson(assignment.split(":").slice(2))
+    : undefined;
+  const projectedRepo = pull
+    ? undefined
+    : first<{ repo: string | null }>(
+        tx,
+        sql`SELECT repo FROM source_item WHERE p=${ref.partition} AND item=${ref.item}`,
+      )?.repo;
+  return targets.every(({ kind, id }) => {
+    if (kind === "tracker-assignment") return id === assignmentKey;
+    if (followup) return false;
+    const [forge, repository] = parseStoredJson(id) as string[];
+    if (pull || !projectedRepo || projectedRepo === namespace)
+      return forge === source && repository === namespace;
+    return repository === projectedRepo;
+  });
+}
+
+/** The feed records the repository for the offer's work and exclusive
+ * resources together with the offer. Adapter-only offers have no feed entry. */
+export function offeredScopeRefusal(
+  tx: Queries,
+  input: WorkClaim & Pick<ClaimEvidence, "workId">,
+) {
+  const event = offeredEventRow(tx, input.offerId);
+  if (!event) return undefined;
+  if (event.binding !== input.hostId) return refuse("work-unavailable");
+  const { repo, workId } = parseStoredJson(event.delta) as {
+    repo?: string;
+    workId?: string;
+  };
+  const offer = getOffer(tx, input.offerId);
+  if (!offer || workId !== input.workId || offer.work_id !== workId)
+    return refuse("stale-evidence");
+  const enrollment = readEnrollment(tx, input.hostId);
+  if (
+    enrollment?.role !== "dispatcher" ||
+    enrollment.boot !== input.boot ||
+    enrollment.grantRevision !== input.grantRevision ||
+    repo === undefined ||
+    !enrollment.scope.repositories.includes(repo) ||
+    !targetsMatchWork(tx, workId, decodeOffer(offer.payload))
+  )
+    return refuse("outside-scope");
+  return undefined;
 }
 
 /** Whether an offer still says what its source does. One of a round is decided
@@ -474,6 +543,10 @@ function claim(
   if (!offer) return refuse("work-unavailable");
   if (quarantined(tx, input.nowMs) || !hostGrantMatches(tx, "work", input))
     return refuse("grant-unavailable");
+  if (!evidence) {
+    const scope = offeredScopeRefusal(tx, { ...input, workId: offer.work_id });
+    if (scope) return scope;
+  }
   const feedOffer = offeredEventRow(tx, input.offerId) !== undefined;
   if (!offerStands(tx, offer.work_id, body, input.nowMs, feedOffer))
     return refuse("stale-evidence");
@@ -811,6 +884,16 @@ export function workOperations<Result>(
         if (expiresAtMs <= nowMs) return refuse("lease-unavailable");
         if (quarantined(tx, nowMs) || !hostGrantMatches(tx, "work", input))
           return refuse("grant-unavailable");
+        const enrollment = readEnrollment(tx, hostId);
+        if (
+          enrollment?.role !== "dispatcher" ||
+          enrollment.boot !== boot ||
+          enrollment.grantRevision !== grantRevision ||
+          !enrollment.ownerEligible
+        )
+          return refuse("owner-ineligible");
+        if (!enrollment.scope.repositories.includes(repository))
+          return refuse("outside-scope");
         const prior = first<{
           generation: bigint;
           expires_ms: bigint;
@@ -831,7 +914,14 @@ export function workOperations<Result>(
             ownerDrainMs ||
             first(
               tx,
-              sql`SELECT 1 FROM attempt WHERE p='work' AND host_id=${prior.host_id} AND boot=${prior.boot} AND terminal IS NULL LIMIT 1`,
+              sql`SELECT 1 FROM attempt AS a
+                LEFT JOIN attempt_recovery AS r USING (p,work_id,attempt_no)
+                LEFT JOIN stream_delta AS s ON s.p=r.p AND s.audience='dispatcher'
+                  AND s.binding=a.host_id AND json_extract(s.delta,'$.offerId')=r.offer_id
+                WHERE a.p='work' AND a.host_id=${prior.host_id} AND a.boot=${prior.boot}
+                  AND a.terminal IS NULL
+                  AND COALESCE(json_extract(s.delta,'$.repo'),${repository})=${repository}
+                LIMIT 1`,
             ))
         )
           return refuse("lease-unavailable");

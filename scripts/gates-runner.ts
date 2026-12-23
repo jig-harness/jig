@@ -10,7 +10,7 @@ import { availableParallelism } from "node:os";
 import { timeoutSec } from "../lib/bounded-shell.ts";
 import { withRepoFilesCache } from "../lib/files.ts";
 import { couldNotCheck } from "../lib/findings.ts";
-import { readBounded, spawnRooted } from "../lib/tree-root.ts";
+import { readBounded, settleRooted, spawnRooted } from "../lib/tree-root.ts";
 import { withImportGraphCache } from "./import-graph.ts";
 
 export interface StageContext {
@@ -47,7 +47,7 @@ const ASYNC_HEAVY_CHECKS = new Set([
   "bun scripts/check-plugin.ts",
 ]);
 
-/** A concurrency override that is not a positive finite number. */
+/** A concurrency override that is not finite or is less than 1. */
 class ConcurrencyOverrideError extends RangeError {}
 
 /**
@@ -61,7 +61,7 @@ export function runnerConcurrency(
   const safeCores = Math.max(1, Math.floor(cores));
   if (override !== undefined && (!Number.isFinite(override) || override < 1))
     throw new ConcurrencyOverrideError(
-      `maxConcurrency must be a positive finite number, not ${override}`,
+      `maxConcurrency must be a finite number at least 1, not ${override}`,
     );
   const cap = override === undefined ? Math.min(4, safeCores) : override;
   return Math.max(1, Math.min(Math.floor(cap), safeCores));
@@ -156,26 +156,23 @@ async function spawnCommandStage(
     stderr: buffered ? "pipe" : "inherit",
     timeoutSec: timeoutSec(),
   });
+  // Start reading from spawn to avoid pipe backpressure, and start the drain
+  // grace only after bounded cleanup has had its chance to close the pipes.
+  const settled = settleRooted(tree);
   // `buffered` is what chose the pipes; the union of the two spawns' types
   // does not carry that into `child`.
   const piped = tree.child as Bun.Subprocess<"ignore", "pipe", "pipe">;
   const output = buffered
     ? Promise.all([
-        readBounded(piped.stdout, tree.ended),
-        readBounded(piped.stderr, tree.ended),
+        readBounded(piped.stdout, settled),
+        readBounded(piped.stderr, settled),
       ])
     : Promise.resolve([
         { text: "", complete: true },
         { text: "", complete: true },
       ] as const);
-  // The stage's end, not its output's: a descendant it left running can hold
-  // the pipes open, and ending the tree is what closes them. The deadline
-  // bounds the stage, which has ended; the read has its own bound.
-  const end = await tree.ended;
-  tree.end("SIGKILL");
-  const [stdout, stderr] = await output;
-  const rootGone = await tree.rootExited();
-  const cleanupError = tree.cleanupError();
+  const [{ end, rootGone, cleanupError, timedOut }, [stdout, stderr]] =
+    await Promise.all([settled, output]);
   tree.release();
   // Tree cleanup failure is reported separately from shim exit so a failed
   // whole-tree termination cannot pass even if the root shim exited.
@@ -183,7 +180,7 @@ async function spawnCommandStage(
     stage.name,
     rootGone,
     cleanupError,
-    tree.timedOut(),
+    timedOut,
     stdout.complete && stderr.complete,
     end.reported,
   );

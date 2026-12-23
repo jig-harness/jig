@@ -102,6 +102,7 @@ export async function viewerSessions(context: IdentityContext) {
     const access: ViewerAccess = {
       instanceId,
       audience: "browser",
+      ...(grant.workIdentities ? { workIdentities: grant.workIdentities } : {}),
       ...(grant.forgeLogin ? { forgeLogin: grant.forgeLogin } : {}),
       ...(grant.forgeLogins ? { forgeLogins: grant.forgeLogins } : {}),
       principalId,

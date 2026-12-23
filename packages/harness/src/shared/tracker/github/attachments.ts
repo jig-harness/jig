@@ -29,6 +29,7 @@ import { matches } from "../../../../../../plugin/shared/shapes.ts";
 import { ATTACHMENT_MARKER_SHAPE } from "../../../../../../plugin/shared/records/marker-shapes.ts";
 import { attempt } from "../../../../../../plugin/shared/outcome.ts";
 import type { Client } from "./client.ts";
+import { authorLoginOf, commentAuthorTrust } from "./comments.ts";
 import { PAGE, record, str } from "./read.ts";
 import { GitHubApiError, pageAll } from "./transport.ts";
 
@@ -44,7 +45,7 @@ query TrackerAttachmentComments($owner: String!, $name: String!, $number: Int!, 
     issue(number: $number) {
       comments(first: ${PAGE}, after: $after) {
         pageInfo { hasNextPage endCursor }
-        nodes { id url body createdAt authorAssociation viewerDidAuthor }
+        nodes { id url body createdAt authorAssociation viewerDidAuthor author { __typename login } }
       }
     }
   }
@@ -60,7 +61,7 @@ const DELETE_COMMENT = `mutation TrackerDeleteAttachment($id: ID!) {
   deleteIssueComment(input: { id: $id }) { clientMutationId }
 }`;
 
-const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+const ASSOCIATED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 /** What the marker line records. */
 interface Marker {
@@ -250,10 +251,7 @@ interface Held {
 function heldOf(node: Record<string, unknown>, where: string): Held | null {
   const body = str(node.body, `${where}.body`);
   const marker = markerOf(body);
-  const trusted =
-    TRUSTED.has(String(node.authorAssociation)) ||
-    node.viewerDidAuthor === true;
-  if (marker === null || !trusted) return null;
+  if (marker === null) return null;
   return {
     marker,
     body,
@@ -288,13 +286,22 @@ export function gitHubAttachments(client: Client): TrackerAttachments {
       `comments of ${key}`,
       signal,
     );
-    return nodes.flatMap((n, i) => {
-      const h = heldOf(
-        record(n, `comments of ${key}[${i}]`),
-        `comments of ${key}[${i}]`,
-      );
-      return h === null ? [] : [h];
-    });
+    const trust = commentAuthorTrust(client, ref, signal);
+    const candidates = await Promise.all(
+      nodes.map(async (n, i) => {
+        const where = `comments of ${key}[${i}]`;
+        const node = record(n, where);
+        if (node.viewerDidAuthor === true) return heldOf(node, where);
+        const association = node.authorAssociation;
+        if (typeof association !== "string" || !ASSOCIATED.has(association))
+          return null;
+        const h = heldOf(node, where);
+        const login = authorLoginOf(node.author);
+        if (h === null || login === null) return null;
+        return (await trust(login, association)) === true ? h : null;
+      }),
+    );
+    return candidates.filter((h) => h !== null);
   }
   const missing = (message: string) =>
     new GitHubApiError(message, { code: "not-found" });
@@ -330,10 +337,7 @@ export function gitHubAttachments(client: Client): TrackerAttachments {
         ).node,
         "addComment.commentEdge.node",
       );
-      const h = heldOf(
-        { ...node, body, viewerDidAuthor: true },
-        "addComment.commentEdge.node",
-      );
+      const h = heldOf({ ...node, body }, "addComment.commentEdge.node");
       if (h === null)
         throw new GitHubApiError(`the comment on ${key} holds no attachment`);
       return h.attachment;

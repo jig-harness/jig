@@ -17,7 +17,7 @@
  */
 import { $ } from "bun";
 import { cli } from "./cli.ts";
-import { readWithin, spawnRooted } from "./tree-root.ts";
+import { readWithin, settleRooted, spawnRooted } from "./tree-root.ts";
 
 /** A setting or argument the caller supplied that cannot be used. */
 class InputError extends Error {}
@@ -61,6 +61,8 @@ export interface ShellResult {
   timedOut: boolean;
   /** The shell could not parse the command, so it never started. */
   cannotParse: boolean;
+  /** Why whole-tree cleanup failed, when it did. */
+  cleanupError?: string | undefined;
 }
 
 const POSIX = process.platform !== "win32";
@@ -120,33 +122,31 @@ export async function runShell(
     timeoutSec: seconds,
   });
   const { child } = root;
+  // End the tree as soon as the command finishes and wait for bounded cleanup
+  // before starting the pipes' drain grace, while keeping reads active from
+  // spawn to avoid pipe backpressure.
+  const settled = settleRooted(root);
   const output = Promise.all([
     drain(
       child.stdout,
-      root.ended,
+      settled,
       echo ? (c) => process.stdout.write(c) : undefined,
     ),
     drain(
       child.stderr,
-      root.ended,
+      settled,
       echo ? (c) => process.stderr.write(c) : undefined,
     ),
   ]);
-  // The command's end, not its output's: a descendant it left running can
-  // hold the pipes open, and ending the tree is what closes them. The
-  // deadline bounds the command, which has ended; the read has its own bound.
-  const end = await root.ended;
-  root.end("SIGKILL");
-  const [stdout, stderr] = await output;
+  const [{ end, rootGone, cleanupError, timedOut }, [stdout, stderr]] =
+    await Promise.all([settled, output]);
+  root.release();
   // A root that outlived its end stays owned until it exits, so this process's
   // signals still reach it; its result is not read as the command's. Tree
   // cleanup failure is tracked separately from shim exit so a failed Windows
   // `taskkill` fails closed even when the fallback terminates the shim.
-  const rootGone = await root.rootExited();
-  const cleanupError = root.cleanupError();
-  root.release();
   const killed =
-    root.timedOut() || !end.reported || !rootGone || cleanupError !== undefined;
+    timedOut || !end.reported || !rootGone || cleanupError !== undefined;
   const stderrText =
     cleanupError !== undefined
       ? `${stderr.text}${stderr.text && !stderr.text.endsWith("\n") ? "\n" : ""}process tree cleanup failed: ${cleanupError}\n`
@@ -158,9 +158,10 @@ export async function runShell(
     stdoutTruncated: stdout.truncated,
     stderrTruncated: stderr.truncated,
     incomplete: !stdout.complete || !stderr.complete,
-    timedOut: root.timedOut(),
+    timedOut,
     cannotParse:
       end.code === CANNOT_PARSE && stderr.text.includes(CANNOT_PARSE_MARK),
+    cleanupError,
   };
 }
 

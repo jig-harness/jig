@@ -30,6 +30,45 @@ export type Place = {
   linear?: true;
 };
 
+/** Dispatch uses the current feed row or a fresh scoped read for an item
+ * that the active roster leaves outside. */
+export async function dispatchEvidence(
+  viewer: LiveViewer,
+  workId: string,
+  signal: AbortSignal,
+) {
+  const view = viewer.state.view;
+  const row = view?.rows.get(workId);
+  if (row || !view?.activeWork) return row;
+  const fresh = await viewer.show(workId, signal);
+  return (
+    viewer.state.view?.rows.get(workId) ??
+    (viewer.state.view?.activeWork ? fresh.row : undefined)
+  );
+}
+
+export function dispatchPlaceFor(
+  now: ViewerRowUpdate | undefined,
+  pinned: ViewerRowUpdate,
+  state: LiveState,
+  refuse: (reason: string) => never,
+): Place {
+  if (
+    !now?.issueRef ||
+    !pinned.issueRef ||
+    now.repoId !== pinned.repoId ||
+    !sameIssue(now.issueRef, pinned.issueRef) ||
+    now.evidenceRevision !== pinned.evidenceRevision
+  )
+    return refuse("The issue changed. Review it before dispatching.");
+  const fault = dispatchFault(now, state);
+  if (fault) refuse(fault);
+  return (
+    dispatchPlace(now, state.authority?.githubPickupLabel) ??
+    refuse("Dispatch from the browser supports GitHub and bound Linear issues.")
+  );
+}
+
 export function isPlace(value: unknown): value is Place {
   if (typeof value !== "object" || value === null) return false;
   const read = value as Record<string, unknown>;
@@ -95,7 +134,7 @@ export function issuePlace(ref: IssueDependencyRef): Place | undefined {
 
 /** Labels move without a new evidence revision, so what is sent must come from
  * the row the Hub has just shown. */
-export function dispatchPlace(
+function dispatchPlace(
   row: ViewerRowUpdate,
   label?: string,
 ): Place | undefined {
@@ -122,10 +161,7 @@ export function dispatchPlace(
   };
 }
 
-export function sameIssue(
-  a: IssueDependencyRef,
-  b: IssueDependencyRef,
-): boolean {
+function sameIssue(a: IssueDependencyRef, b: IssueDependencyRef): boolean {
   return (
     a.trackerInstanceId === b.trackerInstanceId &&
     a.namespace === b.namespace &&

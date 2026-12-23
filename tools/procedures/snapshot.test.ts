@@ -873,4 +873,96 @@ describe("evidence", () => {
       JSON.stringify(new Array(5).fill("not-found")),
     );
   });
+
+  it("stops a stalled reader when cancelled and closes its temporary history", async () => {
+    const controller = new AbortController();
+    const stalled: EvidenceReader = {
+      name: "stalled",
+      version: "1",
+      read: () => new Promise<ReaderResult>(() => undefined),
+    };
+    setTimeout(() => controller.abort(), 50);
+    const began = performance.now();
+    const got = await buildSnapshot(
+      raw(shared, { required: ["stalled"] }),
+      { gitDir: shared.repo.gitDir, repository: "example/app" },
+      [stalled],
+      policy,
+      controller.signal,
+    );
+    expect(performance.now() - began).toBeLessThan(2_000);
+    expect(got).toMatchObject({ ok: false, failure: { code: "unreadable" } });
+    const left = readdirSync(tmpdir()).filter((name) =>
+      name.startsWith("jig-history-"),
+    );
+    expect(left).toEqual([]);
+  }, 5_000);
+
+  it("enforces a total collection deadline on stalled readers and repeated Git reads, closing history", async () => {
+    let readerSignal: AbortSignal | undefined;
+    const stalled: EvidenceReader = {
+      name: "stalled",
+      version: "1",
+      read: (_history, _input, signal) => {
+        readerSignal = signal;
+        return new Promise<ReaderResult>(() => undefined);
+      },
+    };
+    const began = performance.now();
+    const timedOut = await buildSnapshot(
+      raw(shared, { required: ["stalled"] }),
+      { gitDir: shared.repo.gitDir, repository: "example/app" },
+      [stalled],
+      policy,
+      undefined,
+      80,
+    );
+    expect(performance.now() - began).toBeLessThan(2_000);
+    expect(timedOut).toMatchObject({
+      ok: false,
+      failure: { code: "unreadable", reason: expect.stringContaining("80 ms") },
+    });
+    expect(readerSignal?.aborted).toBe(true);
+    expect(
+      readdirSync(tmpdir()).filter((name) => name.startsWith("jig-history-")),
+    ).toEqual([]);
+
+    let reads = 0;
+    let sawGitFailure = false;
+    const looping: EvidenceReader = {
+      name: "looping",
+      version: "1",
+      async read(history) {
+        for (let i = 0; i < 500; i++) {
+          reads++;
+          const res = await history.readFile("head", "kept.txt", 100);
+          if (!res.ok) {
+            sawGitFailure = true;
+            break;
+          }
+        }
+        return { coverage: "complete", facts: { reads } };
+      },
+    };
+    const loopResult = await buildSnapshot(
+      raw(shared, { required: ["looping"] }),
+      { gitDir: shared.repo.gitDir, repository: "example/app" },
+      [looping],
+      policy,
+      undefined,
+      100,
+    );
+    expect(loopResult).toMatchObject({
+      ok: false,
+      failure: {
+        code: "unreadable",
+        reason: expect.stringContaining("100 ms"),
+      },
+    });
+    expect(reads).toBeLessThan(500);
+    expect(sawGitFailure || reads > 0).toBe(true);
+    expect(
+      readdirSync(tmpdir()).filter((name) => name.startsWith("jig-history-")),
+    ).toEqual([]);
+  }, 10_000);
 });

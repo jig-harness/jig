@@ -735,7 +735,7 @@ areas:
   tools-packages:
     title: "Workspace package boundary and build checks"
     category: tooling
-    paths: ["tools/packages/**"]
+    paths: ["tools/packages/**", "tools/hub-install/**"]
     workspace: []
     impliedBy: [shared-lib, toolchain]
     deployTier: none

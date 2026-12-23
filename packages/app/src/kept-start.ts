@@ -7,13 +7,16 @@ import type {
   ViewerHelloReply,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
+import type { KeptWork, KeptWorkPage } from "./kept-work.ts";
 import { hostInScope } from "./query.ts";
 import type { KeptView, ViewStore } from "./view-store.ts";
 import type { CommittedView, SnapshotAssembly } from "./viewer-state.ts";
-import { hasHealth } from "./viewer-rules.ts";
+import { hasHealth, type LiveState } from "./viewer-rules.ts";
 import { deviceNow } from "./wall-time.ts";
 
 type Authority = ViewerHelloReply["payload"];
+
+export type WorkAnswer = Omit<KeptWorkPage, "readAtMs">;
 
 /** What the viewer keeps on the device and gives back at a start. */
 export type ViewKeep = Pick<ViewStore, "load" | "keep" | "flush" | "clear">;
@@ -78,6 +81,7 @@ export class KeptStart {
   #loading: Promise<KeptView | undefined> | undefined;
   /** The kept list shown until the Hub confirms or replaces it. */
   #kept: KeptView | undefined;
+  #work: KeptWork | undefined;
   /** The copies of its rows that are shown. */
   #shown: ReadonlyMap<string, ViewerRowUpdate> | undefined;
   /** The person signed out here: nothing more is kept on the device. */
@@ -93,6 +97,48 @@ export class KeptStart {
   /** Whether the rows shown are the kept ones, not yet confirmed. */
   get kept(): boolean {
     return this.#kept !== undefined;
+  }
+
+  get work(): KeptWork | undefined {
+    return this.#work;
+  }
+
+  keepWork(
+    { group, scope, page }: WorkAnswer,
+    { authority, confirmedAtMs, current, now, view }: LiveState,
+    grantExpiresAtMs: number,
+  ): void {
+    if (
+      this.#leaving ||
+      !current ||
+      !authority ||
+      confirmedAtMs === undefined ||
+      !view ||
+      authority.grantRevision !== page.grantRevision ||
+      authority.scopeDigest !== page.scopeDigest
+    )
+      return;
+    const at = deviceNow();
+    const identified = !!authority.workIdentities?.length;
+    const effectiveScope = identified ? scope : "everyone";
+    const pages =
+      this.#work?.pages.filter(
+        (entry) => entry.group !== group || entry.scope !== effectiveScope,
+      ) ?? [];
+    this.#work = {
+      identified,
+      pages: [
+        ...pages,
+        { group, scope: effectiveScope, page, readAtMs: Math.floor(at) },
+      ],
+    };
+    this.keep(
+      view,
+      authority,
+      grantExpiresAtMs,
+      confirmedAtMs,
+      now - at + confirmedAtMs,
+    );
   }
 
   /** The Hub's time as the kept list last knew it, for a start before hello. */
@@ -121,6 +167,7 @@ export class KeptStart {
       [...kept.view.rows].map(([id, row]) => [id, unconfirmed(row)]),
     );
     this.#kept = kept;
+    this.#work = kept.work;
     this.#shown = shown;
     const atMs = kept.scope.grantExpiresAtMs;
     this.#expireAt(atMs, performance.now() + atMs - this.now(), expired);
@@ -194,6 +241,7 @@ export class KeptStart {
         grantExpiresAtMs,
       },
       view: { ...view, health: shownHealth(view.health, authority) },
+      work: this.#work,
       confirmedAtMs,
       serverTimeMs,
     });
@@ -219,6 +267,7 @@ export class KeptStart {
 
   #forgotten(): void {
     this.replaced();
+    this.#work = undefined;
     this.#forgets += 1;
     this.#loading = Promise.resolve(undefined);
   }

@@ -4,11 +4,13 @@ import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import type { OfferedTarget } from "../../packages/hub/src/work/leases.ts";
+import { claim, openOffers, REPO, SCOPE } from "./hub-offers-fixture.ts";
 import { reserveLaunch } from "./hub-enrollment-effects.ts";
 import {
   enrollmentScratch,
   openHost,
   openHub,
+  request,
   type Scratch,
   signedBy,
 } from "./hub-enrollment-fixture.ts";
@@ -402,4 +404,67 @@ test("leases and their ends survive a restart of the Hub", async () => {
   const released = await w.release(leaseId);
   await hub.restart(port);
   expect((await w.release(leaseId)).payload).toEqual(released.payload);
+});
+
+test("owner acquisition checks enrollment eligibility and repository scope", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  const contributor = openHost(scratch, hub, "contributor");
+  const owner = openHost(scratch, hub, "owner");
+  await contributor.join(undefined, { ownerEligible: false });
+  await owner.join();
+  const lease = (host: typeof owner, repository: string) => {
+    const { hostId, incarnation: boot, grantRevision } = host.state.current();
+    return hub.hub.acquireOwnerLease({
+      hostId,
+      boot,
+      grantRevision,
+      repository,
+      leaseId: crypto.randomUUID(),
+      nowMs: scratch.clock.now(),
+      expiresAtMs: scratch.clock.now() + MINUTE,
+    });
+  };
+  expect(await lease(contributor, "sample/widgets")).toEqual({
+    ok: false,
+    code: "owner-ineligible",
+  });
+  expect(await lease(owner, "sample/other")).toEqual({
+    ok: false,
+    code: "outside-scope",
+  });
+  expect(await lease(owner, "sample/widgets")).toMatchObject({ ok: true });
+});
+
+test("the owner drain does not wait on a known attempt in another repository", async () => {
+  await using offers = await openOffers();
+  const { hub, host, scratch } = offers;
+  const otherRepo = "sample/other";
+  await host.join({
+    ...request,
+    scope: { ...SCOPE, repositories: [REPO, otherRepo] },
+  });
+  const { hostId, incarnation: boot, grantRevision } = host.state.current();
+  const acquire = (repository: string, durationMs: number) =>
+    hub.hub.acquireOwnerLease({
+      hostId,
+      boot,
+      grantRevision,
+      repository,
+      leaseId: crypto.randomUUID(),
+      nowMs: scratch.clock.now(),
+      expiresAtMs: scratch.clock.now() + durationMs,
+    });
+  for (const repo of [REPO, otherRepo])
+    expect(await acquire(repo, 500)).toMatchObject({ ok: true });
+  await offers.dispatch();
+  expect(
+    await claim(offers, await offers.feed.poll(null), "open", 2 * MINUTE),
+  ).toMatchObject({ ok: true });
+  scratch.advance(MINUTE + 500);
+  expect(await acquire(otherRepo, MINUTE)).toMatchObject({ ok: true });
+  expect(await acquire(REPO, MINUTE)).toEqual({
+    ok: false,
+    code: "lease-unavailable",
+  });
 });

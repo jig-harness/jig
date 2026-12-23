@@ -1,7 +1,7 @@
 // Scope: running one child process as the transient root of its own process
 // tree, with the repository's deadline and cleanup, and reading its output.
 import { timeoutSec } from "../../lib/bounded-shell.ts";
-import { readBounded, spawnRooted } from "../../lib/tree-root.ts";
+import { readBounded, settleRooted, spawnRooted } from "../../lib/tree-root.ts";
 
 /** A child process's output, its end, and how it ended. */
 export interface ChildRun {
@@ -33,27 +33,28 @@ export async function runRooted(
     stderr: "pipe",
     timeoutSec: seconds,
   });
-  // The tree's root holds the pipes until the tree is ended, so it is ended as
-  // the command reports and the streams are then read to their end.
-  let timedOut = false;
-  const finished = tree.ended.then((end) => {
-    timedOut = tree.timedOut();
-    tree.end("SIGKILL");
-    return end;
-  });
-  const [stdout, stderr, ended] = await Promise.all([
-    readBounded(tree.child.stdout, finished),
-    readBounded(tree.child.stderr, finished),
-    finished,
-  ]);
+  // The tree's root holds the pipes until bounded cleanup ends it, so keep
+  // reading from spawn and start the drain grace only after cleanup settles.
+  const settled = settleRooted(tree);
+  const [stdout, stderr, { end, rootGone, cleanupError, timedOut }] =
+    await Promise.all([
+      readBounded(tree.child.stdout, settled),
+      readBounded(tree.child.stderr, settled),
+      settled,
+    ]);
   tree.release();
   return {
     stdout: stdout.text,
     stderr: stderr.text,
     output: `${stdout.text}${stderr.text}`,
-    code: ended.code,
-    // Output cut short can hide a file or a task, so it is no result.
-    reported: ended.reported && stdout.complete && stderr.complete,
+    code: end.code,
+    // Output cut short or failed tree cleanup can hide a file or a task, so it is no result.
+    reported:
+      end.reported &&
+      rootGone &&
+      cleanupError === undefined &&
+      stdout.complete &&
+      stderr.complete,
     timedOut,
     timeoutMs: seconds * 1000,
   };
