@@ -49,28 +49,37 @@ const scheduleFlush: ScheduleFlush = (flush) => {
   return () => clearImmediate(immediate);
 };
 
+function wholeTurn(turn: Turn): Turn {
+  const { nested } = turn;
+  return nested
+    ? {
+        ...turn,
+        milliseconds: turn.milliseconds + nested.milliseconds,
+        rows: turn.rows + nested.rows,
+        bytes: turn.bytes + nested.bytes,
+      }
+    : turn;
+}
+
+const stallOf = (name: string, { milliseconds, rows, bytes }: Turn) => ({
+  name,
+  milliseconds: Math.ceil(milliseconds),
+  rows,
+  bytes,
+});
+
 /** Report a combined turn when each named part is below the limit. */
-function overLimit(pass: Pass, limit: number, covered: ReadonlySet<Turn>) {
-  const { turn, name } = pass;
-  if (!turn) return undefined;
+function overLimit(
+  name: string,
+  turn: Turn,
+  whole: Turn,
+  limit: number,
+  covered: ReadonlySet<Turn>,
+) {
   if (turn.milliseconds > limit) return { name, turn };
-  const part = turn.nested;
-  if (
-    !part ||
-    turn.outermost ||
-    covered.has(turn) ||
-    turn.milliseconds + part.milliseconds <= limit
-  )
+  if (turn.outermost || covered.has(turn) || whole.milliseconds <= limit)
     return undefined;
-  return {
-    name: "loop.combined",
-    turn: {
-      ...turn,
-      milliseconds: turn.milliseconds + part.milliseconds,
-      rows: turn.rows + part.rows,
-      bytes: turn.bytes + part.bytes,
-    },
-  };
+  return { name: "loop.combined", turn: whole };
 }
 
 function addNested(caller: Turn, work: NestedWork) {
@@ -116,8 +125,7 @@ function monitor(
     }
   }
 
-  function publish(name: string, { milliseconds, rows, bytes, endedAt }: Turn) {
-    const stall = { name, milliseconds: Math.ceil(milliseconds), rows, bytes };
+  function remember(stall: LoopStall, endedAt: number) {
     expire();
     // A longer, newer sample outlives every smaller sample ahead of it.
     while (
@@ -126,26 +134,35 @@ function monitor(
     )
       candidates.pop();
     candidates.push({ stall, endedAt });
-    emit(stall);
   }
 
   function finish() {
     cancelFlush = undefined;
-    const slow: { name: string; turn: Turn }[] = [];
+    const finished: { name: string; turn: Turn }[] = [];
     const covered = new Set<Turn>();
-    for (const { turn } of pending)
-      if (turn?.outermost && turn.milliseconds > limitMs)
-        covered.add(turn.outermost);
     for (const pass of pending) {
-      const sample = overLimit(pass, limitMs, covered);
+      const { name, turn } = pass;
       pass.turn = undefined;
-      if (sample) slow.push(sample);
+      if (!turn) continue;
+      finished.push({ name, turn });
+      if (turn.outermost && turn.milliseconds > limitMs)
+        covered.add(turn.outermost);
     }
     pending.clear();
-    for (const { name, turn } of slow.sort(
+    for (const { name, turn } of finished.sort(
       (a, b) => a.turn.endedAt - b.turn.endedAt,
-    ))
-      publish(name, turn);
+    )) {
+      const whole = wholeTurn(turn);
+      // Health measures how long the loop was blocked. The journal attributes
+      // the work to individual passes so adding its samples counts it once.
+      if (whole.milliseconds > limitMs)
+        remember(
+          stallOf(turn.nested ? "loop.combined" : name, whole),
+          whole.endedAt,
+        );
+      const sample = overLimit(name, turn, whole, limitMs, covered);
+      if (sample) emit(stallOf(sample.name, sample.turn));
+    }
   }
 
   function time<T>(turn: Turn, work: () => T): T {

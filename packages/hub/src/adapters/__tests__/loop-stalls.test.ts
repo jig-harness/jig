@@ -134,6 +134,40 @@ test("reports a contiguous pause when its parts fall below the limit", () => {
   expect(stalls.worst()).toEqual(emitted[0] ?? null);
 });
 
+test.each([60, 130])(
+  "keeps the full pause in Health when a 480 ms checkpoint interrupts %i ms of caller work",
+  (callerMs) => {
+    const { monitor, emitted, spend, endTurn } = fixture(100);
+    using stalls = monitor;
+    observeLoopPass("request.authenticate", () => {
+      countLoopRead(6);
+      spend(40);
+      observeLoopPass("storage.wal-checkpoint", () => spend(480));
+      spend(callerMs - 40);
+    });
+    endTurn();
+    expect(emitted).toEqual([
+      { name: "storage.wal-checkpoint", milliseconds: 480, rows: 0, bytes: 0 },
+      ...(callerMs > 100
+        ? [
+            {
+              name: "request.authenticate",
+              milliseconds: callerMs,
+              rows: 6,
+              bytes: 0,
+            },
+          ]
+        : []),
+    ]);
+    expect(stalls.worst()).toEqual({
+      name: "loop.combined",
+      milliseconds: 480 + callerMs,
+      rows: 6,
+      bytes: 0,
+    });
+  },
+);
+
 test("includes every nested part in the combined report", () => {
   const { monitor, emitted, spend, endTurn } = fixture(100);
   using _stalls = monitor;
