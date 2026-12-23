@@ -8,6 +8,7 @@
  * wrong shape, and a field kept only under an older name.
  */
 import { isMapping as isRecord } from "../../../../../../plugin/shared/config-layers.ts";
+import { reviewSizeBounds } from "../../../../../../plugin/shared/pickup/review-size.ts";
 import { load } from "../../../../../../plugin/shared/yaml.ts";
 import { isSince } from "./repo.ts";
 import { CONFIG_SCHEMA } from "./shipped.ts";
@@ -770,6 +771,8 @@ function mapValueProblem(
 
 function mapProblem(value: unknown, field?: Field): string | null {
   if (!isRecord(value)) return "must be a mapping";
+  if (field?.path === "dispatch.review_size" && !reviewSizeBounds(value))
+    return "must give positive integers for max_lines and max_files";
   if (field?.path === "review.lenses.triggers") {
     const lens = lensTriggersProblem(value);
     if (lens) return lens;

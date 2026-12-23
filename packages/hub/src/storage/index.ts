@@ -27,6 +27,7 @@ export {
   type LeftOpen,
 } from "./source-give-back.ts";
 export {
+  type ConfiguredRepository,
   type Decision,
   HubStorageError,
   type HubStorageErrorCode,
@@ -77,7 +78,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...pullReadinessOperations(db),
     ...inventoryOperations(db, mutate),
     ...hostOperations(mutate),
-    ...workOperations(db, mutate),
+    ...workOperations(db, mutate, undefined, config.repositories),
     breakerRecord,
     decideBreaker,
     grantOutbound,
