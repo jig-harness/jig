@@ -302,7 +302,7 @@ import {
 import { takeInheritedHead } from "./lib/status/inherited-head.ts";
 import { runChurnBrake } from "./lib/status/churn-brake.ts";
 import {
-  countReadyRound,
+  bumpReadyRound,
   persistRoundPaths,
 } from "./lib/status/record-round.ts";
 import { readDriveStateSnapshot, runDriveState } from "./lib/state/client.ts";
@@ -1658,19 +1658,45 @@ async function main(
         // state dir is a real fault; say so and stop.
         let braked: Awaited<ReturnType<typeof runChurnBrake>> = null;
         if (!noCount && backlogVerification === null) {
-          const counted = await countReadyRound(ctx, report);
-          if ("exit" in counted) {
-            await emit(counted.exit);
-            return counted.exit;
+          const bump = await bumpReadyRound(ctx, report.apiHead);
+          if (bump.code === SESSION_LEASE_HELD_EXIT) {
+            const code = outOfBand(
+              report,
+              "SESSION_LEASE_HELD",
+              "another live session in this working tree holds the drive lease for this PR",
+            );
+            if (bump.stderr) writeCliStderr(bump.stderr);
+            await emit(code);
+            return code;
+          }
+          if (bump.code === DRIVE_HELD_ELSEWHERE_EXIT) {
+            const code = outOfBand(
+              report,
+              "DRIVE_HELD_BY_OTHER_WORKTREE",
+              "another live working tree is driving this PR — refusing to be the second resolver",
+            );
+            if (bump.stderr) writeCliStderr(bump.stderr);
+            await emit(code);
+            return code;
+          }
+          if (bump.round === undefined) {
+            report.state = "INDETERMINATE";
+            report.reason =
+              bump.code === 0
+                ? `bump-round for ${report.apiHead} printed no counted round`
+                : `could not record the round for ${report.apiHead} — the durable round budget would not survive a restart`;
+            if (bump.code !== 0 && bump.stderr) writeCliStderr(bump.stderr);
+            await emit(1);
+            return 1;
           }
           const recorded = await persistRoundPaths(
             ctx,
             report,
-            counted.round,
+            bump.round,
             sweepReconciled,
           );
           braked = await runChurnBrake(
-            { ...ctx, countedRound: counted.round },
+            { ...ctx, countedRound: bump.round },
             report,
             recorded,
             sweepReconciled,

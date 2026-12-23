@@ -4,11 +4,6 @@
  */
 import { writeCliStderr } from "../../../../../../../plugin/shared/drive/cli.ts";
 import { runDriveState } from "../state/client.ts";
-import {
-  DRIVE_HELD_ELSEWHERE_EXIT,
-  SESSION_LEASE_HELD_EXIT,
-} from "../state/lease-model.ts";
-import { outOfBand } from "./terminal-states.ts";
 import { normalizeRoundPaths } from "../state/round-paths.ts";
 import { churnRoundsSetting } from "./churn-brake.ts";
 import type { StatusReport } from "./evaluate.ts";
@@ -24,47 +19,31 @@ function parseCountedRound(stdout: string): number | undefined {
   return Number.isSafeInteger(n) && n >= 1 ? n : undefined;
 }
 
+interface ReadyRoundBump {
+  code: number;
+  stderr: string;
+  round: number | undefined;
+}
+
 /**
- * Count the reviewed head, preserving the lease-specific exits the drive
- * uses to distinguish a competing resolver from a failed state write.
+ * Run `bump-round` for the reviewed head and parse its counted round.
+ * Lease-specific out-of-band emissions stay in `drive-status.ts` so every
+ * production pairing remains in the entrypoint corpus.
  */
-export async function countReadyRound(
+export async function bumpReadyRound(
   ctx: RoundStateContext,
-  report: StatusReport,
-): Promise<{ round: number } | { exit: number }> {
-  const bump = await runDriveState(
-    ["bump-round", ctx.pr, "--head", report.apiHead],
-    {
-      stderr: "pipe",
-      timeoutSec: ctx.helperTimeoutSec,
-      scriptPath: ctx.driveStateScript,
-    },
-  );
-  if (bump.code !== 0 && bump.stderr) writeCliStderr(bump.stderr);
-  if (bump.code === SESSION_LEASE_HELD_EXIT)
-    return {
-      exit: outOfBand(
-        report,
-        "SESSION_LEASE_HELD",
-        "another live session in this working tree holds the drive lease for this PR",
-      ),
-    };
-  if (bump.code === DRIVE_HELD_ELSEWHERE_EXIT)
-    return {
-      exit: outOfBand(
-        report,
-        "DRIVE_HELD_BY_OTHER_WORKTREE",
-        "another live working tree is driving this PR — refusing to be the second resolver",
-      ),
-    };
-  const round = bump.code === 0 ? parseCountedRound(bump.stdout) : undefined;
-  if (round !== undefined) return { round };
-  report.state = "INDETERMINATE";
-  report.reason =
-    bump.code === 0
-      ? `bump-round for ${report.apiHead} printed no counted round`
-      : `could not record the round for ${report.apiHead} — the durable round budget would not survive a restart`;
-  return { exit: 1 };
+  head: string,
+): Promise<ReadyRoundBump> {
+  const bump = await runDriveState(["bump-round", ctx.pr, "--head", head], {
+    stderr: "pipe",
+    timeoutSec: ctx.helperTimeoutSec,
+    scriptPath: ctx.driveStateScript,
+  });
+  return {
+    code: bump.code,
+    stderr: bump.stderr,
+    round: bump.code === 0 ? parseCountedRound(bump.stdout) : undefined,
+  };
 }
 
 interface RoundStateContext {
