@@ -42,6 +42,7 @@ import {
   eligibilityInput,
   type IssueNames,
   issueNames,
+  isReturnedLinearDispatch,
   keptPickup,
   linearIssueNames,
   type PickupCandidate,
@@ -321,11 +322,12 @@ export function createPickups(options: PickupOptions) {
 
   /** Offer one eligible issue to a host. */
   function offerIssue(
-    { issue, names }: PickupCandidate,
+    candidate: PickupCandidate,
     base: ManagedBase,
     wait: EligibilityResult["nextWaits"][string] | undefined,
     pickupPosition: number | undefined,
   ) {
+    const { issue, names } = candidate;
     const { repository, number, ...own } = names.resolve(issue.item.item);
     const repo = repoName(repository);
     return offerToHost(
@@ -346,6 +348,9 @@ export function createPickups(options: PickupOptions) {
             ...base,
           }),
           lifetimeMs,
+          ...(isReturnedLinearDispatch(candidate)
+            ? { checkTrackerQueue: true }
+            : {}),
           evaluated: {
             generation: issue.evaluation,
             ...(pickupPosition === undefined ? {} : { pickupPosition }),

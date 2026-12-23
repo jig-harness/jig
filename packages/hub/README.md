@@ -610,7 +610,8 @@ A host that releases its lease on shutdown returns the try immediately if the
 attempt has no proposal and no unsettled write. Once the issue has used this
 retry, a later lapse or shutdown waits for `jig hub work retry`. If a
 `dispatch` started the attempt, the returned try is offered again by itself,
-even while an unallocated hold applies.
+even while an unallocated hold applies. A returned Linear issue has to be
+unassigned and in the queue or backlog before the Hub offers it again.
 After an explicit release, an unsettled launch still holds its targets until
 the host settles it.
 After a lapse, the agent launch stays for its host to settle when it returns, and
