@@ -353,11 +353,12 @@ function headlessConfig(
       ),
       ...HEADLESS_PERMISSION_DENIALS,
     ],
-    // These inline rules are the last policy layer loaded, so they cannot
+    // Policies evaluate earliest-first, so these denials lead the inline
+    // layer and outrank an inline allow. That layer loads last, so they cannot
     // outrank an earlier global or repository allow; the account's pin file
     // carries the same denials in the layer that does. They stay here for a
     // launch that writes no pin file, such as a manually armed drive.
-    policies: [...policies, ...HEADLESS_TOOL_DENIALS],
+    policies: [...HEADLESS_TOOL_DENIALS, ...policies],
     websearch: false,
   };
 }
