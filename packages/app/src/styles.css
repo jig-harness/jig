@@ -214,7 +214,8 @@ small { font-size: 11.5px; font-weight: 500; }
 .search-button kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; color: inherit; }
 
 .app-main { padding-block: 28px calc(60px + env(safe-area-inset-bottom, 0px)); }
-.page-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 26px; }
+.page-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 26px; }
+.page-heading h1 { overflow-wrap: normal; }
 .view-hint { margin-block-start: 5px; }
 .quick-links { display: flex; flex-wrap: wrap; align-items: stretch; gap: 12px; }
 .quick-link {
@@ -226,6 +227,7 @@ small { font-size: 11.5px; font-weight: 500; }
   border-radius: 11px;
   background: color-mix(in srgb, var(--accent) 9%, var(--panel));
   font-weight: 625;
+  overflow-wrap: normal;
 }
 .quick-link.decide { background: color-mix(in srgb, var(--warning) 7%, var(--panel)); color: var(--warning); }
 .quick-link b { flex: none; font-size: 1.3125rem; line-height: 1.2; white-space: nowrap; }
@@ -902,7 +904,7 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
   .merge-lines { grid-area: lines; font-size: 12px; }
   .merge-map { margin-inline: -14px; }
   [data-section="merge"] .detail-body > h2 { font-size: 22px; }
-  .quick-link { padding: 11px 8px; }
+  .quick-link { flex-wrap: wrap; padding: 11px 8px; }
   .quick-link .icon:last-child { display: none; }
   .button { padding-inline: 8px; }
   .pagination .button { min-width: 56px; }
@@ -944,12 +946,13 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
     z-index: 10;
     min-height: calc(4.5rem + env(safe-area-inset-bottom, 0px));
     gap: 0;
+    overflow-x: auto;
     padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
     border-block-start: 1px solid var(--line);
     background: var(--bar);
   }
-  .relay-nav a { flex: 1; min-inline-size: 0; flex-direction: column; justify-content: end; gap: 4px; padding-block: 1.35rem 0.35rem; font-size: 0.75rem; }
-  .relay-nav .tab-label { max-inline-size: 100%; text-align: center; }
+  .relay-nav a { flex: 1 0 auto; min-inline-size: max-content; flex-direction: column; justify-content: end; gap: 4px; padding-block: 1.35rem 0.35rem; font-size: 0.75rem; }
+  .relay-nav .tab-label { max-inline-size: 100%; overflow-wrap: normal; white-space: nowrap; text-align: center; }
   .relay-nav a[aria-current] { background: linear-gradient(to bottom, var(--accent-panel), transparent); }
   :root[data-theme="light"] .relay-nav a[aria-current] { background: none; }
   .relay-nav a[aria-current]::after { inset: 0 0 auto; }

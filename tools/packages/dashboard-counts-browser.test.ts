@@ -139,6 +139,56 @@ test("dashboard counts stay on one line and inside their controls", async () => 
                 )
                   errors.push(`${label}: number overlaps icon`);
               }
+              for (const element of document.querySelectorAll<HTMLElement>(
+                ".page-heading h1, .relay-nav .tab-label, .quick-link",
+              )) {
+                const control = element.closest("a") ?? element;
+                const box = control.getBoundingClientRect();
+                const scrolls = element.closest(".relay-nav") !== null;
+                const text = element.textContent?.trim() ?? "";
+                const check = (node: unknown) => {
+                  const child = node as {
+                    nodeType: number;
+                    textContent: string | null;
+                    parentElement: HTMLElement | null;
+                    childNodes: Iterable<unknown>;
+                  };
+                  if (child.nodeType === 3) {
+                    if (child.parentElement?.classList.contains("sr-only"))
+                      return;
+                    const source = child.textContent ?? "";
+                    for (const match of source.matchAll(/\S+/g)) {
+                      const start = match.index ?? 0;
+                      const range = document.createRange();
+                      range.setStart(child as never, start);
+                      range.setEnd(child as never, start + match[0].length);
+                      const lines = new Set(
+                        Array.from(range.getClientRects(), ({ top }) =>
+                          Math.round(top),
+                        ),
+                      );
+                      if (lines.size > 1)
+                        errors.push(
+                          `${text}: "${match[0]}" breaks inside the word`,
+                        );
+                      for (const rect of range.getClientRects())
+                        if (
+                          rect.left < box.left - 1 ||
+                          rect.right > box.right + 1 ||
+                          (!scrolls &&
+                            (rect.left < 0 || rect.right > innerWidth))
+                        )
+                          errors.push(
+                            `${text}: "${match[0]}" exceeds its control`,
+                          );
+                    }
+                    return;
+                  }
+                  if (child.nodeType === 1)
+                    for (const nested of child.childNodes) check(nested);
+                };
+                check(element);
+              }
               return errors;
             },
             { theme, scale, count, partial },
