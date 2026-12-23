@@ -94,7 +94,11 @@ describe("only a closing link moves an item the merge names", () => {
         archivedAt: key === "ABC-123" ? "2026-01-15T00:00:00Z" : null,
       }),
     );
-    expect(archived).toEqual({ archived: ["ABC-123"], failures: [] });
+    expect(archived).toEqual({
+      archived: ["ABC-123"],
+      closedAtMerge: [],
+      failures: [],
+    });
     const refs = itemStatus.referencedItems(
       merged,
       archived.archived,
@@ -131,6 +135,78 @@ describe("only a closing link moves an item the merge names", () => {
       "ABC-123 is archived",
     );
     expect(settled.ok && settled.value.rows[0]?.items).toContain("ABC-123");
+  });
+
+  test("reads every key the branch carries, wherever it stands", () => {
+    const read = facts.itemOf(
+      linear(),
+      "Closes ABC-123",
+      "feature/ABC-123-fix-abc-9",
+    );
+    expect(kinds(read)).toEqual([
+      ["ABC-123", "closes"],
+      ["ABC-9", "contributes"],
+    ]);
+  });
+
+  const MERGED_AT = "2026-12-09T10:00:00Z";
+  const AFTER = "2026-12-09T10:00:03Z";
+  const closures: Array<[string, string, string | null, string]> = [
+    ["the branch names, completed at the merge", "", AFTER, "ambiguous"],
+    [
+      "the branch and the description name, completed at the merge",
+      "References ABC-123",
+      AFTER,
+      "ambiguous",
+    ],
+    ["completed before the merge", "", "2026-12-08T10:00:00Z", "contributes"],
+    ["still open", "", null, "contributes"],
+  ];
+  test.each(closures)(
+    "a contribution %s: body %j, completed %p, reads as %s",
+    async (_name, body, completedAt, kind) => {
+      const merged = {
+        ...mergeFacts(facts.itemOf(linear(), body, BRANCH)),
+        mergedAt: MERGED_AT,
+      };
+      const read = await itemStatus.archivedReferences(merged, async () => ({
+        archivedAt: null,
+        completedAt,
+      }));
+      const [referenced] = itemStatus.referencedItems(
+        merged,
+        read.archived,
+        read.failures,
+        read.closedAtMerge,
+      );
+      expect(referenced?.kind).toBe(kind as "ambiguous");
+      expect(referenced?.comment === null).toBe(kind === "ambiguous");
+      const settled = settle({
+        schema: 1,
+        pr: merged.pr,
+        startedAt: MERGED_AT,
+        facts: merged,
+        arms: { apply: [], skipped: [] },
+        verdicts: {},
+        marker: 1,
+        closedAtMergeReferences: read.closedAtMerge,
+      });
+      expect(settled.ok && settled.value.ending).toBe(
+        kind === "ambiguous" ? "failed" : "done",
+      );
+    },
+  );
+
+  test("an item only the description names is not the branch's to close", async () => {
+    const merged = {
+      ...mergeFacts(facts.itemOf(linear(), "References ABC-5", "topic")),
+      mergedAt: MERGED_AT,
+    };
+    const read = await itemStatus.archivedReferences(merged, async () => ({
+      archivedAt: null,
+      completedAt: AFTER,
+    }));
+    expect(read.closedAtMerge).toEqual([]);
   });
 
   test("checks every merged contribution and preserves each unread status", async () => {
