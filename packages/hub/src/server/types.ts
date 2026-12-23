@@ -211,6 +211,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly hubQuestions?: boolean;
   readonly tokenRenewals?: boolean;
   readonly mergeWaitReason?: boolean;
+  readonly askMergeAgain?: boolean;
   /** Asks for the names that a press brings back, so that it acts on what was
    * shown. */
   readonly shownOccurrence?: boolean;

@@ -160,7 +160,8 @@ export function feedChangeOf(
    * that failed or came back decides whether the present round is known. */
   function event(row: StoredCells) {
     if (row.family === ATTEMPT_CONTACT) attempt(String(row.entity));
-    if (row.family === "pull-takeover") touch(row.p, row.entity);
+    if (row.family === "pull-takeover" || row.family === "mergeability-attempt")
+      touch(row.p, row.entity);
     const isPull = String(row.entity).startsWith('["pull",');
     if (row.family === "coverage-gap" && isPull) add(rounds, row.p, row.entity);
   }

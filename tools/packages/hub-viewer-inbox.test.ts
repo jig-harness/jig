@@ -647,14 +647,6 @@ test("inbox items are ordered by priority: escalated write, waiting publication,
     title: "Exhausted issue",
   });
 
-  // 1. Merge-ready PR #7
-  await keepPull(
-    hub,
-    nowMs - MINUTE,
-    { coverage: "complete", events: [] },
-    readyPullFacts({ title: "Mergeable PR" }),
-  );
-
   // 2. Exhausted issue (attempt failed, remaining = 0)
   const exhClaim = await claimItem(
     hub,
@@ -697,6 +689,15 @@ test("inbox items are ordered by priority: escalated write, waiting publication,
     "feat/person-followup",
     "merged",
     { mergeSha: MERGE_SHA, earlierLine: { followupUnproven: true } },
+  );
+
+  // Merge-ready PR #7 after the observed merge changes main.
+  scratch.advance(1);
+  await keepPull(
+    hub,
+    scratch.clock.now(),
+    { coverage: "complete", events: [] },
+    readyPullFacts({ title: "Mergeable PR", baseSha: MERGE_SHA }),
   );
 
   // 4. Publication waiting for approval
