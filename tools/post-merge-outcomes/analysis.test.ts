@@ -116,6 +116,26 @@ describe("outcomes apart", () => {
     expect(rate(analysis, "candidate-type", "small").over).toBe(1);
   });
 
+  it("keeps a stated repair distinct when its target predates the cohort", () => {
+    const line = new Line();
+    const earlier = added(line, "pr#1", 61, ["earlier"], { path: "other.ts" });
+    earlier.replayOnly = true;
+    const baseLines = ["a1", "a2", "a3", "a4"];
+    added(line, "pr#2", 60, baseLines);
+    added(line, "pr#3", 59, ["new1"], {
+      commitType: "fix",
+      removed: baseLines,
+      repairs: earlier.mergeCommit,
+    });
+    const analysis = analyze(line.history(), DEFAULT_PROTOCOL);
+    expect(analysis.unmatched.repairs).toEqual([]);
+    expect(rate(analysis, "candidate-type", "small")).toMatchObject({
+      den: 2,
+      over: 0,
+    });
+    expect(rate(analysis, "any-revision", "small").over).toBe(1);
+  });
+
   it("applies consistent exclusions across mechanical, planned, revert and repair statements", () => {
     const line = new Line();
     const base = added(line, "pr#1", 60, ["a1", "a2", "a3", "a4"]);
@@ -329,6 +349,7 @@ describe("windows, bounds and coverage", () => {
       subject: "fix: skewed clock successor",
       removed: ["a1", "a2", "a3", "a4"],
     });
+    skewedFix.replayOnly = true;
     // Preserve causal branch order: pr#2 comes AFTER pr#1 despite earlier timestamp.
     const history = {
       repository: "example/app",
@@ -337,7 +358,10 @@ describe("windows, bounds and coverage", () => {
       changes: [base, skewedFix],
     };
     const analysis = analyze(history, DEFAULT_PROTOCOL);
-    expect(rate(analysis, "candidate-type", "small").over).toBe(1);
+    expect(rate(analysis, "candidate-type", "small")).toMatchObject({
+      den: 1,
+      over: 1,
+    });
     const flagged = analysis.readings[0]?.pairs.filter(
       (p) => p.group === "flagged",
     );

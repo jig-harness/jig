@@ -264,33 +264,34 @@ function resolveStatements(prepared: readonly PreparedChange[]): Unmatched {
   };
   const assign = (
     raw: string | undefined,
-    changeId: string,
+    change: Change,
     bucket: UnmatchedStatement[],
   ): number | undefined => {
     if (raw === undefined) return undefined;
     const hit = resolveTarget(raw);
     if (hit.order !== undefined) return hit.order;
-    bucket.push({
-      change: changeId,
-      target: raw,
-      reason: hit.reason ?? "not-found",
-    });
+    if (!change.replayOnly)
+      bucket.push({
+        change: change.id,
+        target: raw,
+        reason: hit.reason ?? "not-found",
+      });
     return undefined;
   };
   for (const entry of prepared) {
     entry.reverts = assign(
       entry.change.reverts,
-      entry.change.id,
+      entry.change,
       unmatched.reverts,
     );
     entry.repairs = assign(
       entry.change.repairs,
-      entry.change.id,
+      entry.change,
       unmatched.repairs,
     );
     entry.plannedFollowUp = assign(
       entry.change.plannedFollowUp,
-      entry.change.id,
+      entry.change,
       unmatched.plannedFollowUps,
     );
   }
@@ -303,8 +304,6 @@ function prepare(
 ): {
   prepared: PreparedChange[];
   traced: TracedChange[];
-  cohort: PreparedChange[];
-  unmatched: Unmatched;
 } {
   const isExcluded = pathMatcher(
     [...protocol.leftOutPaths, ...(history.declaredLeftOutPaths ?? [])],
@@ -345,9 +344,7 @@ function prepare(
       repairType,
     };
   });
-  const cohort = prepared.filter((entry) => !entry.change.replayOnly);
-  const unmatched = resolveStatements(cohort);
-  return { prepared, traced, cohort, unmatched };
+  return { prepared, traced };
 }
 
 /**
@@ -542,7 +539,8 @@ function scoreLineTouches(
   const pairs: Pair[] = [];
   for (const touch of ctx.touchesByBase.get(a.order) ?? []) {
     const b = ctx.prepared[touch.laterOrder];
-    if (!b || b.change.replayOnly || !inWindow(a, b, ctx.windowDays)) continue;
+    if (!b || b.change.mergedAt > ctx.cut || !inWindow(a, b, ctx.windowDays))
+      continue;
     touchedOrders.add(b.order);
     revision = true;
     revisionTouched += touch.matched;
@@ -815,11 +813,16 @@ function eligibleCandidates(
 }
 
 export function analyze(history: History, protocol: Protocol): Analysis {
-  const { prepared, traced, cohort, unmatched } = prepare(history, protocol);
+  const { prepared, traced } = prepare(history, protocol);
+  const observed = prepared.filter(
+    (entry) => entry.change.mergedAt <= history.cut,
+  );
+  const cohort = observed.filter((entry) => !entry.change.replayOnly);
+  const unmatched = resolveStatements(observed);
   const touchesByBase = indexTouchesByBase(traced);
-  const missingLines = prepared.filter((entry) => !entry.linesKnown);
-  const { revertsTo, repairsTo, plannedTo } = indexStatements(cohort);
-  const candidateEligible = eligibleCandidates(cohort);
+  const missingLines = observed.filter((entry) => !entry.linesKnown);
+  const { revertsTo, repairsTo, plannedTo } = indexStatements(observed);
+  const candidateEligible = eligibleCandidates(observed);
   const candidateEligibleOrders = new Set(
     candidateEligible.map((entry) => entry.order),
   );
