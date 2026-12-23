@@ -145,7 +145,7 @@ function build(
       process.execPath,
       "--no-env-file",
       "--no-install",
-      join(import.meta.dir, "programs.ts"),
+      join(snapshot, "tools/hub-install/programs.ts"),
       out,
       key,
     ],

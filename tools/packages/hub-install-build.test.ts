@@ -105,6 +105,23 @@ function useInstalledPrograms(dir: string, scratch: string) {
   expect(existsSync(log)).toBe(true);
 }
 
+function commitIn(checkout: string, message: string) {
+  git(checkout, [
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "commit",
+    "--allow-empty",
+    "-qm",
+    message,
+  ]);
+}
+
 test.skipIf(process.platform !== "linux")(
   "build, sign and install the same checkout twice, recovering interrupted stages",
   async () => {
@@ -113,7 +130,6 @@ test.skipIf(process.platform !== "linux")(
     );
     try {
       const uid = lstatSync(scratch).uid;
-      const commit = git(source, ["rev-parse", "HEAD"]).trim();
       const checkout = join(scratch, "checkout");
       git(scratch, ["clone", "--shared", "--quiet", source, checkout]);
       const deps = Bun.spawnSync([
@@ -124,6 +140,15 @@ test.skipIf(process.platform !== "linux")(
         checkout,
       ]);
       expectSpawnExit(deps, 0, "copy the installed build dependencies");
+      // The committed builder, not the one beside the running installer, builds.
+      const builder = join(checkout, "tools/hub-install/programs.ts");
+      writeFileSync(
+        builder,
+        `import { mkdirSync as markDir, writeFileSync as mark } from "node:fs";\nmarkDir(process.argv[2] ?? "", { recursive: true });\nmark(\`\${process.argv[2]}/builder-mark\`, "committed builder\\n");\n${readFileSync(builder, "utf8")}`,
+      );
+      git(checkout, ["add", "tools/hub-install/programs.ts"]);
+      commitIn(checkout, "Mark the committed builder");
+      const commit = git(checkout, ["rev-parse", "HEAD"]).trim();
 
       const keys = join(scratch, "state");
       mkdirSync(keys, { mode: 0o700 });
@@ -149,6 +174,9 @@ test.skipIf(process.platform !== "linux")(
       expect(existsSync(join(installed, "release.key"))).toBe(false);
       expect(lstatSync(join(installed, "hub/main.js")).uid).toBe(uid);
       expect(lstatSync(join(installed, "hub/main.js")).mode & 0o022).toBe(0);
+      expect(readFileSync(join(installed, "builder-mark"), "utf8")).toBe(
+        "committed builder\n",
+      );
       useInstalledPrograms(installed, scratch);
 
       const signer = readFileSync(keyFile);
@@ -179,20 +207,7 @@ test.skipIf(process.platform !== "linux")(
 
       const original = artifactDigest(installed);
       expect(await run(first)).toBe(installed);
-      git(checkout, [
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "commit",
-        "--allow-empty",
-        "-qm",
-        "Another revision",
-      ]);
+      commitIn(checkout, "Another revision");
       await expect(run(first)).rejects.toThrow(
         "A different commit is already installed",
       );
