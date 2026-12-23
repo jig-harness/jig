@@ -60,6 +60,10 @@ describe("resolveMarkerSha", () => {
     // A branch spelled like the abbreviation points at another commit.
     sh(dir, "branch", abbrev, second);
     expect(await resolveMarkerSha(abbrev, dir)).toBe(first);
+    sh(dir, "tag", "-a", abbrev, second, "-m", "annotation");
+    const annotated = sh(dir, "rev-parse", `refs/tags/${abbrev}`);
+    expect(await resolveMarkerSha(abbrev, dir)).toBe(first);
+    expect(await resolveMarkerSha(annotated.slice(0, 12), dir)).toBe("");
     sh(dir, "tag", "deadbeef0", second);
     sh(dir, "branch", "deadbeef1", second);
     expect(await resolveMarkerSha("deadbeef0", dir)).toBe("");

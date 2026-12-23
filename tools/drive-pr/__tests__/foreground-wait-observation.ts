@@ -15,8 +15,12 @@ export async function awaitObserved(
   timeoutMs = 20_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  while (!(await observed()) && Date.now() < deadline) await sleepMs(20);
-  expect(await observed(), description).toBe(true);
+  let seen = await observed();
+  while (!seen && Date.now() < deadline) {
+    await sleepMs(20);
+    seen = await observed();
+  }
+  expect(seen, description).toBe(true);
 }
 
 export async function capturedCommand(marker: string, pids: number[]) {
@@ -60,6 +64,17 @@ export async function capturedRunner(
   for (const pid of pids)
     expect(targets?.some((target) => target.pid === pid)).toBe(true);
   return targets ?? [];
+}
+
+export function windowsOutageCommand(marker: string): string {
+  return `
+    const fs = require("node:fs");
+    const pidFile = ${JSON.stringify(marker)};
+    fs.writeFileSync(pidFile + ".tmp", String(process.pid));
+    fs.renameSync(pidFile + ".tmp", pidFile);
+    setInterval(() => {}, 1000);
+    setTimeout(() => process.exit(0), 30000);
+  `;
 }
 
 /** A Windows table that binds the runner, then fails until a snapshot is supplied. */

@@ -41,6 +41,7 @@ import {
   capturedCommand,
   capturedRunner,
   installWindowsOutageFixture,
+  windowsOutageCommand,
 } from "./foreground-wait-observation.ts";
 
 const SCRIPT = resolve(
@@ -820,6 +821,7 @@ describe("foreground-wait.ts", () => {
     "recovered",
     "permanent outage",
     "unknown live identity",
+    "missing live child",
   ] as const)
     test(
       `an unavailable Windows process table (${mode}) ends the owned child without certifying the tree`,
@@ -831,14 +833,6 @@ describe("foreground-wait.ts", () => {
         mkdirSync(dir, { recursive: true });
         mkdirSync(registry);
         beginProcessRegistration(registry, "fixture", join(dir, "result.json"));
-        const command = `
-          const fs = require("node:fs");
-          const pidFile = ${JSON.stringify(marker)};
-          fs.writeFileSync(pidFile + ".tmp", String(process.pid));
-          fs.renameSync(pidFile + ".tmp", pidFile);
-          setInterval(() => {}, 1000);
-          setTimeout(() => process.exit(0), 30000);
-        `;
         const args = [
           process.execPath,
           SCRIPT,
@@ -846,7 +840,7 @@ describe("foreground-wait.ts", () => {
           dir,
           "fixture",
           "--",
-          ...bunCommand(command),
+          ...bunCommand(windowsOutageCommand(marker)),
         ];
         // Modeling the platform only in this subprocess exercises the native
         // Windows cancellation branch without changing the test worker's state.
@@ -907,15 +901,18 @@ describe("foreground-wait.ts", () => {
                 },
               ]),
             );
+          if (mode === "missing live child")
+            writeFileSync(snapshotFile, JSON.stringify([runnerRow]));
           // Start the cancellation deadline only after the fixture's PID and
           // initial process table are ready.
           writeFileSync(deadlineGate, "");
 
-          await awaitObserved(
-            "owned child exited",
-            async () => !(await alive(pid)),
-            10_000,
-          );
+          if (mode !== "missing live child")
+            await awaitObserved(
+              "owned child exited",
+              async () => !(await alive(pid)),
+              10_000,
+            );
           if (mode === "recovered") {
             expect(runnerExited).toBe(false);
             expect(existsSync(join(dir, "result.json"))).toBe(false);
@@ -935,6 +932,11 @@ describe("foreground-wait.ts", () => {
             JSON.parse(readFileSync(join(dir, "result.json"), "utf8")),
           ).toMatchObject({ exitCode: 124, treeWitnessed: false });
           expect(processRegistryRoots(registry)).toBeNull();
+          if (mode === "missing live child")
+            await awaitObserved(
+              "owned child exited",
+              async () => !(await alive(pid)),
+            );
           if (mode === "permanent outage") {
             // Loss of the public copy cannot erase the registered authority.
             rmSync(join(dir, "result.json"));
