@@ -13,7 +13,11 @@ import {
 } from "./server/relay.ts";
 import { createChallengeQuota, createLanes } from "./server/lanes.ts";
 import { type Failure, failed, type Outcome } from "./server/outcome.ts";
-import { requestFailure, RequestRefusal } from "./server/refusal.ts";
+import {
+  requestFailure,
+  RequestRefusal,
+  type WebhookCheck,
+} from "./server/refusal.ts";
 import {
   frameRefusal,
   guardHostFrame,
@@ -125,6 +129,7 @@ async function refusedProtocol(
   context: DispatchContext,
   listener: HubListener,
   request?: IncomingMessage,
+  check: WebhookCheck = "http",
 ): Promise<ReplyFrame> {
   const correlation: ReplyCorrelation = {};
   if (request?.method) correlation.method = request.method;
@@ -151,7 +156,7 @@ async function refusedProtocol(
       context,
       listener,
       correlation,
-      { ...requestFailure("invalid-request"), check: "http" },
+      { ...requestFailure("invalid-request"), check },
       sign,
     ),
   );
@@ -281,7 +286,12 @@ function listenerServer(
       socket.destroy();
       return;
     }
-    void refusedProtocol(context, listener).then(
+    // The stream ended inside a request: the sender left before it was whole.
+    const check =
+      (error as NodeJS.ErrnoException).code === "HPE_INVALID_EOF_STATE"
+        ? "sender-left"
+        : "http";
+    void refusedProtocol(context, listener, undefined, check).then(
       (frame) => writeRawFrame(socket, unframed(listener, relay, frame)),
       () => socket.destroy(),
     );

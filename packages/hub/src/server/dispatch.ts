@@ -27,6 +27,7 @@ import {
 } from "./lanes.ts";
 import type { Outcome } from "./outcome.ts";
 import { checkQuarantine, type QuarantineContext } from "./quarantine.ts";
+import { webhookEventOf } from "./webhook-events.ts";
 import {
   type RequestFailure,
   requestFailure,
@@ -179,15 +180,6 @@ function webhookBody(rawBody: Uint8Array) {
   }
 }
 
-/** The event kind a webhook source names in its unsigned header, only as a
- * short identifier, so a log line never carries what a caller wrote. */
-function webhookEventOf(headers: Headers): string | undefined {
-  const event = headers.get("x-github-event") ?? headers.get("linear-event");
-  return event !== null && /^[A-Za-z][A-Za-z0-9_.]{0,63}$/.test(event)
-    ? event
-    : undefined;
-}
-
 function webhookSourceOf(path: string): WebhookSource | "unknown" {
   if (path === "/webhooks/github") return "github";
   if (path === "/webhooks/linear") return "linear";
@@ -201,12 +193,11 @@ function deliveryHint(
   if (listener !== "webhooks") return {};
   const hint =
     headers.get("x-github-delivery") ?? headers.get("linear-delivery");
-  const webhookEvent = webhookEventOf(headers);
   return {
     ...(hint !== null && /^[A-Za-z0-9._-]{1,128}$/.test(hint)
       ? { deliveryHint: hint }
       : {}),
-    ...(webhookEvent === undefined ? {} : { webhookEvent }),
+    webhookEvent: webhookEventOf(headers),
   };
 }
 
@@ -633,7 +624,7 @@ export async function dispatch(
     if (listener === "webhooks")
       correlation.webhook = {
         source: webhookSourceOf(raw.url ?? ""),
-        event: webhookEventOf(headers) ?? "unknown",
+        event: webhookEventOf(headers),
       };
     route = routeRequest(listener, raw, headers, correlation);
     if (!context.accepting()) throw new RequestRefusal("recovery-paused");

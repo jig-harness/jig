@@ -153,11 +153,45 @@ test("each refusal names its sender, event kind and failed check, and a malforme
   ]);
 });
 
-test("an event header that is not a short identifier is named unknown", async () => {
+test("an event header is reported only as a known kind, never as what a caller wrote", async () => {
   await using hub = await openIntake();
+  await hub.send(
+    "github",
+    unsigned("ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+  );
   await hub.send("github", unsigned("pull request; secret=1"));
-  const refusal = await eventually("the refusal", () => hub.refusals[0]);
-  expect(refusal.event).toBe("unknown");
+  await hub.send("github", {
+    body: "{}",
+    headers: [["X-Hub-Signature-256", `sha256=${"0".repeat(64)}`]],
+  });
+  await eventually("three refusals", () => hub.refusals.length === 3);
+  expect(hub.refusals.map(({ event }) => event)).toEqual([
+    "other",
+    "other",
+    "unknown",
+  ]);
+});
+
+test("a sender that leaves before its whole body came is reported as gone", async () => {
+  await using hub = await openIntake();
+  const socket = await opened(hub.webhooks);
+  socket.write(
+    [
+      "POST /webhooks/github HTTP/1.1",
+      `Host: ${hub.webhooks.host}`,
+      "Content-Length: 1000",
+      "X-GitHub-Event: issues",
+      "",
+      '{"partial":',
+    ].join("\r\n"),
+  );
+  socket.end();
+  const refusal = await eventually(
+    "the sender-left report",
+    () => hub.refusals[0],
+  );
+  // Before the request is whole, which sender and kind it was is not known.
+  expect(refusal).toMatchObject({ check: "sender-left", status: 400 });
 });
 
 test("a request the HTTP parser refuses stays a reported 400", async () => {
@@ -196,19 +230,22 @@ const refusal = (overrides: Partial<WebhookRefusal> = {}): WebhookRefusal => ({
   ...overrides,
 });
 
-test("the ledger logs each refusal and keeps one hour of them for Health", () => {
+test("the ledger logs each refusal and counts the last hour exactly for Health", () => {
   let nowMs = 1_000_000;
   const logged: unknown[] = [];
   const ledger = createWebhookLedger({
     nowMs: () => nowMs,
     log: (input) => logged.push(input),
   });
+  const signature = refusal({
+    code: "unauthorized",
+    status: 401,
+    check: "signature",
+  });
   ledger.refused(refusal());
   nowMs += 60_000;
   ledger.refused(refusal());
-  ledger.refused(
-    refusal({ code: "unauthorized", status: 401, check: "signature" }),
-  );
+  ledger.refused(signature);
   ledger.ignored("github", "push");
   expect(logged).toEqual([
     {
@@ -224,10 +261,7 @@ test("the ledger logs each refusal and keeps one hour of them for Health", () =>
     {
       level: "warn",
       event: "hub.webhook.refused",
-      fields: {
-        ...refusal({ code: "unauthorized", status: 401, check: "signature" }),
-        count: 3,
-      },
+      fields: { ...signature, count: 3 },
     },
     {
       level: "info",
@@ -235,39 +269,52 @@ test("the ledger logs each refusal and keeps one hour of them for Health", () =>
       fields: { source: "github", event: "push", count: 1 },
     },
   ]);
-  expect(ledger.lastHour()).toEqual([
-    { ...refusal(), count: 2, lastAtMs: 1_060_000 },
-    {
-      ...refusal({ code: "unauthorized", status: 401, check: "signature" }),
-      count: 1,
-      lastAtMs: 1_060_000,
-    },
-  ]);
+  expect(ledger.lastHour()).toEqual({
+    total: 3,
+    groups: [
+      { ...refusal(), count: 2, lastAtMs: 1_060_000 },
+      { ...signature, count: 1, lastAtMs: 1_060_000 },
+    ],
+  });
   nowMs = 1_000_000 + 3_600_000;
-  expect(ledger.lastHour().map(({ count }) => count)).toEqual([1, 1]);
+  expect(ledger.lastHour()?.total).toBe(2);
   nowMs = 1_060_000 + 3_600_000;
-  expect(ledger.lastHour()).toEqual([]);
+  expect(ledger.lastHour()).toBeUndefined();
+});
+
+test("Health shows the largest groups and the exact total of a flood", () => {
+  const ledger = createWebhookLedger({
+    nowMs: () => 5_000_000,
+    log: () => undefined,
+  });
+  for (let n = 0; n < 40; n += 1) ledger.refused(refusal({ status: 400 + n }));
+  for (let n = 0; n < 20_000; n += 1) ledger.refused(refusal());
+  const hour = ledger.lastHour();
+  expect(hour?.total).toBe(20_040);
+  expect(hour?.groups).toHaveLength(32);
+  expect(hour?.groups[0]).toMatchObject({ status: 400, count: 20_001 });
 });
 
 test("Health shows the refusals only to a viewer who sees every repository", () => {
-  const ledger = { lastHour: () => [{ ...refusal(), count: 1, lastAtMs: 5 }] };
+  const hour = { total: 1, groups: [{ ...refusal(), count: 1, lastAtMs: 5 }] };
   const base: SourceHealth = {
     hubCircuitBreakers: { complete: true, holds: [] },
     degradedSources: [],
   };
-  const health = withWebhookRefusals(
-    () => base,
-    [{ repoId: "1" }, { repoId: "2" }],
-    ledger,
-  );
-  expect(health?.(["1", "2"])).toEqual({
-    ...base,
-    webhookRefusals: [{ ...refusal(), count: 1, lastAtMs: 5 }],
+  // Health asks with stable repository IDs, never the grant slugs.
+  const repositories = [
+    { repositoryId: "101", repoId: "owner/one" },
+    { repositoryId: "102", repoId: "owner/two" },
+  ];
+  const health = withWebhookRefusals(() => base, repositories, {
+    lastHour: () => hour,
   });
-  expect(health?.(["1"])).toEqual(base);
+  expect(health?.(["101", "102"])).toEqual({ ...base, webhookRefusals: hour });
+  expect(health?.(["101"])).toEqual(base);
+  expect(health?.(["owner/one", "owner/two"])).toEqual(base);
   expect(
-    withWebhookRefusals(() => base, [{ repoId: "1" }], {
-      lastHour: () => [],
-    })?.(["1"]),
+    withWebhookRefusals(() => base, repositories, {
+      lastHour: () => undefined,
+    })?.(["101", "102"]),
   ).toEqual(base);
 });

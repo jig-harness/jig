@@ -88,8 +88,8 @@ export interface ViewerPrincipal {
 
 export type WebhookSource = "github" | "linear";
 
-/** One refused webhook request, without its contents. `event` is the kind the
- * source's unsigned event header names, or `unknown`. */
+/** One refused webhook request, without its contents. `event` is the known
+ * kind the source's unsigned event header names, `other` or `unknown`. */
 export interface WebhookRefusal {
   readonly code: RefusalCode;
   readonly status: number;
@@ -231,7 +231,8 @@ export interface HubRequest extends HubRateLimitRequest {
   /** The delivery ID a webhook source put in a header. No signature covers it,
    * so it only helps to find a delivery and never identifies one. */
   readonly deliveryHint?: string;
-  /** The event kind a webhook's unsigned header names, as a short identifier. */
+  /** The event kind a webhook's unsigned header names: a known kind, `other`
+   * or `unknown`. */
   readonly webhookEvent?: string;
   readonly message: unknown;
   readonly rawBody: Uint8Array;

@@ -2,7 +2,12 @@ import type { ViewerHealthSummary } from "@jig/protocol/contract";
 import { h } from "./dom.ts";
 import { utcText } from "./wall-time.ts";
 
-type Row = NonNullable<ViewerHealthSummary["webhookRefusals"]>[number];
+type Row = NonNullable<
+  ViewerHealthSummary["webhookRefusals"]
+>["groups"][number];
+
+const eventText = (event: string) =>
+  event === "unknown" || event === "other" ? `${event} event` : event;
 
 const SENDER: Record<Row["source"], string> = {
   github: "GitHub",
@@ -29,22 +34,26 @@ const CHECK: Record<Row["check"], string> = {
 export function webhookRefusalFacts(
   health: ViewerHealthSummary,
 ): HTMLElement[] {
-  const rows = health.webhookRefusals;
-  if (!rows?.length) return [];
-  const total = rows.reduce((sum, { count }) => sum + count, 0);
+  const refusals = health.webhookRefusals;
+  if (!refusals?.groups.length) return [];
+  const { total, groups } = refusals;
+  const shown = groups.reduce((sum, { count }) => sum + count, 0);
   return [
     h(
       "article",
       "health-fact",
       h("h3", "", `Refused webhooks in the last hour: ${total}`),
+      ...(shown < total
+        ? [h("p", "muted", `The largest groups, ${shown} of ${total}.`)]
+        : []),
       h(
         "ul",
         "health-list",
-        ...rows.map(({ source, event, check, status, count, lastAtMs }) =>
+        ...groups.map(({ source, event, check, status, count, lastAtMs }) =>
           h(
             "li",
             "",
-            `${SENDER[source]} · ${event === "unknown" ? "unknown event" : event}`,
+            `${SENDER[source]} · ${eventText(event)}`,
             h("p", "", `${count} × ${CHECK[check]} (${status})`),
             h("p", "muted", "Last ", h("time", "", utcText(lastAtMs))),
           ),
