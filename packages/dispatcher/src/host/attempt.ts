@@ -1,8 +1,6 @@
 // Scope: one offer, from asking whether this host may run it to giving its
 // lease back. Every step is on disk before it is taken (slot.ts). The launch
 // itself goes through the effect ledger, which never hands it over twice.
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
@@ -25,7 +23,6 @@ import {
   answerOrHalt,
   type Halt,
   type HarnessSession,
-  incompatibility,
   type Order,
   startHarness,
   type Workflow,
@@ -231,12 +228,8 @@ export function hostAttempts(
 ) {
   const { config, hub, slots, clock, log } = ports;
   const end = workerEnd(ports, runners);
-  const { refuse, unfit, unroutable, unavailableRunner } = offerRefusals(
-    ports,
-    seats,
-    runners,
-    place,
-  );
+  const { refuse, unfit, unroutable, unavailableRunner, checkHarness } =
+    offerRefusals(ports, seats, runners, place);
   const withHolds = holdLabelReads(config);
   const readGithubIssue = issueReads(config, withHolds);
   /** The runner each offered issue names. A changed issue is a new offer. */
@@ -252,18 +245,6 @@ export function hostAttempts(
 
   const workflowOf = (offer: Offer): Workflow | undefined =>
     WORKFLOWS[offer.target.targetKind] ?? roundOf(offer)?.kind;
-
-  async function harnessProblem(
-    workflow: Workflow,
-    signIn: SignIn,
-  ): Promise<string | undefined> {
-    const scratch = mkdtempSync(join(tmpdir(), "jig-probe-"));
-    try {
-      return await incompatibility(config.harness, scratch, workflow, signIn);
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
-  }
 
   /** Select from the issue's pin and the same route facts used by do-item. */
   async function wishOf({
@@ -971,8 +952,13 @@ export function hostAttempts(
         const signIn = await signInAt(seat, shutdown);
         if (!signIn) return unavailableRunner(offer, wish, route);
         place(offer.workId);
-        const problem = await harnessProblem(workflow, signIn);
-        if (problem) return refuse(offer, "tool-mismatch", problem);
+        const problem = await checkHarness(
+          offer,
+          workflow,
+          seat.runner(),
+          signIn,
+        );
+        if (problem) return problem;
         if (shutdown.aborted) return "refused";
         if (config.isPaused())
           return refuse(offer, "draining", "The host is paused", "interrupted");

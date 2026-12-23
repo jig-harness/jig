@@ -660,6 +660,9 @@ export const workerPart1 = {
             Type.Ref("common.schema.json#/$defs/epochMs"),
           ),
           toolUnavailable: Type.Optional(Type.Literal(true)),
+          installationTool: Type.Optional(
+            Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+          ),
         },
         { additionalProperties: false },
       ),

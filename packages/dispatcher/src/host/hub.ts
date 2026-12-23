@@ -408,12 +408,19 @@ export function hostHub(
       }: Pick<WorkDeclineRequest["payload"], "offerId" | "workId">,
       reason: DeclineReason,
       signal: AbortSignal,
+      toolRetryAtMs?: number,
     ): Promise<boolean> {
       try {
         const { payload } = await ask(
           "/v1/work/decline",
           "work.decline",
-          { offerId, workId, reason, idempotencyKey: `decline:${offerId}` },
+          {
+            offerId,
+            workId,
+            reason,
+            idempotencyKey: `decline:${offerId}`,
+            ...(toolRetryAtMs === undefined ? {} : { toolRetryAtMs }),
+          },
           isWorkDeclineReply,
           { deadlineMs: 2_000, signal },
         );

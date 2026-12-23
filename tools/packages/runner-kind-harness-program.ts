@@ -188,6 +188,20 @@ async function answer(frame: Record<string, unknown>) {
       JSON.stringify({ v: 1, id: crypto.randomUUID(), replyTo, ...said }),
     );
   if (kind === "harness.handshake") {
+    if (payload.managedMode && typeof plan.installationTool === "string") {
+      say({
+        kind: "error",
+        payload: {
+          code: "version-incompatible",
+          reason: "An installed coding tool is unavailable",
+          details: {
+            toolUnavailable: true,
+            installationTool: plan.installationTool,
+          },
+        },
+      });
+      return;
+    }
     say({
       kind,
       payload: {

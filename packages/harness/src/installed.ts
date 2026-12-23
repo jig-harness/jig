@@ -207,16 +207,15 @@ function programDrift(
   tool: InstalledTool,
   checkpoint?: Checkpoint,
 ): Refusal | undefined {
-  const unavailable = programProblem(tool.program, tool.id);
-  if (unavailable !== undefined) return unavailableTool(unavailable);
   const found = programDigest(tool.program, tool.id, checkpoint);
-  if (!found.ok) return unavailableTool(found);
+  if (!found.ok) return unavailableTool(found, tool.id);
   return found.value === tool.programDigest
     ? undefined
     : unavailableTool(
         incompatible(
           `the ${tool.id} program at ${tool.program} changed after the install`,
         ),
+        tool.id,
       );
 }
 
@@ -249,6 +248,7 @@ export function managedProblem(
   return installed.record.tools.length === 0
     ? unavailableTool(
         incompatible("no agent tool is installed for managed work"),
+        "agent-tools",
       )
     : driftedTools(installed, checkpoint)[0];
 }

@@ -96,8 +96,8 @@ function capacityReason(
 }
 
 function runnerToolHolds(report: Sample["report"] | undefined) {
-  return (report?.runnerToolHolds ?? []).map(({ runner, retryAtMs }) => ({
-    dependency: `runner-tool:${runner}`,
+  return (report?.runnerToolHolds ?? []).map(({ scope, name, retryAtMs }) => ({
+    dependency: `${scope}-tool:${name}`,
     state: "open" as const,
     opensUntilAtMs: retryAtMs,
   }));

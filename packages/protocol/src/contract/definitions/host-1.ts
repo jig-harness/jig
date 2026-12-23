@@ -926,7 +926,10 @@ export const hostPart1 = {
             Type.Array(
               Type.Object(
                 {
-                  runner: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+                  scope: Type.Enum(["selected", "installation"], {
+                    type: "string",
+                  }),
+                  name: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
                   retryAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
                 },
                 { additionalProperties: false },
@@ -984,23 +987,6 @@ export const hostPart1 = {
               pattern: "^[a-z][a-z0-9-]{1,63}$",
             }),
           ),
-        },
-        { additionalProperties: false },
-      ),
-    },
-    { additionalProperties: false },
-  ),
-  hostStatusReply: Type.Object(
-    {
-      kind: Type.Literal("host.status.recorded"),
-      v: Type.Literal(1),
-      id: Type.Ref("common.schema.json#/$defs/idToken"),
-      replyTo: Type.Ref("common.schema.json#/$defs/idToken"),
-      meta: Type.Optional(Type.Ref("common.schema.json#/$defs/replyMeta")),
-      payload: Type.Object(
-        {
-          acceptedSampleSeq: Type.Ref("common.schema.json#/$defs/posSeq"),
-          serverTimeMs: Type.Ref("common.schema.json#/$defs/epochMs"),
         },
         { additionalProperties: false },
       ),

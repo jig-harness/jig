@@ -232,6 +232,9 @@ async function sendRefusal(
       reason: refusal.reason,
       ...(resetsAtMs === undefined ? {} : { resetsAtMs }),
       ...(refusal.toolUnavailable ? { toolUnavailable: true } : {}),
+      ...(refusal.installationTool
+        ? { installationTool: refusal.installationTool }
+        : {}),
     },
     refusal.limit === undefined ? undefined : limitMeta(resetsAtMs),
   );

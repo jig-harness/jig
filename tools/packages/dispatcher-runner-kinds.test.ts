@@ -52,6 +52,14 @@ function readHarnessCalls(world: World): HarnessCall[] {
     .map((line) => JSON.parse(line) as HarnessCall);
 }
 
+function currentToolHolds(world: World) {
+  const { hub } = world.hub;
+  const [host] = hub.enrollments();
+  if (!host) return undefined;
+  const { sample } = hub.hostCapacityFacts(host.hostId, world.clock.now());
+  return sample?.boot === host.boot ? sample.report.runnerToolHolds : undefined;
+}
+
 describe("dispatcher runner kinds", () => {
   let suite: Suite;
   beforeAll(async () => {
@@ -117,6 +125,15 @@ describe("dispatcher runner kinds", () => {
         .get(workIdOf(26));
       assert(pickup);
       expect(pickup.remaining).toBe(1);
+      loop.child.kill("SIGTERM");
+      await loop.ended(0);
+      const restarted = world.start();
+      await restarted.event("following");
+      await eventually("the released pickup's tool hold survives restart", () =>
+        currentToolHolds(world)?.find(
+          ({ scope, name }) => scope === "selected" && name === "primary",
+        ),
+      );
       await world.offer({
         item: 26,
         offerId: hex("2"),
@@ -163,6 +180,29 @@ describe("dispatcher runner kinds", () => {
           )
           .get(workIdOf(27))?.remaining,
       ).toBe(0);
+    },
+    SLOW,
+  );
+
+  test(
+    "a pre-claim installation tool failure reports the broken tool on Health",
+    async () => {
+      await using world = await openExecutionHost(suite, "installation-tool");
+      world.configure({
+        program: installStandIn(world, { installationTool: "opencode" }),
+      });
+      const loop = world.start();
+      await loop.event("following");
+      await world.offer({ item: 28, offerId: hex("4"), remaining: 1 });
+      await eventually("the missing tool is visible in the host sample", () =>
+        currentToolHolds(world)?.find(
+          ({ scope, name }) => scope === "installation" && name === "opencode",
+        ),
+      );
+      expect(world.slots()).toEqual([]);
+      expect(
+        readHarnessCalls(world).filter(({ call }) => call === "order"),
+      ).toEqual([]);
     },
     SLOW,
   );

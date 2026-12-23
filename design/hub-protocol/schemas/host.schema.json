@@ -2160,9 +2160,13 @@
               "type": "array",
               "items": {
                 "type": "object",
-                "required": ["runner", "retryAtMs"],
+                "required": ["scope", "name", "retryAtMs"],
                 "properties": {
-                  "runner": {
+                  "scope": {
+                    "enum": ["selected", "installation"],
+                    "type": "string"
+                  },
+                  "name": {
                     "type": "string",
                     "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
                   },
@@ -2702,6 +2706,9 @@
             },
             "workId": {
               "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "toolRetryAtMs": {
+              "$ref": "common.schema.json#/$defs/epochMs"
             },
             "reason": {
               "enum": [

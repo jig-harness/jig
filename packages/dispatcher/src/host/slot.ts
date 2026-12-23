@@ -19,6 +19,7 @@ export interface Refused {
   readonly code: string;
   readonly reason: string;
   readonly toolUnavailable?: true;
+  readonly installationTool?: string;
   /** The runner that could not work, so the next process can learn it
    * too. */
   readonly runner?: string;

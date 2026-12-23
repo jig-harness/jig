@@ -40,7 +40,7 @@ test("the Hub pages named hosts, keeps an unreported host distinct from zero, an
       availableSlots: 4,
       activeAttempts: 0,
       degraded: true,
-      runnerToolHolds: [{ runner: "codex", retryAtMs }],
+      runnerToolHolds: [{ scope: "selected", name: "codex", retryAtMs }],
     }),
   );
   expect((await send()).status).toBe(200);
@@ -103,7 +103,7 @@ test("the Hub pages named hosts, keeps an unreported host distinct from zero, an
         status: "degraded",
         circuitBreakerStates: [
           {
-            dependency: "runner-tool:codex",
+            dependency: "selected-tool:codex",
             state: "open",
             opensUntilAtMs: retryAtMs,
           },

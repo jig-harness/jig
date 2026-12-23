@@ -80,7 +80,7 @@ const limitReasons = new Map([
   ["paused", "Paused"],
   ["draining", "Draining"],
   ["accounts", "Accounts"],
-  ["runner-tool", "Coding tools"],
+  ["coding-tools", "Coding tools"],
   ["load", "Load"],
 ]);
 
@@ -152,7 +152,10 @@ function accountWalls(host: HostCapacityEntry, now: number): HTMLElement {
 }
 
 function holdDependency(dependency: string): string {
-  const prefix = "runner-tool:";
+  const installation = "installation-tool:";
+  if (dependency.startsWith(installation))
+    return `Installed coding tool ${dependency.slice(installation.length)} unavailable`;
+  const prefix = "selected-tool:";
   return dependency.startsWith(prefix)
     ? `${dependency.slice(prefix.length)} coding tool unavailable`
     : dependency;

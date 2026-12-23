@@ -34,7 +34,7 @@ function toolStatus(
   return {
     runnerToolHolds: holds.slice(0, 32),
     degraded: true,
-    ...(limitedBy === "accounts" ? { limitedBy: "runner-tool" } : {}),
+    ...(limitedBy === "accounts" ? { limitedBy: "coding-tools" } : {}),
   };
 }
 

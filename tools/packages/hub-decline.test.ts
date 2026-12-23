@@ -39,6 +39,7 @@ function decline(
   { hub, host, scratch }: Offers,
   offerId: string,
   reason: Reason = "policy-refused",
+  toolRetryAtMs?: number,
 ) {
   return signedBy(
     host.state.current(),
@@ -53,6 +54,7 @@ function decline(
         offerId,
         workId: WORK_ID,
         reason,
+        toolRetryAtMs,
         idempotencyKey: `decline:${offerId}`,
       },
     },
@@ -438,6 +440,31 @@ test("a harness that missed its handshake gets the issue again from the same hos
   );
   offers.scratch.advance(1);
   expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId: id });
+});
+
+test("a tool decline with a retry time lifts when that hold ends", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  const { offerId } = await offers.dispatch(ISSUE);
+  const delayMs = 12_000;
+  expect(
+    await decline(
+      offers,
+      offerId,
+      "tool-mismatch",
+      offers.scratch.clock.now() + delayMs,
+    ),
+  ).toMatchObject({ status: 200 });
+  expect(await status(offers, 2, 1)).toMatchObject({ status: 200 });
+  offers.scratch.advance(delayMs - 1);
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("tool-mismatch"),
+  );
+  offers.scratch.advance(1);
+  expect(await offers.dispatch(ISSUE)).toMatchObject({
+    hostId: offers.host.state.current().hostId,
+  });
 });
 
 test("a lasting decline outlives the passing bound and later samples", async () => {

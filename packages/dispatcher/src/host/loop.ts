@@ -382,7 +382,12 @@ export async function runHost(
       if (!sent || !status.hasCurrentReport()) return "refused-for-now";
     }
     try {
-      return (await hub.decline(offer, refusal.reason, ending))
+      return (await hub.decline(
+        offer,
+        refusal.reason,
+        ending,
+        refusal.toolRetryAtMs,
+      ))
         ? "refused"
         : refusal.legacy;
     } catch (error) {

@@ -2960,7 +2960,8 @@ export const HostStatusRequest = RequestEnvelope(
         Type.Array(
           Type.Object(
             {
-              runner: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+              scope: Type.Enum(["selected", "installation"], { type: "string" }),
+              name: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
               retryAtMs: EpochMs,
             },
             { additionalProperties: false },
@@ -3131,6 +3132,7 @@ export const WorkDeclineRequest = RequestEnvelope(
       idempotencyKey: SubjectId,
       offerId: Hex128,
       workId: SubjectId,
+      toolRetryAtMs: Type.Optional(EpochMs),
       reason: Type.Union([
         Type.Literal("no-capacity"),
         Type.Literal("account-wall"),
@@ -4017,6 +4019,9 @@ export const WorkerRefusedReply = ReplyEnvelope(
       reason: Type.String({ minLength: 1, maxLength: 512 }),
       resetsAtMs: Type.Optional(EpochMs),
       toolUnavailable: Type.Optional(Type.Literal(true)),
+      installationTool: Type.Optional(
+        Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+      ),
     },
     { additionalProperties: false },
   ),

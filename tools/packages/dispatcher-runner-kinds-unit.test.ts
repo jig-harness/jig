@@ -106,7 +106,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     expect(runners.isUsable(codex)).toBe(false);
     expect(runners.isUsable(peer)).toBe(true);
     expect(runners.toolHolds()).toEqual([
-      { runner: codex.name, retryAtMs: nowMs + 300_000 },
+      { scope: "selected", name: codex.name, retryAtMs: nowMs + 300_000 },
     ]);
     expect(events.filter((event) => event === "runner-skipped")).toHaveLength(
       1,

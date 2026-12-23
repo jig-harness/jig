@@ -108,6 +108,7 @@ interface Decline {
   readonly stageHeld?: number;
   readonly stageRunning?: number;
   readonly runnerSettingsRevision?: number;
+  readonly toolRetryAtMs?: number;
   readonly walls: ReturnType<typeof accountWalls>;
 }
 
@@ -165,7 +166,7 @@ export function recordDecline(
 }
 
 function markDeclined(tx: Queries, input: DeclineInput, payload: string) {
-  const { offerId, workId, hostId, nowMs, reason } = input;
+  const { offerId, workId, hostId, nowMs, reason, toolRetryAtMs } = input;
   const sample = latestHostSample(tx, input);
   const stage = offerStage(payload);
   const open = openAttemptStages(tx, hostId);
@@ -188,6 +189,9 @@ function markDeclined(tx: Queries, input: DeclineInput, payload: string) {
       ? {}
       : { runnerSettingsRevision: sample.runnerSettingsRevision }),
     walls: reason === "account-wall" ? accountWalls(tx, workId, sample) : [],
+    ...(reason === "tool-mismatch" && toolRetryAtMs !== undefined
+      ? { toolRetryAtMs: Math.min(toolRetryAtMs, nowMs + PASSING_DECLINE_MS) }
+      : {}),
   };
   if (reason === "account-wall" && !body.walls.length) return false;
   tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
@@ -367,9 +371,10 @@ function lifted(
         )
       );
     case "tool-mismatch":
-      return (
-        host.boot !== priorBoot || passingLifted(sample, decline, timing, nowMs)
-      );
+      return decline.toolRetryAtMs === undefined
+        ? host.boot !== priorBoot ||
+            passingLifted(sample, decline, timing, nowMs)
+        : nowMs >= decline.toolRetryAtMs;
     case "policy-refused":
       return hostChanged(host, priorBoot, decline, sample);
     default:

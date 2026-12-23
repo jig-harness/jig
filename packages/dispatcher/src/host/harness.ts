@@ -97,28 +97,41 @@ export type Answer =
       /** When to try again, if the harness said so. */
       readonly retryAtMs?: number;
       readonly toolUnavailable?: true;
+      readonly installationTool?: string;
     }
   /** The agent ended with a question for a person. */
   | { readonly kind: "asked"; readonly question: Question }
   /** The session ended without a word. */
   | { readonly kind: "ended" };
 
-function refusalOf(frame: WorkerRefusedReply | ErrorEnvelope) {
+const installationToolName = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+function toolFailure(frame: WorkerRefusedReply | ErrorEnvelope) {
+  const fields = frame.kind === "error" ? frame.payload.details : frame.payload;
+  if (fields?.toolUnavailable !== true) return {};
+  const tool = fields.installationTool;
+  return {
+    toolUnavailable: true as const,
+    ...(typeof tool === "string" && installationToolName.test(tool)
+      ? { installationTool: tool }
+      : {}),
+  };
+}
+
+function refusalOf(
+  frame: WorkerRefusedReply | ErrorEnvelope,
+): Extract<Answer, { kind: "refused" }> {
   const { payload, meta } = frame;
   const { code, reason } = payload;
   const { serverTimeMs = 0, retryMs = null } = meta ?? {};
   const retryAtMs =
     ("resetsAtMs" in payload ? payload.resetsAtMs : undefined) ??
     (retryMs === null ? undefined : serverTimeMs + retryMs);
-  const toolUnavailable =
-    frame.kind === "error"
-      ? frame.payload.details?.toolUnavailable
-      : frame.payload.toolUnavailable;
   return {
     kind: "refused" as const,
     code,
     reason,
-    ...(toolUnavailable === true ? { toolUnavailable: true as const } : {}),
+    ...toolFailure(frame),
     ...(retryAtMs === undefined ? {} : { retryAtMs }),
   };
 }
@@ -472,15 +485,22 @@ export async function incompatibility(
   cwd: string,
   workflow: Workflow,
   signIn?: Readonly<Record<string, string>>,
-): Promise<string | undefined> {
+): Promise<Extract<Answer, { kind: "refused" }> | undefined> {
   try {
     const session = await startHarness(release, cwd, signIn);
     const refusal = await session.handshake(workflow);
     await session.end();
-    return refusal?.reason;
+    return refusal;
   } catch (error) {
-    if (error instanceof ProgramFailed) return error.message;
-    if (error instanceof StillRunning) return "The harness did not end";
+    if (error instanceof ProgramFailed || error instanceof StillRunning)
+      return {
+        kind: "refused",
+        code: "dependency-unavailable",
+        reason:
+          error instanceof ProgramFailed
+            ? error.message
+            : "The harness did not end",
+      };
     throw error;
   }
 }

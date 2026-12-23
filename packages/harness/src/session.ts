@@ -81,11 +81,18 @@ async function fail(
   replyTo?: string,
 ): Promise<number> {
   process.stderr.write(guidance(refusal));
-  const { code, reason } = refusal;
+  const { code, reason, toolUnavailable, installationTool } = refusal;
   const body = replyBody(HANDSHAKE, "error", replyTo, {
     code,
     reason,
-    ...(refusal.toolUnavailable ? { details: { toolUnavailable: true } } : {}),
+    ...(toolUnavailable
+      ? {
+          details: {
+            toolUnavailable,
+            ...(installationTool ? { installationTool } : {}),
+          },
+        }
+      : {}),
   });
   const sent = body.ok ? await write("error", body.value) : body;
   if (!sent.ok)
