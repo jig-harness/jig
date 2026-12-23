@@ -1876,6 +1876,12 @@ Hub offers a round for comments and checks as soon as both are true:
 - Every required check and the reviewer of that head have finished, so that one
   round answers both.
 
+When a managed pull request waits an hour for checks, its reviewer or evidence
+about the head commit, Work shows what has timed out and Inbox asks a person
+once. Jig keeps reading the pull request while it waits. A new head or a
+change in what the forge reports clears the notice. If something still needs
+to finish, its wait starts again.
+
 Only a member of the organization, a collaborator of the repository or an app
 it installed can ask. What anybody else writes starts no round. The agent may
 see it in a thread that one of them continued.
