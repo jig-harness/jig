@@ -162,47 +162,31 @@ function checkReadyPoolTypes(
   }
 }
 
-/**
- * The top-level keys of the declared `dispatch` section that set a dispatcher
- * setting: a key counts when some path under it is a schema field the
- * dispatcher reads, not retired, and given a value other than null. An unknown
- * key, an empty mapping or an unset value sets nothing.
- */
 function configuredDispatcherKeys(
   declared: Record<string, unknown>,
   schema: Schema,
 ): string[] {
-  const fields = new Set(
-    schema.fields
-      .filter(
-        (field) =>
-          field.path.startsWith("dispatch.") &&
-          field.read_by.includes("dispatch") &&
-          field.deprecated === undefined,
-      )
-      .map((field) => field.path),
-  );
-  const sets = (value: unknown, path: string): boolean => {
-    if (value === null || value === undefined) return false;
-    if (fields.has(path)) return true;
-    return (
-      isRecord(value) &&
-      Object.entries(value).some(([key, child]) =>
-        sets(child, `${path}.${key}`),
-      )
-    );
-  };
-  return Object.entries(declared)
-    .filter(
-      ([key, value]) =>
-        !LOCAL_SECTION_KEYS.includes(key) && sets(value, `dispatch.${key}`),
+  const configured = new Set<string>();
+  for (const field of schema.fields) {
+    if (
+      !field.path.startsWith("dispatch.") ||
+      !field.read_by.includes("dispatch") ||
+      field.deprecated !== undefined
     )
-    .map(([key]) => key);
+      continue;
+
+    const path = field.path.slice("dispatch.".length);
+    const [key] = path.split(".", 1);
+    if (key === undefined || LOCAL_SECTION_KEYS.includes(key)) continue;
+    const value = at(declared, path);
+    if (value !== undefined && value !== null) configured.add(key);
+  }
+  return Object.keys(declared).filter((key) => configured.has(key));
 }
 
 /**
  * The `dispatch` section's findings: what the local helpers refuse, the
- * settings only the dispatcher reads, and a label prefix that cannot mark
+ * settings the schema assigns to the dispatcher, and a label prefix that cannot mark
  * pull requests owing steps.
  */
 function dispatchFindings(
@@ -218,14 +202,11 @@ function dispatchFindings(
   }
   const declared = isRecord(config.dispatch) ? config.dispatch : {};
   const dispatcherOnly = configuredDispatcherKeys(declared, schema);
-  // The dispatcher's own settings (waits, overlap, pool, redrive and the
-  // rest) are read by `jig dispatch`, which refuses a value it cannot parse;
-  // say so beside the score rather than let silence read as checked.
   if (dispatcherOnly.length > 0)
     findings.push({
       id: "unchecked:dispatch-settings",
       severity: "info",
-      message: `dispatch.${dispatcherOnly.join(", dispatch.")} ${dispatcherOnly.length === 1 ? "is" : "are"} read by the dispatcher, which checks the value when it ticks; the audit checks the shape the schema describes, not these values`,
+      message: `The configuration schema identifies dispatch.${dispatcherOnly.join(", dispatch.")} as ${dispatcherOnly.length === 1 ? "a dispatcher setting" : "dispatcher settings"}.`,
     });
   if (dispatch.value.labels.enabled) {
     const manualOps = manualOpsLabel(config, dispatch.value.labels.prefix);

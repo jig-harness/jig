@@ -49,7 +49,7 @@ function notice(config: string): string | undefined {
   )?.message;
 }
 
-test("it says the dispatcher's own settings are left to the dispatcher", () => {
+test("it reports configured dispatcher settings", () => {
   expect(reported("dispatch:\n  overlap:\n    max_per_file: 2\n")).toContain(
     "unchecked:dispatch-settings",
   );
@@ -81,7 +81,9 @@ test("it names only the dispatcher settings the file sets", () => {
         "",
       ].join("\n"),
     ),
-  ).toStartWith("dispatch.stalled_after is read by the dispatcher");
+  ).toBe(
+    "The configuration schema identifies dispatch.stalled_after as a dispatcher setting.",
+  );
 });
 
 test("it does not count an unknown, empty or unset value under a dispatcher key", () => {
@@ -91,6 +93,13 @@ test("it does not count an unknown, empty or unset value under a dispatcher key"
     "dispatch:\n  allowed_providers: null\n",
   ])
     expect(notice(config)).toBeUndefined();
+});
+
+test("it requires a nested setting to be supplied as a nested YAML key", () => {
+  expect(notice('dispatch:\n  "overlap.max_per_file": 2\n')).toBeUndefined();
+  expect(notice("dispatch:\n  overlap:\n    max_per_file: 2\n")).toBe(
+    "The configuration schema identifies dispatch.overlap as a dispatcher setting.",
+  );
 });
 
 test("it says nothing of the dispatcher where only local settings are declared", () => {
