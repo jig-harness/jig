@@ -18,6 +18,7 @@ import {
   type WireReply,
 } from "../packages/hub-server-wire.ts";
 import { result } from "../packages/hub-server-messages.ts";
+import { grant, ownerEnrollment } from "./hub-storage-fixture.ts";
 import {
   burnProof,
   consumeLink,
@@ -78,7 +79,7 @@ async function restore(f: Fixture, scenario: Scenario = {}) {
   if (scenario.ownerLease) {
     expect(
       await hub.acquireOwnerLease({
-        repository: "acme/app",
+        repository: "sample/widgets",
         leaseId: "9".repeat(32),
         hostId: runner.hostId,
         boot: runner.boot,
@@ -513,6 +514,16 @@ test("a restart after the deadline keeps holding an effect nobody examined", asy
 
 test("a lease renewal during quarantine is answered for each lease and extends nothing", async () => {
   using f = recoveryFixture();
+  ownerEnrollment(
+    f.db,
+    {
+      ...grant,
+      subject: runner.hostId,
+      incarnation: runner.boot,
+      expiresAtMs: LIFETIME,
+    },
+    "sample/widgets",
+  );
   const restored = await restore(f, { effect: false, ownerLease: true });
   const { clock, databasePath } = restored;
   const served = await serve(restored);
@@ -540,7 +551,7 @@ test("a lease renewal during quarantine is answered for each lease and extends n
         ownerLeases: [
           {
             ownerLeaseId: "9".repeat(32),
-            repo: "acme/app",
+            repo: "sample/widgets",
             ownerGeneration: 1,
           },
         ],

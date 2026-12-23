@@ -55,4 +55,14 @@ export interface RelationMigration {
     comment: string;
     reason: string;
   }>;
+  /**
+   * Markers skipped because their author's write access is absent
+   * (`no-write-access`) or could not be verified (`unverified`).
+   */
+  skipped: Array<{
+    issue: string;
+    related: string;
+    comment: string;
+    reason: "no-write-access" | "unverified";
+  }>;
 }

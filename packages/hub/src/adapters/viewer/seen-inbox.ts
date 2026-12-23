@@ -24,15 +24,18 @@ export function createSeenInbox() {
   const seen = new Map<string, Seen>();
 
   function remember(stamp: string, items: readonly ViewerInboxItem[]) {
-    if (seen.has(stamp)) return;
+    const existing = seen.get(stamp);
+    if (existing) return existing;
     if (seen.size >= MAX_SEEN) {
       const oldest = seen.keys().next().value;
       if (oldest !== undefined) seen.delete(oldest);
     }
-    seen.set(stamp, {
+    const current = {
       items,
       hashes: new Map(items.map((item) => [item.inboxId, inboxItemHash(item)])),
-    });
+    };
+    seen.set(stamp, current);
+    return current;
   }
 
   return {
@@ -52,14 +55,13 @@ export function createSeenInbox() {
       if (stamp === since) return { stamp, updates: [], removals: [] };
       const prior = since === undefined ? undefined : seen.get(since)?.hashes;
       if (!prior && !replaces) return undefined;
-      remember(stamp, items);
+      const current = remember(stamp, items).hashes;
       if (!prior)
         return { stamp, updates: items, removals: [], replaced: true };
-      const current = new Set(items.map(({ inboxId }) => inboxId));
       return {
         stamp,
         updates: items.filter(
-          (item) => prior.get(item.inboxId) !== inboxItemHash(item),
+          (item) => prior.get(item.inboxId) !== current.get(item.inboxId),
         ),
         removals: [...prior.keys()].filter((id) => !current.has(id)),
       };

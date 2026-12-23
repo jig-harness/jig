@@ -202,6 +202,20 @@ function refusedAs({ outcome, summary = "" }: TerminalResult): {
     : { refusal: publicationRefusalCode(summary) };
 }
 
+/** The host prefixes an agent's decline with its refusal code. */
+function failedDecline({ outcome, summary = "" }: TerminalResult) {
+  if (outcome !== "failed") return undefined;
+  const code =
+    /^(?:stale-revision|effect-forbidden|outside-scope|dependency-unavailable): /.exec(
+      summary,
+    );
+  if (!code) return undefined;
+  const clean = oneLine(summary)
+    .replace(/[\p{Zl}\p{Zp}]/gu, " ")
+    .trimEnd();
+  return clean.length > code[0].length ? clean : undefined;
+}
+
 /** Close the attempt. An effect that may still act keeps the attempt's targets
  * until it is settled, so no other attempt can act on them meanwhile. */
 function closeAttempt(
@@ -218,6 +232,7 @@ function closeAttempt(
     outcome === "failed" && result.summary?.startsWith(checkoutPrefix)
       ? oneLine(result.summary.slice("stale-revision: ".length))
       : undefined;
+  const attemptDecline = failedDecline(result);
   const roundComparisonMoved =
     outcome === "failed" &&
     "roundComparisonMoved" in result &&
@@ -228,6 +243,7 @@ function closeAttempt(
   const details = {
     ...agentRefusal,
     ...(checkoutRefusal ? { checkoutRefusal } : {}),
+    ...(attemptDecline ? { attemptDecline } : {}),
     ...(roundComparisonMoved
       ? {
           roundComparisonMoved: true,

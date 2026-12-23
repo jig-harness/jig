@@ -446,11 +446,35 @@ export function sameAcrossPages({
   return same;
 }
 
+export const MERGE_COMPARISON_FIELDS =
+  "baseRefOid potentialMergeCommit { parents(first: 2) { nodes { oid } } }";
+
+/** Compare the provider's evidence with the actual ref in the same response.
+ * A generated test merge can establish the comparison when baseRefOid lags. */
+export function currentMergeComparison(pull: Json): boolean {
+  const tip = commitSha(object(object(pull.baseRef)?.target)?.oid);
+  if (!tip) return false;
+  const parents = object(object(pull.potentialMergeCommit)?.parents)?.nodes;
+  if (Array.isArray(parents) && parents.length > 0)
+    return (
+      object(parents[0])?.oid === tip &&
+      object(parents[1])?.oid === pull.headRefOid
+    );
+  return pull.baseRefOid === tip;
+}
+
 /** The pull against the tip of its base branch, which a merge would meet.
  * GitHub's `baseRefOid` stays behind when another pull merges first. */
 export function againstBaseTip(pull: Json): Json {
   const tip = object(object(pull.baseRef)?.target)?.oid;
-  return pull.state === "OPEN" ? { ...pull, baseRefOid: tip } : pull;
+  if (pull.state !== "OPEN") return pull;
+  return {
+    ...pull,
+    baseRefOid: tip,
+    ...(currentMergeComparison(pull)
+      ? {}
+      : { mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" }),
+  };
 }
 
 export function comparisonMoved(pull: Json): boolean {

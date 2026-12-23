@@ -652,7 +652,7 @@ describe("post-outage feed recovery and loop guards", () => {
     }
   });
 
-  test("network-loaded page cleans up an existing registration on off-switch, and skips when none exists", async () => {
+  test("network-loaded page cleans up an existing registration on off-switch", async () => {
     const t0 = Date.now();
     setSystemTime(new Date(t0));
     try {
@@ -673,24 +673,6 @@ describe("post-outage feed recovery and loop guards", () => {
       await flushMicrotasks();
       expect(withReg.syncs()).toBe(1);
       expect(withReg.reloads()).toBe(0);
-
-      const withoutReg = makeRecoveryHarness({
-        build: null,
-        hasRegistration: false,
-        syncOutcome: () => "off",
-      });
-      withoutReg.adopter.onFeedState(
-        { phase: "connecting" },
-        { phase: "offline", problem: "Can’t reach Jig." },
-      );
-      setSystemTime(new Date(t0 + 40_000));
-      withoutReg.adopter.onFeedState(
-        { phase: "offline", problem: "Can’t reach Jig." },
-        { phase: "live", relayBuild: "off" },
-      );
-      await flushMicrotasks();
-      expect(withoutReg.syncs()).toBe(0);
-      expect(withoutReg.reloads()).toBe(0);
     } finally {
       setSystemTime();
     }

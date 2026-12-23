@@ -11,6 +11,7 @@ import type {
   WorkItem,
 } from "../../storage/index.ts";
 import {
+  attemptDeclineOf,
   attemptText,
   awaitsApproval,
   controlText,
@@ -188,6 +189,8 @@ function facts(item: SourceItemView): Partial<Row> {
     ...nullable("parentIssueId", item.parentId),
     ...nullable("closedAtMs", item.closedAtMs),
     ...nullable("assignee", item.assignee),
+    ...nullable("assigneeId", item.assigneeId),
+    ...list("assignees", item.assignees),
     ...known("author", item.author),
     ...known("isDraft", item.isDraft),
     ...known("commentCount", item.commentCount),
@@ -204,6 +207,25 @@ function facts(item: SourceItemView): Partial<Row> {
           ...list("requestedReviewers", item.requestedReviewers),
         }),
   };
+}
+
+function rowReason(
+  work: WorkItem,
+  nowMs: number,
+  visibleHosts: ViewerAccess["visibleHostIds"],
+  hostVisible: boolean,
+  fleetVisible: boolean,
+  lastSentence: string,
+) {
+  const at = work.pullJudgment?.unansweredAtMs;
+  if (at !== undefined) {
+    const lastAsked = time(at).slice(0, 16).replace("T", " ");
+    return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
+  }
+  return fitted(
+    reasonOf(work, nowMs, visibleHosts, hostVisible, fleetVisible),
+    [...failedReadText(work, nowMs), lastSentence].filter(Boolean).join(" "),
+  );
 }
 
 /** What a pull request's row says about merging it. */
@@ -347,9 +369,13 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         : []),
       ...blockersOf(work, nowMs),
     ];
-    const reason = fitted(
-      reasonOf(work, nowMs, visibleHostIds, hostVisible, canSeeFleet(access)),
-      [...failedReadText(work, nowMs), lastSentence].filter(Boolean).join(" "),
+    const reason = rowReason(
+      work,
+      nowMs,
+      visibleHostIds,
+      hostVisible,
+      canSeeFleet(access),
+      lastSentence,
     );
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
@@ -373,6 +399,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         work.pullJudgment?.checkedAtMs ?? 0,
       ),
       ...(reason ? { reason } : {}),
+      ...attemptDeclineOf(work, hostVisible),
       ...(item.verification === "stale-unverified" ? { checking: true } : {}),
       ...(blockerKinds.length ? { blockerKinds } : {}),
       ...namesOf(work, blockerKinds),

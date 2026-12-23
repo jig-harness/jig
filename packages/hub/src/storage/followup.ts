@@ -2,6 +2,7 @@ import type { GitHubParking } from "../../../../plugin/shared/tracker/github/par
 // Scope: the one follow-up that a merge of a pull request of this Hub is owed:
 // whether it is due, whether an offered or a running one still stands, and what
 // its attempt may change. All of it is decided again from the stored facts.
+import type { PullReadinessFacts } from "../core/pull-readiness.ts";
 import type { EffectTarget } from "@jig/protocol/contract";
 import {
   DEFAULT_HOLD_LABELS,
@@ -11,10 +12,19 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { holdsWork } from "./lapse.ts";
-import { madeEffect, managedPulls, type OpenedPull } from "./publication.ts";
-import { readinessFacts } from "./pull-readiness.ts";
-import { settlementOf } from "./pull-settlement.ts";
-import { takeoverOf } from "./pull-takeover.ts";
+import {
+  madeEffect,
+  managedNumbers,
+  managedPulls,
+  type OpenedPull,
+} from "./publication.ts";
+import { readinessFacts, storedReadinessBody } from "./pull-readiness.ts";
+import {
+  settlementIn,
+  settlementOf,
+  storedSettlementBody,
+} from "./pull-settlement.ts";
+import { takenNumbers, takeoverOf } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import {
   pullRepositoryId,
@@ -24,8 +34,9 @@ import {
 } from "./repo-hold-labels.ts";
 import { hasRetrySlot } from "./retry.ts";
 import { sourceItemOperations } from "./source-items.ts";
+import { eventBody } from "./source-events.ts";
 import type { SourceItemRef } from "./source-model.ts";
-import { sourceItemOf } from "./work-id.ts";
+import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 /** Follow-ups of one merge that the Hub offers by itself. A person may ask for
  * another one. */
@@ -142,6 +153,13 @@ function followedUpElsewhere(
   if (!takeoverOf(tx, ref)) return undefined;
   const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
   const facts = item && readinessFacts(tx, item, 0, true);
+  return earlierFollowup(facts, mergeSha);
+}
+
+function earlierFollowup(
+  facts: PullReadinessFacts | undefined,
+  mergeSha: string,
+) {
   if (facts?.mergeSha !== mergeSha || !facts.earlierLine) return "person";
   const { followedUp, followupUnproven } = facts.earlierLine;
   if (followedUp) return "done";
@@ -184,6 +202,78 @@ export function followupState(
   if (tries >= FOLLOWUP_TRIES && !hasRetrySlot(tx, workId))
     return { kind: "person" };
   return { kind: "due", followup, repo: opened.repoId.toLowerCase() };
+}
+
+interface MergeProof extends SourceItemRef {
+  readonly settlement: string | null;
+  readonly readiness: string | null;
+  readonly attempted: bigint;
+  readonly taken: bigint;
+}
+
+function managedProofs(tx: Queries, repositoryIds: readonly string[]) {
+  const scopes = tx.all<{ p: string; forge: string; repo: string }>(sql`
+    SELECT p,json_extract(substr(p,6),'$[0]') AS forge,
+      json_extract(substr(p,6),'$[1]') AS repo FROM partition_head
+    WHERE p>='repo:' AND p<'repo;' AND json_extract(substr(p,6),'$[1]') IN
+      (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))
+  `);
+  return scopes.flatMap(({ p, forge, repo }) =>
+    tx.all<MergeProof>(sql`
+      SELECT i.p AS partition,i.item,${storedSettlementBody} AS settlement,
+        ${storedReadinessBody} AS readiness,
+        CAST(i.pr_number AS TEXT) IN (${takenNumbers(p)}) AS taken,
+        EXISTS (SELECT 1 FROM attempt a WHERE a.p='work'
+          AND a.work_id='pull:' || ${forge} || ':' || ${repo} || ':' || i.pr_number) AS attempted
+      FROM (${managedNumbers(forge, repo)}) AS managed
+      CROSS JOIN source_item AS i ON i.p=${p} AND i.repo=${repo}
+        AND i.pr_number=CAST(managed.number AS INTEGER)
+        AND CAST(i.pr_number AS TEXT)=CAST(managed.number AS TEXT)
+      WHERE i.source_state IS NOT 'closed' OR json_extract(${storedSettlementBody},'$.outcome')='merged'
+    `),
+  );
+}
+
+/** Read the proofs for managed pulls directly from their openings. The hub
+ * keeps a pull until it closes without a merge or completes its follow-up. */
+export function managedPullRoster(
+  tx: Queries,
+  repositoryIds: readonly string[],
+  nowMs: number,
+) {
+  const members: string[] = [];
+  const inbox: string[] = [];
+  let needsFreshSource = false;
+  for (const proof of managedProofs(tx, repositoryIds)) {
+    const id = workIdOf(proof);
+    if (!id) continue;
+    const state = rosterFollowup(tx, id, proof, nowMs);
+    if (state !== "done") {
+      members.push(id);
+      needsFreshSource ||= proof.attempted !== 0n && state !== undefined;
+    }
+    if (state === "person") inbox.push(id);
+  }
+  return { members, inbox, needsFreshSource };
+}
+
+function rosterFollowup(
+  tx: Queries,
+  id: string,
+  proof: MergeProof,
+  nowMs: number,
+) {
+  // Any attempt can change precedence or exhaust the retry budget. Ask the
+  // same decision that would offer the follow-up in that case.
+  if (proof.attempted) return followupState(tx, id, nowMs)?.kind;
+  const settled = settlementIn(
+    proof.settlement ? eventBody(proof.settlement) : undefined,
+  );
+  if (!proof.taken || settled?.outcome !== "merged") return undefined;
+  const facts =
+    proof.readiness &&
+    (eventBody(proof.readiness).facts as PullReadinessFacts | undefined);
+  return earlierFollowup(facts || undefined, settled.mergeSha);
 }
 
 /** A hold or recent refusal of the issue also keeps the follow-up waiting. */

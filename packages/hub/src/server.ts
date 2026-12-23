@@ -14,7 +14,11 @@ import {
 } from "./server/relay.ts";
 import { createChallengeQuota, createLanes } from "./server/lanes.ts";
 import { type Failure, failed, type Outcome } from "./server/outcome.ts";
-import { requestFailure, RequestRefusal } from "./server/refusal.ts";
+import {
+  requestFailure,
+  RequestRefusal,
+  type WebhookCheck,
+} from "./server/refusal.ts";
 import {
   frameRefusal,
   guardHostFrame,
@@ -22,6 +26,7 @@ import {
   type ReplyCorrelation,
   type ReplyFrame,
   replyTraceId,
+  reportWebhookRefusal,
 } from "./server/reply.ts";
 import {
   createHubReplySigner,
@@ -110,10 +115,40 @@ function writeRawFrame(socket: Duplex, frame: ReplyFrame): void {
   socket.end(Buffer.concat([Buffer.from(headers), frame.bytes]));
 }
 
+function watchWebhookReply(
+  context: DispatchContext,
+  response: ServerResponse,
+  correlation: ReplyCorrelation,
+): void {
+  const closed = () => {
+    if (!response.writableFinished) {
+      reportWebhookRefusal(context, correlation, {
+        ...requestFailure("invalid-request"),
+        check: "sender-left",
+      });
+    }
+  };
+  if (response.destroyed) closed();
+  else response.once("close", closed);
+}
+
+/** Transport errors: the peer went away, it sent nothing the parser refused. */
+const BROKEN_OFF = new Set([
+  "ECONNRESET",
+  "EPIPE",
+  "ECONNABORTED",
+  "ETIMEDOUT",
+  "ERR_STREAM_PREMATURE_CLOSE",
+]);
+
+const brokenOff = (error: Error) =>
+  BROKEN_OFF.has((error as NodeJS.ErrnoException).code ?? "");
+
 async function refusedProtocol(
   context: DispatchContext,
   listener: HubListener,
   request?: IncomingMessage,
+  check: WebhookCheck = "http",
 ): Promise<ReplyFrame> {
   const correlation: ReplyCorrelation = {};
   if (request?.method) correlation.method = request.method;
@@ -140,7 +175,7 @@ async function refusedProtocol(
       context,
       listener,
       correlation,
-      requestFailure("invalid-request"),
+      { ...requestFailure("invalid-request"), check },
       sign,
     ),
   );
@@ -249,6 +284,10 @@ function listenerServer(
             correlation,
             relayBuild,
           ));
+        // Refusal frames are already counted. A successful frame may still
+        // lose its connection before the response is written.
+        if (listener === "webhooks" && frame.status < 400)
+          watchWebhookReply(context, response, correlation);
         writeFrame(
           response,
           unframed(listener, relay, frame),
@@ -266,8 +305,19 @@ function listenerServer(
     },
   );
   // Handle parser and protocol refusals before Node can emit an unsigned reply.
-  server.on("clientError", (_error, socket) => {
-    void refusedProtocol(context, listener).then(
+  // A connection that broke off carried no request to refuse, and nobody
+  // would read the reply: a proxy that drops its idle connections does so.
+  server.on("clientError", (error, socket) => {
+    if (brokenOff(error)) {
+      socket.destroy();
+      return;
+    }
+    // The stream ended inside a request: the sender left before it was whole.
+    const check =
+      (error as NodeJS.ErrnoException).code === "HPE_INVALID_EOF_STATE"
+        ? "sender-left"
+        : "http";
+    void refusedProtocol(context, listener, undefined, check).then(
       (frame) => writeRawFrame(socket, unframed(listener, relay, frame)),
       () => socket.destroy(),
     );

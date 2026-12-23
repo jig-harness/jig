@@ -1,3 +1,4 @@
+import type { WorkIdentities } from "../core/viewer/ports.ts";
 // Scope: what an administrator does about viewers on the server itself
 // (OP-ID-09 and OP-ID-13): grant one its scope, issue it a token, and revoke a
 // viewer or one token. A revocation is reported only once every partition has
@@ -52,6 +53,7 @@ export function viewerAdministration(
     async allowViewer(request: {
       readonly viewer: string;
       readonly forgeLogin?: string;
+      readonly workIdentities?: WorkIdentities;
       readonly forgeLogins?: Readonly<Record<string, string>>;
       readonly capabilities: readonly ViewerCapability[];
       readonly repositories: readonly string[];

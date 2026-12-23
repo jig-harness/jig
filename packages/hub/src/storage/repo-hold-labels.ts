@@ -139,6 +139,12 @@ export function recordSourceIneligible(
     VALUES ('work',${SOURCE_INELIGIBLE_FAMILY},${workId},${attempt},${workId},${nowMs},${canonicalJson({ version: 1, attempt, leaseId })})`);
 }
 
+/** Clock boundaries that can change the displayed refusal without a write. */
+export const sourceIneligibleDeadlinesAfter = (nowMs: number) =>
+  sql`SELECT entity AS id,occurred_ms+${SOURCE_INELIGIBLE_COOLDOWN_MS} AS at
+    FROM event_record WHERE p='work' AND family=${SOURCE_INELIGIBLE_FAMILY}
+      AND occurred_ms>${nowMs - SOURCE_INELIGIBLE_COOLDOWN_MS}`;
+
 /** When the newest unlaunched `source-ineligible` release of `workId` landed. */
 export function lastSourceIneligibleAt(
   db: Queries,

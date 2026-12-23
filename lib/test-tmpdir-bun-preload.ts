@@ -38,7 +38,7 @@
 import { afterAll } from "bun:test";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { scopeTestTmpdir } from "./test-tmpdir.ts";
+import { reapAbandonedTestTmpdirs, scopeTestTmpdir } from "./test-tmpdir.ts";
 
 // Shared global names read by `plugin/shared/outbound/ledger.ts` and registered
 // by `plugin/shared/records/db.ts` when loaded, so test startup does not import
@@ -60,6 +60,7 @@ process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH ??= join(
   "@t@",
 );
 const scope = scopeTestTmpdir({ fixtureStartup: true });
+await reapAbandonedTestTmpdirs(scope);
 // Fake transport calls still exercise SQLite, within this test cycle's scope.
 const ledgerPath = join(scope.root, "outbound-budget.sqlite");
 const globals = globalThis as PreloadGlobals;

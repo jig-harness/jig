@@ -190,6 +190,8 @@ function buildSourceItemView(
     readinessExpiresAtMs: null,
     approval: null,
     labels: issue.labels,
+    assigneeId: null,
+    assignees: [],
     requestedReviewers: [],
   };
 }

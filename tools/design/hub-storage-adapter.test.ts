@@ -28,6 +28,7 @@ import {
   instance,
   observation,
   offer,
+  ownerEnrollment,
   propagate,
   sourcePosition,
   trusted,
@@ -307,12 +308,25 @@ test("records host status and monotonic checkpoints only under the current propa
       payload: { ...status.payload, sampledAtMs: 195 },
     }),
   ).toEqual({ ok: false, code: "revision-conflict" });
-  expect(store.acknowledgeHostFeed(host, ack)).toEqual(accepted);
+  expect(store.acknowledgeHostFeed(host, ack)).toEqual({
+    ok: false,
+    code: "invalid-cursor",
+  });
+  const verified = (cursor: string) => ({
+    ...host,
+    recoveryEpoch: 0,
+    streamSeq: cursor === ack.payload.cursor ? 3 : 1,
+  });
+  expect(store.acknowledgeHostFeed(host, ack, verified)).toEqual(accepted);
   expect(
-    store.acknowledgeHostFeed(host, {
-      ...ack,
-      payload: { ...ack.payload, streamSeq: 1 },
-    }),
+    store.acknowledgeHostFeed(
+      host,
+      {
+        ...ack,
+        payload: { streamSeq: 1, cursor: "b".repeat(32) },
+      },
+      verified,
+    ),
   ).toEqual(unchanged);
   expect(f.db.query("SELECT count(*) AS count FROM observation").get()).toEqual(
     { count: 2 },
@@ -373,6 +387,7 @@ test("commits owner leases and stops in work, and refuses missing logical locks"
   expect(store.partitionHead("directory")?.sequence).toBe(0);
   expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
   propagate(store, "work");
+  ownerEnrollment(f.db, grant);
   const owner = {
     ...host,
     repository: "repository",

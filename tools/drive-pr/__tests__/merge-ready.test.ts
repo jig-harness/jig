@@ -40,6 +40,7 @@ function facts(over: Partial<MergeFacts> = {}): MergeFacts {
     mergeQueue: false,
     reviewDecision: null,
     authorAssociation: "MEMBER",
+    authorRepositoryWriter: true,
     labels: [],
     unresolvedThreads: 0,
     checks: [

@@ -24,6 +24,7 @@ import { FAILURE_EVENT } from "./failure-fields.ts";
 import {
   githubCloseLabelsFor,
   githubParkingFor,
+  type IssueSource,
   takeTurns,
 } from "./issue-offers.ts";
 import { providerRefusalFor } from "./provider-policy.ts";
@@ -56,12 +57,23 @@ import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 import type { PushDeliveryHandle } from "../push/delivery.ts";
 import {
+  createWebhookLedger,
+  WEBHOOK_LOG_EVENTS,
+  withWebhookRefusals,
+} from "./webhook-ledger.ts";
+import {
   openOptionalPushStore,
   optionalPushHandlers,
   pushCleanupHooks,
   pushRuntimeConfig,
   startOptionalPushDelivery,
 } from "../push/runtime.ts";
+
+function viewerPickupLabels(source: IssueSource | undefined): string[] {
+  return [source?.pickupLabel, source?.linear?.pickupLabel].filter(
+    (label) => label !== undefined,
+  );
+}
 
 // Starting never creates a database, and it never adopts one that provisioning
 // did not finish: the operator provisions again, which completes it.
@@ -210,6 +222,10 @@ async function serve(
     now: clock.wallMs,
   });
   const onDefect = (defect: IntakeDefect) => logger.log(sourceDefect(defect));
+  const webhooks = createWebhookLedger({
+    nowMs: clock.wallMs,
+    log: (input) => logger.log(input),
+  });
   const intake =
     sources && sourceSecrets
       ? connectSources({
@@ -220,6 +236,7 @@ async function serve(
           clock,
           fetch: (url, init) => fetch(url, init),
           onDefect,
+          onWebhookIgnored: webhooks.ignored,
           onBudgetExhausted: ({ source, retryAtMs }) =>
             logger.log({
               level: "warn",
@@ -277,7 +294,7 @@ async function serve(
     githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
     providerRefusal: providerRefusalFor(issueSource),
-    merge: { repositories },
+    merge: { repositories, ...(intake ? { looked: intake.lookAtMerge } : {}) },
     ...pushCleanupHooks(pushStore, getPushDelivery),
   };
   const identity = await createHubIdentity(identityOptions);
@@ -290,14 +307,19 @@ async function serve(
   };
   const inTurn = takeTurns();
   const priorities = connectPriorities(authority, clock, issueSource);
+  const pickupLabels = viewerPickupLabels(issueSource);
   const feed = feedReads({
     ...views,
+    pickupLabels,
     budgetHealth,
-    sourceHealth,
+    sourceHealth: withWebhookRefusals(sourceHealth, repositories, webhooks),
     repoIcons,
   });
   const viewReads = {
-    ...workReadHandlers(views),
+    ...workReadHandlers({
+      ...views,
+      pickupLabels,
+    }),
     ...rolloutStatusHandler({ ...views, rollout }),
     ...healthTotalsHandler(views),
     ...healthStallHandler({ ...views, worst: loopStalls.worst }),
@@ -334,19 +356,13 @@ async function serve(
     }),
   };
   using stop = termination(config.shutdownMs, clock, armDeadline);
-  let webhookRefusals = 0;
   const result = await startHub({
     ...server,
     relay,
     reservations: reserved.servers,
     signingKey: config.signingKey,
     now: clock.wallMs,
-    onWebhookRefusal: (code, status) =>
-      logger.log({
-        level: "warn",
-        event: "hub.webhook.refused",
-        fields: { code, status, count: ++webhookRefusals },
-      }),
+    onWebhookRefusal: webhooks.refused,
     onDefect: ({ phase, listener, traceId }) =>
       logger.log({
         level: "error",
@@ -563,11 +579,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           rows: "finite",
           bytes: "finite",
         },
-        "hub.webhook.refused": {
-          code: "identifier",
-          status: "finite",
-          count: "finite",
-        },
+        ...WEBHOOK_LOG_EVENTS,
         "hub.defect": {
           phase: {
             codes: [

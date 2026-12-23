@@ -363,7 +363,17 @@ export function keptPickup(
   const offered = own !== undefined && waitsFor(item, "pending-offer");
   const kept = { workId, target, watermark, evaluation };
   const waited = wait ? { wait } : {};
-  if (offered) return { ...kept, record: { ...waited, offerId: own.offerId } };
+  if (offered) {
+    const { pickupPosition } = record;
+    return {
+      ...kept,
+      record: {
+        ...waited,
+        offerId: own.offerId,
+        ...(pickupPosition === undefined ? {} : { pickupPosition }),
+      },
+    };
+  }
   return {
     ...kept,
     record: waitsFor(item, "active-lease")

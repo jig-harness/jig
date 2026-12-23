@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { run } from "../../../../../plugin/shared/proc.ts";
+import { insideCheckout } from "../checkout.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 import {
   relatedPath,
@@ -195,37 +196,6 @@ function canonicalRoot(path: string): string {
     return realpathSync.native(path);
   } catch {
     return path;
-  }
-}
-
-/**
- * Whether `path` sits inside a Git checkout that carries Git's checkout
- * marker in an ancestor: a `.git` directory or the `.git` file a linked
- * worktree or submodule has. A checkout of any repository changes
- * independently of the machine's policy, so a marked one is refused
- * whichever repository owns it, without an inventory of this repository's
- * roots.
- *
- * The scan cannot recognize a working tree that reaches an external Git
- * directory through `core.worktree` or `GIT_DIR`/`GIT_WORK_TREE`: such a
- * tree carries no marker, and nothing in it says which directory belongs
- * to it. Trust therefore rests on the installation root being writable
- * only by the machine, which no checkout can put content into; this scan
- * is the additional refusal for the layouts a marker reveals. An
- * unreadable ancestor is left to the caller's error path, which refuses
- * verification.
- */
-function insideCheckout(path: string): boolean {
-  let directory = dirname(path);
-  for (;;) {
-    if (
-      lstatSync(join(directory, ".git"), { throwIfNoEntry: false }) !==
-      undefined
-    )
-      return true;
-    const parent = dirname(directory);
-    if (parent === directory) return false;
-    directory = parent;
   }
 }
 

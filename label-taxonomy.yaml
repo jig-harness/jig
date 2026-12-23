@@ -125,12 +125,16 @@ categories:
     prefix: "program:"
     recommended: false
     max: 1
-    notes: the delivery program the issue belongs to
+    notes: >-
+      the delivery program the issue belongs to: the program whose branch
+      the issue's change lands on instead of the integration branch
     labels:
       - id: hub-1.0
         color: C5DEF5
         notes: >-
-          Hosted-hub program item: pull requests branch from and target main
+          Hosted-hub program item: the issue's change landed on the program
+          branch `hub-1.0` (now merged into `main`), not on the integration
+          branch
 
   # Why a clean-up closed the issue, so that everything it closed can be found.
   - id: closed

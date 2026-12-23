@@ -29,6 +29,8 @@ export interface FakeIssue {
   body: string;
   createdAt: string;
   association: string;
+  /** The author's login. */
+  login: string;
   labels: Set<string>;
   comments: FakeComment[];
 }
@@ -49,6 +51,11 @@ interface Partial {
 }
 
 const MAX_BODY = 65_536;
+
+/** The GraphQL type of an account, as GitHub names an app's bot. */
+function authorType(login: string): string {
+  return login.toLowerCase().endsWith("[bot]") ? "Bot" : "User";
+}
 
 /** The operation name a GraphQL document opens with. */
 function operationOf(query: string | undefined): string {
@@ -89,6 +96,12 @@ export class FakeGitHub {
   viewerCanCreateIssues = true;
   /** The viewer's login, and how GitHub associates it with the repository. */
   viewer = { login: "store-writer", association: "OWNER" };
+  /**
+   * Each login's repository permission in GitHub's upper-case vocabulary, or
+   * `null` when the collaborators lookup cannot answer. A login absent here
+   * is no collaborator.
+   */
+  readonly permissions = new Map<string, string | null>();
   /** The largest page a connection returns, to exercise cursors. */
   pageSize = 100;
   private nextNumber = 1;
@@ -98,6 +111,7 @@ export class FakeGitHub {
   private partials: Partial[] = [];
 
   constructor() {
+    this.permissions.set(this.viewer.login.toLowerCase(), "WRITE");
     this.server = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
@@ -125,6 +139,11 @@ export class FakeGitHub {
 
   stop(): void {
     this.server.stop(true);
+  }
+
+  /** Answer `login`'s repository permission lookup with `permission`, or unreadable when `null`. */
+  setPermission(login: string, permission: string | null): void {
+    this.permissions.set(login.toLowerCase(), permission);
   }
 
   /** Create the store's label, as `gh label create` would. */
@@ -162,6 +181,7 @@ export class FakeGitHub {
     body: string,
     association = "OWNER",
     labels = ["jig-reflection"],
+    login = `issue-author-${this.nextNumber}`,
   ): FakeIssue {
     const number = this.nextNumber++;
     const issue: FakeIssue = {
@@ -172,6 +192,7 @@ export class FakeGitHub {
       body,
       createdAt: this.tick(),
       association,
+      login,
       labels: new Set(labels),
       comments: [],
     };
@@ -279,6 +300,8 @@ export class FakeGitHub {
         return { addComment: { commentEdge: { node: this.comment(v.input) } } };
       case "JigReflectionUpdateIssue":
         return { updateIssue: { issue: this.updateIssue(v.input) } };
+      case "TrackerCollaborator":
+        return { repository: this.collaborators(v) };
       default:
         throw new GraphQLError("UNKNOWN", `unknown operation ${operation}`);
     }
@@ -334,7 +357,8 @@ export class FakeGitHub {
         url: c.url,
         body: c.body,
         authorAssociation: c.association,
-        author: { login: c.login },
+        viewerDidAuthor: c.login === this.viewer.login,
+        author: { __typename: authorType(c.login), login: c.login },
       })),
       pageInfo,
     };
@@ -357,9 +381,32 @@ export class FakeGitHub {
           body: issue.body,
           createdAt: issue.createdAt,
           authorAssociation: issue.association,
+          viewerDidAuthor: issue.login === this.viewer.login,
+          author: { __typename: authorType(issue.login), login: issue.login },
           comments: this.commentsPage(issue, v.comments, null),
         })),
         pageInfo,
+      },
+    };
+  }
+
+  private collaborators(v: Json): Json {
+    this.checkRepository(v);
+    const login = String(v.login);
+    if (!this.permissions.has(login.toLowerCase()))
+      return {
+        collaborators: { pageInfo: { hasNextPage: false }, edges: [] },
+      };
+    const permission = this.permissions.get(login.toLowerCase());
+    if (permission === null || permission === undefined)
+      throw new GraphQLError(
+        "INTERNAL",
+        "the collaborator permission could not be read",
+      );
+    return {
+      collaborators: {
+        pageInfo: { hasNextPage: false },
+        edges: [{ permission, node: { login } }],
       },
     };
   }
@@ -393,6 +440,7 @@ export class FakeGitHub {
       this.checkBody(input.body ?? ""),
       this.viewer.association,
       labels,
+      this.viewer.login,
     );
     return { id: issue.id, url: issue.url };
   }

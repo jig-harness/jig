@@ -4,12 +4,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type {
-  EffectReconcileRequest,
-  EffectReserveRequest,
-} from "@jig/protocol/contract";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
+import type { AppliedProof } from "../effects/journal.ts";
+import type { AttemptLease, Effect, HandedOver } from "../effects/ledger.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import {
   executionDetails,
@@ -48,6 +46,7 @@ import {
   keepLease,
   type KeptLease,
   mayStartLater,
+  ReservationWaitEnded,
   pause,
   untilAnswered,
   untilRead,
@@ -100,19 +99,7 @@ const WORKFLOWS: Readonly<
   "pr-branch": undefined,
 };
 
-type Reserve = EffectReserveRequest["payload"];
-type Launch = Pick<
-  Extract<Reserve, { effectKind: "launch" }>,
-  "effectKind" | "target"
->;
-type AppliedProof = Extract<
-  EffectReconcileRequest["payload"],
-  { appliedProof: unknown }
->["appliedProof"];
-type RefusalProof = Extract<
-  EffectReconcileRequest["payload"],
-  { refusalProof: unknown }
->["refusalProof"];
+type Launch = Extract<Effect, { effectKind: "launch" }>;
 
 /** What this host does for one kind of offer. */
 interface Assignment {
@@ -144,17 +131,9 @@ export interface LaunchLedger {
   /** Call `handOver` at most once for an attempt, and only when the hub
    * admitted it. `running` says it was called and started the worker. */
   perform(
-    lease: {
-      readonly workId: string;
-      readonly attempt: number;
-      readonly leaseId: string;
-      readonly grantRevision: number;
-      readonly evidenceRevision: number;
-    },
+    lease: AttemptLease,
     effect: Launch,
-    handOver: () => Promise<
-      { readonly applied: AppliedProof } | { readonly refused: RefusalProof }
-    >,
+    handOver: () => Promise<HandedOver>,
     beforeHandOver?: () => Promise<void>,
     beforeReserve?: () => Promise<void>,
   ): Promise<{ readonly state: string; readonly code?: string }>;
@@ -677,9 +656,17 @@ export function hostAttempts(
       },
     });
     const launching = routedLaunch(ledger, seat);
+    const reservationSignal = workflow === "pickup" ? signal : undefined;
     const ask = () =>
       launching.perform(
-        { workId, attempt, leaseId, grantRevision, evidenceRevision },
+        {
+          workId,
+          attempt,
+          leaseId,
+          grantRevision,
+          evidenceRevision,
+          reservationSignal,
+        },
         {
           effectKind: "launch",
           target: {
@@ -736,9 +723,15 @@ export function hostAttempts(
         },
         prepareReserve,
       );
-    const outcome = await untilRead(ask, signal, async () => {
-      frozen = await readAgain();
-    }).catch(async (error: unknown) => {
+    const outcome = await untilRead(
+      ask,
+      signal,
+      async () => {
+        frozen = await readAgain();
+      },
+      reservationSignal &&
+        ((code) => log("launch-retry", { workId, attempt, code })),
+    ).catch(async (error: unknown) => {
       await session?.end();
       throw error;
     });
@@ -844,7 +837,13 @@ export function hostAttempts(
       beforeHandOver,
     }).catch(async (error: unknown) => {
       if (error !== prevented) {
-        await assignment.undoClaim?.(signal, undefined, lease.live);
+        // The launch cutoff keeps time to take back a claim whose reservation
+        // never settled. The lease must still cover every tracker write.
+        await assignment.undoClaim?.(
+          error instanceof ReservationWaitEnded ? shutdown : signal,
+          undefined,
+          lease.live,
+        );
         throw error;
       }
       if (refusal) await refusal();

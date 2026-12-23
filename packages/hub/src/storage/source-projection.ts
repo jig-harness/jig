@@ -2,6 +2,7 @@
 // family keeps the revision that decided it; a trusted value yields only to a
 // newer trusted one, and a connector fills what no trusted read has settled.
 import type { ForgeObservation } from "@jig/protocol/contract";
+import { compactApprovalReceipt } from "./approval-receipt.ts";
 import { sql } from "drizzle-orm/sql";
 import type { Queries } from "./connection.ts";
 import { reconcileDisputes } from "./connector-disputes.ts";
@@ -324,7 +325,12 @@ function approvalChanged(
       WHERE p=${partition} AND family='approval' AND entity=${`trusted:${target}`}
       ORDER BY revision DESC LIMIT 2`,
   );
-  return latest?.body !== prior?.body;
+  return (
+    !!latest &&
+    (!prior ||
+      compactApprovalReceipt(latest.body) !==
+        compactApprovalReceipt(prior.body))
+  );
 }
 
 /** Fold the families one observation reported, and return those it decided. */
