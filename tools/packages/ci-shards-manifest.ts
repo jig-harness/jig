@@ -194,6 +194,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "an upgrade that is interrupted leaves the earlier version, and one that ends keeps its rows",
             "a foreign, later or altered database is refused unchanged",
             "a database whose text does not sort by bytes is refused",
+            "a PostgreSQL index takes every document that SQLite takes and finds each run once",
+            "a PostgreSQL column holds every whole number that SQLite's holds",
+            "provisioning ends with its signal and refuses a version that it doesn't have",
           ],
           "tools/packages/recovery-log/postgres-checkpoint.test.ts": [
             "a start reads from its checkpoint, pages a long log by page, and refuses a log that does not reach it",

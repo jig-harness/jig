@@ -25,15 +25,38 @@ BEFORE UPDATE OF consumed_ms ON effect FOR EACH ROW
 WHEN (OLD.consumed_ms IS NOT NULL AND NEW.consumed_ms IS DISTINCT FROM OLD.consumed_ms)
 EXECUTE FUNCTION refuse_consumed_ms();`;
 
-/** `jsonb` cannot hold the character U+0000, which JSON may spell as an
- * escape. An index must not refuse a row for it, so the escape is read as the
- * replacement character. The stored text keeps it. */
+/** What an index holds of a text in a stored document: a digest, because an
+ * index entry has a size limit that SQLite's has not. The digest covers the
+ * value's type, so the number 1 is not the text "1".
+ *
+ * PostgreSQL cannot decode two things that a document may spell as an escape:
+ * the character U+0000 and half a surrogate pair. An index must not refuse a
+ * row for them, so each becomes a mark that starts with U+FFFD, and a real
+ * U+FFFD is doubled: different texts keep different digests. `hub_text_key`
+ * gives the digest of a text to look for. */
 const functions = String.raw`CREATE FUNCTION refuse_consumed_ms() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'effect consumed time is immutable' USING ERRCODE = 'integrity_constraint_violation';
 END $$;
-CREATE FUNCTION hub_json(body TEXT) RETURNS jsonb IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
-RETURN pg_catalog.regexp_replace(body, '(?<!\\)((?:\\\\)*)\\u0000', '\1\\ufffd', 'g')::jsonb;`;
+CREATE FUNCTION hub_text_key(value TEXT) RETURNS bytea IMMUTABLE STRICT PARALLEL SAFE LANGUAGE sql
+RETURN sha256(convert_to('string:' || replace(value, U&'\FFFD', U&'\FFFD\FFFD'), 'UTF8'));
+CREATE FUNCTION hub_json_key(body TEXT, path TEXT[]) RETURNS bytea IMMUTABLE STRICT PARALLEL SAFE LANGUAGE plpgsql AS $$
+DECLARE
+  -- Without escaped backslashes, every backslash starts an escape.
+  clean TEXT := replace(replace(body, '\\', '\u005c'), U&'\FFFD', U&'\FFFD\FFFD');
+  found json;
+BEGIN
+  IF strpos(body, '\u') > 0 THEN
+    clean := regexp_replace(clean, '\\u[fF]{3}[dD]', U&'\FFFD\FFFD', 'g');
+    clean := replace(clean, '\u0000', U&'\FFFD' || '0');
+    clean := regexp_replace(clean, '\\u([dD][89abAB][0-9a-fA-F]{2})(?!\\u[dD][c-fC-F][0-9a-fA-F]{2})', U&'\FFFD' || '\1', 'g');
+    clean := regexp_replace(clean, '(?<!\\u[dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})', U&'\FFFD' || '\1', 'g');
+  END IF;
+  -- The json type keeps a number as it is written, and so has no largest one.
+  found := clean::json #> path;
+  IF json_typeof(found) = 'null' THEN RETURN NULL; END IF;
+  RETURN sha256(convert_to(json_typeof(found) || ':' || (clean::json #>> path), 'UTF8'));
+END $$;`;
 
 /** What each step says otherwise on PostgreSQL, in the order of the steps. A
  * step that both engines run as it is has an empty list, so a new SQLite step
@@ -67,21 +90,23 @@ const differences = [
       sqlite:
         "CASE WHEN json_valid(details) THEN json_extract(details,'$.observation.assigneeId') END",
       postgres:
-        "(CASE WHEN details IS JSON THEN hub_json(details) #>> '{observation,assigneeId}' END)",
+        "(CASE WHEN details IS JSON THEN hub_json_key(details,'{observation,assigneeId}') END)",
     },
+    // SQLite's LIKE takes no notice of the case of ASCII letters.
+    { sqlite: "event_id LIKE", postgres: "event_id ILIKE" },
   ],
   [
     {
       sqlite: `json_extract(lineage,'$.run'))
   WHERE json_extract(lineage,'$.run') IS NOT NULL`,
-      postgres: `(hub_json(lineage) ->> 'run'))
-  WHERE hub_json(lineage) ->> 'run' IS NOT NULL`,
+      postgres: `hub_json_key(lineage,'{run}'))
+  WHERE hub_json_key(lineage,'{run}') IS NOT NULL`,
     },
     {
       sqlite: `json_extract(lineage,'$.parent'))
   WHERE json_extract(lineage,'$.parent') IS NOT NULL`,
-      postgres: `(hub_json(lineage) ->> 'parent'))
-  WHERE hub_json(lineage) ->> 'parent' IS NOT NULL`,
+      postgres: `hub_json_key(lineage,'{parent}'))
+  WHERE hub_json_key(lineage,'{parent}') IS NOT NULL`,
     },
   ],
   [{ sqlite: "CHECK (json_valid(keys))", postgres: "CHECK (keys IS JSON)" }],
@@ -90,10 +115,11 @@ const differences = [
 };
 
 /** The steps as PostgreSQL runs them. A difference that no longer matches its
- * step exactly once is a mistake in this file. */
+ * step exactly once is a mistake in this file. SQLite's INTEGER holds 64 bits,
+ * PostgreSQL's only 32, so every such column is a BIGINT here. */
 export function postgresSteps(): readonly string[] {
   return migrations.map((step, index) => {
-    let text = step;
+    let text = step.replaceAll(/\bINTEGER\b/g, "BIGINT");
     for (const { sqlite, postgres } of differences[index] ?? []) {
       const parts = text.split(sqlite);
       if (parts.length !== 2)
@@ -110,7 +136,7 @@ export function postgresSteps(): readonly string[] {
 const APPLICATION = "JHUB";
 /** PostgreSQL has no place in its header for an application and a version. */
 const stamp = `CREATE TABLE hub_schema (
-  singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+  singleton BIGINT PRIMARY KEY CHECK (singleton=1),
   application TEXT NOT NULL CHECK (application='${APPLICATION}'),
   version BIGINT NOT NULL CHECK (version>0)
 )`;
@@ -183,6 +209,16 @@ async function requireByteOrder(tx: TransactionSQL): Promise<void> {
     refuse("Hub PostgreSQL requires a UTF8 database with the C locale");
 }
 
+/** The database belongs to the Hub alone. Another program's tables may stand in
+ * a schema that the Hub's own names never reach. */
+async function requireOwnDatabase(tx: TransactionSQL): Promise<void> {
+  const [other] = await tx.unsafe(`
+    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname<>current_schema() AND n.nspname<>'information_schema' AND n.nspname NOT LIKE 'pg\\_%'
+    LIMIT 1`);
+  if (other) refuse("foreign PostgreSQL database");
+}
+
 async function storedVersion(
   tx: TransactionSQL,
   steps: readonly string[],
@@ -204,18 +240,47 @@ async function storedVersion(
   return version;
 }
 
+export interface PostgresMigration {
+  /** Runs in the same transaction as the steps, as its last part. */
+  readonly beforeCommit?: (tx: TransactionSQL) => Promise<void>;
+  /** The version to stop at. A released Hub takes the current one. */
+  readonly target?: number;
+  /** Ends the wait. Without one, the wait ends after a minute. */
+  readonly signal?: AbortSignal;
+}
+
 /** Bring an empty database, or one that an earlier version left, to the
- * current schema in one transaction. Anything else is refused unchanged. */
+ * current schema in one transaction. Anything else is refused unchanged.
+ *
+ * A wait that `signal` ends drops the connection. The server then rolls back,
+ * or it had the whole step already: a second run finds out which and goes on. */
 export async function migratePostgresHub(
   sql: SQL,
-  beforeCommit?: (tx: TransactionSQL) => Promise<void>,
-  target: number = HUB_SCHEMA_VERSION,
+  {
+    beforeCommit,
+    target = HUB_SCHEMA_VERSION,
+    signal = AbortSignal.timeout(60_000),
+  }: PostgresMigration = {},
 ): Promise<void> {
   const steps = postgresSteps();
-  await sql.begin(async (tx) => {
+  if (!Number.isInteger(target) || target < 1 || target > steps.length)
+    throw new HubStorageError(
+      "invalid-input",
+      `no Hub schema version ${target}`,
+    );
+  signal.throwIfAborted();
+  const connection = await sql.reserve({ signal });
+  const ended = Promise.withResolvers<never>();
+  const end = () => {
+    ended.reject(signal.reason);
+    void connection.close({ timeout: 0 }).catch(() => undefined);
+  };
+  signal.addEventListener("abort", end, { once: true });
+  const work = connection.begin(async (tx) => {
     // Two programs that provision one database take turns.
     await tx`SELECT pg_advisory_xact_lock(hashtext('jig-hub-schema'))`;
     await requireByteOrder(tx);
+    await requireOwnDatabase(tx);
     const version = await storedVersion(tx, steps);
     if (version === target) return;
     if (version > target) refuse("Hub schema is newer than its target");
@@ -226,4 +291,10 @@ export async function migratePostgresHub(
       ON CONFLICT(singleton) DO UPDATE SET version=excluded.version`;
     await beforeCommit?.(tx);
   });
+  try {
+    await Promise.race([work, ended.promise]);
+  } finally {
+    signal.removeEventListener("abort", end);
+    if (!signal.aborted) connection.release();
+  }
 }

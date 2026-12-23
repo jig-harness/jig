@@ -53,6 +53,12 @@ columns and their order, types, keys, foreign keys, indexes and the number of
 checks at every version, and refuse the same bad rows on both engines. Nothing
 in the Hub opens a PostgreSQL store yet.
 
+Two differences hold for every step. An `INTEGER` column is a `BIGINT`, because
+PostgreSQL's `INTEGER` ends at 32 bits. An index over a text in a stored
+document holds a digest of it, `hub_json_key`, because PostgreSQL limits the
+size of an index entry and can't decode every document that SQLite takes. Look
+such a text up with `hub_text_key`.
+
 The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
 version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),
 inject an exception before commit and reopen a serialized image. They also

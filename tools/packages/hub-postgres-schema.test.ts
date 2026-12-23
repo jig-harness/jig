@@ -20,7 +20,8 @@ test("every SQLite schema step has a PostgreSQL side", () => {
   const steps = postgresSteps();
   expect(steps).toHaveLength(HUB_SCHEMA_VERSION);
   expect(migrations).toHaveLength(HUB_SCHEMA_VERSION);
-  for (const step of steps) expect(step).not.toMatch(/json_valid|RAISE\(/);
+  for (const step of steps)
+    expect(step).not.toMatch(/json_valid|json_extract|RAISE\(|\bINTEGER\b/);
 });
 
 interface Table {
@@ -33,9 +34,30 @@ interface Table {
 }
 type Tables = Record<string, Table>;
 
+/** An index as both engines would write it, without what only one of them
+ * prints, so that its expressions and its condition are compared too. */
+const plainIndex = (definition: string) =>
+  definition
+    .replaceAll(
+      /hub_json_key\((\w+), ?'\{([\w,]+)\}'(?:::text\[\])?\)/g,
+      (_all, body, path) =>
+        `json_extract(${body},'$.${path.replaceAll(",", ".")}')`,
+    )
+    .replaceAll(/(\w+) IS JSON/g, "json_valid($1)")
+    .replaceAll("IS DISTINCT FROM", "IS NOT")
+    .replaceAll("~~*", "LIKE")
+    .replaceAll(/::text|USING btree|ELSE NULL::bytea|public\.|[\s()]/g, "")
+    .toLowerCase();
+
 const sorted = (values: Iterable<string>) => [...values].sort();
-/** An expression in an index has no column name on either engine. */
-const named = (column: string | null) => column ?? "<expression>";
+
+const primaryKeyOf = (db: Database, table: string) =>
+  db
+    .query<{ name: string }, [string]>(
+      "SELECT name FROM pragma_table_info(?) WHERE pk>0 ORDER BY pk",
+    )
+    .all(table)
+    .map(({ name }) => name);
 
 function sqliteTables(version: number): Tables {
   using db = new Database(":memory:");
@@ -61,13 +83,12 @@ function sqliteTables(version: number): Tables {
       name: string;
       unique: number;
       origin: string;
-      partial: number;
     }>("SELECT * FROM pragma_index_list(?)", name);
     const keys = (index: string) =>
-      all<{ name: string | null }>(
+      all<{ name: string }>(
         "SELECT name FROM pragma_index_xinfo(?) WHERE key=1 ORDER BY seqno",
         index,
-      ).map((column) => named(column.name));
+      ).map((column) => column.name);
     const foreign = new Map<number, string[]>();
     for (const key of all<{
       id: number;
@@ -75,16 +96,21 @@ function sqliteTables(version: number): Tables {
       from: string;
       to: string | null;
       on_delete: string;
+      on_update: string;
       seq: number;
     }>("SELECT * FROM pragma_foreign_key_list(?) ORDER BY id,seq", name)) {
-      const parts = foreign.get(key.id) ?? [`${key.table} ${key.on_delete}`];
-      foreign.set(key.id, [...parts, key.from]);
+      const parts = foreign.get(key.id) ?? [
+        `${key.table} ${key.on_delete} ${key.on_update}`,
+      ];
+      // A key that names no column of the other table means its primary key.
+      const to = key.to ?? primaryKeyOf(db, key.table)[key.seq];
+      foreign.set(key.id, [...parts, `${key.from}>${to}`]);
     }
     tables[name] = {
       columns: columns.map(
         ({ name: column, type, notnull, dflt_value, pk }) =>
           // A SQLite primary key may hold a null where nobody forbids it.
-          `${column} ${type.toLowerCase()} ${notnull || pk ? "required" : "optional"} ${dflt_value ?? ""}`,
+          `${column} ${type.toLowerCase().replace("integer", "bigint")} ${notnull || pk ? "required" : "optional"} ${dflt_value ?? ""}`,
       ),
       primaryKey,
       unique: sorted(
@@ -96,9 +122,13 @@ function sqliteTables(version: number): Tables {
       indexes: sorted(
         lists
           .filter(({ origin }) => origin === "c")
-          .map(
-            (index) =>
-              `${index.name} ${keys(index.name).join()} ${index.unique ? "unique" : ""} ${index.partial ? "partial" : ""}`,
+          .map(({ name: index }) =>
+            plainIndex(
+              all<{ sql: string }>(
+                "SELECT sql FROM sqlite_schema WHERE type='index' AND name=?",
+                index,
+              )[0]?.sql ?? "",
+            ),
           ),
       ),
       checks: sql.replace(/--.*$/gm, "").match(/\bCHECK\s*\(/g)?.length ?? 0,
@@ -126,27 +156,23 @@ async function postgresTables(sql: SQL): Promise<Tables> {
     kind: string;
     columns: string[] | null;
     target: string | null;
+    targets: string[] | null;
     removal: string;
+    change: string;
   }[] = await sql`SELECT c.relname AS name, k.contype AS kind,
       (SELECT json_agg(a.attname ORDER BY u.at) FROM unnest(k.conkey) WITH ORDINALITY u(num,at)
         JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=u.num) AS columns,
-      f.relname AS target, k.confdeltype AS removal
+      (SELECT json_agg(a.attname ORDER BY u.at) FROM unnest(k.confkey) WITH ORDINALITY u(num,at)
+        JOIN pg_attribute a ON a.attrelid=f.oid AND a.attnum=u.num) AS targets,
+      f.relname AS target, k.confdeltype AS removal, k.confupdtype AS change
     FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid LEFT JOIN pg_class f ON f.oid=k.confrelid
     WHERE k.connamespace='public'::regnamespace AND k.contype<>'n' AND c.relname<>'hub_schema'`;
-  const indexes: {
-    name: string;
-    index: string;
-    columns: (string | null)[];
-    unique: boolean;
-    partial: boolean;
-  }[] = await sql`SELECT c.relname AS name, i.relname AS index,
-      (SELECT json_agg(a.attname ORDER BY u.at) FROM unnest(x.indkey::int2[]) WITH ORDINALITY u(num,at)
-        LEFT JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=u.num AND u.num>0) AS columns,
-      x.indisunique AS unique, x.indpred IS NOT NULL AS partial
+  const indexes: { name: string; text: string }[] =
+    await sql`SELECT c.relname AS name, pg_get_indexdef(i.oid) AS text
     FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_class c ON c.oid=x.indrelid
     WHERE c.relnamespace='public'::regnamespace AND c.relname<>'hub_schema'
       AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid=i.oid AND k.contype IN ('p','u'))`;
-  const removals: Record<string, string> = { a: "NO ACTION", c: "CASCADE" };
+  const actions: Record<string, string> = { a: "NO ACTION", c: "CASCADE" };
   const tables: Tables = {};
   for (const name of new Set(columns.map((column) => column.name))) {
     const own = constraints.filter((constraint) => constraint.name === name);
@@ -163,18 +189,17 @@ async function postgresTables(sql: SQL): Promise<Tables> {
       foreignKeys: sorted(
         of("f").map((key) =>
           [
-            `${key.target} ${removals[key.removal]}`,
-            ...(key.columns ?? []),
+            `${key.target} ${actions[key.removal]} ${actions[key.change]}`,
+            ...(key.columns ?? []).map(
+              (column, at) => `${column}>${key.targets?.[at]}`,
+            ),
           ].join(),
         ),
       ),
       indexes: sorted(
         indexes
           .filter((index) => index.name === name)
-          .map(
-            (index) =>
-              `${index.index} ${index.columns.map(named).join()} ${index.unique ? "unique" : ""} ${index.partial ? "partial" : ""}`,
-          ),
+          .map((index) => plainIndex(index.text)),
       ),
       checks: of("c").length,
     };
@@ -237,7 +262,7 @@ test.skipIf(!address)(
   async () => {
     await using database = await storage();
     for (let version = 1; version <= HUB_SCHEMA_VERSION; version++) {
-      await migratePostgresHub(database.owner, undefined, version);
+      await migratePostgresHub(database.owner, { target: version });
       expect(await postgresTables(database.owner)).toEqual(
         sqliteTables(version),
       );
@@ -293,7 +318,7 @@ test.skipIf(!address)(
   async () => {
     await using database = await storage();
     const sql = database.owner;
-    await migratePostgresHub(sql, undefined, 5);
+    await migratePostgresHub(sql, { target: 5 });
     await sql
       .unsafe(
         accepted
@@ -303,8 +328,10 @@ test.skipIf(!address)(
           .replace("running", "possibly-started"),
       )
       .simple();
-    const interrupted = migratePostgresHub(sql, async (tx) => {
-      await tx`SELECT pg_terminate_backend(pg_backend_pid())`;
+    const interrupted = migratePostgresHub(sql, {
+      beforeCommit: async (tx) => {
+        await tx`SELECT pg_terminate_backend(pg_backend_pid())`;
+      },
     });
     expect(
       await interrupted.then(
@@ -331,6 +358,11 @@ test.skipIf(!address)(
 /** One change to a current database that provisioning must not accept. */
 const altered = [
   ["another program's table", "CREATE TABLE unrelated(id INTEGER)", /foreign/],
+  [
+    "another program's table in a schema of its own",
+    "CREATE SCHEMA other CREATE TABLE unrelated(id INTEGER)",
+    /foreign/,
+  ],
   ["a later version", "UPDATE hub_schema SET version=99", /unsupported/],
   ["a missing index", "DROP INDEX one_attempt", /mismatch/],
   [
@@ -378,6 +410,116 @@ test.skipIf(!address)(
       (error: Error) => error.message,
     );
     expect(refusal).toMatch(/C locale/);
+  },
+  60_000,
+);
+
+/** Documents that SQLite takes, by the run they name. The last text in each is
+ * the run as JavaScript reads it. */
+const documents: readonly (readonly [string, string | undefined])[] = [
+  ['{"run":"plain"}', "plain"],
+  [String.raw`{"run":"plain\u0000"}`, undefined],
+  [String.raw`{"run":"plain\ufffd"}`, "plain\ufffd"],
+  [String.raw`{"run":"plain\ufffd0"}`, "plain\ufffd0"],
+  [String.raw`{"run":"plain\ud800"}`, undefined],
+  [String.raw`{"run":"plain\udc00"}`, undefined],
+  [String.raw`{"run":"plain\uD83D\uDE00"}`, "plain\u{1f600}"],
+  [String.raw`{"run":"plain\\u0000"}`, String.raw`plain\u0000`],
+  [String.raw`{"run":"\\\ud800"}`, undefined],
+  [String.raw`{"run":"\\ud800\udc00"}`, undefined],
+  [String.raw`{"run":"a","title":"\u0000 \ud800 \udc00 \\ud800"}`, "a"],
+  ['{"run":"b","cost":1e1000000}', "b"],
+  [JSON.stringify({ run: "é".repeat(10_000) }), "é".repeat(10_000)],
+  ['{"run":1}', undefined],
+  ['{"run":"1"}', "1"],
+];
+
+test.skipIf(!address)(
+  "a PostgreSQL index takes every document that SQLite takes and finds each run once",
+  async () => {
+    await using database = await storage();
+    const sql = database.owner;
+    await migratePostgresHub(sql);
+    using db = new Database(":memory:");
+    migrateHub(db);
+    db.exec("INSERT INTO partition_head VALUES ('work','work',0,NULL,NULL)");
+    await sql`INSERT INTO partition_head VALUES ('work','work',0,NULL,NULL)`;
+    for (const [at, [document]] of documents.entries()) {
+      const values = ["work", "h", `e${at}`, 1, "run", "[]", "d", 1, 0];
+      db.query("INSERT INTO trimmed_evidence VALUES (?,?,?,?,?,?,?,?,?,?)").run(
+        ...values,
+        document,
+      );
+      await sql`INSERT INTO trimmed_evidence VALUES ('work','h',${`e${at}`},1,'run','[]','d',1,0,${document})`;
+    }
+    for (const [at, [, run]] of documents.entries()) {
+      if (run === undefined) continue;
+      const found =
+        await sql`SELECT event_id FROM trimmed_evidence WHERE p='work' AND hub_json_key(lineage,'{run}')=hub_text_key(${run})`;
+      expect([...found], run.slice(0, 20)).toEqual([{ event_id: `e${at}` }]);
+      expect(
+        db
+          .query(
+            "SELECT event_id FROM trimmed_evidence WHERE p='work' AND json_extract(lineage,'$.run')=?",
+          )
+          .all(run),
+      ).toEqual([...found]);
+    }
+    const [keys] =
+      await sql`SELECT count(DISTINCT hub_json_key(lineage,'{run}')) AS n FROM trimmed_evidence`;
+    expect(Number(keys.n)).toBe(documents.length);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "a PostgreSQL column holds every whole number that SQLite's holds",
+  async () => {
+    await using database = await storage();
+    await migratePostgresHub(database.owner);
+    const statement = `INSERT INTO partition_head VALUES ('work','work',0,NULL,NULL);
+      INSERT INTO stream_delta VALUES ('work','a',1,2147483648,1,'b','{}')`;
+    using db = new Database(":memory:");
+    migrateHub(db);
+    db.exec(statement);
+    await database.owner.unsafe(statement).simple();
+    const [row] = await database.owner`SELECT part FROM stream_delta`;
+    expect(Number(row.part)).toBe(2_147_483_648);
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "provisioning ends with its signal and refuses a version that it doesn't have",
+  async () => {
+    await using database = await storage();
+    const other = new SQL(database.url, { max: 1 });
+    try {
+      for (const target of [0, 1.5, HUB_SCHEMA_VERSION + 1])
+        expect(
+          await migratePostgresHub(other, { target }).catch(
+            (error: Error) => error.message,
+          ),
+        ).toMatch(/no Hub schema version/);
+      await database.owner.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(hashtext('jig-hub-schema'))`;
+        const waited = await migratePostgresHub(other, {
+          signal: AbortSignal.timeout(200),
+        }).catch((error: Error) => error.name);
+        expect(waited).toBe("TimeoutError");
+      });
+      expect(
+        await count(database.owner, "pg_class WHERE relname='hub_schema'"),
+      ).toBe(0);
+      const again = new SQL(database.url, { max: 1 });
+      try {
+        await migratePostgresHub(again);
+      } finally {
+        await again.close({ timeout: 1 });
+      }
+    } finally {
+      await other.close({ timeout: 1 });
+    }
   },
   60_000,
 );
