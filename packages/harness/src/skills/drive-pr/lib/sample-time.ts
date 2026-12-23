@@ -36,7 +36,7 @@ export function stamp(v: unknown): string | null {
  * Parsing to epoch numbers removes the precision
  * dependency entirely.
  */
-export function epochOf(iso: string): number | null {
+function epochOf(iso: string): number | null {
   const ms = parseMs(iso);
   return Number.isNaN(ms) ? null : ms;
 }
@@ -50,10 +50,7 @@ export function epochOf(iso: string): number | null {
  * version. Callers that have not already established the comment predates
  * `asOf` want `usableAsOf` below, which checks both halves.
  */
-export function recoverableAsOf(
-  n: { lastEditedAt?: unknown },
-  asOf: string,
-): boolean {
+function recoverableAsOf(n: { lastEditedAt?: unknown }, asOf: string): boolean {
   const edited = n.lastEditedAt;
   if (edited === null || edited === undefined) return true;
   const editedAt = stamp(edited);

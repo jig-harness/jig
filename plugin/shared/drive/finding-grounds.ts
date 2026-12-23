@@ -19,7 +19,7 @@
 import { isRecord } from "../guards.ts";
 
 /** The four grounds, in reading order. */
-export const GROUND_NAMES = ["where", "what", "when", "soWhat"] as const;
+const GROUND_NAMES = ["where", "what", "when", "soWhat"] as const;
 
 export type GroundName = (typeof GROUND_NAMES)[number];
 
@@ -122,20 +122,31 @@ const LABELS: ReadonlyArray<[RegExp, GroundName]> = [
   [/^(?:so[\s-]*what|sowhat|consequence|impact)$/i, "soWhat"],
 ];
 
-/** A labelled field's value, or `null` when the value is blank or says unreadable. */
-function labelValue(raw: string): string | null {
+/** A value that names no ground: a placeholder rather than evidence. */
+const PLACEHOLDER = /^\(?(?:tbd|todo|n\/?a|none|unknown|\?+|-+|…|\.\.\.)\)?$/i;
+
+/**
+ * A labelled field's reading: `unreadable` when it says so, `absent` when it
+ * is blank or a placeholder, `present` otherwise.
+ */
+function labelValue(raw: string): GroundStatus {
   const text = raw.trim();
-  if (text === "" || /^\(?unreadable\)?$/i.test(text)) return null;
-  return text;
+  if (/^\(?unreadable\)?$/i.test(text)) return "unreadable";
+  if (text === "" || PLACEHOLDER.test(text)) return "absent";
+  return "present";
 }
 
 /**
  * The grounds this text states as labelled fields: `Where:`, `What:`, `When:`
  * and `So what:`, with Markdown emphasis and a list bullet allowed around the
- * label. A field with blank or `unreadable` content is not present.
+ * label. A labelled field decides its ground: blank or placeholder content is
+ * absent and `unreadable` content stays unreadable, never filled in from the
+ * prose around it. A present field wins over a later blank one.
  */
-function labelledGrounds(text: string): Partial<Record<GroundName, true>> {
-  const found: Partial<Record<GroundName, true>> = {};
+function labelledGrounds(
+  text: string,
+): Partial<Record<GroundName, GroundStatus>> {
+  const found: Partial<Record<GroundName, GroundStatus>> = {};
   for (const line of text.split(/\r?\n/)) {
     const stripped = line.replace(/\*\*|__/g, "").replace(/^\s*[-*+]\s+/, "");
     const colon = stripped.indexOf(":");
@@ -143,7 +154,8 @@ function labelledGrounds(text: string): Partial<Record<GroundName, true>> {
     const label = stripped.slice(0, colon).trim();
     const match = LABELS.find(([pattern]) => pattern.test(label));
     if (match === undefined) continue;
-    if (labelValue(stripped.slice(colon + 1)) !== null) found[match[1]] = true;
+    const value = labelValue(stripped.slice(colon + 1));
+    if (found[match[1]] !== "present") found[match[1]] = value;
   }
   return found;
 }
@@ -182,13 +194,17 @@ export function readFindingGrounds(text: unknown): FindingGrounds {
   )
     return unreadableGrounds();
   const labelled = labelledGrounds(text);
+  const prose = (found: boolean): GroundStatus =>
+    found ? "present" : "absent";
   const grounds: Record<GroundName, GroundStatus> = {
-    where: labelled.where || proseWhere(text) ? "present" : "absent",
-    what: labelled.what || proseWhat(text) ? "present" : "absent",
-    when: labelled.when || TRIGGER_CUE.test(text) ? "present" : "absent",
-    soWhat:
-      labelled.soWhat || CONSEQUENCE_CUE.test(text) ? "present" : "absent",
+    where: labelled.where ?? prose(proseWhere(text)),
+    what: labelled.what ?? prose(proseWhat(text)),
+    when: labelled.when ?? prose(TRIGGER_CUE.test(text)),
+    soWhat: labelled.soWhat ?? prose(CONSEQUENCE_CUE.test(text)),
   };
-  const allPresent = GROUND_NAMES.every((name) => grounds[name] === "present");
-  return { status: allPresent ? "present" : "absent", grounds };
+  if (GROUND_NAMES.every((name) => grounds[name] === "present"))
+    return { status: "present", grounds };
+  if (GROUND_NAMES.every((name) => grounds[name] === "unreadable"))
+    return unreadableGrounds();
+  return { status: "absent", grounds };
 }

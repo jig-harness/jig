@@ -118,6 +118,18 @@ anything downstream that counts them. If a reply is genuinely *not* a verdict â€
 clarifying question mid-thread â€” say so explicitly rather than inventing a state;
 "cannot tell" is a real outcome and must not be rounded to a real one.
 
+**A blocking finding states its grounds.** Treat a finding as blocking only
+when it shows four things: **where** (a concrete location), **what** (the code
+or text quoted), **when** (the input, state or sequence that triggers it) and
+**so what** (the consequence a user or operator would see). A finding that
+cannot say what breaks and how is a question, not a blocking disposition; a
+design or maintainability concern is advisory unless the choice is a one-way
+door (a published interface, a stored format, a migration). Record, for every
+`high` or `blocker` finding, whether its grounds are present, absent or
+unreadable beside the severity you read: the record is an observation and
+changes no disposition, and a missing or unreadable ground never lowers a
+severity silently.
+
 Two things are **not** an agent's call and stop for a human
 ([HITL](#human-in-the-loop-boundaries)):
 

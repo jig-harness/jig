@@ -14,6 +14,7 @@ import {
   isSevereSeverity,
   lowerSeverity,
   readFindingGrounds,
+  type SevereFindingGrounds,
 } from "../../../../../../plugin/shared/drive/finding-grounds.ts";
 import {
   bandFor,
@@ -26,7 +27,7 @@ import type { RoundPaths } from "./state/round-paths.ts";
 import type { RoundRecord } from "./state/round-records.ts";
 
 /** Declared before the replay is read: thresholds for acting on the grounds report. */
-export const GROUNDS_REPLAY_THRESHOLDS = {
+const GROUNDS_REPLAY_THRESHOLDS = {
   /** The fewest severe claims a reviewer needs before its share is acted on. */
   minSevereClaims: 1,
   /** Act when a reviewer's grounded share is below this share. */
@@ -34,7 +35,7 @@ export const GROUNDS_REPLAY_THRESHOLDS = {
 } as const;
 
 /** The threshold declaration a reader sees before the simulated replay. */
-export function declareGroundsThresholds(): string {
+function declareGroundsThresholds(): string {
   return `thresholds declared before the replay is read: act on a reviewer with ${GROUNDS_REPLAY_THRESHOLDS.minSevereClaims}+ severe claim(s) whose grounded share is below ${(GROUNDS_REPLAY_THRESHOLDS.minGroundedShare * 100).toFixed(1)}%, or when the simulated ladder or churn-brake outcome changes`;
 }
 
@@ -55,12 +56,16 @@ export interface GroundsReplayInput {
   roundRecords?: readonly RoundRecord[];
   churnAckRound?: number;
   churnRounds?: number;
+  /** Why the churn-brake setting could not be read; the brake replay is then unavailable with this reason. */
+  churnRoundsProblem?: string;
 }
 
 export interface LadderReplay {
   available: boolean;
   reason: string;
   ungrounded: number;
+  /** Ungrounded findings whose round could not be attributed: left out of the replay, not counted as unchanged. */
+  unattributed: number;
   wouldDecline: number;
   changed: boolean;
 }
@@ -79,6 +84,8 @@ export interface GroundsReplay {
 }
 
 export interface GroundsMetrics {
+  /** What the share and the replay read: bot-started inline review threads only, never summary findings. */
+  scope: "inline-threads";
   severe: number;
   grounded: number;
   absent: number;
@@ -100,7 +107,12 @@ function roundByHead(reviews: readonly ReviewSample[]): Map<string, number> {
   return map;
 }
 
-/** Whether a lowered finding would fall below a band's severity floor, given the finding's own round and category. */
+/**
+ * Whether a lowered finding would fall below a band's severity clause, given
+ * the finding's own round and category. This is the severity clause alone:
+ * the full stance (`max_tier`, `self_inflicted`, the fail-open rule) is not
+ * replayed, so a loss of this clause's admission is not a decline.
+ */
 function severityFloorDeclines(
   config: LadderConfig,
   round: number,
@@ -127,19 +139,34 @@ function sameTrip(a: ChurnTrip | null, b: ChurnTrip | null): boolean {
   );
 }
 
-/** The rounds whose severe fact rested only on ungrounded severe findings, lowered to non-severe. */
-function loweredRounds(input: GroundsReplayInput): RoundPaths[] | null {
-  if (input.roundPaths === undefined || input.roundRecords === undefined)
-    return null;
+/** Whether a finding is still severe once an ungrounded one is read one severity lower. */
+function severeAfterLowering(g: SevereFindingGrounds): boolean {
+  return g.status === "present" || isSevereSeverity(lowerSeverity(g.severity));
+}
+
+/**
+ * The round evidence with each severe round's fact recomputed from its
+ * findings after the one-step lowering, or the count of severe rounds whose
+ * grounds reading is missing or empty: a replay over partial evidence would
+ * report an outcome the evidence cannot support.
+ */
+function loweredRounds(
+  roundPaths: readonly RoundPaths[],
+  roundRecords: readonly RoundRecord[],
+): { ok: true; rounds: RoundPaths[] } | { ok: false; missing: number } {
   const byRound = new Map<number, RoundRecord>();
-  for (const r of input.roundRecords) byRound.set(r.round, r);
-  return input.roundPaths.map((e) => {
+  for (const r of roundRecords) byRound.set(r.round, r);
+  let missing = 0;
+  const rounds = roundPaths.map((e) => {
     if (e.severe !== true) return e;
-    const record = byRound.get(e.round);
-    if (record?.grounds === undefined) return e;
-    const grounded = record.grounds.some((g) => g.status === "present");
-    return grounded ? e : { ...e, severe: false };
+    const grounds = byRound.get(e.round)?.grounds;
+    if (grounds === undefined || grounds.length === 0) {
+      missing += 1;
+      return e;
+    }
+    return grounds.some(severeAfterLowering) ? e : { ...e, severe: false };
   });
+  return missing === 0 ? { ok: true, rounds } : { ok: false, missing };
 }
 
 function ladderReplayOf(
@@ -153,16 +180,22 @@ function ladderReplayOf(
       available: false,
       reason: loaded?.anomaly || "no decline-ladder config was read",
       ungrounded: ungrounded.length,
+      unattributed: 0,
       wouldDecline: 0,
       changed: false,
     };
   const rounds = roundByHead(sample.reviews);
   let wouldDecline = 0;
+  let unattributed = 0;
   for (const { thread } of ungrounded) {
     const round =
       thread.reviewedHeadOid === null
-        ? 0
-        : (rounds.get(thread.reviewedHeadOid) ?? 0);
+        ? undefined
+        : rounds.get(thread.reviewedHeadOid);
+    if (round === undefined) {
+      unattributed += 1;
+      continue;
+    }
     const category = thread.category;
     if (
       !severityFloorDeclines(config, round, thread.severity, category) &&
@@ -179,6 +212,7 @@ function ladderReplayOf(
     available: true,
     reason: "",
     ungrounded: ungrounded.length,
+    unattributed,
     wouldDecline,
     changed: wouldDecline > 0,
   };
@@ -193,15 +227,24 @@ function brakeReplayOf(input: GroundsReplayInput): BrakeReplay {
       wouldPark: null,
       changed: false,
     };
-  const lowered = loweredRounds(input);
-  if (lowered === null)
-    return {
-      available: false,
-      reason: "no round records with grounds were read",
-      actualPark: null,
-      wouldPark: null,
-      changed: false,
-    };
+  const unavailable = (reason: string): BrakeReplay => ({
+    available: false,
+    reason,
+    actualPark: null,
+    wouldPark: null,
+    changed: false,
+  });
+  if (input.churnRoundsProblem !== undefined)
+    return unavailable(
+      `the churn-brake setting could not be read: ${input.churnRoundsProblem}`,
+    );
+  if (input.roundRecords === undefined)
+    return unavailable("no round records with grounds were read");
+  const lowered = loweredRounds(input.roundPaths, input.roundRecords);
+  if (!lowered.ok)
+    return unavailable(
+      `${lowered.missing} severe round(s) carry no grounds reading`,
+    );
   const opts = { rounds: input.churnRounds ?? 4 };
   const base = {
     roundPaths: input.roundPaths,
@@ -210,7 +253,10 @@ function brakeReplayOf(input: GroundsReplayInput): BrakeReplay {
       : { churnAckRound: input.churnAckRound }),
   };
   const actualPark = structuralChurn(base, opts);
-  const wouldPark = structuralChurn({ ...base, roundPaths: lowered }, opts);
+  const wouldPark = structuralChurn(
+    { ...base, roundPaths: lowered.rounds },
+    opts,
+  );
   return {
     available: true,
     reason: "",
@@ -265,6 +311,7 @@ export function computeGroundsMetrics(
     bucket.groundedShare =
       bucket.severe === 0 ? null : bucket.grounded / bucket.severe;
   return {
+    scope: "inline-threads",
     severe,
     grounded,
     absent,
@@ -284,21 +331,33 @@ function pct(v: number | null): string {
 
 function renderLadderReplay(l: LadderReplay): string {
   if (!l.available) return `unavailable (${l.reason}) (simulated)`;
+  const unattributed =
+    l.unattributed > 0
+      ? `; ${l.unattributed} left out, their round unattributed`
+      : "";
+  const replayed = l.ungrounded - l.unattributed;
   if (l.wouldDecline > 0)
-    return `${l.wouldDecline}/${l.ungrounded} ungrounded severe claim(s) would fall below a band's severity clause and be declined (simulated)`;
-  return `no change over ${l.ungrounded} ungrounded severe claim(s) (simulated)`;
+    return `${l.wouldDecline}/${replayed} ungrounded severe claim(s) would lose a band's severity-clause admission; the full stance is not replayed${unattributed} (simulated)`;
+  return `no severity-clause change over ${replayed} ungrounded severe claim(s)${unattributed} (simulated)`;
 }
 
 function describePark(trip: ChurnTrip): string {
   return `${trip.kind} on ${trip.paths.slice(0, 5).join(", ")} in rounds ${trip.rounds.join(", ")}`;
 }
 
+/**
+ * The brake replay compares the churn predicate over the final retained
+ * window, not the gate's decision at each round: a trip is the predicate's
+ * result, which the live gate may still have withheld (lost evidence, an
+ * unmeasured newest round, an unchanged head or base).
+ */
 function renderBrakeReplay(b: BrakeReplay): string {
   if (!b.available) return `unavailable (${b.reason}) (simulated)`;
-  if (!b.changed) return `no change (simulated)`;
+  if (!b.changed)
+    return `no predicate change over the final retained window (simulated)`;
   if (b.wouldPark !== null)
-    return `would park: ${describePark(b.wouldPark)} (simulated)`;
-  return `would no longer park: the recorded evidence parked (simulated)`;
+    return `churn predicate would trip over the final retained window: ${describePark(b.wouldPark)} (simulated)`;
+  return `churn predicate would no longer trip over the final retained window (simulated)`;
 }
 
 /** Render the grounds share per reviewer and the declared, simulated replay. */

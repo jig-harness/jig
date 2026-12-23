@@ -8,7 +8,8 @@ the severity it read, without changing any outcome or verdict.
 ### Added
 
 - M7 states the four finding grounds (where, what, when, so what), the
-  question and one-way-door rules, and the glossary terms
+  question and one-way-door rules in its README and its copyable lifecycle
+  template, and the glossary terms
   ([M7](../modules/M7-pr-lifecycle-review/README.md),
   [glossary](../GLOSSARY.md)).
 - The round record holds the grounds reading for every severe (`high` or
@@ -18,7 +19,7 @@ the severity it read, without changing any outcome or verdict.
 - The loop-economy report prints the grounded share per reviewer with
   denominators, unreadable counted apart, and a declared simulation of the
   ladder and churn-brake effect of reading ungrounded severe claims one
-  severity lower
+  severity lower, over inline review threads only
   ([loop cost](../plugin/skills/drive-pr/references/loop-cost.md)).
 - The reviewer mapping table carries a finding-grounds column saying whether
   each reviewer emits the grounds as fields or the pass judges them from

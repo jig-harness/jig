@@ -395,9 +395,7 @@ export interface ReportDeps {
  * unreadable input leaves its replay unavailable with a reason, never
  * failing the economy report.
  */
-export async function resolveGroundsReplay(
-  pr: string,
-): Promise<GroundsReplayInput> {
+async function resolveGroundsReplay(pr: string): Promise<GroundsReplayInput> {
   const setting = churnRoundsSetting();
   const input: GroundsReplayInput = {};
   try {
@@ -407,6 +405,7 @@ export async function resolveGroundsReplay(
     input.ladder = null;
   }
   if (setting.ok) input.churnRounds = setting.value;
+  else input.churnRoundsProblem = setting.failure.reason;
   const r = await runDriveState(["get", pr], { stderr: "pipe" });
   if (r.code === 0) {
     try {

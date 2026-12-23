@@ -140,6 +140,34 @@ describe("the finding grounds reader", () => {
       expect(readFindingGrounds(text)).toEqual(unreadableGrounds());
   });
 
+  it("keeps an explicitly unreadable field unreadable instead of reading it from prose", () => {
+    const text = [
+      "**Where:** src/app.ts:42",
+      "**What:** `if (token) return;`",
+      "**When:** unreadable",
+      "**So what:** the operator sees a crash",
+    ].join("\n");
+    expect(readFindingGrounds(text)).toEqual({
+      status: "absent",
+      grounds: {
+        where: "present",
+        what: "present",
+        when: "unreadable",
+        soWhat: "present",
+      },
+    });
+  });
+
+  it("reads a placeholder field as absent, never present", () => {
+    const text = ALL_FOUR.replace(
+      "**So what:** the operator sees a crash",
+      "**So what:** TBD",
+    );
+    const reading = readFindingGrounds(text);
+    expect(reading.status).toBe("absent");
+    expect(reading.grounds.soWhat).toBe("absent");
+  });
+
   it("records a partial reading as absent with each ground beside it", () => {
     const read = readFindingGrounds(
       "Where: src/app.ts:10\nWhat: `return null;`",
@@ -204,6 +232,22 @@ describe("the round record holds the grounds reading", () => {
     expect(records[0]?.grounds).toEqual(evidence.grounds);
     // A round without a recorded grounds field still validates.
     expect(observationProblem(observed)).toBeNull();
+  });
+
+  it("keeps a measured round with no severe findings apart from an unmeasured one", () => {
+    const measured = roundObservation({
+      ...emptyReport(),
+      apiHead: SHA,
+      roundGrounds: [],
+    });
+    expect(measured.grounds).toEqual([]);
+    expect(withRoundRecord([], 1, measured, AT)[0]?.grounds).toEqual([]);
+    const unmeasured = roundObservation({
+      ...emptyReport(),
+      apiHead: SHA,
+      roundGrounds: null,
+    });
+    expect("grounds" in unmeasured).toBe(false);
   });
 
   it("stores the reading in the drive state through record-paths", async () => {
@@ -490,11 +534,94 @@ describe("the loop-economy grounds report", () => {
     expect(out).toContain("thresholds declared before the replay is read");
     expect(out).toContain("simulation (NOT applied");
     expect(out).toContain(
-      "2/3 ungrounded severe claim(s) would fall below a band's severity clause and be declined (simulated)",
+      "2/3 ungrounded severe claim(s) would lose a band's severity-clause admission; the full stance is not replayed (simulated)",
     );
-    expect(out).toContain("would park: same-file");
+    expect(out).toContain(
+      "churn predicate would trip over the final retained window: same-file",
+    );
+    expect(m.grounds.scope).toBe("inline-threads");
     expect(out.indexOf("thresholds declared")).toBeLessThan(
       out.indexOf("simulation (NOT applied"),
+    );
+  });
+
+  const replayOf = (input: Parameters<typeof computeLoopMetrics>[4]) =>
+    computeLoopMetrics(sample(), null, new Set(), null, input).grounds.replay;
+  const blockerRecord = (round: number): RoundRecord => {
+    const r = ungroundedRecord(round);
+    return {
+      ...r,
+      grounds: (r.grounds ?? []).map((g) => ({
+        ...g,
+        severity: "blocker" as const,
+      })),
+    };
+  };
+
+  it("keeps a round severe when an ungrounded blocker is only lowered to high", () => {
+    const brake = replayOf({
+      roundPaths,
+      roundRecords: [1, 2, 3, 4].map(blockerRecord),
+      churnRounds: 4,
+    }).brake;
+    expect(brake.available).toBe(true);
+    expect(brake.changed).toBe(false);
+    expect(brake.actualPark).toBeNull();
+    expect(brake.wouldPark).toBeNull();
+  });
+
+  it("leaves the brake replay unavailable when a severe round has no grounds reading", () => {
+    const missing = replayOf({
+      roundPaths,
+      roundRecords: [1, 2, 3].map(ungroundedRecord),
+      churnRounds: 4,
+    }).brake;
+    expect(missing.available).toBe(false);
+    expect(missing.reason).toBe("1 severe round(s) carry no grounds reading");
+    const empty = replayOf({
+      roundPaths,
+      roundRecords: [
+        ...[1, 2, 3].map(ungroundedRecord),
+        { ...ungroundedRecord(4), grounds: [] },
+      ],
+      churnRounds: 4,
+    }).brake;
+    expect(empty.available).toBe(false);
+    expect(empty.wouldPark).toBeNull();
+  });
+
+  it("leaves the brake replay unavailable when the churn setting could not be read", () => {
+    const m = computeLoopMetrics(sample(), null, new Set(), null, {
+      roundPaths,
+      roundRecords: [1, 2, 3, 4].map(ungroundedRecord),
+      churnRoundsProblem: "DRIVE_PR_CHURN_ROUNDS is not a count",
+    });
+    expect(m.grounds.replay.brake.available).toBe(false);
+    expect(renderLoopMetrics(m)).toContain(
+      "brake    unavailable (the churn-brake setting could not be read: DRIVE_PR_CHURN_ROUNDS is not a count) (simulated)",
+    );
+  });
+
+  it("leaves a finding whose round cannot be attributed out of the ladder replay", () => {
+    const m = computeLoopMetrics(
+      sample({
+        threads: [
+          thread({ severity: "high", body: NONE, reviewedHeadOid: null }),
+          thread({ severity: "high", body: NONE, reviewedHeadOid: "gone" }),
+        ],
+      }),
+      null,
+      new Set(),
+      null,
+      { ladder: loaded },
+    );
+    expect(m.grounds.replay.ladder).toMatchObject({
+      ungrounded: 2,
+      unattributed: 2,
+      wouldDecline: 0,
+    });
+    expect(renderLoopMetrics(m)).toContain(
+      "no severity-clause change over 0 ungrounded severe claim(s); 2 left out, their round unattributed (simulated)",
     );
   });
 
@@ -703,6 +830,33 @@ reply:
     expect(on.record).toEqual(off.record);
     expect(off.hasGrounds).toBe(false);
     expect(on.hasGrounds).toBe(true);
+  });
+
+  it("reads a finding-text file only when it is a bounded regular file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "finding-text-"));
+    try {
+      const small = join(dir, "small.md");
+      writeFileSync(small, ALL_FOUR);
+      expect(severeGroundsReading("high", small, "")).toEqual(
+        readFindingGrounds(ALL_FOUR),
+      );
+      const large = join(dir, "large.md");
+      writeFileSync(large, `${ALL_FOUR}\n${"x".repeat(300 * 1024)}`);
+      expect(severeGroundsReading("high", large, "")).toEqual(
+        unreadableGrounds(),
+      );
+      expect(severeGroundsReading("high", dir, "")).toEqual(
+        unreadableGrounds(),
+      );
+      const fifo = join(dir, "pipe");
+      const made = spawnSync("mkfifo", [fifo]);
+      if (made.status === 0)
+        expect(severeGroundsReading("high", fifo, "")).toEqual(
+          unreadableGrounds(),
+        );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("records the triage reading beside the severity for a severe finding only", () => {

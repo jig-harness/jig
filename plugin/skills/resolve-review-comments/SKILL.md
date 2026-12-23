@@ -284,7 +284,7 @@ bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-r
 its verdict for this review round; an accepted hold without a matching
 accepting verdict is refused (exit 2). In a standalone installation without
 `drive-pr`, omit `--key`: the ladder still computes its answer, and no drive
-hold exists to record or release. For a `high` or `blocker` finding, pass `--grounds` (the pass's prose reading) or `--finding-text` (a text the reader can read) to record whether its four [finding grounds](references/triage-rubric.md#finding-grounds) are present, absent or unreadable beside the severity; it is an observation only, changes no outcome, verdict, park or exit code, and a missing reading records `unreadable`, never lowering a severity silently.
+hold exists to record or release. In a keyed drive run (the reading is stored only with `--key`), for a `high` or `blocker` finding, pass `--grounds` (the pass's prose reading) or `--finding-text` (a text the reader can read) to record whether its four [finding grounds](references/triage-rubric.md#finding-grounds) are present, absent or unreadable beside the severity; it is an observation only, changes no outcome, verdict, park or exit code, and a missing reading records `unreadable`, never lowering a severity silently.
 `--tier` is the finding's rank in the rubric's
 [Priorities](references/triage-rubric.md#priorities): 1 CI pipelines and
 quality gates, 2 production code, 3 docs, 4 tests (a vacuous test ranks 1).

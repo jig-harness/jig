@@ -106,7 +106,7 @@
  * shebang only carries the POSIX direct-execution path.
  */
 
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
 import {
   type FindingGrounds,
@@ -516,12 +516,12 @@ export async function main(): Promise<number> {
   const verdict = resolveStance(loaded, input, obligatory);
   verdict.anomalies = [...anomalies, ...verdict.anomalies];
   for (const line of verdict.anomalies) console.error(`triage-ladder: ${line}`);
-  const recordedGrounds = severeGroundsReading(
-    severity,
-    findingText,
-    groundsRaw,
-  );
   if (key !== "") {
+    const recordedGrounds = severeGroundsReading(
+      severity,
+      findingText,
+      groundsRaw,
+    );
     const saved = await run(
       skillArgv("drive-pr", "drive-state", ["record-ladder", pr]),
       {
@@ -550,10 +550,41 @@ export async function main(): Promise<number> {
 
 if (import.meta.main) runMain("triage-ladder", main);
 
+/** The most finding text read; a longer file is truncated and so unreadable. */
+const FINDING_TEXT_MAX_BYTES = 256 * 1024;
+
+/**
+ * A finding-text file's content, or `null` when it is no regular file, is
+ * longer than the bound or cannot be read. It is opened without blocking, so
+ * a named pipe with no writer is refused instead of waited on.
+ */
+function readFindingText(path: string): string | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > FINDING_TEXT_MAX_BYTES) return null;
+    const buffer = Buffer.alloc(FINDING_TEXT_MAX_BYTES + 1);
+    let length = 0;
+    for (;;) {
+      const n = readSync(fd, buffer, length, buffer.length - length, null);
+      if (n === 0) break;
+      length += n;
+      if (length > FINDING_TEXT_MAX_BYTES) return null;
+    }
+    return buffer.subarray(0, length).toString("utf8");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 /**
  * The grounds reading recorded beside the severity for a `high` or `blocker`
- * finding. A missing text or reading records `unreadable`, never absent or
- * present, so recall comes first; no verdict, park or exit reads it.
+ * finding. A missing, oversized or non-regular text or a missing reading
+ * records `unreadable`, never absent or present, so recall comes first; no
+ * verdict, park or exit reads it.
  */
 function severeGroundsReading(
   severity: string,
@@ -562,11 +593,8 @@ function severeGroundsReading(
 ): FindingGrounds | undefined {
   if (!isSevereSeverity(severity)) return undefined;
   if (findingText !== "") {
-    try {
-      return readFindingGrounds(readFileSync(findingText, "utf8"));
-    } catch {
-      return unreadableGrounds();
-    }
+    const text = readFindingText(findingText);
+    return text === null ? unreadableGrounds() : readFindingGrounds(text);
   }
   if (groundsRaw !== "")
     return groundsForStatus(groundsRaw as "present" | "absent" | "unreadable");

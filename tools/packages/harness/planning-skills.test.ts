@@ -102,7 +102,28 @@ const normalise = (text: string, root: string): string =>
       "<id>",
     )
     .replace(/(?<![\d.])\d+\.\d+\.\d+\b/g, "<version>")
-    .replace(/\bjig-audit-\w{6}\b/g, "jig-audit-<id>");
+    .replace(/\bjig-audit-\w{6}\b/g, "jig-audit-<id>")
+    // The criteria catalogue grows between releases; parity is in how the
+    // program runs, not in how many criteria the draft counts.
+    .replace(
+      /\d+ decided by probes, \d+ left not examined (.*?), \d+ to score/g,
+      "<n> decided by probes, <n> left not examined $1, <n> to score",
+    )
+    .replace(/^\d+ problem\(s\):/gm, "<n> problem(s):");
+
+/** The audit criteria ids a plugin tree ships, as `M7/criterion-id`. */
+function criteriaIds(pluginDir: string): Set<string> {
+  const ids = new Set<string>();
+  const dir = join(pluginDir, "skills", "audit", "criteria");
+  for (const file of globSync("*.yaml", { cwd: dir })) {
+    const module = basename(file).split("-")[0];
+    for (const m of readFileSync(join(dir, file), "utf8").matchAll(
+      /^\s*- id:\s*([a-z0-9-]+)\s*$/gm,
+    ))
+      ids.add(`${module}/${m[1]}`);
+  }
+  return ids;
+}
 
 describe.skipIf(
   skipsOnWindows(
@@ -119,6 +140,8 @@ describe.skipIf(
   let scratch: string;
   let bin: string;
   let made = 0;
+  /** Criteria the catalogue gained since the frozen release, whose lines only the installed program prints. */
+  let addedCriteria: RegExp | null = null;
 
   beforeAll(async () => {
     suite = await startSuite();
@@ -151,6 +174,15 @@ describe.skipIf(
       { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
     );
     expectSpawnExit(archive, 0, "archiving the captured release");
+    const before = criteriaIds(join(frozen, "plugin"));
+    const added = [...criteriaIds(join(ROOT, "plugin"))].filter(
+      (id) => !before.has(id),
+    );
+    if (added.length > 0)
+      addedCriteria = new RegExp(
+        `^.*\\b(?:${added.map((id) => id.replace(/[/-]/g, "\\$&")).join("|")})\\b.*\\n?`,
+        "gm",
+      );
   }, 600_000);
   afterAll(() => {
     suite?.stop();
@@ -299,10 +331,12 @@ describe.skipIf(
   ) {
     const told = async (run: Runner) => {
       const { m, ran } = await work(run);
+      const own = (text: string): string =>
+        addedCriteria === null ? text : text.replace(addedCriteria, "");
       return ran.map((r) => ({
         exitCode: r.exitCode,
-        stdout: normalise(withoutPlugin(r.stdout), m.root),
-        stderr: normalise(withoutPlugin(r.stderr), m.root),
+        stdout: normalise(own(withoutPlugin(r.stdout)), m.root),
+        stderr: normalise(own(withoutPlugin(r.stderr)), m.root),
       }));
     };
     return {

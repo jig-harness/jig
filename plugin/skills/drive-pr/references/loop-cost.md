@@ -61,8 +61,8 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
              bot-app — 2/3 severe claims grounded (66.7%) · 1 unreadable · 0 absent
              thresholds declared before the replay is read: act on a reviewer with 1+ severe claim(s) whose grounded share is below 50.0%, or when the simulated ladder or churn-brake outcome changes
   simulation (NOT applied — what the ladder and the churn brake would have done had ungrounded severe claims been read one severity lower):
-    ladder   no change over 1 ungrounded severe claim(s) (simulated)
-    brake    would park: same-file on a.ts in rounds 1, 2, 3, 4 (simulated)
+    ladder   no severity-clause change over 1 ungrounded severe claim(s) (simulated)
+    brake    churn predicate would trip over the final retained window: same-file on a.ts in rounds 1, 2, 3, 4 (simulated)
   defect-escape anchor: N/M declined findings escaped (≈X.X%), measured YYYY-MM-DD → YYYY-MM-DD — <baseline document> (policy: drive-pr references/loop-cost.md)
 ```
 
@@ -151,7 +151,15 @@ ladder and the structural-churn brake would have done had ungrounded severe
 claims been read one severity lower (one step: `blocker` → `high`, `high` →
 `medium`), using the local `.config/review-triage.yaml`, this clone's durable
 round records/paths and the churn setting, each best-effort; an unavailable
-input says why. Recording grounds changes no triage outcome, ladder verdict,
+input says why. The block reads bot-started inline review threads only, not
+summary findings (`scope: "inline-threads"` in `--json`). The ladder line
+replays a band's severity clause alone, not the full stance (`max_tier`,
+`self_inflicted`, the fail-open rule), so it reports a loss of that clause's
+admission rather than a decline, and leaves out findings whose round cannot
+be attributed. The brake line compares the churn predicate over the final
+retained window, not the gate's decision at each round; it is unavailable
+when the churn setting cannot be read or a severe round carries no grounds
+reading. Recording grounds changes no triage outcome, ladder verdict,
 brake, park or exit code, and an unreadable or missing ground never lowers a
 severity silently
 ([triage rubric](../../resolve-review-comments/references/triage-rubric.md#finding-grounds),
