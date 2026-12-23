@@ -1,5 +1,7 @@
 // What gates.yml and nightly.yml must hold for the separate suites to run, which
-// gates.test.ts compares them with.
+// gates-workflow-contract.test.ts compares them with.
+import { isRecord } from "../lib/record.ts";
+
 export type SuiteContract = {
   if?: string;
   needs?: string;
@@ -66,7 +68,7 @@ export function runnerAllowed(
 
 /** A job's strategy, as the nightly matrix jobs name their platform rows. */
 export type MatrixJob = {
-  strategy?: { matrix?: { include?: unknown } };
+  strategy?: { matrix?: unknown };
 };
 
 /**
@@ -75,7 +77,8 @@ export type MatrixJob = {
  * is malformed.
  */
 export function nightlyMatrixPlatforms(job: MatrixJob): string[] {
-  const include = job.strategy?.matrix?.include;
+  const matrix = job.strategy?.matrix;
+  const include = isRecord(matrix) ? matrix.include : undefined;
   if (!Array.isArray(include)) return [];
   const rows = include as Record<string, unknown>[];
   const valid = rows.every(

@@ -158,6 +158,7 @@ export function ownTestsProblems(catalog: SharedCatalog): string[] {
  * nowhere. The overlap is allowed when the overlapping area reaches the
  * suite's area through `impliedBy` (the same transitive closure CI uses to
  * select jobs), since owing that area then owes the suite and its job runs.
+ * The narrowed branch policy is checked separately in change-areas.ts.
  */
 function nestedOwnTestsProblems(catalog: SharedCatalog): string[] {
   const entries = Object.entries(catalog.areas);
@@ -171,17 +172,17 @@ function nestedOwnTestsProblems(catalog: SharedCatalog): string[] {
     );
   const problems: string[] = [];
   for (const [id, area] of entries) {
-    const implied = applyImpliedClosure([id], catalog);
-    for (const dir of ownTestDirs(area))
-      for (const suite of suites)
-        if (
-          suite.id !== id &&
-          !implied.has(suite.id) &&
-          dirsOverlap(dir, suite.dir)
-        )
+    let implied: Set<string> | undefined;
+    for (const dir of ownTestDirs(area)) {
+      for (const suite of suites) {
+        if (suite.id === id || !dirsOverlap(dir, suite.dir)) continue;
+        implied ??= applyImpliedClosure([id], catalog);
+        if (!implied.has(suite.id))
           problems.push(
             `${id}: validation.ownTests directory ./${dir} overlaps ${suite.id}'s separate suite ./${suite.dir}, which every gate-set leg skips`,
           );
+      }
+    }
   }
   return problems;
 }

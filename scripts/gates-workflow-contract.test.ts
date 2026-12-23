@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isRecord } from "../lib/record.ts";
 import { load } from "../lib/vendor/js-yaml.mjs";
 import {
   DRIVE_PR_AREA,
@@ -282,7 +283,7 @@ type SuiteJob = {
   env?: Record<string, string>;
   if?: string;
   needs?: string | string[];
-  strategy?: { matrix?: Record<string, unknown> } & Record<string, unknown>;
+  strategy?: { matrix?: unknown } & Record<string, unknown>;
   steps?: ({ name?: string; if?: string; run?: string } & Record<
     string,
     unknown
@@ -357,17 +358,17 @@ function suiteJobShapeAllowed(job: SuiteJob, contract: SuiteContract) {
     return false;
   if (job.if !== contract.if || job.needs !== contract.needs) return false;
   const strategy = job.strategy;
-  if (strategy === undefined) return true;
+  if (strategy === undefined) return contract.stepIf === undefined;
   if (!onlyKeys(strategy, SUITE_STRATEGY_KEYS)) return false;
   const matrix = strategy.matrix;
   // The gate-set job's matrix is the one the change-area resolution writes,
   // which always holds the checks leg a step selected by `stepIf` runs in
   // (scripts/area-validation.test.ts).
-  if (contract.stepIf !== undefined && (matrix as unknown) === GATE_SET_MATRIX)
-    return true;
+  if (contract.stepIf !== undefined) return matrix === GATE_SET_MATRIX;
   return (
     matrix === undefined ||
-    (Object.keys(matrix).length === 1 &&
+    (isRecord(matrix) &&
+      Object.keys(matrix).length === 1 &&
       ("shard" in matrix || "include" in matrix))
   );
 }
@@ -378,7 +379,8 @@ function suiteJobShapeAllowed(job: SuiteJob, contract: SuiteContract) {
  * platform (`macos-latest` for `macos`).
  */
 function matrixPlatforms(job: SuiteJob): string[] {
-  const include = job.strategy?.matrix?.include;
+  const matrix = job.strategy?.matrix;
+  const include = isRecord(matrix) ? matrix.include : undefined;
   if (!Array.isArray(include) || job["runs-on"] !== `\${{ matrix.runner }}`)
     return [];
   return include.flatMap((row: Record<string, unknown>) =>
@@ -392,7 +394,8 @@ function matrixPlatforms(job: SuiteJob): string[] {
 
 function runsSuite(job: SuiteJob, dir: string, contract: SuiteContract = {}) {
   if (!suiteJobShapeAllowed(job, contract)) return false;
-  const shards = job.strategy?.matrix?.shard;
+  const matrix = job.strategy?.matrix;
+  const shards = isRecord(matrix) ? matrix.shard : undefined;
   const stepKeys =
     contract.stepIf === undefined
       ? SUITE_STEP_KEYS
@@ -586,16 +589,23 @@ test("a suite's step condition counts only where the contract names it, and only
   const dir = "website/";
   const run = `bun run test ./${dir}`;
   const stepIf = WEBSITE_STEP;
-  expect(runsSuite({ steps: [{ if: stepIf, run }] }, dir, { stepIf })).toBe(
-    true,
-  );
-  expect(runsSuite({ steps: [{ if: stepIf, run }] }, dir)).toBe(false);
+  const strategy = { matrix: GATE_SET_MATRIX };
+  const steps = [{ if: stepIf, run }];
+  expect(runsSuite({ strategy, steps }, dir, { stepIf })).toBe(true);
+  for (const invalid of [
+    {},
+    { strategy: {} },
+    { strategy: { matrix: { shard: [1] } } },
+    { strategy: { matrix: { include: [{ part: "tests" }] } } },
+  ])
+    expect(runsSuite({ ...invalid, steps }, dir, { stepIf })).toBe(false);
+  expect(runsSuite({ strategy, steps }, dir)).toBe(false);
   for (const step of [
     { run },
     { if: "always()", run },
     { if: `${stepIf} || true`, run },
   ])
-    expect(runsSuite({ steps: [step] }, dir, { stepIf })).toBe(false);
+    expect(runsSuite({ strategy, steps: [step] }, dir, { stepIf })).toBe(false);
 });
 
 test("a suite's required setup runs before the suite, unconditionally, by its exact name and command", () => {
