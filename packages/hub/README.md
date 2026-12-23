@@ -2624,11 +2624,11 @@ otherwise asks the running Hub.
 
 `check` lists current Linear matches, exclusions, and possible dispatcher
 claim refusals. When a Hub has provisioned its store, the read-only preview
-also applies recorded stops, holds, pending offers, and running attempts
-without writing; before that it checks the Linear workspace alone. The running
-Hub also checks host readiness and offer limits, so it may offer fewer issues.
-With `--json`, see `linearMatches`, `linearExclusions`, and
-`hubOfferLimitations`.
+also applies recorded stops, holds, pending offers, running attempts, and
+pull-request takeovers without writing; before that it checks the Linear
+workspace alone. The running Hub also checks host readiness and offer limits,
+so it may offer fewer issues. With `--json`, see `linearMatches`,
+`linearExclusions`, and `hubOfferLimitations`.
 
 `bind` pins the target repository by stable ID and records the Linear team's key
 and name. The Hub refuses a binding whose repository mapping changed, and

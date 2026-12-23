@@ -91,6 +91,36 @@ export interface PickupWork {
   readonly issues: readonly PickupIssue[];
 }
 
+export interface PickupStateQuery {
+  readonly partition: string;
+  /** Source item keys (for example `issueTarget(teamId, issueId)`) to inspect. */
+  readonly items: readonly string[];
+  readonly workIdOf: (item: string) => string;
+}
+
+export interface PickupWorkState
+  extends Pick<
+    PickupIssue,
+    | "workId"
+    | "watermark"
+    | "stopped"
+    | "hold"
+    | "evaluation"
+    | "remaining"
+    | "record"
+    | "offer"
+    | "attempt"
+  > {
+  /** A pull request taken over for or closing this issue is open or merged. */
+  readonly coveredByTakeover: boolean;
+}
+
+export interface PickupWorkStates {
+  readonly nowMs: number;
+  readonly quarantine: QuarantineState;
+  readonly states: readonly PickupWorkState[];
+}
+
 export interface KeptPickup
   extends Pick<
     PickupIssue,
@@ -273,6 +303,24 @@ function keep(tx: Queries, kept: KeptPickup): boolean {
 export function pickupReadOperations(read: Queries, now: () => number) {
   const { sourceItem } = sourceItemOperations(read);
 
+  function workStateOf(
+    partition: string,
+    item: string,
+    workId: string,
+    nowMs: number,
+  ) {
+    const target = canonicalJson([partition, item]);
+    return {
+      workId,
+      target,
+      watermark: latestWatermark(read, { partition, target: item }),
+      ...controlsOf(read, workId, target, { partition, item }, nowMs),
+      ...evaluationOf(read, workId),
+      ...openOffer(read, workId, nowMs),
+      ...openAttempt(read, workId),
+    };
+  }
+
   function issueOf(
     { partition, workIdOf }: PickupQuery,
     item: string,
@@ -285,19 +333,11 @@ export function pickupReadOperations(read: Queries, now: () => number) {
         "a label without its issue",
       );
     const workId = identifier(workIdOf(item));
-    const target = canonicalJson([partition, item]);
-    const watermark = latestWatermark(read, { partition, target: item });
     return {
       item: view,
-      workId,
-      target,
-      watermark,
       current: readUpToDate(read, { partition, target: item }),
       blockers: blockersOf(read, { partition, item }),
-      ...controlsOf(read, workId, target, { partition, item }, nowMs),
-      ...evaluationOf(read, workId),
-      ...openOffer(read, workId, nowMs),
-      ...openAttempt(read, workId),
+      ...workStateOf(partition, item, workId, nowMs),
     };
   }
 
@@ -307,6 +347,34 @@ export function pickupReadOperations(read: Queries, now: () => number) {
       readQuery(() =>
         storedInteger(readPosition(read)?.serial ?? 0, "recovery serial"),
       ),
+
+    /** Stored controls, offers, attempts, and takeover status for explicit
+     * source items, independent of the stored source snapshot's label or open
+     * filter. */
+    pickupWorkStates(query: PickupStateQuery): PickupWorkStates {
+      const p = checkSourcePartition(query.partition);
+      const items = [...new Set(query.items.map(identifier))];
+      return readQuery(() => {
+        const nowMs = safeInteger(now(), "Hub clock");
+        return {
+          nowMs,
+          quarantine: quarantineState(read, nowMs),
+          states: items.map((item) => {
+            const workId = identifier(query.workIdOf(item));
+            const { target: _target, ...state } = workStateOf(
+              p,
+              item,
+              workId,
+              nowMs,
+            );
+            return {
+              ...state,
+              coveredByTakeover: coveredByTakeover(read, workId),
+            };
+          }),
+        };
+      });
+    },
 
     /** The open issues with the label, and everything that decides whether one
      * may start, all read at one moment. One behind a pull request that was

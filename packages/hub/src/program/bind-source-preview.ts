@@ -1,5 +1,5 @@
 // Scope: classify current Linear issues with the pickup evaluator and report possible
-// dispatcher claim refusals. The preview has no running Hub state.
+// dispatcher claim refusals. Uses stored Hub state when provisioned, without a running Hub.
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import type { WaitReason } from "../core/eligibility/index.ts";
 import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
@@ -8,8 +8,8 @@ import { LINEAR_WORKFLOW } from "../intake/linear-facts.ts";
 import { issueTarget } from "../intake/targets.ts";
 import {
   OPEN_PICKUP_WORKFLOWS,
-  type PickupIssue,
-  type PickupWork,
+  type PickupWorkState,
+  type PickupWorkStates,
 } from "../storage/pickups.ts";
 import { canonicalJson } from "../storage/records.ts";
 import type { RepoHoldLabels } from "../storage/repo-hold-labels.ts";
@@ -242,9 +242,13 @@ function translateWaitReason(
   reason: WaitReason,
   issue: LinearCheckIssue,
   blockerByWorkId: ReadonlyMap<string, string>,
+  holdLabels?: RepoHoldLabels,
 ): IssueExclusionReason[] {
   if (reason.code === "held") {
-    const held = matchedHoldLabel(issue.labels);
+    const held =
+      holdLabels === null
+        ? undefined
+        : matchedHoldLabel(issue.labels, holdLabels);
     if (held !== undefined)
       return [{ kind: "label", detail: `carries "${held}"` }];
     return [{ kind: "state", detail: "held" }];
@@ -298,13 +302,14 @@ const summaryOf = (
 
 function withStoredHubState(
   candidate: PickupCandidate,
-  stored: PickupIssue,
+  stored: PickupWorkState,
 ): PickupCandidate {
   return {
     ...candidate,
     issue: {
       ...candidate.issue,
-      watermark: stored.watermark,
+      watermark:
+        stored.watermark > 0 ? stored.watermark : candidate.issue.watermark,
       stopped: stored.stopped,
       evaluation: stored.evaluation,
       record: stored.record,
@@ -326,6 +331,20 @@ function dedupeIssues(
     if (!seen.has(issue.id)) seen.set(issue.id, issue);
   }
   return [...seen.values()];
+}
+
+/** Issue IDs that pass the live intake filter and need stored Hub state. */
+export function liveCandidateIssueIds(
+  issues: readonly LinearCheckIssue[],
+  rules: {
+    readonly checkedTeamIds: ReadonlySet<string>;
+    readonly teamRepositories: Readonly<Record<string, string>> | undefined;
+    readonly pickupLabel: string | undefined;
+  },
+): readonly string[] {
+  return dedupeIssues(issues)
+    .filter((issue) => intakeExclusionReasons(issue, rules).length === 0)
+    .map((issue) => issue.id);
 }
 
 function registerBlockers(
@@ -350,7 +369,7 @@ export function classifyCheckIssues(options: {
   readonly claimAssignee: ResolvedClaimAssignee | undefined;
   readonly nowMs: number;
   readonly hubWork?:
-    | (Pick<PickupWork, "quarantine" | "issues"> & {
+    | (Pick<PickupWorkStates, "quarantine" | "states"> & {
         readonly holdLabels?: RepoHoldLabels;
       })
     | undefined;
@@ -368,7 +387,7 @@ export function classifyCheckIssues(options: {
   const candidates: PickupCandidate[] = [];
   const byWorkId = new Map<string, LinearCheckIssue>();
   const storedByWorkId = new Map(
-    (options.hubWork?.issues ?? []).map((issue) => [issue.workId, issue]),
+    (options.hubWork?.states ?? []).map((state) => [state.workId, state]),
   );
   const blockerByWorkId = new Map<string, string>();
   const linearExclusions: SkippedIssueSummary[] = [];
@@ -386,6 +405,13 @@ export function classifyCheckIssues(options: {
       options.nowMs,
     );
     const stored = storedByWorkId.get(candidate.issue.workId);
+    if (stored?.coveredByTakeover) {
+      linearExclusions.push({
+        ...summaryOf(issue),
+        reasons: [{ kind: "state", detail: "covered-by-takeover" }],
+      });
+      continue;
+    }
     candidates.push(
       stored === undefined ? candidate : withStoredHubState(candidate, stored),
     );
@@ -450,7 +476,12 @@ export function classifyCheckIssues(options: {
     linearExclusions.push({
       ...summaryOf(issue),
       reasons: wait.reasons.flatMap((r) =>
-        translateWaitReason(r, issue, blockerByWorkId),
+        translateWaitReason(
+          r,
+          issue,
+          blockerByWorkId,
+          options.hubWork?.holdLabels,
+        ),
       ),
     });
   }

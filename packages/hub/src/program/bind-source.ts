@@ -52,7 +52,7 @@ import {
   type StateOverrides,
   validateLinearTeamSetup,
 } from "./bind-source-check.ts";
-import { readHubPickupPreview } from "./bind-source-hub-state.ts";
+import { readCheckHubPickupPreview } from "./bind-source-hub-state.ts";
 import {
   bindingSummary,
   classifyCheckIssues,
@@ -78,7 +78,7 @@ const HUB_OFFER_LIMITATIONS =
   "The running Hub also checks stops, holds, running work, limits, and host readiness, so it may offer fewer issues.";
 
 const HUB_STATE_OFFER_LIMITATIONS =
-  "The preview reads recorded stops, holds, pending offers, and running attempts from this Hub's store; the running Hub also checks host readiness and offer limits, so it may offer fewer issues.";
+  "The preview reads recorded stops, holds, pending offers, running attempts, and pull-request takeovers from this Hub's store; the running Hub also checks host readiness and offer limits, so it may offer fewer issues.";
 
 const USAGE = `Usage: bind-source <hub.json> <bind|remove> <owner/repo or team ID>
        bind-source <hub.json> list
@@ -906,24 +906,27 @@ async function handleCheck(
       ? await client.readLabeledIssues(linear.pickupLabel)
       : { issues: [] as readonly LinearCheckIssue[], truncated: false };
 
-  const hubWork = readHubPickupPreview({
+  const issues = [...teamIssues.issues, ...labeledIssues.issues];
+  const hubWork = readCheckHubPickupPreview({
     storage: config.storage,
     organizationId: linear.organizationId,
     teamId: targetTeam.id,
     repository: setup.repository,
+    issues,
+    teamRepositories: linear.teamRepositories,
     pickupLabel: linear.pickupLabel,
     nowMs,
   });
   const classified = classifyCheckIssues({
     organizationId: linear.organizationId,
     repository: setup.repository,
-    issues: [...teamIssues.issues, ...labeledIssues.issues],
+    issues,
     checkedTeamIds: new Set([targetTeam.id]),
     teamRepositories: linear.teamRepositories,
     pickupLabel: linear.pickupLabel,
     claimState: setup.claimState,
     claimAssignee: setup.claimAssignee,
-    nowMs: nowMs(),
+    nowMs: hubWork?.nowMs ?? nowMs(),
     ...(hubWork === undefined ? {} : { hubWork }),
   });
 
