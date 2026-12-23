@@ -66,7 +66,8 @@ const NEVER_STARTED = sql.raw(
 const FREE_UNSTARTED_ROUNDS = 3;
 
 /** The rounds that count. A release before its agent started is free, unless
- * it belongs to a run of such releases that grew too long. */
+ * it belongs to a run of such releases that grew too long. One because GitHub
+ * showed the pull held or closed has its own pause and is always free. */
 function countedRounds(
   rounds: readonly EarlierRound[],
 ): readonly EarlierRound[] {
@@ -77,6 +78,7 @@ function countedRounds(
     run = [];
   };
   for (const round of rounds) {
+    if (round.ineligible) continue;
     if (round.releasedBeforeStart) {
       run.push(round);
       continue;
@@ -95,6 +97,8 @@ interface EarlierRound {
   readonly comparisonRefused: boolean;
   /** A release before its agent started, so it was no round at all. */
   readonly releasedBeforeStart: boolean;
+  /** Such a release because GitHub showed the pull held or closed. */
+  readonly ineligible: boolean;
 }
 
 function storedUnrelatedChecks(value: unknown): readonly string[] {
@@ -117,6 +121,7 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
       moved: bigint | null;
       unrelated: string | null;
       unstarted: bigint;
+      ineligible: bigint;
     }>(
       sql`SELECT r.attempt_no,json_extract(o.payload,'$.round') AS round,
         json_extract(a.proposal,'$.roundComparisonMoved') AS moved,
@@ -126,19 +131,21 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
             SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
               AND e.attempt_no=a.attempt_no AND e.effect_kind='launch'
               AND ${NEVER_STARTED}
-          )) AS unstarted
+          )) AS unstarted,
+        (a.terminal='released:source-ineligible') AS ineligible
         FROM attempt_recovery AS r
         JOIN attempt AS a ON a.p=r.p AND a.work_id=r.work_id AND a.attempt_no=r.attempt_no
         JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
         WHERE r.p='work' AND r.work_id=${workId} AND json_extract(o.payload,'$.round') IS NOT NULL
         ORDER BY r.attempt_no`,
     )
-    .map(({ attempt_no, round, moved, unrelated, unstarted }) => ({
+    .map(({ attempt_no, round, moved, unrelated, unstarted, ineligible }) => ({
       attempt: Number(attempt_no),
       round: parseStoredJson(round) as DriveRound,
       unrelatedChecks: storedUnrelatedChecks(unrelated),
       comparisonRefused: Number(moved) === 1,
       releasedBeforeStart: unstarted === 1n,
+      ineligible: unstarted === 1n && ineligible === 1n,
     }));
 }
 
