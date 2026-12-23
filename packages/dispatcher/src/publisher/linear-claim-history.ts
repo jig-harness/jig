@@ -99,7 +99,8 @@ export async function readClaimHistory(
       toStateId: idOrNull(entry.toStateId),
       toAssigneeId: idOrNull(entry.toAssigneeId),
     })),
-    hasNextPage: linearObj(history.pageInfo).hasNextPage === true,
+    // Only a page that says it is the last one counts as complete.
+    hasNextPage: linearObj(history.pageInfo).hasNextPage !== false,
   };
 }
 

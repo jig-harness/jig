@@ -393,7 +393,9 @@ export async function claimToUndo(
   const mine = fields.filter((field) => verdicts[field] === "mine");
   if (mine.length === 0)
     return { reason: "Somebody else changed the issue since the claim" };
-  return narrowed(record, mine, settled?.revision ?? history.updatedAtMs);
+  // A field kept for somebody else has moved the issue past any receipt.
+  const whole = settled && mine.length === fields.length;
+  return narrowed(record, mine, whole ? settled.revision : history.updatedAtMs);
 }
 
 /** Journal steps that prove a launch has handed over no live worker. */
