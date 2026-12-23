@@ -11,6 +11,8 @@ import {
   repositoryOwner,
   type ViewerProof,
   type ViewerTokenRecord,
+  WORK_ACCOUNTS_MAX,
+  workAccountsOf,
 } from "../core/viewer/ports.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import {
@@ -289,7 +291,9 @@ function validViewerTerms(terms: ViewerTerms) {
   const owners = new Set(terms.repositories.map(repositoryOwner));
   if (
     terms.workIdentities !== undefined &&
-    (principalKind !== "human" || !isWorkIdentities(terms.workIdentities))
+    (principalKind !== "human" ||
+      !isWorkIdentities(terms.workIdentities) ||
+      workAccountsOf(terms).length > WORK_ACCOUNTS_MAX)
   )
     return false;
   if (forgeLogin !== undefined && (forgeLogins || !isLogin(forgeLogin)))

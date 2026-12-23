@@ -3,7 +3,12 @@
 import { cli } from "@jig/protocol/bindings/cli";
 import type { ViewerHelloRequest } from "@jig/protocol/contract";
 import { viewerDecisionFailure } from "../adapters/viewer/recovered-directory.ts";
-import type { ViewerAccess, ViewerSession } from "../core/viewer/ports.ts";
+import {
+  type ViewerAccess,
+  type ViewerSession,
+  WORK_ACCOUNTS_MAX,
+  workAccountsOf,
+} from "../core/viewer/ports.ts";
 import type { TokenActor } from "../core/viewer/tokens.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type {
@@ -50,19 +55,9 @@ function tokenActor({ access, authenticatedAtMs }: ViewerSession): TokenActor {
 
 function workAccounts(access: ViewerAccess, requested: boolean | undefined) {
   if (!requested) return {};
-  const workIdentities = [...(access.workIdentities ?? [])];
-  const forge = access.forgeLogin
-    ? [access.forgeLogin]
-    : Object.values(access.forgeLogins ?? {});
-  for (const id of new Set(forge)) {
-    if (
-      !workIdentities.some(
-        (one) => one.source === "github.com" && one.id === id,
-      )
-    ) {
-      workIdentities.push({ source: "github.com", id });
-    }
-  }
+  // A grant from before workIdentities may hold more owners' logins than a
+  // reply names; one with them is refused above the limit when granted.
+  const workIdentities = workAccountsOf(access).slice(0, WORK_ACCOUNTS_MAX);
   return workIdentities.length ? { workIdentities } : {};
 }
 

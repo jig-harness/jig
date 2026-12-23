@@ -62,7 +62,7 @@ export const isWorkIdentities = (value: unknown): value is WorkIdentities => {
     typeof text === "string" && /^[A-Za-z0-9._:/-]{1,128}$/.test(text);
   return (
     Array.isArray(value) &&
-    value.length <= 32 &&
+    value.length <= WORK_ACCOUNTS_MAX &&
     value.every(
       (entry: unknown) =>
         typeof entry === "object" &&
@@ -77,6 +77,24 @@ export const isWorkIdentities = (value: unknown): value is WorkIdentities => {
       .size === value.length
   );
 };
+
+/** The most Work accounts a hello reply names. */
+export const WORK_ACCOUNTS_MAX = 32;
+
+/** The accounts Work counts as the person's: those stated, then each forge
+ * login of the grant that they do not already name. */
+export function workAccountsOf({
+  workIdentities = [],
+  forgeLogin,
+  forgeLogins,
+}: ForgeLogins & { readonly workIdentities?: WorkIdentities }) {
+  const accounts = [...workIdentities];
+  const forge = forgeLogin ? [forgeLogin] : Object.values(forgeLogins ?? {});
+  for (const id of new Set(forge))
+    if (!accounts.some((one) => one.source === "github.com" && one.id === id))
+      accounts.push({ source: "github.com", id });
+  return accounts;
+}
 
 export interface LiveViewerGrant extends ForgeLogins {
   workIdentities?: WorkIdentities;
