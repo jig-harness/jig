@@ -39,7 +39,7 @@ import {
 import { worktreeKey } from "./actor.ts";
 import { isCloneFile } from "./artifacts.ts";
 import { cloneKey, peekCloneKey } from "./clone-key.ts";
-import { databaseRoot, driveDb } from "./db.ts";
+import { databaseRoot, type DriveDb, driveDb, inTransaction } from "./db.ts";
 import { renderHandoff } from "./handoff.ts";
 import { isFormerFile } from "./import.ts";
 import { createLock, type PathLock } from "./lock.ts";
@@ -238,7 +238,10 @@ export function writeStateRow(
   pr: string,
   text: string,
 ): void {
-  const drive = driveDb(stateDir);
+  writeStateText(driveDb(stateDir), pr, text);
+}
+
+function writeStateText(drive: DriveDb, pr: string, text: string): void {
   drive.db.run(
     `INSERT INTO drive_state (clone, pr, v, state, updated_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT (clone, pr) DO UPDATE SET v = excluded.v, state = excluded.state, updated_at = excluded.updated_at`,
@@ -255,6 +258,9 @@ function removeStateRow(stateDir: string, pr: string): void {
   ]);
 }
 
+/** A synchronous ownership check on the connection that commits the state. */
+export type StateWriteFence = (drive: DriveDb) => undefined;
+
 export interface StateStore {
   readonly stateDir: string;
   /** Where this PR's state lives, for a message a person reads. */
@@ -270,8 +276,11 @@ export interface StateStore {
   remove(): void;
   /** Regenerate the handoff for `next`; throws only if `rethrow` is set. */
   renderHandoff(next: DriveState, opts?: { rethrow?: boolean }): Promise<void>;
-  /** acquire → read → transform → write → handoff → release, in one hold. */
-  update(transform: (s: DriveState) => DriveState): Promise<void>;
+  /** Update under the state mutex, with an optional fence in the write transaction. */
+  update(
+    transform: (s: DriveState) => DriveState,
+    fence?: StateWriteFence,
+  ): Promise<void>;
   /** acquire → fn → release, for the commands with bespoke locked sections. */
   locked<T>(fn: () => Promise<T>): Promise<T>;
   /**
@@ -415,9 +424,13 @@ export async function openStore(pr: string): Promise<StateStore> {
     return { raw: row.text, state: { ...state, ...rounds } };
   }
 
-  function write(next: DriveState): void {
+  function write(next: DriveState, target?: DriveDb): void {
     refuseExpiredScope();
-    writeStateRow(stateDir, pr, `${JSON.stringify(next, null, 2)}\n`);
+    writeStateText(
+      target ?? driveDb(stateDir),
+      pr,
+      `${JSON.stringify(next, null, 2)}\n`,
+    );
   }
 
   function remove(): void {
@@ -493,11 +506,19 @@ export async function openStore(pr: string): Promise<StateStore> {
   // one such as `bump-attempt`.
   async function update(
     transform: (s: DriveState) => DriveState,
+    fence?: StateWriteFence,
   ): Promise<void> {
     await locked(async () => {
       const { state } = read();
       const next = transform(state);
-      write(next);
+      if (fence === undefined) write(next);
+      else {
+        const target = driveDb(stateDir);
+        inTransaction(target.db, () => {
+          fence(target);
+          write(next, target);
+        });
+      }
       await renderHandoffFor(next);
     });
   }
