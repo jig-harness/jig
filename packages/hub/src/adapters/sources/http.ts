@@ -38,6 +38,7 @@ export interface HttpOptions {
 }
 
 export interface HttpRequest {
+  readonly onSend?: ((atMs: number) => void) | undefined;
   readonly key: string;
   readonly budgetKey?: string | undefined;
   readonly priority?: boolean | undefined;
@@ -54,6 +55,8 @@ export interface HttpRequest {
   readonly acceptedPost?: true;
   /** Keep a whole number that JavaScript would round as its text. */
   readonly exactNumbers?: true;
+  /** Byte bound for a raw text response, returned as a prefix if larger. */
+  readonly rawBytes?: number;
   readonly deadline: Deadline;
   readonly linearBackoffMs?: number;
 }
@@ -61,6 +64,7 @@ export interface HttpRequest {
 export interface HttpAnswer {
   readonly headers: Headers;
   readonly body: unknown;
+  readonly truncated?: boolean;
 }
 
 /** The pause before the one repeat of a request that met an outage. */
@@ -175,23 +179,26 @@ function statusFailure(
     : undefined;
 }
 
-/** The text of an answer, or undefined when it is larger than any the Hub
- * asks for. The rest of such an answer is not read. */
-async function textOf({ body }: Response): Promise<string | undefined> {
-  if (body === null) return "";
+/** Consume a bounded prefix. Leaving the loop cancels the rest of the body. */
+async function textPrefix({ body }: Response, limit: number) {
   const decoder = new TextDecoder();
   let bytes = 0;
   let text = "";
-  // Leaving the loop cancels what is left of the body.
-  for await (const chunk of body) {
-    bytes += chunk.byteLength;
-    if (bytes > MAX_ANSWER_BYTES) return undefined;
+  for await (const chunk of body ?? []) {
+    const kept = chunk.subarray(0, limit - bytes);
+    bytes += kept.byteLength;
     text += measureLoopWork(() => {
-      countLoopRead(0, chunk.byteLength);
-      return decoder.decode(chunk, { stream: true });
+      countLoopRead(0, kept.byteLength);
+      return decoder.decode(kept, { stream: true });
     });
+    if (kept.byteLength < chunk.byteLength) return { text, truncated: true };
   }
-  return text + decoder.decode();
+  return { text: text + decoder.decode(), truncated: false };
+}
+
+async function textOf(response: Response, limit = MAX_ANSWER_BYTES) {
+  const { text, truncated } = await textPrefix(response, limit);
+  return truncated ? undefined : text;
 }
 
 const exactNumber = (
@@ -205,8 +212,12 @@ const exactNumber = (
     ? context?.source
     : value;
 
-async function forbiddenAnswer(response: Response, nowMs: number) {
-  const text = await textOf(response);
+async function forbiddenAnswer(
+  response: Response,
+  nowMs: number,
+  limit?: number,
+) {
+  const text = await textOf(response, limit);
   try {
     const body = text === undefined ? undefined : JSON.parse(text);
     if (secondaryMessage(fieldsOf(body)?.message))
@@ -228,13 +239,16 @@ async function readAnswer(
     await response.body?.cancel();
     return failure;
   }
-  if (response.status === 403) return await forbiddenAnswer(response, nowMs);
+  if (response.status === 403)
+    return await forbiddenAnswer(response, nowMs, request.rawBytes);
   if (request.acceptedPost) {
     await response.body?.cancel();
     return response.status === 202
       ? { kind: "success", value: { headers, body: null } }
       : refused("invalid-reply");
   }
+  if (request.rawBytes !== undefined)
+    return await rawAnswer(response, request.headers.Accept, request.rawBytes);
   const text = await textOf(response);
   if (text === undefined) return refused("invalid-reply");
   let body: unknown;
@@ -254,6 +268,21 @@ async function readAnswer(
   return response.ok
     ? { kind: "success", value: answer }
     : refused("invalid-reply");
+}
+
+async function rawAnswer(
+  response: Response,
+  accept: string | undefined,
+  limit: number,
+): Promise<SendResult<HttpAnswer>> {
+  const { headers } = response;
+  const type = headers.get("content-type")?.split(";", 1)[0];
+  if (response.status !== 200 || type !== accept) {
+    await response.body?.cancel();
+    return refused("invalid-reply");
+  }
+  const { text, truncated } = await textPrefix(response, limit);
+  return { kind: "success", value: { headers, body: text, truncated } };
 }
 
 const secondaryMessage = (message: unknown) =>
@@ -350,6 +379,7 @@ async function sendAs(
   );
   const finish = githubBudget?.begin(resource, cost);
   try {
+    request.onSend?.(clock.wallMs());
     const response = await fetch(url, {
       method,
       headers: {

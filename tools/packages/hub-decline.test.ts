@@ -39,6 +39,7 @@ function decline(
   { hub, host, scratch }: Offers,
   offerId: string,
   reason: Reason = "policy-refused",
+  toolRetryInMs?: number,
 ) {
   return signedBy(
     host.state.current(),
@@ -53,6 +54,7 @@ function decline(
         offerId,
         workId: WORK_ID,
         reason,
+        toolRetryInMs,
         idempotencyKey: `decline:${offerId}`,
       },
     },
@@ -440,6 +442,50 @@ test("a harness that missed its handshake gets the issue again from the same hos
   expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId: id });
 });
 
+test("a tool decline measures the retry delay on the Hub clock", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  const { offerId } = await offers.dispatch(ISSUE);
+  const delayMs = 12_000;
+  expect(
+    await decline(offers, offerId, "tool-mismatch", delayMs),
+  ).toMatchObject({ status: 200 });
+  expect(await status(offers, 2, 1)).toMatchObject({ status: 200 });
+  offers.scratch.advance(delayMs - 1);
+  expect(await decline(offers, offerId, "tool-mismatch", 1)).toMatchObject({
+    status: 200,
+  });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("tool-mismatch"),
+  );
+  offers.scratch.advance(1);
+  expect(await offers.dispatch(ISSUE)).toMatchObject({
+    hostId: offers.host.state.current().hostId,
+  });
+});
+
+test("a timed tool decline gives way to reloaded runner settings", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  expect(
+    await status(offers, 1, 1, [], undefined, { runnerSettingsRevision: 1 }),
+  ).toMatchObject({ status: 200 });
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId, "tool-mismatch", 0)).toMatchObject({
+    status: 200,
+  });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("tool-mismatch"),
+  );
+  expect(
+    await status(offers, 2, 1, [], undefined, { runnerSettingsRevision: 2 }),
+  ).toMatchObject({ status: 200 });
+  expect(await offers.dispatch(ISSUE)).toMatchObject({
+    hostId: offers.host.state.current().hostId,
+  });
+});
+
 test("a lasting decline outlives the passing bound and later samples", async () => {
   await using offers = await openOffers();
   await offers.join();
@@ -706,4 +752,112 @@ test("an older dispatcher can let a replacement expire while the explicit dispat
     workId: WORK_ID,
     evaluationGeneration: 3,
   });
+});
+
+test("a runner settings revision change lifts route-dependent declines without changing boot or aggregate counts", async () => {
+  await using offers = await openOffers();
+  const { hub, host, scratch } = offers;
+  await offers.join();
+  const hostId = host.state.current().hostId;
+  const sendSample = (
+    seq: number,
+    stageSlots: {
+      pickup: number;
+      repair: number;
+      followup: number;
+      review: number;
+    },
+    extra: Record<string, unknown> = {},
+  ) =>
+    signedBy(host.state.current(), hub.pin, scratch.clock, "/v1/status", {
+      kind: "host.status",
+      v: 1,
+      id: `settings-${seq}`,
+      payload: {
+        hostSampleSeq: seq,
+        sampledAtMs: scratch.clock.now(),
+        usableSlots: 2,
+        availableSlots: 2,
+        activeAttempts: 0,
+        degraded: false,
+        stageSlots,
+        accountWalls: [],
+        ...extra,
+      },
+    })();
+
+  // 1. no-capacity with unchanged aggregate pickup room (stageSlots.pickup stays 2).
+  const initialSlots = { pickup: 2, repair: 0, followup: 0, review: 0 };
+  expect(await sendSample(1, initialSlots)).toMatchObject({ status: 200 });
+  const cap = await offers.dispatch(ISSUE);
+  expect(await decline(offers, cap.offerId, "no-capacity")).toMatchObject({
+    status: 200,
+  });
+  // Without a settings revision change, the same aggregate room stays declined.
+  expect(await sendSample(2, initialSlots)).toMatchObject({ status: 200 });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(refusal("no-capacity"));
+  // Changing runnerSettingsRevision lifts the route-dependent no-capacity decline.
+  expect(
+    await sendSample(3, initialSlots, { runnerSettingsRevision: 1 }),
+  ).toMatchObject({ status: 200 });
+  const redispatchedCap = await offers.dispatch(ISSUE);
+  expect(redispatchedCap).toMatchObject({ hostId });
+
+  // 2. policy-refused stays declined on the same revision, lifts on the next.
+  expect(
+    await decline(offers, redispatchedCap.offerId, "policy-refused"),
+  ).toMatchObject({ status: 200 });
+  expect(
+    await sendSample(4, initialSlots, { runnerSettingsRevision: 1 }),
+  ).toMatchObject({ status: 200 });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("policy-refused"),
+  );
+  expect(
+    await sendSample(5, initialSlots, { runnerSettingsRevision: 2 }),
+  ).toMatchObject({ status: 200 });
+  const redispatchedPolicy = await offers.dispatch(ISSUE);
+  expect(redispatchedPolicy).toMatchObject({ hostId });
+
+  // 3. account-wall stays declined on the same revision even if wall remains,
+  //    and lifts once runnerSettingsRevision advances.
+  const wall = [
+    {
+      provider: "claude",
+      state: "exhausted",
+      resetsAtMs: scratch.clock.now() + 60_000,
+    },
+  ] as const;
+  const unplacedWork = [
+    {
+      workId: WORK_ID,
+      reason: accountWallReason("Account unavailable", [...wall], ["claude"]),
+    },
+  ];
+  expect(
+    await sendSample(6, initialSlots, {
+      runnerSettingsRevision: 2,
+      accountWalls: wall,
+      unplacedWork,
+    }),
+  ).toMatchObject({ status: 200 });
+  expect(
+    await decline(offers, redispatchedPolicy.offerId, "account-wall"),
+  ).toMatchObject({ status: 200 });
+  expect(
+    await sendSample(7, initialSlots, {
+      runnerSettingsRevision: 2,
+      accountWalls: wall,
+      unplacedWork,
+    }),
+  ).toMatchObject({ status: 200 });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(refusal("account-wall"));
+  expect(
+    await sendSample(8, initialSlots, {
+      runnerSettingsRevision: 3,
+      accountWalls: wall,
+      unplacedWork,
+    }),
+  ).toMatchObject({ status: 200 });
+  expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId });
 });

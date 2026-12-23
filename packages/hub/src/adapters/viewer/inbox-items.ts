@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
+import type { RoundDecision } from "../../drives/round.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
 import {
@@ -214,6 +215,16 @@ function questionEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   );
 }
 
+const ROUND_HANDOFFS: Record<
+  Extract<RoundDecision, { kind: "person" }>["reason"],
+  string
+> = {
+  "no-progress": "Two repair rounds made no progress",
+  "round-limit": "Repair limit reached — needs a person",
+  "refused-at-source":
+    "Machines find it held or closed, Jig does not — needs a person",
+};
+
 function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   if (!work.open || work.repair?.decision.kind !== "person") return undefined;
   const { reason } = work.repair.decision;
@@ -222,10 +233,7 @@ function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
     "round",
     `${work.workId}:${attemptNo}:${reason}`,
   );
-  const text =
-    reason === "no-progress"
-      ? `Two repair rounds made no progress: ${itemName(work)}`
-      : `Repair limit reached — needs a person: ${itemName(work)}`;
+  const text = `${ROUND_HANDOFFS[reason]}: ${itemName(work)}`;
   return {
     rank: 2,
     item: {

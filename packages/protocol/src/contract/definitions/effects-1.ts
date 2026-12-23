@@ -53,6 +53,9 @@ export const effectsPart1 = {
             supplier: Type.Optional(
               Type.String({ pattern: "^[a-z][a-z0-9-]{0,63}$" }),
             ),
+            briefProfile: Type.Optional(
+              Type.Ref("common.schema.json#/$defs/sha256Digest"),
+            ),
           },
           { additionalProperties: false },
         ),

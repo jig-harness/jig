@@ -274,6 +274,32 @@ test.each([
   40_000,
 );
 
+test("a host that is killed after an account wait learned at launch has the next one give the claimed issue back", async () => {
+  await using world = await openClaimWorld(
+    {},
+    {},
+    {
+      accountWaiting: () => true,
+    },
+  );
+  const { ledger } = world.host.ports;
+  if (!ledger) throw new Error("The host has no ledger");
+  using _killed = spyOn(ledger, "exited").mockRejectedValue(
+    new Error("killed"),
+  );
+  const taken = await world.host.start();
+  await expect(taken.ended).rejects.toThrow("killed");
+  // The launch never sent an order, and the refusal stays for recovery.
+  expect(world.host.agentRan()).toBe(false);
+  expect(world.issue).toMatchObject({
+    state: { name: "In Progress" },
+    assignee: { id: VIEWER_A.id },
+  });
+  await restart(world);
+  expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+  expect(released(world)).toMatchObject({ reason: "runner-budget-exhausted" });
+}, 40_000);
+
 test("a host that stops before it told the Hub of a refusal leaves it to the next one", async () => {
   await using world = await openClaimWorld({}, REFUSED);
   const { ports, shutdown } = world.host;

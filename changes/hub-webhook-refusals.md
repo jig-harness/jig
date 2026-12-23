@@ -12,4 +12,5 @@
   contents. Signed deliveries of kinds the hub does not use are answered 2xx and
   counted in a `hub.webhook.ignored` line.
 - Health shows the webhooks the hub refused in the last hour, by sender, kind
-  and check, to a viewer who sees every repository the hub serves.
+  and check, to a viewer who sees every repository the hub serves, even when
+  the hub reads no sources.

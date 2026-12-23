@@ -9,7 +9,8 @@ const LINE_LIMIT = 512;
 const AFTER_ERROR = 2_048;
 const TAIL = "[Log tail]";
 /** A line that would read as one of the excerpt's own headings. */
-const HEADING = /^[ \t]*(?=\[(?:Failed job|Log tail)\b|Failed step:)/gm;
+const HEADING =
+  /^[ \t]*(?=\[(?:Failed job|Job log unavailable|Log tail)\b|Failed step:)/gm;
 
 /** The rest of a credential on the next line: alone there, or a run that has a
  * digit or is longer than most words. */
@@ -57,7 +58,7 @@ const NO_ERROR = /\b(?:0|no) (?:\w+ )?(?:failed|errors?)\b/i;
 const STEP_EXIT = /^##\[error\](?:Process completed with exit code|Exit \d)/;
 
 export type JobLog = {
-  log: string;
+  log: string | undefined;
   name?: string;
   failedSteps?: readonly string[];
 };
@@ -212,7 +213,7 @@ function failureDetails(text: string, limit: number): string {
 }
 
 function partsOf({ log, name, failedSteps = [] }: JobLog, limit: number) {
-  const text = logText(log);
+  const text = log === undefined ? "[Job log unavailable]" : logText(log);
   const job = name ? `[Failed job: ${label(name)}]` : "";
   const steps = clip(
     failedSteps.map((step) => `Failed step: ${label(step)}`).join("\n"),

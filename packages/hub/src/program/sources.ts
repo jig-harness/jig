@@ -13,6 +13,7 @@ import {
   type SourceName,
 } from "../adapters/sources/graphql-transport.ts";
 import { createDeliveryLog } from "../adapters/sources/delivery-log.ts";
+import type { PullDiffReader } from "../adapters/sources/pull-diff.ts";
 import type { Fetch, HttpOptions } from "../adapters/sources/http.ts";
 import { createRegistryApi } from "../adapters/sources/registry-api.ts";
 import {
@@ -86,6 +87,7 @@ import {
   repoPartition,
   type SourceTarget,
 } from "../storage/index.ts";
+import { pullItem } from "../storage/source-facts.ts";
 import { byListedAuthor } from "./adoptions.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
@@ -146,6 +148,7 @@ export interface SourceIntake {
   /** Reads a repository, when a GitHub source is configured. */
   readonly forge?: ForgeReader;
   readonly followupThreads?: GithubReader["followupThreads"] | undefined;
+  readonly workDiff?: PullDiffReader | undefined;
   /** The operator's commands on the bindings this Hub keeps itself. */
   readonly bindings: SourceBindingCommands;
   readonly budgetHealth: ReturnType<typeof githubSourceBudget>["health"];
@@ -485,6 +488,35 @@ function optionalRepoIconStore(
     : undefined;
 }
 
+function connectWorkDiff(
+  config: SourcesConfig,
+  http: HttpOptions,
+  governed: GovernedDependencies,
+  githubBudget: ReturnType<typeof githubSourceBudget>,
+): PullDiffReader {
+  const repositories = new Map(
+    config.github?.repositories.map(({ repositoryId, ownerId }) => [
+      repositoryId,
+      ownerId,
+    ]),
+  );
+  return async (pull, signal) => {
+    const { repositoryId } = pull;
+    const ownerId = repositories.get(repositoryId);
+    if (!ownerId) return undefined;
+    const key = ownerKey(config, KEYS.github, ownerId);
+    const { pullDiff } = createRegistryApi({
+      ...http,
+      ...githubBudget.http(ownerId),
+      governed,
+      key,
+      budgetKey: repositoryBudgetKey(key, repositoryId),
+      token: readsOf(config, ownerId),
+    });
+    return pullDiff(pull, { signal, deadlineAt: http.clock.wallMs() + 4_000 });
+  };
+}
+
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const isByListedAuthor = byListedAuthor(config.github, storage);
@@ -723,7 +755,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
           (repo) => repo.repositoryId === repositoryId,
         );
         return repository
-          ? storage.pullsToRead(
+          ? storage.capturePullsToRead(
               repoPartition(GITHUB_FORGE, repositoryId),
               `${repository.owner}/${repository.name}`,
               nowMs(),
@@ -841,6 +873,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       nowMs,
     }),
     repoIcons,
+    workDiff: connectWorkDiff(config, http, governed, githubBudget),
     followupThreads: githubReader?.followupThreads,
     ...(github === undefined
       ? {}
@@ -876,7 +909,16 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     wake: () => schedule?.wake(),
     lookAtMerge(repo, pull, again) {
       const repositoryId = mergeRepositories.get(repo.toLowerCase());
-      if (repositoryId) mergeViews.note(repositoryId, pull, nowMs(), again);
+      if (!repositoryId) return;
+      mergeViews.note(repositoryId, pull, nowMs(), again);
+      if (again) {
+        const partition = repoPartition(GITHUB_FORGE, repositoryId);
+        void refresher
+          .refresh({ partition, target: pullItem(pull) }, undefined, "repair")
+          .catch((error) =>
+            onDefect({ stage: "refresh", partition, cause: faultKind(error) }),
+          );
+      }
     },
     bindings: createSourceBindingCommands({
       config,

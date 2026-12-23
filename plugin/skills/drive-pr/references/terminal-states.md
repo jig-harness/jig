@@ -771,7 +771,9 @@ or when a file's blob returned to an earlier value after a different one
 `drive-state.ts`) and `churnAckRound`, which consumes the evidence up to that round, land in
 one state update; a park that does not land, or a round whose evidence
 `record-paths` did not record, ends the gate
-[`INDETERMINATE`](../../../protocol/drive-exits.md). An unanswered
+[`INDETERMINATE`](../../../protocol/drive-exits.md). A
+forge reread certifies the pull request's head and base before the gate
+stores severity and blobs. An unanswered
 `structural-churn` park reports `HITL_PARKED` even with live work, so a
 re-arm without an answer runs no round; on a pull request that conflicts
 with its base it reports [`PR_CONFLICTING`](../../../protocol/drive-exits.md)
@@ -1811,7 +1813,8 @@ false "green":
   check run carries any and whose workflow has no run still going on the
   head (a queued re-run of it is waited for as any replacement is), page by page, once
   per job and driver process, and keeps a
-  timed-out job's workflow run out of the once-per-head recovery: not
+  [timed-out job](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
+  workflow run out of the once-per-head recovery: not
   re-run, not counted, not parked `cancelled-ci`. Its answer names the job,
   its limit and its run time (completion less start). The final CI repairs
   it through the CI-repair path as a failing check, its run named in

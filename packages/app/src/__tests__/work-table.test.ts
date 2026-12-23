@@ -228,8 +228,12 @@ test("the first item stands open until a person picks another", async () => {
 
 test("the bar asks the Hub as a person types or chooses", async () => {
   const { list, asked } = await openList();
-  const [repository, order] =
-    list.root.querySelectorAll<HTMLSelectElement>(".query-bar select");
+  const repository = list.root.querySelector<HTMLSelectElement>(
+    "[aria-label='Repository']",
+  );
+  const order = list.root.querySelector<HTMLSelectElement>(
+    "[aria-label='Sort order']",
+  );
   const search = list.root.querySelector<HTMLInputElement>("[type=search]");
   if (!repository || !order || !search) throw new Error("No bar");
   expect([...repository.options].map(({ value }) => value)).toEqual([

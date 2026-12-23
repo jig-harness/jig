@@ -24,4 +24,5 @@ export const PULL_DOCUMENT_JQ = `
             | if $m == "MERGEABLE" then true elif $m == "CONFLICTING" then false
               elif $m == "UNKNOWN" then null else $v.mergeable end)
         else . end
-      | if ($v | present("mergeStateStatus")) then .mergeable_state = ($v.mergeStateStatus | tostring | ascii_downcase) else . end`;
+      | if ($v | present("mergeStateStatus")) then .mergeable_state = ($v.mergeStateStatus | tostring | ascii_downcase) else . end
+      | if ($v | present("createdAt")) then .created_at = $v.createdAt else . end`;

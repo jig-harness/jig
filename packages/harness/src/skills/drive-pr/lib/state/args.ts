@@ -48,6 +48,9 @@ export function usage(): void {
                                     acknowledge the armed structural escalation
   park         [PR] --key K --kind thread|finding --class C  (decision record on stdin)
   park-churn   [PR] --round R      the structural-churn brake's park (decision record on stdin)
+  clear-churn-evidence-lost [PR]   clear the cut-evidence marker after inspection
+  park-budget  [PR] --round R --head SHA --changed-lines N --budget B
+                                    park the size-budget crossing decision (generated from the validated crossing)
   park-verified-finding [PR]       park a re-emitted verified summary finding (JSON on stdin)
   record-summary-answer [PR]       record a summary-finding answer's head and verified flag (JSON on stdin)
   record-decision [PR]              a decision the agent took, JSON on stdin
@@ -143,6 +146,8 @@ export interface Args {
   resetAt: string;
   account: string;
   parkClass: string;
+  changedLines: string;
+  budget: string;
 }
 
 type ValueField = Exclude<
@@ -175,6 +180,8 @@ const VALUE_FLAGS: Readonly<Record<string, ValueField>> = {
   "--reset-at": "resetAt",
   "--account": "account",
   "--class": "parkClass",
+  "--changed-lines": "changedLines",
+  "--budget": "budget",
 };
 
 const ARG_DEFAULTS: Omit<Args, "cmd" | "paths" | "keys" | "parkedAts"> = {
@@ -211,6 +218,8 @@ const ARG_DEFAULTS: Omit<Args, "cmd" | "paths" | "keys" | "parkedAts"> = {
   resetAt: "",
   account: "",
   parkClass: "",
+  changedLines: "",
+  budget: "",
 };
 
 const BOOL_FLAGS: Readonly<

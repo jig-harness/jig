@@ -1,5 +1,9 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { HostPorts } from "./attempt.ts";
+import type { Runner } from "./config.ts";
+import { incompatibility, type Workflow } from "./harness.ts";
 import type { DeclineReason } from "./hub.ts";
 import { clip } from "./issue.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
@@ -7,9 +11,11 @@ import { outsideRoute, REASON_LIMIT, type Route } from "./runner-choice.ts";
 import type { AttemptRunners } from "./runners.ts";
 import type { Seats } from "./seats.ts";
 import type { Offer } from "./slot.ts";
+import { availableTestPostgres } from "./test-postgres.ts";
 
 export type Decline = {
   readonly reason: DeclineReason;
+  readonly toolRetryAtMs?: number;
   /** What the answer means when no decline is recorded. `interrupted` sends
    * none: a pause came before the claim, and the offer stays open. */
   readonly legacy: "refused" | "no-runner" | "interrupted";
@@ -18,7 +24,7 @@ export type Decline = {
 export class OfferMismatch extends ProgramFailed {}
 
 export function offerRefusals(
-  { config, refuses, log, linear, ledger }: HostPorts,
+  { config, refuses, log, linear, ledger, testPostgresReady }: HostPorts,
   seats: Seats,
   runners: AttemptRunners,
   place: (
@@ -28,6 +34,32 @@ export function offerRefusals(
     eligible?: readonly string[],
   ) => boolean,
 ) {
+  function pickupRefusal(offer: Offer): Decline | undefined {
+    if (offer.target.targetKind !== "pickup") return undefined;
+    if (
+      offer.workId.startsWith("issue:") &&
+      !offer.workId.startsWith("issue:github.com:") &&
+      !linear
+    )
+      return refuse(
+        offer,
+        "tool-mismatch",
+        "This host reads only GitHub issues for pickup",
+      );
+    const postgres = offer.target.testPostgres;
+    if (
+      postgres &&
+      (!(testPostgresReady?.() ?? false) ||
+        !availableTestPostgres(config).includes(postgres.major))
+    )
+      return refuse(
+        offer,
+        "workspace-unavailable",
+        `This host cannot provide PostgreSQL ${postgres.major} for pickup tests`,
+      );
+    return undefined;
+  }
+
   function unfit(offer: Offer, hasWorkflow: boolean): Decline | undefined {
     if (!ledger)
       return refuse(
@@ -41,17 +73,8 @@ export function offerRefusals(
         "tool-mismatch",
         `This host does not take ${offer.actionKind} work`,
       );
-    if (
-      offer.workId.startsWith("issue:") &&
-      !offer.workId.startsWith("issue:github.com:") &&
-      offer.target.targetKind === "pickup" &&
-      !linear
-    )
-      return refuse(
-        offer,
-        "tool-mismatch",
-        "This host reads only GitHub issues for pickup",
-      );
+    const pickup = pickupRefusal(offer);
+    if (pickup !== undefined) return pickup;
     if (offer.contextBundles?.length)
       return refuse(
         offer,
@@ -83,9 +106,14 @@ export function offerRefusals(
     reason: DeclineReason,
     detail: string,
     legacy: Decline["legacy"] = "refused",
+    toolRetryAtMs?: number,
   ): Decline {
     log("not-claimed", { workId, reason: detail });
-    return { reason, legacy };
+    return {
+      reason,
+      legacy,
+      ...(toolRetryAtMs === undefined ? {} : { toolRetryAtMs }),
+    };
   }
 
   function unroutable(offer: Offer, error: ProgramFailed) {
@@ -115,13 +143,23 @@ export function offerRefusals(
         !outsideRoute(runner, route),
     );
     const untilMs = runners.capacityUntil(candidates);
+    const hasRunner = candidates.some(runners.isUsable);
+    const toolRetryAtMs = hasRunner
+      ? Infinity
+      : Math.min(
+          ...candidates.map(
+            (runner) => runners.toolRetryAt(runner) ?? Infinity,
+          ),
+        );
     // Account failures are remembered per runner even when another runner has room.
     const reason =
       candidates.length === 0
         ? "policy-refused"
-        : candidates.every((runner) => !runners.isUsable(runner))
-          ? "account-wall"
-          : "no-capacity";
+        : hasRunner
+          ? "no-capacity"
+          : toolRetryAtMs !== Infinity
+            ? "tool-mismatch"
+            : "account-wall";
     const accounts =
       reason === "account-wall"
         ? candidates.map(({ name }) => name)
@@ -137,8 +175,40 @@ export function offerRefusals(
       detail
     )
       log("runner-unavailable", { workId, reason: detail });
-    return { reason, legacy: "no-runner" };
+    return {
+      reason,
+      legacy: "no-runner",
+      ...(toolRetryAtMs === Infinity ? {} : { toolRetryAtMs }),
+    };
   }
 
-  return { refuse, unfit, unroutable, unavailableRunner };
+  async function checkHarness(
+    offer: Offer,
+    workflow: Workflow,
+    runner: Runner,
+    signIn: Readonly<Record<string, string>>,
+  ): Promise<Decline | undefined> {
+    const scratch = mkdtempSync(join(tmpdir(), "jig-probe-"));
+    try {
+      const problem = await incompatibility(
+        config.harness,
+        scratch,
+        workflow,
+        signIn,
+      );
+      if (!problem) return undefined;
+      if (problem.toolUnavailable) runners.learn(runner, problem);
+      return refuse(
+        offer,
+        "tool-mismatch",
+        problem.reason,
+        "refused",
+        runners.toolRetryAt(runner),
+      );
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }
+
+  return { refuse, unfit, unroutable, unavailableRunner, checkHarness };
 }

@@ -29,6 +29,7 @@ import {
 import { readParkedSetsSnapshot, runDriveState } from "./state/client.ts";
 import type { UnattendedDecision } from "./state/decisions.ts";
 import { CHURN_CLASS } from "./state/churn.ts";
+import { isSizeBudgetKey } from "./state/budget-decision.ts";
 import { failedBy } from "../../../../../../plugin/shared/outbound/failure.ts";
 import {
   failed,
@@ -176,6 +177,8 @@ type ParkedSets = {
   reversals: Set<string>;
   /** The drive's own structural-churn parks, which hold even live work. */
   selfParked: Set<string>;
+  /** Size-budget crossing parks (`size-budget-r<N>`), which hold even live work. */
+  budgetParked?: Set<string>;
 };
 
 /**
@@ -201,6 +204,7 @@ export async function readParkedSets(ctx: {
       keys: snap.parked,
       reversals: snap.reversals,
       selfParked: snap.byClass,
+      budgetParked: new Set([...snap.parked].filter(isSizeBudgetKey)),
     };
   }
   const read = (cmd: string, ...args: string[]) =>
@@ -215,10 +219,12 @@ export async function readParkedSets(ctx: {
   if (reversals.code !== 0) return null;
   const self = await read("class-parked-keys", "--class", CHURN_CLASS);
   if (self.code !== 0) return null;
+  const keys = new Set(lines(all.stdout));
   return {
-    keys: new Set(lines(all.stdout)),
+    keys,
     reversals: new Set(lines(reversals.stdout)),
     selfParked: new Set(lines(self.stdout)),
+    budgetParked: new Set([...keys].filter(isSizeBudgetKey)),
   };
 }
 

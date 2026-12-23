@@ -2,8 +2,12 @@
 import { countLoopRead, measureLoopWork } from "../adapters/loop-stalls.ts";
 import type { Queries } from "./connection.ts";
 
-export function observedQueries(db: Queries): Queries {
+export function observedQueries(
+  db: Queries,
+  pinned?: Queries["pinned"],
+): Queries {
   return {
+    ...(pinned ? { pinned } : {}),
     all: <Row>(query: Parameters<Queries["all"]>[0]) =>
       measureLoopWork(() => {
         const rows = db.all<Row>(query);

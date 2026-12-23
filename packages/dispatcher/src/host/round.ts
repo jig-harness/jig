@@ -61,6 +61,15 @@ const object = (value: unknown): Json =>
 const list = (value: unknown): readonly Json[] =>
   Array.isArray(value) ? value.map(object) : [];
 
+/** Keep the excerpt bounded while including early and late failures. */
+function sampleJobs(jobs: readonly Json[]): readonly Json[] {
+  if (jobs.length <= MAX_OTHER_JOBS) return jobs;
+  const stride = (jobs.length - 1) / (MAX_OTHER_JOBS - 1);
+  return Array.from({ length: MAX_OTHER_JOBS }, (_, index) =>
+    jobs.at(Math.round(index * stride)),
+  ).filter((job) => job !== undefined);
+}
+
 function comment({ author, body, createdAt }: Json): Comment {
   const written = typeof body === "string" ? body.trim() : "";
   return {
@@ -218,10 +227,20 @@ export function roundReader(
 
   /** A job's log has colors, which gh prints only when it is told to. A gh
    * that is too old to be told prints them anyway. */
-  async function jobLog(id: string): Promise<string> {
+  async function jobLog(id: string): Promise<string | undefined> {
     const path = `repos/${repo}/actions/jobs/${id}/logs`;
     const log = await given("--allow-escape-sequences", path);
-    return log ?? (await given(path)) ?? "";
+    return log ?? (await given(path));
+  }
+
+  async function attemptJobs(run: number, attempt: number) {
+    const path = `repos/${repo}/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`;
+    const pages = await given("--paginate", "--slurp", path);
+    if (pages !== undefined)
+      return list(JSON.parse(pages)).flatMap((page) => list(page.jobs));
+    // Keep diagnostics from the first page even when later pages are unavailable.
+    const first = await given(path);
+    return list(first && object(JSON.parse(first)).jobs);
   }
 
   /** The log of a job, and of the jobs that failed in the same run: a required
@@ -238,16 +257,14 @@ export function roundReader(
     // Somebody may have run the failed jobs again since.
     const { run_id: run, run_attempt: tried } = job;
     const jobs =
-      typeof run === "number" &&
-      typeof tried === "number" &&
-      (await given(
-        `repos/${repo}/actions/runs/${run}/attempts/${tried}/jobs?per_page=100`,
-      ));
-    const others = list(jobs && object(JSON.parse(jobs)).jobs)
-      .filter(
+      typeof run === "number" && typeof tried === "number"
+        ? await attemptJobs(run, tried)
+        : [];
+    const others = sampleJobs(
+      jobs.filter(
         (one) => one.conclusion === "failure" && !asked.has(String(one.id)),
-      )
-      .slice(0, MAX_OTHER_JOBS);
+      ),
+    );
     const logs: JobLog[] = [
       {
         log: own,

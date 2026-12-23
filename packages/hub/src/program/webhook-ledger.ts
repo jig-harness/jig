@@ -137,23 +137,20 @@ type HealthOf = (repositoryIds: readonly string[]) => SourceHealth;
 
 /** Add the last hour's refusals to what Health says of the sources, for a
  * viewer who sees every repository this Hub serves. A refusal names no
- * repository, so a narrower viewer never sees one. */
+ * repository, so a narrower viewer never sees one. A Hub that reads no
+ * sources still reports its refusals and says nothing of the sources. */
 export function withWebhookRefusals(
   health: HealthOf | undefined,
   repositories: readonly Pick<BoundRepository, "repositoryId">[],
   ledger: Pick<WebhookLedger, "lastHour">,
-):
-  | ((
-      repositoryIds: readonly string[],
-    ) => SourceHealth & Pick<ViewerHealthSummary, "webhookRefusals">)
-  | undefined {
-  if (!health) return undefined;
+): (repositoryIds: readonly string[]) => Partial<ViewerHealthSummary> {
   return (repositoryIds) => {
-    const summary = health(repositoryIds);
+    const summary = health?.(repositoryIds);
     const seesAll = repositories.every(({ repositoryId }) =>
       repositoryIds.includes(repositoryId),
     );
     const webhookRefusals = seesAll ? ledger.lastHour() : undefined;
-    return webhookRefusals ? { ...summary, webhookRefusals } : summary;
+    if (webhookRefusals) return { ...summary, webhookRefusals };
+    return summary ?? {};
   };
 }

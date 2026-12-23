@@ -105,7 +105,21 @@ test("the active dashboard skips backlog and follows work entering and leaving t
     assignee: "alice",
     workflowState: "in-progress",
   });
-  const entered = await askChanges(hub, { cursor: compact.cursor }, active);
+  const claimed = await askChanges(
+    hub,
+    { cursor: compact.cursor, waitMs: 0 },
+    active,
+  );
+  expect(claimed.status).toBe(200);
+  const trackerOnly = claimed.payload as unknown as Batch;
+  expect(ids(trackerOnly.updates)).not.toContain(ISSUE);
+
+  scratch.advance(1);
+  await keepIssue(hub, ISSUE, scratch.clock.now(), {
+    assignee: "alice",
+    workflowState: "queued",
+  });
+  const entered = await askChanges(hub, { cursor: trackerOnly.cursor }, active);
   expect(entered.status).toBe(200);
   const batch = entered.payload as unknown as Batch;
   expect(ids(batch.updates)).toContain(ISSUE);
@@ -114,7 +128,7 @@ test("the active dashboard skips backlog and follows work entering and leaving t
   scratch.advance(1);
   await keepIssue(hub, ISSUE, scratch.clock.now(), {
     assignee: null,
-    workflowState: "in-progress",
+    workflowState: "queued",
   });
   const left = await askChanges(hub, { cursor: batch.cursor }, active);
   expect(left.status).toBe(200);
@@ -126,16 +140,21 @@ test("the active dashboard skips backlog and follows work entering and leaving t
 test("active pages keep the same compact watch cursor over a large backlog", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [{ source: "linear", id: "reader" }],
+  });
   storeWork(hub, (db) => {
     db.run(`WITH RECURSIVE issues(n) AS (
         VALUES(1) UNION ALL SELECT n+1 FROM issues WHERE n<4500
       )
       INSERT INTO source_item (p,item,source_kind,source_state,repo,issue_key,
-        family_revision,evidence_rev,title,workflow,assignee,presence)
+        family_revision,evidence_rev,title,workflow,assignee,assignee_id,presence)
       SELECT 'tracker:linear', json_array('team', 'id-'||n), 'issue', 'open',
         '1001', 'TEST-'||n, '{}', n, 'Issue '||n,
-        CASE WHEN n<=201 THEN 'in-progress' ELSE 'backlogged' END,
-        CASE WHEN n<=201 THEN 'Reader' ELSE NULL END, '{}' FROM issues`);
+        CASE WHEN n<=201 THEN 'queued' ELSE 'backlogged' END,
+        CASE WHEN n<=201 THEN 'Reader' ELSE NULL END,
+        CASE WHEN n<=201 THEN 'reader' ELSE NULL END, '{}' FROM issues`);
   });
   const active = { ...asAlice, "x-jig-active-work": "1" };
   const first = await askSnapshot(hub, { limit: 200 }, active);
@@ -184,7 +203,7 @@ test("a restart keeps an active cursor only when the roster still matches", asyn
   scratch.advance(1);
   await keepIssue(hub, ISSUE, scratch.clock.now(), {
     assignee: "alice",
-    workflowState: "in-progress",
+    workflowState: "queued",
   });
   await hub.restart();
   const reset = await askChanges(hub, { cursor: batch.cursor }, active);
@@ -200,11 +219,11 @@ test("the roster uses the viewer's configured forge login for its repository own
   await hub.admin.allowViewer({ ...terms, forgeLogins: { sample: "alice" } });
   await keepIssue(hub, ISSUE, scratch.clock.now(), {
     assignee: "bob",
-    workflowState: "in-progress",
+    workflowState: "queued",
   });
   await keepIssue(hub, own, scratch.clock.now(), {
     assignee: "Alice",
-    workflowState: "in-progress",
+    workflowState: "queued",
   });
   const result = await askSnapshot(
     hub,
@@ -274,7 +293,7 @@ for (const [source, id, reassigned] of [
     const fact = {
       sourceInstanceId: source,
       assignee: "shown",
-      workflowState: "in-progress" as const,
+      workflowState: "queued" as const,
     };
     const ownership = (account: string) =>
       source === FORGE
@@ -333,7 +352,7 @@ test("a GitHub issue leaves the active roster when Alice is replaced by two peop
   };
   await keepIssue(hub, ISSUE, scratch.clock.now(), {
     assignee: "alice",
-    workflowState: "in-progress",
+    workflowState: "queued",
   });
   const first = (await askSnapshot(hub, {}, headers))
     .payload as unknown as Snapshot;
@@ -341,7 +360,7 @@ test("a GitHub issue leaves the active roster when Alice is replaced by two peop
   scratch.advance(1);
   await keepIssue(hub, ISSUE, scratch.clock.now(), {
     assignees: ["bob", "carol"],
-    workflowState: "in-progress",
+    workflowState: "queued",
   });
   const next = (await askChanges(hub, { cursor: first.cursor }, headers))
     .payload as unknown as Batch;

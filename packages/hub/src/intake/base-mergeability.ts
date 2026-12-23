@@ -1,7 +1,7 @@
-import { unread } from "./read.ts";
+import { readSent, unread } from "./read.ts";
 import type { HubClock } from "../core/clock.ts";
 import { MERGEABILITY_PAGE } from "../storage/base-mergeability.ts";
-import { faultKind, type OnDefect } from "./defect.ts";
+import { faultKind, type OnDefect, reportReadFailure } from "./defect.ts";
 import { MERGEABILITY_LIMIT } from "./github-base-mergeability.ts";
 import type { GithubReader } from "./github-reader-types.ts";
 import type { StoragePort } from "./storage-port.ts";
@@ -90,6 +90,22 @@ async function dueRepositories(
   return batch;
 }
 
+function reportBatchFailure(
+  onDefect: OnDefect,
+  batch: Awaited<ReturnType<typeof dueRepositories>>,
+  firstPartition: string,
+  failure: ReturnType<typeof unread>["failure"],
+) {
+  const { code, cause } = failure;
+  if (code === "invalid-reply" || code === "incomplete-read") {
+    for (const { captures } of batch)
+      for (const { partition, target } of captures)
+        reportReadFailure(onDefect, partition, target, failure);
+  } else if (cause !== undefined) {
+    onDefect({ stage: "read", partition: firstPartition, cause });
+  }
+}
+
 async function readOwner(
   options: MergeabilityOptions,
   repositories: readonly MergeabilityRepository[],
@@ -100,23 +116,38 @@ async function readOwner(
   const batch = await dueRepositories(options, repositories);
   const first = batch[0];
   if (!first || signal.aborted) return heldUntil;
+  const targets = new Map<string, Capture>();
+  for (const { repository, captures } of batch)
+    for (const capture of captures)
+      targets.set(`${repository.repositoryId}\0${capture.number}`, capture);
+  const reportInvalid = (repositoryId: string, number: number) => {
+    const capture = targets.get(`${repositoryId}\0${number}`);
+    if (capture)
+      reportReadFailure(onDefect, capture.partition, capture.target, {
+        code: "invalid-reply",
+        holdUntilAtMs: null,
+      });
+  };
   const askedAt = clock.wallMs();
-  const sent = askedAt >= heldUntil;
-  const result = sent
+  const allowed = askedAt >= heldUntil;
+  const result = allowed
     ? await reader.readMergeability(
         batch.map(({ repository, captures }) => ({
           repositoryId: repository.repositoryId,
           numbers: captures.map(({ number }) => number),
         })),
         signal,
+        reportInvalid,
       )
-    : unread("quota-wait", heldUntil);
-  if (!result.ok && result.failure.cause)
-    onDefect({
-      stage: "read",
-      partition: first.repository.partition,
-      cause: result.failure.cause,
-    });
+    : unread("quota-wait", heldUntil, undefined, false);
+  const sent = result.ok || readSent(result.failure);
+  if (!result.ok)
+    reportBatchFailure(
+      onDefect,
+      batch,
+      first.repository.partition,
+      result.failure,
+    );
   for (const [
     index,
     {

@@ -7,8 +7,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HostScope } from "../../packages/protocol/src/contract/entry.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { HubFixtureError } from "./hub-server-data.ts";
-import { within } from "./hub-server-inbox.ts";
+import { waitForProgramOutput } from "./hub-program-output.ts";
 
 /** What a host asks for when it joins. */
 export interface JoinAs {
@@ -118,38 +117,65 @@ export function enrollmentPrograms(
     );
     const errors = child.stderr.text();
     const output = lines(child.stdout);
-    const shown = await within(output.next(), 15_000);
-    if (!shown?.value) throw new HubFixtureError(await errors);
-    const notice = JSON.parse(shown.value);
-    expect(await administer(["joins"])).toMatchObject([
-      { userCode: notice.userCode, label: as.label, status: "pending" },
-    ]);
-    const approve = (keyFingerprint: string, code?: number) =>
-      administer(
-        [
-          "approve",
-          notice.userCode,
-          "--key-fingerprint",
-          keyFingerprint,
-          "--encryption-key-fingerprint",
-          notice.encryptionKeyFingerprint,
-          ...(as.role === "dispatcher" ? ["--owner-eligible"] : []),
-        ],
-        code,
+    const next = async () => {
+      const shown = await output.next();
+      return shown.done ? undefined : shown.value;
+    };
+    try {
+      const shown = await waitForProgramOutput(
+        child,
+        next(),
+        errors,
+        "dispatcher join before notice",
+        15_000,
       );
-    expect(await approve(notice.encryptionKeyFingerprint, 1)).toBe(
-      "invalid-request: the fingerprints do not match (attempt 1)",
-    );
-    const approved = await approve(notice.keyFingerprint);
-    expect(approved).toMatchObject({ status: "approved" });
-    const joined = JSON.parse(String((await output.next()).value));
-    const exitCode = await child.exited;
-    expectSpawnExit({ exitCode, stdout: "", stderr: await errors }, 0, "join");
-    expect(joined).toMatchObject({
-      hostId: approved.hostId,
-      grantRevision: 1,
-    });
-    return joined as { hostId: string };
+      const notice = JSON.parse(shown);
+      expect(await administer(["joins"])).toMatchObject([
+        { userCode: notice.userCode, label: as.label, status: "pending" },
+      ]);
+      const approve = (keyFingerprint: string, code?: number) =>
+        administer(
+          [
+            "approve",
+            notice.userCode,
+            "--key-fingerprint",
+            keyFingerprint,
+            "--encryption-key-fingerprint",
+            notice.encryptionKeyFingerprint,
+            ...(as.role === "dispatcher" ? ["--owner-eligible"] : []),
+          ],
+          code,
+        );
+      expect(await approve(notice.encryptionKeyFingerprint, 1)).toBe(
+        "invalid-request: the fingerprints do not match (attempt 1)",
+      );
+      const approved = await approve(notice.keyFingerprint);
+      expect(approved).toMatchObject({ status: "approved" });
+      const joined = JSON.parse(
+        await waitForProgramOutput(
+          child,
+          next(),
+          errors,
+          "dispatcher join before approval result",
+        ),
+      );
+      const exitCode = await child.exited;
+      expectSpawnExit(
+        { exitCode, stdout: "", stderr: await errors },
+        0,
+        "join",
+      );
+      expect(joined).toMatchObject({
+        hostId: approved.hostId,
+        grantRevision: 1,
+      });
+      return joined as { hostId: string };
+    } finally {
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
+      await child.exited;
+      await errors;
+    }
   }
 
   /** Change what an enrolled host may do, as the administrator does it. */

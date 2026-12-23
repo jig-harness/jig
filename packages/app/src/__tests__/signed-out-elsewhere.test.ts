@@ -77,7 +77,7 @@ const kept = (): KeptView => ({
         page: {
           items: [ready],
           page: snapshot.page,
-          groupCounts: { active: 0, pulls: 1, queue: 0 },
+          groupCounts: { active: 0, pulls: 1, queue: 0, outsideProgress: 0 },
           grantRevision: hello.grantRevision,
           grantExpiresAtMs: hello.grantExpiresAtMs,
           scopeDigest: hello.scopeDigest,

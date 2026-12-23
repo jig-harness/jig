@@ -58,6 +58,11 @@ function browserStorage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> {
   }
 }
 
+const openViewClock = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 const headings: Record<Section, readonly [title: string, hint: string]> = {
   work: ["All work", "Across your repositories"],
   merge: ["Ready to merge", "Choose a pull request to see what would change."],
@@ -133,6 +138,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const lifetime = new AbortController();
   const signal = lifetime.signal;
   const narrow = matchMedia(PHONE_QUERY);
+  const activityWide = matchMedia("(min-width: 981px)");
   // Where styles.css puts an item on a page of its own, in the sections that
   // otherwise show it beside its list.
   const ownPage = new Map<Section, MediaQueryList>([
@@ -216,7 +222,9 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   let route = relayRoute(location.hash);
   let state = viewer.state;
   const word = new ConnectionWord(() => paint());
-  let content: { root?: HTMLElement; dispose(): void } | undefined;
+  let content:
+    | { root?: HTMLElement; suspend?(): void; dispose(): void }
+    | undefined;
   let workList: WorkList | undefined;
   let refresh: () => void;
   let pickEpic = () => false;
@@ -231,6 +239,21 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
 
   /** Beside its list, the first item stands open without a choice. */
   const opensFirst = () => ownPage.get(route.section)?.matches === false;
+  const listVisible = () =>
+    !route.workId || !ownPage.get(route.section)?.matches;
+
+  function openViewAt(): number | undefined {
+    const selector = listVisible()
+      ? ":scope > :is(.list-column, .epic-column)"
+      : ":scope > .work-detail";
+    const value =
+      grid.querySelector<HTMLElement>(selector)?.dataset.workConfirmed;
+    return value ? Number(value) : undefined;
+  }
+
+  grid.addEventListener("jig-work-confirmed", () => queueMicrotask(paint), {
+    signal,
+  });
 
   function detailUpdate() {
     if (["inbox", "queue", "account"].includes(route.section)) return;
@@ -263,21 +286,27 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
         route = relayRoute(location.hash);
         paint();
       },
+      listVisible(),
     );
     if (section === "merge") {
-      refresh = () => list.update(state, route.workId, opensFirst());
+      refresh = () =>
+        list.update(state, route.workId, opensFirst(), listVisible());
       content = list;
       grid.replaceChildren(list.root, detail.root);
       return;
     }
     workList = list;
-    const activity = new Activity(viewer, letters);
+    const activity = new Activity(viewer, letters, () => activityWide.matches);
     pickEpic = () => activity.pickEpic();
     refresh = () => {
-      activity.update(state, route.workId);
-      list.update(state, route.workId, opensFirst());
+      activity.update(state, route.workId, listVisible());
+      list.update(state, route.workId, opensFirst(), listVisible());
     };
     content = {
+      suspend: () => {
+        activity.dispose();
+        list.suspend();
+      },
       dispose: () => {
         activity.dispose();
         list.dispose();
@@ -415,7 +444,12 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       hostSilent: phase === "live" && !!view?.health.hosts?.some(isSilent),
     });
     quick.root.hidden = section !== "work" || listed || !view;
-    quick.update(ready, waiting.total, waiting.at);
+    quick.update(
+      ready,
+      waiting.total,
+      waiting.at,
+      Boolean(view?.health.degradedSources.length),
+    );
     epics.hidden = section !== "work" || listed;
     profile.update(state, section === "account");
     allWork.hidden = section !== "epic" && section !== "account";
@@ -443,17 +477,18 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   }
 
   /** What the page says of the connection beside the bar's word. */
-  function paintCondition(waits: boolean, shown: boolean) {
+  function paintCondition(waits: boolean, shown: boolean, confirmed: boolean) {
     const { view, confirmedAtMs, problem, kept } = state;
     const listed = view?.listed !== undefined;
     // The first pages of a first list are new, only not all of them.
     const old = view !== undefined && confirmedAtMs !== undefined;
-    grid.toggleAttribute("data-stale", waits && old);
+    grid.toggleAttribute("data-stale", waits && old && !confirmed);
     // Over rows that are there to read it floats, so that none of them moves.
-    condition.toggleAttribute("data-over", !!view && !listed);
+    condition.toggleAttribute("data-over", !!view && !listed && !confirmed);
     const message = [
-      waits && (kept ? KEPT_TEXT : problem),
-      progressText(state),
+      confirmed && "Counts, Inbox and Health are catching up.",
+      !confirmed && waits && (kept ? KEPT_TEXT : problem),
+      !confirmed && progressText(state),
       listed && listText(state),
       !shown && "This page needs them. Open Work instead.",
     ]
@@ -481,18 +516,30 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
 
   function paint() {
     const { view, phase, confirmedAtMs } = state;
+    const at = phase === "catching-up" ? openViewAt() : undefined;
     const connection = word.update({
       phase,
-      hasRows: view !== undefined,
-      confirmedAtMs,
+      hasRows: view !== undefined || at !== undefined,
+      confirmedAtMs: at ?? confirmedAtMs,
     });
-    paintTop(connection);
+    paintTop(
+      at === undefined
+        ? connection
+        : {
+            mark: "quiet",
+            text: `View as of ${openViewClock.format(at)}`,
+          },
+    );
     const shown =
       view?.listed === undefined ||
       route.section === "work" ||
       route.section === "account";
     const covered = filled && !!state.withheld;
-    paintCondition(!["live", "quiet"].includes(connection.mark), shown);
+    paintCondition(
+      !["live", "quiet"].includes(connection.mark),
+      shown,
+      at !== undefined,
+    );
     if (shown && !covered) {
       refresh();
       detailUpdate();
@@ -616,7 +663,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     },
     { signal },
   );
-  for (const query of [narrow, ...ownPage.values()])
+  for (const query of [narrow, activityWide, ...ownPage.values()])
     query.addEventListener("change", paint, { signal });
   let looking = false;
   const pointers = new Set<number>();
@@ -639,7 +686,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   // A page kept for the back button, or frozen, must hold no plaintext.
   const leave = () => {
     credentials.clear();
-    content?.dispose();
+    if (content?.suspend) content.suspend();
+    else content?.dispose();
     vault.close();
     looking = false;
     viewer.setActive(false);

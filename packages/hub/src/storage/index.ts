@@ -151,6 +151,7 @@ export type {
   SnapshotPage,
   SnapshotRow,
 } from "./feed.ts";
+export { SNAPSHOT_LIFETIME_MS } from "./feed.ts";
 export type {
   LinkedItem,
   LinkedItems,

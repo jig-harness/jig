@@ -128,7 +128,12 @@ export type Decision =
       readonly cause?: unknown;
     };
 
-export type Queries = Pick<ReturnType<typeof drizzle>, "all" | "run">;
+export type Queries = Pick<ReturnType<typeof drizzle>, "all" | "run"> & {
+  /** Answers that hold for as long as this reader stays at one position. Only
+   * a reader that is pinned to a position has it. They are stored facts and
+   * carry no viewer's rights. */
+  readonly pinned?: Map<string, unknown>;
+};
 
 export const changed = { ok: true, changed: true } as const satisfies Decision;
 export const unchanged = {

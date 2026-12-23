@@ -100,7 +100,7 @@ export function readinessOf(
 ): Readiness | undefined {
   const { item, controls } = work;
   if (!isOpenPull(item)) return undefined;
-  if (work.pullJudgment?.unansweredAtMs !== undefined) return "blocked";
+  if (work.pullJudgment?.unansweredSinceMs !== undefined) return "blocked";
   if (work.baseChanged) return "blocked";
   const reasons = workReasons(work, nowMs);
   if (reasons?.some((reason) => reason !== "evidence")) return "blocked";

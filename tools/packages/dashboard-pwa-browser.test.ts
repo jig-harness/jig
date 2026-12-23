@@ -187,6 +187,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       assignee: "other",
       workflowState: "in-progress",
     });
+    storeRunningAttempts(stack.hub, [ISSUE, `issue:${FORGE}:1001:99`], now);
     const replace = async (target: typeof scratch, build: typeof relay) => {
       await stack.stopHub();
       stack.close();

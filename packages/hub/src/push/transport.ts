@@ -392,6 +392,8 @@ export interface PushTransport {
     readonly authorization: string;
     readonly topic?: string;
     readonly signal?: AbortSignal;
+    /** Shutdown fences new writes while dispatched requests keep their deadline. */
+    readonly stopBeforeWrite?: AbortSignal;
     /** Re-checked immediately before the outbound socket write (after DNS and
      * governed admission). Returning false aborts with zero bytes written. */
     readonly authorizeBeforeWrite?: () => Promise<boolean> | boolean;
@@ -476,6 +478,7 @@ export function createPushTransport(
     topic: string | undefined,
     deadline: Deadline,
     authorizeBeforeWrite: (() => Promise<boolean> | boolean) | undefined,
+    stopBeforeWrite: AbortSignal | undefined,
     onDispatch: () => void,
   ): Promise<SendResult<InternalReply>> {
     if (options.stopping?.aborted || deadline.expired()) {
@@ -485,6 +488,9 @@ export function createPushTransport(
       return { kind: "success", value: { kind: "aborted" } };
     }
     if (options.isReady && !(await options.isReady())) {
+      return { kind: "success", value: { kind: "aborted" } };
+    }
+    if (stopBeforeWrite?.aborted || deadline.expired()) {
       return { kind: "success", value: { kind: "aborted" } };
     }
     try {
@@ -592,9 +598,14 @@ export function createPushTransport(
       authorization,
       topic,
       signal,
+      stopBeforeWrite,
       authorizeBeforeWrite,
     }) {
-      if (options.stopping?.aborted || signal?.aborted) {
+      if (
+        options.stopping?.aborted ||
+        signal?.aborted ||
+        stopBeforeWrite?.aborted
+      ) {
         return { kind: "aborted" };
       }
       const deadline = makeDeadline(signal);
@@ -637,6 +648,7 @@ export function createPushTransport(
               topic,
               callDeadline,
               authorizeBeforeWrite,
+              stopBeforeWrite,
               () => {
                 dispatched = true;
               },
@@ -648,6 +660,7 @@ export function createPushTransport(
         !outcome.ok &&
         outcome.failure.held &&
         outcome.failure.waitMs === 0 &&
+        !stopBeforeWrite?.aborted &&
         (await runReadOnlyProbe(key, pinned, signal))
       ) {
         dispatched = false;

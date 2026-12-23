@@ -10,6 +10,7 @@ import type {
   SourceItemView,
   WorkItem,
 } from "../../storage/index.ts";
+import { trackerPartition } from "../../storage/records.ts";
 import {
   attemptDeclineOf,
   attemptText,
@@ -186,7 +187,6 @@ function facts(item: SourceItemView): Partial<Row> {
     ...known("workflowState", item.workflow),
     ...nullable("priority", item.priority),
     ...nullable("epicId", item.epicId),
-    ...nullable("parentIssueId", item.parentId),
     ...nullable("closedAtMs", item.closedAtMs),
     ...nullable("assignee", item.assignee),
     ...nullable("assigneeId", item.assigneeId),
@@ -209,6 +209,26 @@ function facts(item: SourceItemView): Partial<Row> {
   };
 }
 
+function parentFacts(
+  item: SourceItemView,
+  repoId: string,
+  names: ReadonlyMap<string, string>,
+  granted: readonly string[],
+): Pick<Row, "parentIssueId" | "parentIssueRef"> {
+  const { parentIssueRef, parentId, presence, partition } = item;
+  if (!parentIssueRef)
+    return parentId !== null || presence.parentIssueId === "null"
+      ? { parentIssueId: parentId }
+      : {};
+  const parentRepo = names.get(parentIssueRef.namespace);
+  return parentRepo &&
+    partition === trackerPartition(parentIssueRef.trackerInstanceId) &&
+    granted.includes(repoId) &&
+    granted.includes(parentRepo)
+    ? { parentIssueRef }
+    : {};
+}
+
 function rowReason(
   work: WorkItem,
   nowMs: number,
@@ -217,8 +237,9 @@ function rowReason(
   fleetVisible: boolean,
   lastSentence: string,
 ) {
-  const at = work.pullJudgment?.unansweredAtMs;
-  if (at !== undefined) {
+  if (work.pullJudgment?.unansweredSinceMs !== undefined) {
+    const at = work.pullJudgment.unansweredAtMs;
+    if (at === undefined) return "The forge gave no answer.";
     const lastAsked = time(at).slice(0, 16).replace("T", " ");
     return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
   }
@@ -384,6 +405,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       workId: work.workId,
       repoId,
       ...facts(item),
+      ...parentFacts(item, repoId, names, access.repositories),
       ...(work.pullJudgment
         ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
         : {}),

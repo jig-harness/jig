@@ -90,6 +90,7 @@ export async function keepIssue(
 type Forge = Extract<TrustedRead, { kind: "forge" }>["observation"];
 
 interface PullCase {
+  readonly coverage?: Coverage;
   readonly facts?: Partial<Forge>;
   readonly readiness?: Parameters<
     TestHub["hub"]["recordTrustedRead"]
@@ -107,7 +108,13 @@ export async function keepPull(
     NonNullable<Forge["approvalEvidence"]>,
     "coverage" | "events"
   > = { coverage: "unknown", events: [] },
-  { facts = {}, closes, repository = WIDGETS, readiness }: PullCase = {},
+  {
+    facts = {},
+    closes,
+    repository = WIDGETS,
+    coverage = "complete",
+    readiness,
+  }: PullCase = {},
 ) {
   const workId = `pull:${FORGE}:${repository.repositoryId}:${facts.prNumber ?? 7}`;
   const links = closes && [
@@ -146,7 +153,7 @@ export async function keepPull(
       ...facts,
     },
   };
-  await keep(hub, workId, atMs, read, links, "complete", readiness);
+  await keep(hub, workId, atMs, read, links, coverage, readiness);
 }
 
 export async function openWork(
