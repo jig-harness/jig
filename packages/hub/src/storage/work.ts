@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm/sql";
 import {
   changed,
   compareBytes,
+  type ConfiguredRepository,
   contention,
   first,
   HubStorageError,
@@ -50,6 +51,11 @@ import {
 } from "./source.ts";
 import { madeEffect } from "./publication.ts";
 import { sourceItemOf } from "./work-id.ts";
+import {
+  configuredRepositoryId,
+  offerRepositoryMatches,
+  workRepositoryId,
+} from "./offer-scope.ts";
 
 export { blockingControls, controlInForce } from "./controls-in-force.ts";
 
@@ -465,12 +471,7 @@ function targetsMatchWork(
   const assignmentKey = assignment
     ? canonicalJson(assignment.split(":").slice(2))
     : undefined;
-  const projectedRepo = pull
-    ? undefined
-    : first<{ repo: string | null }>(
-        tx,
-        sql`SELECT repo FROM source_item WHERE p=${ref.partition} AND item=${ref.item}`,
-      )?.repo;
+  const projectedRepo = pull ? undefined : workRepositoryId(tx, workId, ref);
   return targets.every(({ kind, id }) => {
     if (kind === "tracker-assignment") return id === assignmentKey;
     if (followup) return false;
@@ -486,6 +487,7 @@ function targetsMatchWork(
 export function offeredScopeRefusal(
   tx: Queries,
   input: WorkClaim & Pick<ClaimEvidence, "workId">,
+  repositories: readonly ConfiguredRepository[] = [],
 ) {
   const event = offeredEventRow(tx, input.offerId);
   if (!event) return undefined;
@@ -503,8 +505,15 @@ export function offeredScopeRefusal(
     enrollment.boot !== input.boot ||
     enrollment.grantRevision !== input.grantRevision ||
     repo === undefined ||
-    !enrollment.scope.repositories.includes(repo) ||
-    !targetsMatchWork(tx, workId, decodeOffer(offer.payload))
+    !enrollment.scope.repositories.includes(repo)
+  )
+    return refuse("outside-scope");
+  const repositoryId = configuredRepositoryId(repositories, repo);
+  const body = decodeOffer(offer.payload);
+  if (
+    repositoryId === undefined ||
+    !targetsMatchWork(tx, workId, body) ||
+    !offerRepositoryMatches(tx, workId, repositoryId, body.targets)
   )
     return refuse("outside-scope");
   return undefined;
@@ -538,13 +547,18 @@ function claim(
   body: ReturnType<typeof offerBody>,
   evidence?: ClaimEvidence,
   clock?: number,
+  repositories: readonly ConfiguredRepository[] = [],
 ) {
   const offer = matchingOffer(tx, input, expectedPayload);
   if (!offer) return refuse("work-unavailable");
   if (quarantined(tx, input.nowMs) || !hostGrantMatches(tx, "work", input))
     return refuse("grant-unavailable");
   if (!evidence) {
-    const scope = offeredScopeRefusal(tx, { ...input, workId: offer.work_id });
+    const scope = offeredScopeRefusal(
+      tx,
+      { ...input, workId: offer.work_id },
+      repositories,
+    );
     if (scope) return scope;
   }
   const feedOffer = offeredEventRow(tx, input.offerId) !== undefined;
@@ -765,6 +779,7 @@ export function workOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
   now?: () => number,
+  repositories: readonly ConfiguredRepository[] = [],
 ) {
   return {
     recordWorkOffer(input: WorkOffer) {
@@ -833,6 +848,7 @@ export function workOperations<Result>(
           body,
           undefined,
           now?.(),
+          repositories,
         );
         return result.ok ? changed : result;
       });
