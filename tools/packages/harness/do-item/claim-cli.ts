@@ -4,6 +4,7 @@
  */
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
+import { run } from "../../../../plugin/shared/proc.ts";
 import { scriptArgs } from "../skill-script.ts";
 import { TAXONOMY } from "../tracker-answers.ts";
 import {
@@ -215,7 +216,11 @@ export async function cli(
       extra.rewritten,
     );
   try {
-    const child = Bun.spawn(
+    const {
+      stdout,
+      stderr,
+      code: exitCode,
+    } = await run(
       [
         process.execPath,
         ...(extra.command === "write-footprint"
@@ -248,18 +253,9 @@ export async function cli(
           ...extra.env,
           PATH: `${gitWithForge(dir)}${delimiter}${extra.env?.PATH ?? process.env.PATH ?? ""}`,
         },
-        ...(extra.stdin === undefined
-          ? {}
-          : { stdin: new Response(extra.stdin) }),
-        stdout: "pipe",
-        stderr: "pipe",
+        ...(extra.stdin === undefined ? {} : { stdin: extra.stdin }),
       },
     );
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
     const seen = existsSync(join(dir, "seen.json"))
       ? readFileSync(join(dir, "seen.json"), "utf8")
       : null;

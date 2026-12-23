@@ -31,6 +31,39 @@ test("start reads a batch on stdin and keeps going after refusing a closed issue
   expect(result.writes).toEqual(["TrackerAddAssignee"]);
 });
 
+test("start takes dispatch policy and GitHub issue routing from the pinned remote", async () => {
+  const result = await cli([], [], undefined, {
+    committed,
+    committedConfig:
+      "issue_tracker:\n  adapter: github\n  facets:\n    type: { store: label }\n    priority: { store: label }\n    size: { store: label }\n" +
+      committed,
+    overlay: "repository:\n  remote: fork\n",
+    fork: { pinned: true },
+    command: "start",
+    args: ["#5", "--to", "factory"],
+  });
+  expectSpawnExit(result, 0);
+  expect(JSON.parse(result.stdout)).toMatchObject([
+    { issue: "#5", outcome: "started", to: "factory-bot" },
+  ]);
+  expect(result.writes).toEqual(["TrackerAddAssignee"]);
+});
+
+test("start refuses an ambiguous policy remote before contacting the tracker", async () => {
+  const seen: string[] = [];
+  const result = await cli([], [], undefined, {
+    committed,
+    overlay: "repository:\n  remote: fork\n",
+    fork: { pinned: false },
+    command: "start",
+    args: ["#5", "--to", "factory"],
+    seen,
+  });
+  expectSpawnExit(result, 3);
+  expect(result.stderr).toContain("jig.policyRemote");
+  expect(seen).toEqual([]);
+});
+
 test("start accepts the host's served tracker identity and refuses others before tracker calls", async () => {
   const jig = mkdtempSync(join(tmpdir(), "jig-start-host-"));
   try {

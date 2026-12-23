@@ -247,7 +247,8 @@ import {
 } from "../../../../../plugin/shared/repo-command.ts";
 import { reviewedBranchOf } from "../../shared/drive/default-branch.ts";
 import { owedBeforeClosing } from "./lib/owed-before-closing.ts";
-import { claimPolicyRemote, claimTrackerBinding } from "./lib/claim-policy.ts";
+import { trustedPolicyRemote } from "../../shared/pickup/policy-remote.ts";
+import { claimTrackerBinding } from "./lib/claim-policy.ts";
 
 const USAGE = `usage:
   jig skill do-item tracker children <issue-key>
@@ -530,7 +531,7 @@ async function claim(
   { overrideBlockers, workBatch }: ClaimOptions,
 ): Promise<unknown> {
   const root = consumerRoot();
-  const remote = await claimPolicyRemote(root);
+  const remote = await trustedPolicyRemote(root);
   if (!remote.ok) return unreadablePreflight(key, remote.failure.reason);
   const { name, url } = remote.value;
   const repo = url === null ? null : repoFromRemote(url);

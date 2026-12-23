@@ -1126,9 +1126,10 @@ same), rather than running without the repository's routing and gates.
 A claim reads its policy from the default branch or the reviewed base the item
 is routed to. It takes the policy remote from Git metadata. In a clone with
 several remotes, set `jig.policyRemote` in local Git configuration to the
-trusted remote's name. Claims use that remote, at the address Git fetches from
-(`url.*.insteadOf` applied), to derive the GitHub Issues repository when
-`issue_tracker.github.repository` is absent. A claim refuses when no default
+trusted remote's name. Claims and `tracker start` use the address Git fetches
+from for that remote (`url.*.insteadOf` applied), to derive the GitHub Issues repository when
+`issue_tracker.github.repository` is absent. `tracker start` refreshes its
+dispatch settings from that remote’s default branch. A claim refuses when no default
 branch can be read, and when one of these `issue_tracker` settings differs in
 the working tree from the branch the policy is read from, or from the default
 branch when its `pull_requests.base_rules` route the item: `adapter`, `team`,

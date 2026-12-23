@@ -8,8 +8,9 @@ release: minor
   fetches from. They refuse when the working tree's tracker settings for the
   issue's repository or site, states or labels differ from the claim policy
   snapshot.
-  **Breaking:** Claims refuse when no default branch can be read, and claims
-  in clones with several remotes require an explicit policy remote.
+  **Breaking:** Claims refuse when no default branch can be read. Claims
+  and `tracker start` require an explicit policy remote in clones with
+  several remotes.
   **Consumer action:** required at machine. In each clone without a default
   branch, add the trusted remote, fetch it and run
   `git remote set-head <remote> --auto`. In each clone with several remotes,
