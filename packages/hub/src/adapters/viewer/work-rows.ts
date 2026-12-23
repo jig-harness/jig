@@ -143,6 +143,7 @@ function reasonOf(
   const idle = idleText(work, ended, hostVisible, hasFleet);
   return [
     ...(work.lastDecline ? [`Last offer declined (${work.lastDecline}).`] : []),
+    ...(work.order?.idleFill ? ["Idle fill pickup."] : []),
     ...sourceText(work, ended),
     ...settledText(work),
     ...controlText(work, nowMs, hostVisible),

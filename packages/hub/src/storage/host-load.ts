@@ -33,11 +33,13 @@ export interface HostLoad {
   readonly running: number;
   /** The offers to it that it may still claim. */
   readonly waiting: number;
+  readonly idleWaiting?: number;
   /** Its attempts for which no proposal has been recorded, by stage. */
   readonly stageRunning: Readonly<Record<HostStage, number>>;
   /** The offers to it that it may still claim, by stage. */
   readonly stageWaiting: Readonly<Record<HostStage, number>>;
   readonly runnerProviderRoutes?: StatusSample["runnerProviderRoutes"];
+  readonly idleFill?: true | undefined;
   readonly testPostgresMajors?: StatusSample["testPostgresMajors"];
   /** The usable slots of a present host, or its legacy degraded sample. */
   readonly capacity:
@@ -108,8 +110,8 @@ function loadOf(
   const { hostId, boot, grantRevision } = host;
   const attempts = openAttemptStages(db, hostId);
   const status = latestStatus(db, host);
-  const pending = db.all<PendingOffer>(
-    sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
+  const pending = db.all<PendingOffer & { idle: bigint }>(
+    sql`SELECT work_id,host_id,boot,grant_rev,payload,json_type(payload,'$.idleFill') IS NOT NULL AS idle FROM offer
       WHERE p='work' AND host_id=${hostId} AND status='pending' AND expires_ms>${nowMs}`,
   );
   const waiting = pending.filter((offer) => claimable(db, offer, nowMs));
@@ -121,6 +123,7 @@ function loadOf(
       HOST_STAGES.map((stage) => [stage, attempts.stages[stage].running]),
     ) as Record<HostStage, number>,
     waiting: waiting.length,
+    idleWaiting: waiting.filter(({ idle }) => Number(idle) === 1).length,
     stageWaiting: Object.fromEntries(
       HOST_STAGES.map((stage) => [
         stage,
@@ -131,6 +134,7 @@ function loadOf(
     ) as Record<HostStage, number>,
     runnerProviderRoutes: status?.payload.runnerProviderRoutes,
     testPostgresMajors: status?.payload.testPostgresMajors,
+    idleFill: status?.payload.idleFill,
     capacity: reportedCapacity(status, nowMs, askedAtMs),
   };
 }

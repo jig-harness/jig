@@ -79,9 +79,20 @@ export function hostChoice(storage: Storage, nowMs: number) {
       stageWaiting: { pickup: 0, repair: 0, followup: 0, review: 0 },
       capacity: undefined,
     };
-  const free = (host: StoredEnrollment, stage?: HostStage) => {
-    const { capacity, held, running, waiting, stageRunning, stageWaiting } =
-      loadOf(host.hostId);
+  const free = (
+    host: StoredEnrollment,
+    stage?: HostStage,
+    idleFill = false,
+  ) => {
+    const {
+      capacity,
+      held,
+      running,
+      waiting,
+      idleWaiting = 0,
+      stageRunning,
+      stageWaiting,
+    } = loadOf(host.hostId);
     const enrolledFree = host.totalSlots - held;
     // Claims since the sample also use the reported room. A pause or a
     // completely exhausted host reports zero until its next update.
@@ -92,12 +103,16 @@ export function hostChoice(storage: Storage, nowMs: number) {
           ? capacity.availableSlots -
             Math.max(0, held - capacity.activeAttempts)
           : Infinity;
-    const total = Math.min(enrolledFree, reportedFree) - waiting;
+    const pendingFill = idleFill ? 0 : idleWaiting;
+    const total = Math.min(enrolledFree, reportedFree) - waiting + pendingFill;
     if (stage === undefined || capacity?.stageSlots === undefined) return total;
     const reported = capacity.stageSlots[stage];
     if (reported === undefined) return total;
     const stageFree =
-      reported - (stageRunning[stage] ?? 0) - (stageWaiting[stage] ?? 0);
+      reported -
+      (stageRunning[stage] ?? 0) -
+      (stageWaiting[stage] ?? 0) +
+      (stage === "pickup" ? pendingFill : 0);
     return Math.min(total, stageFree);
   };
   const servingRepo = (repo: string) =>
@@ -145,6 +160,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
     stage: HostStage = "pickup",
     allowedProviders?: AllowedProviders | null,
     testPostgres?: TestPostgres,
+    idleFill = false,
   ): HostChoice {
     if (!hosts.length) return { why: "no-host" };
     const serving = servingRepo(repo);
@@ -156,6 +172,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
     const answers = workId !== undefined && storage.hasAnswers(workId);
     const ready = connected.filter(
       ({ hostId }) =>
+        (!idleFill || loadOf(hostId).idleFill === true) &&
         (!takenOver || storage.takesOverPulls(hostId)) &&
         (!answers || storage.carriesQuestions(hostId)),
     );
@@ -178,7 +195,9 @@ export function hostChoice(storage: Storage, nowMs: number) {
     const open = capability.hosts.filter(
       (host) =>
         !declined?.has(host.hostId) &&
-        ((!several && !loadOf(host.hostId).capacity) || free(host, stage) > 0),
+        ((!idleFill && !several && !loadOf(host.hostId).capacity) ||
+          ((!idleFill || loadOf(host.hostId).capacity !== undefined) &&
+            free(host, stage, idleFill) > 0)),
     );
     const expired =
       workId !== undefined && open.length > 1
@@ -189,7 +208,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
       (a, b) =>
         turnOf(a) - turnOf(b) ||
         Number(b.hostId === prefer) - Number(a.hostId === prefer) ||
-        free(b, stage) - free(a, stage) ||
+        free(b, stage, idleFill) - free(a, stage, idleFill) ||
         loadOf(a.hostId).held - loadOf(b.hostId).held ||
         a.hostId.localeCompare(b.hostId),
     );
@@ -270,6 +289,7 @@ export const offerToHost = (
     stage = "pickup",
     allowedProviders,
     testPostgres,
+    idleFill,
   }: {
     readonly repo: string;
     readonly prefer?: string | undefined;
@@ -278,6 +298,7 @@ export const offerToHost = (
     readonly stage?: HostStage;
     readonly allowedProviders?: AllowedProviders | null | undefined;
     readonly testPostgres?: TestPostgres | undefined;
+    readonly idleFill?: boolean;
   },
   offer: (
     host: StoredEnrollment,
@@ -294,6 +315,7 @@ export const offerToHost = (
       stage,
       allowedProviders,
       testPostgres,
+      idleFill,
     );
     return chosen.host
       ? (await offer(chosen.host, choices.lifetime(repo))).ok

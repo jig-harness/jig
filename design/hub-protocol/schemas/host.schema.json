@@ -26,14 +26,6 @@
       "maxItems": 10,
       "uniqueItems": true
     },
-    "testPostgresMajors": {
-      "type": "array",
-      "items": {
-        "$ref": "common.schema.json#/$defs/postgresMajor"
-      },
-      "maxItems": 90,
-      "uniqueItems": true
-    },
     "runnerProviderRoutes": {
       "type": "array",
       "items": {
@@ -59,6 +51,14 @@
         "additionalProperties": false
       },
       "maxItems": 500
+    },
+    "testPostgresMajors": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/postgresMajor"
+      },
+      "maxItems": 90,
+      "uniqueItems": true
     },
     "workOfferTarget": {
       "oneOf": [
@@ -86,6 +86,26 @@
             },
             "testPostgres": {
               "$ref": "common.schema.json#/$defs/testPostgres"
+            },
+            "idleFill": {
+              "type": "object",
+              "required": ["assignee", "readyLabel"],
+              "properties": {
+                "assignee": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,38}$"
+                },
+                "readyLabel": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "bugOnly": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "additionalProperties": false
             },
             "baseBranch": {
               "$ref": "common.schema.json#/$defs/branchName"
@@ -2158,6 +2178,10 @@
             },
             "runnerProviderRoutes": {
               "$ref": "#/$defs/runnerProviderRoutes"
+            },
+            "idleFill": {
+              "type": "boolean",
+              "const": true
             },
             "testPostgresMajors": {
               "$ref": "#/$defs/testPostgresMajors"

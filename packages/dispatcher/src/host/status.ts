@@ -32,7 +32,8 @@ export function statusReport(
     clock,
     log,
     config,
-  }: Pick<HostPorts, "hub" | "clock" | "log" | "config">,
+    claimGithubFill,
+  }: Pick<HostPorts, "hub" | "clock" | "log" | "config" | "claimGithubFill">,
   seats: Pick<Seats, "counts"> & {
     readonly capacity: () => Omit<ReturnType<Seats["capacity"]>, "stageSlots"> &
       Partial<Pick<ReturnType<Seats["capacity"]>, "stageSlots">>;
@@ -116,6 +117,7 @@ export function statusReport(
       ...(quotaBlockedUntilMs === undefined ? {} : { quotaBlockedUntilMs }),
       ...(quotaWaits.length ? { quotaWaits } : {}),
       accountWalls,
+      ...(claimGithubFill ? { idleFill: true } : {}),
       ...(testPostgresMajors.length ? { testPostgresMajors } : {}),
       ...(unplaced.size
         ? {

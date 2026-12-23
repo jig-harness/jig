@@ -57,8 +57,10 @@ export interface IssueSource {
   readonly reader: Pick<
     GithubReader,
     | "base"
+    | "idleFillEvidence"
     | "knownBase"
     | "knownPriorities"
+    | "knownBase"
     | "holdLabels"
     | "holdLabelsObservedAtMs"
   >;
@@ -227,6 +229,13 @@ export function pickupTerms(
     readonly baseBranch: string;
     readonly allowedProviders?: AllowedProviders | null | undefined;
     readonly testPostgres?: TestPostgres | undefined;
+    readonly idleFill?:
+      | {
+          readonly assignee: string;
+          readonly readyLabel: string;
+          readonly bugOnly?: true;
+        }
+      | undefined;
   },
 ): OfferTerms {
   const {
@@ -238,6 +247,7 @@ export function pickupTerms(
     baseBranch,
     allowedProviders,
     testPostgres,
+    idleFill,
   } = offer;
   return {
     ...work,
@@ -256,6 +266,7 @@ export function pickupTerms(
       baseSha,
       baseBranch,
       ...(testPostgres ? { testPostgres } : {}),
+      ...(idleFill ? { idleFill } : {}),
     },
     lifetimeMs: OFFER_MS,
   };

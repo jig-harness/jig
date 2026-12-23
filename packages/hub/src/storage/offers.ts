@@ -98,6 +98,7 @@ export interface OfferTerms
     Omit<CheckedHost, "nowMs">,
     Pick<OfferedWork, "repo" | "actionKind" | "allowedProviders"> {
   readonly lifetimeMs: number;
+  readonly idleFillLimit?: number;
   readonly checkTrackerQueue?: true;
   /** The pickup label that a dispatch from the dashboard adds afterwards. */
   readonly addedLabel?: string;
@@ -315,6 +316,47 @@ function clearBaseRefusal(tx: Queries, workId: string) {
       OR json_type(eligibility,'$.baseRefusal') IS NOT NULL)`);
 }
 
+function fillInFlight(
+  tx: Queries,
+  repositoryId: string,
+  nowMs: number,
+): number {
+  const result = first<{ count: bigint }>(
+    tx,
+    sql`SELECT count(*) AS count
+    FROM offer o LEFT JOIN attempt_recovery r ON r.p=o.p AND r.offer_id=o.offer_id
+    LEFT JOIN attempt a ON a.p=r.p AND a.work_id=r.work_id AND a.attempt_no=r.attempt_no
+    WHERE o.p='work' AND substr(o.work_id,1,${`issue:github.com:${repositoryId}:`.length})=${`issue:github.com:${repositoryId}:`}
+      AND json_type(o.payload,'$.idleFill')='object'
+      AND ((o.status='pending' AND o.expires_ms>${nowMs}) OR a.terminal IS NULL AND a.attempt_no IS NOT NULL)`,
+  );
+  return Number(result?.count ?? 0n);
+}
+
+function automaticOffer({ offered, evaluated }: OfferTerms) {
+  const idle = offered.targetKind === "pickup" ? offered.idleFill : undefined;
+  return {
+    ...(evaluated ? { automatic: true as const } : {}),
+    ...(idle
+      ? { idleFill: { assignee: idle.assignee, readyLabel: idle.readyLabel } }
+      : {}),
+  };
+}
+
+function fillLimitReached(
+  tx: Queries,
+  terms: OfferTerms,
+  nowMs: number,
+): boolean {
+  return (
+    terms.offered.targetKind === "pickup" &&
+    terms.offered.idleFill !== undefined &&
+    (!terms.idleFillLimit ||
+      fillInFlight(tx, terms.publishTo.repositoryId, nowMs) >=
+        terms.idleFillLimit)
+  );
+}
+
 function recordOffer(
   tx: Queries,
   terms: OfferTerms,
@@ -334,13 +376,7 @@ function recordOffer(
   const stored = insertOffer(
     tx,
     { ...terms, targets, evaluation, expiresAtMs, remaining: 1 },
-    canonicalJson(
-      offerBody({
-        ...terms,
-        targets,
-        ...(terms.evaluated ? { automatic: true } : {}),
-      }),
-    ),
+    canonicalJson(offerBody({ ...terms, targets, ...automaticOffer(terms) })),
   );
   if (!stored.ok) return stored;
   if (terms.evaluated) {
@@ -379,6 +415,7 @@ function decide(
   held: HeldSources,
 ): Decision {
   if (quarantined(tx, nowMs)) return refuse("quarantine-active");
+  if (fillLimitReached(tx, terms, nowMs)) return refuse("work-unavailable");
   if (!hostGrantMatches(tx, "work", { ...terms, nowMs }))
     return refuse("grant-unavailable");
   const targets = heldTargets(tx, terms);
@@ -548,6 +585,8 @@ export function offerOperations(
     recordOffer,
   });
   return Object.assign(viewerDispatch, {
+    idleFillInFlight: (repositoryId: string) =>
+      readQuery(() => fillInFlight(read, identifier(repositoryId), now())),
     declineOffer(input: DeclineInput) {
       const row = readQuery(() =>
         first<{ payload: string }>(

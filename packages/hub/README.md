@@ -2375,6 +2375,17 @@ the Hub reads only the other.
   this label is [offered without a command](#offers-without-the-command). It is
   compared exactly, has at most 64 characters, and cannot be `jig:hold`.
   Without it only `dispatch` makes GitHub offers.
+- **`idleFill`** is optional on an entry in `github.repositories`. Set
+  `readyLabel` to a label distinct from `pickupLabel` and `limit` to the
+  maximum concurrent idle pickups for the repository. Optionally add `states`
+  (workflow labels), `types` (GitHub issue types), `labels` (any of these),
+  `excludeLabels` (none of these) and `lowestPriority` (1 Urgent to 4 Low).
+  The Hub only considers open unassigned Urgent issues, High bugs and issues
+  in a core objective. A repository writer must apply `readyLabel` after the
+  issue opens or reopens. The dispatcher has to report free pickup capacity
+  and support idle pickups. Its publisher must have Issues write permission
+  to assign the issue to the repository's `dispatch.identity` on the managed
+  branch. Queue identifies these offers as idle fill.
 - **`teamRepositories`** is optional in `linear` (required when `linear.pickupLabel`
   is set). It maps each Linear team ID in `teamIds` to the stable `repositoryId`
   of a configured GitHub repository so that team's issues appear in Work and

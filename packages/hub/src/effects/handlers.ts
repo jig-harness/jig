@@ -191,7 +191,7 @@ export function effectHandlers(
     const offer = hub.reservedLaunchOffer(input);
     if (offer === undefined) return undefined;
     return offer
-      ? context.providerRefusal(offer, signal)
+      ? context.providerRefusal(offer, signal, true)
       : UNREAD_PROVIDER_POLICY;
   }
 

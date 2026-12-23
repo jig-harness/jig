@@ -23,6 +23,7 @@ import {
 } from "@jig/protocol/token-file";
 import { subjectId } from "../storage/index.ts";
 import { contractId, exact, fail, forgeName, list, path } from "./fields.ts";
+import { idleFillPolicy } from "./idle-fill-policy.ts";
 import { HOLD_LABEL } from "./issue-offers.ts";
 import { readSecretFile } from "./secret-file.ts";
 
@@ -133,14 +134,18 @@ const author = (value: unknown): string =>
     : fail("Invalid login in takeOverAuthors");
 
 function repository(value: unknown): GithubRepository {
-  const { baseBranch, takeOverAuthors, ...fields } = Object(value) as Record<
-    string,
-    unknown
-  >;
+  const {
+    baseBranch,
+    takeOverAuthors,
+    idleFill: fill,
+    ...fields
+  } = Object(value) as Record<string, unknown>;
   exact(fields, ["owner", "ownerId", "name", "repositoryId"]);
   if (baseBranch !== undefined && typeof baseBranch !== "string")
     fail("Invalid repository baseBranch");
+  const idleFill = idleFillPolicy(fill);
   return {
+    ...(idleFill ? { idleFill } : {}),
     owner: forgeName(fields.owner, "repository owner"),
     ownerId: contractId(fields.ownerId, "repository ownerId"),
     name: forgeName(fields.name, "repository name"),
@@ -242,6 +247,16 @@ function githubSource(value: unknown) {
   );
   if (app !== undefined && repositories.length !== 1)
     return fail("GitHub delivery repair requires one repository");
+  const normalPickup =
+    pickupLabel === undefined ? undefined : labelName(pickupLabel);
+  if (
+    repositories.some(
+      ({ idleFill }) =>
+        idleFill?.readyLabel &&
+        idleFill.readyLabel.toLowerCase() === normalPickup?.toLowerCase(),
+    )
+  )
+    return fail("idleFill.readyLabel must differ from pickupLabel");
   const named = githubOwners({ tokenFile, owners }, repositories);
   for (const { ownerId } of repositories) ownerTokenFile(named, ownerId);
   return {

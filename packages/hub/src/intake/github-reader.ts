@@ -81,6 +81,7 @@ import {
   reviewPoints,
   sameAcrossPages,
 } from "./github-readiness.ts";
+import { readIdleFill } from "./github-idle-fill.ts";
 import { createReviewPermissionCache } from "./github-review-permission.ts";
 import type {
   GithubReader,
@@ -781,8 +782,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     ]),
   );
 
-  /** A tracker partition holds the issues of every repository of the forge, so
-   * the namespace names the one an issue is in. */
+  // The tracker namespace names the issue's repository.
   function repositoryOf(partition: string, namespace: string | null) {
     return partition === issues
       ? byId.get(namespace ?? "")
@@ -858,6 +858,17 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const priorities = createPrioritiesCache();
 
   return {
+    idleFillEvidence(repository, number, readyLabel, signal, expectedAssignee) {
+      const { pages } = open(repository, signal);
+      return readIdleFill(
+        pages,
+        permissions(repository.repositoryId, pages, number),
+        repository,
+        number,
+        readyLabel,
+        expectedAssignee,
+      );
+    },
     async followupThreads(repositoryId, number, mergeSha, signal) {
       const repository = byId.get(repositoryId);
       if (!repository) return undefined;

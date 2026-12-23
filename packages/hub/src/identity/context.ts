@@ -49,7 +49,11 @@ export interface HubIdentityOptions {
   /** The configured GitHub label that requests evaluation of an open issue. */
   readonly githubPickupLabel?: string | undefined;
   readonly providerRefusal?:
-    | ((offer: OfferedWork, signal: AbortSignal) => Promise<string | undefined>)
+    | ((
+        offer: OfferedWork,
+        signal: AbortSignal,
+        launching?: boolean,
+      ) => Promise<string | undefined>)
     | undefined;
   readonly dashboardApprovalHosts?: readonly string[];
   readonly agentQuestions?: boolean;

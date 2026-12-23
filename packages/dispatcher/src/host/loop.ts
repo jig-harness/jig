@@ -137,10 +137,23 @@ export async function runHost(
       : runners.capacityUntil(
           config.runners.filter(({ weight }) => weight !== 0),
         );
-  const status = statusReport({ hub, clock, log, config }, seats, ending, {
-    accounts: runners.accountBudgets,
-    blockedUntil,
-  });
+  const status = statusReport(
+    {
+      hub,
+      clock,
+      log,
+      config,
+      ...(ports.claimGithubFill
+        ? { claimGithubFill: ports.claimGithubFill }
+        : {}),
+    },
+    seats,
+    ending,
+    {
+      accounts: runners.accountBudgets,
+      blockedUntil,
+    },
+  );
   const openAttempts = () =>
     hostAttempts(
       {
@@ -414,7 +427,11 @@ export async function runHost(
   async function takeFrom(offers: readonly Offer[]) {
     let isRefusedForNow = false;
     try {
-      for (const offer of offers) {
+      const isFill = ({ target }: Offer) =>
+        target.targetKind === "pickup" && target.idleFill !== undefined;
+      for (const offer of offers.toSorted(
+        (one, other) => Number(isFill(one)) - Number(isFill(other)),
+      )) {
         if (ending.aborted) break;
         reloadIfAsked();
         isRefusedForNow = (await takeOne(offer)) || isRefusedForNow;

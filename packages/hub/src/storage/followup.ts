@@ -346,12 +346,29 @@ export function appliedFollowupWrite(
 
 type TrackerTarget = Extract<EffectTarget, { sourceInstanceId: string }>;
 
-function withinPickupClaim(workId: string, target: TrackerTarget): boolean {
-  if (!workId.startsWith("issue:") || workId.startsWith("issue:github.com:"))
-    return false;
+function withinPickupClaim(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  target: TrackerTarget,
+): boolean {
+  if (!workId.startsWith("issue:")) return false;
   const [, sourceInstanceId, , itemId] = workId.split(":");
   if (target.sourceInstanceId !== sourceInstanceId || target.itemId !== itemId)
     return false;
+  if (sourceInstanceId === "github.com") {
+    const planned = first<{ assignee: string | null }>(
+      tx,
+      sql`SELECT json_extract(o.payload,'$.idleFill.assignee') AS assignee
+      FROM attempt_recovery r JOIN offer o ON o.p=r.p AND o.offer_id=r.offer_id
+      WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}`,
+    );
+    return (
+      target.action === "assign" &&
+      !!planned?.assignee &&
+      target.assignee === planned.assignee
+    );
+  }
   if (target.action === "assign")
     return target.assignee !== null && target.assignee.length > 0;
   return (
@@ -423,10 +440,22 @@ export function withinFollowup(
   authorized?: GitHubFollowupPolicy,
 ): boolean {
   const followup = followupOfAttempt(tx, workId, attempt);
-  if ("workflow" in target)
-    return (target.workflow === "followup.execute") === !!followup;
+  if ("workflow" in target) {
+    if ((target.workflow === "followup.execute") !== !!followup) return false;
+    if (target.workflow !== "pickup") return true;
+    return (
+      first(
+        tx,
+        sql`SELECT 1 FROM attempt_recovery r JOIN offer o ON o.p=r.p AND o.offer_id=r.offer_id
+      WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt} AND json_type(o.payload,'$.idleFill')='object'
+      AND NOT EXISTS (SELECT 1 FROM effect WHERE p=r.p AND work_id=r.work_id AND attempt_no=r.attempt_no
+        AND effect_kind='tracker.write' AND json_extract(target_body,'$.action')='assign'
+        AND json_extract(evidence,'$.appliedProof.kind')='tracker-write-applied' AND ${madeEffect})`,
+      ) === undefined
+    );
+  }
   if (!("sourceInstanceId" in target)) return !followup;
-  if (!followup) return withinPickupClaim(workId, target);
+  if (!followup) return withinPickupClaim(tx, workId, attempt, target);
   const issue = issueTargetOf(followup);
   if (
     target.sourceInstanceId !== issue.sourceInstanceId ||
