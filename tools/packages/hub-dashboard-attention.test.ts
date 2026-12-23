@@ -3,6 +3,7 @@ import type {
   ViewerBatchReply,
   ViewerSnapshotReply,
 } from "@jig/protocol/contract";
+import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { asAlice, ask, browser, frame, terms } from "./hub-viewer-requests.ts";
 import {
@@ -310,6 +311,73 @@ test("a hold label keeps a conflicting pull outside Mine until its label is remo
   await keepPull(hub, scratch.clock.now(), undefined, {
     facts: { mergeableState: "dirty", pullLabels: [] },
   });
+  expect((await changes(hub, added.cursor)).removals).toContain(PULL);
+  expect((await snapshot(hub)).rows.map(({ workId }) => workId)).not.toContain(
+    PULL,
+  );
+});
+
+test("an unresolved merge outcome holds its pull outside Mine until acknowledged", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  await grantMine(hub);
+  const prior = await snapshot(hub);
+  expect(prior.rows.map(({ workId }) => workId)).not.toContain(PULL);
+  const nowMs = scratch.clock.now();
+  const requestId = "waiting-for-merge-outcome";
+  storeWork(hub, (db) => {
+    db.run("INSERT INTO merge_wish VALUES ('work',?,?,?)", [
+      PULL,
+      requestId,
+      canonicalJson({
+        pullId: PULL,
+        repoId: terms.repositories[0],
+        workId: PULL,
+        heldBy: [PULL],
+        principalId: "viewer",
+        grantRevision: 1,
+        epoch: hub.hub.fence.recoveryEpoch,
+        baseRef: "main",
+        baseSha: "a".repeat(40),
+        evidenceRevision: 1,
+        wish: {
+          requestId,
+          mode: "merge",
+          stage: "needs-person",
+          askedAtMs: nowMs,
+          endsAtMs: nowMs + 60_000,
+          headSha: "b".repeat(40),
+        },
+        send: {
+          reservation: "merge-send",
+          hostId: "a".repeat(32),
+          evidence: "merge-evidence",
+          revision: 1,
+          tries: 1,
+          until: nowMs,
+          identity: "publisher",
+        },
+      }),
+    ]);
+  });
+  scratch.advance(1);
+  await keepPull(hub, scratch.clock.now(), undefined, {
+    facts: { title: "Await merge confirmation" },
+  });
+  const added = await changes(hub, prior.cursor);
+  expect(added.updates.map(({ workId }) => workId)).toContain(PULL);
+  const waiting = await snapshot(hub);
+  expect(waiting.rows.map(({ workId }) => workId)).toContain(PULL);
+  expect(waiting.inbox).toContainEqual(
+    expect.objectContaining({ workId: PULL, category: "escalated-effect" }),
+  );
+  expect(
+    await hub.admin.acknowledgeMergeContradiction(
+      requestId,
+      "operator",
+      "Checked the merge outcome",
+    ),
+  ).toEqual({ requestId, acknowledged: true });
   expect((await changes(hub, added.cursor)).removals).toContain(PULL);
   expect((await snapshot(hub)).rows.map(({ workId }) => workId)).not.toContain(
     PULL,
