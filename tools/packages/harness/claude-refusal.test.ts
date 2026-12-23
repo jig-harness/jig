@@ -112,6 +112,69 @@ describe("claudeAccountRefusal", () => {
     },
   );
 
+  test.each([
+    "The checkout needs authentication. Please run /login",
+    "You've hit your session limit: this is an example",
+    "Not logged in",
+  ])(
+    "takes plain text as the account's only on an error result: %s",
+    (text) => {
+      expect(
+        claudeAccountRefusal(result({ result: text }), NOW),
+      ).toBeUndefined();
+      expect(
+        claudeAccountRefusal(result({ is_error: false, result: text }), NOW),
+      ).toBeUndefined();
+    },
+  );
+
+  test.each([
+    "You've hit your session limit: this is an example",
+    "Usage limit reached. Here is how I would split the work instead",
+  ])("takes no free text after a limit's words as a notice: %s", (text) => {
+    expect(
+      claudeAccountRefusal(result({ is_error: true, result: text }), NOW),
+    ).toBeUndefined();
+  });
+
+  test.each(["not logged in", "OAUTH SESSION EXPIRED."])(
+    "reads a sign-in phrase in any case: %s",
+    (text) => {
+      expect(
+        claudeAccountRefusal(result({ is_error: true, result: text }), NOW),
+      ).toEqual({ kind: "sign-in" });
+    },
+  );
+
+  test("keeps the reset of a notice that comes with a status", () => {
+    expect(
+      claudeAccountRefusal(
+        result({
+          is_error: true,
+          api_error_status: 429,
+          result: "You've hit your session limit · resets 5pm (UTC)",
+        }),
+        NOW,
+      ),
+    ).toEqual({
+      kind: "limit",
+      resetsAtMs: Date.parse("2026-12-23T17:00:00Z"),
+    });
+  });
+
+  test("takes a session reset more than six hours ahead as unknown", () => {
+    // At 17:01 a notice saying 5pm resolves to the next day: not this window.
+    expect(
+      claudeAccountRefusal(
+        result({
+          is_error: true,
+          result: "You've hit your session limit · resets 5pm (UTC)",
+        }),
+        Date.parse("2026-12-23T17:01:00Z"),
+      ),
+    ).toEqual({ kind: "limit", resetsAtMs: undefined });
+  });
+
   test("reads only the last result line, and nothing without one", () => {
     expect(claudeAccountRefusal("not json\n", NOW)).toBeUndefined();
     expect(
