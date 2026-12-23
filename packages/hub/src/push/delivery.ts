@@ -31,10 +31,10 @@ import {
 } from "./delivery-state.ts";
 import { buildPushPayload, type PushCandidateEvent } from "./events.ts";
 import {
+  createPushSeed,
   inspectPushWork,
   type PushWorkScope,
   refreshReadyPulls,
-  seedPushBoundary,
 } from "./seed.ts";
 import {
   type PushStore,
@@ -66,6 +66,8 @@ export interface PushDeliveryStorage
     | "changedWorkSince"
     | "openPullIds"
     | "withPushSeedBoundary"
+    | "keepPushTransitions"
+    | "pushTransitionsSince"
     | "workItem"
     | "openedPullsIn"
     | "escalatedEffectsOf"
@@ -518,6 +520,13 @@ export function startPushDelivery(
     ownerRepos: ownerReposMap(options.sources),
   };
 
+  storage.keepPushTransitions(
+    (reads, workId, nowMs) =>
+      inspectPushWork(reads, env, workId, 0, nowMs)?.events.map(
+        ({ dedupKey }) => dedupKey,
+      ) ?? [],
+  );
+  const seedBoundary = createPushSeed(env);
   const stopping = new AbortController();
   const inFlight = new InFlightTracker();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -555,7 +564,7 @@ export function startPushDelivery(
 
   async function seed(): Promise<void> {
     pendingScan = undefined;
-    const atMs = await seedPushBoundary(env, stopping.signal);
+    const atMs = await seedBoundary(stopping.signal);
     if (atMs === undefined) return;
     lastSweepAtMs = atMs;
     refreshReady = false;
@@ -597,7 +606,7 @@ export function startPushDelivery(
       const rawEvents = inspectDeltaWork(env, scan, nowMs, openings);
       feedSerial = storage.feedPosition(nowMs).serial;
       if (feedSerial <= scan.cursor) {
-        await commitDeltaChanges(rawEvents, scan.cursor, nowMs);
+        await commitDeltaChanges(rawEvents, lastSerial, scan.cursor, nowMs);
         pendingScan = undefined;
         return !stopping.signal.aborted;
       }
@@ -613,11 +622,20 @@ export function startPushDelivery(
 
   async function commitDeltaChanges(
     rawEvents: readonly PushCandidateEvent[],
+    lastSerial: number,
     cursor: number,
     nowMs: number,
   ): Promise<void> {
+    // The delta names the last change of the work. The key may be older.
+    const shownSince = storage.pushTransitionsSince(
+      lastSerial,
+      rawEvents.map(({ dedupKey }) => dedupKey),
+    );
     const firstSerials = store.recordTransitionSerials(
-      rawEvents.map(({ dedupKey, serial }) => ({ dedupKey, serial })),
+      rawEvents.map(({ dedupKey, serial }) => ({
+        dedupKey,
+        serial: shownSince.get(dedupKey) ?? serial,
+      })),
       nowMs,
     );
     const stamped = rawEvents.map((event) => ({

@@ -3,6 +3,8 @@ import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
 import { readFileSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { expectSpawnKilled } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import type { PushDeliveryHandle } from "../../packages/hub/src/push/delivery.ts";
@@ -13,6 +15,7 @@ import {
   type RecoveredHubStorage,
   recoverHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
+import { pushReadOperations } from "../../packages/hub/src/storage/push-reads.ts";
 import {
   enrollmentScratch,
   ORIGIN,
@@ -32,6 +35,8 @@ import {
   keepPull,
   openWork,
   PULL,
+  SECRETS,
+  storeWork,
   WIDGETS,
 } from "./hub-work-fixture.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
@@ -86,6 +91,17 @@ function subscribe(
   });
   assert(added.ok);
   store.recordRateLimit(added.subscriptionId, 1, nowMs + 60_000);
+}
+
+function pendingOf(store: PushStore, device: string, nowMs: number) {
+  const found = store.findForViewerEndpoint(
+    principalOfAlice,
+    `https://push.example.test/${device}`,
+  );
+  assert(found);
+  return store
+    .listPendingForSubscription(found.subscriptionId, nowMs)
+    .map(({ workId }) => workId);
 }
 
 function at(directory: string, initialMs = NOW): Scratch {
@@ -309,41 +325,226 @@ if (childCase) {
     expect(store.countReadyPulls([WIDGETS.repoId], now())).toBe(1);
   });
 
-  test("startup replays a ready transition at its saved feed position", async () => {
+  for (const [edit, keepEdit] of [
+    [
+      "an unrelated edit",
+      (hub: TestHub, atMs: number) =>
+        keepIssue(hub, ISSUE, atMs, { title: "An unrelated edit" }),
+    ],
+    [
+      "a later edit of the same pull",
+      (hub: TestHub, atMs: number) =>
+        keepReadyPull(hub, atMs, { title: "Edited title" }),
+    ],
+  ] as const) {
+    test(`startup replays a ready transition at its saved feed position after ${edit}`, async () => {
+      using scratch = enrollmentScratch();
+      await using hub = await openWork(scratch);
+      const now = scratch.clock.now;
+      const path = pushStorePath(hub.config.databasePath);
+      using store = new PushStore(path, hub.config.instance.instanceId);
+      await using started = start(hub.hub, store, scratch);
+      await started.flush();
+      subscribe(hub, store, "early", now());
+      await started.stop();
+
+      scratch.advance(1_000);
+      await keepReadyPull(hub, now());
+      subscribe(hub, store, "late", now());
+      scratch.advance(1_000);
+      await keepEdit(hub, now());
+      subscribe(hub, store, "last", now());
+
+      await using restarted = start(hub.hub, store, scratch);
+      await restarted.flush();
+      expect(pendingOf(store, "early", now())).toEqual([PULL]);
+      expect(pendingOf(store, "late", now())).toEqual([]);
+      expect(pendingOf(store, "last", now())).toEqual([]);
+    });
+  }
+
+  for (const step of ["read", "stage", "seal"] as const) {
+    test(`a capture that fails to ${step} keeps its boundary for the retry`, async () => {
+      using scratch = enrollmentScratch();
+      await using hub = await openWork(scratch);
+      const now = scratch.clock.now;
+      // Ready before the boundary, so nobody hears of these.
+      for (let prNumber = 10; prNumber < 16; prNumber++)
+        await keepReadyPull(hub, now() - 1, { prNumber });
+      const path = pushStorePath(hub.config.databasePath);
+      using store = new PushStore(path, hub.config.instance.instanceId);
+      subscribe(hub, store, "early", now());
+
+      let decided: Promise<void> | undefined;
+      const boundary = hub.hub.feedPosition(now()).serial;
+      /** Fails once, with decisions that wait behind the capture. */
+      function failOnce() {
+        if (decided !== undefined) return;
+        decided = (async () => {
+          await keepReadyPull(hub, now(), { prNumber: 7 });
+          subscribe(hub, store, "late", now());
+          await keepReadyPull(hub, now(), { prNumber: 10, title: "Edited" });
+          await keepReadyPull(hub, now(), { prNumber: 7, title: "Edited" });
+        })();
+        throw new Error("a transient failure");
+      }
+      const { stage, seal } = store.seed;
+      if (step === "stage")
+        store.seed.stage = (entries) => {
+          failOnce();
+          stage(entries);
+        };
+      const sealed: number[] = [];
+      store.seed.seal = (captured) => {
+        if (step === "seal") failOnce();
+        seal(captured);
+        sealed.push(captured.serial);
+      };
+      const storage: RecoveredHubStorage =
+        step === "read"
+          ? {
+              ...hub.hub,
+              withPushSeedBoundary: (capture) =>
+                hub.hub.withPushSeedBoundary((reads, captured) =>
+                  capture(
+                    {
+                      ...reads,
+                      openPullIds(repositoryIds, after, limit) {
+                        // Pull 10 is on the first page, and pull 7 on the last.
+                        if (after) failOnce();
+                        return reads.openPullIds(repositoryIds, after, limit);
+                      },
+                    },
+                    captured,
+                  ),
+                ),
+            }
+          : hub.hub;
+
+      await using delivery = start(storage, store, scratch);
+      await delivery.flush();
+      assert(decided);
+      await decided;
+      for (let pass = 0; pass < 3; pass++) {
+        await delivery.flush();
+        expect(pendingOf(store, "early", now())).toEqual([PULL]);
+        expect(pendingOf(store, "late", now())).toEqual([]);
+        expect(store.countReadyPulls([WIDGETS.repoId], now())).toBe(7);
+      }
+      expect(sealed).toEqual([boundary]);
+    });
+  }
+
+  test("a log that does not answer delays no decision for a seed", async () => {
+    using scratch = enrollmentScratch();
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<void>();
+    let stalled = false;
+    await using hub = await openWork(scratch, {
+      wrapLog: (log) =>
+        new Proxy(log, {
+          get(target, name: keyof typeof log) {
+            if (name !== "withCurrentFence" || !stalled)
+              return Reflect.get(target, name).bind(target);
+            return async (...args: Parameters<typeof log.withCurrentFence>) => {
+              asked.resolve();
+              await answer.promise;
+              return target.withCurrentFence(...args);
+            };
+          },
+        }),
+    });
+    const now = scratch.clock.now;
+    stalled = true;
+    let captured: number | undefined;
+    const capture = hub.hub.withPushSeedBoundary(async (_reads, { serial }) => {
+      captured = serial;
+    });
+    try {
+      await asked.promise;
+      const before = hub.hub.feedPosition(now()).serial;
+      const decided = keepIssue(hub, ISSUE, now(), { title: "Renamed" });
+      expect(
+        await Promise.race([
+          decided.then(() => "decided"),
+          Bun.sleep(5_000).then(() => "waited"),
+        ]),
+      ).toBe("decided");
+      expect(captured).toBeUndefined();
+      expect(hub.hub.feedPosition(now()).serial).toBeGreaterThan(before);
+    } finally {
+      stalled = false;
+      answer.resolve();
+      await capture;
+    }
+    expect(captured).toBe(hub.hub.feedPosition(now()).serial);
+  });
+
+  test("a page of open pulls looks at a bounded number of items", async () => {
     using scratch = enrollmentScratch();
     await using hub = await openWork(scratch);
-    const now = scratch.clock.now;
-    const path = pushStorePath(hub.config.databasePath);
-    using store = new PushStore(path, hub.config.instance.instanceId);
-    await using started = start(hub.hub, store, scratch);
-    await started.flush();
-    subscribe(hub, store, "early", now());
-    await started.stop();
-
-    scratch.advance(1_000);
-    await keepReadyPull(hub, now(), { prNumber: 7 });
-    subscribe(hub, store, "late", now());
-    await keepIssue(hub, ISSUE, now(), { title: "An unrelated edit" });
-
-    await using restarted = start(hub.hub, store, scratch);
-    await restarted.flush();
-    const early = store.findForViewerEndpoint(
-      principalOfAlice,
-      "https://push.example.test/early",
+    const now = scratch.clock.now();
+    await keepPull(hub, now, undefined, {
+      repository: SECRETS,
+      facts: { prNumber: 11 },
+    });
+    // Pull 7 is open. The rest of a long history has landed.
+    storeWork(hub, (db) => {
+      const columns = db
+        .query<{ name: string }, []>(
+          "SELECT name FROM pragma_table_info('source_item') ORDER BY cid",
+        )
+        .all()
+        .map(({ name }) => name);
+      const cells = columns.map((name) => {
+        if (name === "item") return `json_array('pull',n.value)`;
+        if (name === "pr_number") return "n.value";
+        return name === "closed_ms" ? String(now) : `i.${name}`;
+      });
+      db.run(
+        `WITH RECURSIVE n(value) AS (SELECT 1000 UNION ALL SELECT value+1 FROM n WHERE value<1299)
+         INSERT INTO source_item(${columns.join(",")})
+         SELECT ${cells.join(",")} FROM source_item AS i, n
+         WHERE i.source_kind='pull' AND i.repo=? AND i.pr_number=7`,
+        [WIDGETS.repositoryId],
+      );
+    });
+    using sqlite = new Database(hub.config.databasePath, {
+      readonly: true,
+      safeIntegers: true,
+    });
+    const db = drizzle(sqlite);
+    const plans = new Set<string>();
+    const rowsRead: number[] = [];
+    const { openPullIds } = pushReadOperations({
+      run: db.run.bind(db),
+      all<T>(query: SQL): T[] {
+        for (const { detail } of db.all<{ detail: string }>(
+          sql`EXPLAIN QUERY PLAN ${query}`,
+        ))
+          plans.add(detail);
+        const rows = db.all<T>(query);
+        rowsRead.push(rows.length);
+        return rows;
+      },
+    });
+    const found: string[] = [];
+    let after: Parameters<typeof openPullIds>[1];
+    do {
+      const page = openPullIds([WIDGETS.repositoryId], after, 4);
+      found.push(...page.workIds);
+      after = page.after;
+    } while (after);
+    expect(found).toEqual([PULL]);
+    expect(Math.max(...rowsRead)).toBe(64);
+    expect(rowsRead.length).toBeGreaterThan(4);
+    // Each page starts at its own place in the key and sorts nothing.
+    const reads = [...plans].filter((line) => line.includes("source_item"));
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).toMatch(
+      /^SEARCH source_item USING INDEX \S+ \(\(p,item\)>\(\?,\?\) AND p<\?\)$/,
     );
-    const late = store.findForViewerEndpoint(
-      principalOfAlice,
-      "https://push.example.test/late",
-    );
-    assert(early && late);
-    expect(
-      store
-        .listPendingForSubscription(early.subscriptionId, now())
-        .map(({ workId }) => workId),
-    ).toEqual([PULL]);
-    expect(
-      store.listPendingForSubscription(late.subscriptionId, now()),
-    ).toEqual([]);
+    expect([...plans].some((line) => line.includes("TEMP B-TREE"))).toBe(false);
   });
 
   for (const mode of ["startup", "gap"] as const) {
