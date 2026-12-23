@@ -14,7 +14,7 @@ type Row = ViewerRowUpdate;
 /** Which visible facts can change the Hub's answer to an active filter.
  * Unclaimed work also depends on the Hub's attempt record. */
 const inputs: Record<keyof WorkListFilter, readonly (keyof Row)[] | null> = {
-  workScope: ["assignee", "author", "assignees"],
+  workScope: ["assigneeId", "assignee", "author", "assignees"],
   group: [
     "state",
     "reason",

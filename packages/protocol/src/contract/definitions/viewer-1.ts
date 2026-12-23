@@ -249,6 +249,9 @@ export const viewerPart1 = {
       ),
       author: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
       assignees: Type.Optional(AssigneeNames),
+      assigneeId: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/nullableString"),
+      ),
       approval: Type.Optional(Type.Ref("#/$defs/viewerApproval")),
       requestedReviewers: Type.Optional(
         Type.Array(Type.String({ minLength: 1, maxLength: 128 }), {

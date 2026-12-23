@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium, type Browser, type Page, webkit } from "playwright-core";
+import { trackerPartition } from "../../packages/hub/src/storage/records.ts";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { buildPackage } from "./build-package.ts";
 import { forwardAsAlice, launchOptions } from "./dashboard-browser-fixture.ts";
@@ -193,3 +194,61 @@ test("Work choices fit on a phone, use keyboard navigation, and follow browser h
     }
   }
 }, 120_000);
+
+for (const [source, initial, changed] of [
+  [
+    "linear-work",
+    { assigneeId: "linear-mine" },
+    { assigneeId: "linear-other" },
+  ],
+  [
+    FORGE,
+    { assignees: ["shown", "alice"] as string[] },
+    { assignees: ["shown", "other"] as string[] },
+  ],
+] as const) {
+  test(`reassignment refreshes Mine when the displayed assignee stays the same (${source})`, async () => {
+    using scratch = enrollmentScratch({ realTime: true });
+    const dir = join(scratch.directory, "relay");
+    const { digest } = await buildPackage(
+      join(import.meta.dirname, "../.."),
+      "packages/app",
+      dir,
+    );
+    await using hub = await openWork(scratch, {
+      relay: loadRelay(dir, digest),
+    });
+    await hub.hub.addPartition(trackerPartition(source));
+    await hub.admin.allowViewer({
+      ...terms,
+      workIdentities: [
+        { source, id: source === FORGE ? "alice" : "linear-mine" },
+      ],
+    });
+    const now = scratch.clock.now();
+    const workId = `issue:${source}:1001:88`;
+    const title = "Reassigned issue";
+    const facts = {
+      sourceInstanceId: source,
+      title,
+      assignee: "shown",
+      workflowState: "in-progress" as const,
+    };
+    await keepIssue(hub, workId, now, { ...facts, ...initial });
+    await using browser = await chromium.launch(launchOptions());
+    const page = await phone(browser, "light");
+    await page.route(`${ORIGIN}/**`, async (route) => {
+      const response = await forwardAsAlice(route, hub);
+      await route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: Buffer.from(await response.arrayBuffer()),
+      });
+    });
+    await page.goto(`${ORIGIN}/#work`);
+    const row = page.getByRole("link", { name: title }).first();
+    await row.waitFor({ timeout });
+    await keepIssue(hub, workId, now + 100, { ...facts, ...changed });
+    await row.waitFor({ state: "hidden", timeout });
+  }, 60_000);
+}

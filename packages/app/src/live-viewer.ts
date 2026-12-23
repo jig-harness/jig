@@ -8,6 +8,7 @@ import type {
   WorkListRequest,
 } from "@jig/protocol/contract";
 import type { PushSubscribeRequest } from "@jig/protocol/web-push";
+import type { KeptWorkPage } from "./kept-work.ts";
 import { ServerClock } from "./merge-evidence.ts";
 import {
   diagnostic,
@@ -138,6 +139,7 @@ export class LiveViewer {
       authority: expired ? undefined : this.#authority,
       view: expired ? undefined : this.#view,
       kept: this.#start.kept,
+      keptWork: expired ? undefined : this.#start.work,
       progress: this.#progress,
       confirmedAtMs: this.#confirmedAtMs,
       current: !expired && this.#current,
@@ -214,6 +216,41 @@ export class LiveViewer {
     const page = await this.#query("work.list", payload, signal);
     checkPage(page.page, payload.pageCursor);
     return page;
+  }
+
+  keepWork(
+    group: KeptWorkPage["group"],
+    scope: KeptWorkPage["scope"],
+    page: KeptWorkPage["page"],
+  ): void {
+    const { authority, confirmedAtMs, current, view } = this.state;
+    if (
+      !current ||
+      !authority ||
+      confirmedAtMs === undefined ||
+      !view ||
+      authority.grantRevision !== page.grantRevision ||
+      authority.scopeDigest !== page.scopeDigest
+    )
+      return;
+    const at = deviceNow();
+    const identified = !!authority.workIdentities?.length;
+    this.#start.rememberWork(
+      {
+        group,
+        scope: identified ? scope : "everyone",
+        page,
+        readAtMs: Math.floor(at),
+      },
+      identified,
+    );
+    this.#start.keep(
+      view,
+      authority,
+      this.#grantUntil,
+      confirmedAtMs,
+      this.#clock.now() - at + confirmedAtMs,
+    );
   }
 
   /** When the Hub takes the next read, in the state's clock. Outlives any view. */

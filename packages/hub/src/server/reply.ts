@@ -65,12 +65,23 @@ export function viewerRowFields(
     workRunFacts,
     workAttemptContact,
     reviewOpenComments,
+    workIdentity,
   }: Pick<
     HubRequest,
-    "workTiming" | "workRunFacts" | "workAttemptContact" | "reviewOpenComments"
+    | "workTiming"
+    | "workRunFacts"
+    | "workAttemptContact"
+    | "reviewOpenComments"
+    | "workIdentity"
   >,
 ): HubReply {
-  if (workTiming && workRunFacts && workAttemptContact && reviewOpenComments)
+  if (
+    workTiming &&
+    workRunFacts &&
+    workAttemptContact &&
+    reviewOpenComments &&
+    workIdentity
+  )
     return reply;
   const message = object(reply.message);
   const field =
@@ -81,6 +92,7 @@ export function viewerRowFields(
     const row = object(value);
     if (!row) return value;
     const fields = { ...row };
+    if (!workIdentity) delete fields.assigneeId;
     if (!workTiming) {
       delete fields.agentStartedAtMs;
       delete fields.agentEndedAtMs;
