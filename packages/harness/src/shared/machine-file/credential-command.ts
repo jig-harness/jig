@@ -11,8 +11,8 @@
  * entry would search a working directory as well. A bare name is resolved
  * to its absolute path on that `PATH` before the command starts, so no
  * platform's own search order (the current directory first, on Windows)
- * decides what runs. Each launch excludes its workspace. A host recheck
- * excludes the tick's checkouts from its search.
+ * decides what runs. Repository callers supply their checkout boundaries.
+ * Host calls without a checkout use the same search from any directory.
  */
 import { homedir } from "node:os";
 import { realpathSync } from "node:fs";
@@ -77,7 +77,7 @@ function checkoutBoundaries(directories: UntrustedDirectories): {
   const written = typeof directories === "string" ? [directories] : directories;
   const canonical: string[] = [];
   for (const directory of written) {
-    const path = canonicalPath(directory);
+    const path = isFullPath(directory) ? canonicalPath(directory) : null;
     if (path === null) return { written, canonical: [] };
     canonical.push(path);
   }
@@ -94,7 +94,7 @@ function outsideCheckouts(
 /** `value`, a search path with only absolute entries outside the checkouts. */
 export function trustedSearchPath(
   value: string,
-  untrustedDirectories: UntrustedDirectories = process.cwd(),
+  untrustedDirectories: UntrustedDirectories = [],
 ): string {
   const boundaries = checkoutBoundaries(untrustedDirectories);
   if (boundaries.canonical.length !== boundaries.written.length) return "";
@@ -115,7 +115,7 @@ export function trustedSearchPath(
 /** `env` with every `PATH` variable, whatever its letter case, kept to trusted entries. */
 export function trustedCommandEnv(
   env: Record<string, string | undefined>,
-  untrustedDirectories: UntrustedDirectories = process.cwd(),
+  untrustedDirectories: UntrustedDirectories = [],
 ): Record<string, string | undefined> {
   const out = { ...env };
   for (const [name, value] of Object.entries(env))
@@ -131,24 +131,24 @@ function searchPathOf(env: Record<string, string | undefined>): string {
   return "";
 }
 
-/** The working directory and the program a credential command runs. */
+/** The working directory, verified executable and invocation of a credential command. */
 export interface CredentialLaunch {
   cwd: string;
   program: string;
+  argv0?: string;
   env: Record<string, string | undefined>;
 }
 
 /**
  * How `program`, the command's first word, runs under `env`: in the home
- * directory, with a `PATH` independent of the resolver's checkout, as an
- * absolute path; or why
- * it cannot.
+ * directory, with a `PATH` outside the supplied checkouts, as an absolute
+ * path; or why it cannot.
  */
 export function credentialLaunch(
   program: string,
   env: Record<string, string | undefined>,
   home: string = homedir(),
-  untrustedDirectories: UntrustedDirectories = process.cwd(),
+  untrustedDirectories: UntrustedDirectories = [],
 ): Outcome<CredentialLaunch, "credential-command"> {
   if (isRelativeCommandPath(program))
     return failed("credential-command", RELATIVE_COMMAND);
@@ -164,27 +164,38 @@ export function credentialLaunch(
       "the credential command could not verify a checkout boundary",
     );
   const trusted = trustedCommandEnv(env, untrustedDirectories);
-  if (isFullPath(program)) {
-    const canonical = canonicalPath(program);
+  const launch = (path: string): CredentialLaunch | null => {
+    const canonical = canonicalPath(path);
     if (
       canonical === null ||
       !outsideCheckouts(canonical, boundaries.canonical)
     )
-      return failed(
-        "credential-command",
-        `the credential command ${program} is not a readable target outside the launch checkout`,
-      );
-    return ok({ cwd: home, program: canonical, env: trusted });
+      return null;
+    return {
+      cwd: home,
+      program: canonical,
+      ...(path === canonical ? {} : { argv0: path }),
+      env: trusted,
+    };
+  };
+  if (isFullPath(program)) {
+    const absolute = launch(program);
+    return absolute === null
+      ? failed(
+          "credential-command",
+          `the credential command ${program} is not a readable target outside the launch checkout`,
+        )
+      : ok(absolute);
   }
-  const found = Bun.which(program, {
-    PATH: searchPathOf(trusted),
-    cwd: home,
-  });
-  const canonical = found === null ? null : canonicalPath(found);
-  if (canonical === null || !outsideCheckouts(canonical, boundaries.canonical))
-    return failed(
-      "credential-command",
-      `the credential command ${program} is not found on the absolute entries of its PATH`,
-    );
-  return ok({ cwd: home, program: canonical, env: trusted });
+  for (const directory of searchPathOf(trusted).split(delimiter)) {
+    if (directory === "") continue;
+    const found = Bun.which(program, { PATH: directory, cwd: directory });
+    if (found === null || !isInDirectory(found, directory)) continue;
+    const candidate = launch(found);
+    if (candidate !== null) return ok(candidate);
+  }
+  return failed(
+    "credential-command",
+    `the credential command ${program} is not found on the absolute entries of its PATH`,
+  );
 }
