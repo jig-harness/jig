@@ -13,7 +13,6 @@ import {
   type PushAlertState,
   type PushEventKind,
 } from "@jig/protocol/web-push";
-import { stageBaselines } from "./baseline-writes.ts";
 import { PUSH_STORE_SCHEMA } from "./store-schema.ts";
 import {
   commitTokenAlarmTransitions,
@@ -909,8 +908,27 @@ export class PushStore implements Disposable {
     );
   }
 
-  stageBaselines() {
-    return stageBaselines(this.#db, this.#instanceId);
+  replaceReadyPulls(
+    entries: readonly {
+      readonly workId: string;
+      readonly repoId: string;
+      readonly expiresAtMs: number;
+    }[],
+  ): void {
+    this.#db
+      .transaction(() => {
+        this.#db.run("DELETE FROM push_ready_pull WHERE instance_id=?", [
+          this.#instanceId,
+        ]);
+        for (const entry of entries) {
+          this.#db.run(
+            `INSERT INTO push_ready_pull(instance_id, work_id, repo_id, expires_at_ms)
+             VALUES (?, ?, ?, ?)`,
+            [this.#instanceId, entry.workId, entry.repoId, entry.expiresAtMs],
+          );
+        }
+      })
+      .immediate();
   }
 
   countReadyPulls(repoIds: readonly string[], nowMs: number): number {

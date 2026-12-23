@@ -81,7 +81,16 @@ export function githubRegistry(
     owner: { login: location.owner, id: Number(location.ownerId), type },
   });
   if (options.protected !== false) repository.addRuleset();
-  const fake = new FakeGitHub([repository], CALLERS);
+  // Other repositories of the namespace, for lookups by stable ID.
+  const subjects = ["1001", "2002"].map(
+    (id) =>
+      new FakeRepository({
+        id: Number(id),
+        name: `subject-${id}`,
+        owner: { login: location.owner, id: Number(location.ownerId), type },
+      }),
+  );
+  const fake = new FakeGitHub([repository, ...subjects], CALLERS);
   opened.push(fake);
   const clock = manualClock();
   const calls: CallRecord[] = [];

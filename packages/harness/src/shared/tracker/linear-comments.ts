@@ -98,7 +98,10 @@ function parseCommentFact(c: unknown, key: string, team: string): CommentFact {
     !isRecord(c) ||
     typeof c.body !== "string" ||
     typeof c.createdAt !== "string" ||
-    !Number.isFinite(parseMs(c.createdAt))
+    !Number.isFinite(parseMs(c.createdAt)) ||
+    (c.editedAt !== undefined &&
+      c.editedAt !== null &&
+      typeof c.editedAt !== "string")
   )
     throw new ShapeError(`issue ${key}: an unreadable comment node`);
   const authority = authorTrust(c.user, team);
@@ -144,7 +147,10 @@ export function foundComments(
       typeof n.body !== "string" ||
       !isRecord(n.issue) ||
       typeof n.issue.identifier !== "string" ||
-      typeof n.createdAt !== "string"
+      typeof n.createdAt !== "string" ||
+      (n.editedAt !== undefined &&
+        n.editedAt !== null &&
+        typeof n.editedAt !== "string")
     )
       throw new ShapeError(`comments containing '${text}': an unreadable node`);
     const authority = authorTrust(n.user, team);

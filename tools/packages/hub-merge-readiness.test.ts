@@ -637,6 +637,7 @@ test.skipIf(!postgresAddress)(
             {
               body: `<!-- ai-code-review -->\n<!-- ai-reviewed-sha: ${head} -->`,
               author: { __typename: "Bot", login: "reviewer" },
+              createdAt: "2026-12-16T12:00:00Z",
               updatedAt: "2026-12-16T12:00:00Z",
             },
           ]),

@@ -277,9 +277,9 @@ export function workItemOperations(
   function settledPull(
     ref: SourceItemRef,
     nowMs: number,
-    managed?: readonly { readonly pullId: string }[],
+    managed?: { readonly pullId: string },
   ): SettledPull | undefined {
-    const pullId = (managed ?? managedPulls(db, ref)).at(-1)?.pullId;
+    const pullId = (managed ?? managedPulls(db, ref).at(-1))?.pullId;
     const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
     const settlement = pull && settlementOf(db, pull);
     if (!pullId || !settlement || settlement.outcome === "reopened")
@@ -519,15 +519,11 @@ export function workItemOperations(
     published: boolean,
     managed: PublicationLinks | undefined,
   ) {
-    const links = managed
-      ? (managed.get(workId) ?? [])
-      : item.kind === "pull"
-        ? managedPulls(db, item)
-        : undefined;
-    const settled =
-      published && (links === undefined || links.length > 0)
-        ? settledPull(item, nowMs, links)
-        : undefined;
+    const links = managed ? (managed.get(workId) ?? []) : undefined;
+    const opened = links?.at(-1);
+    const settled = (links ? opened !== undefined : published)
+      ? settledPull(item, nowMs, opened)
+      : undefined;
     return {
       ...(item.kind === "pull"
         ? pullState(workId, item, item, nowMs, links)

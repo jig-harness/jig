@@ -13,12 +13,6 @@ import { keepStatements } from "./statements.ts";
 import { workItemOperations, type WorkItems } from "./work-items.ts";
 import { sliceWorkRead, type WorkReadRows } from "./work-read-rows.ts";
 
-type PushSnapshot = Pick<ReturnType<typeof workItemOperations>, "workItem"> &
-  Pick<
-    ReturnType<typeof feedOperations>,
-    "openPullIds" | "feedPosition" | "escalatedEffectsOf" | "mergeWishOf"
-  >;
-
 type KeepDerived = Parameters<typeof feedOperations>[1];
 type ReadStorage = ReturnType<typeof workItemOperations> &
   Omit<ReturnType<typeof feedOperations>, "keepSnapshot"> &
@@ -39,46 +33,6 @@ function readTurn(nextTurn: () => Promise<void>, signal?: AbortSignal) {
   };
 }
 export type ReadTurn = ReturnType<typeof readTurn>;
-
-function openReadSnapshot(databasePath: string): Database {
-  const reader = new Database(databasePath, {
-    readonly: true,
-    strict: true,
-    safeIntegers: true,
-  });
-  try {
-    keepStatements(reader);
-    reader.run("BEGIN");
-    reader
-      .query("SELECT generation FROM instance_root WHERE singleton=1")
-      .get();
-    return reader;
-  } catch (error) {
-    reader.close();
-    throw error;
-  }
-}
-
-/** Pin the push feed serial and its inputs before yielding. This reader is
- * held only while building one baseline and has no viewer waiting behind it. */
-export function pushSnapshot(databasePath: string, keep: KeepDerived) {
-  return async <T>(
-    atMs: number,
-    run: (storage: PushSnapshot, turn: ReadTurn) => Promise<T>,
-    signal: AbortSignal,
-  ): Promise<T> => {
-    signal.throwIfAborted();
-    using reader = measureLoopWork(() => openReadSnapshot(databasePath));
-    const db = observedQueries(drizzle(reader));
-    const { workItem } = workItemOperations(db, () => atMs);
-    const { openPullIds, feedPosition, escalatedEffectsOf, mergeWishOf } =
-      feedOperations(db, keep);
-    return await run(
-      { workItem, openPullIds, feedPosition, escalatedEffectsOf, mergeWishOf },
-      readTurn(setImmediate, signal),
-    );
-  };
-}
 
 /** Admit one reader at a time, in arrival order. Readers that share the thread
  * would all finish last, and many of them together would all miss their
@@ -126,8 +80,17 @@ export function viewerRead(
     try {
       await foldLog();
       signal?.throwIfAborted();
+      using reader = new Database(databasePath, {
+        readonly: true,
+        strict: true,
+        safeIntegers: true,
+      });
+      keepStatements(reader);
       const nowMs = typeof at === "number" ? at : at();
-      using reader = openReadSnapshot(databasePath);
+      reader.run("BEGIN");
+      reader
+        .query("SELECT generation FROM instance_root WHERE singleton=1")
+        .get();
       const db = observedQueries(drizzle(reader));
       const readRows: WorkReadRows = function* <Row>(query: SQL) {
         const { sql, params } = dialect.sqlToQuery(query);

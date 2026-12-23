@@ -8,7 +8,11 @@ import {
   encodeBase64Url,
   generateCheckpointKeyPair,
 } from "../signing.ts";
-import { ORG_DEFAULT_PATH, CHECKPOINT_PATH } from "../subjects.ts";
+import {
+  ORG_DEFAULT_PATH,
+  CHECKPOINT_PATH,
+  registryPath,
+} from "../subjects.ts";
 import { appendFillerCommits, withKeys } from "./checkpoint-fixtures.ts";
 import {
   append,
@@ -22,12 +26,16 @@ import {
   START_MS,
   seededStore,
   TRACKER,
+  unmanagedRecordText,
 } from "./fixtures.ts";
 
 describe("verifiable checkpoints bound registry history with no lifetime commit cap", () => {
   test("a registry with more than 10,000 commits verifies and accepts changes", async () => {
     const { publicKey, signer } = await generateCheckpointKeyPair("owner-k1");
-    const store = await seededStore();
+    const store = await seededStore({
+      "README.md": "Source bindings.\n",
+      [await registryPath(TRACKER)]: unmanagedRecordText(),
+    });
     const clock = manualClock(START_MS);
     const bindings = withKeys(store, [publicKey], clock);
 
@@ -209,7 +217,10 @@ describe("verifiable checkpoints bound registry history with no lifetime commit 
 
   test("a segment of exactly 10,000 commits verifies and takes a checkpoint, but no change that would close it for good", async () => {
     const { publicKey, signer } = await generateCheckpointKeyPair("owner-k1");
-    const store = await seededStore();
+    const store = await seededStore({
+      "README.md": "Source bindings.\n",
+      [await registryPath(TRACKER)]: unmanagedRecordText(),
+    });
     const clock = manualClock(START_MS);
     const bindings = withKeys(store, [publicKey], clock);
     const change = { instanceId: "hub-a", unresolvedSends: 0 };

@@ -33,6 +33,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { chatOperations } from "./chat.ts";
 import { claimOperations } from "./claim.ts";
 import { controlOperations, storedViewerRequest } from "./control.ts";
 import { directoryOperations } from "./directory.ts";
@@ -117,7 +118,7 @@ import { viewerOperations } from "./viewers.ts";
 import { workOperations } from "./work.ts";
 import { workItemOperations } from "./work-items.ts";
 import { snapshotWork } from "./snapshot-work.ts";
-import { pushSnapshot, viewerRead } from "./viewer-read.ts";
+import { viewerRead } from "./viewer-read.ts";
 
 interface MutationConfig {
   readonly retryKey?: string;
@@ -599,7 +600,6 @@ export async function recoverHubStorage(
       onDecision: writer.onDecision,
       snapshotWork: snapshotWork(readViewer),
       readViewer,
-      readPushSnapshot: pushSnapshot(config.databasePath, writer.keepDerived),
       recordNonce: writer.recordNonce,
       propagateGrant: (subject: string) =>
         propagateGrant(directory, subject, now),
@@ -659,6 +659,14 @@ export async function recoverHubStorage(
           Object.assign(
             publicationDecisionOperations(writer.mutate, read, now),
             questionOperations(writer.mutate, read, now),
+            chatOperations(
+              writer.mutate,
+              read,
+              writer.purge,
+              writer.serving,
+              options.log,
+              fence,
+            ),
           ),
           mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),
           mergePublisherOperations(writer.mutate, fence.recoveryEpoch, now),

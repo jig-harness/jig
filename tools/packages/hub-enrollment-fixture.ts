@@ -265,33 +265,6 @@ export async function openHub(
     return options.withoutDeclines ? earlierHost : handlers;
   }
 
-  async function connectPush(
-    hub: RecoveredHubStorage,
-    repositories: FeedReadOptions["repositories"],
-    pushStore: ReturnType<typeof openOptionalPushStore>,
-  ) {
-    const sysClock = createSystemClock();
-    const pushClock = {
-      ...sysClock,
-      wallMs: scratch.clock.now,
-      monotonicMs: () => sysClock.monotonicMs() + scratch.elapsedMs(),
-    };
-    const delivery = startOptionalPushDelivery({
-      instanceId,
-      dashboardOrigin,
-      recoveryEpoch: hub.fence.recoveryEpoch,
-      storage: hub,
-      repositories,
-      sources: options.sources,
-      clock: pushClock,
-      config: options.push,
-      defaultCoalesceMs: 20,
-      store: pushStore,
-    });
-    await delivery?.started;
-    return delivery;
-  }
-
   async function start(
     port = 0,
     reason: "reconcile" | "restore" = "reconcile",
@@ -464,7 +437,24 @@ export async function openHub(
     });
     assert(started.ok, JSON.stringify(started));
     const notices = connectors.start();
-    pushDelivery = await connectPush(hub, repositories, pushStore);
+    const sysClock = createSystemClock();
+    const pushClock = {
+      ...sysClock,
+      wallMs: scratch.clock.now,
+      monotonicMs: () => sysClock.monotonicMs() + scratch.elapsedMs(),
+    };
+    pushDelivery = startOptionalPushDelivery({
+      instanceId,
+      dashboardOrigin,
+      recoveryEpoch: hub.fence.recoveryEpoch,
+      storage: hub,
+      repositories,
+      sources: options.sources,
+      clock: pushClock,
+      config: options.push,
+      defaultCoalesceMs: 20,
+      store: pushStore,
+    });
     return {
       hub,
       identity,

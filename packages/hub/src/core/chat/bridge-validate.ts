@@ -8,15 +8,19 @@ import type {
   ViewerFailure,
 } from "../viewer/ports.ts";
 import type { WorkRequest } from "../viewer/work-requests.ts";
-import type {
-  BridgeFailureCode,
-  ChatActionAttribution,
-  ChatActionReceipt,
-  SlackActionPayload,
-  SlackBridgeConfig,
-  SlackDecisionAction,
-  SlackInteractionEnvelope,
-  SlackWorkAction,
+import {
+  BRIDGE_FAILURE_CODES,
+  type BridgeFailureCode,
+  type ChatActionAttribution,
+  type ChatActionReceipt,
+  type InteractionSubject,
+  type PersistedInteractionInput,
+  type SlackActionPayload,
+  type SlackActor,
+  type SlackBridgeConfig,
+  type SlackDecisionAction,
+  type SlackInteractionEnvelope,
+  type SlackWorkAction,
 } from "./bridge-types.ts";
 import type { ChatIdentityLink } from "./links.ts";
 
@@ -522,4 +526,293 @@ export function buildAttribution(
     principalId: link.principalId,
     interactionId: envelope.interactionId,
   };
+}
+
+const VALID_FAILURE_CODES: ReadonlySet<string> = new Set(BRIDGE_FAILURE_CODES);
+const VALID_WORK_KINDS: ReadonlySet<string> = new Set([
+  "work.retry",
+  "work.hold",
+  "work.release",
+  "work.stop",
+]);
+const VALID_ACTION_KINDS: ReadonlySet<string> = new Set([
+  "work.retry",
+  "work.hold",
+  "work.release",
+  "work.stop",
+  "decision.answer",
+]);
+
+function objectFields(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isPositiveSafeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
+/** Strip ephemeral secret `responseUrl` before persisting an admitted interaction for recovery. */
+export function toPersistedInteractionInput(
+  envelope: SlackInteractionEnvelope,
+): PersistedInteractionInput {
+  const actor: SlackActor = {
+    chatUserId: envelope.actor.chatUserId,
+    userTeamId: envelope.actor.userTeamId,
+    ...given("isGuest", envelope.actor.isGuest),
+    ...given("isRestricted", envelope.actor.isRestricted),
+    ...given("isUltraRestricted", envelope.actor.isUltraRestricted),
+    ...given("isBot", envelope.actor.isBot),
+  };
+  return {
+    envelopeId: envelope.envelopeId,
+    interactionId: envelope.interactionId,
+    appId: envelope.appId,
+    teamId: envelope.teamId,
+    enterpriseId: envelope.enterpriseId,
+    ...given("channelId", envelope.channelId),
+    actor,
+    action: envelope.action,
+  };
+}
+
+function validStoredActor(value: unknown): value is SlackActor {
+  const fields = objectFields(value);
+  if (fields === null) return false;
+  return (
+    validToken(fields.chatUserId) &&
+    validToken(fields.userTeamId) &&
+    optionalBoolean(fields.isGuest) &&
+    optionalBoolean(fields.isRestricted) &&
+    optionalBoolean(fields.isUltraRestricted) &&
+    optionalBoolean(fields.isBot)
+  );
+}
+
+function validStoredAction(value: unknown): value is SlackActionPayload {
+  const fields = objectFields(value);
+  if (fields === null || typeof fields.kind !== "string") return false;
+  if (!VALID_ACTION_KINDS.has(fields.kind)) return false;
+  return validateActionShape(fields as unknown as SlackActionPayload).ok;
+}
+
+/** Validate persisted interaction input read from or written to the pre-ack journal. */
+export function validatePersistedInteractionInput(
+  value: unknown,
+  workspaceId: string,
+  interactionId: string,
+): PersistedInteractionInput | undefined {
+  const fields = objectFields(value);
+  if (fields === null) return undefined;
+  if ("responseUrl" in fields && fields.responseUrl !== undefined) {
+    return undefined;
+  }
+  if (
+    !validToken(fields.envelopeId) ||
+    fields.interactionId !== interactionId ||
+    !validToken(fields.interactionId) ||
+    !validToken(fields.appId) ||
+    fields.teamId !== workspaceId ||
+    !validToken(fields.teamId) ||
+    (fields.enterpriseId !== null && !validToken(fields.enterpriseId)) ||
+    !optionalToken(fields.channelId) ||
+    !validStoredActor(fields.actor) ||
+    !validStoredAction(fields.action)
+  ) {
+    return undefined;
+  }
+  return {
+    envelopeId: fields.envelopeId,
+    interactionId: fields.interactionId,
+    appId: fields.appId,
+    teamId: fields.teamId,
+    enterpriseId: fields.enterpriseId,
+    ...given("channelId", fields.channelId as string | undefined),
+    actor: fields.actor,
+    action: fields.action,
+  };
+}
+
+function validStoredAttribution(
+  value: unknown,
+  workspaceId: string,
+  interactionId: string,
+): value is ChatActionAttribution {
+  const fields = objectFields(value);
+  if (fields === null) return false;
+  return (
+    fields.via === "chat" &&
+    nonEmptyWellFormed(fields.bridgeIdentity) &&
+    fields.workspaceId === workspaceId &&
+    (fields.enterpriseId === null || nonEmptyWellFormed(fields.enterpriseId)) &&
+    nonEmptyWellFormed(fields.chatUserId) &&
+    nonEmptyWellFormed(fields.forgeLogin) &&
+    nonEmptyWellFormed(fields.principalId) &&
+    fields.interactionId === interactionId
+  );
+}
+
+function validWorkReceipt(value: unknown): boolean {
+  const fields = objectFields(value);
+  if (fields === null) return false;
+  return (
+    nonEmptyWellFormed(fields.requestId) &&
+    isPositiveSafeInt(fields.requestRevision) &&
+    fields.state === "recorded" &&
+    isNonNegativeSafeInt(fields.recordedAtMs)
+  );
+}
+
+function validDecisionReceipt(value: unknown): boolean {
+  const fields = objectFields(value);
+  if (fields === null) return false;
+  return (
+    nonEmptyWellFormed(fields.requestId) &&
+    nonEmptyWellFormed(fields.workId) &&
+    nonEmptyWellFormed(fields.decisionKey) &&
+    nonEmptyWellFormed(fields.option) &&
+    isNonNegativeSafeInt(fields.recordedAtMs)
+  );
+}
+
+export type ValidatedSettledJournal =
+  | {
+      readonly status: "done";
+      readonly receipt: ChatActionReceipt;
+    }
+  | {
+      readonly status: "refused";
+      readonly refusalCode: BridgeFailureCode;
+      readonly refusalReason: string;
+    };
+
+function validateRefusedReceipt(
+  fields: Record<string, unknown>,
+): ValidatedSettledJournal | undefined {
+  if (
+    fields.receipt !== undefined ||
+    typeof fields.refusalCode !== "string" ||
+    !VALID_FAILURE_CODES.has(fields.refusalCode) ||
+    !nonEmptyWellFormed(fields.refusalReason)
+  ) {
+    return undefined;
+  }
+  return {
+    status: "refused",
+    refusalCode: fields.refusalCode as BridgeFailureCode,
+    refusalReason: fields.refusalReason,
+  };
+}
+
+function validateDoneReceipt(
+  fields: Record<string, unknown>,
+  workspaceId: string,
+  interactionId: string,
+): ValidatedSettledJournal | undefined {
+  if (fields.refusalCode !== undefined || fields.refusalReason !== undefined) {
+    return undefined;
+  }
+  const receipt = objectFields(fields.receipt);
+  if (
+    receipt === null ||
+    !nonEmptyWellFormed(receipt.idempotencyKey) ||
+    !validStoredAttribution(receipt.attribution, workspaceId, interactionId)
+  ) {
+    return undefined;
+  }
+  if (receipt.kind === "work-request") {
+    return typeof receipt.requestKind === "string" &&
+      VALID_WORK_KINDS.has(receipt.requestKind) &&
+      validWorkReceipt(receipt.receipt)
+      ? { status: "done", receipt: receipt as unknown as ChatActionReceipt }
+      : undefined;
+  }
+  if (receipt.kind === "decision-answer") {
+    return receipt.requestKind === undefined &&
+      validDecisionReceipt(receipt.receipt)
+      ? { status: "done", receipt: receipt as unknown as ChatActionReceipt }
+      : undefined;
+  }
+  return undefined;
+}
+
+/** Full status-specific validation for settled interaction journal rows. */
+export function validateSettledJournalReceipt(
+  value: unknown,
+  workspaceId: string,
+  interactionId: string,
+): ValidatedSettledJournal | undefined {
+  const fields = objectFields(value);
+  if (fields === null) return undefined;
+  if (fields.status === "refused") return validateRefusedReceipt(fields);
+  if (fields.status === "done") {
+    return validateDoneReceipt(fields, workspaceId, interactionId);
+  }
+  return undefined;
+}
+
+/** Validate a minimal erasable subject association (`chatUserId` and/or `principalId`). */
+export function validateInteractionSubject(
+  value: unknown,
+): InteractionSubject | undefined {
+  const fields = objectFields(value);
+  if (fields === null) return undefined;
+  const chatUserId =
+    fields.chatUserId === undefined ? undefined : fields.chatUserId;
+  const principalId =
+    fields.principalId === undefined ? undefined : fields.principalId;
+  if (chatUserId !== undefined && !nonEmptyWellFormed(chatUserId)) {
+    return undefined;
+  }
+  if (principalId !== undefined && !nonEmptyWellFormed(principalId)) {
+    return undefined;
+  }
+  return {
+    ...given("chatUserId", chatUserId as string | undefined),
+    ...given("principalId", principalId as string | undefined),
+  };
+}
+
+/** Merge two validated subject associations, preferring defined fields from `next`. */
+export function mergeInteractionSubjects(
+  ...subjects: readonly (InteractionSubject | undefined)[]
+): InteractionSubject | undefined {
+  let chatUserId: string | undefined;
+  let principalId: string | undefined;
+  for (const subject of subjects) {
+    if (subject === undefined) continue;
+    if (subject.chatUserId !== undefined) chatUserId = subject.chatUserId;
+    if (subject.principalId !== undefined) principalId = subject.principalId;
+  }
+  if (chatUserId === undefined && principalId === undefined) return undefined;
+  return {
+    ...given("chatUserId", chatUserId),
+    ...given("principalId", principalId),
+  };
+}
+
+/** Validate a `ChatInteractionJournal.settle` call's status-specific fields. */
+export function validateSettleInput(input: {
+  readonly workspaceId: string;
+  readonly interactionId: string;
+  readonly status: "done" | "refused";
+  readonly receipt?: ChatActionReceipt;
+  readonly refusalCode?: BridgeFailureCode;
+  readonly refusalReason?: string;
+}): ValidatedSettledJournal | undefined {
+  return validateSettledJournalReceipt(
+    {
+      status: input.status,
+      ...given("receipt", input.receipt),
+      ...given("refusalCode", input.refusalCode),
+      ...given("refusalReason", input.refusalReason),
+    },
+    input.workspaceId,
+    input.interactionId,
+  );
 }

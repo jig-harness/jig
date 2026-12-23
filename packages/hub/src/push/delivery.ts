@@ -17,7 +17,6 @@ import type { HubClock } from "../core/clock.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import type { StoredViewer } from "../storage/viewers.ts";
-import { seedOpenPullBaselines } from "./baselines.ts";
 import { encryptWebPush, validatePushKeys } from "./crypto.ts";
 import {
   buildPushPayload,
@@ -54,7 +53,7 @@ export interface PushDeliveryStorage
     RecoveredHubStorage,
     | "feedPosition"
     | "changedWorkSince"
-    | "readPushSnapshot"
+    | "openPullIds"
     | "workItem"
     | "escalatedEffectsOf"
     | "mergeWishOf"
@@ -84,8 +83,6 @@ export interface PushDeliveryOptions {
 }
 
 export interface PushDeliveryHandle extends AsyncDisposable {
-  /** The ready counts and first-seen serials at startup have been seeded. */
-  readonly started: Promise<void>;
   /** Triggers an immediate coalesced drain (used in tests and on wake). */
   flush(): Promise<void>;
   /** Aborts any in-flight unsent sends for `viewer` immediately. */
@@ -239,6 +236,51 @@ function inspectOneWork(
     else store.clearReadyPull(workId);
   }
   return inspected.events;
+}
+
+/** One-time startup / delta-gap seeding of ready-PR index and existing
+ * transition baselines so pre-existing ready PRs appear in badge counts
+ * without firing false notices on later unrelated edits. */
+function seedOpenPullBaselines(
+  env: InspectionEnv,
+  currentSerial: number,
+  nowMs: number,
+): void {
+  const { storage, store, repoNames, allRepositoryIds } = env;
+  const pullIds = storage.openPullIds(allRepositoryIds);
+  const readyEntries: {
+    workId: string;
+    repoId: string;
+    expiresAtMs: number;
+  }[] = [];
+  const baselineKeys: { dedupKey: string; serial: number }[] = [];
+  for (const workId of pullIds) {
+    const work = storage.workItem(workId, allRepositoryIds);
+    if (!work) continue;
+    const repoId = repoNames.get(work.item.repositoryId ?? "");
+    if (!repoId) continue;
+    const mergeWish = storage.mergeWishOf(workId);
+    const inspected = inspectChangedWork({
+      work,
+      repoId,
+      serial: currentSerial,
+      nowMs,
+      escalatedReservations: storage.escalatedEffectsOf(workId),
+      ...(mergeWish ? { mergeWish } : {}),
+    });
+    if (inspected.readyPull?.expiresAtMs) {
+      readyEntries.push({
+        workId,
+        repoId,
+        expiresAtMs: inspected.readyPull.expiresAtMs,
+      });
+    }
+    for (const event of inspected.events) {
+      baselineKeys.push({ dedupKey: event.dedupKey, serial: currentSerial });
+    }
+  }
+  store.replaceReadyPulls(readyEntries);
+  store.recordTransitionSerials(baselineKeys, nowMs);
 }
 
 function revalidatePendingItem(
@@ -597,11 +639,9 @@ export function startPushDelivery(
 
   // Initialize watermark and seed ready-PR baselines once on startup so
   // pre-existing backlog sends NOTHING while ready counts start accurate.
-  const started = seedOpenPullBaselines(
-    env,
-    lastSweepAtMs,
-    stopping.signal,
-  ).then(() => undefined);
+  const initPos = storage.feedPosition(lastSweepAtMs);
+  store.getOrInitSerial(initPos.serial, lastSweepAtMs);
+  seedOpenPullBaselines(env, initPos.serial, lastSweepAtMs);
 
   async function buildPendingEntries(
     subs: readonly StoredPushSubscription[],
@@ -638,8 +678,8 @@ export function startPushDelivery(
 
     const drained = drainChangedWork(storage, lastSerial, prevSweepAtMs, nowMs);
     if (!drained) {
-      const serial = await seedOpenPullBaselines(env, nowMs, stopping.signal);
-      store.setLastSerial(serial);
+      seedOpenPullBaselines(env, currentSerial, nowMs);
+      store.setLastSerial(currentSerial);
       return;
     }
 
@@ -821,9 +861,8 @@ export function startPushDelivery(
   }
 
   async function drain(): Promise<void> {
+    if (stopping.signal.aborted || !(await storage.ready())) return;
     try {
-      await started;
-      if (stopping.signal.aborted || !(await storage.ready())) return;
       const nowMs = clock.wallMs();
       const subs = measureLoopWork(() => {
         const found = store.listSubscriptions();
@@ -840,7 +879,7 @@ export function startPushDelivery(
         options.onDefect?.("push"),
       );
     } catch {
-      if (!stopping.signal.aborted) options.onDefect?.("push");
+      options.onDefect?.("push");
     }
   }
 
@@ -890,12 +929,10 @@ export function startPushDelivery(
       clearInterval(retryTimer);
       retryTimer = undefined;
     }
-    await started.catch(() => undefined);
     await running;
   }
 
   return {
-    started,
     async flush() {
       if (timer !== undefined) {
         clearTimeout(timer);

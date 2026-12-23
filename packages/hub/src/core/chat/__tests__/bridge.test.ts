@@ -1,6 +1,6 @@
-import { Database } from "bun:sqlite";
 import { FULL_MEMBER } from "./full-member.ts";
 import { describe, expect, test } from "bun:test";
+import { openRecoveredChatFixture } from "../../../adapters/chat/__tests__/recovered-chat-fixture.ts";
 import {
   createMemoryActorDirectory,
   createMemoryChatLinkStore,
@@ -10,7 +10,6 @@ import {
   createSqliteChatLinkStore,
   createSqliteInteractionJournal,
 } from "../../../adapters/chat/sqlite-chat-links.ts";
-import { migrateHub } from "../../../storage/schema.ts";
 import { createScriptedClock } from "../../__tests__/scripted-clock.ts";
 import { succeed, type LiveViewerGrant } from "../../viewer/ports.ts";
 import {
@@ -32,15 +31,8 @@ const APP_ID = "A0123456789";
 const TEAM_ID = "T0123456789";
 const ENTERPRISE_ID = "E0123456789";
 
-function createTestHubWork(nowMs: () => number) {
-  const db = new Database(":memory:");
-  migrateHub(db);
-  db.run("INSERT INTO instance_root VALUES (1, ?, 1, 'manifest-digest', 0)", [
-    INSTANCE_ID,
-  ]);
-  db.run(
-    "INSERT INTO partition_head VALUES ('directory', 'directory', 0, NULL, NULL), ('work', 'work', 0, NULL, NULL)",
-  );
+async function createTestHubWork(nowMs: () => number) {
+  const fx = await openRecoveredChatFixture(INSTANCE_ID);
   const works = new Map<string, ScopedWork>([
     [
       "work-42",
@@ -69,7 +61,7 @@ function createTestHubWork(nowMs: () => number) {
   ]);
 
   const { store, entries } = createScriptedWorkStore(works, nowMs);
-  return { db, entries, workRequests: createWorkRequests(store) };
+  return { fx, entries, workRequests: createWorkRequests(store) };
 }
 
 function baseConfig(
@@ -129,10 +121,10 @@ function sampleEnvelope(
 describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
   test("turns one verified click into one checked Hub request and keeps redeliveries to the same receipt", async () => {
     const clock = createScriptedClock({ wallMs: 1_800_000_000_000 });
-    const hub = createTestHubWork(() => clock.wallMs());
+    const hub = await createTestHubWork(() => clock.wallMs());
     try {
-      const linkStore = createSqliteChatLinkStore(hub.db);
-      const journal = createSqliteInteractionJournal(hub.db);
+      const linkStore = createSqliteChatLinkStore(hub.fx.storage);
+      const journal = createSqliteInteractionJournal(hub.fx.storage);
       const directory = createMemoryActorDirectory([sampleGrant()]);
       const acks: string[] = [];
       const replies: Array<{
@@ -196,6 +188,9 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
         interactionId: "trig-100",
       });
       expect(hub.entries).toHaveLength(1);
+      expect(hub.entries[0]?.attribution).toEqual(
+        first.value.result.attribution,
+      );
 
       // Redelivery with a new Socket Mode envelopeId but same interactionId yields the EXACT same receipt
       const redelivery = await bridge.handleInteraction(
@@ -206,6 +201,9 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
       if (!redelivery.ok) return;
       expect(redelivery.value.result).toEqual(first.value.result);
       expect(hub.entries).toHaveLength(1);
+      expect(hub.entries[0]?.attribution).toEqual(
+        first.value.result.attribution,
+      );
       expect(acks).toEqual(["env-1", "env-2"]);
       expect(replies).toHaveLength(2);
       expect(replies.every((r) => r.ok)).toBe(true);
@@ -227,14 +225,17 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
       expect(tampered.ok).toBe(false);
       if (!tampered.ok) expect(tampered.failure.code).toBe("key-reused");
       expect(hub.entries).toHaveLength(1);
+      expect(hub.entries[0]?.attribution).toEqual(
+        first.value.result.attribution,
+      );
     } finally {
-      hub.db.close();
+      hub.fx.close();
     }
   });
 
   test("rejects unlinked actors, revoked links, wrong workspace/app/enterprise, guests, and wrong scopes", async () => {
     const clock = createScriptedClock({ wallMs: 1_800_000_000_000 });
-    const hub = createTestHubWork(() => clock.wallMs());
+    const hub = await createTestHubWork(() => clock.wallMs());
     try {
       const linkStore = createMemoryChatLinkStore();
       const journal = createMemoryInteractionJournal();
@@ -454,13 +455,13 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
       if (!afterRevoke.ok)
         expect(afterRevoke.failure.code).toBe("unauthorized");
     } finally {
-      hub.db.close();
+      hub.fx.close();
     }
   });
 
   test("enforces guarded confirmation, attested class refusal, and ADR-0022 decision deduplication", async () => {
     const clock = createScriptedClock({ wallMs: 1_800_000_000_000 });
-    const hub = createTestHubWork(() => clock.wallMs());
+    const hub = await createTestHubWork(() => clock.wallMs());
     try {
       const linkStore = createMemoryChatLinkStore();
       await linkStore.upsertLink(
@@ -577,16 +578,16 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
       }
       expect(decisionSubmissions).toHaveLength(1);
     } finally {
-      hub.db.close();
+      hub.fx.close();
     }
   });
 
   test("blocks cross-repo workId spoofing, actor-swapped interaction reuse, work preconditions, and unacknowledged admission failure", async () => {
     const clock = createScriptedClock({ wallMs: 1_800_000_000_000 });
-    const hub = createTestHubWork(() => clock.wallMs());
+    const hub = await createTestHubWork(() => clock.wallMs());
     try {
-      const linkStore = createSqliteChatLinkStore(hub.db);
-      const journal = createSqliteInteractionJournal(hub.db);
+      const linkStore = createSqliteChatLinkStore(hub.fx.storage);
+      const journal = createSqliteInteractionJournal(hub.fx.storage);
       await linkStore.upsertLink(
         {
           workspaceId: TEAM_ID,
@@ -764,7 +765,13 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
         workRequests: hub.workRequests,
         journal: {
           admit: () => ({ ok: false, failure: { code: "store-unavailable" } }),
+          acknowledge: () => ({ ok: true, value: undefined }),
+          deferPending: () => ({ ok: true, value: undefined }),
+          recordSubject: () => ({ ok: true, value: undefined }),
           settle: () => ({ ok: true, value: undefined }),
+          listPending: () => ({ ok: true, value: [] }),
+          pruneSettled: () => ({ ok: true, value: 0 }),
+          eraseSubject: () => ({ ok: true, value: 0 }),
         },
       });
       const acksBefore = acks.length;
@@ -783,7 +790,7 @@ describe("OP-EXT-02 Slack Socket Mode action bridge", () => {
       }
       expect(acks).toHaveLength(acksBefore);
     } finally {
-      hub.db.close();
+      hub.fx.close();
     }
   });
 });

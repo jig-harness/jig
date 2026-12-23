@@ -439,6 +439,34 @@ describe("the time an operation may take", () => {
     ).rejects.toBeInstanceOf(TransientRegistryError);
   });
 
+  test("a call's own signal stops a request that never answers", async () => {
+    const registry = seeded();
+    const stop = new AbortController();
+    registry.fake.hook = ({ signal }) => {
+      const { promise, reject } = Promise.withResolvers<Response>();
+      signal?.addEventListener("abort", () => reject(signal.reason));
+      queueMicrotask(() => stop.abort());
+      return promise;
+    };
+    await expect(
+      registry.store({ timeoutMs: 10_000 }).readRef(branch, {
+        signal: stop.signal,
+      }),
+    ).rejects.toBeInstanceOf(TransientRegistryError);
+  });
+
+  test("a call's own timeout bounds a request below the adapter default", async () => {
+    const registry = seeded();
+    registry.fake.hook = ({ signal }) => {
+      const { promise, reject } = Promise.withResolvers<Response>();
+      signal?.addEventListener("abort", () => reject(signal.reason));
+      return promise;
+    };
+    await expect(
+      registry.store().readRef(branch, { timeoutMs: 20 }),
+    ).rejects.toBeInstanceOf(TransientRegistryError);
+  });
+
   test("one operation's requests share one deadline, and nothing is sent after it", async () => {
     const registry = seeded();
     registry.fake.hook = (_request, serve) => {

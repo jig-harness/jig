@@ -20,6 +20,8 @@ export interface EarlierLine {
 
 export interface EarlierComment {
   readonly body: string;
+  /** When the forge created the comment, as an ISO 8601 time; a claim's drive counts from this, never from its body's `at`. */
+  readonly createdAt: string;
   /** Its author can write to the repository, or is an app that it installed. */
   readonly vouched: boolean;
 }
@@ -81,11 +83,13 @@ function endOf(heardAt: unknown, beatSeconds: unknown): number | undefined {
 }
 
 /** Until when the driver of one record may push: 0 for one that stopped, and
- * undefined when the record does not say. */
-function driven(body: string): number | undefined {
+ * undefined when the record does not say. A claim counts from the forge's
+ * creation time; its body's `at` is author-controlled and cannot extend a
+ * claim past the time the forge saw. */
+function driven(body: string, createdAt: string): number | undefined {
   if (body.startsWith(`<!-- ${CLAIM} -->`)) {
     const claim = record(body, CLAIM);
-    return claim && endOf(claim.at, claim.beatSeconds);
+    return claim && endOf(createdAt, claim.beatSeconds);
   }
   const { state, heartbeat, beatSeconds } = object(
     record(body, LEDGER)?.driver,
@@ -102,14 +106,14 @@ const isDrive = (body: string) =>
 export function earlierLineOf(
   comments: readonly EarlierComment[],
 ): EarlierLine {
-  const records = comments.map(({ body, vouched }) => ({
+  const records = comments.map(({ body, createdAt, vouched }) => ({
     body: body.replaceAll("\r", "").trimStart(),
+    createdAt,
     vouched,
   }));
   const drives = records
-    .map(({ body }) => body)
-    .filter(isDrive)
-    .map(driven);
+    .filter(({ body }) => isDrive(body))
+    .map(({ body, createdAt }) => driven(body, createdAt));
   const followups = records.filter(({ body }) => body.startsWith(FOLLOWUP));
   const until = Math.max(0, ...drives.map((end) => end ?? 0));
   return {

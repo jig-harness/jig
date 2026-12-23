@@ -37,11 +37,7 @@ import { createRolloutCommands, rolloutOptions } from "./rollout-commands.ts";
 import { reserveListeners } from "./ports.ts";
 import { provisionHub } from "./provision.ts";
 import { connectRecovery } from "./recovery.ts";
-import {
-  armShutdownDeadline,
-  listenerDrainMs,
-  startedBeforeStop,
-} from "./shutdown.ts";
+import { armShutdownDeadline, listenerDrainMs } from "./shutdown.ts";
 import { connectPriorities } from "./priorities-command.ts";
 import { createTakeOver } from "./take-over.ts";
 import { connectSources } from "./sources.ts";
@@ -516,11 +512,6 @@ async function serve(
     }),
   );
   await using _push = pushDelivery;
-  if (
-    pushDelivery &&
-    !(await startedBeforeStop(pushDelivery.started, stop.requested))
-  )
-    return;
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",

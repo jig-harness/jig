@@ -13,7 +13,10 @@ import {
   provenTargets,
   unmanagedProblem,
 } from "../../../packages/harness/src/local/admission.ts";
-import { recordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
+import {
+  recordText,
+  unmanagedRecordText,
+} from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { APP, Estate, records, UNMANAGED } from "./github-estate.ts";
 
 const PULL = { host: "github.com", owner: APP.owner, name: APP.name, pull: 3 };
@@ -33,18 +36,25 @@ afterEach(() => {
   }
 });
 
-/** Registry trees where `APP` is unmanaged and `managedId` (when given) is managed. */
+/** Registry trees where `APP` and each of `unmanagedIds` hold an explicit
+ * unmanaged record, and `managedId` (when given) is managed: GitHub cannot
+ * show a repository's transfer history, so a recordless one proves nothing. */
 async function registryWith(
   managedId?: number,
+  unmanagedIds: readonly number[] = [],
 ): Promise<Record<string, string>[]> {
   const base = await records(UNMANAGED);
-  if (managedId === undefined) return base;
   const last = base.at(-1) ?? {};
   return [
     ...base.slice(0, -1),
     {
       ...last,
-      [`repos/${managedId}.json`]: recordText({}),
+      ...Object.fromEntries(
+        unmanagedIds.map((id) => [`repos/${id}.json`, unmanagedRecordText()]),
+      ),
+      ...(managedId === undefined
+        ? {}
+        : { [`repos/${managedId}.json`]: recordText({}) }),
     },
   ];
 }
@@ -94,7 +104,7 @@ describe("pull request head configuration", () => {
 
   test("proves an unmanaged repository named by the head configuration and includes it in the proof", async () => {
     estate.repository("issues", 1002);
-    estate.registry(await records(UNMANAGED));
+    estate.registry(await registryWith(undefined, [1002]));
     estate.headFiles.set(3, {
       ".config/jig.yaml":
         "issue_tracker:\n  adapter: github\n  github:\n    repository: acme/issues\n",
@@ -111,7 +121,7 @@ describe("pull request head configuration", () => {
   test("proves the head configuration of a fork pull request", async () => {
     estate.repository("fork", 1002);
     estate.repository("managed-issues", 1003);
-    estate.registry(await registryWith(1003));
+    estate.registry(await registryWith(1003, [1002]));
     estate.heads.set(3, "acme/fork");
     estate.headFiles.set(3, {
       ".config/jig.yaml":
