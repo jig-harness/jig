@@ -19,6 +19,10 @@ import type {
 import { viewerSubject } from "../storage/viewers.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
+export type SnapshotRoundRow = ViewerRowUpdate & {
+  readonly roundsVisibility?: string;
+};
+
 export interface WorkRoundsOptions {
   readonly hub: Pick<RecoveredHubStorage, "ready" | "workRounds">;
   readonly viewers: Pick<ViewerSessions, "verifyAccess">;
@@ -49,7 +53,8 @@ export function withReviewRounds(
   repositories: readonly BoundRepository[],
   access: ViewerAccess,
   rows: readonly ViewerRowUpdate[],
-): ViewerRowUpdate[] {
+  forSnapshot = false,
+): SnapshotRoundRow[] {
   const names = new Map(
     repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
   );
@@ -68,6 +73,7 @@ export function withReviewRounds(
     const {
       repositoryId,
       prNumber,
+      visibility,
       newComments,
       openComments,
       isPartial,
@@ -82,6 +88,7 @@ export function withReviewRounds(
     return isNamed
       ? {
           ...row,
+          ...(forSnapshot ? { roundsVisibility: visibility } : {}),
           reviewRounds: {
             ...facts,
             newComments: [...newComments],
@@ -91,6 +98,28 @@ export function withReviewRounds(
         }
       : row;
   });
+}
+
+/** Match the authorization of each copied series under the renewed grant. */
+export function snapshotRoundsStillVisible(
+  hub: Pick<RecoveredHubStorage, "rowRoundsVisibility">,
+  repositories: readonly BoundRepository[],
+  access: ViewerAccess,
+  rows: readonly SnapshotRoundRow[],
+): boolean {
+  const measured = rows.filter(
+    ({ reviewRounds }) => reviewRounds !== undefined,
+  );
+  if (measured.length === 0) return true;
+  const visibility = hub.rowRoundsVisibility(
+    readerOf(access, repositories),
+    measured.map(({ workId }) => workId),
+  );
+  return measured.every(
+    ({ workId, roundsVisibility }) =>
+      roundsVisibility !== undefined &&
+      visibility.get(workId) === roundsVisibility,
+  );
 }
 
 export function workRoundsHandler({

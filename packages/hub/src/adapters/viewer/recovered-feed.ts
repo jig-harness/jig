@@ -26,7 +26,6 @@ import {
 import type {
   FeedPosition,
   RecoveredHubStorage,
-  SnapshotKey,
   SnapshotRow,
 } from "../../storage/index.ts";
 import { dashboardRosters } from "./dashboard-roster.ts";
@@ -54,10 +53,15 @@ import { accountHealth } from "./account-budgets.ts";
 import { createHostCapacity, type FleetOptions } from "./host-capacity.ts";
 import {
   boundRepoIcons,
-  iconHeadroom,
   iconsDigest,
   MAX_REPO_ICONS_BYTES,
 } from "./icon-budget.ts";
+import {
+  pageIcons,
+  resolvePageInbox,
+  snapshotKey,
+  snapshotPageRows,
+} from "./feed-page-parts.ts";
 import {
   createInboxItems,
   type InboxSnapshot,
@@ -66,7 +70,7 @@ import {
   withInboxTruncation,
 } from "./inbox-items.ts";
 import { createSeenInbox, type InboxDiff } from "./seen-inbox.ts";
-import { type BoundRepository, storedRow, workRows } from "./work-rows.ts";
+import { type BoundRepository, workRows } from "./work-rows.ts";
 import {
   confirmActiveSnapshot,
   keepWorkSnapshot,
@@ -74,8 +78,10 @@ import {
   queueWorkSnapshots,
   readWorkSnapshot,
   snapshotRows,
+  storedRows,
   workSnapshotChanged,
 } from "./work-snapshot.ts";
+import { withReviewRounds } from "../../viewer/work-rounds.ts";
 
 type View = ViewerSnapshotRequest["payload"]["views"][number];
 type Unstamped<T> = Omit<
@@ -108,6 +114,8 @@ export interface RecoveredFeedOptions {
     | "pendingOfferHosts"
     | "enrollments"
     | "evaluatedCapacityWaits"
+    | "rowRounds"
+    | "rowRoundsVisibility"
   > &
     FleetOptions["storage"] &
     InboxStorage;
@@ -325,55 +333,6 @@ export function createRecoveredFeed({
     };
   }
 
-  function resolvePageInbox(
-    query: Query,
-    found: {
-      readonly inboxStamp?: string;
-      readonly inbox?: readonly ViewerInboxItem[];
-    },
-    includeIcons: boolean,
-  ):
-    | {
-        readonly inboxStamp: string | undefined;
-        readonly inbox: readonly ViewerInboxItem[];
-      }
-    | undefined {
-    if (!watchesInbox(query.views))
-      return { inboxStamp: found.inboxStamp, inbox: [] };
-    if (found.inbox !== undefined) {
-      const stamp = found.inboxStamp ?? inboxStampOf(found.inbox);
-      seenInbox.remember(stamp, found.inbox);
-      return { inboxStamp: stamp, inbox: includeIcons ? found.inbox : [] };
-    }
-    const remembered =
-      found.inboxStamp === undefined
-        ? undefined
-        : seenInbox.items(found.inboxStamp);
-    return remembered
-      ? {
-          inboxStamp: found.inboxStamp,
-          inbox: includeIcons ? remembered : [],
-        }
-      : undefined;
-  }
-
-  function pageIcons(
-    availableIcons: Readonly<Record<string, string>> | undefined,
-    base: object,
-    includeIcons: boolean,
-  ) {
-    const delivered =
-      includeIcons && availableIcons
-        ? boundRepoIcons(availableIcons, iconHeadroom(base))
-        : undefined;
-    const shownIcons =
-      delivered && Object.keys(delivered).length > 0 ? delivered : undefined;
-    return {
-      shownIcons,
-      cursorIcons: includeIcons ? shownIcons : availableIcons,
-    };
-  }
-
   function page(
     access: ViewerAccess,
     query: Query,
@@ -391,12 +350,20 @@ export function createRecoveredFeed({
     includeIcons: boolean,
     allowIcons: boolean,
     initialHealth?: ViewerHealthSummary,
+    includeRounds = false,
   ): ViewerResult<Snapshot> {
-    const resolved = resolvePageInbox(query, found, includeIcons);
-    if (!resolved)
+    const rows = found.rows.slice(0, limit);
+    const pageRows = snapshotPageRows(
+      storage,
+      repositories,
+      access,
+      rows,
+      includeRounds,
+    );
+    const resolved = resolvePageInbox(seenInbox, query, found, includeIcons);
+    if (!resolved || !pageRows)
       return refuse("cursor-invalid", "No such page of this snapshot is kept.");
     const owner = ownerOf(access);
-    const rows = found.rows.slice(0, limit);
     const last = rows.at(-1);
     const hasMore = found.rows.length > limit;
     const summary =
@@ -419,7 +386,7 @@ export function createRecoveredFeed({
         totalEstimate: found.total,
       },
       streamSeq: watermark,
-      rows: rows.map(({ body }) => storedRow(body)),
+      rows: pageRows,
       inbox: [...resolved.inbox],
       health: summary,
     };
@@ -448,14 +415,6 @@ export function createRecoveredFeed({
     });
   }
 
-  const snapshotKey = (access: ViewerAccess, query: Query): SnapshotKey => ({
-    principalId: access.principalId,
-    grantRevision: access.grantRevision,
-    scopeDigest: access.scopeDigest,
-    audience: access.audience,
-    queryDigest: JSON.stringify(query),
-  });
-
   function keptPage(
     access: ViewerAccess,
     query: Query,
@@ -463,14 +422,24 @@ export function createRecoveredFeed({
     { watermark, sort, workId, roster }: Omit<PageCursor, "owner">,
     includeIcons: boolean,
     allowIcons: boolean,
+    includeRounds = false,
   ): ViewerResult<Snapshot> | undefined {
     const found = storage.snapshotPage(
-      snapshotKey(access, query),
+      snapshotKey(access, query, includeRounds),
       watermark,
       { sort, workId },
       limit + 1,
       now(),
     );
+    if (
+      includeRounds &&
+      found &&
+      storage.feedPurgeChanged(found.position, visible(access))
+    )
+      return refuse(
+        "cursor-invalid",
+        "The snapshot’s review measurements were purged.",
+      );
     return (
       found &&
       page(
@@ -482,6 +451,7 @@ export function createRecoveredFeed({
         includeIcons,
         allowIcons,
         firstHealth.of(watermark),
+        includeRounds,
       )
     );
   }
@@ -492,6 +462,7 @@ export function createRecoveredFeed({
     limit: number,
     pageCursor: string,
     allowIcons: boolean,
+    includeRounds = false,
   ): ViewerResult<Snapshot> {
     const cursor = opened<PageCursor>("viewer.snapshot", pageCursor);
     const owner = ownerOf(access);
@@ -501,7 +472,7 @@ export function createRecoveredFeed({
     return (
       (own?.owner.epoch === owner.epoch &&
       Boolean(own.roster) === Boolean(query.activeWork)
-        ? keptPage(access, query, limit, own, false, allowIcons)
+        ? keptPage(access, query, limit, own, false, allowIcons, includeRounds)
         : undefined) ??
       refuse("cursor-invalid", "No such page of this snapshot is kept.")
     );
@@ -516,6 +487,7 @@ export function createRecoveredFeed({
     limit: number,
     watermark: number | undefined,
     allowIcons: boolean,
+    includeRounds = false,
   ): ViewerResult<Snapshot> | undefined {
     if (watermark !== undefined)
       return keptPage(
@@ -529,6 +501,7 @@ export function createRecoveredFeed({
         },
         true,
         allowIcons,
+        includeRounds,
       );
     // `keep` reads every row itself. Work shows all that is counted here, so
     // more than a page of it needs no reading first.
@@ -539,17 +512,21 @@ export function createRecoveredFeed({
     }
     const built = build(access, query);
     if (!built) return tooMany();
-    return built.rows.length > limit
-      ? undefined
-      : page(
-          access,
-          query,
-          limit,
-          built.position.atMs,
-          { ...built, total: built.rows.length },
-          true,
-          allowIcons,
-        );
+    if (built.rows.length > limit) return undefined;
+    const rows = includeRounds
+      ? withReviewRounds(storage, repositories, access, built.rows, true)
+      : built.rows;
+    return page(
+      access,
+      query,
+      limit,
+      built.position.atMs,
+      { ...built, rows: storedRows(rows), total: rows.length },
+      true,
+      allowIcons,
+      undefined,
+      includeRounds,
+    );
   }
 
   async function snapshotInSlices(
@@ -559,6 +536,7 @@ export function createRecoveredFeed({
     signal: AbortSignal,
     renew: () => Promise<ViewerAccess>,
     activeWork?: boolean,
+    workRounds = false,
   ): Promise<ViewerResult<Snapshot>> {
     const query = queryOf(payload, activeWork);
     const { limit = PAGE } = payload;
@@ -578,6 +556,7 @@ export function createRecoveredFeed({
       },
       signal,
       query.activeWork ? dashboard : undefined,
+      workRounds,
     );
     if (!built) return tooMany();
     const roster = query.activeWork
@@ -608,6 +587,7 @@ export function createRecoveredFeed({
         true,
         allowIcons,
         initialHealth,
+        workRounds,
       );
       return confirmActiveSnapshot(snapshot, query.activeWork, () => {
         const atMs = now();
@@ -619,7 +599,12 @@ export function createRecoveredFeed({
       });
     }
     const kept = await copySnapshot(() =>
-      persistWorkSnapshot(storage, snapshotKey(access, query), built, now()),
+      persistWorkSnapshot(
+        storage,
+        snapshotKey(access, query, workRounds),
+        built,
+        now(),
+      ),
     );
     if (!kept.ok) return kept;
     firstHealth.remember(kept.value, initialHealth);
@@ -631,6 +616,7 @@ export function createRecoveredFeed({
       { watermark: kept.value, roster, sort: "", workId: "" },
       true,
       allowIcons,
+      workRounds,
     );
     return (
       shown ??
@@ -880,12 +866,13 @@ export function createRecoveredFeed({
       watermark?: number,
       allowIcons = true,
       activeWork = false,
+      workRounds = false,
     ): ViewerResult<Snapshot> | undefined {
       const query = queryOf(payload, activeWork);
       const { limit = PAGE, pageCursor } = payload;
       return pageCursor === undefined
-        ? firstPage(access, query, limit, watermark, allowIcons)
-        : laterPage(access, query, limit, pageCursor, allowIcons);
+        ? firstPage(access, query, limit, watermark, allowIcons, workRounds)
+        : laterPage(access, query, limit, pageCursor, allowIcons, workRounds);
     },
 
     /** Copy the rows of a snapshot that has more than one page. */
