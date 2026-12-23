@@ -6,9 +6,14 @@ import {
   formatOf,
   releasedVersions,
 } from "../../../../plugin/shared/changelog/formats.ts";
+import { load } from "../../../../plugin/shared/yaml.ts";
 import { ok } from "../core/outcome.ts";
 import type { TrustedRead } from "../storage/source-model.ts";
-import { headChecks } from "../core/pull-readiness.ts";
+import {
+  headChecks,
+  judgePull,
+  type MergeReason,
+} from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
 import { visibleRepository } from "./github-base.ts";
 import type { GithubRepository, ManagedBase } from "./github-reader-types.ts";
@@ -190,49 +195,52 @@ function checkBlockers(
       status === "passed" ? [] : [`Required check ${name} is ${status}.`],
     ),
     ...checks.missing.map((name) => `Waiting for required check ${name}.`),
+    ...checks.reviewers.flatMap(({ name, status, reviewSkipped }) =>
+      status === "passed" && !reviewSkipped
+        ? []
+        : [`Reviewer check ${name} is ${reviewSkipped ? "skipped" : status}.`],
+    ),
+    ...(checks.expectsReviewer && checks.reviewers.length === 0
+      ? ["Waiting for the configured reviewer check."]
+      : []),
   ];
 }
 
-function reviewBlockers(
-  answer: Extract<TargetAnswer, { kind: "found" }>,
-): string[] {
-  const blockers: string[] = [];
-  if (!answer.reviewThreads) blockers.push("Review threads could not be read.");
-  else {
-    const open = answer.reviewThreads.filter(({ resolved }) => !resolved);
-    if (open.length > 0)
-      blockers.push(`Resolve ${open.length} open review thread(s).`);
-  }
-  const observation = answer.reads.find(isForgeRead)?.observation;
-  const decision = observation?.approvalEvidence?.forgeDecision;
-  if (decision === "review-required")
-    blockers.push("Review approval is required.");
-  if (decision === "changes-requested")
-    blockers.push("A reviewer requested changes.");
-  if (decision === undefined || decision === "unavailable")
-    blockers.push("Review approval could not be checked.");
-  return blockers;
-}
+const EVIDENCE =
+  "Some merge evidence could not be verified. Check the pull request.";
+const BLOCKERS: Readonly<Partial<Record<MergeReason, string>>> = {
+  approval: "Review approval is required.",
+  "behind-base": "Update the release branch.",
+  "changes-requested": "A reviewer requested changes.",
+  conflict: "Resolve the merge conflict.",
+  draft: "Mark the release pull request ready.",
+  evidence: EVIDENCE,
+  hold: "A hold label is blocking the release pull request.",
+  review: "Review the current head of the release pull request.",
+};
 
 function releaseBlockers(
   answer: Extract<TargetAnswer, { kind: "found" }>,
 ): string[] {
   const observation = answer.reads.find(isForgeRead)?.observation;
-  const blockers = [...checkBlockers(answer), ...reviewBlockers(answer)];
   const readiness = answer.pullReadiness;
-  if (observation?.isDraft)
-    blockers.push("Mark the release pull request ready.");
-  if (readiness?.mergeable === "CONFLICTING")
-    blockers.push("Resolve the merge conflict.");
-  else if (readiness?.mergeable !== "MERGEABLE")
-    blockers.push("Mergeability could not be checked.");
-  if (readiness?.mergeState === "BEHIND")
-    blockers.push("Update the release branch.");
-  if (blockers.length === 0 && readiness?.mergeState !== "CLEAN")
-    blockers.push(
-      `Check the pull request's merge status (${readiness?.mergeState ?? "unknown"}).`,
-    );
-  return blockers;
+  if (!observation || !readiness) return [EVIDENCE];
+  const { reasons } = judgePull(
+    observation,
+    readiness,
+    answer.coverage === "complete",
+  );
+  return [
+    ...checkBlockers(answer),
+    ...reasons.flatMap((reason) => {
+      if (reason === "threads")
+        return [
+          `Resolve ${observation.unresolvedThreadCount} open review thread(s).`,
+        ];
+      const message = BLOCKERS[reason];
+      return message ? [message] : [];
+    }),
+  ];
 }
 
 async function findReleasePull(
@@ -253,18 +261,19 @@ async function findReleasePull(
     "pullRequests",
   );
   if (!pulls.ok) return pulls;
-  const candidates = pulls.value.map(object);
-  const numberOf = (pull: ReturnType<typeof object>) =>
-    itemNumber(pull?.number);
-  if (candidates.some((pull) => !numberOf(pull)))
+  const candidates = pulls.value.map((node) => {
+    const pull = object(node);
+    const number = itemNumber(pull?.number);
+    const headId = stableId(object(pull?.headRepository)?.databaseId);
+    return number && headId ? { number, headId } : undefined;
+  });
+  if (!candidates.every((candidate) => candidate !== undefined))
     return unread("incomplete-read");
   const own = candidates.filter(
-    (pull) =>
-      stableId(object(pull?.headRepository)?.databaseId) ===
-      repository.repositoryId,
+    ({ headId }) => headId === repository.repositoryId,
   );
   if (own.length > 1) return unread("incomplete-read");
-  const number = numberOf(own[0]);
+  const number = own[0]?.number;
   if (number === undefined) return ok(null);
   const pulled = await readPull(number);
   const found =
@@ -292,22 +301,16 @@ function owedTags(
   prefix: string,
   tags: ReadonlySet<string>,
 ) {
-  const canonical = new Set(versions.map((version) => `${prefix}${version}`));
-  return versions.flatMap((version) => {
-    const tag = `${prefix}${version}`;
-    // A name that is another version's canonical tag must not also settle
-    // this version as a bare tag when the configured prefix ends in a digit.
-    return tags.has(tag) || (!canonical.has(version) && tags.has(version))
-      ? []
-      : [{ version, tag }];
-  });
+  return versions
+    .map((version) => ({ version, tag: `${prefix}${version}` }))
+    .filter(({ tag }) => !tags.has(tag));
 }
 
 function settings(
   text: string | null,
 ): ReadOutcome<ReturnType<typeof parseChangelogSection>> {
   try {
-    const parsed: unknown = text === null ? null : Bun.YAML.parse(text);
+    const parsed: unknown = text === null ? null : load(text);
     const root = object(parsed);
     return parsed == null || root
       ? ok(parseChangelogSection(root?.changelog))

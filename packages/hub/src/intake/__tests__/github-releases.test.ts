@@ -74,7 +74,10 @@ test("finds versions still needing a tag after reading more than a thousand tags
     ok: true,
     value: {
       baseSha: base.baseSha,
-      untagged: [{ version: "11.2.3", tag: "111.2.3" }],
+      untagged: [
+        { version: "1.2.4", tag: "11.2.4" },
+        { version: "11.2.3", tag: "111.2.3" },
+      ],
     },
   });
 });
@@ -156,8 +159,8 @@ test.each([
     expected: [
       "Required check gates is failed.",
       "Resolve 1 open review thread(s).",
-      "A reviewer requested changes.",
       "Resolve the merge conflict.",
+      "A reviewer requested changes.",
     ],
   },
   {
@@ -219,6 +222,8 @@ test.each([
                   mergeableState: conflict ? "dirty" : "blocked",
                   unresolvedThreadCount: conflict ? 1 : 0,
                   state: "open",
+                  isDraft: false,
+                  pullLabels: [],
                   approvalEvidence: {
                     baseRef: base.baseBranch,
                     coverage: "complete",
