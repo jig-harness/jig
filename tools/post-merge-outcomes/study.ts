@@ -34,9 +34,9 @@ import { SCENARIO_NAMES, SCENARIOS } from "./scenarios.ts";
 const USAGE = `usage: bun tools/post-merge-outcomes/study.ts (--repo <dir> | --scenario ${SCENARIO_NAMES.join("|")}) [options]
   --repo <dir>        read this local git repository's history
   --scenario <name>   a demonstration on synthetic history
-  --branch <name>     the default or declared integration branch (default main, else HEAD)
+  --branch <name>     the integration branch or commit (defaults to the local record)
   --until <instant>   the cut where evidence ends (default now)
-  --since <instant>   leave out changes merged before this instant
+  --since <instant>   score changes merged on or after this instant
   --attributes <file> post-merge-outcomes-evidence/v1 JSON (optional attributes)
   --grades <file>     post-merge-outcomes-grades/v1 JSON bound to the audit sheet
   --protocol <file>   replace the default protocol as a whole (every field)
@@ -176,7 +176,9 @@ function countMappings(history: History): Record<MergeMapping, number> {
     rebase: 0,
     direct: 0,
   };
-  for (const change of history.changes) counts[change.mapping]++;
+  for (const change of history.changes) {
+    if (!change.replayOnly) counts[change.mapping]++;
+  }
   return counts;
 }
 

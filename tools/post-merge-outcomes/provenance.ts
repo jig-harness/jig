@@ -330,6 +330,9 @@ export function traceHistory(
     const change = changes[order] as Change;
     const mechanical = mechanicalFlags[order] ?? false;
     if (change.edits === undefined) {
+      // The uncollected change may have shifted or renamed any tracked file.
+      // Keep matches already observed and rebuild ownership from known edits.
+      files.clear();
       traced.push({
         linesKnown: false,
         totalAdded: 0,

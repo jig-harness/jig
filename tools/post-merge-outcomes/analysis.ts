@@ -157,6 +157,7 @@ interface ClassifierRules {
 
 interface ReadingContext {
   prepared: readonly PreparedChange[];
+  cohort: readonly PreparedChange[];
   protocol: Protocol;
   windowDays: number;
   cut: number;
@@ -302,6 +303,7 @@ function prepare(
 ): {
   prepared: PreparedChange[];
   traced: TracedChange[];
+  cohort: PreparedChange[];
   unmatched: Unmatched;
 } {
   const isExcluded = pathMatcher(
@@ -343,8 +345,9 @@ function prepare(
       repairType,
     };
   });
-  const unmatched = resolveStatements(prepared);
-  return { prepared, traced, unmatched };
+  const cohort = prepared.filter((entry) => !entry.change.replayOnly);
+  const unmatched = resolveStatements(cohort);
+  return { prepared, traced, cohort, unmatched };
 }
 
 /**
@@ -539,7 +542,7 @@ function scoreLineTouches(
   const pairs: Pair[] = [];
   for (const touch of ctx.touchesByBase.get(a.order) ?? []) {
     const b = ctx.prepared[touch.laterOrder];
-    if (!b || !inWindow(a, b, ctx.windowDays)) continue;
+    if (!b || b.change.replayOnly || !inWindow(a, b, ctx.windowDays)) continue;
     touchedOrders.add(b.order);
     revision = true;
     revisionTouched += touch.matched;
@@ -737,10 +740,10 @@ function aggregateAttributes(
 }
 
 function computeReading(ctx: ReadingContext): Reading {
-  const scores = ctx.prepared.map((base) => scoreBaseChange(base, ctx));
+  const scores = ctx.cohort.map((base) => scoreBaseChange(base, ctx));
   const pairs = scores.flatMap((s) => s.pairs);
-  const { bands, overall } = aggregateBands(ctx.prepared, scores);
-  const attributes = aggregateAttributes(ctx.prepared, scores);
+  const { bands, overall } = aggregateBands(ctx.cohort, scores);
+  const attributes = aggregateAttributes(ctx.cohort, scores);
   return { windowDays: ctx.windowDays, bands, overall, attributes, pairs };
 }
 
@@ -812,13 +815,11 @@ function eligibleCandidates(
 }
 
 export function analyze(history: History, protocol: Protocol): Analysis {
-  const { prepared, traced, unmatched } = prepare(history, protocol);
+  const { prepared, traced, cohort, unmatched } = prepare(history, protocol);
   const touchesByBase = indexTouchesByBase(traced);
-  const missingLines = prepared.filter(
-    (entry) => !entry.linesKnown && !entry.mechanical,
-  );
-  const { revertsTo, repairsTo, plannedTo } = indexStatements(prepared);
-  const candidateEligible = eligibleCandidates(prepared);
+  const missingLines = prepared.filter((entry) => !entry.linesKnown);
+  const { revertsTo, repairsTo, plannedTo } = indexStatements(cohort);
+  const candidateEligible = eligibleCandidates(cohort);
   const candidateEligibleOrders = new Set(
     candidateEligible.map((entry) => entry.order),
   );
@@ -830,6 +831,7 @@ export function analyze(history: History, protocol: Protocol): Analysis {
     readings.push(
       computeReading({
         prepared,
+        cohort,
         protocol,
         windowDays: days,
         cut: history.cut,
@@ -843,5 +845,5 @@ export function analyze(history: History, protocol: Protocol): Analysis {
       }),
     );
   }
-  return { readings, unmatched, changes: prepared.length };
+  return { readings, unmatched, changes: cohort.length };
 }

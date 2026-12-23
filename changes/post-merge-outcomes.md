@@ -16,8 +16,9 @@
   [planned follow-up](../GLOSSARY.md#planned-follow-up).
 - An experimental, read-only study
   ([tools/post-merge-outcomes/](../tools/post-merge-outcomes/README.md))
-  reads local files and offline local git history only, maps squash, merge
-  commit, rebase and direct units, traces line provenance across hunks and
-  renames, prints candidate rates by size band with bounds, coverage and the
+  reads local files and the recorded integration branch offline, maps squash,
+  merge commit, rebase and direct units, replays the tree through the study cut
+  to trace line ownership for the selected date range, and prints candidate
+  rates by size band with bounds, coverage and the
   protocol digest, and prints a blind seeded audit sheet with sheet-bound
   grading. It ships with no release and no maturity requirement asks for it.

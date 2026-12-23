@@ -235,7 +235,9 @@ export function applyEvidence(
   history: History,
   file: EvidenceFile,
 ): EvidenceApplication {
-  const { byId, byCommit } = indexHistoryChanges(history.changes);
+  const { byId, byCommit } = indexHistoryChanges(
+    history.changes.filter((change) => !change.replayOnly),
+  );
   const unmatched: string[] = [];
   const ambiguous: { id: string; count: number }[] = [];
   for (const [id, evidence] of file.changes) {

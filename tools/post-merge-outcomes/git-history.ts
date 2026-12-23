@@ -73,6 +73,9 @@ export function offlineGitEnv(): Record<string, string> {
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_ATTR_NOSYSTEM: "1",
+    // An index entry can let diff-tree substitute worktree bytes for a blob.
+    GIT_INDEX_FILE: "",
+    GIT_ALLOW_PROTOCOL: "",
     GIT_NO_LAZY_FETCH: "1",
     GIT_NO_REPLACE_OBJECTS: "1",
     GIT_TERMINAL_PROMPT: "0",
@@ -273,13 +276,50 @@ async function resolveBranch(
       );
     return { name: branch, oid };
   }
-  for (const name of ["main", "master", "HEAD"]) {
-    const oid = await verifyCommitOid(root, name, deadlineMs, signal);
+  const lookup = { cwd: root, deadlineMs, signal };
+  const remoteHead = await runGit(
+    [
+      ...COMMON_GIT_FLAGS,
+      "symbolic-ref",
+      "--quiet",
+      "refs/remotes/origin/HEAD",
+    ],
+    { ...lookup, allowFailure: true },
+  );
+  const target = remoteHead.stdout.trim();
+  const remotePrefix = "refs/remotes/origin/";
+  if (remoteHead.status === 0 && target.startsWith(remotePrefix)) {
+    const oid = await verifyCommitOid(root, target, deadlineMs, signal);
+    if (oid !== null)
+      return { name: target.slice("refs/remotes/".length), oid };
+  }
+  for (const name of ["main", "master"]) {
+    const oid = await verifyCommitOid(
+      root,
+      `refs/heads/${name}`,
+      deadlineMs,
+      signal,
+    );
     if (oid !== null) return { name, oid };
+  }
+  const local = await runGit(
+    [
+      ...COMMON_GIT_FLAGS,
+      "for-each-ref",
+      "--count=2",
+      "--format=%(refname)",
+      "refs/heads",
+    ],
+    lookup,
+  );
+  const ref = local.stdout.trim();
+  if (ref !== "" && !ref.includes("\n")) {
+    const oid = await verifyCommitOid(root, ref, deadlineMs, signal);
+    if (oid !== null) return { name: ref.slice("refs/heads/".length), oid };
   }
   throw new ExitError(
     USAGE_EXIT,
-    `${root} is not a git repository with a commit`,
+    "cannot determine the integration branch from local refs; specify --branch",
   );
 }
 
@@ -538,69 +578,82 @@ function splitPatchByUnit(
   return patches;
 }
 
+const DIFF_TREE = [...COMMON_GIT_FLAGS, "diff-tree", "-r", "-M"] as const;
+const RAW_DIFF = ["--raw", "-z"] as const;
+const PATCH_DIFF = [
+  "--unified=0",
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "-p",
+] as const;
+
+async function readInitialRebaseEdits(
+  root: string,
+  unit: PendingUnit,
+  deadlineMs: number,
+  signal?: AbortSignal,
+): Promise<ChangeEdit[]> {
+  // The initial unit has no parent commit. Compare its final tree with the
+  // empty tree directly, outside the stream of commit/parent pairs.
+  const emptyTree = await emptyTreeSha(root, deadlineMs, signal);
+  const trees = [emptyTree, `${unit.mergeCommit}^{tree}`];
+  const options = { cwd: root, deadlineMs, signal };
+  const [raw, patch] = await Promise.all([
+    runGit([...DIFF_TREE, ...RAW_DIFF, ...trees], options),
+    runGit([...DIFF_TREE, ...PATCH_DIFF, ...trees], options),
+  ]);
+  const [entries = []] = parseRawDiffTree(
+    `${unit.mergeCommit}\0${raw.stdout}`,
+    [unit.mergeCommit],
+  );
+  return mergeRawAndPatch(entries, parsePatch(patch.stdout));
+}
+
 async function readUnitEdits(
   root: string,
   units: readonly PendingUnit[],
   deadlineMs: number,
   signal?: AbortSignal,
 ): Promise<ChangeEdit[][]> {
-  if (units.length === 0) return [];
-  const needsEmptyTree = units.some(
-    (u) => u.parentCommit === null && u.commits.length > 1,
+  const first = units[0];
+  const initialRebase =
+    first?.parentCommit === null && first.commits.length > 1 ? first : null;
+  const batched = initialRebase === null ? units : units.slice(1);
+  const edits =
+    initialRebase === null
+      ? []
+      : [await readInitialRebaseEdits(root, initialRebase, deadlineMs, signal)];
+  if (batched.length === 0) return edits;
+
+  const stdinLines = batched.map((unit) =>
+    unit.parentCommit === null
+      ? unit.mergeCommit
+      : `${unit.mergeCommit} ${unit.parentCommit}`,
   );
-  const emptyTree = needsEmptyTree
-    ? await emptyTreeSha(root, deadlineMs, signal)
-    : null;
-  const stdinLines = units.map((u) => {
-    if (u.parentCommit !== null) return `${u.mergeCommit} ${u.parentCommit}`;
-    if (u.commits.length === 1) return u.mergeCommit;
-    return `${u.mergeCommit} ${emptyTree as string}`;
-  });
   const input = `${stdinLines.join("\n")}\n`;
-  const expectedShas = units.map((u) => u.mergeCommit);
+  const expectedShas = batched.map((unit) => unit.mergeCommit);
   const nonce = randomBytes(16).toString("hex");
+  const streamArgs = [...DIFF_TREE, "--stdin", "--always", "--root"];
+  const options = { cwd: root, input, deadlineMs, signal };
   const [rawRes, patchRes] = await Promise.all([
+    runGit([...streamArgs, ...RAW_DIFF], options),
     runGit(
-      [
-        ...COMMON_GIT_FLAGS,
-        "diff-tree",
-        "--stdin",
-        "--always",
-        "-r",
-        "--root",
-        "-M",
-        "--raw",
-        "-z",
-      ],
-      { cwd: root, input, deadlineMs, signal },
-    ),
-    runGit(
-      [
-        ...COMMON_GIT_FLAGS,
-        "diff-tree",
-        "--stdin",
-        "--always",
-        "-r",
-        "--root",
-        "-M",
-        "--unified=0",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-        `--format=%x00${nonce}:%H%x00`,
-        "-p",
-      ],
-      { cwd: root, input, deadlineMs, signal },
+      [...streamArgs, ...PATCH_DIFF, `--format=%x00${nonce}:%H%x00`],
+      options,
     ),
   ]);
   const rawByUnit = parseRawDiffTree(rawRes.stdout, expectedShas);
   const patchesByUnit = splitPatchByUnit(patchRes.stdout, nonce, expectedShas);
-  return units.map((_, index) =>
-    mergeRawAndPatch(
-      rawByUnit[index] ?? [],
-      parsePatch(patchesByUnit[index] ?? ""),
-    ),
-  );
+  for (let index = 0; index < batched.length; index++) {
+    edits.push(
+      mergeRawAndPatch(
+        rawByUnit[index] ?? [],
+        parsePatch(patchesByUnit[index] ?? ""),
+      ),
+    );
+  }
+  return edits;
 }
 
 async function readSnapshotExclusions(
@@ -706,22 +759,24 @@ export async function readGitHistory(options: GitOptions): Promise<History> {
       "incomplete first-parent history: earliest commit still has a parent",
     );
   const allUnits = unitizeMetadata(commits);
-  const keptUnits = allUnits.filter(
-    (unit) =>
-      unit.mergedAt <= options.until &&
-      (options.since === undefined || unit.mergedAt >= options.since),
-  );
-  await resolveMergeSideTypes(root, keptUnits, deadlineMs, options.signal);
-  const editsByUnit = await readUnitEdits(
+  const last = allUnits.findLastIndex((unit) => unit.mergedAt <= options.until);
+  const replay = allUnits.slice(0, last + 1);
+  const inCohort = (unit: PendingUnit) =>
+    unit.mergedAt <= options.until &&
+    (options.since === undefined || unit.mergedAt >= options.since);
+  await resolveMergeSideTypes(
     root,
-    keptUnits,
+    replay.filter(inCohort),
     deadlineMs,
     options.signal,
   );
-  const snapshotOid =
-    keptUnits.length > 0
-      ? (keptUnits[keptUnits.length - 1] as PendingUnit).mergeCommit
-      : branch.oid;
+  const editsByUnit = await readUnitEdits(
+    root,
+    replay,
+    deadlineMs,
+    options.signal,
+  );
+  const snapshotOid = replay.at(-1)?.mergeCommit ?? branch.oid;
   const declaredLeftOutExactPaths = await readSnapshotExclusions(
     root,
     snapshotOid,
@@ -729,9 +784,11 @@ export async function readGitHistory(options: GitOptions): Promise<History> {
     deadlineMs,
     options.signal,
   );
-  const changes = keptUnits.map((unit, index) =>
-    toChange(unit, editsByUnit[index] ?? []),
-  );
+  const changes = replay.map((unit, index) => {
+    const change = toChange(unit, editsByUnit[index] ?? []);
+    if (!inCohort(unit)) change.replayOnly = true;
+    return change;
+  });
   return {
     repository: options.repository ?? label,
     branch: branch.name,

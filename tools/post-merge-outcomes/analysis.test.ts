@@ -249,6 +249,53 @@ describe("windows, bounds and coverage", () => {
     expect(pr2Controls).toEqual([]);
   });
 
+  it("drops pre-gap ownership and traces lines added after the gap", () => {
+    const line = new Line();
+    const before = ["before1", "before2", "before3"];
+    const after = ["after1", "after2", "after3"];
+    added(line, "pr#1", 60, before);
+    const gap = added(line, "pr#2", 59, []);
+    delete gap.edits;
+    const shifted = ["shift1", "shift2", "shift3"];
+    added(line, "pr#3", 58, [], {
+      commitType: "fix",
+      edits: [
+        {
+          ...edit("src/a.ts", shifted, []),
+          hunks: [
+            {
+              oldStart: 1,
+              oldCount: 3,
+              newStart: 0,
+              newCount: 0,
+              removed: shifted.map(lineKey),
+              added: [],
+            },
+          ],
+        },
+      ],
+    });
+    added(line, "pr#4", 57, after, { path: "src/b.ts" });
+    added(line, "pr#5", 56, [], {
+      commitType: "fix",
+      path: "src/b.ts",
+      removed: after,
+    });
+
+    const primary = analyze(line.history(), DEFAULT_PROTOCOL).readings[0];
+    expect(primary?.overall.rates["candidate-type"]).toMatchObject({
+      over: 1,
+      unknown: 2,
+      low: 0.2,
+    });
+    expect(primary?.overall.rates["any-revision"].over).toBe(1);
+    expect(
+      primary?.pairs
+        .filter((pair) => pair.group === "flagged")
+        .map(({ baseId, laterId }) => [baseId, laterId]),
+    ).toEqual([["pr#4", "pr#5"]]);
+  });
+
   it("aggregates overall revision shares and excludes zero-addition bases from median and controls", () => {
     const line = new Line();
     added(line, "pr#1", 60, ["a1", "a2", "a3", "a4"]);

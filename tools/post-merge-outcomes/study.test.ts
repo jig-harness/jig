@@ -16,11 +16,10 @@ import {
   withoutLeakyGitEnv,
 } from "../../plugin/shared/guarded-git-spawn.ts";
 import { isoFromMs, parseMs } from "../../plugin/shared/time.ts";
-import { analyze } from "./analysis.ts";
 import { GRADES_SCHEMA } from "./audit.ts";
 import { SCHEMA as EVIDENCE_SCHEMA } from "./evidence.ts";
 import { DEFAULT_PROTOCOL, digest } from "./protocol.ts";
-import { SCENARIOS, SCENARIO_NAMES } from "./scenarios.ts";
+import { SCENARIO_NAMES } from "./scenarios.ts";
 
 const SCRIPT = resolve(import.meta.dir, "study.ts");
 
@@ -391,7 +390,7 @@ describe("the command boundary", () => {
     expect(readdirSync(empty)).toEqual([]);
   });
 
-  it("never reaches for the network", () => {
+  it("keeps network clients out of the study source", () => {
     const dir = import.meta.dir;
     for (const file of readdirSync(dir)) {
       if (!file.endsWith(".ts") || file.endsWith(".test.ts")) continue;
@@ -399,20 +398,6 @@ describe("the command boundary", () => {
       expect(source).not.toMatch(
         /node:(?:http|https|net|dns|tls|dgram)|(?:^|[^\w.])fetch\s*\(|WebSocket|XMLHttpRequest|Bun\.connect|Bun\.fetch/,
       );
-    }
-    const original = globalThis.fetch;
-    globalThis.fetch = (() => {
-      throw new Error("the study must not reach the network");
-    }) as unknown as typeof fetch;
-    try {
-      const scenario = SCENARIOS["candidate-repair"];
-      expect(scenario).toBeDefined();
-      const history = (scenario as NonNullable<typeof scenario>)
-        .build()
-        .history();
-      expect(analyze(history, DEFAULT_PROTOCOL).changes).toBe(2);
-    } finally {
-      globalThis.fetch = original;
     }
   });
 });

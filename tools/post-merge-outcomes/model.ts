@@ -106,6 +106,8 @@ export interface Change {
    * lines were not collected: what touches them is unknown, never zero.
    */
   edits?: ChangeEdit[];
+  /** A tree transition outside the study dates, used only for line provenance. */
+  replayOnly?: boolean;
   /** A change this one says it reverts (id or commit prefix). */
   reverts?: string;
   /** A change this one says is the origin of the defect it repairs. */

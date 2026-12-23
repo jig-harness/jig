@@ -8,8 +8,9 @@ change is reverted or repaired afterwards, in a declared follow-up window, and
 compares candidate rates within one repository and one size band.
 
 It is **experimental and read-only**. It reads local files and the local git
-history only (offline, `GIT_NO_LAZY_FETCH=1`, `--no-textconv`, `--no-ext-diff`,
-requiring Git 2.45 or newer and a non-shallow checkout): it writes nothing,
+history only (Git transports and lazy fetching disabled, `--no-textconv`, `--no-ext-diff`,
+requiring Git 2.45 or newer and a non-shallow checkout). A missing object
+needed by the study is an error. The study writes nothing,
 calls nothing, starts nothing and changes no policy. It ships with no release
 and is no maturity requirement. The practice it serves is
 [M11's section on what happens after the merge](../../modules/M11-process-observability/README.md#what-happens-after-the-merge).
@@ -45,9 +46,9 @@ Scenarios: `stated-revert`, `stated-repair`, `candidate-repair`,
 | --- | --- | --- |
 | `--repo <dir>` | | Read this local git repository's history (any directory inside the checkout or bare repo) |
 | `--scenario <name>` | | A demonstration on synthetic history |
-| `--branch <name>` | `main`, else `master`, else `HEAD` | Verified integration branch or commit |
+| `--branch <name>` | local `origin/HEAD`, else local `main` or `master`, else the sole local branch | Verified integration branch or commit |
 | `--until <instant>` | now | The cut where evidence ends |
-| `--since <instant>` | | Leave out units whose merge completed before this instant |
+| `--since <instant>` | | Score units whose merge completed on or after this instant |
 | `--attributes <file>` | | `post-merge-outcomes-evidence/v1` JSON (optional attributes) |
 | `--grades <file>` | | `post-merge-outcomes-grades/v1` JSON bound to the audit sheet's `sheetId` and `pairId`s |
 | `--protocol <file>` | `DEFAULT_PROTOCOL` | Replace the default protocol as a whole |
@@ -80,10 +81,10 @@ Editing any value changes the printed digest.
 
 ## What it reads
 
-**Local git history.** One verified branch or commit is read along its complete
-first-parent history (shallow repositories are rejected). Contiguous commits
-are grouped into units before applying `--since` and `--until`, so rebase units
-are never split across date boundaries:
+**Local git history.** The study resolves its branch from local refs. When
+several local branches exist and the integration branch cannot be inferred,
+pass `--branch`. The study groups contiguous first-parent commits before
+applying `--since` and `--until` and keeps each rebase unit whole:
 
 - **squash merge**: one commit carrying a trailing `(#N)`;
 - **merge commit**: a commit with two or more parents, named by
@@ -96,14 +97,18 @@ are never split across date boundaries:
 - **direct commit**: a single-parent (or root) commit with no pull request
   number, keyed by its commit prefix and reported apart in `mappings.direct`.
 
-Rates cover all first-parent branch units (merged pull requests plus any direct
-commits on the branch). Commit metadata is read separately from patch bytes
+Rates cover first-parent units whose merge completed within the study dates.
+The study replays every tree transition through the last unit at or before
+`--until`, including transitions dated outside the cohort, to preserve line
+positions and renames. Commit metadata is read separately from patch bytes
 with NUL framing; lossless path identities and renames come from `--raw -z`.
 A pure rename moves tracked line provenance to the new path without recording a
 revision; an edited rename matches deleted lines against the old path before
 moving surviving lines to the new path. Causal successors along first-parent
 history stay in-window even under committer clock skew (`elapsedDays` clamped
-at 0). A stated revert is read from `This reverts commit <sha>` or
+at 0). An uncollected edit invalidates earlier line ownership for subsequent
+edits. Matches observed before the gap stay valid, and known additions rebuild
+ownership from that point. A stated revert is read from `This reverts commit <sha>` or
 `Reverts: #N` in the commit message; a stated repair trailer is read from
 `Repairs: <change>` or `Repair-For: <change>`.
 

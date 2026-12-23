@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -23,6 +24,7 @@ import {
   usableGitVersion,
 } from "./git-history.ts";
 import { DEFAULT_PROTOCOL } from "./protocol.ts";
+import type { StudyResult } from "./report.ts";
 
 let root: string;
 const baseMs = parseMs("2026-01-01T00:00:00Z");
@@ -131,6 +133,37 @@ afterAll(() => {
 
 const CUT = parseMs("2026-03-01T00:00:00Z");
 
+function runStudy(
+  repo: string,
+  args: string[] = [],
+  env = withoutLeakyGitEnv(),
+) {
+  const result = spawnSync(
+    process.execPath,
+    [
+      join(import.meta.dir, "study.ts"),
+      "--repo",
+      repo,
+      "--until",
+      isoFromMs(CUT),
+      "--json",
+      ...args,
+    ],
+    { env, timeout: 15_000 },
+  );
+  return {
+    exitCode: result.status,
+    stdout: result.stdout,
+    stderr: result.stderr,
+  };
+}
+
+function study(repo: string, ...args: string[]): StudyResult {
+  const result = runStudy(repo, args);
+  expectSpawnExit(result, 0, "study of local Git history");
+  return JSON.parse(result.stdout) as StudyResult;
+}
+
 describe("reading local git history", () => {
   it("maps squash, merge commit, rebase and direct commits from branch history", async () => {
     const history = await readGitHistory({ repo: root, until: CUT });
@@ -223,6 +256,150 @@ describe("hardened git-history boundaries and footman fixtures", () => {
 
   afterAll(() => {
     rmSync(scratch, { recursive: true, force: true });
+  });
+
+  it("reports the net tree when the branch begins with a rebased pull request", () => {
+    const repo = join(scratch, "root-rebase");
+    initRepo(repo);
+    writeIn(repo, "transient.txt", "discarded\n");
+    commitIn(repo, "feat: start (#1)", "2026-01-01T00:00:00Z");
+    rmSync(join(repo, "transient.txt"));
+    writeIn(repo, "base.txt", makeLines("base", 10));
+    commitIn(repo, "feat: complete (#1)", "2026-01-02T00:00:00Z");
+    writeIn(
+      repo,
+      "base.txt",
+      makeLines("base", 10).split("\n").slice(5).join("\n"),
+    );
+    commitIn(repo, "fix: trim base (#2)", "2026-01-03T00:00:00Z");
+
+    const result = study(repo);
+    expect(result.mappings).toEqual({
+      squash: 1,
+      merge: 0,
+      rebase: 1,
+      direct: 0,
+    });
+    const small = result.readings[0]?.bands.find(
+      (band) => band.band === "small",
+    );
+    expect(small?.rates["candidate-type"].over).toBe(1);
+    expect(small?.den).toBe(2);
+  });
+
+  it("defaults to the local record of origin's trunk from a topic checkout", () => {
+    const repo = join(scratch, "default-trunk");
+    initRepo(repo);
+    writeIn(repo, "trunk.txt", "on trunk\n");
+    const trunk = commitIn(repo, "feat: trunk (#1)", "2026-01-01T00:00:00Z");
+    git(["branch", "-m", "trunk"], undefined, repo);
+    git(["update-ref", "refs/remotes/origin/trunk", trunk], undefined, repo);
+    git(
+      ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"],
+      undefined,
+      repo,
+    );
+    git(["checkout", "-q", "-b", "topic"], undefined, repo);
+    writeIn(repo, "topic.txt", "only on topic\n");
+    commitIn(repo, "feat: topic (#2)", "2026-01-02T00:00:00Z");
+
+    const result = study(repo);
+    expect(result.changes).toBe(1);
+    expect(result.branch).toBe("origin/trunk");
+    expect(study(repo, "--branch", "topic").changes).toBe(2);
+
+    git(
+      ["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"],
+      undefined,
+      repo,
+    );
+    const ambiguous = runStudy(repo);
+    expectSpawnExit(ambiguous, 2, "study without a known integration branch");
+    expect(ambiguous.stderr).toContain("--branch");
+    expect(ambiguous.stdout).toBe("");
+  });
+
+  it("replays a backdated rename while excluding it from the scored cohort", () => {
+    const repo = join(scratch, "backdated-rename");
+    initRepo(repo);
+    writeIn(repo, "base.txt", makeLines("base", 10));
+    commitIn(repo, "feat: base (#1)", "2026-01-03T00:00:00Z");
+    git(["mv", "base.txt", "moved.txt"], undefined, repo);
+    commitIn(repo, "chore: rename base (#2)", "2026-01-01T00:00:00Z");
+    writeIn(
+      repo,
+      "moved.txt",
+      makeLines("base", 10).split("\n").slice(5).join("\n"),
+    );
+    commitIn(repo, "fix: trim moved lines (#3)", "2026-01-04T00:00:00Z");
+
+    expect(study(repo).readings[0]?.overall.rates["candidate-type"].over).toBe(
+      1,
+    );
+    const result = study(repo, "--since", "2026-01-02T00:00:00Z");
+    expect(result.readings[0]?.overall.rates["candidate-type"]).toMatchObject({
+      over: 1,
+      den: 2,
+    });
+    expect(result.changes).toBe(2);
+    expect(result.mappings.squash).toBe(2);
+  });
+
+  it("does not mistake removed pre-cohort lines for a cohort insertion", () => {
+    const repo = join(scratch, "pre-cohort-lines");
+    initRepo(repo);
+    const earlier = makeLines("earlier", 5);
+    const later = makeLines("later", 5);
+    writeIn(repo, "base.txt", "anchor\n");
+    commitIn(repo, "feat: earlier file (#1)", "2026-01-01T00:00:00Z");
+    writeIn(repo, "base.txt", `${later}anchor\n`);
+    commitIn(repo, "feat: cohort lines (#2)", "2026-01-03T00:00:00Z");
+    writeIn(repo, "base.txt", `${earlier}${later}anchor\n`);
+    commitIn(repo, "feat: backdated insertion (#3)", "2026-01-01T00:00:00Z");
+    writeIn(repo, "base.txt", `${later}anchor\n`);
+    commitIn(repo, "fix: remove earlier lines (#4)", "2026-01-04T00:00:00Z");
+
+    const result = study(repo, "--since", "2026-01-02T00:00:00Z");
+    expect(result.readings[0]?.overall.rates["candidate-type"]).toMatchObject({
+      over: 0,
+      den: 2,
+    });
+    expect(result.readings[0]?.overall.rates["any-revision"].over).toBe(0);
+  });
+
+  it("fails closed at the command boundary for a missing promisor blob", () => {
+    const repo = join(scratch, "missing-promisor-blob");
+    initRepo(repo);
+    writeIn(repo, "missing.txt", "locally unavailable\n");
+    commitIn(repo, "feat: missing blob (#1)", "2026-01-01T00:00:00Z");
+    const blob = git(["rev-parse", "HEAD:missing.txt"], undefined, repo);
+    git(
+      ["config", "remote.origin.url", join(repo, "unavailable-origin")],
+      undefined,
+      repo,
+    );
+    git(["config", "remote.origin.promisor", "true"], undefined, repo);
+    const trace = join(repo, ".git", "study-trace");
+    const env = {
+      ...withoutLeakyGitEnv(),
+      GIT_ALLOW_PROTOCOL: "",
+      GIT_TRACE: trace,
+    };
+
+    const complete = runStudy(repo, [], env);
+    expectSpawnExit(
+      complete,
+      0,
+      "complete repository with transports disabled",
+    );
+    expect(JSON.parse(complete.stdout)).toMatchObject({ changes: 1 });
+
+    rmSync(join(repo, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+    const incomplete = runStudy(repo, [], env);
+    expectSpawnExit(incomplete, 2, "repository missing a promisor blob");
+    expect(incomplete.stderr).toContain(blob);
+    expect(readFileSync(trace, "utf8")).not.toMatch(/run_command:.*\bfetch\b/);
+    expect(incomplete.stdout).toBe("");
   });
 
   it("follows lines across pure and edited renames without counting the pure rename as a revision", async () => {
