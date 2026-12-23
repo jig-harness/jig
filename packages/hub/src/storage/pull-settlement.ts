@@ -18,6 +18,12 @@ export function settlementOf(
   { partition, item }: SourceItemRef,
 ): Settlement | undefined {
   const body = latestEvent(db, partition, FAMILY, item)?.body;
+  return settlementIn(body);
+}
+
+export function settlementIn(
+  body: Readonly<Record<string, unknown>> | undefined,
+): Settlement | undefined {
   switch (body?.outcome) {
     case "merged":
       return { outcome: "merged", mergeSha: String(body.mergeSha) };
@@ -28,6 +34,11 @@ export function settlementOf(
       return undefined;
   }
 }
+
+/** The proof read by the dashboard for the same settlement as settlementOf. */
+export const storedSettlementBody = sql`(SELECT body FROM event_record
+  WHERE p=i.p AND entity=i.item AND family=${FAMILY}
+  ORDER BY revision DESC LIMIT 1)`;
 
 /** A merged pull request whose merge commit no read has named yet. */
 export const unsettledMerge = (partition: string) =>

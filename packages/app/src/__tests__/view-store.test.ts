@@ -129,6 +129,24 @@ function keptOf(
 const store = (records: KeptRecords, now = NOW) =>
   new ViewStore(records, { writeMs: 60_000, now: () => now });
 
+test("the saved active roster replaces backlog rows and restores its own cursor", async () => {
+  const db = memoryRecords();
+  const first = store(db.records);
+  const backlog = rowsOf(4500);
+  first.keep(keptOf(viewOf(backlog)));
+  await first.flush();
+  expect(db.rows.size).toBe(4500);
+  first.keep(keptOf({ ...viewOf(rowsOf(2), "active-work"), activeWork: true }));
+  await first.flush();
+  const reopened = await store(db.records).load();
+  expect(reopened?.view).toMatchObject({
+    activeWork: true,
+    cursor: "active-work",
+  });
+  expect(reopened?.view.rows.size).toBe(2);
+  expect(db.rows.size).toBe(2);
+});
+
 test("a kept list comes back newest first with its cursor", async () => {
   const db = memoryRecords();
   const rows = rowsOf(3);

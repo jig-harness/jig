@@ -1,6 +1,6 @@
 import type { ViewerSnapshotRequest } from "@jig/protocol/contract";
 import { refuse, succeed } from "../../core/viewer/ports.ts";
-import type { ViewerAccess } from "../../core/viewer/ports.ts";
+import type { ViewerAccess, ViewerResult } from "../../core/viewer/ports.ts";
 import type {
   LinkedItems,
   RecoveredHubStorage,
@@ -12,6 +12,9 @@ import type {
 import type { SnapshotContent } from "../../storage/feed.ts";
 import { scanWork } from "../../storage/viewer-read.ts";
 import { createInboxItems, inboxStampOf } from "./inbox-items.ts";
+import { dashboardRows } from "./dashboard-roster.ts";
+import type { DashboardReader } from "./dashboard-state.ts";
+import type { FeedQuery } from "./feed-read-slices.ts";
 import { inConflict, isOpenPull } from "./merge-facts.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
@@ -103,14 +106,8 @@ export async function persistWorkSnapshot(
   content: SnapshotContent,
   nowMs: number,
 ) {
-  const { position, repositoryIds } = content;
   const kept = await storage.keepSnapshot(key, nowMs, () => {
-    if (
-      storage.feedPurgeChanged(position, repositoryIds) ||
-      storage.workLeftSince(position.serial, repositoryIds)
-    )
-      return undefined;
-    return content;
+    return workSnapshotChanged(storage, content) ? undefined : content;
   });
   if (!kept.ok)
     return kept.code === "busy"
@@ -121,32 +118,94 @@ export async function persistWorkSnapshot(
     : succeed(kept.value);
 }
 
+export function workSnapshotChanged(
+  storage: Pick<Storage, "feedPurgeChanged" | "workLeftSince">,
+  {
+    position,
+    repositoryIds,
+  }: Pick<SnapshotContent, "position" | "repositoryIds">,
+) {
+  return (
+    storage.feedPurgeChanged(position, repositoryIds) ||
+    storage.workLeftSince(position.serial, repositoryIds)
+  );
+}
+
+/** A single compact reply can confirm the whole view at its read position. */
+export function confirmActiveSnapshot<T extends object>(
+  snapshot: ViewerResult<T>,
+  active: boolean | undefined,
+  current: () => boolean,
+) {
+  return active && current() && snapshot.ok
+    ? succeed({ ...snapshot.value, currentActiveWork: true as const })
+    : snapshot;
+}
+
+type SnapshotRead = SnapshotContent & {
+  readonly activeUntil: number | undefined;
+};
+
 export function readWorkSnapshot(
   storage: Pick<RecoveredHubStorage, "readViewer">,
   repositories: readonly BoundRepository[],
-  view: Views,
+  view: FeedQuery,
   access: ViewerAccess,
   within: readonly string[],
   repositoryIds: readonly string[],
   maxRows: number,
   moment: () => number,
   signal: AbortSignal,
+  dashboard?: DashboardReader,
 ) {
   let nowMs = 0;
   return storage.readViewer(
     () => (nowMs = moment()),
-    async (read, turn): Promise<SnapshotContent | undefined> => {
+    async (read, turn): Promise<SnapshotRead | undefined> => {
       const position = read.feedPosition(nowMs, repositoryIds);
+      const active = await dashboard?.(
+        read,
+        turn,
+        access,
+        within,
+        repositoryIds,
+        view,
+        position,
+      );
       const inbox = view.views.includes("inbox")
-        ? await createInboxItems({ storage: read, repositories }).itemsInSlices(
-            turn,
-            access,
-            within,
-            nowMs,
-          )
+        ? (active?.inbox ??
+          (await createInboxItems({
+            storage: read,
+            repositories,
+          }).itemsInSlices(turn, access, within, nowMs)))
         : undefined;
       const rows: SnapshotRow[] = [];
-      if (view.views.includes("work") || view.views.includes("merge")) {
+      if (active) {
+        if (active.members.size > maxRows) return undefined;
+        const project = dashboardRows(
+          read,
+          turn,
+          repositories,
+          access,
+          within,
+          active.inbox.candidates,
+          nowMs,
+        );
+        for (const row of await project(active.members)) {
+          rows.push({
+            sort: String(Number.MAX_SAFE_INTEGER - row.updatedAtMs).padStart(
+              16,
+              "0",
+            ),
+            workId: row.workId,
+            body: JSON.stringify(row),
+          });
+        }
+        rows.sort(
+          (a, b) =>
+            a.sort.localeCompare(b.sort) || (a.workId < b.workId ? -1 : 1),
+        );
+      } else if (view.views.includes("work") || view.views.includes("merge")) {
         await turn(true);
         const { rowOf } = workRows({ storage: read, repositories });
         const mergeOnly = !view.views.includes("work");
@@ -190,6 +249,7 @@ export function readWorkSnapshot(
         position,
         repositoryIds,
         rows,
+        activeUntil: active?.deadline,
         ...(inbox
           ? {
               inbox: inbox.items,

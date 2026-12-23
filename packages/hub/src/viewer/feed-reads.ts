@@ -39,6 +39,7 @@ export interface FeedReadOptions {
   readonly sourceHealth?:
     | Parameters<typeof createRecoveredFeed>[0]["sourceHealth"]
     | undefined;
+  readonly pickupLabels?: readonly string[];
   readonly repoIcons?: Pick<RepoIconStore, "iconsFor" | "onChange"> | undefined;
 }
 
@@ -60,6 +61,7 @@ export function feedReads({
   budgetHealth,
   sourceHealth,
   repoIcons,
+  pickupLabels,
 }: FeedReadOptions): FeedReads {
   const feed = createRecoveredFeed({
     storage: hub,
@@ -67,6 +69,7 @@ export function feedReads({
     cursorKey: viewers.feedKey,
     recoveryEpoch: hub.fence.recoveryEpoch,
     now,
+    ...(pickupLabels ? { pickupLabels } : {}),
     ...(budgetHealth ? { budgetHealth } : {}),
     ...(sourceHealth ? { sourceHealth } : {}),
     ...(repoIcons ? { repoIcons: (shown) => repoIcons.iconsFor(shown) } : {}),
@@ -142,7 +145,7 @@ export function feedReads({
     payload: ViewerChangesRequest["payload"],
     access: ViewerAccess,
     allowIcons: boolean,
-    { signal, workRounds }: HubRequest,
+    { signal, workRounds, activeWork }: HubRequest,
   ) {
     const { waitMs = 0 } = payload;
     if (waitMs === 0) return;
@@ -161,7 +164,7 @@ export function feedReads({
       let since: Exclude<ReturnType<typeof feed.quietSince>, "can-wait">;
       while (!over.aborted && viewers.verifyAccess(access).ok) {
         woken = Promise.withResolvers<void>();
-        const reading = { ...access, workRounds };
+        const reading = { ...access, workRounds, activeWork };
         const prepared = await feed.prepareChanges(payload, reading, over, {
           quiet: true,
           ...(since ? { since } : {}),
@@ -231,16 +234,32 @@ export function feedReads({
                     reader = await current(access, request.signal);
                     return reader;
                   },
+                  request.activeWork,
                 )
               : measureLoopWork(() =>
-                  feed.snapshot(payload, reader, undefined, allowIcons),
+                  feed.snapshot(
+                    payload,
+                    reader,
+                    undefined,
+                    allowIcons,
+                    request.activeWork,
+                  ),
                 );
           if (!found) throw new RequestRefusal("cursor-invalid");
-          const page = viewerValue(found);
+          const { currentActiveWork, ...page } = viewerValue(found);
           const rows = measureLoopWork(() =>
             rounds(request, reader, page.rows),
           );
-          return answer("viewer.snapshot", message, { ...page, rows }, reader);
+          return {
+            ...answer("viewer.snapshot", message, { ...page, rows }, reader),
+            ...(request.activeWork && payload.views.includes("work")
+              ? {
+                  activeWork: currentActiveWork
+                    ? ("current" as const)
+                    : ("1" as const),
+                }
+              : {}),
+          };
         } finally {
           leave();
         }
@@ -258,6 +277,7 @@ export function feedReads({
           const reading = {
             ...reader,
             workRounds: request.workRounds,
+            activeWork: request.activeWork,
             inboxReplaced: request.inboxReplaced,
           };
           const prepared = await feed.prepareChanges(

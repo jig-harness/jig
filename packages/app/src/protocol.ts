@@ -1,4 +1,5 @@
 import {
+  ACTIVE_WORK_HEADER,
   type ErrorEnvelope,
   VIEWER_ICONS_ACCEPT,
   WORK_TIMING_ACCEPT,
@@ -101,6 +102,30 @@ export type ViewerCalls = BrowserCalls & {
   };
 };
 
+export type ViewerDataRoute =
+  | "work.list"
+  | "work.show"
+  | "merge.show"
+  | "work.publication.show"
+  | "host.capacity"
+  | "receipt.get"
+  | "thread.get";
+export type ViewerStatusRoute = "rollout.status" | "priorities.status";
+export type ViewerSessionRoute =
+  | ViewerDataRoute
+  | "viewer.snapshot"
+  | "request.show"
+  | ViewerStatusRoute
+  | `health.${"totals" | "deliveries" | "stall" | "use"}`
+  | "work.rounds"
+  | "viewer.token.list"
+  | "push.config"
+  | Mutation;
+export type ViewerAnswer<N extends ViewerSessionRoute> = Exclude<
+  ViewerCalls[N]["reply"],
+  { kind: "error" }
+>["payload"];
+
 type Route =
   | "viewer.hello"
   | "viewer.snapshot"
@@ -146,7 +171,7 @@ const limits: Record<
   Route,
   readonly [timeoutMs: number, responseBytes: number]
 > = {
-  "viewer.hello": [5_000, 16_384],
+  "viewer.hello": [5_000, 128 * 1024],
   "viewer.snapshot": [5_000, 4_194_304],
   "viewer.changes": [40_000, 4_194_304],
   "work.list": [5_000, 1_048_576],
@@ -319,6 +344,7 @@ export interface ViewerReadOptions {
 }
 
 export class ViewerProtocol {
+  #activeWork = false;
   readonly #transport: ViewerTransport;
   readonly #binding: AudienceBinding<ViewerCalls>;
 
@@ -328,6 +354,45 @@ export class ViewerProtocol {
   ) {
     this.#binding = withExtensions(binding);
     this.#transport = transport;
+  }
+
+  get activeWork(): boolean {
+    return this.#activeWork;
+  }
+
+  async snapshot(
+    payload: ViewerCalls["viewer.snapshot"]["request"]["payload"],
+    capabilities: readonly string[],
+    signal: AbortSignal,
+  ) {
+    let current = false;
+    const reply = await this.read(
+      "viewer.snapshot",
+      payload,
+      capabilities,
+      signal,
+      undefined,
+      (headers) => {
+        if (!payload.views.includes("work")) return;
+        const offered = headers.get(ACTIVE_WORK_HEADER);
+        this.#activeWork = offered === "1" || offered === "current";
+        current = offered === "current";
+      },
+    );
+    return { reply, current };
+  }
+
+  #requestProfile(kind: Route): Record<string, string> {
+    return kind === "viewer.hello" ||
+      (this.#activeWork &&
+        (kind === "viewer.snapshot" || kind === "viewer.changes"))
+      ? { [ACTIVE_WORK_HEADER]: "1" }
+      : {};
+  }
+
+  #receiveProfile(kind: Route, headers: Headers): void {
+    if (kind === "viewer.hello")
+      this.#activeWork = headers.get(ACTIVE_WORK_HEADER) === "1";
   }
 
   async read<N extends Route>(
@@ -343,6 +408,7 @@ export class ViewerProtocol {
     const id = `r-${randomHex(16)}`;
     const headers = new Headers({
       accept: acceptOf(kind),
+      ...this.#requestProfile(kind),
       "x-jig-account-reasons": "1",
       "x-jig-account-details": "1",
       "x-jig-host-capacity-reason": "1",
@@ -397,7 +463,10 @@ export class ViewerProtocol {
       throw refusalOf(answer, unauthorized && csrfToken === undefined);
     if (status === undefined || status < 200 || status >= 300)
       throw new ViewerError(unauthorized ? "unauthorized" : "invalid-reply");
-    if (answerHeaders) onHeaders?.(answerHeaders);
+    if (answerHeaders) {
+      this.#receiveProfile(kind, answerHeaders);
+      onHeaders?.(answerHeaders);
+    }
     return answer as Reply<N>;
   }
 }

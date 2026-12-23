@@ -75,6 +75,7 @@ export interface WorkItem {
     readonly pickupPosition?: number;
     readonly evidenceRevision: number;
     readonly remaining: number;
+    readonly nextDueAtMs?: number;
   };
   readonly attempt?: WorkAttempt;
   /** When the offer that a host may still claim ends. */
@@ -299,12 +300,13 @@ export function workItemOperations(
       target: string;
       evidence_rev: bigint;
       remaining: bigint;
+      next_due: bigint | null;
       base_refusal: string | null;
       waiting_stage: string | null;
       pickup_position: bigint | null;
     }>(
       db,
-      sql`SELECT target,evidence_rev,remaining,
+      sql`SELECT target,evidence_rev,remaining,next_due,
         coalesce(json_extract(eligibility,'$.baseRefusal'),json_extract(eligibility,'$.dispatchBaseRefusal')) AS base_refusal,
         json_extract(eligibility,'$.waitingStage') AS waiting_stage,
         json_extract(eligibility,'$.pickupPosition') AS pickup_position FROM work_order WHERE p='work' AND work_id=${workId}`,
@@ -329,6 +331,11 @@ export function workItemOperations(
           1,
         ),
         remaining: storedInteger(row.remaining, "work_order.remaining"),
+        ...(row.next_due === null
+          ? {}
+          : {
+              nextDueAtMs: storedInteger(row.next_due, "work_order.next_due"),
+            }),
       },
     };
   }
@@ -489,6 +496,9 @@ export function workItemOperations(
   ): NonNullable<WorkItem["repair"]> => ({
     rounds: repair.rounds,
     decision: repair.decision,
+    ...(repair.reviewExpiresAtMs === undefined
+      ? {}
+      : { reviewExpiresAtMs: repair.reviewExpiresAtMs }),
     ...(repair.reviewPermissionSkipped
       ? { reviewPermissionSkipped: true }
       : {}),
@@ -850,6 +860,20 @@ export function workItemOperations(
 
   return {
     prepareWorkItems,
+    dashboardGroups(
+      repositories: readonly string[],
+      linkedRepositories: readonly string[],
+      scope: WorkGroupScope,
+    ) {
+      return readWorkGroups(
+        db,
+        readRows,
+        now(),
+        repositories,
+        linkedRepositories,
+        scope,
+      );
+    },
     /** One item as work, while it belongs to one of these repositories. */
     workItem(
       workId: string,

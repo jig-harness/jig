@@ -20,6 +20,8 @@ interface RowChanges {
 
 export interface CommittedView {
   readonly cursor: string;
+  readonly activeWork?: boolean;
+  readonly currentActiveWork?: true;
   readonly streamSeq: number;
   /** Hub clock timestamp (ms) from page 1 of a snapshot or part 1 of a batch. */
   readonly serverTimeMs?: number;
@@ -213,6 +215,7 @@ export class BatchAssembly {
     return {
       cursor,
       streamSeq,
+      ...(this.#base.activeWork ? { activeWork: true } : {}),
       ...this.#made,
       ...mergeRows(this.#base, this.#parts),
       inbox: inbox ?? this.#base.inbox,

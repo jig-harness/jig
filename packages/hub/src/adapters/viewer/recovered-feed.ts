@@ -30,16 +30,20 @@ import type {
   SnapshotKey,
   SnapshotRow,
 } from "../../storage/index.ts";
-import { splitBatch } from "./feed-batch.ts";
+import { dashboardRosters } from "./dashboard-roster.ts";
+import { dashboardState } from "./dashboard-state.ts";
+import { heldFeedBatches, splitBatch } from "./feed-batch.ts";
 import {
   feedDelta,
   type FeedAccess,
+  type FeedRead,
   type FeedQuery as Query,
   MAX_CHANGES,
   type PreparedChanges,
   type PrepareOptions,
   readChangesInSlices,
 } from "./feed-read-slices.ts";
+import type { FeedCursor, PageCursor } from "./feed-cursors.ts";
 import { accountHealth } from "./account-budgets.ts";
 import { createHostCapacity, type FleetOptions } from "./host-capacity.ts";
 import {
@@ -58,11 +62,13 @@ import {
 import { createSeenInbox, type InboxDiff } from "./seen-inbox.ts";
 import { type BoundRepository, storedRow, workRows } from "./work-rows.ts";
 import {
+  confirmActiveSnapshot,
   keepWorkSnapshot,
   persistWorkSnapshot,
   queueWorkSnapshots,
   readWorkSnapshot,
   snapshotRows,
+  workSnapshotChanged,
 } from "./work-snapshot.ts";
 
 type View = ViewerSnapshotRequest["payload"]["views"][number];
@@ -70,7 +76,9 @@ type Unstamped<T> = Omit<
   T,
   "grantRevision" | "grantExpiresAtMs" | "scopeDigest" | "serverTimeMs"
 >;
-export type Snapshot = Unstamped<ViewerSnapshotReply["payload"]>;
+export type Snapshot = Unstamped<ViewerSnapshotReply["payload"]> & {
+  readonly currentActiveWork?: true;
+};
 export type Batch = Unstamped<ViewerBatchReply["payload"]>;
 type ResetReason = NonNullable<Batch["scopeInvalidation"]>["reason"];
 
@@ -115,6 +123,7 @@ export interface RecoveredFeedOptions {
     Pick<ViewerHealthSummary, "hubCircuitBreakers" | "degradedSources">
   > &
     Pick<ViewerHealthSummary, "tokenRenewals" | "webhookRefusals">;
+  readonly pickupLabels?: readonly string[];
   readonly repoIcons?: (
     repositories: readonly BoundRepository[],
   ) => Readonly<Record<string, string>>;
@@ -129,34 +138,6 @@ const watchesInbox = (views: readonly View[]) => views.includes("inbox");
 const PAGE = 50;
 /** Rows one snapshot may have. The Hub refuses more, and never cuts a list. */
 const MAX_ROWS = 10_000;
-const BATCH_LIFETIME_MS = 60_000;
-const BATCHES_PER_VIEWER = 4;
-
-interface FeedCursor {
-  readonly owner: Owner;
-  readonly query: Query;
-  readonly position: FeedPosition;
-  readonly streamSeq: number;
-  readonly healthStamp?: string;
-  readonly iconDigest?: string | undefined;
-  readonly inboxStamp?: string | undefined;
-}
-
-interface PageCursor {
-  readonly owner: Owner;
-  readonly watermark: number;
-  readonly sort: string;
-  readonly workId: string;
-}
-
-interface HeldBatch {
-  readonly cursor: string;
-  readonly principalId: string;
-  readonly parts: readonly Batch[];
-  /** The decision its rows were read at. */
-  readonly serial: number;
-  readonly untilMs: number;
-}
 
 type ReadInbox = (
   access: ViewerAccess,
@@ -172,12 +153,17 @@ export function createRecoveredFeed({
   budgetHealth,
   sourceHealth,
   repoIcons,
+  pickupLabels = [],
 }: RecoveredFeedOptions) {
   const { visible, rowOf } = workRows({ storage, repositories });
   const inboxSource = createInboxItems({ storage, repositories });
   const cursors = viewerCursors(cursorKey);
-  const held = new Map<string, HeldBatch>();
+  const held = heldFeedBatches(now, (serial, access) =>
+    storage.workLeftSince(serial, visible(access)),
+  );
   const seenInbox = createSeenInbox();
+  const rosters = dashboardRosters();
+  const dashboard = dashboardState(repositories, pickupLabels, recoveryEpoch);
   const copySnapshot = queueWorkSnapshots();
   const fleet = createHostCapacity({
     storage,
@@ -407,6 +393,7 @@ export function createRecoveredFeed({
       readonly inboxStamp?: string;
       readonly inbox?: readonly ViewerInboxItem[];
       readonly inboxTruncated?: boolean;
+      readonly roster?: string | undefined;
     },
     includeIcons: boolean,
     allowIcons: boolean,
@@ -430,6 +417,7 @@ export function createRecoveredFeed({
             ? cursors.seal("viewer.snapshot", {
                 owner,
                 watermark,
+                roster: found.roster,
                 sort: last.sort,
                 workId: last.workId,
               } satisfies PageCursor)
@@ -455,6 +443,7 @@ export function createRecoveredFeed({
         query,
         position: found.position,
         streamSeq: watermark,
+        roster: found.roster,
         healthStamp: healthStampOf(summary),
         iconDigest: iconsDigest(cursorIcons),
         ...(resolved.inboxStamp !== undefined
@@ -478,7 +467,7 @@ export function createRecoveredFeed({
     access: ViewerAccess,
     query: Query,
     limit: number,
-    { watermark, sort, workId }: Omit<PageCursor, "owner">,
+    { watermark, sort, workId, roster }: Omit<PageCursor, "owner">,
     includeIcons: boolean,
     allowIcons: boolean,
     initialHealth?: ViewerHealthSummary,
@@ -497,7 +486,7 @@ export function createRecoveredFeed({
         query,
         limit,
         watermark,
-        found,
+        { ...found, roster },
         includeIcons,
         allowIcons,
         initialHealth,
@@ -518,7 +507,8 @@ export function createRecoveredFeed({
     if (own && !sameGrant(own.owner, owner))
       return refuse("grant-changed", "The grant changed between the pages.");
     return (
-      (own?.owner.epoch === owner.epoch
+      (own?.owner.epoch === owner.epoch &&
+      Boolean(own.roster) === Boolean(query.activeWork)
         ? keptPage(access, query, limit, own, false, allowIcons)
         : undefined) ??
       refuse("cursor-invalid", "No such page of this snapshot is kept.")
@@ -576,8 +566,9 @@ export function createRecoveredFeed({
     allowIcons: boolean,
     signal: AbortSignal,
     renew: () => Promise<ViewerAccess>,
+    activeWork?: boolean,
   ): Promise<ViewerResult<Snapshot>> {
-    const query = queryOf(payload);
+    const query = queryOf(payload, activeWork);
     const { limit = PAGE } = payload;
     // Sampled in the turn that pins the rows. Later decisions are for the feed.
     let sampled: ViewerHealthSummary | undefined;
@@ -594,8 +585,12 @@ export function createRecoveredFeed({
         return now();
       },
       signal,
+      query.activeWork ? dashboard : undefined,
     );
     if (!built) return tooMany();
+    const roster = query.activeWork
+      ? rosters.remember(built.rows.map(({ workId }) => workId))
+      : undefined;
     const initialHealth = sampled && {
       ...sampled,
       degradedSources: withInboxTruncation(
@@ -610,21 +605,26 @@ export function createRecoveredFeed({
           "grant-changed",
           "The grant changed while the Hub read it.",
         );
-      if (
-        storage.feedPurgeChanged(built.position, built.repositoryIds) ||
-        storage.workLeftSince(built.position.serial, built.repositoryIds)
-      )
+      if (workSnapshotChanged(storage, built))
         return refuse("hub-busy", "The work changed while the Hub read it.");
-      return page(
+      const snapshot = page(
         reader,
         query,
         limit,
         built.position.atMs,
-        { ...built, total: built.rows.length },
+        { ...built, roster, total: built.rows.length },
         true,
         allowIcons,
         initialHealth,
       );
+      return confirmActiveSnapshot(snapshot, query.activeWork, () => {
+        const atMs = now();
+        return (
+          atMs < (built.activeUntil ?? Number.POSITIVE_INFINITY) &&
+          storage.feedPosition(atMs, built.repositoryIds).serial ===
+            built.position.serial
+        );
+      });
     }
     const kept = await copySnapshot(() =>
       persistWorkSnapshot(storage, snapshotKey(access, query), built, now()),
@@ -635,7 +635,7 @@ export function createRecoveredFeed({
       reader,
       query,
       limit,
-      { watermark: kept.value, sort: "", workId: "" },
+      { watermark: kept.value, roster, sort: "", workId: "" },
       true,
       allowIcons,
       initialHealth,
@@ -657,36 +657,6 @@ export function createRecoveredFeed({
     };
   }
 
-  /** Keep the parts of a batch, so that all of them are of one moment. */
-  function hold(batch: HeldBatch, nowMs: number) {
-    for (const [id, { untilMs }] of held) if (untilMs <= nowMs) held.delete(id);
-    const own = [...held].filter(
-      ([, { principalId }]) => principalId === batch.principalId,
-    );
-    for (const [id] of own.slice(
-      0,
-      Math.max(0, 1 + own.length - BATCHES_PER_VIEWER),
-    ))
-      held.delete(id);
-    held.set(batch.parts[0]?.batchId ?? "", batch);
-  }
-
-  function heldPart(
-    { cursor, batchId = "", partIndex = 0 }: ViewerChangesRequest["payload"],
-    access: ViewerAccess,
-  ): ViewerResult<Batch> {
-    const batch = held.get(batchId);
-    const part = batch?.parts[partIndex - 1];
-    return part &&
-      batch.cursor === cursor &&
-      batch.principalId === access.principalId &&
-      batch.untilMs > now() &&
-      !storage.workLeftSince(batch.serial, visible(access))
-      ? succeed(part)
-      : // The client starts over from the cursor it saved.
-        refuse("hub-busy", "The Hub does not hold this batch any more.");
-  }
-
   const follows = (owner: Owner, access: ViewerAccess) => {
     const reader = ownerOf(access);
     return (
@@ -698,7 +668,12 @@ export function createRecoveredFeed({
 
   /** What a reader of this query is told since a position, or undefined when a
    * new snapshot has to take its place. */
-  function read(query: Query, since: FeedPosition, access: FeedAccess) {
+  function read(
+    query: Query,
+    since: FeedPosition,
+    access: FeedAccess,
+  ): FeedRead | undefined {
+    if (query.activeWork) return undefined;
     const nowMs = now();
     const repoIds = visible(access);
     const changes = storage.feedChanges(
@@ -756,6 +731,8 @@ export function createRecoveredFeed({
     prepared?: PreparedChanges,
   ) {
     const { owner, query, streamSeq } = cursor;
+    if (query.activeWork && !prepared)
+      return reset("cursor-expired", streamSeq);
     const found = prepared
       ? prepared.found
       : read(query, cursor.position, access);
@@ -778,12 +755,14 @@ export function createRecoveredFeed({
     const nextIconDigest = iconsDigest(icons);
     const repoIconsDelta =
       cursor.iconDigest === nextIconDigest ? undefined : (icons ?? {});
+    const roster = rosters.advance(found.roster, cursor.roster);
     const cursorAt = (seq: number) =>
       feedCursor({
         owner,
         query,
         position,
         streamSeq: seq,
+        roster,
         healthStamp,
         iconDigest: nextIconDigest,
         ...(inbox.stamp !== undefined ? { inboxStamp: inbox.stamp } : {}),
@@ -813,23 +792,24 @@ export function createRecoveredFeed({
       inbox.replaced === true,
     );
     if (parts.length > 1)
-      hold(
+      held.hold(
         {
           cursor: sent,
           principalId: access.principalId,
           parts,
           serial: position.serial,
-          untilMs: nowMs + BATCH_LIFETIME_MS,
+          untilMs: nowMs + held.lifetimeMs,
         },
         nowMs,
       );
     return parts[0] ?? reset("cursor-expired", streamSeq);
   }
 
-  const queryOf = ({
-    views,
-    repoFilter,
-  }: ViewerSnapshotRequest["payload"]): Query => ({
+  const queryOf = (
+    { views, repoFilter }: ViewerSnapshotRequest["payload"],
+    activeWork = false,
+  ): Query => ({
+    ...(activeWork && views.includes("work") ? { activeWork } : {}),
     views: [...new Set(views)].sort((a, b) => a.localeCompare(b)),
     repoId: repoFilter ?? null,
   });
@@ -866,7 +846,9 @@ export function createRecoveredFeed({
     if (
       !cursor ||
       payload.batchId !== undefined ||
-      !follows(cursor.owner, access)
+      !follows(cursor.owner, access) ||
+      Boolean(cursor.query.activeWork) !==
+        Boolean(access.activeWork && cursor.query.views.includes("work"))
     )
       return undefined;
     return readChangesInSlices({
@@ -876,6 +858,15 @@ export function createRecoveredFeed({
       repositoryIds: visible(access),
       scoped: within(access, cursor.query),
       query: cursor.query,
+      ...(cursor.roster
+        ? {
+            dashboard: {
+              read: dashboard,
+              stamp: cursor.roster,
+              previous: rosters.get(cursor.roster),
+            },
+          }
+        : {}),
       access,
       owner: ownerOf(access),
       cursorPosition: cursor.position,
@@ -895,8 +886,9 @@ export function createRecoveredFeed({
       access: ViewerAccess,
       watermark?: number,
       allowIcons = true,
+      activeWork = false,
     ): ViewerResult<Snapshot> | undefined {
-      const query = queryOf(payload);
+      const query = queryOf(payload, activeWork);
       const { limit = PAGE, pageCursor } = payload;
       return pageCursor === undefined
         ? firstPage(access, query, limit, watermark, allowIcons)
@@ -944,7 +936,12 @@ export function createRecoveredFeed({
       prepared?: PreparedChanges,
     ): FeedPosition | "can-wait" | undefined {
       const cursor = opened<FeedCursor>("viewer.changes", sent);
-      if (!cursor || batchId !== undefined || !follows(cursor.owner, access))
+      if (
+        !cursor ||
+        batchId !== undefined ||
+        !follows(cursor.owner, access) ||
+        (cursor.query.activeWork && !prepared)
+      )
         return undefined;
       if (storage.feedPurgeChanged(cursor.position, visible(access)))
         return undefined;
@@ -980,7 +977,11 @@ export function createRecoveredFeed({
         return refuse("invalid-cursor", "This Hub gave no such feed cursor.");
       if (!sameGrant(cursor.owner, owner))
         return succeed(reset("grant-narrowed", cursor.streamSeq));
-      if (cursor.owner.epoch !== owner.epoch)
+      if (
+        cursor.owner.epoch !== owner.epoch ||
+        Boolean(cursor.query.activeWork) !==
+          Boolean(access.activeWork && cursor.query.views.includes("work"))
+      )
         return succeed(reset("cursor-expired", cursor.streamSeq));
       if (storage.feedPurgeChanged(cursor.position, visible(access)))
         return succeed(reset("scope-changed", cursor.streamSeq));
@@ -993,7 +994,7 @@ export function createRecoveredFeed({
         ? succeed(
             changesFrom(cursor, sent, access, allowIcons, readInbox, prepared),
           )
-        : heldPart(payload, access);
+        : held.part(payload, access);
     },
   };
 }

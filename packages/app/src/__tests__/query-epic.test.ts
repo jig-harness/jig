@@ -10,10 +10,26 @@ import {
   KeysetPages,
   lookupFilter,
   sortFields,
+  visibleRepositories,
   withTieBreak,
 } from "../query.ts";
-import { ready } from "./fixtures.ts";
+import { hello, ready } from "./fixtures.ts";
 import { relayQueries } from "./relay-queries.ts";
+
+test("the repository picker includes authorized repositories outside the roster", () => {
+  expect(
+    visibleRepositories({
+      authority: {
+        ...hello,
+        repositories: ["sample/widgets", "sample/backlog"],
+      },
+      view: undefined,
+    }),
+  ).toEqual(["sample/backlog", "sample/widgets"]);
+  expect(visibleRepositories({ authority: hello, view: undefined })).toEqual(
+    [],
+  );
+});
 
 test("lookup distinguishes typed shortcuts from title queries", () => {
   for (const number of ["Owner/Repo#42", "#42", "42"])
