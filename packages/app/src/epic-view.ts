@@ -50,6 +50,7 @@ import {
 } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
+import { stable } from "./stable.ts";
 import { sameWorkFilter } from "./work-page-changes.ts";
 
 function diagram(
@@ -331,7 +332,9 @@ export class EpicView {
     after: CommittedView,
   ): void {
     const change = rowChangesSince(before, after);
-    const filter = this.#filter();
+    // A changed row can be patched for display while the hub confirms the
+    // recently-done window, which also depends on storage facts.
+    const { includeRecentlyDone: _recentlyDone, ...filter } = this.#filter();
     for (const [id, entry] of entries) {
       const row = after.rows.get(id);
       const withdrawn =
@@ -347,10 +350,24 @@ export class EpicView {
       if (!current || !sameWorkFilter(filter, entry.row, current)) {
         entries.delete(id);
         this.#needsRefresh = true;
-      } else entries.set(id, { ...entry, row: current });
+      } else {
+        this.#needsRefresh ||= this.#changedAfterRead(entry, current, after);
+        entries.set(id, { ...entry, row: current });
+      }
     }
     const ids = change?.updated ?? after.rows.keys();
     this.#needsRefresh ||= this.#newChild(entries, ids, position, after);
+  }
+
+  #changedAfterRead(
+    entry: Positioned<{ row: ViewerRowUpdate }>,
+    row: ViewerRowUpdate,
+    after: CommittedView,
+  ): boolean {
+    return (
+      entry.readPosition?.serial !== after.readPosition?.serial &&
+      stable(entry.row) !== stable(row)
+    );
   }
 
   #newChild(

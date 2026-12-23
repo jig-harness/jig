@@ -6,6 +6,7 @@ import type { PersonalWrites } from "../personal-write.ts";
 import { SendPanel, type SendOffer } from "../send-panel.ts";
 import type { WorkActions } from "../work-actions.ts";
 import { WorkDetail } from "../work-detail.ts";
+import { sameWorkFilter } from "../work-page-changes.ts";
 import { WorkList } from "../work-list.ts";
 import { until as untilDom, useDocument } from "./dom.ts";
 import { LiveViewer } from "../live-viewer.ts";
@@ -247,7 +248,11 @@ for (const kind of ["Work", "epic"] as const) {
         );
         expect(mounted.root.textContent).not.toContain(older.title);
         expect(mounted.root.dataset.workConfirmed).toBe(String(work.state.now));
-        expect(work.calls).toHaveLength(1);
+        if (kind === "epic" && feedFirst) {
+          expect(work.calls).toHaveLength(2);
+          work.calls[1]?.(newer, 30);
+          await Bun.sleep(0);
+        } else expect(work.calls).toHaveLength(1);
         mounted.update(work.feed(40, undefined));
         expect(mounted.root.textContent).not.toContain(newer.title);
         mounted.update({
@@ -482,4 +487,24 @@ test("a newer replacement snapshot with a new epic child rereads the open epic",
     epic.dispose();
     work.viewer.dispose();
   }
+});
+
+test("linked text and the recently done window still need the hub's scoped answer", () => {
+  const linked = {
+    trackerInstanceId: "github.com",
+    namespace: "12345",
+    issueId: "12",
+    issueKey: "12",
+    title: "Old text",
+    linkSource: "pr-body" as const,
+  };
+  const old = { ...ready, linkedIssues: [linked] };
+  const amended = { ...old, linkedIssues: [{ ...linked, title: "New text" }] };
+  expect(sameWorkFilter({ titleContains: "Old text" }, old, amended)).toBe(
+    false,
+  );
+  expect(sameWorkFilter({ query: "Old text" }, old, amended)).toBe(false);
+  expect(sameWorkFilter({ includeRecentlyDone: true }, old, amended)).toBe(
+    false,
+  );
 });
