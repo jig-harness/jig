@@ -514,6 +514,27 @@ test("Mine groups assigned work, dispatch and its pull requests within the grant
   });
   const legacy = (await list(hub)).payload;
   expect(legacy).not.toHaveProperty("groupCounts");
+  const assignedPull = `pull:${FORGE}:1001:8`;
+  expect(
+    (legacy as unknown as Listed).items.find(
+      ({ workId }) => workId === assignedPull,
+    ),
+  ).not.toHaveProperty("assignees");
+  const optedIn = await ask(
+    hub,
+    "feed",
+    "/feed/work/list",
+    { ...asAlice, "x-jig-work-identity": "1" },
+    frame("work.list", { filter: { group: "pulls" } }),
+  );
+  expect(optedIn.payload).toMatchObject({
+    items: expect.arrayContaining([
+      expect.objectContaining({
+        workId: assignedPull,
+        assignees: ["alice-secondary"],
+      }),
+    ]),
+  });
   const started = (legacy as unknown as Listed).items.find(
     ({ workId }) => workId === at(45),
   );
