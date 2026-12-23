@@ -49,8 +49,11 @@
  * the same time can each wait on the other that way; the one listed later
  * breaks the tie half a recovery deadline after its marker's post answered,
  * by its own host's clock (the tracker's clock and a host's may differ, so the two
- * are never compared). It stands down `unresolved`, which lets the
- * earlier-listed one reclaim.
+ * are never compared), standing down `unresolved`. The one listed first
+ * keeps reading through the whole recovery deadline, which covers a marker
+ * post's tracker write bound plus that half deadline, so it is still there
+ * to reclaim when the later one yields, even when the tracker answered that
+ * marker's post late.
  * An attempt's first recorded outcome is the one that counts.
  *
  * "Earliest" is the tracker's own order of an item's comments
@@ -96,21 +99,32 @@ export const CLAIM_LAPSE_MS = 10 * 60_000;
 const READ_BACKS = 3;
 const READ_BACK_DELAY_MS = 2_000;
 /**
+ * The longest recovery reads for, by the clock. It must outlast a
+ * later-listed attempt of a same-time tie: its marker's post can answer one
+ * tracker write deadline (30 seconds on every adapter) after the marker was
+ * created, and it then waits `YIELD_GRACE_MS`, half of this deadline. Half
+ * the deadline is longer than that answer bound, so the two fit inside it.
+ * The earlier-listed attempt, which that yield hands the item to, must still
+ * be reading then, so `RECOVERY_READS` spans this whole deadline. A read in
+ * flight is not cancelled (the tracker port takes no signal), so a slow read
+ * can finish past it; such a read, like a sleep or a revalidation that ends
+ * past the bound, settles nothing.
+ */
+export const RECOVERY_DEADLINE_MS = 90_000;
+const RECOVERY_DELAY_MS = 3_000;
+/**
  * How often, and how long apart, a claim that stood down after its write
  * reads the outcome records again before it calls its ownership unresolved:
  * long enough for an earlier attempt, which takes seconds, to record how it
- * ended.
+ * ended, and enough reads to span `RECOVERY_DEADLINE_MS`, so a tied peer's
+ * yield cannot land after they stop.
  */
-export const RECOVERY_READS = 20;
-const RECOVERY_DELAY_MS = 3_000;
+export const RECOVERY_READS = RECOVERY_DEADLINE_MS / RECOVERY_DELAY_MS;
 /**
- * The longest recovery reads for, by the clock: the reads and sleeps of one
- * attempt stop once it has run this long, whatever `RECOVERY_READS` still
- * allows. A read in flight is not cancelled (the tracker port takes no
- * signal), so a slow read can finish past it; such a read, like a sleep or a
- * revalidation that ends past the bound, settles nothing.
+ * How long, after its marker's post answered, the later-listed attempt of a
+ * same-time tie keeps reading before it yields to the earlier-listed one.
  */
-export const RECOVERY_DEADLINE_MS = 90_000;
+const YIELD_GRACE_MS = RECOVERY_DEADLINE_MS / 2;
 
 export type TokenTracker = Pick<
   Tracker,
@@ -402,10 +416,7 @@ export async function claimWithMarker(
         return { outcome: "stood_down", issue: key, reason, recovery: "held" };
       }
       if (settled === "reclaimed") return reclaim(last, expired);
-      if (
-        settled === "yield" &&
-        clock.now() - postedAt >= RECOVERY_DEADLINE_MS / 2
-      )
+      if (settled === "yield" && clock.now() - postedAt >= YIELD_GRACE_MS)
         return standDownUnresolved(
           `${key} was assigned and started, but a claim listed before this one, whose marker carries the same time or later, recorded no outcome; this one stands down so that one can hold it, and a person must check it if it does not`,
           last,

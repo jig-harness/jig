@@ -76,3 +76,71 @@ it("keeps the whole grace for a same-time attempt listed first when its own mark
   );
   expect(out).toMatchObject({ outcome: "claimed", recovery: "reclaimed" });
 });
+
+it("keeps reading until a same-time attempt whose marker post answered late yields", async () => {
+  // Both markers are created together. This attempt's listing misses its own
+  // marker after the write until 66 seconds, so it waits on the later-listed
+  // attempt instead of reclaiming. That attempt's marker post answers one
+  // tracker write deadline (30 seconds) late, so its yield lands at 75
+  // seconds. The wait must last until then, or both stand down and the
+  // started item has no worker.
+  let now = 1_800_000_000_000;
+  const started = now;
+  const sameAt = isoFromMs(now);
+  const answerMs = 30_000;
+  const yieldedAt = answerMs + RECOVERY_DEADLINE_MS / 2;
+  const ownBackAt = 66_000;
+  const comment = (id: string, body: string): CommentFact => ({
+    id,
+    body,
+    createdAt: sameAt,
+    trusted: true,
+  });
+  const posted: CommentFact[] = [];
+  const rival = comment(
+    "x",
+    claimMarkerBody({ attempt: "other", ...FACTS, at: sameAt }),
+  );
+  const yielded = comment(
+    "x-outcome",
+    claimOutcomeBody({ attempt: "other", outcome: "unresolved", at: sameAt }),
+  );
+  const clock: Clock = {
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+    },
+  };
+  let reads = 0;
+  const out = await claimWithMarker(
+    {
+      postComment: async (_key, body) => {
+        posted.push(comment(`c${posted.length}`, body));
+      },
+      issueComments: async () => {
+        reads++;
+        // The read before the write lists its own marker alone.
+        if (reads === 1) return { uuid: "u", comments: [...posted] };
+        const elapsed = now - started;
+        // The read after the write, and for a while, misses its own marker.
+        const listed = elapsed >= ownBackAt ? [...posted, rival] : [rival];
+        return {
+          uuid: "u",
+          comments: elapsed >= yieldedAt ? [...listed, yielded] : listed,
+        };
+      },
+      deleteComment: () => Promise.resolve(),
+    },
+    "#5",
+    FACTS,
+    (): Promise<ClaimResult> =>
+      Promise.resolve({
+        outcome: "claimed",
+        issue: "#5",
+        claimant: { id: "u", name: "factory" },
+        state: "In Progress",
+      }),
+    clock,
+  );
+  expect(out).toMatchObject({ outcome: "claimed", recovery: "reclaimed" });
+});
