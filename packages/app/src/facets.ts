@@ -7,6 +7,7 @@ import type {
 import { button, choice, h, nameMenu, setChoices, words } from "./dom.ts";
 import { workFilterLayout, type WorkScopeMenu } from "./filter-menu.ts";
 import { icon } from "./icons.ts";
+import { workSearch } from "./work-search.ts";
 import {
   blockerKinds,
   defaultSort,
@@ -342,21 +343,30 @@ export function makeFacets(
   toggle.addEventListener("click", () => open(group.hidden !== false));
   // A browser cannot point at a wrong value in a panel that is closed.
   group.addEventListener("invalid", () => open(true), true);
+  const compact = ownership && workSearch(query);
   const bar = h(
     "div",
-    "query-bar",
-    h(
-      "label",
-      "query-find",
-      icon("search", 16),
-      h("span", "sr-only", "Find work"),
-      query,
-    ),
+    ownership ? "query-bar work-query-bar" : "query-bar",
+    compact?.root ??
+      h(
+        "label",
+        "query-find",
+        icon("search", 16),
+        h("span", "sr-only", "Find work"),
+        query,
+      ),
     repository,
     order.control,
     toggle,
   );
-  const form = h("form", "query-form", bar, group, error);
+  const form = h(
+    "form",
+    ownership ? "query-form work-query-form" : "query-form",
+    bar,
+    ownership?.note,
+    group,
+    error,
+  );
   let active = 0;
   let orderInPanel = false;
   const showCount = () => {
@@ -471,6 +481,7 @@ export function makeFacets(
       readLabelsAndDates(filter);
       const terms = readTerms(sort);
       order.follow(terms);
+      layout?.sync();
       active = Object.keys(filter).length - open;
       showCount();
       fail("");
@@ -485,6 +496,7 @@ export function makeFacets(
     owed = false;
     const scope = ownership?.control.value;
     form.reset();
+    compact?.sync();
     if (ownership && scope !== undefined) ownership.control.value = scope;
     order.follow(start.sort);
     layout?.sync();

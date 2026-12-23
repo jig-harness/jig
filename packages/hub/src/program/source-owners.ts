@@ -112,10 +112,14 @@ export function byOwner(
       ),
     readPulls: (repositoryId, targets, signal) =>
       ofRepository(repositoryId).readPulls(repositoryId, targets, signal),
-    readMergeability: (requests, signal) => {
+    readMergeability: (requests, signal, onInvalid) => {
       const first = requests[0];
       return first
-        ? ofRepository(first.repositoryId).readMergeability(requests, signal)
+        ? ofRepository(first.repositoryId).readMergeability(
+            requests,
+            signal,
+            onInvalid,
+          )
         : Promise.resolve(unread("outside-scope"));
     },
     openIssues: (repositoryId, cursor, signal) =>

@@ -128,6 +128,20 @@ test("an issue that is no longer listed is read, if the listing is whole", async
   expect((await list()).issues).toEqual([]);
 });
 
+test("reports the requested repository when a listing reply is invalid", async () => {
+  using listing = await openListing({});
+  listing.reads.answer("JigOpenIssues", () => refused("invalid-reply"));
+  expect(await listing.list()).toMatchObject({ short: true });
+  expect(listing.reads.defects).toEqual([
+    {
+      stage: "read",
+      partition: ISSUE_PARTITION,
+      target: { kind: "issues", namespace: NAMESPACE },
+      cause: "invalid-reply",
+    },
+  ]);
+});
+
 test("a listing finds a reopened issue even at the last read's timestamp", async () => {
   using listing = await openListing({ 12: EARLY });
   const { reads, state, list } = listing;

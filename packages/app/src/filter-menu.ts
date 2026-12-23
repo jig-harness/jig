@@ -2,7 +2,7 @@ import { h } from "./dom.ts";
 
 export interface WorkScopeMenu {
   readonly control: HTMLSelectElement;
-  readonly home: HTMLElement;
+  readonly note: HTMLElement;
 }
 
 /** Let the selected label wrap while keeping the native select as the control. */
@@ -35,8 +35,10 @@ export function workFilterLayout(
   const sort = filterMenu(order);
   mine.root.classList.add("work-filter-scope");
   repos.root.classList.add("work-filter-repository");
+  mine.root.append(scope.control);
   repos.root.append(repository);
   sort.root.append(order);
+  bar.append(mine.root, repos.root);
   const phone = window.matchMedia("(max-width: 760px)");
   const sync = () => {
     mine.sync();
@@ -44,18 +46,15 @@ export function workFilterLayout(
     sort.sync();
   };
   const place = () => {
-    const focused = [scope.control, repository, order].find(
+    const focused = [order, toggle].find(
       (control) => control === document.activeElement,
     );
     if (phone.matches) {
-      mine.root.append(scope.control);
-      bar.append(toggle, mine.root, repos.root);
+      bar.insertBefore(toggle, mine.root);
       sortOptions.firstElementChild?.after(sort.root);
       if (focused === order) showFilters();
     } else {
-      scope.home.append(scope.control);
-      bar.append(repos.root, sort.root, toggle);
-      mine.root.remove();
+      bar.append(sort.root, toggle);
     }
     sync();
     placed(phone.matches);

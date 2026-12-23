@@ -143,6 +143,8 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "dispatch.overlap.bound_patience",
   "dispatch.overlap.expedite",
   "dispatch.allowed_providers",
+  "dispatch.test_postgres.major",
+  "dispatch.test_postgres.url_env",
   "repository.base_branch",
   "repository.icon",
   "issue_tracker.team",

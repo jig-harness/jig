@@ -2221,9 +2221,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "e5a7e04d4a0a5988e393a4a4e1c12d3b340f2047f5ffff8ecd9908457f3d7aa1",
+      "specSha256": "0242fec253a9f31ed85854b39247320d6ad47f01e58b4780f23494edf4d0195e",
       "disposition": "modeled",
-      "rules": ["access"]
+      "rules": ["access"],
+      "unchangedReason": "The access model does not model timed quarantine or staged credentials. Activation still creates and propagates a new grant revision with the same scope."
     },
     {
       "id": "OP-ID-08",
@@ -2231,9 +2232,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "e016a79605e24c9d4241dec2785dbbcfa712f0d2ce6fbe172801d47b78981ac7",
+      "specSha256": "3918e180f90cee2c1ba1b7229a05cb7823bf9cab665ad0544bfaabe8d461ebf8",
       "disposition": "modeled",
-      "rules": ["access"]
+      "rules": ["access"],
+      "unchangedReason": "The catalog section now states that host.leave stays allowed during quarantine-active and a long recovery hold because it revokes the enrollment and releases leases without admitting work or an effect. The access model covers grant-revision checks at admission and partition closure on revocation, not quarantine or recovery holds."
     },
     {
       "id": "OP-ID-09",
@@ -2353,10 +2355,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "0c7bbaad7869ca3b047a71fab16d4c41811c0783268031df9baf73b025b5a1e6",
+      "specSha256": "fab3cc1831f27790544f77f098918ce346d285d54d2e6e470262a516351bbb58",
       "disposition": "modeled",
       "rules": ["scheduling", "source-intake"],
-      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state. The Lean models treat a source change as one abstract transition that moves the watermark and the invalidation obligation; none models how an equal revision's observation digest is compared or which fields it leaves out, so a narrower comparison changes no modeled step"
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the digest comparison rule is unmodeled. The catalog section now also states that tracker.observed stays allowed during quarantine-active and a long recovery hold because it records observations only and admits no work, grant, lease or effect. The scheduling and source-intake models do not model quarantine or recovery holds."
     },
     {
       "id": "OP-SRC-06",
@@ -2364,10 +2366,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "71cc60186808724eda57cdd85dd881cf3b6885544c0f0e13649c3b66ba4e2390",
+      "specSha256": "bd4248967460185185acfad771b65c2281e77ae813593a13fc6220a00558f04d",
       "disposition": "modeled",
       "rules": ["scheduling", "decisions", "source-intake"],
-      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state. The Lean models treat a source change as one abstract transition that moves the watermark and the invalidation obligation; none models how an equal revision's observation digest is compared or which fields it leaves out, so a narrower comparison changes no modeled step"
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the digest comparison rule is unmodeled. The catalog section now also states that forge.observed stays allowed during quarantine-active and a long recovery hold because it records observations only and admits no work, grant, lease or effect. The scheduling, decisions and source-intake models do not model quarantine or recovery holds."
     },
     {
       "id": "OP-SRC-07",
@@ -2375,10 +2377,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "50dd1f6944f873f39cbf0b61671d5f2dbd603fcd12381131c8010e2ffe676b1a",
+      "specSha256": "9ffcd31c4f3ac1bcb462504aeb6b685f7dd9e93453b9afc0e7cb697a4f1748a1",
       "disposition": "modeled",
       "rules": ["scheduling", "source-intake"],
-      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the decisions the models cover are unchanged."
+      "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state. The catalog section now also states that ci.observed stays allowed during quarantine-active and a long recovery hold because it records observations only and admits no work, grant, lease or effect. The scheduling and source-intake models do not model quarantine or recovery holds."
     },
     {
       "id": "OP-SRC-08",
@@ -2386,10 +2388,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "e7360e800e6e18ba8b48b898fa013a6abfed0a0df866d29ddc4585ba5a25ccf6",
+      "specSha256": "b3be5150c92ab820e49683723b43d1bc93b4266f050e8204d88ed1133bab86ff",
       "disposition": "modeled",
       "rules": ["source-intake"],
-      "unchangedReason": "Viewer row timing, model, account, last contact, repair rounds, review rounds, newest attempt and named holds are optional and their HTTP opt-ins leave source-binding models unchanged. The Inbox opt-in for agent questions is viewer presentation and leaves source intake unchanged."
+      "unchangedReason": "Optional viewer fields and HTTP opt-ins leave source-binding models unchanged. The catalog section now also states that intake.inventory stays allowed during quarantine-active and a long recovery hold because it records or reconciles observations only and admits no work, grant, lease or effect. The source-intake model does not model quarantine or recovery holds."
     },
     {
       "id": "OP-VIEW-01",

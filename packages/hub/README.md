@@ -1081,6 +1081,37 @@ Before rolling back, remove `cpuCores` from `agentLimits` and remove the entire
 `agentLimits` object if it becomes empty. Older dispatchers reject the new field.
 Then restart with the older dispatcher.
 
+### PostgreSQL for pickup tests
+
+In the managed base branch's `.config/jig.yaml`, declare the PostgreSQL major
+and the variables your tests use to read its connection URL.
+
+```yaml
+dispatch:
+  test_postgres:
+    major: 16
+    url_env: [TEST_DATABASE_URL]
+```
+
+On an enrolled Linux dispatcher running as a non-root user, install the
+PostgreSQL server and client programs under `/usr/lib/postgresql/<major>/bin`,
+add the majors it can serve to its `host.json` (for example
+`"testPostgresMajors": [16]`) and restart the dispatcher. The dispatcher reports
+no major while it runs as root. Use a dispatcher and harness that both support
+this setting.
+Shortly after connecting, the dispatcher asks the pinned harness whether it
+supports this setting. Once the harness confirms, the dispatcher reports the
+enabled majors with executable server programs in a fresh status and in every
+later one. Its first status after connecting may come before that answer.
+Work shows a reason when every eligible host lacks the required major.
+
+The harness initializes an empty database inside the pickup agent's isolation.
+Each listed variable contains `postgresql://jig@127.0.0.1:5432/postgres` there.
+That address belongs to the attempt's private network and needs no password.
+The server uses the same process, memory and processor limits as the agent. Its
+data lives on the isolation's temporary filesystem, which disappears with the
+isolation, including on a forced stop.
+
 ### Reload runner settings
 
 On a running dispatcher, save the changes to the host configuration file that
@@ -3294,9 +3325,12 @@ enabled grant is applied and that host settles or escalates it. When the host
 never returns, revoke it, also if it is revoked already. Its open effects are
 then escalated, and those that the Hub had let it begin go on holding
 admissions until you [decide them](#decide-an-effect-that-nothing-settles).
-Until admissions reopen, the Hub also refuses every other host operation that does not settle, release
-or report, including credential refresh and a leave. Do not edit the
-database to release an effect.
+Source intake, credential refresh and a host's leave stay open through a
+long hold. Intake records or reconciles observations. Refresh stages a
+replacement under the same enrollment, grant revision and scope. First use
+advances the grant revision for the same scope. Leaving revokes the
+enrollment and releases its leases. All three leave admissions closed.
+Use the effect decisions above to release a restored effect.
 
 `epoch.current` reports the same state. It gives no end time once only a
 restored effect holds admissions. During the quarantine the Hub answers

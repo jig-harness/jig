@@ -205,7 +205,7 @@ function unowned(
   const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
   if (!item) return refuse("not-found");
   if (item.state !== "open") return answer({ refused: "closed" });
-  if (first(tx, sql`SELECT 1 FROM effect AS e WHERE ${opensPull(workId)}`))
+  if (first(tx, sql`SELECT 1 FROM effect AS e WHERE ${opensPull(tx, workId)}`))
     return answer({ refused: "own-pull" });
   const facts = readinessFacts(tx, item, nowMs);
   const { pullLabels, comparison } = item.families;

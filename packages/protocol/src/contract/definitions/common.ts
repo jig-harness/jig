@@ -12,6 +12,20 @@ export const common: ContractDocument = {
   title: "Hosted Hub Protocol Common Definitions",
   definitions: {
     ...accountBudgetDefinitions,
+    postgresMajor: Type.Integer({ minimum: 10, maximum: 99 }),
+    testPostgres: Type.Object(
+      {
+        major: Type.Ref("#/$defs/postgresMajor"),
+        urlEnv: Type.Array(
+          Type.String({
+            maxLength: 64,
+            pattern: "^(?:[A-Z][A-Z0-9_]*_)?(?:DATABASE_URL|DB_URL)$",
+          }),
+          { minItems: 1, maxItems: 8, uniqueItems: true },
+        ),
+      },
+      { additionalProperties: false },
+    ),
     ...commonDecision,
     publicationPreview: Type.Object(
       {

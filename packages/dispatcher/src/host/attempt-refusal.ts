@@ -7,6 +7,7 @@ import { outsideRoute, REASON_LIMIT, type Route } from "./runner-choice.ts";
 import type { AttemptRunners } from "./runners.ts";
 import type { Seats } from "./seats.ts";
 import type { Offer } from "./slot.ts";
+import { availableTestPostgres } from "./test-postgres.ts";
 
 export type Decline = {
   readonly reason: DeclineReason;
@@ -18,7 +19,7 @@ export type Decline = {
 export class OfferMismatch extends ProgramFailed {}
 
 export function offerRefusals(
-  { config, refuses, log, linear, ledger }: HostPorts,
+  { config, refuses, log, linear, ledger, testPostgresReady }: HostPorts,
   seats: Seats,
   runners: AttemptRunners,
   place: (
@@ -28,6 +29,32 @@ export function offerRefusals(
     eligible?: readonly string[],
   ) => boolean,
 ) {
+  function pickupRefusal(offer: Offer): Decline | undefined {
+    if (offer.target.targetKind !== "pickup") return undefined;
+    if (
+      offer.workId.startsWith("issue:") &&
+      !offer.workId.startsWith("issue:github.com:") &&
+      !linear
+    )
+      return refuse(
+        offer,
+        "tool-mismatch",
+        "This host reads only GitHub issues for pickup",
+      );
+    const postgres = offer.target.testPostgres;
+    if (
+      postgres &&
+      (!(testPostgresReady?.() ?? false) ||
+        !availableTestPostgres(config).includes(postgres.major))
+    )
+      return refuse(
+        offer,
+        "workspace-unavailable",
+        `This host cannot provide PostgreSQL ${postgres.major} for pickup tests`,
+      );
+    return undefined;
+  }
+
   function unfit(offer: Offer, hasWorkflow: boolean): Decline | undefined {
     if (!ledger)
       return refuse(
@@ -41,17 +68,8 @@ export function offerRefusals(
         "tool-mismatch",
         `This host does not take ${offer.actionKind} work`,
       );
-    if (
-      offer.workId.startsWith("issue:") &&
-      !offer.workId.startsWith("issue:github.com:") &&
-      offer.target.targetKind === "pickup" &&
-      !linear
-    )
-      return refuse(
-        offer,
-        "tool-mismatch",
-        "This host reads only GitHub issues for pickup",
-      );
+    const pickup = pickupRefusal(offer);
+    if (pickup !== undefined) return pickup;
     if (offer.contextBundles?.length)
       return refuse(
         offer,
