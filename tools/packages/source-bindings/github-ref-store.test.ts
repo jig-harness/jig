@@ -2,7 +2,7 @@
 // fake GitHub: the registry port's contract, how many requests a long history
 // takes, and the conditional update when its answer is lost, is an error, or
 // comes while others write.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
   recordText,
   refused,
@@ -85,6 +85,18 @@ const longHistory = (count: number) =>
   }));
 
 describe("reading the history", () => {
+  test("resolving a ref in the fake GitHub does not load its commit tree", async () => {
+    const registry = githubRegistry();
+    const [oid] = seed(registry.repository, longHistory(1)) as [string];
+    const tree = spyOn(registry.repository, "tree");
+    try {
+      expect(await registry.store().readRef(LOCATION.branch)).toBe(oid);
+      expect(tree).not.toHaveBeenCalled();
+    } finally {
+      tree.mockRestore();
+    }
+  });
+
   test("a verification over hundreds of commits sends requests per page of them, not per commit", async () => {
     const registry = githubRegistry();
     seed(registry.repository, longHistory(350));

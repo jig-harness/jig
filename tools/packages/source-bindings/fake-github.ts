@@ -143,10 +143,10 @@ function commitSource(repository: FakeRepository, commit: FakeCommit): Source {
   return {
     __typename: "Commit",
     oid: commit.oid,
-    tree: {
+    tree: () => ({
       ...treeSource(repository.tree(commit.tree) ?? new Map(), ""),
       oid: commit.tree,
-    },
+    }),
     parents: (args: Args) =>
       page(
         commit.parents.map((oid) =>
