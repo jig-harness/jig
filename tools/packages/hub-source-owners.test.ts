@@ -92,7 +92,14 @@ async function open() {
     fence: { instanceId: INSTANCE, coordinatorFenceToken: 1, recoveryEpoch: 1 },
     serving: () => true,
     noteRegistry: async () => ({ ok: true, changed: false }),
-    addPartition: async () => ({ ok: true, changed: true }),
+    async addPartition(partition: string) {
+      opened.db
+        .query(
+          "INSERT OR IGNORE INTO partition_head VALUES (?, ?, 0, NULL, NULL)",
+        )
+        .run(partition, partition.split(":")[0] ?? "");
+      return { ok: true, changed: true };
+    },
   } as unknown as RecoveredHubStorage;
   const intake = connectSources({
     config: readSources(sources),
@@ -508,8 +515,8 @@ test("a delivery's binding is proved while GitHub's balance holds background rea
       repository: repositoryOf(LOCATION.owner, LOCATION.ownerId, "1001"),
     }),
   );
-  // An unproved binding refuses the delivery, and GitHub does not repeat it.
   expect(await hub.intake.handlers.github?.(event)).toMatchObject({
-    status: 200,
+    status: 202,
+    message: { result: "recorded" },
   });
 });

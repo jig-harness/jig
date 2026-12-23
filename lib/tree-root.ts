@@ -64,6 +64,8 @@ interface OwnedTree {
   child: Bun.Subprocess<"ignore", "pipe" | "inherit", "pipe" | "inherit">;
   endTree: TreeEnder;
   cleanupError?: string | undefined;
+  /** The in-flight asynchronous cleanup attempt, cleared once it settles. */
+  ending?: Promise<void> | undefined;
 }
 
 /**
@@ -98,22 +100,35 @@ export interface TaskkillResult {
 export type TreeEnder = (
   pid: number,
   signal: NodeJS.Signals,
-) => string | undefined;
+) => string | undefined | Promise<string | undefined>;
 
 /** How long `taskkill` may take to end a tree before the caller moves on. */
 const TASKKILL_TIMEOUT_MS = 10_000;
 
-function runTaskkillSync(pid: number): TaskkillResult {
-  const result = Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], {
-    timeout: TASKKILL_TIMEOUT_MS,
-    stdout: "pipe",
+async function runTaskkillAsync(pid: number): Promise<TaskkillResult> {
+  const child = Bun.spawn(["taskkill", "/PID", String(pid), "/T", "/F"], {
+    stdin: "ignore",
+    stdout: "ignore",
     stderr: "pipe",
   });
-  return {
-    success: result.success,
-    exitCode: result.exitCode,
-    stderr: result.stderr.toString().trim(),
-  };
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    child.kill("SIGKILL");
+  }, TASKKILL_TIMEOUT_MS);
+  try {
+    const [exitCode, stderr] = await Promise.all([
+      child.exited,
+      readBounded(child.stderr, child.exited),
+    ]);
+    return {
+      success: !timedOut && exitCode === 0,
+      exitCode: timedOut ? null : exitCode,
+      stderr: stderr.text.trim(),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function killShimFallback(pid: number): void {
@@ -126,14 +141,16 @@ function killShimFallback(pid: number): void {
  * return the failure reason so callers fail closed even if the shim exits
  * while descendants may still be running.
  */
-export function endWindowsTree(
+export async function endWindowsTree(
   pid: number,
-  runTaskkill: (pid: number) => TaskkillResult = runTaskkillSync,
+  runTaskkill: (
+    pid: number,
+  ) => TaskkillResult | Promise<TaskkillResult> = runTaskkillAsync,
   killPid: (pid: number) => void = killShimFallback,
-): string | undefined {
+): Promise<string | undefined> {
   let failure: string;
   try {
-    const result = runTaskkill(pid);
+    const result = await runTaskkill(pid);
     if (result.success) return undefined;
     const detail = result.stderr ? `: ${result.stderr}` : "";
     failure = `taskkill exited ${result.exitCode ?? "unknown"}${detail}`;
@@ -170,36 +187,87 @@ function endPosixTree(pid: number, signal: NodeJS.Signals): string | undefined {
 function endPlatformTree(
   pid: number,
   signal: NodeJS.Signals,
-): string | undefined {
+): string | undefined | Promise<string | undefined> {
   return POSIX ? endPosixTree(pid, signal) : endWindowsTree(pid);
 }
 
 /** End an owned tree if it is still live and its root has not exited. */
 function endOwned(entry: OwnedTree, signal: NodeJS.Signals): void {
-  if (!live.has(entry) || exited(entry.child)) return;
-  let failure: string | undefined;
+  if (entry.ending !== undefined || !live.has(entry) || exited(entry.child))
+    return;
+  const record = (failure: string | undefined): void => {
+    if (failure !== undefined) entry.cleanupError ??= failure;
+  };
+  const fail = (error: unknown): void => {
+    entry.cleanupError ??= `tree cleanup threw: ${errorMessage(error)}`;
+  };
   try {
-    failure = entry.endTree(entry.child.pid, signal);
+    const failure = entry.endTree(entry.child.pid, signal);
+    if (failure instanceof Promise) {
+      // Keep a late rejection handled if the timeout wins the race first.
+      void failure.catch(() => undefined);
+      // The helper has its own deadline, plus a grace to finish draining its
+      // diagnostics. Leave another grace for delivery of the helper's exit.
+      const timeout = Promise.withResolvers<string>();
+      const stop = afterGrace(
+        TASKKILL_TIMEOUT_MS + DRAIN_GRACE_MS + KILL_GRACE_MS,
+        () => timeout.resolve("tree cleanup did not finish in time"),
+      );
+      const pending = Promise.race([failure, timeout.promise])
+        .then(record, fail)
+        .finally(() => {
+          stop();
+          if (entry.ending === pending) entry.ending = undefined;
+        });
+      entry.ending = pending;
+    } else record(failure);
   } catch (error) {
-    failure = `tree cleanup threw: ${errorMessage(error)}`;
+    fail(error);
   }
-  if (failure !== undefined) entry.cleanupError ??= failure;
 }
 
 let forwarding = false;
 /**
  * A signal to this process is passed on to every tree it owns, then re-raised:
  * a tree is started in a group of its own, so the terminal's signal never
- * reaches it on its own.
+ * reaches it on its own. Asynchronous cleanups settle within their bound
+ * before the signal is re-raised so shutdown does not cut them off.
  */
 function forwardSignals(): void {
   if (forwarding) return;
   forwarding = true;
+  let stopping = false;
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     const handler = () => {
-      for (const entry of [...live]) endOwned(entry, "SIGKILL");
-      process.removeListener(signal, handler);
-      process.kill(process.pid, signal);
+      if (stopping) return;
+      stopping = true;
+      const reraise = () => {
+        process.removeListener(signal, handler);
+        process.kill(process.pid, signal);
+      };
+      const ended = new Set<OwnedTree>();
+      const startPending = (): Promise<void>[] => {
+        const pending: Promise<void>[] = [];
+        for (const entry of [...live]) {
+          if (ended.has(entry)) continue;
+          ended.add(entry);
+          endOwned(entry, "SIGKILL");
+          if (entry.ending !== undefined) pending.push(entry.ending);
+        }
+        return pending;
+      };
+      const first = startPending();
+      if (first.length === 0) {
+        reraise();
+        return;
+      }
+      void (async () => {
+        let pending = first;
+        while (pending.length > 0) {
+          await Promise.all(pending);
+          pending = startPending();
+        }
+      })().finally(reraise);
     };
     process.on(signal, handler);
   }
@@ -221,8 +289,8 @@ export interface Rooted<
   /** End the tree this handle owns, and no other process's. */
   end(signal: NodeJS.Signals): void;
   /**
-   * Whether the tree's root has exited, waiting no longer than `KILL_GRACE_MS`
-   * after an `end`: a cleanup that failed or hung leaves the root alive.
+   * Whether the tree's root has exited. Waits for the bounded cleanup
+   * result first, then gives the root up to `KILL_GRACE_MS` to exit.
    */
   rootExited(): Promise<boolean>;
   /**
@@ -269,8 +337,9 @@ export function afterGrace(ms: number, expire: () => void): () => void {
  * Spawn `argv` as the transient root of its own process tree, and return the
  * handle that owns it. `timeoutSec` is the deadline, validated before
  * anything is spawned, so an unusable deadline never leaves a tree with no
- * timer to end it. The caller ends the tree once `ended` settles, and reads
- * the pipes through `readWithin` after it has.
+ * timer to end it. Pipe readers start at spawn to avoid backpressure and use
+ * `settleRooted` as their drain boundary so the drain grace begins only after
+ * bounded cleanup has had its chance to close the pipes.
  */
 export function spawnRooted<
   const Out extends "pipe" | "inherit",
@@ -300,13 +369,15 @@ export function spawnRooted<
     | { exitCode: number; signalCode?: string | undefined }
     | { startError: StartError }
   >();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const child = Bun.spawn([process.execPath, import.meta.path, ...argv], {
     ...spawned,
     stdin: "ignore",
     detached: POSIX,
     ipc: (message: unknown) => {
       if (!isRecord(message)) return;
-      if (typeof message.exitCode === "number")
+      if (typeof message.exitCode === "number") {
+        clearTimeout(timer);
         report.resolve({
           exitCode: message.exitCode,
           signalCode:
@@ -314,10 +385,11 @@ export function spawnRooted<
               ? message.signalCode
               : undefined,
         });
-      else if (
+      } else if (
         isRecord(message.startError) &&
         typeof message.startError.message === "string"
-      )
+      ) {
+        clearTimeout(timer);
         report.resolve({
           startError: {
             code:
@@ -327,6 +399,7 @@ export function spawnRooted<
             message: message.startError.message,
           },
         });
+      }
     },
   }) as Bun.Subprocess<"ignore", Out, Err>;
   const entry: OwnedTree = { child, endTree };
@@ -334,6 +407,7 @@ export function spawnRooted<
   let timedOut = false;
   let abandon: ReturnType<typeof setTimeout> | undefined;
   void child.exited.finally(() => {
+    clearTimeout(timer);
     live.delete(entry);
     clearTimeout(abandon);
   });
@@ -343,7 +417,7 @@ export function spawnRooted<
   // kill leaves alive settles `ended` as unreported after the grace, so no
   // caller waits on a hung command forever, and stays owned until it exits.
   const abandoned = Promise.withResolvers<Ended>();
-  const timer = setTimeout(() => {
+  timer = setTimeout(() => {
     timedOut = true;
     endOwned(entry, "SIGKILL");
     if (live.has(entry) && !exited(child))
@@ -378,6 +452,7 @@ export function spawnRooted<
       endOwned(entry, signal);
     },
     rootExited: async () => {
+      while (entry.ending !== undefined) await entry.ending;
       if (exited(child)) return true;
       let stop: (() => void) | undefined;
       try {
@@ -397,6 +472,37 @@ export function spawnRooted<
       if (exited(child)) live.delete(entry);
     },
   };
+}
+
+/** A rooted command's end and bounded cleanup outcome. */
+export interface SettledTree {
+  end: Ended;
+  rootGone: boolean;
+  cleanupError: string | undefined;
+  timedOut: boolean;
+}
+
+/**
+ * Wait for a rooted command to finish, end its tree, and wait for bounded
+ * cleanup and root exit. Pass the returned promise to `readWithin`,
+ * `readBounded`, or `drain` started at spawn so reading avoids backpressure
+ * while the drain grace begins only after bounded cleanup has had its chance
+ * to close the pipes.
+ */
+export function settleRooted<
+  Out extends "pipe" | "inherit",
+  Err extends "pipe" | "inherit",
+>(
+  tree: Rooted<Out, Err>,
+  signal: NodeJS.Signals = "SIGKILL",
+): Promise<SettledTree> {
+  return tree.ended.then(async (end) => {
+    const timedOut = tree.timedOut();
+    tree.end(signal);
+    const rootGone = await tree.rootExited();
+    const cleanupError = tree.cleanupError();
+    return { end, rootGone, cleanupError, timedOut };
+  });
 }
 
 /** How long a stream is still read once the command it belongs to has ended. */

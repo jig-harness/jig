@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import {
+  configuredSource,
   createBindingScope,
+  createSourceRefresher,
   drainSourceInvalidations,
+  notifyWork,
+  startSourceSchedule,
 } from "../../packages/hub/src/intake/index.ts";
 import { issueTarget } from "../../packages/hub/src/intake/targets.ts";
 import { object } from "../../packages/hub/src/server/wire.ts";
@@ -9,7 +14,6 @@ import type {
   HubStorage,
   SourcePosition,
 } from "../../packages/hub/src/storage/index.ts";
-import { CLOCK_MS, HubFixtureError } from "./hub-server-data.ts";
 import {
   BASE,
   type Delivery,
@@ -36,6 +40,8 @@ import {
   WORKSPACE,
   written,
 } from "./hub-intake-fixture.ts";
+import { CLOCK_MS, HubFixtureError } from "./hub-server-data.ts";
+import { sendRequest } from "./hub-server-wire.ts";
 
 const SKEW_MS = 300_000;
 const PULL = '["pull",7]';
@@ -269,6 +275,7 @@ describe("a recorded delivery", () => {
       status: 202,
       result: "recorded",
     });
+    await hub.drain();
     const once = written(hub.db);
     // A redelivery repeats the bytes. The unsigned headers may differ.
     expect(
@@ -357,7 +364,10 @@ describe("a recorded delivery", () => {
     const later = githubDelivery(pullEvent());
     const settle = async (order: readonly Delivery[]) => {
       await using hub = await openIntake();
-      for (const delivery of order) await hub.send("github", delivery);
+      for (const delivery of order) {
+        await hub.send("github", delivery);
+        await hub.drain();
+      }
       const { fences, obligations, work } = written(hub.db);
       return { fences, obligations, work };
     };
@@ -441,6 +451,62 @@ describe("a recorded delivery", () => {
   });
 });
 
+test("acknowledges durable work while the downstream write is held past the sender deadline", async () => {
+  const held = Promise.withResolvers<void>();
+  const processing = Promise.withResolvers<void>();
+  let draining: Promise<void> | undefined;
+  await using hub = await openIntake({
+    storage(storage) {
+      const downstream = {
+        ...storage,
+        async applySourceInvalidation(position: SourcePosition) {
+          processing.resolve();
+          await held.promise;
+          return storage.applySourceInvalidation(position);
+        },
+      };
+      return {
+        ...downstream,
+        async recordWebhookDelivery(delivery) {
+          const decision = storage.recordWebhookDelivery(delivery);
+          draining = notifyWork(
+            { storage: downstream, nowMs: () => CLOCK_MS },
+            delivery.partition,
+          );
+          // At the acknowledgement boundary, an independent reader is
+          // already trying to apply the durable obligation.
+          await processing.promise;
+          return decision;
+        },
+      };
+    },
+  });
+  const deadline = AbortSignal.timeout(750);
+  const elapsed = new Promise<void>((resolve) =>
+    deadline.addEventListener("abort", () => resolve(), { once: true }),
+  );
+  try {
+    expect(
+      replied(
+        await sendRequest(hub.webhooks, {
+          path: "/webhooks/github",
+          ...githubDelivery(pullEvent()),
+          signal: deadline,
+        }),
+      ),
+    ).toEqual({ status: 202, result: "recorded" });
+    await elapsed;
+    const { deliveries, obligations, work } = written(hub.db);
+    expect(deliveries).toHaveLength(1);
+    expect(obligations).toMatchObject([{ watermark: 1, applied: 0 }]);
+    expect(work).toEqual([]);
+  } finally {
+    held.resolve();
+    await draining;
+  }
+  expect(written(hub.db).work).toMatchObject([{ applied: 1 }]);
+});
+
 describe("a crash between the source and the work partition", () => {
   /** A storage whose named step fails once, after the delivery is durable. */
   const failingOnce =
@@ -462,11 +528,12 @@ describe("a crash between the source and the work partition", () => {
   test.each([
     ["applySourceInvalidation", 0],
     ["confirmSourceInvalidation", 1],
-  ] as const)("at %s is finished by the redelivery", async (step, workRows) => {
+  ] as const)("at %s is finished by the next drain", async (step, workRows) => {
     await using hub = await openIntake({ storage: failingOnce(step) });
     const delivery = githubDelivery(pullEvent());
     // The delivery is durable, so it is acknowledged and the fault reported.
     expect(replied(await hub.send("github", delivery)).status).toBe(202);
+    await hub.drain();
     expect(hub.defects).toMatchObject([
       { stage: "drain", partition: REPO_PARTITION },
     ]);
@@ -477,46 +544,90 @@ describe("a crash between the source and the work partition", () => {
       status: 200,
       result: "duplicate",
     });
+    await hub.drain();
     const { fences, obligations, work } = written(hub.db);
     expect(fences).toEqual([fenceAt(1)]);
     expect(obligations).toMatchObject([{ watermark: 1, applied: 1 }]);
     expect(work).toMatchObject([{ applied: 1 }]);
   });
 
-  test("is finished by a drain when the Hub starts again", async () => {
-    await using hub = await openIntake({
-      storage: failingOnce("applySourceInvalidation"),
-    });
-    for (const id of [1, 2])
-      await hub.send("github", githubDelivery(reviewEvent(id)));
-    // The second delivery already resumed the first. Leave two more behind.
-    expect(written(hub.db).obligations).toMatchObject([
-      { applied: 1 },
-      { applied: 1 },
-    ]);
-    for (const [index, id] of [3, 4].entries())
-      expect(
-        hub.storage.recordWebhookDelivery({
-          partition: REPO_PARTITION,
-          target: PULL,
-          authenticatedIdentity: `left-behind-${id}`,
-          bodyDigest: `sha256:${String(index).repeat(64)}`,
-          receivedAtMs: CLOCK_MS,
-        }),
-      ).toMatchObject({ ok: true, changed: true });
-    using restarted = hub.reopen();
+  test("the source scheduler resumes an acknowledged delivery after restart", async () => {
+    await using hub = await openIntake();
     expect(
-      await drainSourceInvalidations(restarted, REPO_PARTITION, {
-        nowMs: () => CLOCK_MS,
+      replied(await hub.send("github", githubDelivery(pullEvent()))),
+    ).toEqual({
+      status: 202,
+      result: "recorded",
+    });
+    expect((await hub.stop()).ok).toBe(true);
+    hub.storage[Symbol.dispose]();
+    expect(written(hub.db).obligations).toMatchObject([{ applied: 0 }]);
+
+    using reopened = hub.reopen();
+    // The pass carries the obligation over beside its reads: wait for that.
+    const resumed = Promise.withResolvers<void>();
+    const storage: typeof reopened = {
+      ...reopened,
+      confirmSourceInvalidation(position, atMs) {
+        const decision = reopened.confirmSourceInvalidation(position, atMs);
+        resumed.resolve();
+        return decision;
+      },
+    };
+    const clock = createSystemClock();
+    const options = { storage, nowMs: () => CLOCK_MS };
+    const refresher = createSourceRefresher({ ...options, readers: [] });
+    await using _schedule = startSourceSchedule({
+      ...options,
+      clock,
+      sources: [configuredSource(repositorySubject(REPO_ID))],
+      scope: hub.scope,
+      refresher: {
+        ...refresher,
+        refreshPending: async () => [],
+      },
+      scanner: {
+        scan: async () => ({
+          kind: "completed",
+          scanBoundaryId: "scan-1",
+          pages: 1,
+          deleted: [],
+          kept: [],
+        }),
+        confirmMissing: () => Promise.resolve(),
+      },
+      onDefect: (defect) => {
+        resumed.reject(new HubFixtureError(defect.cause));
+      },
+      recover: () => Promise.resolve(),
+    });
+    await resumed.promise;
+    expect(written(hub.db).obligations).toMatchObject([
+      { watermark: 1, applied: 1 },
+    ]);
+    expect(written(hub.db).work).toMatchObject([{ applied: 1 }]);
+  });
+
+  test("a bounded drain leaves subsequent obligations for the next pass", async () => {
+    await using hub = await openIntake();
+    for (const id of [1, 2])
+      expect(
+        replied(await hub.send("github", githubDelivery(reviewEvent(id)))),
+      ).toEqual({
+        status: 202,
+        result: "recorded",
+      });
+    const options = { nowMs: () => CLOCK_MS };
+    expect(
+      await drainSourceInvalidations(hub.storage, REPO_PARTITION, {
+        ...options,
         limit: 1,
       }),
     ).toEqual({ confirmed: 1, end: "stopped" });
     expect(
-      await drainSourceInvalidations(restarted, REPO_PARTITION, {
-        nowMs: () => CLOCK_MS,
-      }),
+      await drainSourceInvalidations(hub.storage, REPO_PARTITION, options),
     ).toEqual({ confirmed: 1, end: "drained" });
-    expect(written(hub.db).work).toMatchObject([{ applied: 4 }]);
+    expect(written(hub.db).work).toMatchObject([{ applied: 2 }]);
   });
 });
 
@@ -755,12 +866,10 @@ test("a signed body without the IDs its event needs is refused", async () => {
   expect(written(hub.db)).toEqual(before);
 });
 
-test("a storage refusal makes the source retry only when a retry can help", async () => {
+test("a storage refusal never acknowledges the delivery", async () => {
   for (const [code, status, result] of [
     ["busy", 503, "hub-busy"],
-    // Sending it again would not add the partition, so the source is told to
-    // stop and the supervisor learns what is missing.
-    ["missing-partition", 200, "ignored"],
+    ["missing-partition", 503, "recovery-paused"],
     ["recovery-paused", 503, "recovery-paused"],
   ] as const) {
     await using hub = await openIntake({

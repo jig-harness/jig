@@ -27,7 +27,7 @@ import {
   reportFindings,
 } from "../lib/findings.ts";
 import { type Drained, drain, KEEP_BYTES } from "../lib/bounded-shell.ts";
-import { spawnRooted } from "../lib/tree-root.ts";
+import { settleRooted, spawnRooted } from "../lib/tree-root.ts";
 import {
   MARKETPLACE_FILES,
   PLUGIN_DIR,
@@ -246,19 +246,18 @@ async function spawnClaude(
     stderr: "pipe",
     timeoutSec: VALIDATE_TIMEOUT_SEC,
   });
+  const settled = settleRooted(tree);
   const output = Promise.all([
-    drain(tree.child.stdout, tree.ended),
-    drain(tree.child.stderr, tree.ended),
+    drain(tree.child.stdout, settled),
+    drain(tree.child.stderr, settled),
   ]);
   try {
-    const end = await tree.ended;
-    tree.end("SIGKILL");
-    const [stdout, stderr] = await output;
-    if (!(await tree.rootExited()))
+    const [{ end, rootGone, cleanupError, timedOut }, [stdout, stderr]] =
+      await Promise.all([settled, output]);
+    if (!rootGone)
       throw new PluginValidatorError(
         `claude ${args.join(" ")} kept running after it was ended`,
       );
-    const cleanupError = tree.cleanupError();
     if (cleanupError)
       throw new PluginValidatorError(
         `claude ${args.join(" ")} process tree cleanup failed: ${cleanupError}`,
@@ -269,7 +268,7 @@ async function spawnClaude(
         `claude ${args.join(" ")} could not start: ${end.startError.message}`,
       );
     }
-    if (tree.timedOut())
+    if (timedOut)
       throw new PluginValidatorError(
         `claude ${args.join(" ")} did not finish within ${VALIDATE_TIMEOUT_SEC} seconds`,
       );
@@ -277,9 +276,13 @@ async function spawnClaude(
       throw new PluginValidatorError(
         `claude ${args.join(" ")} output was not read to its end`,
       );
+    if (!end.reported)
+      throw new PluginValidatorError(
+        `claude ${args.join(" ")} ended without reporting its exit status`,
+      );
     return {
       missing: false,
-      code: end.reported ? end.code : null,
+      code: end.code,
       output: claudeOutput(stdout, stderr),
     };
   } finally {
@@ -294,7 +297,13 @@ type ValidateOutcome =
 type ValidatorResult =
   | { kind: "skipped" }
   | { kind: "checked"; findings: Finding[] }
-  | { kind: "incomplete"; findings: Finding[]; missingTargets: string[] };
+  | { kind: "incomplete"; findings: Finding[]; missingTargets: string[] }
+  | {
+      kind: "failed";
+      findings: Finding[];
+      failures: string[];
+      missingTargets: string[];
+    };
 
 /** Run `claude plugin validate --strict` on `target`; a finding when it fails. */
 async function validate(
@@ -351,30 +360,33 @@ async function validatorFindings(
     validate(join(out, PLUGIN_DIR), PLUGIN_DIR, env, withSlot),
   ]);
   const outcomes: ValidateOutcome[] = [];
-  let failed = false;
-  let failure: unknown;
+  const failures: string[] = [];
   for (const outcome of settled) {
     if (outcome.status === "rejected") {
-      failed = true;
-      failure ??= outcome.reason;
+      failures.push(
+        outcome.reason instanceof Error
+          ? outcome.reason.message
+          : String(outcome.reason),
+      );
       continue;
     }
     outcomes.push(outcome.value);
   }
-  // Let the sibling validator finish (or release its slot) before the caller
-  // removes the artifact, then report the original error.
-  if (failed) throw failure;
   const missingTargets = outcomes
     .filter(
       (outcome): outcome is Extract<ValidateOutcome, { kind: "missing" }> =>
         outcome.kind === "missing",
     )
     .map((outcome) => outcome.target);
-  if (outcomes.length > 0 && missingTargets.length === outcomes.length)
-    return { kind: "skipped" };
   const findings = outcomes
     .map((outcome) => (outcome.kind === "finding" ? outcome.finding : null))
     .filter((found): found is Finding => found !== null);
+  // One validator's failure never discards the sibling validator's finding;
+  // the caller reports the finding and still fails closed.
+  if (failures.length > 0)
+    return { kind: "failed", findings, failures, missingTargets };
+  if (outcomes.length > 0 && missingTargets.length === outcomes.length)
+    return { kind: "skipped" };
   if (missingTargets.length > 0)
     return { kind: "incomplete", findings, missingTargets };
   return { kind: "checked", findings };
@@ -441,20 +453,26 @@ export async function checkPlugin(
       ...linkFindings(out, built.written),
       ...(validated.kind === "skipped" ? [] : validated.findings),
     ]);
+    const problems: string[] = [];
+    if (validated.kind === "incomplete")
+      problems.push(
+        `claude could not be started for ${validated.missingTargets.join(", ")} after running for another target`,
+      );
+    if (validated.kind === "failed") {
+      problems.push(
+        `claude plugin validate --strict could not run: ${validated.failures.join("; ")}`,
+      );
+      if (validated.missingTargets.length > 0)
+        problems.push(
+          `claude could not be started for ${validated.missingTargets.join(", ")}`,
+        );
+    }
     if (findings.length) {
       reportFindings(findings, env);
-      if (validated.kind === "incomplete")
-        console.error(
-          `${RULE}: claude could not be started for ${validated.missingTargets.join(", ")} after running for another target`,
-        );
+      for (const problem of problems) console.error(`${RULE}: ${problem}`);
       return 1;
     }
-    if (validated.kind === "incomplete")
-      return couldNotCheck(
-        RULE,
-        `claude could not be started for ${validated.missingTargets.join(", ")} after running for another target`,
-        env,
-      );
+    if (problems.length) return couldNotCheck(RULE, problems.join("; "), env);
     console.log(
       `${RULE}: OK — the artifact matches the plugin layout; manifests and marketplaces agree; every relative link in its Markdown resolves inside it${validated.kind === "checked" ? "; claude plugin validate --strict passes on the artifact" : ""}`,
     );

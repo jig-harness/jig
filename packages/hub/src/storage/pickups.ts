@@ -269,6 +269,18 @@ function keep(tx: Queries, kept: KeptPickup): boolean {
   return stored?.eligibility !== record || withdrawn !== undefined;
 }
 
+function markedIssues(query: PickupQuery) {
+  const partition = checkSourcePartition(query.partition);
+  const repositories = JSON.stringify(query.repositoryIds.map(identifier));
+  return sql`SELECT i.p,i.item FROM item_facet AS f
+    CROSS JOIN source_item AS i ON i.p=f.p AND i.item=f.item
+    WHERE f.p=${partition} AND f.facet='issue-label' AND f.value_text=${query.label}
+      AND i.source_kind='issue' AND i.closed_ms IS NULL
+      AND i.source_state IS NOT 'closed'
+      AND COALESCE(i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'), 0)
+      AND json_extract(i.item,'$[0]') IN (SELECT value FROM json_each(${repositories}))`;
+}
+
 export function pickupOperations(
   mutate: RecoveryMutation,
   read: Queries,
@@ -311,13 +323,40 @@ export function pickupOperations(
         storedInteger(readPosition(read)?.serial ?? 0, "recovery serial"),
       ),
 
+    /** Dependencies the source has never named, in issue and dependency order.
+     * The caller resolves only those in the same source partition. */
+    unreadPickupBlockers(query: PickupQuery): readonly string[] {
+      return readQuery(() => {
+        const rows = read.all<{ item: string; peer: string }>(
+          sql`SELECT DISTINCT i.item,e.peer FROM (${markedIssues(query)}) AS i
+            CROSS JOIN item_edge AS e ON e.p=i.p AND e.item=i.item
+              AND e.relation='blocked-by' AND e.peer_p=i.p
+            WHERE NOT EXISTS (SELECT 1 FROM source_item AS b WHERE b.p=e.peer_p AND b.item=e.peer)
+            ORDER BY i.item,e.peer`,
+        );
+        const unread = new Set<string>();
+        let lastItem: string | undefined;
+        let covered = false;
+        for (const { item, peer } of rows) {
+          if (item !== lastItem) {
+            lastItem = item;
+            covered = coveredByTakeover(
+              read,
+              identifier(query.workIdOf(storedIdentifier(item))),
+            );
+          }
+          if (!covered) unread.add(peer);
+        }
+        return [...unread];
+      });
+    },
+
     /** The open issues with the label, and everything that decides whether one
      * may start, all read at one moment. One behind a pull request that was
      * taken over is not up for pickup. */
     pickupWork(query: PickupQuery): PickupWork {
-      const p = checkSourcePartition(query.partition);
-      const repositories = JSON.stringify(query.repositoryIds.map(identifier));
-      const { label, host } = query;
+      const marked = markedIssues(query);
+      const { host } = query;
       return readQuery(() => {
         const nowMs = safeInteger(now(), "Hub clock");
         return {
@@ -327,16 +366,7 @@ export function pickupOperations(
             host !== undefined &&
             hostGrantMatches(read, "work", { ...host, nowMs }),
           issues: read
-            .all<{ item: string }>(
-              sql`SELECT i.item FROM item_facet AS f
-                CROSS JOIN source_item AS i ON i.p=f.p AND i.item=f.item
-                WHERE f.p=${p} AND f.facet='issue-label' AND f.value_text=${label}
-                  AND i.source_kind='issue' AND i.closed_ms IS NULL
-                  AND i.source_state IS NOT 'closed'
-                  AND COALESCE(i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'), 0)
-                  AND json_extract(i.item,'$[0]') IN (SELECT value FROM json_each(${repositories}))
-                ORDER BY i.item`,
-            )
+            .all<{ item: string }>(sql`${marked} ORDER BY i.item`)
             .map(({ item }) => issueOf(query, storedIdentifier(item), nowMs))
             .filter(({ workId }) => !coveredByTakeover(read, workId)),
         };

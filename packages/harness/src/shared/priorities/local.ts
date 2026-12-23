@@ -35,6 +35,8 @@ import {
 } from "../../../../../plugin/shared/priorities/record.ts";
 
 const LOCAL_FILE = "priorities.local.yaml";
+const UNAVAILABLE_IDENTITY =
+  "the repository's identity is unavailable (no origin URL naming a repository), so the individual file's references to repository objectives could not be checked";
 
 /** The individual priorities file's path. */
 export function localPrioritiesPath(
@@ -131,7 +133,10 @@ export function effectiveRecords(
       governs: false,
     };
   const record = local.record;
-  const read = repo.record === null ? [record] : [record, repo.record];
+  const read = withRepositoryAliases(
+    repo.record === null ? [record] : [record, repo.record],
+    repo,
+  );
   if (!names(record, read, repo)) return repository;
   const unresolved = referenceProblems(read).filter(
     (p) =>
@@ -165,20 +170,33 @@ export function effectiveRecords(
 /**
  * Why a valid individual record would block allocation for the repository
  * whose record is `repository` (a reference to one of its objectives that it
- * lacks, or a cycle), or `null`: the check `validate --local` (and
- * `jig dispatch check` on `main`'s release) runs in a checkout, where the
- * repository is known only by its record's scope.
+ * lacks, a cycle, or a reference to another scope when `slug` is unavailable),
+ * or `null`. The checkout is known by its real repository slug when `slug`
+ * names one, as well as by its record's scope.
  */
 export function repositoryReferenceProblem(
   local: Extract<LocalPrioritiesRead, { state: "valid" }>,
   repository: PrioritiesRecord,
+  slug: string | null = null,
 ): string | null {
   const scope = repository.scope;
-  return effectiveRecords(
-    local,
-    { slug: scope, scope, record: repository },
-    null,
-  ).blocked;
+  const repo = { slug: slug ?? scope, scope, record: repository };
+  const blocked = effectiveRecords(local, repo, null).blocked;
+  if (blocked !== null || slug !== null) return blocked;
+  const read = withRepositoryAliases([local.record, repository], repo);
+  const unchecked = [
+    ...new Set(
+      referenceProblems(read)
+        .filter(
+          (p) =>
+            p.from.level === "individual" && p.target.level === "repository",
+        )
+        .map(({ target: r }) => refKey(r.level, r.scope, r.id)),
+    ),
+  ];
+  return unchecked.length === 0
+    ? null
+    : `${UNAVAILABLE_IDENTITY} (${unchecked.join(", ")})`;
 }
 
 /**
@@ -193,9 +211,7 @@ export function unknownRepositoryProblem(
   const refers = local.record.objectives.some((o) =>
     (o.refs ?? []).some((r) => r.level === "repository"),
   );
-  return refers
-    ? `the repository's identity is unavailable (no readable GitHub origin), so the individual file's references to repository objectives could not be checked; ${unreadable}`
-    : null;
+  return refers ? `${UNAVAILABLE_IDENTITY}; ${unreadable}` : null;
 }
 
 /**
@@ -213,6 +229,29 @@ export function unreadableRepositoryProblem(
     { slug, scope: slug, record: null },
     unreadable,
   ).blocked;
+}
+
+/**
+ * `read` with `repo.record` also keyed under every scope spelling that
+ * resolves to this repository (`repo.slug`, `repo.record.scope`, ignoring
+ * case), so `referenceProblems` and `resolvedSelectors` resolve the slug and
+ * the record's own scope to the same record while keeping each reference's
+ * written scope in diagnostics.
+ */
+function withRepositoryAliases(
+  read: readonly PrioritiesRecord[],
+  repo: RankedRepository,
+): readonly PrioritiesRecord[] {
+  if (repo.record === null) return read;
+  const record = repo.record;
+  const aliases = new Set<string>();
+  for (const r of read)
+    for (const o of r.objectives)
+      for (const ref of o.refs ?? [])
+        if (isThisRepository(ref, repo) && ref.scope !== record.scope)
+          aliases.add(ref.scope);
+  if (aliases.size === 0) return read;
+  return [...read, ...[...aliases].map((scope) => ({ ...record, scope }))];
 }
 
 /** The objective with its references replaced by the selectors they resolve to. */

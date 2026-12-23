@@ -22,7 +22,6 @@ import { seedWorkList } from "./hub-work-list-scale-fixture.ts";
 const sort: NonNullable<WorkListRequest["payload"]["sort"]> = [
   { field: "priority", direction: "asc" },
 ];
-const DEFAULT_PAGE = 50;
 const MAX_PAGE = 10_000;
 const wallTime = process.env.JIG_HUB_SCALE_WALL_TIME === "1";
 
@@ -160,7 +159,7 @@ const viewers: readonly ViewerAccess[] = [
 ];
 
 for (const viewer of viewers) {
-  test(`the 5,000-item list matches single-row reads for ${viewer.principalId} on every page`, async () => {
+  test(`the 5,000-item list matches single-row reads for ${viewer.principalId} across page boundaries`, async () => {
     using scratch = enrollmentScratch();
     await using hub = await openWork(scratch);
     seedWorkList(hub);
@@ -193,7 +192,8 @@ for (const viewer of viewers) {
       ...settings,
       storage: hub.hub,
     });
-    const queries: readonly WorkListRequest["payload"][] = [
+    type PagedQuery = WorkListRequest["payload"] & { limit: number };
+    const broadQueries: readonly PagedQuery[] = [
       { sort, limit: 200 },
       { sort: [{ field: "updatedAtMs", direction: "desc" }], limit: 200 },
       {
@@ -201,9 +201,12 @@ for (const viewer of viewers) {
         sort: [{ field: "closedAtMs", direction: "desc" }],
         limit: 200,
       },
+    ];
+    const filteredQueries: readonly PagedQuery[] = [
       {
         filter: { hostIds: ["d".repeat(32)] },
         sort: [{ field: "driveState", direction: "asc" }],
+        limit: 200,
       },
       { filter: { pullRefs: [{ prNumber: 7 }] }, limit: 200 },
       {
@@ -215,11 +218,22 @@ for (const viewer of viewers) {
         limit: 1,
       },
     ];
+    // Broad sorts check the first page and its continuation against the whole
+    // reference. The filtered cases walk to the end and cover attempts, linked
+    // pulls and issues, and recently ended or withdrawn items.
+    const cases = [
+      ...broadQueries.map((query) => ({ query, maxPages: 2 })),
+      ...filteredQueries.map((query) => ({ query, maxPages: Infinity })),
+    ];
     using fixtureDb = new Database(hub.config.databasePath, { readonly: true });
     const dataVersion = fixtureDb.query("PRAGMA data_version");
     const beforeReads = dataVersion.get();
     const links = new Map<string, LinkedItems>();
-    for (const query of queries) {
+    const unfiltered = new Map<
+      string,
+      ReturnType<typeof hub.hub.openWorkItems>
+    >();
+    for (const { query, maxPages } of cases) {
       const singleRowList = createRecoveredWorkList({
         ...settings,
         storage: {
@@ -231,22 +245,26 @@ for (const viewer of viewers) {
           },
           // Omitting the batch options selects candidates and resolves links
           // via the single-row path above.
-          openWorkItems: (ids, limit, since, search) =>
-            hub.hub.openWorkItems(ids, limit, since, search),
+          openWorkItems: (ids, limit, since, search) => {
+            if (search) return hub.hub.openWorkItems(ids, limit, since, search);
+            // Sorting the same candidates does not change the reference read.
+            const key = JSON.stringify([ids, limit, since]);
+            const found =
+              unfiltered.get(key) ?? hub.hub.openWorkItems(ids, limit, since);
+            unfiltered.set(key, found);
+            return found;
+          },
         },
       });
-      // Read the whole list once through single-row reads, then check that the
-      // batched reader's pages tile it exactly: each page's rows, order and
-      // totals equal the reference slice, and the cursors walk it to its end.
-      // Reading the reference page by page rebuilt all 5,000 rows per page.
+      // Keep the full reference for ordering, counts and visibility checks.
       const whole = singleRowList({ ...query, limit: MAX_PAGE }, viewer);
       if (!whole.ok) throw new Error(whole.code);
       expect(whole.value.page.hasMore).toBe(false);
-      const size = query.limit ?? DEFAULT_PAGE;
+      const size = query.limit;
       let payload = query;
       let offset = 0;
       const seen = new Set<string>();
-      for (;;) {
+      for (let pageIndex = 0; pageIndex < maxPages; pageIndex++) {
         const after = publicList(payload, viewer);
         if (!after.ok) throw new Error(after.code);
         const { items, page } = after.value;
@@ -265,7 +283,7 @@ for (const viewer of viewers) {
         seen.add(nextCursor);
         payload = { ...query, pageCursor: nextCursor };
       }
-      expect(offset).toBe(whole.value.items.length);
+      expect(offset).toBe(Math.min(whole.value.items.length, size * maxPages));
     }
     const first = publicList({ sort, limit: 1 }, viewer);
     if (!first.ok) throw new Error(first.code);

@@ -9,6 +9,7 @@ import {
   statSync,
   writeSync,
 } from "node:fs";
+import { observeLoopPass } from "../adapters/loop-stalls.ts";
 import type { RecordedRun } from "../recovery-log/port.ts";
 import { readAlone, unreadable } from "./alone.ts";
 import { HubStorageError } from "./connection.ts";
@@ -223,8 +224,10 @@ export function runCommits(
   /** Move the log into the main file. A reader, such as a running backup, can
    * prevent that for a while. The log then keeps growing. */
   function fold(progress: Progress) {
-    const [busy] =
-      sqlite.query("PRAGMA wal_checkpoint(TRUNCATE)").values()[0] ?? [];
+    const [busy] = observeLoopPass(
+      "storage.wal-checkpoint",
+      () => sqlite.query("PRAGMA wal_checkpoint(TRUNCATE)").values()[0] ?? [],
+    );
     if (Number(busy) === 0) folded = progress;
   }
   fold(readOrigin(sqlite).progress);

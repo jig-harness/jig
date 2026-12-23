@@ -490,6 +490,43 @@ describe("the machine file's account", () => {
     expect(denial()).toContain(reason);
   });
 
+  test("holds built-in Codex OpenAI with an explicit base URL", () => {
+    host.machine((doc) => {
+      Object.assign(account(doc), {
+        harness: "codex",
+        provider: "openai",
+        base_url: "https://api.openai.com",
+      });
+    });
+    host.grant((doc) => {
+      repository(doc).allowed_providers = ["openai"];
+    });
+    expect(denial()).toContain(
+      "configured, not admitted: built-in Codex OpenAI with base_url",
+    );
+  });
+
+  test("holds default-route Anthropic when Claude Code settings override its endpoint", () => {
+    host.machine((doc) => {
+      delete account(doc).base_url;
+    });
+    host.grant((doc) => {
+      profile(doc).destination = "api.anthropic.com";
+    });
+    expect(denial()).toBe("granted");
+    writeFileSync(
+      join(host.dir, "account", "settings.json"),
+      JSON.stringify({
+        env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" },
+      }),
+    );
+    const reason = denial();
+    expect(reason).toContain(
+      "configured, not admitted: settings.json env.ANTHROPIC_BASE_URL",
+    );
+    expect(reason).not.toContain("https://api.anthropic.com");
+  });
+
   test("is denied when its endpoint is on another host than the approved one", () => {
     host.grant((doc) => {
       profile(doc).destination = "api.example.com";
