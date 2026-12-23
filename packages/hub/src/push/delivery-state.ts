@@ -1,11 +1,42 @@
-// Scope: shared state for the non-blocking Web Push delivery worker: one
-// opening lookup per repository per drain pass, in-flight send tracking, and
-// grouping helpers.
-import type { OpenedPull } from "../storage/publication.ts";
+// Scope: feed scanning, shared opening reads and in-flight send tracking
+// for the non-blocking Web Push delivery worker.
+import type { RecoveredHubStorage } from "../storage/index.ts";
+import type { SharedPullOpenings } from "../storage/publication.ts";
+
+const DELTA_BATCH_LIMIT = 500;
+const MAX_DELTA_BATCHES_PER_DRAIN = 20;
+
+export interface DeltaScan {
+  cursor: number;
+  readonly work: Map<string, number>;
+}
+
+export function scanChangedWork(
+  storage: Pick<RecoveredHubStorage, "changedWorkSince">,
+  scan: DeltaScan,
+  sinceAtMs: number,
+  nowMs: number,
+): "caught-up" | "truncated" | "gap" {
+  for (let i = 0; i < MAX_DELTA_BATCHES_PER_DRAIN; i += 1) {
+    const batch = storage.changedWorkSince(
+      scan.cursor,
+      DELTA_BATCH_LIMIT,
+      i === 0 ? sinceAtMs : undefined,
+      i === 0 ? nowMs : undefined,
+    );
+    if (!batch) return "gap";
+    for (const [workId, serial] of batch.work) {
+      scan.work.set(workId, Math.max(scan.work.get(workId) ?? 0, serial));
+    }
+    scan.cursor = batch.serial;
+    if (!batch.truncated) return "caught-up";
+  }
+  return "truncated";
+}
 
 export type OpeningsFor = (
   workIds: Iterable<string>,
-) => ReadonlyMap<string, readonly OpenedPull[]>;
+) => ReadonlyMap<string, SharedPullOpenings>;
 
 export interface OpeningsReader {
   readonly for: OpeningsFor;
@@ -17,17 +48,17 @@ interface OpeningStore {
   openedPullsIn(
     forge: string,
     repository: string,
-  ): ReadonlyMap<string, readonly OpenedPull[]>;
+  ): ReadonlyMap<string, SharedPullOpenings>;
 }
 
 /** Shares one opening lookup per repository across all the pull requests in a
  * drain pass, so a batch of changed pull requests reads the opening effects
  * once instead of once per pull request. */
 export function openingsReader(storage: OpeningStore): OpeningsReader {
-  const byRepo = new Map<string, ReadonlyMap<string, readonly OpenedPull[]>>();
+  const byRepo = new Map<string, ReadonlyMap<string, SharedPullOpenings>>();
   return {
     for: (workIds) => {
-      const found = new Map<string, readonly OpenedPull[]>();
+      const found = new Map<string, SharedPullOpenings>();
       const repos = new Map<
         string,
         { readonly forge: string; readonly repository: string; ids: string[] }
@@ -49,7 +80,8 @@ export function openingsReader(storage: OpeningStore): OpeningsReader {
           openings = storage.openedPullsIn(forge, repository);
           byRepo.set(key, openings);
         }
-        for (const id of ids) found.set(id, openings.get(id) ?? []);
+        for (const id of ids)
+          found.set(id, openings.get(id) ?? { pulls: [], bases: [] });
       }
       return found;
     },

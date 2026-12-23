@@ -2,7 +2,10 @@
 // reads within a batch of changed pull requests, and deliver a transition that
 // lands during a drain to a device subscribed before it at the later serial.
 import { Database } from "bun:sqlite";
+import { strict as assert } from "node:assert";
 import { describe, expect, test } from "bun:test";
+import { FEED_DECISIONS } from "../../packages/hub/src/storage/feed-changes.ts";
+import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
 import type { PushNotificationPayload } from "../../packages/protocol/src/web-push.ts";
 import { pushStorePath } from "../../packages/hub/src/push/store.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
@@ -15,7 +18,7 @@ import {
   PUBLIC_DNS,
   pushOf,
 } from "./hub-web-push-fixture.ts";
-import { FORGE, openWork } from "./hub-work-fixture.ts";
+import { FORGE, openWork, storeWork } from "./hub-work-fixture.ts";
 
 describe("Hub Web Push batching", () => {
   test("a batch of changed pull requests shares one pull-opening lookup per repository", async () => {
@@ -79,111 +82,146 @@ describe("Hub Web Push batching", () => {
     expect(sent[0]?.title).toBe("3 pull requests ready to merge");
   });
 
-  test("a device that subscribes before a transition during a drain receives it and records the later serial", async () => {
-    using scratch = enrollmentScratch();
-    const vapid = makeVapid(scratch.directory);
-    const device = makeDevice();
-    const sent: { endpoint: string; payload: PushNotificationPayload }[] = [];
-    let enteredSend: (() => void) | undefined;
-    const entered = new Promise<void>((resolve) => {
-      enteredSend = resolve;
-    });
-    let releaseSend: (() => void) | undefined;
-    const gate = new Promise<void>((resolve) => {
-      releaseSend = resolve;
-    });
-    let blocked = false;
-    await using hub = await openWork(scratch, {
-      push: {
-        vapid,
-        lookup: PUBLIC_DNS,
-        coalesceMs: 60_000,
-        sendRaw: async (req) => {
-          sent.push({
-            endpoint: req.pinned.url.href,
-            payload: decryptPush(req.body, device),
-          });
-          if (!blocked) {
-            blocked = true;
-            enteredSend?.();
-            await gate;
-          }
-          return { status: 201, retryAfterHeader: null };
+  test.each([
+    { boundary: "the first read", advancingReads: 1, backlog: 0 },
+    { boundary: "the retry limit", advancingReads: 3, backlog: 0 },
+    { boundary: "a truncated backlog", advancingReads: 0, backlog: 10_001 },
+    { boundary: "a feed gap", advancingReads: 1, backlog: 0, gap: true },
+  ])(
+    "stamps a transition after $boundary with its feed serial",
+    async ({ advancingReads, backlog, gap = false }) => {
+      using scratch = enrollmentScratch();
+      const vapid = makeVapid(scratch.directory);
+      const device = makeDevice();
+      const sent: PushNotificationPayload[] = [];
+      const lateEndpoint = "https://fcm.googleapis.com/alice/late";
+      await using hub = await openWork(scratch, {
+        push: {
+          vapid,
+          lookup: PUBLIC_DNS,
+          coalesceMs: 60_000,
+          sendRaw: async (req) => {
+            if (req.pinned.url.href === lateEndpoint)
+              sent.push(decryptPush(req.body, device));
+            return { status: 201, retryAfterHeader: null };
+          },
         },
-      },
-    });
-    await hub.admin.allowViewer({ ...terms, fleetScope: "all" });
-    const alice = await browser(hub, asAlice);
-    const earlyEndpoint = "https://fcm.googleapis.com/alice/early";
-    const lateEndpoint = "https://fcm.googleapis.com/alice/late";
-    expect(
-      (
-        await ask(
-          hub,
-          "feed",
-          "/feed/push/subscribe",
-          alice,
-          frame("push.subscribe", {
-            endpoint: earlyEndpoint,
-            keys: device.keys,
-            eventKinds: ["pr-ready"],
-          }),
-        )
-      ).status,
-    ).toBe(200);
-    await pushOf(hub).flush();
+      });
+      await hub.admin.allowViewer({ ...terms, fleetScope: "all" });
+      const alice = await browser(hub, asAlice);
+      expect(
+        (
+          await ask(
+            hub,
+            "feed",
+            "/feed/push/subscribe",
+            alice,
+            frame("push.subscribe", {
+              endpoint: "https://fcm.googleapis.com/alice/early",
+              keys: makeDevice().keys,
+              eventKinds: ["pr-ready"],
+            }),
+          )
+        ).status,
+      ).toBe(200);
+      const { store, flush } = pushOf(hub);
+      const [early] = store.listSubscriptions();
+      assert(early);
+      await flush();
 
-    scratch.advance(1_000);
-    await keepReadyPull(hub, scratch.clock.now(), {
-      prNumber: 31,
-      headSha: "1".repeat(40),
-    });
-    const flushing = pushOf(hub).flush();
-    await entered;
+      const nowMs = scratch.clock.now();
+      const position = hub.hub.feedPosition(nowMs);
+      const headSha = "2".repeat(40);
+      const workId = `pull:${FORGE}:1001:31`;
+      const earlierWork = `pull:${FORGE}:1001:32`;
+      const ref = sourceItemOf(workId);
+      assert(ref);
+      const storage = hub.hub;
+      const original = {
+        feedPosition: storage.feedPosition,
+        changedWorkSince: storage.changedWorkSince,
+        openedPullsIn: storage.openedPullsIn,
+      };
+      await keepReadyPull(hub, nowMs, { prNumber: 31, headSha });
+      if (backlog) await keepReadyPull(hub, nowMs, { prNumber: 32, headSha });
+      const setDraft = (draft: 0 | 1) =>
+        storeWork(hub, (db) => {
+          db.run("UPDATE source_item SET draft=? WHERE p=? AND item=?", [
+            draft,
+            ref.partition,
+            ref.item,
+          ]);
+        });
+      if (advancingReads) setDraft(1);
 
-    expect(
-      (
-        await ask(
-          hub,
-          "feed",
-          "/feed/push/subscribe",
-          alice,
-          frame("push.subscribe", {
+      // Step the feed by hand so the subscription and the move out of draft
+      // happen inside the synchronous opening lookup.
+      const oldSerial = position.serial + (gap ? FEED_DECISIONS + 1 : 1);
+      const transitionSerial = backlog
+        ? position.serial + backlog
+        : oldSerial + advancingReads;
+      let serial = backlog ? transitionSerial : oldSerial;
+      let remainingReads = advancingReads;
+      const subscribe = (currentSerial: number) => {
+        expect(
+          store.upsertSubscription({
+            viewer: early.viewer,
+            sessionHash: early.sessionHash,
+            grantRevision: early.grantRevision,
             endpoint: lateEndpoint,
-            keys: device.keys,
+            p256dh: device.keys.p256dh,
+            authSecret: device.keys.auth,
             eventKinds: ["pr-ready"],
-          }),
-        )
-      ).status,
-    ).toBe(200);
-    const late = pushOf(hub)
-      .store.listSubscriptions()
-      .find((sub) => sub.endpoint === lateEndpoint);
-    expect(late).toBeDefined();
-    scratch.advance(1_000);
-    const headSha = "2".repeat(40);
-    await keepReadyPull(hub, scratch.clock.now(), {
-      prNumber: 31,
-      headSha,
-    });
-    releaseSend?.();
-    await flushing;
+            nowMs,
+            currentSerial,
+          }).ok,
+        ).toBe(true);
+      };
+      if (backlog) subscribe(transitionSerial - 1);
+      Object.assign(storage, {
+        feedPosition: () => ({ ...position, serial }),
+        changedWorkSince: (after: number, limit: number) => {
+          if (serial - after > FEED_DECISIONS) return undefined;
+          const next = backlog ? Math.min(after + limit, serial) : serial;
+          const work = new Map<string, number>();
+          if (next > after) work.set(workId, next);
+          if (backlog && after < oldSerial) work.set(earlierWork, oldSerial);
+          return { serial: next, work, truncated: next < serial };
+        },
+        openedPullsIn: (...args: Parameters<typeof original.openedPullsIn>) => {
+          if (remainingReads > 0) {
+            remainingReads -= 1;
+            if (remainingReads === 0) {
+              subscribe(serial);
+              setDraft(0);
+            }
+            serial += 1;
+          }
+          return original.openedPullsIn(...args);
+        },
+      });
+      try {
+        await flush();
+      } finally {
+        Object.assign(storage, original);
+      }
 
-    const lateSent = sent.filter(({ endpoint }) => endpoint === lateEndpoint);
-    expect(lateSent).toHaveLength(1);
-    expect(lateSent[0]?.payload.kind).toBe("pr-ready");
-    using storeDb = new Database(pushStorePath(hub.config.databasePath), {
-      readonly: true,
-      safeIntegers: true,
-    });
-    const transition = storeDb
-      .query<{ first_serial: bigint }, [string]>(
+      using storeDb = new Database(pushStorePath(hub.config.databasePath), {
+        readonly: true,
+        safeIntegers: true,
+      });
+      const transition = storeDb.query<{ first_serial: bigint }, [string]>(
         "SELECT first_serial FROM push_transition WHERE dedup_key=?",
-      )
-      .get(`pr-ready:pull:${FORGE}:1001:31:${headSha}`);
-    expect(transition).not.toBeNull();
-    expect(Number(transition?.first_serial)).toBeGreaterThan(
-      late?.subscribedSerial ?? Number.MAX_SAFE_INTEGER,
-    );
-  });
+      );
+      expect(
+        transition.get(`pr-ready:${workId}:${headSha}`)?.first_serial,
+      ).toBe(BigInt(transitionSerial));
+      if (backlog) {
+        expect(
+          transition.get(`pr-ready:${earlierWork}:${headSha}`)?.first_serial,
+        ).toBe(BigInt(position.serial + 1));
+      }
+      expect(sent.map(({ kind }) => kind)).toEqual(gap ? [] : ["pr-ready"]);
+    },
+  );
 });

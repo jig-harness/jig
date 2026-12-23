@@ -18,7 +18,7 @@ import {
   agentRunOf,
   matchesOpeningBase,
   managedPulls,
-  type OpenedPull,
+  type SharedPullOpenings,
   openedPullsIn as readOpenedPullsIn,
   openedPullEffect,
   openedPullNumber,
@@ -280,18 +280,20 @@ export function workItemOperations(
     ref: SourceItemRef,
     nowMs: number,
     managed?: { readonly pullId: string },
-    sharedOpenings?: readonly OpenedPull[],
+    sharedOpenings?: SharedPullOpenings,
   ): SettledPull | undefined {
-    const pullId = (managed ?? managedPulls(db, ref, sharedOpenings).at(-1))
-      ?.pullId;
+    const pullId = (
+      managed ?? managedPulls(db, ref, sharedOpenings?.pulls).at(-1)
+    )?.pullId;
     const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
     const settlement = pull && settlementOf(db, pull);
     if (!pullId || !settlement || settlement.outcome === "reopened")
       return undefined;
-    const followup = (
-      sharedOpenings
-        ? followupState(db, pullId, nowMs, () => sharedOpenings)
-        : followupState(db, pullId, nowMs)
+    const followup = followupState(
+      db,
+      pullId,
+      nowMs,
+      sharedOpenings ? { openings: () => sharedOpenings.pulls } : undefined,
     )?.kind;
     return {
       prNumber: Number(pullId.split(":").at(-1)),
@@ -307,7 +309,7 @@ export function workItemOperations(
     { approval }: SourceItemView,
     nowMs: number,
     managed?: readonly { readonly hostId?: string; readonly repoId: string }[],
-    sharedOpenings?: readonly OpenedPull[],
+    sharedOpenings?: SharedPullOpenings,
   ): Pick<WorkItem, "autoMergeUntilMs" | "baseChanged" | "repairRounds"> {
     const autoMergeUntilMs = standingUntil(db, workId, nowMs);
     const baseChanged =
@@ -317,8 +319,8 @@ export function workItemOperations(
       ? managed.flatMap(({ hostId, repoId }) =>
           hostId === undefined ? [] : [repoId],
         )
-      : managedPulls(db, ref, sharedOpenings).flatMap(({ attempt, repoId }) =>
-          attempt === undefined ? [] : [repoId],
+      : managedPulls(db, ref, sharedOpenings?.pulls).flatMap(
+          ({ attempt, repoId }) => (attempt === undefined ? [] : [repoId]),
         );
     return {
       ...(autoMergeUntilMs === undefined ? {} : { autoMergeUntilMs }),
@@ -487,7 +489,7 @@ export function workItemOperations(
     sourceOpen: boolean,
     records?: RecordedWork,
     managed?: PublicationLinks,
-    sharedOpenings?: readonly OpenedPull[],
+    sharedOpenings?: SharedPullOpenings,
   ): WorkItem | undefined {
     const item = sourceItem(ref.partition, ref.item);
     if (!item) return undefined;
@@ -536,7 +538,7 @@ export function workItemOperations(
     nowMs: number,
     published: boolean,
     managed: PublicationLinks | undefined,
-    sharedOpenings?: readonly OpenedPull[],
+    sharedOpenings?: SharedPullOpenings,
   ) {
     const links = managed ? (managed.get(workId) ?? []) : undefined;
     const opened = links?.at(-1);
@@ -785,7 +787,7 @@ export function workItemOperations(
     workItem(
       workId: string,
       repositoryIds: readonly string[],
-      sharedOpenings?: readonly OpenedPull[],
+      sharedOpenings?: SharedPullOpenings,
     ): WorkItem | undefined {
       const ref = sourceItemOf(workId);
       if (!ref) return undefined;

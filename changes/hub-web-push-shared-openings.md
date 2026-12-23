@@ -1,3 +1,3 @@
 ### Fixed
 
-- The Hub shares pull-opening reads across a batch of Web Push changes, so several changed pull requests cost one lookup per repository; a device that subscribes before a later transition still receives the notification and records the later serial.
+- The Hub shares one pull-opening lookup per repository across a batch of Web Push changes. It waits for the feed to cover the work it inspected before recording a transition, so a device subscribed before that transition can receive it.
