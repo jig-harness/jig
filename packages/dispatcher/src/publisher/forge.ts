@@ -12,7 +12,7 @@ import { person, PublicationProblem, Unanswered } from "./problem.ts";
 import { rememberOAuthScopes } from "./workflow-right.ts";
 
 const ANSWER_BYTES = 4 << 20;
-const DEADLINE_MS = 20_000;
+export const GITHUB_REQUEST_DEADLINE_MS = 20_000;
 const COMMENTS = 100;
 /** The Hub judges no pull request with more comments than these pages hold. */
 const COMMENT_PAGES = 20;
@@ -25,6 +25,7 @@ export const object = (value: unknown): Json =>
 interface Answer {
   readonly status: number;
   readonly body: unknown;
+  readonly hasNextPage?: true;
 }
 
 export interface PullRequest {
@@ -75,7 +76,7 @@ function shownPull(value: unknown): ShownPull | undefined {
 
 /** GitHub's REST API for one repository. */
 export function githubApi(api: string, repo: string, token: () => string) {
-  async function ask(
+  async function request(
     path: string,
     body?: object,
     method = body ? "POST" : "GET",
@@ -85,7 +86,7 @@ export function githubApi(api: string, repo: string, token: () => string) {
     const rawToken = token();
     const bearer = `Bearer ${rawToken}`;
     try {
-      const response = await fetch(`${api}/repos/${repo}${path}`, {
+      const response = await fetch(`${api}${path}`, {
         method,
         headers: {
           Accept: "application/vnd.github+json",
@@ -97,8 +98,11 @@ export function githubApi(api: string, repo: string, token: () => string) {
         ...(body ? { body: JSON.stringify(body) } : {}),
         redirect: "manual",
         signal: signal
-          ? AbortSignal.any([signal, AbortSignal.timeout(DEADLINE_MS)])
-          : AbortSignal.timeout(DEADLINE_MS),
+          ? AbortSignal.any([
+              signal,
+              AbortSignal.timeout(GITHUB_REQUEST_DEADLINE_MS),
+            ])
+          : AbortSignal.timeout(GITHUB_REQUEST_DEADLINE_MS),
       });
       rememberOAuthScopes(rawToken, response.headers.get("x-oauth-scopes"));
       const chunks: Uint8Array[] = [];
@@ -112,6 +116,9 @@ export function githubApi(api: string, repo: string, token: () => string) {
       const text = Buffer.concat(chunks).toString("utf8");
       return {
         status: response.status,
+        ...(response.headers.get("link")?.includes('rel="next"')
+          ? { hasNextPage: true }
+          : {}),
         body:
           response.status < 300 && response.status !== 204
             ? JSON.parse(text)
@@ -133,7 +140,12 @@ export function githubApi(api: string, repo: string, token: () => string) {
     );
   }
 
-  return { ask, readable };
+  return {
+    ask: (path: string, body?: object, method?: string, signal?: AbortSignal) =>
+      request(`/repos/${repo}${path}`, body, method, signal),
+    viewer: (signal: AbortSignal) => request("/user", undefined, "GET", signal),
+    readable,
+  };
 }
 
 export function githubForge(api: string, repo: string, token: () => string) {
@@ -222,7 +234,7 @@ export function githubForge(api: string, repo: string, token: () => string) {
      * All pages together get the time of one request. */
     async earlierLine(prNumber: number): Promise<EarlierLine> {
       const comments: EarlierComment[] = [];
-      const signal = AbortSignal.timeout(DEADLINE_MS);
+      const signal = AbortSignal.timeout(GITHUB_REQUEST_DEADLINE_MS);
       for (let page = 1; page <= COMMENT_PAGES; page += 1) {
         const path = `/issues/${prNumber}/comments?per_page=${COMMENTS}&page=${page}`;
         const shown = readable(await ask(path, undefined, "GET", signal));

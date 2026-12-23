@@ -99,6 +99,7 @@ function dispatch(
     said !== undefined
       ? h("small", "checking-text", said)
       : offered && h("small", "", "Offered"),
+    row.reason?.startsWith("Idle fill pickup.") && h("small", "", "Idle fill"),
   );
 }
 

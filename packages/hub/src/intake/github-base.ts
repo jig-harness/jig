@@ -15,6 +15,7 @@ import {
   prioritiesRef,
 } from "./github-priorities-record.ts";
 import type { GithubRepository, ManagedBase } from "./github-reader-types.ts";
+import { GITHUB_LOGIN } from "./github-review-permission.ts";
 import { priorityPolicyError } from "./github-priority.ts";
 import { BASE_QUERY } from "./github-queries.ts";
 import {
@@ -111,6 +112,13 @@ function locatePolicyDocument(
   if (blob?.isTruncated !== false || typeof blob.text !== "string")
     return { ok: false };
   return { ok: true, doc: Bun.YAML.parse(blob.text) };
+}
+
+function factoryIdentityOf(doc: unknown) {
+  const login = object(object(doc)?.dispatch)?.identity;
+  return typeof login === "string" && GITHUB_LOGIN.test(login)
+    ? { factoryIdentity: login.toLowerCase() }
+    : {};
 }
 
 /** Undefined is no service. Null is a declaration that cannot be honored. */
@@ -228,6 +236,7 @@ function validateBaseAnswer(
     base: {
       ...base.value,
       allowedProviders: providerPolicy.providers,
+      ...factoryIdentityOf(policyDoc.ok ? policyDoc.doc : undefined),
       ...(testPostgres ? { testPostgres } : {}),
       ...(githubParking ? { githubParking } : {}),
       ...(githubCloseLabels ? { githubCloseLabels } : {}),

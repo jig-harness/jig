@@ -13,6 +13,10 @@ import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { holdsWork } from "./lapse.ts";
 import {
+  currentIdleAssignmentRevision,
+  idleFillAssignmentRevision,
+} from "./idle-assignment.ts";
+import {
   madeEffect,
   managedNumbers,
   managedPulls,
@@ -346,12 +350,30 @@ export function appliedFollowupWrite(
 
 type TrackerTarget = Extract<EffectTarget, { sourceInstanceId: string }>;
 
-function withinPickupClaim(workId: string, target: TrackerTarget): boolean {
-  if (!workId.startsWith("issue:") || workId.startsWith("issue:github.com:"))
-    return false;
+function withinPickupClaim(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  target: TrackerTarget,
+): boolean {
+  if (!workId.startsWith("issue:")) return false;
   const [, sourceInstanceId, , itemId] = workId.split(":");
   if (target.sourceInstanceId !== sourceInstanceId || target.itemId !== itemId)
     return false;
+  if (sourceInstanceId === "github.com") {
+    const planned = first<{ assignee: string | null }>(
+      tx,
+      sql`SELECT json_extract(o.payload,'$.idleFill.assignee') AS assignee
+      FROM attempt_recovery r JOIN offer o ON o.p=r.p AND o.offer_id=r.offer_id
+      WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}
+        AND json_type(o.payload,'$.idleFill.assignmentRevision') IS NULL`,
+    );
+    return (
+      target.action === "assign" &&
+      !!planned?.assignee &&
+      target.assignee === planned.assignee
+    );
+  }
   if (target.action === "assign")
     return target.assignee !== null && target.assignee.length > 0;
   return (
@@ -411,6 +433,27 @@ export function mayPark(
   );
 }
 
+function idleFillMayLaunch(tx: Queries, workId: string, attempt: number) {
+  const fill = first<{ assignee: string; revision: bigint | null }>(
+    tx,
+    sql`SELECT json_extract(o.payload,'$.idleFill.assignee') AS assignee,
+      json_extract(o.payload,'$.idleFill.assignmentRevision') AS revision
+      FROM attempt_recovery r JOIN offer o ON o.p=r.p AND o.offer_id=r.offer_id
+      WHERE r.p='work' AND r.work_id=${workId} AND r.attempt_no=${attempt}
+        AND json_type(o.payload,'$.idleFill')='object'`,
+  );
+  if (!fill) return true;
+  if (fill.revision !== null)
+    return (
+      Number(fill.revision) ===
+      idleFillAssignmentRevision(tx, workId, fill.assignee, attempt)
+    );
+  return (
+    currentIdleAssignmentRevision(tx, workId, fill.assignee, attempt) !==
+    undefined
+  );
+}
+
 /** A follow-up launches nothing but a follow-up, pushes nothing, and writes to
  * the tracker only what is listed here, on the issue whose change was merged.
  * A pickup attempt for an external tracker (such as Linear) may also perform
@@ -423,10 +466,14 @@ export function withinFollowup(
   authorized?: GitHubFollowupPolicy,
 ): boolean {
   const followup = followupOfAttempt(tx, workId, attempt);
-  if ("workflow" in target)
-    return (target.workflow === "followup.execute") === !!followup;
+  if ("workflow" in target) {
+    if ((target.workflow === "followup.execute") !== !!followup) return false;
+    return (
+      target.workflow !== "pickup" || idleFillMayLaunch(tx, workId, attempt)
+    );
+  }
   if (!("sourceInstanceId" in target)) return !followup;
-  if (!followup) return withinPickupClaim(workId, target);
+  if (!followup) return withinPickupClaim(tx, workId, attempt, target);
   const issue = issueTargetOf(followup);
   if (
     target.sourceInstanceId !== issue.sourceInstanceId ||

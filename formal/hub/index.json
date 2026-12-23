@@ -2662,10 +2662,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "5c796c298aceac669bb653fba86bd3c5d7eeccc1b8ed483a88adf14d4758cab5",
+      "specSha256": "dff193d35445da6c8f26274c12c873a2fdd3773f4ad24d28c7f20947fa2b0958",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "The refusal names a runner or installation tool that could not start. The publication model treats it as an attempt ending without a proposal."
+      "unchangedReason": "Idle pickup adds source evidence to the existing launch admission. A recovered assignment still goes through reserve, consume and reconciliation. Each launch uses its own admission, and an attempt ending before launch produces no proposal. These checks preserve the publication model transitions."
     },
     {
       "id": "OP-WORK-03",

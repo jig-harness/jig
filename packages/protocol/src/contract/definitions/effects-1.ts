@@ -655,6 +655,7 @@ export const effectsPart1 = {
       {
         kind: Type.Literal("tracker-write-applied"),
         trackerRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
+        githubAssignmentAcknowledged: Type.Optional(Type.Literal(true)),
         observedAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
       },
       { additionalProperties: false },

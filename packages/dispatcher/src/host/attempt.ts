@@ -40,6 +40,7 @@ import {
   type FollowupTarget,
   readFollowupEvidence,
 } from "./followup.ts";
+import { pickupClaim } from "./pickup-claim.ts";
 import { type Issue, IssueIneligible } from "./issue.ts";
 import {
   type ClaimRecord,
@@ -153,9 +154,13 @@ export interface HostPorts extends FinishPorts {
   readonly ledger?: LaunchLedger;
   /** Tell the hub what an attempt used that ended without a report. */
   readonly measure?: (grant: Grant, measured: Measured) => Promise<void>;
-  /** Why this host could not publish the work of an offer, or undefined. */
   readonly refuses?: (offer: Offer) => string | undefined;
   readonly testPostgresReady?: () => boolean;
+  readonly claimGithubFill?: (
+    offer: Offer,
+    grant: Grant,
+    signal: AbortSignal,
+  ) => Promise<void>;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
   /** A refused conflict can be reported once any admitted launch is burned. */
@@ -370,24 +375,19 @@ export function hostAttempts(
     target: Extract<Offer["target"], { targetKind: "pickup" }>,
     slot: Slot,
   ): Assignment {
-    const { itemId, baseSha, testPostgres } = target;
+    const { itemId, baseSha, testPostgres, idleFill } = target;
     const linear = isLinear(grant.workId) ? ports.linear : undefined;
-    const record: ClaimRecord = {};
-    const save = () =>
-      slot.write({ phase: "granted", offer, grant, claim: record });
     return {
       workflow: "pickup",
       commit: baseSha,
       base: baseSha,
-      ...(linear
-        ? {
-            beforeRead: (signal: AbortSignal) =>
-              linear.claim(offer, grant, signal, record, save),
-            undoClaim: (...why: Parameters<UndoClaim>) =>
-              linear.undoClaim(grant, record, ...why),
-            claim: record,
-          }
-        : {}),
+      ...pickupClaim(
+        offer,
+        grant,
+        slot,
+        linear,
+        idleFill ? ports.claimGithubFill : undefined,
+      ),
       async read(signal, timeoutMs, isRunning) {
         const limits = { signal, timeoutMs };
         return {

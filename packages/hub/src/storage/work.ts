@@ -1,3 +1,4 @@
+import { type IdleFillOffer, validIdleFill } from "./idle-assignment.ts";
 import { endHeldWishes } from "./merge-wish-rows.ts";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -167,6 +168,7 @@ export function targetKey(target: ExclusiveTarget): TargetKey {
 export function offerBody(
   input: Pick<WorkOffer, "targets" | "inputs"> & {
     readonly automatic?: true;
+    readonly idleFill?: IdleFillOffer;
     /** The pickup label that a dispatch from the dashboard adds afterwards. */
     readonly addedLabel?: string;
     /** The merge that a follow-up is bound to. */
@@ -220,6 +222,7 @@ export function offerBody(
     targets,
     inputs,
     ...(input.automatic ? { automatic: true } : {}),
+    ...(input.idleFill ? { idleFill: input.idleFill } : {}),
     ...(input.addedLabel ? { addedLabel: input.addedLabel } : {}),
     ...(input.followup ? { followup: input.followup } : {}),
     ...(input.round ? { round: input.round } : {}),
@@ -245,7 +248,9 @@ function validOfferFields(body: object): boolean {
     ? 4
     : 3;
   return (
-    Object.keys(body).length === kind &&
+    Object.keys(body).length === kind + Number("idleFill" in body) &&
+    (!("idleFill" in body) ||
+      ("automatic" in body && validIdleFill(body.idleFill))) &&
     (!("automatic" in body) || body.automatic === true) &&
     (!("addedLabel" in body) || isIdentifier(body.addedLabel)) &&
     (!("round" in body) ||
@@ -259,11 +264,15 @@ const offerOptions = (
   body: object,
 ): {
   readonly automatic?: true;
+  readonly idleFill?: IdleFillOffer;
   readonly addedLabel?: string;
   readonly round?: DriveRound;
   readonly followup?: Followup;
 } => ({
   ...("automatic" in body ? { automatic: true } : {}),
+  ...("idleFill" in body && validIdleFill(body.idleFill)
+    ? { idleFill: body.idleFill }
+    : {}),
   ...("addedLabel" in body ? { addedLabel: body.addedLabel as string } : {}),
   ...("round" in body ? { round: body.round as DriveRound } : {}),
   ...("followup" in body ? { followup: body.followup as Followup } : {}),
@@ -440,7 +449,6 @@ function recordClaim(
   return attemptNo;
 }
 
-/** The feed records the target for both the first claim and claim replays. */
 export function offeredEventRow(tx: Queries, offerId: string) {
   return first<{ delta: string; stream_seq: bigint; binding: string }>(
     tx,
@@ -566,6 +574,24 @@ function claim(
     return refuse("stale-evidence");
   if (!eligibleWork(tx, offer, clock)) return refuse("work-unavailable");
   if (
+    body.idleFill &&
+    tx
+      .all<StoredOffer>(sql`SELECT * FROM offer WHERE p='work' AND host_id=${input.hostId}
+      AND boot=${input.boot} AND grant_rev=${input.grantRevision} AND status='pending'
+      AND expires_ms>${input.nowMs} AND json_type(payload,'$.idleFill') IS NULL`)
+      .some(
+        (prior) =>
+          eligibleWork(tx, prior, clock) &&
+          offerStands(
+            tx,
+            prior.work_id,
+            decodeOffer(prior.payload),
+            input.nowMs,
+          ),
+      )
+  )
+    return refuse("work-unavailable");
+  if (
     evidence &&
     (offer.work_id !== evidence.workId ||
       Number(offer.evaluation) !== evidence.evaluationGeneration ||
@@ -626,8 +652,7 @@ export function appliedClaimFields(
   workId: string,
   attempt: number,
 ): ClaimedTrackerFields | undefined {
-  if (!workId.startsWith("issue:") || workId.startsWith("issue:github.com:"))
-    return undefined;
+  if (!workId.startsWith("issue:")) return undefined;
   const rows = tx.all<{
     action: string | null;
     targetState: string | null;
@@ -661,6 +686,9 @@ export function appliedClaimFields(
   return {
     ...(stateMoved ? { stateMoved } : {}),
     ...(assignedTo ? { assignedTo } : {}),
+    ...(workId.startsWith("issue:github.com:")
+      ? { githubAssignment: true }
+      : {}),
   };
 }
 
@@ -685,7 +713,10 @@ export function currentAttemptEvidence(
       AND work_order.evidence_rev=${expectedRevision}`,
   );
   if (!record || workBlocked(tx, workId, record.target, nowMs)) return "stale";
-  const { inputs, round, followup, addedLabel } = decodeOffer(record.payload);
+  const { inputs, round, followup, addedLabel, idleFill } = decodeOffer(
+    record.payload,
+  );
+  if (idleFill && pickupBlocked(tx, inputs)) return "stale";
   if (!inputs.every(({ partition }) => readHead(tx, partition) !== undefined))
     return "stale";
   if (round)

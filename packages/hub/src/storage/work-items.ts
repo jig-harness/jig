@@ -71,6 +71,7 @@ export interface WorkItem {
   /** Absent until the item is first considered for an offer. */
   readonly order?: {
     readonly baseRefusal?: string;
+    readonly idleFill?: true;
     /** The stage no serving host had room for when it was last considered. */
     readonly waitingStage?: string;
     readonly pickupPosition?: number;
@@ -289,6 +290,7 @@ export function workItemOperations(
       remaining: bigint;
       next_due: bigint | null;
       base_refusal: string | null;
+      idle_fill: bigint | null;
       waiting_stage: string | null;
       pickup_position: bigint | null;
     }>(
@@ -296,12 +298,15 @@ export function workItemOperations(
       sql`SELECT target,evidence_rev,remaining,next_due,
         coalesce(json_extract(eligibility,'$.baseRefusal'),json_extract(eligibility,'$.dispatchBaseRefusal')) AS base_refusal,
         json_extract(eligibility,'$.waitingStage') AS waiting_stage,
+        (SELECT json_type(o.payload,'$.idleFill')='object' FROM offer o
+          WHERE o.p='work' AND o.work_id=${workId} ORDER BY o.evaluation DESC LIMIT 1) AS idle_fill,
         json_extract(eligibility,'$.pickupPosition') AS pickup_position FROM work_order WHERE p='work' AND work_id=${workId}`,
     );
     if (!row) return undefined;
     return {
       target: row.target,
       order: {
+        ...(row.idle_fill ? { idleFill: true as const } : {}),
         ...(row.base_refusal ? { baseRefusal: row.base_refusal } : {}),
         ...(row.waiting_stage ? { waitingStage: row.waiting_stage } : {}),
         ...(row.pickup_position === null

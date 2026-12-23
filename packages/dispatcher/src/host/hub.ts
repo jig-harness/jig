@@ -388,7 +388,8 @@ export function hostHub(
       onLegacy?: () => void,
     ): Promise<void> {
       sample = checkedSample(sample, () => state.current().scope.repositories);
-      const { runnerToolHolds, ...withPostgres } = sample;
+      const { idleFill, ...withToolHolds } = sample;
+      const { runnerToolHolds, ...withPostgres } = withToolHolds;
       const { testPostgresMajors, ...withSettings } = withPostgres;
       const { runnerSettingsRevision, ...withRoutes } = withSettings;
       const { runnerProviderRoutes, ...known } = withRoutes;
@@ -424,7 +425,8 @@ export function hostHub(
       }
 
       const extended = [
-        { feature: runnerToolHolds, payload: sample },
+        { feature: idleFill, payload: sample },
+        { feature: runnerToolHolds, payload: withToolHolds },
         { feature: testPostgresMajors, payload: withPostgres },
         { feature: runnerSettingsRevision, payload: withSettings },
         { feature: runnerProviderRoutes, payload: withRoutes },

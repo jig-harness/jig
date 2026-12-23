@@ -7,6 +7,8 @@ import type { AllowedProviders, TestPostgres } from "@jig/protocol/contract";
 import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 import type { ListedIssue } from "../storage/source-listing.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
+import type { IdleFillPolicy } from "../program/idle-fill-policy.ts";
+import type { IdleAssignment, readIdleFill } from "./github-idle-fill.ts";
 import type { FollowupThreads } from "./github-followup-threads.ts";
 import type { PrioritiesFile } from "./github-priorities-record.ts";
 import type { HubMark } from "./github-hub-mark.ts";
@@ -29,6 +31,7 @@ export interface GithubRepository {
   readonly baseBranch?: string;
   /** The logins whose pull requests the Hub takes over once they need work. */
   readonly takeOverAuthors?: readonly string[];
+  readonly idleFill?: IdleFillPolicy;
 }
 
 export interface GithubReaderOptions extends GovernedSource {
@@ -60,6 +63,7 @@ export interface ListedIssues {
 export interface ManagedBase {
   readonly allowedProviders?: AllowedProviders | null;
   readonly testPostgres?: TestPostgres;
+  readonly factoryIdentity?: string;
   /** The managed branch authorizes changing these workflow labels to park an issue. */
   readonly githubParking?: GitHubParking;
   /** The managed branch authorizes removing these workflow labels when closing an issue. */
@@ -73,6 +77,13 @@ export interface ManagedBase {
 }
 
 export interface GithubReader extends SourceReader {
+  idleFillEvidence?(
+    repository: GithubRepository,
+    number: number,
+    readyLabel: string,
+    signal: AbortSignal,
+    assignment?: IdleAssignment,
+  ): ReturnType<typeof readIdleFill>;
   releaseInventory(
     repositoryId: string,
     signal?: AbortSignal,

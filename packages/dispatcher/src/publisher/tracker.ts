@@ -20,7 +20,7 @@ export type Written = ObservedWrite | { readonly refused: number };
 
 type Json = ReturnType<typeof object>;
 
-const momentOf = (value: unknown): number => {
+export const momentOf = (value: unknown): number => {
   try {
     return Temporal.Instant.from(String(value)).epochMilliseconds;
   } catch {

@@ -629,6 +629,18 @@ nothing of questions in `OP-HOST-01`.
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
+An idle pickup offer pins `idleFill.assignee` and `idleFill.readyLabel`.
+The Hub sends these offers only to dispatchers advertising `idleFill: true`
+in `host.status`. The dispatcher may assign the offered GitHub issue to the
+pinned factory identity using the attempt's `tracker.write` effect. The Hub
+requires a confirmed assignment and checks its revision and history before
+launch. If the assignment response is lost, the dispatcher checks GitHub's
+assignment events against the publisher identity and the time recorded for
+the handoff. A new offer after a pre-launch interruption may pin
+`idleFill.assignmentRevision` from the confirmed write. The Hub rechecks it
+at claim and launch. The replacement attempt needs its own launch admission
+and sends no second assignment.
+
 The dispatcher copies `mayAsk` and `answers` from the offer (`OP-HOST-01`) and
 adds nothing of its own. Only an order with `mayAsk: true` can end with
 `pickup.asked`, which carries `question`, one `parked-decision/v1` record, and

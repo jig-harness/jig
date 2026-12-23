@@ -33,10 +33,19 @@ import {
 import { checkReported } from "./measurement/checks.ts";
 import { reviewDigest } from "./approval-receipt.ts";
 import { recordProvenance } from "./source-events.ts";
+import {
+  assignmentMatches,
+  type ClaimedField,
+  type ClaimedTrackerFields,
+  OPEN_WORKFLOWS,
+  sameAfterClaim,
+} from "./source-claim.ts";
 import { readsClosed, reportedFamilies } from "./source-facts.ts";
 import type { SourceCoverage, SourceTrust } from "./source-model.ts";
 import { type BaseMove, invalidateBase } from "./base-mergeability.ts";
 import { projectObservation, retireJudgments } from "./source-projection.ts";
+
+export type { ClaimedTrackerFields } from "./source-claim.ts";
 
 interface SourceObservationFields {
   readonly trust: SourceTrust;
@@ -331,19 +340,6 @@ function observationMatchesDelta(
   }
 }
 
-/** One claim write, and the issue's update time that Linear gave it. */
-interface ClaimedField {
-  readonly value: string;
-  readonly revision: number;
-}
-
-/** Claim changes an open attempt itself applied to an external tracker issue,
- * so a later poll observing those exact changes does not stale the attempt. */
-export interface ClaimedTrackerFields {
-  readonly stateMoved?: ClaimedField;
-  readonly assignedTo?: ClaimedField;
-}
-
 /** The facts of the trusted, complete read committed at this watermark,
  * without the time and revision at which it was read, and without one label. */
 export function trackerFacts(
@@ -381,61 +377,6 @@ export function trackerFacts(
     ORDER BY (event_id=${delta.entity}) LIMIT 1`,
   );
   return read && { ...read, revision: delta.sourceRevision };
-}
-
-const OPEN_WORKFLOWS = new Set(["backlogged", "queued", "in-progress"]);
-
-function sameAfterClaim(
-  admittedRaw: string,
-  currentRaw: string,
-  claims: ClaimedTrackerFields,
-  readRevision: number,
-): boolean {
-  // A read that is older than a write shows the field as it was before, and
-  // holds it to that. Between two writes the Hub often has only the first.
-  const shown = (field?: ClaimedField) =>
-    field && field.revision <= readRevision ? field.value : undefined;
-  const claimed = {
-    stateMoved: shown(claims.stateMoved),
-    assignedTo: shown(claims.assignedTo),
-  };
-  const admitted = parseStoredJson(admittedRaw) as {
-    observation?: Record<string, unknown>;
-  };
-  const current = parseStoredJson(currentRaw) as {
-    observation?: Record<string, unknown>;
-  };
-  const aObs = admitted?.observation;
-  const cObs = current?.observation;
-  if (!aObs || !cObs) return false;
-  if (
-    cObs.closedAtMs !== null ||
-    !OPEN_WORKFLOWS.has(String(cObs.workflowState ?? ""))
-  )
-    return false;
-  if (claimed.stateMoved !== undefined && cObs.state !== claimed.stateMoved)
-    return false;
-  if (
-    claimed.assignedTo !== undefined &&
-    cObs.assigneeId !== claimed.assignedTo
-  )
-    return false;
-  const strip = (obs: Record<string, unknown>) => {
-    const copy = { ...obs };
-    if (claimed.stateMoved !== undefined) {
-      delete copy.state;
-      delete copy.workflowState;
-    }
-    if (claimed.assignedTo !== undefined) {
-      delete copy.assignee;
-      delete copy.assigneeId;
-    }
-    return copy;
-  };
-  return (
-    canonicalJson({ ...admitted, observation: strip(aObs) }) ===
-    canonicalJson({ ...current, observation: strip(cObs) })
-  );
 }
 
 /** The latest confirmed source position if it has passed this admission. */
@@ -587,7 +528,8 @@ function stillAdmits(
     // A pickup label taken off withdraws the start.
     pickupLabels.some((one) => before.includes(one) && !labels.includes(one)) ||
     // The claim gave the issue to the Hub, and a person took it back.
-    (assignedTo !== undefined && current.assigneeId !== assignedTo) ||
+    (assignedTo !== undefined &&
+      !assignmentMatches(current, assignedTo, claims?.githubAssignment)) ||
     current.closedAtMs !== null ||
     (current.workflowState !== undefined &&
       !OPEN_WORKFLOWS.has(String(current.workflowState))) ||

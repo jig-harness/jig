@@ -35,6 +35,7 @@ import {
   pickupTerms,
   repoName,
 } from "./issue-offers.ts";
+import { createIdleFill } from "./idle-fill.ts";
 import type { Priorities, PriorityOrder } from "./priorities.ts";
 import { BINDING_WAIT_MS, createPickupBindings } from "./pickup-bindings.ts";
 import {
@@ -176,6 +177,7 @@ export function decidePickups(
 
 export function createPickups(options: PickupOptions) {
   const { storage, clock, random, source, priorities } = options;
+  const idleFill = createIdleFill(options, readPartitionBlockers);
   const bindingWaitMs = options.bindingWaitMs ?? BINDING_WAIT_MS;
   const bindings = createPickupBindings({
     source,
@@ -365,7 +367,7 @@ export function createPickups(options: PickupOptions) {
   async function decide(
     choice: HostChoices,
     answers: Answers,
-  ): Promise<{ dueAtMs: number | null; failed: boolean }> {
+  ): Promise<{ dueAtMs: number | null; failed: boolean; uncertain: boolean }> {
     const looked = look(choice);
     const decision = decidePickups(looked.candidates, looked.meta, answers, {
       afterRepo: lastOfferedRepo,
@@ -384,6 +386,7 @@ export function createPickups(options: PickupOptions) {
     const baseOf = ({ names, issue }: PickupCandidate) =>
       answers.bases.get(names.resolve(issue.item.item).repository);
     let failed = false;
+    let uncertain = false;
     for (const offer of result.offers) {
       const { workId, target } = offer;
       const candidate = byWorkId.get(workId);
@@ -392,6 +395,7 @@ export function createPickups(options: PickupOptions) {
       if (typeof base !== "object" || target.baseSha === UNREAD_BASE) {
         waiting.push(withoutBase(offer));
         failed = true;
+        uncertain = true;
         continue;
       }
       const ok = await offerIssue(
@@ -407,6 +411,7 @@ export function createPickups(options: PickupOptions) {
       } else offered.push(workId);
       if (ok === true) lastOfferedRepo = offer.repo;
       failed ||= ok !== true;
+      uncertain ||= ok === false;
     }
     const kept = waiting.flatMap((item) => {
       const candidate = byWorkId.get(item.workId);
@@ -430,6 +435,7 @@ export function createPickups(options: PickupOptions) {
     return {
       dueAtMs: active ? endsAtMs : result.nextDeadlineMs,
       failed: failed || !stored.ok,
+      uncertain: uncertain || !stored.ok,
     };
   }
 
@@ -494,13 +500,25 @@ export function createPickups(options: PickupOptions) {
     );
     const bases = await readBases(wanted, signal);
     if (signal.aborted) return null;
-    const { dueAtMs, failed } = await decide(choice, {
-      ...before,
-      bases,
-      holdLabels: readHoldLabels(),
-    });
+    const answers = { ...before, bases, holdLabels: readHoldLabels() };
+    const { dueAtMs, failed, uncertain } = await decide(choice, answers);
+    if (!unsure && !pending && !uncertain)
+      await idleFill?.(signal, () => {
+        const currentChoice = hostChoice(storage, clock.wallMs());
+        const current = look(currentChoice);
+        const decision = decidePickups(
+          current.candidates,
+          current.meta,
+          answers,
+          { order: priorities?.order() },
+        );
+        return decision.result.offers.some(
+          ({ repo, workId }) =>
+            currentChoice.pick(repo, undefined, workId).host,
+        );
+      });
     const again =
-      unsure || pending || failed || choice.awaited
+      unsure || pending || failed || choice.awaited || idleFill !== undefined
         ? clock.wallMs() + (pending ? bindingWaitMs : RETRY_MS)
         : null;
     return earlier(dueAtMs, again);
