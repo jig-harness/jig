@@ -2,21 +2,14 @@
 // Launch proofs live in `work` and can affect `attempt-duration-ms` (same
 // partition) and `cycle-time-ms` on `repo:*` merges (reconciled by repo upkeep).
 import { sql } from "drizzle-orm/sql";
-import { first, type Queries, storedInteger } from "../connection.ts";
+import { type Queries, storedInteger } from "../connection.ts";
 import { openedByWork } from "../publication.ts";
 import { canonicalJson, parseStoredJson } from "../records.ts";
 import type { RowWrite, StoredCells } from "../row-changes.ts";
 import { workIdOf } from "../work-id.ts";
 import { boundaryReader } from "./boundary.ts";
-import {
-  countedSql,
-  type Evidence,
-  fields,
-  newestSql,
-  readEvidence,
-  wrote,
-} from "./model.ts";
-import { DAY_MS, dayOf, horizons } from "./periods.ts";
+import { countedSql, fields, newestSql, readEvidence, wrote } from "./model.ts";
+import { dayOf, horizons } from "./periods.ts";
 import {
   changeOf,
   evidenceChanged,
@@ -114,23 +107,32 @@ const MAX_PENDING_OPENINGS = 500;
 // date range. The primary key starts at this repository's landed facts.
 const mergeKey = sql`INDEXED BY sqlite_autoindex_observation_1`;
 
+interface MergeKey {
+  readonly eventId: string;
+  readonly revision: number;
+}
+
 interface MergeDay {
   readonly start: number;
-  readonly after?: Pick<Evidence, "eventId" | "revision">;
+  readonly keys: readonly MergeKey[];
+  readonly offset: number;
   readonly totals: ReadonlyMap<string, Total>;
 }
 
 interface Sweep {
-  next: number;
+  through: number;
   retained: number;
+  loaded: boolean;
+  after?: MergeKey;
   day?: MergeDay;
+  readonly keys: Map<number, Map<string, MergeKey>>;
   readonly dirty: Set<number>;
   readonly inputs: Map<number, Set<string>>;
 }
 
 function markDay(sweep: Sweep, day: number) {
   if (sweep.day?.start === day) delete sweep.day;
-  if (day < sweep.next) sweep.dirty.add(day);
+  if (day < sweep.through && day >= sweep.retained) sweep.dirty.add(day);
 }
 
 function markInputs(sweep: Sweep, workId: string) {
@@ -138,34 +140,51 @@ function markInputs(sweep: Sweep, workId: string) {
     if (ids.has(workId)) markDay(sweep, day);
 }
 
-function nextMergeDay(
-  tx: Queries,
-  partition: string,
-  from: number,
-  until: number,
-) {
-  const found = first<{ at: bigint | null }>(
-    tx,
-    sql`SELECT min(${countedSql}) AS at FROM observation AS o ${mergeKey}
-      WHERE o.p=${partition} AND o.source='forge-landed'
-      AND ${countedSql}>=${from} AND ${countedSql}<${until}`,
-  );
-  return found?.at == null
-    ? undefined
-    : dayOf(storedInteger(found.at, "merge time"));
+function keepKey(sweep: Sweep, day: number, key: MergeKey, live: boolean) {
+  if (day < sweep.retained) return;
+  const keys = sweep.keys.get(day) ?? new Map<string, MergeKey>();
+  const id = canonicalJson([key.eventId, key.revision]);
+  if (live) keys.set(id, key);
+  else keys.delete(id);
+  if (keys.size > 0) sweep.keys.set(day, keys);
+  else sweep.keys.delete(day);
 }
 
-function mergePage(tx: Queries, partition: string, { start, after }: MergeDay) {
+/** Discover keys without testing dates before the limit. The only range is
+ * the landed primary key, so another day's rows cannot lengthen a page. */
+function loadMergeKeys(tx: Queries, partition: string, sweep: Sweep) {
+  const { after } = sweep;
   const later = after
     ? sql`AND (o.event_id,o.revision)>(${after.eventId},${after.revision})`
     : sql.empty();
+  const page = tx.all<{ event_id: string; revision: bigint; at: bigint }>(
+    sql`SELECT o.event_id,o.revision,${countedSql} AS at
+      FROM observation AS o ${mergeKey}
+      WHERE o.p=${partition} AND o.source='forge-landed' ${later}
+      ORDER BY o.event_id,o.revision LIMIT ${MERGES_PER_STEP}`,
+  );
+  for (const { event_id, revision, at } of page) {
+    const key = {
+      eventId: event_id,
+      revision: storedInteger(revision, "merge revision", 1),
+    };
+    keepKey(sweep, dayOf(storedInteger(at, "merge time")), key, true);
+    sweep.after = key;
+  }
+  if (page.length < MERGES_PER_STEP) {
+    sweep.loaded = true;
+    delete sweep.after;
+  }
+}
+
+function mergePage(tx: Queries, partition: string, keys: readonly MergeKey[]) {
   return readEvidence(
     tx,
-    sql`o.p=${partition} AND o.source='forge-landed'
-      AND ${countedSql}>=${start} AND ${countedSql}<${start + DAY_MS}
-      ${later} AND ${newestSql}
-      ORDER BY o.event_id,o.revision LIMIT ${MERGES_PER_STEP}`,
-    mergeKey,
+    newestSql,
+    sql`json_each(${canonicalJson(keys.map(({ eventId, revision }) => [eventId, revision]))}) AS k
+      CROSS JOIN observation AS o ${mergeKey}
+      ON o.p=${partition} AND o.source='forge-landed'
+      AND o.event_id=json_extract(k.value,'$[0]') AND o.revision=json_extract(k.value,'$[1]')`,
   );
 }
 
@@ -199,6 +218,50 @@ function openingLinkChanged(
   }
 }
 
+function openingProofChanged({ before, after }: RowWrite) {
+  return (
+    (before?.status !== after?.status ||
+      before?.evidence !== after?.evidence ||
+      before?.target_body !== after?.target_body) &&
+    (opened(before) || opened(after))
+  );
+}
+
+function forgetExpiredDays(sweep: Sweep, dailyMs: number) {
+  if (sweep.retained >= dailyMs) return;
+  sweep.retained = dailyMs;
+  if (sweep.day && sweep.day.start < dailyMs) delete sweep.day;
+  for (const day of sweep.dirty) if (day < dailyMs) sweep.dirty.delete(day);
+  for (const day of sweep.inputs.keys())
+    if (day < dailyMs) sweep.inputs.delete(day);
+  for (const day of sweep.keys.keys())
+    if (day < dailyMs) sweep.keys.delete(day);
+}
+
+function checkNewlyClosedDays(sweep: Sweep, through: number) {
+  if (sweep.through >= through) return;
+  for (const day of sweep.keys.keys())
+    if (day >= sweep.through && day < through) sweep.dirty.add(day);
+  sweep.through = through;
+}
+
+function settleCycleDay(
+  tx: Queries,
+  partition: string,
+  day: number,
+  nowMs: number,
+  totals: ReadonlyMap<string, Total>,
+): boolean {
+  if (totals.size === 0) return false;
+  const boundaries = changedCycleBoundaries(tx, partition, day, totals);
+  return (
+    boundaries.length > 0 &&
+    wrote(tx, () =>
+      settleMergeDay(tx, partition, day, nowMs, totals, boundaries),
+    )
+  );
+}
+
 /** Revisit settled cycle times after a committed change to something they
  * count. A restart discovers the inputs again. Incomplete days stay in memory
  * and only a whole day's figures can reach the recovery log. */
@@ -213,98 +276,112 @@ export function cycleUpkeep() {
     openings = undefined;
   }
 
-  function markLanded(row: StoredCells) {
+  function markLanded(row: StoredCells, live: boolean) {
     const partition = String(row.p);
     const sweep = sweeps.get(partition);
     if (!sweep || typeof row.binding !== "string") return;
     const workId = workIdOf({ partition, item: row.binding });
     if (workId) markInputs(sweep, workId);
     const at = row.occurred_ms ?? row.observed_ms;
-    if (typeof at === "number") markDay(sweep, dayOf(at));
+    if (
+      typeof at !== "number" ||
+      typeof row.event_id !== "string" ||
+      typeof row.revision !== "number"
+    )
+      return;
+    const active = sweep.day;
+    if (active?.keys.some(({ eventId }) => eventId === row.event_id))
+      markDay(sweep, active.start);
+    const day = dayOf(at);
+    keepKey(
+      sweep,
+      day,
+      { eventId: row.event_id, revision: row.revision },
+      live,
+    );
+    markDay(sweep, day);
+  }
+
+  function markWork(workId: string) {
+    for (const sweep of sweeps.values()) markInputs(sweep, workId);
+  }
+
+  function markOpening(workId: string) {
+    if (sweeps.size > 0) openingChanges.add(workId);
+    openings = undefined;
+    if (openingChanges.size > MAX_PENDING_OPENINGS) reset();
+  }
+
+  function markEffect(write: RowWrite, row: StoredCells) {
+    if (openingProofChanged(write)) markOpening(String(row.work_id));
+    if (
+      row.effect_kind === "launch" &&
+      startOf(write.before) !== startOf(write.after)
+    )
+      markWork(String(row.work_id));
+  }
+
+  function markTrackerBoundary({ before, after }: RowWrite, row: StoredCells) {
+    if (
+      String(row.p).startsWith("tracker:") &&
+      (before?.repo ?? null) !== (after?.repo ?? null)
+    )
+      reset();
+  }
+
+  function markLandedChange({ before, after }: RowWrite) {
+    if (before?.source === "forge-landed") markLanded(before, false);
+    if (after?.source === "forge-landed") markLanded(after, true);
+  }
+
+  function markWorkLink({ table, before, after }: RowWrite, workId: string) {
+    if (openingLinkChanged(table, before, after)) markOpening(workId);
+    if (table === "offer") markWork(workId);
   }
 
   function committed(writes: readonly RowWrite[]) {
-    for (const { table, before, after } of writes) {
-      const row = after ?? before;
+    for (const write of writes) {
+      const row = write.after ?? write.before;
       if (!row) continue;
-      if (table === "observation" && row.source === "forge-landed") {
-        if (before) markLanded(before);
-        if (after) markLanded(after);
-      }
-      if (
-        table === "source_item" &&
-        String(row.p).startsWith("tracker:") &&
-        (before?.repo ?? null) !== (after?.repo ?? null)
-      ) {
-        reset();
-        return;
-      }
-      if (
-        openingLinkChanged(table, before, after) ||
-        (table === "effect" &&
-          (opened(before) || opened(after)) &&
-          (before?.status !== after?.status ||
-            before?.evidence !== after?.evidence ||
-            before?.target_body !== after?.target_body))
-      ) {
-        if (sweeps.size > 0) openingChanges.add(String(row.work_id));
-        openings = undefined;
-        if (openingChanges.size > MAX_PENDING_OPENINGS) {
-          reset();
-          return;
-        }
-      }
-      if (
-        table === "offer" ||
-        (table === "effect" &&
-          row.effect_kind === "launch" &&
-          startOf(before) !== startOf(after))
-      ) {
-        const workId = String(row.work_id);
-        for (const sweep of sweeps.values()) markInputs(sweep, workId);
+      switch (write.table) {
+        case "observation":
+          markLandedChange(write);
+          break;
+        case "source_item":
+          markTrackerBoundary(write, row);
+          break;
+        case "effect":
+          markEffect(write, row);
+          break;
+        default:
+          markWorkLink(write, String(row.work_id));
       }
     }
   }
 
-  function advance(tx: Queries, partition: string, nowMs: number): boolean {
-    if (!partition.startsWith("repo:")) return false;
-    if (openingChanges.size > 0) {
-      const orders = [...openingChanges.values().take(MERGES_PER_STEP)];
-      const pulls = openedByWork(tx, orders).map(({ pullId }) => pullId);
-      const inputs = new Set([...orders, ...pulls]);
-      for (const sweep of sweeps.values())
-        for (const id of inputs) markInputs(sweep, id);
-      for (const order of orders) openingChanges.delete(order);
-      return true;
-    }
-    const { dayMs } = progressOf(tx, partition);
-    const { dailyMs } = horizons(nowMs);
-    const sweep: Sweep = sweeps.get(partition) ?? {
-      next: dailyMs,
-      retained: dailyMs,
-      dirty: new Set(),
-      inputs: new Map(),
+  function checkOpeningChanges(tx: Queries) {
+    const orders = [...openingChanges.values().take(MERGES_PER_STEP)];
+    const pulls = openedByWork(tx, orders).map(({ pullId }) => pullId);
+    for (const id of new Set([...orders, ...pulls])) markWork(id);
+    for (const order of orders) openingChanges.delete(order);
+  }
+
+  function countDay(
+    tx: Queries,
+    partition: string,
+    nowMs: number,
+    sweep: Sweep,
+    start: number,
+  ) {
+    const day = sweep.day ?? {
+      start,
+      keys: [...(sweep.keys.get(start)?.values() ?? [])],
+      offset: 0,
+      totals: new Map<string, Total>(),
     };
-    sweeps.set(partition, sweep);
-    if (sweep.retained < dailyMs) {
-      sweep.retained = dailyMs;
-      if (sweep.day && sweep.day.start < dailyMs) delete sweep.day;
-      for (const day of sweep.dirty) if (day < dailyMs) sweep.dirty.delete(day);
-      for (const day of sweep.inputs.keys())
-        if (day < dailyMs) sweep.inputs.delete(day);
-    }
-    const dirty = sweep.dirty.values().next().value;
-    if (dirty === undefined && sweep.next >= dayMs) return false;
-    const start =
-      sweep.day?.start ??
-      dirty ??
-      nextMergeDay(tx, partition, Math.max(sweep.next, dailyMs), dayMs);
-    if (start === undefined) {
-      sweep.next = dayMs;
-      return false;
-    }
-    const day = sweep.day ?? { start, totals: new Map<string, Total>() };
-    const rows = mergePage(tx, partition, day);
+    const offset = day.offset + MERGES_PER_STEP;
+    const keys = day.keys.slice(day.offset, offset);
+    const rows = keys.length > 0 ? mergePage(tx, partition, keys) : [];
     const inputs = sweep.inputs.get(start) ?? new Set<string>();
     sweep.inputs.set(start, inputs);
     const totals = sumTotals([
@@ -323,24 +400,42 @@ export function cycleUpkeep() {
         rows,
       ).values(),
     ]);
-    const last = rows.at(-1);
-    if (last && rows.length === MERGES_PER_STEP) {
-      sweep.day = { start, after: last, totals };
-      return true;
+    if (offset < day.keys.length) {
+      sweep.day = { ...day, offset, totals };
+      return;
     }
-    if (totals.size > 0) {
-      const boundaries = changedCycleBoundaries(tx, partition, start, totals);
-      if (
-        boundaries.length > 0 &&
-        wrote(tx, () =>
-          settleMergeDay(tx, partition, start, nowMs, totals, boundaries),
-        )
-      )
-        return true; // Revisit this page after the durable write is confirmed.
-    }
+    // Revisit this page after the durable write is confirmed.
+    if (settleCycleDay(tx, partition, start, nowMs, totals)) return;
     delete sweep.day;
     sweep.dirty.delete(start);
-    sweep.next = Math.max(sweep.next, start + DAY_MS);
+  }
+
+  function advance(tx: Queries, partition: string, nowMs: number): boolean {
+    if (!partition.startsWith("repo:")) return false;
+    if (openingChanges.size > 0) {
+      checkOpeningChanges(tx);
+      return true;
+    }
+    const { dayMs } = progressOf(tx, partition);
+    const { dailyMs } = horizons(nowMs);
+    const sweep: Sweep = sweeps.get(partition) ?? {
+      through: dailyMs,
+      retained: dailyMs,
+      loaded: false,
+      keys: new Map(),
+      dirty: new Set(),
+      inputs: new Map(),
+    };
+    sweeps.set(partition, sweep);
+    forgetExpiredDays(sweep, dailyMs);
+    if (!sweep.loaded) {
+      loadMergeKeys(tx, partition, sweep);
+      return true;
+    }
+    checkNewlyClosedDays(sweep, dayMs);
+    const start = sweep.day?.start ?? sweep.dirty.values().next().value;
+    if (start === undefined) return false;
+    countDay(tx, partition, nowMs, sweep, start);
     return true;
   }
 

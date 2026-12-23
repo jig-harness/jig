@@ -1,3 +1,4 @@
+import type { SQLQueryBindings } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import type { SQL } from "drizzle-orm/sql";
@@ -44,18 +45,34 @@ test("upkeep bounds settled merge reads and skips the finished scans on the next
         '{"version":1,"reviewDigest":"digest"}',
       );
     }
+    for (let pull = 181; pull <= 236; pull++) {
+      const binding = JSON.stringify(["pull", pull]);
+      const at = DAY_ONE - (1 + (pull % 20)) * DAY;
+      merge.run(partition, JSON.stringify([binding, "merge"]), binding, at, at);
+    }
   })();
 
   let mergeRows = 0;
   let approvalReads = 0;
   let rows = 0;
+  const plans = new Map<string, readonly { detail: string }[]>();
   const counted: Queries = {
     all<T>(query: SQL) {
       const result = db.all<T>(query);
-      const statement = dialect.sqlToQuery(query).sql;
+      const { sql: statement, params } = dialect.sqlToQuery(query);
       rows += result.length;
-      if (statement.includes("o.source='forge-landed'"))
+      if (statement.includes("o.source='forge-landed'")) {
         mergeRows += result.length;
+        if (!plans.has(statement))
+          plans.set(
+            statement,
+            fixture.db
+              .query<{ detail: string }, SQLQueryBindings[]>(
+                `EXPLAIN QUERY PLAN ${statement}`,
+              )
+              .all(...(params as SQLQueryBindings[])),
+          );
+      }
       if (statement.includes("family='approval'")) approvalReads++;
       return result;
     },
@@ -83,7 +100,18 @@ test("upkeep bounds settled merge reads and skips the finished scans on the next
     }
   }
   expect(done).toBe(true);
-  expect(maxMergeRows).toBeLessThanOrEqual(32);
+  expect(maxMergeRows).toBe(16);
+  const mergePlans = [...plans.values()].flat().map(({ detail }) => detail);
+  expect(
+    mergePlans.some((detail) =>
+      detail.includes("(p=? AND source=? AND (event_id,revision)>("),
+    ),
+  ).toBe(true);
+  expect(
+    mergePlans.some((detail) =>
+      detail.includes("(p=? AND source=? AND event_id=? AND revision=?)"),
+    ),
+  ).toBe(true);
 
   mergeRows = 0;
   approvalReads = 0;
@@ -106,6 +134,8 @@ test("upkeep bounds settled merge reads and skips the finished scans on the next
         p: partition,
         source: "forge-landed",
         binding: newPull,
+        event_id: JSON.stringify([newPull, "merge"]),
+        revision: 1,
         occurred_ms: now,
       },
     },
