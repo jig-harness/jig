@@ -64,6 +64,7 @@ interface OwnedTree {
   child: Bun.Subprocess<"ignore", "pipe" | "inherit", "pipe" | "inherit">;
   endTree: TreeEnder;
   cleanupError?: string | undefined;
+  /** The one asynchronous cleanup attempt and its recorded verdict. */
   ending?: Promise<void> | undefined;
 }
 
@@ -116,8 +117,10 @@ async function runTaskkillAsync(pid: number): Promise<TaskkillResult> {
     child.kill("SIGKILL");
   }, TASKKILL_TIMEOUT_MS);
   try {
-    const exitCode = await child.exited;
-    const stderr = await readBounded(child.stderr, child.exited);
+    const [exitCode, stderr] = await Promise.all([
+      child.exited,
+      readBounded(child.stderr, child.exited),
+    ]);
     return {
       success: !timedOut && exitCode === 0,
       exitCode: timedOut ? null : exitCode,
@@ -190,7 +193,7 @@ function endPlatformTree(
 
 /** End an owned tree if it is still live and its root has not exited. */
 function endOwned(entry: OwnedTree, signal: NodeJS.Signals): void {
-  if (!live.has(entry) || exited(entry.child)) return;
+  if (entry.ending || !live.has(entry) || exited(entry.child)) return;
   const record = (failure: string | undefined): void => {
     if (failure !== undefined) entry.cleanupError ??= failure;
   };
@@ -199,8 +202,18 @@ function endOwned(entry: OwnedTree, signal: NodeJS.Signals): void {
   };
   try {
     const failure = entry.endTree(entry.child.pid, signal);
-    if (failure instanceof Promise) entry.ending = failure.then(record, fail);
-    else record(failure);
+    if (failure instanceof Promise) {
+      // The helper has its own deadline, plus a grace to finish draining its
+      // diagnostics. Leave another grace for delivery of the helper's exit.
+      const timeout = Promise.withResolvers<string>();
+      const stop = afterGrace(
+        TASKKILL_TIMEOUT_MS + DRAIN_GRACE_MS + KILL_GRACE_MS,
+        () => timeout.resolve("tree cleanup did not finish in time"),
+      );
+      entry.ending = Promise.race([failure, timeout.promise])
+        .then(record, fail)
+        .finally(stop);
+    } else record(failure);
   } catch (error) {
     fail(error);
   }
@@ -241,8 +254,8 @@ export interface Rooted<
   /** End the tree this handle owns, and no other process's. */
   end(signal: NodeJS.Signals): void;
   /**
-   * Whether the tree's root has exited, waiting no longer than `KILL_GRACE_MS`
-   * after an `end`: a cleanup that failed or hung leaves the root alive.
+   * Whether the tree's root has exited. Waits for the bounded cleanup
+   * result first, then gives the root up to `KILL_GRACE_MS` to exit.
    */
   rootExited(): Promise<boolean>;
   /**
@@ -398,15 +411,12 @@ export function spawnRooted<
       endOwned(entry, signal);
     },
     rootExited: async () => {
-      if (exited(child) && entry.ending === undefined) return true;
+      await entry.ending;
+      if (exited(child)) return true;
       let stop: (() => void) | undefined;
-      const rootGone = exited(child)
-        ? Promise.resolve(true)
-        : child.exited.then(() => true);
-      const cleaned = entry.ending ?? Promise.resolve();
       try {
         return await Promise.race([
-          Promise.all([rootGone, cleaned]).then(([gone]) => gone),
+          child.exited.then(() => true),
           new Promise<boolean>((settle) => {
             stop = afterGrace(KILL_GRACE_MS, () => settle(false));
           }),

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { expectSpawnExited } from "./test-helpers/expect-spawn-exit.ts";
 import {
   afterGrace,
@@ -399,22 +399,136 @@ test("endWindowsTree falls back to killing the shim and reports failure when tas
   expect(killed).toEqual([43, 44]);
 });
 
-test("endWindowsTree awaits an asynchronous taskkill without blocking the caller", async () => {
-  const order: string[] = [];
-  const pending = endWindowsTree(
-    45,
-    async () => {
-      await Bun.sleep(20);
-      order.push("taskkill");
-      return { success: true, exitCode: 0, stderr: "" };
-    },
-    (pid) => order.push(`kill ${pid}`),
-  );
-  expect(pending).toBeInstanceOf(Promise);
-  order.push("returned");
-  expect(await pending).toBeUndefined();
-  expect(order).toEqual(["returned", "taskkill"]);
-});
+test.skipIf(process.platform === "win32")(
+  "the default taskkill runs asynchronously and preserves its stderr",
+  async () => {
+    const dir = mkdtempSync(join(cwd, "jig-taskkill-"));
+    try {
+      // The helper cannot return the expected exit code until the caller
+      // resumes after starting it. Bound the wait so a blocking spawn fails.
+      writeFileSync(
+        join(dir, "taskkill"),
+        `#!/bin/sh
+exec "${process.execPath}" -e '
+  const fs = require("node:fs");
+  const deadline = Date.now() + 3000;
+  while (!fs.existsSync("ready")) {
+    if (Date.now() >= deadline) process.exit(9);
+    await Bun.sleep(10);
+  }
+  fs.writeSync(2, "x".repeat(1024 * 1024));
+  fs.writeSync(2, "diagnostic tail");
+  process.exitCode = 7;
+'
+`,
+        { mode: 0o755 },
+      );
+      const child = Bun.spawn(
+        bun(`
+          // Force a real pipe's backpressure even on Bun versions that
+          // eagerly buffer a subprocess's stderr by default.
+          const spawn = Bun.spawn;
+          Bun.spawn = (args, options) => spawn(args, { ...options, lazy: true });
+          const { endWindowsTree } = await import(${JSON.stringify(TREE_ROOT)});
+          const result = endWindowsTree(42, undefined, (pid) => {
+            if (pid !== 42) process.exit(2);
+          });
+          require("node:fs").writeFileSync("ready", "");
+          const diagnostic = await result;
+          if (!diagnostic?.startsWith("taskkill exited 7: ") ||
+              !diagnostic.endsWith("diagnostic tail")) {
+            console.error(diagnostic?.slice(0, 100));
+            process.exitCode = 1;
+          }
+        `),
+        {
+          cwd: dir,
+          env: {
+            ...process.env,
+            PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      await expectSpawnExited(child, 0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  20_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "caller cleanup joins the attempt already started by the deadline",
+  async () => {
+    const finish = Promise.withResolvers<string>();
+    const pids: number[] = [];
+    const tree = spawnRooted(sleeping, {
+      cwd,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeoutSec: 0.1,
+      endTree: (pid) => {
+        pids.push(pid);
+        return finish.promise;
+      },
+    });
+    try {
+      expect((await tree.ended).reported).toBe(false);
+      expect(tree.timedOut()).toBe(true);
+      tree.end("SIGKILL");
+      expect(pids).toEqual([tree.child.pid]);
+      process.kill(-tree.child.pid, "SIGKILL");
+      finish.resolve("cleanup failed");
+      expect(await tree.rootExited()).toBe(true);
+      expect(tree.cleanupError()).toBe("cleanup failed");
+    } finally {
+      finish.resolve("cleanup failed");
+      tree.release();
+      if (tree.child.signalCode === null && tree.child.exitCode === null)
+        process.kill(-tree.child.pid, "SIGKILL");
+      await tree.child.exited;
+    }
+  },
+  20_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "root exit still waits for the cleanup result after the root-exit grace",
+  async () => {
+    const finish = Promise.withResolvers<string | undefined>();
+    const tree = spawnRooted(bun("process.exit(0)"), {
+      cwd,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeoutSec: 30,
+      endTree: (pid) => {
+        process.kill(-pid, "SIGKILL");
+        return finish.promise;
+      },
+    });
+    try {
+      expect((await tree.ended).code).toBe(0);
+      tree.end("SIGKILL");
+      await tree.child.exited;
+      const outcome = tree.rootExited();
+      // Keep the helper pending past the shim's two-second exit grace.
+      const grace = Promise.withResolvers<void>();
+      afterGrace(3_000, grace.resolve);
+      await grace.promise;
+      finish.resolve("late taskkill failure");
+      expect(await outcome).toBe(true);
+      expect(tree.cleanupError()).toBe("late taskkill failure");
+    } finally {
+      finish.resolve(undefined);
+      tree.release();
+      tree.child.kill("SIGKILL");
+      await tree.child.exited;
+    }
+  },
+  20_000,
+);
 
 test.skipIf(process.platform === "win32")(
   "deadline cleanup failure kills the shim without throwing and surfaces cleanupError separately from rootExited",

@@ -665,50 +665,111 @@ test("an invalid maxConcurrency is refused", async () => {
       },
     ],
   });
-  for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+  for (const bad of [0, 0.5, -1, Number.NaN, Number.POSITIVE_INFINITY])
     await expect(
       runChecks(entries, stale, { maxConcurrency: bad }),
-    ).rejects.toThrow("maxConcurrency must be a positive finite number");
+    ).rejects.toThrow("maxConcurrency must be a finite number at least 1");
 });
 
-test("a concurrency limiter rejection leaves that check cannot-start and runs the rest", async () => {
-  const stale = join(fixtures, "stale");
-  const entries = parseInventory({
-    generated: [
-      {
-        outputs: ["out/a.txt"],
-        source: ["src/*.txt"],
+test("slot refusals in a parallel batch and serial checks keep output ordered and exit 2", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-generated-slots-"));
+  try {
+    const commands = [
+      "echo first",
+      "echo second",
+      "echo third",
+      "echo fourth",
+      "echo fifth",
+    ];
+    writeFileSync(join(dir, "source.txt"), "source");
+    const generated = commands.map((check, i) => {
+      const file = `out-${i}.txt`;
+      writeFileSync(join(dir, file), "output");
+      return {
+        outputs: [file],
+        source: ["source.txt"],
         command: "true",
-        check: "echo first",
-        parallel: true,
-      },
-      {
-        outputs: ["out/b.txt"],
-        source: ["src/*.txt"],
-        command: "true",
-        check: "echo second",
-        parallel: true,
-      },
-      {
-        outputs: ["out/c.txt"],
-        source: ["src/*.txt"],
-        command: "true",
-        check: "echo third",
-      },
+        check,
+        parallel: i < 3,
+      };
+    });
+    writeFileSync(join(dir, "generated.yaml"), JSON.stringify({ generated }));
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `
+        const { main } = await import(${JSON.stringify(runner)});
+        let calls = 0;
+        const thirdFinished = Promise.withResolvers();
+        process.exitCode = await main(["generated.yaml"], {
+          withSlot: async (run) => {
+            const call = ++calls;
+            if (call === 2) await thirdFinished.promise;
+            if (call === 3 || call === 5) throw Error("slot refused " + call);
+            if (call === 4) return run().finally(thirdFinished.resolve);
+            return run();
+          },
+        });
+      `,
+      ],
+      { cwd: dir, stdout: "pipe", stderr: "pipe", timeout: 10_000 },
+    );
+    expectSpawnExit(result, 2);
+    expect(result.stdout.toString().trim().split(/\r?\n/)).toEqual([
+      "[1/5] echo first",
+      "first",
+      "  passed",
+      "[2/5] echo second",
+      "  could not start (slot refused 3)",
+      "[3/5] echo third",
+      "third",
+      "  passed",
+      "[4/5] echo fourth",
+      "  could not start (slot refused 5)",
+      "[5/5] echo fifth",
+      "fifth",
+      "  passed",
+    ]);
+    const stderr = result.stderr.toString();
+    expect(stderr.trim().split(/\r?\n/)).toHaveLength(1);
+    expect(stderr).toContain("2 of 5 check(s) could not decide");
+    expect(stderr).toContain("`echo second` could not start (slot refused 3)");
+    expect(stderr).toContain("`echo fourth` could not start (slot refused 5)");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a timed-out serial check prints its tree cleanup failure on stderr", () => {
+  const shell = join(import.meta.dir, "../../../../lib/bounded-shell.ts");
+  const result = Bun.spawnSync(
+    [
+      process.execPath,
+      "-e",
+      `
+      const { mock } = require("bun:test");
+      mock.module(${JSON.stringify(shell)}, () => ({
+        runShell: async (_command, { echo }) => {
+          if (!echo) throw Error("expected the serial path");
+          return {
+            exitCode: -1, stdout: "", stderr: "",
+            stdoutTruncated: false, stderrTruncated: false,
+            incomplete: false, timedOut: true, cannotParse: false,
+            cleanupError: "taskkill refused access",
+          };
+        },
+      }));
+      const { main } = await import(${JSON.stringify(runner)});
+      process.exitCode = await main(["generated-files.yaml"], { maxConcurrency: 1 });
+    `,
     ],
-  });
-  let calls = 0;
-  const results = await runChecks(entries, stale, {
-    withSlot: async <T>(fn: () => Promise<T>): Promise<T> => {
-      calls += 1;
-      if (calls === 2) throw new Error("limiter refused");
-      return fn();
-    },
-  });
-  expect(results.map((r) => [r.check, r.outcome])).toEqual([
-    ["echo first", "passed"],
-    ["echo second", "cannot-start"],
-    ["echo third", "passed"],
-  ]);
-  expect(results[1]?.reason).toBe("limiter refused");
+    { cwd: join(fixtures, "shared-check"), stdout: "pipe", stderr: "pipe" },
+  );
+  expectSpawnExit(result, 2);
+  const stderr = result.stderr.toString();
+  expect(stderr).toContain("timed out");
+  expect(stderr).toContain(
+    "process tree cleanup failed: taskkill refused access\n",
+  );
 });

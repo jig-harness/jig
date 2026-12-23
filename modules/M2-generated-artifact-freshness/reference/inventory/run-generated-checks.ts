@@ -393,6 +393,18 @@ interface ExecutedCheck {
   stderrTruncated: boolean;
 }
 
+/** Prefer the command's timeout or parse failure over secondary failures. */
+function checkReason(
+  result: Awaited<ReturnType<typeof runShell>>,
+  cleanup: string | undefined,
+): string | undefined {
+  if (result.timedOut) return "timed out";
+  if (result.cannotParse) return "the shell cannot parse it";
+  if (cleanup !== undefined) return cleanup;
+  if (result.incomplete) return "its output was cut off before it ended";
+  return undefined;
+}
+
 /** One check's result; an error starting it is a result, not an exception. */
 async function runCheck(
   check: string,
@@ -406,25 +418,14 @@ async function runCheck(
       result.cleanupError === undefined
         ? undefined
         : `process tree cleanup failed: ${result.cleanupError}`;
-    const reason = result.timedOut
-      ? "timed out"
-      : result.cannotParse
-        ? "the shell cannot parse it"
-        : cleanup !== undefined
-          ? cleanup
-          : result.incomplete
-            ? "its output was cut off before it ended"
-            : undefined;
+    const reason = checkReason(result, cleanup);
+    const liveDiagnostic = cleanup === undefined ? "" : `${cleanup}\n`;
     return {
       result: { exitCode: result.exitCode, outcome, reason },
       stdout: echo ? "" : result.stdout,
       // The live stream has already shown the command's output, but the
       // cleanup diagnostic is appended to the shell result after it ends.
-      stderr: echo
-        ? cleanup === undefined
-          ? ""
-          : `${cleanup}\n`
-        : result.stderr,
+      stderr: echo ? liveDiagnostic : result.stderr,
       stdoutTruncated: !echo && result.stdoutTruncated,
       stderrTruncated: !echo && result.stderrTruncated,
     };
@@ -485,7 +486,10 @@ function parallelCheck(item: CheckItem): boolean {
 export interface RunChecksOptions {
   /** Shared concurrency slot limiter (e.g. from scripts/gates-runner.ts). */
   withSlot?: (<T>(fn: () => Promise<T>) => Promise<T>) | undefined;
-  /** Maximum concurrent parallel checks when `withSlot` is not provided. */
+  /**
+   * Maximum concurrent parallel checks when `withSlot` is absent.
+   * Must be finite and at least 1. Fractions are rounded down.
+   */
   maxConcurrency?: number | undefined;
   /**
    * When set, run only the checks with at least one entry it keeps; the
@@ -507,7 +511,7 @@ export async function runChecks(
   const limit = options.maxConcurrency ?? 4;
   if (!Number.isFinite(limit) || limit < 1)
     throw new InputError(
-      `maxConcurrency must be a positive finite number, not ${limit}`,
+      `maxConcurrency must be a finite number at least 1, not ${limit}`,
     );
   const byCheck = new Map<string, GeneratedEntry[]>();
   for (const entry of entries)

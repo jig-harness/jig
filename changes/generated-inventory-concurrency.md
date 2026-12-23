@@ -1,7 +1,9 @@
 ### Fixed
 
-- The generated-file inventory runner refuses a `maxConcurrency` value that is
-  not a positive finite number, reports a check whose concurrency slot is
-  refused as could not start while still reporting the completed checks and
-  running the later ones, and keeps the process-tree cleanup diagnostic on its
-  serial path.
+- The generated-file inventory runner requires a finite `maxConcurrency` of
+  at least 1 and rounds fractions down. It reports a refused concurrency slot
+  as a check that could not start, reports the completed checks, and runs the
+  later ones. Serial checks report process-tree cleanup failures on stderr.
+- On Windows, generated-file checks wait for the process-tree cleanup result
+  and retain the helper's diagnostics. A check that times out reuses the
+  cleanup already started at its deadline.

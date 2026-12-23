@@ -481,3 +481,17 @@ test.skipIf(process.platform === "win32")(
   },
   60_000,
 );
+
+test.skipIf(process.platform === "win32")(
+  "a validator failure also reports that the sibling validator could not start",
+  async () => {
+    const result = await runWithClaudeStub(
+      '#!/bin/sh\nrm -f "$0"\nkill -KILL $PPID\n',
+    );
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("ended without reporting its exit status");
+    expect(result.stderr).toContain("claude could not be started for plugin");
+    expect(result.warnings).not.toContain("claude is not on PATH");
+  },
+  60_000,
+);

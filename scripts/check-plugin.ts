@@ -299,7 +299,12 @@ type ValidatorResult =
   | { kind: "skipped" }
   | { kind: "checked"; findings: Finding[] }
   | { kind: "incomplete"; findings: Finding[]; missingTargets: string[] }
-  | { kind: "failed"; findings: Finding[]; failures: string[] };
+  | {
+      kind: "failed";
+      findings: Finding[];
+      failures: string[];
+      missingTargets: string[];
+    };
 
 /** Run `claude plugin validate --strict` on `target`; a finding when it fails. */
 async function validate(
@@ -379,7 +384,8 @@ async function validatorFindings(
     .filter((found): found is Finding => found !== null);
   // One validator's failure never discards the sibling validator's finding;
   // the caller reports the finding and still fails closed.
-  if (failures.length > 0) return { kind: "failed", findings, failures };
+  if (failures.length > 0)
+    return { kind: "failed", findings, failures, missingTargets };
   if (outcomes.length > 0 && missingTargets.length === outcomes.length)
     return { kind: "skipped" };
   if (missingTargets.length > 0)
@@ -448,30 +454,26 @@ export async function checkPlugin(
       ...linkFindings(out, built.written),
       ...(validated.kind === "skipped" ? [] : validated.findings),
     ]);
+    const problems: string[] = [];
+    if (validated.kind === "incomplete")
+      problems.push(
+        `claude could not be started for ${validated.missingTargets.join(", ")} after running for another target`,
+      );
+    if (validated.kind === "failed") {
+      problems.push(
+        `claude plugin validate --strict could not run: ${validated.failures.join("; ")}`,
+      );
+      if (validated.missingTargets.length > 0)
+        problems.push(
+          `claude could not be started for ${validated.missingTargets.join(", ")}`,
+        );
+    }
     if (findings.length) {
       reportFindings(findings, env);
-      if (validated.kind === "incomplete")
-        console.error(
-          `${RULE}: claude could not be started for ${validated.missingTargets.join(", ")} after running for another target`,
-        );
-      if (validated.kind === "failed")
-        console.error(
-          `${RULE}: claude plugin validate --strict could not run: ${validated.failures.join("; ")}`,
-        );
+      for (const problem of problems) console.error(`${RULE}: ${problem}`);
       return 1;
     }
-    if (validated.kind === "incomplete")
-      return couldNotCheck(
-        RULE,
-        `claude could not be started for ${validated.missingTargets.join(", ")} after running for another target`,
-        env,
-      );
-    if (validated.kind === "failed")
-      return couldNotCheck(
-        RULE,
-        `claude plugin validate --strict could not run: ${validated.failures.join("; ")}`,
-        env,
-      );
+    if (problems.length) return couldNotCheck(RULE, problems.join("; "), env);
     console.log(
       `${RULE}: OK — the artifact matches the plugin layout; manifests and marketplaces agree; every relative link in its Markdown resolves inside it${validated.kind === "checked" ? "; claude plugin validate --strict passes on the artifact" : ""}`,
     );

@@ -47,7 +47,7 @@ const ASYNC_HEAVY_CHECKS = new Set([
   "bun scripts/check-plugin.ts",
 ]);
 
-/** A concurrency override that is not a positive finite number. */
+/** A concurrency override that is not finite or is less than 1. */
 class ConcurrencyOverrideError extends RangeError {}
 
 /**
@@ -61,7 +61,7 @@ export function runnerConcurrency(
   const safeCores = Math.max(1, Math.floor(cores));
   if (override !== undefined && (!Number.isFinite(override) || override < 1))
     throw new ConcurrencyOverrideError(
-      `maxConcurrency must be a positive finite number, not ${override}`,
+      `maxConcurrency must be a finite number at least 1, not ${override}`,
     );
   const cap = override === undefined ? Math.min(4, safeCores) : override;
   return Math.max(1, Math.min(Math.floor(cap), safeCores));

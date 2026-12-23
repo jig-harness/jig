@@ -155,7 +155,10 @@ test.skipIf(availableParallelism() < 2)(
     expect(runnerConcurrency(2, 8)).toBe(2);
     expect(runnerConcurrency(8, 2)).toBe(2);
     expect(() => runnerConcurrency(4, Number.NaN)).toThrow();
-    expect(() => runnerConcurrency(4, 0)).toThrow();
+    expect(() => runnerConcurrency(4, 0.5)).toThrow(
+      "maxConcurrency must be a finite number at least 1",
+    );
+    expect(runnerConcurrency(4, 1.5)).toBe(1);
 
     const dir = tempDir("jig-concurrency-");
     const eventsPath = join(dir, "slot-events");

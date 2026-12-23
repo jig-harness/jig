@@ -575,24 +575,32 @@ test.skipIf(availableParallelism() < 2)(
     const dir = mkdtempSync(join(tmpdir(), "jig-gates-runner-"));
     roots.push(dir);
     const started = join(dir, "slow-started");
-    const ended = join(dir, "slow-ended");
     const observed = join(dir, "observed");
+    const waitFor = (path: string) => `
+      const deadline = Date.now() + 5000;
+      while (!fs.existsSync(${JSON.stringify(path)})) {
+        if (Date.now() >= deadline) {
+          console.error("missing handshake marker", ${JSON.stringify(path)});
+          process.exit(1);
+        }
+        await Bun.sleep(10);
+      }
+    `;
     const outcomes = await runStages(
       [
         {
           name: "slow-pass",
           command: [
             "-e",
-            `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(started)}, ""); await Bun.sleep(100); fs.writeFileSync(${JSON.stringify(ended)}, "");`,
+            `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(started)}, ""); ${waitFor(observed)}`,
           ],
         },
         {
-          // Witness real overlap: this stage only starts once the slow stage
-          // has started, and records whether the slow stage had already ended.
+          // The slow stage cannot pass until this stage sees its start marker.
           name: "overlap-witness",
           command: [
             "-e",
-            `const fs = require("node:fs"); const deadline = Date.now() + 2_000; while (!fs.existsSync(${JSON.stringify(started)}) && Date.now() < deadline) await Bun.sleep(5); fs.writeFileSync(${JSON.stringify(observed)}, fs.existsSync(${JSON.stringify(ended)}) ? "after" : "overlap");`,
+            `const fs = require("node:fs"); ${waitFor(started)} fs.writeFileSync(${JSON.stringify(observed)}, "overlap");`,
           ],
         },
         { name: "fast-fail", command: ["-e", "process.exit(1);"] },
@@ -616,6 +624,7 @@ test.skipIf(availableParallelism() < 2)(
     ]);
     expect(verdict(outcomes)).toBe(1);
   },
+  20_000,
 );
 
 test("the protocol generate stage runs alone before the stages that read its output", async () => {
