@@ -466,7 +466,7 @@ was decided when storage was small. It now has about 50,000 lines that change
 daily, all synchronous, and Bun's PostgreSQL driver is asynchronous.
 
 **One implementation serves both engines.** The operations, their rules and
-their order stay as they are. Three things differ on PostgreSQL:
+their order stay as they are. On PostgreSQL:
 
 - **The connection runs in a worker thread.** The Hub hands it a statement and
   waits for the answer, so a decision still never spans an `await`.
@@ -480,27 +480,35 @@ changes a shared path measures the Hub's hot reads before and after.
 
 **Every wait has a deadline, and a reached deadline leaves a known state.**
 
-- Before `COMMIT` is sent, the Hub drops the connection and the decision is
-  rolled back: PostgreSQL commits nothing it wasn't asked to commit.
-- Once `COMMIT` is sent, no answer says nothing. The Hub stops deciding, makes
-  sure the old session has ended, and reads on a new connection whether the
-  decision's position is stored. The
-  [recovery log](../../design/hub-storage/README.md#restore-and-transfer)
-  already holds the decision, so a missing one is applied once from there.
-- The caller never learns "perhaps written" as a refusal it may retry.
+The Hub drops the connection and decides nothing more until it knows what
+became of the decision. A dropped connection proves nothing by itself, because
+the server can keep the session and its locks. So the Hub first ends the old
+session from a second connection and sees that it is gone. Then it depends on
+whether the decision may have reached the
+[recovery log](../../design/hub-storage/README.md#restore-and-transfer):
+
+- **It was never sent there.** The decision is rolled back, and the Hub goes on.
+- **It may be there.** The Hub stays paused. It fences the log's old writer,
+  compares the log with the stored position and applies a missing confirmed
+  entry once, as after a restart. An entry that isn't in the log is final only
+  after that fence.
+
+Without a second connection the Hub stays paused. The caller never gets
+"perhaps written" as a refusal it may retry.
 
 Tests must show this with the connection cut at each step before anything else
 is built on it.
 
 **The database stands near the Hub**: on the same machine or in the same data
 centre. While the Hub waits for the database it does nothing else, so each
-round trip counts. Counted on 2026-12-23 in the Hub's own tests; the added time
-is calculated for a round trip of 0.5 ms:
+round trip counts. The statements were counted on 2026-12-23, and
+[a test](../../tools/packages/hub-statement-counts.test.ts) fails when they
+grow. The added time is calculated for a round trip of 0.5 ms:
 
 | Call                                   | Statements | Added time |
 | -------------------------------------- | ---------: | ---------: |
 | Claim                                  |         63 |      32 ms |
-| First page, 1,000 open pull requests   |     30,736 |       15 s |
+| First page, 1,000 open pull requests   |     30,755 |       15 s |
 | A later page of the same list          |          7 |       4 ms |
 
 **So the first page's reads must stop growing with the list before PostgreSQL
