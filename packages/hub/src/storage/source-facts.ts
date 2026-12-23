@@ -53,6 +53,7 @@ export type FactColumns = Record<FactColumn, Cell>;
 
 export type ItemFacet =
   | "issue-label"
+  | "issue-parent"
   | "pull-label"
   | "requested-reviewer"
   | "assignee";
@@ -148,6 +149,29 @@ function field(
   };
 }
 
+/** A qualified parent displaces the local number. Keep both representations
+ * under one deciding revision, including when a later read clears the parent. */
+function parentFacts(
+  o: TrackerObservation,
+  coverage: SourceCoverage,
+): FactFamily {
+  const { parentIssueId, parentIssueRef, sourceRevision } = o;
+  return {
+    ...field(
+      coverage,
+      "parentIssueId",
+      parentIssueRef === undefined ? parentIssueId : null,
+      "parent_id",
+    ),
+    facet: {
+      name: "issue-parent",
+      values: parentIssueRef
+        ? [`${sourceRevision}:${canonicalJson(parentIssueRef)}`]
+        : [],
+    },
+  };
+}
+
 /** A family is reported when the source supplied any of its fields. */
 function reported(families: readonly FactFamily[]): readonly FactFamily[] {
   return families.filter(({ fields }) =>
@@ -182,7 +206,7 @@ export function trackerFacts(
     field(coverage, "title", o.title, "title"),
     field(coverage, "priority", o.priority, "priority"),
     field(coverage, "epicId", o.epicId, "epic_id"),
-    field(coverage, "parentIssueId", o.parentIssueId, "parent_id"),
+    parentFacts(o, coverage),
     field(coverage, "assignee", o.assignee, "assignee"),
     field(
       coverage,

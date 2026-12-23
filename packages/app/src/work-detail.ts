@@ -47,6 +47,7 @@ import { hostHref, relayHref, type Route } from "./routes.ts";
 import { outsideWorkHref, workGroupAtAddress } from "./work-groups.ts";
 import type { WorkActions } from "./work-actions.ts";
 import { type TimeFact, tick, timeFacts } from "./work-time.ts";
+import { WorkDiffSection } from "./work-diff.ts";
 import { WorkRoundsSection } from "./work-rounds-section.ts";
 
 import {
@@ -317,6 +318,7 @@ export class WorkDetail {
   readonly #actions: WorkActions;
   readonly #merge: MergeActions;
   readonly #rounds: WorkRoundsSection;
+  readonly #diff: WorkDiffSection;
   readonly #publication: PublicationReview;
   #show: Detail | undefined;
   #extra: { key: string; item?: Extra; message?: string } | undefined;
@@ -345,10 +347,12 @@ export class WorkDetail {
     this.#actions = actions;
     this.#merge = new MergeActions(viewer);
     this.#rounds = new WorkRoundsSection(viewer);
+    this.#diff = new WorkDiffSection(viewer);
     this.#publication = new PublicationReview(viewer);
     this.#body.tabIndex = -1;
     this.root.append(
       this.#body,
+      this.#diff.root,
       this.#publication.root,
       this.#rounds.root,
       this.#later,
@@ -474,6 +478,7 @@ export class WorkDetail {
     this.#actions.dispose();
     this.#merge.dispose();
     this.#rounds.dispose();
+    this.#diff.dispose();
     this.#publication.dispose();
   }
 
@@ -777,6 +782,7 @@ export class WorkDetail {
           }
         : undefined,
     );
+    this.#diff.update(state, this.#route.section === "work" ? row : undefined);
     this.#rounds.update(
       state,
       row?.prNumber !== undefined ? row.workId : undefined,

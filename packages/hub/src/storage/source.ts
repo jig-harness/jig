@@ -538,7 +538,8 @@ function stillAdmits(
   )
     return false;
   const kept = (raw: string, observation: Observed) => {
-    const copy: Observed = { ...observation };
+    const { parentIssueRef, ...copy } = observation;
+    if (parentIssueRef !== undefined) copy.parentIssueId = true;
     for (const fact of EDITABLE) if (fact in copy) copy[fact] = true;
     if (stateMoved !== undefined) {
       delete copy.state;

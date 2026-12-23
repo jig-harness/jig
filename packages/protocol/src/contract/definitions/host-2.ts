@@ -25,6 +25,23 @@ const resultDetails = {
 };
 
 export const hostPart2 = {
+  hostStatusReply: Type.Object(
+    {
+      kind: Type.Literal("host.status.recorded"),
+      v: Type.Literal(1),
+      id: Type.Ref("common.schema.json#/$defs/idToken"),
+      replyTo: Type.Ref("common.schema.json#/$defs/idToken"),
+      meta: Type.Optional(Type.Ref("common.schema.json#/$defs/replyMeta")),
+      payload: Type.Object(
+        {
+          acceptedSampleSeq: Type.Ref("common.schema.json#/$defs/posSeq"),
+          serverTimeMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+        },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
   hostHeldStateRequest: Type.Object(
     {
       kind: Type.Literal("host.held-state"),
@@ -193,6 +210,9 @@ export const hostPart2 = {
           idempotencyKey: Type.Ref("common.schema.json#/$defs/subjectId"),
           offerId: Type.Ref("common.schema.json#/$defs/hex128"),
           workId: Type.Ref("common.schema.json#/$defs/subjectId"),
+          toolRetryInMs: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/durationMs"),
+          ),
           reason: Type.Enum(
             [
               "no-capacity",
@@ -358,6 +378,7 @@ export const hostPart2 = {
                 "tracker-rate-limited",
                 "source-ineligible",
                 "runner-budget-exhausted",
+                "runner-tool-unavailable",
               ],
               { type: "string" },
             ),

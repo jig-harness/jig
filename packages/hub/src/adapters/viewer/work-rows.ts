@@ -10,6 +10,7 @@ import type {
   SourceItemView,
   WorkItem,
 } from "../../storage/index.ts";
+import { trackerPartition } from "../../storage/records.ts";
 import {
   attemptDeclineOf,
   attemptText,
@@ -187,7 +188,6 @@ function facts(item: SourceItemView): Partial<Row> {
     ...known("workflowState", item.workflow),
     ...nullable("priority", item.priority),
     ...nullable("epicId", item.epicId),
-    ...nullable("parentIssueId", item.parentId),
     ...nullable("closedAtMs", item.closedAtMs),
     ...nullable("assignee", item.assignee),
     ...nullable("assigneeId", item.assigneeId),
@@ -208,6 +208,26 @@ function facts(item: SourceItemView): Partial<Row> {
           ...list("requestedReviewers", item.requestedReviewers),
         }),
   };
+}
+
+function parentFacts(
+  item: SourceItemView,
+  repoId: string,
+  names: ReadonlyMap<string, string>,
+  granted: readonly string[],
+): Pick<Row, "parentIssueId" | "parentIssueRef"> {
+  const { parentIssueRef, parentId, presence, partition } = item;
+  if (!parentIssueRef)
+    return parentId !== null || presence.parentIssueId === "null"
+      ? { parentIssueId: parentId }
+      : {};
+  const parentRepo = names.get(parentIssueRef.namespace);
+  return parentRepo &&
+    partition === trackerPartition(parentIssueRef.trackerInstanceId) &&
+    granted.includes(repoId) &&
+    granted.includes(parentRepo)
+    ? { parentIssueRef }
+    : {};
 }
 
 function rowReason(
@@ -386,6 +406,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       workId: work.workId,
       repoId,
       ...facts(item),
+      ...parentFacts(item, repoId, names, access.repositories),
       ...(work.pullJudgment
         ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
         : {}),

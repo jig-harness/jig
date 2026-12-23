@@ -856,6 +856,21 @@ export const hostPart1 = {
           accountWalls: Type.Optional(
             Type.Array(Type.Ref("#/$defs/accountWallSample"), { maxItems: 32 }),
           ),
+          runnerToolHolds: Type.Optional(
+            Type.Array(
+              Type.Object(
+                {
+                  scope: Type.Enum(["selected", "installation"], {
+                    type: "string",
+                  }),
+                  name: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+                  retryAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+                },
+                { additionalProperties: false },
+              ),
+              { maxItems: 32 },
+            ),
+          ),
           runnerProviderRoutes: Type.Optional(
             Type.Ref("#/$defs/runnerProviderRoutes"),
           ),
@@ -907,23 +922,6 @@ export const hostPart1 = {
               pattern: "^[a-z][a-z0-9-]{1,63}$",
             }),
           ),
-        },
-        { additionalProperties: false },
-      ),
-    },
-    { additionalProperties: false },
-  ),
-  hostStatusReply: Type.Object(
-    {
-      kind: Type.Literal("host.status.recorded"),
-      v: Type.Literal(1),
-      id: Type.Ref("common.schema.json#/$defs/idToken"),
-      replyTo: Type.Ref("common.schema.json#/$defs/idToken"),
-      meta: Type.Optional(Type.Ref("common.schema.json#/$defs/replyMeta")),
-      payload: Type.Object(
-        {
-          acceptedSampleSeq: Type.Ref("common.schema.json#/$defs/posSeq"),
-          serverTimeMs: Type.Ref("common.schema.json#/$defs/epochMs"),
         },
         { additionalProperties: false },
       ),

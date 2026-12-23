@@ -600,6 +600,7 @@ export function offerOperations(
         ? decodeOffer(row.payload).inputs.map(({ partition }) => partition)
         : [];
       const { offerId, workId, reason, hostId, nowMs } = input;
+      // The retry delay may shrink in transit. The first accepted decline owns its deadline.
       const identity = replayIdentity(
         hostId,
         "OP-HOST-21",
