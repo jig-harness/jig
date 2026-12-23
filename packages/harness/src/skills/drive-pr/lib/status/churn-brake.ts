@@ -396,8 +396,9 @@ async function recordChurnPark(
  * Judge the round just recorded and park the drive when it churns. Returns
  * the exit the gate ends with (`8` parked, `9` parked on a pull request that
  * conflicts with its base, which is reported first as for any park, `1` a
- * failure), or `null` when the round goes ahead. `recorded` is whether this
- * round's evidence landed: judging a window missing the round could let the
+ * retryable failure), `"inspection-required"` when evidence was lost, or
+ * `null` when the round goes ahead. `recorded` is whether this round's
+ * evidence landed: judging a window missing the round could let the
  * round run that the brake should have stopped, so with the brake on an
  * unrecorded round ends the gate instead.
  */
@@ -407,7 +408,7 @@ export async function runChurnBrake(
   recorded: boolean,
   reconciled: boolean,
   env: Record<string, string | undefined> = process.env,
-): Promise<number | null> {
+): Promise<number | "inspection-required" | null> {
   const setting = churnRoundsSetting(env);
   if (!setting.ok)
     return indeterminate(
@@ -433,28 +434,11 @@ export async function runChurnBrake(
   const trip = structuralChurn(state.value, { rounds: n });
   if (trip === null) {
     if (state.value.churnEvidenceLost === true) {
-      // Fail closed once, then clear the marker so a person who inspected
-      // the recent rounds and re-armed spends this round rather than
-      // repeating the same INDETERMINATE forever.
-      const cleared = await runDriveState(
-        ["clear-churn-evidence-lost", ctx.pr],
-        {
-          stderr: "pipe",
-          timeoutSec: ctx.helperTimeoutSec,
-          scriptPath: ctx.driveStateScript,
-        },
-      );
-      if (cleared.code !== 0) {
-        if (cleared.stderr) process.stderr.write(cleared.stderr);
-        return indeterminate(
-          report,
-          `prior structural-churn evidence for #${ctx.pr} was cut from the drive ledger, and clearing its inspection marker failed (drive-state exited ${cleared.code}); inspect the pull request's recent rounds and re-arm`,
-        );
-      }
-      return indeterminate(
+      indeterminate(
         report,
-        `prior structural-churn evidence for #${ctx.pr} was cut from the drive ledger, so the brake cannot rule out a ${CHURN_CLASS} trip; inspect the pull request's recent rounds and re-arm`,
+        `prior structural-churn evidence for #${ctx.pr} was cut from the drive ledger, so the brake cannot rule out a ${CHURN_CLASS} trip. Inspect the recent rounds, run 'jig skill drive-pr drive-state clear-churn-evidence-lost ${ctx.pr}' in the drive's checkout, then re-arm`,
       );
+      return "inspection-required";
     }
     // A round recorded without facts (the sweep did not complete, or no
     // severity was read) that would finish a streak is not a measured

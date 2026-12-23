@@ -1812,14 +1812,15 @@ async function main(
           noCount || backlogVerification !== null
             ? null
             : await runChurnBrake(ctx, report, recorded, sweepReconciled);
-        if (braked !== null) {
-          const stop = braked === 1 ? await degrade(report.reason) : null;
+        if (braked === 1) {
+          const stop = await degrade(report.reason);
           if (stop !== null) return stop;
-          if (braked !== 1) {
-            await emit(braked);
-            return braked;
-          }
           continue;
+        }
+        if (braked !== null) {
+          const exit = braked === "inspection-required" ? 1 : braked;
+          await emit(exit);
+          return exit;
         }
         // `--bump-attempt`: record this PASS before `emit` computes `reflectDue`.
         //

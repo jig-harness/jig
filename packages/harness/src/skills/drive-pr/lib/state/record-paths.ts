@@ -103,6 +103,43 @@ function nextRoundEvidenceField(
   return { roundEvidence: foldRoundEvidence(existing, aligned, round) };
 }
 
+function withdrawalOutcome(
+  label: string,
+  entry: RoundPaths | undefined,
+  judged: RoundFacts | undefined,
+): { code: number; message: string; strip: boolean } {
+  const recorded =
+    entry !== undefined &&
+    (entry.severe !== undefined || entry.blobs !== undefined);
+  if (judged === undefined) {
+    return {
+      code: 4,
+      message: `${label}'s measured facts were withdrawn`,
+      strip: recorded,
+    };
+  }
+  const orderedBlobs = (facts: RoundFacts) =>
+    JSON.stringify(
+      Object.entries(facts.blobs ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+    );
+  if (
+    recorded &&
+    (entry.severe !== judged.severe ||
+      orderedBlobs(entry) !== orderedBlobs(judged))
+  ) {
+    return {
+      code: 5,
+      message: `${label} carries another gate's measurement; it was left in place, not withdrawn`,
+      strip: false,
+    };
+  }
+  return {
+    code: 4,
+    message: `${label}'s judged facts were withdrawn`,
+    strip: recorded,
+  };
+}
+
 export async function recordPathsCommand(
   store: StateStore,
   pr: string,
@@ -186,60 +223,22 @@ export async function recordPathsCommand(
       return rest;
     }),
   });
-  const hasFacts = (e: RoundPaths): boolean =>
-    e.severe !== undefined || e.blobs !== undefined;
   await store.update((s) => {
-    const stale = expectedRound !== undefined && s.rounds !== expectedRound;
-    const entry =
-      expectedRound === undefined
-        ? undefined
-        : s.roundPaths.find((e) => e.round === expectedRound);
-    if (withdraw === true) {
+    if (withdraw === true || judged !== undefined) {
       if (expectedRound === undefined)
-        fail(2, "record-paths: withdraw requires round");
-      const recorded = entry !== undefined && hasFacts(entry);
-      outcome = {
-        code: 4,
-        message: `record-paths: #${pr} round ${expectedRound}'s measured facts were withdrawn`,
-      };
-      return recorded ? stripFacts(s, expectedRound) : s;
+        fail(
+          2,
+          `record-paths: ${withdraw === true ? "withdraw" : "judged"} requires round`,
+        );
+      const decision = withdrawalOutcome(
+        `record-paths: #${pr} round ${expectedRound}`,
+        s.roundPaths.find((e) => e.round === expectedRound),
+        judged,
+      );
+      outcome = decision;
+      return decision.strip ? stripFacts(s, expectedRound) : s;
     }
-    if (judged !== undefined) {
-      if (expectedRound === undefined)
-        fail(2, "record-paths: judged requires round");
-      if (entry === undefined || !hasFacts(entry)) {
-        outcome = {
-          code: 4,
-          message: `record-paths: #${pr} round ${expectedRound}'s judged facts were withdrawn`,
-        };
-        return s;
-      }
-      const same =
-        entry.severe === judged.severe &&
-        JSON.stringify(
-          Object.entries(entry.blobs ?? {}).sort(([a], [b]) =>
-            a.localeCompare(b),
-          ),
-        ) ===
-          JSON.stringify(
-            Object.entries(judged.blobs ?? {}).sort(([a], [b]) =>
-              a.localeCompare(b),
-            ),
-          );
-      if (!same) {
-        outcome = {
-          code: 5,
-          message: `record-paths: #${pr} round ${expectedRound} carries another gate's measurement; it was left in place, not withdrawn`,
-        };
-        return s;
-      }
-      outcome = {
-        code: 4,
-        message: `record-paths: #${pr} round ${expectedRound}'s judged facts were withdrawn`,
-      };
-      return stripFacts(s, expectedRound);
-    }
-    if (stale) {
+    if (expectedRound !== undefined && s.rounds !== expectedRound) {
       outcome = {
         code: 3,
         message: `record-paths: #${pr} is at round ${s.rounds}, not the round ${expectedRound} this write was bound to — nothing was written`,

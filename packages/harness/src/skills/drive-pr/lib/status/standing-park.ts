@@ -7,7 +7,11 @@
 import { churnParkReason } from "./churn-brake.ts";
 import { unresolvedThreads } from "./evidence.ts";
 import { openThreadFacts } from "./round-observation.ts";
-import { readParkedSets, standingProvisionalKeys } from "../provisional.ts";
+import {
+  actionableParkKeys,
+  readParkedSets,
+  standingProvisionalKeys,
+} from "../provisional.ts";
 import { readFailure } from "./probe-stop.ts";
 import { terminal } from "./terminal-states.ts";
 import type { StatusReport } from "./status-report.ts";
@@ -42,8 +46,6 @@ export async function standingParkGate(
   report.churnParkKeys = [...parked.selfParked].sort((a, b) =>
     a.localeCompare(b),
   );
-  const rc = await stillOnHead();
-  if (rc !== 0) return { parked, stop: rc };
   const conflictText = `PR #${ctx.pr} conflicts with its base (mergeable=${report.mergeable}${report.mergeStateStatus !== "" ? `, mergeStateStatus=${report.mergeStateStatus}` : ""})`;
   const baseText = `Merge ${report.baseRefName !== "" ? report.baseRefName : "the base branch"} into this one, push, and re-run; nothing here becomes judgeable with time`;
   const threads = await unresolvedThreads(
@@ -68,6 +70,9 @@ export async function standingParkGate(
   const liveThreads =
     report.threadsOpen - report.threadsParked - provisionalKeys.size;
   const liveWork = Math.max(liveThreads, 0);
+  const rc = await stillOnHead();
+  if (rc !== 0) return { parked, stop: rc };
+  report.actionableParkKeys = actionableParkKeys(parked);
   return {
     parked,
     stop: conflicting

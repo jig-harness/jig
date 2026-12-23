@@ -10,7 +10,7 @@
 
 import { afterAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -226,7 +226,10 @@ describe("drive-status.ts structural-churn brake", () => {
     expectSpawnExit(exitOf(r), 8);
     expect(r.state).toBe("HITL_PARKED");
     expect(r.json.reason).toContain("structural-churn-r4");
-    expect(r.json.work).toMatchObject({ unresolvedThreads: 1 });
+    expect(r.json.work).toMatchObject({
+      unresolvedThreads: 1,
+      actionableParkKeys: ["structural-churn-r4"],
+    });
   });
 
   it("does not park when a round in the streak carried a high finding", async () => {
@@ -255,13 +258,23 @@ describe("drive-status.ts structural-churn brake", () => {
       "finding",
       "structural-churn",
     );
+    const calls = join(fx.dir, "calls");
     const r = await probeIn(fx.dir, fx.stateDir, head, ["--bump-attempt"], {
-      env: ENV,
+      env: { ...ENV, DRIVE_PR_STUB_GH_ARGS: calls },
     });
     expectSpawnExit(exitOf(r), 9);
     expect(r.state).toBe("PR_CONFLICTING");
     expect(r.json.reason).toContain("structural-churn-r1");
     expect(r.json.work).toMatchObject({ unresolvedThreads: 1 });
+    const requests = readFileSync(calls, "utf8").split("\n");
+    const threads = requests.findLastIndex((line) =>
+      line.includes("reviewThreads"),
+    );
+    const recheck = requests.findLastIndex((line) =>
+      line.includes("X-Drive-Pr-Caller: still-on-head"),
+    );
+    expect(threads).toBeGreaterThanOrEqual(0);
+    expect(recheck).toBeGreaterThan(threads);
   });
 
   it("reports a standing churn park before an unfinished reviewer check", async () => {
@@ -402,7 +415,7 @@ describe("drive-status.ts structural-churn brake", () => {
     // Simulate a takeover whose ledger size cut dropped round 1 of the streak.
     const scoped = scopedStateDir(early.stateDir, repo.cwd);
     const current = readState(scoped, "999");
-    expect(current).not.toBeNull();
+    expect(Array.isArray(current?.roundPaths)).toBe(true);
     if (current === null || !Array.isArray(current.roundPaths)) return;
     writeState(scoped, "999", {
       ...current,
@@ -421,19 +434,41 @@ describe("drive-status.ts structural-churn brake", () => {
       fx4.dir,
       early.stateDir,
       head4,
-      ["--bump-attempt"],
+      ["--bump-attempt", "--interval", "5", "--timeout", "20"],
       {
         env: ENV,
         cwd: repo.cwd,
+        once: false,
       },
     );
     expectSpawnExit(exitOf(r4), 1);
     expect(r4.state).toBe("INDETERMINATE");
     expect(r4.json.reason).toContain("cut from the drive ledger");
-    expect(readState(scoped, "999")?.churnEvidenceLost).toBeUndefined();
+    expect(r4.json.reason).toContain("clear-churn-evidence-lost 999");
+    expect(r4.stderr).not.toContain("retrying");
+    expect(readState(scoped, "999")?.churnEvidenceLost).toBe(true);
 
-    // Once surviving rounds 2..5 form a full 4-round streak, the brake parks
-    // normally and clears the incomplete-evidence flag.
+    const again = await probeIn(fx4.dir, early.stateDir, head4, [], {
+      env: ENV,
+      cwd: repo.cwd,
+    });
+    expectSpawnExit(exitOf(again), 1);
+    expect(again.json.reason).toContain("cut from the drive ledger");
+
+    await driveState(
+      early.stateDir,
+      ["clear-churn-evidence-lost", "999"],
+      repo.cwd,
+    );
+    expect(readState(scoped, "999")?.churnEvidenceLost).toBeUndefined();
+    const resumed = await probeIn(fx4.dir, early.stateDir, head4, [], {
+      env: ENV,
+      cwd: repo.cwd,
+    });
+    expectSpawnExit(exitOf(resumed), 0);
+    expect(resumed.state).toBe("ROUND_READY");
+
+    // The surviving rounds can still form a full streak after acknowledgment.
     const head5 = repo.heads[4] as string;
     const fx5 = writeFixture({
       head: head5,
