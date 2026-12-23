@@ -33,7 +33,7 @@ import type { SourceItemView } from "./source-model.ts";
 import { controlInForce } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
-const SNAPSHOT_LIFETIME_MS = 5 * 60_000;
+export const SNAPSHOT_LIFETIME_MS = 5 * 60_000;
 /** Snapshots kept for one viewer. A new one drops the oldest. */
 const SNAPSHOTS_PER_VIEWER = 4;
 

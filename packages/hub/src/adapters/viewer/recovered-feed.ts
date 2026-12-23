@@ -162,7 +162,7 @@ export function createRecoveredFeed({
   const rosters = dashboardRosters();
   const dashboard = dashboardState(repositories, pickupLabels, recoveryEpoch);
   const copySnapshot = queueWorkSnapshots();
-  const firstHealth = createFirstHealth();
+  const firstHealth = createFirstHealth(now);
   const fleet = createHostCapacity({
     storage,
     repositories,
@@ -622,7 +622,7 @@ export function createRecoveredFeed({
       persistWorkSnapshot(storage, snapshotKey(access, query), built, now()),
     );
     if (!kept.ok) return kept;
-    if (initialHealth) firstHealth.remember(kept.value, initialHealth);
+    firstHealth.remember(kept.value, initialHealth);
     const reader = await renew();
     const shown = keptPage(
       reader,

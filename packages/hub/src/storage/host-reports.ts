@@ -3,7 +3,9 @@ import { sql } from "drizzle-orm/sql";
 import { hostPartition } from "./records.ts";
 
 /** The last report of each process of a host, as `o`. It steps from process to
- * process by key, because a host's reports of a month are thousands. */
+ * process by key, because a host's reports of a month are thousands. A process
+ * numbers its reports, so its last one has the greatest revision, also when the
+ * hub's clock was set back in between. */
 export const lastReports = (hostId: string) => {
   const ofHost = sql`p=${hostPartition(hostId)} AND source='host-status'`;
   return sql`(WITH RECURSIVE process(id) AS (

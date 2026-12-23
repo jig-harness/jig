@@ -4,9 +4,11 @@ import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
+import { createFirstHealth } from "../../packages/hub/src/adapters/viewer/feed-health.ts";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import { hostWord } from "../../packages/hub/src/storage/host.ts";
 import { hostCapacityStorage } from "../../packages/hub/src/storage/host-capacity.ts";
+import { SNAPSHOT_LIFETIME_MS } from "../../packages/hub/src/storage/index.ts";
 import { workItemOperations } from "../../packages/hub/src/storage/work-items.ts";
 import type { ViewerSnapshotReply } from "../../packages/protocol/src/contract/entry.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
@@ -158,6 +160,26 @@ test("a later page carries the first page's Health and reads none itself", async
   );
 }, 60_000);
 
+test("the first page's Health is kept as long as its snapshot", () => {
+  let atMs = 1000;
+  const kept = createFirstHealth(() => atMs);
+  const health = (activeHosts: number) => ({
+    quarantineActive: false,
+    activeHosts,
+    degradedSources: [],
+    escalatedEffects: 0,
+  });
+  for (let i = 1; i <= 500; i++) kept.remember(i, health(i));
+  expect(kept.of(1)).toEqual(health(1));
+  // A number used again stands for its own snapshot alone.
+  kept.remember(2, undefined);
+  expect(kept.of(2)).toBeUndefined();
+  atMs += SNAPSHOT_LIFETIME_MS;
+  kept.remember(501, health(501));
+  expect(kept.of(1)).toBeUndefined();
+  expect(kept.of(501)).toEqual(health(501));
+});
+
 test("a host's newest report is found by key among all it ever sent", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
@@ -176,6 +198,8 @@ test("a host's newest report is found by key among all it ever sent", async () =
     ] as const)
       for (let i = 1; i <= 40; i++)
         insert.run(`host:${hostId}`, boot, i, from + i, report(from + i));
+    // The hub's clock was set back before the last report of the last process.
+    insert.run(`host:${hostId}`, "a", 41, 2035, report(7));
   });
   using stored = new Database(hub.config.databasePath, {
     readonly: true,
@@ -201,8 +225,8 @@ test("a host's newest report is found by key among all it ever sent", async () =
     scratch.clock.now,
   );
   expect(hostCapacityFacts(hostId, 3000).sample).toEqual({
-    report: { availableSlots: 2040 } as never,
-    seen: 2040,
+    report: { availableSlots: 7 } as never,
+    seen: 2035,
     boot: "a",
   });
   expect(hostCapacityFacts("e".repeat(32), 3000).sample).toBeUndefined();
