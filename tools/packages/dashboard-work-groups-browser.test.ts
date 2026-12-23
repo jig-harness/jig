@@ -555,7 +555,7 @@ async function filterPictures(
 }
 
 /** The lines a wrapped label takes, counted by their distinct tops. */
-function lineCount(element: Element): number {
+function lineCount(element: unknown): number {
   const { document } = globalThis as unknown as Window;
   const range = document.createRange();
   range.selectNodeContents(element as never);
