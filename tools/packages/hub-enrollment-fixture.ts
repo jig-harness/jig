@@ -455,6 +455,7 @@ export async function openHub(
       defaultCoalesceMs: 20,
       store: pushStore,
     });
+    await pushDelivery?.started;
     return {
       hub,
       identity,

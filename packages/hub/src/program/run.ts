@@ -512,6 +512,7 @@ async function serve(
     }),
   );
   await using _push = pushDelivery;
+  await pushDelivery?.started;
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
