@@ -511,9 +511,13 @@ grow. The added time is calculated for a round trip of 0.5 ms:
 | First page, 1,000 open pull requests   |     30,757 |       15 s |
 | A later page of the same list          |          7 |       4 ms |
 
-**So the first page's reads must stop growing with the list before PostgreSQL
-serves a team.** One read for all items replaces one for each item, on both
-engines.
+**So PostgreSQL serves nobody until two limits hold:**
+
+- The first page with 1,000 open pull requests takes less than 1 s with the
+  database 0.5 ms away. One read for all items replaces one for each item, on
+  both engines.
+- No single request keeps the Hub waiting for the database longer than the
+  deadline, however many statements it sends.
 
 **Alternatives.**
 
