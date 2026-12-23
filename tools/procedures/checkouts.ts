@@ -74,11 +74,7 @@ function visitGitPath(
   search: BoundarySearch,
   depth: number,
 ): void {
-  const { boundaries, gitDirs, visited } = search;
-  if (!isFullPath(target)) {
-    if (requireBoundary) boundaries.add(target);
-    return;
-  }
+  const { boundaries, visited } = search;
   const abs = resolve(target);
   if (visited.has(abs) || depth > MAX_HOPS) return;
   visited.add(abs);
@@ -98,19 +94,25 @@ function visitGitPath(
     if (requireBoundary) boundaries.add(abs);
     return;
   }
-  if (stat.isFile()) {
-    const pointed = readGitPointer(real);
-    if (pointed !== null) visitGitPath(pointed, false, search, depth + 1);
-    if (requireBoundary && boundaries.size === before) boundaries.add(real);
+  if (stat.isDirectory()) {
+    visitGitDirectory(real, requireBoundary, search, depth + 1);
     return;
   }
-  if (!stat.isDirectory()) {
-    if (requireBoundary && boundaries.size === before) boundaries.add(real);
-    return;
-  }
+  const pointed = stat.isFile() ? readGitPointer(real) : null;
+  if (pointed !== null) visitGitPath(pointed, false, search, depth + 1);
+  if (requireBoundary && boundaries.size === before) boundaries.add(real);
+}
+
+function visitGitDirectory(
+  real: string,
+  requireBoundary: boolean,
+  search: BoundarySearch,
+  depth: number,
+): void {
+  const { boundaries, gitDirs } = search;
   const nestedDotGit = join(real, ".git");
   if (existsSync(nestedDotGit))
-    visitGitPath(nestedDotGit, false, search, depth + 1);
+    visitGitPath(nestedDotGit, false, search, depth);
   const metadata =
     existsSync(join(real, "objects")) || existsSync(join(real, "commondir"));
   if (metadata) gitDirs.add(real);
@@ -118,12 +120,11 @@ function visitGitPath(
     boundaries.add(real);
   const common = readTrimmedFile(join(real, "commondir"));
   if (common !== null)
-    visitGitPath(resolve(real, common), false, search, depth + 1);
+    visitGitPath(resolve(real, common), false, search, depth);
   const linked = readTrimmedFile(join(real, "gitdir"));
   if (linked !== null) {
     const linkedPath = resolve(real, linked);
-    if (existsSync(linkedPath))
-      visitGitPath(linkedPath, false, search, depth + 1);
+    if (existsSync(linkedPath)) visitGitPath(linkedPath, false, search, depth);
   }
 }
 
@@ -183,7 +184,10 @@ export function checkoutBoundaries(
     gitDirs: new Set(),
     visited: new Set(),
   };
-  for (const path of paths) visitGitPath(path, true, search, 0);
+  for (const path of paths) {
+    if (isFullPath(path)) visitGitPath(path, true, search, 0);
+    else search.boundaries.add(path);
+  }
   const boundaries = [...search.boundaries];
   const attached = new Set(boundaries.map(checkoutGitDir));
   for (const dir of search.gitDirs) {
