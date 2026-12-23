@@ -289,14 +289,20 @@ async function warnOfBypass(
 
 /**
  * `requiresPullRequest` for the repository the checkout at `path` belongs
- * to, as a policy read's guard of a base other than the default branch.
+ * to (or the explicitly named repository), as a policy read's guard of a
+ * base other than the default branch.
  */
 export function reviewedBranchOf(
   path: string,
+  slug?: string | null,
 ): (branch: string) => Promise<Outcome<boolean, "unreadable">> {
   let repo: Promise<Outcome<ForgeRepo, "unreadable">> | undefined;
   return async (branch) => {
-    repo ??= repoTarget(path);
+    if (slug === null)
+      return unreadable(
+        "the claim policy remote does not name a GitHub repository",
+      );
+    repo ??= repoTarget(path, slug);
     const target = await repo;
     return target.ok ? requiresPullRequest(target.value, branch) : target;
   };

@@ -201,6 +201,11 @@ import { RELATION_OPERATIONS } from "./lib/relation-ops.ts";
 import { footprintOperations } from "./lib/footprint-ops.ts";
 import { ownTrackerConfig } from "../../../../../plugin/shared/tracker/config.ts";
 import {
+  homeRepo,
+  repoFromRemote,
+  slug,
+} from "../../../../../plugin/shared/tracker/github/refs.ts";
+import {
   closerSentence,
   parsePostMerge,
 } from "../../shared/pickup/post-merge.ts";
@@ -235,6 +240,7 @@ import {
 } from "../../../../../plugin/shared/repo-command.ts";
 import { reviewedBranchOf } from "../../shared/drive/default-branch.ts";
 import { owedBeforeClosing } from "./lib/owed-before-closing.ts";
+import { claimPolicyRemote, claimStateMapping } from "./lib/claim-policy.ts";
 
 const USAGE = `usage:
   jig skill do-item tracker children <issue-key>
@@ -466,7 +472,7 @@ interface ItemTarget extends MergeTarget {
 function itemTarget(
   tracker: ReturnType<typeof openTracker>,
   key: string,
-  root: string,
+  reviewed: ReturnType<typeof reviewedBranchOf>,
 ): ItemTarget {
   let labels: Promise<Outcome<readonly string[], "unreadable">> | undefined;
   const read = async (): Promise<Outcome<readonly string[], "unreadable">> => {
@@ -484,7 +490,7 @@ function itemTarget(
   };
   return {
     itemLabels: () => (labels ??= read()),
-    reviewed: reviewedBranchOf(root),
+    reviewed,
     moved: async () => {
       const first = await labels;
       if (first === undefined || !first.ok) return null;
@@ -508,18 +514,36 @@ async function claim(
   key: string,
   { overrideBlockers, workBatch }: ClaimOptions,
 ): Promise<unknown> {
+  const root = consumerRoot();
+  const remote = await claimPolicyRemote(root);
+  if (!remote.ok) return unreadablePreflight(key, remote.failure.reason);
+  const { name, url } = remote.value;
+  const repo = url === null ? null : repoFromRemote(url);
   const config = ownTrackerConfig();
+  if (config.adapter === "github" && config.github.repository === null)
+    config.github.repository = slug(homeRepo(null, () => url));
   const shape = issueKeysOf(config);
   const normalized = shape?.normalize(key) ?? key;
-  const tracker = openTracker();
+  const tracker = openTracker(config, root);
   const overlay = readOverlay();
   // A post-merge policy the issue link cannot honour is refused before the claim writes.
   parsePostMerge(overlay);
-  const root = consumerRoot();
-  const target = itemTarget(tracker, normalized, root);
-  // The claim's settings and its preflight command are one decision: both
-  // come from this one snapshot.
-  const policy = await policySnapshot(root, target);
+  const target = itemTarget(
+    tracker,
+    normalized,
+    reviewedBranchOf(root, repo === null ? null : slug(repo)),
+  );
+  const policy = await policySnapshot(root, {
+    ...target,
+    remote: { name, cachedOnly: url === null },
+  });
+  if (policy.ok) {
+    const mapping = claimStateMapping(policy.value, config);
+    if (!mapping.ok)
+      return unreadablePreflight(normalized, mapping.failure.reason);
+  } else if (url !== null) {
+    return unreadablePreflight(normalized, policy.failure.reason);
+  }
   const read = claimSettingsFromBase(policy, overlay);
   if (!read.ok) return unreadablePreflight(normalized, read.failure.reason);
   const settings = read.value;

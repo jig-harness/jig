@@ -434,6 +434,39 @@ describe("tracker.ts claim", () => {
     expect(JSON.parse(out.stdout).outcome).toBe("claimed");
   });
 
+  it("refuses a branch-edited state mapping that would admit a blocked item", async () => {
+    const out = await cli(["Blocked"], [], undefined, {
+      committed:
+        "  states: { blocked: Blocked }\ndo_item:\n  claim_from: [todo]\n",
+      overlay: "  states: { todo: Blocked }\n",
+    });
+    expectSpawnExit(out, 3);
+    expect(out.stderr).toContain("issue_tracker.states");
+    expect(out.writes).toEqual([]);
+  });
+
+  it("keeps the pinned remote's claim policy when the branch selects a fork", async () => {
+    const out = await cli([], [], undefined, {
+      committed: "do_item:\n  claim_from: [in_review]\n",
+      overlay: "repository:\n  remote: fork\n",
+      fork: { pinned: true },
+    });
+    expectSpawnExit(out, 3);
+    expect(JSON.parse(out.stdout)).toMatchObject({ why: "state" });
+    expect(out.writes).toEqual([]);
+  });
+
+  it("refuses to choose between remotes using the working tree", async () => {
+    const out = await cli([], [], undefined, {
+      committed: "do_item:\n  claim_from: [in_review]\n",
+      overlay: "repository:\n  remote: fork\n",
+      fork: { pinned: false },
+    });
+    expectSpawnExit(out, 3);
+    expect(out.stderr).toContain("jig.policyRemote");
+    expect(out.writes).toEqual([]);
+  });
+
   it("posts the claim marker before the claim's writes with do_item.claim_marker", async () => {
     const out = await cli([], [], undefined, {
       committed: "do_item:\n  claim_marker: true\n",
@@ -615,7 +648,7 @@ describe("tracker.ts claim", () => {
 const { existsSync, writeFileSync } = require("node:fs");
 const args = process.argv.slice(2);
 const asked = ${JSON.stringify(join(dir, "asked"))};
-if (args[0] === "repo") console.log(JSON.stringify({ nameWithOwner: "acme/app", defaultBranchRef: { name: "main" } }));
+if (args[0] === "repo" && args[2] === "acme/app") console.log(JSON.stringify({ nameWithOwner: "acme/app", defaultBranchRef: { name: "main" } }));
 else if (${JSON.stringify(rules)} !== null && (args[1] ?? "").startsWith("repos/acme/app/rules/branches/next")) {
   const rules = existsSync(asked) ? ${JSON.stringify(later ?? [])} : ${JSON.stringify(rules ?? [])};
   writeFileSync(asked, "");

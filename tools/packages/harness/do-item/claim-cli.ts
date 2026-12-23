@@ -35,6 +35,7 @@ function defaultBranch(
   config: string,
   fetchable: boolean,
   bases: Record<string, string> = {},
+  fork?: { config: string; pinned: boolean },
 ): void {
   const git = (...args: string[]) => {
     const r = Bun.spawnSync(["git", ...args], {
@@ -56,8 +57,11 @@ function defaultBranch(
   git("add", ".config/jig.yaml", "label-taxonomy.yaml");
   git("commit", "-q", "-m", "base");
   // A base is read as the remote holds it now, so a clone with one can fetch.
-  if (fetchable || Object.keys(bases).length > 0)
-    git("remote", "add", "origin", ".");
+  if (fetchable || Object.keys(bases).length > 0 || fork !== undefined) {
+    const url = "https://github.com/acme/app.git";
+    git("remote", "add", "origin", url);
+    git("config", "url...insteadOf", url);
+  }
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
   for (const [name, held] of Object.entries(bases)) {
@@ -66,6 +70,20 @@ function defaultBranch(
     git("commit", "-q", "-am", name);
     git("update-ref", `refs/remotes/origin/${name}`, "HEAD");
     git("checkout", "-q", "main");
+  }
+  if (fork !== undefined) {
+    git("checkout", "-q", "-b", "fork-main");
+    writeFileSync(join(dir, ".config", "jig.yaml"), fork.config);
+    git("commit", "-q", "-am", "fork policy");
+    git("checkout", "-q", "main");
+    git("remote", "add", "fork", ".");
+    git("update-ref", "refs/remotes/fork/fork-main", "fork-main");
+    git(
+      "symbolic-ref",
+      "refs/remotes/fork/HEAD",
+      "refs/remotes/fork/fork-main",
+    );
+    if (fork.pinned) git("config", "--local", "jig.policyRemote", "origin");
   }
 }
 
@@ -83,6 +101,8 @@ export async function cli(
     committed?: string;
     /** Branches on the remote beside the default branch, each with its `.config/jig.yaml` additions. */
     bases?: Record<string, string>;
+    /** A second remote whose default branch omits the canonical claim policy. */
+    fork?: { pinned: boolean };
     /** Alternate spelling of the issue key passed to the tracker command. */
     issueKey?: string;
     /** Arguments after `claim #5` (or command args when `command` is set). */
@@ -122,6 +142,7 @@ export async function cli(
           base + held,
         ]),
       ),
+      extra.fork === undefined ? undefined : { ...extra.fork, config: base },
     );
   try {
     const child = Bun.spawn(

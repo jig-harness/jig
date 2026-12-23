@@ -346,6 +346,8 @@ function noDefaultBranch(remote: string): Outcome<never, "unreadable"> {
  * answers only when no base is known.
  */
 export interface MergeTarget {
+  /** A policy remote the caller resolved independently of the checkout's overlay. */
+  remote?: { name: string; cachedOnly?: boolean };
   /** The branch the work merges into (a pull request's base), without the remote's prefix. */
   base?: string;
   /**
@@ -407,7 +409,7 @@ function ofBase<T>(
  */
 export async function policySnapshot(
   root: string,
-  { base, itemLabels, reviewed }: MergeTarget = {},
+  { base, itemLabels, reviewed, remote: trustedRemote }: MergeTarget = {},
 ): Promise<Outcome<PolicySnapshot, PolicyFailure>> {
   const named = base ?? nonEmpty(process.env[BASE_VARIABLE]);
   if (named !== undefined && !isBranchName(named))
@@ -421,10 +423,13 @@ export async function policySnapshot(
     failure: Outcome<never, "unreadable">,
   ): Outcome<never, PolicyFailure> =>
     named === undefined ? failure : ofBase(failure);
-  const remote = remoteOf(root);
+  const remote =
+    trustedRemote === undefined ? remoteOf(root) : ok(trustedRemote.name);
   if (!remote.ok) return known(remote);
   const ref = await defaultBranchRef(root, remote.value);
   if (ref === null) return known(noDefaultBranch(remote.value));
+  const readBranch = (branch: string, fresh: boolean) =>
+    branchConfig(root, remote.value, branch, fresh, trustedRemote?.cachedOnly);
   // A base's own policy where the forge reviews the base; else, and for the
   // default branch itself, the default branch's.
   const atBase = async (
@@ -436,15 +441,12 @@ export async function policySnapshot(
       own === ref ? ok(false) : await baseReviewed(branch, reviewed);
     if (!trusted.ok) return trusted;
     const read = ofBase(
-      trusted.value
-        ? await branchConfig(root, remote.value, own, true)
-        : await atDefault(),
+      trusted.value ? await readBranch(own, true) : await atDefault(),
     );
     return read.ok ? ok({ ...read.value, fromBase: true }) : read;
   };
-  if (named !== undefined)
-    return atBase(named, () => branchConfig(root, remote.value, ref, true));
-  const read = await branchConfig(root, remote.value, ref, false);
+  if (named !== undefined) return atBase(named, () => readBranch(ref, true));
+  const read = await readBranch(ref, false);
   if (!read.ok) return read;
   const chosen = ofBase(await routedBase(read.value, itemLabels));
   if (!chosen.ok) return chosen;
@@ -512,19 +514,13 @@ async function routedBase(
   return ok(chosen.base === "" ? null : chosen.base);
 }
 
-/**
- * `.config/jig.yaml` at `ref` (`<remote>/<branch>`), fetched first within a
- * deadline. `fresh` refuses when that fetch fails, a branch the remote does
- * not have included; without it the clone's last copy is read and marked
- * `stale`.
- */
-async function branchConfig(
+async function refreshBranch(
   root: string,
   remote: string,
   ref: string,
-  fresh: boolean,
-): Promise<Outcome<BranchConfig, "unreadable">> {
-  const source = `refs/heads/${ref.slice(remote.length + 1)}`;
+  cachedOnly: boolean,
+): Promise<string | null> {
+  if (cachedOnly) return "the clone has no configured policy remote";
   const fetched = await git(
     [
       "-C",
@@ -534,15 +530,30 @@ async function branchConfig(
       "--quiet",
       remote,
       // A clone's fetch refspec may track only other branches.
-      `+${source}:refs/remotes/${ref}`,
+      `+refs/heads/${ref.slice(remote.length + 1)}:refs/remotes/${ref}`,
     ],
     readOptions(),
   );
-  if (fresh && fetched.code !== 0)
-    return failed(
-      "unreadable",
-      `${ref} could not be fetched: ${oneLine(fetched.stderrTail || fetched.stderr)}`,
-    );
+  return fetched.code === 0
+    ? null
+    : oneLine(fetched.stderrTail || fetched.stderr);
+}
+
+/**
+ * `.config/jig.yaml` at the remote-tracking ref. A failed refresh leaves
+ * the clone's last copy marked `stale`, and refuses when `fresh` is set.
+ */
+async function branchConfig(
+  root: string,
+  remote: string,
+  ref: string,
+  fresh: boolean,
+  cachedOnly = false,
+): Promise<Outcome<BranchConfig, "unreadable">> {
+  const fetchFailure = await refreshBranch(root, remote, ref, cachedOnly);
+  const stale = fetchFailure !== null;
+  if (fresh && stale)
+    return failed("unreadable", `${ref} could not be fetched: ${fetchFailure}`);
   const resolved = await git(
     [
       "-C",
@@ -557,7 +568,6 @@ async function branchConfig(
     readOptions(),
   );
   const commit = resolved.stdout.trim();
-  const stale = fetched.code !== 0;
   if (resolved.code !== 0 || commit === "")
     return failed("unreadable", `${ref} names no commit in this clone`);
   const show = await git(

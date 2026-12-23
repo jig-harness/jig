@@ -264,7 +264,14 @@ alone, which the command marks with a second output line, `kind: blockers`:
 a person may start ahead of it as the section above says. A dispatched pickup the command refused shows
 in the dispatcher's queue as held, with the reason, until the item changes.
 
-More settings narrow a claim, read from the default branch like the command, so a branch cannot widen its own allowed states or switch off the marker. `do_item.claim_from` names the states work
+The claim reads its settings from one branch snapshot. It uses the default
+branch or a reviewed base when work is routed there. The working tree's
+tracker state settings must agree with that snapshot. Jig takes the policy
+remote from the clone's Git configuration. A clone with several remotes
+requires an operator to set the local Git configuration key
+`jig.policyRemote` to the trusted remote's name.
+
+`do_item.claim_from` names the states work
 may start from: an item in any other state, or in a status that maps to no
 canonical state, is refused with nothing written, so a side state a team
 uses as its record of why work stopped is never cleared by a claim.
