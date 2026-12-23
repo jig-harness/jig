@@ -192,6 +192,45 @@ describe("createBindingScope ordering and stops", () => {
     expect((await waiting).kind).toBe("served");
   });
 
+  test("a check after every waiter stopped starts a new pass instead of joining the stopped one", async () => {
+    const now = START_MS;
+    const passes: {
+      signal: AbortSignal | undefined;
+      answer: PromiseWithResolvers<V>;
+    }[] = [];
+    const covers = (s: SourceSubject) => s.kind === "repository";
+    const scope = createBindingScope({
+      registries: [
+        {
+          covers,
+          verify: (_s, signal) => {
+            const answer = Promise.withResolvers<V>();
+            passes.push({ signal, answer });
+            return answer.promise;
+          },
+        },
+      ],
+      instanceId: "hub-a",
+      reuse: { forMs: 60_000, nowMs: () => now },
+    });
+    const stop = new AbortController();
+    const stopped = scope.check(REPO, false, stop.signal);
+    stop.abort();
+    expect((await stopped).kind).toBe("unavailable");
+    const next = scope.check(REPO, false);
+    expect(passes).toHaveLength(2);
+    expect(passes[1]?.signal?.aborted).toBe(false);
+    // The stopped pass settles after its replacement started, and its cleanup
+    // leaves the replacement joinable.
+    passes[0]?.answer.resolve(managed());
+    await Bun.sleep(0);
+    const joined = scope.check(REPO, false);
+    expect(passes).toHaveLength(2);
+    passes[1]?.answer.resolve(managed());
+    expect((await next).kind).toBe("served");
+    expect((await joined).kind).toBe("served");
+  });
+
   test("a stopped pass that fails afterwards leaves no unhandled rejection", async () => {
     const slow = Promise.withResolvers<V>();
     const covers = (s: SourceSubject) => s.kind === "repository";

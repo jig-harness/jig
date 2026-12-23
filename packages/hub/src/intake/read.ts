@@ -198,14 +198,15 @@ export function startRead(
     priority: boolean | undefined,
   ): Promise<ReadOutcome<number>> {
     let thrown: string | undefined;
-    // The registry keeps its own limits, and they can outlast this read.
-    const checked = await bounded(clock, deadline, async () => {
+    // The registry keeps its own limits, and they can outlast this read, so the
+    // check receives the signal that ends its registry reads with the read.
+    const checked = await bounded(clock, deadline, async (signal) => {
       try {
-        const checked = await source.scope.check(subject, priority);
+        const checked = await source.scope.check(subject, priority, signal);
         if (checked.kind !== "served") return checked;
         const generations: number[] = [];
         for (const other of source.additionalSubjects ?? []) {
-          const candidate = await source.scope.check(other, priority);
+          const candidate = await source.scope.check(other, priority, signal);
           if (candidate.kind !== "served") return candidate;
           const prior = additionalGenerations?.[generations.length];
           if (
@@ -221,6 +222,7 @@ export function startRead(
         throw error;
       }
     });
+    if (deadline.aborted()) return unread("cancelled");
     if (checked.kind === "threw") return unread("defect", null, thrown);
     if (checked.kind !== "done")
       return unread(
@@ -279,6 +281,7 @@ export function startRead(
         // authority generation now that it has arrived, on any page.
         const still = await verified(priority);
         if (!still.ok) return still;
+        if (deadline.aborted()) return unread("cancelled");
         if (deadline.expired()) return unread("deadline-passed");
         return ok({ ...outcome.value, authorityGeneration: served.value });
       }
