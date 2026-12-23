@@ -463,7 +463,7 @@ export async function runChurnBrake(
   if (moved !== null) {
     if (
       recorded.withdrawFacts !== undefined &&
-      !(await recorded.withdrawFacts())
+      !(await recorded.withdrawFacts(moved === 4))
     )
       return indeterminate(
         report,

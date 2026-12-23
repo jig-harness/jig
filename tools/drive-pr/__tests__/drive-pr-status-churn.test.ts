@@ -633,7 +633,7 @@ describe("drive-status.ts structural-churn brake", () => {
     },
   );
 
-  it("withholds the park when the PR moves after the measurement is certified", async () => {
+  it("withholds the park and clears replacement facts when the PR moves", async () => {
     const repo = history(5);
     const early = await rounds(["medium", "low", "medium"], repo);
     for (const r of early.results) expectSpawnExit(exitOf(r), 0);
@@ -646,7 +646,40 @@ describe("drive-status.ts structural-churn brake", () => {
       headMovesAfter: 3,
       threads: [finding("PRRT_4", "low")],
     });
+
+    const preload = join(fx.dir, "replace-before-withdraw.ts");
+    const client = new URL(
+      "../../../packages/harness/src/skills/drive-pr/lib/state/client.ts",
+      import.meta.url,
+    ).pathname;
+    writeFileSync(
+      preload,
+      `
+      import { mock } from "bun:test";
+      import * as real from ${JSON.stringify(client)};
+      const orig = real.runDriveState;
+      mock.module(${JSON.stringify(client)}, () => ({
+        ...real,
+        async runDriveState(args, opts) {
+          const input = args[0] === "record-paths" && typeof opts?.stdin === "string"
+            ? JSON.parse(opts.stdin) : {};
+          if (input.judged || input.withdraw) {
+            const injected = await orig(args, {
+              ...opts,
+              stdin: JSON.stringify({
+                round: 4, paths: ["a.ts"], severe: true,
+                blobs: { "a.ts": "f".repeat(40) },
+              }),
+            });
+            if (injected.code !== 0) throw new Error("replacement fixture failed");
+          }
+          return orig(args, opts);
+        },
+      }));
+    `,
+    );
     const result = await probeIn(fx.dir, early.stateDir, head4, [], {
+      preload,
       env: ENV,
       cwd: repo.cwd,
     });

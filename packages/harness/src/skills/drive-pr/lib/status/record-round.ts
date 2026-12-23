@@ -76,7 +76,7 @@ interface RoundStateContext {
 export interface RecordedRound {
   ok: boolean;
   publishFacts?: () => Promise<boolean>;
-  withdrawFacts?: () => Promise<boolean>;
+  withdrawFacts?: (moved: boolean) => Promise<boolean>;
 }
 
 async function writePaths(
@@ -89,6 +89,7 @@ async function writePaths(
     scriptPath: ctx.driveStateScript,
     stdin: JSON.stringify(input),
   });
+  if (input.withdraw === true) return r.code === 4;
   if (input.judged !== undefined) return r.code === 4 || r.code === 5;
   if (r.code !== 0) {
     writeCliStderr(
@@ -146,6 +147,10 @@ export async function persistRoundPaths(
   return {
     ok,
     publishFacts: () => writePaths(ctx, { ...entry, ...facts }),
-    withdrawFacts: () => writePaths(ctx, { ...entry, judged: facts }),
+    withdrawFacts: (moved) =>
+      writePaths(ctx, {
+        ...entry,
+        ...(moved ? { withdraw: true } : { judged: facts }),
+      }),
   };
 }
