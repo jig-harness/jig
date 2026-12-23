@@ -152,6 +152,7 @@ const FINISH_CAUSES: Readonly<
   TRIAGE_CHECK_FAILED: "tool-failed",
   CI_HOLD_FAILED: "tool-failed",
   CHECK_RUNS_UNREADABLE: "tool-failed",
+  PUSH_HELD: "environment",
   PUSH_FAILED: "tool-failed",
   STAMP_FAILED: "tool-failed",
   BATCH_UNREADABLE: "tool-failed",
