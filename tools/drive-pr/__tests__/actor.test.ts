@@ -24,26 +24,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
- * `process.env` minus every `GIT_*` and `DRIVE_PR_*` variable and the
- * harness's own session/drive markers — a git hook exports
- * `GIT_DIR`/`GIT_WORK_TREE` into its children, and a scratch repo created
- * under that inheritance would operate on the REAL repository instead (see
- * `drive-pr.test.ts`'s own copy of this rule). `DRIVE_PR_WORKTREE` is the
- * anchor `worktreeRoot` is under test for, so it must be ABSENT by default
- * and each test states it explicitly; `CLAUDE_PID` carries the real agent
- * session's identity into every child this test spawns, which another fixture
- * in the suite would read as a live session owning its scratch tree's lease.
- * An inherited leak here silently makes a probe pass or fail depending on
- * whether the suite happens to be running under a drive or a Claude Code
- * session.
+ * Keep scratch git commands clear of inherited Git routing and let each
+ * worktreeRoot probe set its own drive anchor.
+ * Fixture children also run without the enclosing agent's session pid.
  */
 function gitCleanEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (
-      /^(GIT_|DRIVE_PR_)|^(CLAUDE_PID|CLAUDE_STUB_VERSION|CLAUDE_CODE_(EXECPATH|VERSION)|ANTHROPIC_BASE_URL|JIG_PROVIDER_IDENTITY)$/.test(
-        k,
-      ) ||
+      k.startsWith("GIT_") ||
+      k === "DRIVE_PR_WORKTREE" ||
+      k === "CLAUDE_PID" ||
       v === undefined
     )
       continue;

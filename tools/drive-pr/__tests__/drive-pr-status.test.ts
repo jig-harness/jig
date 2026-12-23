@@ -65,7 +65,6 @@ describe("drive-status.ts surfaces drive-state.ts’s stderr", () => {
       {
         env: {
           ...process.env,
-          CLAUDE_PID: "",
           PATH: `${binDir}${delimiter}${process.env.PATH}`,
           DRIVE_PR_FIXTURES: dir,
           DRIVE_PR_STATE_DIR: stateDir,
@@ -119,7 +118,6 @@ describe("drive-status.ts surfaces drive-state.ts’s stderr", () => {
         {
           env: {
             ...process.env,
-            CLAUDE_PID: "",
             PATH: `${binDir}${delimiter}${process.env.PATH}`,
             DRIVE_PR_FIXTURES: dir,
             DRIVE_PR_STATE_DIR: stateDir,
@@ -182,7 +180,6 @@ describe("drive-status.ts surfaces drive-state.ts’s stderr", () => {
         {
           env: {
             ...process.env,
-            CLAUDE_PID: "",
             DRIVE_PR_STATE_DIR: stateDir,
             DRIVE_PR_SESSION: String(holder.pid),
           },
@@ -204,7 +201,6 @@ describe("drive-status.ts surfaces drive-state.ts’s stderr", () => {
         {
           env: {
             ...process.env,
-            CLAUDE_PID: "",
             PATH: `${binDir}${delimiter}${process.env.PATH}`,
             DRIVE_PR_FIXTURES: dir,
             DRIVE_PR_STATE_DIR: stateDir,
@@ -264,7 +260,6 @@ describe("drive-status.ts surfaces drive-state.ts’s stderr", () => {
         {
           env: {
             ...process.env,
-            CLAUDE_PID: "",
             DRIVE_PR_STATE_DIR: stateDir,
             DRIVE_PR_SESSION: String(holder.pid),
           },
@@ -278,7 +273,6 @@ describe("drive-status.ts surfaces drive-state.ts’s stderr", () => {
       // this test would pass without exercising the branch at all.
       const env = {
         ...process.env,
-        CLAUDE_PID: "",
         PATH: `${binDir}${delimiter}${process.env.PATH}`,
         DRIVE_PR_FIXTURES: dir,
         DRIVE_PR_STATE_DIR: stateDir,
@@ -467,7 +461,6 @@ describe("drive-status.ts terminal states", () => {
           {
             env: {
               ...process.env,
-              CLAUDE_PID: "",
               PATH: `${binDir}${delimiter}${process.env.PATH}`,
               DRIVE_PR_FIXTURES: dir,
               ...noReviewerEnv(["example-review[bot]"]),
@@ -496,7 +489,6 @@ describe("drive-status.ts terminal states", () => {
         {
           env: {
             ...process.env,
-            CLAUDE_PID: "",
             PATH: `${binDir}${delimiter}${process.env.PATH}`,
             DRIVE_PR_FIXTURES: dir,
             ...noReviewerEnv(["example-review[bot]"]),
@@ -531,7 +523,6 @@ describe("drive-status.ts terminal states", () => {
         {
           env: {
             ...process.env,
-            CLAUDE_PID: "",
             PATH: `${binDir}${delimiter}${process.env.PATH}`,
             DRIVE_PR_FIXTURES: dir,
             JIG_OVERLAY: overlay,
@@ -570,7 +561,6 @@ describe("drive-status.ts terminal states", () => {
           {
             env: {
               ...process.env,
-              CLAUDE_PID: "",
               PATH: `${failingBin}${delimiter}${process.env.PATH}`,
               JIG_GH_CACHE: "off",
               ...noReviewerEnv(),
