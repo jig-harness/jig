@@ -134,6 +134,26 @@ test("reports a contiguous pause when its parts fall below the limit", () => {
   expect(stalls.worst()).toEqual(emitted[0] ?? null);
 });
 
+test("Health names a slow caller when its nested work is brief", () => {
+  const { monitor, emitted, spend, endTurn } = fixture(100);
+  using stalls = monitor;
+  observeLoopPass("source-refresh", () => {
+    spend(140);
+    countLoopRead(14);
+    observeLoopPass("storage.local-commit", () => spend(2));
+  });
+  endTurn();
+  expect(emitted).toEqual([
+    { name: "source-refresh", milliseconds: 140, rows: 14, bytes: 0 },
+  ]);
+  expect(stalls.worst()).toEqual({
+    name: "source-refresh",
+    milliseconds: 142,
+    rows: 14,
+    bytes: 0,
+  });
+});
+
 test.each([60, 130])(
   "keeps the full pause in Health when a 480 ms checkpoint interrupts %i ms of caller work",
   (callerMs) => {

@@ -1,4 +1,4 @@
-import { measureLoopWork } from "../adapters/loop-stalls.ts";
+import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 import { baseMergeabilityOperations } from "./base-mergeability.ts";
 import { mergePublisherOperations } from "./merge-publisher.ts";
 import { mergeWishOperations } from "./merge-wishes.ts";
@@ -319,7 +319,9 @@ function coordinatorWriter(
       const expected = entryDigest({ ...request, seq });
       const entry = { partition, seq };
       beginDurableWrite(entry);
-      const confirmed = await options.log.append(request);
+      const confirmed = await observeLoopPass("storage.recovery-append", () =>
+        options.log.append(request),
+      );
       if (!confirmed.ok) return pause(confirmed.code, entry);
       if (
         confirmed.value.seq !== seq ||

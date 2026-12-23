@@ -82,6 +82,13 @@ function overLimit(
   return { name: "loop.combined", turn: whole };
 }
 
+function healthName(name: string, turn: Turn, limit: number) {
+  if (!turn.nested) return name;
+  if (turn.milliseconds > limit && turn.nested.milliseconds <= limit)
+    return name;
+  return "loop.combined";
+}
+
 function addNested(caller: Turn, work: NestedWork) {
   caller.nested ??= {
     milliseconds: 0,
@@ -157,7 +164,7 @@ function monitor(
       // the work to individual passes so adding its samples counts it once.
       if (whole.milliseconds > limitMs)
         remember(
-          stallOf(turn.nested ? "loop.combined" : name, whole),
+          stallOf(healthName(name, turn, limitMs), whole),
           whole.endedAt,
         );
       const sample = overLimit(name, turn, whole, limitMs, covered);
