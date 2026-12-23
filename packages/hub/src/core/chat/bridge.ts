@@ -699,7 +699,7 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
   ): Promise<void> {
     for (const record of batch) {
       if (parentSignal?.aborted) break;
-      if (record.ackState !== "acked" && record.ackState !== "acking") continue;
+      if (record.ackState !== "acked") continue;
       const outcome = await recoverOnePending(record, responder, parentSignal);
       await deferTransientFailure(record, outcome, listSignal);
       results.push({ interactionId: record.interactionId, outcome });

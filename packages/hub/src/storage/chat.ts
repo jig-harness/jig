@@ -24,6 +24,11 @@ import type {
 } from "../recovery-log/port.ts";
 import { chatJournalOperations } from "./chat-journal.ts";
 import {
+  CHAT_LINK_FAMILY,
+  chatLinkObject,
+  isHashedChatLinkEntity,
+} from "./chat-row-keys.ts";
+import {
   changed,
   first,
   type Queries,
@@ -36,7 +41,6 @@ import type { RecoveryMutation, RecoveryPurge } from "./recovered.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 
 const DIRECTORY_PARTITION = "directory";
-const CHAT_LINK_FAMILY = "chat-link";
 const CHAT_LINK_VERSION = 2;
 
 type ChatStorageResult<T> =
@@ -48,6 +52,19 @@ interface RawLinkRow {
   revision: bigint;
   binding: string;
   body: string;
+}
+
+interface LinkSnapshot {
+  readonly upgraded: RawLinkRow | undefined;
+  readonly legacy: RawLinkRow | undefined;
+  readonly purgedThrough: number;
+}
+
+function sameLinkRow(a: RawLinkRow | undefined, b: RawLinkRow | undefined) {
+  if (a === undefined || b === undefined) return a === b;
+  return (
+    a.revision === b.revision && a.binding === b.binding && a.body === b.body
+  );
 }
 
 interface LinkEvidencePointer {
@@ -62,15 +79,8 @@ const isNullableString = (value: unknown): value is string | null =>
 const isSafeMs = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
-function chatLinkObject(entity: string): string {
-  return `chat-link:${digestBytes(new TextEncoder().encode(entity))}`;
-}
-
-const isHashedEntity = (entity: string): boolean =>
-  entity.startsWith("chat-link:");
-
 const purgeIdOf = (entity: string): string =>
-  isHashedEntity(entity) ? entity : chatLinkObject(entity);
+  isHashedChatLinkEntity(entity) ? entity : chatLinkObject(entity);
 
 function parseLinkPointer(body: string): LinkEvidencePointer | undefined {
   const parsed = parseStoredJson(body);
@@ -168,7 +178,6 @@ export function chatOperations(
     ChatStorageResult<{
       readonly link?: ChatIdentityLink;
       readonly purged: boolean;
-      readonly evidenceRev?: number;
     }>
   > {
     const purgeId = purgeIdOf(row.entity);
@@ -178,7 +187,7 @@ export function chatOperations(
     }
     const pointer = parseLinkPointer(row.body);
     if (pointer === undefined) {
-      if (isHashedEntity(row.entity))
+      if (isHashedChatLinkEntity(row.entity))
         return { ok: false, code: "corrupt-link" };
       const parsed = parseStoredLink(row.body);
       if (parsed === undefined) return { ok: false, code: "corrupt-link" };
@@ -205,7 +214,7 @@ export function chatOperations(
     if (link === undefined) return { ok: false, code: "corrupt-link" };
     return {
       ok: true,
-      value: { link, purged: false, evidenceRev: pointer.evidenceRev },
+      value: { link, purged: false },
     };
   }
 
@@ -218,75 +227,39 @@ export function chatOperations(
     );
   }
 
-  async function readCandidateLink(
-    row: RawLinkRow | undefined,
-    v2Purged: number,
-    maxRev: number,
-  ): Promise<
-    ChatStorageResult<
-      | {
-          readonly link: ChatIdentityLink;
-          readonly row: RawLinkRow;
-          readonly evidenceRev?: number;
-          readonly revision: number;
-        }
-      | undefined
-    >
-  > {
-    if (row === undefined || Number(row.revision) <= v2Purged) {
-      return { ok: true, value: undefined };
-    }
-    const hydrated = await hydrateLinkRow(row);
-    if (!hydrated.ok) return hydrated;
-    if (hydrated.value.link === undefined) {
-      return { ok: true, value: undefined };
-    }
+  function readLinkSnapshot(
+    db: Queries,
+    objectId: string,
+    rawEntity: string,
+  ): LinkSnapshot {
     return {
-      ok: true,
-      value: {
-        link: hydrated.value.link,
-        row,
-        ...(hydrated.value.evidenceRev === undefined
-          ? {}
-          : { evidenceRev: hydrated.value.evidenceRev }),
-        revision: maxRev,
-      },
+      upgraded: latestRowFor(db, objectId),
+      legacy: latestRowFor(db, rawEntity),
+      purgedThrough: purgedThrough(db, objectId),
     };
   }
 
   async function latestVisibleLink(rawEntity: string): Promise<
     ChatStorageResult<{
       readonly link?: ChatIdentityLink;
-      readonly row?: RawLinkRow;
-      readonly evidenceRev?: number;
-      readonly revision: number;
+      readonly snapshot: LinkSnapshot;
     }>
   > {
     const objectId = chatLinkObject(rawEntity);
-    const snapshot = readQuery(() => ({
-      v2Purged: purgedThrough(read, objectId),
-      v2Row: latestRowFor(read, objectId),
-      legacyRow: latestRowFor(read, rawEntity),
-    }));
-    const v2Rev = snapshot.v2Row ? Number(snapshot.v2Row.revision) : 0;
-    const legacyRev = snapshot.legacyRow
-      ? Number(snapshot.legacyRow.revision)
-      : 0;
-    const maxRev = Math.max(v2Rev, legacyRev, snapshot.v2Purged);
-    const v2 = await readCandidateLink(
-      snapshot.v2Row,
-      snapshot.v2Purged,
-      maxRev,
+    const snapshot = readQuery(() =>
+      readLinkSnapshot(read, objectId, rawEntity),
     );
-    if (!v2.ok) return v2;
-    if (v2.value !== undefined) return { ok: true, value: v2.value };
-    const legacy = await readCandidateLink(
-      snapshot.legacyRow,
-      snapshot.v2Purged,
-      maxRev,
-    );
-    if (!legacy.ok) return legacy;
-    return { ok: true, value: legacy.value ?? { revision: maxRev } };
+    for (const row of [snapshot.upgraded, snapshot.legacy]) {
+      if (row === undefined || Number(row.revision) <= snapshot.purgedThrough) {
+        continue;
+      }
+      const hydrated = await hydrateLinkRow(row);
+      if (!hydrated.ok) return hydrated;
+      if (hydrated.value.link !== undefined) {
+        return { ok: true, value: { link: hydrated.value.link, snapshot } };
+      }
+    }
+    return { ok: true, value: { snapshot } };
   }
 
   async function eraseEntity(
@@ -409,22 +382,26 @@ export function chatOperations(
     rawEntity: string,
     link: ChatIdentityLink,
     occurredAtMs: number,
-    guard?: (tx: Queries) => boolean,
+    expected?: LinkSnapshot,
   ) {
     let preparedEvidence: RecoveryEvidence | undefined;
     return mutate(
       DIRECTORY_PARTITION,
       [],
       (tx) => {
-        if (guard !== undefined && !guard(tx)) {
+        const current = readLinkSnapshot(tx, objectId, rawEntity);
+        if (
+          expected !== undefined &&
+          (current.purgedThrough !== expected.purgedThrough ||
+            !sameLinkRow(current.upgraded, expected.upgraded) ||
+            !sameLinkRow(current.legacy, expected.legacy))
+        ) {
           return { ...unchanged, value: undefined };
         }
-        const latestV2 = latestRowFor(tx, objectId);
-        const latestLegacy = latestRowFor(tx, rawEntity);
         const floor = Math.max(
-          latestV2 ? Number(latestV2.revision) : 0,
-          latestLegacy ? Number(latestLegacy.revision) : 0,
-          purgedThrough(tx, objectId),
+          Number(current.upgraded?.revision ?? 0n),
+          Number(current.legacy?.revision ?? 0n),
+          current.purgedThrough,
         );
         const nextRevision = floor + 1;
         preparedEvidence = encodeLinkEvidence(objectId, nextRevision, link);
@@ -536,11 +513,9 @@ export function chatOperations(
       const objectId = chatLinkObject(rawEntity);
       const latest = await latestVisibleLink(rawEntity);
       if (!latest.ok) return latest;
-      if (latest.value.link === undefined || latest.value.row === undefined) {
+      if (latest.value.link === undefined) {
         return { ok: true, value: false };
       }
-      const expectedRow = latest.value.row;
-      const expectedEvRev = latest.value.evidenceRev;
       const nextLink: ChatIdentityLink = {
         ...latest.value.link,
         revokedAtMs: latest.value.link.revokedAtMs ?? input.revokedAtMs,
@@ -550,18 +525,7 @@ export function chatOperations(
         rawEntity,
         nextLink,
         input.revokedAtMs,
-        (tx) => {
-          const purged = purgedThrough(tx, purgeIdOf(expectedRow.entity));
-          if (purged >= (expectedEvRev ?? Number(expectedRow.revision))) {
-            return false;
-          }
-          const current = latestRowFor(tx, expectedRow.entity);
-          return (
-            current !== undefined &&
-            Number(current.revision) === Number(expectedRow.revision) &&
-            current.body === expectedRow.body
-          );
-        },
+        latest.value.snapshot,
       );
       if (!written.ok) return { ok: false, code: written.code };
       return { ok: true, value: written.value !== undefined };

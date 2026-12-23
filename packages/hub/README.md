@@ -3858,12 +3858,14 @@ Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
   [`chat-link` record](../../GLOSSARY.md#chat-link) (stored
   in `event_record` family `chat-link`), and live rights through the
   `ChatActorDirectory` port. Admits each interaction durably before acknowledging
-  within Slack's 3-second budget, records acknowledgement state before crash
-  recovery (`recoverPending`) may execute an admission, stores personal and
-  free-text journal fields only in erasable recovery-log evidence (purging input
-  on settlement and settled evidence on retention pruning or subject erasure),
-  and turns each verified interaction—including redeliveries—into one checked
-  Hub request receipt (`OP-VIEW-09`–`OP-VIEW-12` or the named bridge decision
+  within Slack's 3-second budget, and records the successful acknowledgement
+  send before crash recovery (`recoverPending`) may execute an admission. If
+  the send's outcome was never durably recorded, the pending action waits for
+  a successful Slack redelivery. The journal stores personal and
+  free-text fields in erasable recovery-log evidence. Settlement purges input,
+  while retention pruning and subject erasure purge settled evidence. The
+  bridge turns each verified interaction, including redeliveries, into one
+  checked Hub request receipt (`OP-VIEW-09`–`OP-VIEW-12` or the named bridge decision
   port under ADR-0022). The recorded request names the linked principal as its
   actor, carries durable chat attribution in the request and recovery record,
   and keys replay on the workspace and interaction. The private reply states the
@@ -3876,6 +3878,8 @@ Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
   records (erasing historical revisions separately from any reassigned active
   binding) and the interaction journal run through the Hub's fenced coordinator
   and independent recovery log, with explicit retention classifications and
-  executed erasure. Live directory grants,
+  executed erasure. Restoring a backup can replay pruning, erasure, or receipt
+  conversion of legacy rows using their locators and non-personal metadata.
+  Their private fields stay out of new replay entries. Live directory grants,
   source-raised notices, owner-duty notice routing (`OP-HOST-10`), and program
   mounting plug into these ports as their upstream waves land.

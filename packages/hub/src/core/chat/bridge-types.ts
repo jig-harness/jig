@@ -347,9 +347,9 @@ export interface ChatInteractionJournal {
   ): Awaitable<Outcome<AdmitInteractionResult, "store-unavailable">>;
   /**
    * Persist acknowledgement progress for a pending interaction:
-   * - `"begin"` records durable intent (`unacked -> acking`) before sending the
-   *   Slack acknowledgement so a crash after Slack receives the ack still recovers.
-   * - `"confirm"` (default) marks the row `"acked"`.
+   * - `"begin"` records durable intent (`unacked -> acking`) before sending.
+   * - `"confirm"` (default) marks the row `"acked"` after a successful send
+   *   and makes it eligible for recovery.
    * - `"cancel"` reverts `"acking -> unacked"` only when the Slack ack was
    *   definitely not sent and the row was not already promoted to `"acked"`.
    */

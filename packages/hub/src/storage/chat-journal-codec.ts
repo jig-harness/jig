@@ -66,7 +66,7 @@ export interface StoredSettledMetadata {
 export function isRecoverableAckState(
   state: InteractionAckState | undefined,
 ): boolean {
-  return state === "acked" || state === "acking";
+  return state === "acked";
 }
 
 export interface StoredJournalEvidence {

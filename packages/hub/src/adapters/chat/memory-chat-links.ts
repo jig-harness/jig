@@ -186,12 +186,7 @@ export function createMemoryInteractionJournal(): ChatInteractionJournal {
       const phase = input.phase ?? "confirm";
       if (phase === "begin") {
         if (existing.ackState !== "unacked") return ok(undefined);
-        entries.set(key, {
-          ...existing,
-          ackState: "acking",
-          dueMs: input.acknowledgedAtMs,
-          attempts: 0,
-        });
+        entries.set(key, { ...existing, ackState: "acking", attempts: 0 });
         return ok(undefined);
       }
       if (phase === "cancel") {
@@ -218,7 +213,7 @@ export function createMemoryInteractionJournal(): ChatInteractionJournal {
       if (
         existing === undefined ||
         existing.status !== "pending" ||
-        (existing.ackState !== "acked" && existing.ackState !== "acking")
+        existing.ackState !== "acked"
       ) {
         return ok(undefined);
       }
@@ -283,7 +278,7 @@ export function createMemoryInteractionJournal(): ChatInteractionJournal {
           if (
             entry.workspaceId !== input.workspaceId ||
             entry.status !== "pending" ||
-            (entry.ackState !== "acked" && entry.ackState !== "acking") ||
+            entry.ackState !== "acked" ||
             entry.dueMs === undefined
           ) {
             return false;

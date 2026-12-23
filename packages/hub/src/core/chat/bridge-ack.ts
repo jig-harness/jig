@@ -1,7 +1,7 @@
 // Scope: two-phase Slack Socket Mode acknowledgement helper for `bridge.ts`.
 // Persists durable ack intent (`unacked -> acking`) before sending the Slack
-// ack frame so an interrupted post-ack update still recovers, and reverts to
-// `unacked` only when the ack was definitely not sent.
+// ack frame. Recovery requires durable confirmation after the send. Revert to
+// `unacked` when the ack was definitely not sent.
 import type { HubClock, startDeadline } from "../clock.ts";
 import { type Outcome, failed, ok } from "../outcome.ts";
 import type {

@@ -55,11 +55,11 @@ import {
   unchanged,
 } from "./connection.ts";
 import { deleteUnchangedRows, WORK_PARTITION } from "./chat-journal-rows.ts";
+import { ACTION_DESTINATION_PREFIX } from "./chat-row-keys.ts";
 import { readVerifiedEvidence } from "./evidence.ts";
 import { purgedThrough } from "./purged.ts";
 import type { RecoveryMutation, RecoveryPurge } from "./recovered.ts";
 
-const ACTION_DESTINATION_PREFIX = "slack-action:";
 const MAX_CONCURRENCY_RETRIES = 3;
 
 export type ChatJournalResult<T> =
@@ -658,7 +658,7 @@ export function chatJournalOperations(
             if (args.ackState !== "unacked") return undefined;
             return {
               args: { ...args, ackState: "acking", attempts: 0 },
-              dueMs: input.acknowledgedAtMs,
+              dueMs: null,
             };
           }
           if (phase === "cancel") {
@@ -870,10 +870,15 @@ export function chatJournalOperations(
         input.after === undefined
           ? sql``
           : sql`AND (due_ms>${input.after.dueMs} OR (due_ms=${input.after.dueMs} AND occurrence>${input.after.interactionId}))`;
+      // A stored pre-send intent can have a due time. Skip it before LIMIT
+      // so it cannot hide confirmed work in later pages.
       const rows = readQuery(() =>
         read.all<RawJournalRow>(
           sql`SELECT delivery_id,destination,occurrence,due_ms,arguments,receipt FROM pending_delivery
             WHERE p=${WORK_PARTITION} AND destination=${destination} AND receipt IS NULL
+              AND CASE WHEN json_valid(arguments)
+                THEN json_extract(arguments, '$.ackState') IS NOT 'acking'
+                ELSE 1 END
               ${dueFilter} ${cursorFilter}
             ORDER BY due_ms ASC,occurrence ASC LIMIT ${bounded}`,
         ),

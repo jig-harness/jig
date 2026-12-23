@@ -10,12 +10,12 @@
   minimal subject association (for both chat user and principal across all
   statuses) in erasable recovery-log evidence rather than immutable replay row
   images, refuses to write new evidence after erasure or retention purges a
-  row's current evidence revision, records durable acknowledgement intent
-  (`acking`) before sending a Slack acknowledgement (reverting to `unacked` only
-  when definitely not sent, and promoting to `acked` afterward) so an
-  interrupted post-ack update still recovers in `recoverPending`, preserves
-  legacy `main`-format settled journal rows and plaintext `chat-link` rows for
-  replay, revocation, retention pruning, and erasure, schedules transient
+  row's current evidence revision, and lets `recoverPending` resume only
+  interactions whose successful acknowledgement send was durably recorded.
+  An uncertain send remains pending for redelivery. The Hub can replay and
+  erase legacy settled rows and plaintext links while keeping their private
+  fields out of new replay entries. Revocation checks both link formats so a
+  concurrent reassignment remains active. The journal schedules transient
   recovery retries by due time with cursor pagination, validates every field of
   settled receipts, and runs bounded retention pruning (`pruneExpired`) and
   recovery in the Socket Mode client lifecycle. New `chat-link` records store
