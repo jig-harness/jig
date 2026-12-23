@@ -504,6 +504,16 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
 or when the repository marks Ready only at convergence or never, it prints
 `not-due` and does nothing.
 
+Before the transition, the script reads the forge's own closing references
+(`closingIssuesReferences`) and compares them with the issues the pull request
+delivers: the item its branch names, the keys of its top-level closing lines,
+and any work-batch inventory rows. Each issue the merge would close that is not
+one of those is reported on stderr, and the description is rewritten so that
+issue is referenced rather than named after a closing keyword. When the
+description cannot be rewritten (the closing reference comes from a commit
+message or title, or the body keeps moving), it refuses to mark Ready, naming
+each extra issue.
+
 A standalone successful transition gives back the session leases it acquired, so
 a drive can start immediately in that tree. A call inside a running drive keeps
 its driver's leases; a claim held by another caller and an unconfirmed remote

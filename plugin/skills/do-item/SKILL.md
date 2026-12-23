@@ -364,7 +364,8 @@ pre-flight.
      `## Out-of-tree follow-ups` section (explicit `_None — merging this PR
      completes the issue._` if none; see
      [references/review-and-arm.md § Out-of-tree follow-ups and epic carve-outs](references/review-and-arm.md#out-of-tree-follow-ups-and-epic-carve-outs)
-     for planned GitHub epic carve-outs and `manual-ops` checklists).
+     for planned GitHub epic carve-outs, `manual-ops` checklists, and the warning
+     never to put a closing keyword before another issue's reference in prose).
    - Update Orca's board (`bun "${CLAUDE_SKILL_DIR}/../../shared/orca-board.ts" in-review --pr <PR>`).
      If `do-item tracker`'s `states` maps `pr_open`, post the tracker comment opening
      with `<!-- do-item-pr: <PR URL> -->` and transition the item to

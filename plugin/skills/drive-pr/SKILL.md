@@ -381,6 +381,8 @@ or under `--keep-draft`:
 bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr mark-ready [PR] --round N --reason "round N completed"
 ```
 
+Before marking a PR Ready, `mark-ready.ts` reads the forge's closing references and compares them with the item the pull request delivers (or a batch's items): an extra issue a closing keyword would close on merge is reported, and the description is rewritten to reference it instead; when that cannot be done it refuses, naming each extra issue.
+
 Merge-readiness and Orca's board: [§ 7 in full](references/round-validate.md#7-mark-the-pr-ready-for-review).
 
 ### 8. Report and hand off

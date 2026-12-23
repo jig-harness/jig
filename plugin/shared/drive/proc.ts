@@ -179,7 +179,9 @@ export function helperTimeoutSeconds(): number {
  */
 export function markReadyTimeoutSeconds(): number {
   const HELPER_BOUND_CALLS = 5; // ready-marked (+ retry), claim, renew, commit
-  const GH_BOUND_CALLS = 3; // initial + follow-up readSnapshot, gh pr ready
+  // Initial + follow-up readSnapshot, gh pr ready, and the closing-reference
+  // guard's repo view, first read, pre-write re-read and body update.
+  const GH_BOUND_CALLS = 7;
   const TOTAL_CALLS = HELPER_BOUND_CALLS + GH_BOUND_CALLS;
   const totalSeconds =
     HELPER_BOUND_CALLS * helperTimeoutSeconds() +

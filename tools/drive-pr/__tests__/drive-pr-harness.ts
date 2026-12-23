@@ -32,6 +32,7 @@ import {
   type Fixture,
   threadCommentNodes,
 } from "./drive-pr-fixture-shape.ts";
+import { prViewFixture } from "./drive-pr-pr-view-fixture.ts";
 export type { Fixture, FixtureThread } from "./drive-pr-fixture-shape.ts";
 // Imported, never restated: every fixture age below is derived from the
 // production floor, so raising it cannot silently leave a probe sitting
@@ -741,53 +742,12 @@ export function writeFixture(
     writeFileSync(join(dir, name), JSON.stringify(value));
 
   const baseHead = f.base ?? BASE;
-  const prView = (
-    oid: string,
-    baseOid: string,
-    mergeable?: string,
-    state?: string | null,
-    isDraftOverride?: boolean,
-  ) => ({
-    number: 999,
-    state: state !== undefined ? state : (f.prState ?? "OPEN"),
-    // `null` (not omitted) models GitHub answering the field WITH a null
-    // value — the partial-response shape the draft gate must refuse rather
-    // than read as "Ready for review". `isDraftAbsent` models the field
-    // OMITTED entirely, a distinct wire shape from `null`: `undefined` here
-    // relies on `JSON.stringify` dropping an `undefined`-valued key from its
-    // output, which is what actually serialises the key away.
-    isDraft:
-      isDraftOverride !== undefined
-        ? isDraftOverride
-        : f.isDraftAbsent
-          ? undefined
-          : f.isDraft === null
-            ? null
-            : (f.isDraft ?? false),
-    headRefOid: oid,
-    headRefName: "feature/ENG-9999-probe",
-    // `null`, not omitted: models GitHub answering the field but with no value,
-    // which the drive.ts fallback message (not a guessed "develop") survives.
-    baseRefName: f.baseRefNameMissing ? null : "develop",
-    baseRefOid: f.baseRecorded ?? baseOid,
-    baseRef: { target: { oid: baseOid } },
-    mergeable: mergeable ?? f.mergeable ?? "MERGEABLE",
-    // `null` models the same partial-response shape as `baseRefName` above:
-    // answered, but with no value. Both are REPORTED fields, never branched
-    // on, so neither is validated — see the mergeStateStatus test below.
-    mergeStateStatus: f.mergeStateStatusMissing
-      ? null
-      : (f.mergeStateStatus ?? "CLEAN"),
-    labels: f.ciHeld ? [{ name: "ci:hold" }] : [],
-    headRepositoryOwner: { login: f.headRepoOwner ?? "example-org" },
-    headRepository: { name: "example-repo" },
-    nameWithOwner: "example-org/example-repo",
-    url: "https://github.com/example-org/example-repo/pull/999",
-    ...(f.createdAt === undefined ? {} : { createdAt: f.createdAt }),
-  });
-  w("pr-view.json", prView(head, baseHead));
+  w("pr-view.json", prViewFixture(f, head, baseHead));
   if (f.dirtyOnFinalVerify) {
     writeFileSync(join(dir, "dirty-on-final-verify"), "");
+  }
+  if (f.closingReferenceMovesOnce) {
+    writeFileSync(join(dir, "closing-reference-moves-once"), "");
   }
   if (f.checkRunsHang) writeFileSync(join(dir, "check-runs-hang"), "");
   if (f.checkRunsSecondPageHangs)
@@ -908,7 +868,8 @@ export function writeFixture(
     // the SAME counter as a head move; only the served fixture differs.
     w(
       "pr-view-moved.json",
-      prView(
+      prViewFixture(
+        f,
         f.headMovesTo ?? head,
         f.baseMovesTo ?? baseHead,
         f.mergeableMovesTo,

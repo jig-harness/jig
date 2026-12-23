@@ -87,6 +87,7 @@
  */
 
 import { writeFileSync } from "node:fs";
+import { enforcePullClosingReferences } from "./lib/closing-references.ts";
 import { standaloneReadyCleanup } from "./lib/standalone-ready-cleanup.ts";
 import {
   fail,
@@ -377,6 +378,34 @@ async function confirmDurableMark(
   return 0;
 }
 
+/**
+ * Report and repair closing keywords that would close an issue the pull
+ * request does not deliver. A draft is only marked Ready once its description
+ * names the pull request's own items (and a batch's) after closing keywords,
+ * never an unrelated issue in prose; the forge's own closing references are
+ * what decides.
+ */
+async function guardClosingReferences(pr: string): Promise<void> {
+  const result = await enforcePullClosingReferences(pr);
+  if (!result.ok) {
+    fail(
+      1,
+      `mark-ready.ts: ${result.failure.reason}.`,
+      `Refusing to mark PR #${pr} Ready while its merge could close an issue it does not deliver.`,
+    );
+  }
+  const { extras, rewritten } = result.value;
+  if (extras.length === 0) return;
+  for (const extra of extras)
+    printCliErr(
+      `mark-ready.ts: PR #${pr}'s merge would close ${extra.label}, which this pull request does not deliver.`,
+    );
+  if (rewritten)
+    printCliErr(
+      `mark-ready.ts: rewrote PR #${pr}'s description so ${extras.length === 1 ? "that issue is" : "those issues are"} referenced instead of closed.`,
+    );
+}
+
 export function executeMarkReady(
   argv: readonly string[] = process.argv.slice(2),
 ): Promise<number> {
@@ -439,6 +468,7 @@ async function main(
     return 5;
   }
   if (!snap.draft) {
+    await guardClosingReferences(pr);
     // Already Ready — a human got there first, or the PR was never a draft.
     // Recorded anyway, so the state reflects "this PR needs no transition from
     // us" rather than staying at 0 and re-asking `gh` on every future round.
@@ -512,6 +542,8 @@ async function main(
   //     the PR had been handled while it stayed a draft forever. The lease
   //     expires on its own instead, so a later round retries; the mark, once
   //     written, is the truth.
+  await guardClosingReferences(pr);
+
   const lease = await takeLease(pr);
   if (lease === "error") {
     fail(1, `mark-ready.ts: cannot claim the ready-mark for PR #${pr}.`);
