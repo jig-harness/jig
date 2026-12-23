@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.18"
-last_updated: 2026-12-22
+version: "1.19"
+last_updated: 2026-12-23
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -131,11 +131,10 @@ units off the webhook listener's event loop.
   SQLite dialect and one implementation of the storage port's operations
   serve `bun:sqlite` and Durable Object SQLite, with migrations
   `drizzle-kit` generates and the repository keeps. Queries are SQLite's
-  SQL, written freely, JSON functions included. A PostgreSQL adapter is
-  built only when a team needs a managed database, and accepts the rework
-  of what SQLite's SQL does differently: its own schema module and its own
-  implementation of the port's operations, held to the first by one
-  contract suite. Drizzle reaches the plugin as a
+  SQL, written freely, JSON functions included. PostgreSQL
+  runs the same operations through a connection of its own, with what it
+  says differently in one place, held to SQLite by one contract suite
+  ([2026-12-23](#2026-12-23--postgresql-runs-the-same-storage-operations-v119)). Drizzle reaches the plugin as a
   bundle Jig builds from the pinned package and vendors, as
   [ADR-0001](ADR-0001-bun-typescript-toolchain.md) requires of code that
   runs from the plugin; `drizzle-kit` is a development dependency that
@@ -456,6 +455,67 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-23 · PostgreSQL runs the same storage operations (v1.19)
+
+Changes [the storage rule](#a-portable-core-with-adapters) and _Share storage
+behavior across databases_ in the
+[hosted application amendment](#2026-12-16--hosted-application-and-managed-mode-v111).
+Both gave PostgreSQL its own implementation of every storage operation. That
+was decided when storage was small. It now has about 50,000 lines that change
+daily, all synchronous, and Bun's PostgreSQL driver is asynchronous.
+
+**One implementation serves both engines.** The operations, their rules and
+their order stay as they are. Three things differ on PostgreSQL:
+
+- **The connection runs in a worker thread.** The Hub hands it a statement and
+  waits for the answer, so a decision still never spans an `await`.
+- **One place holds the dialect**: the schema steps' differences and the
+  statements that PostgreSQL needs in other words.
+- **Locks follow the [storage design](../../design/hub-storage/README.md)**: a
+  decision locks its partition head before it reads.
+
+SQLite keeps its driver, its statements and its speed. A pull request that
+changes a shared path measures the Hub's hot reads before and after.
+
+**Every wait has a deadline, and a reached deadline leaves a known state.**
+
+- Before `COMMIT` is sent, the Hub drops the connection and the decision is
+  rolled back: PostgreSQL commits nothing it wasn't asked to commit.
+- Once `COMMIT` is sent, no answer says nothing. The Hub stops deciding, makes
+  sure the old session has ended, and reads on a new connection whether the
+  decision's position is stored. The
+  [recovery log](../../design/hub-storage/README.md#restore-and-transfer)
+  already holds the decision, so a missing one is applied once from there.
+- The caller never learns "perhaps written" as a refusal it may retry.
+
+Tests must show this with the connection cut at each step before anything else
+is built on it.
+
+**The database stands near the Hub**: on the same machine or in the same data
+centre. While the Hub waits for the database it does nothing else, so each
+round trip counts. Counted on 2026-12-23 in the Hub's own tests; the added time
+is calculated for a round trip of 0.5 ms:
+
+| Call                                   | Statements | Added time |
+| -------------------------------------- | ---------: | ---------: |
+| Claim                                  |         63 |      32 ms |
+| First page, 1,000 open pull requests   |     30,736 |       15 s |
+| A later page of the same list          |          7 |       4 ms |
+
+**So the first page's reads must stop growing with the list before PostgreSQL
+serves a team.** One read for all items replaces one for each item, on both
+engines.
+
+**Alternatives.**
+
+- **A second, asynchronous implementation.** Rejected: every later storage
+  change would be written twice, and the two could decide differently.
+- **All operations asynchronous on both engines.** Rejected: a change could
+  span an `await`, and SQLite would pay for a need it doesn't have.
+
+**Reverses if** a team needs its database in another region, or the measured
+waits of one Hub delay its hosts' lease renewals.
 
 ### 2026-12-22 · Direct host install on one machine under proven isolation (v1.18)
 

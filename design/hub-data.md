@@ -331,13 +331,15 @@ concurrency, migrations, backup and restore.
 
 Keep the [storage port](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/storage.ts) shaped around
 operations such as claiming work or consuming a reservation. The core
-asks for the whole decision. Each adapter owns its [Drizzle](../GLOSSARY.md#drizzle)
+asks for the whole decision. One adapter owns the [Drizzle](../GLOSSARY.md#drizzle)
 [table declarations](https://orm.drizzle.team/docs/sql-schema-declaration),
-queries and [transactions](https://orm.drizzle.team/docs/transactions).
+queries and [transactions](https://orm.drizzle.team/docs/transactions) for
+both engines, and one place in it holds what PostgreSQL needs in other words
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v119)).
 Keep generic row edits out of the port. Design for [SQLite's single
 writer](https://sqlite.org/isolation.html). For PostgreSQL specify
 [isolation](https://www.postgresql.org/docs/current/transaction-iso.html),
-locking and retry limits. Both adapters must respect
+locking and retry limits. Both engines must respect
 [recovery log order](#storage-and-retention). Persist the independent
 entry before the local commit. Even a confirmed database rollback
 after that append requires reconciliation before a fresh retry. On
