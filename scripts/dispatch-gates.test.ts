@@ -27,11 +27,7 @@ import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
 import { identityOf, reapOwnedIdentities } from "../lib/test-reap-children.ts";
 import { readBounded } from "../lib/tree-root.ts";
-import {
-  hasLinuxStartTick,
-  processTable,
-  type ProcessRow,
-} from "../plugin/shared/process-table.ts";
+import { processTable } from "../plugin/shared/process-table.ts";
 import { git as runGit } from "../tools/plugin/artifact.ts";
 import {
   CLEANUP_BUDGET_MS,
@@ -48,6 +44,11 @@ import {
   dispatchTestPaths,
   dispatchWorkers,
 } from "./dispatch-gates.ts";
+import {
+  boundOutputHolders,
+  checkOutputHolderProbe,
+  outputHolders,
+} from "./dispatch-output-holders.ts";
 import { dispatchPlan, gateRun, omittedDispatchChecks } from "./gates.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
@@ -107,61 +108,6 @@ function openOutputPipe(path: string): { read: number; write: number } {
   }
 }
 
-/** Look up the holders of just this invocation's named output pipes. */
-function outputHolders(paths: readonly string[], timeout: number): number[] {
-  const result = Bun.spawnSync(
-    ["lsof", "-nP", "-t", "+w", "-a", "-p", `^${process.pid}`, "--", ...paths],
-    { stdout: "pipe", stderr: "pipe", timeout, killSignal: "SIGKILL" },
-  );
-  const out = result.stdout.toString().trim();
-  const err = result.stderr.toString().trim();
-  // lsof returns 1 when either named pipe has no holder, even if the other does.
-  if (
-    err ||
-    (result.exitCode !== 0 && result.exitCode !== 1) ||
-    (out !== "" && !/^\d+(?:\s+\d+)*$/.test(out))
-  )
-    throw new Error(
-      `could not enumerate output pipe holders: ${err || result.signalCode || result.exitCode}`,
-    );
-  return out ? out.split(/\s+/).map(Number) : [];
-}
-
-/** A reused or unreadable PID never inherits an earlier pipe observation. */
-function boundOutputHolders(
-  before: readonly ProcessRow[],
-  pids: readonly number[],
-  after: readonly ProcessRow[],
-): ProcessRow[] {
-  const held = new Set(pids);
-  const starts = new Map(before.map((row) => [row.pid, row.start]));
-  return after.filter(
-    (row) =>
-      held.has(row.pid) &&
-      !row.stat.startsWith("Z") &&
-      row.start !== "" &&
-      (process.platform !== "linux" || hasLinuxStartTick(row.start)) &&
-      starts.get(row.pid) === row.start,
-  );
-}
-
-test("an output pipe observation cannot authorize a reused PID", () => {
-  const row: ProcessRow = {
-    pid: 123,
-    ppid: 1,
-    pgid: 123,
-    start: "Wed Dec 23 02:43:05 2026 [linux-start:100]",
-    stat: "S",
-    args: "sleep 60",
-  };
-  const reused = { ...row, start: row.start.replace(":100]", ":101]") };
-  const unrelated = { ...row, pid: 124 };
-  expect(
-    boundOutputHolders([row, unrelated], [row.pid], [row, unrelated]),
-  ).toEqual([row]);
-  expect(boundOutputHolders([row], [row.pid], [reused])).toEqual([]);
-});
-
 /**
  * Reap holders after the runner has exited, even if they detached and
  * changed directory before the runner could observe them. Each holder
@@ -176,11 +122,12 @@ async function endOrphans(
   const table = (seconds = left() / 1000) => {
     const timeout = Math.min(seconds, left() / 1000);
     return timeout > 0
-      ? processTable(timeout, undefined, true)
+      ? processTable(timeout, "UTC", true)
       : Promise.resolve(null);
   };
   try {
     while (left() >= 1) {
+      const snapshotStartedAt = Date.now();
       const before = await table();
       if (before === null) return "the process table could not be read";
       if (left() < 1) break;
@@ -188,7 +135,12 @@ async function endOrphans(
       if (pids.length === 0) return undefined;
       const after = await table();
       if (after === null) return "the process table could not be read";
-      const targets = boundOutputHolders(before, pids, after);
+      const targets = boundOutputHolders(
+        before,
+        pids,
+        after,
+        snapshotStartedAt,
+      );
       if (targets.length > 0)
         await reapOwnedIdentities(targets, { table, timeoutMs: left() });
     }
@@ -226,6 +178,7 @@ async function warmPackages(
 ): Promise<void> {
   if (budgetMs <= 0)
     throw new Error("the scratch preparation left no time to warm packages");
+  checkOutputHolderProbe();
   const output = mkdtempSync(join(tmpdir(), "jig-dispatch-output-"));
   const paths = [join(output, "stdout"), join(output, "stderr")];
   const pipes: ReturnType<typeof openOutputPipe>[] = [];
