@@ -179,13 +179,14 @@ function settleDay(
   startMs: number,
   nowMs: number,
   concern?: Concern,
+  totals: ReadonlyMap<string, Total> = dayTotals(tx, partition, startMs),
 ) {
   const trimmed = trimmedOf(tx, partition, startMs);
   const isOld = startMs < horizons(nowMs).evidenceMs;
   reconcile(
     tx,
     { partition, resolution: "day", startMs },
-    dayTotals(tx, partition, startMs),
+    totals,
     ({ kind, boundary, stats }, before) => {
       if (isPurged(tx, boundaryOf(boundary), startMs)) return "withdrawn";
       // Evidence of an old day may be gone, so fewer figures are not trusted.
@@ -199,6 +200,26 @@ function settleDay(
     nowMs,
     concern,
   );
+}
+
+/** Late work proof changes only merge figures. The merge rows have already
+ * been counted, so reconciling them need not read checks or other evidence. */
+export function settleMergeDay(
+  tx: Queries,
+  partition: string,
+  day: number,
+  nowMs: number,
+  totals: ReadonlyMap<string, Total>,
+  boundaries: readonly string[],
+) {
+  const concern: Concern = {
+    kinds: new Set(["merge"]),
+    boundaries: new Set(boundaries),
+  };
+  settleDay(tx, partition, day, nowMs, concern, totals);
+  const month = monthOf(day);
+  if (month < progressOf(tx, partition).monthMs)
+    settleMonth(tx, partition, month, nowMs, concern);
 }
 
 export function settleMonth(
