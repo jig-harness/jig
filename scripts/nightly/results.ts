@@ -15,7 +15,10 @@ const isTest = (value: unknown): value is TestId =>
   typeof value.name === "string";
 
 const isStale = (value: unknown): value is StaleEntry =>
-  isTest(value) && typeof (value as Partial<StaleEntry>).issue === "string";
+  isRecord(value) &&
+  isTest(value) &&
+  typeof value.issue === "string" &&
+  (value.failure === undefined || typeof value.failure === "string");
 
 const VERDICTS = ["passed", "known", "new", "unexplained"];
 
@@ -26,7 +29,8 @@ const isTests = (value: unknown, each: (item: unknown) => boolean) =>
 const listsTests = (value: Record<string, unknown>) =>
   isTests(value.newFailures, isTest) &&
   isTests(value.knownFailures, isTest) &&
-  isTests(value.stale, isStale);
+  isTests(value.stale, isStale) &&
+  (value.unconfirmed === undefined || isTests(value.unconfirmed, isStale));
 
 function isResult(value: unknown): value is NightlyResult {
   if (!isRecord(value)) return false;

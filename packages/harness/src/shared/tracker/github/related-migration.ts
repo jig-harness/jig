@@ -10,19 +10,24 @@
  * more.
  */
 
-import type { RelationMigration } from "../../../../../../plugin/shared/tracker/port.ts";
-import type { Client } from "./client.ts";
-import { PAGE, onePage, record, str } from "./read.ts";
+import { VOUCHED_ASSOCIATIONS } from "../../../../../../plugin/shared/author-association.ts";
+import { valueAt } from "../../../../../../plugin/shared/guards.ts";
 import {
   type IssueRef,
   type Repo,
   keyOf,
   repoOf,
+  slug,
 } from "../../../../../../plugin/shared/tracker/github/refs.ts";
+import type { RelationMigration } from "../../../../../../plugin/shared/tracker/port.ts";
+import {
+  type RepositoryAuthorTrust,
+  repositoryAuthorTrust,
+} from "../../trusted-authors.ts";
+import { collaboratorPermission } from "./assigner.ts";
+import type { Client } from "./client.ts";
+import { PAGE, onePage, record, str } from "./read.ts";
 import { pageAll } from "./transport.ts";
-
-/** Authors whose comments are trusted: they can write to the repository. */
-const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 /** The marker of a legacy `related` comment; the other issue is always qualified. */
 const LEGACY_MARKER =
@@ -31,7 +36,10 @@ const LEGACY_MARKER =
 interface LegacyComment {
   id: string;
   body: string;
-  trusted: boolean;
+  association: string;
+  self: boolean;
+  login: string;
+  accountType: string;
 }
 
 /** The issues a comment body relates its issue to, as qualified keys. */
@@ -62,7 +70,7 @@ query TrackerLegacyRelated($owner: String!, $name: String!, $after: String) {
         relatesTo(first: ${PAGE}) { pageInfo { hasNextPage } nodes { number repository { nameWithOwner } } }
         comments(first: ${PAGE}) {
           pageInfo { hasNextPage }
-          nodes { id body authorAssociation viewerDidAuthor }
+          nodes { id body authorAssociation viewerDidAuthor author { __typename login } }
         }
       }
     }
@@ -85,7 +93,7 @@ query TrackerComments($owner: String!, $name: String!, $number: Int!, $after: St
       id
       comments(first: ${PAGE}, after: $after) {
         pageInfo { hasNextPage endCursor }
-        nodes { id body authorAssociation viewerDidAuthor }
+        nodes { id body authorAssociation viewerDidAuthor author { __typename login } }
       }
     }
   }
@@ -93,11 +101,16 @@ query TrackerComments($owner: String!, $name: String!, $number: Int!, $after: St
 
 function commentOf(v: unknown, where: string): LegacyComment {
   const n = record(v, where);
+  const login = valueAt(n.author, "login");
+  const accountType = valueAt(n.author, "__typename");
   return {
     id: str(n.id, `${where}.id`),
     body: str(n.body, `${where}.body`),
-    trusted:
-      TRUSTED.has(String(n.authorAssociation)) || n.viewerDidAuthor === true,
+    association:
+      typeof n.authorAssociation === "string" ? n.authorAssociation : "",
+    self: n.viewerDidAuthor === true,
+    login: typeof login === "string" ? login : "",
+    accountType: typeof accountType === "string" ? accountType : "",
   };
 }
 
@@ -117,14 +130,55 @@ async function commentsOf(
         client.transport,
         COMMENTS,
         { owner: ref.owner, name: ref.name, number: ref.number },
-        (d) =>
-          record(record(d.repository, "repository").issue, `issue ${key}`)
-            .comments,
+        (d) => valueAt(d, "repository", "issue", "comments"),
         `comments of ${key}`,
         signal,
       )
     : onePage(held, `${key}.comments`);
   return nodes.map((c, n) => commentOf(c, `comments of ${key}[${n}]`));
+}
+
+interface TargetDecision {
+  targets: string[];
+  skip?: "no-write-access" | "unverified";
+}
+
+async function verifiedTargets(
+  comment: LegacyComment,
+  trust: RepositoryAuthorTrust,
+  signal?: AbortSignal,
+): Promise<TargetDecision> {
+  const targets = legacyTargets(comment.body);
+  if (targets.length === 0 || comment.self) return { targets };
+  if (!VOUCHED_ASSOCIATIONS.has(comment.association)) return { targets: [] };
+  const writer = await trust(
+    comment.login,
+    comment.association,
+    null,
+    comment.accountType,
+  );
+  signal?.throwIfAborted();
+  if (writer === true) return { targets };
+  return {
+    targets,
+    skip: writer === null ? "unverified" : "no-write-access",
+  };
+}
+
+/** One skipped entry per distinct target of a comment whose author is not trusted. */
+function skippedOf(
+  client: Client,
+  key: string,
+  comment: string,
+  targets: string[],
+  reason: NonNullable<TargetDecision["skip"]>,
+): RelationMigration["skipped"] {
+  return [...new Set(targets)].map((target) => ({
+    issue: key,
+    related: keyOf(client.ref(target), client.home),
+    comment,
+    reason,
+  }));
 }
 
 /** The keys an issue already has a native related link to. */
@@ -167,6 +221,7 @@ export async function migrateRelations(
     converted: [],
     unresolved: [],
     unmarked: [],
+    skipped: [],
   };
   const nodes = await pageAll(
     client.transport,
@@ -178,6 +233,12 @@ export async function migrateRelations(
   );
   /** The pairs whose native link is there: written in this run or found. */
   const linked = new Set<string>();
+  const trust = repositoryAuthorTrust(slug(home), {
+    ...(signal === undefined ? {} : { signal }),
+    permissionStore: null,
+    readPermission: (_repo, login, options) =>
+      collaboratorPermission(client, login, options.signal),
+  });
 
   /** Make sure the pair has a native link; `null` when it is there, else why it cannot be. */
   async function link(
@@ -253,25 +314,41 @@ export async function migrateRelations(
     }
   }
 
+  /** Link each target of a trusted comment, then mark the comment for the links now native. */
+  async function convert(
+    issue: Record<string, unknown>,
+    key: string,
+    c: LegacyComment,
+    targets: string[],
+    native: string[],
+  ): Promise<void> {
+    const done: Array<{ target: string; related: string }> = [];
+    for (const target of new Set(targets)) {
+      const otherKey = keyOf(client.ref(target), home);
+      const why = await link(issue, key, otherKey, native);
+      if (why === null) done.push({ target, related: otherKey });
+      else report.unresolved.push({ issue: key, related: otherKey, why });
+    }
+    await supersede(c, key, done);
+  }
+
   for (const node of nodes) {
     const issue = record(node, "issue");
     const ref: IssueRef = { ...home, number: Number(issue.number) };
     const key = keyOf(ref, home);
     report.scanned++;
-    const comments = (await commentsOf(client, issue, ref, signal)).filter(
-      (c) => c.trusted,
-    );
-    if (!comments.some((c) => legacyTargets(c.body).length > 0)) continue;
-    const native = nativeLinks(issue, key, home);
-    for (const c of comments) {
-      const done: Array<{ target: string; related: string }> = [];
-      for (const target of new Set(legacyTargets(c.body))) {
-        const otherKey = keyOf(client.ref(target), home);
-        const why = await link(issue, key, otherKey, native);
-        if (why === null) done.push({ target, related: otherKey });
-        else report.unresolved.push({ issue: key, related: otherKey, why });
+    let native: string[] | undefined;
+    for (const c of await commentsOf(client, issue, ref, signal)) {
+      const decision = await verifiedTargets(c, trust, signal);
+      if (decision.targets.length === 0) continue;
+      if (decision.skip !== undefined) {
+        report.skipped.push(
+          ...skippedOf(client, key, c.id, decision.targets, decision.skip),
+        );
+        continue;
       }
-      await supersede(c, key, done);
+      native ??= nativeLinks(issue, key, home);
+      await convert(issue, key, c, decision.targets, native);
     }
   }
   return report;
