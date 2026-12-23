@@ -42,6 +42,7 @@ import {
   eligibilityInput,
   type IssueNames,
   issueNames,
+  isReturnedLinearDispatch,
   keptPickup,
   linearIssueNames,
   type PickupCandidate,
@@ -191,20 +192,20 @@ export function createPickups(options: PickupOptions) {
     ? linearIssueNames(source.forgeId, linear)
     : undefined;
   const githubQuery =
-    githubLabel === undefined
-      ? undefined
-      : {
+    repositories.length > 0
+      ? {
           partition: githubNames.partition,
           repositoryIds: repositories.map(({ repositoryId }) => repositoryId),
-          label: githubLabel,
+          ...(githubLabel === undefined ? {} : { label: githubLabel }),
           workIdOf: githubNames.workIdOf,
-        };
+        }
+      : undefined;
   const linearQuery =
-    linear && linearNames && linearLabel !== undefined
+    linear && linearNames && linear.teams.length > 0
       ? {
           partition: linearNames.partition,
           repositoryIds: linear.teams.map(({ teamId }) => teamId),
-          label: linearLabel,
+          ...(linearLabel === undefined ? {} : { label: linearLabel }),
           workIdOf: linearNames.workIdOf,
         }
       : undefined;
@@ -321,11 +322,12 @@ export function createPickups(options: PickupOptions) {
 
   /** Offer one eligible issue to a host. */
   function offerIssue(
-    { issue, names }: PickupCandidate,
+    candidate: PickupCandidate,
     base: ManagedBase,
     wait: EligibilityResult["nextWaits"][string] | undefined,
     pickupPosition: number | undefined,
   ) {
+    const { issue, names } = candidate;
     const { repository, number, ...own } = names.resolve(issue.item.item);
     const repo = repoName(repository);
     return offerToHost(
@@ -346,6 +348,9 @@ export function createPickups(options: PickupOptions) {
             ...base,
           }),
           lifetimeMs,
+          ...(isReturnedLinearDispatch(candidate)
+            ? { checkTrackerQueue: true }
+            : {}),
           evaluated: {
             generation: issue.evaluation,
             ...(pickupPosition === undefined ? {} : { pickupPosition }),
@@ -544,10 +549,6 @@ export function startPickups(
 ): AsyncDisposable | undefined {
   const { storage, clock, source, onDefect } = options;
   const githubLabel = source?.pickupLabel;
-  const linearLabel =
-    source?.linear && source.linear.teams.length > 0
-      ? source.linear.pickupLabel
-      : undefined;
   if (!source) return undefined;
   const { evaluate } = createPickups({
     ...options,
@@ -560,10 +561,7 @@ export function startPickups(
   async function evaluateWaiting(from: IssueSource) {
     await storage.endQuestions();
     const retry = await reofferDispatches(options, from, signal);
-    const due =
-      githubLabel === undefined && linearLabel === undefined
-        ? null
-        : await evaluate(signal);
+    const due = await evaluate(signal);
     return earlier(due, retry);
   }
 
