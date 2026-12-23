@@ -1,14 +1,68 @@
 // Scope: what the Web Push worker reads beside the viewer feed: the open pulls
 // in pages, and the decision that first showed each transition.
 import { sql } from "drizzle-orm/sql";
+import { setImmediate } from "node:timers/promises";
 import { type Queries, readQuery, storedInteger } from "./connection.ts";
-import { FEED_DECISIONS } from "./feed-changes.ts";
+import { type FeedChange, FEED_DECISIONS } from "./feed-changes.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { workIdOf } from "./work-id.ts";
 
 const AUDIENCE = "push";
 /** Items one page looks at. Most pulls of an old repository are closed. */
 const ITEMS_PER_PAGE = 64;
+const WORK_PER_TURN = 4;
+
+/** Expand control targets through the target_orders index, reading each page
+ * in its own turn. */
+async function* targetOrderPages(db: Queries, targets: readonly string[]) {
+  for (const target of targets) {
+    let after = "";
+    while (true) {
+      await setImmediate();
+      const page = readQuery(() =>
+        db.all<{ work_id: string }>(
+          sql`SELECT work_id FROM work_order
+              WHERE p='work' AND target=${target} AND work_id>${after}
+              ORDER BY work_id LIMIT ${WORK_PER_TURN}`,
+        ),
+      );
+      yield page;
+      const last = page.at(-1);
+      if (!last || page.length < WORK_PER_TURN) break;
+      after = last.work_id;
+    }
+  }
+}
+
+/** Inspect the direct and target-expanded work of one decision in batches. */
+export async function collectPushTransitions(
+  db: Queries,
+  change: FeedChange,
+  keysOf: (workId: string) => readonly string[],
+): Promise<readonly string[]> {
+  const direct = new Set([
+    ...change.items,
+    ...(change.waiting ?? []),
+    ...change.work,
+    ...change.targets,
+  ]);
+  const keys = new Set<string>();
+  const inspect = (id: string) => {
+    for (const key of keysOf(id)) keys.add(key);
+  };
+  let inspected = 0;
+  for (const id of direct) {
+    if (inspected > 0 && inspected % WORK_PER_TURN === 0) await setImmediate();
+    inspect(id);
+    inspected += 1;
+  }
+  for await (const page of targetOrderPages(db, change.targets)) {
+    for (const { work_id } of page) {
+      if (!direct.has(work_id)) inspect(work_id);
+    }
+  }
+  return [...keys];
+}
 
 /** Keep the transition keys that were active right after this decision, for as
  * long as the feed keeps the decision itself. The feed only says which work

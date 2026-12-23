@@ -352,6 +352,74 @@ if (childCase) {
     expect(pagesBeforeYield).toBe(0);
   });
 
+  test("a shared work hold yields between Push transition inspections", async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    const target = "shared-target";
+    const workIds = Array.from(
+      { length: 20 },
+      (_, i) => `pull:${FORGE}:${WIDGETS.repositoryId}:${i + 10}`,
+    );
+    const other = `pull:${FORGE}:${WIDGETS.repositoryId}:30`;
+    for (let prNumber = 10; prNumber <= 30; prNumber++)
+      await keepReadyPull(hub, scratch.clock.now(), { prNumber });
+    storeWork(hub, (db) => {
+      for (const workId of [...workIds, other])
+        db.run("INSERT INTO work_order VALUES ('work',?,?,1,1,NULL,1,'{}')", [
+          workId,
+          workId === other ? `${target}-other` : target,
+        ]);
+      // The hold changes these offers directly and reaches the remaining
+      // orders only through the target.
+      for (const workId of workIds.slice(0, 8))
+        db.run(
+          "INSERT INTO offer VALUES ('work',?,'host','boot',?,1,1,'pending',?,'{}')",
+          [`offer-${workId}`, workId, scratch.clock.now() + 1_000],
+        );
+    });
+
+    const inspected: string[] = [];
+    let startOfTurn: number | undefined;
+    let mostInOneTurn = 0;
+    const storage: RecoveredHubStorage = {
+      ...hub.hub,
+      keepPushTransitions(keysOf) {
+        hub.hub.keepPushTransitions((reads, workId, nowMs) => {
+          if (startOfTurn === undefined) {
+            const start = inspected.length;
+            startOfTurn = start;
+            setImmediate(() => {
+              mostInOneTurn = Math.max(mostInOneTurn, inspected.length - start);
+              startOfTurn = undefined;
+            });
+          }
+          inspected.push(workId);
+          return keysOf(reads, workId, nowMs);
+        });
+      },
+    };
+    using store = new PushStore(
+      pushStorePath(hub.config.databasePath),
+      hub.config.instance.instanceId,
+    );
+    await using delivery = start(storage, store, scratch);
+    await delivery.flush();
+    await delivery.stop();
+    expect(
+      await hub.hub.recordWorkControl({
+        requestId: "shared-hold",
+        revision: 1,
+        target,
+        action: "hold",
+        actor: "operator",
+      }),
+    ).toMatchObject({ ok: true, changed: true });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(mostInOneTurn).toBeGreaterThan(0);
+    expect(mostInOneTurn).toBeLessThanOrEqual(4);
+    expect(inspected.sort()).toEqual([target, ...workIds].sort());
+  });
+
   for (const [edit, keepEdit] of [
     [
       "an unrelated edit",
