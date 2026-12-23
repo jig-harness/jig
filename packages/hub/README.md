@@ -14,7 +14,8 @@ directories. The example runs from the Hub directory and reads Relay from
 Save the following as `hub.json` after replacing the paths and digest
 placeholders. All paths must be absolute. `recoveryLogPath` names the file of
 the [recovery log](#the-recovery-log-in-a-file), which needs no database
-server. A team that runs PostgreSQL can
+server, and `recoveryCopyPath` optionally names its synchronous copy on another
+disk. A team that runs PostgreSQL can
 [keep the log there](#the-recovery-log-in-postgresql) instead. Mount an Ed25519
 private key in Privacy-Enhanced Mail format as a file
 readable only by the service account: start refuses a file that group or others
@@ -137,13 +138,26 @@ recovery log holds each decision before the database does, so a
 
 It survives a crash, a power cut, and a damaged, lost or restored database. It
 does not survive its disk, which it usually shares with the database: losing
-that disk loses the Hub. A copy of the log on a second disk is planned (#4011).
+that disk loses the Hub.
+
+With `recoveryCopyPath`, a second SQLite file on another disk keeps a
+synchronous copy of the log. Every append, erasure and fence move is synced in
+the copy before the Hub acknowledges it, and a copy that cannot be written
+stops the Hub. A start refuses a log that is behind its copy, because the
+database and log may have been rolled back together. A copy that misses only
+the last entries is brought up to date by the start. The Hub warns with
+`hub.recovery-copy` when the copy and the log share a file system. The copy
+covers a lost first disk, and `rebuild-log` makes the log again from it under
+a new recovery epoch.
 
 Keep these rules, because no database server enforces them:
 
 - **Never start a Hub from a snapshot of a whole disk or virtual machine.**
-  The snapshot takes back the database and the log together, and the Hub cannot
-  notice. It could start work twice or accept a host that you revoked.
+  Without a synchronous copy outside the snapshot (or when the snapshot rolls
+  back the copy too), the snapshot takes back the database and the log together
+  and the Hub cannot notice: it could start work twice or accept a host that you
+  revoked. When `recoveryCopyPath` sits on a second disk outside the snapshot,
+  startup catches a rolled-back log and refuses it as `log-behind-copy`.
 - **Run agents where they cannot open the log**, under another account or in
   an isolation without its directory. Whoever can write the log can rewrite
   what the Hub decided.
@@ -178,14 +192,30 @@ start.
 | `log-foreign` | The log belongs to another Hub. |
 | `log-insecure` | Another account owns the log, can open it, or can write in its directory. |
 | `log-on-network` | The log is on a network file system, or on one that a program provides, such as `sshfs`. |
+| `log-behind-copy` | The log is behind its synchronous copy, so the database and log may have been rolled back together. |
 | `log-busy` | Another process holds the log. |
 | `log-full` | The disk is full. No acknowledged decision is lost. |
 | `log-unavailable` | The file cannot be read or written. |
 
 #### After the recovery log is lost
 
-No command makes a lost or refused log again, and a database backup cannot be
-opened without it. Set up a new Hub:
+Without `recoveryCopyPath`, no command makes a lost or refused log again, and a
+database backup cannot be opened without it. With the copy still on its second
+disk, stop the Hub and prevent automatic restart until recovery is complete.
+Verify the Hub process has stopped before moving or rebuilding any log files.
+Move any older or refused log and its `-wal`, `-shm` and `-note` files away if
+they remain. Run `rebuild-log` to make the log again from the copy under a new
+recovery epoch. If the database was lost too, put back a backup or run
+`provision`. Run `restore` before starting the Hub, even if the database
+survived.
+
+```sh
+bun --no-env-file --no-install main.js rebuild-log hub.json
+bun --no-env-file --no-install main.js restore hub.json
+bun --no-env-file --no-install main.js start hub.json
+```
+
+Otherwise set up a new Hub:
 
 1. Stop the Hub, keep it from starting again by itself throughout the rebuild,
    and verify the Hub process is no longer running before moving files,
