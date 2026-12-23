@@ -788,25 +788,30 @@ test("focus opens the one popover with the figure's words, keys move it, Escape 
   document.body.append(view.root);
   try {
     const all = figures(view);
-    expect(all.filter((figure) => figure.tabIndex === 0)).toEqual([all[0]]);
+    const label = (index: number) =>
+      all[index]?.getAttribute("aria-label") ?? "";
+    const says = () => popover(view)?.textContent ?? "";
+    const stops = () =>
+      all.flatMap((figure, index) => (figure.tabIndex === 0 ? [index] : []));
+    expect(stops()).toEqual([0]);
     expect(popover(view)?.hidden).toBe(true);
     all[0]?.focus();
     expect(popover(view)?.hidden).toBe(false);
-    expect(popover(view)?.textContent).toBe(all[0]?.getAttribute("aria-label"));
+    expect(says()).toBe(label(0));
     all[0]?.dispatchEvent(
       new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
     );
-    expect(document.activeElement).toBe(all[1]);
-    expect(popover(view)?.textContent).toBe(all[1]?.getAttribute("aria-label"));
+    expect(document.activeElement).toBe(all[1] ?? null);
+    expect(says()).toBe(label(1));
     expect(view.root.querySelectorAll(".act-pop")).toHaveLength(1);
-    expect(all.filter((figure) => figure.tabIndex === 0)).toEqual([all[1]]);
+    expect(stops()).toEqual([1]);
     document.dispatchEvent(
       new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     );
     expect(popover(view)?.hidden).toBe(true);
     all[4]?.click();
     expect(popover(view)?.hidden).toBe(false);
-    expect(popover(view)?.textContent).toBe(all[4]?.getAttribute("aria-label"));
+    expect(says()).toBe(label(4));
     document.body.dispatchEvent(
       new window.PointerEvent("pointerdown", { bubbles: true }),
     );

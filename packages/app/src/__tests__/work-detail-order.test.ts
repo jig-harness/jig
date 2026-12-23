@@ -14,7 +14,7 @@ const pull: ViewerRowUpdate = {
   prNumber: 7,
   title: "Round the totals",
   url: "https://github.com/example/app/pull/7",
-  state: "review",
+  state: "waiting",
   hostId: null,
   evidenceRevision: 3,
   updatedAtMs: NOW - 17 * 60_000,
