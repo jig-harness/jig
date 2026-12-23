@@ -339,7 +339,12 @@ pre-flight.
    - Run the complete validation plan (from the change-area catalog, or the
      repository's gate command).
    - Run every applicable `do_item.gates` skill and obtain its approval before
-     committing. Commit the approved implementation, then run the **Pre-PR code review gate**: check non-test changed lines
+     committing. For bug-type work, put one `Repair-Origin` trailer in the
+     commit message (the change that introduced the defect with how it was
+     established, `none`, or `unknown`; `unknown` is always acceptable and a
+     guessed origin is worse; see
+     [references/review-and-arm.md § Repair origin](references/review-and-arm.md#repair-origin)).
+     Commit the approved implementation, then run the **Pre-PR code review gate**: check non-test changed lines
      (`bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item changed-lines <base>`); under 20
      lines skips Tiers 1–3 only. Keep `reviewSkills` and the runbook pass.
      For 20 or more lines, binaries or an unavailable count, run Tiers 1–3 plus review lenses

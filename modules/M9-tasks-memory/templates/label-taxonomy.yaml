@@ -77,7 +77,7 @@
 #                the prefix is a label of the category (an open vocabulary).
 #                It must match the whole slug, as if written `^(?:…)$`:
 #                `[a-z]+` accepts `flaky` and refuses `Foo bar`
-#   max          optional positive integer; more labels than this warn
+#   max          optional positive integer; more labels than this are rejected
 #   recommended  optional, default false; true: an issue with none warns
 #   required     optional, default false; true: every issue carries at least
 #                one of its labels. A tool older than the key refuses the

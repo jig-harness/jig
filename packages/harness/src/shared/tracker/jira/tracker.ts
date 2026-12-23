@@ -578,10 +578,10 @@ export function jiraTracker(client: Client): Tracker {
       await client.fieldLabels(signal);
     },
 
-    async getIssue(key) {
-      const issue = await client.issue(key);
+    async getIssue(key, signal) {
+      const issue = await client.issue(key, signal);
       if (issue === null) return null;
-      const kids = await client.children(issue.key);
+      const kids = await client.children(issue.key, false, signal);
       return {
         id: issue.id,
         identifier: issue.key,

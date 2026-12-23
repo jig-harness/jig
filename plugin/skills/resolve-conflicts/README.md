@@ -12,7 +12,9 @@ the operation is concluded, so reviewers can see what was kept and why.
 
 The skill needs Git 2.41 or newer, to reconstruct the automatic result and to
 read attributes from the index. It
-handles stopped merges, rebases, cherry-picks and reverts. Picking or reverting
+handles stopped merges, rebases, cherry-picks and reverts, and a revert's
+commit message carries one `Repair-Origin` trailer naming the reverted
+change. Picking or reverting
 a merge commit with `-m` requires manual resolution and validation; Git does
 not reliably retain the selected parent, so the mapper refuses to certify it.
 Merge commits recreated by a rebase using `--rebase-merges` are supported. It names

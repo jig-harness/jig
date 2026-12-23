@@ -5,6 +5,7 @@ import type {
   ViewerHelloReply,
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
+import type { KeptWork } from "./kept-work.ts";
 import { ViewerError } from "./protocol.ts";
 import type { CommittedView } from "./viewer-state.ts";
 
@@ -22,6 +23,7 @@ export interface LiveState {
   /** The rows are the ones this device kept, and the Hub has not yet said
    * what changed since. */
   readonly kept?: boolean;
+  readonly keptWork?: KeptWork | undefined;
   /** Rows of a new snapshot read so far, while it is read. */
   readonly progress?:
     | { readonly received: number; readonly total: number | undefined }
@@ -39,6 +41,17 @@ export interface LiveState {
   readonly dataVersion: number;
   /** Dashboard build named by the Hub on `viewer.hello` (`jig-relay-...` or `"off"`). */
   readonly relayBuild?: string | undefined;
+}
+
+/** A compact feed cannot report changes to an item outside its roster.
+ * Refresh a view that requested those items on an ordinary live heartbeat. */
+export function onDemandReadDue(state: LiveState, askedAt: number): boolean {
+  return (
+    state.view?.activeWork === true &&
+    state.phase === "live" &&
+    state.current &&
+    state.now - askedAt >= 15_000
+  );
 }
 
 /** The longest wait between two tries of a feed that failed. A page has one
@@ -132,6 +145,33 @@ export const noHealth: CommittedView["health"] = {
   degradedSources: [],
   escalatedEffects: 0,
 };
+
+export function withActiveWork(
+  view: CommittedView,
+  snapshot: {
+    readonly active: boolean;
+    readonly resumable: boolean;
+    readonly current: boolean;
+    readonly cursor: string | undefined;
+  },
+): CommittedView {
+  if (!snapshot.active || !snapshot.resumable) return view;
+  return {
+    ...view,
+    activeWork: true,
+    ...(snapshot.current && snapshot.cursor === undefined
+      ? { currentActiveWork: true }
+      : {}),
+  };
+}
+
+export function snapshotViews(
+  capabilities: readonly string[],
+): ViewerSnapshotRequest["payload"]["views"] {
+  return hasHealth(capabilities)
+    ? ["work", "merge", "inbox", "health"]
+    : ["work", "merge", "inbox"];
+}
 
 export function hasHealth(capabilities: readonly string[]): boolean {
   return capabilities.some(

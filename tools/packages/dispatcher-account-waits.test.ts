@@ -781,6 +781,53 @@ describe("dispatcher account waits", () => {
     expect(restarted.start(peer, "ordinary-peer")).toBe(true);
   });
 
+  test("accountWaiting follows a wait learned after admission, not its own trial", () => {
+    const peer = { ...codex, name: "same-account" };
+    const other = {
+      ...codex,
+      name: "other-account",
+      signIn: join(scratch, "other-account"),
+    };
+    const state = mkdtempSync(join(scratch, "waiting-"));
+    let elapsed = 0;
+    let wall = nowMs;
+    const runners = openRunners({
+      config: {
+        harness: harness("exit 1"),
+        runners: [codex, peer, other],
+        state,
+        instance: "test",
+      },
+      unitSignIn: {},
+      clock: { ...clock, now: () => wall },
+      elapsed: () => elapsed,
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    const refuse = () =>
+      runners.learn(codex, {
+        kind: "refused",
+        code: "budget-exhausted",
+        reason: "Spent",
+        retryAtMs: wall - 1,
+      });
+    expect(runners.accountWaiting(codex)).toBe(false);
+    expect(runners.start(codex, "first")).toBe(true);
+    expect(runners.accountWaiting(codex)).toBe(false);
+    refuse();
+    expect(runners.accountWaiting(codex)).toBe(true);
+    expect(runners.accountWaiting(peer)).toBe(true);
+    expect(runners.accountWaiting(other)).toBe(false);
+    runners.ended(codex, "first");
+    wall += 60_000;
+    elapsed += 60_000;
+    expect(runners.start(peer, "trial")).toBe(true);
+    expect(runners.accountWaiting(peer)).toBe(false);
+    refuse();
+    expect(runners.accountWaiting(peer)).toBe(true);
+    expect(runners.accountWaiting(other)).toBe(false);
+  });
+
   test("clear-limit clears only the named account with the dispatcher stopped", () => {
     const state = mkdtempSync(join(scratch, "clear-limit-"));
     const other = { ...codex, name: "other", signIn: join(state, "other") };

@@ -598,6 +598,9 @@ export function evaluateEligibility(
 
   return {
     evaluatedAtMs: gateCtx.nowMs,
+    pickupOrder: turned.ordered
+      .filter(({ actionKind }) => actionKind === "pickup")
+      .map(({ workId }) => workId),
     offers,
     duties,
     waiting,

@@ -20,11 +20,16 @@ import {
   createBindingScope,
   createWebhookHandlers,
   createWebhookVerifier,
+  type DrainStorage,
   type IntakeDefect,
+  notifyWork,
   type WebhookStorage,
 } from "../../packages/hub/src/intake/index.ts";
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
-import type { HubHandlers } from "../../packages/hub/src/server/types.ts";
+import type {
+  HubHandlers,
+  WebhookRefusal,
+} from "../../packages/hub/src/server/types.ts";
 import { object } from "../../packages/hub/src/server/wire.ts";
 import {
   type HubStorage,
@@ -208,7 +213,7 @@ const EMPTY_HEAD = {
  * reached a handler. */
 export async function openIntake(
   options: {
-    storage?: (storage: HubStorage) => WebhookStorage;
+    storage?: (storage: HubStorage) => WebhookStorage & DrainStorage;
     secrets?: { github?: readonly string[]; linear?: readonly string[] };
   } = {},
 ) {
@@ -217,13 +222,18 @@ export async function openIntake(
   const defects: IntakeDefect[] = [];
   const serverDefects: unknown[] = [];
   const handled: string[] = [];
+  const refusals: WebhookRefusal[] = [];
+  const ignored: string[] = [];
   const nowMs = () => CLOCK_MS;
+  const storage = options.storage?.(opened.storage) ?? opened.storage;
+  const onDefect = (defect: IntakeDefect) => defects.push(defect);
   const intake = createWebhookHandlers({
-    storage: options.storage?.(opened.storage) ?? opened.storage,
+    onIgnored: (source, event) => ignored.push(`${source}/${event}`),
+    storage,
     scope,
     forgeId: FORGE,
     nowMs,
-    onDefect: (defect) => defects.push(defect),
+    onDefect,
   });
   const webhooks: HubHandlers["webhooks"] = Object.fromEntries(
     Object.entries(intake).map(([source, handler]) => [
@@ -269,6 +279,7 @@ export async function openIntake(
     onDefect: ({ cause }) => {
       serverDefects.push(cause);
     },
+    onWebhookRefusal: (refusal) => refusals.push(refusal),
   });
   if (!started.ok) {
     opened[Symbol.dispose]();
@@ -283,6 +294,14 @@ export async function openIntake(
     defects,
     serverDefects,
     handled,
+    /** Each refused webhook request the listener reported. */
+    refusals,
+    /** `source/event` of each signed delivery answered 2xx with nothing to read. */
+    ignored,
+    webhooks: listeners.webhooks,
+    stop,
+    drain: (partition = REPO_PARTITION) =>
+      notifyWork({ storage, nowMs, onDefect }, partition),
     /** Send exact bytes and raw header lines to one webhook route. */
     send: (source: "github" | "linear", request: Delivery) =>
       sendRequest(listeners.webhooks, {
@@ -309,7 +328,7 @@ const hmac = (secret: string, body: string) =>
  * headers a source adds. */
 export function githubDelivery(
   payload: object | string,
-  options: { secret?: string; deliveryId?: string } = {},
+  options: { secret?: string; deliveryId?: string; event?: string } = {},
 ): Delivery & { body: string } {
   const body = typeof payload === "string" ? payload : JSON.stringify(payload);
   return {
@@ -319,7 +338,7 @@ export function githubDelivery(
         "X-Hub-Signature-256",
         `sha256=${hmac(options.secret ?? SECRETS.github[0], body)}`,
       ],
-      ["X-GitHub-Event", "pull_request"],
+      ["X-GitHub-Event", options.event ?? "pull_request"],
       ["X-GitHub-Delivery", options.deliveryId ?? "delivery-1"],
     ],
   };

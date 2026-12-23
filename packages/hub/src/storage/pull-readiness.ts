@@ -1,3 +1,7 @@
+import {
+  publisherBasePending,
+  unansweredMergeability,
+} from "./base-mergeability.ts";
 // The evidence and verdict of a governed read belong to the same decision as
 // the pull projection. Both replay through the existing durable tables.
 import { sql } from "drizzle-orm/sql";
@@ -138,6 +142,32 @@ export function recordPullReadiness(
   settlePull(db, ref, pull.state, pullReadiness, observedAtMs);
 }
 
+/** The latest governed read of a pull in an alias named i. */
+export const storedReadinessBody = sql`(SELECT body FROM event_record
+  WHERE p=i.p AND entity=i.item AND family=${FAMILY}
+  ORDER BY revision DESC LIMIT 1)`;
+
+/** An admitted review comment can expire before its containing pull read.
+ * Only open pulls with potentially current readiness can change for this. */
+export const expiredReviewPermissions = (
+  fromMs: number,
+  toMs: number,
+  repositoryIds?: readonly string[],
+) =>
+  sql`SELECT i.p AS partition,i.item FROM partition_head AS h
+    CROSS JOIN source_item AS i ON i.p=h.p AND i.closed_ms IS NULL
+    CROSS JOIN json_each(${storedReadinessBody},'$.facts.reviewPermissionPoints') AS point
+    WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_kind='pull'
+      AND ${
+        repositoryIds
+          ? sql`json_extract(substr(h.p,6),'$[1]') IN
+        (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))`
+          : sql`1`
+      }
+      AND i.readiness_expires>${fromMs}
+      AND json_extract(point.value,'$.expiresAtMs')>${fromMs}
+      AND json_extract(point.value,'$.expiresAtMs')<=${toMs}`;
+
 /** The last governed read of a pull, and whether its facts are still what the
  * item says now. */
 function lastRead(db: Queries, item: SourceItemView, nowMs: number) {
@@ -186,7 +216,13 @@ function recordedVerdict(
     !verdict ||
     typeof verdict !== "object"
   )
-    return { reasons: ["evidence"], checks: null };
+    return {
+      reasons:
+        item.mergeableState === "dirty"
+          ? ["conflict", "evidence"]
+          : ["evidence"],
+      checks: null,
+    };
   const { reasons, checks } = verdict as PullJudgment;
   return {
     checkedAtMs: event.occurredAtMs,
@@ -275,11 +311,29 @@ export function comparisonEnd(
   );
 }
 
-export const pullJudgment = (
+export function pullJudgment(
   db: Queries,
   item: SourceItemView,
   nowMs: number,
-) => (item.kind === "pull" ? recordedVerdict(db, item, nowMs) : undefined);
+):
+  | (PullJudgment & {
+      readonly checkedAtMs?: number;
+      readonly unansweredAtMs?: number;
+    })
+  | undefined {
+  if (
+    item.kind !== "pull" ||
+    item.state === "closed" ||
+    item.state === "merged"
+  )
+    return undefined;
+  const unansweredAtMs = unansweredMergeability(db, item.partition, item.item);
+  if (unansweredAtMs !== undefined)
+    return { reasons: ["evidence"], checks: null, unansweredAtMs };
+  if (publisherBasePending(db, item.partition, item.approval?.baseRef))
+    return { reasons: ["evidence"], checks: null };
+  return recordedVerdict(db, item, nowMs);
+}
 
 /** The effect's settled proof names the number. The configured repository's
  * trusted reader still checks its stable repository and owner IDs. */
@@ -332,7 +386,8 @@ export function pullReadinessOperations(db: Queries) {
           UNION ${authoredNumbers(partition, authors)}
         )
         SELECT o.number FROM opened AS o
-        LEFT JOIN source_item AS i ON i.p=${partition} AND i.pr_number=CAST(o.number AS INTEGER)
+        LEFT JOIN source_item AS i ON i.p=${partition}
+          AND i.item=json_array('pull',CAST(o.number AS INTEGER))
         LEFT JOIN event_record AS readiness ON readiness.p=i.p AND readiness.entity=i.item
           AND readiness.family=${FAMILY} AND readiness.revision=(SELECT MAX(r.revision)
             FROM event_record AS r WHERE r.p=i.p AND r.entity=i.item AND r.family=${FAMILY})
@@ -352,6 +407,10 @@ export function pullReadinessOperations(db: Queries) {
             i.source_state IS 'open' AND i.readiness_expires IS NOT NULL
             AND COALESCE(readiness.occurred_ms,0)>${nowMs - QUIET_POLL_MS}
             AND json_extract(readiness.body,'$.quiet') IS 1)
+          AND NOT (i.source_state='open' AND i.mergeable_state='unknown' AND (
+            SELECT json_extract(body,'$.unanswered') FROM event_record
+            WHERE p=i.p AND entity=i.item AND family='mergeability-attempt'
+            ORDER BY revision DESC LIMIT 1) IS 1)
         ORDER BY i.source_state IS 'closed',COALESCE(readiness.occurred_ms,0),o.number LIMIT 100`)
           .flatMap(({ number }) =>
             /^[1-9]\d{0,14}$/.test(number)

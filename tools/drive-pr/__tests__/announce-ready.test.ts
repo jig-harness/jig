@@ -44,6 +44,7 @@ function board(
     checked?: boolean;
     association?: string;
     bot?: string;
+    login?: string;
     config?: string;
     baseOid?: string;
   } = {},
@@ -85,7 +86,12 @@ function board(
           reviewDecision: null,
           authorAssociation: over.association ?? "OWNER",
           ...(over.bot === undefined
-            ? {}
+            ? {
+                author: {
+                  __typename: "User",
+                  login: over.login ?? "drive-user",
+                },
+              }
             : {
                 author: { __typename: "Bot", login: over.bot },
                 isCrossRepository: false,
@@ -225,6 +231,18 @@ describe("announce-merge-ready.ts and the Ready predicate", () => {
     expectSpawnExit(r, 0);
     expect(r.stdout).toContain("An approval is still required");
   });
+
+  it.each(["read-only-author", "unreadable"])(
+    "requires approval when an associated author's write permission is unverified (%s)",
+    async (login) => {
+      const r = await dryRun(
+        converged,
+        board(converged.head, { association: "COLLABORATOR", login }),
+      );
+      expectSpawnExit(r, 0);
+      expect(r.stdout).toContain("An approval is still required");
+    },
+  );
 
   it("refuses a head the reviewer app never checked, whatever the ledger says", async () => {
     const r = await dryRun(

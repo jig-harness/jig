@@ -1,3 +1,4 @@
+import { MERGE_COMPARISON_FIELDS } from "./github-readiness.ts";
 // Scope: the GitHub GraphQL queries of the trusted reader. Every query names
 // the repository's stable ID beside the item, so one answer proves both which
 // repository it describes and whether the item is in it.
@@ -15,10 +16,15 @@ import { ISSUE_FIELD_VALUES, PRIORITY_POLICY } from "./github-priority.ts";
 const THREAD_COMMENT =
   " id createdAt reviewActor: author { __typename login ... on User { databaseId } } pullRequestReview { state commit { oid } }";
 
+const ASSIGNEES =
+  "assignees(first: 64) { nodes { login } pageInfo { hasNextPage } }";
+
 /** The branch and the text say which Hub opened the pull request. */
 export const PULL_QUERY = pullQuery(
   "JigPull",
-  "createdAt headRefName headRepository { databaseId } body",
+  `createdAt headRefName headRepository { databaseId } body mergeable
+    baseRef { target { oid } } ${MERGE_COMPARISON_FIELDS.replace("baseRefOid ", "")}
+    ${ASSIGNEES}`,
   THREAD_COMMENT,
 );
 
@@ -39,7 +45,7 @@ const BASE_CHECKS = `baseChecksRef: baseRef { target { ... on Commit {
     `;
 export const PULL_READINESS_QUERY = pullReadinessQuery(
   THREAD_COMMENT,
-  BASE_CHECKS,
+  `${BASE_CHECKS}${MERGE_COMPARISON_FIELDS.replace("baseRefOid ", "")} ${ASSIGNEES} `,
 );
 
 export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $name: String!, $number: Int!) {
@@ -62,7 +68,7 @@ export const ISSUE_QUERY = `query JigIssue($owner: String!, $name: String!, $num
     issue(number: $number) {
       number title url state stateReason updatedAt closedAt
       author { ${ACTOR} }
-      assignees(first: 2) { nodes { login } pageInfo { hasNextPage } }
+      ${ASSIGNEES}
       labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
       ${ISSUE_FIELD_VALUES}
       parent { number repository { databaseId } }

@@ -352,6 +352,91 @@ export function settlePass(
   });
 }
 
+/** A verified cost that replaces a launch's open reservation or unknown settlement. */
+export interface PassCorrection {
+  launch: string;
+  costMicros: number;
+  source: "reported" | "priced";
+  model: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  zone: string;
+  at: number;
+  /** Keep the row's reservation day when settling an interrupted launch from `reserved`. */
+  keepDay?: boolean;
+}
+
+/**
+ * Replace an open reservation or unknown settlement with a verified cost.
+ * Idempotent: a launch already settled with a known cost stays untouched.
+ * Preserves an already-ended unknown pass's cap day and end time so the
+ * correction adjusts that day instead of moving spend to another day.
+ */
+export function reconcilePass(
+  correction: PassCorrection,
+  fallback: Omit<Reservation, "at" | "zone">,
+  path = currentLedgerPath(),
+): boolean {
+  return writing(path, "reconcile a pass's cost", (db) => {
+    const day = capDay(correction.at, correction.zone);
+    const cost = Math.max(0, Math.round(correction.costMicros));
+    const known = db
+      .query("SELECT source, day, ended_at FROM provider_pass WHERE launch = ?")
+      .get(correction.launch) as {
+      source: CostSource;
+      day: string;
+      ended_at: number | null;
+    } | null;
+    if (known === null) {
+      db.query(
+        `INSERT INTO provider_pass
+         (launch, account, provider, stage, item, repository, model, day, reserved, cost, source, input_tokens, output_tokens, started_at, ended_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        correction.launch,
+        fallback.account,
+        fallback.provider,
+        fallback.stage,
+        fallback.item,
+        fallback.repository,
+        correction.model,
+        day,
+        Math.max(0, Math.round(fallback.reservedMicros)),
+        cost,
+        correction.source,
+        correction.inputTokens,
+        correction.outputTokens,
+        correction.at,
+        correction.at,
+      );
+      return;
+    }
+    if (known.source !== "reserved" && known.source !== "unknown") return;
+    const nextDay =
+      known.source === "unknown" || correction.keepDay === true
+        ? known.day
+        : day;
+    const endedAt =
+      known.source === "unknown" && known.ended_at !== null
+        ? known.ended_at
+        : correction.at;
+    db.query(
+      `UPDATE provider_pass SET day = ?, cost = ?, source = ?, model = ?,
+         input_tokens = ?, output_tokens = ?, ended_at = ?
+       WHERE launch = ?`,
+    ).run(
+      nextDay,
+      cost,
+      correction.source,
+      correction.model,
+      correction.inputTokens,
+      correction.outputTokens,
+      endedAt,
+      correction.launch,
+    );
+  });
+}
+
 /** What the account's rows count on `day`. */
 export function daySpend(
   account: string,

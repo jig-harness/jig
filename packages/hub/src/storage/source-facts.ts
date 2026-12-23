@@ -28,6 +28,7 @@ export const FACT_COLUMNS = [
   "epic_id",
   "parent_id",
   "assignee",
+  "assignee_id",
   "author",
   "draft",
   "comments",
@@ -50,7 +51,11 @@ export const FACT_COLUMNS = [
 export type FactColumn = (typeof FACT_COLUMNS)[number];
 export type FactColumns = Record<FactColumn, Cell>;
 
-export type ItemFacet = "issue-label" | "pull-label" | "requested-reviewer";
+export type ItemFacet =
+  | "issue-label"
+  | "pull-label"
+  | "requested-reviewer"
+  | "assignee";
 
 interface FactField {
   /** The observation's own field name, which presence is recorded under. */
@@ -179,6 +184,20 @@ export function trackerFacts(
     field(coverage, "epicId", o.epicId, "epic_id"),
     field(coverage, "parentIssueId", o.parentIssueId, "parent_id"),
     field(coverage, "assignee", o.assignee, "assignee"),
+    field(
+      coverage,
+      "assigneeId",
+      o.assigneeId !== undefined
+        ? o.assigneeId
+        : o.assignee === undefined
+          ? undefined
+          : null,
+      "assignee_id",
+    ),
+    {
+      ...field(coverage, "assignees", o.assignees),
+      facet: { name: "assignee", values: o.assignees ?? [] },
+    },
     {
       ...field(coverage, "issueLabels", o.issueLabels),
       facet: { name: "issue-label", values: o.issueLabels ?? [] },
@@ -275,6 +294,10 @@ export function forgeFacts(
     ),
     field(coverage, "title", o.title, "title"),
     field(coverage, "author", o.author, "author"),
+    {
+      ...field(coverage, "assignees", o.assignees),
+      facet: { name: "assignee", values: o.assignees ?? [] },
+    },
     field(coverage, "isDraft", o.isDraft, "draft"),
     field(coverage, "commentCount", o.commentCount, "comments"),
     {

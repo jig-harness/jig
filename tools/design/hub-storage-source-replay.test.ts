@@ -275,6 +275,7 @@ test("every source event is registered, with exactly its registered fields", asy
   const families = [
     "connector-hint",
     "coverage-gap",
+    "delivery-refresh",
     "inventory-deletion",
     "inventory-page",
     "inventory-scan",

@@ -1,8 +1,9 @@
-import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: the upkeep of a running Hub's measurements. Every ten minutes it stores
 // the totals of the days and months that have ended, and then removes what has
 // had its time. One loop serves all partitions in turn, and a stop ends it
 // between two steps.
+import { setImmediate } from "node:timers/promises";
+import { observeLoopPass } from "../adapters/loop-stalls.ts";
 import { createTimeTrust, type HubClock } from "../core/clock.ts";
 import { faultKind } from "../intake/defect.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
@@ -44,6 +45,9 @@ export function startMeasurementUpkeep({
 
   async function settle(partition: string): Promise<void> {
     for (let step = 0; step < PASS_STEPS && !signal.aborted; step += 1) {
+      // A settled decision may leave the next one immediately ready.
+      await setImmediate();
+      if (signal.aborted) return;
       const outcome = await storage.maintainMeasurements(partition);
       if (!outcome.ok) onDefect({ partition, cause: outcome.code });
       if (!outcome.ok || (!outcome.changed && !("more" in outcome))) return;

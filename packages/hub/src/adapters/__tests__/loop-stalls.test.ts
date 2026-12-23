@@ -7,14 +7,14 @@ import {
   type LoopStall,
 } from "../loop-stalls.ts";
 
-function fixture() {
+function fixture(limitMs = 50) {
   const emitted: LoopStall[] = [];
   let time = 0;
   let scheduled: (() => void) | undefined;
   const monitor = enableLoopStalls({
     now: () => time,
     emit: (stall) => emitted.push(stall),
-    limitMs: 50,
+    limitMs,
     schedule(flush) {
       expect(scheduled).toBeUndefined();
       scheduled = flush;
@@ -100,4 +100,86 @@ test("expires each sample an hour after its measured work finished", () => {
   expect(stalls.worst()?.name).toBe("push");
   spend(460);
   expect(stalls.worst()).toBeNull();
+});
+
+test("accounts for a shared checkpoint separately from the request that triggers it", () => {
+  const { monitor, emitted, spend, endTurn } = fixture();
+  using _stalls = monitor;
+  observeLoopPass("request.authenticate", () => {
+    spend(40);
+    countLoopRead(6);
+    observeLoopPass("storage.wal-checkpoint", () => spend(300));
+    spend(20);
+  });
+  endTurn();
+  expect(emitted).toEqual([
+    { name: "storage.wal-checkpoint", milliseconds: 300, rows: 0, bytes: 0 },
+    { name: "request.authenticate", milliseconds: 60, rows: 6, bytes: 0 },
+  ]);
+});
+
+test("reports a contiguous pause when its parts fall below the limit", () => {
+  const { monitor, emitted, spend, endTurn } = fixture(100);
+  using stalls = monitor;
+  observeLoopPass("request.authenticate", () => {
+    spend(40);
+    countLoopRead(6);
+    observeLoopPass("storage.wal-checkpoint", () => spend(80));
+    spend(20);
+  });
+  endTurn();
+  expect(emitted).toEqual([
+    { name: "loop.combined", milliseconds: 140, rows: 6, bytes: 0 },
+  ]);
+  expect(stalls.worst()).toEqual(emitted[0] ?? null);
+});
+
+test.each([60, 130])(
+  "keeps the full pause in Health when a 480 ms checkpoint interrupts %i ms of caller work",
+  (callerMs) => {
+    const { monitor, emitted, spend, endTurn } = fixture(100);
+    using stalls = monitor;
+    observeLoopPass("request.authenticate", () => {
+      countLoopRead(6);
+      spend(40);
+      observeLoopPass("storage.wal-checkpoint", () => spend(480));
+      spend(callerMs - 40);
+    });
+    endTurn();
+    expect(emitted).toEqual([
+      { name: "storage.wal-checkpoint", milliseconds: 480, rows: 0, bytes: 0 },
+      ...(callerMs > 100
+        ? [
+            {
+              name: "request.authenticate",
+              milliseconds: callerMs,
+              rows: 6,
+              bytes: 0,
+            },
+          ]
+        : []),
+    ]);
+    expect(stalls.worst()).toEqual({
+      name: "loop.combined",
+      milliseconds: 480 + callerMs,
+      rows: 6,
+      bytes: 0,
+    });
+  },
+);
+
+test("includes every nested part in the combined report", () => {
+  const { monitor, emitted, spend, endTurn } = fixture(100);
+  using _stalls = monitor;
+  observeLoopPass("outer", () => {
+    spend(50);
+    observeLoopPass("middle", () => {
+      spend(60);
+      observeLoopPass("inner", () => spend(70));
+    });
+  });
+  endTurn();
+  expect(emitted).toEqual([
+    { name: "loop.combined", milliseconds: 180, rows: 0, bytes: 0 },
+  ]);
 });

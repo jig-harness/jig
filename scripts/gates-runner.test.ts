@@ -69,6 +69,7 @@ test.skipIf(availableParallelism() < 2)(
         `    name: "bun check -p tsconfig.json",`,
         `    command: ["check", "-p", "tsconfig.json"],`,
         `  },`,
+        `  { name: "failing-check", check: () => 2 },`,
         `];`,
         `const outcomes = await runStages(stages, ${JSON.stringify(dir)});`,
         `const status = verdict(outcomes);`,
@@ -85,19 +86,25 @@ test.skipIf(availableParallelism() < 2)(
 
     let stdout = "";
     let stderr = "";
-    let reportedWhileSlowRunning = false;
+    let commandReportedWhileSlowRunning = false;
+    let checkReportedWhileSlowRunning = false;
     const decoder = new TextDecoder();
 
     const onChunk = () => {
-      if (reportedWhileSlowRunning) return;
       const combined = `${stdout}\n${stderr}`;
       if (
         combined.includes("TS2322") &&
         combined.includes("gates: bun check -p tsconfig.json failed (exit 1)")
-      ) {
-        reportedWhileSlowRunning = !readFileSyncSafe(slowDoneFile);
+      )
+        commandReportedWhileSlowRunning ||= !readFileSyncSafe(slowDoneFile);
+      if (combined.includes("gates: failing-check failed (exit 2)"))
+        checkReportedWhileSlowRunning ||= !readFileSyncSafe(slowDoneFile);
+      if (
+        commandReportedWhileSlowRunning &&
+        checkReportedWhileSlowRunning &&
+        !existsSync(releaseFile)
+      )
         writeFileSync(releaseFile, "go\n");
-      }
     };
 
     const pump = async (
@@ -128,10 +135,12 @@ test.skipIf(availableParallelism() < 2)(
     const exitCode = await child.exited;
 
     expectSpawnExit({ exitCode, stdout, stderr }, 1, "seeded typecheck batch");
-    expect(reportedWhileSlowRunning).toBe(true);
+    expect(commandReportedWhileSlowRunning).toBe(true);
+    expect(checkReportedWhileSlowRunning).toBe(true);
     expect(stdout).toContain("SLOW_SIBLING_FINISHED");
-    expect(stderr).toContain("gates: 1 of 2 stages failed");
+    expect(stderr).toContain("gates: 2 of 3 stages failed");
     expect(stderr).toContain("bun check -p tsconfig.json  # exit 1");
+    expect(stderr).toContain("failing-check  # exit 2");
   },
   20_000,
 );
@@ -146,7 +155,10 @@ test.skipIf(availableParallelism() < 2)(
     expect(runnerConcurrency(2, 8)).toBe(2);
     expect(runnerConcurrency(8, 2)).toBe(2);
     expect(() => runnerConcurrency(4, Number.NaN)).toThrow();
-    expect(() => runnerConcurrency(4, 0)).toThrow();
+    expect(() => runnerConcurrency(4, 0.5)).toThrow(
+      "maxConcurrency must be a finite number at least 1",
+    );
+    expect(runnerConcurrency(4, 1.5)).toBe(1);
 
     const dir = tempDir("jig-concurrency-");
     const eventsPath = join(dir, "slot-events");

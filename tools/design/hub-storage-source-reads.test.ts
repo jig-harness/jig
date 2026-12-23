@@ -72,6 +72,33 @@ test("a delivery landing between capture and write refuses the read", () => {
   });
 });
 
+test("only a trusted refresh completes the receipts covered by its capture", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const receipts = () =>
+    f.db
+      .query(`SELECT entity, json_extract(body,'$.capturedWatermark') FROM event_record
+      WHERE family='delivery-refresh' ORDER BY entity`)
+      .values();
+  const first = delivery(pull, "first");
+  expect(store.recordWebhookDelivery(first)).toEqual(accepted);
+  const captured = store.captureSourceTarget(pull);
+  expect(store.recordWebhookDelivery(delivery(pull, "second"))).toEqual(
+    accepted,
+  );
+  applyAll(store);
+  expect(receipts()).toEqual([]);
+  expect(store.recordTrustedRead(readCommit(captured, [pullRead()]))).toEqual(
+    stale,
+  );
+  readNow(store, pull, [pullRead()]);
+  expect(receipts()).toEqual([
+    ["first", 2],
+    ["second", 2],
+  ]);
+  expect(store.recordWebhookDelivery(first)).toEqual(unchanged);
+});
+
 test("a trusted read leaves one obligation that makes the target eligible", () => {
   using f = fixture();
   using store = openHubStorage(f.config);
@@ -129,8 +156,18 @@ test("the Hub allocates rising revisions, so reviews sharing a timestamp survive
     )
     .all();
   expect(recorded.map(({ revision }) => revision)).toEqual([900, 901]);
+  expect(JSON.parse(recorded[1]?.body ?? "null").reviewDigest).not.toEqual(
+    JSON.parse(recorded[0]?.body ?? "null").reviewDigest,
+  );
+  const latest = f.db
+    .query<{ details: string }, []>(
+      "SELECT details FROM observation WHERE source='forge' AND event_id LIKE 'trusted:%' ORDER BY revision DESC LIMIT 1",
+    )
+    .get();
   expect(
-    JSON.parse(recorded[1]?.body ?? "null").events.map(
+    JSON.parse(
+      latest?.details ?? "null",
+    ).observation.approvalEvidence.events.map(
       ({ reviewId }: { reviewId: string }) => reviewId,
     ),
   ).toEqual(["one", "two"]);

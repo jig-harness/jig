@@ -106,6 +106,7 @@ export function stubRunners(): AttemptRunners {
   return {
     isUsable: () => true,
     canLaunch: () => true,
+    accountWaiting: () => false,
     capacityUntil: () => undefined,
     ready: async () => ({}),
     start: () => true,
@@ -130,6 +131,7 @@ export function stubRunners(): AttemptRunners {
 export function openAttempts(
   world: Awaited<ReturnType<typeof openE2eWorld>>,
   harness: Parameters<typeof makeStubHarness>[3] = {},
+  runnerChecks: Partial<AttemptRunners> = {},
 ) {
   const capture = join(world.dir, "worker-capture.json");
   const raw = JSON.parse(readFileSync(world.hostConfigFile, "utf8"));
@@ -167,7 +169,7 @@ export function openAttempts(
       () => true,
       () => undefined,
     ),
-    stubRunners(),
+    { ...stubRunners(), ...runnerChecks },
     shutdown.signal,
   );
   async function newestOffer() {

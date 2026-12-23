@@ -277,6 +277,16 @@ export const DISPATCHER: RecordKind[] = [
       "The idempotency key of each cost-ledger record written once (a provider pass's launch) and when it was written, kept seven days. The ledger writes the key with the record's totals and adds nothing for a key it holds.",
   },
   {
+    name: "outbound-cost-once-row",
+    medium: "machine",
+    owner: "shared/outbound/schema.ts",
+    at: "~/.local/state/jig/tracker/budget.sqlite",
+    table: "outbound_cost_once_row",
+    version: 1,
+    meaning:
+      "The hourly aggregate key and normalized repository each idempotent cost-ledger record counted in, kept beside outbound-cost-once so a reconciliation can prove it corrects the same row before mutating totals.",
+  },
+  {
     name: "provider-pass",
     medium: "machine",
     owner: "shared/outbound/schema.ts",

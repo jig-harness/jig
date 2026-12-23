@@ -14,10 +14,10 @@ import {
 } from "../../../../../../plugin/shared/tracker/config.ts";
 import { readTaxonomy } from "../../../shared/tracker/facets/complete.ts";
 import { openTracker } from "../../../shared/tracker/index.ts";
-import { validateLabels } from "../../../shared/taxonomy/validate.ts";
 import { entryFacets, identityLine, textLine } from "../file-deferred.ts";
 import { recordedError, recordedShapeError } from "../defer-in-pr.ts";
 import {
+  batchLabelConflict,
   configuredCatalog,
   entryLabels,
   lackedBy,
@@ -286,15 +286,8 @@ async function fileBatch(
     ...(taxonomy === null
       ? {}
       : {
-          labelConflict: (labels: string[]) => {
-            const checked = validateLabels(labels, taxonomy);
-            const conflict = checked.errors.find((e) =>
-              e.startsWith("more than one label of group"),
-            );
-            return conflict === undefined
-              ? undefined
-              : `Batch labels contradict the taxonomy: ${conflict}`;
-          },
+          labelConflict: (labels: string[]) =>
+            batchLabelConflict(labels, taxonomy),
         }),
     originating,
     dryRun: a["dry-run"] ?? false,

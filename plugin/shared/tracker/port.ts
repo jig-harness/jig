@@ -636,8 +636,8 @@ export interface Tracker
   reach(signal?: AbortSignal): Promise<void>;
 
   // ── Issue pickup ──
-  /** One issue with its labels and children; `null` when it does not exist. */
-  getIssue(key: string): Promise<Issue | null>;
+  /** One issue with its labels and children; `null` when it does not exist. An aborted `signal` ends the request in flight. */
+  getIssue(key: string, signal?: AbortSignal): Promise<Issue | null>;
   /** The read-only status needed before posting a follow-up reference comment. */
   archiveStatus?(
     key: string,

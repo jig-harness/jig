@@ -11,6 +11,9 @@ const PARK_MS = 20_000;
 export interface ObservedWrite {
   readonly revision: number;
   readonly url?: string;
+  /** What a Linear follow-up issue says. A merge has one, so the issue found
+   * for a filing can hold other work than the filing asked for. */
+  readonly filed?: { readonly title: string; readonly body: string };
 }
 
 export type Written = ObservedWrite | { readonly refused: number };

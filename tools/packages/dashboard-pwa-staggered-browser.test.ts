@@ -32,6 +32,7 @@ import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 
 declare const document: BrowserWindow["document"];
+declare const location: BrowserWindow["location"];
 declare const caches: { keys(): Promise<string[]> };
 
 const ROOT = join(import.meta.dirname, "../..");
@@ -44,78 +45,302 @@ beforeAll(async () => {
   await prepareProtocol();
   builtDir = mkdtempSync(join(tmpdir(), "jig-pwa-staggered-"));
   const { digest } = await buildPackage(ROOT, "packages/app", builtDir);
-  baseRelay = loadRelay(builtDir, digest);
+  baseRelay = changedRelay(loadRelay(builtDir, digest), "", (app) => {
+    // Let the release policy see simulated time while the feed and its wake
+    // detector keep the real clock. The fixture updates the integrity hashes.
+    const adopter =
+      /^\/\/ packages\/app\/src\/sw-register\.ts\n[\s\S]+?(?=^\/\/ \S+\.ts\n)/m;
+    assert.match(app, adopter);
+    return app.replace(adopter, (code) => {
+      assert.match(code, /\bdeviceNow\(\)/);
+      return code.replaceAll(
+        "deviceNow()",
+        "(globalThis.staggeredReleaseNow?.() ?? deviceNow())",
+      );
+    });
+  });
 }, 120_000);
 
 afterAll(() => {
   if (builtDir) rmSync(builtDir, { recursive: true, force: true });
 });
 
+const CASE_TIMEOUT_MS = 90_000;
+
 async function waitForActiveWorker(page: Page): Promise<void> {
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline) {
-    const active = await page.evaluate(
-      async () =>
-        (await (navigator as unknown as BrowserNavigator).serviceWorker.ready)
-          .active?.state === "activated",
-    );
-    if (active) return;
-    await Bun.sleep(50);
-  }
-  throw new Error("Timed out waiting for active service worker");
+  await waitForObservation(page, () =>
+    page.evaluate(async () => {
+      const worker = (navigator as unknown as BrowserNavigator).serviceWorker;
+      return (
+        Boolean(worker.controller) &&
+        (await worker.ready).active?.state === "activated"
+      );
+    }),
+  );
 }
 
-async function waitForBuild(
-  page: Page,
-  expected: string,
-  timeout = 25_000,
-): Promise<void> {
+async function waitForBuild(page: Page, expected: string): Promise<void> {
   await page.waitForFunction(
     (name) =>
       document.documentElement.getAttribute("data-device-build") === name,
     expected,
-    { timeout },
   );
+  await page.waitForLoadState("domcontentloaded");
 }
 
-async function waitForCondition(
-  check: () => boolean,
-  label: string,
-  timeout = 25_000,
+function dashboardLoads(page: Page, origin: string): () => number {
+  let loads = 0;
+  // The Work choice updates the address fragment without loading a document.
+  page.on("domcontentloaded", () => {
+    const { origin: loadedOrigin, pathname } = new URL(page.url());
+    if (loadedOrigin === origin && pathname === "/") loads += 1;
+  });
+  return () => loads;
+}
+
+async function waitForObservation(
+  page: Page,
+  observe: () => Promise<boolean>,
 ): Promise<void> {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    if (check()) return;
+  for (;;) {
+    try {
+      if (await observe()) return;
+    } catch (error) {
+      // A navigation can replace the execution context while sampling it.
+      if (page.isClosed()) throw error;
+      if (
+        !(error instanceof Error) ||
+        !/context.*destroyed|navigation/i.test(error.message)
+      )
+        throw error;
+    }
     await Bun.sleep(50);
   }
-  throw new Error(`Timed out waiting for ${label}`);
 }
 
-async function waitForWorkerRemoved(
-  page: Page,
-  timeout = 25_000,
-): Promise<void> {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    try {
-      const state = await page.evaluate(async () => ({
-        deviceBuild: document.documentElement.hasAttribute("data-device-build"),
-        regs: (
-          await (
-            navigator as unknown as BrowserNavigator
-          ).serviceWorker.getRegistrations()
-        ).length,
-        caches: (await caches.keys()).length,
-      }));
-      if (!state.deviceBuild && state.regs === 0 && state.caches === 0) return;
-    } catch {
-      // Reload navigation can briefly interrupt evaluate; retry until deadline.
-    }
-    await Bun.sleep(100);
-  }
-  throw new Error(
-    "Timed out waiting for worker registration and caches to clear",
+async function waitForWorkerRemoved(page: Page): Promise<void> {
+  await waitForObservation(page, () =>
+    page.evaluate(async () => {
+      const worker = (navigator as unknown as BrowserNavigator).serviceWorker;
+      const [registrations, buckets] = await Promise.all([
+        worker.getRegistrations(),
+        caches.keys(),
+      ]);
+      return (
+        registrations.length === 0 &&
+        buckets.length === 0 &&
+        !document.documentElement.hasAttribute("data-device-build") &&
+        document.querySelector("script[src]")?.getAttribute("src") ===
+          "./relay.js"
+      );
+    }),
   );
+  await page.waitForLoadState("domcontentloaded");
+}
+
+interface TestPage {
+  advanceReleaseTime(ms: number): number;
+  advanceToNextReleaseLook(): void;
+  readControllerBuild(): Promise<string | undefined>;
+  staggeredReleaseNow(): number;
+}
+
+async function advanceReleaseTime(page: Page, ms: number): Promise<number> {
+  return await page.evaluate(
+    (elapsed) =>
+      (globalThis as typeof globalThis & TestPage).advanceReleaseTime(elapsed),
+    ms,
+  );
+}
+
+// Keep navigation's native soft updates out of the measured app looks.
+// The browser still fetches and installs real workers for each app update.
+async function observeWorkerLooks(
+  page: Page,
+  checking: (delta: number) => void,
+): Promise<void> {
+  await page.exposeFunction("recordWorkerCheck", checking);
+  await page.addInitScript(() => {
+    if (!location.protocol.startsWith("http")) return;
+    const browser = globalThis as typeof globalThis &
+      TestPage & {
+        recordWorkerCheck(delta: number): Promise<void>;
+        ServiceWorkerRegistration: {
+          prototype: { update(): Promise<unknown> };
+        };
+      };
+    // Advance the release scheduler independently of the feed’s network and
+    // heartbeat timers. Keep its real requested delays and cancellation rules.
+    const schedule = setTimeout;
+    const cancel = clearTimeout;
+    const pending = new Map<
+      ReturnType<typeof setTimeout>,
+      { at: number; fire: () => void }
+    >();
+    const reportSchedule = () => {
+      document.documentElement?.toggleAttribute(
+        "data-release-timer",
+        pending.size > 0,
+      );
+    };
+    const clockKey = "staggered-test-clock";
+    let now = Number(sessionStorage.getItem(clockKey) ?? Date.now());
+    const moveClock = (time: number) => {
+      now = time;
+      sessionStorage.setItem(clockKey, String(now));
+    };
+    browser.staggeredReleaseNow = () => now;
+    browser.advanceReleaseTime = (ms) => {
+      moveClock(now + ms);
+      let fired = 0;
+      for (const [id, timer] of pending) {
+        if (timer.at > now) continue;
+        pending.delete(id);
+        cancel(id);
+        fired += 1;
+        timer.fire();
+      }
+      reportSchedule();
+      return fired;
+    };
+    browser.advanceToNextReleaseLook = () => {
+      const next = pending.values().next().value;
+      if (next) browser.advanceReleaseTime(Math.max(next.at - now, 0));
+    };
+    browser.readControllerBuild = async () => {
+      const worker = (navigator as unknown as BrowserNavigator).serviceWorker;
+      const controller = worker.controller;
+      if (!controller) return undefined;
+      const channel = new MessageChannel();
+      const reply = new Promise<string | undefined>((resolve) => {
+        channel.port1.onmessage = ({ data }) => resolve(data?.build);
+        schedule(() => resolve(undefined), 250);
+      });
+      controller.postMessage({ type: "JIG_SW_BUILD" }, [channel.port2]);
+      try {
+        const build = await reply;
+        return worker.controller === controller ? build : undefined;
+      } finally {
+        channel.port1.close();
+      }
+    };
+    globalThis.setTimeout = new Proxy(schedule, {
+      apply(target, receiver, args) {
+        const [callback, delay, ...rest] = args;
+        // The dashboard release adopter schedules its drive callback.
+        if (
+          typeof callback !== "function" ||
+          callback.name !== "drive" ||
+          typeof delay !== "number"
+        )
+          return Reflect.apply(target, receiver, args);
+        const at = now + delay;
+        if (delay < 1_000) {
+          // Leave the worker's message grace period on the browser timer.
+          return schedule(() => {
+            if (at > now) moveClock(at);
+            callback(...rest);
+          }, delay);
+        }
+        const id = schedule(() => undefined, 2 ** 31 - 1);
+        pending.set(id, {
+          at,
+          fire: () => callback(...rest),
+        });
+        reportSchedule();
+        return id;
+      },
+    });
+    globalThis.clearTimeout = new Proxy(cancel, {
+      apply(target, receiver, args) {
+        if (pending.delete(args[0])) reportSchedule();
+        return Reflect.apply(target, receiver, args);
+      },
+    });
+    if (!browser.ServiceWorkerRegistration) return;
+    const worker = (
+      navigator as unknown as {
+        serviceWorker: { getRegistration(scope?: string): Promise<unknown> };
+      }
+    ).serviceWorker;
+    const getRegistration = worker.getRegistration.bind(worker);
+    worker.getRegistration = (scope) => {
+      const root = document.documentElement;
+      root.dataset.workerLookups = String(
+        Number(root.dataset.workerLookups ?? 0) + 1,
+      );
+      return getRegistration(scope);
+    };
+    const markFinished = () => {
+      const root = document.documentElement;
+      root.dataset.workerLooks = String(
+        Number(root.dataset.workerLooks ?? 0) + 1,
+      );
+    };
+    const prototype = browser.ServiceWorkerRegistration.prototype;
+    const update = prototype.update;
+    prototype.update = async function () {
+      await browser.recordWorkerCheck(1);
+      try {
+        return await update.call(this);
+      } finally {
+        await browser.recordWorkerCheck(-1);
+        markFinished();
+      }
+    };
+    globalThis.fetch = new Proxy(fetch, {
+      async apply(request, receiver, args) {
+        const response = await Reflect.apply(request, receiver, args);
+        if (args[0] === "/sw.js") markFinished();
+        return response;
+      },
+    });
+  });
+}
+
+async function waitForLooks(page: Page, count: number): Promise<void> {
+  await page.waitForFunction(
+    (expected) =>
+      Number(document.documentElement.dataset.workerLooks ?? 0) >= expected,
+    count,
+  );
+}
+
+async function waitForScheduledLook(page: Page): Promise<void> {
+  await page.locator("html[data-release-timer]").waitFor({ state: "attached" });
+}
+
+async function waitForFrontAdoption(
+  page: Page,
+  expected: string,
+): Promise<void> {
+  await waitForObservation(page, () =>
+    page.evaluate(async (build) => {
+      const root = document.documentElement;
+      if (root.getAttribute("data-device-build") === build) return true;
+      if (!root.hasAttribute("data-release-timer")) return false;
+      const worker = (navigator as unknown as BrowserNavigator).serviceWorker;
+      const [registration] = (await worker.getRegistrations()) as readonly {
+        installing: object | null;
+        waiting: object | null;
+        active: object | null;
+      }[];
+      if (
+        !registration ||
+        registration.installing ||
+        registration.waiting ||
+        registration.active !== worker.controller
+      )
+        return false;
+      // The update settled without replacing the old controller. Exercise the
+      // next retry the adopter scheduled, if any, while the feed stays Live.
+      const browser = globalThis as typeof globalThis & TestPage;
+      const served = await browser.readControllerBuild();
+      if (served && served !== build) browser.advanceToNextReleaseLook();
+      return false;
+    }, expected),
+  );
+  await page.waitForLoadState("domcontentloaded");
 }
 
 async function openCachedPage(
@@ -140,20 +365,11 @@ async function cycleFeed(
 ): Promise<void> {
   setFeed("");
   proxy.closeFeed();
-  await page
-    .getByText("Live", { exact: true })
-    .waitFor({ state: "hidden", timeout: 10_000 });
+  await page.getByText("Live", { exact: true }).waitFor({ state: "hidden" });
   setFeed(nextSocket);
-  await page.getByText("Live", { exact: true }).waitFor({ timeout: 20_000 });
+  await page.getByText("Live", { exact: true }).waitFor();
 }
 
-/**
- * 1. Hub ahead of the front by longer than the first look:
- * Feed announces build B while assets still serve A. After the first `/sw.js`
- * look completes with old build A, assets catch up to B while the feed stays
- * Live. The idle tab looks again on the staggered timer and adopts B once; a
- * busy tab with an open dialog stays on A with its dialog intact.
- */
 async function runHubAheadOfFront(
   browser: Browser,
   intermediate = false,
@@ -161,6 +377,8 @@ async function runHubAheadOfFront(
   const context: BrowserContext = await browser.newContext(
     devices["iPhone 13"],
   );
+  context.setDefaultTimeout(0);
+  context.setDefaultNavigationTimeout(0);
   using scratchA = enrollmentScratch({ realTime: true });
   using scratchB = enrollmentScratch({ realTime: true });
   using scratchMiddle = enrollmentScratch({ realTime: true });
@@ -170,12 +388,19 @@ async function runHubAheadOfFront(
   let assetsSocket = "";
   let feedSocket = "";
   let swScriptRequests = 0;
+  let checking = 0;
+  let installed = false;
+  const mayUpdate = () => !installed || checking > 0;
   const proxy = await openServeProxy(
     () => assetsSocket,
     () => feedSocket,
-    () => true,
+    mayUpdate,
     (path, headers) => {
-      if (path === "/sw.js" && headers["service-worker"] === "script") {
+      if (
+        path === "/sw.js" &&
+        headers["service-worker"] === "script" &&
+        mayUpdate()
+      ) {
         swScriptRequests += 1;
       }
     },
@@ -202,22 +427,19 @@ async function runHubAheadOfFront(
 
     const idlePage = await newPwaPage(context);
     const busyPage = await newPwaPage(context);
-    let idleLoads = 0;
-    idlePage.on("domcontentloaded", () => {
-      idleLoads += 1;
+    await observeWorkerLooks(idlePage, (delta) => {
+      checking += delta;
     });
+    const idleLoads = dashboardLoads(idlePage, proxy.origin);
 
     await idlePage.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
-    await idlePage
-      .getByText("Live", { exact: true })
-      .waitFor({ timeout: 20_000 });
+    await idlePage.getByText("Live", { exact: true }).waitFor();
     await waitForActiveWorker(idlePage);
+    installed = true;
 
     await busyPage.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
     await waitForBuild(busyPage, startBuild);
-    await busyPage
-      .getByText("Live", { exact: true })
-      .waitFor({ timeout: 20_000 });
+    await busyPage.getByText("Live", { exact: true }).waitFor();
     await busyPage.evaluate(() => {
       const dialog = document.createElement("dialog");
       dialog.setAttribute("open", "");
@@ -231,48 +453,26 @@ async function runHubAheadOfFront(
     feedSocket = "";
     proxy.closeFeed();
     await openCachedPage(idlePage, proxy.origin, startBuild);
-    await Bun.sleep(2_500);
 
     // Restore feed from Hub B while assets still serve A.
-    const loadsBefore = idleLoads;
+    const loadsBefore = idleLoads();
     swScriptRequests = 0;
     assetsSocket = middle?.assets.socketPath ?? stackA.assets.socketPath;
     feedSocket = stackB.feed.socketPath;
-    await idlePage
-      .getByText("Live", { exact: true })
-      .waitFor({ timeout: 20_000 });
-    await waitForCondition(
-      () => swScriptRequests >= 1,
-      "first /sw.js look while front serves old build",
-      15_000,
-    );
+    await idlePage.getByText("Live", { exact: true }).waitFor();
+    await waitForLooks(idlePage, 1);
+    expect(swScriptRequests).toBeGreaterThanOrEqual(1);
     // Keep front behind Hub strictly longer than the first look.
     if (intermediate) {
-      await idlePage.waitForFunction(
-        async (build) => {
-          const channel = new MessageChannel();
-          const reply = new Promise((resolve) => {
-            channel.port1.onmessage = ({ data }) => resolve(data);
-            setTimeout(() => resolve(undefined), 250);
-          });
-          (
-            navigator as unknown as BrowserNavigator
-          ).serviceWorker.controller?.postMessage({ type: "JIG_SW_BUILD" }, [
-            channel.port2,
-          ]);
-          try {
-            return (
-              ((await reply) as { build?: string } | undefined)?.build === build
-            );
-          } finally {
-            channel.port1.close();
-          }
-        },
-        relayBuildName(middleRelay),
-        { timeout: 10_000 },
+      await waitForObservation(idlePage, () =>
+        idlePage.evaluate(
+          async (build) =>
+            (await (
+              globalThis as typeof globalThis & TestPage
+            ).readControllerBuild()) === build,
+          relayBuildName(middleRelay),
+        ),
       );
-    } else {
-      await Bun.sleep(2_000);
     }
     const scriptsBeforeCatchup = swScriptRequests;
     expect(
@@ -280,29 +480,34 @@ async function runHubAheadOfFront(
         document.documentElement.getAttribute("data-device-build"),
       ),
     ).toBe(startBuild);
-    expect(idleLoads).toBe(loadsBefore);
+    expect(idleLoads()).toBe(loadsBefore);
 
     // Assets catch up to B while the feed stays Live (no feed interruption).
     assetsSocket = stackB.assets.socketPath;
-    await waitForBuild(idlePage, nextBuild, 25_000);
-    await idlePage
-      .getByText("Live", { exact: true })
-      .waitFor({ timeout: 20_000 });
+    await waitForScheduledLook(idlePage);
+    expect(await advanceReleaseTime(idlePage, 15_000)).toBe(1);
+    await waitForFrontAdoption(idlePage, nextBuild);
+    await idlePage.getByText("Live", { exact: true }).waitFor();
     expect(
       await idlePage.locator("body").getAttribute("data-relay-version"),
     ).toBe("staggered-updated");
-    expect(idleLoads - loadsBefore).toBe(1);
+    expect(idleLoads() - loadsBefore).toBe(1);
     expect(swScriptRequests).toBeGreaterThan(scriptsBeforeCatchup);
     expect(swScriptRequests).toBeLessThanOrEqual(5);
 
     // Never reload a second time for the same named build.
-    await Bun.sleep(1_500);
-    expect(idleLoads - loadsBefore).toBe(1);
+    await cycleFeed(
+      idlePage,
+      proxy,
+      (socket) => {
+        feedSocket = socket;
+      },
+      stackB.feed.socketPath,
+    );
+    expect(idleLoads() - loadsBefore).toBe(1);
 
     // Busy tab returned to Live without reloading or losing its open dialog.
-    await busyPage
-      .getByText("Live", { exact: true })
-      .waitFor({ timeout: 20_000 });
+    await busyPage.getByText("Live", { exact: true }).waitFor();
     expect(
       await busyPage.evaluate(() => ({
         build: document.documentElement.getAttribute("data-device-build"),
@@ -321,16 +526,12 @@ async function runHubAheadOfFront(
   }
 }
 
-/**
- * 2. Front ahead of the Hub:
- * Assets switch to build B while the Hub feed still announces A. The page
- * stays quietly on A with zero `/sw.js` requests and zero reloads until the
- * Hub also switches to B, then adopts B in one reload.
- */
 async function runFrontAheadOfHub(browser: Browser): Promise<void> {
   const context: BrowserContext = await browser.newContext(
     devices["iPhone 13"],
   );
+  context.setDefaultTimeout(0);
+  context.setDefaultNavigationTimeout(0);
   using scratchA = enrollmentScratch({ realTime: true });
   using scratchB = enrollmentScratch({ realTime: true });
   let stackA: Awaited<ReturnType<typeof openRelayStack>> | undefined;
@@ -340,12 +541,16 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
   let swRequests = 0;
   let headerless = false;
   let swScriptRequests = 0;
+  let checking = 0;
+  let installed = false;
+  const mayUpdate = () => !installed || checking > 0;
   const proxy = await openServeProxy(
     () => assetsSocket,
     () => feedSocket,
-    () => true,
+    mayUpdate,
     (path, headers) => {
       if (path === "/sw.js") {
+        if (headers["service-worker"] === "script" && !mayUpdate()) return;
         swRequests += 1;
         if (headers["service-worker"] === "script") swScriptRequests += 1;
       }
@@ -366,22 +571,25 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
     feedSocket = stackA.feed.socketPath;
 
     const page = await newPwaPage(context);
-    let loads = 0;
-    page.on("domcontentloaded", () => {
-      loads += 1;
+    await observeWorkerLooks(page, (delta) => {
+      checking += delta;
     });
+    const loads = dashboardLoads(page, proxy.origin);
 
     await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
-    await page.getByText("Live", { exact: true }).waitFor({ timeout: 20_000 });
+    await page.getByText("Live", { exact: true }).waitFor();
     await waitForActiveWorker(page);
+    installed = true;
     await openCachedPage(page, proxy.origin, startBuild);
-    await page.getByText("Live", { exact: true }).waitFor({ timeout: 20_000 });
+    await page.getByText("Live", { exact: true }).waitFor();
     await page.waitForLoadState("load");
-    // Let Chromium's ~1.6 s post-navigation soft-update check settle.
-    await Bun.sleep(2_500);
 
     // Assets move ahead to B while feed still announces A.
-    const loadsBefore = loads;
+    await advanceReleaseTime(page, 10_500);
+    const lookupsBefore = await page
+      .locator("html")
+      .getAttribute("data-worker-lookups");
+    const loadsBefore = loads();
     swRequests = 0;
     swScriptRequests = 0;
     assetsSocket = stackB.assets.socketPath;
@@ -393,14 +601,17 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
       },
       stackA.feed.socketPath,
     );
-    await Bun.sleep(1_500);
+    expect(await advanceReleaseTime(page, 1_500)).toBe(0);
     expect(
       await page.evaluate(() =>
         document.documentElement.getAttribute("data-device-build"),
       ),
     ).toBe(startBuild);
+    expect(await page.locator("html").getAttribute("data-worker-lookups")).toBe(
+      lookupsBefore,
+    );
     expect(swRequests).toBe(0);
-    expect(loads).toBe(loadsBefore);
+    expect(loads()).toBe(loadsBefore);
 
     // Now Hub catches up to B: the page checks once and adopts B in one reload.
     await cycleFeed(
@@ -411,29 +622,27 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
       },
       stackB.feed.socketPath,
     );
-    await waitForBuild(page, nextBuild, 20_000);
-    await page.getByText("Live", { exact: true }).waitFor({ timeout: 20_000 });
+    await waitForBuild(page, nextBuild);
+    await page.getByText("Live", { exact: true }).waitFor();
     expect(await page.locator("body").getAttribute("data-relay-version")).toBe(
       "front-ahead",
     );
-    expect(loads - loadsBefore).toBe(1);
+    expect(loads() - loadsBefore).toBe(1);
     expect(swScriptRequests).toBeGreaterThanOrEqual(1);
     expect(swScriptRequests).toBeLessThanOrEqual(2);
 
     // Roll back across a sustained outage to a hub without a build header.
-    const loadsBeforeRollback = loads;
+    const loadsBeforeRollback = loads();
     feedSocket = "";
     proxy.closeFeed();
-    await page
-      .getByText("Live", { exact: true })
-      .waitFor({ state: "hidden", timeout: 10_000 });
-    await Bun.sleep(6_000);
+    await page.getByText(/^Offline(?: ·|$)/).waitFor();
+    await advanceReleaseTime(page, 10_500);
     headerless = true;
     assetsSocket = stackA.assets.socketPath;
     feedSocket = stackA.feed.socketPath;
     await waitForBuild(page, startBuild);
-    await page.getByText("Live", { exact: true }).waitFor({ timeout: 20_000 });
-    expect(loads).toBe(loadsBeforeRollback + 1);
+    await page.getByText("Live", { exact: true }).waitFor();
+    expect(loads()).toBe(loadsBeforeRollback + 1);
   } finally {
     await context.close();
     stackA?.close();
@@ -454,6 +663,8 @@ async function runFrontCatchesUpAfterExhaustion(
   const context: BrowserContext = await browser.newContext(
     devices["iPhone 13"],
   );
+  context.setDefaultTimeout(0);
+  context.setDefaultNavigationTimeout(0);
   using scratchA = enrollmentScratch({ realTime: true });
   using scratchB = enrollmentScratch({ realTime: true });
   let stackA: Awaited<ReturnType<typeof openRelayStack>> | undefined;
@@ -461,12 +672,19 @@ async function runFrontCatchesUpAfterExhaustion(
   let assetsSocket = "";
   let feedSocket = "";
   let swScriptRequests = 0;
+  let checking = 0;
+  let installed = false;
+  const mayUpdate = () => !installed || checking > 0;
   const proxy = await openServeProxy(
     () => assetsSocket,
     () => feedSocket,
-    () => true,
+    mayUpdate,
     (path, headers) => {
-      if (path === "/sw.js" && headers["service-worker"] === "script") {
+      if (
+        path === "/sw.js" &&
+        headers["service-worker"] === "script" &&
+        mayUpdate()
+      ) {
         swScriptRequests += 1;
       }
     },
@@ -484,23 +702,21 @@ async function runFrontCatchesUpAfterExhaustion(
     feedSocket = stackA.feed.socketPath;
 
     const page = await newPwaPage(context);
-    let loads = 0;
-    page.on("domcontentloaded", () => {
-      loads += 1;
+    await observeWorkerLooks(page, (delta) => {
+      checking += delta;
     });
+    const loads = dashboardLoads(page, proxy.origin);
 
     await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
-    await page.getByText("Live", { exact: true }).waitFor({ timeout: 20_000 });
+    await page.getByText("Live", { exact: true }).waitFor();
     await waitForActiveWorker(page);
+    installed = true;
 
-    // Keep the installed page open so a browser's own navigation update
-    // cannot add requests to the page's four recovery looks.
-    await page.waitForFunction(() =>
-      Boolean(
-        (navigator as unknown as BrowserNavigator).serviceWorker.controller,
-      ),
+    const preReleaseLooks = await page.evaluate(() =>
+      Number(document.documentElement.dataset.workerLooks ?? 0),
     );
-    const loadsBefore = loads;
+    await advanceReleaseTime(page, 10_500);
+    const loadsBefore = loads();
     swScriptRequests = 0;
     await cycleFeed(
       page,
@@ -512,16 +728,29 @@ async function runFrontCatchesUpAfterExhaustion(
     );
 
     // Look 1 immediately on Live.
-    await waitForCondition(() => swScriptRequests === 1, "look 1", 15_000);
-    const look1At = Date.now();
+    await waitForLooks(page, preReleaseLooks + 1);
+    expect(swScriptRequests).toBe(1);
+    const look1At = await page.evaluate(() =>
+      (globalThis as typeof globalThis & TestPage).staggeredReleaseNow(),
+    );
 
     // Look 2 on the first growing staggered timer (~15 s) while staying Live.
-    await waitForCondition(() => swScriptRequests === 2, "look 2", 22_000);
-    expect(Date.now() - look1At).toBeGreaterThanOrEqual(12_000);
+    await waitForScheduledLook(page);
+    expect(await advanceReleaseTime(page, 12_000)).toBe(0);
+    expect(swScriptRequests).toBe(1);
+    expect(await advanceReleaseTime(page, 3_000)).toBe(1);
+    await waitForLooks(page, preReleaseLooks + 2);
+    expect(swScriptRequests).toBe(2);
+    expect(
+      (await page.evaluate(() =>
+        (globalThis as typeof globalThis & TestPage).staggeredReleaseNow(),
+      )) - look1At,
+    ).toBeGreaterThanOrEqual(12_000);
 
     // Wait past the 10 s cooldown: next timer is 1 min, so zero extra timed
     // looks occur in the meantime.
-    await Bun.sleep(10_500);
+    await waitForScheduledLook(page);
+    expect(await advanceReleaseTime(page, 10_500)).toBe(0);
     expect(swScriptRequests).toBe(2);
 
     // Look 3 pulled forward by a later return to Live.
@@ -533,10 +762,12 @@ async function runFrontCatchesUpAfterExhaustion(
       },
       stackB.feed.socketPath,
     );
-    await waitForCondition(() => swScriptRequests === 3, "look 3", 10_000);
+    await waitForLooks(page, preReleaseLooks + 3);
+    expect(swScriptRequests).toBe(3);
 
     // Look 4 pulled forward by another return to Live past cooldown.
-    await Bun.sleep(10_500);
+    await waitForScheduledLook(page);
+    expect(await advanceReleaseTime(page, 10_500)).toBe(0);
     await cycleFeed(
       page,
       proxy,
@@ -545,14 +776,15 @@ async function runFrontCatchesUpAfterExhaustion(
       },
       stackB.feed.socketPath,
     );
-    await waitForCondition(() => swScriptRequests === 4, "look 4", 10_000);
+    await waitForLooks(page, preReleaseLooks + 4);
+    expect(swScriptRequests).toBe(4);
 
     // The series ends while Live. A front that catches up afterward needs a fresh Live transition.
-    await Bun.sleep(10_500);
+    expect(await advanceReleaseTime(page, 10_500)).toBe(0);
     assetsSocket = stackB.assets.socketPath;
-    await Bun.sleep(1_500);
+    expect(await advanceReleaseTime(page, 1_500)).toBe(0);
     expect(swScriptRequests).toBe(4);
-    expect(loads).toBe(loadsBefore);
+    expect(loads()).toBe(loadsBefore);
     expect(
       await page.evaluate(() =>
         document.documentElement.getAttribute("data-dashboard-build"),
@@ -567,7 +799,7 @@ async function runFrontCatchesUpAfterExhaustion(
       stackB.feed.socketPath,
     );
     await waitForBuild(page, relayBuildName(nextRelay));
-    expect(loads).toBe(loadsBefore + 1);
+    expect(loads()).toBe(loadsBefore + 1);
   } finally {
     await context.close();
     stackA?.close();
@@ -589,6 +821,8 @@ async function runWorkerOffTwoSteps(browser: Browser): Promise<void> {
   const context: BrowserContext = await browser.newContext(
     devices["iPhone 13"],
   );
+  context.setDefaultTimeout(0);
+  context.setDefaultNavigationTimeout(0);
   using scratchOn = enrollmentScratch({ realTime: true });
   using scratchOff = enrollmentScratch({ realTime: true });
   let stackOn: Awaited<ReturnType<typeof openRelayStack>> | undefined;
@@ -596,10 +830,11 @@ async function runWorkerOffTwoSteps(browser: Browser): Promise<void> {
   let assetsSocket = "";
   let feedSocket = "";
   let swRequests = 0;
+  let installed = false;
   const proxy = await openServeProxy(
     () => assetsSocket,
     () => feedSocket,
-    () => true,
+    () => !installed,
     (path) => {
       if (path === "/sw.js") swRequests += 1;
     },
@@ -613,22 +848,17 @@ async function runWorkerOffTwoSteps(browser: Browser): Promise<void> {
 
     const idlePage = await newPwaPage(context);
     const busyPage = await newPwaPage(context);
-    let idleLoads = 0;
-    idlePage.on("domcontentloaded", () => {
-      idleLoads += 1;
-    });
+    await observeWorkerLooks(idlePage, () => undefined);
+    const idleLoads = dashboardLoads(idlePage, proxy.origin);
 
     await idlePage.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
-    await idlePage
-      .getByText("Live", { exact: true })
-      .waitFor({ timeout: 20_000 });
+    await idlePage.getByText("Live", { exact: true }).waitFor();
     await waitForActiveWorker(idlePage);
+    installed = true;
 
     await busyPage.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
     await waitForBuild(busyPage, startBuild);
-    await busyPage
-      .getByText("Live", { exact: true })
-      .waitFor({ timeout: 20_000 });
+    await busyPage.getByText("Live", { exact: true }).waitFor();
     await busyPage.evaluate(() => {
       const area = document.createElement("textarea");
       area.id = "draft-guard";
@@ -643,22 +873,15 @@ async function runWorkerOffTwoSteps(browser: Browser): Promise<void> {
     feedSocket = "";
     proxy.closeFeed();
     await openCachedPage(idlePage, proxy.origin, startBuild);
-    await Bun.sleep(2_500);
 
     // Step 1: feed announces `off` while assets still serve enabled `/sw.js`.
-    const loadsBefore = idleLoads;
+    const loadsBefore = idleLoads();
     swRequests = 0;
     assetsSocket = stackOn.assets.socketPath;
     feedSocket = stackOff.feed.socketPath;
-    await idlePage
-      .getByText("Live", { exact: true })
-      .waitFor({ timeout: 20_000 });
-    await waitForCondition(
-      () => swRequests >= 1,
-      "first /sw.js sync while worker is still enabled on front",
-      15_000,
-    );
-    await Bun.sleep(2_000);
+    await idlePage.getByText("Live", { exact: true }).waitFor();
+    await waitForLooks(idlePage, 1);
+    expect(swRequests).toBeGreaterThanOrEqual(1);
     const swBeforeOff = swRequests;
     expect(
       await idlePage.evaluate(
@@ -670,18 +893,18 @@ async function runWorkerOffTwoSteps(browser: Browser): Promise<void> {
           ).length,
       ),
     ).toBe(1);
-    expect(idleLoads).toBe(loadsBefore);
+    expect(idleLoads()).toBe(loadsBefore);
 
     // Step 2: assets switch to `off` while feed stays Live (no reconnect).
     assetsSocket = stackOff.assets.socketPath;
-    await waitForWorkerRemoved(idlePage, 25_000);
-    await idlePage
-      .getByText("Live", { exact: true })
-      .waitFor({ timeout: 20_000 });
+    await waitForScheduledLook(idlePage);
+    expect(await advanceReleaseTime(idlePage, 15_000)).toBe(1);
+    await waitForWorkerRemoved(idlePage);
+    await idlePage.getByText("Live", { exact: true }).waitFor();
     expect(await idlePage.locator("script[src]").getAttribute("src")).toBe(
       "./relay.js",
     );
-    expect(idleLoads - loadsBefore).toBe(1);
+    expect(idleLoads() - loadsBefore).toBe(1);
     expect(swRequests).toBeGreaterThan(swBeforeOff);
     expect(swRequests - swBeforeOff).toBeLessThanOrEqual(6);
 
@@ -704,46 +927,69 @@ async function runWorkerOffTwoSteps(browser: Browser): Promise<void> {
   }
 }
 
-async function verifyStaggeredReleases(browser: Browser): Promise<void> {
-  await Promise.all([
-    runHubAheadOfFront(browser),
-    runHubAheadOfFront(browser, true),
-    runFrontAheadOfHub(browser),
-    runFrontCatchesUpAfterExhaustion(browser),
-    runWorkerOffTwoSteps(browser),
-  ]);
+const cases = [
+  [
+    "hub ahead of the front, including an intermediate worker",
+    async (browser: Browser) => {
+      await runHubAheadOfFront(browser);
+      await runHubAheadOfFront(browser, true);
+    },
+  ],
+  ["front ahead of the hub and a headerless rollback", runFrontAheadOfHub],
+  [
+    "front catches up after the first series ends",
+    runFrontCatchesUpAfterExhaustion,
+  ],
+  ["workers switch off in two steps", runWorkerOffTwoSteps],
+] as const;
+
+async function runCase(
+  launch: (timeout: number) => Promise<Browser>,
+  run: (browser: Browser) => Promise<void>,
+): Promise<void> {
+  const started = performance.now();
+  const browser = await launch(CASE_TIMEOUT_MS);
+  const closeAtDeadline = setTimeout(
+    () => {
+      void browser
+        .close({ reason: "Staggered-release case deadline expired" })
+        .catch(() => undefined);
+    },
+    CASE_TIMEOUT_MS - (performance.now() - started),
+  );
+  try {
+    await run(browser);
+  } finally {
+    clearTimeout(closeAtDeadline);
+    await browser.close();
+  }
 }
 
-test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
-  "Chromium handles staggered releases: Hub ahead, front ahead, late front catch-up, and split worker-off",
-  async () => {
-    const browser = await chromium.launch(browserLaunchOptions());
-    try {
-      await verifyStaggeredReleases(browser);
-    } finally {
-      await browser.close();
-    }
-  },
-  90_000,
-);
-
+const windows = skipsOnWindows("file-system", "front uses a Unix socket");
 const webkitPath = webkitExecutable();
-test.skipIf(
-  skipsOnWindows("file-system", "front uses a Unix socket") ||
-    (!webkitPath && !REQUIRE_WEBKIT),
-)(
-  "WebKit handles staggered releases: Hub ahead, front ahead, late front catch-up, and split worker-off",
-  async () => {
-    assert(
-      webkitPath,
-      "JIG_REQUIRE_WEBKIT=1 is set but no Playwright WebKit binary was found",
-    );
-    const browser = await webkit.launch({ executablePath: webkitPath });
-    try {
-      await verifyStaggeredReleases(browser);
-    } finally {
-      await browser.close();
-    }
-  },
-  90_000,
-);
+for (const [name, run] of cases) {
+  test.skipIf(windows)(
+    `Chromium: ${name}`,
+    () =>
+      runCase(
+        (timeout) => chromium.launch({ ...browserLaunchOptions(), timeout }),
+        run,
+      ),
+    CASE_TIMEOUT_MS + 10_000,
+  );
+
+  test.skipIf(windows || (!webkitPath && !REQUIRE_WEBKIT))(
+    `WebKit: ${name}`,
+    () => {
+      assert(
+        webkitPath,
+        "JIG_REQUIRE_WEBKIT=1 is set but no Playwright WebKit binary was found",
+      );
+      return runCase(
+        (timeout) => webkit.launch({ executablePath: webkitPath, timeout }),
+        run,
+      );
+    },
+    CASE_TIMEOUT_MS + 10_000,
+  );
+}

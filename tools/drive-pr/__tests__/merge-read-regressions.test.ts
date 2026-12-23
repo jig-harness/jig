@@ -233,6 +233,40 @@ it("withdraws standing wording when the final readiness read changes", async () 
   }
 });
 
+it("reads the author's write permission again for each readiness read", async () => {
+  const r = await run(
+    `
+    import { readMergeFacts } from ${JSON.stringify(join(LIB, "merge-facts.ts"))};
+    import { writeFileSync } from "node:fs";
+    const root = process.env.MERGE_FIXTURE;
+    process.env.JIG_GH_CACHE_DIR = root + "/cache";
+    const writers = [];
+    for (const permission of ["write", "read"]) {
+      writeFileSync(root + "/permission", permission);
+      const read = await readMergeFacts("example-org/repo", [7], 30);
+      writers.push(read.ok ? read.value.pulls.get(7)?.authorRepositoryWriter : read);
+    }
+    console.log(JSON.stringify(writers));
+    `,
+    `#!/usr/bin/env bun
+    import { appendFileSync, readFileSync } from "node:fs";
+    const root = process.env.MERGE_FIXTURE;
+    const path = process.argv.find((arg) => arg.endsWith("/permission"));
+    if (path !== undefined) {
+      appendFileSync(root + "/calls", path + "\\n");
+      console.log(JSON.stringify({ permission: readFileSync(root + "/permission", "utf8") }));
+    } else console.log(JSON.stringify({ data: { repository: { pr7: {
+      number: 7, headRefOid: "${"a".repeat(40)}", authorAssociation: "MEMBER",
+      author: { __typename: "User", login: "author" },
+    } } } }));
+    `,
+  );
+  expectSpawnExit(r, 0);
+  expect(JSON.parse(r.stdout)).toEqual([true, false]);
+  const asked = "repos/example-org/repo/collaborators/author/permission";
+  expect(r.calls.trim().split("\n")).toEqual([asked, asked]);
+});
+
 for (const scenario of [
   "passing",
   "failing",
@@ -271,6 +305,10 @@ for (const scenario of [
       import { appendFileSync, writeFileSync } from "node:fs";
       const head = "${"a".repeat(40)}";
       const args = process.argv.slice(2);
+      if (args.some((arg) => arg.endsWith("/collaborators/author/permission"))) {
+        console.log(JSON.stringify({ permission: "write" }));
+        process.exit(0);
+      }
       const scenario = ${JSON.stringify(scenario)};
       const after = Number(args.find((arg) => arg.startsWith("after="))?.slice("after=".length) ?? 0);
       appendFileSync(process.env.MERGE_FIXTURE + "/calls", JSON.stringify(args) + "\\n");
@@ -302,7 +340,7 @@ for (const scenario of [
         squashMergeAllowed: true,
         pr7: {
           number: 7, headRefOid: head, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
-          authorAssociation: "MEMBER", labels: none, reviewThreads: none, reviewRequests: none,
+          author: { __typename: "User", login: "author" }, authorAssociation: "MEMBER", labels: none, reviewThreads: none, reviewRequests: none,
           latestReviews: none, commits: { nodes: [{ commit }] },
         },
       };
@@ -383,6 +421,10 @@ for (const scenario of [
       import { appendFileSync } from "node:fs";
       const head = "${"a".repeat(40)}";
       const args = process.argv.slice(2);
+      if (args.some((arg) => arg.endsWith("/collaborators/author/permission"))) {
+        console.log(JSON.stringify({ permission: "write" }));
+        process.exit(0);
+      }
       const scenario = ${JSON.stringify(scenario)};
       const after = Number(args.find((arg) => arg.startsWith("after="))?.slice("after=".length) ?? 0);
       appendFileSync(process.env.MERGE_FIXTURE + "/calls", JSON.stringify(args) + "\\n");
@@ -410,7 +452,7 @@ for (const scenario of [
       const check = { __typename: "CheckRun", databaseId: 1, name: "AI review", status: "COMPLETED", conclusion: "SUCCESS", isRequired: false, checkSuite: { app: { slug: "example-review" } } };
       const pr7 = {
         number: 7, headRefOid: head, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED",
-        authorAssociation: "MEMBER", labels: none, reviewThreads: none, reviewRequests: none,
+        author: { __typename: "User", login: "author" }, authorAssociation: "MEMBER", labels: none, reviewThreads: none, reviewRequests: none,
         latestReviews: { ...none, nodes: [{ state: "APPROVED", authorAssociation: "MEMBER", author: { __typename: "User", login: "maintainer" }, commit: { oid: head } }] },
         commits: { nodes: [{ commit: { oid: head, statusCheckRollup: { contexts: { ...none, nodes: [check] } } } }] },
       };

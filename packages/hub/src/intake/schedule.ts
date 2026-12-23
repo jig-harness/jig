@@ -6,6 +6,10 @@ import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // itself, and a stop ends them all between two steps.
 import type { HubClock } from "../core/clock.ts";
 import { inventoryTarget, trackerPartition } from "../storage/index.ts";
+import {
+  type MergeabilityOptions,
+  watchBaseMergeability,
+} from "./base-mergeability.ts";
 import type { ConfiguredSource, ScanTarget } from "./bound-scope.ts";
 import { faultKind, type OnDefect } from "./defect.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
@@ -33,6 +37,7 @@ export interface ScheduleOptions extends WorkNotice {
   /** Lists the open issues of a Linear team, when a source is one. */
   readonly linearLister?: IssueLister;
   readonly pulls?: IssueLister;
+  readonly mergeability?: MergeabilityOptions;
   /** Refreshes each GitHub repository's visual icon when unseen or moved. */
   readonly icons?: IssueLister | undefined;
   /** Let each held dependency try its recovery check, if that is due. */
@@ -170,14 +175,20 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   }
 
   async function refreshOnce(partition: string): Promise<void> {
-    await notifyWork(options, partition, signal);
-    const pass = await refresher.refreshPending(partition, {
-      limit: PASS_READS,
-      signal,
-    });
-    for (const { result } of pass)
-      if (result.kind === "refused")
-        onDefect({ stage: "refresh", partition, cause: result.code });
+    // Carrying obligations over takes no read, so a long backlog must not hold
+    // up the reads a delivery named. The pass still ends with its drain.
+    const drained = notifyWork(options, partition, signal);
+    try {
+      const pass = await refresher.refreshPending(partition, {
+        limit: PASS_READS,
+        signal,
+      });
+      for (const { result } of pass)
+        if (result.kind === "refused")
+          onDefect({ stage: "refresh", partition, cause: result.code });
+    } finally {
+      await drained;
+    }
   }
 
   async function refreshLoop(partition: string, alarm: Alarm): Promise<void> {
@@ -281,6 +292,33 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     }
   }
 
+  async function watchMergeability() {
+    const mergeability = options.mergeability;
+    if (!mergeability) return;
+    const owners = Map.groupBy(
+      sources.filter(({ subject }) => subject.kind === "repository"),
+      ({ subject }) => (subject.kind === "repository" ? subject.ownerId : ""),
+    );
+    await Promise.all(
+      [...owners.values()].map(async (group) => {
+        await Promise.all(group.map((source) => checked.get(source)?.promise));
+        const repositories = group.flatMap((source) => {
+          const { subject } = source;
+          return subject.kind === "repository"
+            ? [
+                {
+                  partition: subjectPartition(subject),
+                  repositoryId: subject.repoId,
+                  bound: () => !unbound.has(source),
+                },
+              ]
+            : [];
+        });
+        await watchBaseMergeability(mergeability, repositories, signal);
+      }),
+    );
+  }
+
   /** The loops of one source need its partitions, so its check comes first. */
   async function sourceLoops(source: ConfiguredSource): Promise<void> {
     await checked.get(source)?.promise;
@@ -307,7 +345,12 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   }
 
   async function run(): Promise<void> {
-    await Promise.all([bindLoop(), recoverLoop(), ...sources.map(sourceLoops)]);
+    await Promise.all([
+      bindLoop(),
+      recoverLoop(),
+      watchMergeability(),
+      ...sources.map(sourceLoops),
+    ]);
   }
 
   const running = run();
