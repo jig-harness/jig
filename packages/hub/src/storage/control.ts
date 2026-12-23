@@ -59,6 +59,17 @@ export interface ViewerReplayRecord {
   readonly outcome: unknown;
 }
 
+export interface StoredWorkAttribution {
+  readonly via: "chat";
+  readonly bridgeIdentity: string;
+  readonly workspaceId: string;
+  readonly enterpriseId: string | null;
+  readonly chatUserId: string;
+  readonly forgeLogin: string;
+  readonly principalId: string;
+  readonly interactionId: string;
+}
+
 export interface ViewerWorkRecord {
   readonly action: ViewerWorkAction;
   readonly principalId: string;
@@ -77,6 +88,8 @@ export interface ViewerWorkRecord {
   readonly reason: string | null;
   /** The receipt a repeat of this request returns. */
   readonly outcome: unknown;
+  /** Durable bridge attribution when the request entered via chat (ADR-0022). */
+  readonly attribution?: StoredWorkAttribution;
 }
 
 export interface ViewerWorkRows {
@@ -116,6 +129,7 @@ export interface StoredViewerRequest {
   readonly recordedAtMs: number;
   readonly updatedAtMs: number;
   readonly reasonDigest: string | null;
+  readonly attribution?: StoredWorkAttribution;
 }
 
 function invalid(message: string): never {
@@ -196,6 +210,35 @@ function readReplay(
   return { payloadDigest: stored.payload_digest, outcome };
 }
 
+function encodeControlBody(
+  request: ViewerWorkRecord,
+  attempt: number | null,
+  reasonDigest: string | null,
+  nowMs: number,
+): string {
+  if (
+    request.attribution !== undefined &&
+    (!isStoredAttribution(request.attribution) ||
+      request.attribution.principalId !== request.principalId)
+  ) {
+    throw new HubStorageError(
+      "invalid-input",
+      "invalid work request attribution",
+    );
+  }
+  return canonicalJson({
+    args: request.arguments,
+    attempt,
+    ...(request.attribution === undefined
+      ? {}
+      : { attribution: request.attribution }),
+    reasonDigest,
+    recordedAtMs: nowMs,
+    repoId: request.repoId,
+    updatedAtMs: nowMs,
+  });
+}
+
 function recordRequest(
   tx: Queries,
   opId: string,
@@ -230,14 +273,7 @@ function recordRequest(
     if (!granted.ok) return granted;
     attempt = granted.attempt;
   }
-  const body = canonicalJson({
-    args: request.arguments,
-    attempt,
-    reasonDigest,
-    recordedAtMs: nowMs,
-    repoId: request.repoId,
-    updatedAtMs: nowMs,
-  });
+  const body = encodeControlBody(request, attempt, reasonDigest, nowMs);
   tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
     VALUES ('work',${requestId},${workId},${action},${request.principalId},${request.requestRevision},${body},NULL)`);
   if (action === "hold" || action === "stop") endHeldWishes(tx, workId, action);
@@ -277,6 +313,26 @@ function isReasonDigest(value: unknown): value is string | null {
   return value === null || (typeof value === "string" && validDigest(value));
 }
 
+function isStoredAttribution(value: unknown): value is StoredWorkAttribution {
+  if (!isJsonObject(value) || value.via !== "chat") return false;
+  const required = [
+    value.bridgeIdentity,
+    value.workspaceId,
+    value.chatUserId,
+    value.forgeLogin,
+    value.principalId,
+    value.interactionId,
+  ];
+  const enterpriseOk =
+    value.enterpriseId === null ||
+    (typeof value.enterpriseId === "string" &&
+      isIdentifier(value.enterpriseId));
+  return (
+    enterpriseOk &&
+    required.every((item) => typeof item === "string" && isIdentifier(item))
+  );
+}
+
 interface StoredControl {
   request_id: string;
   target: string;
@@ -313,10 +369,12 @@ function decodeRequest(
     (row.action === "hold" || row.action === "stop")
   )
     return undefined;
-  const { args, reasonDigest, repoId, recordedAtMs, updatedAtMs } = body;
+  const { args, attribution, reasonDigest, repoId, recordedAtMs, updatedAtMs } =
+    body;
   if (
     !actions.has(row.action) ||
     !isArguments(args) ||
+    (attribution !== undefined && !isStoredAttribution(attribution)) ||
     !isReasonDigest(reasonDigest) ||
     typeof repoId !== "string" ||
     !isIdentifier(repoId) ||
@@ -339,6 +397,7 @@ function decodeRequest(
     recordedAtMs,
     updatedAtMs: expiredAtMs ?? updatedAtMs,
     reasonDigest,
+    ...(attribution === undefined ? {} : { attribution }),
   };
 }
 

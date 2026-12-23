@@ -4,7 +4,7 @@ import type { DeclineReason } from "./hub.ts";
 import { clip } from "./issue.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
 import { outsideRoute, REASON_LIMIT, type Route } from "./runner-choice.ts";
-import type { Runners } from "./runners.ts";
+import type { AttemptRunners } from "./runners.ts";
 import type { Seats } from "./seats.ts";
 import type { Offer } from "./slot.ts";
 
@@ -20,7 +20,7 @@ export class OfferMismatch extends ProgramFailed {}
 export function offerRefusals(
   { config, refuses, log, linear, ledger }: HostPorts,
   seats: Seats,
-  runners: Runners,
+  runners: AttemptRunners,
   place: (
     workId: string,
     reason?: string,

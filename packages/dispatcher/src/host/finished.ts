@@ -3,10 +3,12 @@ import { mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { WorkResultRequest } from "@jig/protocol/contract";
 import type { HostPorts } from "./attempt.ts";
-import type { Answer, Order } from "./harness.ts";
+import type { Runner } from "./config.ts";
+import type { Answer, HarnessSession, Order } from "./harness.ts";
 import type { Grant, HostHub, ReleaseReason } from "./hub.ts";
 import type { KeptLease } from "./lease.ts";
 import type { ClaimRecord, Holds } from "./linear-claim.ts";
+import type { AttemptRunners } from "./runners.ts";
 import type { Offer, Refused, Slot } from "./slot.ts";
 import { type Measured, measuredIn } from "./usage.ts";
 import { OUTPUT } from "./workspace.ts";
@@ -96,28 +98,60 @@ export type UndoClaim = (
 /** Keep a question, a pickup's budget refusal, or a claimed issue's refusal on
  * disk before anything else is done. The slot still names the process, which
  * may still run. */
-export function keepAnswer(
+function keepAnswer(
   ports: Pick<FinishPorts, "asked">,
   slot: Slot,
   { offer, grant }: Pick<Finished, "offer" | "grant">,
   answer: Answer,
   claim: ClaimRecord | undefined,
-  savedRefusal: (said: Extract<Answer, { kind: "refused" }>) => Refused,
+  refused: Refused | undefined,
 ) {
   if (answer.kind === "asked") ports.asked?.({ offer, grant }, answer);
-  if (answer.kind !== "refused") return;
-  if (
-    !claim &&
-    !(offer.target.targetKind === "pickup" && isBudgetRefusal(answer))
-  )
+  if (!refused || (!claim && !refused.account && !isBudgetRefusal(refused)))
     return;
   const held = slot.read();
   if (held?.phase !== "launched") return;
   slot.write({
     ...held,
     ...(claim && { claim }),
-    refused: savedRefusal(answer),
+    refused,
   });
+}
+
+/** Give recovery the same refusal as admission before ending the session. */
+export function workerEnd(
+  ports: Pick<FinishPorts, "asked">,
+  runners: AttemptRunners,
+) {
+  return async (
+    {
+      offer,
+      grant,
+      slot,
+      seat,
+    }: Pick<Finished, "offer" | "grant"> & {
+      slot: Slot;
+      seat: { runner(): Runner };
+    },
+    session: HarnessSession,
+    answer: Answer,
+    claim: ClaimRecord | undefined,
+  ) => {
+    const runner = seat.runner();
+    const saved =
+      answer.kind === "refused"
+        ? runners.savedRefusal(runner)(answer)
+        : undefined;
+    keepAnswer(ports, slot, { offer, grant }, answer, claim, saved);
+    runners.learn(runner, answer, saved);
+    const exitCode = await session.end();
+    runners.ended(
+      runner,
+      grant.leaseId,
+      answer.kind === "asked" || answer.kind === "proposed",
+    );
+    return exitCode;
+  };
 }
 
 /** Whether the work was refused because the runner had no budget left. */

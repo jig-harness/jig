@@ -663,7 +663,7 @@ describe("Linear end-to-end host lifecycle", () => {
         () => true,
         () => undefined,
       ),
-      stubRunners() as never,
+      stubRunners(),
       new AbortController().signal,
     );
     try {
