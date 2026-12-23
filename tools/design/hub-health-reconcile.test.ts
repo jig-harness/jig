@@ -4,7 +4,7 @@ import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
-import { reconcileCycleTimes } from "../../packages/hub/src/storage/measurement/cycle-upkeep.ts";
+import { cycleUpkeep } from "../../packages/hub/src/storage/measurement/cycle-upkeep.ts";
 import {
   effectDigest,
   journalGenesis,
@@ -277,13 +277,16 @@ test("reconciling cycle times reads the openings once and no checks, however man
     logger: { logQuery: (query) => queries.push(query) },
   });
 
-  reconcileCycleTimes(tx, partition, DAY_ONE + 2 * DAY + HOUR);
-  expect(queries.length).toBeGreaterThan(0);
-  queries.length = 0;
-  reconcileCycleTimes(tx, partition, DAY_ONE + 2 * DAY + HOUR);
+  const cycles = cycleUpkeep();
+  for (let step = 0; step < 10; step++) {
+    if (!cycles.advance(tx, partition, DAY_ONE + 2 * DAY + HOUR)) break;
+    expect(step).toBeLessThan(9);
+  }
   const reading = (words: string) =>
     queries.filter((query) => query.includes(words)).length;
   expect(reading("'pr-open'")).toBe(1);
-  expect(reading("o.source='forge-landed'")).toBe(1);
   expect(reading("o.source='ci'")).toBe(0);
+  queries.length = 0;
+  expect(cycles.advance(tx, partition, DAY_ONE + 2 * DAY + HOUR)).toBe(false);
+  expect(queries).toHaveLength(1);
 });
