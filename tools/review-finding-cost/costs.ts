@@ -281,7 +281,7 @@ function buildUnnecessaryChangesBucket(
       boundary.push(item);
       continue;
     }
-    if (item.event.kind === "revert-or-undo" || item.event.unnecessaryChange) {
+    if (item.event.unnecessaryChange) {
       exclusive.push(item);
       for (const key of item.linkedFindingKeys) touchedFindingKeys.add(key);
       continue;

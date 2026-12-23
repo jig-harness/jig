@@ -59,10 +59,10 @@ test("the browser can ask for repository choices even without active rows", asyn
   });
 });
 
-test("a full grant identity list still produces a valid hello", async () => {
+test("the compact hello names every account of a full grant", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
-  const workIdentities = Array.from({ length: 32 }, (_, i) => ({
+  const workIdentities = Array.from({ length: 31 }, (_, i) => ({
     source: "linear.com",
     id: `person-${i}`,
   }));
@@ -71,9 +71,16 @@ test("a full grant identity list still produces a valid hello", async () => {
     workIdentities,
     forgeLogin: "alice",
   });
-  const identity = await hello(hub, { ...asAlice, "x-jig-work-identity": "1" });
+  const identity = await hello(hub, {
+    ...asAlice,
+    "x-jig-work-identity": "1",
+    "x-jig-active-work": "1",
+  });
   expect(identity.status).toBe(200);
-  expect(identity.payload).toMatchObject({ workIdentities });
+  expect(identity.payload).toMatchObject({
+    workIdentities: [...workIdentities, { source: FORGE, id: "alice" }],
+    repositories: terms.repositories,
+  });
 });
 
 test("the active dashboard skips backlog and follows work entering and leaving the roster", async () => {

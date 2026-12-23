@@ -634,3 +634,45 @@ test("Mine drops a GitHub issue once a complete read gives it to several other p
     expect(await listedIn(group, "everyone")).toContain(at(number));
   }
 });
+
+test("the hello names every Work account a valid grant gives, and no grant gives more than it can name", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const stated = (count: number) =>
+    Array.from({ length: count }, (_, n) => ({ source: FORGE, id: `me-${n}` }));
+  const hello = async () =>
+    await ask(
+      hub,
+      "feed",
+      "/feed/hello",
+      { ...asAlice, "x-jig-work-identity": "1" },
+      frame("viewer.hello", { clientKind: "browser", protocolVersions: [1] }),
+    );
+  const named = async () => {
+    const answer = await hello();
+    expect(answer).toMatchObject({ status: 200 });
+    return (answer.payload as { workIdentities?: unknown[] }).workIdentities;
+  };
+  // Stated accounts and the grant's forge login together may not pass 32.
+  await expect(
+    hub.admin.allowViewer({
+      ...terms,
+      forgeLogin: "alice-login",
+      workIdentities: stated(32),
+    }),
+  ).rejects.toThrow();
+  await hub.admin.allowViewer({
+    ...terms,
+    forgeLogin: "alice-login",
+    workIdentities: stated(31),
+  });
+  expect(await named()).toHaveLength(32);
+  // An older grant states none, and names a login for each of 33 owners.
+  const owners = Array.from({ length: 33 }, (_, n) => `owner-${n}`);
+  await hub.admin.allowViewer({
+    ...terms,
+    repositories: [...terms.repositories, ...owners.map((o) => `${o}/repo`)],
+    forgeLogins: Object.fromEntries(owners.map((o) => [o, `${o}-login`])),
+  });
+  expect(await named()).toHaveLength(32);
+});
