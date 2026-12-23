@@ -551,7 +551,19 @@ mock.module("node:fs", () => ({
 }, 30_000);
 
 test("detached recovery runs even with no abandoned roots, and leaves a live sweeper's staging alone", async () => {
-  const f = sandbox();
+  const f = sandbox(`
+import { mock } from "bun:test";
+import * as fs from "node:fs";
+const { readdirSync } = fs;
+mock.module("node:fs", () => ({
+  ...fs,
+  readdirSync(path, options) {
+    if (typeof path === "string" && path.endsWith("test-fixtures-v1.detached"))
+      throw new Error("detached records must be read incrementally");
+    return readdirSync(path, options);
+  }
+}));
+`);
   const detachedDir = `${f.store}.detached`;
   mkdirSync(detachedDir, { recursive: true });
   const id = "11111111-2222-3333-4444-555555555555";
@@ -682,3 +694,24 @@ test("next run", () => expect(1).toBe(1));
     false,
   );
 }, 45_000);
+
+test("a detached cleanup stat failure keeps its record and allows startup", async () => {
+  const f = sandbox(`
+import { mock } from "bun:test";
+import * as fs from "node:fs";
+import { basename } from "node:path";
+const { lstatSync } = fs;
+mock.module("node:fs", () => ({
+  ...fs,
+  lstatSync(path, options) {
+    if (typeof path === "string" && basename(path).startsWith("jig-test-tmp-detached."))
+      throw Object.assign(new Error("detached scratch stat failed"), { code: "EIO" });
+    return lstatSync(path, options);
+  }
+}));
+`);
+  const root = await abandoned(f);
+  expect(reapInSandbox(f)).toEqual([root]);
+  expect(existsSync(root)).toBe(false);
+  expect(readdirSync(`${f.store}.detached`)).toHaveLength(1);
+}, 30_000);

@@ -29,6 +29,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  opendirSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -362,13 +363,23 @@ function parseDetachedRecord(
   }
 }
 
-function detachedRecordEntries(registryRoot: string): Dirent[] {
+function* detachedRecordFiles(
+  registryRoot: string,
+  deadline: number,
+): Generator<string> {
   const dir = detachedRoot(registryRoot);
-  const stat = lstatSync(dir, { throwIfNoEntry: false });
-  if (!stat?.isDirectory()) return [];
-  return readdirSync(dir, { withFileTypes: true }).filter(
-    (entry) => entry.isFile() && entry.name.endsWith(".json"),
-  );
+  if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return;
+  const entries = opendirSync(dir);
+  try {
+    while (currentMs() < deadline) {
+      const entry = entries.readSync();
+      if (entry === null) return;
+      if (entry.isFile() && entry.name.endsWith(".json"))
+        yield join(dir, entry.name);
+    }
+  } finally {
+    entries.closeSync();
+  }
 }
 
 function hasDetachedRecords(
@@ -376,15 +387,13 @@ function hasDetachedRecords(
   systemTmpdir: string,
 ): boolean {
   try {
-    const dir = detachedRoot(registryRoot);
-    return detachedRecordEntries(registryRoot).some(
-      (entry) =>
-        parseDetachedRecord(join(dir, entry.name), systemTmpdir) !== null,
-    );
+    const deadline = currentMs() + STARTUP_SWEEP_MS;
+    for (const file of detachedRecordFiles(registryRoot, deadline))
+      if (parseDetachedRecord(file, systemTmpdir)) return true;
   } catch (error) {
     swallow(error, "cannot inspect detached scratch records");
-    return false;
   }
+  return false;
 }
 
 function writeDetachedRecord(
@@ -469,17 +478,13 @@ async function recoverDetachedRecords(
   deadline: number,
   snapshot: typeof processTable,
 ): Promise<void> {
-  const entries = detachedRecordEntries(registryRoot);
-  if (entries.length === 0) return;
-  const dir = detachedRoot(registryRoot);
-  const remaining = deadline - currentMs();
-  if (remaining <= 0) return;
-  const rows = await snapshot(remaining / 1000);
-  for (const entry of entries) {
-    if (currentMs() >= deadline) break;
-    const recordFile = join(dir, entry.name);
+  for (const recordFile of detachedRecordFiles(registryRoot, deadline)) {
     const record = parseDetachedRecord(recordFile, systemTmpdir);
     if (!record) continue;
+    const remaining = deadline - currentMs();
+    if (remaining <= 0) return;
+    const rows = await snapshot(remaining / 1000);
+    if (currentMs() >= deadline) return;
     const alive = judge(record.owner, rows);
     if (!alive.ok || alive.value.state !== "dead") continue;
     writeDetachedRecord(recordFile, record.path, owner);
@@ -741,7 +746,15 @@ export async function reapAbandonedTestTmpdirs(
     return [];
   } finally {
     for (const path of retired) removeScratchTree(path);
-    for (const { path, recordFile } of detached)
-      removeDetachedStaging(path, recordFile);
+    for (const { path, recordFile } of detached) {
+      try {
+        removeDetachedStaging(path, recordFile);
+      } catch (error) {
+        log.warn("Cannot remove detached scratch staging", {
+          path,
+          cause: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
   }
 }
