@@ -8,6 +8,7 @@ import {
   chownSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -15,17 +16,18 @@ import {
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../../lib/record.ts";
-import { swallow } from "../../plugin/shared/errors.ts";
+import { digestOf } from "../../packages/harness/src/digest.ts";
+import { CODEX_NAME } from "../../plugin/shared/agent-harness/codex.ts";
 import {
   defaultHarness,
   harnessNamed,
 } from "../../plugin/shared/agent-harness/index.ts";
-import { CODEX_NAME } from "../../plugin/shared/agent-harness/codex.ts";
-import { digestOf } from "../../packages/harness/src/digest.ts";
+import { swallow } from "../../plugin/shared/errors.ts";
+import { buildName } from "../packages/harness/release.ts";
 import { type Accounts, ensureAccounts } from "./accounts.ts";
+import { type DirectJobInput, resolveSetupJob } from "./agents-job.ts";
 import {
   mustRun,
-  removeStagingFiles,
   type Ran,
   type RunOptions,
   type Runner,
@@ -35,65 +37,23 @@ import {
 import {
   type AgentsJob,
   checkGithubToken,
-  defaultStageDirectory,
   distinctGithubTokens,
-  ensureStageDirectory,
   readGithubTokenFile,
-  type SecretSource,
-  writeStageFile,
 } from "./credentials.ts";
 import {
+  clonePathOf,
   type HubInstallLayout,
   type HubInstallPaths,
-  clonePathOf,
   layoutWith,
   pathsOf,
   STAGING_PREFIX,
 } from "./layout.ts";
 import { configureHubSource, type HubSourceRunner } from "./source.ts";
 import { HubInstallError } from "./staging.ts";
-import { buildName } from "../packages/harness/release.ts";
 
-const JOB_KEYS = [
-  "schema",
-  "installed",
-  "repository",
-  "tokens",
-  "agent",
-  "agentSignIn",
-  "stageDir",
-  "installerUid",
-  "installerGid",
-] as const;
-const REPOSITORY_KEYS = ["owner", "ownerId", "name", "repositoryId"] as const;
-const SECRET_KEYS = ["path", "staged"] as const;
-const ID = /^[A-Za-z0-9._-]{1,128}$/;
-const NAME = /^[A-Za-z0-9._-]{1,100}$/;
-const OWNER = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 
-export interface AgentsSetupOptions {
-  readonly jobPath?: string;
-  readonly job?: AgentsJob;
-  readonly installed?: string;
-  readonly repository?:
-    | string
-    | {
-        readonly owner: string;
-        readonly ownerId: string;
-        readonly name: string;
-        readonly repositoryId: string;
-      };
-  readonly tokens?: {
-    readonly hubRead?: SecretSource | string;
-    readonly dispatcherRead?: SecretSource | string;
-    readonly publish?: SecretSource | string;
-  };
-  readonly agent?: string;
-  readonly agentSignIn?: SecretSource | string;
-  readonly stageDir?: string;
-  readonly installerUid?: number;
-  readonly installerGid?: number;
+export interface AgentsSetupOptions extends DirectJobInput {
   readonly layout?: Partial<HubInstallLayout>;
   readonly accounts?: Accounts;
   readonly runner?: Runner;
@@ -117,188 +77,6 @@ export interface AgentsSetupResult {
   readonly agent: string;
   readonly sourceChanged: boolean;
   readonly sourceBound: boolean;
-}
-
-function exactKeys(
-  value: Record<string, unknown>,
-  keys: readonly string[],
-  what: string,
-): void {
-  const unknown = Object.keys(value).find((key) => !keys.includes(key));
-  if (unknown !== undefined)
-    throw new HubInstallError(`${what} has an unknown field, ${unknown}`);
-}
-
-function textField(value: unknown, what: string, form: RegExp): string {
-  if (typeof value !== "string" || !form.test(value))
-    throw new HubInstallError(`${what} is not valid`);
-  return value;
-}
-
-function sourceField(value: unknown, what: string): SecretSource {
-  if (!isRecord(value))
-    throw new HubInstallError(`${what} is not a secret source`);
-  exactKeys(value, SECRET_KEYS, what);
-  if (typeof value.path !== "string" || !isAbsolute(value.path))
-    throw new HubInstallError(`${what} needs an absolute path`);
-  if (typeof value.staged !== "boolean")
-    throw new HubInstallError(`${what} says not whether it is staged`);
-  return { path: value.path, staged: value.staged };
-}
-
-function privateSourceProblem(
-  source: SecretSource,
-  job: AgentsJob,
-  what: string,
-): string | undefined {
-  if (!source.staged) return undefined;
-  const secretsDir = join(job.stageDir, "secrets");
-  if (dirname(source.path) !== secretsDir)
-    return `${what} is not a staged secret of this install`;
-  const stat = lstatSync(source.path, { throwIfNoEntry: false });
-  if (stat === undefined) return `${what} is missing`;
-  if (
-    !stat.isFile() ||
-    stat.isSymbolicLink() ||
-    stat.nlink !== 1 ||
-    stat.uid !== job.installerUid ||
-    (stat.mode & 0o777) !== 0o600
-  )
-    return `${what} is not a private staged file of the installing person`;
-  return undefined;
-}
-
-function parseJob(value: unknown): AgentsJob {
-  if (!isRecord(value))
-    throw new HubInstallError("The agents' setup job is not an object");
-  exactKeys(value, JOB_KEYS, "The agents' setup job");
-  if (value.schema !== "jig-hub-install-agents/v1")
-    throw new HubInstallError("The agents' setup job has another schema");
-  const installed = textField(value.installed, "The installed copy", /^\//);
-  if (!isRecord(value.repository))
-    throw new HubInstallError("The agents' setup job has no repository");
-  exactKeys(value.repository, REPOSITORY_KEYS, "The repository");
-  const repository = value.repository;
-  const owner = textField(repository.owner, "The repository owner", OWNER);
-  const ownerId = textField(repository.ownerId, "The owner ID", ID);
-  const name = textField(repository.name, "The repository name", NAME);
-  const repositoryId = textField(
-    repository.repositoryId,
-    "The repository ID",
-    ID,
-  );
-  if (!isRecord(value.tokens))
-    throw new HubInstallError("The agents' setup job has no tokens");
-  exactKeys(
-    value.tokens,
-    ["hubRead", "dispatcherRead", "publish"],
-    "The tokens",
-  );
-  const tokens = {
-    hubRead: sourceField(value.tokens.hubRead, "The hub read token"),
-    dispatcherRead: sourceField(
-      value.tokens.dispatcherRead,
-      "The dispatcher read token",
-    ),
-    publish: sourceField(value.tokens.publish, "The publishing token"),
-  };
-  const allowed = [defaultHarness().name, CODEX_NAME];
-  const agent = textField(value.agent, "The agent", /^[A-Za-z0-9._-]{1,100}$/);
-  if (!allowed.includes(agent))
-    throw new HubInstallError(`The agent ${agent} is not supported`);
-  const agentSignIn =
-    value.agentSignIn === undefined
-      ? undefined
-      : sourceField(value.agentSignIn, "The agent sign-in");
-  if (agent === defaultHarness().name && agentSignIn === undefined)
-    throw new HubInstallError("The agent sign-in is missing from the job");
-  if (agent !== defaultHarness().name && agentSignIn !== undefined)
-    throw new HubInstallError("Only the default agent uses a sign-in file");
-  const stageDir = textField(value.stageDir, "The staging directory", /^\//);
-  const installerUid = value.installerUid;
-  const installerGid = value.installerGid;
-  if (
-    typeof installerUid !== "number" ||
-    !Number.isSafeInteger(installerUid) ||
-    installerUid < 0 ||
-    typeof installerGid !== "number" ||
-    !Number.isSafeInteger(installerGid) ||
-    installerGid < 0
-  )
-    throw new HubInstallError("The agents' setup job has no installing user");
-  const job: AgentsJob = {
-    schema: "jig-hub-install-agents/v1",
-    installed,
-    repository: { owner, ownerId, name, repositoryId },
-    tokens,
-    agent,
-    ...(agentSignIn === undefined ? {} : { agentSignIn }),
-    stageDir,
-    installerUid,
-    installerGid,
-  };
-  for (const [what, source] of [
-    ["The hub read token", job.tokens.hubRead],
-    ["The dispatcher read token", job.tokens.dispatcherRead],
-    ["The publishing token", job.tokens.publish],
-    ...(job.agentSignIn === undefined
-      ? []
-      : ([["The agent sign-in", job.agentSignIn]] as const)),
-  ] as const) {
-    const problem = privateSourceProblem(source, job, what);
-    if (problem !== undefined) throw new HubInstallError(problem);
-  }
-  return job;
-}
-
-function readAgentsJob(jobPath: string): AgentsJob {
-  if (!isAbsolute(jobPath))
-    throw new HubInstallError("The agents' setup job path must be absolute");
-  const stat = lstatSync(jobPath, { throwIfNoEntry: false });
-  if (stat === undefined)
-    throw new HubInstallError(`The agents' setup job is missing: ${jobPath}`);
-  if (
-    !stat.isFile() ||
-    stat.isSymbolicLink() ||
-    stat.nlink !== 1 ||
-    (stat.mode & 0o777) !== 0o600
-  )
-    throw new HubInstallError(
-      `${jobPath} must be the installing person's private job file (mode 0600)`,
-    );
-  if (stat.size > 65_536)
-    throw new HubInstallError("The agents' setup job is too large");
-  let value: unknown;
-  try {
-    value = JSON.parse(readFileSync(jobPath, "utf8"));
-  } catch {
-    throw new HubInstallError("The agents' setup job is not valid JSON");
-  }
-  const job = parseJob(value);
-  if (stat.uid !== job.installerUid)
-    throw new HubInstallError(
-      "The agents' setup job is not owned by the installing person",
-    );
-  const anyStaged = [
-    job.tokens.hubRead,
-    job.tokens.dispatcherRead,
-    job.tokens.publish,
-    ...(job.agentSignIn === undefined ? [] : [job.agentSignIn]),
-  ].some((source) => source.staged);
-  if (anyStaged) {
-    const stageStat = lstatSync(job.stageDir, { throwIfNoEntry: false });
-    if (
-      stageStat === undefined ||
-      !stageStat.isDirectory() ||
-      stageStat.isSymbolicLink() ||
-      stageStat.uid !== job.installerUid ||
-      (stageStat.mode & 0o777) !== 0o700
-    )
-      throw new HubInstallError(
-        "The staging directory is not private to the installing person",
-      );
-  }
-  return job;
 }
 
 function ensureOwnedDirectory(
@@ -337,45 +115,14 @@ function ensureOwnedDirectory(
   }
 }
 
-function ensureSecret(
-  path: string,
-  expected: string,
-  token: string,
-  owner: Accounts["hub"] | Accounts["agents"],
-  what: string,
-): void {
-  const existing = lstatSync(path, { throwIfNoEntry: false });
-  if (existing !== undefined) {
-    if (
-      !existing.isFile() ||
-      existing.isSymbolicLink() ||
-      existing.nlink !== 1 ||
-      existing.uid !== owner.uid ||
-      (existing.mode & 0o777) !== 0o600
-    )
-      throw new HubInstallError(
-        `The existing ${what} must be a private file of ${owner.name} (mode 0600)`,
-      );
-    if (readGithubTokenFile(path, `The existing ${what}`) !== token)
-      throw new HubInstallError(
-        `The existing ${what} differs from the supplied credential; refusing to replace it`,
-      );
-    return;
-  }
-  writeWhole(path, expected, {
-    mode: 0o600,
-    uid: owner.uid,
-    gid: owner.gid,
-  });
-}
-
 function ensureWholeText(
   path: string,
   text: string,
-  owner: Accounts["agents"],
+  owner: Accounts["hub"] | Accounts["agents"],
   what: string,
   mode = 0o600,
   compare: (existing: string) => boolean = (existing) => existing === text,
+  mismatchMessage = `The existing ${what} differs from this installation; refusing to replace it`,
 ): void {
   const existing = lstatSync(path, { throwIfNoEntry: false });
   if (existing !== undefined) {
@@ -390,12 +137,28 @@ function ensureWholeText(
         `The existing ${what} must be a private file of ${owner.name} (mode 0${mode.toString(8)})`,
       );
     if (!compare(readFileSync(path, "utf8")))
-      throw new HubInstallError(
-        `The existing ${what} differs from this installation; refusing to replace it`,
-      );
+      throw new HubInstallError(mismatchMessage);
     return;
   }
   writeWhole(path, text, { mode, uid: owner.uid, gid: owner.gid });
+}
+
+function ensureSecret(
+  path: string,
+  expected: string,
+  token: string,
+  owner: Accounts["hub"] | Accounts["agents"],
+  what: string,
+): void {
+  ensureWholeText(
+    path,
+    expected,
+    owner,
+    what,
+    0o600,
+    () => readGithubTokenFile(path, `The existing ${what}`) === token,
+    `The existing ${what} differs from the supplied credential; refusing to replace it`,
+  );
 }
 
 export function agentEnvDocument(token: string): string {
@@ -617,6 +380,42 @@ function cloneUrl(repository: AgentsJob["repository"]): string {
   return `https://github.com/${repository.owner}/${repository.name}.git`;
 }
 
+function removeOwnedTempClone(entry: string, ownerUid: number): void {
+  const stat = lstatSync(entry, { throwIfNoEntry: false });
+  if (stat === undefined) return;
+  if (stat.isSymbolicLink() || stat.uid !== ownerUid)
+    throw new HubInstallError(
+      `${entry} is not a temporary clone directory of the agents' account`,
+    );
+  if (stat.isDirectory()) {
+    rmSync(entry, { recursive: true, force: true });
+    return;
+  }
+  if (stat.isFile()) {
+    rmSync(entry, { force: true });
+    return;
+  }
+  throw new HubInstallError(
+    `${entry} is not a temporary clone directory of the agents' account`,
+  );
+}
+
+function removeStagedCloneDirs(dir: string, ownerUid: number): void {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (
+      name.startsWith(STAGING_PREFIX) &&
+      /^[a-f0-9]{12}$/.test(name.slice(STAGING_PREFIX.length))
+    )
+      removeOwnedTempClone(join(dir, name), ownerUid);
+  }
+}
+
 function ensureClone(
   job: AgentsJob,
   paths: HubInstallPaths,
@@ -655,7 +454,7 @@ function ensureClone(
     return clone;
   }
   ensureOwnedDirectory(paths.clonesDir, agents, 0o700);
-  removeStagingFiles(paths.clonesDir);
+  removeStagedCloneDirs(paths.clonesDir, agents.uid);
   const temp = join(
     paths.clonesDir,
     `${STAGING_PREFIX}${randomBytes(6).toString("hex")}`,
@@ -665,7 +464,7 @@ function ensureClone(
     { ...asAgent(layout, agents), timeoutMs: 300_000 },
   );
   if (ran.exitCode !== 0) {
-    rmSync(temp, { recursive: true, force: true });
+    removeOwnedTempClone(temp, agents.uid);
     throw new HubInstallError(
       `Cloning ${job.repository.owner}/${job.repository.name} failed${
         ran.stderr.trim() ? `: ${ran.stderr.trim()}` : ""
@@ -675,11 +474,101 @@ function ensureClone(
   chownSync(temp, agents.uid, agents.gid);
   chmodSync(temp, 0o700);
   if (lstatSync(clone, { throwIfNoEntry: false }) !== undefined) {
-    rmSync(temp, { recursive: true, force: true });
+    removeOwnedTempClone(temp, agents.uid);
     throw new HubInstallError(`${clone} appeared while cloning`);
   }
   renameSync(temp, clone);
   return clone;
+}
+
+function checkPrivateCodexAuth(
+  authPath: string,
+  agents: Accounts["agents"],
+): "missing" | "private" {
+  const existing = lstatSync(authPath, { throwIfNoEntry: false });
+  if (existing === undefined) return "missing";
+  if (
+    !existing.isFile() ||
+    existing.isSymbolicLink() ||
+    existing.nlink !== 1 ||
+    existing.uid !== agents.uid ||
+    (existing.mode & 0o777) !== 0o600
+  )
+    throw new HubInstallError(
+      "The Codex sign-in is not a private file of the agents' account (mode 0600)",
+    );
+  return "private";
+}
+
+function hasUsableCodexAuth(authPath: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(authPath, "utf8"));
+    if (!isRecord(parsed) || !isRecord(parsed.tokens)) return false;
+    const token = parsed.tokens.access_token;
+    const account = parsed.tokens.account_id;
+    if (
+      typeof token !== "string" ||
+      token === "" ||
+      typeof account !== "string" ||
+      account === ""
+    )
+      return false;
+    const payload = token.split(".")[1] ?? "";
+    const claims: unknown = JSON.parse(
+      Buffer.from(payload, "base64url").toString("utf8"),
+    );
+    if (!isRecord(claims) || typeof claims.exp !== "number") return false;
+    if (!Number.isFinite(claims.exp)) return false;
+    return claims.exp * 1_000 > Temporal.Now.instant().epochMilliseconds;
+  } catch (error) {
+    swallow(error, "an incomplete or unreadable Codex auth.json");
+    return false;
+  }
+}
+
+function codexLoginStatusOk(
+  runner: Runner,
+  codexProgram: string,
+  layout: HubInstallLayout,
+  paths: HubInstallPaths,
+  agents: Accounts["agents"],
+): boolean {
+  const ran = runner([codexProgram, "login", "status"], {
+    ...asAgent(layout, agents, { CODEX_HOME: paths.codexHome }),
+    timeoutMs: 30_000,
+  });
+  return ran.exitCode === 0;
+}
+
+function runCodexDeviceLogin(
+  options: AgentsSetupOptions,
+  command: readonly string[],
+  runOptions: RunOptions,
+  agents: Accounts["agents"],
+): void {
+  const execute = options.interactive ?? options.runner;
+  if (execute !== undefined) {
+    const ran = execute(command, runOptions);
+    if (ran.exitCode !== 0)
+      throw new HubInstallError(
+        `The Codex device login did not complete${ran.exitCode === null ? "" : ` (exit ${ran.exitCode})`}`,
+      );
+    return;
+  }
+  const child = Bun.spawnSync([...command], {
+    ...(runOptions.cwd === undefined ? {} : { cwd: runOptions.cwd }),
+    ...(runOptions.env === undefined ? {} : { env: runOptions.env }),
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
+    ...(runOptions.timeoutMs === undefined
+      ? {}
+      : { timeout: runOptions.timeoutMs }),
+    uid: agents.uid,
+    gid: agents.gid,
+  });
+  if (child.exitCode !== 0)
+    throw new HubInstallError("The Codex device login did not complete");
 }
 
 function ensureCodexLogin(
@@ -687,158 +576,49 @@ function ensureCodexLogin(
   layout: HubInstallLayout,
   paths: HubInstallPaths,
   agents: Accounts["agents"],
+  runner: Runner,
   codexProgram: string,
 ): void {
   ensureOwnedDirectory(paths.codexHome, agents, 0o700);
   const auth = join(paths.codexHome, "auth.json");
-  const existing = lstatSync(auth, { throwIfNoEntry: false });
-  if (existing !== undefined) {
-    if (
-      !existing.isFile() ||
-      existing.isSymbolicLink() ||
-      existing.nlink !== 1 ||
-      existing.uid !== agents.uid ||
-      (existing.mode & 0o777) !== 0o600
-    )
-      throw new HubInstallError(
-        "The Codex sign-in is not a private file of the agents' account (mode 0600)",
-      );
+  if (
+    checkPrivateCodexAuth(auth, agents) === "private" &&
+    hasUsableCodexAuth(auth) &&
+    codexLoginStatusOk(runner, codexProgram, layout, paths, agents)
+  )
     return;
-  }
-  const command = [codexProgram, "login", "--device-auth"];
   const runOptions: RunOptions = {
     ...asAgent(layout, agents, { CODEX_HOME: paths.codexHome }),
     timeoutMs: 600_000,
   };
-  if (options.interactive !== undefined) {
-    const ran = options.interactive(command, runOptions);
-    if (ran.exitCode !== 0)
-      throw new HubInstallError(
-        `The Codex device login did not complete${ran.exitCode === null ? "" : ` (exit ${ran.exitCode})`}`,
-      );
-  } else if (options.runner !== undefined) {
-    const ran = options.runner(command, runOptions);
-    if (ran.exitCode !== 0)
-      throw new HubInstallError(
-        `The Codex device login did not complete${ran.exitCode === null ? "" : ` (exit ${ran.exitCode})`}`,
-      );
-  } else {
-    const child = Bun.spawnSync(command, {
-      ...(runOptions.cwd === undefined ? {} : { cwd: runOptions.cwd }),
-      ...(runOptions.env === undefined ? {} : { env: runOptions.env }),
-      stdin: "inherit",
-      stdout: "inherit",
-      stderr: "inherit",
-      ...(runOptions.timeoutMs === undefined
-        ? {}
-        : { timeout: runOptions.timeoutMs }),
-      uid: agents.uid,
-      gid: agents.gid,
-    });
-    if (child.exitCode !== 0)
-      throw new HubInstallError("The Codex device login did not complete");
-  }
+  runCodexDeviceLogin(
+    options,
+    [codexProgram, "login", "--device-auth"],
+    runOptions,
+    agents,
+  );
   const signedIn = lstatSync(auth, { throwIfNoEntry: false });
   if (
     signedIn === undefined ||
     !signedIn.isFile() ||
     signedIn.isSymbolicLink() ||
+    signedIn.nlink !== 1 ||
     signedIn.uid !== agents.uid
   )
     throw new HubInstallError(
       "The Codex device login did not save its sign-in",
     );
   chmodSync(auth, 0o600);
-}
-
-function directSecret(
-  value: SecretSource | string | undefined,
-  stageDir: string,
-  what: string,
-): SecretSource | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string") return value;
-  if (isAbsolute(value)) {
-    const stat = lstatSync(value, { throwIfNoEntry: false });
-    if (stat?.isFile() === true) return { path: value, staged: false };
-  }
-  ensureStageDirectory(stageDir);
-  const secrets = join(stageDir, "secrets");
-  const existing = lstatSync(secrets, { throwIfNoEntry: false });
-  if (existing === undefined) mkdirSync(secrets, { mode: 0o700 });
-  const path = writeStageFile(secrets, `${checkGithubToken(value, what)}\n`, {
-    mode: 0o600,
-  });
-  return { path, staged: true };
-}
-
-function directJob(options: AgentsSetupOptions): AgentsJob | undefined {
   if (
-    options.installed === undefined ||
-    options.repository === undefined ||
-    options.tokens === undefined
+    !hasUsableCodexAuth(auth) ||
+    !codexLoginStatusOk(runner, codexProgram, layout, paths, agents)
   )
-    return undefined;
-  if (typeof options.repository === "string")
     throw new HubInstallError(
-      "The repository's stable IDs are needed; pass the validated repository",
+      "The Codex device login did not save a usable sign-in",
     );
-  const stageDir = options.stageDir ?? defaultStageDirectory();
-  const hubRead = directSecret(
-    options.tokens.hubRead,
-    stageDir,
-    "The hub read token",
-  );
-  const dispatcherRead = directSecret(
-    options.tokens.dispatcherRead,
-    stageDir,
-    "The dispatcher read token",
-  );
-  const publish = directSecret(
-    options.tokens.publish,
-    stageDir,
-    "The publishing token",
-  );
-  if (
-    hubRead === undefined ||
-    dispatcherRead === undefined ||
-    publish === undefined
-  )
-    throw new HubInstallError("The three GitHub tokens are needed");
-  const agent = options.agent ?? defaultHarness().name;
-  const agentSignIn =
-    agent === defaultHarness().name
-      ? directSecret(options.agentSignIn, stageDir, "The agent sign-in")
-      : undefined;
-  return {
-    schema: "jig-hub-install-agents/v1",
-    installed: options.installed,
-    repository: options.repository,
-    tokens: { hubRead, dispatcherRead, publish },
-    agent,
-    ...(agentSignIn === undefined ? {} : { agentSignIn }),
-    stageDir,
-    installerUid: options.installerUid ?? process.getuid?.() ?? 0,
-    installerGid: options.installerGid ?? process.getgid?.() ?? 0,
-  };
 }
 
-export async function setupAgents(
-  options: AgentsSetupOptions,
-): Promise<AgentsSetupResult> {
-  const built = directJob(options);
-  const job =
-    options.jobPath !== undefined
-      ? readAgentsJob(options.jobPath)
-      : parseJob(options.job ?? built);
-  const layout = layoutWith(options.layout);
-  const paths = pathsOf(layout);
-  const runner = options.runner ?? runCommand;
-  const accounts = options.accounts ?? ensureAccounts(runner, layout);
-  const hub = accounts.hub;
-  const agents = accounts.agents;
-  if (!COMMIT.test(basename(job.installed)))
-    throw new HubInstallError("Expected an installed copy named by its commit");
+function readJobSecrets(job: AgentsJob) {
   const hubRead = readGithubTokenFile(
     job.tokens.hubRead.path,
     "The hub read token",
@@ -851,22 +631,24 @@ export async function setupAgents(
     job.tokens.publish.path,
     "The publishing token",
   );
-  distinctGithubTokens({
-    hubRead,
-    dispatcherRead,
-    publish,
-  });
+  distinctGithubTokens({ hubRead, dispatcherRead, publish });
   const agentSignIn =
     job.agentSignIn === undefined
       ? undefined
-      : (() => {
-          const token = checkGithubToken(
-            readGithubTokenFile(job.agentSignIn.path, "The agent sign-in"),
-            "The agent sign-in",
-          );
-          return token;
-        })();
+      : checkGithubToken(
+          readGithubTokenFile(job.agentSignIn.path, "The agent sign-in"),
+          "The agent sign-in",
+        );
+  return { hubRead, dispatcherRead, publish, agentSignIn };
+}
 
+function installPrivateSecrets(
+  layout: HubInstallLayout,
+  paths: HubInstallPaths,
+  hub: Accounts["hub"],
+  agents: Accounts["agents"],
+  secrets: ReturnType<typeof readJobSecrets>,
+): void {
   ensureOwnedDirectory(layout.hubHome, hub, 0o700);
   ensureOwnedDirectory(layout.agentsHome, agents, 0o700);
   ensureOwnedDirectory(paths.harnessHome, agents, 0o700);
@@ -874,25 +656,87 @@ export async function setupAgents(
   ensureOwnedDirectory(paths.clonesDir, agents, 0o700);
   ensureSecret(
     paths.hubReadToken,
-    `${hubRead}\n`,
-    hubRead,
+    `${secrets.hubRead}\n`,
+    secrets.hubRead,
     hub,
     "hub read token",
   );
   ensureSecret(
     paths.dispatcherReadToken,
-    `${dispatcherRead}\n`,
-    dispatcherRead,
+    `${secrets.dispatcherRead}\n`,
+    secrets.dispatcherRead,
     agents,
     "dispatcher read token",
   );
   ensureSecret(
     paths.publishToken,
-    `${publish}\n`,
-    publish,
+    `${secrets.publish}\n`,
+    secrets.publish,
     agents,
     "publishing token",
   );
+}
+
+function jsonMatches(existing: string, expected: Record<string, unknown>) {
+  try {
+    return isDeepStrictEqual(JSON.parse(existing), expected);
+  } catch (error) {
+    swallow(error, "an existing JSON config file that is not valid JSON");
+    return false;
+  }
+}
+
+function writeAgentConfigFiles(
+  job: AgentsJob,
+  layout: HubInstallLayout,
+  paths: HubInstallPaths,
+  agents: Accounts["agents"],
+  clone: string,
+  tools: { readonly git: string; readonly gh: string; readonly agent: string },
+): void {
+  const publisher = publisherConfigDocument(job.repository, paths.publishToken);
+  ensureWholeText(
+    paths.publisherConfig,
+    `${JSON.stringify(publisher, null, 2)}\n`,
+    agents,
+    "publisher.json",
+    0o600,
+    (existing) => jsonMatches(existing, publisher),
+  );
+  const host = hostConfigDocument({
+    installed: job.installed,
+    layout,
+    paths,
+    repository: job.repository,
+    clone,
+    agent: job.agent,
+    git: tools.git,
+    gh: tools.gh,
+    agentProgram: tools.agent,
+  });
+  ensureWholeText(
+    paths.hostConfig,
+    `${JSON.stringify(host, null, 2)}\n`,
+    agents,
+    "host.json",
+    0o600,
+    (existing) => jsonMatches(existing, host),
+  );
+}
+
+export async function setupAgents(
+  options: AgentsSetupOptions,
+): Promise<AgentsSetupResult> {
+  const job = resolveSetupJob(options);
+  const layout = layoutWith(options.layout);
+  const paths = pathsOf(layout);
+  const runner = options.runner ?? runCommand;
+  const accounts = options.accounts ?? ensureAccounts(runner, layout);
+  const { hub, agents } = accounts;
+  if (!COMMIT.test(basename(job.installed)))
+    throw new HubInstallError("Expected an installed copy named by its commit");
+  const secrets = readJobSecrets(job);
+  installPrivateSecrets(layout, paths, hub, agents, secrets);
 
   const choices = agentChoices();
   const harness = choices.find((entry) => entry.name === job.agent);
@@ -906,18 +750,19 @@ export async function setupAgents(
   const gh = resolveProgram("gh", options.ghPath);
   const bun = options.bun ?? process.execPath;
 
-  if (job.agentSignIn !== undefined && agentSignIn !== undefined) {
+  if (job.agentSignIn !== undefined && secrets.agentSignIn !== undefined) {
+    const envText = agentEnvDocument(secrets.agentSignIn);
     ensureWholeText(
       paths.agentEnv,
-      agentEnvDocument(agentSignIn),
+      envText,
       agents,
       "agent.env",
       0o600,
-      (existing) => existing.trim() === agentEnvDocument(agentSignIn).trim(),
+      (existing) => existing.trim() === envText.trim(),
     );
   }
   if (job.agent === choices[1].name)
-    ensureCodexLogin(options, layout, paths, agents, agentProgram);
+    ensureCodexLogin(options, layout, paths, agents, runner, agentProgram);
 
   const source = await configureHubSource(
     {
@@ -934,50 +779,13 @@ export async function setupAgents(
   );
 
   installHarness(options, job, layout, agents, runner, agentProgram, git, gh);
-  signInGh(layout, agents, runner, gh, dispatcherRead);
+  signInGh(layout, agents, runner, gh, secrets.dispatcherRead);
   const clone = ensureClone(job, paths, layout, agents, runner, git);
-  const publisher = publisherConfigDocument(job.repository, paths.publishToken);
-  ensureWholeText(
-    paths.publisherConfig,
-    `${JSON.stringify(publisher, null, 2)}\n`,
-    agents,
-    "publisher.json",
-    0o600,
-    (existing) => {
-      try {
-        return isDeepStrictEqual(JSON.parse(existing), publisher);
-      } catch (error) {
-        swallow(error, "an existing publisher.json that is not JSON");
-        return false;
-      }
-    },
-  );
-  const host = hostConfigDocument({
-    installed: job.installed,
-    layout,
-    paths,
-    repository: job.repository,
-    clone,
-    agent: job.agent,
+  writeAgentConfigFiles(job, layout, paths, agents, clone, {
     git,
     gh,
-    agentProgram,
+    agent: agentProgram,
   });
-  ensureWholeText(
-    paths.hostConfig,
-    `${JSON.stringify(host, null, 2)}\n`,
-    agents,
-    "host.json",
-    0o600,
-    (existing) => {
-      try {
-        return isDeepStrictEqual(JSON.parse(existing), host);
-      } catch (error) {
-        swallow(error, "an existing host.json that is not JSON");
-        return false;
-      }
-    },
-  );
   return {
     installed: job.installed,
     repository: `${job.repository.owner}/${job.repository.name}`,

@@ -2,7 +2,11 @@ import { join, resolve } from "node:path";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
-import { cleanupStagedAgents, collectAgentsJob } from "./answers.ts";
+import {
+  cleanupStagedAgents,
+  type CollectAgentsOptions,
+  collectAgentsJob,
+} from "./answers.ts";
 import { buildAndInstall } from "./build.ts";
 import { INSTALL_ROOT } from "./install.ts";
 import { layoutWith } from "./layout.ts";
@@ -15,6 +19,28 @@ const USAGE =
 interface PrivilegedOutput {
   readonly installed: string;
   readonly dashboardOrigin?: string;
+}
+
+interface MainOptions {
+  readonly key?: string;
+  readonly repository?: string;
+  readonly "hub-token-file"?: string;
+  readonly "dispatcher-token-file"?: string;
+  readonly "publish-token-file"?: string;
+  readonly agent?: string;
+  readonly "agent-token-file"?: string;
+}
+
+function sudoCommand(script: string, args: readonly string[]): string[] {
+  return [
+    "sudo",
+    "--",
+    process.execPath,
+    "--no-env-file",
+    "--no-install",
+    join(import.meta.dir, script),
+    ...args,
+  ];
 }
 
 function parsePrivilegedOutput(stdout: string): PrivilegedOutput {
@@ -47,46 +73,26 @@ async function runPrivilegedInstall(
   commit: string,
   built: string | undefined,
 ): Promise<PrivilegedOutput> {
-  const command = [
-    "sudo",
-    "--",
-    process.execPath,
-    "--no-env-file",
-    "--no-install",
-    join(import.meta.dir, "privileged.ts"),
-    commit,
-    built ?? "",
-  ];
-  const child = Bun.spawn(command, {
+  const proc = Bun.spawn(sudoCommand("privileged.ts", [commit, built ?? ""]), {
     cwd: "/",
     stdin: fd,
     stdout: "pipe",
     stderr: "pipe",
   });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (exitCode !== 0) {
-    if (stderr.trim()) console.error(stderr.trim());
+  const out = Bun.readableStreamToText(proc.stdout);
+  const err = Bun.readableStreamToText(proc.stderr);
+  const code = await proc.exited;
+  if (code !== 0) {
+    const detail = (await err).trim();
+    if (detail) console.error(detail);
     throw new HubInstallError("The protected install did not complete");
   }
-  return parsePrivilegedOutput(stdout);
+  return parsePrivilegedOutput(await out);
 }
 
 async function runPrivilegedAgents(jobPath: string): Promise<void> {
-  const child = Bun.spawn(
-    [
-      "sudo",
-      "--",
-      process.execPath,
-      "--no-env-file",
-      "--no-install",
-      join(import.meta.dir, "agents-privileged.ts"),
-      "--job",
-      jobPath,
-    ],
+  const proc = Bun.spawn(
+    sudoCommand("agents-privileged.ts", ["--job", jobPath]),
     {
       cwd: "/",
       stdin: "inherit",
@@ -94,9 +100,52 @@ async function runPrivilegedAgents(jobPath: string): Promise<void> {
       stderr: "inherit",
     },
   );
-  const exitCode = await child.exited;
-  if (exitCode !== 0)
+  if ((await proc.exited) !== 0)
     throw new HubInstallError("The agents' setup did not complete");
+}
+
+function collectOptionsFrom(
+  installed: string,
+  values: MainOptions,
+): CollectAgentsOptions {
+  return {
+    installed,
+    ...(values.repository === undefined
+      ? {}
+      : { repository: values.repository }),
+    ...(values["hub-token-file"] === undefined
+      ? {}
+      : { hubRead: { file: values["hub-token-file"] } }),
+    ...(values["dispatcher-token-file"] === undefined
+      ? {}
+      : { dispatcherRead: { file: values["dispatcher-token-file"] } }),
+    ...(values["publish-token-file"] === undefined
+      ? {}
+      : { publish: { file: values["publish-token-file"] } }),
+    ...(values.agent === undefined ? {} : { agent: values.agent }),
+    ...(values["agent-token-file"] === undefined
+      ? {}
+      : { agentSignIn: { file: values["agent-token-file"] } }),
+  };
+}
+
+async function runAgentsPhase(
+  installed: string,
+  values: MainOptions,
+): Promise<void> {
+  console.log("A new hub waits six minutes before it admits work.");
+  console.log("The questions come meanwhile.");
+  const collected = await collectAgentsJob(
+    collectOptionsFrom(installed, values),
+  );
+  try {
+    const repo = `${collected.job.repository.owner}/${collected.job.repository.name}`;
+    console.log(`  ok  three distinct tokens can reach ${repo}`);
+    await runPrivilegedAgents(collected.jobPath);
+    console.log(`  ok  ${repo} is bound and the agents' files are ready`);
+  } finally {
+    cleanupStagedAgents(collected.stageDir);
+  }
 }
 
 async function main(): Promise<number> {
@@ -126,57 +175,26 @@ async function main(): Promise<number> {
   console.log("Checking this machine (nothing changes yet)");
   for (const check of report.checks) console.log(`  ok  ${check.detail}`);
   console.log("Building the programs from this clone");
-  let result: { readonly dashboardOrigin: string } | undefined;
+  let dashboardOrigin: string | undefined;
   const dir = await buildAndInstall(
     resolve(import.meta.dir, "../.."),
     values.key,
     INSTALL_ROOT,
     async (fd, commit, built) => {
       const output = await runPrivilegedInstall(fd, commit, built);
-      if (output.dashboardOrigin !== undefined)
-        result = { dashboardOrigin: output.dashboardOrigin };
+      dashboardOrigin = output.dashboardOrigin;
       return output.installed;
     },
   );
   console.log(
     `  ok  programs installed at ${dir}\n  ok  accounts, services and private boundary ready`,
   );
-  if (result !== undefined) console.log(`Dashboard: ${result.dashboardOrigin}`);
+  if (dashboardOrigin !== undefined)
+    console.log(`Dashboard: ${dashboardOrigin}`);
   console.log(
     `Programs: ${dir}\nHarness trust key: ${join(dir, "harness/release.pub")}`,
   );
-  console.log("A new hub waits six minutes before it admits work.");
-  console.log("The questions come meanwhile.");
-  const collected = await collectAgentsJob({
-    installed: dir,
-    ...(values.repository === undefined
-      ? {}
-      : { repository: values.repository }),
-    ...(values["hub-token-file"] === undefined
-      ? {}
-      : { hubRead: { file: values["hub-token-file"] } }),
-    ...(values["dispatcher-token-file"] === undefined
-      ? {}
-      : { dispatcherRead: { file: values["dispatcher-token-file"] } }),
-    ...(values["publish-token-file"] === undefined
-      ? {}
-      : { publish: { file: values["publish-token-file"] } }),
-    ...(values.agent === undefined ? {} : { agent: values.agent }),
-    ...(values["agent-token-file"] === undefined
-      ? {}
-      : { agentSignIn: { file: values["agent-token-file"] } }),
-  });
-  try {
-    console.log(
-      `  ok  three distinct tokens can read ${collected.job.repository.owner}/${collected.job.repository.name}`,
-    );
-    await runPrivilegedAgents(collected.jobPath);
-    console.log(
-      `  ok  ${collected.job.repository.owner}/${collected.job.repository.name} is bound and the agents' files are ready`,
-    );
-  } finally {
-    cleanupStagedAgents(collected.stageDir);
-  }
+  await runAgentsPhase(dir, values);
   return 0;
 }
 

@@ -48,11 +48,11 @@ export interface ValidatedGithubTokens {
 }
 
 export interface GithubCheckOptions {
-  readonly apiBase?: string;
   readonly fetch?: typeof fetch;
   readonly timeoutMs?: number;
 }
 
+const GITHUB_API_ORIGIN = "https://api.github.com";
 const SLUG = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})$/;
 const TOKEN = /^[\x21-\x7e]{1,4096}$/;
 const ID = /^[A-Za-z0-9._-]{1,128}$/;
@@ -127,22 +127,27 @@ function recordOf(value: unknown, what: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+interface GithubAnswer {
+  readonly body: unknown;
+  readonly headers: Headers;
+}
+
 async function githubGet(
-  apiBase: string,
   path: string,
   token: string,
   what: string,
   options: GithubCheckOptions,
-): Promise<unknown> {
+): Promise<GithubAnswer> {
   const fetchFn = options.fetch ?? fetch;
   let answer: Response;
   try {
-    answer = await fetchFn(`${apiBase}${path}`, {
+    answer = await fetchFn(`${GITHUB_API_ORIGIN}${path}`, {
       headers: {
         Accept: "application/vnd.github+json",
         Authorization: `Bearer ${token}`,
         "X-GitHub-Api-Version": "2022-11-28",
       },
+      redirect: "manual",
       signal: AbortSignal.timeout(options.timeoutMs ?? 15_000),
     });
   } catch (error) {
@@ -156,7 +161,7 @@ async function githubGet(
     );
   }
   try {
-    return await answer.json();
+    return { body: await answer.json(), headers: answer.headers };
   } catch (error) {
     swallow(error, "a GitHub answer that was not JSON");
     throw new HubInstallError(`GitHub answered the ${what} without JSON`);
@@ -164,37 +169,37 @@ async function githubGet(
 }
 
 async function tokenLogin(
-  apiBase: string,
   token: string,
   what: string,
   options: GithubCheckOptions,
 ): Promise<string> {
-  const body = recordOf(
-    await githubGet(apiBase, "/user", token, what, options),
-    "user",
-  );
+  const { body: raw } = await githubGet("/user", token, what, options);
+  const body = recordOf(raw, "user");
   if (typeof body.login !== "string" || body.login === "")
     throw new HubInstallError(`GitHub answered without the login of ${what}`);
   return body.login;
 }
 
+interface RepositoryCheck {
+  readonly identity: GithubRepositoryIdentity;
+  readonly isPrivate: boolean;
+  readonly canPush: boolean;
+  readonly oauthScopes: string | null;
+}
+
 async function repositoryFor(
-  apiBase: string,
   repository: { readonly owner: string; readonly name: string },
   token: string,
   what: string,
   options: GithubCheckOptions,
-): Promise<GithubRepositoryIdentity> {
-  const body = recordOf(
-    await githubGet(
-      apiBase,
-      `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`,
-      token,
-      what,
-      options,
-    ),
-    "repository",
+): Promise<RepositoryCheck> {
+  const { body: raw, headers } = await githubGet(
+    `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`,
+    token,
+    what,
+    options,
   );
+  const body = recordOf(raw, "repository");
   const owner = recordOf(body.owner, "repository owner");
   if (
     typeof owner.login !== "string" ||
@@ -205,12 +210,62 @@ async function repositoryFor(
     throw new HubInstallError(
       `GitHub answered the ${what} with another repository than ${repository.owner}/${repository.name}`,
     );
+  const permissions =
+    typeof body.permissions === "object" &&
+    body.permissions !== null &&
+    !Array.isArray(body.permissions)
+      ? (body.permissions as Record<string, unknown>)
+      : undefined;
   return {
-    owner: owner.login,
-    ownerId: stringField(owner.id, "an owner ID"),
-    name: body.name,
-    repositoryId: stringField(body.id, "a repository ID"),
+    identity: {
+      owner: owner.login,
+      ownerId: stringField(owner.id, "an owner ID"),
+      name: body.name,
+      repositoryId: stringField(body.id, "a repository ID"),
+    },
+    isPrivate: typeof body.private === "boolean" ? body.private : true,
+    canPush: permissions?.push === true,
+    oauthScopes: headers.get("x-oauth-scopes"),
   };
+}
+
+function hasPublishWriteScope(check: RepositoryCheck): boolean {
+  if (check.oauthScopes === null) return true;
+  const scopes = check.oauthScopes
+    .split(",")
+    .map((scope) => scope.trim().toLowerCase())
+    .filter(Boolean);
+  return (
+    scopes.includes("repo") ||
+    (!check.isPrivate && scopes.includes("public_repo"))
+  );
+}
+
+async function verifyPublishAccess(
+  repository: { readonly owner: string; readonly name: string },
+  check: RepositoryCheck,
+  token: string,
+  options: GithubCheckOptions,
+): Promise<void> {
+  const slug = `${repository.owner}/${repository.name}`;
+  if (!check.canPush)
+    throw new HubInstallError(
+      `The publishing token does not have push permission on ${slug}`,
+    );
+  if (!hasPublishWriteScope(check))
+    throw new HubInstallError(
+      `The publishing token lacks repository write scope for ${slug}`,
+    );
+  const { body } = await githubGet(
+    `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}/pulls?state=all&per_page=1`,
+    token,
+    "publishing token",
+    options,
+  );
+  if (!Array.isArray(body))
+    throw new HubInstallError(
+      `GitHub answered the publishing token without a pull request list for ${slug}`,
+    );
 }
 
 /** Check each credential against GitHub and return the repository's stable IDs. */
@@ -221,10 +276,6 @@ export async function validateGithubTokens(
 ): Promise<ValidatedGithubTokens> {
   const repository = parseRepositorySlug(repositorySlug);
   const named = distinctGithubTokens(tokens);
-  const apiBase = (options.apiBase ?? "https://api.github.com").replace(
-    /\/+$/,
-    "",
-  );
   const roles = ["hubRead", "dispatcherRead", "publish"] as const;
   const labels = {
     hubRead: "hub read token",
@@ -236,18 +287,14 @@ export async function validateGithubTokens(
   for (const role of roles) {
     const what = labels[role];
     const token = named[role];
-    logins[role] = await tokenLogin(apiBase, token, what, options);
-    const found = await repositoryFor(
-      apiBase,
-      repository,
-      token,
-      what,
-      options,
-    );
-    if (identity === undefined) identity = found;
+    logins[role] = await tokenLogin(token, what, options);
+    const check = await repositoryFor(repository, token, what, options);
+    if (role === "publish")
+      await verifyPublishAccess(repository, check, token, options);
+    if (identity === undefined) identity = check.identity;
     else if (
-      identity.ownerId !== found.ownerId ||
-      identity.repositoryId !== found.repositoryId
+      identity.ownerId !== check.identity.ownerId ||
+      identity.repositoryId !== check.identity.repositoryId
     )
       throw new HubInstallError(
         "GitHub answered the three tokens with different repositories",

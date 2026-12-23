@@ -44,7 +44,6 @@ export interface CollectAgentsOptions {
   readonly agent?: string;
   readonly agentSignIn?: TokenInput;
   readonly stageDir?: string;
-  readonly apiBase?: string;
   readonly fetch?: typeof fetch;
   readonly prompter?: Prompter;
 }
@@ -205,28 +204,32 @@ export interface CollectedAgents {
   readonly stageDir: string;
 }
 
-/** Ask the session's questions, check the answers and write the job file
- * whose paths the privileged step reads. */
-export async function collectAgentsJob(
-  options: CollectAgentsOptions,
-): Promise<CollectedAgents> {
-  const stageDir = options.stageDir ?? defaultStageDirectory();
-  ensureStageDirectory(stageDir);
-  cleanupStagedAgents(stageDir);
-  const prompter =
-    options.prompter ??
-    (options.hubRead || options.dispatcherRead || options.publish
-      ? undefined
-      : terminalPrompter());
+export function prompterFor(
+  options: Pick<CollectAgentsOptions, "prompter">,
+  isTTY = Boolean(process.stdin.isTTY),
+): Prompter | undefined {
+  return options.prompter ?? (isTTY ? terminalPrompter() : undefined);
+}
 
-  let repositoryText = options.repository?.trim();
-  if (!repositoryText) {
+async function readRepositoryAnswer(
+  repository: string | undefined,
+  prompter: Prompter | undefined,
+) {
+  let text = repository?.trim();
+  if (!text) {
     if (prompter === undefined)
       throw new HubInstallError("The repository is needed: pass owner/name");
-    repositoryText = await prompter.ask("Repository to work on (owner/name): ");
+    text = await prompter.ask("Repository to work on (owner/name): ");
   }
-  const repository = parseRepositorySlug(repositoryText);
+  return parseRepositorySlug(text);
+}
 
+async function collectGithubTokens(
+  options: CollectAgentsOptions,
+  repository: { readonly owner: string; readonly name: string },
+  stageDir: string,
+  prompter: Prompter | undefined,
+) {
   const hub = await chooseToken(
     options.hubRead,
     "The hub read token",
@@ -250,22 +253,33 @@ export async function collectAgentsJob(
   );
   if (!hub || !dispatcher || !publish)
     throw new HubInstallError("The three GitHub tokens are needed");
-  const tokens = await validateGithubTokens(
+  const validated = await validateGithubTokens(
     `${repository.owner}/${repository.name}`,
     {
       hubRead: hub.token,
       dispatcherRead: dispatcher.token,
       publish: publish.token,
     },
-    {
-      ...(options.apiBase === undefined ? {} : { apiBase: options.apiBase }),
-      ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-    },
+    options.fetch === undefined ? {} : { fetch: options.fetch },
   );
+  return {
+    repository: validated.repository,
+    sources: {
+      hubRead: hub.source,
+      dispatcherRead: dispatcher.source,
+      publish: publish.source,
+    },
+  };
+}
 
+async function collectAgentAnswer(
+  options: CollectAgentsOptions,
+  stageDir: string,
+  prompter: Prompter | undefined,
+) {
+  const choices = agentChoices();
   let agentText = options.agent?.trim();
   if (!agentText) {
-    const choices = agentChoices();
     const answer = prompter
       ? await prompter.ask(
           `Agent tool (${choices.map((one) => one.label).join(" or ")}) [${choices[0].label}]: `,
@@ -274,11 +288,8 @@ export async function collectAgentsJob(
     agentText = answer.trim() === "" ? choices[0].name : answer;
   }
   const agent = chosenHarness(agentText);
-  let agentSignIn:
-    | { readonly token: string; readonly source: SecretSource }
-    | undefined;
-  if (agent.name === agentChoices()[0].name) {
-    agentSignIn = await chooseToken(
+  if (agent.name === choices[0].name) {
+    const agentSignIn = await chooseToken(
       options.agentSignIn,
       "The agent sign-in",
       "Paste the agent setup token (hidden): ",
@@ -287,35 +298,55 @@ export async function collectAgentsJob(
     );
     if (agentSignIn === undefined)
       throw new HubInstallError("The agent sign-in is needed");
-  } else if (options.agentSignIn?.file !== undefined) {
+    return { agent: agent.name, agentSignIn: agentSignIn.source };
+  }
+  if (options.agentSignIn?.file !== undefined)
     throw new HubInstallError(
       `The ${agent.label} sign-in is completed by device login, not a token file`,
     );
-  }
+  return { agent: agent.name, agentSignIn: undefined };
+}
 
-  const job: AgentsJob = {
-    schema: "jig-hub-install-agents/v1",
-    installed: options.installed,
-    repository: tokens.repository,
-    tokens: {
-      hubRead: hub.source,
-      dispatcherRead: dispatcher.source,
-      publish: publish.source,
-    },
-    agent: agent.name,
-    ...(agentSignIn === undefined ? {} : { agentSignIn: agentSignIn.source }),
-    stageDir,
-    installerUid: process.getuid?.() ?? 0,
-    installerGid: process.getgid?.() ?? 0,
-  };
-  const jobPath = join(stageDir, "agents-job.json");
-  writePrivateStageFile(
-    jobPath,
-    `${JSON.stringify(job, null, 2)}\n`,
-    job.installerUid,
-    job.installerGid,
-  );
-  return { jobPath, job, stageDir };
+/** Ask the session's questions, check the answers and write the job file
+ * whose paths the privileged step reads. */
+export async function collectAgentsJob(
+  options: CollectAgentsOptions,
+): Promise<CollectedAgents> {
+  const stageDir = options.stageDir ?? defaultStageDirectory();
+  ensureStageDirectory(stageDir);
+  cleanupStagedAgents(stageDir);
+  try {
+    const prompter = prompterFor(options);
+    const slug = await readRepositoryAnswer(options.repository, prompter);
+    const github = await collectGithubTokens(options, slug, stageDir, prompter);
+    const { agent, agentSignIn } = await collectAgentAnswer(
+      options,
+      stageDir,
+      prompter,
+    );
+    const job: AgentsJob = {
+      schema: "jig-hub-install-agents/v1",
+      installed: options.installed,
+      repository: github.repository,
+      tokens: github.sources,
+      agent,
+      ...(agentSignIn === undefined ? {} : { agentSignIn }),
+      stageDir,
+      installerUid: process.getuid?.() ?? 0,
+      installerGid: process.getgid?.() ?? 0,
+    };
+    const jobPath = join(stageDir, "agents-job.json");
+    writePrivateStageFile(
+      jobPath,
+      `${JSON.stringify(job, null, 2)}\n`,
+      job.installerUid,
+      job.installerGid,
+    );
+    return { jobPath, job, stageDir };
+  } catch (error) {
+    cleanupStagedAgents(stageDir);
+    throw error;
+  }
 }
 
 export const collectAnswers = collectAgentsJob;
