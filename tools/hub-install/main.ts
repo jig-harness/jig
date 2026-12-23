@@ -2,6 +2,7 @@ import { join, resolve } from "node:path";
 import { cli, strictOptions } from "../../lib/cli.ts";
 import { isRecord } from "../../lib/record.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
+import { cleanupStagedAgents, collectAgentsJob } from "./answers.ts";
 import { buildAndInstall } from "./build.ts";
 import { INSTALL_ROOT } from "./install.ts";
 import { layoutWith } from "./layout.ts";
@@ -9,7 +10,7 @@ import { checkMachine } from "./machine.ts";
 import { HubInstallError } from "./staging.ts";
 
 const USAGE =
-  "usage: bun --no-env-file tools/hub-install/main.ts --key <private signing key path>";
+  "usage: bun --no-env-file tools/hub-install/main.ts --key <private signing key path> [--repository owner/name] [--hub-token-file path] [--dispatcher-token-file path] [--publish-token-file path] [--agent name] [--agent-token-file path]";
 
 interface PrivilegedOutput {
   readonly installed: string;
@@ -74,9 +75,43 @@ async function runPrivilegedInstall(
   return parsePrivilegedOutput(stdout);
 }
 
+async function runPrivilegedAgents(jobPath: string): Promise<void> {
+  const child = Bun.spawn(
+    [
+      "sudo",
+      "--",
+      process.execPath,
+      "--no-env-file",
+      "--no-install",
+      join(import.meta.dir, "agents-privileged.ts"),
+      "--job",
+      jobPath,
+    ],
+    {
+      cwd: "/",
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+    },
+  );
+  const exitCode = await child.exited;
+  if (exitCode !== 0)
+    throw new HubInstallError("The agents' setup did not complete");
+}
+
 async function main(): Promise<number> {
   const { values } = strictOptions(
-    { options: { key: { type: "string" } } },
+    {
+      options: {
+        key: { type: "string" },
+        repository: { type: "string" },
+        "hub-token-file": { type: "string" },
+        "dispatcher-token-file": { type: "string" },
+        "publish-token-file": { type: "string" },
+        agent: { type: "string" },
+        "agent-token-file": { type: "string" },
+      },
+    },
     USAGE,
   );
   if (!values.key) throw new HubInstallError(USAGE);
@@ -110,6 +145,38 @@ async function main(): Promise<number> {
   console.log(
     `Programs: ${dir}\nHarness trust key: ${join(dir, "harness/release.pub")}`,
   );
+  console.log("A new hub waits six minutes before it admits work.");
+  console.log("The questions come meanwhile.");
+  const collected = await collectAgentsJob({
+    installed: dir,
+    ...(values.repository === undefined
+      ? {}
+      : { repository: values.repository }),
+    ...(values["hub-token-file"] === undefined
+      ? {}
+      : { hubRead: { file: values["hub-token-file"] } }),
+    ...(values["dispatcher-token-file"] === undefined
+      ? {}
+      : { dispatcherRead: { file: values["dispatcher-token-file"] } }),
+    ...(values["publish-token-file"] === undefined
+      ? {}
+      : { publish: { file: values["publish-token-file"] } }),
+    ...(values.agent === undefined ? {} : { agent: values.agent }),
+    ...(values["agent-token-file"] === undefined
+      ? {}
+      : { agentSignIn: { file: values["agent-token-file"] } }),
+  });
+  try {
+    console.log(
+      `  ok  three distinct tokens can read ${collected.job.repository.owner}/${collected.job.repository.name}`,
+    );
+    await runPrivilegedAgents(collected.jobPath);
+    console.log(
+      `  ok  ${collected.job.repository.owner}/${collected.job.repository.name} is bound and the agents' files are ready`,
+    );
+  } finally {
+    cleanupStagedAgents(collected.stageDir);
+  }
   return 0;
 }
 
