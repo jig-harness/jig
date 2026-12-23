@@ -153,22 +153,30 @@ async function build(directory: string) {
       }));
     window.answerPendingEmpty = () =>
       answers[pendingEmpty.workId](payload([], pendingEmpty.workId, pendingEmpty.prNumber));
+    const largestCount = Number.MAX_SAFE_INTEGER;
     window.answerPendingFull = () =>
       answers[pendingFull.workId](payload([
-        { ...round(1, 0), round: 499, headSha: "4".repeat(40) },
+        {
+          ...round(1, 0),
+          round: 499,
+          headSha: "4".repeat(40),
+          newComments: { kind: "absent" },
+          openThreads: { kind: "withheld" },
+          failures: { kind: "withdrawn", atMs: NOW - 10_000 },
+        },
         {
           ...round(2, 0),
           round: 500,
           headSha: "5".repeat(40),
-          newComments: { kind: "measured", count: 4 },
+          newComments: { kind: "measured", count: largestCount },
           openComments: undefined,
-          openThreads: { kind: "withheld" },
-          failures: { kind: "withdrawn", atMs: NOW - 10_000 },
+          openThreads: { kind: "measured", count: largestCount },
+          failures: { kind: "measured", count: largestCount },
           conflicts: { kind: "measured", count: 1 },
           readLater: true,
         },
       ], pendingFull.workId, pendingFull.prNumber, {
-        totalRounds: 501,
+        totalRounds: largestCount,
         truncated: true,
         keptFromMs: NOW - 86_400_000,
       }));`,
@@ -395,8 +403,8 @@ async function checkChartReadable(
 ) {
   const readable = await page.$eval(`#${id}`, (root) => {
     const section = root.querySelector(".wr-section");
-    const wrap = root.querySelector(".wr-plot-wrap");
     const svg = root.querySelector(".wr-svg");
+    const wrap = svg?.parentElement;
     const reading = root.querySelector(".wr-reading");
     if (!section || !wrap || !svg || !reading) return false;
     const sRect = section.getBoundingClientRect();
@@ -533,7 +541,7 @@ async function checkPendingFull(page: Page, fail: (message: string) => void) {
     (node) => node.textContent ?? "",
   );
   for (const part of [
-    "Showing latest 2 of 501 rounds.",
+    `Showing latest 2 of ${Number.MAX_SAFE_INTEGER} rounds.`,
     "are no longer kept.",
     "withheld",
     "withdrawn",

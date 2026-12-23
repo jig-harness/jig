@@ -388,19 +388,23 @@ function roundKey(rounds: readonly WorkRound[]): HTMLElement {
   );
 }
 
+// The protocol caps the number of returned rows, while counts and round
+// numbers can reach the largest safe integer.
+const MAX_COUNT = Number.MAX_SAFE_INTEGER;
+const MAX_MEASURED = { kind: "measured", count: MAX_COUNT } as const;
 const WORST_HEAD_TITLE = `${MAX_WORK_ROUNDS} kept rounds`;
-const WORST_HEAD_SUMMARY = "9999 comments (partial)";
+const WORST_HEAD_SUMMARY = `${MAX_WORK_ROUNDS * MAX_COUNT} comments (partial)`;
 // Aug 28 UTC is among the widest formatted month/day pairs in en-US.
 const WORST_NOTE = [
-  truncatedNote(MAX_WORK_ROUNDS, 99_999),
+  truncatedNote(MAX_WORK_ROUNDS, MAX_COUNT),
   keptNote(Date.UTC(2026, 7, 28)),
   WITHHELD_NOTE,
   WITHDRAWN_NOTE,
   READ_LATER_NOTE,
 ].join(" ");
-const WORST_STEP = `Round ${MAX_WORK_ROUNDS} of ${MAX_WORK_ROUNDS} · 0000000`;
-const WORST_READING_TOP = `${formatCount({ kind: "measured", count: 999 }, "new comment")} (${KEY_UNKNOWN}) · ${formatCount({ kind: "withdrawn", atMs: 0 }, "open thread")}`;
-const WORST_READING_BOTTOM = `${formatBuild({ kind: "measured", count: 999 })} · ${formatConflict({ kind: "withdrawn", atMs: 0 })}`;
+const WORST_STEP = `Round ${MAX_COUNT} of ${MAX_WORK_ROUNDS} · 0000000`;
+const WORST_READING_TOP = `${formatCount(MAX_MEASURED, "new comment")} (${MAX_COUNT} still open) · ${formatCount(MAX_MEASURED, "open thread")}`;
+const WORST_READING_BOTTOM = `${formatBuild(MAX_MEASURED)} · ${formatConflict({ kind: "withdrawn", atMs: 0 })}`;
 
 function sized(className: string, text: string): HTMLElement {
   const el = h("span", className);

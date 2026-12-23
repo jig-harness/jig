@@ -1,4 +1,4 @@
-.wr-section { margin-block-start: 14px; padding-block: 15px; border-block-start: 1px solid var(--line); font-size: 13px; }
+.wr-section { margin-block-start: 14px; padding-block: 15px; border-block-start: 1px solid var(--line); font-size: 13px; font-variant-numeric: tabular-nums; }
 .wr-slot { display: grid; }
 .wr-slot > * { grid-area: 1 / 1; min-width: 0; align-self: start; }
 .wr-hold, .wr-sizer { visibility: hidden; pointer-events: none; user-select: none; }
