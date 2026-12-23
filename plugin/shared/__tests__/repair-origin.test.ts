@@ -190,6 +190,33 @@ describe("from history alone", () => {
     }
   });
 
+  it("parses a squash merge's statement ahead of the forge's co-author block", () => {
+    const squash = (bodies: string[]): string =>
+      [
+        "fix: repair it (#9)",
+        ...bodies,
+        "---------",
+        "Co-authored-by: a <a@example.test>",
+      ].join("\n\n");
+    commit(
+      squash(["* fix: repair it", "Repair-Origin: #7 (bisect)", "* test: x"]),
+    );
+    commit(
+      squash([
+        "* fix: one",
+        "Repair-Origin: none",
+        "* fix: two",
+        "Repair-Origin: unknown",
+      ]),
+    );
+    const [twice, once] = history().map((m) => parseRepairOrigin(m));
+    expect(once).toEqual({
+      ok: true,
+      origin: { kind: "change", change: "#7", evidence: "bisect" },
+    });
+    expect(twice?.ok === false && twice.problem.code).toBe("multiple");
+  });
+
   it("fails a malformed value and two statements in one change read from git log", () => {
     commit("fix: malformed\n\nRepair-Origin: someday");
     commit("fix: twice\n\nRepair-Origin: none\nRepair-Origin: unknown");

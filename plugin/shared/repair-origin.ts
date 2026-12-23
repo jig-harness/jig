@@ -20,7 +20,9 @@
  *
  * The key is matched in any case, as git matches trailer keys. A commit
  * message with two `Repair-Origin` trailers is malformed: one change states
- * one origin.
+ * one origin. A squash merge keeps each squashed commit's trailer block as a
+ * paragraph of its own, ahead of the forge's co-author block, so every
+ * paragraph after the subject that reads as a trailer block counts.
  */
 
 const REPAIR_ORIGIN_KEY = "Repair-Origin";
@@ -82,16 +84,12 @@ function parseValue(value: string): RepairOriginResult {
 }
 
 /**
- * The trailers of the last paragraph of `message`, as git reads a trailer
- * block: every line is a trailer or a continuation of one. `null` when the
- * last paragraph is not a trailer block.
+ * The trailers of one paragraph read as a trailer block: every line is a
+ * trailer or a continuation of one. `null` when it is not a trailer block.
  */
 function trailersOf(
-  message: string,
+  paragraph: string,
 ): Array<{ key: string; value: string }> | null {
-  const text = message.replace(/\r\n?/g, "\n").replace(/[ \t\n]+$/, "");
-  const paragraph = text.split(/\n[ \t]*\n/).at(-1) ?? "";
-  if (paragraph.trim() === "") return [];
   const trailers: Array<{ key: string; value: string }> = [];
   for (const line of paragraph.split("\n")) {
     if (/^[ \t]/.test(line)) {
@@ -110,11 +108,25 @@ function trailersOf(
   return trailers;
 }
 
+/**
+ * The trailers of every paragraph after the subject of `message` that reads
+ * as a trailer block: the last one of a plain commit, and each squashed
+ * commit's own block in a squash merge's message.
+ */
+function messageTrailers(
+  message: string,
+): Array<{ key: string; value: string }> {
+  const text = message.replace(/\r\n?/g, "\n").trim();
+  return text
+    .split(/\n[ \t]*\n/)
+    .slice(1)
+    .flatMap((paragraph) => trailersOf(paragraph) ?? []);
+}
+
 /** Parse the `Repair-Origin` statement from one commit message. */
 export function parseRepairOrigin(message: string): RepairOriginResult {
-  const trailers = trailersOf(message);
   const key = REPAIR_ORIGIN_KEY.toLowerCase();
-  const values = (trailers ?? [])
+  const values = messageTrailers(message)
     .filter((t) => t.key === key)
     .map((t) => t.value);
   if (values.length === 0)

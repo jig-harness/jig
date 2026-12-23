@@ -150,7 +150,7 @@ criteria:
     observe:
       - "instructions or contributing docs state the one-trailer `Repair-Origin` convention with its three values (a change with evidence, `none`, `unknown`) and accept `unknown` over a guess (convention)"
       - "with Jig's plugin: `do-item` warns during pull request planning when bug-type work lacks a valid trailer, and `fix-ci` and `resolve-conflicts` (reverts) carry the instruction (advisory)"
-      - "a CI check or required gate that validates `Repair-Origin` trailers on repair changes and blocks missing or malformed values (mechanical)"
+      - "a CI check or required gate rejects repair changes with a missing, malformed, or repeated `Repair-Origin` trailer, including repeats across commits (mechanical)"
 
   - id: validate-then-gate-enforced
     level: strict
