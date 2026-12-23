@@ -2,6 +2,7 @@
  * Needs the root Bun install, Chromium (JIG_CHROMIUM or Chrome on PATH), and cwebp.
  * All browser requests are intercepted. No server, hub, or credentials are needed.
  */
+import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -114,6 +115,41 @@ async function standIn(context: BrowserContext, assets: string) {
   });
 }
 
+function mainRevision(): string {
+  const revision = Bun.spawnSync(
+    ["git", "rev-parse", "--verify", "origin/main"],
+    { cwd: root },
+  );
+  if (revision.exitCode !== 0)
+    throw new CaptureError("Fetch origin/main before capturing the dashboard");
+  const appRevision = revision.stdout.toString().trim();
+  const comparison = Bun.spawnSync(
+    [
+      "git",
+      "diff",
+      "--quiet",
+      appRevision,
+      "--",
+      "packages/app",
+      "packages/protocol",
+      "tools/packages/build-package.ts",
+    ],
+    { cwd: root },
+  );
+  if (comparison.exitCode !== 0)
+    throw new CaptureError(
+      "Capture from a checkout whose app and protocol match origin/main",
+    );
+  return appRevision;
+}
+
+const appRevision = mainRevision();
+const sampleDigest = createHash("sha256")
+  .update(
+    await Bun.file(join(root, "website/src/lib/dashboard-sample.ts")).bytes(),
+  )
+  .digest("hex");
+const captures: Record<string, string> = {};
 const scratch = await mkdtemp(join(tmpdir(), "jig-dashboard-shots-"));
 try {
   if (!Bun.which("cwebp"))
@@ -132,7 +168,6 @@ try {
       Bun.which("chromium") ??
       chromium.executablePath(),
   });
-  const files: string[] = [];
   try {
     for (const [device, { width, height, scale }] of Object.entries(devices)) {
       for (const theme of themes) {
@@ -155,8 +190,8 @@ try {
           const page = await context.newPage();
           page.setDefaultTimeout(10_000);
           // Install also controls the performance clock used for grants and readiness.
-          await page.clock.install({ time: sampleTime });
-          await page.clock.pauseAt(sampleTime + 1_000);
+          await page.clock.install({ time: sampleTime - 60_000 });
+          await page.clock.pauseAt(sampleTime);
           await page.goto(`${origin}/#${id}`);
           const view = page.locator(`main[data-section="${id}"]`);
           await view.waitFor();
@@ -168,6 +203,20 @@ try {
               throw error;
             });
           await view.getByText(content[id], { exact: true }).first().waitFor();
+          if (id === "work") {
+            await view
+              .getByText("Offer a spot from the waiting list", { exact: true })
+              .first()
+              .waitFor();
+            await view
+              .getByText("Waiting for approval", { exact: true })
+              .first()
+              .waitFor();
+            await view
+              .getByText("Repair rounds 1", { exact: true })
+              .first()
+              .waitFor();
+          }
           if (id === "merge") {
             await view
               .getByRole("heading", { name: "Ready to merge 1" })
@@ -183,7 +232,18 @@ try {
               .waitFor();
           await page.evaluate(() => document.fonts.ready);
           const png = join(scratch, "capture.png");
-          await page.screenshot({ path: png, animations: "disabled" });
+          const pixels = await page.screenshot({
+            path: png,
+            animations: "disabled",
+          });
+          if (
+            pixels.readUInt32BE(16) !== width * scale ||
+            pixels.readUInt32BE(20) !== height * scale
+          ) {
+            throw new CaptureError(
+              `Unexpected dimensions for ${id} on ${device}`,
+            );
+          }
           const filename = `${id}-${device}-${theme}.webp`;
           const encoded = Bun.spawnSync([
             "cwebp",
@@ -197,7 +257,9 @@ try {
           ]);
           if (encoded.exitCode !== 0)
             throw new CaptureError(encoded.stderr.toString());
-          files.push(filename);
+          captures[filename] = createHash("sha256")
+            .update(await Bun.file(join(scratch, filename)).bytes())
+            .digest("hex");
           console.log(`Captured ${filename}`);
           await page.close();
         }
@@ -208,18 +270,24 @@ try {
   } finally {
     await browser.close();
   }
-  await mkdir(out, { recursive: true });
-  for (const file of files) {
-    // Copy from scratch because the repository and temporary directory can be on different volumes.
-    const pending = join(out, `${file}.tmp`);
-    await Bun.write(pending, Bun.file(join(scratch, file)));
-    await rename(pending, join(out, file));
+  const publish = await mkdtemp(join(root, "website/.dashboard-publish-"));
+  try {
+    const captureDate = new Date().toISOString().slice(0, 10);
+    const manifest = "capture.json";
+    await Bun.write(
+      join(publish, manifest),
+      `${JSON.stringify({ captureDate, appRevision, sampleDigest, devices, captures }, null, 2)}\n`,
+    );
+    const files = Object.keys(captures);
+    for (const file of files)
+      await Bun.write(join(publish, file), Bun.file(join(scratch, file)));
+    await mkdir(out, { recursive: true });
+    // Publish the manifest last. The check detects any interrupted or mixed set.
+    for (const file of [...files, manifest])
+      await rename(join(publish, file), join(out, file));
+  } finally {
+    await rm(publish, { recursive: true, force: true });
   }
-  const captureDate = new Date().toISOString().slice(0, 10);
-  await Bun.write(
-    join(out, "capture.json"),
-    `${JSON.stringify({ captureDate, devices }, null, 2)}\n`,
-  );
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }

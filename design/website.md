@@ -97,8 +97,8 @@ or go straight to a station, an interactive guide or Docs.
 
 | Home-page material | Destination |
 |--------------------|-------------|
-| Feature problems, feature grid and the whole capability list | `/dashboard/` | `packages/app`, the hub operator guide | Work, Merge, Inbox, Queue and Health on sample data, with what a person can see and do |
-| `/features/` |
+| Feature problems, feature grid and the whole capability list | `/features/` |
+| The dashboard and its main views | `/dashboard/` |
 | Recorded run, full station table, actor matrix and handoffs | `/factory/line/`; the factory overview links the other factory pages |
 | Operational dashboard reference, accounts, restarts, notices and operating limits | `/factory/unattended/`, with status labels from the inventory below |
 | Scaffolding jobs, module map and enforcement ladder | `/factory/scaffolding/`, `/modules/` and the principles pages |
@@ -273,7 +273,8 @@ maintainers ([AGENTS.md § Writing conventions](../AGENTS.md#writing-conventions
 |-------|--------|--------------------|
 | `/` | README.md, FACTORY.md | planned introduction under item 52, dashboard preview and direct links to the factory and audit |
 | `/factory/guides/` and `/factory/guides/practice/` (proposed) | FACTORY.md, plugin and practice documents | one question per interactive guide, with a static example and a link to the relevant reference |
-| `/docs/` (proposed) | the route and document indexes | task navigation for setup, operations, reference and releases |
+| `/docs/` | the route and document indexes | task navigation for setup, operations, reference and releases |
+| `/dashboard/` | `packages/app`, the hub operator guide | Work, Merge, Inbox, Queue and Health on sample data, with what a person can see and do |
 | `/features/` | FEATURES.md, the plugin README's skill tables, ROADMAP.md, FACTORY.md | what a team gets: the intro beside its plate, an at-a-glance card per feature (its plate, its problem line, number, title and skill chips) linking to its section, then one section per feature: its problem line as a quotation, its prose beside its plate, the skills that run it as actor chips, the modules that state the practice as chips, the factory stations its skills run linked into `/factory/`, and what is on the roadmap as roadmap chips beside each entry |
 | `/modules/` | modules/README.md, profiles.yaml | the full map: every module at three levels, in id order, with a profile switch, scaffolding jobs and the skills that run each |
 | `/modules/<Mn>/` | the module README, its criteria YAML, its mappings.md | three numbered parts (the idea, the practice by level with the audit's criteria, the mechanics folded), the CI-provider switch for the mappings, and a rail: commands, scaffolding job, target per profile, adoption order |
@@ -311,8 +312,8 @@ existing plates and model. They remain relevant to its maintenance.
   in the header overrides it. Every color on the site is a token, and every
   text pair meets the [WCAG](../GLOSSARY.md) 2.2 AA contrast minimum in both
   themes.
-- **Type**: the system serif for headings and the system sans for text, no
-  web font; the mono stack for commands, ids and paths.
+- **Type**: the bundled Manrope font for headings and text, and the mono
+  stack for commands, ids and paths.
 - **Shared components** (`website/src/components/`): the level glyph (three
   rising bars), the rung mark (half or full square), the status mark (a key
   cap holding the actor's glyph: `/` a skill, `@` an agent, `>` a tool; a
@@ -383,7 +384,7 @@ existing plates and model. They remain relevant to its maintenance.
   `FEATURE_PLATES` (`website/src/lib/data/features.ts`) by the feature's
   heading id; the tests check every feature has one and every plate is drawn.
 - **Dashboard pictures** (`public/dashboard/*.webp`, drawn by
-  `DashboardPicture.astro`): desktop and phone captures for each of the five
+  `DashboardPicture.astro`): desktop and phone captures for the
   main tabs, in both themes. Each view has alt text and a date. The page
   uses a light or dark picture to match the reader's theme.
 
@@ -392,7 +393,11 @@ From the repository root, run `bun website/scripts/dashboard-shots.ts` after
 `packages/app`, follows the browser setup in
 [`dashboard-phone-width.test.ts`](../tools/packages/dashboard-phone-width.test.ts),
 and answers the app from `website/src/lib/dashboard-sample.ts` at a fixed time.
-The resulting date is the capture date in UTC. For the page's actions and
+The manifest records the `origin/main` revision used as the app source and
+checksums for the captures and their sample data. The date is the capture
+date in UTC. The section-name test guards the site's labels. App changes
+prompt a visual review without requiring a Chromium capture in CI.
+For the page's actions and
 limits, check the [operator guide](../packages/hub/README.md) and the Work,
 Merge, Inbox, Queue and Health views in `packages/app/src`. The section-name
 test compares the page's names to the tabs the app renders.

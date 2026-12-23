@@ -35,7 +35,7 @@ const themes = ["light", "dark"] as const;
       </div>
     ))}
   </div>
-  <figcaption>Jig's dashboard on <code>main</code>, sample data. <time datetime={capture.captureDate}>{date}</time>.</figcaption>
+  <figcaption>Jig's dashboard on <code>main</code>, sample data. <time datetime={capture.captureDate} title={`App source ${capture.appRevision.slice(0, 12)}`}>{date}</time>.</figcaption>
 </figure>
 
 <style>

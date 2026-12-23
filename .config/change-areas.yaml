@@ -1405,9 +1405,9 @@ areas:
           - "website/public/dashboard/work-phone-dark.webp"
           - "website/public/dashboard/work-phone-light.webp"
         source:
-          - "packages/app/**"
-          - "packages/protocol/**"
-          - "tools/packages/build-package.ts"
+          # Bun probes this local path before resolving Astro's package preset.
+          - "website/{tsconfig.json,astro/tsconfigs/strict}"
+          - "website/public/dashboard/**"
           - "website/scripts/dashboard-shots.ts"
           - "website/src/lib/dashboard-sample.ts"
           - "website/src/lib/dashboard-views.ts"
@@ -1415,9 +1415,10 @@ areas:
         check: "bun website/scripts/check-dashboard-shots.ts"
         parallel: true
         notes: >-
-          Dated captures of the real app on sample data. The check covers the
-          inventory and file headers. Recapture and inspect the pictures on a
-          machine with Chromium and cwebp when the sampled views change.
+          Dated captures of the real app on sample data. The check verifies the
+          inventory, capture metadata, sample inputs and capture digests. The
+          recorded main revision is historical. Recapture and inspect the
+          pictures on a machine with Chromium and cwebp when the views change.
 
   site-sources:
     title: "What the website reads from the rest of the repository"

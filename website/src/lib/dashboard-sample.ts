@@ -11,6 +11,7 @@ import type {
   ViewerInboxItem,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
+import type { HealthDayTotals } from "@jig/protocol/health-totals";
 import type {
   ViewerAnswer,
   ViewerCalls,
@@ -537,20 +538,31 @@ export function sampleWorkList({
   filter,
 }: ViewerCalls["work.list"]["request"]["payload"]): ViewerAnswer<"work.list"> {
   const groups = { active, pulls, queue, outside: [] };
-  const items = (filter?.group ? groups[filter.group] : rows).filter(
-    (row) =>
-      filter?.workScope !== "mine" ||
-      row.assignee === people.mira ||
-      row.author === people.mira,
-  );
+  const text = (filter?.query ?? filter?.titleContains ?? "").toLowerCase();
+  // The stills exercise the default Work groups. The sample supports their
+  // scope, repository and text filters. Other Work filters belong to the hub.
+  const matches = (row: ViewerRowUpdate) => {
+    if (filter?.repoIds?.length && !filter.repoIds.includes(row.repoId))
+      return false;
+    if (
+      filter?.workScope === "mine" &&
+      row.assignee !== people.mira &&
+      row.author !== people.mira
+    )
+      return false;
+    return `${row.title ?? ""} ${row.issueKey ?? row.prNumber ?? ""}`
+      .toLowerCase()
+      .includes(text);
+  };
+  const items = (filter?.group ? groups[filter.group] : rows).filter(matches);
   return {
     ...stamp,
     items,
     page: page(items.length),
     groupCounts: {
-      active: active.length,
-      pulls: pulls.length,
-      queue: queue.length,
+      active: active.filter(matches).length,
+      pulls: pulls.filter(matches).length,
+      queue: queue.filter(matches).length,
       outside: 0,
     },
   };
@@ -580,6 +592,11 @@ export function sampleMergeShow(workIds: string[]): ViewerAnswer<"merge.show"> {
       if (!target || !workIds.includes(row.workId)) return [];
       const canMerge = row === ready;
       const onHold = row === held;
+      const waitsFor: MergeControl["waitsFor"] = [];
+      if (onHold) waitsFor.push("hold");
+      if (row.blockerKinds?.includes("review-needed")) waitsFor.push("review");
+      if (row.ciStatus === "failed") waitsFor.push("check-failed");
+      if (row.ciStatus === "running") waitsFor.push("checks");
       return [
         {
           workId: row.workId,
@@ -591,13 +608,7 @@ export function sampleMergeShow(workIds: string[]): ViewerAnswer<"merge.show"> {
           baseRef: target.baseRef,
           button: canMerge ? "merge" : "none",
           whenReady: onHold ? "unavailable" : "off",
-          waitsFor: canMerge
-            ? []
-            : onHold
-              ? ["hold"]
-              : row === repair
-                ? ["check-failed"]
-                : ["checks"],
+          waitsFor,
           ...(onHold ? { unavailable: "held" } : {}),
           ...(canMerge
             ? {
@@ -662,33 +673,47 @@ export function sampleTotals(days: 7 | 14): ViewerAnswer<"health.totals"> {
     covers,
     keptFromMs,
     firstMergeSeenAtMs: keptFromMs + dayMs,
-    series: merges.slice(-days).map((count, index) => ({
-      dayStartMs: midnight - (days - index - 1) * dayMs,
-      merges: { kind: "measured", total: count, count: 1, missing: 0 },
-      cycleTimeMs: count
-        ? {
-            kind: "measured",
-            total: count * (index + 9) * 241_000,
-            count,
-            missing: 0,
-          }
-        : { kind: "absent", missing: 0 },
-      agentDurationMs: count
-        ? {
-            kind: "measured",
-            total: count * (index + 5) * 64_000,
-            count,
-            missing: 0,
-          }
-        : { kind: "absent", missing: 0 },
-    })),
+    series: merges
+      .map(
+        (count, index): HealthDayTotals => ({
+          dayStartMs: midnight - (merges.length - index - 1) * dayMs,
+          merges: { kind: "measured", total: count, count: 1, missing: 0 },
+          cycleTimeMs: count
+            ? {
+                kind: "measured",
+                total: count * (index + 9) * 241_000,
+                count,
+                missing: 0,
+              }
+            : { kind: "absent", missing: 0 },
+          agentDurationMs: count
+            ? {
+                kind: "measured",
+                total: count * (index + 5) * 64_000,
+                count,
+                missing: 0,
+              }
+            : { kind: "absent", missing: 0 },
+        }),
+      )
+      .slice(-days),
   };
 }
 
 export function sampleDeliveries(
   days: 7 | 14,
 ): ViewerAnswer<"health.deliveries"> {
-  const stages = ["pickup", "repair", "follow-up", "all"] as const;
+  // These stage samples have no overlap: each delivery used one stage.
+  const stages = [
+    { stage: "pickup", deliveries: days + 3, complete: 3 },
+    { stage: "repair", deliveries: 4, complete: 1 },
+    { stage: "follow-up", deliveries: 2, complete: 1 },
+  ] as const;
+  const all = {
+    stage: "all" as const,
+    deliveries: stages.reduce((total, stage) => total + stage.deliveries, 0),
+    complete: stages.reduce((total, stage) => total + stage.complete, 0),
+  };
   const spread = (median: number) => ({
     median,
     min: median * 0.6,
@@ -701,31 +726,18 @@ export function sampleDeliveries(
     withheld: 0,
     beyondKept: 0,
     recent: [],
-    stages: stages.map((stage, index) => ({
+    stages: [...stages, all].map(({ stage, deliveries, complete }) => ({
       stage,
-      deliveries: [days + 3, 4, 2, days + 3][index] ?? 0,
-      complete: 0,
-      attempts: null,
-      inputTokens: null,
-      cacheReadTokens: null,
-      cacheWriteTokens: null,
-      outputTokens: null,
-      totalTokens: null,
-      modelCalls: null,
-      calledChanges: 0,
-      ...(stage === "all"
-        ? {
-            complete: 5,
-            attempts: { median: 2, min: 1, max: 4 },
-            inputTokens: spread(65_000),
-            cacheReadTokens: spread(92_000),
-            cacheWriteTokens: spread(10_000),
-            outputTokens: spread(9_000),
-            totalTokens: spread(176_000),
-            modelCalls: spread(35),
-            calledChanges: 5,
-          }
-        : {}),
+      deliveries,
+      complete,
+      attempts: { median: 1, min: 1, max: 1 },
+      inputTokens: spread(65_000),
+      cacheReadTokens: spread(92_000),
+      cacheWriteTokens: spread(10_000),
+      outputTokens: spread(9_000),
+      totalTokens: spread(176_000),
+      modelCalls: spread(35),
+      calledChanges: complete,
     })),
   };
 }

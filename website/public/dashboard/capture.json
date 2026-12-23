@@ -1,5 +1,7 @@
 {
   "captureDate": "2026-12-23",
+  "appRevision": "a75208dd0c18ea09691644970db2286f1783cb5d",
+  "sampleDigest": "befa195380bc2598a3b9ab4133e87ca2f7b9cb08089c1c597fbf3940aa918bd9",
   "devices": {
     "desktop": {
       "width": 1240,
@@ -11,5 +13,27 @@
       "height": 900,
       "scale": 2
     }
+  },
+  "captures": {
+    "work-desktop-light.webp": "e63ca56dc0f7a661e6609d79a82920b1bbb36da592d0e2cf7372faef8e9dfd02",
+    "merge-desktop-light.webp": "9ccf67aa9ec3c1dd097a384dafbe4869da96dcc44f5c967dd56b315ed7f9bf5b",
+    "inbox-desktop-light.webp": "13c76927d391eab7bb87272a056b56d88e9992489491175beceb31cecf79155f",
+    "queue-desktop-light.webp": "c56cbd50b202745567f24cbf0582ff0e835c2dbcdaf6bd67140f09152b7ec1ed",
+    "health-desktop-light.webp": "335986d0c01f4adc35f4b24e6257e2c38ad422649593101aa5ebc49c31fbb6f3",
+    "work-desktop-dark.webp": "8364d0dff86c0565a449d5963d012cf83b7e639439a3aa580f4aba964449aed3",
+    "merge-desktop-dark.webp": "d44ae77998d88d3b8c13ff5656e3febc2525665f1af4985e7f5f519af551f395",
+    "inbox-desktop-dark.webp": "ae7a56a8cc6f2632efda3669ffb4558ce1290ecc63c9934841a3f1a7d30f9888",
+    "queue-desktop-dark.webp": "5af19df2e1db3807f948bc523678e5606547c2e07c1f52f5f03e39a3089074be",
+    "health-desktop-dark.webp": "81dc52bbe7f3a762d564ab8f808a475e7056ec91361116caaf7365c6464a96bc",
+    "work-phone-light.webp": "07abbaf62158d6c025d498a44f9deff596d0d10669ade8fed8633b16b3b65713",
+    "merge-phone-light.webp": "70c83acd6647a28be8605d6291cfe324aa60defbd906c024ca7883ccd9e8b870",
+    "inbox-phone-light.webp": "38ae760f988eb21c379a371754bd5b902ff90dfb35565169590d2a83d7f4cc30",
+    "queue-phone-light.webp": "4ab43c3f43d6d41a598fb4d4b2c409ef426a683ad30ab8e48f9e9d8f392ffde8",
+    "health-phone-light.webp": "5d85ab2341606aa8a183a696da1c7b5d90cf1fc2c5047ad76adc05fccea01d42",
+    "work-phone-dark.webp": "f984d07d7c198ac351495d82a10e6ee11e114eb0e75900dc1e62808f51868b9f",
+    "merge-phone-dark.webp": "c89e03ef22eec82d41e2028c228c0f1252469deb58e1fbaf763a476c366282f2",
+    "inbox-phone-dark.webp": "68eb1cd33b41c70adb8b11a350dcf21ccc4d763da2518ed46432c5213498f009",
+    "queue-phone-dark.webp": "0ee74d78df70b234c42c90273ace9b9f0c367b9049bc8cfa4a90d90ef7252e4d",
+    "health-phone-dark.webp": "baa7c12fb95e7f9941dfeab1aad04e54dc81cf240600a55b5b4f56e4404d3692"
   }
 }
