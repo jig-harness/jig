@@ -227,6 +227,11 @@ function closeAttempt(
   unasked?: Unasked,
 ) {
   const { workId, attempt, outcome } = result;
+  const checkoutPrefix = "stale-revision: the workspace ";
+  const checkoutRefusal =
+    outcome === "failed" && result.summary?.startsWith(checkoutPrefix)
+      ? oneLine(result.summary.slice("stale-revision: ".length))
+      : undefined;
   const attemptDecline = failedDecline(result);
   const roundComparisonMoved =
     outcome === "failed" &&
@@ -237,6 +242,7 @@ function closeAttempt(
   const { refusal, ...agentRefusal } = refusedAs(result);
   const details = {
     ...agentRefusal,
+    ...(checkoutRefusal ? { checkoutRefusal } : {}),
     ...(attemptDecline ? { attemptDecline } : {}),
     ...(roundComparisonMoved
       ? {
