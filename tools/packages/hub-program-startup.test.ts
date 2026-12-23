@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
 import { withProgram } from "./hub-program-install.ts";
+import { readProgramLine, waitForProgramOutput } from "./hub-program-output.ts";
 
 const unexpectedReady = async () => assert.fail("Hub reported listeners");
 
@@ -80,3 +81,75 @@ test("an enrollment subprocess that exits silently reports its exit before the j
     rmSync(cwd, { force: true, recursive: true });
   }
 });
+
+for (const name of ["auth", "feed", "host", "webhooks"] as const) {
+  test(`restart on a fresh ${name} port and still refuse an explicitly occupied port`, async () => {
+    await withProgram(async ({ cwd, config, run, serve }) => {
+      const recovery = {
+        recoveryLogPath: join(cwd, "recovery.sqlite"),
+        recoveryUrlFile: undefined,
+        recoveryOperatorUrlFile: undefined,
+      };
+      run("provision", recovery);
+      let oldPort = 0;
+      await serve(
+        async (listeners) => {
+          oldPort = Number(new URL(listeners[name]).port);
+        },
+        { overrides: recovery },
+      );
+      expect(oldPort).toBeGreaterThan(0);
+
+      const holder = Bun.spawn(
+        [
+          process.execPath,
+          "--eval",
+          `Bun.listen({
+          hostname: "127.0.0.1",
+          port: ${oldPort},
+          socket: { data() {} },
+        });
+        console.log("bound");`,
+        ],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+      const errors = holder.stderr.text();
+      try {
+        expect(
+          await waitForProgramOutput(
+            holder,
+            readProgramLine(holder.stdout).then((line) => line?.trim()),
+            errors,
+            "port holder",
+            5_000,
+          ),
+        ).toBe("bound");
+
+        await serve(
+          async (listeners) => {
+            expect(Number(new URL(listeners[name]).port)).not.toBe(oldPort);
+          },
+          { overrides: recovery },
+        );
+
+        await expect(
+          serve(unexpectedReady, {
+            overrides: {
+              ...recovery,
+              listeners: {
+                ...config.listeners,
+                [name]: { hostname: "127.0.0.1", port: oldPort },
+              },
+            },
+          }),
+        ).rejects.toThrow(
+          `listener-bind-failed: Could not bind the ${name} listener`,
+        );
+      } finally {
+        holder.kill("SIGKILL");
+        await holder.exited;
+        await errors;
+      }
+    });
+  }, 30_000);
+}

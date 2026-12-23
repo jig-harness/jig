@@ -494,6 +494,7 @@ export async function openHub(
         ? {
             store,
             flush: () => delivery.flush(),
+            stop: (budgetMs?: number) => delivery.stop(budgetMs),
           }
         : undefined;
     },

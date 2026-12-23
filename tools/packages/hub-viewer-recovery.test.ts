@@ -951,3 +951,50 @@ test("a signature that finds a newer fence reports it once and stops requests", 
     fx.close();
   }
 });
+
+test("a stale Work row cannot hold work or spend a retry", async () => {
+  const fx = await openFixture();
+  try {
+    const fetch = fx.handler();
+    fx.db.run("UPDATE work_order SET evidence_rev=43 WHERE work_id='work-7'");
+    const { workId, expectedEvidenceRevision } = retry;
+    const before = fx.entries.length;
+    const held = await send(fetch, "hold", {
+      workId,
+      expectedEvidenceRevision,
+      reason: "Delay this attempt",
+      idempotencyKey: "stale-hold",
+    });
+    const retried = await send(fetch, "retry", retry);
+    for (const result of [held, retried]) {
+      expect(result.status).toBe(409);
+      expect(result.body.payload.code).toBe("stale-revision");
+    }
+    expect(fx.entries).toHaveLength(before);
+    expect(control(fx)).toEqual([]);
+  } finally {
+    fx.close();
+  }
+});
+
+test("Hold applies to the drive even when the displayed attempt ended on the same revision", async () => {
+  const fx = await openFixture();
+  try {
+    const fetch = fx.handler();
+    const { workId, expectedEvidenceRevision } = retry;
+    const held = await send(fetch, "hold", {
+      workId,
+      expectedEvidenceRevision,
+      reason: "Hold the drive",
+      idempotencyKey: "hold-after-attempt",
+    });
+    expect(held.status).toBe(200);
+    expect(control(fx)).toContainEqual({
+      action: "hold",
+      target: workId,
+      disposition: null,
+    });
+  } finally {
+    fx.close();
+  }
+});

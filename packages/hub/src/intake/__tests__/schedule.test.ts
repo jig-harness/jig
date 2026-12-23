@@ -266,6 +266,52 @@ test("a listing that stopped waits for the hold its source named, for an hour at
   }
 });
 
+test("a mergeability read refused before sending is not recorded as asked", async () => {
+  const clock = createScriptedClock();
+  const controller = new AbortController();
+  let recorded: { askedAt: number | undefined; sent: boolean } | undefined;
+  const watching = watchBaseMergeability(
+    {
+      clock,
+      views: mergeabilityViews(),
+      storage: {
+        reconcilePublishedBaseMoves: () => ({ ok: true, changed: false }),
+        captureMergeability: (partition) => [
+          { partition, target: "7", number: 7, watermark: 1, due: true },
+        ],
+        recordMergeability: (_partition, _batch, askedAt, sent) => {
+          recorded = { askedAt, sent: sent ?? true };
+          return { ok: true, changed: false };
+        },
+      },
+      reader: {
+        async readMergeability() {
+          return {
+            ok: false,
+            failure: {
+              code: "budget-exhausted",
+              holdUntilAtMs: null,
+              sent: false,
+            },
+          };
+        },
+      },
+      onDefect: (defect) => {
+        throw new Error(JSON.stringify(defect));
+      },
+    },
+    [{ partition: "0", repositoryId: "1", bound: () => true }],
+    controller.signal,
+  );
+  try {
+    await clock.advance(60_000);
+    expect(recorded).toEqual({ askedAt: clock.wallMs(), sent: false });
+  } finally {
+    controller.abort();
+    await watching;
+  }
+});
+
 test("nine busy repositories share one governed query per owner slot", async () => {
   const clock = createScriptedClock();
   const controller = new AbortController();

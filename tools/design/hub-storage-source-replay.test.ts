@@ -280,6 +280,7 @@ test("every source event is registered, with exactly its registered fields", asy
     "inventory-page",
     "inventory-scan",
     "link",
+    "readiness-attempt",
     "trusted-confirmation",
   ] as const;
   expect([...new Set(written.map(({ family }) => family))]).toEqual(

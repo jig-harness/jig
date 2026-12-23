@@ -3891,6 +3891,21 @@ Hub's request path through `governedCall` with
 private/loopback/link-local/metadata IP blocking, no redirects, and live
 grant/repository/host re-verification immediately before encryption.
 
+On a clean shutdown the Hub stops new sends and lets dispatched requests
+settle within their existing deadlines, but for no longer than half of the
+listeners' share of `shutdownMs`. A request still running then is aborted and
+handled as a timeout after dispatch. The Hub records confirmed acceptances
+before closing the delivery store. Retryable failures keep their backoff.
+If the Hub observes a timeout after dispatch, it treats the send as possibly
+accepted and records it to suppress a retry.
+
+If the process exits before it can record an outcome, the restarted Hub
+rechecks pending notices and retries those that are still due and relevant.
+An earlier attempt may already have reached the device. When a replay
+contains the same event or the same batch of events, the dashboard passes the
+same notification tag to the browser so it can replace a matching
+notification that is still displayed.
+
 A trusted front does not tell the Hub when it ends a person's access. A device
 subscribed through one therefore gets notices only for 7 days after the person
 last opened the dashboard on it. Set `"pushFrontTermDays"` (1 to 30) in the

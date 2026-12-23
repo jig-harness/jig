@@ -19,7 +19,7 @@ import {
 import { admitAndFenceStore } from "./admit.ts";
 import { claimAdvisoryRepair } from "./advisory-repair.ts";
 import { type Args, parseArgs, usage } from "./args.ts";
-import { parkChurn } from "./churn-park.ts";
+import { clearChurnEvidenceLost, parkChurn } from "./churn-park.ts";
 import { parkBudget } from "./budget-park.ts";
 import { deadlineRetries, transportRetries } from "./deadline-retries.ts";
 import * as decisions from "./decisions.ts";
@@ -209,6 +209,7 @@ const COMMANDS = new Map<string, CommandHandler>([
       return parked;
     },
   ],
+  ["clear-churn-evidence-lost", async (store) => clearChurnEvidenceLost(store)],
   [
     "park-churn",
     async (store, pr, a, _lease, env) => {
