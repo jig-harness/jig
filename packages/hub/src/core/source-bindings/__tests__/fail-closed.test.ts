@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { sha256Hex } from "../digest.ts";
+import type { CallBounds } from "../git-ref-store.ts";
 import { RegistryDeniedError } from "../git-ref-store.ts";
 import { MemoryGitRefStore } from "../memory-git-ref-store.ts";
 import { createSourceBindings } from "../service.ts";
@@ -221,7 +222,7 @@ describe("missing history and denied lookups fail closed (403 authority-unverifi
     const hung = delegate(store, {
       readRef: () => {
         queueMicrotask(() => stop.abort());
-        return new Promise<never>(() => {});
+        return Promise.withResolvers<never>().promise;
       },
     });
     expect(await service(hung).verify(REPO, stop.signal)).toMatchObject(
@@ -252,6 +253,78 @@ describe("missing history and denied lookups fail closed (403 authority-unverifi
     } finally {
       process.off("unhandledRejection", count);
     }
+  });
+
+  test("the port gets the pass's stop and remaining time, and a read that honors the stop ends", async () => {
+    const store = await withHistory([recordText()]);
+    const clock = manualClock();
+    const stop = new AbortController();
+    let seen: CallBounds | undefined;
+    const bounded = delegate(store, {
+      readRef: (branch, bounds) => {
+        seen = bounds;
+        return store.readRef(branch, bounds);
+      },
+    });
+    expect(
+      await service(bounded, clock).verify(REPO, stop.signal),
+    ).toMatchObject({ mode: "managed" });
+    expect(seen?.signal).toBe(stop.signal);
+    expect(seen?.timeoutMs).toBe(5_000);
+  });
+
+  test.each([true, false])(
+    "an aborted ref update (landed: %s) is read back without a retry",
+    async (lands) => {
+      const store = await seededStore();
+      const stop = new AbortController();
+      const head = await store.readRef(BRANCH);
+      const reads: (AbortSignal | undefined)[] = [];
+      let updates = 0;
+      const interrupted = delegate(store, {
+        readRef: (branch, bounds) => {
+          reads.push(bounds?.signal);
+          return store.readRef(branch, bounds);
+        },
+        updateRef: async (branch, next, expected, bounds) => {
+          updates += 1;
+          if (lands) await store.updateRef(branch, next, expected, bounds);
+          if (bounds?.signal === undefined) return "conflict";
+          const stopped = Promise.withResolvers<never>();
+          bounds.signal.addEventListener(
+            "abort",
+            () => stopped.reject(bounds.signal?.reason),
+            { once: true },
+          );
+          stop.abort(new RegistryDeniedError("the caller stopped waiting"));
+          return stopped.promise;
+        },
+      });
+      const answer = await service(interrupted).activate(
+        REPO,
+        {
+          instanceId: "hub-a",
+          unresolvedSends: 0,
+        },
+        stop.signal,
+      );
+      expect(answer).toMatchObject(
+        lands
+          ? { mode: "managed", authorityGeneration: 1 }
+          : refused("stopped"),
+      );
+      expect(updates).toBe(1);
+      expect(reads).toEqual([stop.signal, undefined]);
+      expect((await store.readRef(BRANCH)) !== head).toBe(lands);
+    },
+  );
+
+  test("a repository that transferred from another namespace cannot prove absence here", async () => {
+    const store = await seededStore();
+    store.markRepositoryTransferred(REPO);
+    expect(await service(store).verify(REPO)).toMatchObject(
+      refused("transfer-history-unverified"),
+    );
   });
 
   test("a pass of a dozen reads at 500 ms each verifies within its pass deadline", async () => {

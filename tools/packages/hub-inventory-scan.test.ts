@@ -146,14 +146,15 @@ describe("a scan that does not see the whole scope", () => {
     expect(rows(reads)).toEqual({ 1: "current", 2: "current" });
   });
 
-  test("of a source nobody bound here reads nothing", async () => {
+  test("of a tracker namespace without a record reads nothing", async () => {
     using reads = await openReads();
+    // A registry's silence proves nothing about a tracker namespace.
     expect(
       await reads.scanner.scan({
         partition: LINEAR_PARTITION,
         scope: { kind: "issues", namespace: "team-2" },
       }),
-    ).toEqual({ kind: "interrupted", reason: "outside-scope" });
+    ).toEqual({ kind: "interrupted", reason: "scope-unverified" });
     expect(reads.requests).toEqual([]);
   });
 });

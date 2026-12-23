@@ -418,7 +418,11 @@ export class WorkList {
           page.groupCounts &&
           this.#defaultPage()
         ) {
-          this.#viewer.keepWork(group, this.#scope, this.#page);
+          this.#viewer.keepWork({
+            group,
+            scope: this.#scope,
+            page: this.#page,
+          });
         }
         this.#workOrder =
           this.#section === "work"
