@@ -2970,10 +2970,26 @@ The log's `hub.source` event names the step that failed. The fault
 `outbound-record-damaged` names a source whose stored hold or budget cannot be
 read, and `outbound-storage-failed` one the database failed for, such as on a
 full disk. The Hub sends that source nothing. Each is logged once for each
-source. The `hub.webhook.refused` event records the status, closed refusal code
-and process-wide refusal count without request content. An error message could
-quote a credential, so the event holds only the kind of the error and the
-leading codes of a refusal.
+source. The `hub.webhook.refused` event records the status, the closed
+refusal code, the sender (`github`, `linear` or
+`unknown`), the event kind the sender's unsigned event header names (a kind
+from a closed list, else `other`, or `unknown` without the header), the check
+it failed and the process-wide refusal count. The first refusal in each group
+per minute emits a line. Health counts every refusal. The checks are `http`
+(the HTTP parser refused it), `route`, `size`, `signature`, `body` (not a JSON object),
+`shape` (a signed body without the IDs its event needs), `scope` (a source
+this Hub does not serve), `busy`, `deadline`, `sender-left` (the sender hung
+up before the answer or before its whole body came, so it saw a timeout and
+learns nothing) and `other`. A
+connection that ends or is reset without a request in flight, as when a proxy
+drops an idle connection, is no refusal and is not logged. A signed delivery
+of a kind the Hub does not use is answered 2xx and counted in
+`hub.webhook.ignored` by sender and kind. Health shows the exact number of
+the last hour's refusals and their largest groups by sender, kind and check,
+counted to the second, to a viewer who sees every
+repository this Hub serves and sends `X-Jig-Webhook-Refusals: 1`. An error
+message could quote a credential, so the event holds only the kind of the
+error and the leading codes of a refusal.
 
 ### Limits
 

@@ -122,7 +122,7 @@ export interface RecoveredFeedOptions {
   ) => Required<
     Pick<ViewerHealthSummary, "hubCircuitBreakers" | "degradedSources">
   > &
-    Pick<ViewerHealthSummary, "tokenRenewals">;
+    Pick<ViewerHealthSummary, "tokenRenewals" | "webhookRefusals">;
   readonly pickupLabels?: readonly string[];
   readonly repoIcons?: (
     repositories: readonly BoundRepository[],

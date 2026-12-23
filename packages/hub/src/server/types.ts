@@ -3,7 +3,7 @@ import type { KeyObject } from "node:crypto";
 import type { ViewerSession } from "../core/viewer/ports.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import type { RecoveryCheckpoint } from "../recovery-log/port.ts";
-import type { RefusalCode } from "./refusal.ts";
+import type { RefusalCode, WebhookCheck } from "./refusal.ts";
 import type { Failure, Outcome } from "./outcome.ts";
 
 type Awaitable<T> = T | Promise<T>;
@@ -87,6 +87,16 @@ export interface ViewerPrincipal {
 }
 
 export type WebhookSource = "github" | "linear";
+
+/** One refused webhook request, without its contents. `event` is the known
+ * kind the source's unsigned event header names, `other` or `unknown`. */
+export interface WebhookRefusal {
+  readonly code: RefusalCode;
+  readonly status: number;
+  readonly source: WebhookSource | "unknown";
+  readonly event: string;
+  readonly check: WebhookCheck;
+}
 
 export type HubPrincipal =
   | {
@@ -213,6 +223,8 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly workRanOn?: boolean;
   readonly hubQuestions?: boolean;
   readonly tokenRenewals?: boolean;
+  /** Asks for the refused webhooks of the last hour in Health. */
+  readonly webhookRefusals?: boolean;
   readonly mergeWaitReason?: boolean;
   readonly askMergeAgain?: boolean;
   /** Asks for the names that a press brings back, so that it acts on what was
@@ -223,6 +235,9 @@ export interface HubRequest extends HubRateLimitRequest {
   /** The delivery ID a webhook source put in a header. No signature covers it,
    * so it only helps to find a delivery and never identifies one. */
   readonly deliveryHint?: string;
+  /** The event kind a webhook's unsigned header names: a known kind, `other`
+   * or `unknown`. */
+  readonly webhookEvent?: string;
   readonly message: unknown;
   readonly rawBody: Uint8Array;
 }
@@ -297,8 +312,9 @@ export interface HubOptions {
   readonly handlers?: HubHandlers;
   readonly lanes?: HubLanes;
   readonly now?: () => number;
-  /** Counts closed codes from the webhook listener, including before admission. */
-  readonly onWebhookRefusal?: (code: RefusalCode, status: number) => void;
+  /** Told of each refused webhook request, including before admission. A
+   * connection that ends without a request is no refusal. */
+  readonly onWebhookRefusal?: (refusal: WebhookRefusal) => void;
   /** Receives original errors through the supervisor's private diagnostic channel. */
   readonly onDefect?: (event: HubDefect) => Awaitable<void>;
 }
