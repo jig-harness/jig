@@ -21,7 +21,7 @@ export class HealthStallSection {
   readonly root = h(
     "section",
     "health-card health-stall",
-    h("h2", "", "Hub pauses"),
+    h("h2", "", "Event loop pauses"),
     this.#detail,
   );
   readonly #viewer: LiveViewer;
@@ -75,7 +75,7 @@ export class HealthStallSection {
         details = "";
         nextMs = unservedMs;
       } else {
-        details = diagnostic(error, "Hub pauses unavailable.");
+        details = diagnostic(error, "Pause measurements are unavailable.");
       }
     }
     if (reading.signal.aborted) return;
