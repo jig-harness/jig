@@ -28,7 +28,11 @@ import { keptEvents } from "./source-history.ts";
 import { type DeclineReason, lastDecline } from "./offer-declines.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
-import { changedMs, sourceChangedAt } from "./source-change.ts";
+import {
+  changeReadPerItem,
+  changedMs,
+  sourceChangedAt,
+} from "./source-change.ts";
 import { type FailedRead, failedReadOf } from "./source-reads.ts";
 import type {
   SourceItemRef,
@@ -532,6 +536,7 @@ export function workItemOperations(
     groups: WorkGroups | undefined,
   ) {
     if (!repositoryIds.length) return { matching: [], revision: 0 };
+    const perItem = changeReadPerItem(db, search);
     const started = new Map(
       db
         .all<{ work_id: string; granted_ms: bigint; open: bigint }>(
@@ -567,7 +572,7 @@ export function workItemOperations(
         closed_ms: bigint | null;
         readiness_expires: bigint | null;
       }>(
-        sql`SELECT i.p,i.item,i.evidence_rev,${search || db.pinned ? sql`NULL` : changedMs} AS changed,
+        sql`SELECT i.p,i.item,i.evidence_rev,${perItem ? sql`NULL` : changedMs} AS changed,
           ${isOpen} AS open, i.repo,i.title,i.issue_key,i.pr_number,i.epic_id,i.priority,i.closed_ms,i.readiness_expires,
           ${search?.linkedIssueRepositories ? mayLinkIssues(search.linkedIssueRepositories) : sql`0`} AS may_link FROM ${source}
           WHERE ${within(repositoryIds)} AND ${allowed}`,
@@ -615,7 +620,7 @@ export function workItemOperations(
           )
             return [];
           const sourceChangedMs = storedInteger(
-            (search || db.pinned ? sourceChangedAt(db, p, item) : changed) ?? 0,
+            (perItem ? sourceChangedAt(db, p, item) : changed) ?? 0,
             "item change",
           );
           const grantedMs = started.get(workId)?.granted_ms ?? 0;

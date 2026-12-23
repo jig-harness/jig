@@ -83,3 +83,10 @@ export function sourceChangedAt(
   }
   return at;
 }
+
+/** Whether a list reads each item's change time after filtering its rows,
+ * rather than in the row read: a search reads few items, and a pinned reader
+ * keeps the times it read. */
+export function changeReadPerItem(db: Queries, search: unknown): boolean {
+  return search !== undefined || db.pinned !== undefined;
+}

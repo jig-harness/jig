@@ -99,6 +99,14 @@ export function feedReads({
     }
   }
 
+  /** Whether a held poll reads again: it is not over, the viewer still has
+   * access, and its last read is a gap behind. */
+  async function mayRead(access: ViewerAccess, over: AbortSignal) {
+    if (over.aborted || !viewers.verifyAccess(access).ok) return false;
+    await paced(access.principalId, over);
+    return !over.aborted;
+  }
+
   function enter({ principalId }: ViewerAccess, isPoll: boolean): () => void {
     const admitted = admit(principalId, isPoll);
     if (typeof admitted === "function") return admitted;
@@ -191,9 +199,7 @@ export function feedReads({
     over.addEventListener("abort", wake, { once: true });
     try {
       let since: Exclude<ReturnType<typeof feed.quietSince>, "can-wait">;
-      while (!over.aborted && viewers.verifyAccess(access).ok) {
-        await paced(access.principalId, over);
-        if (over.aborted) break;
+      while (await mayRead(access, over)) {
         woken = Promise.withResolvers<void>();
         const reading = { ...access, workRounds, activeWork };
         const prepared = await feed.prepareChanges(payload, reading, over, {
