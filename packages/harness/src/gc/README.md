@@ -302,8 +302,10 @@ and the configured idle guard. Process cleanup and directory removal are
 separate receipt entries. Once the registered runner has exited, collection
 can reap its registered children. The directory stays until another proof
 confirms every holder gone. The collector checks again under exclusive
-scratch admission before each action. It does not sweep at test startup or
-use age as ownership evidence.
+scratch admission before each action. It does not use age as ownership
+evidence; the test preload removes an abandoned scope at the next run's
+start only when its recorded owner and closed fixture membership prove
+every holder gone, under the same scratch admission.
 
 The fixture registry caps new registrations at the
 [host's configured limit](../../../../plugin/CONFIGURATION.md#the-machines-collection-policy).
