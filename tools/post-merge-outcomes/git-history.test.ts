@@ -258,6 +258,22 @@ describe("hardened git-history boundaries and footman fixtures", () => {
     rmSync(scratch, { recursive: true, force: true });
   });
 
+  it("scores a named Repair-Origin from a squash message as a stated repair", () => {
+    const repo = join(scratch, "repair-origin");
+    initRepo(repo);
+    writeIn(repo, "base.txt", makeLines("base", 10));
+    commitIn(repo, "feat: base (#1)", "2026-01-01T00:00:00Z");
+    writeIn(repo, "base.txt", "remaining\n");
+    commitIn(
+      repo,
+      "fix: trim base (#2)\n\n* fix: trim base\n\nRepair-Origin: #1 (base probe)",
+      "2026-01-02T00:00:00Z",
+    );
+    const rates = study(repo).readings[0]?.overall.rates;
+    expect(rates?.["stated-repair"].over).toBe(1);
+    expect(rates?.["candidate-type"].over).toBe(0);
+  });
+
   it("reports the net tree when the branch begins with a rebased pull request", () => {
     const repo = join(scratch, "root-rebase");
     initRepo(repo);
@@ -572,7 +588,11 @@ describe("hardened git-history boundaries and footman fixtures", () => {
     // Merge commit whose wrapper subject lacks a type, with a fix: side branch:
     git(["checkout", "-q", "-b", "fix-side"], undefined, repo);
     writeIn(repo, specialName, "line-4\n");
-    commitIn(repo, "fix: trim special file", "2026-01-07T00:00:00Z");
+    commitIn(
+      repo,
+      "fix: trim special file\n\nRepair-Origin: #1 (bisect)",
+      "2026-01-07T00:00:00Z",
+    );
     git(["checkout", "-q", "main"], undefined, repo);
     git(
       [
@@ -616,7 +636,8 @@ describe("hardened git-history boundaries and footman fixtures", () => {
       true,
     );
     const analysis = analyze(full, DEFAULT_PROTOCOL);
-    expect(analysis.readings[0]?.overall.rates["candidate-type"].over).toBe(1);
+    expect(analysis.readings[0]?.overall.rates["stated-repair"].over).toBe(1);
+    expect(analysis.readings[0]?.overall.rates["candidate-type"].over).toBe(0);
   });
 
   it("aborts cleanly when signal is cancelled", async () => {

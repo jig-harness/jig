@@ -109,8 +109,10 @@ history stay in-window even under committer clock skew (`elapsedDays` clamped
 at 0). An uncollected edit invalidates earlier line ownership for subsequent
 edits. Matches observed before the gap stay valid, and known additions rebuild
 ownership from that point. A stated revert is read from `This reverts commit <sha>` or
-`Reverts: #N` in the commit message; a stated repair trailer is read from
-`Repairs: <change>` or `Repair-For: <change>`.
+`Reverts: #N` in the commit message. A named `Repair-Origin: <change> (evidence)`
+trailer states a repair of that change. `none` and `unknown` name no change.
+Without a `Repair-Origin` statement, the tool checks historical `Repairs: <change>`
+and `Repair-For: <change>` lines.
 
 **Optional evidence file.** `post-merge-outcomes-evidence/v1` supplies optional
 attributes and statements keyed by change id or full commit SHA. Each change
@@ -202,8 +204,8 @@ as `row-01`) exits 2 instead of silently attaching grades to another pair.
   detected by `git diff-tree -M` carry line provenance across paths; a file
   rewritten beyond Git's rename threshold appears as a deletion and addition.
 - **Commit messages and optional evidence.** Stated reverts (`This reverts
-  commit <sha>`, `Reverts: #N`) and stated repair trailers (`Repairs: <change>`,
-  `Repair-For: <change>`) are read from commit messages and may also be
+  commit <sha>`, `Reverts: #N`) and stated repairs (a named `Repair-Origin`
+  or a historical repair line) are read from commit messages and may also be
   supplied in the evidence file; optional attributes and `plannedFollowUp` are
   known only when the evidence file supplies them. Unmatched or ambiguous
   statements are reported and counted as ordinary work.

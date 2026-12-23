@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import { basename, resolve } from "node:path";
 import { ExitError, USAGE_EXIT } from "../../plugin/shared/cli.ts";
 import { withoutLeakyGitEnv } from "../../plugin/shared/guarded-git-spawn.ts";
+import { parseRepairOrigin } from "../../plugin/shared/repair-origin.ts";
 import type { Change, ChangeEdit, History, MergeMapping } from "./model.ts";
 import {
   mergeRawAndPatch,
@@ -50,7 +51,7 @@ interface PendingUnit {
   mapping: MergeMapping;
   subject: string;
   commitType?: string;
-  needsSideType: boolean;
+  mergeMessage?: string;
   reverts?: string;
   repairs?: string;
 }
@@ -354,8 +355,17 @@ function revertTarget(subject: string, body: string): string | undefined {
   return undefined;
 }
 
-function repairTarget(subject: string, body: string): string | undefined {
-  const text = `${subject}\n${body}`;
+function repairTarget(messages: readonly string[]): string | undefined {
+  const statements = messages
+    .map(parseRepairOrigin)
+    .filter((result) => result.ok || result.problem.code !== "missing");
+  if (statements.length > 0) {
+    const statement = statements.length === 1 ? statements[0] : undefined;
+    return statement?.ok && statement.origin.kind === "change"
+      ? statement.origin.change
+      : undefined;
+  }
+  const text = messages.join("\n");
   const line = /(?:^|\n)\s*(?:Repairs|Repair-For):\s*(.+)$/im.exec(text);
   if (!line) return undefined;
   const value = (line[1] as string).trim().split(/\s+/)[0] ?? "";
@@ -405,7 +415,6 @@ function buildMergeUnit(first: CommitMeta): PendingUnit {
   const n = prNumberOf(first.subject);
   const type = commitTypeOf(first.subject);
   const reverts = revertTarget(first.subject, first.body);
-  const repairs = repairTarget(first.subject, first.body);
   return {
     id: n ? `pr#${n}` : `commit:${first.sha.slice(0, 12)}`,
     mergeCommit: first.sha,
@@ -416,9 +425,8 @@ function buildMergeUnit(first: CommitMeta): PendingUnit {
     mapping: "merge",
     subject: first.subject,
     ...(type ? { commitType: type } : {}),
-    needsSideType: type === undefined && first.parents[0] !== undefined,
+    mergeMessage: `${first.subject}\n\n${first.body}`,
     ...(reverts ? { reverts } : {}),
-    ...(repairs ? { repairs } : {}),
   };
 }
 
@@ -429,12 +437,9 @@ function buildPrGroupUnit(
   const first = group[0] as CommitMeta;
   const last = group[group.length - 1] as CommitMeta;
   const type = unanimousCommitType(group.map((c) => c.subject));
-  const bodies = [...group]
-    .reverse()
-    .map((c) => `${c.subject}\n${c.body}`)
-    .join("\n");
-  const reverts = revertTarget("", bodies);
-  const repairs = repairTarget("", bodies);
+  const messages = [...group].reverse().map((c) => `${c.subject}\n\n${c.body}`);
+  const reverts = revertTarget("", messages.join("\n"));
+  const repairs = repairTarget(messages);
   return {
     id: `pr#${n}`,
     mergeCommit: last.sha,
@@ -445,7 +450,6 @@ function buildPrGroupUnit(
     mapping: group.length >= 2 ? "rebase" : "squash",
     subject: first.subject,
     ...(type ? { commitType: type } : {}),
-    needsSideType: false,
     ...(reverts ? { reverts } : {}),
     ...(repairs ? { repairs } : {}),
   };
@@ -454,7 +458,7 @@ function buildPrGroupUnit(
 function buildDirectUnit(first: CommitMeta): PendingUnit {
   const type = commitTypeOf(first.subject);
   const reverts = revertTarget(first.subject, first.body);
-  const repairs = repairTarget(first.subject, first.body);
+  const repairs = repairTarget([`${first.subject}\n\n${first.body}`]);
   return {
     id: `commit:${first.sha.slice(0, 12)}`,
     mergeCommit: first.sha,
@@ -465,7 +469,6 @@ function buildDirectUnit(first: CommitMeta): PendingUnit {
     mapping: "direct",
     subject: first.subject,
     ...(type ? { commitType: type } : {}),
-    needsSideType: false,
     ...(reverts ? { reverts } : {}),
     ...(repairs ? { repairs } : {}),
   };
@@ -503,14 +506,14 @@ function unitizeMetadata(records: readonly CommitMeta[]): PendingUnit[] {
   return units;
 }
 
-async function resolveMergeSideTypes(
+async function resolveMergeMetadata(
   root: string,
   units: readonly PendingUnit[],
   deadlineMs: number,
   signal?: AbortSignal,
 ): Promise<void> {
   for (const unit of units) {
-    if (!unit.needsSideType || unit.parentCommit === null) continue;
+    if (unit.mergeMessage === undefined || unit.parentCommit === null) continue;
     const res = await runGit(
       [
         ...COMMON_GIT_FLAGS,
@@ -518,16 +521,21 @@ async function resolveMergeSideTypes(
         "--no-merges",
         "--no-patch",
         "-z",
-        "--format=%s",
+        "--format=%B",
         `${unit.parentCommit}..${unit.mergeCommit}`,
         "--",
       ],
       { cwd: root, deadlineMs, signal },
     );
-    if (res.stdout === "") continue;
-    const subjects = res.stdout.split("\0").filter((s) => s !== "");
-    const inferred = unanimousCommitType(subjects);
-    if (inferred !== undefined) unit.commitType = inferred;
+    const messages = res.stdout.split("\0").filter((message) => message !== "");
+    if (unit.commitType === undefined) {
+      const inferred = unanimousCommitType(
+        messages.map((message) => message.split("\n", 1)[0] ?? ""),
+      );
+      if (inferred !== undefined) unit.commitType = inferred;
+    }
+    const repairs = repairTarget([unit.mergeMessage, ...messages]);
+    if (repairs !== undefined) unit.repairs = repairs;
   }
 }
 
@@ -764,9 +772,9 @@ export async function readGitHistory(options: GitOptions): Promise<History> {
   const inCohort = (unit: PendingUnit) =>
     unit.mergedAt <= options.until &&
     (options.since === undefined || unit.mergedAt >= options.since);
-  await resolveMergeSideTypes(
+  await resolveMergeMetadata(
     root,
-    replay.filter(inCohort),
+    replay.filter((unit) => unit.mergedAt <= options.until),
     deadlineMs,
     options.signal,
   );
