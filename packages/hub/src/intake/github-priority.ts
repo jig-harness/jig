@@ -1,8 +1,12 @@
 // Scope: read an issue's rank from the repository's configured GitHub field.
 import { object } from "../server/wire.ts";
-import { issueLabels } from "./github-facts.ts";
-import type { answerErrors } from "./graphql.ts";
-import { instantMs, itemNumber, type Json } from "./values.ts";
+import {
+  githubIssueBlockers,
+  githubIssueParent,
+  issueLabels,
+} from "./github-facts.ts";
+import { type answerErrors, wholeList } from "./graphql.ts";
+import { instantMs, itemNumber, type Json, stated } from "./values.ts";
 
 export const PRIORITY_POLICY =
   "priorityPolicy: object(expression: $policy) { ... on Blob { text isTruncated } }";
@@ -123,31 +127,45 @@ export function readIssuePriority(
   return errors.some(({ path }) => path[1] === "issue") ? null : rank(issue);
 }
 
-export function failedListedPriority({ path }: GraphqlError) {
+type ListingField = "issueFieldValues" | "parent" | "blockedBy";
+
+export function failedListingField({
+  path,
+}: GraphqlError): { index: number; field: ListingField } | undefined {
   const [root, key, field, index, listField] = path;
   return root === "repository" &&
     key === "issues" &&
     field === "nodes" &&
     typeof index === "number" &&
-    listField === "issueFieldValues"
-    ? index
+    (listField === "issueFieldValues" ||
+      listField === "parent" ||
+      listField === "blockedBy")
+    ? { index, field: listField }
     : undefined;
 }
 export function listedIssue(
   node: unknown,
   rank: ReturnType<typeof issuePriority>,
-  denied: boolean,
+  failed: readonly ListingField[] | undefined,
+  context: Parameters<typeof githubIssueParent>[1],
 ) {
   const issue = object(node);
   const number = itemNumber(issue?.number);
   const updatedAtMs = instantMs(issue?.updatedAt);
   if (!issue || number === undefined || updatedAtMs === undefined) return [];
-  const priority = denied ? null : rank(issue);
+  const priority = failed?.includes("issueFieldValues") ? null : rank(issue);
+  const { complete, ...parent } = githubIssueParent(issue, context);
+  const blockedBy = failed?.includes("blockedBy")
+    ? null
+    : (wholeList(githubIssueBlockers(issue, context.forgeId)) ??
+      (issue.blockedBy === undefined ? undefined : null));
   return [
     {
       itemId: String(number),
       updatedAtMs,
       labels: issueLabels(issue) ?? null,
+      ...(complete && !failed?.includes("parent") ? parent : {}),
+      ...stated("blockedBy", blockedBy),
       ...(priority === undefined ? {} : { priority }),
     },
   ];
