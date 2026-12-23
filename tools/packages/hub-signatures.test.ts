@@ -8,7 +8,10 @@ import {
   parseHostSignature,
   verifyHostSignature,
 } from "../../packages/hub/src/server/signatures.ts";
-import { createHubClient } from "../../packages/protocol/src/hub-client.ts";
+import {
+  createHubClient,
+  type SignedOptions,
+} from "../../packages/protocol/src/hub-client.ts";
 import {
   type EffectRefusedReply,
   isEffectRefusedReply,
@@ -275,7 +278,7 @@ test.each([
   [403, "grant-stale"],
   [409, "stale-revision"],
 ] as const)(
-  "the pinned client delivers a signed HTTP %i effect refusal",
+  "the pinned client delivers a signed HTTP %i effect refusal its caller expects",
   async (status, code) => {
     const instanceId = "hub-test";
     const reply: EffectRefusedReply = {
@@ -320,18 +323,22 @@ test.each([
       },
       { now: () => 100 },
     );
-    const result = await client.signed(
-      "/v1/effect/reserve",
-      { id: reply.replyTo },
-      {
-        credentialId: "test-key",
-        incarnation: "boot-1",
-        authorityGeneration: 1,
-        key: host.privateKey,
-      },
-      isEffectRefusedReply,
-    );
-    expect(result).toEqual(reply);
+    const signer = {
+      credentialId: "test-key",
+      incarnation: "boot-1",
+      authorityGeneration: 1,
+      key: host.privateKey,
+    };
+    const ask = (options?: SignedOptions) =>
+      client.signed(
+        "/v1/effect/reserve",
+        { id: reply.replyTo },
+        signer,
+        isEffectRefusedReply,
+        options,
+      );
+    expect(await ask({ refusal: isEffectRefusedReply })).toEqual(reply);
+    await expect(ask()).rejects.toMatchObject({ code: "unverified-reply" });
   },
 );
 

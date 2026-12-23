@@ -4,7 +4,6 @@
 import { createHash, type KeyObject, randomBytes, verify } from "node:crypto";
 import {
   type EpochCurrentReply,
-  isEffectRefusedReply,
   isEpochCurrentReply,
   isErrorEnvelope,
 } from "./contract/entry.ts";
@@ -40,6 +39,13 @@ const SIGNATURE_SECONDS = 60;
 export interface RequestLimits {
   readonly deadlineMs?: number;
   readonly signal?: AbortSignal;
+}
+
+/** A signed request's limits, and the refusal its caller expects. A reply
+ * the hub sends with HTTP 403 or 409 counts only as an error envelope or as
+ * a message that `refusal` accepts. */
+export interface SignedOptions extends RequestLimits {
+  readonly refusal?: Guard<unknown>;
 }
 
 export interface HostClock {
@@ -130,7 +136,12 @@ export function createHubClient(
   }
 
   /** The body of a reply the pinned key signed for this very request. */
-  function verified(response: Response, bytes: Buffer, nonce: string): string {
+  function verified(
+    response: Response,
+    bytes: Buffer,
+    nonce: string,
+    refusal?: Guard<unknown>,
+  ): string {
     const field = (name: string) => response.headers.get(name) ?? "";
     const wireKey = field("x-jig-public-key");
     const key = readPublicKey("Ed25519", wireKey);
@@ -171,7 +182,7 @@ export function createHubClient(
       const message = parsed(body);
       if (
         !isErrorEnvelope(message) &&
-        !((status === 403 || status === 409) && isEffectRefusedReply(message))
+        !((status === 403 || status === 409) && refusal?.(message))
       )
         throw unverified(`HTTP ${status} cannot carry a success reply`);
     }
@@ -220,7 +231,7 @@ export function createHubClient(
     path: string,
     body: string,
     signer: HostSigner,
-    limits?: RequestLimits,
+    limits?: SignedOptions,
   ): Promise<string> {
     const nonce = randomToken();
     const createdSec = Math.floor(clock.now() / 1_000);
@@ -250,7 +261,7 @@ export function createHubClient(
       { ...identity, ...signature },
       limits,
     );
-    return verified(response, bytes, nonce);
+    return verified(response, bytes, nonce, limits?.refusal);
   }
 
   /** One signed request and its reply, refusals included. A hub that recovered
@@ -261,13 +272,13 @@ export function createHubClient(
     path: string,
     body: string,
     signer: HostSigner,
-    limits?: RequestLimits,
+    limits?: SignedOptions,
   ): Promise<string> {
     const deadline = AbortSignal.timeout(limits?.deadlineMs ?? DEADLINE_MS);
     const signal = limits?.signal
       ? AbortSignal.any([deadline, limits.signal])
       : deadline;
-    const shared: RequestLimits = { ...limits, signal };
+    const shared: SignedOptions = { ...limits, signal };
     let fetchedEpoch = false;
     let resigned = false;
     for (;;) {
@@ -302,7 +313,7 @@ export function createHubClient(
       message: { readonly id: string },
       signer: HostSigner,
       isReply: Guard<T>,
-      limits?: RequestLimits,
+      limits?: SignedOptions,
     ): Promise<T> {
       return answer(
         await exchange(path, JSON.stringify(message), signer, limits),
