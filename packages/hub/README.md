@@ -153,9 +153,11 @@ a new recovery epoch.
 Keep these rules, because no database server enforces them:
 
 - **Never start a Hub from a snapshot of a whole disk or virtual machine.**
-  The snapshot takes back the database and the log together, and the Hub cannot
-  notice. It could start work twice or accept a host that you revoked. A
-  snapshot must not include the log's copy on the second disk.
+  Without a synchronous copy outside the snapshot (or when the snapshot rolls
+  back the copy too), the snapshot takes back the database and the log together
+  and the Hub cannot notice: it could start work twice or accept a host that you
+  revoked. When `recoveryCopyPath` sits on a second disk outside the snapshot,
+  startup catches a rolled-back log and refuses it as `log-behind-copy`.
 - **Run agents where they cannot open the log**, under another account or in
   an isolation without its directory. Whoever can write the log can rewrite
   what the Hub decided.
@@ -199,11 +201,16 @@ start.
 
 Without `recoveryCopyPath`, no command makes a lost or refused log again, and a
 database backup cannot be opened without it. With the copy still on its second
-disk, `rebuild-log` makes the log again from it under a new recovery epoch;
-then restore a lost database, or start a Hub that still has one:
+disk, move any older or refused log and its `-wal`, `-shm` and `-note` files
+away if they remain, then run `rebuild-log` to make the log again from the copy
+under a new recovery epoch. Because the rebuilt log is at a newer recovery
+epoch, a surviving database also needs `restore` before `start` (if the
+database was lost too, put back a backup or run `provision` before `restore`):
 
 ```sh
 bun --no-env-file --no-install main.js rebuild-log hub.json
+bun --no-env-file --no-install main.js restore hub.json
+bun --no-env-file --no-install main.js start hub.json
 ```
 
 Otherwise set up a new Hub:

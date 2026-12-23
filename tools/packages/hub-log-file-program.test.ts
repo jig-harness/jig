@@ -11,6 +11,7 @@ import {
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
+import { noteChanged } from "../../packages/hub/src/recovery-log/sqlite-place.ts";
 import {
   openSqliteRecoveryCoordinator,
   openSqliteRecoveryLog,
@@ -420,10 +421,11 @@ test("rebuild-log makes a lost log from its copy under a new recovery epoch", as
     const overrides = copyAt(log, copy);
     run("provision", overrides);
     clock.set(-360_000);
+    let hostId = "";
     await serve(
       async ({ host }) => {
         clock.set(0);
-        await enrollment(host).join();
+        ({ hostId } = await enrollment(host).join());
       },
       { overrides },
     );
@@ -438,15 +440,87 @@ test("rebuild-log makes a lost log from its copy under a new recovery epoch", as
     expect(rebuilt.rebuilt.recoveryEpoch).toBeGreaterThan(0);
     expect(existsSync(log)).toBe(true);
     // The copy reaches the rebuilt log's new epoch.
-    using coordinator = openSqliteRecoveryCoordinator(copy);
-    expect(await coordinator.readCoordinator("hub")).toEqual({
-      ok: true,
-      value: {
-        instanceId: "hub",
-        coordinatorFenceToken: rebuilt.rebuilt.coordinatorFenceToken,
-        recoveryEpoch: rebuilt.rebuilt.recoveryEpoch,
+    {
+      using coordinator = openSqliteRecoveryCoordinator(copy);
+      expect(await coordinator.readCoordinator("hub")).toEqual({
+        ok: true,
+        value: {
+          instanceId: "hub",
+          coordinatorFenceToken: rebuilt.rebuilt.coordinatorFenceToken,
+          recoveryEpoch: rebuilt.rebuilt.recoveryEpoch,
+        },
+      });
+    }
+    // A surviving database is behind the rebuilt epoch and requires restore before start.
+    run("start", overrides, "restore-required");
+    run("restore", overrides);
+    await serve(
+      async ({ host, feed }) => {
+        expect(await readiness(feed)).toBe(200);
+        expect(await enrollment(host).administer(["hosts"])).toMatchObject([
+          { hostId, status: "active" },
+        ]);
       },
-    });
+      { overrides },
+    );
+  });
+}, 120_000);
+
+test("log-behind-copy refuses start and restore and guides recovery from the copy", async () => {
+  await withProgram(async (program) => {
+    const { run, serve, enrollment, clock } = program;
+    const { database, log, in: at } = paths(program);
+    const copy = at("recovery-copy.sqlite");
+    const overrides = copyAt(log, copy);
+    run("provision", overrides);
+    clock.set(-360_000);
+    let hostId = "";
+    await serve(
+      async ({ host }) => {
+        clock.set(0);
+        ({ hostId } = await enrollment(host).join());
+      },
+      { overrides },
+    );
+    // Snapshot the first disk (database and primary log) while the copy stays independent.
+    const savedDatabase = at("saved-database.sqlite");
+    const savedLog = at("saved-log.sqlite");
+    copyFileSync(database, savedDatabase);
+    copyFileSync(log, savedLog);
+    await serve(
+      async ({ host }) => {
+        await enrollment(host).administer(["revoke", "host", hostId]);
+      },
+      { overrides },
+    );
+    // Roll back the first disk in place (keeping the inode, as a volume snapshot does), leaving the copy ahead.
+    for (const suffix of ["", "-wal", "-shm", "-run"])
+      rmSync(database + suffix, { force: true });
+    copyFileSync(savedDatabase, database);
+    for (const suffix of ["-wal", "-shm", "-note"])
+      rmSync(log + suffix, { force: true });
+    copyFileSync(savedLog, log);
+    noteChanged(log);
+
+    const startRefusal = run("start", overrides, "log-behind-copy");
+    expect(startRefusal).toContain("main.js rebuild-log <configuration>");
+    expect(startRefusal).toContain("main.js restore <configuration>");
+    run("restore", overrides, "log-behind-copy");
+
+    // Following the refusal's procedure resolves the older log from the copy.
+    for (const suffix of ["", "-wal", "-shm", "-note"])
+      rmSync(log + suffix, { force: true });
+    run("rebuild-log", overrides);
+    run("restore", overrides);
+    await serve(
+      async ({ host, feed }) => {
+        expect(await readiness(feed)).toBe(200);
+        expect(await enrollment(host).administer(["hosts"])).toMatchObject([
+          { hostId, status: "revoked" },
+        ]);
+      },
+      { overrides },
+    );
   });
 }, 120_000);
 

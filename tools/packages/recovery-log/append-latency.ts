@@ -48,31 +48,68 @@ function percentile(samples: readonly number[], fraction: number) {
   return ordered[rank - 1] ?? 0;
 }
 
-async function main() {
-  const [logDirectory = "", copyDirectory = "", count = "200"] =
-    process.argv.slice(2);
-  if (!logDirectory || !copyDirectory) {
-    console.error(
+interface LatencyArgs {
+  readonly logDirectory: string;
+  readonly copyDirectory: string;
+  readonly entries: number;
+}
+
+function fail(message: string): undefined {
+  console.error(message);
+  process.exitCode = 1;
+  return undefined;
+}
+
+function parseArgs(argv: readonly string[]): LatencyArgs | undefined {
+  const [logDirectory = "", copyDirectory = "", count = "200"] = argv;
+  if (!logDirectory || !copyDirectory)
+    return fail(
       "usage: bun tools/packages/recovery-log/append-latency.ts <log-directory> <copy-directory> [entries]",
     );
-    process.exitCode = 1;
-    return;
-  }
   const entries = Number(count);
-  if (!Number.isSafeInteger(entries) || entries < 1) {
-    console.error("entries must be a positive integer");
-    process.exitCode = 1;
-    return;
-  }
-  for (const directory of [logDirectory, copyDirectory]) {
+  if (!Number.isSafeInteger(entries) || entries < 1)
+    return fail("entries must be a positive integer");
+  return { logDirectory, copyDirectory, entries };
+}
+
+function checkPrivateDirectories(directories: readonly string[]): boolean {
+  const account = BigInt(process.geteuid?.() ?? -1);
+  for (const directory of directories) {
     const { uid, mode } = statSync(directory, { bigint: true });
-    const account = BigInt(process.geteuid?.() ?? -1);
     if (uid !== account || mode & 0o022n) {
-      console.error(`not a private directory: ${directory}`);
-      process.exitCode = 1;
-      return;
+      fail(`not a private directory: ${directory}`);
+      return false;
     }
   }
+  return true;
+}
+
+async function measureAppends(
+  path: string,
+  copyPath: string,
+  entries: number,
+): Promise<readonly number[] | undefined> {
+  const samples: number[] = [];
+  createSqliteRecoveryLog(path, "hub", ["work"]);
+  createSqliteRecoveryCopy(path, copyPath);
+  using log = openSqliteRecoveryLog(path, { copyPath });
+  let previous = EMPTY_RECOVERY_CHECKPOINT;
+  for (let i = 0; i < entries; i += 1) {
+    const began = performance.now();
+    const appended = await log.append(entry(randomUUID(), previous));
+    const elapsed = performance.now() - began;
+    if (!appended.ok) return fail(`append refused: ${appended.code}`);
+    previous = appended.value;
+    samples.push(elapsed);
+  }
+  return existsSync(copyPath) ? samples : fail("the copy is missing");
+}
+
+async function main() {
+  const parsed = parseArgs(process.argv.slice(2));
+  if (!parsed) return;
+  const { logDirectory, copyDirectory, entries } = parsed;
+  if (!checkPrivateDirectories([logDirectory, copyDirectory])) return;
   const logRoot = mkdtempSync(
     join(realpathSync(logDirectory), "jig-append-latency-"),
   );
@@ -81,29 +118,9 @@ async function main() {
   );
   const path = join(logRoot, "log.sqlite");
   const copyPath = join(copyRoot, "copy.sqlite");
-  const samples: number[] = [];
   try {
-    createSqliteRecoveryLog(path, "hub", ["work"]);
-    createSqliteRecoveryCopy(path, copyPath);
-    using log = openSqliteRecoveryLog(path, { copyPath });
-    let previous = EMPTY_RECOVERY_CHECKPOINT;
-    for (let i = 0; i < entries; i += 1) {
-      const began = performance.now();
-      const appended = await log.append(entry(randomUUID(), previous));
-      const elapsed = performance.now() - began;
-      if (!appended.ok) {
-        console.error(`append refused: ${appended.code}`);
-        process.exitCode = 1;
-        return;
-      }
-      previous = appended.value;
-      samples.push(elapsed);
-    }
-    if (!existsSync(copyPath)) {
-      console.error("the copy is missing");
-      process.exitCode = 1;
-      return;
-    }
+    const samples = await measureAppends(path, copyPath, entries);
+    if (!samples) return;
     console.log(
       JSON.stringify({
         entries,

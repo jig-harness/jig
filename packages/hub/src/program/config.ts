@@ -182,6 +182,22 @@ function splitFields(value: unknown) {
   };
 }
 
+function readRecoveryPaths(input: Record<string, unknown>) {
+  const recoveryLogPath =
+    input.recoveryLogPath === undefined
+      ? undefined
+      : path(input.recoveryLogPath);
+  const recoveryCopyPath =
+    input.recoveryCopyPath === undefined
+      ? undefined
+      : path(input.recoveryCopyPath);
+  if (recoveryLogPath !== undefined && recoveryCopyPath === recoveryLogPath)
+    throw new ConfigurationError(
+      "recoveryCopyPath must differ from recoveryLogPath",
+    );
+  return { recoveryLogPath, recoveryCopyPath };
+}
+
 function readBase(value: unknown) {
   const {
     sources,
@@ -240,18 +256,7 @@ function readBase(value: unknown) {
   );
   const expectedManifestDigest = digest(input.expectedManifestDigest);
   const signingKeyFile = path(input.signingKeyFile);
-  const recoveryLogPath =
-    input.recoveryLogPath === undefined
-      ? undefined
-      : path(input.recoveryLogPath);
-  const recoveryCopyPath =
-    input.recoveryCopyPath === undefined
-      ? undefined
-      : path(input.recoveryCopyPath);
-  if (recoveryLogPath !== undefined && recoveryCopyPath === recoveryLogPath)
-    throw new ConfigurationError(
-      "recoveryCopyPath must differ from recoveryLogPath",
-    );
+  const { recoveryLogPath, recoveryCopyPath } = readRecoveryPaths(input);
   const config = {
     signingKeyFile,
     storage: {

@@ -12,7 +12,6 @@ import {
   validAdvance,
   validateAppend,
   validEvidenceKey,
-  validFence,
   validPurgeMarker,
   validTail,
   validText,
@@ -31,10 +30,9 @@ import {
   type RecoveryResult,
 } from "./port.ts";
 import {
-  createSqliteRecoveryCopy,
   openLogFile,
   readFence,
-  syncSqliteRecoveryCopy,
+  rebuildSqliteRecoveryLogFile,
   type SqliteLogFile,
   type SqliteLogOptions,
 } from "./sqlite-file.ts";
@@ -425,53 +423,13 @@ export function openSqliteRecoveryCoordinator(
   };
 }
 
-/** Move the fence to a new recovery epoch without a database restore. */
-export async function advanceSqliteRecoveryEpoch(
-  path: string,
-  expected: RecoveryFence,
-): Promise<RecoveryResult<RecoveryFence>> {
-  if (!validFence(expected)) return failure("invalid-input");
-  const file = openLogFile(path);
-  try {
-    const next: RecoveryFence = {
-      instanceId: expected.instanceId,
-      coordinatorFenceToken: expected.coordinatorFenceToken + 1,
-      recoveryEpoch: expected.recoveryEpoch + 1,
-    };
-    return file.commit(expected, () => {
-      const active = readFence(file.db, expected.instanceId);
-      if (!active.ok) return active;
-      const { changes } = file.db.run(
-        "UPDATE coordinator SET coordinator_fence_token=?,recovery_epoch=? WHERE instance_id=?",
-        [next.coordinatorFenceToken, next.recoveryEpoch, expected.instanceId],
-      );
-      return changes === 1 ? success(next) : failure("unknown-head");
-    });
-  } finally {
-    file.close();
-  }
-}
-
 /** Rebuild a lost log from its synchronous copy, under a new recovery epoch.
- * The copy is then brought to the same fence and entries. */
+ * The epoch transition commits inside the draft before the log is linked into
+ * place, and the copy is then brought to the same fence and entries. */
 export async function rebuildSqliteRecoveryLog(
   logPath: string,
   copyPath: string,
   instanceId: string,
 ): Promise<RecoveryResult<RecoveryFence>> {
-  createSqliteRecoveryCopy(copyPath, logPath);
-  let current: RecoveryResult<RecoveryFence>;
-  {
-    const coordinator = openSqliteRecoveryCoordinator(logPath);
-    try {
-      current = await coordinator.readCoordinator(instanceId);
-    } finally {
-      coordinator[Symbol.dispose]();
-    }
-  }
-  if (!current.ok) return current;
-  const next = await advanceSqliteRecoveryEpoch(logPath, current.value);
-  if (!next.ok) return next;
-  syncSqliteRecoveryCopy(logPath, copyPath);
-  return next;
+  return rebuildSqliteRecoveryLogFile(logPath, copyPath, instanceId);
 }

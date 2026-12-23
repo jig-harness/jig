@@ -29,6 +29,12 @@ import {
 } from "./port.ts";
 import fileSchema from "./sqlite.sql" with { type: "text" };
 import {
+  buildCopyFromSource,
+  type CopySupport,
+  reconcileCopyOnOpen,
+  syncSqliteRecoveryCopyWith,
+} from "./sqlite-copy.ts";
+import {
   faultOf,
   identity,
   locate,
@@ -232,6 +238,17 @@ function connect(path: string) {
   }
 }
 
+function copySupport(): CopySupport {
+  return {
+    applicationId: LOG_APPLICATION_ID,
+    formatVersion: LOG_FORMAT_VERSION,
+    walFile,
+    connect,
+    countChanges,
+    settledChanges,
+  };
+}
+
 /** Open a log that provisioning created, and refuse any other file. */
 export function openLogFile(given: string, options: SqliteLogOptions = {}) {
   let path = given;
@@ -239,6 +256,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
   let copy:
     | { path: string; connection: ReturnType<typeof connect> }
     | undefined;
+  let foldDue = false;
   try {
     path = locate(given);
     connection = connect(path);
@@ -246,19 +264,16 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       const copyPath = locate(options.copyPath);
       if (copyPath === path)
         throw new RecoveryLogFault("log-replaced", copyPath);
-      let copyConnection = connect(copyPath);
-      const primaryChanges = countChanges(connection.db);
-      const copyChanges = countChanges(copyConnection.db);
-      if (copyChanges > primaryChanges) {
-        copyConnection.close();
-        throw new RecoveryLogFault("log-behind-copy", copyPath);
-      }
-      if (copyChanges < primaryChanges) {
-        copyConnection.close();
-        syncSqliteRecoveryCopy(path, copyPath);
-        copyConnection = connect(copyPath);
-      }
+      const copyConnection = connect(copyPath);
       copy = { path: copyPath, connection: copyConnection };
+      const reconciled = reconcileCopyOnOpen(
+        connection.db,
+        copyConnection.db,
+        path,
+        copyPath,
+        { countChanges, settledChanges },
+      );
+      if (reconciled.needsFold) foldDue = true;
     }
   } catch (error) {
     copy?.connection.close();
@@ -275,8 +290,6 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       ? mirroredDb(connection.db, copyDb, copyPath)
       : connection.db;
   let last: LastWrite | undefined;
-  /** The write-ahead log still has to be emptied, perhaps of purged evidence. */
-  let foldDue = false;
   let stopped = false;
 
   function refuse(error: unknown) {
@@ -381,6 +394,11 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
   function fold(fence: RecoveryFence) {
     using folder = new Database(path, { readwrite: true, create: false });
     folder.run("PRAGMA synchronous=FULL");
+    using copyFolder =
+      copyPath === undefined
+        ? undefined
+        : new Database(copyPath, { readwrite: true, create: false });
+    copyFolder?.run("PRAGMA synchronous=FULL");
     const folded = inTransaction("BEGIN IMMEDIATE", () => {
       const current = requireCurrent(fence);
       if (!current.ok) return current;
@@ -389,33 +407,39 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       noteChanging(path, settledChanges(path) ?? 0);
       folder.query("PRAGMA wal_checkpoint(PASSIVE)").all();
       noteChanged(path);
+      if (copyFolder && copyPath !== undefined) {
+        try {
+          noteChanging(copyPath, settledChanges(copyPath) ?? 0);
+          copyFolder.query("PRAGMA wal_checkpoint(PASSIVE)").all();
+          noteChanged(copyPath);
+        } catch (error) {
+          throw faultOf(error, copyPath);
+        }
+      }
       return success(undefined);
     });
     if (!folded.ok) return;
     const before = walSalts(path);
+    const copyBefore = copyPath === undefined ? undefined : walSalts(copyPath);
     const emptied = inTransaction("BEGIN IMMEDIATE", () => {
       const current = requireCurrent(fence);
       if (current.ok) countChange(db);
       return current;
     });
-    if (copyDb && copyPath) {
-      try {
-        requireCopyInPlace();
-        noteChanging(copyPath, settledChanges(copyPath) ?? 0);
-        copyDb.query("PRAGMA wal_checkpoint(PASSIVE)").all();
-        noteChanged(copyPath);
-      } catch (error) {
-        throw faultOf(error, copyPath);
-      }
-    }
-    if (emptied.ok && walSalts(path) !== before) foldDue = false;
+    const copyEmptied =
+      copyPath === undefined || walSalts(copyPath) !== copyBefore;
+    if (emptied.ok && walSalts(path) !== before && copyEmptied) foldDue = false;
   }
 
   function afterCommit(fence: RecoveryFence) {
     // The first write of a run folds. An older copy of the main file then never
     // equals the one in use, whatever the copy program compares.
     if (!last || !matchesFence(last.fence, fence)) foldDue = true;
-    if (walSize(path) > walLimitBytes) foldDue = true;
+    if (
+      walSize(path) > walLimitBytes ||
+      (copyPath !== undefined && walSize(copyPath) > walLimitBytes)
+    )
+      foldDue = true;
     try {
       if (foldDue) fold(fence);
     } finally {
@@ -441,12 +465,14 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
   ): RecoveryResult<T> {
     if (stopped) return failure("unavailable");
     let main = "";
+    let copyMain = "";
     try {
       const result = inTransaction("BEGIN IMMEDIATE", () => {
         const current = requireCurrent(expected);
         if (!current.ok) return current;
         requireUntouched(expected);
         main = stamp(path);
+        copyMain = copyPath === undefined ? "" : stamp(copyPath);
         const changed = run();
         if (changed.ok) countChange(db);
         return changed;
@@ -454,6 +480,8 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       // A copy that arrived during the commit may have destroyed the entry.
       if (result.ok && stamp(path) !== main)
         throw new RecoveryLogFault("log-replaced", path);
+      if (result.ok && copyPath !== undefined && stamp(copyPath) !== copyMain)
+        throw new RecoveryLogFault("log-replaced", copyPath);
       if (result.ok) requireInPlace();
       return result;
     } catch (error) {
@@ -578,74 +606,7 @@ function mirroredDb(
 /** Bring an existing copy up to the log's state, keeping the copy's path,
  * identity and note. A copy misses only entries that the log already holds. */
 export function syncSqliteRecoveryCopy(sourceGiven: string, copyGiven: string) {
-  let sourcePath = sourceGiven;
-  let copyPath = copyGiven;
-  let source: ReturnType<typeof connect> | undefined;
-  let copy: ReturnType<typeof connect> | undefined;
-  try {
-    sourcePath = locate(sourceGiven);
-    copyPath = locate(copyGiven);
-    source = connect(sourcePath);
-    copy = connect(copyPath);
-    const copied = copy.db;
-    copied.run("ATTACH DATABASE ? AS source_log", [sourcePath]);
-    try {
-      copied
-        .transaction(() => {
-          copied.run(`UPDATE coordinator SET
-            coordinator_fence_token=(SELECT coordinator_fence_token FROM source_log.coordinator WHERE instance_id=coordinator.instance_id),
-            recovery_epoch=(SELECT recovery_epoch FROM source_log.coordinator WHERE instance_id=coordinator.instance_id)`);
-          copied.run(
-            "INSERT OR IGNORE INTO anchor_head SELECT instance_id,p,seq,digest FROM source_log.anchor_head",
-          );
-          copied.run(`UPDATE anchor_head SET
-            seq=(SELECT seq FROM source_log.anchor_head s WHERE s.instance_id=anchor_head.instance_id AND s.p=anchor_head.p),
-            digest=(SELECT digest FROM source_log.anchor_head s WHERE s.instance_id=anchor_head.instance_id AND s.p=anchor_head.p)
-            WHERE EXISTS (SELECT 1 FROM source_log.anchor_head s WHERE s.instance_id=anchor_head.instance_id AND s.p=anchor_head.p)`);
-          copied.run(
-            "INSERT OR IGNORE INTO recovery_entry SELECT instance_id,p,seq,coordinator_fence_token,prev_seq,prev_digest,entry_digest,version,op_id,retry_key,payload_digest,decided_transition FROM source_log.recovery_entry",
-          );
-          copied.run(
-            "INSERT OR IGNORE INTO recovery_payload SELECT instance_id,digest,bytes FROM source_log.recovery_payload",
-          );
-          copied.run("DELETE FROM recovery_evidence");
-          copied.run(
-            "INSERT INTO recovery_evidence SELECT instance_id,object_id,revision,digest,bytes FROM source_log.recovery_evidence",
-          );
-          copied.run("DELETE FROM purge_marker");
-          copied.run(
-            "INSERT INTO purge_marker SELECT instance_id,object_id,through_rev,recorded_ms FROM source_log.purge_marker",
-          );
-          copied.run("DELETE FROM recovery_run");
-          copied.run(
-            "INSERT INTO recovery_run SELECT instance_id,coordinator_fence_token,stopped_commits FROM source_log.recovery_run",
-          );
-          copied.run(
-            "INSERT OR IGNORE INTO authority_advance SELECT instance_id,authority_generation,coordinator_fence_token,recovery_epoch FROM source_log.authority_advance",
-          );
-          copied.run(
-            "UPDATE log_home SET changes=(SELECT changes FROM source_log.log_home WHERE singleton=1)",
-          );
-        })
-        .immediate();
-      copied.run("DETACH DATABASE source_log");
-      noteChanging(copyPath, settledChanges(copyPath) ?? 0);
-      copied.query("PRAGMA wal_checkpoint(PASSIVE)").all();
-      noteChanged(copyPath);
-    } catch (error) {
-      try {
-        copied.run("DETACH DATABASE source_log");
-      } catch {
-        // The attachment is already gone.
-      }
-      throw error;
-    }
-  } catch (error) {
-    throw faultOf(error, copyPath);
-  } finally {
-    copy?.close();
-    source?.close();
-  }
+  syncSqliteRecoveryCopyWith(sourceGiven, copyGiven, copySupport());
 }
 
 /** Make a new copy of the log at another path. */
@@ -653,30 +614,22 @@ export function createSqliteRecoveryCopy(
   sourceGiven: string,
   copyGiven: string,
 ) {
-  let sourcePath = sourceGiven;
-  let source: ReturnType<typeof connect> | undefined;
-  try {
-    sourcePath = locate(sourceGiven);
-    source = connect(sourcePath);
-    const instanceId = source.db
-      .query<{ instance_id: string }, []>(
-        "SELECT instance_id FROM coordinator LIMIT 1",
-      )
-      .get()?.instance_id;
-    if (!instanceId) throw new RecoveryLogFault("log-invalid", sourcePath);
-    const partitions = source.db
-      .query<{ p: string }, [string]>(
-        "SELECT p FROM anchor_head WHERE instance_id=? ORDER BY p COLLATE BINARY",
-      )
-      .all(instanceId)
-      .map(({ p }) => p);
-    createSqliteRecoveryLog(copyGiven, instanceId, partitions);
-  } catch (error) {
-    throw faultOf(error, sourceGiven);
-  } finally {
-    source?.close();
-  }
-  syncSqliteRecoveryCopy(sourceGiven, copyGiven);
+  buildCopyFromSource(sourceGiven, copyGiven, copySupport());
+}
+
+/** Rebuild a lost log from its synchronous copy, advancing its recovery epoch
+ * in the draft before linking the log into place, then bringing the copy to
+ * the new epoch. */
+export function rebuildSqliteRecoveryLogFile(
+  logPath: string,
+  copyPath: string,
+  instanceId: string,
+): RecoveryResult<RecoveryFence> {
+  const support = copySupport();
+  const rebuilt = buildCopyFromSource(copyPath, logPath, support, instanceId);
+  if (!rebuilt.ok) return rebuilt;
+  syncSqliteRecoveryCopyWith(logPath, copyPath, support);
+  return rebuilt;
 }
 
 export function readFence(

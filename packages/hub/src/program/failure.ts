@@ -49,7 +49,7 @@ const logHints: Readonly<Record<LogFaultCode, string>> = {
   "log-on-network":
     "the recovery log or its synchronous copy is on a network or FUSE file system, whose locks cannot be trusted. Name a path on a local disk in recoveryLogPath or recoveryCopyPath, and run: main.js provision <configuration>",
   "log-behind-copy":
-    "the recovery log is behind its synchronous copy, so the database and log may have been rolled back together. Restore the database from a backup that needs this log, or put the newer log back. Never start a Hub from a snapshot of a whole disk or virtual machine",
+    "the recovery log is behind its synchronous copy, so the database and log may have been rolled back together. Stop the Hub, move the older recovery log and its -wal, -shm and -note files away, run: main.js rebuild-log <configuration>, then run: main.js restore <configuration> and start again. Never start a Hub from a snapshot of a whole disk or virtual machine",
   "log-busy":
     "another process holds the recovery log. Stop the other Hub or program, and run this again",
   "log-full":

@@ -186,30 +186,38 @@ export function isRecoveryCommand(
   return name === "backup" || name === "restore" || name === "rebuild-log";
 }
 
+async function executeRecoveryCommand(
+  command: RecoveryCommand,
+  file: string,
+  target: string | undefined,
+) {
+  if (command === "rebuild-log") {
+    await rebuildLog(
+      checked("invalid-configuration", () => readConfig(file, "provision")),
+    );
+    return;
+  }
+  const config = checked("invalid-configuration", () =>
+    readConfig(file, "start"),
+  );
+  if (command === "backup") await backup(config, target);
+  else await restore(config);
+}
+
 export async function runRecoveryCommand(
   command: RecoveryCommand,
   args: readonly string[],
 ) {
   try {
     const [file, target] = args;
-    if (!file || args.length !== (command === "backup" ? 2 : 1))
+    const expectedArgs = command === "backup" ? 2 : 1;
+    if (!file || args.length !== expectedArgs)
       throw new Refusal(
         "invalid-configuration",
         undefined,
         "expected backup <configuration> <file>, restore <configuration> or rebuild-log <configuration>",
       );
-    if (command === "rebuild-log") {
-      const provision = checked("invalid-configuration", () =>
-        readConfig(file, "provision"),
-      );
-      await rebuildLog(provision);
-      return;
-    }
-    const config = checked("invalid-configuration", () =>
-      readConfig(file, "start"),
-    );
-    if (command === "backup") await backup(config, target);
-    else await restore(config);
+    await executeRecoveryCommand(command, file, target);
   } catch (error) {
     console.error(diagnostic(error));
     process.exitCode = 1;
