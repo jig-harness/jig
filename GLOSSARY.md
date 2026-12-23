@@ -1651,6 +1651,20 @@ make, use the entry's term instead.
   failure), and a failed fetch is never read as a pass
   ([M14](modules/M14-testing-strategy/README.md); `fix-ci` ships it as
   `probe-base.ts`).
+
+<a id="repair-origin"></a>
+
+- **Repair origin** — the change that introduced a defect a repair change
+  fixes, stated in the repair's commit message as one `Repair-Origin`
+  trailer: a change (`#<PR>` or a commit id, with how it was established),
+  `none` when the defect is not a regression, or `unknown` when the origin
+  was looked for and not established. One change carries one statement,
+  read from history alone; `unknown` is always acceptable, and a guessed
+  origin is worse than `unknown`. The statement lets the cost of a merged
+  change be counted and traced to the check that let the defect through
+  ([M8](modules/M8-learning-loop/README.md#a-cause-that-returns),
+  [M11](modules/M11-process-observability/README.md#rework-across-runs-a-worked-example)).
+
 - **Evidence record** — the kept proof that a check ran: the command, the
   working tree it ran against (every tracked file, with its staged and
   unstaged changes, and every untracked file Git does not ignore), its exit

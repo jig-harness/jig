@@ -436,10 +436,17 @@ when the change persists:
    that recovers and warns again keeps its identity, and the report counts its
    returns.
 8. **Do not count a repair as the problem.** A change that says it repairs a
-   finding the replay had already raised is left out of the measures, so the
-   fix never reads as fresh rework. It is listed on the finding and the same
-   comparison rechecks it, concluding only from windows after its merge that
-   could be judged. A claim that matches no finding is ordinary work.
+   finding the replay had already raised (by naming that finding's id in the
+   separate `repairs` claim, currently supplied by a person) is left out of
+   the measures, so the fix never reads as fresh rework. It is listed on the
+   finding and the same comparison rechecks it, concluding only from windows
+   after its merge that could be judged. A claim that matches no finding is
+   ordinary work. Separately, a repair states its
+   [repair origin](../../GLOSSARY.md#repair-origin) in one `Repair-Origin`
+   commit trailer (the introducing change, `none`, or `unknown`) to record
+   which change introduced the defect; `none` and `unknown` identify no
+   change, and the trailer alone neither identifies a replay finding nor
+   excludes the repair from the measures.
 9. **[Opposing edits](../../GLOSSARY.md#opposing-edits) are lines, not files.** Two changes touching one file is
    overlap. Change B undoes change A only when, at the same path and later,
    it removes the lines A added and puts back the lines A removed, each by at
