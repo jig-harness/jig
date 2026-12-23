@@ -40,6 +40,7 @@ interface HostInput {
   readonly followupSummary?: string;
   readonly followupStatus?: "settled" | "skipped";
   readonly followupTransition?: boolean;
+  readonly followupExtraUpdates?: readonly Record<string, unknown>[];
   readonly maxSleepMs?: number;
 }
 
@@ -248,13 +249,14 @@ async function runFollowup(
     throw new HubFixtureError("Missing tracker evidence for followup");
 
   slot.write({ phase: "launched", offer, grant });
+  const arms = [
+    { armId: "tracker", status: input.followupStatus ?? "settled" },
+    { armId: "deferrals", status: "settled" },
+  ] as const;
   const verdictBytes = Buffer.from(
     JSON.stringify({
       mergeSha: offer.target.mergeSha,
-      settledArms: [
-        { armId: "tracker", status: input.followupStatus ?? "settled" },
-        { armId: "deferrals", status: "settled" },
-      ],
+      settledArms: arms,
       summary: input.followupSummary ?? "Merged cleanly.",
     }),
   );
@@ -277,6 +279,7 @@ async function runFollowup(
                 state: "closed",
               },
             ]),
+        ...(input.followupExtraUpdates ?? []),
         {
           sourceInstanceId: tracker.sourceInstanceId,
           itemId: tracker.itemId,
@@ -298,7 +301,9 @@ async function runFollowup(
         workId: grant.workId,
         attempt: grant.attempt,
         evidenceRevision: grant.evidenceRevision,
-        settledArms: ["tracker", "deferrals"],
+        settledArms: arms
+          .filter((arm) => arm.status === "settled")
+          .map((arm) => arm.armId),
         summary: input.followupSummary ?? "Merged cleanly.",
         artifacts: [
           {
