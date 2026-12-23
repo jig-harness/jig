@@ -104,6 +104,7 @@ import {
   type TabDeps,
   tabTitle,
 } from "./lib/arm.ts";
+import { confirmSeconds } from "./lib/detached-drive.ts";
 import { drives } from "./lib/driver/paths.ts";
 import type { HarnessName } from "../../../../../plugin/shared/agent-harness/index.ts";
 import {
@@ -460,12 +461,6 @@ async function liveDrive(
   } catch {
     return "unreadable";
   }
-}
-
-function confirmSeconds(): number {
-  const raw = process.env.DRIVE_PR_ARM_CONFIRM_SEC ?? "";
-  const seconds = isDigits(raw) ? Number.parseInt(raw, 10) : 45;
-  return Number.isSafeInteger(seconds) ? Math.min(seconds, 3600) : 45;
 }
 
 /** The summary's word on the targeted local checks: nothing when the request asked nothing. */

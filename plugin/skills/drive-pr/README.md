@@ -572,7 +572,7 @@ legitimate step keeps hitting it, rather than removing it.
 | `DRIVE_PR_CHURN_ROUNDS` | Consecutive rounds of non-blocking findings on one file, rewritten each round, before the drive parks itself under `structural-churn` (`0`: off, oscillation included); the repository sets its own in `drive.churn_rounds`, which this overrides for one run. See [the structural-churn park](#the-structural-churn-park) | `drive.churn_rounds`, else `4` |
 | `DRIVE_PR_STALL_ROUNDS` | Consecutive rounds that change nothing before the drive stops with [`STALLED`](../../protocol/drive-exits.md) (`0`: off) | `2` |
 | `DRIVE_PR_PASS_TIMEOUT` | One round's agent pass, in seconds; also `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive --pass-timeout` (`0`: off) | `5400` (90 minutes) |
-| `DRIVE_PR_ARM_CONFIRM_SEC` | How long `arm-drive.ts` waits for a drive it started in a terminal tab to be listed | `45` |
+| `DRIVE_PR_ARM_CONFIRM_SEC` | How long `arm-drive.ts` waits for a drive it started to be listed, and a detached local loop has to be admitted | `45` |
 | `DRIVE_PR_QUOTA_MAX_SLEEP_SEC` | The longest usage-limit reset the drive sleeps through rather than stopping with [`QUOTA_PARKED`](../../protocol/drive-exits.md) | `21600` (6 hours) |
 | `DRIVE_PR_PAUSE_MAX_SEC` | How long a mailbox `pause` may last before [`MAILBOX_PAUSE_TIMEOUT`](../../protocol/drive-exits.md) | `1800` (30 minutes) |
 | `DRIVE_PR_PUSH_TIMEOUT` | One `git push`, pre-push hooks included, in seconds | `3600` |
@@ -697,8 +697,14 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
 
 `--max-rounds N` caps the rounds, `--model M` names the model each round task runs on, `--pass-args "W"` gives each round's `claude` run extra arguments (default `drive.pass_args`, else none), and `--dry-run` prints the next round task and changes nothing. Each round it reads the pull request and runs the one round task it needs, conflict repair first, then CI repair, then review comments, through `/jig:resolve-conflicts`, `/jig:fix-ci` or `/jig:resolve-review-comments` in a headless `claude -p` run. The task only commits and drafts replies; the loop then pushes (only while the branch is still at the head the round started from) and posts the replies with your own `gh` and `git` credentials. It keeps the same records as the driver: the drive ledger comment, the session lease (taken as a driver session takes it), and the mailbox, so a stop from `drives.ts` (its `--stop`) or a mailbox `stop` ends it at the next round boundary, a `pause` holds it there, and a `hold-push` refuses its push. A review round that leaves threads to a person parks it. It ends with the driver's exit codes (`0` converged, `5` merged or closed, `6` round budget spent, `8` parked, `11` or `13` held by another session or tree, `18` stopped). Its `0` is a read, not the driver's certified convergence: no conflict, no failed or pending check and no unresolved thread on the head it last read. A dispatcher runs the same round tasks through `harness:skills/drive-pr/round-task.ts`, one work-order frame on stdin and its proposal on stdout.
 
-`drive-local --detach` starts the local loop in its own session and prints
-its process ID and log path. The loop can continue after the pickup exits.
+`drive-local --detach` starts the local loop in its own session, where it can
+continue after the pickup exits. It waits (`DRIVE_PR_ARM_CONFIRM_SEC`) until
+the loop holds the pull request and was admitted on its ledger, then prints
+its `status`, process ID and log path as JSON. A loop that ended first is
+reported as `failed` with its last output, and its exit code is the
+launcher's. `drives --stop <PR>` ends the loop at its next round boundary. It
+waits 45 seconds for that, and exits `1` with the stop still recorded when a
+round runs longer.
 
 The local loop checks forge ledger ownership before running a round task and before each push, reply and thread resolution. An unreadable ledger or a refused ledger write stops it with exit `1`.
 

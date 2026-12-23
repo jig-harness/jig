@@ -27,6 +27,7 @@
  * | `cancelled_ci` | clone, pull request and head: grace observation, a single re-run claim with the runs it re-ran and the further re-runs a person's answer granted, retained across re-arms like review-round evidence | — |
  * | `cancelled_ci_label_rerun` | clone, pull request, workflow run and attempt: the one re-run of a cancellation a label write caused, requested outside the head's budget | — |
  * | `backlog_verification` | clone, pull request and head: the one carried-backlog verification pass for that head, retained across re-arms | — |
+ * | `local_loops` | clone and pull request: the last level-1 loop's driver generation, mailbox and ledger admission, bound to its lease (`local-loops.ts`) | — |
  *
  * A clone's state directory written by an earlier release is read into these
  * rows once, at the first open that finds no `imports` row for the clone
@@ -239,6 +240,18 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     additive: true,
     sql: "ALTER TABLE driver_records ADD COLUMN retained TEXT;",
+  },
+  {
+    additive: true,
+    sql: `CREATE TABLE local_loops (
+      clone TEXT NOT NULL,
+      pr TEXT NOT NULL,
+      lease_generation INTEGER NOT NULL,
+      driver_generation INTEGER NOT NULL,
+      mailbox TEXT NOT NULL,
+      admitted INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (clone, pr)
+    );`,
   },
 ];
 

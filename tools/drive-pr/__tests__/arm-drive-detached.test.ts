@@ -1,6 +1,13 @@
 import { expect, it } from "bun:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { delimiter, join } from "node:path";
 import {
   expectSpawnExit,
@@ -14,6 +21,8 @@ import {
 } from "../../../lib/test-helpers/windows-skip.ts";
 import { errnoCode } from "../../../plugin/shared/errors.ts";
 import { shellQuote } from "../../../plugin/shared/cli.ts";
+import { OUTPUT_MAX_BYTES } from "../../../packages/harness/src/skills/drive-pr/lib/detached-output.ts";
+import type { LocalLaunch } from "../../../packages/harness/src/skills/drive-pr/lib/local/detach.ts";
 import type { ArmReport } from "../../../packages/harness/src/skills/drive-pr/lib/arm.ts";
 import { appendDirective } from "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox.ts";
 import { directiveAcked } from "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox-stop.ts";
@@ -42,6 +51,15 @@ function signalIfAlive(pid: number, signal: NodeJS.Signals): void {
   } catch (error) {
     if (errnoCode(error) !== "ESRCH") throw error;
   }
+}
+
+/** The running drive cuts its console file once a pass has written past the bound. */
+async function expectOutputCut(stateDir: string): Promise<void> {
+  const log = join(stateDir, "drive-arm-999.out");
+  appendFileSync(log, `${"x".repeat(OUTPUT_MAX_BYTES)}\n`);
+  expect(
+    await pollUntil(() => statSync(log).size < OUTPUT_MAX_BYTES, 1200),
+  ).toBe(true);
 }
 
 for (const end of ["failure", "stop", "signal"] as const)
@@ -154,6 +172,7 @@ ${
         expect(existsSync(passed)).toBe(false);
         writeFileSync(gate, "");
         expect(await awaitFixtureMarker(passed)).toBe(true);
+        if (end === "stop") await expectOutputCut(stateDir);
         const stop =
           end === "stop"
             ? await appendDirective(mailbox, "999", "operator", "stop", {
@@ -186,52 +205,124 @@ ${
     120_000,
   );
 
-it("keeps a local loop's output after its detached launcher exits", async () => {
-  const { dir: tree } = makeScratchRepo("local-pickup-arm");
-  const { dir, stateDir } = writeFixture({}, tree);
-  const gate = join(dir, "let-forge-answer");
-  const gh = join(dir, "gh");
-  writeFakeProgram(
-    gh,
-    `#!/usr/bin/env bun
-import { existsSync } from "node:fs";
-if (process.argv.slice(2, 4).join(" ") !== "repo view") process.exit(2);
-const deadline = performance.now() + 30_000;
-while (!existsSync(${JSON.stringify(gate)}) && performance.now() < deadline)
-  await Bun.sleep(25);
-if (!existsSync(${JSON.stringify(gate)})) process.exit(2);
+/** Start `drive-local.ts 999 --detach` against a scripted `gh`, beside the fixture's own. */
+function localLaunch(name: string, gh: (real: string) => string) {
+  const { dir: tree, head } = makeScratchRepo(name);
+  const { dir, stateDir } = writeFixture({ head }, tree);
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const real = Bun.which("gh", { PATH: binDir });
+  assert(real !== null);
+  writeFakeProgram(join(bin, "gh"), `#!/usr/bin/env bun\n${gh(real)}`);
+  const env = {
+    ...gitCleanEnv(),
+    ...DRIVE_PACING_ENV,
+    DRIVE_PR_LEDGER: "on",
+    DRIVE_PR_LOCAL_POLL_SEC: "1",
+    PATH: [bin, binDir, process.env.PATH].join(delimiter),
+    DRIVE_PR_FIXTURES: dir,
+    DRIVE_PR_STATE_DIR: stateDir,
+    DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox"),
+  };
+  const start = (script: string, ...args: string[]) =>
+    Bun.spawn([process.execPath, join(SCRIPTS, script), ...args], {
+      cwd: tree,
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+  return {
+    dir,
+    stateDir,
+    start,
+    launch: () => start("drive-local.ts", "999", "--detach"),
+  };
+}
+
+it("arms a detached local loop once it is admitted, and drives.ts --stop ends it", async () => {
+  const { dir, stateDir, start, launch } = localLaunch(
+    "local-pickup-stop",
+    (real) => `
+const args = process.argv.slice(2);
+const has = (part) => args.some((a) => a.includes(part));
+if (args[0] === "repo") console.log("example-org/example-repo");
+else if (has("statusCheckRollup,title"))
+  console.log(JSON.stringify({
+    state: "OPEN", headRefOid: "${"a".repeat(40)}", baseRefOid: "${"b".repeat(40)}",
+    baseRefName: "main", headRefName: "feature", mergeable: "MERGEABLE",
+    statusCheckRollup: [{ __typename: "CheckRun", name: "unit", status: "QUEUED", conclusion: "" }],
+    title: "fixture",
+  }));
+else if (has("reviewThreads(first:100)"))
+  console.log(JSON.stringify({ data: { repository: { pullRequest: {
+    reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] } } } } }));
+else {
+  const done = Bun.spawnSync([${JSON.stringify(real)}, ...args], {
+    stdin: "inherit", stdout: "inherit", stderr: "inherit",
+  });
+  process.exit(done.exitCode ?? 1);
+}
+`,
+  );
+  let pid = 0;
+  try {
+    const caller = launch();
+    await expectSpawnExited(caller, 0);
+    const report = (await new Response(caller.stdout).json()) as LocalLaunch;
+    expect(report).toMatchObject({
+      status: "armed",
+      pid: expect.any(Number),
+      log: join(stateDir, "drive-arm-999.out"),
+    });
+    pid = report.pid as number;
+
+    await expectOutputCut(stateDir);
+
+    const again = launch();
+    await expectSpawnExited(again, 0);
+    expect(await new Response(again.stdout).json()).toMatchObject({
+      status: "already-live",
+      pid,
+    });
+
+    const other = start(
+      "drives.ts",
+      "--stop",
+      "999",
+      "--expect-started",
+      "2020-01-01T00:00:00.000Z",
+    );
+    await expectSpawnExited(other, 3);
+
+    const stop = start("drives.ts", "--stop", "999");
+    await expectSpawnExited(stop, 0);
+    expect(await new Response(stop.stdout).text()).toContain(
+      `stopped: local loop pid ${pid}`,
+    );
+    const log = readFileSync(join(stateDir, "drive-arm-999.out"), "utf8");
+    expect(log).toContain("MAILBOX_STOPPED (exit 18)");
+    expect(lastLedger(dir)).toMatchObject({
+      driver: { state: "stopped", exit: 18 },
+    });
+  } finally {
+    if (pid !== 0) signalIfAlive(pid, "SIGTERM");
+  }
+}, 120_000);
+
+it("reports a detached local loop that ends before it is admitted", async () => {
+  const { stateDir, launch } = localLaunch(
+    "local-pickup-refused",
+    () => `
 console.error("fixture repo view refused");
 process.exit(1);
 `,
   );
-  const caller = Bun.spawn(
-    [process.execPath, join(SCRIPTS, "drive-local.ts"), "999", "--detach"],
-    {
-      cwd: tree,
-      env: {
-        ...gitCleanEnv(),
-        PATH: [dir, process.env.PATH].join(delimiter),
-        DRIVE_PR_STATE_DIR: stateDir,
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
-  try {
-    await expectSpawnExited(caller, 0);
-    const log = join(stateDir, "drive-arm-999.out");
-    expect(await new Response(caller.stdout).json()).toMatchObject({
-      pid: expect.any(Number),
-      log,
-    });
-    writeFileSync(gate, "");
-    expect(
-      await pollUntil(
-        () => readFileSync(log, "utf8").includes("fixture repo view refused"),
-        400,
-      ),
-    ).toBe(true);
-  } finally {
-    writeFileSync(gate, "");
-  }
+  const caller = launch();
+  await expectSpawnExited(caller, 1);
+  const report = (await new Response(caller.stdout).json()) as LocalLaunch;
+  expect(report).toMatchObject({
+    status: "failed",
+    log: join(stateDir, "drive-arm-999.out"),
+  });
+  expect(report.tail.join("\n")).toContain("fixture repo view refused");
 }, 60_000);

@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 import { DRIVER_COMMAND, driveScript } from "./lib/scripts.ts";
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
-import { settleIdleStop } from "./lib/idle-stop.ts";
+import { retainedStopMessage, settleIdleStop } from "./lib/idle-stop.ts";
+import { stopLocalLoop } from "./lib/local/stop.ts";
 import { gatherDoctorInput } from "./lib/doctor-input.ts";
 import {
   prepareOperatorStop,
@@ -81,6 +82,10 @@ import {
  *                            unreadable tables and unbindable locks are refused. With
  *                            --expect-started ISO, only the claim acquired
  *                            then is stopped; another holder exits 3.
+ *                            A level-1 loop (`drive-local.ts`) holds a lease
+ *                            and no lock: it gets the same addressed stop,
+ *                            finishes its round and is never forced
+ *                            (`lib/local/stop.ts`).
  *
  * Exit codes:
  *   0  listed / banner printed / positively nothing to report / --doctor's
@@ -623,15 +628,6 @@ async function here(stateDir: string): Promise<number> {
   return 0;
 }
 
-/** A stopped scan is rechecked by the next drive, rather than signalled. */
-async function retainedStopMessage(row: LockRow): Promise<string | null> {
-  if (row.state !== "stale" || row.pendingPass === undefined) return null;
-  const pending = await recheckPendingPass(row);
-  return pending?.fault === null
-    ? `PR #${row.key}'s driver already stopped and the retained pass now reads clear. Re-arm it to recover the locks.`
-    : `PR #${row.key}'s driver already stopped on a liveness read: ${pending?.fault ?? row.pendingPass.reason}. Recheck the processes on the original host and re-arm once the scan is clear.`;
-}
-
 async function stop(
   stateDir: string,
   pr: string,
@@ -639,6 +635,10 @@ async function stop(
   reason: string,
 ): Promise<number> {
   const row = readLock(stateDir, "pr", pr);
+  if (row.state !== "live") {
+    const local = await stopLocalLoop(stateDir, pr, expectStarted, reason);
+    if (local !== null) return local;
+  }
   const retained = await retainedStopMessage(row);
   if (retained !== null) {
     console.log(retained);

@@ -117,6 +117,7 @@ describe("the records registry", () => {
         "drive_state",
         "imports",
         "leases",
+        "local_loops",
         "locks",
         "review_rounds",
         "stops",

@@ -1,0 +1,84 @@
+/**
+ * What a running level-1 loop publishes beside its lease: the driver
+ * generation a `stop` addresses, the mailbox it reads, and whether it was
+ * admitted on the pull request's ledger. The lease says whether the loop is
+ * alive; a row counts only for the lease generation it was written under.
+ */
+import { driveDb } from "./db.ts";
+import { type Lease, liveLeasesFor } from "./lease.ts";
+import { canonicalPr } from "./store.ts";
+
+/** A level-1 loop that holds its pull request now. */
+export interface LiveLocalLoop {
+  lease: Lease;
+  /** The driver generation a `stop` names to end this loop alone. */
+  generation: number;
+  mailbox: string;
+  /** Whether the loop read the pull request's ledger and began its rounds. */
+  admitted: boolean;
+}
+
+/** Publish the loop that just took `lease`, replacing an earlier loop's row. */
+export function publishLocalLoop(
+  stateDir: string,
+  pr: string,
+  lease: Lease,
+  loop: { generation: number; mailbox: string },
+): void {
+  const drive = driveDb(stateDir);
+  drive.db.run(
+    `INSERT OR REPLACE INTO local_loops
+       (clone, pr, lease_generation, driver_generation, mailbox, admitted)
+     VALUES (?, ?, ?, ?, ?, 0)`,
+    [
+      drive.clone,
+      canonicalPr(pr),
+      lease.generation,
+      loop.generation,
+      loop.mailbox,
+    ],
+  );
+}
+
+/** Record that the loop of driver `generation` was admitted on the ledger. */
+export function admitLocalLoop(
+  stateDir: string,
+  pr: string,
+  generation: number,
+): void {
+  const drive = driveDb(stateDir);
+  drive.db.run(
+    "UPDATE local_loops SET admitted = 1 WHERE clone = ? AND pr = ? AND driver_generation = ?",
+    [drive.clone, canonicalPr(pr), generation],
+  );
+}
+
+/** The level-1 loop holding `pr`, `null` when none does or it has not published itself yet. */
+export function liveLocalLoop(
+  stateDir: string,
+  pr: string,
+): LiveLocalLoop | null {
+  const drive = driveDb(stateDir);
+  const row = drive.db
+    .query(
+      "SELECT lease_generation, driver_generation, mailbox, admitted FROM local_loops WHERE clone = ? AND pr = ?",
+    )
+    .get(drive.clone, canonicalPr(pr)) as {
+    lease_generation: number;
+    driver_generation: number;
+    mailbox: string;
+    admitted: number;
+  } | null;
+  if (row === null) return null;
+  const lease = liveLeasesFor(stateDir, pr).find(
+    (l) => l.generation === row.lease_generation,
+  );
+  return lease === undefined
+    ? null
+    : {
+        lease,
+        generation: row.driver_generation,
+        mailbox: row.mailbox,
+        admitted: row.admitted === 1,
+      };
+}

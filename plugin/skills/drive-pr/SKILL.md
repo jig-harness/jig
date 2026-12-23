@@ -418,7 +418,8 @@ Fields and limits: [§ 8 in full](references/round-validate.md#8-report-and-hand
 **exact** — With no dispatcher and no hub, a person drives an unmanaged pull
 request with the local loop instead of the driver:
 `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr drive-local <PR> [--max-rounds N] [--model M] [--pass-args "W"] [--dry-run]`.
-Use `--detach` for a local loop that runs in its own session.
+Use `--detach` for a local loop that runs in its own session; it reports
+whether the loop was admitted.
 Each round it reads the pull request and runs one
 [round task](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#round-task),
 in this order: conflict repair, CI repair, review comments. It publishes the

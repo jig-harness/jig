@@ -21,8 +21,12 @@
  *                         this run (default `drive.pass_args`, else none)
  *   --dry-run             read the pull request once, print the next round
  *                         task, and change nothing
- *   --detach              start the local loop in its own session and report
- *                         the process ID and log path
+ *   --detach              start the local loop in its own session, wait up to
+ *                         `DRIVE_PR_ARM_CONFIRM_SEC` (default 45) until it is
+ *                         admitted or ends, and print JSON: `status` (`armed`,
+ *                         `already-live`, `finished`, `unconfirmed` or
+ *                         `failed`), `reason`, `pid`, `log` and `tail`. Exits
+ *                         with the loop's code when it ended, else 0
  *
  * Exit codes, from the drive's vocabulary (`plugin/protocol/drive-exits.md`):
  *   0  CONVERGED: no conflict, failed or pending check, or unresolved review
@@ -45,6 +49,7 @@ import {
   fail,
   positiveIntArg,
   runMain,
+  testPacing,
 } from "../../../../../plugin/shared/drive/cli.ts";
 import { decide } from "./lib/local/decide.ts";
 import { ghForge } from "./lib/local/gh-forge.ts";
@@ -59,7 +64,10 @@ import { claudeCommand, commandAgent } from "./lib/round-tasks/agent.ts";
 import { resolveActor, worktreeRoot } from "./lib/state/actor.ts";
 import { driverMailboxDir } from "./lib/state/mailbox-stop.ts";
 import { resolveStateDir } from "./lib/state/store.ts";
-import { startDetachedDrive } from "./lib/detached-drive.ts";
+import { confirmSeconds } from "./lib/detached-drive.ts";
+import { boundOwnOutput } from "./lib/detached-output.ts";
+import { launchLocalLoop } from "./lib/local/detach.ts";
+import { formatJson } from "../../../../../plugin/shared/json-out.ts";
 import { driveScript, scriptArgv } from "./lib/scripts.ts";
 
 const USAGE = [
@@ -137,14 +145,16 @@ function agentCommand(flag: string | undefined): string[] {
 
 async function detachLocal(pr: number, argv: string[]): Promise<number> {
   const cwd = await worktreeRoot();
-  const started = await startDetachedDrive(
-    scriptArgv(driveScript("drive-local"), argv, cwd),
+  const { report, exit } = await launchLocalLoop({
+    pr: String(pr),
+    argv: scriptArgv(driveScript("drive-local"), argv, cwd),
     cwd,
-    String(pr),
-  );
-  if (!started.ok) fail(1, `drive-local: ${started.reason}`);
-  console.log(JSON.stringify({ pid: started.child.pid, log: started.output }));
-  return 0;
+    stateDir: await resolveStateDir(),
+    confirmMs: confirmSeconds() * 1000,
+  });
+  console.log(formatJson(report));
+  console.error(`drive-local: ${report.status} — ${report.reason}`);
+  return exit;
 }
 
 export async function main(): Promise<number> {
@@ -159,6 +169,7 @@ export async function main(): Promise<number> {
       argv.filter((_, i) => !args.detachAt.includes(i)),
     );
   }
+  boundOwnOutput();
   const forge = await ghForge();
   if (args.dryRun) {
     const read = await forge.read(args.pr);
@@ -194,7 +205,7 @@ export async function main(): Promise<number> {
       maxRounds: args.maxRounds ?? maxRoundsSetting() ?? DEFAULT_MAX_ROUNDS,
       roundTimeoutMs: args.roundTimeoutMin * 60_000,
       waitBudgetMs: args.waitMin * 60_000,
-      pollMs: 30_000,
+      pollMs: testPacing("DRIVE_PR_LOCAL_POLL_SEC", 30, 1) * 1000,
     },
     {
       forge,

@@ -389,20 +389,36 @@ part of opening the PR.
 If the issue carries an uncleared `hitl` checkpoint, use the print-only
 path in step 1 and stop after printing.
 
+Each pickup runs exactly one of the two launchers below. Choose before
+running either.
+
 With clearance or without a checkpoint, a level-1 pickup (a person runs
 `do-item` on work no dispatcher or hub manages) hands its PR to drive-pr's
-local loop. Run this launcher in the foreground:
+local loop. Run this launcher in the foreground, and never `arm-drive` as
+well:
 
 ```bash
 bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-local <PR> --detach
 ```
 
-Report the local loop's PID, its log once verified, and the stop command
-(`drives --stop <PR>`). The launcher's success reports process creation.
-The loop records admission and its outcome. It runs the same round tasks a
+It waits until the loop holds the pull request and was admitted on its ledger,
+or ended first, and prints JSON. Report its `status`, `pid`, its `log` once
+verified, and the stop command (`drives --stop <PR>`, which ends the loop at
+its next round boundary):
+
+- `armed` or `already-live` → a local loop holds the pull request.
+- `finished` → the loop already ended with exit `0`. Report the outcome.
+- `unconfirmed` → the loop started and was not admitted within the wait.
+  Report `reason` and `tail`, and leave it running.
+- `failed` → no loop is running. Report `reason` and the diagnostic in `tail`.
+  The launcher exits with the loop's own exit code: `11` or `13` means another
+  session or working tree holds the pull request. Do not retry those.
+
+The loop runs the same round tasks a
 dispatcher would and keeps the same mailbox, ledger and lease
 ([drive-pr's SKILL.md § The level-1 loop](../../drive-pr/SKILL.md#the-level-1-loop)).
-Otherwise:
+After reporting, post the tracker comment with this outcome and skip the
+numbered steps. For every other pickup:
 
 1. **exact** — **Decide how the drive starts** with drive-pr's arm script, run
    in this tree, on **one line** with the real PR number substituted (a `\`
@@ -424,8 +440,8 @@ Otherwise:
    the `drive.pass_args` words before `-p` when it is set, the role telling
    the pass it is one round of the running drive); `status`, what to do next
    (step 2); `way`, `reason` and `fallback`, why; `model`; `tab`, `tail` and
-   `drive` for a confirmed or already live driver, `launchOutput` for a
-   detached launch's console output, and `handles`. A tab is a fresh login
+   `drive` for a confirmed or already live driver, `launchOutput` for the path
+   of a detached launch's console file, and `handles`. A tab is a fresh login
    shell of the user's: `bun`, the agent's command (`claude` or `codex`) and the account or
    profile the drive uses come from that shell, not from this session. Every
    failure prints the same JSON with `status: failed` and `reason`, with
@@ -454,8 +470,9 @@ Otherwise:
 
    Include the drive's **observability handles** in the same comment. Take the
    candidate log path from `drive.log` when the script found the drive listed
-   (`armed`, `already-live`); otherwise from `drive.ts: driver log → ...` in
-   `launchOutput`, the arm output or the tab's `tail` (a
+   (`armed`, `already-live`); otherwise from the `drive.ts: driver log → ...`
+   line in the file `launchOutput` names (open that file: the field is its
+   path) or in the tab's `tail` (a
    `drive.ts: driver log unavailable: <reason>` line instead means this driver
    keeps none: say so and include the reason), or, when the arm was refused,
    from the refusing driver's diagnostics or its row in
@@ -507,7 +524,7 @@ Otherwise:
    pid/hostname-only (see
    `<skill-dir>/../drive-pr/references/terminal-states.md` § The
    single-instance locks). Read any refusal from the arm report,
-   `launchOutput`, the driver log or the tab's `tail`:
+   the file `launchOutput` names, the driver log or the tab's `tail`:
    - Exit `11` on the **per-PR** lock → this PR is already being driven:
      report "a drive is already live on #<PR>" with the holder's details and
      the doctor verdict the refusal names; do not retry. Do not stop a driver

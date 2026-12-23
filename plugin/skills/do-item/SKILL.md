@@ -373,18 +373,21 @@ pre-flight.
 
 6. **exact** — **Capture intent chain and arm the drive**:
    Capture Step 3.5's `pickupId` with `capture-intent-chain.ts`, then run
-   drive-pr's arm script in the foreground (add `--mode print` if an
+   **one** launcher in the foreground, never both. A level-1 pickup (no
+   dispatcher or hub manages the work) with no uncleared `hitl` checkpoint
+   runs only the `drive-local <PR> --detach` launch in the reference below.
+   Every other pickup runs drive-pr's arm script (add `--mode print` if an
    uncleared `hitl` checkpoint remains):
 
    ```bash
    bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR> --detach
    ```
 
-   Always emit `command`, model, permission mode, and verified observability
+   After the arm script, always emit `command`, model, permission mode, and verified observability
    handles (`handles.list`, `handles.stop`, verified driver log path) in the
    status message and tracker comment. Report the arm status and follow the
-   dispatch handoff or the level-1 launch where it applies. A background
-   driver runs in its own session.
+   dispatch handoff where it applies. A background driver runs in its own
+   session.
    - Exit `11` on the **per-PR** lock → report the existing driver.
    - Exit `11` on the **worktree** lock → report the holder and which PR it drives.
    - Exit `0` → the drive already reached a terminal state if the arm reports

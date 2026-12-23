@@ -267,7 +267,9 @@ with nothing for a person (the successful or retryable stops in the
 [drive exits chapter](../../../protocol/drive-exits.md)), and arming the pull request again
 closes an earlier tab that is idle. A pickup's detached drive outlives the
 pickup session and writes its console output to `drive-arm-<PR>.out` in the
-clone's state directory. These handles work for either launch:
+clone's state directory. The running drive cuts that file in place past 10
+megabytes, keeping its start and its latest 4 megabytes. These handles work
+for either launch:
 
 - **Driver log** — every line the driver prints is also appended to
   `<state dir>/drive-pr-<PR>.log`, in the clone's directory, each line

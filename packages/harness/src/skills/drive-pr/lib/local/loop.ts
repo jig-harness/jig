@@ -245,6 +245,7 @@ export async function runLocalLoop(
         rounds: [],
       };
     }
+    deps.records.admitted();
     const run: Run = {
       // Each run writes under its own driver generation, so no earlier run's output is read.
       opts: {
