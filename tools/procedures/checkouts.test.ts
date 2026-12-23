@@ -15,6 +15,14 @@ import {
   launchCheckouts,
   studyCheckouts,
 } from "./checkouts.ts";
+import { gitIn } from "./test-repo.ts";
+
+const directoryLinkType = process.platform === "win32" ? "junction" : "dir";
+
+function verified(result: ReturnType<typeof checkoutBoundaries>): string[] {
+  if (!result.ok) throw new Error(result.failure.reason);
+  return result.value;
+}
 
 const roots: string[] = [];
 
@@ -38,19 +46,19 @@ describe("checkoutBoundaries", () => {
     mkdirSync(join(repo, "sub"));
 
     // Ordinary clone by .git directory, working tree root, or subdirectory.
-    expect(checkoutBoundaries([repoGit])).toEqual([repo]);
-    expect(checkoutBoundaries([repo])).toEqual([repo]);
-    expect(checkoutBoundaries([join(repo, "sub")])).toEqual([repo]);
+    expect(verified(checkoutBoundaries([repoGit]))).toEqual([repo]);
+    expect(verified(checkoutBoundaries([repo]))).toEqual([repo]);
+    expect(verified(checkoutBoundaries([join(repo, "sub")]))).toEqual([repo]);
 
     // Symlink pointing directly to .git still finds the working tree root.
     const linkToGit = join(root, "link-to-git");
-    symlinkSync(repoGit, linkToGit);
-    expect(checkoutBoundaries([linkToGit])).toEqual([repo]);
+    symlinkSync(repoGit, linkToGit, directoryLinkType);
+    expect(verified(checkoutBoundaries([linkToGit]))).toEqual([repo]);
 
     // Bare repository has no working tree above it and stays excluded itself.
     const bare = join(root, "bare.git");
-    mkdirSync(join(bare, "objects"), { recursive: true });
-    expect(checkoutBoundaries([bare])).toEqual([bare]);
+    gitIn(root, ["init", "--quiet", "--bare", bare]);
+    expect(verified(checkoutBoundaries([bare]))).toEqual([bare]);
 
     // Linked worktree by .git file, working tree root, and admin gitdir.
     const linked = join(root, "linked");
@@ -61,13 +69,17 @@ describe("checkoutBoundaries", () => {
     writeFileSync(join(admin, "commondir"), "../..\n");
     writeFileSync(join(admin, "gitdir"), `${join(linked, ".git")}\n`);
 
-    expect(checkoutBoundaries([join(linked, ".git")]).sort()).toEqual(
+    expect(verified(checkoutBoundaries([join(linked, ".git")])).sort()).toEqual(
       [linked, repo].sort(),
     );
-    expect(checkoutBoundaries([linked]).sort()).toEqual([linked, repo].sort());
-    expect(checkoutBoundaries([admin]).sort()).toEqual([linked, repo].sort());
+    expect(verified(checkoutBoundaries([linked])).sort()).toEqual(
+      [linked, repo].sort(),
+    );
+    expect(verified(checkoutBoundaries([admin])).sort()).toEqual(
+      [linked, repo].sort(),
+    );
 
-    // A pruned/missing linked worktree in admin/gitdir is skipped rather than adding a nonexistent path.
+    // The common Git directory alone does not establish a linked worktree boundary.
     const prunedAdmin = join(repoGit, "worktrees", "pruned");
     mkdirSync(prunedAdmin, { recursive: true });
     writeFileSync(join(prunedAdmin, "commondir"), "../..\n");
@@ -75,27 +87,48 @@ describe("checkoutBoundaries", () => {
       join(prunedAdmin, "gitdir"),
       `${join(root, "gone-worktree", ".git")}\n`,
     );
-    expect(checkoutBoundaries([prunedAdmin])).toEqual([repo]);
+    expect(checkoutBoundaries([prunedAdmin])).toMatchObject({ ok: false });
 
     // Separated gitdir via symlink excludes both working tree and external gitdir.
     const separated = join(root, "separated");
     const externalGit = join(root, "external.git");
     mkdirSync(separated, { recursive: true });
     mkdirSync(join(externalGit, "objects"), { recursive: true });
-    symlinkSync(externalGit, join(separated, ".git"));
-    expect(checkoutBoundaries([join(separated, ".git")]).sort()).toEqual(
-      [externalGit, separated].sort(),
-    );
-    expect(checkoutBoundaries([separated]).sort()).toEqual(
+    symlinkSync(externalGit, join(separated, ".git"), directoryLinkType);
+    expect(
+      verified(checkoutBoundaries([join(separated, ".git")])).sort(),
+    ).toEqual([externalGit, separated].sort());
+    expect(verified(checkoutBoundaries([separated])).sort()).toEqual(
       [externalGit, separated].sort(),
     );
   });
 
+  test.each(["target", "catalog"] as const)(
+    "rejects a directly named separate Git directory in the study %s",
+    (role) => {
+      const root = makeRoot();
+      const checkout = join(root, "checkout");
+      const gitDir = join(root, "repository-data");
+      const bare = join(root, "bare.git");
+      gitIn(root, ["init", "--quiet", "--separate-git-dir", gitDir, checkout]);
+      gitIn(root, ["init", "--quiet", "--bare", bare]);
+
+      const paths = studyCheckouts({
+        git_dir: role === "target" ? gitDir : bare,
+        catalogs: role === "catalog" ? [{ gitDir }] : [],
+      });
+      expect(judgeCheckouts(paths, root)).toMatchObject({ ok: false });
+      expect(
+        verified(judgeCheckouts([join(checkout, ".git")], root)).sort(),
+      ).toEqual([checkout, gitDir].sort());
+    },
+  );
+
   test("preserves missing and relative paths for fail-closed handling and ignores non-git pointer targets", () => {
     const root = makeRoot();
     const missing = join(root, "missing");
-    expect(checkoutBoundaries([missing])).toEqual([missing]);
-    expect(checkoutBoundaries(["relative/checkout"])).toEqual([
+    expect(verified(checkoutBoundaries([missing]))).toEqual([missing]);
+    expect(verified(checkoutBoundaries(["relative/checkout"]))).toEqual([
       "relative/checkout",
     ]);
 
@@ -104,7 +137,9 @@ describe("checkoutBoundaries", () => {
     const crafted = join(root, "crafted");
     mkdirSync(crafted, { recursive: true });
     writeFileSync(join(crafted, ".git"), `gitdir: ${parse(root).root}\n`);
-    expect(checkoutBoundaries([join(crafted, ".git")])).toEqual([crafted]);
+    expect(verified(checkoutBoundaries([join(crafted, ".git")]))).toEqual([
+      crafted,
+    ]);
   });
 });
 
@@ -124,7 +159,7 @@ describe("launchCheckouts, studyCheckouts and judgeCheckouts", () => {
     expect(launchCheckouts(work)).toEqual([repo]);
 
     const linkIntoRepo = join(root, "cwd-link");
-    symlinkSync(work, linkIntoRepo);
+    symlinkSync(work, linkIntoRepo, directoryLinkType);
     expect(launchCheckouts(linkIntoRepo)).toEqual([repo]);
 
     const missingCwd = join(root, "deleted-cwd");
@@ -134,14 +169,14 @@ describe("launchCheckouts, studyCheckouts and judgeCheckouts", () => {
       git_dir: join(repo, ".git"),
       catalogs: [{ gitDir: join(catalog, ".git") }],
     });
-    expect(studyBounds.sort()).toEqual([catalog, repo].sort());
+    expect(studyBounds).toEqual([join(repo, ".git"), join(catalog, ".git")]);
 
     const third = join(root, "third");
     mkdirSync(join(third, ".git", "objects"), { recursive: true });
-    expect(judgeCheckouts(studyBounds, third).sort()).toEqual(
+    expect(verified(judgeCheckouts(studyBounds, third)).sort()).toEqual(
       [catalog, repo, third].sort(),
     );
-    expect(judgeCheckouts(studyBounds, plain).sort()).toEqual(
+    expect(verified(judgeCheckouts(studyBounds, plain)).sort()).toEqual(
       [catalog, repo].sort(),
     );
   });

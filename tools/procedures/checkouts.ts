@@ -12,6 +12,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { swallow } from "../../plugin/shared/errors.ts";
+import { failed, ok, type Outcome } from "../../plugin/shared/outcome.ts";
 import { treeAbove } from "./grants.ts";
 
 /** Maximum pointer hops (`gitdir:` / `commondir`) followed per checkout path. */
@@ -42,17 +43,10 @@ function workingTreesOf(abs: string, into: Set<string>): string | null {
 
 /** Target of a `.git` file's `gitdir:` line, resolved relative to that file; `null` otherwise. */
 function readGitPointer(file: string): string | null {
-  try {
-    const stat = statSync(file);
-    if (!stat.isFile() || stat.size > MAX_POINTER_BYTES) return null;
-    const pointer = /^gitdir: (.+)$/m
-      .exec(readFileSync(file, "utf8"))?.[1]
-      ?.trim();
-    return pointer ? resolve(dirname(file), pointer) : null;
-  } catch (error) {
-    swallow(error, "the gitdir pointer file could not be read");
-    return null;
-  }
+  const text = readTrimmedFile(file);
+  const pointer =
+    text === null ? undefined : /^gitdir: (.+)$/m.exec(text)?.[1]?.trim();
+  return pointer ? resolve(dirname(file), pointer) : null;
 }
 
 /** Non-empty trimmed text of a regular file, or `null`. */
@@ -68,26 +62,19 @@ function readTrimmedFile(file: string): string | null {
   }
 }
 
-/** Whether `dir` looks like a Git directory (bare repo, `.git`, or worktree gitdir). */
-function looksLikeGitDir(dir: string): boolean {
-  try {
-    if (!statSync(dir).isDirectory()) return false;
-    return (
-      existsSync(join(dir, "objects")) || existsSync(join(dir, "commondir"))
-    );
-  } catch (error) {
-    swallow(error, "the git directory could not be inspected");
-    return false;
-  }
+interface BoundarySearch {
+  boundaries: Set<string>;
+  gitDirs: Set<string>;
+  visited: Set<string>;
 }
 
 function visitGitPath(
   target: string,
   requireBoundary: boolean,
-  boundaries: Set<string>,
-  visited: Set<string>,
+  search: BoundarySearch,
   depth: number,
 ): void {
+  const { boundaries, gitDirs, visited } = search;
   if (!isFullPath(target)) {
     if (requireBoundary) boundaries.add(target);
     return;
@@ -113,8 +100,7 @@ function visitGitPath(
   }
   if (stat.isFile()) {
     const pointed = readGitPointer(real);
-    if (pointed !== null)
-      visitGitPath(pointed, false, boundaries, visited, depth + 1);
+    if (pointed !== null) visitGitPath(pointed, false, search, depth + 1);
     if (requireBoundary && boundaries.size === before) boundaries.add(real);
     return;
   }
@@ -124,63 +110,105 @@ function visitGitPath(
   }
   const nestedDotGit = join(real, ".git");
   if (existsSync(nestedDotGit))
-    visitGitPath(nestedDotGit, false, boundaries, visited, depth + 1);
-  if (treeAbove(real) === null && (requireBoundary || looksLikeGitDir(real)))
+    visitGitPath(nestedDotGit, false, search, depth + 1);
+  const metadata =
+    existsSync(join(real, "objects")) || existsSync(join(real, "commondir"));
+  if (metadata) gitDirs.add(real);
+  if (treeAbove(real) === null && (requireBoundary || metadata))
     boundaries.add(real);
   const common = readTrimmedFile(join(real, "commondir"));
   if (common !== null)
-    visitGitPath(resolve(real, common), false, boundaries, visited, depth + 1);
+    visitGitPath(resolve(real, common), false, search, depth + 1);
   const linked = readTrimmedFile(join(real, "gitdir"));
   if (linked !== null) {
     const linkedPath = resolve(real, linked);
     if (existsSync(linkedPath))
-      visitGitPath(linkedPath, false, boundaries, visited, depth + 1);
+      visitGitPath(linkedPath, false, search, depth + 1);
   }
 }
 
 /**
- * Expand checkout or Git-directory paths into the untrusted checkout
- * boundaries to exclude when resolving a credential command.
+ * A directory without a verifiable checkout must be explicitly bare. Accept
+ * the ordinary on-disk Git spelling, with no includes or per-worktree config
+ * that could change the decision. Unfamiliar syntax leaves it unverified.
  */
-export function checkoutBoundaries(paths: readonly string[]): string[] {
-  const boundaries = new Set<string>();
-  const visited = new Set<string>();
-  for (const path of paths) visitGitPath(path, true, boundaries, visited, 0);
-  return [...boundaries];
+function declaresBareRepository(dir: string): boolean {
+  const config = readTrimmedFile(join(dir, "config"));
+  if (config === null || /\\\r?\n/.test(config)) return false;
+  const sections = config.split(/(?=^[ \t]*\[)/m);
+  const core = sections.filter((section) => /^\s*\[core\]/i.test(section));
+  if (
+    core.length !== 1 ||
+    sections.some((section) => /^\s*\[include(?:if)?(?=[.\s\]])/i.test(section))
+  )
+    return false;
+  const [header, ...entries] = core[0]!.split(/\r?\n/);
+  if (header?.trim().toLowerCase() !== "[core]") return false;
+  if (
+    entries.some((line) => /^\s*worktree\b/i.test(line)) ||
+    /^\s*worktreeconfig\b/im.test(config)
+  )
+    return false;
+  const bare = entries.filter((line) => /^\s*bare\b/i.test(line));
+  return bare.length === 1 && /^\s*bare\s*=\s*true\s*$/i.test(bare[0]!);
+}
+
+/** The Git directory a known checkout actually points to. */
+function checkoutGitDir(tree: string): string | null {
+  const dotGit = join(tree, ".git");
+  if (!existsSync(dotGit)) return null;
+  try {
+    return realpathSync(readGitPointer(dotGit) ?? dotGit);
+  } catch (error) {
+    swallow(error, "the checkout's Git directory could not be verified");
+    return null;
+  }
+}
+
+/** Expand checkout paths before trusting any executable location. */
+export function checkoutBoundaries(
+  paths: readonly string[],
+): Outcome<string[], "unverified-checkout"> {
+  const search: BoundarySearch = {
+    boundaries: new Set(),
+    gitDirs: new Set(),
+    visited: new Set(),
+  };
+  for (const path of paths) visitGitPath(path, true, search, 0);
+  const boundaries = [...search.boundaries];
+  const attached = new Set(boundaries.map(checkoutGitDir));
+  for (const dir of search.gitDirs) {
+    if (!attached.has(dir) && !declaresBareRepository(dir))
+      return failed(
+        "unverified-checkout",
+        "the credential command could not verify a checkout boundary",
+      );
+  }
+  return ok(boundaries);
 }
 
 /**
- * Untrusted checkout boundaries around the launch directory `cwd`: any Git
- * working tree containing it (and any linked main checkout), or none outside a
- * Git working tree. When `cwd` cannot be resolved, returns `cwd` itself so
- * credential resolution fails closed.
+ * Git working trees around the launch directory. Outside Git there is no
+ * launch checkout. Preserve an unreadable cwd for fail-closed handling.
  */
 export function launchCheckouts(cwd: string = process.cwd()): string[] {
   const trees = new Set<string>();
   const real = workingTreesOf(cwd, trees);
-  if (real === null) return [resolve(cwd)];
-  if (trees.size === 0) return [];
-  const visited = new Set<string>();
-  for (const tree of [...trees])
-    visitGitPath(join(tree, ".git"), false, trees, visited, 0);
-  return [...trees];
+  return real === null ? [resolve(cwd)] : [...trees];
 }
 
-/** Checkout boundaries of a study: its target repository and every local catalog. */
+/** Git paths of a study's target repository and local catalogs. */
 export function studyCheckouts(study: {
   git_dir: string;
   catalogs: readonly { gitDir: string }[];
 }): string[] {
-  return checkoutBoundaries([
-    study.git_dir,
-    ...study.catalogs.map(({ gitDir }) => gitDir),
-  ]);
+  return [study.git_dir, ...study.catalogs.map(({ gitDir }) => gitDir)];
 }
 
-/** All checkout boundaries excluded for a judge session: explicit run boundaries plus any launch checkout. */
+/** All checkout boundaries excluded for a judge session. */
 export function judgeCheckouts(
   explicit: readonly string[] = [],
   cwd: string = process.cwd(),
-): string[] {
+): Outcome<string[], "unverified-checkout"> {
   return checkoutBoundaries([...explicit, ...launchCheckouts(cwd)]);
 }

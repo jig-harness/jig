@@ -43,6 +43,7 @@ import {
   type TestHost,
   testHost,
 } from "./test-host.ts";
+import { gitIn } from "./test-repo.ts";
 import {
   answer,
   caseSnapshot,
@@ -129,6 +130,79 @@ const lowerLimit = (limits: Record<string, number>) => (doc: GrantsDoc) => {
 
 const copyOver = (from: string, to: string) => `cp '${from}' '${to}'`;
 
+/** Run the judge in a fresh process with the test's checkout and search path. */
+async function expectJudgeFrom(
+  cwd: string,
+  path: readonly string[],
+  checkouts: readonly string[] = [],
+  home?: string,
+): Promise<void> {
+  const script = `
+    const [judgeTs, grantsTs, spendTs, fixturesTs, ledgerTs, timeTs, grantsFile, machineFile, store, ledger, request, binding, checkouts] = process.argv.slice(-13);
+    const { runJudge } = await import(judgeTs);
+    const { preparedAuthority } = await import(grantsTs);
+    const { openAttempts } = await import(spendTs);
+    const { caseSnapshot, frozenCheck, INSTRUCTIONS, POLICY } = await import(fixturesTs);
+    const { withLedgerPath } = await import(ledgerTs);
+    const { currentMs } = await import(timeTs);
+    const attempts = openAttempts(store);
+    if (!attempts.ok) throw new Error(attempts.failure.reason);
+    const sources = { grantsFile, machineFile, now: currentMs };
+    const snapshot = caseSnapshot();
+    const outcome = await withLedgerPath(ledger, () =>
+      runJudge(
+        { instructions: INSTRUCTIONS, snapshot, check: frozenCheck(snapshot) },
+        {
+          authority: () => preparedAuthority(JSON.parse(request), sources, binding),
+          attempts: attempts.value,
+          policy: POLICY,
+          signal: new AbortController().signal,
+          deadline: performance.now() + 60_000,
+          checkouts: JSON.parse(checkouts),
+        },
+      ),
+    );
+    process.stdout.write(outcome.ok ? "complete" : outcome.failure.code);
+  `;
+  const here = import.meta.dir;
+  const session = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      script,
+      "--",
+      join(here, "judge.ts"),
+      join(here, "grants.ts"),
+      join(here, "spend.ts"),
+      join(here, "test-judge.ts"),
+      join(here, "../../plugin/shared/outbound/ledger.ts"),
+      join(here, "../../plugin/shared/time.ts"),
+      host.sources.grantsFile,
+      host.sources.machineFile,
+      host.store,
+      host.ledger,
+      JSON.stringify(host.request),
+      binding,
+      JSON.stringify(checkouts),
+    ],
+    {
+      cwd,
+      env: {
+        ...process.env,
+        ...(home === undefined ? {} : { HOME: home, USERPROFILE: home }),
+        PATH: [...path, process.env.PATH ?? ""].join(delimiter),
+      },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  await expectSpawnExited(session, 0);
+  expect(await new Response(session.stdout).text()).toBe("complete");
+  expect(server.requests).toHaveLength(1);
+  expect(server.requests[0]?.headers["x-api-key"]).toBe(host.secret);
+}
+
 describe("a judge session", () => {
   test("finds a bare credential command outside the checkout it runs from", async () => {
     const name = "jig-judge-credential";
@@ -148,67 +222,7 @@ describe("a judge session", () => {
     host.machine((doc) => Object.assign(doc, { credential_command: [name] }));
     prepare();
     // The session runs from inside the checkout, with the planted program first on its PATH.
-    const script = `
-      const [judgeTs, grantsTs, spendTs, fixturesTs, ledgerTs, timeTs, grantsFile, machineFile, store, ledger, request, binding] = process.argv.slice(-12);
-      const { runJudge } = await import(judgeTs);
-      const { preparedAuthority } = await import(grantsTs);
-      const { openAttempts } = await import(spendTs);
-      const { caseSnapshot, frozenCheck, INSTRUCTIONS, POLICY } = await import(fixturesTs);
-      const { withLedgerPath } = await import(ledgerTs);
-      const { currentMs } = await import(timeTs);
-      const attempts = openAttempts(store);
-      if (!attempts.ok) throw new Error(attempts.failure.reason);
-      const sources = { grantsFile, machineFile, now: currentMs };
-      const snapshot = caseSnapshot();
-      const outcome = await withLedgerPath(ledger, () =>
-        runJudge(
-          { instructions: INSTRUCTIONS, snapshot, check: frozenCheck(snapshot) },
-          {
-            authority: () => preparedAuthority(JSON.parse(request), sources, binding),
-            attempts: attempts.value,
-            policy: POLICY,
-            signal: new AbortController().signal,
-            deadline: performance.now() + 60_000,
-          },
-        ),
-      );
-      process.stdout.write(outcome.ok ? "complete" : outcome.failure.code);
-    `;
-    const here = import.meta.dir;
-    const session = Bun.spawn(
-      [
-        process.execPath,
-        "-e",
-        script,
-        "--",
-        join(here, "judge.ts"),
-        join(here, "grants.ts"),
-        join(here, "spend.ts"),
-        join(here, "test-judge.ts"),
-        join(here, "../../plugin/shared/outbound/ledger.ts"),
-        join(here, "../../plugin/shared/time.ts"),
-        host.sources.grantsFile,
-        host.sources.machineFile,
-        host.store,
-        host.ledger,
-        JSON.stringify(host.request),
-        binding,
-      ],
-      {
-        cwd: join(checkout, "work"),
-        env: {
-          ...process.env,
-          PATH: [planted, trusted, process.env.PATH ?? ""].join(delimiter),
-        },
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    await expectSpawnExited(session, 0);
-    expect(await new Response(session.stdout).text()).toBe("complete");
-    expect(server.requests).toHaveLength(1);
-    expect(server.requests[0]?.headers["x-api-key"]).toBe(host.secret);
+    await expectJudgeFrom(join(checkout, "work"), [planted, trusted]);
   }, 30_000);
 
   test("excludes explicit checkouts when launched from HOME while keeping HOME tools reachable", async () => {
@@ -228,24 +242,39 @@ describe("a judge session", () => {
     program(homeBin, host.secret);
     host.machine((doc) => Object.assign(doc, { credential_command: [name] }));
     prepare();
-    const script = `
-      const [judgeTs, grantsTs, spendTs, fixturesTs, ledgerTs, timeTs, grantsFile, machineFile, store, ledger, request, binding, gitDir] = process.argv.slice(-13);
-      const { runJudge } = await import(judgeTs);
-      const { preparedAuthority } = await import(grantsTs);
-      const { openAttempts } = await import(spendTs);
-      const { caseSnapshot, frozenCheck, INSTRUCTIONS, POLICY } = await import(fixturesTs);
-      const { withLedgerPath } = await import(ledgerTs);
-      const { currentMs } = await import(timeTs);
-      const attempts = openAttempts(store);
-      if (!attempts.ok) throw new Error(attempts.failure.reason);
-      const sources = { grantsFile, machineFile, now: currentMs };
+    await expectJudgeFrom(
+      home,
+      [planted, homeBin],
+      [join(checkout, ".git")],
+      home,
+    );
+  }, 30_000);
+
+  test.each(["missing", "separated"] as const)(
+    "refuses credential resolution for an unverified %s checkout",
+    async (kind) => {
+      const gitDir = join(host.dir, "repository-data");
+      if (kind === "separated") {
+        gitIn(host.dir, [
+          "init",
+          "--quiet",
+          "--separate-git-dir",
+          gitDir,
+          "checkout",
+        ]);
+      }
       const snapshot = caseSnapshot();
-      const outcome = await withLedgerPath(ledger, () =>
+      const outcome = await withLedgerPath(host.ledger, () =>
         runJudge(
-          { instructions: INSTRUCTIONS, snapshot, check: frozenCheck(snapshot) },
           {
-            authority: () => preparedAuthority(JSON.parse(request), sources, binding),
-            attempts: attempts.value,
+            instructions: INSTRUCTIONS,
+            snapshot,
+            check: frozenCheck(snapshot),
+          },
+          {
+            authority: () =>
+              preparedAuthority(host.request, host.sources, binding),
+            attempts: store,
             policy: POLICY,
             signal: new AbortController().signal,
             deadline: performance.now() + 60_000,
@@ -253,73 +282,18 @@ describe("a judge session", () => {
           },
         ),
       );
-      process.stdout.write(outcome.ok ? "complete" : outcome.failure.code);
-    `;
-    const here = import.meta.dir;
-    const session = Bun.spawn(
-      [
-        process.execPath,
-        "-e",
-        script,
-        "--",
-        join(here, "judge.ts"),
-        join(here, "grants.ts"),
-        join(here, "spend.ts"),
-        join(here, "test-judge.ts"),
-        join(here, "../../plugin/shared/outbound/ledger.ts"),
-        join(here, "../../plugin/shared/time.ts"),
-        host.sources.grantsFile,
-        host.sources.machineFile,
-        host.store,
-        host.ledger,
-        JSON.stringify(host.request),
-        binding,
-        join(checkout, ".git"),
-      ],
-      {
-        cwd: home,
-        env: {
-          ...process.env,
-          HOME: home,
-          USERPROFILE: home,
-          PATH: [planted, homeBin, process.env.PATH ?? ""].join(delimiter),
+      expect(outcome).toMatchObject({
+        ok: false,
+        failure: {
+          code: "provider-failure",
+          reason: expect.stringContaining(
+            "could not verify a checkout boundary",
+          ),
         },
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    await expectSpawnExited(session, 0);
-    expect(await new Response(session.stdout).text()).toBe("complete");
-    expect(server.requests).toHaveLength(1);
-    expect(server.requests[0]?.headers["x-api-key"]).toBe(host.secret);
-  }, 30_000);
-
-  test("refuses credential resolution when an explicit checkout boundary cannot be verified", async () => {
-    const snapshot = caseSnapshot();
-    const outcome = await withLedgerPath(host.ledger, () =>
-      runJudge(
-        { instructions: INSTRUCTIONS, snapshot, check: frozenCheck(snapshot) },
-        {
-          authority: () =>
-            preparedAuthority(host.request, host.sources, binding),
-          attempts: store,
-          policy: POLICY,
-          signal: new AbortController().signal,
-          deadline: performance.now() + 60_000,
-          checkouts: [join(host.dir, "missing-checkout")],
-        },
-      ),
-    );
-    expect(outcome).toMatchObject({
-      ok: false,
-      failure: {
-        code: "provider-failure",
-        reason: expect.stringContaining("could not verify a checkout boundary"),
-      },
-    });
-    expect(server.requests).toEqual([]);
-  });
+      });
+      expect(server.requests).toEqual([]);
+    },
+  );
 
   test("sends one request and settles it at the reported usage", async () => {
     const result = await judge();

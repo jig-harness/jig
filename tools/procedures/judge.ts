@@ -137,6 +137,9 @@ async function credentialOf(
   until: number,
   deps: Pick<JudgeDeps, "signal" | "checkouts">,
 ): Promise<Step<string>> {
+  const checkouts = judgeCheckouts(deps.checkouts);
+  if (!checkouts.ok)
+    return failed("provider-failure", checkouts.failure.reason);
   const { machine, reference } = authority.credential;
   const settings = machine.credentials && {
     ...machine.credentials,
@@ -149,7 +152,7 @@ async function credentialOf(
     settings,
     reference,
     credentialEnvOf(machine),
-    judgeCheckouts(deps.checkouts),
+    checkouts.value,
     deps.signal,
   );
   return resolved.ok
