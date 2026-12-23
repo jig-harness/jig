@@ -63,7 +63,7 @@ const at = (test: TestId) => `${test.file}: ${test.name}`;
 const escapeData = (text: string) =>
   text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 
-/** What the invocation found, for its log: new failures as findings, stale entries as warnings. */
+/** What the invocation found, for its log: new failures as findings, stale and unconfirmed entries as warnings. */
 export function printResult(
   result: NightlyResult,
   env: Env = process.env,
@@ -79,19 +79,31 @@ export function printResult(
   const actions = env.GITHUB_ACTIONS === "true";
   if (actions)
     for (const finding of findings) console.log(githubAnnotation(finding));
-  for (const test of result.stale) {
-    const change = test.failure
-      ? `did not report a failure containing ${failureLiteral(test.failure)}`
-      : "passed, or is no longer in its file,";
-    const text = `${at(test)} ${change} on ${result.platform}; remove its entry from .config/nightly-baseline.yaml (${test.issue})`;
-    console.error(`nightly baseline: stale: ${text}`);
-    if (actions)
-      console.log(
-        `::warning title=nightly baseline entry is stale::${escapeData(text)}`,
-      );
-  }
+  const warn = (label: string, title: string, text: string) => {
+    console.error(`nightly baseline: ${label}: ${text}`);
+    if (actions) console.log(`::warning title=${title}::${escapeData(text)}`);
+  };
+  const unseen = (test: StaleEntry) =>
+    `${at(test)} ${
+      test.failure
+        ? `did not report a failure containing ${failureLiteral(test.failure)}`
+        : "passed, or is no longer in its file,"
+    } on ${result.platform}`;
+  for (const test of result.stale)
+    warn(
+      "stale",
+      "nightly baseline entry is stale",
+      `${unseen(test)}; remove its entry from .config/nightly-baseline.yaml (${test.issue})`,
+    );
+  const unconfirmed = result.unconfirmed ?? [];
+  for (const test of unconfirmed)
+    warn(
+      "unconfirmed",
+      "nightly baseline entry needs checking",
+      `${unseen(test)}, but another hook in its scope failed, so its hook may have been skipped; verify that it ran without failing before changing its entry in .config/nightly-baseline.yaml (${test.issue})`,
+    );
   console.error(
-    `nightly baseline: ${result.verdict}: ${result.newFailures.length} new, ${result.knownFailures.length} recorded failure(s), ${result.stale.length} stale entr${result.stale.length === 1 ? "y" : "ies"}${result.detail ? `; ${result.detail}` : ""}`,
+    `nightly baseline: ${result.verdict}: ${result.newFailures.length} new, ${result.knownFailures.length} recorded failure(s), ${result.stale.length} stale entr${result.stale.length === 1 ? "y" : "ies"}${unconfirmed.length ? `, ${unconfirmed.length} unconfirmed` : ""}${result.detail ? `; ${result.detail}` : ""}`,
   );
 }
 
@@ -117,6 +129,14 @@ export function summaryMarkdown(result: NightlyResult): string {
           "Recorded failures that passed or are gone (remove their entries):",
           "",
           ...list(result.stale),
+        ]
+      : []),
+    ...(result.unconfirmed?.length
+      ? [
+          "",
+          "Recorded hook failures not seen, whose hooks may have been skipped after another hook in their scope failed (verify that each ran before changing its entry):",
+          "",
+          ...list(result.unconfirmed),
         ]
       : []),
     "",

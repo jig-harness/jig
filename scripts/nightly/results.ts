@@ -29,7 +29,8 @@ const isTests = (value: unknown, each: (item: unknown) => boolean) =>
 const listsTests = (value: Record<string, unknown>) =>
   isTests(value.newFailures, isTest) &&
   isTests(value.knownFailures, isTest) &&
-  isTests(value.stale, isStale);
+  isTests(value.stale, isStale) &&
+  (value.unconfirmed === undefined || isTests(value.unconfirmed, isStale));
 
 function isResult(value: unknown): value is NightlyResult {
   if (!isRecord(value)) return false;

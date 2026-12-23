@@ -16,13 +16,16 @@
 // the report is shown complete and no hook in the file failed, since bun
 // leaves the tests under a failed hook out. Only what ran in this invocation
 // counts, so a shard never calls another shard's entries stale. A recorded
-// hook failure, `(unnamed)`, is stale only when the report is shown
+// hook failure, `(unnamed)`, is judged only when the report is shown
 // complete, its scope ran a named test that was not skipped, no failed hook
 // in its file is one the baseline does not record, and no failed hook in
-// that scope has a message containing its recorded text. The scope is read
-// from the report's own suites, not from the joined name, and an entry whose
-// scope more than one chain of suites could spell is left alone; a failed
-// hook alone never shows its scope ran, since bun skips what follows it.
+// that scope has a message containing its recorded text. It is then stale
+// when no hook in its scope failed, and unconfirmed when another did: a hook
+// that throws makes bun skip later hooks of its kind in that scope, and the
+// report never names a skipped hook, so the recorded one may not have run.
+// The scope is read from the report's own suites, not from the joined name,
+// and an entry whose scope more than one chain of suites could spell is left
+// alone.
 import {
   caseResult,
   type CaseResult,
@@ -99,7 +102,7 @@ export function readSummary(output: string): Summary | undefined {
   return { fail: counts.fail ?? 0, error: counts.error ?? counts.errors ?? 0 };
 }
 
-/** A recorded failure whose baseline entry is ready to remove. */
+/** A recorded failure this invocation did not see, as its baseline entry records it. */
 export interface StaleEntry extends TestId {
   issue: string;
   failure?: string;
@@ -116,7 +119,10 @@ export interface NightlyResult {
   detail?: string;
   newFailures: TestId[];
   knownFailures: TestId[];
+  /** Recorded failures whose entries are ready to remove. */
   stale: StaleEntry[];
+  /** Recorded hook failures not seen, whose hook may have been skipped: to verify, not to remove. Absent when there are none. */
+  unconfirmed?: StaleEntry[];
 }
 
 export interface ClassifyInput {
@@ -149,11 +155,12 @@ function byKey(recorded: readonly BaselineEntry[]) {
   return entries;
 }
 
-function staleEntries(
+/** The recorded failures this invocation did not see: those shown gone, and those whose hook may not have run. */
+function unseenEntries(
   recorded: readonly BaselineEntry[],
   ran: readonly Outcome[],
   complete: boolean,
-): StaleEntry[] {
+): { stale: StaleEntry[]; unconfirmed: StaleEntry[] } {
   const failed = new Set(
     ran.filter((o) => o.result === "failed").map((o) => testKey(o)),
   );
@@ -214,23 +221,29 @@ function staleEntries(
     !reported.has(testKey(entry));
   const testStale = (entry: BaselineEntry) =>
     !failed.has(testKey(entry)) && (passed.has(testKey(entry)) || gone(entry));
-  const hookStale = (entry: BaselineEntry) =>
+  const hookUnseen = (entry: BaselineEntry) =>
     complete &&
     !unrecordedHookFiles.has(entry.file) &&
     scopeRan(entry) &&
     !failedHooks.some(
       (o) => testKey(o) === testKey(entry) && accountsFor(entry, o.message),
     );
-  return recorded
-    .filter((entry) =>
-      isUnnamed(entry.name) ? hookStale(entry) : testStale(entry),
-    )
-    .map(({ file, name, issue, failure }) => ({
-      file,
-      name,
-      issue,
-      ...(failure === undefined ? {} : { failure }),
-    }));
+  // A failed hook in the entry's own scope may have kept its hook from running.
+  const maybeSkipped = (entry: BaselineEntry) =>
+    isUnnamed(entry.name) && failed.has(testKey(entry));
+  const listed = ({ file, name, issue, failure }: BaselineEntry) => ({
+    file,
+    name,
+    issue,
+    ...(failure === undefined ? {} : { failure }),
+  });
+  const unseen = recorded.filter((entry) =>
+    isUnnamed(entry.name) ? hookUnseen(entry) : testStale(entry),
+  );
+  return {
+    stale: unseen.filter((e) => !maybeSkipped(e)).map(listed),
+    unconfirmed: unseen.filter(maybeSkipped).map(listed),
+  };
 }
 
 /** Why a failed run's failures are not all accounted for, if they are not. */
@@ -276,8 +289,14 @@ export function classify(input: ClassifyInput): NightlyResult {
   const detail = status
     ? unexplained(status, failing.length, input.summary)
     : undefined;
-  const stale = staleEntries(recorded, ran, !detail);
-  const found = { ...base, newFailures, knownFailures, stale };
+  const { stale, unconfirmed } = unseenEntries(recorded, ran, !detail);
+  const found = {
+    ...base,
+    newFailures,
+    knownFailures,
+    stale,
+    ...(unconfirmed.length ? { unconfirmed } : {}),
+  };
   if (!status) return { ...found, status, verdict: "passed" };
   if (newFailures.length)
     return { ...found, status, verdict: "new", ...(detail ? { detail } : {}) };

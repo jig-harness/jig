@@ -704,14 +704,15 @@ reporter tests run without it), and `bun run test`
   fails one with any failure the baseline does not record, naming it;
 - keeps a step red when its failures cannot all be tied to named tests in
   the test report, such as a test file that failed to load;
-- reports stale baseline entries for the step's platform in a warning and
-  in the job summary, without failing the step.
+- reports stale baseline entries for the step's platform, and unconfirmed
+  ones to verify, in a warning and in the job summary, without failing the
+  step.
 
 The run's last job reads how every job ended and keeps one tracking issue:
 a failing run on `main` opens it, or comments on it, with the run link, each
-job that failed and how, the new failures and the stale entries; the next
-passing run comments with its link and closes it. A run dispatched on
-another branch leaves the issue alone.
+job that failed and how, the new failures, and the stale and unconfirmed
+entries; the next passing run comments with its link and closes it. A run
+dispatched on another branch leaves the issue alone.
 
 The baseline only shrinks. Remove an entry once its test passes, or when the
 nightly reports it stale; add one only for a test that already fails on
@@ -737,16 +738,19 @@ or if it exited with Bun's test-failure status and the closing summary
 agrees with the report on a nonzero failure count and shows no errors
 outside tests.
 
-A hook entry is stale only if the report is complete, a named test that
+A hook entry is judged only if the report is complete, a named test that
 was not skipped ran in the entry's scope (in its block, read from the
 report's suites rather than from the joined name, or in a block nested in
 it; for a top-level hook, anywhere in its file), every failed hook in that
 file is one the baseline records, and no failed hook in that exact scope
-has a message containing the entry's recorded failure text. A failed hook
-alone does not show its scope ran, since bun skips what follows a failed
-`beforeAll`, and an entry whose scope more than one chain of blocks in the
-report could spell, such as a block titled `outer > inner` beside `inner`
-nested in `outer`, is never reported stale.
+has a message containing the entry's recorded failure text. An entry whose
+scope more than one chain of blocks in the report could spell, such as a
+block titled `outer > inner` beside `inner` nested in `outer`, is not
+judged. The entry is then stale if no hook in its exact scope failed. If
+another hook there failed, it is unconfirmed: bun skips the later `afterAll`
+hooks of a block once one throws, and its report does not name a skipped
+hook, so the recorded hook may not have run. Do not remove an unconfirmed
+entry until you have verified that its hook ran without failing.
 
 ### Where Jig's gates fall short
 

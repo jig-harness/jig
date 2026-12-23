@@ -248,6 +248,31 @@ describe("the nightly run's report", () => {
     );
   });
 
+  test("an unconfirmed hook entry is listed to verify, never to remove", () => {
+    const { red, text } = buildReport({
+      ...base,
+      jobs: [job("gates (windows, 1/2)", "success")],
+      results: [
+        result({
+          unconfirmed: [
+            {
+              file: "a.test.ts",
+              name: "(unnamed)",
+              issue: "#1",
+              failure: "resource busy",
+            },
+          ],
+        }),
+      ],
+    });
+    expect(red).toBe(false);
+    expect(text).toContain("### Recorded hook failures to verify");
+    expect(text).toContain(
+      '`(unnamed)` with `"resource busy"` on windows (#1)',
+    );
+    expect(text).not.toContain("Remove these entries");
+  });
+
   test("stale hook entries that differ only in spacing or late in their text stay apart", () => {
     const long = "x".repeat(320);
     const stale = [
@@ -300,7 +325,7 @@ describe("the nightly run's report", () => {
     };
     writeFileSync(
       join(dir, "result-a.json"),
-      JSON.stringify(result({ stale: [hookEntry] })),
+      JSON.stringify(result({ stale: [hookEntry], unconfirmed: [hookEntry] })),
     );
     writeFileSync(join(dir, "result-b.json"), "{");
     writeFileSync(join(dir, "result-c.json"), JSON.stringify({ job: "x" }));
@@ -308,6 +333,7 @@ describe("the nightly run's report", () => {
     const { results, unreadable } = readResults(dir);
     expect(results).toHaveLength(1);
     expect(results[0]?.stale).toEqual([hookEntry]);
+    expect(results[0]?.unconfirmed).toEqual([hookEntry]);
     expect(unreadable).toEqual(["result-b.json", "result-c.json"]);
     const whole = result({});
     for (const [name, broken] of [
@@ -320,9 +346,10 @@ describe("the nightly run's report", () => {
         "bad-stale-failure",
         { ...whole, stale: [{ ...hookEntry, failure: 3 }] },
       ],
+      ["bad-unconfirmed", { ...whole, unconfirmed: [{}] }],
     ] as const)
       writeFileSync(join(dir, `${name}.json`), JSON.stringify(broken));
-    expect(readResults(dir).unreadable).toHaveLength(8);
+    expect(readResults(dir).unreadable).toHaveLength(9);
     expect(readResults(join(dir, "missing"))).toEqual({
       results: [],
       unreadable: [],
