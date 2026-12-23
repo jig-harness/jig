@@ -588,7 +588,7 @@ describe("the claim marker as the claim's token", () => {
     expect(ran).toBe(false);
   });
 
-  it("settles two attempts with same-time markers, each missing its own marker for one read, one reclaiming and the other holding", async () => {
+  it("settles two attempts with same-time markers, each missing its own marker for one read: the earlier-listed reclaims and the later-listed stands down", async () => {
     const sameAt = new Date().toISOString();
     const s = store();
     // Each host lists only its own marker on the read-back, misses it on the
@@ -617,6 +617,16 @@ describe("the claim marker as the claim's token", () => {
     };
     let writing = 0;
     const bothWriting = Promise.withResolvers<void>();
+    // Each attempt has its own clock, which every pause moves on.
+    const clockOf = (): Clock => {
+      let now = Date.now();
+      return {
+        now: () => now,
+        sleep: async () => {
+          now += 3_000;
+        },
+      };
+    };
     const claimIt = () =>
       claimWithMarker(
         host(),
@@ -627,11 +637,41 @@ describe("the claim marker as the claim's token", () => {
           await bothWriting.promise;
           return claimed();
         },
-        CLOCK,
+        clockOf(),
       );
     const [a, b] = await Promise.all([claimIt(), claimIt()]);
-    expect([a.recovery, b.recovery]).toEqual(["reclaimed", "held"]);
+    expect([a.recovery, b.recovery]).toEqual(["reclaimed", "unresolved"]);
     expect([a.outcome, b.outcome]).toEqual(["claimed", "stood_down"]);
+  });
+
+  it("waits for a same-time attempt listed after its own marker, which may have recorded its claim unseen", async () => {
+    // x read itself the earliest and recorded `claimed`; the listing that
+    // first shows both markers lags that record.
+    const s = store();
+    let reads = 0;
+    const out = await claimWithMarker(
+      s.tracker({
+        issueComments: async () => {
+          reads++;
+          const own = s.comments[0] as CommentFact;
+          const rival = { ...theirs("x", 0), createdAt: own.createdAt };
+          const comments =
+            reads === 1
+              ? [own]
+              : reads === 2
+                ? [rival]
+                : reads === 3
+                  ? [own, rival]
+                  : [own, rival, outcomeOf("x", "claimed")];
+          return { uuid: "u", comments };
+        },
+      }),
+      "#5",
+      FACTS,
+      claimed,
+      CLOCK,
+    );
+    expect(out).toMatchObject({ outcome: "stood_down", recovery: "held" });
   });
 
   it("yields to a same-time attempt that recorded its claim, though its own marker lists again before it", async () => {

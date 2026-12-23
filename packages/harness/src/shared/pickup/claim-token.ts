@@ -43,7 +43,12 @@
  * holds for this attempt's own marker: a listing that no longer shows it may
  * miss an earlier one too, so it never reclaims until its own lists again.
  * While it is gone, a marker of the same time may be earlier and keeps the
- * question open; once it lists again, the listing's order settles that tie.
+ * question open. A marker listed after this attempt's own keeps it open too:
+ * its attempt may have read itself the earliest and recorded `claimed` in a
+ * comment this listing does not show yet. Two attempts whose markers carry
+ * the same time can each wait on the other that way; the one listed later
+ * breaks the tie once half of `RECOVERY_DEADLINE_MS` has passed, standing
+ * down `unresolved`, which lets the earlier-listed one reclaim.
  * An attempt's first recorded outcome is the one that counts.
  *
  * "Earliest" is the tracker's own order of an item's comments
@@ -391,6 +396,14 @@ export async function claimWithMarker(
         return { outcome: "stood_down", issue: key, reason, recovery: "held" };
       }
       if (settled === "reclaimed") return reclaim(last, expired);
+      if (
+        settled === "yield" &&
+        clock.now() - startedAt >= RECOVERY_DEADLINE_MS / 2
+      )
+        return standDownUnresolved(
+          `${key} was assigned and started, but a claim listed before this one, whose marker carries the same time or later, recorded no outcome; this one stands down so that one can hold it, and a person must check it if it does not`,
+          last,
+        );
     }
     const why =
       failure !== null
@@ -469,16 +482,16 @@ function remember(outcomes: Map<string, ClaimOutcome>, v: View): void {
  * One recovery read: add the earlier holding attempts `v` lists to `open`,
  * drop those that recorded a release, and say whether one recorded its
  * claim (`held`), none is left while this attempt's own marker lists
- * (`reclaimed`), or the question stays `open`. An attempt `v` lists after
- * this one's own marker is no earlier claim to wait for, but stays in `open`
- * so that a claim it records still counts.
+ * (`reclaimed`), or the question stays open. It stays open as `yield` when
+ * an attempt still in `open` is listed before this one's own marker with a
+ * time no earlier than it, so that attempt may be waiting on this one.
  */
 function settle(
   v: View,
   attempt: string,
   ownAt: number,
   open: Set<string>,
-): "held" | "reclaimed" | "open" {
+): "held" | "reclaimed" | "yield" | "open" {
   const listed = earlier(v, attempt);
   const lostOwn = listed === "missing";
   for (const m of lostOwn ? postedBefore(v, attempt, ownAt) : listed)
@@ -486,9 +499,13 @@ function settle(
   if ([...open].some((a) => v.outcomes.get(a) === "claimed")) return "held";
   for (const a of [...open]) if (released(v, a)) open.delete(a);
   if (lostOwn) return "open";
+  if (open.size === 0) return "reclaimed";
   const own = v.markers.findIndex((m) => m.attempt === attempt);
-  const later = new Set(v.markers.slice(own + 1).map((m) => m.attempt));
-  return [...open].every((a) => later.has(a)) ? "reclaimed" : "open";
+  const at = (v.markers[own] as Marker).createdAt;
+  const tied = v.markers
+    .slice(0, own)
+    .some((m) => open.has(m.attempt) && m.createdAt >= at);
+  return tied ? "yield" : "open";
 }
 
 /** Run a tracker claim with the repository's marker and verify the resulting ownership. */
