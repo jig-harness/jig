@@ -33,6 +33,7 @@ import {
   TAKEOVER_CLAIM,
 } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger.ts";
 import { ok } from "../../../plugin/shared/outcome.ts";
+import { currentMs, isoFromMs } from "../../../plugin/shared/time.ts";
 import {
   arbitrate,
   claimBody,
@@ -216,7 +217,7 @@ return brief(r.value.standing.value);`,
       forge,
       `const draft = takeover("clone-b", 3);
 const twin = { ...draft, payload: { ...draft.payload, clone: "clone-c" } };
-const comment = (id, body, login) => ({ id, body, user: { login }, author_association: "MEMBER", updated_at: "2026-10-01T11:00:00Z" });
+const comment = (id, body, login) => ({ id, body, user: { login }, author_association: "MEMBER", created_at: at(), updated_at: "2026-10-01T11:00:00Z" });
 const own = { ...comment(101, m.claimBody(l.TAKEOVER_CLAIM, draft), "drive-bot") };
 fs.writeFileSync(process.env.LEDGER_FAKE_DIR + "/twin.json", JSON.stringify([comment(60, m.claimBody(l.TAKEOVER_CLAIM, twin), "other-bot"), own]));
 fs.writeFileSync(process.env.LEDGER_FAKE_DIR + "/write-on-list", JSON.stringify({ n: 1, path: process.env.LEDGER_FAKE_DIR + "/comments.json", text: fs.readFileSync(process.env.LEDGER_FAKE_DIR + "/twin.json", "utf8") }));
@@ -326,7 +327,15 @@ return brief(r.value.standing.value);`,
 
   it("lets a claim past the lapse window replace an app bot's claim", async () => {
     const forge = fakeForge(
-      [forgeComment(50, claimText("clone-c", 3, 60), "drive-app[bot]", "NONE")],
+      [
+        forgeComment(
+          50,
+          claimText("clone-c", 3, 60),
+          "drive-app[bot]",
+          "NONE",
+          isoFromMs(currentMs() - 60 * 60_000),
+        ),
+      ],
       { login: "drive-bot" },
     );
     const out = await probe(
@@ -338,6 +347,24 @@ return { posted: brief(r.value.standing.value), after: brief(lapsed.value) };`,
     expect(out).toEqual({
       posted: { verdict: "lost-to", winner: 50, own: 101, reason: "" },
       after: { verdict: "holds", winner: 101, own: 101, reason: "" },
+    });
+  });
+
+  it("still holds an app bot's own claim when the app bot itself reads it back", async () => {
+    const forge = fakeForge(
+      [forgeComment(50, claimText("clone-c", 3), "drive-app[bot]", "NONE")],
+      { login: "drive-app[bot]" },
+    );
+    const out = await probe(
+      forge,
+      `const r = await m.check(pr, l.TAKEOVER_CLAIM, l.takeoverKey(3), 50, { generation: 3, self: "drive-app[bot]" });
+return brief(r.value);`,
+    );
+    expect(out).toEqual({
+      verdict: "holds",
+      winner: 50,
+      own: 50,
+      reason: "",
     });
   });
 
@@ -398,11 +425,59 @@ return r.ok ? { read: "ok" } : { code: r.failure.code, reason: r.failure.reason 
     });
   });
 
-  it("lets a claim made past the lapse window replace a winner whose owner never acted", async () => {
+  it("fails the read when a relevant claim's forge creation time cannot be read", async () => {
+    const forge = fakeForge(
+      [forgeComment(50, claimText("clone-c", 3), "other-bot", "MEMBER", "")],
+      { login: "drive-bot" },
+    );
+    const out = await probe(
+      forge,
+      `const r = await m.list(pr, l.TAKEOVER_CLAIM, "drive-bot");
+return r.ok ? { read: "ok" } : { code: r.failure.code, reason: r.failure.reason };`,
+    );
+    expect(out).toEqual({
+      code: "unreadable",
+      reason: "a relevant claim's forge creation time could not be read",
+    });
+  });
+
+  it("refuses to weigh a posted claim whose response names no readable creation time", async () => {
+    const forge = fakeForge([], { login: "drive-bot" });
+    writeFileSync(join(forge.dir, "post-no-created-at"), "");
+    const out = await probe(
+      forge,
+      `const r = await m.post(pr, l.TAKEOVER_CLAIM, takeover("clone-b", 3), { self: "drive-bot", rule: fast });
+return r.ok ? { read: "ok" } : { code: r.failure.code, reason: r.failure.reason };`,
+    );
+    expect(out).toEqual({
+      code: "no-comment-id",
+      reason:
+        "the forge answered the post without a usable comment creation time",
+    });
+  });
+
+  it("lets a claim made past the lapse window replace a winner whose owner never acted, using forge createdAt over author-controlled at", async () => {
+    const ago = (minutes: number) => isoFromMs(currentMs() - minutes * 60_000);
+    // Comment 50 has a forged far-future `at` in its body, yet its server
+    // `created_at` is 300 minutes old so it must still lapse.
+    const forgedFutureWinner = renderClaim({
+      actor: "wt-cccccccccccccccc",
+      clone: "clone-c",
+      generation: 3,
+      at: "2099-01-01T00:00:00.000Z",
+    });
+    // Comment 60 has a recent server `created_at` (10 minutes ago), so a
+    // later claim with a forged far-future `at` must NOT make it lapse.
     const forge = fakeForge(
       [
-        forgeComment(50, claimText("clone-c", 3, 300), "other-bot"),
-        forgeComment(60, claimText("clone-d", 4, 10), "other-bot"),
+        forgeComment(50, forgedFutureWinner, "other-bot", "MEMBER", ago(300)),
+        forgeComment(
+          60,
+          claimText("clone-d", 4, 10),
+          "other-bot",
+          "MEMBER",
+          ago(10),
+        ),
       ],
       { login: "drive-bot" },
     );
@@ -410,7 +485,7 @@ return r.ok ? { read: "ok" } : { code: r.failure.code, reason: r.failure.reason 
       forge,
       `const rule = { ...fast, ...l.claimRule() };
 const lapsed = await m.post(pr, l.TAKEOVER_CLAIM, takeover("clone-b", 3), { self: "drive-bot", rule });
-const fresh = await m.post(pr, l.TAKEOVER_CLAIM, takeover("clone-b", 4), { self: "drive-bot", rule });
+const fresh = await m.post(pr, l.TAKEOVER_CLAIM, { ...takeover("clone-b", 4), at: "2099-01-01T00:00:00.000Z" }, { self: "drive-bot", rule });
 return { lapsed: brief(lapsed.value.standing.value), fresh: brief(fresh.value.standing.value) };`,
     );
     expect(out).toEqual({
@@ -443,7 +518,7 @@ describe("re-checking a claim before an act, and withdrawing it", () => {
       `const draft = f.manualClaim(999, writer);
 const r = await m.post(pr, f.FOLLOWUP_CLAIM, draft, { self: "drive-bot", rule: fast });
 const before = await m.check(pr, f.FOLLOWUP_CLAIM, f.FOLLOWUP_KEY, r.value.id, { self: "drive-bot" });
-add({ id: 50, body: m.claimBody(f.FOLLOWUP_CLAIM, f.manualClaim(999, writer)), user: { login: "maintainer" }, author_association: "MEMBER" });
+add({ id: 50, body: m.claimBody(f.FOLLOWUP_CLAIM, f.manualClaim(999, writer)), user: { login: "maintainer" }, author_association: "MEMBER", created_at: at() });
 const after = await m.check(pr, f.FOLLOWUP_CLAIM, f.FOLLOWUP_KEY, r.value.id, { self: "drive-bot" });
 return { before: brief(before.value), after: brief(after.value) };`,
     );
@@ -496,10 +571,10 @@ describe("the rule", () => {
         Date.parse("2026-11-04T12:00:00Z") + minutes * 60_000,
       ).toISOString();
     const claims = [
-      { id: 30, key: "takeover:4", generation: 4, at: at(0) },
-      { id: 20, key: "takeover:4", generation: 4, at: at(0) },
-      { id: 40, key: "takeover:5", generation: 5, at: at(0) },
-      { id: 50, key: "takeover:4", generation: 4, at: at(300) },
+      { id: 30, key: "takeover:4", generation: 4, createdAt: at(0) },
+      { id: 20, key: "takeover:4", generation: 4, createdAt: at(0) },
+      { id: 40, key: "takeover:5", generation: 5, createdAt: at(0) },
+      { id: 50, key: "takeover:4", generation: 4, createdAt: at(300) },
     ];
     expect(arbitrate(claims).map((c) => c.id)).toEqual([20, 40]);
     expect(
@@ -512,7 +587,7 @@ describe("the rule", () => {
     const s = standing(FOLLOWUP_CLAIM, listing, {
       id: 7,
       key: "followup",
-      at: "2026-11-04T09:30:00Z",
+      createdAt: "2026-11-04T09:30:00Z",
     });
     expect(s.verdict).toBe("lost-to");
     expect(s.winner?.id).toBe(5);

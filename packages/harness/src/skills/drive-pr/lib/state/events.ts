@@ -56,6 +56,7 @@ import { recordCiAction } from "./ci-actions.ts";
 import {
   isStopCiHold,
   publicReleaseHoldCommand,
+  publicReleaseHoldInstruction,
   type StopCiHold,
   stopCiHoldOf,
 } from "./stop-ci-hold-record.ts";
@@ -152,7 +153,7 @@ function stopCiHoldSummary(
   if (kept === null) return null;
   const command = publicReleaseHoldCommand(String(pr), kept);
   const release = postable(command)
-    ? `release with \`${command}\``
+    ? `release with ${publicReleaseHoldInstruction(String(pr), kept)}`
     : "the drive's handoff file and drive-status.ts name the release command";
   return `CI hold kept: ${withoutMentions(kept.reason)} — ${release}`;
 }

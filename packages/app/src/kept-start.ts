@@ -16,6 +16,8 @@ import { deviceNow } from "./wall-time.ts";
 
 type Authority = ViewerHelloReply["payload"];
 
+export type WorkAnswer = Omit<KeptWorkPage, "readAtMs">;
+
 /** What the viewer keeps on the device and gives back at a start. */
 export type ViewKeep = Pick<ViewStore, "load" | "keep" | "flush" | "clear">;
 
@@ -102,10 +104,9 @@ export class KeptStart {
   }
 
   keepWork(
-    { group, scope, page }: Omit<KeptWorkPage, "readAtMs">,
-    { authority, confirmedAtMs, current, view }: LiveState,
-    grantUntil: number,
-    serverNow: () => number,
+    { group, scope, page }: WorkAnswer,
+    { authority, confirmedAtMs, current, now, view }: LiveState,
+    grantExpiresAtMs: number,
   ): void {
     if (
       this.#leaving ||
@@ -119,23 +120,24 @@ export class KeptStart {
       return;
     const at = deviceNow();
     const identified = !!authority.workIdentities?.length;
-    const entry: KeptWorkPage = {
-      group,
-      scope: identified ? scope : "everyone",
-      page,
-      readAtMs: Math.floor(at),
-    };
+    const effectiveScope = identified ? scope : "everyone";
     const pages =
       this.#work?.pages.filter(
-        ({ group, scope }) => group !== entry.group || scope !== entry.scope,
+        (entry) => entry.group !== group || entry.scope !== effectiveScope,
       ) ?? [];
-    this.#work = { identified, pages: [...pages, entry] };
+    this.#work = {
+      identified,
+      pages: [
+        ...pages,
+        { group, scope: effectiveScope, page, readAtMs: Math.floor(at) },
+      ],
+    };
     this.keep(
       view,
       authority,
-      grantUntil,
+      grantExpiresAtMs,
       confirmedAtMs,
-      serverNow() - at + confirmedAtMs,
+      now - at + confirmedAtMs,
     );
   }
 

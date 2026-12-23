@@ -8,7 +8,6 @@ import type {
   WorkListRequest,
 } from "@jig/protocol/contract";
 import type { PushSubscribeRequest } from "@jig/protocol/web-push";
-import type { KeptWorkPage } from "./kept-work.ts";
 import { ServerClock } from "./merge-evidence.ts";
 import {
   diagnostic,
@@ -29,6 +28,7 @@ import {
   type Staged,
   stillStaged,
   type ViewKeep,
+  type WorkAnswer,
 } from "./kept-start.ts";
 import {
   lostAuthority,
@@ -147,11 +147,8 @@ export class LiveViewer {
     // The device view can start while the browser is still off the network.
     if (!this.#view && !this.#authority) this.#restoring ??= this.#restore();
     if (active) {
-      if (this.#loop && !this.#loop.signal.aborted) {
-        this.#nudge.abort();
-        return;
-      }
-      this.#begin();
+      if (this.#loop && !this.#loop.signal.aborted) this.#nudge.abort();
+      else this.#begin();
       return;
     }
     this.#loop?.abort();
@@ -200,17 +197,8 @@ export class LiveViewer {
     return page;
   }
 
-  keepWork(
-    group: KeptWorkPage["group"],
-    scope: KeptWorkPage["scope"],
-    page: KeptWorkPage["page"],
-  ): void {
-    this.#start.keepWork(
-      { group, scope, page },
-      this.state,
-      this.#grantUntil,
-      () => this.#clock.now(),
-    );
+  keepWork(answer: WorkAnswer): void {
+    this.#start.keepWork(answer, this.state, this.#grantUntil);
   }
 
   /** When the Hub takes the next read, in the state's clock. Outlives any view. */
