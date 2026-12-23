@@ -31,8 +31,8 @@ export type SetAside = readonly NestedMounts[] | { unknown: string };
 /**
  * Prints the first five fields of each `mountinfo` line of the probe itself
  * and of every pid argument, each section closed by a return code (`0` read,
- * `1` exited, or every thread exiting with its own mount table closed, `2`
- * unreadable without proof of exit). Run as
+ * `1` exited, or every thread exiting with its own mount table released,
+ * `2` unreadable without proof of exit). Run as
  * `sh -c <probe> mounts <pid>...`.
  */
 const MOUNT_PROBE = `read_mounts() {
@@ -66,16 +66,25 @@ lone_zombie() {
   # A zombie leader can still have live threads that hold the mounts.
   [ "$state" = Z ] && [ "$threads" = 1 ]
 }
+released_table() {
+  # The thread's own mount table is refused because its mount namespace is
+  # gone (EINVAL), or its working directory or the thread itself is (ENOENT;
+  # dash words it "No such file"). Any other refusal (a denial, exhausted
+  # descriptors) proves nothing, and neither does a table that opens.
+  why=$(LC_ALL=C; { :; } 2>&1 < "$1/mountinfo") && return 1
+  case "$why" in
+    *": Invalid argument" | *": No such file" | *": No such file or directory") return 0 ;;
+  esac
+  return 1
+}
 all_released() {
   # Every thread has begun to exit (PF_EXITING, 0x4 in the flags field of
-  # its stat) and its own mount table no longer opens. The kernel refuses a
-  # thread's mount table only once its working directory or its mount
-  # namespace is gone, and releases both after its open files, so such a
-  # thread holds nothing in any tree, though it is not a zombie yet (a
-  # sandbox's process waiting for its namespace to empty, say). A thread
-  # whose table still opens may still hold its working directory or files.
-  # A thread gone since the listing is passed over; one whose stat cannot be
-  # read proves nothing.
+  # its stat) and its own mount table is refused as released_table names.
+  # The kernel drops a thread's working directory and mount namespace after
+  # its open files, so such a thread holds nothing in any tree, though it is
+  # not a zombie yet (a sandbox's process waiting for its namespace to
+  # empty, say). A thread gone since the listing is passed over; one whose
+  # stat cannot be read proves nothing.
   seen=
   for task in "/proc/$1/task/"*; do
     line=
@@ -89,7 +98,7 @@ all_released() {
     set +f
     case "\${7:-}" in ''|*[!0-9]*) return 1 ;; esac
     [ "$(( $7 & 4 ))" -ne 0 ] || return 1
-    if { :; } 2>/dev/null < "$task/mountinfo"; then return 1; fi
+    released_table "$task" || return 1
     seen=1
   done
   [ -n "$seen" ]
