@@ -253,11 +253,6 @@ function translateWaitReason(
       return [{ kind: "label", detail: `carries "${held}"` }];
     return [{ kind: "state", detail: "held" }];
   }
-  if (reason.code === "stopped") return [{ kind: "state", detail: "stopped" }];
-  if (reason.code === "active-lease")
-    return [{ kind: "state", detail: "active-lease" }];
-  if (reason.code === "pending-offer")
-    return [{ kind: "state", detail: "pending-offer" }];
   if (reason.code === "blocked-by")
     return reason.blockerIds.map((id) => ({
       kind: "blocked",

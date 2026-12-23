@@ -37,7 +37,7 @@ export interface HubPickupPreviewOptions {
 }
 
 /** Read the Hub's pickup state for live Linear candidates without writing anything. */
-export function readHubPickupPreview(
+function readHubPickupPreview(
   options: HubPickupPreviewOptions,
 ): HubPickupPreview | undefined {
   const { databasePath } = options.storage;
