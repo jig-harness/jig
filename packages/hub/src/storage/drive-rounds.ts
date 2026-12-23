@@ -52,6 +52,42 @@ const UNSETTLED = sql.raw(
   "status IN ('possibly-started','running','possibly-sent','escalated')",
 );
 
+/** A launch known never to have started: a reservation that its released
+ * attempt can no longer use, or one that the runner refused outright. Any
+ * other launch may have started until reconciliation says otherwise. */
+const NEVER_STARTED = sql.raw(
+  "e.status NOT IN ('reserved','abandoned','definite-refusal')",
+);
+
+/** How many rounds in a row may be released before their agent started
+ * without counting. A cause that stays, such as a workspace that cannot be set
+ * up, would else offer the pull request without end; past this the run counts
+ * as started rounds do and reaches a person at the round limits. */
+const FREE_UNSTARTED_ROUNDS = 3;
+
+/** The rounds that count. A release before its agent started is free, unless
+ * it belongs to a run of such releases that grew too long. */
+function countedRounds(
+  rounds: readonly EarlierRound[],
+): readonly EarlierRound[] {
+  const counted: EarlierRound[] = [];
+  let run: EarlierRound[] = [];
+  const endRun = () => {
+    if (run.length >= FREE_UNSTARTED_ROUNDS) counted.push(...run);
+    run = [];
+  };
+  for (const round of rounds) {
+    if (round.releasedBeforeStart) {
+      run.push(round);
+      continue;
+    }
+    endRun();
+    counted.push(round);
+  }
+  endRun();
+  return counted;
+}
+
 interface EarlierRound {
   readonly attempt: number;
   readonly round: DriveRound;
@@ -89,6 +125,7 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
           AND NOT EXISTS (
             SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
               AND e.attempt_no=a.attempt_no AND e.effect_kind='launch'
+              AND ${NEVER_STARTED}
           )) AS unstarted
         FROM attempt_recovery AS r
         JOIN attempt AS a ON a.p=r.p AND a.work_id=r.work_id AND a.attempt_no=r.attempt_no
@@ -319,9 +356,7 @@ export function roundState(
   const read = isWhole && readinessFacts(db, item, nowMs);
   const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
   const rounds = earlierRounds(db, workId);
-  const counted = rounds.filter(
-    ({ releasedBeforeStart }) => !releasedBeforeStart,
-  );
+  const counted = countedRounds(rounds);
   const bound = counted.map(({ round, unrelatedChecks }) => ({
     ...round,
     ...(unrelatedChecks.length ? { unrelatedChecks } : {}),
