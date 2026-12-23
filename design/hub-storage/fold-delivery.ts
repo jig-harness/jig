@@ -244,16 +244,20 @@ export function foldForge(db: Database, o: Forge, observe: Observe) {
 }
 
 export function foldCi(o: Ci, observe: Observe) {
-  observe({
+  const identity = [o.provider, o.runId, o.checkName, o.runAttempt];
+  const row: Row = {
     p: `repo:${o.sourceInstanceId}:${o.repo}`,
     source: tuple("ci", o.sourceInstanceId, o.repo),
-    event: tuple(o.provider, o.runId, o.checkName, o.runAttempt),
+    event: tuple(...identity),
     revision: o.sourceRevision,
     binding: o.repo,
     observed: o.observedAtMs,
     coverage: "unknown",
     details: { headSha: o.headSha, status: o.status },
-  });
+  };
+  observe(row);
+  // Keep each distinct report's own time and head for as-of reads.
+  observe({ ...row, event: tuple(...identity, o.headSha, o.status) });
 }
 
 type Evidence = Partial<NonNullable<Result["runEvidence"]>>;

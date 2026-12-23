@@ -466,7 +466,7 @@ interface CiRow {
   revision: number;
   binding: string;
   head: string;
-  status: string;
+  status: string | null;
   observed: number;
   provider: string;
   run: string;
@@ -481,7 +481,8 @@ function ciRowsOf(db: Database): CiRow[] {
         json_extract(details,'$.headSha'), json_extract(details,'$.status'), observed_ms,
         json_extract(event_id,'$[0]'), json_extract(event_id,'$[1]'),
         json_extract(event_id,'$[2]'), json_extract(event_id,'$[3]')
-      FROM observation WHERE source LIKE '["ci",%' ORDER BY observed_ms, revision`)
+      FROM observation WHERE source LIKE '["ci",%' AND json_array_length(event_id)=6
+        ORDER BY observed_ms, revision`)
       .values() as [
       string,
       string,
@@ -540,9 +541,8 @@ function ciAtMerge(
   ci: CiRow[],
   repo: string,
   merge: { at: number; head: string },
-  off: ReadonlySet<string>,
 ): CiRow[] {
-  const identities = new Map<string, CiRow>();
+  const identities = new Map<string, CiRow[]>();
   for (const row of ci) {
     if (row.binding !== repo || row.observed > merge.at) continue;
     const key = JSON.stringify([
@@ -554,16 +554,26 @@ function ciAtMerge(
       row.attempt,
     ]);
     const prior = identities.get(key);
-    if (!prior || row.revision > prior.revision) identities.set(key, row);
+    if (!prior || row.revision > (prior[0]?.revision ?? 0)) {
+      identities.set(key, [row]);
+    } else if (row.revision === prior[0]?.revision) {
+      prior.push(row);
+    }
   }
-  // A disputed highest revision keeps whichever report arrived last, and
-  // its rivals may name other heads, so it stays on every head it could
-  // affect and withholds the check there.
-  return [...identities.values()].filter(
-    (row) =>
-      row.head === merge.head ||
-      off.has(disputeKey(row.p, row.source, row.event, row.revision)),
-  );
+  const current: CiRow[] = [];
+  for (const reports of identities.values()) {
+    const onHead = reports.find((row) => row.head === merge.head);
+    if (!onHead) continue;
+    // The query orders reports by time. Count a dispute at the latest
+    // observation of its highest revision and only for the heads it names.
+    const last = reports.at(-1) ?? onHead;
+    current.push(
+      reports.length === 1
+        ? onHead
+        : { ...onHead, observed: last.observed, status: null },
+    );
+  }
+  return current;
 }
 
 /**
@@ -575,7 +585,6 @@ function ciAtMerge(
 function requiredStatusOf(
   current: CiRow[],
   check: RequiredCheck,
-  off: ReadonlySet<string>,
 ): string | undefined {
   const found = current.filter((row) => row.name === check.checkName);
   // A different source instance or provider reporting the same name is
@@ -588,12 +597,7 @@ function requiredStatusOf(
   const winner = found
     .sort((a, b) => a.observed - b.observed || a.revision - b.revision)
     .at(-1);
-  if (
-    !winner ||
-    off.has(disputeKey(winner.p, winner.source, winner.event, winner.revision))
-  )
-    return undefined;
-  return winner.status;
+  return winner?.status ?? undefined;
 }
 
 function checksAtMergeOf(
@@ -614,9 +618,9 @@ function checksAtMergeOf(
     const info = pulls.get(pull);
     checksAtMerge[pull] = null;
     if (!merge || !info || s.requiredChecks.length === 0) continue;
-    const current = ciAtMerge(ci, info.repo, merge, off);
+    const current = ciAtMerge(ci, info.repo, merge);
     const last = s.requiredChecks.map((check) =>
-      requiredStatusOf(current, check, off),
+      requiredStatusOf(current, check),
     );
     if (last.some((status) => status === undefined)) continue;
     checksAtMerge[pull] = last.every((status) => status === "passed")

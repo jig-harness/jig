@@ -653,12 +653,33 @@ describe("storage regressions", () => {
         caller: "connector2",
       },
     ];
+    setPath(
+      between[0]?.message,
+      "payload.observations.0.observedAtMs",
+      3_301_000,
+    );
+    setPath(
+      between[1]?.message,
+      "payload.observations.0.observedAtMs",
+      3_303_000,
+    );
     for (const order of [between, between.toReversed()])
       expect(
         projection(worked, arrivalsOf(worked, order)).checksAtMerge[
           "forge:sample/app#1"
         ],
       ).toBeNull();
+    setPath(
+      between[1]?.message,
+      "payload.observations.0.observedAtMs",
+      3_602_000,
+    );
+    for (const order of [between, between.toReversed()])
+      expect(
+        projection(worked, arrivalsOf(worked, order)).checksAtMerge[
+          "forge:sample/app#1"
+        ],
+      ).toBe("passed");
   });
 
   test("a required check reported only by another source stays unknown", () => {
