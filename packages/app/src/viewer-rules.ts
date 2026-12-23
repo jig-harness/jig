@@ -123,6 +123,10 @@ export interface SnapshotLoad {
   waits: number;
 }
 
+/** The fewest rows that a slow first page is asked for with. Every later page
+ * is as small, so fewer would turn one slow answer into hundreds of requests. */
+const FIRST_ROWS_MIN = 50;
+
 /** What a failed snapshot page asks of its load, if anything but its end. */
 export function pageFailure(
   error: unknown,
@@ -130,10 +134,14 @@ export function pageFailure(
   cursor: string | undefined,
 ): "wait" | "smaller" | undefined {
   if (signal.aborted) return undefined;
+  const tooSlow =
+    error instanceof DOMException && error.name === "TimeoutError";
   const tooMuch =
-    (error instanceof DOMException && error.name === "TimeoutError") ||
+    tooSlow ||
     (error instanceof ViewerError && error.code === "payload-too-large");
-  if (tooMuch) return size > 1 ? "smaller" : undefined;
+  // The Hub reads the whole view before its first page, however small that is.
+  const least = tooSlow && cursor === undefined ? FIRST_ROWS_MIN : 1;
+  if (tooMuch) return size > least ? "smaller" : undefined;
   const busy = error instanceof ViewerError && busyText.has(error.code);
   return busy && resumable && cursor !== undefined ? "wait" : undefined;
 }

@@ -5,6 +5,8 @@ import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+import { type SQL, sql } from "drizzle-orm/sql";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import type {
   ViewerBatchReply,
   ViewerRowUpdate,
@@ -42,6 +44,7 @@ import {
 } from "./hub-rounds-fixture.ts";
 import { sha } from "./hub-storage-read-fixture.ts";
 
+const dialect = new SQLiteSyncDialect();
 const WIDGETS = { repositoryId: "repo-a", repoId: "example/alpha" };
 const OTHER = { repositoryId: "repo-b", repoId: "example/beta" };
 const asking = { ...asAlice, "x-jig-work-rounds": "1" };
@@ -488,4 +491,32 @@ test("a page of rows takes as many reads as one row", async () => {
   });
   expect(taken[1]).toBe(taken[0] ?? 0);
   expect(taken[0]).toBeGreaterThan(0);
+
+  // Each read leads to the pulls of the page, not through their repository.
+  const db = drizzle(stored);
+  const plans: string[][] = [];
+  const planned: Queries = {
+    run: db.run.bind(db),
+    all<T>(query: SQL): T[] {
+      const { sql: text } = dialect.sqlToQuery(query);
+      if (/LAG\(|family='approval'/.test(text))
+        plans.push(
+          db
+            .all<{ detail: string }>(sql`EXPLAIN QUERY PLAN ${query}`)
+            .map(({ detail }) => detail)
+            .filter((line) => /^(SEARCH|SCAN) (o|e|event_record)\b/.test(line)),
+        );
+      return db.all<T>(query);
+    },
+  };
+  // An issue and its pull request name one pull twice.
+  const twice = [...numbers, 7].map(pullId);
+  expect(readRowRounds(planned, reader, twice, base + DAY)).toEqual(
+    readRowRounds(db, reader, numbers.map(pullId), base + DAY),
+  );
+  expect(plans).toHaveLength(2);
+  for (const lines of plans) {
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("binding=?");
+  }
 });
