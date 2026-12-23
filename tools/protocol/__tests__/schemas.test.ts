@@ -81,6 +81,7 @@ import {
 } from "../../../plugin/shared/decisions/station.ts";
 import { advisoryDecision } from "../../../packages/harness/src/skills/drive-pr/lib/ci-special-checks.ts";
 import { cancelledCiDecision } from "../../../packages/harness/src/skills/drive-pr/lib/cancelled-recovery-live.ts";
+import { markerLine } from "../../../packages/harness/src/skills/plan-epic/lib/move-record.ts";
 import { CHAPTERS } from "../chapters.ts";
 import { schemaFile, schemaOf } from "../chapter.ts";
 import {
@@ -318,6 +319,21 @@ describe("stable JSON writers", () => {
       form: "link",
       filename: 12,
       title: "Example",
+    });
+  });
+  test("the plan-epic move record writer fits its marker schema", () => {
+    const body = markerLine({
+      token: "plan-epic-move-0123456789ab",
+      issue: "ENG-3",
+      digest: "sha256:abc",
+      to: { newEpic: { title: "Follow-up: outside work", type: "Chore" } },
+    });
+    const json = JSON.parse(
+      /<!-- plan-epic:move ([\s\S]+) -->/.exec(body)?.[1] ?? "null",
+    );
+    expectSchemaAccepts(published("plan-epic-move-record"), json);
+    expectSchemaRejects(published("plan-epic-move-record"), {
+      token: 12,
     });
   });
   test("the reflection store writer's fenced records fit both publications", () => {

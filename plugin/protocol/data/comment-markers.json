@@ -352,7 +352,7 @@
       "version": 0,
       "key": null,
       "writtenBy": "Jig",
-      "meaning": "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none."
+      "meaning": "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label and the description the planner writes. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none."
     },
     {
       "kind": "active",
@@ -5750,6 +5750,72 @@
           "additionalProperties": true
         }
       ]
+    },
+    "plan-epic-move-record": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        },
+        "issue": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "to": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "epic": {
+                  "type": "string"
+                }
+              },
+              "required": ["epic"],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "newEpic": {
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["title"],
+                  "additionalProperties": true
+                }
+              },
+              "required": ["newEpic"],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "backlog": {
+                  "const": true
+                }
+              },
+              "required": ["backlog"],
+              "additionalProperties": true
+            }
+          ]
+        },
+        "destination": {
+          "type": "string"
+        },
+        "retracted": {
+          "const": true
+        }
+      },
+      "required": ["token"],
+      "additionalProperties": true
     }
   }
 }

@@ -144,6 +144,64 @@ describe("only what the planner can vouch for counts", () => {
     expect(parent).not.toBe("ENG-60");
     expect(t.issue(parent as string).labels).toEqual(["epic"]);
   });
+
+  it("does not adopt an epic that only quotes the token in its description", async () => {
+    const t = await waiting();
+    t.add(
+      memoryIssue("ENG-60", {
+        title: "Quotes the record",
+        description: `Moved by the plan; reference ${TOKEN} appears in its record comment.`,
+        labels: ["epic"],
+        isEpic: true,
+      }),
+    );
+    const p = movePlan();
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    await applyPlan(t, "ENG-1", p, first.digest, withEvidence(), now);
+    const parent = t.issue("ENG-3").parent;
+    expect(parent).not.toBe("ENG-60");
+    expect(t.issue(parent as string).description).toContain(
+      `Move reference: ${TOKEN}`,
+    );
+  });
+
+  it("reads the epic again after posting the record so a destination recorded meanwhile is seen", async () => {
+    const t = await waiting();
+    t.add(
+      memoryIssue("ENG-90", {
+        title: "Follow-up: outside work",
+        description: [
+          "A follow-up epic for work moved out of ENG-1 (Title ENG-1), whose designed scope does not need it. It is filed without a priority and unassigned: a person sets its priority and decides when it starts.",
+          "",
+          `The record of the move is on ENG-1. Move reference: ${TOKEN}`,
+        ].join("\n"),
+        labels: ["epic"],
+        isEpic: true,
+      }),
+    );
+    // The epic's relations and the search cannot answer: only a fresh read of
+    // its comments can find the recorded destination.
+    const relations = t.listRelations.bind(t);
+    t.listRelations = async (key) => (key === "ENG-1" ? [] : relations(key));
+    t.searchIssues = async () => [];
+    const p = movePlan();
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    let posted = false;
+    t.failOn = (operation, args) => {
+      if (operation === "postComment" && args === "ENG-1" && !posted) {
+        posted = true;
+        t.comments.set("ENG-1", [
+          ...t.commentsOn("ENG-1"),
+          `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-90"} -->`,
+        ]);
+      }
+      return undefined;
+    };
+    await applyPlan(t, "ENG-1", p, first.digest, withEvidence(), now);
+    expect(posted).toBe(true);
+    expect(t.issue("ENG-3").parent).toBe("ENG-90");
+    expect(t.issue("ENG-90").parent).toBeNull();
+  });
 });
 
 describe("an existing destination epic", () => {

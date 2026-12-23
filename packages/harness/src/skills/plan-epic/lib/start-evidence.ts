@@ -41,7 +41,9 @@ export type StartEvidence = (key: string) => Promise<string | null>;
 /**
  * Whether the comments hold a claim marker no outcome released. A claim that
  * recorded `claimed` or `unresolved`, or has no outcome yet, is live; only a
- * released one is over.
+ * released one is over. Both a claim and the outcome that releases it count
+ * only from the planner's credential or a trusted author, so an untrusted
+ * comment can neither free a live claim nor hold a child indefinitely.
  */
 export function liveClaim(comments: readonly IssueComment[]): boolean {
   const released = new Set<string>();
@@ -53,6 +55,7 @@ export function liveClaim(comments: readonly IssueComment[]): boolean {
     if (outcome?.outcome === "released") released.add(outcome.attempt);
   }
   return comments.some((c) => {
+    if (!trustedComment(c)) return false;
     const marker = readClaimMarker(c.body);
     return marker !== null && !released.has(marker.attempt ?? "");
   });

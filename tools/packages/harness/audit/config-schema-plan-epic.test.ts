@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test";
 import {
   SCOPE_CANDIDATES,
   SCOPE_DESTINATIONS,
+  SCOPE_FOLLOW_UP_TYPES,
   SCOPE_SIGNS,
 } from "../../../../packages/harness/src/skills/plan-epic/lib/settings.ts";
 import { loadSchema } from "../../../../packages/harness/src/skills/audit/lib/schema.ts";
@@ -19,5 +20,9 @@ describe("plan_epic.scope in the configuration schema", () => {
       ...SCOPE_DESTINATIONS,
     ]);
     expect(field("plan_epic.scope.signs")?.values).toEqual([...SCOPE_SIGNS]);
+    expect(field("plan_epic.scope.follow_up_type")?.one_of).toEqual([
+      { type: "enum", values: [...SCOPE_FOLLOW_UP_TYPES] },
+      { type: "map", values_type: "string" },
+    ]);
   });
 });

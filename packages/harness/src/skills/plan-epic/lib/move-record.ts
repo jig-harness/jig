@@ -21,6 +21,8 @@ export interface MoveMarker {
   digest?: string;
   destination?: string;
   retracted?: true;
+  /** When the comment was posted, so the newest marker wins whatever order the tracker lists them in. */
+  at?: string;
 }
 
 const MARKER = /<!-- plan-epic:move (.+?) -->/s;
@@ -57,15 +59,39 @@ function markerOf(body: string): MoveMarker | null {
     : null;
 }
 
-/** The markers of one move that trusted comments carry, oldest first. */
+/** The markers of one move that trusted comments carry, each with its comment's time. */
 export function movesMarkers(
   comments: readonly IssueComment[],
   token: string,
 ): MoveMarker[] {
-  return comments
-    .filter(trustedComment)
-    .map((c) => markerOf(c.body))
-    .filter((m): m is MoveMarker => m !== null && m.token === token);
+  return comments.filter(trustedComment).flatMap((c) => {
+    const marker = markerOf(c.body);
+    return marker === null || marker.token !== token
+      ? []
+      : [
+          {
+            ...marker,
+            ...(c.createdAt === undefined ? {} : { at: c.createdAt }),
+          },
+        ];
+  });
+}
+
+/** The newest marker that matches, by its comment's time; listing order only breaks a tie. */
+function newestMarker(
+  markers: readonly MoveMarker[],
+  of: (marker: MoveMarker) => boolean,
+): MoveMarker | undefined {
+  let newest: MoveMarker | undefined;
+  for (const marker of markers) {
+    if (!of(marker)) continue;
+    if (
+      newest === undefined ||
+      (marker.at ?? "").localeCompare(newest.at ?? "") >= 0
+    )
+      newest = marker;
+  }
+  return newest;
 }
 
 /**
@@ -77,7 +103,8 @@ export function recordStands(
   markers: readonly MoveMarker[],
   digest?: string,
 ): boolean {
-  const last = markers.findLast(
+  const last = newestMarker(
+    markers,
     (m) => m.issue !== undefined || m.retracted === true,
   );
   return (
@@ -92,6 +119,7 @@ export function recordedDestination(
   markers: readonly MoveMarker[],
 ): string | null {
   return (
-    markers.findLast((m) => m.destination !== undefined)?.destination ?? null
+    newestMarker(markers, (m) => m.destination !== undefined)?.destination ??
+    null
   );
 }

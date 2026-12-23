@@ -166,17 +166,44 @@ function destinationBody(epic: string, token: string, filed: string): string {
 
 const MAX_SEARCH_HITS = 20;
 
-/** Whether `key` is the follow-up epic the move filed: an epic label and the token in its description. */
+/** The opening line of a follow-up epic the planner files. */
+function followUpOpening(epic: string): string {
+  return `A follow-up epic for work moved out of ${epic} (`;
+}
+
+/** The line a filed follow-up epic's description carries for its move. */
+function followUpReference(epic: string, token: string): string {
+  return `The record of the move is on ${epic}. Move reference: ${token}`;
+}
+
+/** The description of a new follow-up epic: the planner's own words, so a rerun adopts only the one it filed. */
+function followUpDescription(
+  epic: string,
+  title: string,
+  token: string,
+): string {
+  return [
+    `${followUpOpening(epic)}${title}), whose designed scope does not need it. It is filed without a priority and unassigned: a person sets its priority and decides when it starts.`,
+    "",
+    followUpReference(epic, token),
+  ].join("\n");
+}
+
+/** Whether `key` is the follow-up epic the move filed: an epic label, the planner's opening and the reference line, not just the token a comment prints. */
 async function filedFor(
   tracker: PlanTracker,
   key: string,
-  epicLabel: string,
+  snap: Snapshot,
   token: string,
 ): Promise<boolean> {
+  const epic = snap.epic.identifier;
+  if (key === epic) return false;
   const issue = await tracker.getIssue(key);
   return (
-    issue?.labels.includes(epicLabel) === true &&
-    issue.description.includes(token)
+    issue?.isEpic === true &&
+    issue.labels.includes(snap.settings.epicLabel) &&
+    issue.description.startsWith(followUpOpening(epic)) &&
+    issue.description.split("\n").includes(followUpReference(epic, token))
   );
 }
 
@@ -187,18 +214,14 @@ async function findFollowUp(
   token: string,
   recorded: string | null,
 ): Promise<string | null> {
-  const label = snap.settings.epicLabel;
-  if (recorded !== null && (await filedFor(tracker, recorded, label, token)))
+  if (recorded !== null && (await filedFor(tracker, recorded, snap, token)))
     return recorded;
   for (const r of await tracker.listRelations(snap.epic.identifier))
-    if (
-      r.type === "related" &&
-      (await filedFor(tracker, r.issue, label, token))
-    )
+    if (r.type === "related" && (await filedFor(tracker, r.issue, snap, token)))
       return r.issue;
   const hits = await tracker.searchIssues(token, { includeClosed: true });
   for (const hit of hits.slice(0, MAX_SEARCH_HITS))
-    if (await filedFor(tracker, hit.identifier, label, token))
+    if (await filedFor(tracker, hit.identifier, snap, token))
       return hit.identifier;
   return null;
 }
@@ -254,11 +277,7 @@ async function followUpEpic(
   }
   const filed = await tracker.createIssue({
     title: o.to.newEpic.title,
-    description: [
-      `A follow-up epic for work moved out of ${epic} (${snap.epic.title}), whose designed scope does not need it. It is filed without a priority and unassigned: a person sets its priority and decides when it starts.`,
-      "",
-      `The record of the move is on ${epic}. Move reference: ${token}`,
-    ].join("\n"),
+    description: followUpDescription(epic, snap.epic.title, token),
     labels: [snap.settings.epicLabel],
     ...(o.to.newEpic.type === undefined ? {} : { type: o.to.newEpic.type }),
   });
@@ -297,9 +316,13 @@ export async function runMove(
   const epic = snap.epic.identifier;
   await assertNotStarted(tracker, o.issue, run);
   const token = moveToken(epic, o.issue, o.to);
-  const markers = movesMarkers(await tracker.listComments(epic), token);
-  if (!recordStands(markers, run.digest))
+  let markers = movesMarkers(await tracker.listComments(epic), token);
+  if (!recordStands(markers, run.digest)) {
     await tracker.postComment(epic, recordBody(snap, o, run));
+    // Read again after the record is posted, so a destination marker already
+    // recorded on the epic is seen.
+    markers = movesMarkers(await tracker.listComments(epic), token);
+  }
   landed();
   try {
     const destination =

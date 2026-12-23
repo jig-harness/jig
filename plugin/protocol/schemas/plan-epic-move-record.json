@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jig-harness.dev/protocol/comment-markers/v6/schemas/plan-epic-move-record.json",
+  "type": "object",
+  "properties": {
+    "token": {
+      "type": "string"
+    },
+    "issue": {
+      "type": "string"
+    },
+    "digest": {
+      "type": "string"
+    },
+    "to": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "epic": {
+              "type": "string"
+            }
+          },
+          "required": ["epic"],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "newEpic": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": ["title"],
+              "additionalProperties": true
+            }
+          },
+          "required": ["newEpic"],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "backlog": {
+              "const": true
+            }
+          },
+          "required": ["backlog"],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "destination": {
+      "type": "string"
+    },
+    "retracted": {
+      "const": true
+    }
+  },
+  "required": ["token"],
+  "additionalProperties": true
+}

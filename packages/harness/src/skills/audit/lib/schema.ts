@@ -64,7 +64,10 @@ export type Items =
 
 export interface Field {
   path: string;
-  type: FieldType;
+  /** Absent when `one_of` lists the alternatives. */
+  type?: FieldType;
+  /** Alternatives, one of which accepts the value; for a field that is one of two shapes. */
+  one_of?: TypeSpec[];
   values?: string[];
   min?: number;
   max?: number;
@@ -113,6 +116,7 @@ export interface Finding {
 
 const FIELD_KEYS = new Set([
   "type",
+  "one_of",
   "values",
   "min",
   "max",
@@ -288,7 +292,17 @@ const flag =
  * own error.
  */
 const ENTRY_CHECKS: ((entry: Entry) => string | null)[] = [
-  (e) => (isType(e.type) ? null : "unknown type"),
+  (e) =>
+    e.one_of !== undefined
+      ? e.type === undefined &&
+        Array.isArray(e.one_of) &&
+        e.one_of.length > 0 &&
+        e.one_of.every(validSpec)
+        ? null
+        : "one_of must list types"
+      : isType(e.type)
+        ? null
+        : "unknown type",
   (e) =>
     stringList(e.read_by) && e.read_by.length > 0
       ? null
@@ -348,8 +362,7 @@ const ENTRY_CHECKS: ((entry: Entry) => string | null)[] = [
       ? "a field is repository_only or user_only, not both"
       : null,
   (e) =>
-    e.default !== undefined &&
-    typeProblem(e.default, e.type as FieldType, e as unknown as Field) !== null
+    e.default !== undefined && entrySpecProblem(e.default, e) !== null
       ? "default must be a value the field accepts"
       : null,
   flag("nullable"),
@@ -753,6 +766,17 @@ function typeProblem(
   return TYPE_PROBLEMS[type](value, field);
 }
 
+/** What is wrong with a value of a field entry or a parsed field, or null. */
+function fieldSpecProblem(value: unknown, field: Field | Entry): string | null {
+  if (field.one_of !== undefined)
+    return specProblem(value, { one_of: field.one_of as TypeSpec[] });
+  return typeProblem(value, field.type as FieldType, field as Field);
+}
+
+function entrySpecProblem(value: unknown, entry: Entry): string | null {
+  return fieldSpecProblem(value, entry);
+}
+
 /** What the walk over a configuration knows about the schema. */
 interface SchemaIndex {
   schema: Schema;
@@ -810,7 +834,7 @@ function knownFieldFindings(
 ): Finding[] {
   if (field.user_only) return [userOnlyFinding(path)];
   const findings: Finding[] = [];
-  const problem = value === null ? null : typeProblem(value, field.type, field);
+  const problem = value === null ? null : fieldSpecProblem(value, field);
   if (value === null && index.schema.null_refused.includes(path))
     findings.push(refusedNullFinding(path));
   else if (value === null && !field.nullable)
