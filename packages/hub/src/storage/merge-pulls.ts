@@ -1,3 +1,4 @@
+import { publisherBasePending } from "./base-mergeability.ts";
 import type { MergeCheckSummary, MergeControl } from "@jig/protocol/contract";
 import { withWorkControls } from "../core/pull-readiness.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
@@ -9,7 +10,7 @@ import {
   readEnrollments,
   type StoredEnrollment,
 } from "./enrollment-records.ts";
-import { baseAdvanced, branchWishes } from "./merge-branch.ts";
+import { branchWishes } from "./merge-branch.ts";
 import {
   currentMergeWish,
   readMergeWish,
@@ -135,19 +136,16 @@ function originsOf(
   ].flatMap((workId) => items.workItem(workId, ids) ?? []);
 }
 
-function waits(
-  db: Queries,
-  { work, pull, origins, repoId }: Pull,
-  nowMs: number,
-) {
+function waits(db: Queries, { work, pull, origins }: Pull, nowMs: number) {
   const relevant = [work, pull, ...origins];
   const pending = relevant.flatMap(({ attempt }) =>
     attempt?.terminal === null ? [attempt] : [],
   );
   const controls = relevant.flatMap((item) => item.controls);
   const reasons = [...(pull.pullJudgment?.reasons ?? ["evidence" as const])];
-  const { baseSha, approval } = pull.item;
-  if (baseAdvanced(db, repoId, approval?.baseRef, baseSha ?? undefined))
+  if (
+    publisherBasePending(db, pull.item.partition, pull.item.approval?.baseRef)
+  )
     reasons.push("evidence");
   if (pending.some(({ leaseExpiresAtMs }) => leaseExpiresAtMs <= nowMs))
     reasons.push("evidence");
