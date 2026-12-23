@@ -207,14 +207,24 @@ describe("the connectors of a configuration", () => {
       name: "Sample/Shared",
     };
     const config = readConnectors(
-      {
-        repositories: [gadgets, sameAsNative, caseOfNative, sharedA, sharedB],
-      },
+      { repositories: [gadgets, sameAsNative, sharedA, sharedB] },
       known,
     );
-    expect(config.repositories).toHaveLength(6);
+    expect(config.repositories).toHaveLength(5);
+    // One source refuses names that differ only in case at startup; viewer
+    // reads still omit such a binding when handed one.
+    expect(() =>
+      readConnectors({ repositories: [caseOfNative] }, known),
+    ).toThrow();
+    const withCaseOfNative = {
+      ...config,
+      repositories: [
+        ...config.repositories,
+        { ...caseOfNative, formerNames: [] },
+      ],
+    };
     expect(
-      viewerRepositories(config, [
+      viewerRepositories(withCaseOfNative, [
         { repositoryId: "1", repoId: "sample/widgets" },
       ]),
     ).toEqual([
@@ -254,7 +264,12 @@ describe("the connectors of a configuration", () => {
         formerNames: [],
       },
     ];
-    const config = readConnectors({ repositories: [gadgets] }, nativeKnown);
+    // Startup refuses these names; viewer reads still omit them when handed.
+    expect(() => readConnectors(undefined, nativeKnown)).toThrow();
+    const config = {
+      repositories: [...nativeKnown, gadgets],
+      snapshotKeys: [],
+    };
     const native = [
       { repositoryId: "1", repoId: "sample/widgets" },
       { repositoryId: "2", repoId: "sample/widgets" },

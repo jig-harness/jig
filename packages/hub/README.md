@@ -3243,12 +3243,13 @@ the Hub has to know. The whole part and each of its fields are optional:
 - **`repositories`** gives the stable ID of each repository that only a
   connector reads. Reports about one the Hub does not know are refused. Those
   under `sources.github` are known already as `github.com` and are not repeated.
-  A report may still use one of the `formerNames`. A grant may not. Existing
-  configurations with matching IDs across forges or matching grant names stay
-  accepted for startup and connector intake; viewer `work.list`, `work.show`,
-  native-only feeds and `work.rounds` scope pull requests by forge and omit
-  bindings whose current name collides (ignoring case) with another binding,
-  while keeping a single unambiguous native binding visible when only
+  A report may still use one of the `formerNames`. A grant may not. Names that
+  differ only in case within one source are refused at startup. Configurations
+  with matching IDs across forges, or with grant names that match across forges,
+  stay accepted for startup and connector intake; viewer `work.list`,
+  `work.show`, native-only feeds and `work.rounds` scope pull requests by forge
+  and omit bindings whose current name collides (ignoring case) with another
+  binding, while keeping a single unambiguous native binding visible when only
   connectors collide with it.
 - **`snapshotKeys`** pins the key of a provider that signs whole inventories. It
   is a public key, so it stands in the file itself.
