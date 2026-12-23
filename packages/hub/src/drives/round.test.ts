@@ -416,9 +416,9 @@ const cases: [string, Partial<RoundFacts>, object][] = [
     },
   ],
   [
-    "a conflict that the forge has not confirmed asks for nothing",
+    "a comparison the forge has not confirmed waits for evidence",
     { readiness: readiness([check("passed")], { mergeable: "UNKNOWN" }) },
-    { kind: "none" },
+    { kind: "wait", reason: "evidence" },
   ],
   [
     "a conflict waits for the policy that names the labels of a hold",
