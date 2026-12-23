@@ -8,6 +8,6 @@ release: patch
   to stop without pushing again after an unrelated failure, a repair that
   changed nothing committed, or a second final-hook failure, even when the
   user could resolve it. The pre-push hook failure protocol now applies
-  that stop rule only to a dispatched pass under its validation bound; an
-  interactive session reports the blocker and may push again once the
-  failure clears or the user asks.
+  that stop rule only to the final push of a dispatched pass. An interactive
+  session reports the blocker and may push again once the failure clears or
+  the user asks.

@@ -269,15 +269,18 @@ acting:
    whether to push again.
 5. **judgment** — If you cannot tell, assume related and investigate.
 
-**Retry rule**, for related and unrelated errors alike: on a dispatched pass,
-its validation bound stops retrying: there, a repair that changes no
-committed content, an unrelated failure, and a second final-hook failure stop
-without pushing again, and the pass records `failed`
-([dispatched-passes.md](dispatched-passes.md)). An interactive session with no
-dispatch deadline has no such stop rule: it reports the blocker, and may push
-again when the user asks or the failure clears, after any repair that changes
-committed content returns through the validation plan and pre-PR review in
-step 4.
+**Retry rule** for related and unrelated errors alike.
+
+- After an early hook refusal on a dispatched pass, continue with
+  validation, fix what it finds, and push after it within the pass's validation
+  bound ([dispatched-passes.md](dispatched-passes.md#dispatched-passes)).
+- When the final push's hook fails on a dispatched pass, a repair that
+  changes no committed content, an unrelated failure, or a second final-hook
+  failure stops the pass without pushing again and records `failed`.
+- An interactive session with no dispatch deadline reports the blocker. It
+  may push again when the user asks or the failure clears, after any repair
+  that changes committed content returns through the validation plan and
+  pre-PR review in step 4.
 
 Repository hooks are mandatory: a failing hook means the branch is not ready
 to push. Never bypass one.
