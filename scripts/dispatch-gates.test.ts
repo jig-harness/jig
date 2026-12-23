@@ -757,7 +757,11 @@ describe.skipIf(
       deadline: "package runner's",
       budgetMs: 60_000,
       commandMs: 8_000,
-      reports: ["turbo did not finish within its time limit", STALL_MARK],
+      reports: [
+        "Error: warm scratch packages: expected exit 0, got 2\n",
+        "turbo did not finish within its time limit",
+        STALL_MARK,
+      ],
     },
     {
       deadline: "outer",
@@ -772,6 +776,14 @@ describe.skipIf(
       scratchDirs.push(copy.scratch);
       const pids = join(copy.scratch, "pids");
       writeFixture(copy.ws, "tools/packages/task.ts", stalledTask(pids));
+      // Start the stall as the protocol's generate task. Running the real
+      // generator first can spend the deadline before the stall begins.
+      const protocolManifest = join(copy.ws, "packages/protocol/package.json");
+      const protocol = JSON.parse(readFileSync(protocolManifest, "utf8")) as {
+        scripts: { generate: string };
+      };
+      protocol.scripts.generate = "bun ../../tools/packages/task.ts generate";
+      writeFileSync(protocolManifest, JSON.stringify(protocol));
       commitAll(copy.ws, "stall every package task");
 
       const failure = await warmPackages(copy.ws, budgetMs, {
@@ -781,22 +793,39 @@ describe.skipIf(
         () => "the warm-up passed",
         (error: unknown) => String(error),
       );
+      if (!existsSync(pids))
+        throw new Error(`Stalled task recorded no PIDs.\n${failure}`);
+      // The helper reaps the remaining pipe holders before reporting this.
+      expect(failure).not.toContain(
+        "output streams stayed open past drain grace",
+      );
       for (const report of reports) expect(failure).toContain(report);
 
-      const started = readFileSync(pids, "utf8").trim().split(/\s+/);
-      expect(started.length).toBeGreaterThanOrEqual(2);
+      const started = readFileSync(pids, "utf8")
+        .trim()
+        .split("\n")
+        .flatMap((record) => {
+          const pair = record.split(/\s+/).map(Number);
+          expect(pair).toHaveLength(2);
+          expect(
+            pair.every((pid) => Number.isSafeInteger(pid) && pid > 0),
+          ).toBe(true);
+          expect(new Set(pair).size).toBe(2);
+          return pair;
+        });
       const deadline = performance.now() + 5_000;
       let running = started;
       while (running.length > 0 && performance.now() < deadline) {
         const live = await Promise.all(
-          running.map(async (pid) => (await identityOf(Number(pid))) !== null),
+          running.map(async (pid) => (await identityOf(pid)) !== null),
         );
         running = running.filter((_, i) => live[i]);
         if (running.length > 0) await Bun.sleep(50);
       }
       expect(running).toEqual([]);
     },
-    60_000,
+    // Let fixture setup, the longest watchdog and its cleanup all finish.
+    120_000,
   );
 
   test("dispatched run on a package change runs the package gate and fails on a dropped replay obligation in under 5 s", async () => {
