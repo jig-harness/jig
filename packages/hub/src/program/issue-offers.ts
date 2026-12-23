@@ -1,7 +1,7 @@
 // Scope: what the `dispatch` command and the evaluator share when they offer a
 // GitHub issue: its identity as work, the hosts it can go to, the terms of the
 // offer, and the one turn that keeps the two from undoing each other.
-import type { AllowedProviders } from "@jig/protocol/contract";
+import type { AllowedProviders, TestPostgres } from "@jig/protocol/contract";
 import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import {
   sameTargetRepository,
@@ -226,6 +226,7 @@ export function pickupTerms(
     readonly baseSha: string;
     readonly baseBranch: string;
     readonly allowedProviders?: AllowedProviders | null | undefined;
+    readonly testPostgres?: TestPostgres | undefined;
   },
 ): OfferTerms {
   const {
@@ -236,6 +237,7 @@ export function pickupTerms(
     baseSha,
     baseBranch,
     allowedProviders,
+    testPostgres,
   } = offer;
   return {
     ...work,
@@ -248,7 +250,13 @@ export function pickupTerms(
     repo,
     actionKind: "pickup",
     ...(allowedProviders ? { allowedProviders } : {}),
-    offered: { targetKind: "pickup", itemId: number, baseSha, baseBranch },
+    offered: {
+      targetKind: "pickup",
+      itemId: number,
+      baseSha,
+      baseBranch,
+      ...(testPostgres ? { testPostgres } : {}),
+    },
     lifetimeMs: OFFER_MS,
   };
 }

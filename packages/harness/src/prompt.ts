@@ -11,6 +11,7 @@ import type { BasePrGuidance } from "./pr-guidance.ts";
 import type { Order } from "./protocol.ts";
 import { answersSection, askingContract, mayAsk } from "./question.ts";
 import { RESULT_FILE, RESULT_SCHEMA } from "./result.ts";
+import { TEST_POSTGRES_URL } from "./test-postgres.ts";
 import {
   comparedCommit,
   startingCommit,
@@ -137,6 +138,8 @@ export function orderPrompt(order: Order, places: PromptPlaces): string {
   const warnWorkflows =
     places.noWorkflowPush === true &&
     "patch" in ORDER_KINDS[order.kind].artifacts;
+  const testPostgres =
+    order.kind === "pickup.execute" ? order.payload.testPostgres : undefined;
   return `You are the worker of one Jig work order. You propose a change; you publish nothing.
 
 These rules come first:
@@ -146,6 +149,11 @@ ${bullets([
     ? [
         `You run isolated, with the system's own programs and no network but the one to your model. The git directory is a copy of your own: what you stage or commit there helps you make the patch and reaches nobody. It holds no remote branch: where a check compares with one, give it ${comparedCommit(order)}, if need be under that branch's name with \`git update-ref refs/remotes/origin/<branch> <commit>\` and \`git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/<branch>\`. When a check cannot run here, say so in the summary instead of claiming it.`,
         "Leave the full gates to CI, even when repository instructions require them before a push. Every other check the repository requires for what you changed still applies: run its explicit fast check command, targeted tests, and by itself each required check that the fast command leaves out, such as a standalone ratchet or equivalent regression check. If a failed CI check needs verification, run that check by itself. If the repository has no CI, run its required checks one by one as far as your time allows. Give each long command a foreground deadline, for example `timeout --kill-after=10s 300s <command>` on Linux: long enough for the command to finish, short enough to leave time to write the proposal. In the summary, name each required check you left to CI, and report a timeout as an unfinished check.",
+      ]
+    : []),
+  ...(testPostgres
+    ? [
+        `This isolation has a fresh PostgreSQL ${testPostgres.major} database. Read its URL from ${testPostgres.urlEnv.join(", ")} (each contains ${TEST_POSTGRES_URL}). Its data and processes share your limits and go away when the isolation ends.`,
       ]
     : []),
   "Keep load tests within your CPU share. Start at most one worker per whole core of your cap, use one worker if the cap is unknown, and rate-limit that worker if your cap is below one core.",

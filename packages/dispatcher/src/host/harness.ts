@@ -313,8 +313,11 @@ export async function startHarness(
     }
   }
 
+  type OptionalFeature = "questions" | "testPostgres";
   async function greet(
-    more: { readonly managedMode: boolean; readonly questions?: true } = {
+    more: { readonly managedMode: boolean } & Partial<
+      Record<OptionalFeature, true>
+    > = {
       managedMode: true,
     },
   ) {
@@ -346,12 +349,11 @@ export async function startHarness(
         : `The harness does not take ${workflow} orders`;
     },
 
-    /** Whether this harness lets an agent ask a person. An older one refuses
-     * the word. Undefined when it says neither. */
-    async takesQuestions(): Promise<boolean | undefined> {
-      const reply = await greet({ managedMode: false, questions: true });
+    /** An older harness refuses a feature it does not know. */
+    async takes(feature: OptionalFeature): Promise<boolean | undefined> {
+      const reply = await greet({ managedMode: false, [feature]: true });
       if (isHarnessHandshakeReply(reply))
-        return reply.payload.questions === true;
+        return reply.payload[feature] === true;
       return isErrorEnvelope(reply) && reply.payload.code === "invalid-request"
         ? false
         : undefined;
@@ -404,15 +406,15 @@ export async function startHarness(
 
 export type HarnessSession = Awaited<ReturnType<typeof startHarness>>;
 
-/** Whether the installed harness lets an agent ask a person. Undefined when it
- * could not be asked, so that it is asked again. */
-export async function harnessTakesQuestions(
+/** Whether the pinned harness supports a feature. Undefined if it could not be checked. */
+export async function harnessTakes(
   release: HarnessRelease,
+  feature: Parameters<HarnessSession["takes"]>[0],
 ): Promise<boolean | undefined> {
   const scratch = mkdtempSync(join(tmpdir(), "jig-probe-"));
   try {
     const session = await startHarness(release, scratch);
-    const takes = await session.takesQuestions();
+    const takes = await session.takes(feature);
     await session.end();
     return takes;
   } catch (error) {

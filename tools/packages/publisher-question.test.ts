@@ -6,7 +6,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { harnessTakesQuestions } from "../../packages/dispatcher/src/host/harness.ts";
+import { harnessTakes } from "../../packages/dispatcher/src/host/harness.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
 import type { PublishRequest } from "../../packages/dispatcher/src/publisher/publish.ts";
@@ -256,11 +256,14 @@ test.each([
       );
       chmodSync(program, 0o755);
       expect(
-        await harnessTakesQuestions({
-          program,
-          manifestDigest: DIGEST,
-          packageDigest: DIGEST,
-        }),
+        await harnessTakes(
+          {
+            program,
+            manifestDigest: DIGEST,
+            packageDigest: DIGEST,
+          },
+          "questions",
+        ),
       ).toBe(takes);
     } finally {
       rmSync(at, { recursive: true, force: true });

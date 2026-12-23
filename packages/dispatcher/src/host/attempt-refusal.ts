@@ -7,6 +7,7 @@ import { outsideRoute, REASON_LIMIT, type Route } from "./runner-choice.ts";
 import type { AttemptRunners } from "./runners.ts";
 import type { Seats } from "./seats.ts";
 import type { Offer } from "./slot.ts";
+import { availableTestPostgres } from "./test-postgres.ts";
 
 export type Decline = {
   readonly reason: DeclineReason;
@@ -51,6 +52,14 @@ export function offerRefusals(
         offer,
         "tool-mismatch",
         "This host reads only GitHub issues for pickup",
+      );
+    const postgres =
+      offer.target.targetKind === "pickup" && offer.target.testPostgres;
+    if (postgres && !availableTestPostgres(config).includes(postgres.major))
+      return refuse(
+        offer,
+        "workspace-unavailable",
+        `This host cannot provide PostgreSQL ${postgres.major} for pickup tests`,
       );
     if (offer.contextBundles?.length)
       return refuse(

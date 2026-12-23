@@ -11,11 +11,7 @@ import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
 import { isBudgetRefusal } from "./finished.ts";
-import {
-  type CancelReason,
-  CLEANUP_MS,
-  harnessTakesQuestions,
-} from "./harness.ts";
+import { type CancelReason, CLEANUP_MS, harnessTakes } from "./harness.ts";
 import {
   isDisowned,
   mayAnswerLater,
@@ -470,7 +466,7 @@ export async function runHost(
    * It is the same one for as long as this process runs. */
   function learnQuestions() {
     if (probing || clock.now() < nextProbe) return;
-    probing = harnessTakesQuestions(config.harness)
+    probing = harnessTakes(config.harness, "questions")
       .then((takes) => {
         nextProbe =
           takes === undefined
@@ -582,6 +578,14 @@ export async function runHost(
   try {
     await recover();
     runners.recovered();
+    if (config.testPostgresMajors?.length) {
+      if (await harnessTakes(config.harness, "testPostgres"))
+        status.enableTestPostgres();
+      else
+        log("test-postgres-unavailable", {
+          reason: "The pinned harness did not confirm PostgreSQL support",
+        });
+    }
     // It also ends what the last process said of its runners.
     runners.lookAgain();
     status.checkPause();

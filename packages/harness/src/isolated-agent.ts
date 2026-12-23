@@ -7,6 +7,7 @@
 // drivers of the repository then act on nothing but the agent's own copy.
 import { spawn, spawnSync } from "node:child_process";
 import { writeSync } from "node:fs";
+import { isTestPostgres } from "@jig/protocol/contract";
 import {
   EXPECTED,
   GATEWAY,
@@ -15,7 +16,8 @@ import {
 } from "./isolation-check.ts";
 import { forwardTo, MODEL_PORT } from "./model-gateway.ts";
 import { errorName, EXIT } from "./refusal.ts";
-import { closed, listOf, parseJson, text } from "./shape.ts";
+import { closed, listOf, parseJson, that, text } from "./shape.ts";
+import { startTestPostgres } from "./test-postgres.ts";
 
 /** The harness command that starts this; nobody else's to use. */
 export const ISOLATED_COMMAND = "isolated-agent";
@@ -27,7 +29,7 @@ const LAUNCH = closed(
     program: anyText,
     args: listOf(anyText, 0, 256),
   },
-  { merge: text(/^[0-9a-f]{40}$/) },
+  { merge: text(/^[0-9a-f]{40}$/), testPostgres: that(isTestPostgres) },
 );
 const MERGE_MS = 300_000;
 
@@ -63,29 +65,38 @@ function startMerge(commit: string): string | undefined {
 export async function runIsolated(args: readonly string[]): Promise<number> {
   const launch = parseJson(args[0] ?? "", LAUNCH, "launch");
   if (!launch.ok) return refused(`the launch is not valid at ${launch.at}`);
-  const { expected, program, args: given, merge } = launch.value;
+  const { expected, program, args: given, merge, testPostgres } = launch.value;
   const problem = await isolationProblem(expected);
   if (problem !== undefined) return refused(problem);
   const way = await forwardTo(GATEWAY, MODEL_PORT);
-  say(VERIFIED);
-  const unmerged = merge === undefined ? undefined : startMerge(merge);
-  if (unmerged !== undefined) {
+  const postgres = testPostgres
+    ? await startTestPostgres(testPostgres)
+    : undefined;
+  if (postgres && !postgres.ok) {
     way.end();
-    say(unmerged);
-    return EXIT.refused;
+    return refused(postgres.reason);
   }
-  const child = spawn(program, [...given], {
-    env: { ...process.env, HTTPS_PROXY: way.proxy },
-    stdio: "inherit",
-  });
-  const status = await new Promise<number>((resolve) => {
-    child.once("error", (error) => {
-      say(`the agent could not be started (${errorName(error)})`);
-      resolve(EXIT.defect);
+  try {
+    say(VERIFIED);
+    const unmerged = merge === undefined ? undefined : startMerge(merge);
+    if (unmerged !== undefined) {
+      say(unmerged);
+      return EXIT.refused;
+    }
+    const child = spawn(program, [...given], {
+      env: { ...process.env, ...postgres?.value.env, HTTPS_PROXY: way.proxy },
+      stdio: "inherit",
     });
-    child.once("exit", (code) => resolve(code ?? EXIT.defect));
-  });
-  // What the agent left running may still hold a connection.
-  way.end();
-  return status;
+    return await new Promise<number>((resolve) => {
+      child.once("error", (error) => {
+        say(`the agent could not be started (${errorName(error)})`);
+        resolve(EXIT.defect);
+      });
+      child.once("exit", (code) => resolve(code ?? EXIT.defect));
+    });
+  } finally {
+    // What the agent left running may still hold a connection.
+    way.end();
+    await postgres?.value.end();
+  }
 }

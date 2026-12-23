@@ -453,7 +453,7 @@ export function hostAttempts(
     target: Extract<Offer["target"], { targetKind: "pickup" }>,
     slot: Slot,
   ): Assignment {
-    const { itemId, baseSha } = target;
+    const { itemId, baseSha, testPostgres } = target;
     const linear = isLinear(grant.workId) ? ports.linear : undefined;
     const record: ClaimRecord = {};
     const save = () =>
@@ -494,6 +494,7 @@ export function hostAttempts(
           snapshot: delivery,
           execution: orderExecution(clock, runner, runner.procedure),
           publicationMode: "proposal-only",
+          ...(testPostgres ? { testPostgres } : {}),
           ...questionsOf(offer),
         },
       }),

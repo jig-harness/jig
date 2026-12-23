@@ -12,6 +12,7 @@ import { pause } from "./lease.ts";
 import { providerRoutes } from "./provider-routes.ts";
 import type { Runners, Skip } from "./runners.ts";
 import { noStageSlots, type Seats } from "./seats.ts";
+import { availableTestPostgres } from "./test-postgres.ts";
 
 const RETRY_MS = 5_000;
 const REPORT_MS = 30_000;
@@ -53,6 +54,7 @@ export function statusReport(
   let hasNews = false;
   let seq = 0;
   let settingsRevision = 0;
+  let harnessProvidesPostgres = false;
   /** What the Hub holds, or nothing while that is not known. */
   let reported: string | undefined;
   let sentAtMs = 0;
@@ -88,6 +90,9 @@ export function statusReport(
         resetsAtMs: why === "limit" ? untilMs : null,
       }));
     const hasStages = seats.stageSlots !== undefined;
+    const testPostgresMajors = harnessProvidesPostgres
+      ? availableTestPostgres(config)
+      : [];
     return {
       ...counts,
       ...(paused
@@ -111,6 +116,7 @@ export function statusReport(
       ...(quotaBlockedUntilMs === undefined ? {} : { quotaBlockedUntilMs }),
       ...(quotaWaits.length ? { quotaWaits } : {}),
       accountWalls,
+      ...(testPostgresMajors.length ? { testPostgresMajors } : {}),
       ...(unplaced.size
         ? {
             unplacedWork: [...unplaced].map(
@@ -173,6 +179,10 @@ export function statusReport(
 
   return {
     say,
+    enableTestPostgres() {
+      harnessProvidesPostgres = true;
+      say(skipped);
+    },
     settingsChanged(latest: readonly Skip[]) {
       unplaced.clear();
       waits.clear();

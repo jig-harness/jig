@@ -136,6 +136,7 @@ async function shakeHands(
     ready: true,
     // Said only to a caller that asks, for an older one refuses the field.
     ...(first.value.payload.questions ? { questions: true } : {}),
+    ...(first.value.payload.testPostgres ? { testPostgres: true } : {}),
   });
   if (!body.ok) return body;
   const sent = await write(HANDSHAKE, body.value);
