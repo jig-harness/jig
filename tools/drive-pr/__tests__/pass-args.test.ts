@@ -421,6 +421,7 @@ describe("refusedCodexPassArgs", () => {
     [["--dangerously-bypass-hook-trust"]],
     [["--sandbox", "workspace-write", "--json"]],
     [["-c", "model_reasoning_effort=high"]],
+    [["--effort", "high"]],
     [["--add-dir", "/srv/cache", "--skip-git-repo-check"]],
   ])("keeps %j", (words) => {
     expect(refusedCodexPassArgs(words)).toBeUndefined();

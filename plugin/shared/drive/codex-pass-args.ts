@@ -14,7 +14,8 @@
  * and `--` ends the options. The model is `routing.models.codex`'s, so
  * `-m`/`--model` and `-c model=…` are refused, and the bypass is
  * `drive.codex_bypass`'s, so the list cannot hold it. Option names are
- * those `codex exec --help` lists in 0.167.
+ * those `codex exec --help` lists in 0.167, and `--effort`, which 0.180.0
+ * added in place of `-c model_reasoning_effort=…`.
  */
 import { CODEX_BYPASS } from "../agent-harness/codex.ts";
 
@@ -37,6 +38,7 @@ const CODEX_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "--enable",
   "--disable",
   "--local-provider",
+  "--effort",
   "-p",
   "--profile",
   "-s",
