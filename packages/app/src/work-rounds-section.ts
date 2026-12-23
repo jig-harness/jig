@@ -376,7 +376,7 @@ function roundKey(rounds: readonly WorkRound[]): HTMLElement {
 
 /** The room the plot and its reading take, held unseen while the rounds are
  * read, so that what stands below them does not move when they arrive. */
-function roundsHold(): HTMLElement {
+function roundsHold(kept: boolean): HTMLElement {
   // Plural counts, so that the held lines wrap as a usual round's do.
   const some = { kind: "measured", count: 2 } as const;
   const round: WorkRound = {
@@ -393,6 +393,8 @@ function roundsHold(): HTMLElement {
   const hold = h(
     "div",
     "wr-hold",
+    kept &&
+      h("p", "muted wr-note", "Rounds before Jan 1 UTC are no longer kept."),
     roundKey([round]),
     h(
       "div",
@@ -419,6 +421,9 @@ export class WorkRoundsSection {
   #problem: string | undefined;
   #unserved = false;
   #readFrom = 0;
+  #expected:
+    | { readonly count: number; readonly keptFromMs?: number }
+    | undefined;
 
   constructor(viewer: LiveViewer) {
     this.#viewer = viewer;
@@ -428,7 +433,13 @@ export class WorkRoundsSection {
     this.root.hidden = true;
   }
 
-  update(state: LiveState, workId: string | undefined): void {
+  /** `rounds` is what the item's row says of its rounds, if anything. */
+  update(
+    state: LiveState,
+    workId: string | undefined,
+    rounds?: { readonly count: number; readonly keptFromMs?: number },
+  ): void {
+    this.#expected = rounds;
     this.root.hidden = !workId;
     if (!workId) {
       this.#forget();
@@ -517,7 +528,9 @@ export class WorkRoundsSection {
       return;
     }
     // Only the first read holds the room: a later one keeps what is shown.
-    const first = this.#readFrom === 0;
+    // A row that names no rounds is read without holding room for them.
+    const expected = this.#expected;
+    const first = this.#readFrom === 0 && (expected?.count ?? 0) > 0;
     if (phase === "live" && !this.#problem && this.#inflight && first) {
       paint(this.root, [
         h(
@@ -526,7 +539,7 @@ export class WorkRoundsSection {
           h("h3", "wr-title", "Review rounds"),
           h("span", "muted", "Loading review rounds…"),
         ),
-        roundsHold(),
+        roundsHold(expected?.keptFromMs !== undefined),
       ]);
       return;
     }

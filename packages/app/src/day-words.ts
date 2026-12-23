@@ -97,7 +97,7 @@ export function slotFigure(
     return figure(
       `${host.hostId}:slots`,
       "Slot use unavailable",
-      `Slot use unavailable: ${host.displayName} did not report its free slots for all of the last 24 hours.`,
+      `Slot use unavailable: Jig cannot tell how busy ${host.displayName}'s slots were in the last 24 hours.`,
     );
   const used = Math.round(slotUse);
   return figure(
@@ -133,6 +133,6 @@ export function staleFigure(host: HostCapacityEntry, since: string): DayFigure {
   return figure(
     `${host.hostId}:stale`,
     "No figures in window since ",
-    `No figures: ${host.displayName} reported no attempts and no slot use since ${since}.`,
+    `No figures: Jig has no figures it can show for ${host.displayName} since ${since}.`,
   );
 }

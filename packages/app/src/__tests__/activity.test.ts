@@ -769,7 +769,7 @@ test("every figure of the last day says what it is, in one place, and the legend
       [
         expect.stringContaining("No figures in window since"),
         expect.stringMatching(
-          /^No figures: Pine reported no attempts and no slot use since /,
+          /^No figures: Jig has no figures it can show for Pine since /,
         ),
       ],
     ]);
@@ -849,4 +849,30 @@ test("a thin part keeps its target against a wide neighbour, wider for a finger"
   expect(aimed([wide, thin], 182, 5, TOUCH_AIM_PX)).toBe(thin);
   expect(aimed([wide, thin], 201, 25, AIM_PX)).toBeUndefined();
   expect(aimed([wide, thin], 201, 25, TOUCH_AIM_PX)).toBe(thin);
+  // Two parts narrower than the target share the space at the middle.
+  const narrow = at(0, 20);
+  const beside = at(20, 2);
+  expect(aimed([narrow, beside], 17, 5, AIM_PX)).toBe(beside);
+  expect(aimed([narrow, beside], 15, 5, AIM_PX)).toBe(narrow);
+  expect(aimed([narrow, beside], 21, 5, AIM_PX)).toBe(beside);
+});
+
+test("a view that goes away takes its popover and its listeners with it", () => {
+  const { view } = open(stateOf([], hosts));
+  document.body.append(view.root);
+  figures(view)[0]?.focus();
+  expect(popover(view)?.hidden).toBe(false);
+  view.dispose();
+  view.root.remove();
+  expect(popover(view)?.hidden).toBe(true);
+  let heard = false;
+  const hear = () => {
+    heard = true;
+  };
+  document.addEventListener("keydown", hear);
+  document.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
+  document.removeEventListener("keydown", hear);
+  expect(heard).toBe(true);
 });

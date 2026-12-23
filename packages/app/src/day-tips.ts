@@ -2,7 +2,8 @@
 // pointer rests on it, when it takes keyboard focus, or when it is tapped; the
 // popover closes on leaving, on Escape and on a tap elsewhere. A thin figure
 // keeps a target of at least `AIM_PX` (`TOUCH_AIM_PX` for a finger): within
-// that square around its centre it wins over a wider neighbour.
+// that square around its centre it wins over any larger neighbour. The whole
+// panel listens, so a figure at the chart's edge keeps its square there too.
 import { h } from "./dom.ts";
 
 export const AIM_PX = 24;
@@ -13,15 +14,18 @@ const EDGE_PX = 8;
 
 const FIGURE = "[data-tip]";
 
-/** The figure a point aims at, if any. */
+/** The figure a point aims at, if any. A figure narrower than the target wins
+ * within its square over any wider neighbour; two narrow ones share the space
+ * between them at the middle, as the nearer centre wins. */
 export function aimed(
   figures: readonly HTMLElement[],
   x: number,
   y: number,
   aim: number,
 ): HTMLElement | undefined {
-  let best: HTMLElement | undefined;
-  let bestDistance = Number.POSITIVE_INFINITY;
+  let best:
+    | { figure: HTMLElement; narrow: boolean; distance: number }
+    | undefined;
   for (const figure of figures) {
     const box = figure.getBoundingClientRect();
     if (!box.width && !box.height) continue;
@@ -32,14 +36,19 @@ export function aimed(
     const top = Math.min(box.top, cy - aim / 2);
     const bottom = Math.max(box.bottom, cy + aim / 2);
     if (x < left || x > right || y < top || y > bottom) continue;
+    const narrow = box.width < aim;
     const distance = Math.hypot(x - cx, y - cy);
-    if (distance < bestDistance) {
-      best = figure;
-      bestDistance = distance;
-    }
+    if (
+      !best ||
+      (narrow && !best.narrow) ||
+      (narrow === best.narrow && distance < best.distance)
+    )
+      best = { figure, narrow, distance };
   }
-  return best;
+  return best?.figure;
 }
+
+const CONTROL = "a, button, summary, input, select, textarea";
 
 export class DayTips {
   readonly popover = h("div", "act-pop");
@@ -48,11 +57,14 @@ export class DayTips {
   /** The figure that takes the chart's one Tab stop. */
   #current: string | undefined;
   #open: string | undefined;
-  /** Whether a tap, a click or focus opened it, so that leaving keeps it. */
+  /** Whether a tap, a click or focus opened it: then a pointer that moves off
+   * the figures within the panel keeps it, though leaving the panel does not. */
   #pinned = false;
   #touch = false;
-  /** Set from a press until its click, which opens the popover itself. */
-  #pressing = false;
+  /** Presses so far, and the one during which the popover opened: a press
+   * that focuses a figure opens it, and its own click must not close it. */
+  #presses = 0;
+  #openedIn = -1;
 
   constructor(area: HTMLElement, chart: HTMLElement) {
     this.#area = area;
@@ -61,28 +73,26 @@ export class DayTips {
     this.popover.setAttribute("aria-hidden", "true");
     this.popover.hidden = true;
     area.append(this.popover);
-    chart.addEventListener("pointerdown", (event) => {
+    area.addEventListener("pointerdown", (event) => {
       this.#touch = event.pointerType === "touch";
-      this.#pressing = true;
+      this.#presses += 1;
     });
-    chart.addEventListener("pointercancel", () => {
-      this.#pressing = false;
-    });
-    chart.addEventListener("pointermove", (event) => {
-      if (event.pointerType === "touch" || this.#pinned) return;
+    area.addEventListener("pointermove", (event) => {
+      if (event.pointerType === "touch") return;
       const figure = this.#aimed(event.clientX, event.clientY, AIM_PX);
-      if (figure) this.#show(figure, false);
-      else this.close();
+      if (figure)
+        this.#show(figure, this.#pinned && figure.dataset.tip === this.#open);
+      else if (!this.#pinned) this.close();
     });
     area.addEventListener("pointerleave", (event) => {
-      if (event.pointerType !== "touch" && !this.#pinned) this.close();
+      if (event.pointerType !== "touch") this.close();
     });
-    chart.addEventListener("click", (event) => this.#click(event));
+    area.addEventListener("click", (event) => this.#click(event));
     chart.addEventListener("focusin", (event) => {
       const figure = (event.target as Element).closest<HTMLElement>(FIGURE);
       if (!figure) return;
       this.#rove(figure);
-      if (!this.#pressing) this.#show(figure, true);
+      this.#show(figure, true);
     });
     chart.addEventListener("focusout", (event) => {
       const next = event.relatedTarget;
@@ -129,11 +139,17 @@ export class DayTips {
   }
 
   #click(event: MouseEvent): void {
-    this.#pressing = false;
+    const target = event.target as Element;
+    // Another control of the panel answers its own click.
+    const control = target.closest(CONTROL);
+    if (control && !control.matches(FIGURE)) {
+      this.close();
+      return;
+    }
     // A key that presses a figure clicks it where it stands.
     const pressed = event.detail === 0;
     const figure = pressed
-      ? (event.target as Element).closest<HTMLElement>(FIGURE)
+      ? target.closest<HTMLElement>(FIGURE)
       : this.#aimed(
           event.clientX,
           event.clientY,
@@ -143,7 +159,11 @@ export class DayTips {
       this.close();
       return;
     }
-    if (!pressed && this.#pinned && this.#open === figure.dataset.tip) {
+    const again =
+      this.#pinned &&
+      this.#open === figure.dataset.tip &&
+      this.#openedIn < this.#presses;
+    if (!pressed && again) {
       this.close();
       return;
     }
@@ -183,6 +203,9 @@ export class DayTips {
       document.addEventListener("pointerdown", this.#elsewhere, true);
       document.addEventListener("keydown", this.#escape, true);
     }
+    // Opened, or pinned, during this press: its click keeps it open.
+    if (this.#open !== figure.dataset.tip || (pinned && !this.#pinned))
+      this.#openedIn = this.#presses;
     this.#open = figure.dataset.tip;
     this.#pinned = pinned;
     this.popover.hidden = false;
@@ -213,7 +236,7 @@ export class DayTips {
   }
 
   readonly #elsewhere = (event: PointerEvent) => {
-    if (!(event.target instanceof Node && this.#chart.contains(event.target)))
+    if (!(event.target instanceof Node && this.#area.contains(event.target)))
       this.close();
   };
 

@@ -372,6 +372,7 @@ export class Activity {
   /** The browser may wake the same page later, and then it reads again. */
   dispose(): void {
     this.#stop();
+    this.#tips.close();
   }
 
   #stop(): void {

@@ -690,6 +690,7 @@ export class WorkDetail {
     this.#rounds.update(
       state,
       row?.prNumber !== undefined ? row.workId : undefined,
+      row?.reviewRounds,
     );
   }
 

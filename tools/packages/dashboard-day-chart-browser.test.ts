@@ -10,6 +10,8 @@ import { launchOptions } from "./dashboard-browser-fixture.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 
 const NOW = Date.UTC(2026, 0, 15, 12);
+/** A finger's target, as `TOUCH_AIM_PX` in packages/app/src/day-tips.ts. */
+const TOUCH_AIM_PX = 44;
 
 async function build(directory: string) {
   const entry = join(directory, "day-chart.ts");
@@ -44,19 +46,25 @@ async function build(directory: string) {
     main.dataset.section = "work";
     const activity = new Activity(viewer, { on: true });
     main.append(activity.root);
-    // The review rounds, with what stands below them in the panel.
-    const panel = document.createElement("aside");
-    panel.className = "work-detail";
-    let answer;
-    const rounds = new WorkRoundsSection({
-      state, workRounds: () => new Promise((done) => (answer = done)) });
-    const below = document.createElement("section");
-    below.className = "detail-body detail-later";
-    below.innerHTML = "<section class='detail-section'><h3>Approval history</h3></section>";
-    panel.append(rounds.root, below);
-    main.append(panel);
+    // The review rounds, with what stands below them in the panel: one item
+    // whose row names three rounds, and one whose row names none.
+    const answers = {};
+    const panel = (id, expected) => {
+      const aside = document.createElement("aside");
+      aside.className = "work-detail";
+      aside.id = id;
+      const rounds = new WorkRoundsSection({ state,
+        workRounds: () => new Promise((done) => (answers[id] = done)) });
+      const below = document.createElement("section");
+      below.className = "detail-body detail-later";
+      below.innerHTML = "<section class='detail-section'><h3>Approval history</h3></section>";
+      aside.append(rounds.root, below);
+      main.append(aside);
+      rounds.update(state, "pull:github.com:123:" + id.length, expected);
+    };
     document.body.append(main);
-    rounds.update(state, "pull:github.com:123:7");
+    panel("with", { count: 3 });
+    panel("none", undefined);
     const round = (n, failed) => ({ round: n, headSha: String(n).repeat(40),
       startedAtMs: NOW - (4 - n) * 3600000, endedAtMs: NOW - (3 - n) * 3600000,
       newComments: { kind: "measured", count: 5 - n },
@@ -64,10 +72,12 @@ async function build(directory: string) {
       openComments: { kind: "measured", count: 1 },
       failures: { kind: "measured", count: failed },
       conflicts: { kind: "measured", count: 0 } });
+    const payload = (rounds) => ({ covers: ["example/app"],
+      workId: "pull:github.com:123:7", prNumber: 7, totalRounds: rounds.length,
+      truncated: false, keptFromMs: null, rounds });
     window.answerRounds = () => {
-      answer({ covers: ["example/app"], workId: "pull:github.com:123:7",
-        prNumber: 7, totalRounds: 3, truncated: false, keptFromMs: null,
-        rounds: [round(1, 1), round(2, 0), round(3, 0)] });
+      answers.with(payload([round(1, 1), round(2, 0), round(3, 0)]));
+      answers.none(payload([]));
     };`,
   );
   const built = await Bun.build({
@@ -129,15 +139,23 @@ async function check(
     if (await page.$(".act-hosts .act-key")) fail("the legend is still there");
 
     // Rounds: what stands below does not move when they arrive.
-    const before = await box(page, ".detail-later");
+    const below = ["#with .detail-later", "#none .detail-later"];
+    const before = await Promise.all(below.map((at) => box(page, at)));
     await page.evaluate(() =>
       (globalThis as unknown as { answerRounds(): void }).answerRounds(),
     );
-    await page.waitForSelector(".wr-svg .wr-bar");
-    const after = await box(page, ".detail-later");
-    const moved = Math.abs(after.top - before.top);
-    console.log(`${name} ${width} ${theme}: approval history moved ${moved}px`);
-    if (moved > 4) fail(`approval history moved ${moved}px as rounds arrived`);
+    await page.waitForSelector("#with .wr-svg .wr-bar");
+    await page.waitForFunction(() =>
+      (globalThis as unknown as Window).document
+        .querySelector("#none .wr-section")
+        ?.textContent?.includes("No review rounds"),
+    );
+    for (const [index, at] of below.entries()) {
+      const moved = Math.abs(
+        (await box(page, at)).top - (before[index]?.top ?? 0),
+      );
+      if (moved >= 0.5) fail(`${at} moved ${moved}px as rounds arrived`);
+    }
 
     // Every figure: hover shows its own words, inside the window.
     const figures = await page.$$eval(".act-chart [data-tip]", (nodes) =>
@@ -215,11 +233,27 @@ async function check(
         (nodes) => nodes.length,
       );
       if (stops !== 1) fail(`${stops} Tab stops in the chart`);
-      // Leaving closes a popover that a pointer opened.
+      // Leaving closes a popover that a pointer opened, or that a click did.
       const last = figures.at(-1);
       if (last) await page.mouse.move(last.x, last.y);
       await page.mouse.move(width / 2, 880);
       if (await popover(page)) fail("leaving keeps the popover open");
+      if (last) await page.mouse.click(last.x, last.y);
+      if (!(await popover(page))) fail("a click opens no popover");
+      await page.mouse.move(width / 2, 880);
+      if (await popover(page)) fail("leaving keeps a clicked popover open");
+    } else {
+      // A small figure at the chart's edge keeps its target past that edge.
+      const edge = figures.find(({ key }) => key.endsWith(":slots:pct"));
+      const chart = await box(page, ".act-chart");
+      if (edge) {
+        const x = chart.right + 6;
+        if (Math.abs(x - edge.x) >= TOUCH_AIM_PX / 2)
+          fail(`the edge figure is too wide to test (${edge.width}px)`);
+        await page.touchscreen.tap(x, edge.y);
+        if ((await popover(page))?.text !== edge.says)
+          fail("a tap just past the chart's edge misses its figure");
+      }
     }
   } finally {
     await context.close();

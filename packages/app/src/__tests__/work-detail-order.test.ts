@@ -18,6 +18,12 @@ const pull: ViewerRowUpdate = {
   hostId: null,
   evidenceRevision: 3,
   updatedAtMs: NOW - 17 * 60_000,
+  reviewRounds: {
+    count: 3,
+    newComments: [2, 1, 0],
+    comments: 3,
+    openThreads: 1,
+  } as unknown as NonNullable<ViewerRowUpdate["reviewRounds"]>,
 };
 
 const history = {
@@ -91,5 +97,28 @@ test("the review rounds stand above the approval history, before and after they 
   } finally {
     view.dispose();
     view.root.remove();
+  }
+});
+
+test("an item whose row names no rounds holds no room for them", async () => {
+  const fixture = await writesFixture();
+  const { reviewRounds: _rounds, ...bare } = pull;
+  fixture.rows(bare);
+  fixture.hub.row = bare;
+  Object.defineProperty(fixture.viewer, "workRounds", {
+    value: () => new Promise(() => undefined),
+    writable: true,
+  });
+  const view = new WorkDetail(
+    fixture.viewer,
+    new WorkActions(fixture.viewer, fixture.writes),
+  );
+  try {
+    view.update(fixture.state, { section: "work", workId: bare.workId });
+    const rounds = view.root.querySelector(".wr-section");
+    expect(rounds?.textContent).toContain("Loading review rounds");
+    expect(rounds?.querySelector(".wr-hold")).toBeNull();
+  } finally {
+    view.dispose();
   }
 });
