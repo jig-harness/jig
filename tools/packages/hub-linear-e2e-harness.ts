@@ -106,6 +106,7 @@ export function stubRunners(): AttemptRunners {
   return {
     isUsable: () => true,
     canLaunch: () => true,
+    accountWaiting: () => false,
     capacityUntil: () => undefined,
     ready: async () => ({}),
     start: () => true,

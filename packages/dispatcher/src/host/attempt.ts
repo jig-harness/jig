@@ -15,9 +15,11 @@ import {
   executionDetails,
   type FinishPorts,
   finishExecution,
-  workerEnd,
+  interruptedLaunch,
+  orderExecution,
   questionsOf,
   type UndoClaim,
+  workerEnd,
 } from "./finished.ts";
 import {
   type Answer,
@@ -76,10 +78,8 @@ import {
   type Evidence,
   holdLabelReads,
   issueReads,
-  OUTPUT,
   type Workspace,
   workspaceDigest,
-  WORKSPACE,
 } from "./workspace.ts";
 
 const READ_MS = 20_000;
@@ -468,18 +468,6 @@ export function hostAttempts(
     slot.clear();
   }
 
-  const execution = (
-    { model, effort, minutes }: Runner,
-    procedure: string,
-  ) => ({
-    workspaceRef: WORKSPACE,
-    outputDir: OUTPUT,
-    procedure,
-    model,
-    ...(effort ? { effort } : {}),
-    deadlineAtMs: clock.now() + minutes * 60_000,
-  });
-
   function pickup(
     offer: Offer,
     grant: Grant,
@@ -525,7 +513,7 @@ export function hostAttempts(
           itemId,
           baseSha,
           snapshot: delivery,
-          execution: execution(runner, runner.procedure),
+          execution: orderExecution(clock, runner, runner.procedure),
           publicationMode: "proposal-only",
           ...questionsOf(offer),
         },
@@ -566,7 +554,7 @@ export function hostAttempts(
           mergeSha,
           owedArms,
           snapshot: delivery,
-          execution: execution(runner, FOLLOWUP_PROCEDURE),
+          execution: orderExecution(clock, runner, FOLLOWUP_PROCEDURE),
           publicationMode: "proposal-only",
         },
       }),
@@ -601,7 +589,7 @@ export function hostAttempts(
             attempt,
             authorityGeneration,
             snapshot: delivery,
-            execution: execution(runner, PROCEDURES[kind]),
+            execution: orderExecution(clock, runner, PROCEDURES[kind]),
           },
           snapshot,
         );
@@ -869,6 +857,18 @@ export function hostAttempts(
       process: session.name?.pid,
     });
     const beganAtMs = clock.now();
+    if (!mismatch && runners.accountWaiting(runner))
+      return interruptedLaunch(
+        ports,
+        runners,
+        claimed,
+        session,
+        runId,
+        ledger,
+        lease,
+        assignment.undoClaim,
+        signal,
+      );
     const refresh = async () => (await read(REFRESH_MS, true)).delivery;
     const answer: Answer =
       mismatch || signal.aborted
