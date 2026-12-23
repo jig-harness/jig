@@ -177,7 +177,7 @@ function openings(
   return (
     found ??
     db.all<Opening>(
-      sql`SELECT DISTINCT ${openingFields} FROM effect AS e WHERE ${opensPull(workId)}`,
+      sql`SELECT DISTINCT ${openingFields} FROM effect AS e WHERE ${opensPull(db, workId)}`,
     )
   );
 }

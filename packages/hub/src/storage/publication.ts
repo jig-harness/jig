@@ -88,9 +88,46 @@ export const managedNumbers = (forge: string, repository: string) =>
     WHERE ${openedPullEffect} AND ${opensPullInRepo(forge, repository)}
     UNION ${takenNumbers(repoPartition(forge, repository))}`;
 
-/** Matches the effect that opened the pull request of this work ID. */
-export function opensPull(workId: string) {
+/** The effects that opened each pull request of one repository, by its number.
+ * No index leads to them, so finding one reads every effect. A pinned reader
+ * finds them all once. */
+function pinnedOpenings(
+  db: Queries,
+  pinned: NonNullable<Queries["pinned"]>,
+  forge: string,
+  repository: string,
+): ReadonlyMap<string, readonly number[]> {
+  const key = JSON.stringify(["pull-openings", forge, repository]);
+  const known = pinned.get(key);
+  if (known) return known as ReadonlyMap<string, readonly number[]>;
+  const found = new Map<string, number[]>();
+  for (const { effect, number } of db.all<{
+    effect: bigint;
+    number: ExtractedJson;
+  }>(
+    sql`SELECT e.rowid AS effect,${openedPullNumber} AS number FROM effect AS e
+      WHERE ${openedPullEffect} AND ${opensPullInRepo(forge, repository)}`,
+  )) {
+    // The predicate for one pull request compares the number as text.
+    if (typeof number !== "string") continue;
+    const effects = found.get(number) ?? [];
+    effects.push(storedInteger(effect, "effect row"));
+    found.set(number, effects);
+  }
+  pinned.set(key, found);
+  return found;
+}
+
+/** Matches the effect that opened the pull request of this work ID. Ask for
+ * nothing else of `e.p`: SQLite would then walk the partition instead of
+ * taking the rows a pinned reader names. */
+export function opensPull(db: Queries, workId: string) {
   const [kind, forge = "", repository = "", number = ""] = workId.split(":");
+  if (kind === "pull" && db.pinned) {
+    const effects =
+      pinnedOpenings(db, db.pinned, forge, repository).get(number) ?? [];
+    return sql`e.rowid IN (SELECT value FROM json_each(${JSON.stringify(effects)}))`;
+  }
   return kind === "pull"
     ? sql`${openedPullEffect} AND ${openedPullNumber}=${number}
         AND ${opensPullInRepo(forge, repository)}`
@@ -107,7 +144,7 @@ export const openingBase = (
   first<{ base: string }>(
     db,
     sql`SELECT json_extract(e.target_body,'$.baseBranch') AS base FROM effect AS e
-      WHERE ${opensPull(workIdOf(ref) ?? "")} LIMIT 1`,
+      WHERE ${opensPull(db, workIdOf(ref) ?? "")} LIMIT 1`,
   )?.base;
 
 /** Whether the observed comparison still targets the base we opened or took
@@ -123,7 +160,7 @@ export function matchesOpeningBase(
   if (opened) {
     return opened.bases.every((base) => base === (observedBase ?? null));
   }
-  const opening = opensPull(workIdOf(ref) ?? "");
+  const opening = opensPull(db, workIdOf(ref) ?? "");
   return !first(
     db,
     sql`SELECT 1 FROM effect AS e WHERE ${opening}
@@ -377,7 +414,7 @@ function readOpeningRows(db: Queries, sought: SQL, repositoryBatch = false) {
         ${repositoryBatch ? sql`json_extract(e.target_body,'$.baseBranch')` : sql`NULL`} AS base_branch
       FROM effect AS e ${repositoryBatch ? sql`LEFT JOIN` : sql`JOIN`} attempt AS a
         ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
-      WHERE ${openedPullEffect} AND ${sought} ORDER BY e.work_id,e.attempt_no`,
+      WHERE ${sought} ORDER BY e.work_id,e.attempt_no`,
   );
 }
 
@@ -405,7 +442,7 @@ export function openedPullsIn(
   >();
   for (const row of readOpeningRows(
     db,
-    opensPullInRepo(forge, repository),
+    sql`${openedPullEffect} AND ${opensPullInRepo(forge, repository)}`,
     true,
   )) {
     // The single-pull predicate compares the extracted number with text.
@@ -444,10 +481,8 @@ function readOpenedPulls(
 ): readonly OpenedPull[] {
   const pullId = id?.startsWith("pull:") ? id : undefined;
   const sought = pullId
-    ? opensPull(pullId)
-    : id === undefined
-      ? among
-      : sql`e.work_id=${id}`;
+    ? opensPull(db, pullId)
+    : sql`${openedPullEffect} AND ${id === undefined ? among : sql`e.work_id=${id}`}`;
   return readOpeningRows(db, sought).flatMap((row) => {
     const openedId = pullId ?? pullIdFromOpening(row);
     const opened = openedId && openedPullOf(row, openedId);
