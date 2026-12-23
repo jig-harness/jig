@@ -106,6 +106,7 @@ export function workReadHandlers({
           access,
           hub.readViewer,
           request.signal,
+          request.workOutside,
         ),
       );
       await checkAuthority(hub, request.signal);

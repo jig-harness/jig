@@ -8,7 +8,13 @@ import { buildPackage } from "./build-package.ts";
 import { forwardAsAlice, launchOptions } from "./dashboard-browser-fixture.ts";
 import { enrollmentScratch, ORIGIN } from "./hub-enrollment-fixture.ts";
 import { terms } from "./hub-viewer-requests.ts";
-import { FORGE, keepIssue, openWork, storeWork } from "./hub-work-fixture.ts";
+import {
+  FORGE,
+  keepIssue,
+  keepPull,
+  openWork,
+  storeWork,
+} from "./hub-work-fixture.ts";
 
 const timeout = 20_000;
 
@@ -21,6 +27,11 @@ async function phone(browser: Browser, colorScheme: "light" | "dark") {
 }
 
 const radio = (page: Page, name: string) => page.getByRole("radio", { name });
+async function choose(page: Page, name: string) {
+  const item = radio(page, name);
+  await item.focus({ timeout });
+  await item.press("Space", { timeout });
+}
 
 test("Work choices fit on a phone, use keyboard navigation, and follow browser history", async () => {
   using scratch = enrollmentScratch({ realTime: true });
@@ -67,9 +78,22 @@ test("Work choices fit on a phone, use keyboard navigation, and follow browser h
   });
   await keepIssue(hub, `issue:${FORGE}:1001:90`, scratch.clock.now(), {
     title: "Add a keyboard shortcut",
-    workflowState: "backlogged",
+    workflowState: "in-progress",
+    state: "In Review",
+    assignee: "alice",
   });
   storeWork(hub, (db) => {
+    for (const number of [50, 51, 52, 91]) {
+      const id = `issue:${FORGE}:1001:${number}`;
+      db.run(`INSERT INTO work_order VALUES ('work',?, ?,1,1,NULL,1,'{}')`, [
+        id,
+        id,
+      ]);
+      db.run(
+        `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,?,?,NULL,NULL,NULL,1)`,
+        [id, "d".repeat(32), `lease-${number}`, scratch.clock.now() + 120_000],
+      );
+    }
     db.run(`WITH RECURSIVE seq(n) AS (VALUES(100) UNION ALL SELECT n+1 FROM seq WHERE n<4579)
       INSERT INTO source_item (p,item,source_kind,source_state,repo,issue_key,
         family_revision,evidence_rev,title,workflow,presence)
@@ -149,10 +173,27 @@ test("Work choices fit on a phone, use keyboard navigation, and follow browser h
         await page.waitForURL(/work=active/, { timeout });
         await active.waitFor({ timeout });
         expect(await active.isChecked()).toBe(true);
+        const queue = radio(page, "Queue 1");
+        await choose(page, "Queue 1");
+        await page.waitForURL(/work=queue/, { timeout });
+        const outside = page.getByRole("button", {
+          name: "In progress outside Jig (1)",
+        });
+        await outside.waitFor({ timeout });
+        expect(requests).not.toContain("outside");
+        await outside.click();
+        await page.waitForURL(/work=outside/, { timeout });
+        await page
+          .getByText("In Review", { exact: true })
+          .first()
+          .waitFor({ timeout });
+        await page.goBack();
+        await page.waitForURL(/work=queue/, { timeout });
+        await choose(page, "Being worked on 3");
         const search = page.getByRole("searchbox", { name: "Find work" });
         await search.fill("keyboard shortcut");
         const match = page.getByRole("button", {
-          name: "1 more outside your work",
+          name: "In progress outside Jig (1)",
         });
         await match.waitFor({ timeout });
         await match.click();
@@ -164,9 +205,10 @@ test("Work choices fit on a phone, use keyboard navigation, and follow browser h
           new URLSearchParams(new URL(page.url()).hash.split("?")[1]).get(
             "work",
           ),
-        ).toBe("active");
+        ).toBe("outside");
         await search.fill("");
-        await active.waitFor({ timeout });
+        await page.getByRole("button", { name: "Back to Queue" }).click();
+        await choose(page, "Being worked on 3");
         const scope = page.getByRole("combobox", { name: "Whose work" });
         await scope.selectOption("Everyone");
         await page
@@ -174,7 +216,6 @@ test("Work choices fit on a phone, use keyboard navigation, and follow browser h
           .first()
           .waitFor({ timeout });
         await scope.selectOption("Mine");
-        const queue = radio(page, "Queue 1");
         await queue.focus();
         await page.keyboard.press("Space");
         await page.waitForURL(/work=queue/, { timeout });
@@ -186,6 +227,20 @@ test("Work choices fit on a phone, use keyboard navigation, and follow browser h
         await page.waitForURL(/work=queue/, { timeout });
         await queue.waitFor({ timeout });
         expect(await queue.isChecked()).toBe(true);
+        await page
+          .getByRole("button", { name: "In progress outside Jig (1)" })
+          .click();
+        await page
+          .getByText("In Review", { exact: true })
+          .first()
+          .waitFor({ timeout });
+        await keepPull(hub, scratch.clock.now(), undefined, {
+          facts: { prNumber: 10, author: "alice" },
+          closes: [`issue:${FORGE}:1001:90`],
+        });
+        await page
+          .getByText("No work in progress outside Jig.")
+          .waitFor({ timeout });
       } finally {
         await page.unrouteAll({ behavior: "ignoreErrors" });
         await page.close();
@@ -246,6 +301,10 @@ for (const [source, initial, changed] of [
       });
     });
     await page.goto(`${ORIGIN}/#work`);
+    await choose(page, "Queue 0");
+    await page
+      .getByRole("button", { name: "In progress outside Jig (1)" })
+      .click({ timeout });
     const row = page.getByRole("link", { name: title }).first();
     await row.waitFor({ timeout });
     await keepIssue(hub, workId, now + 100, { ...facts, ...changed });

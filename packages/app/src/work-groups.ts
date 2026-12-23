@@ -53,7 +53,7 @@ function addressParts(hash: string) {
 
 export function workGroupAtAddress(): WorkGroup {
   const value = addressParts(location.hash).params.get("work");
-  return valid(value) ? value : fromDevice();
+  return value === "outside" || valid(value) ? value : fromDevice();
 }
 
 export function rememberWorkGroup(group: WorkGroup, push: boolean): void {
@@ -73,7 +73,7 @@ export function rememberWorkGroup(group: WorkGroup, push: boolean): void {
     // The device preference still works when address changes are disabled.
   }
   try {
-    window.localStorage.setItem(storageKey, group);
+    if (group !== "outside") window.localStorage.setItem(storageKey, group);
   } catch {
     // The address still works when storage is disabled.
   }
@@ -139,7 +139,8 @@ export function makeWorkGroups(
         !identified || scope === "everyone" ? "Everyone" : "Mine";
       selector.disabled = !identified;
       for (const control of controls) {
-        control.radio.checked = control.group === group;
+        control.radio.checked =
+          control.group === (group === "outside" ? "queue" : group);
         const text = counts?.[control.group].toLocaleString() ?? "";
         if (control.count.textContent !== text)
           control.count.textContent = text;

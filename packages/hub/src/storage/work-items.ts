@@ -223,6 +223,21 @@ const changedMs = sql`(SELECT MAX(COALESCE(NULLIF(json_extract(e.body,'$.sourceU
   FROM event_record AS e WHERE e.p=i.p AND e.entity=i.item
     AND e.family IN ('trusted-confirmation','connector-hint'))`;
 
+function candidateGroup(
+  scope: WorkListRead["groups"],
+  groups: WorkGroups | undefined,
+) {
+  if (!scope || !groups) return undefined;
+  if (!scope.searchAll) return groups[scope.selected];
+  if (!scope.outsideProgress) return undefined;
+  return new Map([
+    ...groups.active,
+    ...groups.pulls,
+    ...groups.queue,
+    ...groups.outside,
+  ]);
+}
+
 function candidateWindow(
   running: readonly SourceItemRef[],
   closedSinceMs: number | undefined,
@@ -230,21 +245,18 @@ function candidateWindow(
   groups: WorkGroups | undefined,
 ) {
   const scope = selection?.groups;
-  const selected = scope?.selected;
-  const narrowed = groups && !scope?.searchAll;
-  const groupRefs =
-    selected && selected !== "outside" ? groups?.[selected] : undefined;
+  const groupRefs = candidateGroup(scope, groups);
   const open = selection?.endedOnly
     ? sql`0`
-    : narrowed
-      ? sql`${isOpen} AND ${refsIn(groupRefs?.values() ?? [])}`
+    : groupRefs
+      ? sql`${isOpen} AND ${refsIn(groupRefs.values())}`
       : isOpen;
-  const includeEnded = !scope || selected === "active";
+  const includeEnded = !scope || scope.selected === "active";
   const source =
-    narrowed && closedSinceMs === undefined
+    groupRefs && closedSinceMs === undefined
       ? workFromRefs(
           new Map([
-            ...(groupRefs ?? []),
+            ...groupRefs,
             ...(includeEnded ? running : []).map(
               (ref) => [workIdOf(ref) ?? "", ref] as const,
             ),
