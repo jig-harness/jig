@@ -4,7 +4,8 @@ release: patch
 
 ### Fixed
 
-- A claim marker listing now orders same-time markers by their time and then
-  their attempt id, in the listed and missing-own-marker paths alike, so two
-  attempts with markers of the same millisecond settle with one reclaiming or
-  holding the item instead of both standing down unresolved.
+- Two claims whose markers carry the same time, and which each briefly miss
+  their own marker in the tracker's listing, no longer both stand down
+  unresolved: once a claim's own marker lists again, the listing's order
+  decides, so one keeps the item and the other stands down. A claim whose own
+  marker stays missing still stands down unresolved, for a person to check.

@@ -42,16 +42,16 @@
  * removed, so it keeps the question open until the reads run out. The same
  * holds for this attempt's own marker: a listing that no longer shows it may
  * miss an earlier one too, so it never reclaims until its own lists again.
+ * While it is gone, a marker of the same time may be earlier and keeps the
+ * question open; once it lists again, the listing's order settles that tie.
  * An attempt's first recorded outcome is the one that counts.
  *
- * "Earliest" is a total order every reader agrees on, not the listing's:
- * by the marker's time on the tracker's clock, then its attempt id (a marker
- * that names none, its comment id), so two markers of the same time still
- * have one earlier. Only trusted comments count, as for every marker the
- * tracker holds. A marker is live while it was posted within
- * `CLAIM_LAPSE_MS` before this claim's own, by the tracker's clock, so the
- * marker of a claim made long ago, or one a crashed claim never withdrew,
- * holds the item for that long at most.
+ * "Earliest" is the tracker's own order of an item's comments
+ * (`issueComments`), which every reader lists alike; only trusted comments
+ * count, as for every marker the tracker holds. A marker is live while it was
+ * posted within `CLAIM_LAPSE_MS` before this claim's own, by the tracker's
+ * clock, so the marker of a claim made long ago, or one a crashed claim never
+ * withdrew, holds the item for that long at most.
  *
  * What this cannot close: the tracker offers no conditional create for a
  * comment, and a listing can lag behind a post. Two claims whose read-backs
@@ -184,38 +184,27 @@ const released = (v: View, attempt: string) => {
   return o !== undefined && isTerminalClaimOutcome(o);
 };
 
-/** Whether `m` sorts before this attempt's marker: by time, then attempt id. */
-function precedes(m: Marker, ownAt: number, ownAttempt: string): boolean {
-  return (
-    m.createdAt < ownAt || (m.createdAt === ownAt && m.attempt < ownAttempt)
-  );
-}
-
-/** The live markers before `attempt`'s own in the shared order that still hold; empty when it is the earliest. */
+/** The live markers before `attempt`'s own that still hold; empty when it is the earliest. */
 function earlier(v: View, attempt: string): Marker[] | "missing" {
-  const own = v.markers.find((m) => m.attempt === attempt);
-  if (own === undefined) return "missing";
-  const since = own.createdAt - CLAIM_LAPSE_MS;
-  return v.markers.filter(
-    (m) =>
-      m.attempt !== attempt &&
-      m.createdAt >= since &&
-      precedes(m, own.createdAt, own.attempt) &&
-      !released(v, m.attempt),
-  );
+  const at = v.markers.findIndex((m) => m.attempt === attempt);
+  if (at < 0) return "missing";
+  const since = (v.markers[at] as Marker).createdAt - CLAIM_LAPSE_MS;
+  return v.markers
+    .slice(0, at)
+    .filter((m) => m.createdAt >= since && !released(v, m.attempt));
 }
 
 /**
  * With `attempt`'s own marker gone from the listing, the live markers that
- * still hold and sort before it, by the time its marker carried when it was
- * last seen and its attempt id to break a tie.
+ * still hold and may have been posted before it, by the time its marker
+ * carried when it was last seen; one of the same time may be earlier.
  */
 function postedBefore(v: View, attempt: string, ownAt: number): Marker[] {
   return v.markers.filter(
     (m) =>
       m.attempt !== attempt &&
+      m.createdAt <= ownAt &&
       m.createdAt >= ownAt - CLAIM_LAPSE_MS &&
-      precedes(m, ownAt, attempt) &&
       !released(v, m.attempt),
   );
 }
@@ -480,7 +469,9 @@ function remember(outcomes: Map<string, ClaimOutcome>, v: View): void {
  * One recovery read: add the earlier holding attempts `v` lists to `open`,
  * drop those that recorded a release, and say whether one recorded its
  * claim (`held`), none is left while this attempt's own marker lists
- * (`reclaimed`), or the question stays `open`.
+ * (`reclaimed`), or the question stays `open`. An attempt `v` lists after
+ * this one's own marker is no earlier claim to wait for, but stays in `open`
+ * so that a claim it records still counts.
  */
 function settle(
   v: View,
@@ -494,7 +485,10 @@ function settle(
     open.add(m.attempt);
   if ([...open].some((a) => v.outcomes.get(a) === "claimed")) return "held";
   for (const a of [...open]) if (released(v, a)) open.delete(a);
-  return open.size === 0 && !lostOwn ? "reclaimed" : "open";
+  if (lostOwn) return "open";
+  const own = v.markers.findIndex((m) => m.attempt === attempt);
+  const later = new Set(v.markers.slice(own + 1).map((m) => m.attempt));
+  return [...open].every((a) => later.has(a)) ? "reclaimed" : "open";
 }
 
 /** Run a tracker claim with the repository's marker and verify the resulting ownership. */
