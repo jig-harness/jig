@@ -1,25 +1,26 @@
 /**
- * Read this round's growth and the each-round size-budget recheck for
- * `drive-status.ts --json`. Every read here is BEST-EFFORT: a head that is
- * not a local commit, an unreadable timeline or state, a failed diff or an
- * invalid setting leaves the advisory fields unmeasured (`null`) and never
- * changes the gate's state or its exit code.
+ * Read this round's growth advisory and each-round size-budget recheck for
+ * `drive-status.ts`.
  *
- * The baseline head is derived once per round from the pull request's
- * timeline (`readyBaselineHead` in `growth.ts`): the earliest
- * `ready_for_review` event, or the opening head when there was none. The
- * trees compared are both the pull request's net diff against its base
- * (`git diff --numstat <base>...<head>`), which leaves a base merge's
- * imports out of the growth.
+ * Growth measurement (`growth`, `growthEscalationDue`) is advisory and
+ * best-effort: missing local objects, unreadable timelines, truncated commit
+ * history, or an expired gate budget leave the growth fields `null` without
+ * altering the exit code.
+ *
+ * Size-budget measurement (`sizeBudget`) is kept independent of the Ready
+ * baseline so a malformed or missing Ready event never suppresses the
+ * opening-to-current budget check. Every subprocess and forge call is bounded
+ * by `helperTimeoutSec` and the gate's remaining `budgetLeftSec`.
  */
 import {
   ghCall,
   git,
   gitCallTimeoutSeconds,
   gitIdentityEnv,
-  helperTimeoutSeconds,
 } from "../../../../../../../plugin/shared/drive/proc.ts";
+import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 import { readTimeline } from "../pr-timeline.ts";
+import { latestSizeBudgetAck } from "../state/budget-decision.ts";
 import { readDriveStateSnapshot } from "../state/client.ts";
 import {
   type GrowthCommit,
@@ -27,15 +28,19 @@ import {
   growthPayload,
   growthSignal,
   measureTree,
+  openingBaselineHead,
   readyBaselineHead,
+  type SizeBudgetAck,
+  sizeBudgetConvergenceBlock,
   sizeBudgetStatus,
   type SizeBudgetStatus,
   type TreeStats,
 } from "./growth.ts";
 import { growthSettings, sizeBudgetSetting } from "./growth-config.ts";
-import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 
-export interface GrowthAdvisory {
+const COMMIT_LOG_CAP = 200;
+
+interface GrowthAdvisory {
   growth: Record<string, unknown> | null;
   due: boolean | null;
   sizeBudget: SizeBudgetStatus | null;
@@ -49,6 +54,33 @@ const EMPTY: GrowthAdvisory = {
   sizeBudget: null,
   note: null,
 };
+
+export interface GrowthFields {
+  growth: Record<string, unknown> | null;
+  growthEscalationDue: boolean | null;
+  sizeBudget: SizeBudgetStatus | null;
+}
+
+export const NO_GROWTH_FIELDS: GrowthFields = {
+  growth: null,
+  growthEscalationDue: null,
+  sizeBudget: null,
+};
+
+interface GrowthStatusInput {
+  pr: string;
+  owner: string;
+  repo: string;
+  head: string;
+  baseHead: string;
+  baseRefName: string;
+  isDraft: boolean | null;
+  createdAt: string;
+  roundTask: string;
+  driveStateScript: string;
+  helperTimeoutSec: number;
+  budgetLeftSec?: (() => number | undefined) | undefined;
+}
 
 function parseCommitLog(stdout: string): GrowthCommit[] {
   return stdout.split("\n").flatMap((line) => {
@@ -66,6 +98,22 @@ function totalLines(tree: TreeStats): number {
   );
 }
 
+function callTimeoutSec(
+  configuredSec: number,
+  helperTimeoutSec: number,
+  budgetLeftSec?: () => number | undefined,
+): number {
+  let limit = Math.min(configuredSec, helperTimeoutSec);
+  if (budgetLeftSec !== undefined) {
+    const left = budgetLeftSec();
+    if (left !== undefined) {
+      if (left <= 0) return 0;
+      limit = Math.min(limit, Math.ceil(left));
+    }
+  }
+  return Math.max(1, limit);
+}
+
 async function numstat(
   root: string,
   base: string,
@@ -73,6 +121,7 @@ async function numstat(
   env: Record<string, string | undefined>,
   timeoutSec: number,
 ): Promise<TreeStats | null> {
+  if (timeoutSec <= 0) return null;
   const res = await git(["diff", "--numstat", `${base}...${head}`], {
     cwd: root,
     env,
@@ -81,180 +130,328 @@ async function numstat(
   return res.code === 0 ? measureTree(res.stdout) : null;
 }
 
-export interface GrowthStatusInput {
-  pr: string;
-  owner: string;
-  repo: string;
-  head: string;
-  baseHead: string;
-  baseRefName: string;
-  isDraft: boolean | null;
-  roundTask: string;
-  driveStateScript: string;
-  helperTimeoutSec: number;
-}
-
-export async function readGrowthStatus(
-  input: GrowthStatusInput,
-): Promise<GrowthAdvisory> {
-  if (input.head === "") return EMPTY;
-  const root = (process.env.DRIVE_PR_WORKTREE ?? "").trim() || process.cwd();
-  const env = gitIdentityEnv();
-  const timeoutSec = gitCallTimeoutSeconds();
-  const headCheck = await git(["cat-file", "-e", `${input.head}^{commit}`], {
-    cwd: root,
-    env,
-    timeoutSec,
-  });
-  if (headCheck.code !== 0) return EMPTY;
-  const base =
-    input.baseHead !== ""
-      ? input.baseHead
-      : input.baseRefName !== ""
-        ? `origin/${input.baseRefName}`
-        : "";
-  if (base === "") return EMPTY;
-
+async function readCommitHistory(
+  root: string,
+  base: string,
+  head: string,
+  env: Record<string, string | undefined>,
+  timeoutSec: number,
+): Promise<{ commits: GrowthCommit[]; truncated: boolean } | null> {
+  if (timeoutSec <= 0) return null;
   const log = await git(
     [
       "log",
       "--format=%H%x09%cI",
       "--first-parent",
+      "--reverse",
       "-n",
-      "200",
-      `${base}..${input.head}`,
+      String(COMMIT_LOG_CAP + 1),
+      `${base}..${head}`,
     ],
     { cwd: root, env, timeoutSec },
   );
-  if (log.code !== 0) return EMPTY;
-  const commits = parseCommitLog(log.stdout);
+  if (log.code !== 0) return null;
+  const all = parseCommitLog(log.stdout);
+  return {
+    commits: all.slice(0, COMMIT_LOG_CAP),
+    truncated: all.length > COMMIT_LOG_CAP,
+  };
+}
 
-  const timeline = await readTimeline(input.pr);
-  const events = timeline.ok ? timeline.value : [];
-  const hasReady =
-    timeline.ok &&
-    events.some(
+async function resolveCreatedAt(
+  input: GrowthStatusInput,
+  timeoutSec: number,
+): Promise<string | null> {
+  if (input.createdAt !== "" && Number.isFinite(parseMs(input.createdAt))) {
+    return input.createdAt;
+  }
+  if (timeoutSec <= 0 || input.owner === "" || input.repo === "") return null;
+  const created = await ghCall(
+    [
+      "api",
+      `repos/${input.owner}/${input.repo}/pulls/${input.pr}`,
+      "--jq",
+      ".created_at",
+    ],
+    { timeoutSec },
+  );
+  if (created.code !== 0) return null;
+  const text = created.stdout.trim();
+  return text !== "" && Number.isFinite(parseMs(text)) ? text : null;
+}
+
+function baseRefOf(input: Pick<GrowthStatusInput, "baseHead" | "baseRefName">) {
+  if (input.baseHead !== "") return input.baseHead;
+  return input.baseRefName !== "" ? `origin/${input.baseRefName}` : "";
+}
+
+async function hasLocalCommit(
+  root: string,
+  head: string,
+  env: Record<string, string | undefined>,
+  timeoutSec: number,
+): Promise<boolean> {
+  if (timeoutSec <= 0) return false;
+  const check = await git(["cat-file", "-e", `${head}^{commit}`], {
+    cwd: root,
+    env,
+    timeoutSec,
+  });
+  return check.code === 0;
+}
+
+async function measureBudgetStatus(params: {
+  budget: number;
+  root: string;
+  base: string;
+  head: string;
+  headTree: TreeStats;
+  createdAt: string | null;
+  events: readonly unknown[] | null;
+  commits: readonly GrowthCommit[];
+  commitsTruncated: boolean;
+  cachedBaseline?: { head: string; tree: TreeStats } | null;
+  ack: SizeBudgetAck | null;
+  env: Record<string, string | undefined>;
+  gitTimeout: () => number;
+}): Promise<SizeBudgetStatus> {
+  const openingHead = openingBaselineHead({
+    createdAt: params.createdAt,
+    events: params.events,
+    commits: params.commits,
+    commitsTruncated: params.commitsTruncated,
+  });
+  let openingLines: number | null = null;
+  if (openingHead !== null) {
+    if (params.cachedBaseline?.head === openingHead) {
+      openingLines = totalLines(params.cachedBaseline.tree);
+    } else {
+      const openingTree = await numstat(
+        params.root,
+        params.base,
+        openingHead,
+        params.env,
+        params.gitTimeout(),
+      );
+      openingLines = openingTree === null ? null : totalLines(openingTree);
+    }
+  }
+  return sizeBudgetStatus(
+    params.budget,
+    openingLines,
+    totalLines(params.headTree),
+    { head: params.head, ack: params.ack },
+  ) as SizeBudgetStatus;
+}
+
+function hasReadyEvent(events: readonly unknown[] | null): boolean {
+  return (
+    events?.some(
       (e) =>
         typeof e === "object" &&
         e !== null &&
         (e as { event?: unknown }).event === "ready_for_review",
-    );
-  let createdAt: string | null = null;
-  if (!hasReady && (timeline.ok || input.isDraft !== true)) {
-    const created = await ghCall(
-      [
-        "api",
-        `repos/${input.owner}/${input.repo}/pulls/${input.pr}`,
-        "--jq",
-        ".created_at",
-      ],
-      { timeoutSec: helperTimeoutSeconds() },
-    );
-    if (created.code === 0) {
-      const text = created.stdout.trim();
-      if (text !== "" && Number.isFinite(parseMs(text))) createdAt = text;
-    }
-  }
-  const baseline = readyBaselineHead({
-    createdAt,
-    events: timeline.ok ? events : [],
-    commits,
-  });
-  if (baseline.head === null) return EMPTY;
-
-  const baselineTree = await numstat(
-    root,
-    base,
-    baseline.head,
-    env,
-    timeoutSec,
+    ) ?? false
   );
-  const headTree = await numstat(root, base, input.head, env, timeoutSec);
-  if (baselineTree === null || headTree === null) return EMPTY;
+}
 
-  const figures = growthBetween(baselineTree, headTree, {
-    conflictRepair: input.roundTask === "conflict-resolve",
+async function computeReadyGrowth(params: {
+  input: GrowthStatusInput;
+  root: string;
+  base: string;
+  headTree: TreeStats;
+  createdAt: string | null;
+  events: readonly unknown[] | null;
+  commits: readonly GrowthCommit[];
+  commitsTruncated: boolean;
+  rounds: { rounds: number; readyMarkedRound: number } | null;
+  env: Record<string, string | undefined>;
+  gitTimeout: () => number;
+}): Promise<{
+  growth: Record<string, unknown> | null;
+  due: boolean | null;
+  cachedBaseline: { head: string; tree: TreeStats } | null;
+}> {
+  const baseline = readyBaselineHead({
+    createdAt: params.createdAt,
+    events: params.events,
+    commits: params.commits,
+    isDraft: params.input.isDraft,
+    commitsTruncated: params.commitsTruncated,
   });
-
-  const snap = await readDriveStateSnapshot(input.pr, {
-    scriptPath: input.driveStateScript,
-  });
-  let roundsSinceReady: number | null = null;
-  if (snap?.ok) {
-    const state = snap.state;
-    roundsSinceReady =
-      state.readyMarkedRound > 0
-        ? Math.max(0, state.rounds - state.readyMarkedRound)
-        : state.rounds;
+  if (baseline.head === null) {
+    return { growth: null, due: null, cachedBaseline: null };
   }
-
+  const baselineTree = await numstat(
+    params.root,
+    params.base,
+    baseline.head,
+    params.env,
+    params.gitTimeout(),
+  );
+  if (baselineTree === null) {
+    return { growth: null, due: null, cachedBaseline: null };
+  }
+  const figures = growthBetween(baselineTree, params.headTree, {
+    conflictRepair: params.input.roundTask === "conflict-resolve",
+  });
+  const r = params.rounds;
+  const roundsSinceReady =
+    r === null
+      ? null
+      : r.readyMarkedRound > 0
+        ? Math.max(0, r.rounds - r.readyMarkedRound)
+        : r.rounds;
   const settings = growthSettings();
   const signal =
     settings.ok && roundsSinceReady !== null
       ? growthSignal(figures, roundsSinceReady, settings.value)
       : null;
-  const growth = growthPayload(signal, figures, baseline, input.head);
-
-  const budgetRead = sizeBudgetSetting();
-  let sizeBudget: SizeBudgetStatus | null = null;
-  let budgetNote: string | null = null;
-  if (!budgetRead.ok) budgetNote = budgetRead.failure.reason;
-  else if (budgetRead.value !== null) {
-    let openingLines: number | null = totalLines(baselineTree);
-    const opening = readyBaselineHead({
-      createdAt,
-      events: [],
-      commits,
-    });
-    if (opening.head !== null && opening.head !== baseline.head) {
-      const openingTree = await numstat(
-        root,
-        base,
-        opening.head,
-        env,
-        timeoutSec,
-      );
-      openingLines = openingTree === null ? null : totalLines(openingTree);
-    }
-    sizeBudget = sizeBudgetStatus(
-      budgetRead.value,
-      openingLines,
-      totalLines(headTree),
-    );
-  }
-
   return {
-    growth,
+    growth: growthPayload(signal, figures, baseline, params.input.head),
     due: signal === null ? null : signal.due,
-    sizeBudget,
-    note: budgetNote,
+    cachedBaseline: { head: baseline.head, tree: baselineTree },
   };
 }
 
-export interface GrowthFields {
-  growth: Record<string, unknown> | null;
-  growthEscalationDue: boolean | null;
-  sizeBudget: SizeBudgetStatus | null;
+async function readTimelineEvents(
+  pr: string,
+  timeoutSec: number,
+): Promise<unknown[] | null> {
+  if (timeoutSec <= 0) return null;
+  const timeline = await readTimeline(pr, { timeoutSec });
+  return timeline.ok ? timeline.value : null;
 }
 
-const NO_FIELDS: GrowthFields = {
-  growth: null,
-  growthEscalationDue: null,
-  sizeBudget: null,
-};
+async function resolveGrowthInputs(
+  input: GrowthStatusInput,
+  root: string,
+  base: string,
+  env: Record<string, string | undefined>,
+  gitTimeout: () => number,
+  ghTimeout: () => number,
+) {
+  const history = await readCommitHistory(
+    root,
+    base,
+    input.head,
+    env,
+    gitTimeout(),
+  );
+  const commits = history?.commits ?? [];
+  const commitsTruncated = history === null ? true : history.truncated;
+  const events = await readTimelineEvents(input.pr, ghTimeout());
+  const budgetRead = sizeBudgetSetting();
+  const hasBudget = budgetRead.ok && budgetRead.value !== null;
+  const needsCreatedAt =
+    hasBudget ||
+    (events !== null && !hasReadyEvent(events) && input.isDraft !== true);
+  const createdAt = needsCreatedAt
+    ? await resolveCreatedAt(input, ghTimeout())
+    : null;
+  const snap = await readDriveStateSnapshot(input.pr, {
+    scriptPath: input.driveStateScript,
+  });
+  const state = snap?.ok ? snap.state : null;
+  return { commits, commitsTruncated, events, budgetRead, createdAt, state };
+}
+
+async function readGrowthStatus(
+  input: GrowthStatusInput,
+): Promise<GrowthAdvisory> {
+  const base = baseRefOf(input);
+  if (input.head === "" || base === "") return EMPTY;
+  const root = (process.env.DRIVE_PR_WORKTREE ?? "").trim() || process.cwd();
+  const env = gitIdentityEnv();
+  const gitBaseTimeout = gitCallTimeoutSeconds();
+  const gitTimeout = () =>
+    callTimeoutSec(gitBaseTimeout, input.helperTimeoutSec, input.budgetLeftSec);
+  const ghTimeout = () =>
+    callTimeoutSec(
+      input.helperTimeoutSec,
+      input.helperTimeoutSec,
+      input.budgetLeftSec,
+    );
+
+  if (!(await hasLocalCommit(root, input.head, env, gitTimeout())))
+    return EMPTY;
+  const headTree = await numstat(root, base, input.head, env, gitTimeout());
+  if (headTree === null) return EMPTY;
+
+  const gathered = await resolveGrowthInputs(
+    input,
+    root,
+    base,
+    env,
+    gitTimeout,
+    ghTimeout,
+  );
+  const ready = await computeReadyGrowth({
+    input,
+    root,
+    base,
+    headTree,
+    createdAt: gathered.createdAt,
+    events: gathered.events,
+    commits: gathered.commits,
+    commitsTruncated: gathered.commitsTruncated,
+    rounds: gathered.state,
+    env,
+    gitTimeout,
+  });
+  if (!gathered.budgetRead.ok) {
+    return {
+      growth: ready.growth,
+      due: ready.due,
+      sizeBudget: null,
+      note: gathered.budgetRead.failure.reason,
+    };
+  }
+  const budget = gathered.budgetRead.value;
+  const sizeBudget =
+    budget === null
+      ? null
+      : await measureBudgetStatus({
+          budget,
+          root,
+          base,
+          head: input.head,
+          headTree,
+          createdAt: gathered.createdAt,
+          events: gathered.events,
+          commits: gathered.commits,
+          commitsTruncated: gathered.commitsTruncated,
+          cachedBaseline: ready.cachedBaseline,
+          ack: gathered.state
+            ? latestSizeBudgetAck(gathered.state.resolvedParks)
+            : null,
+          env,
+          gitTimeout,
+        });
+  return { growth: ready.growth, due: ready.due, sizeBudget, note: null };
+}
+
+interface GrowthReportRef {
+  apiHead: string;
+  baseHead: string;
+  baseRefName: string;
+  isDraft: boolean | null;
+  createdAt: string;
+}
+
+interface GrowthCtxRef {
+  driveStateScript: string;
+  helperTimeoutSec: number;
+  budgetLeftSec?: (() => number | undefined) | undefined;
+}
 
 /** The growth advisory fields for `drive-status.ts`'s JSON report, never throwing. */
-export async function growthFieldsFor(
+async function growthFieldsFor(
   pr: string,
   owner: string,
   repo: string,
-  report: {
-    apiHead: string;
-    baseHead: string;
-    baseRefName: string;
-    isDraft: boolean | null;
-  },
-  ctx: { driveStateScript: string; helperTimeoutSec: number },
+  report: GrowthReportRef,
+  ctx: GrowthCtxRef,
 ): Promise<GrowthFields> {
   try {
     const g = await readGrowthStatus({
@@ -265,14 +462,17 @@ export async function growthFieldsFor(
       baseHead: report.baseHead,
       baseRefName: report.baseRefName,
       isDraft: report.isDraft,
+      createdAt: report.createdAt,
       roundTask: process.env.DRIVE_PR_ROUND_TASK ?? "",
       driveStateScript: ctx.driveStateScript,
       helperTimeoutSec: ctx.helperTimeoutSec,
+      budgetLeftSec: ctx.budgetLeftSec,
     });
-    if (g.note)
+    if (g.note) {
       process.stderr.write(
         `drive-status: growth advisory on #${pr} is unmeasured: ${g.note}\n`,
       );
+    }
     return {
       growth: g.growth,
       growthEscalationDue: g.due,
@@ -282,6 +482,75 @@ export async function growthFieldsFor(
     process.stderr.write(
       `drive-status: growth advisory on #${pr} is unmeasured: ${error instanceof Error ? error.message : String(error)}\n`,
     );
-    return NO_FIELDS;
+    return NO_GROWTH_FIELDS;
   }
+}
+
+/**
+ * Enforce `pull_requests.size_budget` at the convergence boundary: returns the
+ * updated exit code (`3` allowed, `0` routed to `ROUND_READY`, `1` withheld as
+ * `INDETERMINATE`) and the measured `sizeBudget` (when any), mutating `report`
+ * only when convergence is withheld.
+ */
+export async function enforceConvergenceBudget(
+  code: number,
+  pr: string,
+  owner: string,
+  repo: string,
+  report: GrowthReportRef & { state: string; reason: string },
+  ctx: GrowthCtxRef,
+  ensureBase: () => Promise<unknown>,
+): Promise<{ code: number; sizeBudget: SizeBudgetStatus | null }> {
+  if (code !== 3) return { code, sizeBudget: null };
+  const budgetRead = sizeBudgetSetting();
+  if (!budgetRead.ok) {
+    report.state = "INDETERMINATE";
+    report.reason = `cannot verify pull_requests.size_budget before converging #${pr}: ${budgetRead.failure.reason}`;
+    return { code: 1, sizeBudget: null };
+  }
+  if (budgetRead.value === null) return { code: 3, sizeBudget: null };
+  await ensureBase();
+  const fields = await growthFieldsFor(pr, owner, repo, report, ctx);
+  const sb = fields.sizeBudget;
+  if (sb === null) {
+    report.state = "INDETERMINATE";
+    report.reason = `pull_requests.size_budget (${budgetRead.value}) is configured on #${pr}, but the current head (${report.apiHead}) could not be measured against its base before converging`;
+    return { code: 1, sizeBudget: null };
+  }
+  const block = sizeBudgetConvergenceBlock(sb);
+  if (block === "indeterminate") {
+    report.state = "INDETERMINATE";
+    report.reason = `PR #${pr} is over pull_requests.size_budget (${sb.changedLines} > ${sb.budget}), and opening evidence could not be measured to rule out a crossing since opening — withholding convergence`;
+    return { code: 1, sizeBudget: sb };
+  }
+  if (block === "round-ready") {
+    const why =
+      sb.authorized?.option === "narrow"
+        ? `a person chose to constrain the scope under pull_requests.size_budget (${sb.budget}), but ${report.apiHead} is still at ${sb.changedLines} changed lines`
+        : `PR #${pr} crossed pull_requests.size_budget (${sb.changedLines} changed lines against ${sb.budget}, opened at ${sb.openingLines})`;
+    report.state = "ROUND_READY";
+    report.reason = `${why} — return the change under the budget or park the framed scope decision before converging`;
+    return { code: 0, sizeBudget: sb };
+  }
+  return { code: 3, sizeBudget: sb };
+}
+
+/** Resolve the growth fields to attach to a `drive-status.ts` JSON report. */
+export async function resolveAdvisoryGrowthFields(
+  code: number,
+  json: boolean,
+  noCount: boolean,
+  pr: string,
+  owner: string,
+  repo: string,
+  report: GrowthReportRef,
+  ctx: GrowthCtxRef,
+  prefetchedBudget: SizeBudgetStatus | null,
+): Promise<GrowthFields> {
+  if (code === 0 && json && !noCount) {
+    return growthFieldsFor(pr, owner, repo, report, ctx);
+  }
+  return prefetchedBudget === null
+    ? NO_GROWTH_FIELDS
+    : { ...NO_GROWTH_FIELDS, sizeBudget: prefetchedBudget };
 }

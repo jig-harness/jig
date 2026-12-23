@@ -16,13 +16,16 @@ release: minor
   [the growth advisory](../plugin/skills/drive-pr/references/round-triage.md#the-growth-advisory)
   describes. The settings are `drive.growth_rounds`, `drive.growth_ratio`
   and `drive.growth_floor_lines`. **Consumer action:** none.
-- `pull_requests.size_budget` is rechecked each counting round. Where a
-  budget is set and the head has crossed it since the pull request opened,
-  the report carries `sizeBudget` and the pass either brings the change back
-  under the budget or parks the framed `scope` decision with
-  `drive-state park-budget`. Without a budget nothing changes.
-  **Consumer action:** none.
+- `pull_requests.size_budget` is rechecked each counting round and at the
+  convergence boundary. Where a budget is set and the head has crossed it
+  since the pull request opened, the report carries `sizeBudget` and the pass
+  either brings the change back under the budget or parks the framed scope
+  decision with `drive-state park-budget` (under `scope`, falling back to
+  `human-decision` when custom `autonomy.park_classes` omits `scope`), which
+  blocks live work until answered and persists what the person authorized.
+  Without a budget nothing changes. **Consumer action:** none.
 - New `growth-replay` command prints the distribution of growth over a
-  window of past drives with denominators and coverage, and how growth
-  relates to rounds spent and to post-merge repair. A park on growth alone
-  stays future until its result is read. **Consumer action:** none.
+  window of merged pull requests with cohort window, cap metadata,
+  denominators and coverage, and how growth relates to rounds spent and to
+  post-merge repair. A park on growth alone stays future until its result is
+  read. **Consumer action:** none.

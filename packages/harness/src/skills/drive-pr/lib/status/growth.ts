@@ -6,13 +6,14 @@
  * Pure: it reads only the trees, events and commits it is given, so every
  * rule below is pinned in a test (`tools/drive-pr/__tests__/growth.test.ts`).
  *
- * Three rules are load-bearing here:
+ * Load-bearing rules here:
  *
  *   - The baseline is the head at which the pull request became READY for
  *     review. Where a reviewer also reviews drafts, its first reviewed head is
  *     early work in progress and is not that baseline (`readyBaselineHead`
  *     takes no first-reviewed head at all). A pull request opened Ready has no
- *     `ready_for_review` event, so its opening head is the baseline.
+ *     `ready_for_review` event, so its opening head is the baseline when
+ *     positive evidence confirms it opened Ready.
  *   - Test lines are reported apart from other lines, and the signal measures
  *     the other lines only: a repair that adds its test is the wanted
  *     behaviour, and a change that only adds tests is no growth to step back
@@ -23,11 +24,13 @@
  *     net difference unchanged; and a conflict-repair round never raises the
  *     signal.
  *
- * The thresholds are configuration (`drive.growth_ticks` in
- * `growth-config.ts`), never restated here as prose: the declared number of
- * rounds after review began, the ratio and the floor in lines.
+ * The thresholds are configuration (`drive.growth_rounds`,
+ * `drive.growth_ratio`, and `drive.growth_floor_lines` in `growth-config.ts`),
+ * never restated here as prose: the declared number of rounds after review
+ * began, the ratio and the floor in lines.
  */
 import { uncountedReason } from "../../../../../../../plugin/shared/drive/change-size.ts";
+import { isGitSha } from "../../../../../../../plugin/shared/drive/cli.ts";
 import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 
 /** `drive.growth_rounds` when nothing sets it. */
@@ -51,12 +54,6 @@ export interface GrowthSettings {
   floorLines: number;
 }
 
-export const DEFAULT_GROWTH_SETTINGS: GrowthSettings = {
-  rounds: DEFAULT_GROWTH_ROUNDS,
-  ratio: DEFAULT_GROWTH_RATIO,
-  floorLines: DEFAULT_GROWTH_FLOOR_LINES,
-};
-
 /** A repository path classified as test code, so its lines are reported apart. */
 const TEST_PATTERNS: readonly RegExp[] = [
   /(?:^|\/)(?:__tests__|__snapshots__|test|tests|spec|specs|e2e|fixtures)\//i,
@@ -68,7 +65,7 @@ const TEST_PATTERNS: readonly RegExp[] = [
 ];
 
 /** Whether `path` is test code, reported apart from other lines. */
-export function isTestPath(path: string): boolean {
+function isTestPath(path: string): boolean {
   return TEST_PATTERNS.some((pattern) => pattern.test(path));
 }
 
@@ -253,88 +250,228 @@ interface ReadyEvent {
   commit: string | null;
 }
 
-function readyEvents(events: readonly unknown[]): ReadyEvent[] | null {
-  const found: ReadyEvent[] = [];
-  for (const event of events) {
-    if (typeof event !== "object" || event === null || Array.isArray(event))
-      return null;
-    const record = event as Record<string, unknown>;
-    if (typeof record.event !== "string") return null;
-    if (record.event !== "ready_for_review") continue;
-    const at = record.created_at;
-    if (typeof at !== "string" || !Number.isFinite(parseMs(at))) return null;
-    const commit =
-      typeof record.commit_id === "string"
-        ? record.commit_id
-        : typeof record.commitId === "string"
-          ? record.commitId
-          : null;
-    found.push({ at, commit: commit === "" ? null : commit });
-  }
-  return found.sort((a, b) => parseMs(a.at) - parseMs(b.at));
+/** A server-side head witness recorded by the forge at `atMs`. */
+interface HeadWitness {
+  oid: string;
+  atMs: number;
 }
 
-function commitAt(
+interface ParsedTimeline {
+  ready: ReadyEvent[];
+  hasConvertToDraft: boolean;
+  forcePushMs: number[];
+  witnesses: HeadWitness[];
+}
+
+function shaFrom(record: Record<string, unknown>): string | null {
+  const raw = record.commit_id ?? record.commitId;
+  if (typeof raw === "string" && isGitSha(raw)) return raw;
+  const after = record.after_commit;
+  if (typeof after !== "object" || after === null || Array.isArray(after)) {
+    return null;
+  }
+  const sha = (after as Record<string, unknown>).sha;
+  return typeof sha === "string" && isGitSha(sha) ? sha : null;
+}
+
+function validTimeMs(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const ms = parseMs(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function recordForcePush(
+  record: Record<string, unknown>,
+  acc: ParsedTimeline,
+): boolean {
+  const ms = validTimeMs(record.created_at);
+  if (ms === null) return false;
+  acc.forcePushMs.push(ms);
+  const oid = shaFrom(record);
+  if (oid !== null) acc.witnesses.push({ oid, atMs: ms });
+  return true;
+}
+
+function recordReviewWitness(
+  record: Record<string, unknown>,
+  acc: ParsedTimeline,
+): void {
+  const ms = validTimeMs(record.submitted_at ?? record.created_at);
+  const oid = shaFrom(record);
+  if (oid !== null && ms !== null) acc.witnesses.push({ oid, atMs: ms });
+}
+
+function addTimelineRecord(
+  record: Record<string, unknown>,
+  acc: ParsedTimeline,
+): boolean {
+  const kind = record.event;
+  if (typeof kind !== "string") return false;
+  switch (kind) {
+    case "ready_for_review":
+      if (validTimeMs(record.created_at) === null) return false;
+      acc.ready.push({
+        at: record.created_at as string,
+        commit: shaFrom(record),
+      });
+      return true;
+    case "convert_to_draft":
+      acc.hasConvertToDraft = true;
+      return true;
+    case "head_ref_force_pushed":
+      return recordForcePush(record, acc);
+    case "reviewed":
+      recordReviewWitness(record, acc);
+      return true;
+    default:
+      return true;
+  }
+}
+
+function parseTimeline(
+  events: readonly unknown[] | null,
+): ParsedTimeline | null {
+  if (events === null) return null;
+  const acc: ParsedTimeline = {
+    ready: [],
+    hasConvertToDraft: false,
+    forcePushMs: [],
+    witnesses: [],
+  };
+  for (const event of events) {
+    if (typeof event !== "object" || event === null || Array.isArray(event)) {
+      return null;
+    }
+    if (!addTimelineRecord(event as Record<string, unknown>, acc)) return null;
+  }
+  acc.ready.sort((a, b) => parseMs(a.at) - parseMs(b.at));
+  return acc;
+}
+
+function commitPrefixAt(
   commits: readonly GrowthCommit[],
-  at: string | null,
-): string | null {
-  if (commits.length === 0) return null;
-  if (at === null || !Number.isFinite(parseMs(at))) return null;
-  const atMs = parseMs(at);
-  let picked: { oid: string; ms: number } | null = null;
+  atMs: number,
+): GrowthCommit[] | null {
+  const prefix: GrowthCommit[] = [];
   for (const commit of commits) {
     const ms = parseMs(commit.committedDate);
-    if (!Number.isFinite(ms) || ms > atMs) continue;
-    if (picked === null || ms > picked.ms) picked = { oid: commit.oid, ms };
+    if (!Number.isFinite(ms)) return null;
+    if (ms > atMs) break;
+    prefix.push(commit);
   }
-  if (picked !== null) return picked.oid;
-  // Every commit is later than the mark: the oldest commit is the only head
-  // that existed before it, if any did.
-  const dated = commits
-    .map((c) => ({ oid: c.oid, ms: parseMs(c.committedDate) }))
-    .filter((c) => Number.isFinite(c.ms))
-    .sort((a, b) => a.ms - b.ms);
-  return dated[0]?.oid ?? null;
+  return prefix;
+}
+
+/**
+ * Reconstruct the historical head at `at` from oldest-to-newest first-parent
+ * `commits` ONLY when corroborated and unrewritten:
+ *   - fails closed (`null`) when history is truncated or force-pushed after `at`;
+ *   - fails closed (`null`) when no commit is at or before `at` (never picks a
+ *     post-event survivor);
+ *   - walks oldest-to-newest and stops at the first commit after `at` so a
+ *     backdated descendant of a post-event commit is never selected;
+ *   - when more than one commit has `committedDate <= at`, requires a
+ *     server-side witness at or before `at` naming that commit, because a
+ *     locally prepared commit can be dated before the mark and pushed after it.
+ */
+function corroboratedCommitAt(
+  commits: readonly GrowthCommit[],
+  at: string | null,
+  opts: {
+    commitsTruncated?: boolean | undefined;
+    forcePushMs: readonly number[];
+    witnesses: readonly HeadWitness[];
+  },
+): string | null {
+  if (commits.length === 0 || opts.commitsTruncated === true) return null;
+  const atMs = validTimeMs(at);
+  if (atMs === null || opts.forcePushMs.some((ms) => ms > atMs)) return null;
+  const prefix = commitPrefixAt(commits, atMs);
+  if (prefix === null || prefix.length === 0) return null;
+  const latest = prefix[prefix.length - 1] as GrowthCommit;
+  if (prefix.length === 1) return latest.oid;
+  const corroborated = opts.witnesses.some(
+    (w) => w.oid === latest.oid && w.atMs <= atMs,
+  );
+  return corroborated ? latest.oid : null;
 }
 
 /**
  * The head at which the pull request became ready for review, from its
- * timeline, opening time and commits. The EARLIEST `ready_for_review` event
- * is the mark: review begins when the pull request first becomes ready, and
- * a later re-ready after a draft does not undo it. An event's own commit id
- * is used when it is one of the commits; otherwise the last commit at or
- * before the event's time.
+ * timeline, opening time, draft state, and oldest-to-newest first-parent
+ * commits. The EARLIEST `ready_for_review` event is the mark: review begins
+ * when the pull request first becomes ready, and a later re-ready after a
+ * draft does not undo it. An event's own commit id (or a drive-captured
+ * ready head) is used directly; otherwise a corroborated commit at or before
+ * the event's time, or `null` when uncorroborated or rewritten.
  *
- * With no `ready_for_review` event the pull request was opened Ready, so the
- * head at its creation time is the baseline. A pull request never marked
- * Ready and never given a readable creation time has no baseline, never a
- * guessed one. No first-reviewed head is an input to this rule at all: where
- * a reviewer also reviews drafts, its first reviewed head is early work in
- * progress, not this baseline.
+ * With no `ready_for_review` event, positive evidence that the pull request
+ * opened Ready is required (`isDraft === false`, or a `convert_to_draft`
+ * event in a readable timeline) before substituting the opening head. A
+ * failed or malformed timeline (`events === null` or unreadable) always
+ * returns no baseline, never a guessed one.
  */
 export function readyBaselineHead(input: {
   createdAt: string | null;
-  events: readonly unknown[];
+  events: readonly unknown[] | null;
   commits: readonly GrowthCommit[];
+  isDraft?: boolean | null;
+  commitsTruncated?: boolean;
+  capturedReadyHead?: string | null;
 }): ReadyBaseline {
-  const events = readyEvents(input.events);
-  if (events === null) {
-    // An unreadable timeline cannot say the pull request never became ready.
+  const parsed = parseTimeline(input.events);
+  if (parsed === null) {
     return { head: null, source: "none", at: null };
   }
-  const first = events[0];
+  const first = parsed.ready[0];
   if (first !== undefined) {
-    const byCommit =
-      first.commit !== null && input.commits.some((c) => c.oid === first.commit)
-        ? first.commit
-        : null;
-    const head = byCommit ?? commitAt(input.commits, first.at);
+    const direct =
+      first.commit ??
+      (input.capturedReadyHead && isGitSha(input.capturedReadyHead)
+        ? input.capturedReadyHead
+        : null);
+    const head =
+      direct ??
+      corroboratedCommitAt(input.commits, first.at, {
+        commitsTruncated: input.commitsTruncated,
+        forcePushMs: parsed.forcePushMs,
+        witnesses: parsed.witnesses,
+      });
     return { head, source: "ready-event", at: first.at };
   }
-  const head = commitAt(input.commits, input.createdAt);
+  const openedReady = input.isDraft === false || parsed.hasConvertToDraft;
+  if (!openedReady) {
+    return { head: null, source: "none", at: null };
+  }
+  const head = corroboratedCommitAt(input.commits, input.createdAt, {
+    commitsTruncated: input.commitsTruncated,
+    forcePushMs: parsed.forcePushMs,
+    witnesses: parsed.witnesses,
+  });
   return head === null
     ? { head: null, source: "none", at: null }
     : { head, source: "opened", at: input.createdAt };
+}
+
+/**
+ * The opening head of a pull request for the size-budget recheck, derived
+ * independently of whether the pull request is a draft or ever became Ready.
+ * Returns `null` when opening evidence is missing, truncated, force-pushed
+ * after opening, or uncorroborated.
+ */
+export function openingBaselineHead(input: {
+  createdAt: string | null;
+  events: readonly unknown[] | null;
+  commits: readonly GrowthCommit[];
+  commitsTruncated?: boolean;
+}): string | null {
+  const parsed = parseTimeline(input.events);
+  if (parsed === null) return null;
+  return corroboratedCommitAt(input.commits, input.createdAt, {
+    commitsTruncated: input.commitsTruncated,
+    forcePushMs: parsed.forcePushMs,
+    witnesses: parsed.witnesses,
+  });
 }
 
 /** The JSON payload `drive-status.ts --json` carries for a growth report. */
@@ -373,6 +510,19 @@ export function growthPayload(
   };
 }
 
+/** The option a person chose when answering a parked size-budget decision. */
+export type SizeBudgetOption = "defer" | "narrow" | "continue" | "other";
+
+/** What a person's answer to a parked size-budget decision authorizes. */
+export interface SizeBudgetAck {
+  option: SizeBudgetOption;
+  round: number;
+  head: string;
+  changedLines: number;
+  budget: number;
+  at: string;
+}
+
 /** The size-budget recheck's answer for one head. */
 export interface SizeBudgetStatus {
   budget: number;
@@ -381,33 +531,99 @@ export interface SizeBudgetStatus {
   over: boolean;
   /** Whether the head crossed the budget after the pull request opened. */
   crossedSinceOpen: boolean | null;
-  /** What the pass owes: bring the change back under, or park for a person. */
-  action: "none" | "return-under-or-park";
+  /** What the pass owes: bring the change back under, park, or inspect an unmeasured opening. */
+  action: "none" | "return-under-or-park" | "unresolved";
+  /** The human answer currently authorizing this over-budget head, if any. */
+  authorized: SizeBudgetAck | null;
+}
+
+/** Whether `ack` authorizes the current over-budget head without re-parking immediately. */
+function activeBudgetAck(
+  ack: SizeBudgetAck | null | undefined,
+  head: string,
+  changedLines: number,
+  budget: number,
+): SizeBudgetAck | null {
+  if (ack === null || ack === undefined) return null;
+  if (ack.option === "defer") {
+    return changedLines <= ack.changedLines && budget >= ack.budget
+      ? ack
+      : null;
+  }
+  return head !== "" && ack.head === head ? ack : null;
 }
 
 /**
- * Recheck `pull_requests.size_budget` at one head against the budget and the
- * size at which the pull request opened. A head that opens over the budget
- * was the opening agent's accepted oversize, not a crossing since opening;
- * a head under the budget has nothing to do. A head over a budget it opened
- * under is the crossing this recheck exists for, and the pass either returns
- * the change under the budget or parks the framed scope decision.
+ * Recheck `pull_requests.size_budget` at one head against the budget, the
+ * size at which the pull request opened, and any recorded human answer to a
+ * prior budget park.
+ *
+ *   - Under budget or opened over budget: `action: "none"`.
+ *   - Over budget with missing opening evidence: `action: "unresolved"` so an
+ *     unverified over-budget head never shares the under-budget action.
+ *   - Crossed since opening with an active human authorization (`defer` while
+ *     the change has not grown further, or `continue`/`narrow`/`other` on the
+ *     answered head): `action: "none"` with `authorized` set; fresh evidence
+ *     (a new head for `continue`/`narrow`/`other`, or further growth beyond
+ *     the answered size for `defer`) re-arms `return-under-or-park`.
  */
 export function sizeBudgetStatus(
   budget: number | null,
   openingLines: number | null,
   changedLines: number,
+  context?: { head?: string; ack?: SizeBudgetAck | null },
 ): SizeBudgetStatus | null {
   if (budget === null) return null;
   const over = changedLines > budget;
   const crossedSinceOpen =
     openingLines === null ? null : openingLines <= budget && over;
+  if (over && openingLines === null) {
+    return {
+      budget,
+      changedLines,
+      openingLines,
+      over,
+      crossedSinceOpen,
+      action: "unresolved",
+      authorized: null,
+    };
+  }
+  const authorized =
+    crossedSinceOpen === true
+      ? activeBudgetAck(context?.ack, context?.head ?? "", changedLines, budget)
+      : null;
+  const action =
+    crossedSinceOpen === true && authorized === null
+      ? "return-under-or-park"
+      : "none";
   return {
     budget,
     changedLines,
     openingLines,
     over,
     crossedSinceOpen,
-    action: crossedSinceOpen === true ? "return-under-or-park" : "none",
+    action,
+    authorized,
   };
+}
+
+/**
+ * Whether `status` must withhold `CONVERGED`: a crossing awaiting action, an
+ * unmeasured over-budget head, or a `narrow` directive whose head is still
+ * over budget. A `defer` authorization (within its authorized size) permits
+ * convergence.
+ */
+export function sizeBudgetConvergenceBlock(
+  status: SizeBudgetStatus,
+): "round-ready" | "indeterminate" | null {
+  if (status.action === "unresolved") return "indeterminate";
+  if (status.action === "return-under-or-park") return "round-ready";
+  if (
+    status.over &&
+    status.crossedSinceOpen === true &&
+    status.authorized?.option === "narrow"
+  ) {
+    return "round-ready";
+  }
+  return null;
 }

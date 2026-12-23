@@ -220,7 +220,7 @@ const COMMANDS = new Map<string, CommandHandler>([
   [
     "park-budget",
     async (store, pr, a, _lease, env) => {
-      const parked = await parkBudget(store, a);
+      const parked = await parkBudget(store, pr, a);
       await mirrorLedger(pr, store, env);
       return parked;
     },

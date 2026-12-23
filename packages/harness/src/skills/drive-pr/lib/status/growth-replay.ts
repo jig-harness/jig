@@ -1,7 +1,7 @@
 /**
- * The growth replay: the distribution of change growth over a window of past
- * drives, with denominators and coverage, and how growth relates to rounds
- * spent and to post-merge repair.
+ * The growth replay: the distribution of change growth over a window of merged
+ * pull requests, with denominators and coverage, and how growth relates to
+ * rounds spent and to post-merge repair.
  *
  * Pure over the records it is given, so the thresholds are declared first in
  * its output and every share carries its denominator. A park on growth alone
@@ -12,7 +12,7 @@
 import type { GrowthSettings } from "./growth.ts";
 
 /** Declared growth-line buckets, in order; the first is zero. */
-export const GROWTH_BUCKETS = [
+const GROWTH_BUCKETS = [
   { id: "0", from: 0, through: 0 },
   { id: "1-49", from: 1, through: 49 },
   { id: "50-199", from: 50, through: 199 },
@@ -43,8 +43,20 @@ export interface BucketCount {
   share: number | null;
 }
 
+export interface GrowthReplayCohort {
+  /** Inclusive start date (`YYYY-MM-DD`). */
+  since: string;
+  /** Exclusive end date (`YYYY-MM-DD`, matching `--until`). */
+  until: string;
+  days: number;
+  limit: number;
+  /** Whether the window held more than `limit` merged pull requests. */
+  capped: boolean;
+}
+
 export interface GrowthReplaySummary {
   thresholds: GrowthSettings;
+  cohort: GrowthReplayCohort | null;
   sampled: number;
   measured: number;
   unmeasured: number;
@@ -70,7 +82,7 @@ function share(n: number, d: number): number | null {
   return d === 0 ? null : n / d;
 }
 
-export function median(values: readonly number[]): number | null {
+function median(values: readonly number[]): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = sorted.length >> 1;
@@ -79,17 +91,14 @@ export function median(values: readonly number[]): number | null {
     : ((sorted[mid - 1] as number) + (sorted[mid] as number)) / 2;
 }
 
-export function percentile(
-  values: readonly number[],
-  p: number,
-): number | null {
+function percentile(values: readonly number[], p: number): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const rank = Math.max(1, Math.ceil(p * sorted.length));
   return sorted[Math.min(rank, sorted.length) - 1] as number;
 }
 
-export function growthBucketOf(lines: number): string {
+function growthBucketOf(lines: number): string {
   for (const bucket of GROWTH_BUCKETS) {
     if (lines < bucket.from) continue;
     if (bucket.through === null || lines <= bucket.through) return bucket.id;
@@ -127,6 +136,7 @@ export function aggregateGrowthReplay(
   };
   return {
     thresholds: { rounds: 0, ratio: 0, floorLines: 0 },
+    cohort: null,
     sampled: records.length,
     measured: measured.length,
     unmeasured: records.length - measured.length,
@@ -156,12 +166,13 @@ export function aggregateGrowthReplay(
   };
 }
 
-/** Fill in the thresholds the summary was measured against. */
+/** Fill in the thresholds and optional cohort metadata the summary was measured against. */
 export function withThresholds(
   summary: GrowthReplaySummary,
   thresholds: GrowthSettings,
+  cohort: GrowthReplayCohort | null = null,
 ): GrowthReplaySummary {
-  return { ...summary, thresholds };
+  return { ...summary, thresholds, cohort };
 }
 
 function pct(value: number | null): string {
@@ -178,9 +189,17 @@ function num(value: number | null): string {
 
 export function renderGrowthReplay(summary: GrowthReplaySummary): string {
   const t = summary.thresholds;
+  const c = summary.cohort;
+  const cohortLine =
+    c === null
+      ? []
+      : [
+          `window      ${c.since}..${c.until} (${c.days}d, limit ${c.limit}${c.capped ? ", CAPPED — oldest not sampled" : ""})`,
+        ];
   const lines = [
     "── change growth replay ──",
     `thresholds first: rounds >= ${t.rounds}, ratio >= ${t.ratio}, floor >= ${t.floorLines} grown other lines`,
+    ...cohortLine,
     `sample      ${summary.sampled} merged pull request(s); growth measured ${summary.measured}, unmeasured ${summary.unmeasured} (coverage ${pct(summary.growthCoverage)})`,
     `growth      median ${num(summary.medianGrownLines)} non-test lines, p90 ${num(summary.p90GrownLines)}`,
     `signal      raised on ${summary.signalRaised}/${summary.measured} measured (${pct(summary.signalShare)})`,

@@ -2031,8 +2031,8 @@ make, use the entry's term instead.
   declared rounds. The *size budget* is rechecked each round; a head that
   crossed it after opening is brought back under, or parked under the
   `scope` *decision class* with the structural-churn park's framed choice.
-  The **growth replay** measures the distribution of growth over past
-  drives, with denominators and coverage
+  The **growth replay** measures the distribution of growth over merged
+  pull requests, with cohort metadata, denominators and coverage
   ([drive-pr](plugin/skills/drive-pr/README.md#change-growth-and-the-size-budget-recheck)).
 - **Session-framed decision, dispatcher-framed decision** — the *framed
   decision* a need on the dispatcher's line carries when it is not a

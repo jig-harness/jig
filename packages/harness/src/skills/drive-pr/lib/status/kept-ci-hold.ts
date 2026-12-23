@@ -6,6 +6,7 @@ import { releaseHoldCommand } from "../state/stop-ci-hold-record.ts";
 import { readStateSnapshot } from "../state/snapshot.ts";
 import { peekResolvedStateDir } from "../state/store.ts";
 import type { StatusReport } from "./status-report.ts";
+import { NO_GROWTH_FIELDS } from "./growth-status.ts";
 
 /** Why a stopped drive kept its CI hold, and the guarded command that releases it. */
 export interface KeptCiHoldStatus {
@@ -34,7 +35,7 @@ export function unreadAdvisory<Drift>(drift: Drift | null) {
     escalationDue: null,
     escalationInvariant: null,
     fleetHealth: null,
-    growthFields: {},
+    growthFields: NO_GROWTH_FIELDS,
   };
 }
 

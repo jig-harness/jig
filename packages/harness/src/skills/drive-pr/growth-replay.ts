@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /**
- * growth-replay.ts — the distribution of change growth over a window of past
- * drives, with denominators and coverage, and how growth relates to rounds
- * spent and to post-merge repair.
+ * growth-replay.ts — the distribution of change growth over a window of merged
+ * pull requests, with denominators and coverage, and how growth relates to
+ * rounds spent and to post-merge repair.
  *
  * A replay over merged pull requests in a window: for each, the growth of the
  * head against the head at which the pull request became ready for review
@@ -96,6 +96,89 @@ function mentions(title: string, pr: number): boolean {
   return /^Revert\b/i.test(title) && new RegExp(`#${pr}\\b`).test(title);
 }
 
+interface ListedPr {
+  number: number;
+  title: string;
+  mergedAt: string;
+}
+
+function postMergeRepairFor(
+  pr: ListedPr,
+  prs: readonly ListedPr[],
+): boolean | null {
+  const mergedMs = parseMs(pr.mergedAt);
+  const later = prs.filter(
+    (other) => other.number !== pr.number && parseMs(other.mergedAt) > mergedMs,
+  );
+  if (later.length === 0) return null;
+  return later.some((other) => mentions(other.title, pr.number));
+}
+
+async function measureSampleGrowth(
+  sample: PrSample,
+  rounds: number,
+  settings: GrowthSettings,
+  deps: GrowthReplayDeps,
+) {
+  const events = await deps.timeline(String(sample.pr));
+  const commits: GrowthCommit[] = sample.commits.map((c) => ({
+    oid: c.oid,
+    committedDate: c.committedDate,
+  }));
+  const baseline = readyBaselineHead({
+    createdAt: sample.createdAt === "" ? null : sample.createdAt,
+    events,
+    commits,
+    isDraft: false,
+  });
+  if (
+    baseline.head === null ||
+    sample.baseRefName === "" ||
+    sample.headRefOid === ""
+  ) {
+    return null;
+  }
+  const baseNumstat = await deps.numstat(sample.baseRefName, baseline.head);
+  const headNumstat = await deps.numstat(sample.baseRefName, sample.headRefOid);
+  if (baseNumstat === null || headNumstat === null) return null;
+  const figures = growthBetween(
+    measureTree(baseNumstat),
+    measureTree(headNumstat),
+  );
+  return growthSignal(figures, rounds, settings);
+}
+
+async function replayOnePr(
+  pr: ListedPr,
+  prs: readonly ListedPr[],
+  asOf: string | undefined,
+  settings: GrowthSettings,
+  deps: GrowthReplayDeps,
+): Promise<GrowthReplayRecord> {
+  deps.note(`growth-replay: #${pr.number}`);
+  let rounds = 0;
+  let signal: ReturnType<typeof growthSignal> | null = null;
+  try {
+    const sample = await deps.samplePr(pr.number, asOf);
+    rounds = initiatingBotReviews(sample.reviews).length;
+    signal = await measureSampleGrowth(sample, rounds, settings, deps);
+  } catch (error) {
+    deps.note(
+      `growth-replay: #${pr.number} unreadable (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
+  return {
+    pr: pr.number,
+    measured: signal !== null,
+    grownLines: signal?.grownLines ?? 0,
+    testLines: signal?.testLines ?? 0,
+    grownFiles: signal?.grownFiles ?? 0,
+    rounds,
+    signalRaised: signal?.due ?? false,
+    postMergeRepair: postMergeRepairFor(pr, prs),
+  };
+}
+
 /**
  * Runs the replay over `opts` with injected reads, so a test pins the real
  * composition (window arithmetic, sampling, growth measurement, distribution)
@@ -117,7 +200,7 @@ export async function runGrowthReplay(
     return { ok: false, reason: "unreadable --until" };
   const sinceMs = untilMs - opts.days * DAY_MS;
   const asOf = untilMs <= nowMs ? isoFromMs(untilMs) : undefined;
-  let listed: Array<{ number: number; title: string; mergedAt: string }>;
+  let listed: ListedPr[];
   try {
     listed = await deps.listMergedPrs(
       isoDate(sinceMs),
@@ -134,78 +217,15 @@ export async function runGrowthReplay(
   const prs = listed.slice(0, opts.limit);
   const records: GrowthReplayRecord[] = [];
   for (const pr of prs) {
-    deps.note(`growth-replay: #${pr.number}`);
-    let measured = false;
-    let grownLines = 0;
-    let testLines = 0;
-    let grownFiles = 0;
-    let rounds = 0;
-    let signalRaised = false;
-    try {
-      const sample = await deps.samplePr(pr.number, asOf);
-      rounds = initiatingBotReviews(sample.reviews).length;
-      const events = (await deps.timeline(String(pr.number))) ?? [];
-      const commits: GrowthCommit[] = sample.commits.map((c) => ({
-        oid: c.oid,
-        committedDate: c.committedDate,
-      }));
-      const baseline = readyBaselineHead({
-        createdAt: sample.createdAt === "" ? null : sample.createdAt,
-        events,
-        commits,
-      });
-      if (
-        baseline.head !== null &&
-        sample.baseRefName !== "" &&
-        sample.headRefOid !== ""
-      ) {
-        const baseNumstat = await deps.numstat(
-          sample.baseRefName,
-          baseline.head,
-        );
-        const headNumstat = await deps.numstat(
-          sample.baseRefName,
-          sample.headRefOid,
-        );
-        if (baseNumstat !== null && headNumstat !== null) {
-          const figures = growthBetween(
-            measureTree(baseNumstat),
-            measureTree(headNumstat),
-          );
-          const signal = growthSignal(figures, rounds, settings);
-          measured = true;
-          grownLines = signal.grownLines;
-          testLines = signal.testLines;
-          grownFiles = signal.grownFiles;
-          signalRaised = signal.due;
-        }
-      }
-    } catch (error) {
-      deps.note(
-        `growth-replay: #${pr.number} unreadable (${error instanceof Error ? error.message : String(error)})`,
-      );
-    }
-    const later = prs.filter(
-      (other) =>
-        other.number !== pr.number &&
-        parseMs(other.mergedAt) > parseMs(pr.mergedAt),
-    );
-    const postMergeRepair =
-      later.length === 0
-        ? null
-        : later.some((other) => mentions(other.title, pr.number));
-    records.push({
-      pr: pr.number,
-      measured,
-      grownLines,
-      testLines,
-      grownFiles,
-      rounds,
-      signalRaised,
-      postMergeRepair,
-    });
+    records.push(await replayOnePr(pr, prs, asOf, settings, deps));
   }
-  const summary = withThresholds(aggregateGrowthReplay(records), settings);
+  const summary = withThresholds(aggregateGrowthReplay(records), settings, {
+    since: isoDate(sinceMs),
+    until: opts.until,
+    days: opts.days,
+    limit: opts.limit,
+    capped,
+  });
   if (capped)
     deps.note(
       `growth-replay: window holds more than --limit ${opts.limit}; oldest not sampled`,
@@ -247,8 +267,7 @@ function realDeps(): GrowthReplayDeps {
   };
 }
 
-export async function main(): Promise<number> {
-  const argv = process.argv.slice(2);
+function parseReplayArgs(argv: readonly string[]): GrowthReplayOptions {
   let days = DEFAULT_DAYS;
   let until = "";
   let limit = DEFAULT_LIMIT;
@@ -273,19 +292,21 @@ export async function main(): Promise<number> {
   if (until === "") {
     until = isoFromMs(currentMs() + DAY_MS).slice(0, 10);
   }
-  const result = await runGrowthReplay(
-    { days, until, limit, json },
-    realDeps(),
-  );
+  return { days, until, limit, json };
+}
+
+export async function executeGrowthReplay(): Promise<number> {
+  const opts = parseReplayArgs(process.argv.slice(2));
+  const result = await runGrowthReplay(opts, realDeps());
   if (!result.ok) {
     fail(1, `growth-replay: ${result.reason}`);
   }
-  if (json) {
-    writeCliStdout(`${formatJson(result.summary)}\n`);
-  } else {
-    writeCliStdout(renderGrowthReplay(result.summary));
-  }
+  writeCliStdout(
+    opts.json
+      ? `${formatJson(result.summary)}\n`
+      : renderGrowthReplay(result.summary),
+  );
   return 0;
 }
 
-if (import.meta.main) runMain("growth-replay", main);
+if (import.meta.main) runMain("growth-replay", executeGrowthReplay);

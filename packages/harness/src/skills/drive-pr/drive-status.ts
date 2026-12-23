@@ -300,10 +300,8 @@ import {
   type StatusReport,
 } from "./lib/status/evaluate.ts";
 import { takeInheritedHead } from "./lib/status/inherited-head.ts";
-import { churnRoundsSetting, runChurnBrake } from "./lib/status/churn-brake.ts";
-import { readRoundBlobs } from "./lib/status/round-blobs.ts";
-import { roundObservation } from "./lib/status/round-observation.ts";
-import { normalizeRoundPaths } from "./lib/state/round-paths.ts";
+import { runChurnBrake } from "./lib/status/churn-brake.ts";
+import { recordRoundPathsFor } from "./lib/status/round-blobs.ts";
 import { readDriveStateSnapshot, runDriveState } from "./lib/state/client.ts";
 import { setProbeFailure } from "./lib/status/probe-stop.ts";
 import { inheritedBotsOnly } from "./lib/thread-scope.ts";
@@ -328,7 +326,6 @@ import {
   ciPayload,
   optionalListingFields,
   reviewerPayload,
-  roundObservationOf,
 } from "./lib/status/status-report.ts";
 import {
   optionalVerdictFields,
@@ -344,7 +341,11 @@ import {
   StatusPollPacing,
 } from "./lib/status/poll-pacing.ts";
 import { boundedRealpath, limitedAtStart } from "./lib/status/pre-report.ts";
-import { growthFieldsFor } from "./lib/status/growth-status.ts";
+import {
+  enforceConvergenceBudget,
+  resolveAdvisoryGrowthFields,
+} from "./lib/status/growth-status.ts";
+import type { SizeBudgetStatus } from "./lib/status/growth.ts";
 
 /**
  * The `--interval` floor. Takes a test pacing seam (`testPacing`): a probe
@@ -807,61 +808,15 @@ async function main(
    *   repeated file sorted outside the retained 200 paths silently vanish
    *   from the recurrence signal with nothing anywhere saying so.
    */
-  async function recordRoundPaths(): Promise<boolean> {
-    if (noCount) return true;
-    const paths = report.openThreadPaths;
-    if (paths === null) return true;
-    // On stdin rather than one `--path` argument per path: a round with
-    // enough long paths can push the child's argv past the ~32KB Windows
-    // command-line limit, silently failing to record this round's anchors.
-    // The JSON form carries the structural-churn brake's facts too.
-    // The brake's setting first: with the brake off no file content is read,
-    // and only the paths the writer retains are measured.
-    const setting = churnRoundsSetting();
-    const brakeOn = !setting.ok || setting.value > 0;
-    // A round the replied-thread sweep did not reconcile carries no facts, so
-    // the brake never counts it toward a streak or a return.
-    // Nor does a head the reviewer has not reviewed: its findings predate the
-    // head (a conflicting PR keeps them workable), so file contents read at
-    // this head would pass an unrelated rewrite off as a round of review.
-    const withFacts =
-      brakeOn && sweepReconciled && report.reviewedSha === report.apiHead;
-    const read = withFacts
-      ? await readRoundBlobs(
-          report.apiHead,
-          normalizeRoundPaths(paths),
-          ctx.helperTimeoutSec,
-        )
-      : { blobs: {}, failed: false };
-    const r = await runDriveState(["record-paths", pr, "--stdin-json"], {
-      stderr: "inherit",
-      timeoutSec: ctx.helperTimeoutSec,
-      scriptPath: ctx.driveStateScript,
-      stdin: JSON.stringify({
-        paths,
-        blobs: read.blobs,
-        evidence: roundObservation(report),
-        roundEvidence: roundObservationOf(report),
-        ...(!withFacts || read.failed || report.roundSevere === null
-          ? {}
-          : { severe: report.roundSevere }),
-      }),
+  const recordRoundPaths = (): Promise<boolean> =>
+    recordRoundPathsFor({
+      pr,
+      noCount,
+      sweepReconciled,
+      report,
+      driveStateScript: ctx.driveStateScript,
+      helperTimeoutSec: ctx.helperTimeoutSec,
     });
-    if (r.code !== 0) {
-      writeCliStderr(
-        `drive-status: could not record this round's finding anchors for #${pr} (record-paths exited ${r.code}) — structuralEscalationDue is reporting the previous round's durable state, not this one, and the structural-churn brake cannot judge this round\n`,
-      );
-    }
-    // A failed blob batch leaves the round without facts and, with the brake
-    // on, ends the gate: the round could be the one that completes a streak.
-    if (r.code === 0 && read.failed) {
-      writeCliStderr(
-        `drive-status: the structural-churn brake has no file contents for #${pr}'s round, so it cannot judge it\n`,
-      );
-      return false;
-    }
-    return r.code === 0;
-  }
 
   /**
    * Base drift, measured ONCE per invocation at the moment the round is
@@ -969,15 +924,27 @@ async function main(
   }
 
   /** The base drift and advisory fields `emit` reports; `enabled` false reads none. */
-  async function readAdvisory(enabled: boolean) {
+  async function readAdvisory(
+    enabled: boolean,
+    code: number,
+    prefetchedBudget: SizeBudgetStatus | null = null,
+  ) {
     if (!enabled) return unreadAdvisory(driftMemo ?? null);
+    const drift = await baseDrift();
     const escalation = json ? await structuralEscalationStatus() : null;
-    const growthFields =
-      json && !noCount
-        ? await growthFieldsFor(pr, owner ?? "", repo ?? "", report, ctx)
-        : {};
+    const growthFields = await resolveAdvisoryGrowthFields(
+      code,
+      json,
+      noCount,
+      pr,
+      ctx.owner,
+      ctx.repo,
+      report,
+      ctx,
+      prefetchedBudget,
+    );
     return {
-      ...unreadAdvisory(await baseDrift()),
+      ...unreadAdvisory(drift),
       reflectionDue: await reflectDue(),
       escalationDue: escalation?.due ?? null,
       escalationInvariant: escalation?.invariant ?? null,
@@ -989,8 +956,12 @@ async function main(
     };
   }
 
-  async function emit(code: number, full = true): Promise<void> {
-    const advisory = await readAdvisory(full);
+  async function emit(
+    code: number,
+    full = true,
+    prefetchedBudget: SizeBudgetStatus | null = null,
+  ): Promise<void> {
+    const advisory = await readAdvisory(full, code, prefetchedBudget);
     const ciHoldKept = await readKeptCiHoldStatus(pr, report.state);
     const { drift } = advisory;
     const backlogVerification =
@@ -1688,7 +1659,22 @@ async function main(
       continue;
     }
 
-    switch (code) {
+    const converged = await enforceConvergenceBudget(
+      code,
+      pr,
+      owner ?? "",
+      repo ?? "",
+      report,
+      ctx,
+      () => (noCount ? Promise.resolve() : baseDrift()),
+    );
+    const { code: verdict, sizeBudget: prefetchedBudget } = converged;
+    if (code === 3 && verdict === 1) {
+      await emit(1, true, prefetchedBudget);
+      return 1;
+    }
+
+    switch (verdict) {
       case 1:
       case 25: {
         const limited = await stopOnForgeLimit(report.reason);
@@ -1876,12 +1862,12 @@ async function main(
             return 1;
           }
         }
-        await emit(0);
+        await emit(0, true, prefetchedBudget);
         return 0;
       }
       default: {
-        await emit(code);
-        return code;
+        await emit(verdict, true, prefetchedBudget);
+        return verdict;
       }
     }
   }

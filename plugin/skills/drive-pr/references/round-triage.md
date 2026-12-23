@@ -628,22 +628,46 @@ from.
 **If step 1's report carries `sizeBudget.action: "return-under-or-park"`,
 bring the change back under the budget or park it.** Remove or defer the
 excess, so the change returns under `pull_requests.size_budget`, or park
-for a person under the `scope` class with the framed choice the
+for a person under the `scope` class (falling back to `human-decision` when
+a custom `autonomy.park_classes` omits `scope`) with the framed choice the
 structural-churn park offers — **Ship as is and defer the rest**, **Constrain
 the scope** (recommended), or **Continue driving**:
 
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/park-decision.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state park-budget [PR] --round N
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state park-budget [PR] --round N --head <apiHead> --changed-lines <changedLines> --budget <budget>
 ```
 
-The decision record on stdin is `sizeBudgetDecision`'s framed `parked-decision/v1`
-record for the crossing (`harness:skills/drive-pr/lib/state/budget-decision.ts`),
-which names the round's changed lines and the budget and offers the same
-three options. Carry out the chosen option in the next pass as the
-structural-churn park's options describe. With no budget configured,
-nothing changes.
+`park-budget` builds the canonical `sizeBudgetDecision` `parked-decision/v1`
+record (`harness:skills/drive-pr/lib/state/budget-decision.ts`) itself from
+those arguments after confirming on the forge that the pull request is still
+`OPEN` on `<apiHead>`, checking `--budget` against `pull_requests.size_budget`
+and validating `--changed-lines` against the local diff when the commits are
+present. No separate decision file is needed. While the resulting
+`size-budget-r<N>` park stands, every gate exits `8` (`HITL_PARKED`, or `9`
+`PR_CONFLICTING` when conflicting) even with live findings, until a person
+answers and re-arms the drive.
+
+Once answered and unparked, the resolution receipt in `resolvedParks`
+persists what the answer authorizes:
+
+- **Ship as is and defer the rest** (`defer`): clears the obligation and
+  allows convergence over budget while the change stays at or below the
+  answered changed-line count (and the configured budget does not tighten);
+  further growth on a later head re-arms `return-under-or-park`.
+- **Continue driving** (`continue`): clears the obligation for the answered
+  head so that round runs without immediately re-parking; any later head that
+  is still over budget re-arms `return-under-or-park`.
+- **Constrain the scope** (`narrow`): clears the obligation on the answered
+  head so the pass can narrow the change, continues to withhold `CONVERGED`
+  while over budget, and re-arms `return-under-or-park` on any later head
+  that remains over budget.
+
+When the current head is over budget and opening evidence could not be
+measured (`sizeBudget.action: "unresolved"`), the gate withholds `CONVERGED`
+(`INDETERMINATE`) instead of treating the head as under budget. With no
+budget configured, nothing changes.
 
 #### The structural-churn park
 

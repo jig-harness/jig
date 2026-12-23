@@ -1266,19 +1266,25 @@ back before patching, as
 describes. A growth park on its own is not a third structural-churn brake
 kind in this release: the **growth replay**
 (`harness:skills/drive-pr/growth-replay.ts`) prints the distribution of
-growth over a window of past drives with its denominators and coverage,
-how it relates to rounds spent and to post-merge repair, with the
-thresholds declared first; whether growth becomes a brake kind is decided
-on that result and marked future until then.
+growth over a window of merged pull requests with its cohort window, cap
+status, denominators and coverage, how it relates to rounds spent and to
+post-merge repair, with the thresholds declared first; whether growth becomes
+a brake kind is decided on that result and marked future until then.
 
-`pull_requests.size_budget` is rechecked each round, not only when the
-pull request is planned. Where a budget is set and the head has crossed it
-since the pull request opened, the report carries `sizeBudget` and the pass
-must bring the change back under the budget by removing or deferring, or
-park for a person under the `scope` class with the framed choice the
-structural-churn park already offers (ship and defer the rest, constrain
-the scope, or continue). Without a budget a drive behaves as before.
-The settings are `drive.growth_rounds`, `drive.growth_ratio` and
+`pull_requests.size_budget` is rechecked each counting round and at the
+convergence boundary, not only when the pull request is planned. Where a
+budget is set and the head has crossed it since the pull request opened,
+the report carries `sizeBudget` and the pass must bring the change back
+under the budget by removing or deferring, or park for a person with
+`drive-state park-budget` under the `scope` class (falling back to
+`human-decision` when a custom `autonomy.park_classes` omits `scope`) with
+the framed choice the structural-churn park already offers (ship and defer
+the rest, constrain the scope, or continue). The resulting park blocks even
+live findings until answered, and the answer's receipt persists what was
+authorized so `defer` can converge up to the answered size, `continue` runs
+that head and re-arms on a later head, and `narrow` keeps withholding
+convergence while still over budget. Without a budget a drive behaves as
+before. The settings are `drive.growth_rounds`, `drive.growth_ratio` and
 `drive.growth_floor_lines` ([configuration reference](../../CONFIGURATION.md)).
 
 ### Recovering a stranded CI hold

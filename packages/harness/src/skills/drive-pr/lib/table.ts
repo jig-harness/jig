@@ -41,7 +41,8 @@ export const DRIVE_PR: Scripts = {
   "fleet-health": async () => (await import("../fleet-health.ts")).main,
   "foreground-wait": async () => (await import("../foreground-wait.ts")).main,
   "fractal-metrics": async () => (await import("../fractal-metrics.ts")).main,
-  "growth-replay": async () => (await import("../growth-replay.ts")).main,
+  "growth-replay": async () =>
+    (await import("../growth-replay.ts")).executeGrowthReplay,
   "guarded-push": async () => (await import("../guarded-push.ts")).main,
   "loop-metrics": async () =>
     (await import("../loop-metrics.ts")).executeLoopMetrics,
