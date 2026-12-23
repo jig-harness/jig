@@ -583,6 +583,18 @@ test("linked work leaves pre-pull groups even when the pull is outside the chose
     repository: SECRETS,
     closes: [crossRepositoryIssue],
   });
+  const pulls = await listed(hub, {
+    filter: { group: "pulls", workScope: "mine" },
+  });
+  expect(pulls.ids).toEqual(
+    expect.arrayContaining([`pull:${FORGE}:1001:8`, `pull:${FORGE}:1002:9`]),
+  );
+  const sourceResults = await listed(hub, {
+    filter: { repoIds: ["sample/widgets"] },
+  });
+  expect(sourceResults.ids).toEqual(
+    expect.arrayContaining([teammateIssue, crossRepositoryIssue]),
+  );
   const headers = { ...asAlice, "x-jig-work-outside": "1" };
   for (const group of ["active", "queue", "outside"]) {
     const answer = await list(

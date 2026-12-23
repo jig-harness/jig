@@ -1,5 +1,6 @@
 import type { WorkListFilter, WorkListReply } from "@jig/protocol/contract";
 import { h } from "./dom.ts";
+import { relayHref } from "./routes.ts";
 
 export type WorkGroup = NonNullable<WorkListFilter["group"]>;
 type Counts = NonNullable<WorkListReply["payload"]["groupCounts"]>;
@@ -56,6 +57,10 @@ export function workGroupAtAddress(): WorkGroup {
   return value === "outside" || valid(value) ? value : fromDevice();
 }
 
+export function outsideWorkHref(workId?: string): string {
+  return `${relayHref("work", workId)}?work=outside`;
+}
+
 export function rememberWorkGroup(group: WorkGroup, push: boolean): void {
   const url = new URL(location.href);
   const { path, params } = addressParts(url.hash);
@@ -96,7 +101,7 @@ export function makeWorkGroups(
   const note = h(
     "p",
     "work-scope-note",
-    "No accounts are linked. Showing everyone’s work.",
+    "No accounts are linked. Showing hub work and pull requests.",
   );
 
   const root = h(

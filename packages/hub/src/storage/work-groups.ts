@@ -263,20 +263,22 @@ function* pullIssues(
     const id = peer.kind === "issue" && workIdOf(peer);
     if (id) issues.add(id);
   };
+  let relatedToViewer = false;
   for (const { relation, peer } of peers?.links ?? []) {
     yield;
-    if (relation !== "blocked-by") addIssue(peer);
+    if (relation === "blocked-by" || peer.kind !== "issue") continue;
+    addIssue(peer);
+    relatedToViewer ||= openedForViewer(peer, false, ownership);
   }
-  let raisedForMe = false;
   for (const { peer, hostId, repoId } of peers?.published ?? []) {
     yield;
     if (hostId !== undefined && name !== repoId) continue;
     addIssue(peer);
     if (hostId !== undefined && peer.kind === "issue") {
-      raisedForMe ||= openedForViewer(peer, unassigned, ownership);
+      relatedToViewer ||= openedForViewer(peer, unassigned, ownership);
     }
   }
-  return { issues, raisedForMe };
+  return { issues, relatedToViewer };
 }
 
 function* putPulls(
@@ -288,6 +290,7 @@ function* putPulls(
   ownership: ReturnType<typeof workOwnership>,
   pulls: Map<string, Ref>,
   representedByPull: Set<string>,
+  linkedToPull: Set<string>,
 ) {
   for (const pull of pullRefs) {
     yield;
@@ -295,7 +298,7 @@ function* putPulls(
     const [, source = ""] = workId.split(":");
     const peers = linked.get(workId);
     const assignees = readPeople(pull.people);
-    const { issues, raisedForMe } = yield* pullIssues(
+    const { issues, relatedToViewer } = yield* pullIssues(
       peers,
       names.get(repo),
       assignees.length === 0,
@@ -304,11 +307,13 @@ function* putPulls(
     const selected =
       repositories.includes(repo) &&
       (!mine ||
-        raisedForMe ||
+        relatedToViewer ||
         ownership.isMine(repo, source, author, true) ||
         assignees.some((login) => ownership.isMine(repo, source, login, true)));
+    for (const id of issues) linkedToPull.add(id);
+    if (!selected) continue;
+    pulls.set(workId, pull);
     for (const id of issues) representedByPull.add(id);
-    if (selected) pulls.set(workId, pull);
   }
 }
 
@@ -316,13 +321,13 @@ function putIssue(
   ref: Ref,
   ownership: ReturnType<typeof workOwnership>,
   byId: ReadonlyMap<string, Recorded>,
-  representedByPull: ReadonlySet<string>,
+  linkedToPull: ReadonlySet<string>,
   active: Map<string, Ref>,
   queue: Map<string, Ref>,
   outside: Map<string, Ref> | undefined,
 ): void {
   const { workId, assignee, assignee_id } = ref;
-  if (representedByPull.has(workId)) return;
+  if (linkedToPull.has(workId)) return;
   const source = ref.partition.slice("tracker:".length);
   const people = readPeople(ref.people);
   const assigned =
@@ -412,6 +417,7 @@ export function* readWorkGroups(
   const queue = new Map<string, Ref>();
   const outside = new Map<string, Ref>();
   const representedByPull = new Set<string>();
+  const linkedToPull = new Set<string>();
   const groupOf = (workId: string): WorkGroup | undefined =>
     pulls.has(workId)
       ? "pulls"
@@ -490,6 +496,7 @@ export function* readWorkGroups(
     ownership,
     pulls,
     representedByPull,
+    linkedToPull,
   );
 
   yield;
@@ -512,7 +519,7 @@ export function* readWorkGroups(
       ref,
       ownership,
       byId,
-      representedByPull,
+      linkedToPull,
       active,
       queue,
       scope.outsideProgress ? outside : undefined,

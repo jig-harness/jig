@@ -687,6 +687,7 @@ export class WorkList {
         hosts,
         selected: this.#selected,
         repoIcons: this.#state.view?.repoIcons,
+        outside: this.#group === "outside",
       };
       const table = h(
         "ul",

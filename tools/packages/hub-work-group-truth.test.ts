@@ -167,4 +167,10 @@ test("hub records, not tracker claims, put work into Active in Mine and Everyone
   expect(
     (await read("active", "mine")).items.map(({ workId }) => workId),
   ).toContain(id(68));
+  await hub.admin.allowViewer(terms);
+  const unidentified = await read("queue", "everyone");
+  expect(unidentified.items.map(({ workId }) => workId).sort()).toEqual(
+    [65, 66].map(id),
+  );
+  expect(unidentified.groupCounts?.outsideProgress).toBe(0);
 });

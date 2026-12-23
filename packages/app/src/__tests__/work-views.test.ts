@@ -792,6 +792,11 @@ test("the device accepts kept groups only from a hub that reports outside progre
     page: snapshot.page,
     groupCounts: { active: 1, pulls: 0, queue: 0 },
   };
+  const grant = {
+    ...scope,
+    instanceId: hello.instanceId,
+    principalId: hello.principalId,
+  };
   const entry = {
     group: "active",
     scope: "mine",
@@ -799,14 +804,14 @@ test("the device accepts kept groups only from a hub that reports outside progre
     page,
   } as const;
   expect(
-    readKeptWork({ identified: true, pages: [entry] }, scope, NOW),
+    readKeptWork({ identified: true, pages: [entry] }, grant, NOW),
   ).toBeUndefined();
   const updated = {
     ...entry,
     page: { ...page, groupCounts: { ...page.groupCounts, outsideProgress: 0 } },
   };
   expect(
-    readKeptWork({ identified: true, pages: [updated] }, scope, NOW)?.pages,
+    readKeptWork({ identified: true, pages: [updated] }, grant, NOW)?.pages,
   ).toEqual([updated]);
 });
 

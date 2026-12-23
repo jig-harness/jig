@@ -187,7 +187,16 @@ test("Work choices fit on a phone, use keyboard navigation, and follow browser h
           .getByText("In Review", { exact: true })
           .first()
           .waitFor({ timeout });
-        await page.goBack();
+        await page
+          .getByRole("link", { name: "Add a keyboard shortcut" })
+          .first()
+          .click();
+        await page.waitForURL(/#work\/.+\?work=outside$/, { timeout: 3_000 });
+        await page
+          .getByRole("link", { name: "← In progress outside Jig" })
+          .click();
+        await page.waitForURL(/#work\?work=outside$/, { timeout });
+        await page.getByRole("button", { name: "Back to Queue" }).click();
         await page.waitForURL(/work=queue/, { timeout });
         await choose(page, "Being worked on 3");
         const search = page.getByRole("searchbox", { name: "Find work" });
@@ -235,7 +244,7 @@ test("Work choices fit on a phone, use keyboard navigation, and follow browser h
           .first()
           .waitFor({ timeout });
         await keepPull(hub, scratch.clock.now(), undefined, {
-          facts: { prNumber: 10, author: "alice" },
+          facts: { prNumber: 10, author: "teammate", mergeableState: "dirty" },
           closes: [`issue:${FORGE}:1001:90`],
         });
         await page
