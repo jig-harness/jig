@@ -41,6 +41,18 @@ predecessor keeps its baseline. The current schema inputs
 [trimmed lineage](trimmed-lineage.sql) and
 [Push seed boundary](push-seed.sql)) match the freshly migrated schema.
 
+### The PostgreSQL side of a step
+
+The [PostgreSQL schema](../../packages/hub/src/storage/postgres/schema.ts) runs
+the same steps. For each step it lists the texts that PostgreSQL needs in other
+words, or an empty list. A new SQLite step therefore needs a decision about
+PostgreSQL in the same change: without its list the Hub package does not pass
+its type check. On a real server the
+[schema tests](../../tools/packages/hub-postgres-schema.test.ts) then compare
+columns and their order, types, keys, foreign keys, indexes and the number of
+checks at every version, and refuse the same bad rows on both engines. Nothing
+in the Hub opens a PostgreSQL store yet.
+
 The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
 version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),
 inject an exception before commit and reopen a serialized image. They also

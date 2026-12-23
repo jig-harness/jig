@@ -183,8 +183,18 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
         files: [
           "tools/packages/recovery-log/postgres-checkpoint.test.ts",
           "tools/packages/recovery-log/hub-start.test.ts",
+          "tools/packages/hub-postgres-schema.test.ts",
         ],
         requiredCases: {
+          "tools/packages/hub-postgres-schema.test.ts": [
+            "every SQLite schema step has a PostgreSQL side",
+            "a PostgreSQL database holds the same tables, keys and indexes as SQLite at every version",
+            "a PostgreSQL database accepts and refuses the same rows as SQLite",
+            "a PostgreSQL database sorts identifiers and folds case by bytes, as SQLite does",
+            "an upgrade that is interrupted leaves the earlier version, and one that ends keeps its rows",
+            "a foreign, later or altered database is refused unchanged",
+            "a database whose text does not sort by bytes is refused",
+          ],
           "tools/packages/recovery-log/postgres-checkpoint.test.ts": [
             "a start reads from its checkpoint, pages a long log by page, and refuses a log that does not reach it",
             "the chain below a checkpoint is refused for any column, payload or link that changed",
