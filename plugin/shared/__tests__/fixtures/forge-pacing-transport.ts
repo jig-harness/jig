@@ -11,19 +11,6 @@ import { systemClock } from "../../clock.ts";
 
 const [path, scenario] = process.argv.slice(2);
 if (!path || !scenario) process.exit(2);
-// The reset scenarios assert what the answer's reset does to a second call, not
-// how long a call may take, yet each call has a one-second deadline that
-// pacing's wait runs against. On a stalled host the second call's deadline ran
-// out before it was admitted. Their clock is therefore virtual: it moves only
-// when a wait sleeps, so no stall of the process changes a deadline. The other
-// scenarios assert on real deadlines and cancellation and keep the real clock.
-if (scenario === "primary" || scenario === "secondary") {
-  let virtualMs = currentMs();
-  Temporal.Now.instant = () => Temporal.Instant.fromEpochMilliseconds(virtualMs);
-  systemClock.sleep = async (ms, signal) => {
-    if (!signal?.aborted) virtualMs += ms;
-  };
-}
 setDefaultLedgerPath(path);
 const env = { GH_TOKEN: "pacing-fixture-token", JIG_FORGE_BUDGET: "on" };
 const key = githubCredential(env);
@@ -34,6 +21,25 @@ setForgeGovernor({
   ...governor,
   admit(...args) { admissions += 1; return governor.admit(...args); },
 });
+let before: number | undefined;
+// Budget ordering and reset tests advance time only when pacing sleeps. A
+// stalled host must not spend their send deadline before admission.
+if (["changed-budget", "primary", "secondary"].includes(scenario)) {
+  let virtualMs = currentMs();
+  Temporal.Now.instant = () => Temporal.Instant.fromEpochMilliseconds(virtualMs);
+  systemClock.sleep = async (ms, signal) => {
+    if (signal?.aborted) return;
+    if (scenario === "changed-budget" && before === undefined) {
+      // Install the owner hold after the call has reached the pacing wait.
+      before = admissions;
+      governor.observe(key, {
+        limitedUntil: virtualMs + 120_000,
+        why: "refused while queued",
+      });
+    }
+    virtualMs += ms;
+  };
+}
 const controller = new AbortController();
 const sends: number[] = [];
 const probe = Promise.withResolvers<void>();
@@ -73,13 +79,27 @@ if (scenario.startsWith("probe-")) {
   probe.resolve();
   await first;
   console.log(JSON.stringify({ sends, countBeforeRelease, admissions, result }));
+} else if (scenario === "ungoverned-cancel" || scenario === "ungoverned-deadline") {
+  setForgeGovernor(null);
+  let virtualMs = currentMs();
+  Temporal.Now.instant = () => Temporal.Instant.fromEpochMilliseconds(virtualMs);
+  const pending = run(["api", "repos/example/repository"], {
+    env: { ...env, JIG_FORGE_BUDGET: "off" },
+    signal: controller.signal,
+    timeoutSec: 1,
+  });
+  if (scenario === "ungoverned-cancel") controller.abort();
+  else virtualMs += 1000;
+  const result = await pending;
+  console.log(JSON.stringify({ sends, admissions, result }));
 } else if (scenario === "cancel" || scenario === "changed-budget") {
   const claim = claimForgeSlot(key, currentMs(), path);
   if (!claim.ok || claim.value !== 0) process.exit(4);
   const pending = run(["api", "repos/example/repository"]);
-  const before = admissions;
-  if (scenario === "cancel") controller.abort();
-  else governor.observe(key, { limitedUntil: currentMs() + 120_000, why: "refused while queued" });
+  if (scenario === "cancel") {
+    before = admissions;
+    controller.abort();
+  }
   const result = await pending;
   console.log(JSON.stringify({ sends, before, admissions, result }));
 } else {

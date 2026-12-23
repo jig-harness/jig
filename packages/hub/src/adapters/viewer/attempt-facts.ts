@@ -3,10 +3,12 @@
 // its result and how it ended are details of the host that ran it, for a viewer
 // who may see that host.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import type { WeightedLane } from "../../core/eligibility/index.ts";
 import type { WorkItem } from "../../storage/index.ts";
 import {
   MAX_ROUNDS,
   type RepairPlace,
+  type RepairReadWait,
   type RoundDecision,
 } from "../../drives/round.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
@@ -66,13 +68,13 @@ export function settledText({ settled }: WorkItem): string[] {
 }
 
 const ROUND_WAITS: Record<
-  Extract<RoundDecision, { reason: string }>["reason"],
+  Exclude<Extract<RoundDecision, { reason: string }>["reason"], "wait-expired">,
   string | undefined
 > = {
   // The attempt itself says how far it is, and the merge sentences say that
   // the facts are being read again.
   working: undefined,
-  evidence: undefined,
+  evidence: "The next repair round waits for evidence about this commit.",
   unsettled:
     "The next repair round waits until it is known how an earlier change ended.",
   checks:
@@ -111,12 +113,22 @@ export function placeText({ repair }: WorkItem): string[] {
   return repair?.place ? [PLACE_TEXT[repair.place]] : [];
 }
 
+export const ROUND_WAIT_EXPIRED: Record<RepairReadWait, string> = {
+  checks: "The checks did not finish in time",
+  reviewer: "The reviewer did not report in time",
+  evidence: "Jig did not get enough evidence in time",
+};
+
 /** Why a pull request gets no repair round now, although something asks for
  * one. */
 export function repairText({ repair }: WorkItem): string[] {
   const decision = repair?.decision;
   const text =
-    decision && "reason" in decision ? ROUND_WAITS[decision.reason] : undefined;
+    decision && "reason" in decision
+      ? decision.reason === "wait-expired"
+        ? `${ROUND_WAIT_EXPIRED[decision.waitingFor]}, so a person takes over.`
+        : ROUND_WAITS[decision.reason]
+      : undefined;
   return [
     ...(text ? [text] : []),
     ...(repair?.reviewPermissionSkipped
@@ -222,6 +234,31 @@ function idleState(
   if (work.settled?.settlement.outcome === "merged") return "waiting";
   if (hostVisible && isPublished(work)) return "waiting";
   return order?.remaining === 0 || order?.baseRefusal ? "blocked" : "waiting";
+}
+
+const LANE_NAMES: Record<WeightedLane, string> = {
+  core: "Core",
+  tactical: "Tactical",
+  peripheral: "Peripheral",
+  "bug-other": "Other bugs",
+};
+
+/** The weighted priority lane whose pause holds the pickup, for any viewer. */
+export function pausedLaneOf(work: WorkItem) {
+  if (
+    !work.open ||
+    work.offeredUntilMs !== undefined ||
+    work.attempt?.terminal === null
+  )
+    return {};
+  const pausedLane = work.order?.pausedLane;
+  return pausedLane ? { pausedLane } : {};
+}
+
+/** Why a pickup is held, while its weighted priority lane is paused. */
+export function pausedLaneText(work: WorkItem): string[] {
+  const { pausedLane: lane } = pausedLaneOf(work);
+  return lane ? [`Held: the ${LANE_NAMES[lane]} priority lane is paused.`] : [];
 }
 
 export function controlText(

@@ -25,6 +25,7 @@ import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { holdsWork } from "./lapse.ts";
 import {
+  answeredPoints,
   madeEffect,
   matchesOpeningBase,
   openedPullEffect,
@@ -63,6 +64,7 @@ import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { RELEASED_BEFORE_START } from "./unstarted.ts";
 import { sourceItemOf } from "./work-id.ts";
+import { roundWaitHandoff } from "./round-waits.ts";
 
 /** An effect that may still act, or whose end only a person can say. */
 const UNSETTLED = sql.raw(
@@ -177,24 +179,6 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
       releasedBeforeStart: row.unstarted === 1n,
       ineligible: row.unstarted === 1n && row.ineligible === 1n,
     }));
-}
-
-/** The points that a reply was made to. A reply is a comment of its own, so a
- * thread says something new only once it has more than that one. */
-function answeredPoints(
-  db: Queries,
-  workId: string,
-): ReadonlyMap<string, number> {
-  return new Map(
-    db
-      .all<{ id: string; revision: bigint }>(
-        sql`SELECT json_extract(target_body,'$.threadId') AS id,
-          max(json_extract(target_body,'$.threadRevision')) AS revision
-          FROM effect WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
-          AND json_extract(target_body,'$.action')='reply-thread' AND ${madeEffect} GROUP BY 1`,
-      )
-      .map(({ id, revision }) => [id, Number(revision) + 1]),
-  );
 }
 
 interface Opening {
@@ -472,7 +456,13 @@ export function roundState(
     answered: answeredPoints(db, workId),
     rounds: bound,
   };
-  const decision = decideRound(db, ref, facts, rounds, counted);
+  const decision = roundWaitHandoff(
+    db,
+    ref,
+    headSha,
+    decideRound(db, ref, facts, rounds, counted),
+    nowMs,
+  );
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
   const lastReadMs = lastReadAtMs(db, item);

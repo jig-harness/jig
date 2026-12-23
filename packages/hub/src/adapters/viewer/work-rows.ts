@@ -18,6 +18,8 @@ import {
   controlText,
   failedReadText,
   isPublished,
+  pausedLaneOf,
+  pausedLaneText,
   placeText,
   repairText,
   settledText,
@@ -143,6 +145,7 @@ function reasonOf(
   visibleHostIds: readonly string[],
   hostVisible: boolean,
   hasFleet: boolean,
+  repair: readonly string[],
 ): string[] {
   const ended = sourceEnd(work.item);
   const idle = idleText(work, ended, hostVisible, hasFleet);
@@ -154,7 +157,7 @@ function reasonOf(
     ...attemptText(work, nowMs, hostVisible),
     ...offerText(work, visibleHostIds),
     ...skippedText(work, visibleHostIds),
-    ...repairText(work),
+    ...repair,
     ...idle.filter((line) => !line.startsWith("No offer")),
     ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
     ...idle.filter((line) => line.startsWith("No offer")),
@@ -233,6 +236,14 @@ function parentFacts(
     : {};
 }
 
+function unansweredText(work: WorkItem): string {
+  if (work.pullJudgment?.unansweredSinceMs === undefined) return "";
+  const at = work.pullJudgment.unansweredAtMs;
+  if (at === undefined) return "The forge gave no answer.";
+  const lastAsked = time(at).slice(0, 16).replace("T", " ");
+  return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
+}
+
 function rowReason(
   work: WorkItem,
   nowMs: number,
@@ -243,23 +254,33 @@ function rowReason(
   epicWork: readonly string[],
 ) {
   const place = placeText(work);
-  if (work.pullJudgment?.unansweredSinceMs !== undefined) {
-    const at = work.pullJudgment.unansweredAtMs;
-    const asked =
-      at === undefined
-        ? []
-        : [`Last asked ${time(at).slice(0, 16).replace("T", " ")} UTC.`];
-    return ["The forge gave no answer.", ...asked, ...place].join(" ");
+  const decision = work.repair?.decision;
+  const timedOut =
+    decision?.kind === "person" && decision.reason === "wait-expired";
+  const unanswered = unansweredText(work);
+  if (unanswered && !timedOut) return [unanswered, ...place].join(" ");
+  const repair = repairText(work);
+  const context = [
+    ...pausedLaneText(work),
+    ...epicWork,
+    ...reasonOf(
+      work,
+      nowMs,
+      visibleHosts,
+      hostVisible,
+      fleetVisible,
+      timedOut ? [] : repair,
+    ),
+  ];
+  const failed = failedReadText(work, nowMs);
+  if (timedOut) {
+    const read = failed.length ? failed : [unanswered];
+    return fitted(
+      [...repair, ...read, ...context, lastSentence].filter(Boolean),
+      place.join(" "),
+    );
   }
-  return fitted(
-    [
-      ...epicWork,
-      ...reasonOf(work, nowMs, visibleHosts, hostVisible, fleetVisible),
-    ],
-    [...failedReadText(work, nowMs), ...place, lastSentence]
-      .filter(Boolean)
-      .join(" "),
-  );
+  return fitted(context, [...failed, ...place, lastSentence].filter(Boolean).join(" "));
 }
 
 /** A completion claim also reveals something about every child repository. */
@@ -506,6 +527,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         work.pullJudgment?.checkedAtMs ?? 0,
       ),
       ...(reason ? { reason } : {}),
+      ...pausedLaneOf(work),
       ...attemptDeclineOf(work, hostVisible),
       ...(item.verification === "stale-unverified" ? { checking: true } : {}),
       ...(blockerKinds.length ? { blockerKinds } : {}),

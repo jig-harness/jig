@@ -3,6 +3,10 @@
 // first; an item outside them is found no more than one that does not exist.
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
+import {
+  isWeightedLane,
+  type WeightedLane,
+} from "../core/eligibility/index.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
@@ -82,6 +86,8 @@ export interface WorkItem {
     readonly baseRefusal?: string;
     /** The stage no serving host had room for when it was last considered. */
     readonly waitingStage?: string;
+    /** The weighted priority lane whose pause holds the pickup now. */
+    readonly pausedLane?: WeightedLane;
     readonly pickupPosition?: number;
     readonly evidenceRevision: number;
     readonly remaining: number;
@@ -297,20 +303,25 @@ export function workItemOperations(
       next_due: bigint | null;
       base_refusal: string | null;
       waiting_stage: string | null;
+      paused_lane: string | null;
       pickup_position: bigint | null;
     }>(
       db,
       sql`SELECT target,evidence_rev,remaining,next_due,
         coalesce(json_extract(eligibility,'$.baseRefusal'),json_extract(eligibility,'$.dispatchBaseRefusal')) AS base_refusal,
         json_extract(eligibility,'$.waitingStage') AS waiting_stage,
+        (SELECT json_extract(r.value,'$.lane') FROM json_each(eligibility,'$.waiting.reasons') AS r
+          WHERE json_extract(r.value,'$.code')='lane-paused' LIMIT 1) AS paused_lane,
         json_extract(eligibility,'$.pickupPosition') AS pickup_position FROM work_order WHERE p='work' AND work_id=${workId}`,
     );
     if (!row) return undefined;
+    const pausedLane = row.paused_lane;
     return {
       target: row.target,
       order: {
         ...(row.base_refusal ? { baseRefusal: row.base_refusal } : {}),
         ...(row.waiting_stage ? { waitingStage: row.waiting_stage } : {}),
+        ...(pausedLane && isWeightedLane(pausedLane) ? { pausedLane } : {}),
         ...(row.pickup_position === null
           ? {}
           : {

@@ -531,14 +531,16 @@ describe("drive.ts loop control", () => {
   // process-exit-status domain is free to run, so a one-line production
   // mutation special-casing an untested code (e.g. 7, which no sample covered)
   // cannot leave this test green.
-  it("flattens every OTHER pass failure to 1, including drive-status codes", () => {
+  it("maps a held push's exit 17 to its own disposition, and flattens every OTHER pass failure to 1, including drive-status codes", () => {
     for (let c = 0; c <= 255; c++) {
       const expected: ReturnType<typeof passExitDisposition> =
         c === 5
           ? { kind: "not-open", exit: 5 }
-          : c === 0
-            ? { kind: "ok", exit: 0 }
-            : { kind: "failed", exit: 1 };
+          : c === 17
+            ? { kind: "push-held", exit: 17 }
+            : c === 0
+              ? { kind: "ok", exit: 0 }
+              : { kind: "failed", exit: 1 };
       expect(passExitDisposition(c)).toEqual(expected);
     }
   });

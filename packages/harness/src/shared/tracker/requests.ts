@@ -14,16 +14,22 @@ import {
   type WindowSpec,
 } from "../../../../../plugin/shared/tracker/port.ts";
 import { parseMs } from "../../../../../plugin/shared/time.ts";
+import {
+  PRIORITY_NAMES,
+  priorityName,
+  priorityNumber,
+} from "../../../../../plugin/shared/tracker/facets/values.ts";
 
 /** Refuse a priority outside the port's scale before any request. */
 export function checkPriority(priority: number | undefined): void {
   if (
     priority !== undefined &&
-    (!Number.isInteger(priority) || priority < 0 || priority > 4)
+    priority !== 0 &&
+    priorityName(priority) === null
   )
     throw new TrackerRequestError(
       "invalid",
-      `priority must be an integer from 0 (none) to 4 (low), not ${JSON.stringify(priority)}`,
+      `priority must be an integer on the tracker scale (0 for none, ${PRIORITY_NAMES.map(priorityNumber).join(", ")}), not ${JSON.stringify(priority)}`,
     );
 }
 

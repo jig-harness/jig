@@ -50,8 +50,8 @@ import type {
 } from "./source-model.ts";
 
 import { standingObservation } from "./standing-merge.ts";
+import { PULL_READINESS as FAMILY, roundWaitOfRead } from "./round-waits.ts";
 
-const FAMILY = "pull-readiness";
 const FRESH_MS = 120_000;
 const QUIET_POLL_MS = 300_000;
 export const PULL_POLL_LIMIT = 100;
@@ -138,6 +138,8 @@ export function recordPullReadiness(
   });
   const quiet = isQuiet(verdict);
   const expiresAtMs = observedAtMs + lifetimeMs(quiet);
+  const ref = { partition, item: target };
+  const roundWait = roundWaitOfRead(db, ref, pull, pullReadiness, complete);
   const { nowMs } = decidedNow({ nowMs: observedAtMs }, now);
   // The feed wakes at this deadline for both a ready and a waiting verdict.
   const current =
@@ -158,6 +160,7 @@ export function recordPullReadiness(
       baseRef: pull.approvalEvidence?.baseRef,
       verdict,
       quiet,
+      ...(roundWait ? { roundWait } : {}),
       ...reviewerReadFields(
         db,
         partition,
@@ -185,7 +188,6 @@ export function recordPullReadiness(
   db.run(sql`UPDATE source_item SET readiness_expires=${current ? expiresAtMs : null}
     WHERE p=${partition} AND item=${target}`);
   recordReviewerHealth(db, partition, pull, pullReadiness, nowMs, complete);
-  const ref = { partition, item: target };
   settlePull(db, ref, pull.state, pullReadiness, observedAtMs);
 }
 

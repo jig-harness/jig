@@ -62,6 +62,7 @@ import {
   type RequestNonce,
 } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
+import { cycleUpkeep } from "./measurement/cycle-upkeep.ts";
 import { measurementOperations } from "./measurement/index.ts";
 import { modelPerformanceOperations } from "./measurement/model-performance.ts";
 import { purgedThrough } from "./purged.ts";
@@ -110,6 +111,7 @@ import { offerOperations } from "./offers.ts";
 import { outboundOperations } from "./outbound.ts";
 import { roundOfferOperations } from "./round-offers.ts";
 import { takeOverOperations } from "./take-over-pull.ts";
+import { inboxMessageOperations } from "./inbox-messages.ts";
 import { ownerPrioritiesOperations } from "./owner-priorities.ts";
 import { pickupOperations } from "./pickups.ts";
 import { priorityFactOperations } from "./priority-facts.ts";
@@ -181,6 +183,7 @@ function coordinatorWriter(
   >["value"],
   options: HubRecoveryOptions,
   now: () => number,
+  cycles: ReturnType<typeof cycleUpkeep>,
 ) {
   const { db, sqlite, reader, fence, capture, writes, run: file } = connection;
   const listeners = new Set<() => void>();
@@ -341,7 +344,8 @@ function coordinatorWriter(
       const inspect = keysOf;
       if (inspect) recordDecisionTime(db, partition, serial, atMs);
       const payload = changes(discarded());
-      const feedChange = feedChangeOf(writes(partition, payload));
+      const written = writes(partition, payload);
+      const feedChange = feedChangeOf(written);
       const entry = { partition, seq };
       // Read the Push transition keys while the decision's rows are still
       // uncommitted and before the log holds it. A failure rolls the decision
@@ -387,6 +391,7 @@ function coordinatorWriter(
         recordFeedChange(db, serial, feedChange);
         recordPushTransitions(db, serial, keys);
         file.commit();
+        cycles.committed(written);
         recorded = entry;
         for (const decided of listeners) decided();
         return outcome;
@@ -543,6 +548,7 @@ function coordinatorWriter(
       if (disposed) return pause();
       applyPurgeMarkers(db, [marker]);
       file.commit();
+      cycles.reset();
       for (const decided of listeners) decided();
       return changed;
     });
@@ -713,7 +719,8 @@ export async function recoverHubStorage(
   const connection = recovered.value;
   const { read, fence, anchorHeads } = connection;
   const now = options.now ?? Date.now;
-  const writer = coordinatorWriter(connection, options, now);
+  const cycles = cycleUpkeep();
+  const writer = coordinatorWriter(connection, options, now, cycles);
   const readViewer = viewerRead(
     config.databasePath,
     writer.mutate,
@@ -780,7 +787,7 @@ export async function recoverHubStorage(
   const decisions = Object.assign(
     work,
     Object.assign(
-      claimOperations(writer.mutate, now, held, config.repositories),
+      claimOperations(writer.mutate, read, now, held, config.repositories),
       offerOperations(writer.mutate, read, now, held),
       resultOperations(writer.mutate, now),
       Object.assign(
@@ -879,13 +886,24 @@ export async function recoverHubStorage(
       writer.purge,
       writer.serving,
     ),
-    requestReasonOperations(
-      read,
-      options.log,
-      fence,
-      writer.purge,
-      writer.serving,
-      (db, requestId) => storedViewerRequest(db, requestId, now()),
+    Object.assign(
+      requestReasonOperations(
+        read,
+        options.log,
+        fence,
+        writer.purge,
+        writer.serving,
+        (db, requestId) => storedViewerRequest(db, requestId, now()),
+      ),
+      inboxMessageOperations(
+        writer.mutate,
+        read,
+        now,
+        options.log,
+        fence,
+        writer.purge,
+        writer.serving,
+      ),
     ),
   );
   const measured = measurementOperations(
@@ -893,6 +911,7 @@ export async function recoverHubStorage(
     read,
     writer.purge,
     now,
+    cycles,
   );
   return success(
     Object.assign(

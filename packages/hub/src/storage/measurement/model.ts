@@ -204,12 +204,16 @@ function decode(row: StoredRow): Evidence[] {
 }
 
 /** Stored evidence that matches a condition on the row `o`. */
-export function readEvidence(tx: Queries, where: SQL): Evidence[] {
+export function readEvidence(
+  tx: Queries,
+  where: SQL,
+  from = sql`observation AS o`,
+): Evidence[] {
   return tx
     .all<StoredRow>(
       sql`SELECT o.p,o.source,o.event_id,o.revision,o.binding,o.occurred_ms,o.observed_ms,o.coverage,
         o.work_id,o.attempt_no,o.generation,o.host_id,o.run_id,o.parent_id,o.external_actor_id,o.principal_id,o.boundary,o.details
-      FROM observation AS o WHERE ${where}`,
+      FROM ${from} WHERE ${where}`,
     )
     .flatMap(decode);
 }
