@@ -93,6 +93,19 @@
   margin-block: 4px;
 }
 
+.work-outside button {
+  min-block-size: 44px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  padding-inline: 0;
+  text-align: start;
+}
+
+.work-outside button:hover {
+  text-decoration: underline;
+}
+
 .work-outside:has([hidden]) {
   display: none;
 }

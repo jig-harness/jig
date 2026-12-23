@@ -458,7 +458,7 @@ test("Mine groups assigned work, dispatch and its pull requests within the grant
         'tracker:github.com','["1001","40"]','["forge","1001","closing"]','1')`);
   });
   const expected = {
-    active: [at(42), at(45)],
+    active: [at(45)],
     pulls: [PULL, `pull:${FORGE}:1001:8`, `pull:${FORGE}:1001:9`],
     queue: [at(41), "issue:tracker:team:47"],
   };
@@ -470,7 +470,7 @@ test("Mine groups assigned work, dispatch and its pull requests within the grant
         items: expect.arrayContaining(
           ids.map((workId) => expect.objectContaining({ workId })),
         ),
-        groupCounts: { active: 2, pulls: 3, queue: 2 },
+        groupCounts: { active: 1, pulls: 3, queue: 2 },
         page: { totalEstimate: ids.length },
       },
     });
@@ -510,7 +510,7 @@ test("Mine groups assigned work, dispatch and its pull requests within the grant
   expect(
     await list(hub, { filter: { group: "active", workScope: "everyone" } }),
   ).toMatchObject({
-    payload: { page: { totalEstimate: 3 } },
+    payload: { page: { totalEstimate: 1 } },
   });
   const legacy = (await list(hub)).payload;
   expect(legacy).not.toHaveProperty("groupCounts");
@@ -557,7 +557,7 @@ test("Mine groups assigned work, dispatch and its pull requests within the grant
   ]);
 });
 
-test("an issue stays in Work when its linked pull request is outside the chosen view", async () => {
+test("linked work leaves pre-pull groups even when the pull is outside the chosen view", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   const now = scratch.clock.now();
@@ -583,16 +583,27 @@ test("an issue stays in Work when its linked pull request is outside the chosen 
     repository: SECRETS,
     closes: [crossRepositoryIssue],
   });
-  expect((await listed(hub, { filter: { group: "active" } })).ids).toEqual([
-    teammateIssue,
-  ]);
-  expect(
-    (
-      await listed(hub, {
-        filter: { group: "active", repoIds: ["sample/widgets"] },
-      })
-    ).ids,
-  ).toEqual([teammateIssue, crossRepositoryIssue]);
+  const pulls = await listed(hub, {
+    filter: { group: "pulls", workScope: "mine" },
+  });
+  expect(pulls.ids).toEqual(
+    expect.arrayContaining([`pull:${FORGE}:1001:8`, `pull:${FORGE}:1002:9`]),
+  );
+  const sourceResults = await listed(hub, {
+    filter: { repoIds: ["sample/widgets"] },
+  });
+  expect(sourceResults.ids).toEqual(
+    expect.arrayContaining([teammateIssue, crossRepositoryIssue]),
+  );
+  const headers = { ...asAlice, "x-jig-work-outside": "1" };
+  for (const group of ["active", "queue", "outside"]) {
+    const answer = await list(
+      hub,
+      { filter: { group, repoIds: ["sample/widgets"] } },
+      headers,
+    );
+    expect(answer).toMatchObject({ status: 200, payload: { items: [] } });
+  }
 });
 
 test("Mine drops a GitHub issue once a complete read gives it to several other people", async () => {
@@ -604,11 +615,23 @@ test("Mine drops a GitHub issue once a complete read gives it to several other p
     workIdentities: [{ source: FORGE, id: "alice" }],
   });
   const cases = [
-    [50, "active", "in-progress"],
+    [50, "outside", "in-progress"],
     [51, "queue", "queued"],
   ] as const;
-  const listedIn = async (group: string, workScope: string) =>
-    (await listed(hub, { filter: { group, workScope } })).ids;
+  const listedIn = async (group: string, workScope: string) => {
+    const answer = await list(
+      hub,
+      { filter: { group, workScope } },
+      {
+        ...asAlice,
+        "x-jig-work-outside": "1",
+      },
+    );
+    expect(answer.status).toBe(200);
+    return (answer.payload as unknown as Listed).items.map(
+      ({ workId }) => workId,
+    );
+  };
   for (const [number, group, workflowState] of cases) {
     await keepIssue(hub, at(number), now, {
       title: `Shared later ${number}`,
@@ -631,7 +654,7 @@ test("Mine drops a GitHub issue once a complete read gives it to several other p
       "partial",
     );
     expect(await listedIn(group, "mine")).not.toContain(at(number));
-    expect(await listedIn(group, "everyone")).toContain(at(number));
+    expect(await listedIn(group, "everyone")).not.toContain(at(number));
   }
 });
 

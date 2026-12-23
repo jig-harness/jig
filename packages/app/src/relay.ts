@@ -407,7 +407,12 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       hostSilent: phase === "live" && !!view?.health.hosts?.some(isSilent),
     });
     quick.root.hidden = section !== "work" || listed || !view;
-    quick.update(ready, waiting.total, waiting.at);
+    quick.update(
+      ready,
+      waiting.total,
+      waiting.at,
+      Boolean(view?.health.degradedSources.length),
+    );
     epics.hidden = section !== "work" || listed;
     profile.update(state, section === "account");
     allWork.hidden = section !== "epic" && section !== "account";

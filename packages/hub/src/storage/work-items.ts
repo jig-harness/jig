@@ -42,6 +42,7 @@ import {
   type WorkAttempt,
 } from "./work-attempt.ts";
 import {
+  groupCandidates,
   isOpen,
   readWorkGroups,
   refsIn,
@@ -50,6 +51,7 @@ import {
   type WorkGroup,
   type WorkGroupCounts,
   type WorkGroupScope,
+  type WorkGroupSelection,
   type WorkGroups,
 } from "./work-groups.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
@@ -168,11 +170,7 @@ export interface WorkCandidate {
 interface WorkListRead {
   readonly linkedRepositories: readonly string[];
   readonly rejectOverflow?: boolean;
-  readonly groups?: WorkGroupScope & {
-    readonly selected: WorkGroup;
-    /** Search needs counts after matching all the filters. */
-    readonly searchAll: boolean;
-  };
+  readonly groups?: WorkGroupSelection;
   readonly updatedTimes?: boolean;
   /** A query restricted to terminal workflow states cannot match source-open rows. */
   readonly endedOnly?: boolean;
@@ -223,21 +221,18 @@ function candidateWindow(
   groups: WorkGroups | undefined,
 ) {
   const scope = selection?.groups;
-  const selected = scope?.selected;
-  const narrowed = groups && !scope?.searchAll;
-  const groupRefs =
-    selected && selected !== "outside" ? groups?.[selected] : undefined;
+  const groupRefs = groupCandidates(scope, groups);
   const open = selection?.endedOnly
     ? sql`0`
-    : narrowed
-      ? sql`${isOpen} AND ${refsIn(groupRefs?.values() ?? [])}`
+    : groupRefs
+      ? sql`${isOpen} AND ${refsIn(groupRefs.values())}`
       : isOpen;
-  const includeEnded = !scope || selected === "active";
+  const includeEnded = !scope || scope.selected === "active";
   const source =
-    narrowed && closedSinceMs === undefined
+    groupRefs && closedSinceMs === undefined
       ? workFromRefs(
           new Map([
-            ...(groupRefs ?? []),
+            ...groupRefs,
             ...(includeEnded ? running : []).map(
               (ref) => [workIdOf(ref) ?? "", ref] as const,
             ),

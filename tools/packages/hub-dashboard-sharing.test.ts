@@ -95,7 +95,7 @@ test("same grant and query share a pinned Inbox and roster while each cursor get
   scratch.advance(1);
   await keepIssue(hub, ISSUE, scratch.clock.now(), {
     assignee: "alice",
-    workflowState: "in-progress",
+    workflowState: "queued",
   });
   const current = await snapshot();
   const scoped = await snapshot(reader, true);

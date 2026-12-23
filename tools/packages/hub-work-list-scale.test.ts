@@ -147,83 +147,87 @@ test("the batched list keeps a hold inherited from a pull's opening issue", asyn
   });
 });
 
-test("the 5,000-item list matches single-row reads across viewers and page boundaries", async () => {
-  using scratch = enrollmentScratch();
-  await using hub = await openWork(scratch);
-  seedWorkList(hub);
-  const now = scratch.clock.now();
-  const done = `issue:${FORGE}:1001:91`;
-  const withdrawn = `issue:${FORGE}:1001:92`;
-  await keepIssue(hub, done, now - 60_000, {
-    state: "closed",
-    closedAtMs: now - 60_000,
-    workflowState: "done",
-  });
-  await keepIssue(hub, withdrawn, now - 60_000);
-  storeWork(hub, (db) => {
-    db.run(
-      `UPDATE source_item SET repo=NULL WHERE p='tracker:github.com' AND item='["1001","92"]'`,
-    );
-    db.run(`INSERT INTO effect
+const viewers: readonly ViewerAccess[] = [
+  {
+    ...access,
+    principalId: "owner",
+    fleetScope: "all",
+    visibleHostIds: ["d".repeat(32)],
+  },
+  { ...access, principalId: "contributor", repositories: [WIDGETS.repoId] },
+  { ...access, principalId: "other", repositories: [SECRETS.repoId] },
+];
+
+for (const viewer of viewers) {
+  test(`the 5,000-item list matches single-row reads for ${viewer.principalId} across page boundaries`, async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    seedWorkList(hub);
+    const now = scratch.clock.now();
+    const done = `issue:${FORGE}:1001:91`;
+    const withdrawn = `issue:${FORGE}:1001:92`;
+    await keepIssue(hub, done, now - 60_000, {
+      state: "closed",
+      closedAtMs: now - 60_000,
+      workflowState: "done",
+    });
+    await keepIssue(hub, withdrawn, now - 60_000);
+    storeWork(hub, (db) => {
+      db.run(
+        `UPDATE source_item SET repo=NULL WHERE p='tracker:github.com' AND item='["1001","92"]'`,
+      );
+      db.run(`INSERT INTO effect
       SELECT p,'launch-'||reservation,work_id,attempt_no,substr(invocation,1,31)||'a',
         'launch','{"model":"test-model"}',digest,expires_ms,'settled',
         '{"startedAtMs":1,"appliedProof":{"exitedAtMs":2}}',consumed_ms
       FROM effect WHERE reservation='publication-100'`);
-  });
-  const settings = {
-    repositories: [WIDGETS, SECRETS],
-    cursorKey: new Uint8Array(32),
-    recoveryEpoch: 0,
-    now: scratch.clock.now,
-  };
-  const publicList = createRecoveredWorkList({ ...settings, storage: hub.hub });
-  const viewers: readonly ViewerAccess[] = [
-    {
-      ...access,
-      principalId: "owner",
-      fleetScope: "all",
-      visibleHostIds: ["d".repeat(32)],
-    },
-    { ...access, principalId: "contributor", repositories: [WIDGETS.repoId] },
-    { ...access, principalId: "other", repositories: [SECRETS.repoId] },
-  ];
-  type PagedQuery = WorkListRequest["payload"] & { limit: number };
-  const broadQueries: readonly PagedQuery[] = [
-    { sort, limit: 200 },
-    { sort: [{ field: "updatedAtMs", direction: "desc" }], limit: 200 },
-    {
-      filter: { includeRecentlyDone: true },
-      sort: [{ field: "closedAtMs", direction: "desc" }],
-      limit: 200,
-    },
-  ];
-  const filteredQueries: readonly PagedQuery[] = [
-    {
-      filter: { hostIds: ["d".repeat(32)] },
-      sort: [{ field: "driveState", direction: "asc" }],
-      limit: 200,
-    },
-    { filter: { pullRefs: [{ prNumber: 7 }] }, limit: 200 },
-    {
-      filter: { issueKeys: ["100", "3"], repoIds: [WIDGETS.repoId] },
-      limit: 1,
-    },
-    {
-      filter: { issueKeys: ["91", "92"], includeRecentlyDone: true },
-      limit: 1,
-    },
-  ];
-  // Broad sorts check the first page and its continuation against the whole
-  // reference. The filtered cases walk to the end and cover attempts, linked
-  // pulls and issues, and recently ended or withdrawn items.
-  const cases = [
-    ...broadQueries.map((query) => ({ query, maxPages: 2 })),
-    ...filteredQueries.map((query) => ({ query, maxPages: Infinity })),
-  ];
-  using fixtureDb = new Database(hub.config.databasePath, { readonly: true });
-  const dataVersion = fixtureDb.query("PRAGMA data_version");
-  const beforeReads = dataVersion.get();
-  for (const viewer of viewers) {
+    });
+    const settings = {
+      repositories: [WIDGETS, SECRETS],
+      cursorKey: new Uint8Array(32),
+      recoveryEpoch: 0,
+      now: scratch.clock.now,
+    };
+    const publicList = createRecoveredWorkList({
+      ...settings,
+      storage: hub.hub,
+    });
+    type PagedQuery = WorkListRequest["payload"] & { limit: number };
+    const broadQueries: readonly PagedQuery[] = [
+      { sort, limit: 200 },
+      { sort: [{ field: "updatedAtMs", direction: "desc" }], limit: 200 },
+      {
+        filter: { includeRecentlyDone: true },
+        sort: [{ field: "closedAtMs", direction: "desc" }],
+        limit: 200,
+      },
+    ];
+    const filteredQueries: readonly PagedQuery[] = [
+      {
+        filter: { hostIds: ["d".repeat(32)] },
+        sort: [{ field: "driveState", direction: "asc" }],
+        limit: 200,
+      },
+      { filter: { pullRefs: [{ prNumber: 7 }] }, limit: 200 },
+      {
+        filter: { issueKeys: ["100", "3"], repoIds: [WIDGETS.repoId] },
+        limit: 1,
+      },
+      {
+        filter: { issueKeys: ["91", "92"], includeRecentlyDone: true },
+        limit: 1,
+      },
+    ];
+    // Broad sorts check the first page and its continuation against the whole
+    // reference. The filtered cases walk to the end and cover attempts, linked
+    // pulls and issues, and recently ended or withdrawn items.
+    const cases = [
+      ...broadQueries.map((query) => ({ query, maxPages: 2 })),
+      ...filteredQueries.map((query) => ({ query, maxPages: Infinity })),
+    ];
+    using fixtureDb = new Database(hub.config.databasePath, { readonly: true });
+    const dataVersion = fixtureDb.query("PRAGMA data_version");
+    const beforeReads = dataVersion.get();
     const links = new Map<string, LinkedItems>();
     const unfiltered = new Map<
       string,
@@ -281,18 +285,18 @@ test("the 5,000-item list matches single-row reads across viewers and page bound
       }
       expect(offset).toBe(Math.min(whole.value.items.length, size * maxPages));
     }
-  }
-  const first = publicList({ sort, limit: 1 }, access);
-  if (!first.ok) throw new Error(first.code);
-  const { nextCursor: pageCursor } = first.value.page;
-  if (!pageCursor) throw new Error("Expected a second page");
-  expect(
-    publicList(
-      { sort, limit: 1, pageCursor },
-      { ...access, principalId: "another-viewer" },
-    ),
-  ).toMatchObject({ ok: false, code: "cursor-invalid" });
-  // Both readers run synchronously after seeding. The separate read-only
-  // connection detects any committed write during these comparisons.
-  expect(dataVersion.get()).toEqual(beforeReads);
-}, 60_000);
+    const first = publicList({ sort, limit: 1 }, viewer);
+    if (!first.ok) throw new Error(first.code);
+    const { nextCursor: pageCursor } = first.value.page;
+    if (!pageCursor) throw new Error("Expected a second page");
+    expect(
+      publicList(
+        { sort, limit: 1, pageCursor },
+        { ...viewer, principalId: "another-viewer" },
+      ),
+    ).toMatchObject({ ok: false, code: "cursor-invalid" });
+    // Both readers run synchronously after seeding. The separate read-only
+    // connection detects any committed write during these comparisons.
+    expect(dataVersion.get()).toEqual(beforeReads);
+  }, 60_000);
+}
