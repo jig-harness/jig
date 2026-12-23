@@ -41,7 +41,7 @@ test.skipIf(
     mkdirSync(join(repo, ".config/worktree-hooks"), { recursive: true });
     const hook = join(repo, ".config/worktree-hooks/remove");
     writeFileSync(hook, '#!/bin/sh\\nif [ -f ' + JSON.stringify(flag) + ' ]; then printf malformed > "$(git rev-parse --git-dir)/jig-process-owner.json"; fi\\n'); chmodSync(hook, 0o755);
-    writeFileSync(join(repo, ".gitignore"), ".context/\\n");
+    writeFileSync(join(repo, ".gitignore"), ".context/\\n*.local\\n");
     command(["git", "add", "."]); command(["git", "commit", "-m", "initial"]);
     command(["git", "remote", "add", "origin", "fakeforge:acme/app.git"]); command(["git", "push", "origin", "main"]);
     command(["git", "fetch", "origin"]);
@@ -108,6 +108,16 @@ test.skipIf(
     writeWorktreeOwner(admin, { ...owner, pending: [id], processes: [dead] });
     const reattached = await prove("unverified");
     if (!reattached.reason.includes("is not recorded yet")) throw Error("a fresh owner with dead identities was not kept: " + JSON.stringify(reattached));
+    for (const [file, reason] of [
+      ["uncommitted.txt", "uncommitted or untracked changes"],
+      ["notes.local", "ignored local content (notes.local)"],
+    ]) {
+      const path = join(tree, file);
+      writeFileSync(path, "local work");
+      const proof = await prove("unverified");
+      if (!proof.reason.includes("is not recorded yet") || !proof.reason.includes(reason)) throw Error("the pending launch hid local work: " + JSON.stringify(proof));
+      rmSync(path);
+    }
     writeWorktreeOwner(admin, { ...owner, pending: [], processes: [dead] });
     await prove("dead");
     writeAged({ ...owner, pending: [id], processes: [dead] }); await prove("dead");
