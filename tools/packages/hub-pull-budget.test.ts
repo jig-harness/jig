@@ -189,6 +189,68 @@ function standIn(
   };
 }
 
+type IntakeStorage = ReturnType<typeof openIntakeStorage>["storage"];
+
+/** The storage, counting the writes each call to keep reads together takes. */
+function gathering(storage: IntakeStorage) {
+  const batches: number[] = [];
+  let count = 0;
+  const counted =
+    <Input extends unknown[], Output>(write: (...input: Input) => Output) =>
+    (...input: Input) => {
+      count += 1;
+      return write(...input);
+    };
+  const writes = {
+    ...storage,
+    recordTrustedRead: counted(storage.recordTrustedRead),
+    recordTrustedAbsence: counted(storage.recordTrustedAbsence),
+    recordCoverageGap: counted(storage.recordCoverageGap),
+    recordReadinessAttempt: counted(storage.recordReadinessAttempt),
+  };
+  return {
+    batches,
+    storage: {
+      ...storage,
+      recordReadsTogether<T>(build: (writes: IntakeStorage) => T): T {
+        count = 0;
+        const value = build(writes);
+        batches.push(count);
+        return value;
+      },
+    },
+  };
+}
+
+test("the answers of one shared read of pulls are kept together", async () => {
+  using database = openIntakeStorage(memoryScratchRoot());
+  const { batches, storage } = gathering(database.storage);
+  const { reader, clock } = standIn();
+  const refresher = createSourceRefresher({
+    storage,
+    readers: [reader],
+    nowMs: clock.wallMs,
+  });
+  const lister = createPullLister({
+    targets: () => targets.map((target) => storage.captureSourceTarget(target)),
+    reader,
+    refresher,
+    onDefect: ({ cause }) => {
+      throw new Error(cause);
+    },
+  });
+  expect(
+    await lister.list(REPOSITORY.repositoryId, new AbortController().signal),
+  ).toEqual({ read: 40, holdUntilAtMs: null });
+  expect(batches).toEqual(
+    Array.from({ length: 40 / PULL_BATCH_SIZE }, () => PULL_BATCH_SIZE),
+  );
+  for (const { partition, target, number } of targets)
+    expect(storage.sourceItem(partition, target)).toMatchObject({
+      headSha: headOf(number),
+    });
+});
+
 test("40 open pulls stay inside the hourly budget with fresh evidence", async () => {
   // Thousands of commits, none of which has to survive a crash.
   using database = openIntakeStorage(memoryScratchRoot());
@@ -299,7 +361,8 @@ async function expectSkippedReadiness(
   reason: "budget-exhausted" | "breaker-open",
 ) {
   using database = openIntakeStorage();
-  const { storage, db } = database;
+  const { db } = database;
+  const { batches, storage } = gathering(database.storage);
   const count = PULL_POLL_LIMIT + 2;
   const moved = JSON.stringify(["pull", 50]);
   for (let number = 1; number <= count; number++)
@@ -372,6 +435,8 @@ async function expectSkippedReadiness(
     asked: null,
   });
   expect(attempts.get(PULL.partition, moved)).toBeNull();
+  // The skipped pulls are kept as one decision, after the batch's own.
+  expect(batches).toEqual([PULL_BATCH_SIZE, due.length - PULL_BATCH_SIZE]);
 }
 
 test("a spent pull batch starts the wait for later due pulls without sending for them", () =>
