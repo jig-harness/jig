@@ -191,6 +191,7 @@ export function startRead(
     ...(signal === undefined ? {} : { signal }),
   });
   let generation = origin?.authorityGeneration;
+  let additionalGenerations: readonly number[] | undefined;
 
   /** The generation the source is served at, which no page may change. */
   async function verified(
@@ -202,13 +203,19 @@ export function startRead(
       try {
         const checked = await source.scope.check(subject, priority);
         if (checked.kind !== "served") return checked;
+        const generations: number[] = [];
         for (const other of source.additionalSubjects ?? []) {
           const candidate = await source.scope.check(other, priority);
           if (candidate.kind !== "served") return candidate;
-          if (candidate.authorityGeneration !== checked.authorityGeneration)
+          const prior = additionalGenerations?.[generations.length];
+          if (
+            candidate.authorityGeneration !==
+            (prior ?? candidate.authorityGeneration)
+          )
             return { kind: "outside" as const };
+          generations.push(candidate.authorityGeneration);
         }
-        return checked;
+        return { ...checked, generations };
       } catch (error) {
         thrown = faultKind(error);
         throw error;
@@ -224,6 +231,7 @@ export function startRead(
       return unread("scope-unverified", null, answer.cause);
     if (answer.kind === "outside") return unread("outside-scope");
     generation ??= answer.authorityGeneration;
+    additionalGenerations ??= answer.generations;
     return generation === answer.authorityGeneration
       ? ok(generation)
       : unread("outside-scope");
