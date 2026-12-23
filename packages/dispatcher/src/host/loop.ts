@@ -10,9 +10,10 @@ import { SettingsProblem } from "../publisher/settings.ts";
 import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
-import { isBudgetRefusal } from "./finished.ts";
+import { pickupRefusalRelease } from "./finished.ts";
 import { type CancelReason, CLEANUP_MS, harnessTakes } from "./harness.ts";
 import {
+  hubUnreachable,
   isDisowned,
   mayAnswerLater,
   type ReleaseReason,
@@ -27,7 +28,7 @@ import { reloadedRunners } from "./runner-reload.ts";
 import { openRunners } from "./runners.ts";
 import { quotaPrivatePaths } from "./quotas.ts";
 import { openSeats } from "./seats.ts";
-import type { Held, Offer, Slot } from "./slot.ts";
+import type { Held, Offer, Refused, Slot } from "./slot.ts";
 import { statusReport } from "./status.ts";
 
 const RETRY_MS = 5_000;
@@ -73,13 +74,19 @@ export interface LoopPorts extends HostPorts {
 const reasonOf = (held: Exclude<Held, { phase: "claiming" }>) => {
   if (held.phase === "ending") return held.reason;
   if (held.phase === "launched")
-    return held.refused && isBudgetRefusal(held.refused)
-      ? "runner-budget-exhausted"
-      : "host-shutdown";
+    return (
+      (held.refused && releaseRefusal(held.offer, held.refused)) ??
+      "host-shutdown"
+    );
   return held.grant.workId.startsWith("issue:")
     ? "source-ineligible"
     : "refused-before-launch";
 };
+
+const releaseRefusal = (offer: Offer, refusal: Refused) =>
+  offer.target.targetKind === "pickup"
+    ? pickupRefusalRelease(refusal)
+    : undefined;
 
 /** Follow the hub until `shutdown`, or until the hub takes another process
  * for this host, which returns false. */
@@ -140,6 +147,7 @@ export async function runHost(
   const status = statusReport({ hub, clock, log, config }, seats, ending, {
     accounts: runners.accountBudgets,
     blockedUntil,
+    toolHolds: runners.toolHolds,
   });
   const openAttempts = () =>
     hostAttempts(
@@ -240,7 +248,7 @@ export async function runHost(
     if (held.phase !== "ending") await giveBack(held);
     if (!refused) return reasonOf(held);
     const isTold =
-      !isBudgetRefusal(refused) &&
+      !releaseRefusal(held.offer, refused) &&
       (await ports.refused?.(held, refused, ending));
     if (ending.aborted) return undefined;
     return isTold ? "completed" : reasonOf(held);
@@ -376,7 +384,12 @@ export async function runHost(
       if (!sent || !status.hasCurrentReport()) return "refused-for-now";
     }
     try {
-      return (await hub.decline(offer, refusal.reason, ending))
+      return (await hub.decline(
+        offer,
+        refusal.reason,
+        ending,
+        refusal.toolRetryAtMs,
+      ))
         ? "refused"
         : refusal.legacy;
     } catch (error) {
@@ -575,6 +588,10 @@ export async function runHost(
     refreshBudgets();
   }
 
+  function reportFeedFailure(error: unknown) {
+    if (!hubUnreachable(error)) log("feed-failed", { reason: String(error) });
+  }
+
   async function follow() {
     let cursor: string | null = null;
     const signatures = signatureRetries();
@@ -606,7 +623,7 @@ export async function runHost(
           cursor = null;
         else if (!mayAnswerLater(error) && !signatures.allows(error))
           throw error;
-        log("feed-failed", { reason: String(error) });
+        reportFeedFailure(error);
         await pause(RETRY_MS, signal);
       }
     }

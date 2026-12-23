@@ -60,6 +60,7 @@ import { healthStallHandler } from "../viewer/health-stall.ts";
 import { healthTotalsHandler } from "../viewer/health-totals.ts";
 import { healthUseHandler } from "../viewer/health-use.ts";
 import { prioritiesStatusHandler } from "../viewer/priorities-status.ts";
+import { workDiffHandler } from "../viewer/work-diff.ts";
 import { workRoundsHandler } from "../viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
@@ -240,6 +241,7 @@ async function serve(
     sourceHealth,
     followupThreads,
     repoIcons,
+    workDiff,
   } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
   const pushConfig = pushRuntimeConfig(
@@ -310,6 +312,7 @@ async function serve(
     ...deliveredUsageHandler(views),
     ...healthUseHandler({ ...views, repositories }),
     ...workRoundsHandler(views),
+    ...workDiffHandler({ ...views, workDiff }),
     ...prioritiesStatusHandler({
       ...views,
       repositories,

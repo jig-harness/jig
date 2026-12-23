@@ -110,7 +110,7 @@ export type UndoClaim = (
   liveHolds?: () => boolean,
 ) => Promise<void>;
 
-/** Keep a question, a pickup's budget refusal, or a claimed issue's refusal on
+/** Keep a question, a pickup's runner refusal, or a claimed issue's refusal on
  * disk before anything else is done. The slot still names the process, which
  * may still run. */
 function keepAnswer(
@@ -122,7 +122,10 @@ function keepAnswer(
   refused: Refused | undefined,
 ) {
   if (answer.kind === "asked") ports.asked?.({ offer, grant }, answer);
-  if (!refused || (!claim && !refused.account && !isBudgetRefusal(refused)))
+  if (
+    !refused ||
+    (!claim && !refused.account && !pickupRefusalRelease(refused))
+  )
     return;
   const held = slot.read();
   if (held?.phase !== "launched") return;
@@ -169,9 +172,27 @@ export function workerEnd(
   };
 }
 
-/** Whether the work was refused because the runner had no budget left. */
-export const isBudgetRefusal = ({ code }: Refused) =>
-  code === "budget-exhausted";
+/** A pickup the runner could not start has no result for the publisher. */
+export function pickupRefusalRelease({ code, toolUnavailable }: Refused) {
+  if (toolUnavailable) return "runner-tool-unavailable";
+  if (code === "budget-exhausted") return "runner-budget-exhausted";
+  return undefined;
+}
+
+export const reportWorkerExit = (
+  ledger: Pick<LaunchLedger, "exited">,
+  { workId, attempt }: Grant,
+  workerRunId: string,
+  exitCode: number,
+  exitedAtMs: number,
+) =>
+  ledger.exited(workId, attempt, {
+    kind: "launch-exited",
+    workerRunId,
+    exitCode,
+    zeroLiveProcesses: true,
+    exitedAtMs,
+  });
 
 /** Settle an admitted launch that an account wait learned since its admission
  * stopped before its first order. The refusal stays in the slot for recovery,
@@ -215,18 +236,13 @@ export async function interruptedLaunch(
   seat.agentEnded();
   ports.log("ended", { workId, attempt, answer: "ended", exitCode });
   lease.workerEnded();
-  await ledger.exited(workId, attempt, {
-    kind: "launch-exited",
-    workerRunId: runId,
-    exitCode,
-    zeroLiveProcesses: true,
-    exitedAtMs: ports.clock.now(),
-  });
+  await reportWorkerExit(ledger, grant, runId, exitCode, ports.clock.now());
   await undoClaim?.(signal, lease.live, lease.live);
   return "runner-budget-exhausted";
 }
 
-/** Hand the answer to publication, or release a pickup whose account refused it. */
+/** Save the proposal before reporting the worker exit, then hand it to
+ * publication. Return the pickup if the runner could not start. */
 export async function finishExecution(
   ports: Pick<HostPorts, "config" | "finish" | "outlives">,
   result: Pick<
@@ -235,22 +251,27 @@ export async function finishExecution(
   >,
   lease: KeptLease,
   undoClaim: UndoClaim | undefined,
+  reportExit?: () => Promise<void>,
 ): Promise<ReleaseReason | undefined> {
   const { offer, grant, answer, signal } = result;
   const { config } = ports;
+  const root = join(config.attempts, grant.leaseId);
+  const files = join(config.unpublished, grant.leaseId);
+  try {
+    if (answer.kind === "proposed") {
+      mkdirSync(config.unpublished, { recursive: true, mode: 0o700 });
+      renameSync(join(root, OUTPUT), files);
+    }
+  } finally {
+    await reportExit?.();
+  }
   if (offer.target.targetKind === "pickup" && answer.kind === "refused") {
     // Without a worker the lease can run out here while the signal stays open.
     await undoClaim?.(signal, lease.live, lease.live);
-    if (isBudgetRefusal(answer)) return "runner-budget-exhausted";
+    const reason = pickupRefusalRelease(answer);
+    if (reason) return reason;
   }
-  const root = join(config.attempts, grant.leaseId);
   const measured = measuredIn(root, grant);
-  const files = join(config.unpublished, grant.leaseId);
-  // Keep a proposal where it can outlive the attempt's directory.
-  if (answer.kind === "proposed") {
-    mkdirSync(config.unpublished, { recursive: true, mode: 0o700 });
-    renameSync(join(root, OUTPUT), files);
-  }
   if (!signal.aborted)
     await ports.finish({
       ...result,

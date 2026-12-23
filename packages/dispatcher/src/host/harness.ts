@@ -96,13 +96,32 @@ export type Answer =
       readonly reason: string;
       /** When to try again, if the harness said so. */
       readonly retryAtMs?: number;
+      readonly toolUnavailable?: true;
+      readonly installationTool?: string;
     }
   /** The agent ended with a question for a person. */
   | { readonly kind: "asked"; readonly question: Question }
   /** The session ended without a word. */
   | { readonly kind: "ended" };
 
-function refusalOf({ payload, meta }: WorkerRefusedReply | ErrorEnvelope) {
+const installationToolName = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+function toolFailure(frame: WorkerRefusedReply | ErrorEnvelope) {
+  const fields = frame.kind === "error" ? frame.payload.details : frame.payload;
+  if (fields?.toolUnavailable !== true) return {};
+  const tool = fields.installationTool;
+  return {
+    toolUnavailable: true as const,
+    ...(typeof tool === "string" && installationToolName.test(tool)
+      ? { installationTool: tool }
+      : {}),
+  };
+}
+
+function refusalOf(
+  frame: WorkerRefusedReply | ErrorEnvelope,
+): Extract<Answer, { kind: "refused" }> {
+  const { payload, meta } = frame;
   const { code, reason } = payload;
   const { serverTimeMs = 0, retryMs = null } = meta ?? {};
   const retryAtMs =
@@ -112,6 +131,7 @@ function refusalOf({ payload, meta }: WorkerRefusedReply | ErrorEnvelope) {
     kind: "refused" as const,
     code,
     reason,
+    ...toolFailure(frame),
     ...(retryAtMs === undefined ? {} : { retryAtMs }),
   };
 }
@@ -341,18 +361,31 @@ export async function startHarness(
     name,
 
     /** Why this harness may not run the host's orders, or undefined. */
-    async handshake(workflow: Workflow): Promise<string | undefined> {
+    async handshake(
+      workflow: Workflow,
+    ): Promise<Extract<Answer, { kind: "refused" }> | undefined> {
       const reply = await greet();
-      if (isErrorEnvelope(reply))
-        return `${reply.payload.code}: ${reply.payload.reason}`;
+      if (isErrorEnvelope(reply)) {
+        const refusal = refusalOf(reply);
+        return refusal.toolUnavailable
+          ? refusal
+          : { ...refusal, reason: `${refusal.code}: ${refusal.reason}` };
+      }
+      const incompatible = (reason: string) => ({
+        kind: "refused" as const,
+        code: "version-incompatible",
+        reason,
+      });
       if (!isHarnessHandshakeReply(reply))
-        return "The harness did not answer the handshake";
+        return incompatible("The harness did not answer the handshake");
       const { harnessDigest, supportedWorkflows, ready } = reply.payload;
       if (harnessDigest !== release.packageDigest)
-        return `The harness is ${harnessDigest}, not the expected build`;
+        return incompatible(
+          `The harness is ${harnessDigest}, not the expected build`,
+        );
       return ready && supportedWorkflows.includes(workflow)
         ? undefined
-        : `The harness does not take ${workflow} orders`;
+        : incompatible(`The harness does not take ${workflow} orders`);
     },
 
     /** An older harness refuses a feature it does not know. */
@@ -452,15 +485,22 @@ export async function incompatibility(
   cwd: string,
   workflow: Workflow,
   signIn?: Readonly<Record<string, string>>,
-): Promise<string | undefined> {
+): Promise<Extract<Answer, { kind: "refused" }> | undefined> {
   try {
     const session = await startHarness(release, cwd, signIn);
-    const reason = await session.handshake(workflow);
+    const refusal = await session.handshake(workflow);
     await session.end();
-    return reason;
+    return refusal;
   } catch (error) {
-    if (error instanceof ProgramFailed) return error.message;
-    if (error instanceof StillRunning) return "The harness did not end";
+    if (error instanceof ProgramFailed || error instanceof StillRunning)
+      return {
+        kind: "refused",
+        code: "dependency-unavailable",
+        reason:
+          error instanceof ProgramFailed
+            ? error.message
+            : "The harness did not end",
+      };
     throw error;
   }
 }

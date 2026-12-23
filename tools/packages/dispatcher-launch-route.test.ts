@@ -36,6 +36,14 @@ test("a launch names its configured account alias", () => {
   expect(launchSelection(seat, {}).route).not.toHaveProperty("account");
 });
 
+test("a launch names the digest of its brief guidance only when it has one", () => {
+  const briefProfile = `sha256:${"b".repeat(64)}`;
+  expect(launchSelection(seat, {}, briefProfile).route).toMatchObject({
+    briefProfile,
+  });
+  expect(launchSelection(seat, {}).route).not.toHaveProperty("briefProfile");
+});
+
 const lease = {
   workId: "issue:github.com:1:2",
   attempt: 1,

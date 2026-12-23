@@ -24,6 +24,7 @@ import {
   ok,
   type Outcome,
   type Refusal,
+  unavailableTool,
 } from "./refusal.ts";
 import { type Checkpoint, Stopped } from "./time.ts";
 import { type Caller, readTrusted, withTrusted } from "./trusted-file.ts";
@@ -207,11 +208,14 @@ function programDrift(
   checkpoint?: Checkpoint,
 ): Refusal | undefined {
   const found = programDigest(tool.program, tool.id, checkpoint);
-  if (!found.ok) return found;
+  if (!found.ok) return unavailableTool(found, tool.id);
   return found.value === tool.programDigest
     ? undefined
-    : incompatible(
-        `the ${tool.id} program at ${tool.program} changed after the install`,
+    : unavailableTool(
+        incompatible(
+          `the ${tool.id} program at ${tool.program} changed after the install`,
+        ),
+        tool.id,
       );
 }
 
@@ -242,7 +246,10 @@ export function managedProblem(
   checkpoint?: Checkpoint,
 ): Refusal | undefined {
   return installed.record.tools.length === 0
-    ? incompatible("no agent tool is installed for managed work")
+    ? unavailableTool(
+        incompatible("no agent tool is installed for managed work"),
+        "agent-tools",
+      )
     : driftedTools(installed, checkpoint)[0];
 }
 
