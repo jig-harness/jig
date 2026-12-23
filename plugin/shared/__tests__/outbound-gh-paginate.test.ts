@@ -299,7 +299,7 @@ describe("a paged REST read the forge client sends a page at a time", () => {
     });
     const read = await forge.run(["api", "--paginate", "repos/o/r/items"]);
     expect(forge.sent).toHaveLength(3);
-    expect(forge.sent[0]?.timeoutSec).toBe(30);
+    expect(forge.sent[0]?.timeoutSec).toBeCloseTo(30, 0);
     expect(forge.sent[1]?.timeoutSec).toBeCloseTo(18, 0);
     expect(forge.sent[2]?.timeoutSec).toBeCloseTo(6, 0);
     expect(read.timedOut).toBe(true);

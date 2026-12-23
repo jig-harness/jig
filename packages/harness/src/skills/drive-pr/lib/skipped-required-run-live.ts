@@ -35,6 +35,16 @@ import { clearParkedFinding, parkFinding } from "./state/park-finding.ts";
  */
 export type SkippedRunAnswer = "none" | "wait" | "parked" | "workflow-change";
 
+/**
+ * What stops a park its caller no longer owns: `signal` ends the check, and
+ * one ended parks nothing and waits; `fence` runs inside the drive state's
+ * lock as the park is written, and throws to stop it.
+ */
+export interface ParkGuard {
+  signal?: AbortSignal;
+  fence?: () => Promise<void>;
+}
+
 interface SkippedRunInput {
   required: readonly string[];
   /** The head's check runs, already read. */
@@ -95,13 +105,15 @@ export async function stopOnSkippedRequiredRun(
   pr: string,
   head: string,
   input: SkippedRunInput,
+  guard: ParkGuard = {},
 ): Promise<SkippedRunAnswer> {
+  const { signal } = guard;
   const { required, runs, apps, floor, beforePush } = input;
   const named =
     skippedOnlyRequired(runs, required, head, apps, floor).length === 0
       ? []
       : await confirmSkipped(head, input);
-  if (named === "wait") return "wait";
+  if (named === "wait" || signal?.aborted) return "wait";
   if (named.length === 0) {
     await clearParkedFinding(pr, SKIPPED_RUN_PARK_KEY);
     return "none";
@@ -120,6 +132,7 @@ export async function stopOnSkippedRequiredRun(
     }
   }
   const live = await readPrSnapshot(pr, null);
+  if (signal?.aborted) return "wait";
   if (!live.ok || live.value.state !== "OPEN" || live.value.head !== head)
     return waiting(
       "the pull request's head or state changed or cannot be read",
@@ -127,7 +140,12 @@ export async function stopOnSkippedRequiredRun(
   console.error(
     `ci-hold: required check(s) ${named.join(", ")} have only skipped runs on this head${floor === undefined ? "" : " since the hold's release"} and nothing newer queued or running, so no run will come; a workflow's other-label handling needs M13's mirror run or a real run (see ${WORKFLOW_CONVENTION_LINT}); parking ${SKIPPED_RUN_PARK_KEY} for a person`,
   );
-  await parkFinding(pr, SKIPPED_RUN_PARK_KEY, skippedRunDecision(head, named));
+  await parkFinding(
+    pr,
+    SKIPPED_RUN_PARK_KEY,
+    skippedRunDecision(head, named),
+    guard.fence,
+  );
   return "parked";
 }
 
@@ -137,26 +155,33 @@ export async function stopOnSkippedRequiredRun(
  * all completed skips. Any other answer lets the wait go on: the hold was
  * not released on this head, the evidence does not read, a workflow run is
  * still to finish, or a required check failed there, by a check run or a
- * commit status, which the final-CI wait repairs.
+ * commit status, which the final-CI wait repairs. `guard` as for
+ * `stopOnSkippedRequiredRun`.
  */
 export async function parkSkippedAfterRelease(
   pr: string,
   head: string,
   policy: CiPolicy,
+  guard: ParkGuard = {},
 ): Promise<SkippedRunAnswer> {
   const state = await readCiState(pr);
   if (state?.phase !== "released" || state.head !== head) return "none";
   const runs = await readCheckRuns(head);
-  if (!runs.ok) return "wait";
-  return stopOnSkippedRequiredRun(pr, head, {
-    required: policy.requiredChecks,
-    runs: runs.value,
-    apps: policy.requiredApps,
-    floor: {
-      after: state.createdAt,
-      watermark: state.checkRunWatermark,
-      strictAfter: state.source === "external",
+  if (!runs.ok || guard.signal?.aborted) return "wait";
+  return stopOnSkippedRequiredRun(
+    pr,
+    head,
+    {
+      required: policy.requiredChecks,
+      runs: runs.value,
+      apps: policy.requiredApps,
+      floor: {
+        after: state.createdAt,
+        watermark: state.checkRunWatermark,
+        strictAfter: state.source === "external",
+      },
+      beforePush: false,
     },
-    beforePush: false,
-  });
+    guard,
+  );
 }

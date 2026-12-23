@@ -728,6 +728,7 @@ async function waitForCiWitness(
       context.pr,
       reviewedHead,
       context.finalCiWait.witnessObservedAt(),
+      context.held,
     );
     if (zeroRun === "parked") return DRIVE_EXIT.HITL_PARKED;
     zeroRunGrace = zeroRun === "grace";

@@ -36,7 +36,10 @@ import {
 import { clearParkedFinding, parkFinding } from "./state/park-finding.ts";
 import { readCommitStatuses } from "./status/evidence.ts";
 import { readWorkflowRuns } from "./status/workflow-runs.ts";
-import { parkSkippedAfterRelease } from "./skipped-required-run-live.ts";
+import {
+  type ParkGuard,
+  parkSkippedAfterRelease,
+} from "./skipped-required-run-live.ts";
 
 /** The most workflow files read to identify a check's workflow. */
 const MAX_WORKFLOW_FILES = 100;
@@ -80,23 +83,28 @@ async function workflowFiles(
 /**
  * Park after review when no workflow was created for the exact head, or
  * (`skipped-required-run`) when a required check's runs since the hold's
- * release on it are all skips. `signal` ends the read of the base branch's
- * labels setting; an ended read parks nothing.
+ * release on it are all skips. `guard.signal` ends the read of the base
+ * branch's labels setting, and an ended check parks nothing; `guard.fence`
+ * runs inside the drive state's lock as either park is written, and throws
+ * to stop it.
  */
 export async function parkZeroWorkflowRuns(
   pr: string,
   head: string,
   policy: CiPolicy,
   observedAt: number,
-  signal?: AbortSignal,
+  guard: ParkGuard = {},
 ): Promise<"parked" | "grace" | "none"> {
+  const { signal } = guard;
   // A release's own run that skipped a required job leaves nothing to wait
   // for either: no event starts a real run on this head.
-  if ((await parkSkippedAfterRelease(pr, head, policy)) === "parked")
+  if ((await parkSkippedAfterRelease(pr, head, policy, guard)) === "parked")
     return "parked";
+  if (signal?.aborted) return "none";
   const { requiredChecks: required, holdLabel } = policy;
   const missing = await readZeroRunChecks(head, required, observedAt);
   if (typeof missing === "string") return missing;
+  if (signal?.aborted) return "none";
   // The hold label is the `dispatch.labels` of the branch this pull request
   // merges into, whatever its own configuration says.
   const labels = await baseBranchLabels(process.cwd(), {
@@ -104,6 +112,7 @@ export async function parkZeroWorkflowRuns(
     ...(signal === undefined ? {} : { signal }),
   });
   if (!labels.ok) return zeroRunUnread(labels.failure.reason);
+  if (signal?.aborted) return "none";
   const live = await readPrSnapshot(
     pr,
     holdLabel,
@@ -111,6 +120,7 @@ export async function parkZeroWorkflowRuns(
   );
   if (!live.ok) return zeroRunUnread(live.failure.reason);
   if (
+    signal?.aborted ||
     live.value.state !== "OPEN" ||
     live.value.head !== head ||
     live.value.held
@@ -118,7 +128,7 @@ export async function parkZeroWorkflowRuns(
     return "none";
 
   const decision = zeroRunDecision(head, missing);
-  await parkFinding(pr, MISSING_RUN_PARK_KEY, decision);
+  await parkFinding(pr, MISSING_RUN_PARK_KEY, decision, guard.fence);
   console.error(decision.call.question);
   return "parked";
 }

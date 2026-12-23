@@ -29,7 +29,7 @@ if (line.includes(${JSON.stringify(hangOn)})) {
   await Bun.sleep(20_000);
 }
 if (line.startsWith("repo view")) say({ nameWithOwner: "acme/app", defaultBranchRef: { name: "main" } });
-else if (line.startsWith("pr view")) say({ state: "OPEN", headRefOid: "${HEAD}", labels: [] });
+else if (line.startsWith("pr view")) say({ state: "OPEN", headRefOid: "${HEAD}", labels: [], author: { login: "octo" } });
 else if (line.includes("/check-runs")) say([{ total_count: 0, check_runs: [] }]);
 else if (line.includes("/actions/runs")) say([{ total_count: 0, workflow_runs: [] }]);
 else if (line.includes("/status")) say([{ state: "pending", total_count: 0, statuses: [] }]);
@@ -72,7 +72,7 @@ const poll = setInterval(() => {
   takenOverAt = performance.now();
   noteTakeover({ what: "test" });
 }, 20);
-const answer = await zeroRunWitness("7", "${HEAD}", 0);
+const answer = await zeroRunWitness("7", "${HEAD}", 0, []);
 clearInterval(poll);
 console.log(JSON.stringify({ answer, hung: takenOverAt > 0, prompt: performance.now() - takenOverAt < 10_000 }));
 process.exit(0);`,
@@ -95,3 +95,51 @@ process.exit(0);`,
   },
   60_000,
 );
+
+test("a takeover while the zero-run park is being written stops the write", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-zero-run-takeover-"));
+  try {
+    copyEmptyRepo(dir, gitIdentityEnv());
+    const result = await runWithFakeGh({
+      dir,
+      unset: ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_REPO"],
+      // Nothing hangs: every read answers, so the check reaches the park.
+      gh: gh("no read hangs"),
+      code: `import { existsSync } from "node:fs";
+Object.assign(process.env, {
+  JIG_GH_CACHE: "off",
+  JIG_FORGE_BUDGET: "off",
+  JIG_GITHUB_TRANSPORT: "gh",
+  JIG__ci__required_checks: '["tests"]',
+  DRIVE_PR_STATE_DIR: process.cwd() + "/state",
+  DRIVE_PR_MISSING_RUN_GRACE_MS: "0",
+  // The park's write holds the state's lock open, its signal file written first.
+  DRIVE_PR_UPDATE_TEST_DELAY: "1",
+  DRIVE_PR_UPDATE_TEST_SIGNAL: process.cwd() + "/writing",
+});
+const { zeroRunWitness } = await import(${JSON.stringify(join(DRIVER, "zero-run-witness.ts"))});
+const { noteTakeover } = await import(${JSON.stringify(join(DRIVER, "lifecycle.ts"))});
+const { openStore } = await import(${JSON.stringify(join(DRIVER, "../state/store.ts"))});
+let takenOver = false;
+const poll = setInterval(() => {
+  if (!existsSync("writing")) return;
+  clearInterval(poll);
+  takenOver = true;
+  noteTakeover({ what: "test" });
+}, 20);
+const answer = await zeroRunWitness("7", "${HEAD}", 0, []);
+clearInterval(poll);
+const parked = (await openStore("7")).read().state.parked.map((p) => p.key);
+console.log(JSON.stringify({ answer, takenOver, parked }));
+process.exit(0);`,
+    });
+    expectSpawnExit(result, 0);
+    expect(JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "")).toEqual({
+      answer: "none",
+      takenOver: true,
+      parked: [],
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
