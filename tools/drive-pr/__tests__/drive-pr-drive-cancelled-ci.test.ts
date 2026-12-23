@@ -670,8 +670,20 @@ describe.skipIf(skipLongDriveFixture)(
         ],
       );
       exits(r, CI_REPAIR_SPENT_EXIT);
-      expect(r.stderr).toContain(`timed out: ${TIMED_OUT} (timeout-minutes)`);
-      expect(r.stderr).toMatch(/DETAIL=\[[^\]]*lint[^\]]*tests; timed out/);
+      expect(r.stderr).toContain(
+        `TASK=ci-repair RUNS=[40 41] DETAIL=[lint, tests; timed out: ${TIMED_OUT} (timeout-minutes)]`,
+      );
+    });
+
+    it("names it beside another failure in the same failed run", async () => {
+      const r = await driveTimedOut(
+        [{ ...check("lint", "failure", 40), started: LATER }, timedOutTests],
+        [workflowRun(40, "failure")],
+      );
+      exits(r, CI_REPAIR_SPENT_EXIT);
+      expect(r.stderr).toContain(
+        `TASK=ci-repair RUNS=[40] DETAIL=[lint, tests; timed out: ${TIMED_OUT} (timeout-minutes)]`,
+      );
     });
   },
 );

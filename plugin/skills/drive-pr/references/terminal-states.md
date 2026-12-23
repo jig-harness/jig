@@ -1811,7 +1811,8 @@ false "green":
   check run carries any and whose workflow has no run still going on the
   head (a queued re-run of it is waited for as any replacement is), page by page, once
   per job and driver process, and keeps a
-  timed-out job's workflow run out of the once-per-head recovery: not
+  [timed-out job](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s
+  workflow run out of the once-per-head recovery: not
   re-run, not counted, not parked `cancelled-ci`. Its answer names the job,
   its limit and its run time (completion less start). The final CI repairs
   it through the CI-repair path as a failing check, its run named in
