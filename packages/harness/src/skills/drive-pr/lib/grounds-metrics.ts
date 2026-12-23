@@ -14,6 +14,7 @@ import {
   isSevereSeverity,
   lowerSeverity,
   readFindingGrounds,
+  type GroundStatus,
   type SevereFindingGrounds,
 } from "../../../../../../plugin/shared/drive/finding-grounds.ts";
 import {
@@ -22,6 +23,7 @@ import {
   type LoadResult,
 } from "../../../shared/review-threads/ladder.ts";
 import type { PrSample, ReviewSample, ThreadSample } from "./sample.ts";
+import { initiatingBotReviews } from "./sample.ts";
 import { structuralChurn, type ChurnTrip } from "./state/churn.ts";
 import type { RoundPaths } from "./state/round-paths.ts";
 import type { RoundRecord } from "./state/round-records.ts";
@@ -97,13 +99,9 @@ export interface GroundsMetrics {
 
 /** The round each distinct bot-reviewed head was: its order among initiating bot reviews. */
 function roundByHead(reviews: readonly ReviewSample[]): Map<string, number> {
-  const ordered = reviews
-    .filter(
-      (r) => r.isBot && r.initiating && r.oid !== "" && r.submittedAt !== "",
-    )
-    .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
   const map = new Map<string, number>();
-  for (const r of ordered) if (!map.has(r.oid)) map.set(r.oid, map.size + 1);
+  for (const r of initiatingBotReviews(reviews))
+    if (!map.has(r.oid)) map.set(r.oid, map.size + 1);
   return map;
 }
 
@@ -169,22 +167,18 @@ function loweredRounds(
   return missing === 0 ? { ok: true, rounds } : { ok: false, missing };
 }
 
-function ladderReplayOf(
-  sample: PrSample,
+/** Where the ladder's severity clause alone would change over the ungrounded findings. */
+interface LadderCounts {
+  wouldDecline: number;
+  /** Ungrounded findings whose round could not be attributed: left out, not counted as unchanged. */
+  unattributed: number;
+}
+
+function ladderDeclines(
+  config: LadderConfig,
   ungrounded: ReadonlyArray<{ thread: ThreadSample }>,
-  loaded: LoadResult | null | undefined,
-): LadderReplay {
-  const config = loaded?.config ?? null;
-  if (config === null)
-    return {
-      available: false,
-      reason: loaded?.anomaly || "no decline-ladder config was read",
-      ungrounded: ungrounded.length,
-      unattributed: 0,
-      wouldDecline: 0,
-      changed: false,
-    };
-  const rounds = roundByHead(sample.reviews);
+  rounds: ReadonlyMap<string, number>,
+): LadderCounts {
   let wouldDecline = 0;
   let unattributed = 0;
   for (const { thread } of ungrounded) {
@@ -208,13 +202,35 @@ function ladderReplayOf(
     )
       wouldDecline += 1;
   }
+  return { wouldDecline, unattributed };
+}
+
+function ladderReplayOf(
+  sample: PrSample,
+  ungrounded: ReadonlyArray<{ thread: ThreadSample }>,
+  loaded: LoadResult | null | undefined,
+): LadderReplay {
+  const config = loaded?.config ?? null;
+  if (config === null)
+    return {
+      available: false,
+      reason: loaded?.anomaly || "no decline-ladder config was read",
+      ungrounded: ungrounded.length,
+      unattributed: 0,
+      wouldDecline: 0,
+      changed: false,
+    };
+  const counts = ladderDeclines(
+    config,
+    ungrounded,
+    roundByHead(sample.reviews),
+  );
   return {
     available: true,
     reason: "",
     ungrounded: ungrounded.length,
-    unattributed,
-    wouldDecline,
-    changed: wouldDecline > 0,
+    ...counts,
+    changed: counts.wouldDecline > 0,
   };
 }
 
@@ -266,6 +282,33 @@ function brakeReplayOf(input: GroundsReplayInput): BrakeReplay {
   };
 }
 
+/** One reviewer's severe-claim counts, before any reading is folded in. */
+function emptyGrounds(): ReviewerGrounds {
+  return {
+    severe: 0,
+    grounded: 0,
+    absent: 0,
+    unreadable: 0,
+    groundedShare: null,
+  };
+}
+
+/** Fold one severe finding's grounds reading into its reviewer's counts. */
+function tallyGrounds(bucket: ReviewerGrounds, status: GroundStatus): void {
+  bucket.severe += 1;
+  if (status === "present") bucket.grounded += 1;
+  else if (status === "unreadable") bucket.unreadable += 1;
+  else bucket.absent += 1;
+}
+
+/** A count summed over each reviewer's counts, so a total is never kept twice. */
+function total(
+  buckets: readonly ReviewerGrounds[],
+  pick: (bucket: ReviewerGrounds) => number,
+): number {
+  return buckets.reduce((n, bucket) => n + pick(bucket), 0);
+}
+
 /** Read the grounds share per reviewer and the simulated ladder and brake replay. */
 export function computeGroundsMetrics(
   sample: PrSample,
@@ -275,47 +318,26 @@ export function computeGroundsMetrics(
     null,
   ) as Record<string, ReviewerGrounds>;
   const ungrounded: Array<{ thread: ThreadSample }> = [];
-  let severe = 0;
-  let grounded = 0;
-  let absent = 0;
-  let unreadable = 0;
   for (const t of sample.threads) {
     if (!t.startedByBot || !isSevereSeverity(t.severity)) continue;
     const author = t.startedBy ?? "(unknown author)";
-    byAuthor[author] ??= {
-      severe: 0,
-      grounded: 0,
-      absent: 0,
-      unreadable: 0,
-      groundedShare: null,
-    };
-    const bucket = byAuthor[author];
+    byAuthor[author] ??= emptyGrounds();
     const reading = readFindingGrounds(t.body);
-    severe += 1;
-    bucket.severe += 1;
-    if (reading.status === "present") {
-      grounded += 1;
-      bucket.grounded += 1;
-    } else {
-      ungrounded.push({ thread: t });
-      if (reading.status === "unreadable") {
-        unreadable += 1;
-        bucket.unreadable += 1;
-      } else {
-        absent += 1;
-        bucket.absent += 1;
-      }
-    }
+    tallyGrounds(byAuthor[author], reading.status);
+    if (reading.status !== "present") ungrounded.push({ thread: t });
   }
-  for (const bucket of Object.values(byAuthor))
+  const buckets = Object.values(byAuthor);
+  for (const bucket of buckets)
     bucket.groundedShare =
       bucket.severe === 0 ? null : bucket.grounded / bucket.severe;
+  const severe = total(buckets, (b) => b.severe);
+  const grounded = total(buckets, (b) => b.grounded);
   return {
     scope: "inline-threads",
     severe,
     grounded,
-    absent,
-    unreadable,
+    absent: total(buckets, (b) => b.absent),
+    unreadable: total(buckets, (b) => b.unreadable),
     groundedShare: severe === 0 ? null : grounded / severe,
     byAuthor,
     replay: {

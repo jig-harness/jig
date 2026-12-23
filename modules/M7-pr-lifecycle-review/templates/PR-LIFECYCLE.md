@@ -124,8 +124,10 @@ or text quoted), **when** (the input, state or sequence that triggers it) and
 **so what** (the consequence a user or operator would see). A finding that
 cannot say what breaks and how is a question, not a blocking disposition; a
 design or maintainability concern is advisory unless the choice is a one-way
-door (a published interface, a stored format, a migration). Record, for every
-`high` or `blocker` finding, whether its grounds are present, absent or
+door (a published interface, a stored format, a migration). A finding whose
+text is missing, truncated or otherwise unreadable is not a question: it keeps
+the severity it claims and stays blocking until someone reads it. Record, for
+every `high` or `blocker` finding, whether its grounds are present, absent or
 unreadable beside the severity you read: the record is an observation and
 changes no disposition, and a missing or unreadable ground never lowers a
 severity silently.

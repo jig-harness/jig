@@ -64,7 +64,14 @@
 import { isCodeScanningLogin } from "../../../shared/review-threads/code-scanning.ts";
 import type { Outcome } from "../../../shared/drive/outcome.ts";
 import { OUTCOMES } from "../../../shared/drive/outcome.ts";
-import type { CommitSample, PrSample, ReviewSample } from "./sample.ts";
+import type { CommitSample, PrSample } from "./sample.ts";
+import { initiatingBotReviews } from "./sample.ts";
+
+// Re-exported for `fractal.ts` and `fractal-metrics.ts`, which index a
+// thread's round against this population. The definition lives in
+// `sample.ts` so the loop-economy grounds report reads it without importing
+// this module, which imports that report back.
+export { initiatingBotReviews };
 import {
   computeGroundsMetrics,
   type GroundsMetrics,
@@ -397,23 +404,6 @@ export function classifySiblingCommits(
     for (const oid of siblingCommitsOf(first, second)) out.add(oid);
   }
   return out;
-}
-
-/**
- * The reviews that mark a ROUND: initiating bot reviews with a readable head
- * and timestamp, oldest first. Exported so `fractal.ts` indexes a thread's
- * round against the identical population `rounds.reviewedHeads` counts — two
- * private copies of this filter would let "round 4" and "4 reviewed heads"
- * drift apart.
- */
-export function initiatingBotReviews(
-  reviews: ReadonlyArray<ReviewSample>,
-): ReviewSample[] {
-  return reviews
-    .filter(
-      (r) => r.isBot && r.initiating && r.oid !== "" && r.submittedAt !== "",
-    )
-    .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
 }
 
 /**

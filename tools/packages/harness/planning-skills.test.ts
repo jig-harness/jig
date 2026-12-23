@@ -109,7 +109,12 @@ const normalise = (text: string, root: string): string =>
       /\d+ decided by probes, \d+ left not examined (.*?), \d+ to score/g,
       "<n> decided by probes, <n> left not examined $1, <n> to score",
     )
-    .replace(/^\d+ problem\(s\):/gm, "<n> problem(s):");
+    .replace(/^\d+ problem\(s\):/gm, "<n> problem(s):")
+    .replace(/^\d+ criteria not examined\.$/gm, "<n> criteria not examined.");
+
+/** `text` escaped so it matches literally when it is a regular expression's source. */
+const escapeRegExp = (text: string): string =>
+  text.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
 
 /** The audit criteria ids a plugin tree ships, as `M7/criterion-id`. */
 function criteriaIds(pluginDir: string): Set<string> {
@@ -180,7 +185,7 @@ describe.skipIf(
     );
     if (added.length > 0)
       addedCriteria = new RegExp(
-        `^.*\\b(?:${added.map((id) => id.replace(/[/-]/g, "\\$&")).join("|")})\\b.*\\n?`,
+        `^.*\\b(?:${added.map(escapeRegExp).join("|")})\\b.*\\n?`,
         "gm",
       );
   }, 600_000);

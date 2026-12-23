@@ -127,6 +127,14 @@ const isTime = (v: unknown): boolean =>
 const isOptionalGrounds = (v: unknown): boolean =>
   v === undefined || (Array.isArray(v) && v.every(isSevereFindingGrounds));
 
+/** The counts a round may leave unread: `newComments`, `unresolved`, `seenComment`. */
+const optionalCounts = (v: Record<string, unknown>): boolean =>
+  [v.newComments, v.unresolved, v.seenComment].every(nullOr(isCount));
+
+/** The booleans a round may leave unread: `buildFailed`, `conflict`. */
+const optionalFlags = (v: Record<string, unknown>): boolean =>
+  [v.buildFailed, v.conflict].every(nullOr(isFlag));
+
 function isRoundRecord(v: unknown): v is RoundRecord {
   return (
     isRecord(v) &&
@@ -134,8 +142,8 @@ function isRoundRecord(v: unknown): v is RoundRecord {
     v.round >= 1 &&
     isHead(v.head) &&
     isTime(v.at) &&
-    [v.newComments, v.unresolved, v.seenComment].every(nullOr(isCount)) &&
-    [v.buildFailed, v.conflict].every(nullOr(isFlag)) &&
+    optionalCounts(v) &&
+    optionalFlags(v) &&
     isGaps(v.gaps) &&
     explained(v) &&
     isOptionalGrounds(v.grounds)

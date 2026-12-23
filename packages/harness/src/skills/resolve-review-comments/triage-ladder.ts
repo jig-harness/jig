@@ -291,6 +291,21 @@ function takeValue(argv: string[], i: number, flag: string): string {
   return v;
 }
 
+/**
+ * Refuse the grounds flags in a combination or domain the reading cannot
+ * honour: both sources at once, or a status outside the closed vocabulary.
+ * The reading then records `unreadable`, never a guessed `present`.
+ */
+function checkGroundsFlags(findingText: string, groundsRaw: string): void {
+  if (findingText !== "" && groundsRaw !== "")
+    fail(2, "triage-ladder.ts: pass only one of --finding-text and --grounds");
+  if (groundsRaw !== "" && !isGroundStatus(groundsRaw))
+    fail(
+      2,
+      `triage-ladder.ts: --grounds must be present, absent or unreadable (got '${groundsRaw}')`,
+    );
+}
+
 export async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   let severity = "";
@@ -455,13 +470,7 @@ export async function main(): Promise<number> {
       2,
       "triage-ladder.ts: --key requires --pr and a single-line finding key",
     );
-  if (findingText !== "" && groundsRaw !== "")
-    fail(2, "triage-ladder.ts: pass only one of --finding-text and --grounds");
-  if (groundsRaw !== "" && !isGroundStatus(groundsRaw))
-    fail(
-      2,
-      `triage-ladder.ts: --grounds must be present, absent or unreadable (got '${groundsRaw}')`,
-    );
+  checkGroundsFlags(findingText, groundsRaw);
 
   if (local) requireLocalContext(pr, key);
 

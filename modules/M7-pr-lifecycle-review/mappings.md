@@ -519,11 +519,13 @@ grounds** column says what each reviewer supplies: a reviewer that emits the
 four grounds as labelled fields (`Where:`, `What:`, `When:`, `So what:`)
 lets the drive read them directly (the reader is
 `plugin/shared/drive/finding-grounds.ts`), while a reviewer that posts
-prose requires the triaging pass to judge them and record the reading
-(`--grounds present|absent|unreadable` or `--finding-text`). Recording
-changes no outcome, ladder verdict, park or exit code; the round record
-holds each severe finding's reading and the loop-economy report prints the
-grounded share per reviewer and the simulated ladder/brake replay. No
+prose requires the triaging pass to judge them and record the reading in
+its ladder verdict (`--grounds present|absent|unreadable` or
+`--finding-text`). Recording changes no outcome, ladder verdict, park or
+exit code; separately, the round record and the loop-economy report read
+each severe finding's prose automatically with the cue reader, and the
+report prints the grounded share per reviewer and the simulated
+ladder/brake replay. No
 reviewer in the table emits the grounds as fields today; the reference
 reviewer's companion issue covers adding them.
 

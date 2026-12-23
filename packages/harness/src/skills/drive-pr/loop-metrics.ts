@@ -389,6 +389,42 @@ export interface ReportDeps {
   write: (s: string) => void;
 }
 
+/** The fields of a usable drive state that the grounds simulation reads, or none. */
+function groundsEvidenceOf(
+  parsed: unknown,
+  pr: number,
+): Pick<GroundsReplayInput, "roundPaths" | "roundRecords" | "churnAckRound"> {
+  if (!isUsableState(parsed, pr)) return {};
+  const s = parsed as {
+    roundPaths?: GroundsReplayInput["roundPaths"];
+    roundRecords?: GroundsReplayInput["roundRecords"];
+    churnAckRound?: number;
+  };
+  return {
+    ...(s.roundPaths === undefined ? {} : { roundPaths: s.roundPaths }),
+    ...(s.roundRecords === undefined ? {} : { roundRecords: s.roundRecords }),
+    ...(typeof s.churnAckRound === "number"
+      ? { churnAckRound: s.churnAckRound }
+      : {}),
+  };
+}
+
+/** The durable round evidence this clone holds for `pr`, or none when unreadable. */
+async function durableGroundsEvidence(
+  pr: string,
+): Promise<
+  Pick<GroundsReplayInput, "roundPaths" | "roundRecords" | "churnAckRound">
+> {
+  const r = await runDriveState(["get", pr], { stderr: "pipe" });
+  if (r.code !== 0) return {};
+  try {
+    return groundsEvidenceOf(JSON.parse(r.stdout), Number.parseInt(pr, 10));
+  } catch (error) {
+    swallow(error, "drive-state.ts get printed no JSON");
+    return {};
+  }
+}
+
 /**
  * The grounds simulation's inputs, best-effort: the local decline-ladder
  * config, this clone's durable round paths/records and churn setting. Each
@@ -406,26 +442,7 @@ async function resolveGroundsReplay(pr: string): Promise<GroundsReplayInput> {
   }
   if (setting.ok) input.churnRounds = setting.value;
   else input.churnRoundsProblem = setting.failure.reason;
-  const r = await runDriveState(["get", pr], { stderr: "pipe" });
-  if (r.code === 0) {
-    try {
-      const parsed: unknown = JSON.parse(r.stdout);
-      if (isUsableState(parsed, Number.parseInt(pr, 10))) {
-        const s = parsed as {
-          roundPaths?: GroundsReplayInput["roundPaths"];
-          roundRecords?: GroundsReplayInput["roundRecords"];
-          churnAckRound?: number;
-        };
-        if (s.roundPaths !== undefined) input.roundPaths = s.roundPaths;
-        if (s.roundRecords !== undefined) input.roundRecords = s.roundRecords;
-        if (typeof s.churnAckRound === "number")
-          input.churnAckRound = s.churnAckRound;
-      }
-    } catch (error) {
-      swallow(error, "drive-state.ts get printed no JSON");
-    }
-  }
-  return input;
+  return { ...input, ...(await durableGroundsEvidence(pr)) };
 }
 
 const defaultDeps: ReportDeps = {

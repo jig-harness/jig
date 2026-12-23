@@ -615,6 +615,22 @@ export function initiatingFromPrefix(
 }
 
 /**
+ * The reviews that mark a ROUND: initiating bot reviews with a readable head
+ * and timestamp, oldest first. Every consumer that indexes a round — the
+ * loop-economy report and `fractal.ts` alike — reads this one population, so
+ * "round 4" and "4 reviewed heads" cannot drift apart on what a round is.
+ */
+export function initiatingBotReviews(
+  reviews: ReadonlyArray<ReviewSample>,
+): ReviewSample[] {
+  return reviews
+    .filter(
+      (r) => r.isBot && r.initiating && r.oid !== "" && r.submittedAt !== "",
+    )
+    .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
+}
+
+/**
  * Does this review have at least one comment that is NOT a reply, read over
  * ALL its comments rather than the first page?
  *

@@ -121,13 +121,16 @@ whether the four grounds are present, absent or unreadable, beside the
 severity it read (`--grounds present|absent|unreadable`, or
 `--finding-text <file>` for a text the reader can read). A text that cannot
 be read records `unreadable`, never `absent` or `present`. This is a recorded
-observation only: in this issue it changes no outcome, no ladder verdict and
-no brake, park or exit code. Recall comes first: an unreadable or missing
-ground never lowers a severity silently, and any later change that lets grounds
-affect the ladder or the brake is a separate decision on the replay's result.
-The round record holds the reading, and `drive-pr`'s loop-economy report
-prints the grounded share per reviewer with denominators and the simulated
-replay on the ladder and the brake.
+observation only: it changes no outcome, no ladder verdict and
+no brake, park or exit code. Recall comes first: a finding whose text cannot
+be read is not a question and stays blocking until someone reads it; a
+missing or unreadable ground never lowers a severity silently, and any later
+change that lets grounds affect the ladder or the brake is a separate
+decision on the replay's result. The pass's reading is stored with its ladder
+verdict. Separately, the round record and `drive-pr`'s loop-economy report
+read the same prose with the cue reader, and the report prints the grounded
+share per reviewer with denominators and the simulated replay on the ladder
+and the brake.
 
 ### The decline ladder
 
