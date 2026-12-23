@@ -3,30 +3,21 @@
 // hosts, and distinguishing unreadable sources from an empty inbox.
 import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
-import { createPrivateKey } from "node:crypto";
-import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { EnrollmentFailure } from "../../packages/protocol/src/enrollment-failure.ts";
-import { createHubClient } from "../../packages/protocol/src/hub-client.ts";
-import {
-  isEffectEscalateReply,
-  isWorkResultReply,
-  type ViewerBatchReply,
-  type ViewerInboxItem,
-  type ViewerSnapshotReply,
-  type WorkResultRequest,
+import type {
+  ViewerBatchReply,
+  ViewerInboxItem,
+  ViewerSnapshotReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
 import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
-import { assignment, branch } from "../design/hub-storage-fixture.ts";
-import { openLedger, PATCH, push } from "./hub-effects-fixture.ts";
+import { PATCH } from "./hub-effects-fixture.ts";
+import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import {
-  enrollmentScratch,
-  openHost,
-  request as defaultJoinRequest,
-  scope,
-  type TestHub,
-} from "./hub-enrollment-fixture.ts";
+  claimItem,
+  enrollHost,
+  escalatePush,
+} from "./hub-viewer-inbox-fixture.ts";
 import { ALICE, asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
 import {
   FORGE,
@@ -38,6 +29,7 @@ import {
   openWork,
   PULL,
   SECRETS,
+  storeWork,
   WIDGETS,
 } from "./hub-work-fixture.ts";
 
@@ -82,6 +74,53 @@ async function changes(hub: TestHub, cursor: string, payload: object = {}) {
   return answer.payload as unknown as Batch;
 }
 
+const compactHeaders = { ...asAlice, "x-jig-active-work": "1" };
+const mine = { workIdentities: [{ source: FORGE, id: "alice" }] };
+async function watchOutsideAttention(
+  hub: TestHub,
+  id: string,
+  initiallyPresent = false,
+) {
+  const snapshot = async () => {
+    const answer = await askSnapshot(
+      hub,
+      { views: ["work", "inbox"] },
+      compactHeaders,
+    );
+    expect(answer.status).toBe(200);
+    const { rows, cursor } = answer.payload as unknown as Snapshot;
+    return { present: rows.some(({ workId }) => workId === id), cursor };
+  };
+  const before = await snapshot();
+  expect(before.present).toBe(initiallyPresent);
+  let cursor = before.cursor;
+  return async (present: boolean) => {
+    const answer = await askChanges(hub, { cursor }, compactHeaders);
+    expect(answer.status).toBe(200);
+    const {
+      updates,
+      removals,
+      cursor: next,
+    } = answer.payload as unknown as Batch;
+    assert(next);
+    cursor = next;
+    expect(present ? updates.map(({ workId }) => workId) : removals).toContain(
+      id,
+    );
+    expect((await snapshot()).present).toBe(present);
+  };
+}
+const assignOutsideMine = (hub: TestHub) => {
+  const ref = sourceItemOf(ISSUE);
+  assert(ref);
+  storeWork(hub, (db) => {
+    db.run("UPDATE source_item SET assignee='bob' WHERE p=? AND item=?", [
+      ref.partition,
+      ref.item,
+    ]);
+  });
+};
+
 const OPEN_POLICY = {
   revision: null,
   requiredChecks: [],
@@ -125,205 +164,20 @@ function readyPullFacts(overrides: Record<string, unknown> = {}) {
   };
 }
 
-async function enrollHost(
-  hub: TestHub,
-  scratch: ReturnType<typeof enrollmentScratch>,
-  repositories: readonly string[] = [WIDGETS.repoId],
-) {
-  const host = openHost(scratch, hub);
-  const { hostId } = await host.join({
-    ...defaultJoinRequest,
-    scope: {
-      ...scope,
-      repositories: [...repositories],
-    },
-  });
-  await host.status();
-  const enrollment = host.state.read();
-  assert(enrollment);
-  const hubClient = createHubClient(hub.pin, scratch.clock);
-  const signer = () => ({
-    ...enrollment,
-    key: createPrivateKey(enrollment.privateKey),
-  });
-  const report = (payload: WorkResultRequest["payload"]) =>
-    hubClient.signed(
-      "/v1/work/result",
-      {
-        kind: "work.result",
-        v: 1,
-        id: crypto.randomUUID(),
-        payload,
-      } as { id: string },
-      signer(),
-      isWorkResultReply,
-    );
-  return {
-    host,
-    hostId,
-    boot: enrollment.incarnation,
-    hubClient,
-    signer,
-    report,
-  };
-}
-
-async function claimItem(
-  hub: TestHub,
-  scratch: ReturnType<typeof enrollmentScratch>,
-  runner: { readonly hostId: string; readonly boot: string },
-  workId: string,
-  offerId: string,
-  leaseId: string,
-  remaining = 1,
-  targetBranch = `topic-${offerId}`,
-  repositoryId = WIDGETS.repositoryId,
-) {
-  const nowMs = scratch.clock.now();
-  const ref = sourceItemOf(workId);
-  assert(ref);
-  const input = hub.hub.nextSourceInvalidation(ref.partition);
-  const inputs = input ? [input] : [];
-  if (input) {
-    await hub.hub.applySourceInvalidation(input);
-    await hub.hub.confirmSourceInvalidation(input, nowMs);
-  }
-  const offer = await hub.hub.recordWorkOffer({
-    hostId: runner.hostId,
-    boot: runner.boot,
-    grantRevision: 1,
-    workId,
-    offerId,
-    target: workId,
-    evidenceRevision: 1,
-    evaluation: 1,
-    remaining,
-    expiresAtMs: nowMs + 5 * MINUTE,
-    targets: [
-      { ...branch, repositoryId, ref: `refs/heads/${targetBranch}` },
-      { ...assignment, itemId: workId },
-    ],
-    inputs,
-  });
-  expect(offer).toMatchObject({ ok: true });
-  const claim = await hub.hub.claimWork({
-    hostId: runner.hostId,
-    boot: runner.boot,
-    grantRevision: 1,
-    nowMs,
-    workId,
-    expectedEvidenceRevision: 1,
-    evaluationGeneration: 1,
-    authorityGeneration: 1,
-    id: `claim-${offerId}`,
-    offerId,
-    leaseId,
-    expiresAtMs: nowMs + 10 * MINUTE,
-  });
-  expect(claim).toMatchObject({ ok: true });
-  assert(claim.ok && claim.changed);
-  return claim.value;
-}
-
-async function escalatePush(
-  hub: TestHub,
-  scratch: ReturnType<typeof enrollmentScratch>,
-  enrolled: Awaited<ReturnType<typeof enrollHost>>,
-  workId: string,
-  attempt: number,
-  leaseId: string,
-  keySuffix: string,
-  targetBranch: string,
-  repo = WIDGETS.repoId,
-) {
-  const nowMs = scratch.clock.now();
-  await enrolled.report({
-    idempotencyKey: `proposal-${keySuffix}`,
-    workId,
-    attempt,
-    leaseId,
-    resultKind: "proposal",
-    outcome: "proposed",
-    evidenceRevision: 1,
-    completedAtMs: nowMs,
-    patchDigest: PATCH,
-  });
-  let escalated:
-    | {
-        readonly reservationId: string;
-        readonly invocationId: string;
-        readonly inboxItemId: string;
-      }
-    | undefined;
-  using ledger = openLedger(
-    join(scratch.directory, "host"),
-    "hub",
-    scratch.clock.now,
-    {
-      wrap: (writer) => ({
-        ...writer,
-        async consume(payload) {
-          const admitted = await writer.consume(payload);
-          const reply = await enrolled.hubClient.signed(
-            "/v1/effect/escalate",
-            {
-              kind: "effect.escalate",
-              v: 1,
-              id: crypto.randomUUID(),
-              payload: {
-                idempotencyKey: `escalate-${keySuffix}`,
-                reservationId: payload.reservationId,
-                invocationId: payload.invocationId,
-                reason: "ambiguous-network-timeout",
-                observedStateSummary: "No reply from destination",
-                escalatedAtMs: nowMs,
-              },
-            } as { id: string },
-            enrolled.signer(),
-            isEffectEscalateReply,
-          );
-          escalated = {
-            reservationId: payload.reservationId,
-            invocationId: payload.invocationId,
-            inboxItemId: reply.payload.inboxItemId,
-          };
-          return admitted;
-        },
-      }),
-    },
-  );
-  await ledger.perform(
-    {
-      workId,
-      attempt,
-      leaseId,
-      grantRevision: 1,
-      evidenceRevision: 1,
-    },
-    {
-      effectKind: push.effectKind,
-      target: { ...push.target, repo, branch: targetBranch },
-    },
-    () => {
-      throw new EnrollmentFailure("hub-unreachable", "No destination reply");
-    },
-  );
-  assert(escalated);
-  void hub;
-  return escalated;
-}
-
 test("escalated write appears with item name in snapshot and changes, and leaves when resolved", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   await hub.admin.allowViewer({
     ...terms,
+    ...mine,
     capabilities: [...terms.capabilities, "fleet.read"],
     fleetScope: "all",
   });
   const enrolled = await enrollHost(hub, scratch);
   const { hostId, boot } = enrolled;
 
+  assignOutsideMine(hub);
+  const compact = await watchOutsideAttention(hub, ISSUE);
   const before = await snapshot(hub, { views: ["inbox"] });
   expect(before.inbox).toEqual([]);
 
@@ -348,6 +202,7 @@ test("escalated write appears with item name in snapshot and changes, and leaves
   );
 
   // Appears in live changes batch with item name.
+  await compact(true);
   const added = await changes(hub, before.cursor);
   expect(added.inboxUpdates).toEqual([
     expect.objectContaining({
@@ -389,6 +244,7 @@ test("escalated write appears with item name in snapshot and changes, and leaves
   expect(removed.inboxRemovals).toContain(escalated.inboxItemId);
   expect(removed.inboxUpdates ?? []).toEqual([]);
 
+  await compact(false);
   const after = await snapshot(hub, { views: ["inbox"] });
   expect(after.inbox).toEqual([]);
 });
@@ -402,9 +258,12 @@ test("publication waiting for approval appears for visible host, hides from non-
   // Allow Alice to see hosts.
   await hub.admin.allowViewer({
     ...terms,
+    ...mine,
     capabilities: ["work.read", "health.read", "fleet.read"],
     fleetScope: "all",
   });
+  assignOutsideMine(hub);
+  const compact = await watchOutsideAttention(hub, ISSUE);
   const before = await snapshot(hub, { views: ["inbox"] });
   expect(before.inbox).toEqual([]);
 
@@ -431,6 +290,7 @@ test("publication waiting for approval appears for visible host, hides from non-
     approvalId: APPROVAL_ID,
   });
 
+  await compact(true);
   const added = await changes(hub, before.cursor);
   expect(added.inboxUpdates).toEqual([
     expect.objectContaining({
@@ -451,15 +311,18 @@ test("publication waiting for approval appears for visible host, hides from non-
   // Restore host visibility; advance clock past lease -> item leaves.
   await hub.admin.allowViewer({
     ...terms,
+    ...mine,
     capabilities: ["work.read", "health.read", "fleet.read"],
     fleetScope: "all",
   });
+  const liveCompact = await watchOutsideAttention(hub, ISSUE, true);
   const liveSnap = await snapshot(hub, { views: ["inbox"] });
   expect(liveSnap.inbox.map((i) => i.inboxId)).toContain(pubInboxId);
 
   scratch.advance(11 * MINUTE);
   const expired = await changes(hub, liveSnap.cursor);
   expect(expired.inboxRemovals).toContain(pubInboxId);
+  await liveCompact(false);
   const after = await snapshot(hub, { views: ["inbox"] });
   expect(after.inbox).toEqual([]);
 });
@@ -468,6 +331,8 @@ test("merge-ready pull request appears in inbox and leaves when readiness expire
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
 
+  await hub.admin.allowViewer({ ...terms, ...mine });
+  const compact = await watchOutsideAttention(hub, PULL);
   const before = await snapshot(hub, { views: ["inbox"] });
   expect(before.inbox).toEqual([]);
 
@@ -479,6 +344,7 @@ test("merge-ready pull request appears in inbox and leaves when readiness expire
     readyPullFacts(),
   );
 
+  await compact(true);
   const added = await changes(hub, before.cursor);
   expect(added.inboxUpdates).toEqual([
     expect.objectContaining({
@@ -494,6 +360,7 @@ test("merge-ready pull request appears in inbox and leaves when readiness expire
   // When readiness expires, the item leaves via inboxRemovals.
   scratch.advance(11 * MINUTE);
   assert(added.cursor);
+  await compact(false);
   const expired = await changes(hub, added.cursor);
   expect(expired.inboxRemovals).toContain(mergeInboxId);
   expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
@@ -567,6 +434,9 @@ test("follow-up handed to a person on a merged PR appears even though PR is clos
   await using hub = await openWork(scratch);
   await enrollHost(hub, scratch);
 
+  await hub.admin.allowViewer({ ...terms, ...mine });
+  assignOutsideMine(hub);
+  const compact = await watchOutsideAttention(hub, PULL);
   const nowMs = scratch.clock.now();
   await keepManagedPull(
     hub,
@@ -592,6 +462,7 @@ test("follow-up handed to a person on a merged PR appears even though PR is clos
     { mergeSha: MERGE_SHA, earlierLine: { followupUnproven: true } },
   );
 
+  await compact(true);
   const snap = await snapshot(hub, { views: ["inbox"] });
   expect(snap.inbox).toEqual([
     expect.objectContaining({
@@ -616,6 +487,7 @@ test("follow-up handed to a person on a merged PR appears even though PR is clos
     { mergeSha: MERGE_SHA, earlierLine: { followedUp: true } },
   );
 
+  await compact(false);
   const removed = await changes(hub, snap.cursor);
   expect(removed.inboxRemovals).toContain(followupInboxId);
   expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
@@ -856,6 +728,7 @@ test("repair round handed to a person appears in inbox and leaves when PR closes
   const enrolled = await enrollHost(hub, scratch);
   const { hostId, boot } = enrolled;
 
+  await hub.admin.allowViewer({ ...terms, ...mine });
   const nowMs = scratch.clock.now();
   const failedCheck = {
     id: "chk-1",
@@ -883,6 +756,7 @@ test("repair round handed to a person appears in inbox and leaves when PR closes
   );
   await takeOver(hub, 7);
 
+  const compact = await watchOutsideAttention(hub, PULL);
   const before = await snapshot(hub, { views: ["inbox"] });
   expect(before.inbox).toEqual([]);
 
@@ -970,6 +844,7 @@ test("repair round handed to a person appears in inbox and leaves when PR closes
     [ISSUE],
   );
 
+  await compact(true);
   const added = await changes(hub, before.cursor);
   expect(added.inboxUpdates).toEqual([
     expect.objectContaining({
@@ -993,6 +868,7 @@ test("repair round handed to a person appears in inbox and leaves when PR closes
     "closed",
   );
   assert(added.cursor);
+  await compact(false);
   const removed = await changes(hub, added.cursor);
   expect(removed.inboxRemovals).toContain(roundInboxId);
   expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);

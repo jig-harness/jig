@@ -12,7 +12,9 @@ import type {
 import type { SnapshotContent } from "../../storage/feed.ts";
 import { scanWork } from "../../storage/viewer-read.ts";
 import { createInboxItems, inboxStampOf } from "./inbox-items.ts";
-import type { DashboardReader } from "./dashboard-roster.ts";
+import { dashboardRows } from "./dashboard-roster.ts";
+import type { DashboardReader } from "./dashboard-state.ts";
+import type { FeedQuery } from "./feed-read-slices.ts";
 import { inConflict, isOpenPull } from "./merge-facts.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
@@ -143,7 +145,7 @@ export function confirmActiveSnapshot<T extends object>(
 export function readWorkSnapshot(
   storage: Pick<RecoveredHubStorage, "readViewer">,
   repositories: readonly BoundRepository[],
-  view: Views,
+  view: FeedQuery,
   access: ViewerAccess,
   within: readonly string[],
   repositoryIds: readonly string[],
@@ -157,30 +159,35 @@ export function readWorkSnapshot(
     () => (nowMs = moment()),
     async (read, turn): Promise<SnapshotContent | undefined> => {
       const position = read.feedPosition(nowMs, repositoryIds);
+      const active = await dashboard?.(
+        read,
+        turn,
+        access,
+        within,
+        repositoryIds,
+        view,
+        position,
+      );
       const inbox = view.views.includes("inbox")
-        ? await createInboxItems({ storage: read, repositories }).itemsInSlices(
-            turn,
-            access,
-            within,
-            nowMs,
-            dashboard !== undefined,
-          )
+        ? (active?.inbox ??
+          (await createInboxItems({
+            storage: read,
+            repositories,
+          }).itemsInSlices(turn, access, within, nowMs)))
         : undefined;
       const rows: SnapshotRow[] = [];
-      if (dashboard) {
-        const roster = await dashboard(
+      if (active) {
+        if (active.members.size > maxRows) return undefined;
+        const project = dashboardRows(
           read,
           turn,
+          repositories,
           access,
           within,
-          repositoryIds,
-          inbox,
-          view.views.includes("merge"),
-          view.views.includes("health"),
+          active.inbox.candidates,
           nowMs,
         );
-        if (roster.rows.size > maxRows) return undefined;
-        for (const row of roster.rows.values()) {
+        for (const row of await project(active.members)) {
           rows.push({
             sort: String(Number.MAX_SAFE_INTEGER - row.updatedAtMs).padStart(
               16,

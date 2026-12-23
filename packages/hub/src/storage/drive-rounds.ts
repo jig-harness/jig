@@ -295,6 +295,15 @@ export function roundState(
     !changedSince(db, workId, readAtMs, headSha, nowMs);
   const read = isWhole && readinessFacts(db, item, nowMs);
   const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
+  let reviewExpiresAtMs: number | undefined;
+  for (const { expiresAtMs } of (read || undefined)?.reviewPermissionPoints ??
+    []) {
+    if (
+      expiresAtMs > nowMs &&
+      (reviewExpiresAtMs === undefined || expiresAtMs < reviewExpiresAtMs)
+    )
+      reviewExpiresAtMs = expiresAtMs;
+  }
   const rounds = earlierRounds(db, workId);
   const counted = rounds.filter(({ ineligible }) => !ineligible);
   const bound = counted.map(({ round, unrelatedChecks }) => ({
@@ -344,6 +353,7 @@ export function roundState(
   return {
     ref,
     rounds: rounds.length,
+    ...(reviewExpiresAtMs === undefined ? {} : { reviewExpiresAtMs }),
     ...(readiness?.reviewPermissionSkipped
       ? { reviewPermissionSkipped: true as const }
       : {}),
@@ -361,6 +371,7 @@ export interface RoundView {
   readonly rounds: number;
   readonly decision: RoundDecision;
   readonly reviewPermissionSkipped?: true;
+  readonly reviewExpiresAtMs?: number;
   /** What the newest of them does, and its number among those of its kind. */
   readonly newest?: {
     readonly task: DriveRound["task"];

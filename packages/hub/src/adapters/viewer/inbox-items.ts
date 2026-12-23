@@ -46,6 +46,7 @@ export interface InboxSnapshot {
   readonly items: readonly ViewerInboxItem[];
   readonly truncated: boolean;
   readonly candidates?: ReadonlyMap<string, WorkItem | undefined>;
+  readonly attention?: ReadonlySet<string>;
 }
 
 const MAX_SUMMARY = 256;
@@ -58,6 +59,7 @@ export type InboxStorage = Pick<
   | "needsPersonMergeWishes"
   | "hasLiveMergeWish"
   | "inboxCandidateWorkIds"
+  | "dashboardAttentionWorkIds"
 >;
 
 interface RankedItem {
@@ -131,8 +133,17 @@ function publicationSummary(work: WorkItem): string {
 export const inboxItemHash = (item: ViewerInboxItem): string =>
   createHash("sha256").update(JSON.stringify(item)).digest("base64url");
 
-export const inboxStampOf = (items: readonly ViewerInboxItem[]): string =>
-  createHash("sha256").update(JSON.stringify(items)).digest("base64url");
+const inboxStamps = new WeakMap<readonly ViewerInboxItem[], string>();
+
+export function inboxStampOf(items: readonly ViewerInboxItem[]): string {
+  const saved = inboxStamps.get(items);
+  if (saved !== undefined) return saved;
+  const stamp = createHash("sha256")
+    .update(JSON.stringify(items))
+    .digest("base64url");
+  inboxStamps.set(items, stamp);
+  return stamp;
+}
 
 type DescribedEffect = NonNullable<ReturnType<InboxStorage["describedEffect"]>>;
 
@@ -412,6 +423,33 @@ function exhaustedEntry(
   };
 }
 
+/** These states keep a row even when no Inbox card is emitted for it. A
+ * failed run with a scheduled retry or offer is handled by the Hub. A parked
+ * question and a refused publication keep their holds until a decision. */
+function waitsForPerson(
+  work: WorkItem,
+  labelled: boolean,
+  nowMs: number,
+): boolean {
+  return (
+    work.open &&
+    (work.controls.length > 0 ||
+      labelled ||
+      work.holdLabel !== undefined ||
+      work.pullJudgment?.reasons.includes("hold") === true ||
+      work.order?.baseRefusal !== undefined ||
+      (!isOpenPull(work.item) &&
+        work.attempt?.terminal === "failed" &&
+        work.order?.nextDueAtMs === undefined &&
+        work.offeredUntilMs === undefined &&
+        work.order?.waitingStage === undefined &&
+        work.settled === undefined) ||
+      (isOpenPull(work.item) &&
+        work.pullJudgment?.reasons.includes("human-gate") === true &&
+        !isLiveAttempt(work, nowMs)))
+  );
+}
+
 export function createInboxItems({
   storage,
   repositories,
@@ -544,7 +582,18 @@ export function createInboxItems({
     ];
     const merges = yield* escalatedMergeEntries(repositoryIds, works);
     entries.push(...merges.entries);
-    for (const workId of storage.inboxCandidateWorkIds(repositoryIds, nowMs)) {
+    const attention = new Set<string>();
+    const candidates = new Set(
+      storage.inboxCandidateWorkIds(repositoryIds, nowMs),
+    );
+    const stored = keepCandidates
+      ? storage.dashboardAttentionWorkIds(repositoryIds, nowMs)
+      : undefined;
+    if (stored) {
+      for (const id of stored.records) candidates.add(id);
+      for (const id of stored.labelled) candidates.add(id);
+    }
+    for (const workId of candidates) {
       yield;
       const work = works.has(workId)
         ? works.get(workId)
@@ -553,6 +602,12 @@ export function createInboxItems({
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
       entries.push(...workEntries(work, repoId, access, nowMs, merges.pullIds));
+      if (stored && waitsForPerson(work, stored.labelled.has(workId), nowMs))
+        attention.add(workId);
+    }
+    if (keepCandidates) {
+      // The Inbox caps cards for a reply. All their subjects still need rows.
+      for (const { item } of entries) attention.add(item.workId);
     }
     entries.sort(
       (a, b) =>
@@ -565,7 +620,7 @@ export function createInboxItems({
         entries.slice(0, MAX_INBOX).map(({ item }) => item),
       ),
       truncated: entries.length > MAX_INBOX,
-      ...(keepCandidates ? { candidates: works } : {}),
+      ...(keepCandidates ? { candidates: works, attention } : {}),
     };
   }
 

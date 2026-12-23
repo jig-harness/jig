@@ -57,6 +57,7 @@ type Ref = SourceItemRef & {
   readonly assignee_id: string | null;
   readonly people: string;
   readonly author: string | null;
+  readonly mergeable_state: string | null;
 };
 
 function readPeople(value: string): string[] {
@@ -77,7 +78,7 @@ function withId(ref: Omit<Ref, "workId">): Ref[] {
 export interface WorkGroups {
   readonly active: ReadonlyMap<string, SourceItemRef>;
   readonly pulls: ReadonlyMap<string, SourceItemRef>;
-  readonly openPulls: readonly string[];
+  readonly mergePulls: readonly string[];
   readonly queue: ReadonlyMap<string, SourceItemRef>;
   readonly representedByPull: ReadonlySet<string>;
   readonly counts: WorkGroupCounts;
@@ -132,7 +133,7 @@ function sourceRefs(
   return db
     .all<Omit<Ref, "workId">>(
       sql`
-      SELECT i.p AS partition,i.item,i.repo,i.workflow,i.assignee,i.assignee_id,i.author,
+      SELECT i.p AS partition,i.item,i.repo,i.workflow,i.assignee,i.assignee_id,i.author,i.mergeable_state,
         (SELECT coalesce(json_group_array(value_text),'[]') FROM item_facet
           WHERE p=i.p AND item=i.item AND facet='assignee') AS people
       FROM ${from} WHERE ${within(ids)} AND ${isOpen} AND ${condition}`,
@@ -415,8 +416,8 @@ export function* readWorkGroups(
         : queue.has(workId)
           ? "queue"
           : "outside";
-  const result = (openPulls: readonly string[] = []) => ({
-    openPulls,
+  const result = (mergePulls: readonly string[] = []) => ({
+    mergePulls,
     active,
     pulls,
     queue,
@@ -507,5 +508,12 @@ export function* readWorkGroups(
     yield;
     putIssue(ref, mine, ownership, byId, representedByPull, active, queue);
   }
-  return result(pullIds);
+  return result(
+    pullRefs
+      .filter(
+        ({ repo, mergeable_state }) =>
+          repositories.includes(repo) && mergeable_state !== "dirty",
+      )
+      .map(({ workId }) => workId),
+  );
 }

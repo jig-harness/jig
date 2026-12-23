@@ -11,6 +11,10 @@ import {
   readQuery,
   storedInteger,
 } from "./connection.ts";
+import {
+  dashboardAttentionWorkIds,
+  dashboardDeadline,
+} from "./dashboard-attention.ts";
 import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
 import { measurementPurgeStamp } from "./measurement/erased.ts";
 import { liveMergeWish } from "./merge-pulls.ts";
@@ -141,7 +145,8 @@ function lapsed(db: Queries, fromMs: number, toMs: number) {
   );
   const unready = db.all<{ partition: string; item: string }>(
     sql`SELECT p AS partition,item FROM source_item
-      WHERE readiness_expires>${fromMs} AND readiness_expires<=${toMs}`,
+      WHERE p>='repo:' AND p<'repo;' AND source_kind='pull'
+        AND readiness_expires>${fromMs} AND readiness_expires<=${toMs}`,
   );
   const targets = db.all<{ id: string }>(
     sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'
@@ -549,6 +554,14 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           .map((row) => readMergeWishRow(row))
           .filter((wish): wish is StoredMergeWish => wish !== undefined),
       ),
+
+    dashboardAttentionWorkIds: (
+      repositoryIds: readonly string[],
+      nowMs: number,
+    ) => readQuery(() => dashboardAttentionWorkIds(db, repositoryIds, nowMs)),
+
+    dashboardDeadline: (nowMs: number) =>
+      readQuery(() => dashboardDeadline(db, nowMs)),
 
     /** Candidate work IDs within `repositoryIds` that may produce an Inbox
      * item, without scanning idle backlog issues or unrelated repositories. */

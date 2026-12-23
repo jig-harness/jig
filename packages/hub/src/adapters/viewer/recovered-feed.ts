@@ -30,7 +30,8 @@ import type {
   SnapshotKey,
   SnapshotRow,
 } from "../../storage/index.ts";
-import { dashboardRoster, dashboardRosters } from "./dashboard-roster.ts";
+import { dashboardRosters } from "./dashboard-roster.ts";
+import { dashboardState } from "./dashboard-state.ts";
 import { heldFeedBatches, splitBatch } from "./feed-batch.ts";
 import {
   feedDelta,
@@ -162,7 +163,7 @@ export function createRecoveredFeed({
   );
   const seenInbox = createSeenInbox();
   const rosters = dashboardRosters();
-  const dashboard = dashboardRoster(repositories, pickupLabels);
+  const dashboard = dashboardState(repositories, pickupLabels, recoveryEpoch);
   const copySnapshot = queueWorkSnapshots();
   const fleet = createHostCapacity({
     storage,

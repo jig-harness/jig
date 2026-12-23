@@ -4,6 +4,7 @@ import type {
   ViewerRowUpdate,
   ViewerSnapshotReply,
 } from "../../packages/protocol/src/contract/entry.ts";
+import { trackerPartition } from "../../packages/hub/src/storage/records.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { asAlice, ask, frame, hello, terms } from "./hub-viewer-requests.ts";
 import {
@@ -236,9 +237,10 @@ test("the active snapshot keeps decisions about work outside the viewer's Work g
   });
   const active = { ...asAlice, "x-jig-active-work": "1" };
   const withoutInbox = await askSnapshot(hub, { views: ["work"] }, active);
-  expect(ids((withoutInbox.payload as unknown as Snapshot).rows)).not.toContain(
+  expect(ids((withoutInbox.payload as unknown as Snapshot).rows)).toContain(
     ISSUE,
   );
+  expect((withoutInbox.payload as unknown as Snapshot).inbox).toEqual([]);
   const withInbox = await askSnapshot(hub, {}, active);
   const snapshot = withInbox.payload as unknown as Snapshot;
   expect(ids(snapshot.rows)).toContain(ISSUE);
@@ -246,3 +248,66 @@ test("the active snapshot keeps decisions about work outside the viewer's Work g
     expect.objectContaining({ workId: ISSUE, category: "budget-exhausted" }),
   );
 });
+
+for (const [source, id, reassigned] of [
+  ["linear-work", "linear-mine", "linear-other"],
+  [FORGE, "alice", "other"],
+] as const) {
+  test(`the scoped roster removes an issue reassigned with the same display name (${source})`, async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    const headers = {
+      ...asAlice,
+      "x-jig-active-work": "1",
+      "x-jig-work-identity": "1",
+    };
+    await hub.hub.addPartition(trackerPartition(source));
+    await hub.admin.allowViewer({ ...terms, workIdentities: [{ source, id }] });
+    const issue = `issue:${source}:1001:88`;
+    const fact = {
+      sourceInstanceId: source,
+      assignee: "shown",
+      workflowState: "in-progress" as const,
+    };
+    const ownership = (account: string) =>
+      source === FORGE
+        ? { assignees: ["shown", account] }
+        : { assigneeId: account };
+    await keepIssue(hub, issue, scratch.clock.now(), {
+      ...fact,
+      ...ownership(id),
+    });
+    const before = await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      headers,
+      frame("viewer.snapshot", { views: ["work"], limit: 200 }),
+    );
+    expect(before.status).toBe(200);
+    const snapshot = before.payload as unknown as Snapshot;
+    expect(snapshot.rows.some(({ workId }) => workId === issue)).toBe(true);
+    scratch.advance(1);
+    await keepIssue(hub, issue, scratch.clock.now(), {
+      ...fact,
+      ...ownership(reassigned),
+    });
+    const after = await ask(
+      hub,
+      "feed",
+      "/feed/changes",
+      headers,
+      frame("viewer.changes", { cursor: snapshot.cursor }),
+    );
+    expect(after.status).toBe(200);
+    const batch = after.payload as unknown as Batch;
+    expect(batch.removals).toContain(issue);
+    expect(batch.updates.some(({ workId }) => workId === issue)).toBe(false);
+    const assigned = snapshot.rows.find(({ workId }) => workId === issue);
+    if (source === FORGE) {
+      expect(assigned?.assignees?.toSorted()).toEqual([id, "shown"].sort());
+    } else {
+      expect(assigned?.assigneeId).toBe(id);
+    }
+  });
+}

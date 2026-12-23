@@ -3,11 +3,16 @@
 // what ends it (docs/adr/ADR-0036).
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import type {
+  ViewerBatchReply,
+  ViewerSnapshotReply,
+} from "@jig/protocol/contract";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { holdIdOf } from "../../packages/hub/src/storage/work-id.ts";
 import { deliver, stop } from "./hub-offers-fixture.ts";
 import {
   asked,
+  FORGE,
   openQuestions,
   type Questions,
   questionOf,
@@ -113,6 +118,65 @@ test("a dashboard that does not know the question sees nothing of it", async () 
   await askOnce(on);
   expect(await on.inbox({})).toEqual([]);
   expect(await on.inbox()).toHaveLength(1);
+});
+
+test("an agent's question retains an outside issue until the answer is recorded", async () => {
+  await using on = await openQuestions();
+  await on.hub.admin.allowViewer({
+    ...terms,
+    viewer: "front:bob@example.com",
+    repositories: [REPO],
+    workIdentities: [{ source: FORGE, id: "bob" }],
+  });
+  const headers = {
+    ...asAlice,
+    "x-jig-viewer": "Bob@example.com",
+    "x-jig-active-work": "1",
+    "x-jig-hub-questions": "1",
+  };
+  async function snapshot() {
+    const result = await ask(
+      on.hub,
+      "feed",
+      "/feed/snapshot",
+      headers,
+      frame("viewer.snapshot", { views: ["work", "inbox"] }),
+    );
+    expect(result.status).toBe(200);
+    return result.payload as unknown as ViewerSnapshotReply["payload"];
+  }
+  async function changes(cursor: string) {
+    const result = await ask(
+      on.hub,
+      "feed",
+      "/feed/changes",
+      headers,
+      frame("viewer.changes", { cursor }),
+    );
+    expect(result.status).toBe(200);
+    return result.payload as unknown as ViewerBatchReply["payload"];
+  }
+  const attempt = await on.start();
+  using db = new Database(on.hub.config.databasePath, { readwrite: true });
+  db.run(
+    "UPDATE source_item SET assignee_id='another-person' WHERE source_kind='issue'",
+    [],
+  );
+  const before = await snapshot();
+  expect(before.rows.map(({ workId }) => workId)).not.toContain(WORK_ID);
+  expect(await on.report(attempt)).toMatchObject(closed);
+  const entered = await changes(before.cursor);
+  expect(entered.updates.map(({ workId }) => workId)).toContain(WORK_ID);
+  const waiting = await snapshot();
+  expect(waiting.rows.map(({ workId }) => workId)).toContain(WORK_ID);
+  expect(waiting.inbox).toContainEqual(
+    expect.objectContaining({ workId: WORK_ID, category: "needs-decision" }),
+  );
+  expect(await on.send(await on.intent())).toEqual(recorded);
+  expect((await changes(waiting.cursor)).removals).toContain(WORK_ID);
+  expect((await snapshot()).rows.map(({ workId }) => workId)).not.toContain(
+    WORK_ID,
+  );
 });
 
 test("an answer names the question that waits, and a repeat gets the same receipt", async () => {
