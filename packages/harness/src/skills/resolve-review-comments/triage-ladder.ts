@@ -7,7 +7,8 @@
  * Usage:
  *   triage-ladder.ts --severity <sev> --tier <1-4> --category <cat|unknown>
  *                    --self-inflicted true|false|unknown
- *                    [--round N | --pr N [--key KEY]] [--obligatory] [--config PATH]
+ *                    [--round N | --pr N [--key KEY]] [--local] [--obligatory]
+ *                    [--config PATH]
  *
  *   --severity        `blocker` | `high` | `medium` | `low` | `unknown`, as
  *                     `severityOf` in drive-pr's summary-findings.ts reports
@@ -42,10 +43,28 @@
  *   --round           the round ordinal. Omit to read it mechanically from
  *                     `current-round.ts` (never from session memory).
  *   --pr              the PR to read the round for, when `--round` is omitted.
- *                     Defaults to the current branch's PR.
+ *                     Defaults to the current branch's PR. With a known PR,
+ *                     the ladder config is read from the driver's snapshot
+ *                     (`$DRIVE_PR_POLICY_BOUND` for a stacked pull request,
+ *                     else `$DRIVE_PR_POLICY_BASE`) or from the forge (the
+ *                     pull request's base branch when it is the default branch
+ *                     or requires a pull request for changes, else the default
+ *                     branch), never from the checkout under review. A pull
+ *                     request that cannot be identified — an unreadable
+ *                     lookup, or gh finding none for the branch, which its
+ *                     bounded branch search cannot prove — leaves the ladder
+ *                     inert (accepted) and reports why, as does an unreadable
+ *                     base or file. Only `--local` reads the working tree.
  *   --key             persist this finding's verdict with --pr, required before
  *                     a live accepted hold. A --round calculation never records
  *                     evidence for a drive.
+ *   --local           this session reviews no pull request (a person's local
+ *                     review of their own branch): read the working tree's
+ *                     `.config/review-triage.yaml`. Verified before it is
+ *                     honoured: refused (exit 2) with --pr or --key, in a
+ *                     driver pass ($DRIVE_PR_TARGET, $DRIVE_PR_POLICY_BASE or
+ *                     $DRIVE_PR_POLICY_BOUND set), and when the pull request
+ *                     lookup finds one for this tree.
  *   --obligatory      the work must eventually happen, so a decline is
  *                     `deferred` (with a follow-up per deferral-protocol.md)
  *                     rather than `wont-fix`. The obligation boundary is the
@@ -89,8 +108,8 @@ import {
 import {
   CANONICAL_SEVERITIES,
   CATEGORY_UNKNOWN,
-  defaultConfigPath,
   type LadderInput,
+  type LoadResult,
   loadLadder,
   MAX_TIER,
   MIN_TIER,
@@ -98,10 +117,19 @@ import {
   SEVERITY_UNKNOWN,
 } from "../../shared/review-threads/ladder.ts";
 import {
+  loadLadderForReview,
+  unreadableBase,
+} from "../../shared/review-threads/ladder-review.ts";
+import {
+  lookupPr,
+  type PrLookup,
   type RunResult,
-  resolvePr,
   run,
 } from "../../../../../plugin/shared/proc.ts";
+import {
+  POLICY_BASE_VARIABLE,
+  POLICY_BOUND_VARIABLE,
+} from "../../../../../plugin/shared/autonomy.ts";
 import { skillArgv } from "../self.ts";
 
 /** The exact tokens `severityOf` (harness:skills/drive-pr/summary-findings.ts) can
@@ -173,6 +201,71 @@ async function readRound(pr: string): Promise<[number, string]> {
   return interpretRoundResult(r);
 }
 
+/** The driver variables whose presence makes this run a drive pass, never local-only. */
+const DRIVE_CONTEXT_VARIABLES = [
+  "DRIVE_PR_TARGET",
+  POLICY_BASE_VARIABLE,
+  POLICY_BOUND_VARIABLE,
+];
+
+/** Refuse an explicit local review when the arguments or driver identify a PR. */
+function requireLocalContext(pr: string, key: string): void {
+  if (pr !== "" || key !== "")
+    fail(
+      2,
+      "triage-ladder.ts: --local means this session reviews no pull request, so it excludes --pr and --key",
+    );
+  const driver = DRIVE_CONTEXT_VARIABLES.find(
+    (name) => (process.env[name] ?? "").trim() !== "",
+  );
+  if (driver !== undefined)
+    fail(
+      2,
+      `triage-ladder.ts: --local is refused in a driver pass ($${driver} is set): a drive always reviews a pull request.`,
+    );
+}
+
+/**
+ * Load the ladder config for this run. The working tree is read only for a
+ * verified `--local` run; a pull request that cannot be identified — an
+ * unreadable lookup, or gh's bounded branch search finding none — leaves the
+ * ladder inert.
+ */
+async function loadConfigForRun(
+  configPath: string,
+  lookup: PrLookup | null,
+  resolvedPr: string,
+  local: boolean,
+): Promise<LoadResult> {
+  if (local) {
+    const current = lookup ?? (await lookupPr(""));
+    if (current.kind === "found")
+      fail(
+        2,
+        `triage-ladder.ts: --local is refused: this tree has pull request #${current.pr}, whose findings its policy branch's ladder decides.`,
+      );
+  }
+  if (configPath !== "") return loadLadder(configPath);
+  const env = process.env;
+  const override = env.JIG_REVIEW_TRIAGE_CONFIG;
+  if (override !== undefined && override.trim() !== "")
+    return loadLadder(override);
+  if (local) return loadLadderForReview({ pr: "" });
+  if (resolvedPr !== "") return loadLadderForReview({ pr: resolvedPr });
+  const target = (env.DRIVE_PR_TARGET ?? "").trim();
+  if (/^\d+$/.test(target)) return loadLadderForReview({ pr: target });
+  const resolved = lookup ?? (await lookupPr(""));
+  if (resolved.kind === "found")
+    return loadLadderForReview({ pr: resolved.pr });
+  if (resolved.kind === "none")
+    return unreadableBase(
+      "gh found no pull request for the current branch, but its bounded branch search cannot prove none exists; pass --local for a session that reviews no pull request",
+    );
+  return unreadableBase(
+    `the current branch's pull request could not be determined (${resolved.reason})`,
+  );
+}
+
 function takeValue(argv: string[], i: number, flag: string): string {
   const v = argv[i + 1];
   if (v === undefined || v.startsWith("--")) {
@@ -191,6 +284,7 @@ export async function main(): Promise<number> {
   let pr = "";
   let key = "";
   let obligatory = false;
+  let local = false;
   let configPath = "";
 
   for (let i = 0; i < argv.length; i++) {
@@ -231,13 +325,17 @@ export async function main(): Promise<number> {
       case "--obligatory":
         obligatory = true;
         break;
+      case "--local":
+        local = true;
+        break;
       default:
         fail(
           2,
           `triage-ladder.ts: unknown argument: ${a}`,
           "usage: triage-ladder.ts --severity <sev> --tier <1-4> --category <cat|unknown>",
           "                       --self-inflicted true|false|unknown",
-          "                       [--round N | --pr N [--key KEY]] [--obligatory] [--config PATH]",
+          "                       [--round N | --pr N [--key KEY]] [--local] [--obligatory]",
+          "                       [--config PATH]",
         );
     }
   }
@@ -331,12 +429,18 @@ export async function main(): Promise<number> {
       "triage-ladder.ts: --key requires --pr and a single-line finding key",
     );
 
+  if (local) requireLocalContext(pr, key);
+
   const anomalies: string[] = [];
   let round: number;
+  let resolvedPr = pr;
+  let lookup: PrLookup | null = null;
   if (roundRaw !== "") {
     round = Number.parseInt(roundRaw, 10);
   } else {
-    const [read, why] = await readRound(await resolvePr(pr));
+    lookup = await lookupPr(pr);
+    resolvedPr = lookup.kind === "found" ? lookup.pr : "";
+    const [read, why] = await readRound(resolvedPr);
     round = read;
     if (why !== "") {
       anomalies.push(why);
@@ -352,9 +456,7 @@ export async function main(): Promise<number> {
       selfInflictedRaw === "unknown" ? null : selfInflictedRaw === "true",
   };
 
-  const loaded = await loadLadder(
-    configPath === "" ? defaultConfigPath() : configPath,
-  );
+  const loaded = await loadConfigForRun(configPath, lookup, resolvedPr, local);
   // A typo'd --category (`securty`) is not the documented `unknown` token,
   // but resolveStance cannot tell them apart: an unrecognised category only
   // abstains from the categories clause, exactly like `unknown` does, which

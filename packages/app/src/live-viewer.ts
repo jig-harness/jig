@@ -495,10 +495,9 @@ export class LiveViewer {
   healthTotals(days: 7 | 14, signal: AbortSignal) {
     return this.#call("health.totals", { days }, signal);
   }
-  healthStall(signal: AbortSignal) {
-    return this.#call("health.stall", {}, signal, this.#authority?.csrfToken);
-  }
 
+  readonly healthStall = (signal: AbortSignal) =>
+    this.#call("health.stall", {}, signal);
   readonly healthUse = (signal: AbortSignal) =>
     this.#call("health.use", {}, signal);
 
@@ -567,9 +566,7 @@ export class LiveViewer {
     const connection = this.#loop;
     if (!authority || !readable(kind, phase) || !connection)
       throw new ViewerRefusal("offline");
-    // The pause read also carries CSRF on the auth listener.
-    if (csrfToken === undefined || kind === "health.stall")
-      this.#assertRetryReady();
+    if (csrfToken === undefined) this.#assertRetryReady();
     const sent = this.#clock.mark();
     const active = AbortSignal.any([signal, connection.signal]);
     try {
@@ -578,7 +575,8 @@ export class LiveViewer {
         payload,
         authority.capabilities,
         active,
-        csrfToken,
+        csrfToken ??
+          (kind === "health.stall" ? authority.csrfToken : undefined),
         onHeaders,
       );
       active.throwIfAborted();
