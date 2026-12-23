@@ -18,11 +18,13 @@ import {
   type HostPorts,
 } from "../../packages/dispatcher/src/host/attempt.ts";
 import type { Grant, HostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
 import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import type { Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { cleanupIdentity } from "../../packages/dispatcher/src/host/workspace-cleanup.ts";
 import { git } from "../plugin/artifact.ts";
+import { eventually } from "./dispatcher-host-fixture.ts";
 import { makeLoopConfig, makeLoopHarness } from "./dispatcher-loop-fixture.ts";
 
 const REPO = "sample/app";
@@ -80,7 +82,8 @@ function fixture(root: string) {
     endsAtMs: TIME + 1_000,
     target,
   };
-  const clock = { now: () => TIME, sleep: async () => undefined };
+  let nowMs = TIME;
+  const clock = { now: () => nowMs, sleep: async () => undefined };
   const config = {
     ...makeLoopConfig(
       join(root, "state"),
@@ -94,7 +97,7 @@ function fixture(root: string) {
     ),
     repositories: { [REPO]: checkout },
   };
-  const { ports } = makeLoopHarness(config, clock);
+  const { ports, polls, tickFeed } = makeLoopHarness(config, clock);
   const slot = ports.slots.open();
   slot.write({ phase: "granted", offer, grant });
   const directory = join(config.attempts, grant.leaseId);
@@ -183,6 +186,12 @@ function fixture(root: string) {
     },
     slot,
     tree,
+    follow: (signal: AbortSignal) => runHost({ ...ports, hub }, signal),
+    polls,
+    tickFeed,
+    advance: (ms: number) => {
+      nowMs += ms;
+    },
   };
 }
 
@@ -214,6 +223,30 @@ test("a later pass reclaims an attempt whose release could not remove its direct
     await later.sweepCleanup();
     expect(existsSync(host.directory)).toBe(false);
     expect(git(host.checkout, ["worktree", "list"])).not.toContain(host.tree);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a running dispatcher collects the leftover without a restart", async () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-dispatcher-cleanup-loop-"));
+  try {
+    const host = fixture(root);
+    await failRemovalAtRelease(host);
+    host.list();
+    const stop = new AbortController();
+    const done = host.follow(stop.signal);
+    try {
+      await eventually("the first feed poll", () => host.polls() > 0);
+      expect(existsSync(host.dependency)).toBe(true);
+      host.advance(60_000);
+      host.tickFeed();
+      await eventually("the later pass", () => !host.slot.read());
+    } finally {
+      stop.abort();
+      await done;
+    }
+    expect(existsSync(host.directory)).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

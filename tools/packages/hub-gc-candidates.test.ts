@@ -27,7 +27,7 @@ import {
   pushed,
 } from "./hub-effects-fixture.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
-import { issueAnswer, pullAnswer } from "./hub-read-fixture.ts";
+import { issueAnswer, list, pullAnswer } from "./hub-read-fixture.ts";
 import { review } from "./hub-rounds-fixture.ts";
 import { INSTANCE_ID } from "./hub-server-data.ts";
 
@@ -155,6 +155,36 @@ test("the signed cleanup advisory names only ended work of the claimant in scope
     }),
   ).toMatchObject({ status: 403, payload: { code: "outside-scope" } });
 
+  // Unsettled work and a hold label each keep the workspace.
+  using db = new Database(hub.config.databasePath);
+  db.run(
+    "INSERT INTO exclusive_target VALUES ('work','branch','ref',?,1,'r')",
+    [WORK_ID],
+  );
+  expect(await candidates()).toEqual([]);
+  db.run("DELETE FROM exclusive_target WHERE resource_id='ref'");
+  expect(await candidates()).toHaveLength(1);
+  for (const [minute, names, left] of [
+    [11, ["jig:hold"], 0],
+    [12, [], 1],
+  ] as const) {
+    await deliver(world);
+    reads.answer("JigIssue", () =>
+      issueAnswer({
+        state: "CLOSED",
+        updatedAt: `2026-12-16T13:${minute}:00Z`,
+        labels: list(names.map((name) => ({ name }))),
+      }),
+    );
+    expect(
+      await reads.refresher.refresh(
+        { partition: PARTITION, target: TARGET },
+        AbortSignal.timeout(5_000),
+      ),
+    ).toMatchObject({ kind: "refreshed" });
+    expect(await candidates()).toHaveLength(left);
+  }
+
   expect(await stop(world, WORK_ID, "hold")).toMatchObject({ ok: true });
   expect(await candidates()).toEqual([]);
 });
@@ -240,23 +270,24 @@ test("an already published proposal can be collected once its pull request close
   const partition = repoPartition(FORGE, String(REPO_ID));
   if (!hub.hub.partitionHead(partition))
     expect(await hub.hub.addPartition(partition)).toMatchObject({ ok: true });
-  reads.answer("JigPullReadiness", () =>
-    pullAnswer(
-      review(
-        {},
-        {
-          state: "CLOSED",
-          number: 7,
-          updatedAt: "2026-12-16T13:10:00Z",
-        },
+  const readPull = async (state: "OPEN" | "CLOSED", minute: number) => {
+    reads.answer("JigPullReadiness", () =>
+      pullAnswer(
+        review(
+          {},
+          { state, number: 7, updatedAt: `2026-12-16T13:${minute}:00Z` },
+        ),
       ),
-    ),
-  );
-  expect(
-    await reads.refresher.refresh(
-      { partition, target: pullTarget(7) },
-      AbortSignal.timeout(5_000),
-    ),
-  ).toMatchObject({ kind: "refreshed" });
+    );
+    expect(
+      await reads.refresher.refresh(
+        { partition, target: pullTarget(7) },
+        AbortSignal.timeout(5_000),
+      ),
+    ).toMatchObject({ kind: "refreshed" });
+  };
+  await readPull("OPEN", 10);
+  expect(await candidates()).toEqual([]);
+  await readPull("CLOSED", 11);
   expect(await candidates()).toMatchObject([{ workId: WORK_ID, branch }]);
 });
