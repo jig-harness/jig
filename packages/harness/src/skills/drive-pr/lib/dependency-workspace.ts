@@ -182,84 +182,122 @@ function normalizeTail(
   return path.join("/");
 }
 
+interface SymlinkWalk {
+  root: string;
+  start: string;
+  maxDepth: number;
+  targets: Set<string>;
+  seen: Set<string>;
+  resolved: string[];
+  rest: string[];
+  links: number;
+}
+
+type WalkStep = "continue" | "stop";
+
+function lstatKind(
+  root: string,
+  path: string,
+): "missing" | "symlink" | "other" {
+  try {
+    return lstatSync(join(root, path)).isSymbolicLink() ? "symlink" : "other";
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+    throw unreadable(path, error);
+  }
+}
+
+function readSymlink(root: string, path: string): string | null {
+  try {
+    return readlinkSync(join(root, path));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw unreadable(path, error);
+  }
+}
+
+function stepPart(walk: SymlinkWalk): WalkStep {
+  const part = walk.rest.shift() as string;
+  if (part === "" || part === ".") return "continue";
+  if (part === "..") return popPart(walk);
+  return visitPart(walk, part);
+}
+
+function popPart(walk: SymlinkWalk): WalkStep {
+  if (walk.resolved.length === 0) return "stop";
+  walk.resolved.pop();
+  return "continue";
+}
+
+function visitPart(walk: SymlinkWalk, part: string): WalkStep {
+  walk.resolved.push(part);
+  const current = walk.resolved.join("/");
+  const kind = lstatKind(walk.root, current);
+  if (kind === "missing") return recordUnresolved(walk);
+  if (kind === "other") return recordExisting(walk, current);
+  return visitLink(walk, current);
+}
+
+function recordUnresolved(walk: SymlinkWalk): WalkStep {
+  // Keep the unresolved tail when a target or parent directory was deleted.
+  const finalPath = normalizeTail(walk.resolved, walk.rest);
+  if (finalPath !== null && finalPath !== "" && finalPath !== walk.start)
+    walk.targets.add(finalPath);
+  return "stop";
+}
+
+function recordExisting(walk: SymlinkWalk, current: string): WalkStep {
+  if (walk.rest.length === 0 && current !== walk.start)
+    walk.targets.add(current);
+  return "continue";
+}
+
+function visitLink(walk: SymlinkWalk, current: string): WalkStep {
+  if (current !== walk.start) walk.targets.add(current);
+  const state = `${current}\0${walk.rest.join("/")}`;
+  if (walk.seen.has(state) || walk.links >= walk.maxDepth) return "stop";
+  walk.seen.add(state);
+  walk.links += 1;
+  const target = readSymlink(walk.root, current);
+  if (target === null) return "stop";
+  walk.resolved.pop();
+  return queueTarget(walk, target);
+}
+
+function queueTarget(walk: SymlinkWalk, target: string): WalkStep {
+  if (!isAbsolute(target)) {
+    walk.rest.unshift(...target.replaceAll("\\", "/").split("/"));
+    return "continue";
+  }
+  const inside = relative(walk.root, target).replaceAll("\\", "/");
+  if (inside === "" || inside === "..") return "stop";
+  if (inside.startsWith("../") || isAbsolute(inside)) return "stop";
+  walk.resolved = [];
+  walk.rest.unshift(...inside.split("/"));
+  return "continue";
+}
+
 function resolveSymlinkTargets(
   root: string,
   start: string,
   maxDepth = MAX_SYMLINK_DEPTH,
 ): string[] {
-  let initial: ReturnType<typeof lstatSync>;
-  try {
-    initial = lstatSync(join(root, start));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw unreadable(start, error);
-  }
-  if (!initial.isSymbolicLink()) return [];
-
-  const targets = new Set<string>();
-  const seen = new Set<string>();
+  if (lstatKind(root, start) !== "symlink") return [];
   const dir = posix.dirname(start);
-  let resolved = dir === "." ? [] : dir.split("/");
-  const rest = [posix.basename(start)];
-  let links = 0;
-
-  while (rest.length > 0) {
-    const part = rest.shift() as string;
-    if (part === "" || part === ".") continue;
-    if (part === "..") {
-      if (resolved.length === 0) return [...targets];
-      resolved.pop();
-      continue;
-    }
-    resolved.push(part);
-    const current = resolved.join("/");
-    let stat: ReturnType<typeof lstatSync>;
-    try {
-      stat = lstatSync(join(root, current));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        // Keep the unresolved tail when a target or parent directory was deleted.
-        const finalPath = normalizeTail(resolved, rest);
-        if (finalPath !== null && finalPath !== "" && finalPath !== start)
-          targets.add(finalPath);
-        return [...targets];
-      }
-      throw unreadable(current, error);
-    }
-    if (!stat.isSymbolicLink()) {
-      if (rest.length === 0 && current !== start) targets.add(current);
-      continue;
-    }
-    if (current !== start) targets.add(current);
-    const state = `${current}\0${rest.join("/")}`;
-    if (seen.has(state) || links >= maxDepth) return [...targets];
-    seen.add(state);
-    links += 1;
-    let target: string;
-    try {
-      target = readlinkSync(join(root, current));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT")
-        return [...targets];
-      throw unreadable(current, error);
-    }
-    resolved.pop();
-    if (isAbsolute(target)) {
-      const inside = relative(root, target).replaceAll("\\", "/");
-      if (
-        inside === "" ||
-        inside === ".." ||
-        inside.startsWith("../") ||
-        isAbsolute(inside)
-      )
-        return [...targets];
-      resolved = [];
-      rest.unshift(...inside.split("/"));
-    } else {
-      rest.unshift(...target.replaceAll("\\", "/").split("/"));
-    }
+  const walk: SymlinkWalk = {
+    root,
+    start,
+    maxDepth,
+    targets: new Set<string>(),
+    seen: new Set<string>(),
+    resolved: dir === "." ? [] : dir.split("/"),
+    rest: [posix.basename(start)],
+    links: 0,
+  };
+  while (walk.rest.length > 0) {
+    if (stepPart(walk) === "stop") break;
   }
-  return [...targets];
+  return [...walk.targets];
 }
 
 export function workspaceDeclarationTargets(

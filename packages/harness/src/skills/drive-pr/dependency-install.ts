@@ -298,6 +298,36 @@ function cachedManagers(
   };
 }
 
+function declarationInputs(
+  changed: readonly string[],
+  declarationTargets: ReadonlyMap<string, readonly string[]>,
+): Set<string> {
+  const inputs = new Set<string>();
+  for (const path of changed) {
+    if (dependenciesName(posix.basename(path))) inputs.add(path);
+    for (const declaration of declarationTargets.get(path) ?? [])
+      inputs.add(declaration);
+  }
+  return inputs;
+}
+
+function addCandidates(
+  installs: Map<string, Candidate[]>,
+  dir: string,
+  candidates: readonly Candidate[],
+): void {
+  const selected = installs.get(dir) ?? [];
+  installs.set(dir, [...new Set([...selected, ...candidates])]);
+}
+
+function workspaceLockfileIn(
+  managersIn: (dir: string) => Candidate[],
+): (dir: string) => string | undefined {
+  return (dir) =>
+    managersIn(dir).find((candidate) => candidate.manifests === JS_MANIFESTS)
+      ?.lockfile;
+}
+
 async function installCandidates(
   root: string,
   changed: string[],
@@ -315,24 +345,16 @@ async function installCandidates(
     tracked,
     JS_MANIFESTS,
   );
-  const changedInputs = new Set<string>();
-  for (const path of changed) {
-    if (dependenciesName(posix.basename(path))) changedInputs.add(path);
-    for (const declaration of declarationTargets.get(path) ?? [])
-      changedInputs.add(declaration);
-  }
+  const changedInputs = declarationInputs(changed, declarationTargets);
   if (changedInputs.size === 0)
     return { candidates: installs, declarationTargets };
 
-  const locks = trackedLockfiles(tracked);
   const trackedSet = new Set(tracked);
   // A member's manifest may have been deleted by the merge; the paths the
   // merge changed still show that the member held one.
   const held = new Set([...trackedSet, ...changed]);
-  const managersIn = cachedManagers(root, locks);
-  const workspaceLockfileIn = (dir: string): string | undefined =>
-    managersIn(dir).find((candidate) => candidate.manifests === JS_MANIFESTS)
-      ?.lockfile;
+  const managersIn = cachedManagers(root, trackedLockfiles(tracked));
+  const lockfileIn = workspaceLockfileIn(managersIn);
 
   // A workspace owns its members; otherwise use the nearest lockfile.
   for (const path of changedInputs) {
@@ -342,11 +364,9 @@ async function installCandidates(
       trackedSet,
       held,
       managersIn,
-      workspaceLockfileIn,
+      lockfileIn,
     );
-    if (match === null) continue;
-    const selected = installs.get(match.dir) ?? [];
-    installs.set(match.dir, [...new Set([...selected, ...match.candidates])]);
+    if (match !== null) addCandidates(installs, match.dir, match.candidates);
   }
   return { candidates: installs, declarationTargets };
 }
