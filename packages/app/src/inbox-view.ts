@@ -31,6 +31,7 @@ import {
   type Press,
   pressOf,
 } from "./inbox-settle.ts";
+import { InboxMessages } from "./inbox-messages.ts";
 import { nextOf, titleOf, whyOf } from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { answerRepo, type PersonalWrites } from "./personal-write.ts";
@@ -227,6 +228,7 @@ export class InboxView {
   readonly #settlement: InboxSettlement | undefined;
   readonly #answers: SentAnswers | undefined;
   readonly #question: QuestionPanel | undefined;
+  readonly #messages: InboxMessages | undefined;
   readonly #unsubscribe: (() => void) | undefined;
   readonly #pressed = new Map<string, Pressed>();
   #state: LiveState;
@@ -263,6 +265,7 @@ export class InboxView {
     this.#send = new SendPanel(writes);
     this.#answers = answers;
     this.#question = answers && new QuestionPanel(answers);
+    this.#messages = viewer && new InboxMessages(viewer);
     this.#unsubscribe = answers?.subscribe(() => {
       const { selected, opensFirst } = this.#route;
       this.update(this.#state, selected, opensFirst);
@@ -294,6 +297,7 @@ export class InboxView {
   ): void {
     this.#state = state;
     this.#route = { selected, opensFirst };
+    this.#messages?.update(state);
     const sameScope = state.scopeEpoch === this.#scopeEpoch;
     if (!sameScope) {
       this.#scopeEpoch = state.scopeEpoch;
@@ -428,6 +432,7 @@ export class InboxView {
     this.#unsubscribe?.();
     this.#send.cancel();
     this.#settlement?.dispose();
+    this.#messages?.dispose();
   }
 
   /** Presses whose item has left the list. An item that came
@@ -475,6 +480,7 @@ export class InboxView {
     ];
     paint(this.root, [
       ...warnings,
+      ...(this.#messages ? [this.#messages.root] : []),
       ...groups
         .filter(({ entries, empty }) => entries.length || empty)
         .map(({ id, title, sign, entries, empty, known = true }) =>

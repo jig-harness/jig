@@ -101,6 +101,7 @@ import { offerOperations } from "./offers.ts";
 import { outboundOperations } from "./outbound.ts";
 import { roundOfferOperations } from "./round-offers.ts";
 import { takeOverOperations } from "./take-over-pull.ts";
+import { inboxMessageOperations } from "./inbox-messages.ts";
 import { ownerPrioritiesOperations } from "./owner-priorities.ts";
 import { pickupOperations } from "./pickups.ts";
 import { priorityFactOperations } from "./priority-facts.ts";
@@ -745,13 +746,24 @@ export async function recoverHubStorage(
       writer.purge,
       writer.serving,
     ),
-    requestReasonOperations(
-      read,
-      options.log,
-      fence,
-      writer.purge,
-      writer.serving,
-      (db, requestId) => storedViewerRequest(db, requestId, now()),
+    Object.assign(
+      requestReasonOperations(
+        read,
+        options.log,
+        fence,
+        writer.purge,
+        writer.serving,
+        (db, requestId) => storedViewerRequest(db, requestId, now()),
+      ),
+      inboxMessageOperations(
+        writer.mutate,
+        read,
+        now,
+        options.log,
+        fence,
+        writer.purge,
+        writer.serving,
+      ),
     ),
   );
   const measured = measurementOperations(

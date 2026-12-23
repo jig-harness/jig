@@ -31,6 +31,7 @@ import { providerRefusalFor } from "./provider-policy.ts";
 import { startAdoptions } from "./adoptions.ts";
 import { startFollowups } from "./followups.ts";
 import { startLapses } from "./lapses.ts";
+import { startInboxUpkeep } from "./inbox-upkeep.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { startPickups } from "./pickups.ts";
 import { startRounds } from "./rounds.ts";
@@ -56,6 +57,7 @@ import { deliveredUsageHandler } from "../viewer/delivered-usage.ts";
 import { healthStallHandler } from "../viewer/health-stall.ts";
 import { healthTotalsHandler } from "../viewer/health-totals.ts";
 import { healthUseHandler } from "../viewer/health-use.ts";
+import { inboxPostHandlers } from "../viewer/inbox-post.ts";
 import { prioritiesStatusHandler } from "../viewer/priorities-status.ts";
 import { workDiffHandler } from "../viewer/work-diff.ts";
 import { workRoundsHandler } from "../viewer/work-rounds.ts";
@@ -319,6 +321,7 @@ async function serve(
     ...workRoundsHandler(views),
     ...workDiffHandler({ ...views, workDiff }),
     ...prioritiesStatusHandler({ ...views, overview: priorities.overview }),
+    ...inboxPostHandlers(views),
     ...optionalPushHandlers({
       ...views,
       config: pushConfig,
@@ -487,6 +490,16 @@ async function serve(
         level: "error",
         event: "hub.defect",
         fields: { phase: "lapses" },
+      }),
+  });
+  await using _inboxUpkeep = startInboxUpkeep({
+    clock,
+    storage: authority,
+    onDefect: ({ cause }) =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "inbox-upkeep", ...faultFields(cause) },
       }),
   });
   await using _upkeep = startMeasurementUpkeep({

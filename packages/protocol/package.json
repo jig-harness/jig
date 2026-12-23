@@ -32,6 +32,7 @@
     "./health-stall": "./src/health-stall.ts",
     "./health-use": "./src/health-use.ts",
     "./priorities-status": "./src/priorities-status.ts",
+    "./inbox-post": "./src/inbox-post.ts",
     "./work-diff": "./src/work-diff.ts",
     "./work-rounds": "./src/work-rounds.ts",
     "./web-push": "./src/web-push.ts",

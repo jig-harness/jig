@@ -63,6 +63,7 @@ import { deliveredUsageHandler } from "../../packages/hub/src/viewer/delivered-u
 import { healthTotalsHandler } from "../../packages/hub/src/viewer/health-totals.ts";
 import { healthUseHandler } from "../../packages/hub/src/viewer/health-use.ts";
 import type { PrioritiesOverview } from "../../packages/hub/src/program/priorities-overview.ts";
+import { inboxPostHandlers } from "../../packages/hub/src/viewer/inbox-post.ts";
 import { prioritiesStatusHandler } from "../../packages/hub/src/viewer/priorities-status.ts";
 import { workDiffHandler } from "../../packages/hub/src/viewer/work-diff.ts";
 import type { PullDiffReader } from "../../packages/hub/src/adapters/sources/pull-diff.ts";
@@ -359,6 +360,7 @@ export async function openHub(
       ...deliveredUsageHandler(views),
       ...healthUseHandler(views),
       ...workRoundsHandler(views),
+      ...inboxPostHandlers(views),
       ...workDiffHandler({ ...views, workDiff: options.workDiff }),
       ...prioritiesStatusHandler({
         ...views,
