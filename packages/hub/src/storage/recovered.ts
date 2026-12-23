@@ -1,3 +1,5 @@
+import { Database } from "bun:sqlite";
+import { drizzle } from "drizzle-orm/bun-sqlite";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { baseMergeabilityOperations } from "./base-mergeability.ts";
 import { mergePublisherOperations } from "./merge-publisher.ts";
@@ -49,6 +51,8 @@ import { feedOperations } from "./feed.ts";
 import { accountBudgetOperations } from "./account-budgets.ts";
 import { accountUseOperations } from "./account-use.ts";
 import { hostOperations } from "./host.ts";
+import { observedQueries } from "./observed-queries.ts";
+import { keepStatements } from "./statements.ts";
 import { connectorWriter } from "./connector-write.ts";
 import { connectorScanOperations, inventoryOperations } from "./inventory.ts";
 import {
@@ -493,6 +497,13 @@ export async function recoverHubStorage(
   if (!recovered.ok) return recovered;
   const connection = recovered.value;
   const { read, fence, anchorHeads } = connection;
+  const useReader = new Database(config.databasePath, {
+    readonly: true,
+    strict: true,
+    safeIntegers: true,
+  });
+  keepStatements(useReader);
+  const useRead = observedQueries(drizzle(useReader));
   const now = options.now ?? Date.now;
   const writer = coordinatorWriter(connection, options, now);
   const readViewer = viewerRead(
@@ -523,7 +534,7 @@ export async function recoverHubStorage(
     Object.assign(
       hostOperations(mutate, now, fence.recoveryEpoch),
       accountBudgetOperations(read),
-      accountUseOperations(read),
+      accountUseOperations(useRead),
     ),
   );
   const sources = Object.assign(
@@ -684,7 +695,10 @@ export async function recoverHubStorage(
           ready: writer.ready,
           stop: writer.stop,
           anchorHeads,
-          [Symbol.dispose]: writer[Symbol.dispose],
+          [Symbol.dispose]: () => {
+            writer[Symbol.dispose]();
+            useReader.close();
+          },
         },
       ),
     ),
