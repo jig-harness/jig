@@ -266,7 +266,7 @@ async function setup(compareFiles = false) {
     });
     const lister = createPullLister({
       targets: () =>
-        hub.hub.pullsToRead(PULL.partition, slug, scratch.clock.now()),
+        hub.hub.capturePullsToRead(PULL.partition, slug, scratch.clock.now()),
       refresher,
       reader,
       onDefect: (defect) => {

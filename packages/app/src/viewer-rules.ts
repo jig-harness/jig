@@ -39,6 +39,7 @@ export interface LiveState {
   readonly now: number;
   readonly scopeEpoch: number;
   readonly dataVersion: number;
+  readonly parallelWork?: boolean;
   /** Dashboard build named by the Hub on `viewer.hello` (`jig-relay-...` or `"off"`). */
   readonly relayBuild?: string | undefined;
 }
@@ -71,9 +72,19 @@ export const INBOX_PAGES_MAX = 10;
 export const healthPages = 20;
 
 /** Host capacity carries no work rows, so a feed update leaves it usable. */
-export function readable(kind: string, phase: string): boolean {
+export function workReadKind(kind: string): boolean {
+  return kind === "work.list" || kind === "work.show";
+}
+
+export function readable(
+  kind: string,
+  phase: string,
+  parallelWork = false,
+): boolean {
   return (
-    phase === "live" || (kind === "host.capacity" && phase === "catching-up")
+    phase === "live" ||
+    (phase === "catching-up" &&
+      (kind === "host.capacity" || (parallelWork && workReadKind(kind))))
   );
 }
 

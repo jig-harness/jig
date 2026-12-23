@@ -100,13 +100,13 @@ import {
 } from "./graphql.ts";
 import {
   type InventoryAnswer,
-  type PageReader,
   type PageRequest,
   type ReadOutcome,
   type SourcePage,
   startRead,
   type TargetAnswer,
   unread,
+  withPullSendEvidence,
 } from "./read.ts";
 import {
   type ParsedTarget,
@@ -213,7 +213,7 @@ function comparison(pull: Json): string {
 interface Session {
   readonly forgeId: string;
   readonly repository: GithubRepository;
-  readonly pages: PageReader;
+  readonly pages: ReturnType<typeof startRead>;
   readonly permissions: ReturnType<typeof createReviewPermissionCache>;
   readonly comparisonFiles: boolean;
   readonly markOf: (pull: Json) => Promise<void>;
@@ -520,15 +520,16 @@ async function readPull(
   managed: boolean,
   firstPage?: ReadOutcome<Located>,
 ): Promise<ReadOutcome<TargetAnswer>> {
+  const answered = (answer: ReadOutcome<TargetAnswer>) =>
+    withPullSendEvidence(answer, session.pages.lastSentAtMs, managed);
   const operation = managed ? "JigPullReadiness" : "JigPull";
   const query = managed ? PULL_READINESS_QUERY : PULL_QUERY;
   const read = new PullRead(managed);
-  const { threads, timeline } = read;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const variables = {
       number,
-      threads: threads.cursor,
-      history: timeline.cursor,
+      threads: read.threads.cursor,
+      history: read.timeline.cursor,
     };
     const located =
       firstPage ??
@@ -538,18 +539,21 @@ async function readPull(
         { field: "pullRequest", id: "number", value: number },
       ));
     firstPage = undefined;
-    if (!located.ok) return located;
+    if (!located.ok) return answered(located);
     // A pull that disappears between two pages settles nothing.
     if (located.value.kind === "absent")
-      return page === 0
-        ? ok(located.value)
-        : pullReadFailure("source-moved", managed);
+      return answered(
+        page === 0
+          ? ok(located.value)
+          : pullReadFailure("source-moved", managed),
+      );
     const found = read.compared(located.value);
     const broken = read.take(found);
-    if (broken) return pullReadFailure(broken, managed);
-    if (read.done) return finishPull(session, number, found, read);
+    if (broken) return answered(pullReadFailure(broken, managed));
+    if (read.done)
+      return answered(await finishPull(session, number, found, read));
   }
-  return unread("incomplete-read");
+  return answered(unread("incomplete-read"));
 }
 
 async function readPullBatch(
@@ -562,12 +566,15 @@ async function readPullBatch(
     query: pullBatchQuery(numbers),
     variables: address(session.repository),
   });
+  const { lastSentAtMs } = session.pages;
   if (!page.ok && !BATCH_RETRY.includes(page.failure.code))
-    return numbers.map(() => page);
+    return numbers.map(() => withPullSendEvidence(page, lastSentAtMs, true));
+  const retry = (number: number) =>
+    readPull(continueRead({ lastSentAtMs }), number, true);
   const answers: ReadOutcome<TargetAnswer>[] = [];
   for (const [index, number] of numbers.entries()) {
     if (!page.ok) {
-      answers.push(await readPull(continueRead(), number, true));
+      answers.push(await retry(number));
       continue;
     }
     const alias = pullPage(page.value, index);
@@ -581,11 +588,12 @@ async function readPullBatch(
     const origin = {
       startedAtMs: session.pages.startedAtMs,
       authorityGeneration: page.value.authorityGeneration,
+      lastSentAtMs,
     };
     answers.push(
       first.ok
         ? await readPull(continueRead(origin), number, true, first)
-        : await readPull(continueRead(), number, true),
+        : await retry(number),
     );
   }
   return answers;

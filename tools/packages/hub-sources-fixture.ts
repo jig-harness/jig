@@ -214,17 +214,26 @@ const repositoryAnswer = (fields: object) => ({
   },
 });
 
+function requestedPulls(
+  query: string,
+  aliases: RegExp,
+  pull: (number: number) => object | undefined,
+) {
+  return [...query.matchAll(aliases)].map(([, alias, number]) => {
+    const data = object(object(pull(Number(number)))?.data);
+    return [String(alias), object(data?.repository)?.pullRequest] as const;
+  });
+}
+
 function batchAnswer(
   query: string,
   pull: (number: number) => object | undefined,
 ) {
-  const aliases = [
-    ...query.matchAll(/(pull\d+): pullRequest\(number: (\d+)\)/g),
-  ];
-  const fields = aliases.map(([, alias, number]) => {
-    const data = object(object(pull(Number(number)))?.data);
-    return [String(alias), object(data?.repository)?.pullRequest];
-  });
+  const fields = requestedPulls(
+    query,
+    /(pull\d+): pullRequest\(number: (\d+)\)/g,
+    pull,
+  );
   return repositoryAnswer(Object.fromEntries(fields));
 }
 
@@ -232,36 +241,32 @@ function mergeabilityAnswer(
   query: string,
   pull: (number: number) => object | undefined,
 ) {
-  const aliases = [...query.matchAll(/(p\d+): pullRequest\(number: (\d+)\)/g)];
-  const fields = aliases.map(([, alias, number]) => {
-    const data = object(object(pull(Number(number)))?.data);
-    const found = object(object(data?.repository)?.pullRequest);
-    if (!found) return [String(alias), null];
+  const pulls = requestedPulls(
+    query,
+    /(p\d+): pullRequest\(number: (\d+)\)/g,
+    pull,
+  );
+  const fields = pulls.map(([alias, answer]) => {
+    const found = object(answer);
+    if (!found) return [alias, null];
     const base = object(object(found.baseRef)?.target)?.oid ?? found.baseRefOid;
     return [
-      String(alias),
+      alias,
       {
         number: found.number,
         state: found.state,
         headRefOid: found.headRefOid,
         baseRefName: found.baseRefName,
         baseRefOid: found.baseRefOid,
-        mergeable: found.mergeable,
+        mergeable:
+          found.mergeable === undefined ? "MERGEABLE" : found.mergeable,
         mergeStateStatus: found.mergeStateStatus,
         baseRef: { target: { oid: base } },
       },
     ];
   });
-  return {
-    data: {
-      r0: {
-        databaseId: REPO_ID,
-        nameWithOwner: "example-owner/sample",
-        owner: OWNER,
-        ...Object.fromEntries(fields),
-      },
-    },
-  };
+  const { repository } = repositoryAnswer(Object.fromEntries(fields)).data;
+  return { data: { r0: repository } };
 }
 
 interface SourceState {

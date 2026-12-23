@@ -5,6 +5,7 @@ import { controlInForce } from "./controls-in-force.ts";
 import { waitingDispatch } from "./offers.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { managedPullRoster } from "./followup.ts";
+import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
 import { parseStoredJson } from "./records.ts";
 import {
   repoHoldLabels,
@@ -139,6 +140,7 @@ export function dashboardDeadline(db: Queries, nowMs: number): number {
       UNION ALL SELECT min(${holdUntil}) FROM control_request WHERE p='work' AND action='hold'
         AND disposition IS NULL AND ${holdUntil}>${nowMs}
       UNION ALL SELECT min(at) FROM (${sourceIneligibleDeadlinesAfter(nowMs)})
+      UNION ALL SELECT min(at) FROM (${readinessDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(${wishUntil}) FROM merge_wish WHERE p='work'
         AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending') AND ${wishUntil}>${nowMs}
     )

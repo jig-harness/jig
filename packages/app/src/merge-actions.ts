@@ -196,6 +196,7 @@ export class MergeActions {
   #version = -1;
   #stamp = "";
   #paintKey = "";
+  #wasReadable = false;
 
   readonly #recorded: ((workId: string) => void) | undefined;
 
@@ -217,11 +218,12 @@ export class MergeActions {
     const changed =
       targetKey(target) !== targetKey(this.#target) ||
       state.scopeEpoch !== this.#state.scopeEpoch;
-    const connected = state.phase === "live" && this.#state.phase !== "live";
     this.#state = state;
     this.#target = target;
     if (changed) this.#reset();
-    if (state.phase !== "live" && this.dialog.open) this.dialog.close();
+    const connected = this.#live && !this.#wasReadable;
+    this.#wasReadable = this.#live;
+    if (!this.#live && this.dialog.open) this.dialog.close();
     if (changed || connected || state.dataVersion !== this.#version) {
       this.#version = state.dataVersion;
       void this.#refresh();
@@ -325,7 +327,12 @@ export class MergeActions {
   }
 
   get #live() {
-    return this.#state.phase === "live" && !this.#scope.signal.aborted;
+    return (
+      !this.#scope.signal.aborted &&
+      (this.#state.phase === "live" ||
+        (this.#state.parallelWork === true &&
+          this.#viewer.openWork.confirmed(this.#target?.workId)))
+    );
   }
 
   async #read(signal: AbortSignal): Promise<MergeControl | undefined> {
@@ -625,6 +632,7 @@ export class MergeActions {
     if (this.#sending || this.#retry || !this.#live) return [];
     if (!this.#isShown(item)) return this.#elsewhere(item);
     const { wish, workId } = item;
+    if (this.#state.phase !== "live") return this.#earlyOffer(item);
     if (wish && ["merged", "verifying"].includes(wish.stage)) return [];
     if (
       wish &&
@@ -638,6 +646,21 @@ export class MergeActions {
       ? (item.releases ?? []).flatMap((release) => this.#releases(release))
       : [];
     return releases.length ? releases : this.#offer(item);
+  }
+
+  #earlyOffer(item: MergeControl): HTMLElement[] {
+    const shown = confirmation(item);
+    const current =
+      shown &&
+      this.#viewer.openWork.allows("merge.wish", {
+        workId: shown.workId,
+        mode: "merge",
+        expectedEvidenceRevision: shown.evidenceRevision,
+        expectedOccurrenceId: shown.occurrenceId,
+      });
+    return current && this.#allowed && !item.wish
+      ? [mergeAction(() => this.#open(shown))]
+      : [];
   }
 
   /** Merge shows what stands now, where a card's commit is not known to. */
@@ -706,7 +729,14 @@ export class MergeActions {
   }
 
   #askAgain(workId: string | undefined): HTMLElement[] {
-    if (!workId || !this.#allowed || this.#sending || this.#retry) return [];
+    if (
+      !workId ||
+      !this.#allowed ||
+      this.#sending ||
+      this.#retry ||
+      this.#state.phase !== "live"
+    )
+      return [];
     return [
       action("Ask again", () =>
         this.#run((signal) => this.#viewer.merge(workId, signal, true)),

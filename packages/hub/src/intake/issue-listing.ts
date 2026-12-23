@@ -6,9 +6,9 @@ import type {
   CoverageGapReason,
   HubStorage,
   RecoveredHubStorage,
-  SourceTarget,
 } from "../storage/index.ts";
 import { trackerPartition } from "../storage/index.ts";
+import { PULL_POLL_LIMIT } from "../storage/pull-readiness.ts";
 import { type OnDefect, reportReadFailure } from "./defect.ts";
 import type { ListedIssues } from "./github-reader.ts";
 import type { ReadHold, ReadOutcome } from "./read.ts";
@@ -75,15 +75,19 @@ const RETRY_PAGE: readonly CoverageGapReason[] = [
 
 /** Refresh the pulls opened by this Hub through the same intake as a delivery. */
 export function createPullLister(options: {
-  readonly targets: (repositoryId: string) => readonly SourceTarget[];
-  readonly refresher: Pick<SourceRefresher, "refreshBatch">;
+  readonly targets: (repositoryId: string) => readonly CapturedTarget[];
+  readonly refresher: Pick<
+    SourceRefresher,
+    "refreshBatch" | "recordSkippedReadiness"
+  >;
   readonly reader: Pick<GithubReader, "readPulls">;
   readonly onDefect: OnDefect;
 }): IssueLister {
   const { reader, refresher } = options;
   return {
     async list(repositoryId, signal) {
-      const targets = options.targets(repositoryId);
+      const due = options.targets(repositoryId);
+      const targets = due.slice(0, PULL_POLL_LIMIT);
       let read = 0;
       for (
         let index = 0;
@@ -105,8 +109,13 @@ export function createPullLister(options: {
               partition: first.partition,
               cause: result.code,
             });
-          if (result.kind === "unread" && ENDS_PASS.includes(result.reason))
+          if (result.kind === "unread" && ENDS_PASS.includes(result.reason)) {
+            await refresher.recordSkippedReadiness(
+              due.slice(index + batch.length),
+              result.reason,
+            );
             return { read, holdUntilAtMs: result.holdUntilAtMs, short: true };
+          }
           read += 1;
         }
       }

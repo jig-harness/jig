@@ -48,6 +48,7 @@ export function usage(): void {
                                     acknowledge the armed structural escalation
   park         [PR] --key K --kind thread|finding --class C  (decision record on stdin)
   park-churn   [PR] --round R      the structural-churn brake's park (decision record on stdin)
+  clear-churn-evidence-lost [PR]   clear the cut-evidence marker after inspection
   park-budget  [PR] --round R --head SHA --changed-lines N --budget B
                                     park the size-budget crossing decision (generated from the validated crossing)
   park-verified-finding [PR]       park a re-emitted verified summary finding (JSON on stdin)

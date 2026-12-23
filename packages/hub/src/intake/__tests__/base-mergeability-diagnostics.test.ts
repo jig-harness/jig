@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { createScriptedClock } from "../../core/__tests__/scripted-clock.ts";
 import { encodeEntry, projectLogRecord } from "../../core/log-record.ts";
 import { SOURCE_LOG_EVENTS, sourceDefect } from "../../program/source-log.ts";
-import type { MergeabilityAnswer } from "../../storage/base-mergeability.ts";
 import { repoPartition } from "../../storage/records.ts";
 import {
+  type MergeabilityStorage,
   mergeabilityViews,
   watchBaseMergeability,
 } from "../base-mergeability.ts";
@@ -60,14 +60,14 @@ async function runSingleSlot(
     typeof watchBaseMergeability
   >[0]["reader"]["readMergeability"],
 ) {
-  const clock = createScriptedClock(CLOCK_MS);
+  const clock = createScriptedClock({ wallMs: CLOCK_MS });
   const controller = new AbortController();
   const defects: IntakeDefect[] = [];
   const recorded: {
     partition: string;
-    batch: readonly { number: number; answer: MergeabilityAnswer }[];
-    askedAt?: number;
-    sent?: boolean;
+    batch: Parameters<MergeabilityStorage["recordMergeability"]>[1];
+    askedAt: number | undefined;
+    sent: boolean | undefined;
   }[] = [];
 
   const watching = watchBaseMergeability(
@@ -186,6 +186,7 @@ describe("periodic mergeability diagnostics", () => {
         number: 99,
         baseRefName: CANARY,
       },
+      null,
     ],
     [
       "invalid head commit SHA",
@@ -194,6 +195,7 @@ describe("periodic mergeability diagnostics", () => {
         number: 7,
         headRefOid: CANARY,
       },
+      null,
     ],
     [
       "missing base ref",
@@ -202,6 +204,7 @@ describe("periodic mergeability diagnostics", () => {
         number: 7,
         baseRef: { target: { oid: CANARY } },
       },
+      null,
     ],
     [
       "unknown state",
@@ -210,19 +213,32 @@ describe("periodic mergeability diagnostics", () => {
         number: 7,
         state: CANARY,
       },
+      null,
     ],
     [
       "invalid closed baseRefName",
-      {
-        number: 7,
-        state: "CLOSED",
-        baseRefName: "",
-      },
+      { number: 7, state: "CLOSED", baseRefName: "" },
+      { number: 7, ended: "closed" },
     ],
-    ["null pull without error", null],
+    [
+      "invalid merged baseRefName",
+      { number: 7, state: "MERGED", baseRefName: CANARY.repeat(20) },
+      { number: 7, ended: "merged" },
+    ],
+    [
+      "invalid mergeable",
+      { ...VALID_PULL_8, number: 7, mergeable: CANARY },
+      { number: 7, state: "clean" },
+    ],
+    [
+      "missing mergeStateStatus",
+      { ...VALID_PULL_8, number: 7, mergeStateStatus: undefined },
+      { number: 7, state: "unknown" },
+    ],
+    ["null pull without error", null, null],
   ])(
     "reports %s without provider text and preserves valid siblings",
-    async (_label, badPull) => {
+    async (_label, badPull, priorAnswer) => {
       const repositories = new Map([[REPO_ID, REPOSITORY]]);
       const { defects, recorded } = await runSingleSlot(
         [makeCapture(7), makeCapture(8)],
@@ -281,7 +297,7 @@ describe("periodic mergeability diagnostics", () => {
         askedAt: CLOCK_MS,
         sent: true,
         batch: [
-          { number: 7, answer: null },
+          { number: 7, answer: priorAnswer },
           {
             number: 8,
             answer: {

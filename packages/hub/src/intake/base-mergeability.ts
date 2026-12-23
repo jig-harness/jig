@@ -1,4 +1,4 @@
-import { unread } from "./read.ts";
+import { readSent, unread } from "./read.ts";
 import type { HubClock } from "../core/clock.ts";
 import { MERGEABILITY_PAGE } from "../storage/base-mergeability.ts";
 import { faultKind, type OnDefect, reportReadFailure } from "./defect.ts";
@@ -90,6 +90,22 @@ async function dueRepositories(
   return batch;
 }
 
+function reportBatchFailure(
+  onDefect: OnDefect,
+  batch: Awaited<ReturnType<typeof dueRepositories>>,
+  firstPartition: string,
+  failure: ReturnType<typeof unread>["failure"],
+) {
+  const { code, cause } = failure;
+  if (code === "invalid-reply" || code === "incomplete-read") {
+    for (const { captures } of batch)
+      for (const { partition, target } of captures)
+        reportReadFailure(onDefect, partition, target, failure);
+  } else if (cause !== undefined) {
+    onDefect({ stage: "read", partition: firstPartition, cause });
+  }
+}
+
 async function readOwner(
   options: MergeabilityOptions,
   repositories: readonly MergeabilityRepository[],
@@ -113,8 +129,8 @@ async function readOwner(
       });
   };
   const askedAt = clock.wallMs();
-  const sent = askedAt >= heldUntil;
-  const result = sent
+  const allowed = askedAt >= heldUntil;
+  const result = allowed
     ? await reader.readMergeability(
         batch.map(({ repository, captures }) => ({
           repositoryId: repository.repositoryId,
@@ -123,29 +139,15 @@ async function readOwner(
         signal,
         reportInvalid,
       )
-    : unread("quota-wait", heldUntil);
-  if (!result.ok) {
-    const { code, cause } = result.failure;
-    if (code === "invalid-reply" || code === "incomplete-read") {
-      for (const {
-        repository: { partition },
-        captures,
-      } of batch)
-        for (const capture of captures)
-          reportReadFailure(
-            onDefect,
-            partition,
-            capture.target,
-            result.failure,
-          );
-    } else if (cause !== undefined) {
-      onDefect({
-        stage: "read",
-        partition: first.repository.partition,
-        cause,
-      });
-    }
-  }
+    : unread("quota-wait", heldUntil, undefined, false);
+  const sent = result.ok || readSent(result.failure);
+  if (!result.ok)
+    reportBatchFailure(
+      onDefect,
+      batch,
+      first.repository.partition,
+      result.failure,
+    );
   for (const [
     index,
     {
