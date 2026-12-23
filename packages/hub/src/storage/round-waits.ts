@@ -5,11 +5,14 @@ import { sql } from "drizzle-orm/sql";
 import { headChecks, type PullReadinessFacts } from "../core/pull-readiness.ts";
 import {
   awaitsReviewWitness,
+  outstandingRoundWork,
   type RepairReadWait,
+  reviewEvidenceAt,
   type RoundDecision,
   roundReadiness,
 } from "../drives/round.ts";
 import type { Queries } from "./connection.ts";
+import { answeredPoints } from "./publication.ts";
 import {
   failedReadinessSince,
   readinessDeadlinesAfter,
@@ -17,6 +20,7 @@ import {
 import { canonicalJson } from "./records.ts";
 import { latestEvent } from "./source-events.ts";
 import type { SourceItemRef, TrustedRead } from "./source-model.ts";
+import { workIdOf } from "./work-id.ts";
 
 type Pull = Extract<TrustedRead, { kind: "forge" }>["observation"];
 const WAIT_MS = 60 * 60_000;
@@ -60,34 +64,48 @@ function evidenceOf(pull: Pull, facts: PullReadinessFacts, complete: boolean) {
   return createHash("sha256").update(evidence).digest("hex");
 }
 
+function reasonOfRead(
+  db: Queries,
+  ref: SourceItemRef,
+  readiness: PullReadinessFacts | undefined,
+  isDraft: boolean,
+): RepairReadWait | undefined {
+  const read = roundReadiness(readiness, isDraft);
+  if (read.kind === "wait") return read.reason;
+  if (read.kind === "conflict" || !awaitsReviewWitness(readiness, isDraft))
+    return undefined;
+  const workId = workIdOf(ref);
+  if (!workId) return undefined;
+  const { points, failed } = outstandingRoundWork(
+    read,
+    answeredPoints(db, workId),
+  );
+  return points.length || failed.length ? undefined : "reviewer";
+}
+
 export function roundWaitOfRead(
   db: Queries,
-  { partition, item }: SourceItemRef,
+  ref: SourceItemRef,
   pull: Pull,
   facts: PullReadinessFacts,
   complete: boolean,
 ): Wait | undefined {
   if (pull.state !== "open" || !pull.headSha) return undefined;
-  const read = roundReadiness(
-    complete ? facts : undefined,
+  const reason = reasonOfRead(
+    db,
+    ref,
+    complete ? reviewEvidenceAt(facts, pull.observedAtMs) : undefined,
     pull.isDraft === true,
   );
-  const reason =
-    read.kind === "wait"
-      ? read.reason
-      : read.kind === "ready" &&
-          awaitsReviewWitness(facts, pull.isDraft === true)
-        ? "reviewer"
-        : undefined;
   if (!reason) return undefined;
-  const prior = latestEvent(db, partition, PULL_READINESS, item)?.body;
+  const prior = latestEvent(db, ref.partition, PULL_READINESS, ref.item)?.body;
   const wait =
     prior?.headSha === pull.headSha
       ? (prior.roundWait as Wait | undefined)
       : undefined;
   // An incomplete page of checks or comments cannot prove the known wait
   // ended. Keep its start until a sufficient read shows a change.
-  if (reason === "evidence" && wait && wait.reason !== "evidence") return wait;
+  if (reason === "evidence" && wait) return wait;
   const evidence = evidenceOf(pull, facts, complete);
   const continues = wait?.reason === reason && wait.evidence === evidence;
   return {

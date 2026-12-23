@@ -293,6 +293,22 @@ const openPoints = (
     .filter(({ id, revision }) => revision > (answered.get(id) ?? 0))
     .slice(0, MAX_POINTS);
 
+type ReadForRepair = Extract<
+  ReturnType<typeof roundReadiness>,
+  { kind: "ready" }
+>;
+
+/** What a complete read asks a round to address before repair limits apply. */
+export function outstandingRoundWork(
+  read: ReadForRepair,
+  answered: RoundFacts["answered"],
+) {
+  return {
+    points: openPoints(read.points, answered),
+    failed: failedChecks(read.head),
+  };
+}
+
 /** A review response may carry failed checks without deciding whether it
  * caused them. A repair at its limit still waits if every check is excluded. */
 function roundWithChecks(
@@ -328,8 +344,7 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   const read = roundReadiness(readiness, facts.isDraft);
   if (read.kind === "wait") return read;
   if (read.kind === "conflict") return conflictRound(facts);
-  const points = openPoints(read.points, answered);
-  const failed = failedChecks(read.head);
+  const { points, failed } = outstandingRoundWork(read, answered);
   if (!points.length && !failed.length)
     return awaitsReviewWitness(readiness, facts.isDraft)
       ? { kind: "wait", reason: "reviewer" }

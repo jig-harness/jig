@@ -142,6 +142,7 @@ function reasonOf(
   visibleHostIds: readonly string[],
   hostVisible: boolean,
   hasFleet: boolean,
+  repair: readonly string[],
 ): string[] {
   const ended = sourceEnd(work.item);
   const idle = idleText(work, ended, hostVisible, hasFleet);
@@ -153,7 +154,7 @@ function reasonOf(
     ...attemptText(work, nowMs, hostVisible),
     ...offerText(work, visibleHostIds),
     ...skippedText(work, visibleHostIds),
-    ...repairText(work),
+    ...repair,
     ...idle.filter((line) => !line.startsWith("No offer")),
     ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
     ...idle.filter((line) => line.startsWith("No offer")),
@@ -232,6 +233,14 @@ function parentFacts(
     : {};
 }
 
+function unansweredText(work: WorkItem): string {
+  if (work.pullJudgment?.unansweredSinceMs === undefined) return "";
+  const at = work.pullJudgment.unansweredAtMs;
+  if (at === undefined) return "The forge gave no answer.";
+  const lastAsked = time(at).slice(0, 16).replace("T", " ");
+  return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
+}
+
 function rowReason(
   work: WorkItem,
   nowMs: number,
@@ -241,23 +250,33 @@ function rowReason(
   lastSentence: string,
   epicWork: readonly string[],
 ) {
-  if (
-    work.repair?.decision.kind === "person" &&
-    work.repair.decision.reason === "wait-expired"
-  )
-    return fitted(repairText(work), "");
-  if (work.pullJudgment?.unansweredSinceMs !== undefined) {
-    const at = work.pullJudgment.unansweredAtMs;
-    if (at === undefined) return "The forge gave no answer.";
-    const lastAsked = time(at).slice(0, 16).replace("T", " ");
-    return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
+  const decision = work.repair?.decision;
+  const timedOut =
+    decision?.kind === "person" && decision.reason === "wait-expired";
+  const unanswered = unansweredText(work);
+  if (unanswered && !timedOut) return unanswered;
+  const repair = repairText(work);
+  const context = reasonOf(
+    work,
+    nowMs,
+    visibleHosts,
+    hostVisible,
+    fleetVisible,
+    timedOut ? [] : repair,
+  );
+  const failed = failedReadText(work, nowMs);
+  if (timedOut) {
+    const read = failed.length ? failed : [unanswered];
+    return fitted(
+      [...repair, ...read, ...epicWork, ...context, lastSentence].filter(
+        Boolean,
+      ),
+      "",
+    );
   }
   return fitted(
-    [
-      ...epicWork,
-      ...reasonOf(work, nowMs, visibleHosts, hostVisible, fleetVisible),
-    ],
-    [...failedReadText(work, nowMs), lastSentence].filter(Boolean).join(" "),
+    [...epicWork, ...context],
+    [...failed, lastSentence].filter(Boolean).join(" "),
   );
 }
 
