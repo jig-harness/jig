@@ -35,6 +35,7 @@ test("Accounts put a reached limit first, mark old figures and disclose reserves
     fleetScope: "all",
     health: { accounts: [gateway, subscription] },
   });
+  document.body.append(view.fleet.root);
   try {
     await view.settled();
     const rows = [
@@ -48,7 +49,7 @@ test("Accounts put a reached limit first, mark old figures and disclose reserves
     expect(rows[1]?.textContent).toContain("Team Claude");
     expect(rows[1]?.textContent).toContain("Was 12% left");
     expect(rows[1]?.textContent).toContain("8m old");
-    expect(rows[1]?.querySelector("meter")).toBeNull();
+    expect(rows[1]?.querySelector(".budget-band, .budget-gap")).toBeNull();
     const detail = rows[1]?.closest("details");
     if (!detail) throw new Error("account has no disclosure");
     detail.open = true;
@@ -90,9 +91,15 @@ test("Accounts put a reached limit first, mark old figures and disclose reserves
     );
     const retained =
       view.fleet.root.querySelector<HTMLDetailsElement>("details[open]");
+    expect(retained).toBe(detail);
     expect(retained?.textContent).toContain("Team Claude");
+    expect(document.activeElement).toBe(rows[1] ?? null);
+    expect(view.fleet.root.querySelectorAll(".account-budget summary")[1]).toBe(
+      rows[1],
+    );
     expect(retained?.textContent).toContain("Reset unknown");
   } finally {
+    view.fleet.root.remove();
     view.fleet.dispose();
   }
 });
@@ -124,7 +131,7 @@ test("accounts at their limit show the hold in the summary", async () => {
     ].map((row) => row.textContent);
     expect(rows[0]).toContain("Limit reached");
     expect(rows[1]).toContain("Limit reached");
-    expect(rows[1]).not.toContain("12% left");
+    expect(rows[1]).toContain("12% left");
     expect(rows[2]).toContain("Not reported");
   } finally {
     view.fleet.dispose();
@@ -159,11 +166,11 @@ test("an account without a figure says why, and a figure says how old it is", as
     }));
     expect(rows[0]?.row).toContain("12% left");
     expect(rows[0]?.all).toContain("Read 2m ago.");
-    expect(rows[1]?.row).toContain("No limit to show");
-    expect(rows[1]?.all).toContain("This flat plan");
-    expect(rows[2]?.row).toContain("Usage unavailable");
-    expect(rows[2]?.all).toContain("full sign-in");
-    expect(rows[3]?.row).toContain("Not reported");
+    expect(rows[1]?.row).toContain("Usage unavailable");
+    expect(rows[1]?.all).toContain("full sign-in");
+    expect(rows[2]?.row).toContain("Not reported");
+    expect(rows[3]?.row).toContain("No limit to show");
+    expect(rows[3]?.all).toContain("This flat plan");
     for (const { all } of rows.slice(1)) expect(all).not.toMatch(/unknown/i);
   } finally {
     view.fleet.dispose();
@@ -241,5 +248,29 @@ test("capacity wait banner names what waits and what account or limit it waits f
     expect(narrow.text()).not.toContain("Gateway");
   } finally {
     narrow.fleet.dispose();
+  }
+});
+
+test("a projected crossing is presented as an estimate until it is observed", async () => {
+  const account = {
+    ...subscription,
+    readAtMs: NOW - 180_000,
+    windows: [
+      {
+        name: "short",
+        durationMs: 18_000_000,
+        usedPercent: 90,
+        reservePercent: 9,
+        resetsAtMs: NOW + 3_600_000,
+      },
+    ],
+  } satisfies AccountBudget;
+  const view = setup({ fleetScope: "all", health: { accounts: [account] } });
+  try {
+    await view.settled();
+    expect(view.text()).toContain("is forecast to regain budget first");
+    expect(view.text()).toContain("May be at reserve now");
+  } finally {
+    view.fleet.dispose();
   }
 });
