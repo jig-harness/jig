@@ -321,6 +321,7 @@ describe("a paged REST read the forge client sends a page at a time", () => {
   });
 
   it("gives each page the call's deadline under a longer bound for the whole read, and reads past the call's deadline", async () => {
+    setSystemTime(1_000_000);
     budget(1000);
     const pages = restPages(15);
     const forge = client((argv) => {
