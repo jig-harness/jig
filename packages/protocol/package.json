@@ -29,6 +29,7 @@
     "./rolling-upgrade-viewer": "./src/rolling-upgrade/viewer-messages.ts",
     "./delivered-usage": "./src/delivered-usage.ts",
     "./health-totals": "./src/health-totals.ts",
+    "./health-stall": "./src/health-stall.ts",
     "./health-use": "./src/health-use.ts",
     "./priorities-status": "./src/priorities-status.ts",
     "./work-rounds": "./src/work-rounds.ts",

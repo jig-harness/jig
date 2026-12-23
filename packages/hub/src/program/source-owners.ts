@@ -112,6 +112,12 @@ export function byOwner(
       ),
     readPulls: (repositoryId, targets, signal) =>
       ofRepository(repositoryId).readPulls(repositoryId, targets, signal),
+    readMergeability: (requests, signal) => {
+      const first = requests[0];
+      return first
+        ? ofRepository(first.repositoryId).readMergeability(requests, signal)
+        : Promise.resolve(unread("outside-scope"));
+    },
     openIssues: (repositoryId, cursor, signal) =>
       ofRepository(repositoryId).openIssues(repositoryId, cursor, signal),
     // Only a configured repository, under its own owner, is read, and with

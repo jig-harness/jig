@@ -163,6 +163,12 @@ function landedChange(pull: Json) {
   };
 }
 
+export function mergeableStateOf(pull: Json) {
+  if (pull.mergeable === "UNKNOWN") return "unknown";
+  if (pull.mergeable === "CONFLICTING") return "dirty";
+  return named(MERGEABLE, pull.mergeStateStatus) ?? "unknown";
+}
+
 export function pullFacts(
   pages: PullPages,
   context: GithubContext,
@@ -180,7 +186,7 @@ export function pullFacts(
     observedAtMs: context.observedAtMs,
     headSha: commitSha(pull.headRefOid),
     baseSha: commitSha(pull.baseRefOid),
-    mergeableState: named(MERGEABLE, pull.mergeStateStatus) ?? "unknown",
+    mergeableState: mergeableStateOf(pull),
     unresolvedThreadCount: unresolvedThreads(threads),
     ...stated("pullLabels", wholeList(labels)),
     ...stated("requestedReviewers", wholeList(reviewers)),

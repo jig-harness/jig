@@ -1,3 +1,4 @@
+import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: the upkeep of a running Hub's measurements. Every ten minutes it stores
 // the totals of the days and months that have ended, and then removes what has
 // had its time. One loop serves all partitions in turn, and a stop ends it
@@ -78,7 +79,7 @@ export function startMeasurementUpkeep({
   async function run(): Promise<void> {
     await clock.sleep(TIME_TRUST.settleMs, signal);
     while (!signal.aborted) {
-      await guarded(pass);
+      await observeLoopPass("measurement-upkeep", () => guarded(pass));
       await clock.sleep(PASS_MS, signal);
     }
   }

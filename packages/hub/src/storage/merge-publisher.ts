@@ -1,3 +1,8 @@
+import {
+  applyPublishedBaseMoves,
+  enqueuePublishedBaseMove,
+} from "./base-mergeability.ts";
+import { sourceItemOf } from "./work-id.ts";
 import type {
   PublisherMergeReply,
   PublisherMergeRequest,
@@ -499,7 +504,7 @@ function settle(
     return { ...unchanged, payload: { step: "settled" } };
   const time = { settledAtMs: caller.nowMs };
   switch (outcome.kind) {
-    case "merged":
+    case "merged": {
       writeMergeWish(db, {
         ...stored,
         wish: {
@@ -509,7 +514,18 @@ function settle(
           mergeCommitSha: outcome.mergeCommitSha,
         },
       });
+      const source = sourceItemOf(stored.pullId);
+      if (source)
+        enqueuePublishedBaseMove(
+          db,
+          source.partition,
+          {
+            ref: stored.baseRef,
+          },
+          caller.nowMs,
+        );
       break;
+    }
     case "contradicted":
       writeMergeWish(db, {
         ...stored,
@@ -633,8 +649,9 @@ export function mergePublisherOperations(
         return changed;
       });
     },
-    publisherMerge(request: Request, context: Omit<Context, "epoch">) {
-      return mutate("work", ["directory"], (db): Result => {
+    async publisherMerge(request: Request, context: Omit<Context, "epoch">) {
+      let repositoryPartition: string | undefined;
+      const decision = await mutate("work", ["directory"], (db): Result => {
         const caller = decidedNow(context.caller, now);
         if (!checkedGenerationAndGrant(db, caller))
           return refuse("grant-stale");
@@ -643,8 +660,10 @@ export function mergePublisherOperations(
         const stored = wishByRequest(db, request.requestId);
         if (!stored || !caller.repositories.includes(stored.repoId))
           return refuse("not-found");
-        if (request.step === "settle")
+        if (request.step === "settle") {
+          repositoryPartition = sourceItemOf(stored.pullId)?.partition;
           return settle(db, stored, request, caller, epoch);
+        }
         if (request.step === "waiting")
           return noteWait(db, stored, request.reason, caller, epoch);
         if (quarantined(db, caller.nowMs)) return refuse("quarantine-active");
@@ -664,6 +683,21 @@ export function mergePublisherOperations(
         }
         return decideSend(db, request, stored, { ...context, caller, epoch });
       });
+      // Work and source decisions have separate recovery partitions. The
+      // pending branch invalidation fences another merge if this write stalls.
+      if (
+        decision.ok &&
+        repositoryPartition &&
+        request.step === "settle" &&
+        request.outcome.kind === "merged"
+      ) {
+        const partition = repositoryPartition;
+        const invalidated = await mutate(partition, ["work"], (db) =>
+          applyPublishedBaseMoves(db, partition),
+        );
+        if (!invalidated.ok) return invalidated;
+      }
+      return decision;
     },
   };
 }

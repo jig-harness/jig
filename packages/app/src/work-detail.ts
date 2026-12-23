@@ -22,6 +22,7 @@ import {
   currentApproval,
   type MergeStatus,
   mergeStatus,
+  unansweredMerge,
 } from "./merge-evidence.ts";
 import { mergeIdentity, mergeImpact, mergeProof } from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
@@ -667,6 +668,7 @@ export class WorkDetail {
             repoId: row.repoId,
             prNumber: row.prNumber,
             url: row.url ?? null,
+            unanswered: unansweredMerge(row),
           }
         : undefined,
     );

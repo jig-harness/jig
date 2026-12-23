@@ -8,6 +8,7 @@ import type {
   ViewerRowUpdate,
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { createRecoveredFeed } from "../adapters/viewer/recovered-feed.ts";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import { readsFleet } from "../adapters/viewer/host-capacity.ts";
@@ -168,13 +169,15 @@ export function feedReads({
           quiet: true,
           ...(since ? { since } : {}),
         });
-        const next = feed.quietSince(
-          payload,
-          reading,
-          since,
-          allowIcons,
-          undefined,
-          prepared,
+        const next = measureLoopWork(() =>
+          feed.quietSince(
+            payload,
+            reading,
+            since,
+            allowIcons,
+            undefined,
+            prepared,
+          ),
         );
         if (next === "can-wait") {
           await clock.sleep(ROUND_BATCH_MS, over);
@@ -233,16 +236,20 @@ export function feedReads({
                   },
                   request.activeWork,
                 )
-              : feed.snapshot(
-                  payload,
-                  reader,
-                  undefined,
-                  allowIcons,
-                  request.activeWork,
+              : measureLoopWork(() =>
+                  feed.snapshot(
+                    payload,
+                    reader,
+                    undefined,
+                    allowIcons,
+                    request.activeWork,
+                  ),
                 );
           if (!found) throw new RequestRefusal("cursor-invalid");
           const { currentActiveWork, ...page } = viewerValue(found);
-          const rows = rounds(request, reader, page.rows);
+          const rows = measureLoopWork(() =>
+            rounds(request, reader, page.rows),
+          );
           return {
             ...answer("viewer.snapshot", message, { ...page, rows }, reader),
             ...(request.activeWork && payload.views.includes("work")
@@ -282,22 +289,24 @@ export function feedReads({
           const verified = prepared
             ? await current(reader, request.signal)
             : reader;
-          const batch = viewerValue(
-            feed.changes(
-              payload,
-              { ...reading, ...verified },
-              allowIcons,
-              undefined,
-              prepared,
-            ),
-          );
-          const updates = rounds(request, verified, batch.updates);
-          return answer(
-            "viewer.batch",
-            message,
-            { ...batch, updates },
-            verified,
-          );
+          return measureLoopWork(() => {
+            const batch = viewerValue(
+              feed.changes(
+                payload,
+                { ...reading, ...verified },
+                allowIcons,
+                undefined,
+                prepared,
+              ),
+            );
+            const updates = rounds(request, verified, batch.updates);
+            return answer(
+              "viewer.batch",
+              message,
+              { ...batch, updates },
+              verified,
+            );
+          });
         } finally {
           leave();
         }

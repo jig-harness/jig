@@ -1,3 +1,5 @@
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
+import { baseMergeabilityOperations } from "./base-mergeability.ts";
 import { mergePublisherOperations } from "./merge-publisher.ts";
 import { mergeWishOperations } from "./merge-wishes.ts";
 import { randomUUID } from "node:crypto";
@@ -182,7 +184,7 @@ function coordinatorWriter(
     pending += 1;
     await previous;
     try {
-      return await run();
+      return await measureLoopWork(run);
     } finally {
       finish();
       next.resolve();
@@ -301,15 +303,17 @@ function coordinatorWriter(
         disposed
       )
         return pause("unverified-append", entry);
-      advanceHead(db, partition, confirmed.value, opId);
-      db.run(
-        sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
-      );
-      recordFeedChange(db, serial, feedChange);
-      file.commit();
-      recorded = entry;
-      for (const decided of listeners) decided();
-      return outcome;
+      return measureLoopWork(() => {
+        advanceHead(db, partition, confirmed.value, opId);
+        db.run(
+          sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
+        );
+        recordFeedChange(db, serial, feedChange);
+        file.commit();
+        recorded = entry;
+        for (const decided of listeners) decided();
+        return outcome;
+      });
     });
 
   function sign<T>(
@@ -332,7 +336,7 @@ function coordinatorWriter(
             })
           )
             return grantStale;
-          return synchronousValue(emit);
+          return measureLoopWork(() => synchronousValue(emit));
         });
         if (!frame.ok) pauseForGood(frame.code);
         return frame.ok ? frame.value : frame;
@@ -507,6 +511,7 @@ export async function recoverHubStorage(
     directory,
     Object.assign(
       sourceOperations(read, mutate),
+      baseMergeabilityOperations(read, mutate),
       deliveryRepairOperations(read, mutate, now),
       Object.assign(
         sourceBindingReads(read),
