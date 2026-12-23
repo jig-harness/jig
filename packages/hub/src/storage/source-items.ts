@@ -13,6 +13,10 @@ import {
 import { parseStoredJson } from "./records.ts";
 import {
   APPROVAL_FAMILY,
+  EPIC_CHILD_FACET,
+  EPIC_COMPLETE_FACET,
+  EPIC_RETRY_FACET,
+  EPIC_SUMMARY_FACET,
   FACT_COLUMNS,
   type FactColumn,
   HISTORY_FAMILY,
@@ -181,6 +185,7 @@ function viewOf(
     closedAtMs: whole(row, "closed_ms"),
     priority: whole(row, "priority"),
     epicId: text(row, "epic_id"),
+    ...epicWorkOf(facets),
     parentId: text(row, "parent_id"),
     ...parentRefOf(row, facet("issue-parent")[0]),
     assignee: text(row, "assignee"),
@@ -204,12 +209,28 @@ function viewOf(
   };
 }
 
+function epicWorkOf(facets: ReadonlyMap<string, readonly string[]>) {
+  const summary = facets.get(EPIC_SUMMARY_FACET)?.[0];
+  const completeIn = facets.get(EPIC_COMPLETE_FACET);
+  const retryAt = facets.get(EPIC_RETRY_FACET)?.[0];
+  return {
+    ...(summary === undefined ? {} : { epicWorkSummary: summary }),
+    ...(completeIn?.length ? { epicWorkCompleteIn: completeIn } : {}),
+    ...(retryAt === undefined
+      ? {}
+      : {
+          epicWorkRetryAtMs: storedInteger(Number(retryAt), "epic work retry"),
+        }),
+  };
+}
+
 export type FacetedRow = StoredRow & { readonly facets: string };
 
 /** One statement reads the row and its facets, so a writer cannot come between. */
 const facets = sql`(SELECT COALESCE(json_group_array(json_array(facet,value_text)),'[]')
   FROM (SELECT facet,value_text FROM item_facet AS f
-    WHERE f.p=i.p AND f.item=i.item ORDER BY facet,value_text)) AS facets`;
+    WHERE f.p=i.p AND f.item=i.item AND f.facet<>${EPIC_CHILD_FACET}
+    ORDER BY facet,value_text)) AS facets`;
 const columns = sql.raw(
   [
     "p",

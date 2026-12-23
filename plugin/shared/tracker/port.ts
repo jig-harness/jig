@@ -638,11 +638,11 @@ export interface Tracker
   // ── Issue pickup ──
   /** One issue with its labels and children; `null` when it does not exist. An aborted `signal` ends the request in flight. */
   getIssue(key: string, signal?: AbortSignal): Promise<Issue | null>;
-  /** The read-only status needed before posting a follow-up reference comment. */
+  /** The read-only status needed before posting a follow-up reference comment, and when the issue was last completed. */
   archiveStatus?(
     key: string,
     signal?: AbortSignal,
-  ): Promise<{ archivedAt: string | null } | null>;
+  ): Promise<{ archivedAt: string | null; completedAt: string | null } | null>;
   /** Complete labels, workflow state and verified size for an item linked to a delegated merge. */
   mergeItemEvidence?(
     key: string,

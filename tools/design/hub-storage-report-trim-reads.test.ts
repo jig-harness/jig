@@ -7,7 +7,7 @@ import { trimEvidence } from "../../packages/hub/src/storage/measurement/retenti
 import { ALPHA, DAY_ONE, DAY } from "./hub-measurement-fixture.ts";
 import { recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
-test("trimming source reports reads dates only on superseded revisions", () => {
+test("trimming source reports seeks old dates before looking for superseded revisions", () => {
   using fixture = recoveryFixture();
   const { partition } = ALPHA.pull;
   const insert = fixture.db.query(`INSERT INTO observation
@@ -21,11 +21,7 @@ test("trimming source reports reads dates only on superseded revisions", () => {
 
   const db = drizzle(fixture.db);
   const dialect = new SQLiteSyncDialect();
-  let dates = 0;
-  fixture.db.function("read_report_date", (value) => {
-    dates++;
-    return value;
-  });
+  let plan: readonly { detail: string }[] = [];
   trimEvidence(
     {
       all: db.all.bind(db),
@@ -33,11 +29,13 @@ test("trimming source reports reads dates only on superseded revisions", () => {
         const statement = dialect.sqlToQuery(query);
         if (!statement.sql.includes("o.source IN ('tracker','forge')"))
           return db.run(query);
+        plan = fixture.db
+          .query<{ detail: string }, SQLQueryBindings[]>(
+            `EXPLAIN QUERY PLAN ${statement.sql}`,
+          )
+          .all(...(statement.params as SQLQueryBindings[]));
         return fixture.db.run(
-          statement.sql.replaceAll(
-            "o.observed_ms",
-            "read_report_date(o.observed_ms)",
-          ),
+          statement.sql,
           statement.params as SQLQueryBindings[],
         );
       },
@@ -58,5 +56,9 @@ test("trimming source reports reads dates only on superseded revisions", () => {
       .map(({ key }) => key)
       .sort(),
   ).toEqual([...current, "recent:1", "recent:2"].sort());
-  expect(dates).toBe(2);
+  expect(
+    plan.some(({ detail }) =>
+      detail.includes("observation_counted (p=? AND <expr><?)"),
+    ),
+  ).toBe(true);
 });

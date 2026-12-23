@@ -25,7 +25,7 @@ import {
   type QuarantineState,
   quarantineState,
 } from "./records.ts";
-import { readPosition } from "./recover.ts";
+import { readPosition } from "./recovery-position.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { sourceIneligibleUntil } from "./repo-hold-labels.ts";
 import { sourceItemOperations } from "./source-items.ts";

@@ -16,10 +16,14 @@ const LABELS_ON = "dispatch:\n  labels:\n    enabled: true\n";
  * A `gh` that serves the repository and its default branch's
  * `.config/jig.yaml` (`jig.yaml` beside it) and the pull request's author, keeps its labels
  * in `labels.json` and its head in `head` (the label read's own), logs each
- * label edit to `edits.log`, refuses one while `edit-refused` exists, puts
+ * label edit to `edits.log`, refuses every edit while `edit-refused` exists,
+ * refuses an addition while `refuse-add` exists (leaving the removals of that
+ * call applied, as `gh`'s independent mutations would) and a removal while
+ * `refuse-remove` exists (leaving the additions applied), puts
  * `status-after-converged.json` in place of the fixture's `status.json` once
- * an edit adds `jig:converged` (CI the label write disturbed), and runs the
- * stub forge for everything else.
+ * an edit adds `jig:converged` (CI the label write disturbed). A push or a
+ * label replacement can be injected after that addition. Everything else
+ * runs through the stub forge.
  */
 const LABEL_GH = (stub: string, fixture: string) => `#!/usr/bin/env bun
 const fs = require("node:fs");
@@ -61,6 +65,16 @@ if (args[0] === "pr" && args[1] === "edit" && [...add, ...remove].some((l) => l.
     process.stderr.write("could not add label: 'jig:driving' not found\\n");
     process.exit(1);
   }
+  if (fs.existsSync(path.join(dir, "refuse-add")) && add.length > 0) {
+    fs.writeFileSync(file, JSON.stringify(read().filter((l) => !remove.includes(l))));
+    process.stderr.write("could not add label: 'jig:driving' not found\\n");
+    process.exit(1);
+  }
+  if (fs.existsSync(path.join(dir, "refuse-remove")) && remove.length > 0) {
+    fs.writeFileSync(file, JSON.stringify([...new Set([...read(), ...add])]));
+    process.stderr.write("could not remove label: 'jig:stale' not found\\n");
+    process.exit(1);
+  }
   fs.writeFileSync(file, JSON.stringify([...read().filter((l) => !remove.includes(l)), ...add]));
   const after = path.join(dir, "status-after-converged.json");
   if (add.includes("jig:converged")) {
@@ -71,6 +85,10 @@ if (args[0] === "pr" && args[1] === "edit" && [...add, ...remove].some((l) => l.
     }
     if (fs.existsSync(after))
       fs.copyFileSync(after, path.join(${JSON.stringify(fixture)}, "status.json"));
+    if (fs.existsSync(path.join(dir, "push-after-converged")))
+      fs.writeFileSync(path.join(dir, "head"), "b".repeat(40));
+    if (fs.existsSync(path.join(dir, "replace-converged-with-stale")))
+      fs.writeFileSync(file, JSON.stringify([...new Set(read().filter((l) => l !== "jig:converged").concat("jig:stale"))]));
   }
   process.exit(0);
 }

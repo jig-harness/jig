@@ -102,15 +102,19 @@ async function previewVerification(
   return "continue";
 }
 
-/** Give back the claim before reporting a provider wall or a concurrent stop. */
-async function releaseProviderWallClaim(
+/**
+ * Give back the claim of a pass that a provider wall or a tool permission
+ * interrupted, before reporting it or a concurrent stop: a re-arm retries it.
+ */
+async function releaseInterruptedClaim(
   pr: string,
   head: string,
   result: Extract<RepairDispatch, { dispatched: true }>,
 ): Promise<boolean> {
-  // runRepairPass only reports a provider wall after a witnessed pass end.
+  // runRepairPass reports either only after a witnessed pass end, also when
+  // a mailbox stop sent during the pass takes precedence.
   if (
-    result.providerWall == null ||
+    (result.providerWall == null && result.permissionRequest == null) ||
     result.code === 5 ||
     driverRuntime.compromised !== ""
   )
@@ -199,7 +203,7 @@ export async function verifyCarriedBacklog(
     await releaseBacklogVerification(context.pr, witness.head);
     return result.resumed ? "continue" : result.code;
   }
-  if (!(await releaseProviderWallClaim(context.pr, witness.head, result)))
+  if (!(await releaseInterruptedClaim(context.pr, witness.head, result)))
     return result.postPassMailboxExit ?? 1;
   context.backlogVerificationHeads.add(witness.head);
   return await afterVerification(context, result);

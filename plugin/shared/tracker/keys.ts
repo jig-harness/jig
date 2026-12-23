@@ -173,6 +173,37 @@ export function keyFromBranch(
 }
 
 /**
+ * Every issue key a branch name carries, each once, in the order written: the
+ * one the pattern places (`keyFromBranch`) and, for a team key, every other
+ * standing between separators or at either end. A tracker integration that
+ * closes issues by branch name reads each key wherever it stands, whatever
+ * the pattern. A number key is read only where the pattern puts it, since any
+ * other number in a branch names no issue. Only the configured team's keys
+ * are known: another team's reads as ordinary text.
+ */
+export function keysInBranch(
+  branch: string,
+  keys: IssueKeys,
+  pattern: string,
+): string[] {
+  const placed = keyFromBranch(branch, keys, pattern);
+  const anywhere = keys.sharesPullRequestNumbers
+    ? []
+    : [
+        ...branch.matchAll(
+          new RegExp(`(?<![a-z0-9])${keys.branchSource}(?![a-z0-9])`, "gi"),
+        ),
+      ].map((m) => keys.fromBranch(m[0]));
+  return [
+    ...new Set(
+      placed === null || anywhere.includes(placed)
+        ? anywhere
+        : [placed, ...anywhere],
+    ),
+  ];
+}
+
+/**
  * Why the branches a pattern renders cannot all be read back to their key,
  * or `null` when they can: two placeholders side by side, more than one
  * `{slug}`, or a digit beside a key. Every key ends in digits and a number

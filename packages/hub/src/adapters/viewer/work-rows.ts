@@ -18,6 +18,8 @@ import {
   controlText,
   failedReadText,
   isPublished,
+  pausedLaneOf,
+  pausedLaneText,
   repairText,
   settledText,
   stateOf,
@@ -142,6 +144,7 @@ function reasonOf(
   visibleHostIds: readonly string[],
   hostVisible: boolean,
   hasFleet: boolean,
+  repair: readonly string[],
 ): string[] {
   const ended = sourceEnd(work.item);
   const idle = idleText(work, ended, hostVisible, hasFleet);
@@ -153,7 +156,7 @@ function reasonOf(
     ...attemptText(work, nowMs, hostVisible),
     ...offerText(work, visibleHostIds),
     ...skippedText(work, visibleHostIds),
-    ...repairText(work),
+    ...repair,
     ...idle.filter((line) => !line.startsWith("No offer")),
     ...mergeSentences(work, readinessOf(work, nowMs), nowMs),
     ...idle.filter((line) => line.startsWith("No offer")),
@@ -232,6 +235,14 @@ function parentFacts(
     : {};
 }
 
+function unansweredText(work: WorkItem): string {
+  if (work.pullJudgment?.unansweredSinceMs === undefined) return "";
+  const at = work.pullJudgment.unansweredAtMs;
+  if (at === undefined) return "The forge gave no answer.";
+  const lastAsked = time(at).slice(0, 16).replace("T", " ");
+  return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
+}
+
 function rowReason(
   work: WorkItem,
   nowMs: number,
@@ -239,17 +250,50 @@ function rowReason(
   hostVisible: boolean,
   fleetVisible: boolean,
   lastSentence: string,
+  epicWork: readonly string[],
 ) {
-  if (work.pullJudgment?.unansweredSinceMs !== undefined) {
-    const at = work.pullJudgment.unansweredAtMs;
-    if (at === undefined) return "The forge gave no answer.";
-    const lastAsked = time(at).slice(0, 16).replace("T", " ");
-    return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
+  const decision = work.repair?.decision;
+  const timedOut =
+    decision?.kind === "person" && decision.reason === "wait-expired";
+  const unanswered = unansweredText(work);
+  if (unanswered && !timedOut) return unanswered;
+  const repair = repairText(work);
+  const context = [
+    ...pausedLaneText(work),
+    ...epicWork,
+    ...reasonOf(
+      work,
+      nowMs,
+      visibleHosts,
+      hostVisible,
+      fleetVisible,
+      timedOut ? [] : repair,
+    ),
+  ];
+  const failed = failedReadText(work, nowMs);
+  if (timedOut) {
+    const read = failed.length ? failed : [unanswered];
+    return fitted(
+      [...repair, ...read, ...context, lastSentence].filter(Boolean),
+      "",
+    );
   }
-  return fitted(
-    reasonOf(work, nowMs, visibleHosts, hostVisible, fleetVisible),
-    [...failedReadText(work, nowMs), lastSentence].filter(Boolean).join(" "),
-  );
+  return fitted(context, [...failed, lastSentence].filter(Boolean).join(" "));
+}
+
+/** A completion claim also reveals something about every child repository. */
+function epicWorkText(
+  item: SourceItemView,
+  names: ReadonlyMap<string, string>,
+  granted: readonly string[],
+): readonly string[] {
+  return item.state === "open" &&
+    item.verification === "current" &&
+    item.epicWorkCompleteIn?.every((id) =>
+      granted.includes(names.get(id) ?? ""),
+    )
+    ? ["Epic work is complete."]
+    : [];
 }
 
 /** What a pull request's row says about merging it. */
@@ -400,9 +444,9 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
   );
   const nameOf = repositoryNameOf(repositories);
-  // A tracker parent names a native repository; a connector binding may share
-  // its numeric ID.
-  const parentNames = new Map(
+  // Tracker relationships name native repositories. Connector bindings may
+  // share their numeric IDs.
+  const trackerNames = new Map(
     repositories
       .filter(({ trackerWork }) => trackerWork !== false)
       .map(({ repositoryId, repoId }) => [repositoryId, repoId]),
@@ -448,6 +492,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         : []),
       ...blockersOf(work, nowMs),
     ];
+    const epicWork = epicWorkText(item, trackerNames, access.repositories);
     const reason = rowReason(
       work,
       nowMs,
@@ -455,6 +500,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       hostVisible,
       canSeeFleet(access),
       lastSentence,
+      epicWork,
     );
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
@@ -463,7 +509,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       workId: work.workId,
       repoId,
       ...facts(item),
-      ...parentFacts(item, repoId, parentNames, access.repositories),
+      ...parentFacts(item, repoId, trackerNames, access.repositories),
       ...(work.pullJudgment
         ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
         : {}),
@@ -479,6 +525,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         work.pullJudgment?.checkedAtMs ?? 0,
       ),
       ...(reason ? { reason } : {}),
+      ...pausedLaneOf(work),
       ...attemptDeclineOf(work, hostVisible),
       ...(item.verification === "stale-unverified" ? { checking: true } : {}),
       ...(blockerKinds.length ? { blockerKinds } : {}),

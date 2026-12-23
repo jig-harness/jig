@@ -11,6 +11,8 @@ export {
 export const ACTIVE_WORK_HEADER = "x-jig-active-work";
 /** Work rows can carry a parent from a different repository. */
 export const WORK_PARENT_REF_HEADER = "x-jig-work-parent-ref";
+/** Work rows can name a weighted priority lane that holds a pickup. */
+export const PAUSED_LANE_HEADER = "x-jig-paused-lane";
 
 /** HTTP clients opt in before receiving the optional Work timing fields. */
 export const WORK_TIMING_ACCEPT =

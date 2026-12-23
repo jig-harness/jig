@@ -65,6 +65,24 @@ export const openedPullEffect = sql`e.p='work' AND e.effect_kind='forge.write'
   AND e.status IN ('confirmed-applied','operator-resolved')
   AND json_extract(e.target_body,'$.action')='pr-open' AND ${openedPullNumber} IS NOT NULL`;
 
+/** The points that a reply was made to. A reply is a comment of its own, so a
+ * thread says something new only once it has more than that one. */
+export function answeredPoints(
+  db: Queries,
+  workId: string,
+): ReadonlyMap<string, number> {
+  return new Map(
+    db
+      .all<{ id: string; revision: bigint }>(
+        sql`SELECT json_extract(target_body,'$.threadId') AS id,
+          max(json_extract(target_body,'$.threadRevision')) AS revision
+          FROM effect WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
+          AND json_extract(target_body,'$.action')='reply-thread' AND ${madeEffect} GROUP BY 1`,
+      )
+      .map(({ id, revision }) => [id, Number(revision) + 1]),
+  );
+}
+
 /** Matches `pr-open` effects whose offer targets `forge`/`repository`, whether
  * the opening issue lives on that forge or an external tracker such as Linear. */
 export function opensPullInRepo(forge: string | SQL, repository: string | SQL) {
@@ -430,6 +448,17 @@ export function managedPullsOf(
 /** Every pull request that an attempt opened, in one read. */
 export const allOpenedPulls = (db: Queries): readonly OpenedPull[] =>
   readOpenedPulls(db);
+
+/** Pulls opened by these work orders, including orders whose own item is a pull. */
+export const openedByWork = (
+  db: Queries,
+  workIds: readonly string[],
+): readonly OpenedPull[] =>
+  readOpenedPulls(
+    db,
+    undefined,
+    sql`e.work_id IN (SELECT value FROM json_each(${JSON.stringify(workIds)}))`,
+  );
 
 interface OpeningRow {
   readonly work_id: string;

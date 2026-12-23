@@ -7,8 +7,10 @@ import { READINESS_ATTEMPT } from "./readiness-attempt.ts";
 import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
 import type { Queries } from "./connection.ts";
 import { kindOf } from "./measurement/model.ts";
+import type { PickupRecord } from "./offers.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import type { RowWrite, StoredCells } from "./row-changes.ts";
+import { DECISION_CLOCK } from "./recovery-position.ts";
 import { workIdOf } from "./work-id.ts";
 
 export interface FeedChange {
@@ -54,17 +56,16 @@ const moved = ({ before, after }: RowWrite, columns: readonly string[]) =>
   columns.some((column) => before[column] !== after[column]);
 
 const orderFacts = (eligibility: unknown) => {
-  const value = parseStoredJson(String(eligibility ?? "null")) as {
-    waitingStage?: string;
-    pickupPosition?: number;
-    baseRefusal?: string;
-    dispatchBaseRefusal?: string;
-  } | null;
+  const value = parseStoredJson(
+    String(eligibility ?? "null"),
+  ) as PickupRecord | null;
   return JSON.stringify([
     value?.waitingStage,
     value?.pickupPosition,
     value?.baseRefusal,
     value?.dispatchBaseRefusal,
+    value?.waiting?.reasons?.find((reason) => reason.code === "lane-paused")
+      ?.lane,
   ]);
 };
 
@@ -138,6 +139,11 @@ const escalatedMoved = (write: RowWrite) =>
     write.after?.status === "escalated") &&
   statusMoved(write);
 
+const ORDINARY_ISSUE_EVENTS: ReadonlySet<string> = new Set([
+  "trusted-confirmation",
+  DECISION_CLOCK,
+]);
+
 function isOrdinaryIssueRead({ table, before, after }: RowWrite) {
   switch (table) {
     case "source_item":
@@ -154,7 +160,7 @@ function isOrdinaryIssueRead({ table, before, after }: RowWrite) {
       return (
         String((after ?? before)?.p ?? "").startsWith("tracker:") &&
         (table !== "event_record" ||
-          (after ?? before)?.family === "trusted-confirmation")
+          ORDINARY_ISSUE_EVENTS.has(String((after ?? before)?.family)))
       );
     default:
       return false;

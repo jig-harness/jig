@@ -221,14 +221,13 @@ async function roundProtection(
 function roundPreview(
   prepared: Omit<Prepared, "id" | "version"> & { round: PreparedRound },
   { files, conflict }: Awaited<ReturnType<typeof previewFiles>>,
-  own: readonly ChangedFile[],
-  config: string | undefined,
+  protectedFiles: readonly string[],
   comparisonBaseSha: string,
 ) {
   const { baseSha, baseBranch, patchDigest, round } = prepared;
   return previewOf(
     { ...prepared, files },
-    config,
+    undefined,
     undefined,
     {
       prNumber: round.prNumber,
@@ -239,7 +238,7 @@ function roundPreview(
       replies: round.replies.map(({ mark: _mark, ...reply }) => reply),
       ...(conflict ? { conflict } : {}),
     },
-    own,
+    protectedFiles,
   );
 }
 
@@ -339,11 +338,39 @@ export async function prepareRound(
   const preview = roundPreview(
     guarded,
     fileReview,
-    own,
-    config,
+    guarded.protectedFiles,
     comparisonBaseSha,
   );
   return publication.prepare({ ...guarded, ...(preview ? { preview } : {}) });
+}
+
+/** The push check stops before writing. Ask again for the same commit with
+ * the updated set of paths, keeping the round's original comparison. */
+export async function reprepareRound(
+  publication: Publication,
+  { id: _id, version: _version, preview: previous, ...content }: Prepared,
+  round: PreparedRound,
+  protectedFiles: readonly string[],
+  git: Git,
+  dashboardApproval: boolean | undefined,
+) {
+  const next = {
+    ...content,
+    round: { ...round, protectionChanged: true as const },
+    protectedFiles,
+  };
+  const comparisonBaseSha =
+    round.comparisonBaseSha ?? previous?.round?.baseSha ?? round.merges;
+  if (!dashboardApproval || !comparisonBaseSha)
+    return publication.prepare(next);
+  const review = await previewFiles(
+    git,
+    next.baseSha,
+    { sha: next.commit, files: next.files },
+    round.merges,
+  );
+  const preview = roundPreview(next, review, protectedFiles, comparisonBaseSha);
+  return publication.prepare({ ...next, ...(preview ? { preview } : {}) });
 }
 
 export const comparisonMoved = (reason: string | undefined) =>

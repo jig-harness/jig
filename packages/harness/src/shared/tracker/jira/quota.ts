@@ -78,8 +78,7 @@ function mergeLegacyQuota(
   now: number,
 ): BudgetRecord | null {
   const prior = current?.complexity ?? EMPTY_WINDOW;
-  const readAt = legacy.complexity.readAt ?? legacy.observedAt;
-  const complexity = restrictiveWindow(prior, legacy.complexity, readAt, now);
+  const complexity = restrictiveWindow(prior, legacy.complexity, now);
   if (current === null) return { ...legacy, complexity };
   const laterHold = (legacy.limitedUntil ?? 0) > (current.limitedUntil ?? 0);
   if (!laterHold && complexity === prior) return null;
@@ -91,46 +90,69 @@ function mergeLegacyQuota(
   };
 }
 
-/**
- * The tighter of the identity's window and the legacy one read at `readAt`.
- * The legacy balance does not hold the identity's reservations made after
- * that reading, so they are taken from it; they stay pending here, where
- * their answers settle or release them.
- */
+function legacyBalance(
+  current: BudgetWindow,
+  remaining: number,
+  sent: number,
+): number {
+  const later = current.pending?.filter((at) => at >= sent).length ?? 0;
+  const overflow = current.overflow;
+  const forgotten =
+    overflow !== undefined && overflow.at >= sent ? overflow.count : 0;
+  // A negative balance keeps excess reservations charged until they settle or
+  // are released. Admission already refuses every non-positive balance.
+  return remaining - later - forgotten;
+}
+
+function legacyAllowance(
+  current: BudgetWindow,
+  legacy: BudgetWindow,
+  resetAt: number,
+  active: boolean,
+): BudgetWindow {
+  if (!active) return { limit: legacy.limit, remaining: null, resetAt };
+  return current.limit === null && legacy.limit !== null
+    ? { ...current, limit: legacy.limit }
+    : current;
+}
+
+/** Carry the tighter balance and later reset without replacing identity reservations. */
 function restrictiveWindow(
   current: BudgetWindow,
   legacy: BudgetWindow,
-  readAt: number,
   now: number,
 ): BudgetWindow {
   if (legacy.resetAt === null) return current;
   const active = activeWindow(current, now);
-  if (legacy.remaining === null) {
-    if (!active)
-      return { limit: legacy.limit, remaining: null, resetAt: legacy.resetAt };
-    return current.limit === null && legacy.limit !== null
-      ? { ...current, limit: legacy.limit }
-      : current;
-  }
-  const later =
-    (current.pending ?? []).filter((at) => at > readAt).length +
-    ((current.overflow?.at ?? 0) > readAt ? (current.overflow?.count ?? 0) : 0);
-  const legacyRemaining = Math.max(0, legacy.remaining - later);
+  if (legacy.remaining === null)
+    return legacyAllowance(current, legacy, legacy.resetAt, active);
+
+  // An old persisted reading with no send time cannot rule out any reservation.
+  const balance = legacyBalance(
+    current,
+    legacy.remaining,
+    legacy.balanceSentAt ?? 0,
+  );
   const remaining = active
-    ? Math.min(current.remaining ?? legacyRemaining, legacyRemaining)
-    : legacyRemaining;
+    ? Math.min(current.remaining ?? balance, balance)
+    : balance;
   const resetAt = Math.max(legacy.resetAt, active ? (current.resetAt ?? 0) : 0);
-  if (remaining === current.remaining && resetAt === current.resetAt)
+  const estimated =
+    legacy.estimated === true && (!active || current.estimated === true);
+  if (
+    remaining === current.remaining &&
+    resetAt === current.resetAt &&
+    estimated === (current.estimated === true)
+  )
     return current;
-  // The merged window takes its reset and balance from a reported reading,
-  // so a guessed reset no longer lets the next answer replace it unchecked.
+
   const { estimated: _guessed, ...kept } = current;
   return {
     ...kept,
     limit: legacy.limit ?? current.limit,
     remaining,
     resetAt,
-    ...(legacy.estimated === true ? { estimated: true } : {}),
+    ...(estimated ? { estimated: true } : {}),
   };
 }
 
@@ -296,10 +318,13 @@ function checkSiteHold(governor: BudgetGovernor, key: string): void {
 }
 
 /** Refuse while the host-wide app pool is held, without admitting against it. */
-function checkLegacyHold(): void {
-  const legacy = budget.read(LEGACY_APP);
-  const until = legacy?.limitedUntil ?? null;
-  if (until !== null && until > currentMs())
+function checkLegacyHold(governor: BudgetGovernor): void {
+  const legacy =
+    governor.heldUntil === undefined ? budget.read(LEGACY_APP) : null;
+  const stored = legacy?.limitedUntil ?? 0;
+  const until =
+    governor.heldUntil?.(LEGACY_APP) ?? (stored > currentMs() ? stored : null);
+  if (until !== null)
     throw new TrackerRateLimited(
       "jira",
       until,
@@ -315,7 +340,7 @@ export function admitJira(
   const owner = jiraQuotaOwner(keys, governor);
   // A tenant window owns its reservations but still honors a pre-upgrade app hold.
   if (governor !== undefined) {
-    if (owner === keys.credential) checkLegacyHold();
+    if (owner === keys.credential) checkLegacyHold(governor);
     else checkSiteHold(governor, keys.credential);
   }
   let reserved: string | null = null;

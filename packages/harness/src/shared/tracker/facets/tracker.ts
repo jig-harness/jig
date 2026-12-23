@@ -67,7 +67,8 @@ import {
 import {
   canonical,
   fold,
-  PRIORITY_NAMES,
+  priorityNumber,
+  type PriorityName,
 } from "../../../../../../plugin/shared/tracker/facets/values.ts";
 import { isEpic } from "../../../../../../plugin/shared/tracker-labels.ts";
 
@@ -336,7 +337,7 @@ export function withFacets(
       const value = codec.read([owned]) as string;
       const given =
         codec.facet === "priority"
-          ? `priority: ${PRIORITY_NAMES.indexOf(value as (typeof PRIORITY_NAMES)[number]) + 1} (${value})`
+          ? `priority: ${priorityNumber(value as PriorityName)} (${value})`
           : `${codec.facet}: ${value}`;
       throw new TrackerRequestError(
         "refused",
