@@ -164,7 +164,10 @@ function fixture(
       };
     },
   });
-  return { read: () => reader.read(target), calls };
+  return {
+    read: (priority?: "pickup") => reader.read(target, undefined, priority),
+    calls,
+  };
 }
 
 test.each([
@@ -235,16 +238,42 @@ test("withholds completion when a child is hidden or unread", async () => {
   }
 });
 
-test("withholds completion when the epic moves between pages or the budget runs out", async () => {
+test("withholds completion when the epic moves between pages", async () => {
   const children = Array.from({ length: 101 }, (_, index) => child(index + 2));
-  for (const options of [{ moved: true }, { budget: 2 }]) {
-    const epic = fixture(children, options);
-    const answer = await epic.read();
-    expect(answer.ok).toBe(true);
-    expect(answer).not.toMatchObject({
-      value: { epicWork: { complete: true } },
-    });
-  }
+  const epic = fixture(children, { moved: true });
+  expect(await epic.read()).toMatchObject({
+    ok: true,
+    value: { epicWork: { summary: "101:0", complete: false } },
+  });
+  expect(epic.calls.at(-1)?.variables.cursor).toBe("second");
+});
+
+test("withholds completion when the budget refuses a child page", async () => {
+  const children = Array.from({ length: 101 }, (_, index) => child(index + 2));
+  const epic = fixture(children, { budget: 2 });
+  expect(await epic.read()).toMatchObject({
+    ok: true,
+    value: { epicWork: { summary: "101:0", complete: false } },
+  });
+  expect(epic.calls.map(({ operation }) => operation)).toEqual([
+    "JigIssue",
+    "JigEpicChildren",
+  ]);
+});
+
+test("keeps all extra child reads on the background lane even for pickup", async () => {
+  const epic = fixture([child(2)]);
+  expect(await epic.read("pickup")).toMatchObject({
+    ok: true,
+    value: { epicWork: { complete: true } },
+  });
+  expect(
+    epic.calls.map(({ operation, priority }) => [operation, priority]),
+  ).toEqual([
+    ["JigIssue", true],
+    ["JigEpicChildren", false],
+    ["JigEpicChildFacts", false],
+  ]);
 });
 
 test("skips the census for an ordinary parent, an empty epic and a closed epic", async () => {

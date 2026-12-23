@@ -207,16 +207,19 @@ async function childNodes(
   const children = new Gathered();
   const { owner, name } = repository;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const answer = await pages.page({
-      operation: "JigEpicChildren",
-      query: CHILDREN,
-      variables: {
-        owner,
-        name,
-        number: parent.number,
-        cursor: children.cursor,
+    const answer = await pages.page(
+      {
+        operation: "JigEpicChildren",
+        query: CHILDREN,
+        variables: {
+          owner,
+          name,
+          number: parent.number,
+          cursor: children.cursor,
+        },
       },
-    });
+      "background",
+    );
     if (!answer.ok || answerErrors(answer.value).length) return undefined;
     const issue = object(visibleRepository(answer.value, repository)?.issue);
     const connection = object(issue?.subIssues);
