@@ -257,9 +257,28 @@ async function browserMerge(standing: boolean) {
     let feedSocket = feed.path;
     let assetsSocket = assets.path;
     let showHeld: Promise<void> | undefined;
-    // Holds the feed's snapshot until Merge has answered, as a slow runner
-    // does, so the page reads Merge before its feed is live.
-    let mergeFirst: PromiseWithResolvers<void> | undefined;
+    // Holds the feed's snapshot until the Merge pane shows the Hub's answer,
+    // as a slow runner does, so the page reads Merge before its feed is live.
+    let holdSnapshot = false;
+    let snapshotReleased: string | undefined;
+    const mergeShown = async () => {
+      const deadline = performance.now() + 3_000;
+      while (performance.now() < deadline) {
+        const shown = await page
+          .locator("[data-merge-status]")
+          .evaluateAll((nodes) =>
+            nodes.some(
+              ({ textContent }) =>
+                !!textContent &&
+                !["Checking again", "Checking Jig"].includes(textContent),
+            ),
+          )
+          .catch(() => false);
+        if (shown) return "after Merge answered";
+        await Bun.sleep(50);
+      }
+      return "before Merge answered";
+    };
     await page.route(`${ORIGIN}/**`, async (route) => {
       const request = route.request();
       const path =
@@ -267,12 +286,12 @@ async function browserMerge(standing: boolean) {
       const headers = new Headers(await request.allHeaders());
       headers.set("X-Forwarded-Host", new URL(ORIGIN).host);
       headers.set("Tailscale-User-Login", "alice@example.com");
-      // A read the page sent before the hold began does not end it.
-      const held = mergeFirst;
       try {
         if (path === "/feed/merge/show") await showHeld;
-        if (path === "/feed/snapshot" && held)
-          await Promise.race([held.promise, Bun.sleep(3_000)]);
+        if (path === "/feed/snapshot" && holdSnapshot) {
+          holdSnapshot = false;
+          snapshotReleased = await mergeShown();
+        }
         const response = await fetch(`http://localhost${path}`, {
           unix: path.startsWith("/feed/") ? feedSocket : assetsSocket,
           headers,
@@ -293,7 +312,6 @@ async function browserMerge(standing: boolean) {
           headers: Object.fromEntries(response.headers),
           body: Buffer.from(await response.arrayBuffer()),
         });
-        if (path === "/feed/merge/show") held?.resolve();
       } catch (error) {
         if (path.startsWith("/feed/")) calls.push(`${path} ${error}`);
         await route.abort().catch(() => undefined);
@@ -319,7 +337,7 @@ async function browserMerge(standing: boolean) {
     await heading.waitFor({ timeout: 8_000 });
     expect(await merge.count()).toBe(0);
     await tick();
-    if (standing) mergeFirst = Promise.withResolvers();
+    holdSnapshot = standing;
     await page.reload();
     if (standing) {
       const toggle = page.getByRole("switch", {
@@ -333,7 +351,8 @@ async function browserMerge(standing: boolean) {
         .waitFor({ timeout: 8_000 });
       step = "the Merge when ready switch on the live feed";
       await toggle.waitFor({ timeout: 8_000 });
-      mergeFirst = undefined;
+      // Otherwise this run did not test the order it holds the snapshot for.
+      expect(snapshotReleased).toBe("after Merge answered");
       expect(await toggle.getAttribute("aria-checked")).toBe("false");
       await page.setViewportSize({ width: 390, height: 844 });
       await toggle.click();
