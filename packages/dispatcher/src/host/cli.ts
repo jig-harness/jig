@@ -101,6 +101,7 @@ function hostSlots(config: HostConfig) {
 export async function follow(
   config: HostConfig,
   effects: Effects,
+  file?: string,
 ): Promise<void> {
   const signIn = takeSignIn();
   const state = openEnrollmentState(config.state, config.instance);
@@ -117,14 +118,26 @@ export async function follow(
     greet: (incarnation) => lifecycle.greet(incarnation).then(() => undefined),
   });
   const shutdown = new AbortController();
-  for (const signal of ["SIGTERM", "SIGINT"] as const)
-    process.once(signal, () => shutdown.abort());
+  const events = new EventTarget();
+  const stop = () => shutdown.abort();
+  const requestReload = () => events.dispatchEvent(new Event("reload"));
+  const stops = ["SIGTERM", "SIGINT"] as const;
+  const reloads = file ? (["SIGHUP"] as const) : [];
+  for (const signal of stops) process.once(signal, stop);
+  for (const signal of reloads) process.on(signal, requestReload);
+  using _signals = {
+    [Symbol.dispose]() {
+      for (const signal of stops) process.off(signal, stop);
+      for (const signal of reloads) process.off(signal, requestReload);
+    },
+  };
   const hostEffects = effects(hub, clock, state.current().hostId);
   const isOver = await runHost(
     {
       ...hostEffects,
       signIn,
       config,
+      ...(file ? { reload: { events, read: () => readHostConfig(file) } } : {}),
       hub,
       slots: hostSlots(config),
       async takeOver() {
@@ -223,8 +236,10 @@ function perform(
           "invalid-arguments",
           "Only the unit starts the loop, because it ends what the loop cannot",
         );
-      return follow(config, (hub, time, hostId) =>
-        hostEffects(config, hostId, hub, time, log),
+      return follow(
+        config,
+        (hub, time, hostId) => hostEffects(config, hostId, hub, time, log),
+        file,
       );
     case "pause":
       writePrivate(config.pauseFile, "");

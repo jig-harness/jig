@@ -14,6 +14,11 @@ const UNCOUNTED: ReadonlyMap<string, string> = new Map([
   [".config/jig-audit.yaml", "the audit record, rewritten by every audit"],
 ]);
 
+/** Why the size budget leaves `path` out, or `undefined` when it counts it. */
+export function uncountedReason(path: string): string | undefined {
+  return UNCOUNTED.get(path);
+}
+
 /** A file left out of the size, with its changed lines and why. */
 export interface Uncounted {
   path: string;

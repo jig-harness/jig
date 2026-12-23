@@ -1007,6 +1007,27 @@ make, use the entry's term instead.
   touching the same file is only overlap. A revert someone states, and a person
   correcting their own change, are kept apart from an undo between different
   owners.
+- <a id="post-merge-repair"></a>**Post-merge repair** — a later merged change
+  that reverts or repairs an earlier merged change within a declared follow-up
+  window, reported as a stated revert, a stated repair or a candidate repair.
+  A planned follow-up and a mechanical change are never repairs. A candidate
+  is a lead to check, not a verdict
+  ([M11](modules/M11-process-observability/README.md#what-happens-after-the-merge)).
+- <a id="stated-revert"></a>**Stated revert** — a later change whose message
+  says it reverts an earlier change. It is kept apart from a candidate repair
+  and from a stated repair.
+- <a id="stated-repair"></a>**Stated repair** — a later change that names an
+  earlier change as the origin of the defect it repairs. It is kept apart
+  from a candidate repair.
+- <a id="candidate-repair"></a>**Candidate repair** — a later change of a
+  declared repair type that modifies or deletes an earlier change's lines
+  above declared thresholds for how many lines, what share of the later
+  change and how soon. It is a lead, not a verdict, and its rate is reported
+  unadjudicated; a seeded audit sheet hides each row's group so a person can
+  grade a sample and the report can state precision.
+- <a id="planned-follow-up"></a>**Planned follow-up** — a later change that
+  settles a review finding an earlier change deferred. It is expected work
+  and never counts as a repair.
 - <a id="delivery-unit"></a>**Delivery Unit (DU)** — a proposed estimate of
   the engineering work represented by a delivery. Compare scores under
   the same policy revision and a comparable *workload mix*. Measure time,
@@ -2036,6 +2057,18 @@ make, use the entry's term instead.
   as is, narrow the change or keep driving; a round with a `high` or
   `blocker` finding never counts toward the same-file streak
   ([drive-pr](plugin/skills/drive-pr/README.md#the-structural-churn-park)).
+- **Change growth and the growth advisory** — how much a *PR drive loop*'s
+  change at a round's head has grown since the head at which the pull
+  request became ready for review, by the *size budget*'s counting rule,
+  with test lines reported apart. The gate report's **growth advisory**
+  (`growthEscalationDue`) raises, changing no state and no exit code, when
+  grown non-test lines cross the declared ratio and floor after the
+  declared rounds. The *size budget* is rechecked each round; a head that
+  crossed it after opening is brought back under, or parked under the
+  `scope` *decision class* with the structural-churn park's framed choice.
+  The **growth replay** measures the distribution of growth over merged
+  pull requests, with cohort metadata, denominators and coverage
+  ([drive-pr](plugin/skills/drive-pr/README.md#change-growth-and-the-size-budget-recheck)).
 - **Session-framed decision, dispatcher-framed decision** — the *framed
   decision* a need on the dispatcher's line carries when it is not a
   *park*. A **session-framed decision** is the one a dispatched follow-up's
