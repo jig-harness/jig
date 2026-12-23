@@ -690,6 +690,7 @@ areas:
       - "tools/orca/**"
       - "tools/outcome-check/**"
       - "tools/plugin/**"
+      - "tools/post-merge-outcomes/**"
       - "tools/pre-pr-simplification/**"
       - "tools/quality/**"
       - "tools/recurring-rework/**"
@@ -705,8 +706,9 @@ areas:
       ownTests: >-
         bun run test ./tools/blind-reading/ ./tools/factory-atoms/
         ./tools/herdr/ ./tools/orca/
-        ./tools/outcome-check/ ./tools/plugin/ ./tools/pre-pr-simplification/
-        ./tools/quality/ ./tools/recurring-rework/ ./tools/review-capacity/
+        ./tools/outcome-check/ ./tools/plugin/ ./tools/post-merge-outcomes/
+        ./tools/pre-pr-simplification/ ./tools/quality/ ./tools/recurring-rework/
+        ./tools/review-capacity/
         ./tools/review-finding-cost/
 
   tools-procedures:
