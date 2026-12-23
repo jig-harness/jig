@@ -5,6 +5,7 @@
 // checkpoints. Every error and every doubt refuses, and so does a namespace
 // default, which this harness does not accept as a proof.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import {
   type ConfiguredRegistry,
   createSourceBindings,
@@ -15,16 +16,9 @@ import {
 } from "@jig/hub/source-bindings";
 import { hubOfPull } from "@jig/protocol/hub-mark";
 import { Defect } from "../../../../plugin/shared/errors.ts";
+import type { Environment } from "../agent-env.ts";
 import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
-import {
-  closed,
-  fields,
-  listOf,
-  parseJson,
-  type Read,
-  text,
-  whole,
-} from "../shape.ts";
+import { fields } from "../shape.ts";
 import { now } from "../time.ts";
 import {
   discoverRegistry,
@@ -32,6 +26,8 @@ import {
   type Repository,
 } from "./discovery.ts";
 import { GITHUB, type GitHub } from "./github.ts";
+import { GIT_OID, type LaunchProof, type PullHead } from "./launch-proof.ts";
+import { pullHeadConfigTargets } from "./pull-config.ts";
 import type { Remote } from "./remotes.ts";
 
 /** How long the reads of one repository may take, before its registry's own five seconds. */
@@ -52,6 +48,7 @@ const managed = (where: string, problem: string): Refusal => ({
 export interface Admission {
   readonly github: GitHub;
   readonly registries: readonly ConfiguredRegistry[];
+  readonly env?: Environment;
   readonly nowMs?: () => number;
 }
 
@@ -171,18 +168,9 @@ async function hubProblem(
 /** A repository proven unmanaged, with the registry that proved it: a second proof must find the same one. */
 export type Proof = Repository & {
   readonly registry: string;
-  /** For each pull request of it the run is about, the repository its head was in. */
+  /** For each pull request of it the run is about, the repository and the commit its head was at. */
   readonly heads?: readonly PullHead[];
 };
-
-const PULL_HEAD = closed({
-  pull: whole(1),
-  repository: text(/^github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/),
-});
-type PullHead = Read<typeof PULL_HEAD>;
-
-/** What a local run gives the tool it starts: what was proven of each repository, by its ID. */
-export const LAUNCH_PROOF = "JIG_LOCAL_RUN_PROOF";
 
 /** What must stay the same of a repository while a run goes on. */
 export const identityOf = ({
@@ -208,33 +196,20 @@ export const identityOf = ({
           },
   });
 
-const SNAPSHOT = closed({
-  id: whole(1),
-  owner: text(/^[A-Za-z0-9._-]+$/),
-  name: text(/^[A-Za-z0-9._-]+$/),
-  identity: text(/^\P{Cc}+$/u),
-  heads: listOf(PULL_HEAD),
-});
-export type LaunchRepository = Read<typeof SNAPSHOT>;
-
-export const writtenProof = (proof: readonly Proof[]): string =>
-  JSON.stringify(
-    proof.map((repo) => ({
+/** What was proven, for everything the run starts; each call writes a launch of its own. */
+export const writtenProof = (proof: readonly Proof[]): string => {
+  const written: LaunchProof = {
+    launch: randomUUID(),
+    repositories: proof.map((repo) => ({
       id: repo.id,
       owner: repo.owner,
       name: repo.name,
       heads: repo.heads ?? [],
       identity: identityOf(repo),
     })),
-  );
-
-export function launchProof(
-  written: string | undefined,
-): Outcome<readonly LaunchRepository[]> {
-  if (written === undefined) return ok([]);
-  const read = parseJson(written, listOf(SNAPSHOT), LAUNCH_PROOF);
-  return read.ok ? ok(read.value) : unverified(LAUNCH_PROOF, "cannot be read");
-}
+  };
+  return JSON.stringify(written);
+};
 
 /** One repository proven unmanaged, with what it was forked from; or the refusal. */
 async function proven(
@@ -279,12 +254,15 @@ async function proven(
   );
 }
 
-/** The repository a pull request's head is in, or the refusal when it cannot be established: GitHub answers 404 for what a token cannot read, a deleted fork's head included. */
+/** A repository to prove, optionally carrying a pull request, issue or head commit whose configuration must also be proven. */
+type Target = Remote & { readonly commit?: string };
+
+/** The repository and commit a pull request's head is at, or the refusal when either cannot be established: GitHub answers 404 for what a token cannot read, a deleted fork's head included. */
 async function headOf(
   { owner, name, pull }: Remote,
   where: string,
   { github, nowMs = now }: Admission,
-): Promise<Outcome<Remote>> {
+): Promise<Outcome<Target>> {
   const answer = await github.get(
     `repos/${owner}/${name}/pulls/${pull}`,
     nowMs() + DISCOVERY_MS,
@@ -299,11 +277,17 @@ async function headOf(
     );
   const headName = at("head", "repo", "name");
   const login = at("head", "repo", "owner", "login");
-  return typeof headName === "string" && typeof login === "string"
-    ? ok({ host: GITHUB, owner: login, name: headName })
+  if (typeof headName !== "string" || typeof login !== "string")
+    return unverified(
+      where,
+      `the head repository of pull request ${pull} cannot be established${answer.ok ? " (its fork may be deleted)" : ` (${answer.reason})`}, so what it publishes to is unproven`,
+    );
+  const sha = at("head", "sha");
+  return typeof sha === "string" && GIT_OID.test(sha)
+    ? ok({ host: GITHUB, owner: login, name: headName, commit: sha })
     : unverified(
         where,
-        `the head repository of pull request ${pull} cannot be established${answer.ok ? " (its fork may be deleted)" : ` (${answer.reason})`}, so what it publishes to is unproven`,
+        `the head commit of pull request ${pull} cannot be established, so its configuration is unproven`,
       );
 }
 
@@ -322,13 +306,13 @@ async function itemProblem(
     : unverified(where, `issue ${item} cannot be read (${answer.reason})`);
 }
 
-/** The repositories a proven one leads to: where its pull request's head is, and what a fork was made from. */
+/** The repositories a proven one leads to: where its pull request's head is, what that head's configuration names, and what a fork was made from. */
 async function alsoReached(
-  target: Remote,
+  target: Target,
   found: Repository,
   admission: Admission,
-): Promise<Outcome<readonly Remote[]>> {
-  const parent =
+): Promise<Outcome<readonly Target[]>> {
+  const parent: Target[] =
     found.parent === undefined ? [] : [{ host: GITHUB, ...found.parent }];
   const where = nameOf(target);
   if (target.item !== undefined) {
@@ -339,6 +323,18 @@ async function alsoReached(
     );
     if (problem !== undefined) return problem;
   }
+  if (target.commit !== undefined) {
+    const configured = await pullHeadConfigTargets(
+      found,
+      target.commit,
+      where,
+      admission.github,
+      (admission.nowMs ?? now)() + DISCOVERY_MS,
+      admission.env,
+    );
+    if (!configured.ok) return configured;
+    parent.push(...configured.value);
+  }
   if (target.pull === undefined) return ok(parent);
   const head = await headOf(target, `${where}#${target.pull}`, admission);
   return head.ok ? ok([head.value, ...parent]) : head;
@@ -347,13 +343,16 @@ async function alsoReached(
 const nameOf = ({ host, owner, name }: Remote): string =>
   `${host}/${owner}/${name}`;
 
+const targetKey = (target: Target): string =>
+  `${nameOf(target)}#${target.pull ?? ""}/${target.item ?? ""}@${target.commit ?? ""}`.toLowerCase();
+
 /** One target proven, with its place in `evidence`; the repositories it leads to, or the refusal. A repository is read once, however many numbers name pull requests of it. */
 async function proveOne(
-  target: Remote,
+  target: Target,
   admission: Admission,
   verifiers: Verifiers,
   evidence: Map<string, Proof>,
-): Promise<Outcome<readonly Remote[]>> {
+): Promise<Outcome<readonly Target[]>> {
   const where = nameOf(target);
   const known = evidence.get(where.toLowerCase());
   const read =
@@ -365,11 +364,15 @@ async function proveOne(
   if (!more.ok) return more;
   const [head] = more.value;
   const heads =
-    target.pull === undefined || head === undefined
+    target.pull === undefined || head?.commit === undefined
       ? read.value.heads
       : [
           ...(read.value.heads ?? []),
-          { pull: target.pull, repository: nameOf(head).toLowerCase() },
+          {
+            pull: target.pull,
+            repository: nameOf(head).toLowerCase(),
+            commit: head.commit,
+          },
         ];
   evidence.set(where.toLowerCase(), {
     ...read.value,
@@ -397,11 +400,8 @@ export async function provenTargets(
   const admission = admit();
   if (!admission.ok) return admission;
   const verifiers = new Verifiers(admission.value, memory);
-  const left = new Map(
-    targets.map((target) => [
-      `${nameOf(target)}#${target.pull ?? ""}/${target.item ?? ""}`.toLowerCase(),
-      target,
-    ]),
+  const left = new Map<string, Target>(
+    targets.map((target) => [targetKey(target), target]),
   );
   const evidence = new Map<string, Proof>();
   // A map is walked in the order it was filled, entries added on the way included.
@@ -409,7 +409,7 @@ export async function provenTargets(
     const step = await proveOne(target, admission.value, verifiers, evidence);
     if (!step.ok) return step;
     for (const next of step.value) {
-      const key = `${nameOf(next)}#/`.toLowerCase();
+      const key = targetKey(next);
       if (!left.has(key)) left.set(key, next);
     }
   }

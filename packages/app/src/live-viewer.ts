@@ -51,6 +51,7 @@ import {
 import { AnswerAge, isFresh } from "./answer-age.ts";
 import { type ChangeRequest, readViewerBatch } from "./viewer-batch.ts";
 import { expiryDelay } from "./viewer-expiry.ts";
+import { parseServedRelayBuild, RELAY_BUILD_HEADER } from "./sw-policy.ts";
 import { deviceNow } from "./wall-time.ts";
 
 export type { LiveState };
@@ -120,6 +121,7 @@ export class LiveViewer {
   /** The rows shown are the first pages of a snapshot still being read. */
   #partial = false;
   #progress: LiveState["progress"];
+  #relayBuild: string | undefined;
 
   constructor(
     protocol: ViewerProtocol,
@@ -147,6 +149,7 @@ export class LiveViewer {
       now,
       scopeEpoch: this.#scopeEpoch,
       dataVersion: this.#dataVersion,
+      ...(this.#relayBuild ? { relayBuild: this.#relayBuild } : {}),
     };
   }
 
@@ -608,6 +611,7 @@ export class LiveViewer {
     this.#healthSeq = 0;
     this.#clock.clear();
     this.#grantUntil = 0;
+    this.#relayBuild = undefined;
     if (hadAuthority) {
       this.#scopeEpoch += 1;
       this.#dataVersion += 1;
@@ -820,14 +824,16 @@ export class LiveViewer {
     if (reuseGrant && this.#authority) return this.#authority;
     this.#assertRetryReady();
     const asked = this.#age.ask();
+    let relayBuild: string | undefined;
     const reply = await this.#protocol.read(
       "viewer.hello",
-      {
-        clientKind: "browser",
-        protocolVersions: [1],
-      },
+      { clientKind: "browser", protocolVersions: [1] },
       [],
       signal,
+      undefined,
+      (h) => {
+        relayBuild = parseServedRelayBuild(h.get(RELAY_BUILD_HEADER));
+      },
     );
     signal.throwIfAborted();
     const next = reply.payload;
@@ -836,6 +842,7 @@ export class LiveViewer {
     if (!this.#start.matches(next)) this.#forget();
     if (this.#authority && !scopeMatches(this.#authority, next)) this.#forget();
     this.#authority = next;
+    this.#relayBuild = relayBuild;
     this.#grantUntil = next.grantExpiresAtMs;
     this.#checkStamp(next, reply.meta?.serverTimeMs, asked.mark);
     this.#age.restart(next, asked);

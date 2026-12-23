@@ -34,8 +34,9 @@
  *   1  something could not be read: git, `gh`, the fetch
  *   2  refused, with the state named: uncommitted changes or an unfinished
  *      operation here or in the tree holding the branch, commits the PR's
- *      head lacks, the clone's primary checkout, a PR from a fork; or a
- *      usage error
+ *      head lacks, the clone's primary checkout, a PR from a fork, a head or
+ *      tree that is not the commit `jig run` admitted (`authority-unverified`);
+ *      or a usage error
  *   3  --place: the PR is in another repository with no clone mapped; the
  *      command to run there is printed
  *   4  --place in a pass of the running drive of that PR ($DRIVE_PR_TARGET

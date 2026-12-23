@@ -180,6 +180,42 @@ export function isOptionalCiActions(v: unknown): boolean {
   );
 }
 
+/** Detail recorded for a landed unheld CI repair push. */
+export function unheldCiRepairDetail(head: string): string {
+  return `required-check-failed: pushed ${head} without the CI hold`;
+}
+
+/**
+ * Append the landed unheld CI repair entry for `head` unless an identical
+ * repair entry is already present, so an atomic retry inside `stamp-held`
+ * after a timed-out `record-event` never duplicates it. Reports `recorded`
+ * from whether the entry actually survived `boundedCiActions`, without
+ * evicting retained diagnosis receipts.
+ */
+export function applyUnheldCiRepair(
+  actions: readonly CiAction[] | undefined,
+  round: number,
+  head: string,
+): { ciActions: CiAction[]; recorded: boolean } {
+  const detail = boundedCiDetail(unheldCiRepairDetail(head));
+  const existing = actions ?? [];
+  const matched = existing.find(
+    (a) => a.action === "repair" && a.detail === detail,
+  );
+  if (matched !== undefined) {
+    const ciActions = boundedCiActions(existing);
+    return { ciActions, recorded: ciActions.includes(matched) };
+  }
+  const entry: CiAction = {
+    at: currentIso(),
+    round,
+    action: "repair",
+    detail,
+  };
+  const ciActions = boundedCiActions([...existing, entry]);
+  return { ciActions, recorded: ciActions.includes(entry) };
+}
+
 /** The CLI keeps its record-event form while writing additive telemetry. */
 export async function recordCiAction(
   store: StateStore,
@@ -189,6 +225,7 @@ export async function recordCiAction(
     fail(2, "CI action needs rerun: or repair: detail");
   const match = /^(rerun|repair): (.+)$/su.exec(cause);
   if (match === null) fail(2, "CI action needs rerun: or repair: detail");
+  let retained = true;
   await store.update((s) => {
     const action = {
       at: currentIso(),
@@ -197,10 +234,18 @@ export async function recordCiAction(
       detail: boundedCiDetail(match[2] ?? ""),
     };
     if (!isCiAction(action)) fail(2, "CI action needs a nonempty detail");
+    const ciActions = boundedCiActions([...(s.ciActions ?? []), action]);
+    retained = ciActions.includes(action);
     return {
       ...s,
-      ciActions: boundedCiActions([...(s.ciActions ?? []), action]),
+      ciActions,
     };
   });
+  if (!retained) {
+    fail(
+      1,
+      `CI action could not be retained: all ${ACTION_LIMIT} ciActions slots are held by diagnosis receipts`,
+    );
+  }
   return 0;
 }

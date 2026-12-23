@@ -37,6 +37,8 @@ export interface LiveState {
   readonly now: number;
   readonly scopeEpoch: number;
   readonly dataVersion: number;
+  /** Dashboard build named by the Hub on `viewer.hello` (`jig-relay-...` or `"off"`). */
+  readonly relayBuild?: string | undefined;
 }
 
 /** A compact feed cannot report changes to an item outside its roster.
