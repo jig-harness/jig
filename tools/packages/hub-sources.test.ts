@@ -426,7 +426,13 @@ describe("a registry with a signed checkpoint", () => {
           ],
           repositories: [
             repository,
-            { ...repository, ownerId: "9999", repositoryId: "1003" },
+            {
+              ...repository,
+              owner: "other-owner",
+              name: "other-repo",
+              ownerId: "9999",
+              repositoryId: "1003",
+            },
           ],
         },
         ...(ownerId === undefined

@@ -23,22 +23,26 @@ export function workRepositoryId(
       )?.repo
     : undefined;
   if (stored) return stored;
-  if (workId.startsWith("pull:")) return workId.split(":")[2] || undefined;
+  if (ref && workId.startsWith("pull:"))
+    return workId.split(":")[2] || undefined;
   return undefined;
 }
 
-/** The repository ID the Hub configured under the offer's repository name. */
+/** The unique repository ID the Hub configured under the offer's repository
+ * name, case-insensitively; undefined when absent or ambiguous. */
 export function configuredRepositoryId(
   repositories: readonly ConfiguredRepository[],
   repo: string,
 ): string | undefined {
   const name = repo.toLowerCase();
-  return repositories.find(({ repoId }) => repoId.toLowerCase() === name)
-    ?.repositoryId;
+  const matches = repositories.filter(
+    ({ repoId }) => repoId.toLowerCase() === name,
+  );
+  return matches.length === 1 ? matches[0]?.repositoryId : undefined;
 }
 
-/** Whether the offer's repository ID is the repository of the work and of
- * every repository-scoped target it locks. */
+/** Whether the offer's repository ID is the verified repository of the work
+ * and of every repository-scoped target it locks. */
 export function offerRepositoryMatches(
   tx: Queries,
   workId: string,
@@ -46,8 +50,7 @@ export function offerRepositoryMatches(
   targets: readonly { readonly kind: string; readonly id: string }[],
 ): boolean {
   const workRepository = workRepositoryId(tx, workId, sourceItemOf(workId));
-  if (workRepository !== undefined && workRepository !== repositoryId)
-    return false;
+  if (workRepository !== repositoryId) return false;
   return targets.every(({ kind, id }) => {
     if (kind !== "branch") return true;
     const [, repository] = parseStoredJson(id) as string[];
