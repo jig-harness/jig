@@ -69,6 +69,42 @@ export type ScopeStamp = Partial<
     "serverTimeMs" | "grantRevision" | "grantExpiresAtMs" | "scopeDigest"
   >
 >;
+/** The grant's end after a reply, or why the reply belongs to no current grant.
+ * A reply about a token carries no grant of its own. */
+export function stampedGrantUntil(
+  stamp: ScopeStamp,
+  authority: Authority | undefined,
+  grantUntil: number,
+): number {
+  const revision = stamp.grantRevision ?? authority?.grantRevision;
+  if (
+    !authority ||
+    revision === undefined ||
+    revision < authority.grantRevision
+  )
+    throw new ViewerError("superseded");
+  if (
+    revision !== authority.grantRevision ||
+    (stamp.scopeDigest !== undefined &&
+      stamp.scopeDigest !== authority.scopeDigest)
+  ) {
+    throw new ViewerError("grant-changed");
+  }
+  return Math.min(grantUntil, stamp.grantExpiresAtMs ?? grantUntil);
+}
+/** Whether the rows, Inbox, Health or icons differ from what is shown. */
+export function viewChanged(
+  view: CommittedView,
+  shown: CommittedView | undefined,
+): boolean {
+  return (
+    !shown ||
+    view.rows !== shown.rows ||
+    view.inbox !== shown.inbox ||
+    view.health !== shown.health ||
+    view.repoIcons !== shown.repoIcons
+  );
+}
 /** Pages one fresh Inbox read may take before the question counts as unread. */
 export const INBOX_PAGES_MAX = 10;
 // Health carries no rows, so a longer health snapshot is a fault in the reply.

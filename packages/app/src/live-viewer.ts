@@ -55,6 +55,8 @@ import {
   ifServed,
   readable,
   type ScopeStamp,
+  stampedGrantUntil,
+  viewChanged,
   INBOX_PAGES_MAX,
   healthPages,
 } from "./viewer-rules.ts";
@@ -741,7 +743,7 @@ export class LiveViewer {
       );
       signal.throwIfAborted();
       const merged = this.#mergeHealth(next, previous);
-      const dataChanged = this.#changed(merged);
+      const dataChanged = viewChanged(merged, this.#view);
       fresh = this.#show(merged);
       if (!fresh) return;
       // One answer alone does not yet show a Hub that stopped starting over.
@@ -911,40 +913,12 @@ export class LiveViewer {
     metaTime: number | undefined,
     sent?: number,
   ): void {
-    const authority = this.#authority;
-    // A reply about a token carries no grant of its own.
-    const revision = stamp.grantRevision ?? authority?.grantRevision;
-    if (
-      !authority ||
-      revision === undefined ||
-      revision < authority.grantRevision
-    )
-      throw new ViewerError("superseded");
-    if (
-      revision !== authority.grantRevision ||
-      (stamp.scopeDigest !== undefined &&
-        stamp.scopeDigest !== authority.scopeDigest)
-    ) {
-      throw new ViewerError("grant-changed");
-    }
+    const until = stampedGrantUntil(stamp, this.#authority, this.#grantUntil);
     const serverTime = Math.max(metaTime ?? 0, stamp.serverTimeMs ?? 0);
     if (serverTime > 0) this.#clock.observe(serverTime, sent);
-    this.#grantUntil = Math.min(
-      this.#grantUntil,
-      stamp.grantExpiresAtMs ?? this.#grantUntil,
-    );
+    this.#grantUntil = until;
     if (this.#clock.now() >= this.#grantUntil)
       throw new ViewerError("grant-stale");
-  }
-
-  #changed(view: CommittedView): boolean {
-    return (
-      !this.#view ||
-      view.rows !== this.#view.rows ||
-      view.inbox !== this.#view.inbox ||
-      view.health !== this.#view.health ||
-      view.repoIcons !== this.#view.repoIcons
-    );
   }
 
   /** Keeps a health summary read while this batch was in flight, if newer. */
@@ -958,7 +932,7 @@ export class LiveViewer {
 
   #commit(given: CommittedView, phase: Phase, confirmed = false): void {
     const view = confirmed ? this.#start.trusted(given) : given;
-    if (this.#changed(view)) this.#dataVersion += 1;
+    if (viewChanged(view, this.#view)) this.#dataVersion += 1;
     this.#view = view;
     if (confirmed) {
       const at = deviceNow();
