@@ -43,6 +43,7 @@ function fixture(
     budget?: number;
     moved?: boolean;
     policy?: string;
+    policyOid?: string;
   } = {},
 ) {
   const {
@@ -54,6 +55,7 @@ function fixture(
     budget,
     moved,
     policy = "issue_tracker: {}",
+    policyOid = "a".repeat(40),
   } = options;
   const governed = createHarness(
     budget === undefined ? {} : { capacity: budget },
@@ -141,7 +143,12 @@ function fixture(
               ...REPOSITORY,
               nameWithOwner: "example/work",
               owner: { databaseId: 7 },
-              priorityPolicy: { isTruncated: false, text: policy },
+              priorityPolicy: {
+                isTruncated: false,
+                text: policy,
+                oid: policyOid,
+              },
+              issues: { nodes: [issue], pageInfo: { hasNextPage: false } },
               issue: childPage
                 ? {
                     ...issue,
@@ -166,6 +173,7 @@ function fixture(
   });
   return {
     read: (priority?: "pickup") => reader.read(target, undefined, priority),
+    list: () => reader.openIssues("11", null, undefined),
     calls,
   };
 }
@@ -243,7 +251,9 @@ test("withholds completion when the epic moves between pages", async () => {
   const epic = fixture(children, { moved: true });
   expect(await epic.read()).toMatchObject({
     ok: true,
-    value: { epicWork: { summary: "101:0", complete: false } },
+    value: {
+      epicWork: { summary: `101:0:${"a".repeat(40)}`, complete: false },
+    },
   });
   expect(epic.calls.at(-1)?.variables.cursor).toBe("second");
 });
@@ -266,7 +276,7 @@ test.each([
       ok: true,
       value: {
         epicWork: {
-          summary: "101:0",
+          summary: `101:0:${"a".repeat(40)}`,
           complete: false,
           retryAtMs: expect.any(Number),
         },
@@ -343,5 +353,35 @@ test("recognizes repository-configured native epic types", async () => {
   expect(await epic.read()).toMatchObject({
     ok: true,
     value: { epicWork: { complete: true } },
+  });
+});
+
+test("rechecks completion after the tracker policy changes", async () => {
+  const children = [child(2, "OPEN", "move-elsewhere")];
+  const before = fixture(children, {
+    policy:
+      "issue_tracker: { labels: { extractable_tails: [move-elsewhere] } }",
+  });
+  const after = fixture(children, { policyOid: "b".repeat(40) });
+  const answer = await before.read();
+  const oldListing = await before.list();
+  const newListing = await after.list();
+  if (
+    !answer.ok ||
+    answer.value.kind !== "found" ||
+    !oldListing.ok ||
+    !newListing.ok
+  )
+    throw new Error("expected epic and both listings");
+  expect(answer.value.epicWork?.complete).toBe(true);
+  expect(oldListing.value.issues[0]?.epicSummary).toBe(
+    answer.value.epicWork?.summary,
+  );
+  expect(newListing.value.issues[0]?.epicSummary).not.toBe(
+    answer.value.epicWork?.summary,
+  );
+  expect(await after.read()).toMatchObject({
+    ok: true,
+    value: { epicWork: { complete: false } },
   });
 });

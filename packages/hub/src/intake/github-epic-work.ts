@@ -71,6 +71,17 @@ export function epicSummary(subIssuesSummary: unknown) {
     : undefined;
 }
 
+export function epicWorkKey(
+  summary: NonNullable<ReturnType<typeof epicSummary>>,
+  policy: unknown,
+): string {
+  if (summary.total === 0) return summary.key;
+  const revision = policy === null ? "missing" : object(policy)?.oid;
+  return typeof revision === "string"
+    ? `${summary.key}:${revision}`
+    : summary.key;
+}
+
 function readPolicy(blob: unknown) {
   const file = object(blob);
   if (
@@ -285,7 +296,8 @@ export async function readGithubEpicWork(
 ): Promise<EpicWorkEvidence | undefined> {
   const summary = epicSummary(issue.subIssuesSummary);
   if (!summary) return undefined;
-  const unproven = { summary: summary.key, complete: false };
+  const key = epicWorkKey(summary, policyBlob);
+  const unproven = { summary: key, complete: false };
   if (issue.state !== "OPEN" || summary.total === 0)
     return { ...unproven, children: [] };
   if (summary.total > MAX_CHILDREN) return unproven;
@@ -315,6 +327,6 @@ export async function readGithubEpicWork(
   );
   const answer = await childGroupsFinished(groups, parent, policy, read);
   return answer.ok
-    ? { summary: summary.key, children, complete: answer.value }
+    ? { summary: key, children, complete: answer.value }
     : { ...unproven, children, ...retryAt(pages, answer.failure) };
 }

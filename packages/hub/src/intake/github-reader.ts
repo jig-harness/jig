@@ -34,6 +34,7 @@ import {
 } from "./github-facts.ts";
 import {
   createHoldLabelCache,
+  issuePolicyBlob,
   issuePolicyRef,
   managedBaseOf,
   locateHoldLabels,
@@ -49,11 +50,7 @@ import { authorOf, readEarlierLine } from "./github-earlier-line.ts";
 import { listOpenIssues } from "./github-open-issues.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
 import { readRepositoryIcon } from "./github-repo-icon.ts";
-import {
-  issuePriorityError,
-  priorityPolicyError,
-  readIssuePriority,
-} from "./github-priority.ts";
+import { issuePriorityError, readIssuePriority } from "./github-priority.ts";
 import {
   FOLLOWUP_THREADS_QUERY,
   followupThreadsOf,
@@ -134,17 +131,6 @@ interface Sought {
   readonly field: "pullRequest" | "issue" | "object";
   readonly id: "number" | "oid";
   readonly value: string | number;
-}
-
-/** Use defaults only for a policy GitHub confirms does not exist. */
-function issuePolicyBlob(
-  enclosing: Json,
-  errors: ReturnType<typeof answerErrors>,
-) {
-  const path = ["repository", "priorityPolicy"];
-  const failures = errors.filter(priorityPolicyError);
-  if (failures.some((error) => !missing(error, path))) return undefined;
-  return failures.length ? null : enclosing.priorityPolicy;
 }
 
 function policyOf(

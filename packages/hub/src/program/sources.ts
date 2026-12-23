@@ -46,7 +46,6 @@ import { createSourceBindings } from "../core/source-bindings/service.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
 import type { GithubReader } from "../intake/github-reader.ts";
-import { unread } from "../intake/read.ts";
 import {
   configuredSource,
   type BindingScopeOptions,
@@ -98,7 +97,7 @@ import {
 } from "./source-binding-commands.ts";
 import { sourceHealth } from "./source-health.ts";
 import {
-  byOwner,
+  createGithubReadersByOwner,
   forgeByOwner,
   ownerKey,
   ownerKeys,
@@ -662,56 +661,45 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       if (untilMs <= nowMs()) relabelled.delete(key);
     relabelled.set(keyOf(target), nowMs() + HOUR_MS);
   }
-  const githubReader: GithubReader | undefined =
+  const githubReader =
     github &&
-    byOwner(
-      new Map(
-        github.owners.map(({ ownerId }) => {
-          const key = ownerKey(config, KEYS.github, ownerId);
-          const delivery = deliveryBudgetKey(key);
-          return [
-            ownerId,
-            createGithubReader({
-              ...source("github", key, readsOf(config, ownerId), ownerId),
-              ...(limits[delivery] ? { deliveryBudgetKey: delivery } : {}),
-              budgetFor: (id, priority) =>
-                priority ? reserveBudgetKey(key) : repositoryBudgetKey(key, id),
-              forgeId: GITHUB_FORGE,
-              repositories: github.repositories.filter(
-                (repository) => repository.ownerId === ownerId,
-              ),
-              comparisonFiles: true,
-              tracksReadiness: (repo, number) =>
-                storage.tracksPullReadiness(repo, number),
-              isTakenOver: (workId) =>
-                storage.isTakenOver(workId) || isByListedAuthor(workId),
-              relabelled: (target) =>
-                (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
-              onManagedReviewer: async (id, base, observedAtMs) => {
-                const configured = github.repositories.find(
-                  ({ repositoryId }) => repositoryId === id,
-                )?.baseBranch;
-                if (configured !== undefined && configured !== base.baseBranch)
-                  return;
-                if (base.reviewerPolicy !== undefined)
-                  await storage.recordReviewerBase(
-                    GITHUB_FORGE,
-                    id,
-                    base.baseBranch,
-                    base.reviewerPolicy,
-                    observedAtMs,
-                  );
-              },
-              onHubMark: noteHub,
-              readEpicChildFacts: (...args) =>
-                githubReader?.readEpicChildFacts(...args) ??
-                Promise.resolve(unread("outside-scope")),
-            }),
-          ];
-        }),
-      ),
-      github.repositories,
-    );
+    createGithubReadersByOwner(github, (ownerId, readEpicChildFacts) => {
+      const key = ownerKey(config, KEYS.github, ownerId);
+      const delivery = deliveryBudgetKey(key);
+      return createGithubReader({
+        ...source("github", key, readsOf(config, ownerId), ownerId),
+        ...(limits[delivery] ? { deliveryBudgetKey: delivery } : {}),
+        budgetFor: (id, priority) =>
+          priority ? reserveBudgetKey(key) : repositoryBudgetKey(key, id),
+        forgeId: GITHUB_FORGE,
+        repositories: github.repositories.filter(
+          (repository) => repository.ownerId === ownerId,
+        ),
+        comparisonFiles: true,
+        tracksReadiness: (repo, number) =>
+          storage.tracksPullReadiness(repo, number),
+        isTakenOver: (workId) =>
+          storage.isTakenOver(workId) || isByListedAuthor(workId),
+        relabelled: (target) => (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
+        onManagedReviewer: async (id, base, observedAtMs) => {
+          const configured = github.repositories.find(
+            ({ repositoryId }) => repositoryId === id,
+          )?.baseBranch;
+          if (configured !== undefined && configured !== base.baseBranch)
+            return;
+          if (base.reviewerPolicy !== undefined)
+            await storage.recordReviewerBase(
+              GITHUB_FORGE,
+              id,
+              base.baseBranch,
+              base.reviewerPolicy,
+              observedAtMs,
+            );
+        },
+        onHubMark: noteHub,
+        readEpicChildFacts,
+      });
+    });
   const { reader: linearReader, issues: linearIssues } = linear
     ? buildLinearSource(
         source("linear", KEYS.linear, () => {

@@ -7,6 +7,7 @@ import type {
   GithubReader,
   GithubRepository,
 } from "../intake/github-reader.ts";
+import type { GithubEpicChildren } from "../intake/github-reader-types.ts";
 import { RefusedCommand } from "./administration-input.ts";
 import { unread } from "../intake/read.ts";
 import { scopeNamespace, targetNamespace } from "../intake/targets.ts";
@@ -63,6 +64,25 @@ export function readsOf(
 ): () => string | undefined {
   const file = ownerTokenFile(config.github?.owners ?? [], ownerId);
   return () => readToken(file);
+}
+
+/** Let one owner's issue read ask the reader that owns a child repository. */
+export function createGithubReadersByOwner(
+  github: NonNullable<SourcesConfig["github"]>,
+  create: (ownerId: string, readChildren: GithubEpicChildren) => GithubReader,
+): GithubReader {
+  const readChildren: GithubEpicChildren = (...args) =>
+    reader.readEpicChildFacts(...args);
+  const reader = byOwner(
+    new Map(
+      github.owners.map(({ ownerId }) => [
+        ownerId,
+        create(ownerId, readChildren),
+      ]),
+    ),
+    github.repositories,
+  );
+  return reader;
 }
 
 /** One reader per owner, as one. Every request goes to the reader of the
