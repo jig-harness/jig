@@ -168,7 +168,7 @@ async function changes(hub: TestHub, cursor: string, waitMs = 0) {
   return reply.payload as unknown as Batch;
 }
 
-test("a held poll walks the effects a fixed number of times, not per repository", async () => {
+test("reading what changed walks the effects a fixed number of times, not per repository", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openDashboard(scratch);
   let cursor = await caughtUp(hub);
