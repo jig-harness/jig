@@ -8,7 +8,10 @@ import {
   lintTaxonomyText,
   type Taxonomy,
 } from "../../../../plugin/shared/taxonomy/taxonomy.ts";
-import { validateLabels } from "../../../../packages/harness/src/shared/taxonomy/validate.ts";
+import {
+  labelLimitErrors,
+  validateLabels,
+} from "../../../../packages/harness/src/shared/taxonomy/validate.ts";
 import {
   type Deps,
   main,
@@ -389,6 +392,27 @@ describe("a category's max", () => {
       "3 labels of category 'agent', more than its max 2",
     ]);
     expect(result.warnings).toEqual([]);
+  });
+
+  test("labelLimitErrors reports group and category-max overfills only", () => {
+    expect(
+      labelLimitErrors(["agent:backend", "agent:frontend"], taxonomy),
+    ).toEqual([]);
+    expect(
+      labelLimitErrors(
+        ["agent:backend", "agent:frontend", "agent:backend"],
+        taxonomy,
+      ),
+    ).toEqual([]);
+    expect(
+      labelLimitErrors(
+        ["agent:backend", "agent:frontend", "agent:devops", "unknown-label"],
+        taxonomy,
+      ),
+    ).toEqual(["3 labels of category 'agent', more than its max 2"]);
+    expect(labelLimitErrors(["app", "website"], taxonomy)).toEqual([
+      "more than one label of group 'repo': app, website (pick one)",
+    ]);
   });
 });
 
