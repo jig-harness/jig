@@ -469,6 +469,39 @@ test("the owner's holds keep work outside the objectives waiting, and a dispatch
   expect(await hub.offered()).toContain(43);
 });
 
+test("a dispatched issue comes back after a host stop while unallocated work stays held", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  const held = `repositories:\n  ${REPO}: { unallocated: hold }\n`;
+  await hub.send({ record: INDIVIDUAL, weights: held });
+  await hub.put(41, {});
+  await hub.put(44, {});
+  expect(await hub.offered()).toEqual([]);
+  await hub.dispatch({ repo: REPO, number: "41" });
+  const served = await hub.feed.poll(null);
+  expect(served.events).toHaveLength(1);
+  const claimed = await claim(hub, served, "lease-41");
+  expect(claimed).toMatchObject({ ok: true });
+  if (!claimed.ok) throw new Error("expected claim");
+  const enrollment = hub.host.state.read();
+  if (!enrollment) throw new Error("expected enrolled host");
+  const storage = hub.hub.hub;
+  const released = await storage.releaseLease({
+    id: "shutdown-41",
+    idempotencyKey: "shutdown-41",
+    hostId: enrollment.hostId,
+    authorityGeneration: 1,
+    workId: work(41),
+    attempt: claimed.value.attempt,
+    leaseId: claimed.value.leaseId,
+    reason: "host-shutdown",
+    nowMs: hub.scratch.clock.now(),
+  });
+  expect(released).toMatchObject({ ok: true });
+  await hub.restart();
+  expect(await hub.offered()).toEqual([41]);
+  expect(hub.reasons(44)).toMatchObject([{ code: "unallocated-held" }]);
+});
+
 test("an owner's hold of other bugs keeps them waiting in that repository", async () => {
   await using hub = await openPriorities(file(REPOSITORY_RECORD));
   const bug = { labels: [LABEL, "bug"], assigned: true, priority: 3 };

@@ -608,7 +608,9 @@ start, so a host can still hand in what it finished while the Hub was away.
 The Hub gives an issue one retry across lease lapses and clean host shutdowns.
 A host that releases its lease on shutdown returns the try immediately if the
 attempt has no proposal and no unsettled write. Once the issue has used this
-retry, a later lapse or shutdown waits for `jig hub work retry`.
+retry, a later lapse or shutdown waits for `jig hub work retry`. If a
+`dispatch` started the attempt, the returned try is offered again by itself,
+even while an unallocated hold applies.
 After an explicit release, an unsettled launch still holds its targets until
 the host settles it.
 After a lapse, the agent launch stays for its host to settle when it returns, and
@@ -1611,7 +1613,8 @@ one of the labels and at least that priority. The Hub reads no issue types, so
 it refuses `types`. `hold_bug_other: true` does the same for bugs outside every
 objective that are not urgent nor an assigned High bug. A held issue waits with
 `unallocated-held` or `lane-paused`, which says so. A `dispatch` of the issue
-still starts it. The answer lists under `unused` what the Hub has no use for,
+still starts it, as does the returned try of a dispatched attempt that a host
+stop ended. The answer lists under `unused` what the Hub has no use for,
 such as `accounts`.
 
 ## Take over a pull request

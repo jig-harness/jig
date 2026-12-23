@@ -277,6 +277,7 @@ export function eligibilityInput(
       ...holdOf(issue, holds),
       ...progressOf(issue),
       ...rankOf(issue, repo, order),
+      ...(issue.dispatched ? { dispatched: true } : {}),
       exclusiveTargets: own.targets,
     });
     blockers.push(...blockerItems(names, repo, issue));

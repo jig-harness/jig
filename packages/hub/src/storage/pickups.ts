@@ -64,6 +64,8 @@ export interface PickupIssue {
   readonly current: boolean;
   readonly blockers: readonly PickupBlocker[];
   readonly stopped: boolean;
+  /** A dispatch started its latest attempt. */
+  readonly dispatched?: boolean;
   /** A hold in force, and when the last one ends. */
   readonly hold?: { readonly untilMs: number | null };
   /** 0 before the first evaluation. */
@@ -250,6 +252,28 @@ function openAttempt(
     : {};
 }
 
+function dispatchedOf(
+  db: Queries,
+  workId: string,
+): Pick<PickupIssue, "dispatched"> {
+  const dispatched = first(
+    db,
+    sql`SELECT 1 FROM attempt AS a
+      JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id
+        AND r.attempt_no=a.attempt_no
+      JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+      WHERE a.p='work' AND a.work_id=${workId}
+        AND a.attempt_no=(SELECT max(attempt_no) FROM attempt
+          WHERE p='work' AND work_id=${workId})
+        AND o.status='claimed'
+        AND json_type(o.payload,'$.automatic') IS NULL
+        AND json_type(o.payload,'$.round') IS NULL
+        AND json_type(o.payload,'$.followup') IS NULL
+      LIMIT 1`,
+  );
+  return dispatched ? { dispatched: true } : {};
+}
+
 function evaluationOf(
   db: Queries,
   workId: string,
@@ -327,6 +351,7 @@ export function pickupReadOperations(read: Queries, now: () => number) {
       target,
       watermark: latestWatermark(read, { partition, target: item }),
       ...controlsOf(read, workId, target, { partition, item }, nowMs),
+      ...dispatchedOf(read, workId),
       ...evaluationOf(read, workId),
       ...openOffer(read, workId, nowMs),
       ...openAttempt(read, workId),

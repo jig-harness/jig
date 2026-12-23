@@ -286,6 +286,9 @@ export interface WorkItemState {
   readonly lane?: PriorityLane | "unallocated" | "excluded";
   readonly batchAllowed?: boolean;
   readonly relaunch?: boolean;
+  /** A dispatch started its latest attempt, so an unallocated hold does not
+   * keep the work waiting. */
+  readonly dispatched?: boolean;
   readonly footprint?: Footprint;
   /** Exclusive targets this work item acquires when claimed. */
   readonly exclusiveTargets?: readonly ExclusiveTargetSpec[];
