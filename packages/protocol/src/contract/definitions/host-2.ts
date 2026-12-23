@@ -25,6 +25,24 @@ const resultDetails = {
 };
 
 export const hostPart2 = {
+  hostHeldStateRequest: Type.Object(
+    {
+      kind: Type.Literal("host.held-state"),
+      v: Type.Literal(1),
+      id: Type.Ref("common.schema.json#/$defs/idToken"),
+      payload: Type.Object(
+        {
+          includePriorIncarnations: Type.Optional(Type.Boolean()),
+          pageCursor: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/cursorToken"),
+          ),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+        },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
   hostHeldStateReply: Type.Object(
     {
       kind: Type.Literal("host.held-state"),

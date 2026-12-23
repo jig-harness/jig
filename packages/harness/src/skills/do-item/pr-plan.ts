@@ -115,6 +115,7 @@ import {
   shellQuote,
 } from "./lib/pr-plan-format.ts";
 import { trackerConfigFrom } from "../../../../../plugin/shared/tracker/config.ts";
+import { checkRepairOriginStatement } from "./lib/repair-origin-gap.ts";
 import {
   ANY_TEAM_KEY,
   type IssueKeys,
@@ -186,8 +187,8 @@ export interface OpenPlan {
     changedLines: number;
     budget: number | null;
     over: boolean;
-    /** The class an accepted oversize names, one of the closed list; `null` otherwise. */
-    acceptedClass: OversizeReasonClass | null;
+    /** The class an accepted oversize names, one of the closed list; absent otherwise. */
+    acceptedClass?: OversizeReasonClass;
     acceptedReason: string | null;
     /** Files changed but not counted in `changedLines` (declared derived, lock or vendored). */
     uncounted: Uncounted[];
@@ -646,6 +647,8 @@ async function buildOpenPlan(opts: {
   );
   if (issueSizeWarning !== null && !over) warnings.push(issueSizeWarning);
 
+  await checkRepairOriginStatement(root, baseRef, opts.issueJson, warnings);
+
   // --- Opening ------------------------------------------------------------
   const context = await prDiffContext(root, baseRef, policy.labels);
   warnings.push(...context.warnings);
@@ -692,7 +695,7 @@ async function buildOpenPlan(opts: {
       changedLines,
       budget: policy.sizeBudget,
       over,
-      acceptedClass,
+      ...(acceptedClass === null ? {} : { acceptedClass }),
       acceptedReason,
       uncounted,
     },
@@ -832,8 +835,10 @@ interface IssueJson {
   identifier: string | null;
   /** The size facet the issue JSON carries, or `null` for none. */
   size: string | null;
-  /** The type facet the issue JSON carries, or `null` for none. */
+  /** The issue's type facet (work type), `null` for none. */
   type: string | null;
+  /** The tracker's own issue type, `null` for none. */
+  nativeType: string | null;
 }
 
 /**
@@ -870,9 +875,10 @@ function issueFieldsOf(data: unknown, labels: string[]): IssueJson {
     bodyIncomplete: typeof issue.description !== "string",
     labelsIncomplete: isRecord(data) && !Array.isArray(data.labels),
     title,
-    identifier: text(issue.identifier),
+    identifier: typeof issue.identifier === "string" ? issue.identifier : null,
     size: text(issue.size),
-    type: text(issue.type),
+    type: typeof issue.type === "string" ? issue.type : null,
+    nativeType: typeof issue.nativeType === "string" ? issue.nativeType : null,
   };
 }
 

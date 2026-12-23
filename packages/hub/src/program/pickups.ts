@@ -16,16 +16,17 @@ import {
 } from "../core/eligibility/index.ts";
 import type { GithubRepository, ManagedBase } from "../intake/index.ts";
 import type {
-  PickupIssue,
   PickupWork,
   RecoveredHubStorage,
   RepoHoldLabels,
 } from "../storage/index.ts";
+import type { PickupQuery } from "../storage/pickups.ts";
 import { reofferDispatches } from "./dispatch.ts";
 import {
   type HostChoices,
   hostChoice,
   NO_ALLOWED_RUNNER,
+  noTestPostgres,
   offerToHost,
 } from "./host-choice.ts";
 import {
@@ -75,8 +76,6 @@ const MAX_READS = 100;
 interface Looked {
   readonly meta: Pick<PickupWork, "nowMs" | "quarantine" | "hostReady">;
   readonly candidates: readonly PickupCandidate[];
-  readonly githubIssues: readonly PickupIssue[];
-  readonly linearIssues: readonly PickupIssue[];
 }
 
 /** What to keep of a waiting candidate, or nothing when it is gone. A base
@@ -92,12 +91,16 @@ function keptOf(
   const refusal =
     hostRefusal === "provider-not-allowed"
       ? NO_ALLOWED_RUNNER
-      : typeof base === "string"
-        ? base
-        : undefined;
+      : hostRefusal === "test-postgres-unavailable" &&
+          typeof base === "object" &&
+          base.testPostgres
+        ? noTestPostgres(base.testPostgres.major)
+        : typeof base === "string"
+          ? base
+          : undefined;
   const kept = keptPickup(candidate.issue, item, wait, refusal);
   return [
-    hostRefusal && hostRefusal !== "provider-not-allowed"
+    hostRefusal && !refusal
       ? {
           ...kept,
           record: {
@@ -187,27 +190,29 @@ export function createPickups(options: PickupOptions) {
   const linearNames = linear
     ? linearIssueNames(source.forgeId, linear)
     : undefined;
+  const githubQuery =
+    githubLabel === undefined
+      ? undefined
+      : {
+          partition: githubNames.partition,
+          repositoryIds: repositories.map(({ repositoryId }) => repositoryId),
+          label: githubLabel,
+          workIdOf: githubNames.workIdOf,
+        };
+  const linearQuery =
+    linear && linearNames && linearLabel !== undefined
+      ? {
+          partition: linearNames.partition,
+          repositoryIds: linear.teams.map(({ teamId }) => teamId),
+          label: linearLabel,
+          workIdOf: linearNames.workIdOf,
+        }
+      : undefined;
 
   /** The marked issues, and whether any host may be offered work now. */
   function look(choice: HostChoices): Looked {
-    const github =
-      githubLabel === undefined
-        ? undefined
-        : storage.pickupWork({
-            partition: githubNames.partition,
-            repositoryIds: repositories.map(({ repositoryId }) => repositoryId),
-            label: githubLabel,
-            workIdOf: githubNames.workIdOf,
-          });
-    const linearWork =
-      linear && linearNames && linearLabel !== undefined
-        ? storage.pickupWork({
-            partition: linearNames.partition,
-            repositoryIds: linear.teams.map(({ teamId }) => teamId),
-            label: linearLabel,
-            workIdOf: linearNames.workIdOf,
-          })
-        : undefined;
+    const github = githubQuery && storage.pickupWork(githubQuery);
+    const linearWork = linearQuery && storage.pickupWork(linearQuery);
     const base = github ??
       linearWork ?? {
         nowMs: clock.wallMs(),
@@ -232,32 +237,24 @@ export function createPickups(options: PickupOptions) {
         hostReady: choice.servedRepositories().size > 0,
       },
       candidates,
-      githubIssues,
-      linearIssues,
     };
   }
 
   /** Read unknown dependencies in one partition. */
   async function readPartitionBlockers(
     names: IssueNames,
-    namespaces: readonly string[],
-    issues: readonly PickupIssue[],
+    query: PickupQuery,
+    unreadItems: readonly string[],
     signal: AbortSignal,
   ): Promise<void> {
-    if (issues.length === 0) return;
     const { partition } = names;
-    const unread = new Set(
-      issues
-        .flatMap(({ blockers }) => blockers)
-        .filter((b) => b.partition === partition && b.state === undefined)
-        .map(({ item }) => item),
-    );
-    if (unread.size === 0) return;
-    const due = namespaces.flatMap((namespace) => {
-      const listed = [...unread]
-        .filter((item) => names.nameOf(item).repositoryId === namespace)
-        .map((item) => ({
-          itemId: names.nameOf(item).number,
+    if (unreadItems.length === 0) return;
+    const unread = unreadItems.map(names.nameOf);
+    const due = query.repositoryIds.flatMap((namespace) => {
+      const listed = unread
+        .filter(({ repositoryId }) => repositoryId === namespace)
+        .map(({ number }) => ({
+          itemId: number,
           updatedAtMs: 0,
           labels: null,
         }));
@@ -276,23 +273,13 @@ export function createPickups(options: PickupOptions) {
 
   /** Read the dependencies that nothing ever named to the Hub, such as an
    * issue that was closed before the Hub knew its repository or team. */
-  async function readBlockers(
-    looked: Looked,
-    signal: AbortSignal,
-  ): Promise<void> {
-    await readPartitionBlockers(
-      githubNames,
-      repositories.map(({ repositoryId }) => repositoryId),
-      looked.githubIssues,
-      signal,
-    );
-    if (linear && linearNames)
-      await readPartitionBlockers(
-        linearNames,
-        linear.teams.map(({ teamId }) => teamId),
-        looked.linearIssues,
-        signal,
-      );
+  async function readBlockers(signal: AbortSignal): Promise<void> {
+    const github = githubQuery && storage.unreadPickupBlockers(githubQuery);
+    const tracker = linearQuery && storage.unreadPickupBlockers(linearQuery);
+    if (github && githubQuery)
+      await readPartitionBlockers(githubNames, githubQuery, github, signal);
+    if (tracker && linearQuery && linearNames)
+      await readPartitionBlockers(linearNames, linearQuery, tracker, signal);
   }
 
   async function persistBaseHolds(
@@ -343,7 +330,12 @@ export function createPickups(options: PickupOptions) {
     const repo = repoName(repository);
     return offerToHost(
       options,
-      { repo, workId: issue.workId, allowedProviders: base.allowedProviders },
+      {
+        repo,
+        workId: issue.workId,
+        allowedProviders: base.allowedProviders,
+        testPostgres: base.testPostgres,
+      },
       (host, lifetimeMs) =>
         storage.offerWork({
           ...pickupTerms(own, host, {
@@ -457,7 +449,7 @@ export function createPickups(options: PickupOptions) {
    * is decided until then. */
   async function evaluate(signal: AbortSignal): Promise<number | null> {
     const choice = hostChoice(storage, clock.wallMs());
-    await readBlockers(look(choice), signal);
+    await readBlockers(signal);
     const looked = look(choice);
     const { served, servedTeams, unsure, pending } = await bindings(
       looked.candidates,

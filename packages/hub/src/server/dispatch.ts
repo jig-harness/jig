@@ -6,6 +6,7 @@ import {
 import { computerBrowser } from "./computer-browser.ts";
 import { randomUUID } from "node:crypto";
 import {
+  ACTIVE_WORK_HEADER,
   VIEWER_ICONS_ACCEPT,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
@@ -502,6 +503,8 @@ async function authenticateRequest(
     partialHostMetrics: headers.get("x-jig-partial-machine-metrics") === "1",
     workRounds: headers.get("x-jig-work-rounds") === "1",
     workIdentity: headers.get("x-jig-work-identity") === "1",
+    workOutside: headers.get("x-jig-work-outside") === "1",
+    activeWork: headers.get(ACTIVE_WORK_HEADER) === "1",
     inboxReplaced: headers.get("x-jig-inbox-replaced") === "1",
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",

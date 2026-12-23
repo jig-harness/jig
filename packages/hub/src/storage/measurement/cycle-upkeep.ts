@@ -5,7 +5,13 @@ import { sql } from "drizzle-orm/sql";
 import type { Queries } from "../connection.ts";
 import { canonicalJson } from "../records.ts";
 import { boundaryReader } from "./boundary.ts";
-import { countedAt, countedSql, newestSql, readEvidence } from "./model.ts";
+import {
+  countedAt,
+  countedSql,
+  type Evidence,
+  newestSql,
+  readEvidence,
+} from "./model.ts";
 import { dayOf, horizons } from "./periods.ts";
 import { changeOf, evidenceChanged, progressOf, trimmedOf } from "./publish.ts";
 import { encodeStats } from "./stats.ts";
@@ -62,6 +68,7 @@ function changedCycleBoundaries(
   partition: string,
   day: number,
   openings: Openings,
+  merges: readonly Evidence[],
 ): string[] {
   const trimmed = trimmedOf(tx, partition, day);
   const held = new Map(
@@ -71,7 +78,7 @@ function changedCycleBoundaries(
       sql`resolution='day' AND start_ms=${day} AND measure='cycle-time-ms'`,
     ).map((total) => [totalKey(total), total]),
   );
-  const now = mergeTotals(tx, partition, day, openings);
+  const now = mergeTotals(tx, partition, day, openings, merges);
   const changed = new Set<string>();
   for (const [key, total] of now)
     if (isCycleChanged(total, held.get(key), trimmed))
@@ -89,7 +96,7 @@ function changedCycleBoundaries(
 
 /** Reconcile settled `cycle-time-ms` totals in a repository partition when late
  * launch or PR-opening proofs in `work` change what a merge's cycle time is. It
- * reads every kept merge again, so it belongs at the end of a pass. */
+ * reuses the first read of each retained merge to find changed totals. */
 export function reconcileCycleTimes(
   tx: Queries,
   partition: string,
@@ -104,10 +111,16 @@ export function reconcileCycleTimes(
     sql`o.p=${partition} AND o.source='forge-landed' AND ${newestSql}
       AND ${countedSql}>=${dailyMs} AND ${countedSql}<${dayMs}`,
   );
-  const days = new Set(merges.map((row) => dayOf(countedAt(row))));
+  const days = Map.groupBy(merges, (row) => dayOf(countedAt(row)));
   const openings = openingsOf(tx);
-  for (const day of days) {
-    const boundaries = changedCycleBoundaries(tx, partition, day, openings);
+  for (const [day, rows] of days) {
+    const boundaries = changedCycleBoundaries(
+      tx,
+      partition,
+      day,
+      openings,
+      rows,
+    );
     if (boundaries.length === 0) continue;
     evidenceChanged(
       tx,

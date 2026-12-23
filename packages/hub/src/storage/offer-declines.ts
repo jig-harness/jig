@@ -107,6 +107,7 @@ interface Decline {
   readonly stageSlots?: number;
   readonly stageHeld?: number;
   readonly stageRunning?: number;
+  readonly runnerSettingsRevision?: number;
   readonly walls: ReturnType<typeof accountWalls>;
 }
 
@@ -183,6 +184,9 @@ function markDeclined(tx: Queries, input: DeclineInput, payload: string) {
           stageHeld: stageCounts.held,
           stageRunning: stageCounts.running,
         }),
+    ...(sample?.runnerSettingsRevision === undefined
+      ? {}
+      : { runnerSettingsRevision: sample.runnerSettingsRevision }),
     walls: reason === "account-wall" ? accountWalls(tx, workId, sample) : [],
   };
   if (reason === "account-wall" && !body.walls.length) return false;
@@ -260,10 +264,36 @@ interface Timing {
   readonly repeated: boolean;
 }
 
+/** Whether the same host process reloaded its runner settings since the decline. */
+function settingsChanged(
+  host: Host,
+  priorBoot: string,
+  decline: Decline,
+  sample: ReturnType<typeof latestHostSample>,
+): boolean {
+  return (
+    host.boot === priorBoot &&
+    sample?.runnerSettingsRevision !== undefined &&
+    sample.runnerSettingsRevision !== decline.runnerSettingsRevision
+  );
+}
+
+/** Whether the host process was replaced or reloaded its runner settings. */
+function hostChanged(
+  host: Host,
+  priorBoot: string,
+  decline: Decline,
+  sample: ReturnType<typeof latestHostSample>,
+): boolean {
+  return (
+    host.boot !== priorBoot || settingsChanged(host, priorBoot, decline, sample)
+  );
+}
+
 /** Whether a decline for lack of room for its stage no longer holds: the
- * host can start that stage, and its stage room grew, its process was replaced
- * or an attempt of that stage ended. Undefined when either the decline or the
- * host's latest sample has no room by stage. */
+ * host can start that stage, and its stage room grew, its process was replaced,
+ * its runner settings changed or an attempt of that stage ended. Undefined when
+ * either the decline or the host's latest sample has no room by stage. */
 function stageRoomReturned(
   db: Queries,
   host: Host,
@@ -280,9 +310,27 @@ function stageRoomReturned(
   const now = open.stages[stage];
   return (
     reported > stageSlots ||
-    host.boot !== priorBoot ||
+    hostChanged(host, priorBoot, decline, sample) ||
     now.running < (decline.stageRunning ?? now.running) ||
     now.held < (decline.stageHeld ?? now.held)
+  );
+}
+
+/** Whether a decline for lack of room no longer holds, by stage when both the
+ * decline and the latest sample count room by stage. */
+function capacityLifted(
+  db: Queries,
+  host: Host,
+  priorBoot: string,
+  decline: Decline,
+  sample: ReturnType<typeof latestHostSample>,
+): boolean {
+  return (
+    stageRoomReturned(db, host, priorBoot, decline, sample) ??
+    (capacity(sample) > decline.slots ||
+      (hostChanged(host, priorBoot, decline, sample) &&
+        (sample?.availableSlots ?? 0) > 0) ||
+      attempts(db, host.hostId) < decline.held)
   );
 }
 
@@ -297,12 +345,7 @@ function lifted(
   const sample = latestHostSample(db, host);
   switch (decline.reason) {
     case "no-capacity":
-      return (
-        stageRoomReturned(db, host, priorBoot, decline, sample) ??
-        (capacity(sample) > decline.slots ||
-          (host.boot !== priorBoot && (sample?.availableSlots ?? 0) > 0) ||
-          attempts(db, host.hostId) < decline.held)
-      );
+      return capacityLifted(db, host, priorBoot, decline, sample);
     case "draining":
       return (
         sample !== undefined &&
@@ -312,18 +355,23 @@ function lifted(
         sample.limitedBy !== "paused"
       );
     case "account-wall":
-      return accountCleared(
-        decline,
-        // A new incarnation starts its status sequence again.
-        host.boot === priorBoot || sample === undefined
-          ? sample
-          : { ...sample, hostSampleSeq: decline.sampleSeq + 1 },
-        nowMs,
+      return (
+        settingsChanged(host, priorBoot, decline, sample) ||
+        accountCleared(
+          decline,
+          // A new incarnation starts its status sequence again.
+          host.boot === priorBoot || sample === undefined
+            ? sample
+            : { ...sample, hostSampleSeq: decline.sampleSeq + 1 },
+          nowMs,
+        )
       );
     case "tool-mismatch":
       return (
         host.boot !== priorBoot || passingLifted(sample, decline, timing, nowMs)
       );
+    case "policy-refused":
+      return hostChanged(host, priorBoot, decline, sample);
     default:
       return host.boot !== priorBoot;
   }

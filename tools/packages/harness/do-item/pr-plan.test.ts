@@ -16,7 +16,7 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import {
   countChangedLines,
   measureChange,
-} from "../../../../packages/harness/src/skills/do-item/lib/change-size.ts";
+} from "../../../../plugin/shared/drive/change-size.ts";
 import {
   readIssueArg,
   shellQuote,

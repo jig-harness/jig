@@ -54,7 +54,10 @@ const REASON_CLASS_ALIASES: Readonly<Record<string, OversizeReasonClass>> = {
 
 /** The canonical class a value names, or `null` when it is outside the closed list. */
 function canonicalReasonClass(value: string): OversizeReasonClass | null {
-  return REASON_CLASS_ALIASES[normalizeReasonClass(value)] ?? null;
+  const key = normalizeReasonClass(value);
+  return Object.hasOwn(REASON_CLASS_ALIASES, key)
+    ? (REASON_CLASS_ALIASES[key] ?? null)
+    : null;
 }
 
 /**

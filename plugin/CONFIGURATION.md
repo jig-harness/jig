@@ -502,25 +502,44 @@ protection) still decide its lane:
    `package.json` can declare lifecycle scripts that run on install, and a
    lockfile decides which packages resolve. Without `update_types`, a bare
    login is not restricted to the dependency fields of those files, so set
-   `update_types` to bind the manifest diff to dependency updates. Listing
+   `update_types` to bind the manifest document comparison to dependency
+   updates. Listing
    CI definitions (`.github/workflows/**`) lets a merged change run with the
    repository's secrets: do it only on purpose.
-4. Where `update_types` is set, every dependency change the manifest diff
-   shows is one of them, so a pull request grouping a minor and a patch
-   update needs both listed: `major`, `minor` or `patch` by the version
-   numbers before and after (with the same range operator), `pin` for a
-   range made exact with a full version (a bare partial version such as
-   `1.3` is a range of its own and never equals an exact one), `lockfile` when only lockfiles
-   changed. A change inside a section other than the dependency sections,
-   a hunk that does not show the root-level section opener with no closing
-   brace before the line, a patch the forge cut short (its added and
-   removed line counts differ from the file's), a file the forge reports as moved or copied to a lockfile
-   name from a name that is not a recognized lockfile (a copy the forge lists as a plain addition is judged on its destination alone), a decrease, a
-   prerelease version, or a range change that moves the operator with the
-   numbers does not read. The branch, title and description are not read:
-   they are text the bot or the upstream wrote. A manifest other than
-   `package.json`, a dependency added or removed, or a range that is not a
-   version does not read.
+4. Where `update_types` is set, the forge's base and head `package.json`
+   documents are read in full at the verified base and head commits and
+   compared as JSON, and every dependency change is one of them, so a pull
+   request grouping a minor and a patch update needs both listed: `major`,
+   `minor` or `patch` by the version numbers before and after (with the
+   same range operator), `pin` for a range made exact with a full version
+   (a bare partial version such as `1.3` is a range of its own and never
+   equals an exact one), `lockfile` when only lockfiles changed. Both
+   documents must be strict JSON objects, so a document that is not JSON or
+   repeats a key does not read. Numbers compare by their exact value. Any
+   added, removed or modified top-level field outside the four root dependency sections (`dependencies`,
+   `devDependencies`, `peerDependencies`, `optionalDependencies`) does not
+   read, whatever its formatting or indentation: `scripts`, `overrides`,
+   `exports` or a nested object named like a dependency section withholds
+   the exception. Inside those sections, every changed entry must be an
+   update of an existing string version range: a dependency added or
+   removed, a changed non-string value, a decrease, a prerelease version,
+   or a range change that moves the operator with the numbers does not
+   read. Formatting-only changes outside or inside the dependency sections
+   neither hide a semantic edit nor count as one. A file the forge reports
+   as moved or copied to a lockfile name from a name that is not a
+   recognized lockfile does not read (a copy the forge lists as a plain
+   addition is judged on its destination alone). The branch, title and
+   description are not read: they are text the bot or the upstream wrote.
+   A changed file other than a lockfile that is not named `package.json`
+   does not read.
+
+   Without `update_types` no manifest document is read. The manifest reads
+   are cold-path forge calls through the same transport and shared deadline
+   as the pull request's reads, at most 20 changed
+   manifests' base and head pairs and 1 MiB per document. A failed read, an
+   oversized answer or a document that does not parse withholds the
+   exception, and a completed read is reused while the head and base commit
+   are unchanged.
 
    A lockfile may accompany an allowed manifest update without `lockfile`
    being listed; `lockfile` is needed only when lockfiles alone change. The
@@ -528,43 +547,21 @@ protection) still decide its lane:
    accompanies a manifest update or is the only change, and never checks it
    against the manifest. Every changed `package.json`, a renamed or copied
    one included, must show at least one classifiable change to an existing
-   dependency's version or range; a formatting-only edit to one manifest
-   withholds the exception for the whole pull request even when another
-   manifest holds an allowed bump. An edit outside the recognized
-   dependency-line shape, a version change it cannot classify, or a
-   dependency added or removed, also disqualifies the whole manifest. The
-   classifier reads only the manifest's textual patch, so these limits
-   rest on the operator:
-
-   - It does not compare file modes: review a file-mode change separately.
-   - It cannot determine the effective value of a duplicate. Keep the
-     top-level dependency section names, and the keys within each section,
-     unique.
-   - It needs the patch to show the root-level dependency section's opener
-     at the manifest's own indentation. Two-space and one-tab layouts are
-     supported; a layout whose opener reads as nested (three or more
-     leading spaces, such as four-space indentation) withholds the
-     exception. The card then says the dependency "sits in a hunk that does
-     not show its section, so its containing object is not proven", or, for
-     a dependency line indented too little to be inside a section, that it
-     is "not inside a dependency section". Unchanged hunk context outside the patch grammar
-     the classifier reads (such as an inline array, `"files": ["dist"],`)
-     withholds it too, and the card then says "the forge gives no diff", the
-     same reason as for a patch the forge did not return: read the
-     manifest's patch before concluding the forge withheld it.
-   - It judges a moved or copied manifest by the patch alone, so review the
-     effective install configuration at both locations, and the
-     destination's whole contents: unchanged fields such as
-     `packageManager` can change their effect at the new location (a
-     manifest moved to the repository root can start to govern root
-     lockfile selection) and moving a manifest away can remove the preference
-     from its former directory. A lockfile-only change can qualify when
-     `update_types` is unset or includes `lockfile`, subject to the other
-     trust rules.
-   - A withheld exception changes only the exception; a qualifying approval
-     can still allow merge now, and the ordinary placement rules still
-     apply to a behind branch or another blocker, and to forge facts that
-     are incomplete or a mergeability not yet known.
+   dependency's version or range; a manifest with no dependency version
+   change withholds the exception for the whole pull request even when
+   another manifest holds an allowed bump. The document comparison does not
+   see file modes, so review a file-mode change separately, and it judges a
+   moved or copied manifest at its old and new paths, so review the
+   effective install configuration at both locations: unchanged fields such
+   as `packageManager` can change their effect at the new location (a
+   manifest moved to the repository root can start to govern root lockfile
+   selection) and moving a manifest away can remove the preference from its
+   former directory. A lockfile-only change can qualify when `update_types`
+   is unset or includes `lockfile`, subject to the other trust rules. A
+   withheld exception changes only the exception; a qualifying approval can
+   still allow merge now, and the ordinary placement rules still apply to a
+   behind branch or another blocker, and to forge facts that are incomplete
+   or a mergeability not yet known.
 
 **The drive can install dependencies before the Ready decision.** To review
 install inputs before a listed bot's drive starts, set
@@ -805,6 +802,9 @@ not resolve it either.
 | `drive.max_rounds` | whole number ≥ 1 | `10` | drive-pr | The default round budget of a drive: how many review rounds it runs before it stops with [`MAX_ROUNDS`](protocol/drive-exits.md). The `--max-rounds` flag overrides it for one run. A re-arm a person asks for after a `MAX_ROUNDS` stop (`--rearm-budget`) grants one more budget of this size, never past the pull request's round ceiling (`drive.max_total_rounds`); the steward's and the tick's re-drives never do. A value that is not a whole number of at least 1 stops the drive, unless the flag names the budget |
 | `drive.max_total_rounds` | whole number from 1 to 50 | `8` | drive-pr | The pull request's [round ceiling](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md): the most distinct reviewed heads it may spend across every launch, re-arm and takeover. A drive enforces the smaller of its round budget and this ceiling, and a re-arm's grant never reaches past it. Reaching it stops the drive with [`HITL_PARKED`](protocol/drive-exits.md) on a `round-ceiling` decision that states the rounds spent, the hours since the first launch and the ceiling, and refuses automatic re-arming. Only a person raises it, by one `--max-rounds` block, recorded in the drive state and its ledger: by answering the decision with its override option and re-arming, or by arming with `--past-ceiling`. The dispatcher's re-drives never pass that flag. A value that is not a whole number from 1 to 50 stops the drive with a message naming the field |
 | `drive.max_wall_clock_hours` | number of hours, at least `0.1` | No cap | drive-pr | A cap on how long a pull request is driven, measured from its first launch, which the drive state records once and never resets on a re-arm or takeover. Reaching it stops the drive with the same `round-ceiling` decision, naming the cap; a person's override moves it on by one more cap from then. A cap on reviewer cost is not supported: the drive state records no reviewer cost. A value below `0.1` or that is not a number stops the drive with a message naming the field |
+| `drive.growth_rounds` | whole number from 1 to 12 | `2` | drive-pr | The number of counting rounds since the pull request became ready for review before the change-growth advisory may raise. The signal is advisory: it changes no state and no exit code. Together with `drive.growth_ratio` and `drive.growth_floor_lines` it reports `growthEscalationDue` in the gate report, and the pass steps back before patching as [the growth advisory](skills/drive-pr/references/round-triage.md#the-growth-advisory) describes |
+| `drive.growth_ratio` | number from 0 to 1 | `0.5` | drive-pr | The share of the change's current non-test changed lines that must be growth since the pull request became ready for review before the change-growth advisory may raise (`grown non-test lines / current non-test lines`) |
+| `drive.growth_floor_lines` | whole number ≥ 0 | `100` | drive-pr | The least number of grown non-test lines since the pull request became ready for review before the change-growth advisory may raise; test lines are reported apart and never count toward it |
 | `drive.churn_rounds` | `0`, or a whole number from 2 to 12 | `4` | drive-pr | The structural-churn brake: how many consecutive rounds one file may draw findings, none of them `high` or `blocker`, and change between each pair of consecutive reviewed heads, before the drive parks itself under the `structural-churn` class with [`HITL_PARKED`](protocol/drive-exits.md#when-the-drive-parks-itself-on-structural-churn). The same brake parks a file that returns to an earlier content. `0` turns the brake off, both kinds. At most 12, the longest streak the drive's state can hold. `DRIVE_PR_CHURN_ROUNDS` sets it for one run and wins over the file. Any other value stops the round as `INDETERMINATE` ([the structural-churn park](skills/drive-pr/README.md#the-structural-churn-park)) |
 | `drive.pass_deadline_retries` | whole number ≥ 0 | `2` | drive-pr | How many passes one drive restarts, whether a pass was killed at its deadline or exited with a process it started still running in the background, whether or not it left work in the tree (the driver stops the process first). The count is kept in the drive state across re-arms and takeovers until the drive converges or the pull request closes: the driver reports what the pass left in the tree, leaves it there and starts the next round. Past this many a pass killed at its deadline stops the drive with [`PASS_DEADLINE`](protocol/drive-exits.md), saying the budget is spent, and a pass that left a background process is taken as finished once the process is stopped; `0` stops at the first. A value that is not a whole number of at least 0 stops the drive |
 | `drive.pass_transport_retries` | whole number ≥ 0 | `2` | drive-pr | How many passes one drive restarts after a confirmed transient provider transport reset (`ECONNRESET` from a harness's `Transport:` event or the provider forwarder's `502 jig_upstream_error` response carrying `transport: ECONNRESET`), whether a review pass or a CI-repair pass. The count is kept in the drive state across re-arms and takeovers until the drive converges or the pull request closes (`transportRetries`): the driver reports what the pass left in the tree, leaves it there and starts the next round without charging `drive.ci_repair_rounds` or parking the account. Past this many it stops with a diagnostic naming the budget; `0` stops at the first. A value that is not a whole number of at least 0 stops the drive |
@@ -1142,7 +1142,7 @@ same), rather than running without the repository's routing and gates.
 | `do_item.preflight_command` | shell command | none | do-item, work-batch, dispatch | The repository's own start rules, run by every claim of an item: by do-item, by work-batch for each member, and by a dispatched pickup. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline. A person clears a refusal by changing the item or command; a refusal for open blockers alone, which the command tags with a second output line `kind: blockers`, a person may also start ahead of with `claim --override-blockers "<reason>"` in an interactive session (see `do_item.override_label`). The dispatcher retries after the item's `updatedAt` moves; in a batch, only refused members are held, each at its own timestamp. |
 | `do_item.claim_from` | list of canonical states | none: the claim's own restrictions apply (no `in_progress`, `pr_open` or `blocked` item) | do-item, work-batch, dispatch | The states a claim may start work from. A claim of an item in any other state, or in a tracker status that maps to no canonical state (a side state such as a blocked or reopened status with its own name), is refused: nothing is written, and `claim` exits 3 with `"why": "state"`, naming the state and the allowed ones. It applies to `/jig:do-item` and `/jig:work-batch` claims alike. Unset, a claim keeps those own restrictions and is not limited to `dispatch.states`; `/jig:audit` warns when both are set and differ. It cannot list `in_progress` or `pr_open`: an item there is already someone's. Read from the branch the item's work merges into, as `do_item.preflight_command` is: a branch cannot change it until the change merges. A known base that cannot be fetched or read refuses the claim; with no base known and an unreadable default branch, a working tree that sets it does. Repository file only |
 | `do_item.claim_marker` | `true`, `false` | `false` | do-item, work-batch, dispatch | A claim posts the claim marker on the item before it writes the item's assignee or state: a comment carrying the [tracker-claim marker](protocol/comment-markers.md#the-kinds-that-carry-markers) and its record (the attempt, the session, the host as a digest, the branch and the claimant; see [RECORDS.md](RECORDS.md)) and one line a person reads. It reads the item's markers back, and of the trusted markers posted within 10 minutes of its own the earliest wins: a claim that finds an earlier one, or cannot post or read back its own, removes its marker and refuses (exit 3, `"why": "marker"`) with nothing written to the item, and one that finds an earlier one after writing, or no longer finds its own, settles who holds the item from the chapter's outcome record each attempt posts when it ends (claimed, released or unresolved), without undoing its writes: it keeps the claim when its own marker still shows and every earlier attempt released (`"recovery": "reclaimed"`), stands down when one claimed (`"held"`, exit 4), and stands down `"unresolved"` (exit 4), leaving the item for a person, when no outcome shows within 90 seconds, its own marker is gone, or the markers cannot be read. Each attempt's outcome comment stays on the item. Set it wherever more than one host picks up from one queue: unset, claims serialize on one host only. Two claims whose read-backs each miss the other's marker can still both win. Read from the branch the item's work merges into, as `do_item.claim_from` is. Repository file only |
-| `do_item.override_label` | label | none: no label | do-item | The label a claim adds when a person starts the item ahead of its open blockers. A claim without `--work-batch` refuses an item with an open `blocked_by` relation, or one whose blocker cannot be read (exit 3, `"why": "blockers"`, nothing written, the blockers and the consequence in its JSON), in a dispatched session as in an interactive one; a person who decides to start it anyway claims again with `--override-blockers "<reason>"`, which only an interactive session takes (never with `JIG_LAUNCH` set or `--work-batch`). That clears the blocker refusal and a preflight refusal tagged `kind: blockers`, nothing else. Before it writes, the claim prints the open blockers and the consequence; once it lands, one comment records the person, the reason and the blockers, the claim marker carries them with `do_item.claim_marker`, the claim's JSON prints them as `"override"`, and this label is added where it is set. Jig never removes the label and never creates it: a label the repository does not have is reported and the claim stands. Read from the branch the item's work merges into, as `do_item.claim_from` is. Repository file only |
+| `do_item.override_label` | label | none: no label | do-item | The label a claim adds when a person starts the item ahead of its open blockers. A claim without `--work-batch` refuses an item with an open `blocked_by` relation, or one whose blocker cannot be read (exit 3, `"why": "blockers"`, nothing written, the blockers and the consequence in its JSON), in a dispatched session as in an interactive one; a person who decides to start it anyway claims again with `--override-blockers "<reason>"`, which only an interactive session takes (never with `JIG_LAUNCH` set or `--work-batch`). That clears the blocker refusal and a preflight refusal tagged `kind: blockers`, nothing else. Before it writes, the claim prints the open blockers and the consequence; once it lands, Jig tries to post an attempt-marked comment with the claim identity, reason and blocker keys as literal text, including blocker metadata where the adapter verifies shared visibility. The claim stands if the comment fails, and the result reports the failure or an indeterminate write. With `do_item.claim_marker`, the marker records the identity, reason, blocker keys, visible states and `preflight: "blockers"` if such a refusal was cleared. The claim's JSON prints its override details and Jig adds this label where it is set. Jig never removes the label and never creates it: a label the repository does not have is reported and the claim stands. Read from the branch the item's work merges into, as `do_item.claim_from` is. Repository file only |
 | `do_item.post_merge_state` | `done`, `ops_pending`, `in_review` | `done` | do-item, work-batch, followup | The last state the post-merge rule moves a merged item to, for a team whose `done` means merged and verified by someone else. It applies wherever the rule applies: a standalone item, each sub-issue, an epic's roll-up (a parent whose children are all done is capped there), `/jig:work-batch after-merge`, and the post-merge follow-up. An item carrying the manual-operations label still parks at `ops_pending`. A value other than `done` needs `pull_requests.issue_link: refs`, since with `closes` the forge closes the item on merge whatever the skills do; the configuration reader refuses any other combination before a claim writes. A post-merge move to `done` (`do-item tracker transition <key> done --post-merge`) is then refused; a person's own `do-item tracker transition` without the flag still works |
 | `do_item.post_merge_closer` | text | A sentence saying a person closes the item | do-item, work-batch, followup | Who closes an item the post-merge rule leaves short of `done` (a role such as "the release lead"), for the closing comment. Checked whenever the section is read (a blank value is refused even under `done`), and used when `do_item.post_merge_state` is not `done` or when an item carrying the manual-operations label remains in `ops_pending` |
 | `do_item.work_types` | map from a work type to fields of its row in the depth table below | The table's defaults | do-item | How much each delivery station does for an item of each type. An entry overrides single fields and keeps the rest of the row; a type outside the default list must set every field. Refused: an entry for a type outside `issue_tracker.types`, an entry for `unknown`, a field the table does not have, and a value outside a field's set. do-item prints the type and its row when it picks up an item |
@@ -1933,7 +1933,7 @@ issues may be batched.
 | `plan_epic.max_plan_age_days` | number of days, 0 or more | `30` | plan-epic | The age after which `lint` and `sweep` call a plan whose structure still matches the tracker old (`plan-aged`), so its comments and scope get another look; the command's `--maxPlanAgeDays` overrides it for one run |
 | `plan_epic.scope.candidates` | `propose`, `report` | `propose` | plan-epic | What the planner does with a not-started child its epic's designed scope may not need ([ADR-0031](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)): `propose` accepts a `moves` entry in `plan.json` for it, as an approval row; `report` only lists it, for a team whose epics do not yet state a goal. No setting turns off a person's approval of a move |
 | `plan_epic.scope.destination` | `follow_up_epic`, `backlog` | `follow_up_epic` | plan-epic | Where a moved child goes: a follow-up epic (a new one, or an open one), linked to the original with the tracker's `related` relation and never its child, or the backlog with no parent |
-| `plan_epic.scope.signs` | `both`, `priority_rule`, `outside_work`, `none` | `both` | plan-epic | Which mechanical signs make a child a candidate beside the planning session's judgment: its priority below the rule's baseline for the epic's children (a child promoted because it blocks other work never counts), and a blocker outside the epic that is not finished. `lint` and `propose` list the candidates the setting counts, and a move naming a sign it leaves out is refused; the judgment that the epic's goal is met without the child is always allowed |
+| `plan_epic.scope.signs` | `both`, `priority_rule`, `outside_work`, `none` | `both` | plan-epic | Which mechanical signs make a child a candidate beside the planning session's judgment: its live priority is set (not none) and below the rule's baseline for the epic's children (the epic's priority one step down, never below Low), and the priority the rule derives for it after overrides and blocker promotion is also below that baseline (promotion removes the sign when it brings the derived priority to the baseline or higher); or a live `blocks` relation reaches it from an issue outside the epic that is not finished. `lint` and `propose` list the candidates the setting counts, and a move naming a sign it leaves out is refused; the judgment that the epic's goal is met without the child is always allowed |
 | `plan_epic.scope.follow_up_type` | `chosen`, or a mapping of the original epic's type to the follow-up epic's type | `chosen` | plan-epic | The type of a new follow-up epic: `chosen` leaves it to the plan's `newEpic.type`; a mapping fixes it from the original's type and refuses a `newEpic.type` that contradicts it |
 
 Each skill's `SKILL.md` explains how its fields are used.
@@ -2154,6 +2154,8 @@ says only what the key is.
 | `dispatch.pickup_within` | duration | How long a pickup may take to open a pull request (default `2h`) |
 | `dispatch.pickup_deadline` | duration | The deadline of a pickup's headless `do-item` pass (default `3h`) |
 | `dispatch.allowed_providers` | list of provider names | The model providers the repository's code and tracker text may go to; without a list, the local dispatcher uses Claude and OpenAI subscription accounts only, and a hosted Hub [restricts no provider](https://github.com/jig-harness/jig/blob/main/packages/hub/README.md#several-agents-at-once). The audit reads it |
+| `dispatch.test_postgres.major` | PostgreSQL major version | A hosted Hub pickup needs a host that provides this major. Omit `dispatch.test_postgres` when pickups need no database. Set both fields to request a database |
+| `dispatch.test_postgres.url_env` | list of environment variable names | A hosted Hub pickup sets each variable to the same URL for its private PostgreSQL database. Give up to eight distinct names, each up to 64 characters, using `DATABASE_URL`, `DB_URL` or either with an uppercase prefix such as `TEST_DATABASE_URL` |
 | `dispatch.epic_width` | retired | Accepted and ignored |
 | `dispatch.overlap.max_per_file` | integer, `0` or more | The most work in flight that may change one file before a pickup waits (default `4`) |
 | `dispatch.overlap.patience` | priority to duration | How long overlapping pickups of each priority wait |
@@ -2555,6 +2557,9 @@ dispatch:
   pickup_within: 2h
   pickup_deadline: 3h
   allowed_providers: [anthropic, openai]
+  test_postgres:                         # only when hosted pickups need a database
+    major: 16
+    url_env: [TEST_DATABASE_URL]
   overlap:
     max_per_file: 4
     patience: { urgent: 0s, high: 30m, medium: 2h, low: 6h, none: 6h }
@@ -2703,6 +2708,9 @@ drive:
   max_rounds: 10                         # default round budget of a drive; --max-rounds overrides
   max_total_rounds: 8                    # round ceiling per pull request, across re-arms; at most 50
   max_wall_clock_hours: 12               # optional: hours a pull request may be driven from its first launch
+  growth_rounds: 2                        # counting rounds after Ready before the growth advisory may raise
+  growth_ratio: 0.5                       # grown non-test lines / current non-test lines
+  growth_floor_lines: 100                 # least grown non-test lines the advisory may raise on
   churn_rounds: 4                        # rounds of non-blocking findings on one file before the drive parks; 0 off
   pass_deadline_retries: 2               # passes a drive restarts (deadline or background task)
   pass_transport_retries: 2              # passes a drive restarts after a provider transport reset
@@ -2802,7 +2810,7 @@ do_item:
   preflight_command: "<your start-rules command>"   # input and exits: see the Protocol's repo-commands chapter
   claim_from: [todo]                     # canonical states a claim may start from
   claim_marker: true                     # a claim marker, the claim's token across hosts (dispatch.pool needs it)
-  override_label: started-early          # added when a person starts an item ahead of its open blockers
+  override_label: started-early          # example label, replace with an existing tracker label
   post_merge_state: done                 # done | ops_pending | in_review; short of done needs issue_link: refs
   post_merge_closer: the release lead    # who closes an item left short of done
   work_types:                            # fields of the depth table to override

@@ -25,6 +25,7 @@ export function checkRunOutput(c: { title?: string; summary?: string }): {
 export interface Fixture {
   prState?: string;
   head?: string;
+  createdAt?: string;
   ciHeld?: boolean;
   /** Create an untracked file during set-verified's first exact PR snapshot. */
   dirtyOnFinalVerify?: boolean;

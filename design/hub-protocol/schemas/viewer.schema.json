@@ -543,6 +543,11 @@
           },
           "maxItems": 64
         },
+        "trackerState": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
         "workflowState": {
           "$ref": "common.schema.json#/$defs/workflowState"
         },
@@ -1929,6 +1934,13 @@
             "workIdentities": {
               "$ref": "#/$defs/workIdentities"
             },
+            "repositories": {
+              "type": "array",
+              "items": {
+                "$ref": "common.schema.json#/$defs/repoSlug"
+              },
+              "maxItems": 500
+            },
             "githubPickupLabel": {
               "type": "string",
               "minLength": 1,
@@ -2247,10 +2259,6 @@
       },
       "additionalProperties": false
     },
-    "workGroup": {
-      "enum": ["active", "pulls", "queue", "outside"],
-      "type": "string"
-    },
     "workListFilter": {
       "type": "object",
       "properties": {
@@ -2550,6 +2558,10 @@
       },
       "additionalProperties": false
     },
+    "workGroup": {
+      "enum": ["active", "pulls", "queue", "outside"],
+      "type": "string"
+    },
     "workListReply": {
       "type": "object",
       "required": ["kind", "v", "id", "replyTo", "payload"],
@@ -2615,6 +2627,9 @@
                   "$ref": "common.schema.json#/$defs/nonNegSeq"
                 },
                 "queue": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "outsideProgress": {
                   "$ref": "common.schema.json#/$defs/nonNegSeq"
                 },
                 "outside": {

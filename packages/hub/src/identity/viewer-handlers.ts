@@ -80,6 +80,9 @@ export function viewerHandlers(
       serverTimeMs: now(),
       ...(csrfToken ? { csrfToken } : {}),
       ...workAccounts(access, request.workIdentity),
+      ...(request.activeWork && access.audience === "browser"
+        ? { repositories: access.repositories }
+        : {}),
       ...(githubPickupLabel &&
       access.audience === "browser" &&
       access.principalKind === "human" &&

@@ -136,8 +136,11 @@ export const authoredNumbers = (
   partition: string,
   authors: readonly string[],
 ) =>
-  sql`SELECT CAST(pr_number AS TEXT) AS number FROM source_item
-    WHERE p=${partition} AND pr_number IS NOT NULL AND source_state='open'
+  authors.length === 0
+    ? sql`SELECT NULL AS number WHERE 0`
+    : sql`SELECT CAST(pr_number AS TEXT) AS number FROM source_item
+    WHERE p=${partition} AND item>='["pull",' AND item<'["pull"-'
+      AND pr_number IS NOT NULL AND source_state='open'
       AND lower(author) IN (SELECT value FROM json_each(${JSON.stringify(
         authors.map((author) => author.toLowerCase().replace(/\[bot\]$/, "")),
       )}))`;

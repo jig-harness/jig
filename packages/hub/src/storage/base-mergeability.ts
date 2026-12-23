@@ -66,7 +66,7 @@ type Check = {
   readonly since: number;
   readonly next: number;
   readonly unanswered: boolean;
-  readonly asked: number;
+  readonly asked: number | null;
 };
 
 function lastCheck(db: Queries, target: CapturedTarget) {
@@ -81,23 +81,6 @@ function knownSince(db: Queries, captured: CapturedTarget, watermark: number) {
     WHERE p=${captured.partition} AND target=${captured.target} AND watermark>${watermark}
       AND json_extract(delta,'$.mergeabilityResolved')=1 LIMIT 1`,
   );
-}
-
-function checkOf(db: Queries, target: CapturedTarget) {
-  const check = lastCheck(db, target);
-  return check?.watermark === target.watermark ? check : undefined;
-}
-
-export function unansweredMergeability(
-  db: Queries,
-  partition: string,
-  target: string,
-) {
-  const capture = { partition, target, watermark: 0 };
-  const check = lastCheck(db, capture);
-  return check?.unanswered && !knownSince(db, capture, check.watermark)
-    ? check.asked
-    : undefined;
 }
 
 function retire(
@@ -283,13 +266,18 @@ function isDue(
     return last.next <= now && (last.since > 0 || watched);
   const since = doubtfulSince(db, capture);
   if (last?.unanswered && !knownSince(db, capture, last.watermark))
-    return last.next <= now || (since ?? 0) > last.asked;
+    return last.next <= now || (since ?? 0) > (last.asked ?? 0);
   return row.mergeable_state === "unknown" || since !== undefined || watched;
 }
 
-function unansweredSince(db: Queries, captured: CapturedTarget) {
-  const prior = lastCheck(db, captured);
-  return prior?.since && !knownSince(db, captured, prior.watermark)
+function unansweredSince(
+  db: Queries,
+  captured: CapturedTarget,
+  prior: Check | undefined,
+) {
+  return prior?.since &&
+    (prior.watermark === captured.watermark ||
+      !knownSince(db, captured, prior.watermark))
     ? prior.since
     : undefined;
 }
@@ -299,12 +287,11 @@ function keepAttempt(
   captured: CapturedTarget,
   at: number,
   failed: boolean,
-  previous?: ReturnType<typeof checkOf>,
-  sent = true,
+  previous: Check | undefined,
+  sent: boolean,
 ) {
   const since = failed
-    ? previous?.since ||
-      unansweredSince(db, captured) ||
+    ? unansweredSince(db, captured, previous) ||
       doubtfulSince(db, captured) ||
       at
     : 0;
@@ -329,7 +316,7 @@ function keepAttempt(
       watermark: latestWatermark(db, captured),
       since,
       next,
-      asked: sent ? at : (previous?.asked ?? at),
+      asked: sent ? at : (previous?.asked ?? null),
       unanswered: failed && age >= UNANSWERED_MS,
     },
   });
@@ -391,7 +378,7 @@ function keepCheckedPull(
     if (answer.ended === "merged" && answer.ref) merged.add(answer.ref);
     return true;
   }
-  const previous = checkOf(tx, captured);
+  const previous = lastCheck(tx, captured);
   const updated = answer
     ? keepComparison(tx, partition, captured, answer)
     : false;

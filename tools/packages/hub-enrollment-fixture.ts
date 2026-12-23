@@ -343,6 +343,7 @@ export async function openHub(
     };
     const feed = feedReads({
       ...views,
+      pickupLabels: config.pickupLabels,
       sourceHealth: options.sourceHealth?.(hub),
       ...(options.repoIcons ? { repoIcons: options.repoIcons } : {}),
     });
@@ -493,6 +494,7 @@ export async function openHub(
         ? {
             store,
             flush: () => delivery.flush(),
+            stop: (budgetMs?: number) => delivery.stop(budgetMs),
           }
         : undefined;
     },

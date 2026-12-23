@@ -17,7 +17,10 @@ import {
 import { failed, ok } from "../../plugin/shared/outcome.ts";
 import {
   ledgerReport,
+  recordCall,
   withLedgerPath,
+  withLedgerWriter,
+  withOperation,
 } from "../../plugin/shared/outbound/ledger.ts";
 import {
   daySpend,
@@ -104,6 +107,14 @@ const code = (outcome: ReturnType<typeof reserve>): string =>
   outcome.ok ? "admitted" : outcome.failure.code;
 
 const judged = (name = "T") => findAttempt(store, key(name), "judge");
+
+/** The attempt's shared-closure marker, read straight from the attempt store. */
+const held = (launch: string): number | null =>
+  (
+    store.db.query("SELECT held FROM attempt WHERE launch = ?").get(launch) as {
+      held: number;
+    } | null
+  )?.held ?? null;
 
 /** What the shared budget counts against the account's day. */
 const shared = () =>
@@ -406,6 +417,85 @@ describe("a store that fails", () => {
     expect(ledgerRows()).toMatchObject([{ requests: 1, cost: 10_000 }]);
   });
 
+  test("counts a known charge once when its marker could not be cleared after both shared writes", () => {
+    const launch = reserved();
+    markSending(store, launch);
+    // Both shared writes land; only the attempt store's marker stays set.
+    store.db.run(
+      "CREATE TRIGGER kept BEFORE UPDATE OF held ON attempt WHEN NEW.held = 0 BEGIN SELECT RAISE(ABORT, 'locked'); END",
+    );
+    here(() =>
+      settleJudge(store, launch, { inputTokens: 1_000, outputTokens: 300 }),
+    );
+    store.db.run("DROP TRIGGER kept");
+    expect(held(launch)).toBe(1);
+    // An earlier release recorded a settlement under its count key alone.
+    const ledger = new Database(host.ledger);
+    ledger.run("DELETE FROM outbound_cost_once WHERE key <> ?", [
+      `pass:${launch}`,
+    ]);
+    ledger.close();
+    expect(ledgerRows()).toMatchObject([
+      { requests: 1, cost: 10_000, unknownCost: 0, estimated: 1 },
+    ]);
+    expect(here(() => recover(store))).toEqual({ ended: 0, unclosed: 0 });
+    expect(held(launch)).toBe(0);
+    expect(shared()).toMatchObject({ spentMicros: 10_000, unknown: 0 });
+    expect(ledgerRows()).toMatchObject([
+      { requests: 1, cost: 10_000, unknownCost: 0, estimated: 1 },
+    ]);
+  });
+
+  test("keeps the closure marker when a reconciliation lands while a stale closure runs", () => {
+    const launch = reserved();
+    markSending(store, launch);
+    // The ledger row cannot be written, so the unknown settlement stays open.
+    const db = new Database(host.ledger);
+    db.run(
+      "CREATE TRIGGER full BEFORE INSERT ON outbound_cost_once BEGIN SELECT RAISE(ABORT, 'full'); END",
+    );
+    here(() => settleJudge(store, launch, null));
+    db.run("DROP TRIGGER full");
+    expect(judged()?.state).toBe("unknown");
+    expect(held(launch)).toBe(1);
+    // Only a correction's update of the shared budget fails, as it would when
+    // that write is the one a later closure has to retry.
+    db.run(
+      "CREATE TRIGGER priced BEFORE UPDATE ON provider_pass WHEN NEW.source = 'priced' BEGIN SELECT RAISE(ABORT, 'locked'); END",
+    );
+    const state = { reconciled: null as boolean | null };
+    try {
+      expect(
+        here(() =>
+          withLedgerWriter(
+            () => {
+              if (state.reconciled !== null) return;
+              state.reconciled = reconcile(store, launch, {
+                inputTokens: 1_000,
+                outputTokens: 300,
+              });
+            },
+            () => closeReservations(store),
+          ),
+        ),
+      ).toBe(1);
+    } finally {
+      db.run("DROP TRIGGER priced");
+      db.close();
+    }
+    expect(state.reconciled).toBe(true);
+    expect(judged()).toMatchObject({ state: "settled", chargedMicros: 10_000 });
+    expect(held(launch)).toBe(1);
+    expect(launchPass(launch, host.ledger)?.source).toBe("unknown");
+    // The retried closure finishes the correction the stale one recorded.
+    expect(here(() => closeReservations(store))).toBe(0);
+    expect(held(launch)).toBe(0);
+    expect(launchPass(launch, host.ledger)).toMatchObject({
+      source: "priced",
+      costMicros: 10_000,
+    });
+  });
+
   test("takes an owner that cannot be judged to live, and says so", () => {
     reserved();
     const unjudged = encodeIdentity({ ...ownIdentity(), start: "" });
@@ -698,16 +788,195 @@ describe("usage the provider reports later", () => {
     markSending(store, launch);
     here(() => settleJudge(store, launch, null));
     expect(
-      reconcile(store, launch, { inputTokens: 1_000, outputTokens: -1 }),
+      here(() =>
+        reconcile(store, launch, { inputTokens: 1_000, outputTokens: -1 }),
+      ),
     ).toBe(false);
     expect(
-      reconcile(store, launch, { inputTokens: 1_000, outputTokens: 300 }),
+      here(() =>
+        reconcile(store, launch, { inputTokens: 1_000, outputTokens: 300 }),
+      ),
     ).toBe(true);
     expect(judged()).toMatchObject({ state: "settled", chargedMicros: 10_000 });
     expect(procedureMicros(store, key())).toBe(10_000);
-    expect(reconcile(store, launch, { inputTokens: 1, outputTokens: 1 })).toBe(
-      false,
-    );
-    expect(launchPass(launch, host.ledger)?.source).toBe("unknown");
+    expect(
+      here(() => reconcile(store, launch, { inputTokens: 1, outputTokens: 1 })),
+    ).toBe(false);
+    expect(launchPass(launch, host.ledger)).toMatchObject({
+      source: "priced",
+      costMicros: 10_000,
+      inputTokens: 1_000,
+      outputTokens: 300,
+    });
+    expect(shared()).toMatchObject({
+      runningMicros: 0,
+      spentMicros: 10_000,
+      retainedMicros: 0,
+      unknown: 0,
+    });
+    expect(ledgerRows()).toMatchObject([
+      {
+        system: "model-provider:anthropic",
+        requests: 1,
+        cost: 10_000,
+        unknownCost: 0,
+        estimated: 1,
+      },
+    ]);
   });
+
+  test("reconciles a charge that exceeded the reservation in both shared stores", () => {
+    const launch = reserved();
+    markSending(store, launch);
+    here(() => settleJudge(store, launch, null));
+    expect(
+      here(() =>
+        reconcile(store, launch, { inputTokens: 10_000, outputTokens: 5_000 }),
+      ),
+    ).toBe(true);
+    expect(procedureMicros(store, key())).toBe(140_000);
+    expect(shared()).toMatchObject({
+      runningMicros: 0,
+      spentMicros: 140_000,
+      retainedMicros: 0,
+      unknown: 0,
+    });
+    expect(ledgerRows()).toMatchObject([
+      { requests: 1, cost: 140_000, unknownCost: 0, estimated: 1 },
+    ]);
+  });
+
+  test("recovers a failed shared budget or ledger correction on reconcile idempotently", () => {
+    const launchA = reserved("A");
+    markSending(store, launchA);
+    here(() => settleJudge(store, launchA, null));
+    here(() => {
+      const db = new Database(host.ledger);
+      db.run(
+        "CREATE TRIGGER block_pass BEFORE UPDATE ON provider_pass BEGIN SELECT RAISE(ABORT, 'locked'); END",
+      );
+      expect(
+        reconcile(store, launchA, { inputTokens: 1_000, outputTokens: 300 }),
+      ).toBe(true);
+      expect(closeReservations(store)).toBe(1);
+      expect(launchPass(launchA, host.ledger)?.source).toBe("unknown");
+      db.run("DROP TRIGGER block_pass");
+      db.close();
+      expect(closeReservations(store)).toBe(0);
+      expect(closeReservations(store)).toBe(0);
+    });
+    expect(shared()).toMatchObject({
+      spentMicros: 10_000,
+      retainedMicros: 0,
+      unknown: 0,
+    });
+    expect(ledgerRows()).toMatchObject([
+      { requests: 1, cost: 10_000, unknownCost: 0, estimated: 1 },
+    ]);
+
+    const launchB = reserved("B");
+    markSending(store, launchB);
+    here(() => settleJudge(store, launchB, null));
+    here(() => {
+      const db = new Database(host.ledger);
+      db.run(
+        "CREATE TRIGGER block_once BEFORE INSERT ON outbound_cost_once BEGIN SELECT RAISE(ABORT, 'full'); END",
+      );
+      expect(
+        reconcile(store, launchB, { inputTokens: 500, outputTokens: 100 }),
+      ).toBe(true);
+      expect(launchPass(launchB, host.ledger)).toMatchObject({
+        source: "priced",
+        costMicros: 4_000,
+      });
+      expect(closeReservations(store)).toBe(1);
+      db.run("DROP TRIGGER block_once");
+      db.close();
+      expect(recover(store)).toEqual({ ended: 0, unclosed: 0 });
+      expect(closeReservations(store)).toBe(0);
+    });
+    expect(shared()).toMatchObject({
+      spentMicros: 14_000,
+      retainedMicros: 0,
+      unknown: 0,
+    });
+    expect(ledgerRows()).toMatchObject([
+      { requests: 2, cost: 14_000, unknownCost: 0, estimated: 2 },
+    ]);
+  });
+
+  test("keeps a correction retryable under a mismatched withOperation scope", () => {
+    const launch = reserved();
+    markSending(store, launch);
+    here(() => settleJudge(store, launch, null));
+    const procedureRow = ledgerRows().find((r) => r.operation === "Procedure");
+    if (procedureRow === undefined) throw new Error("expected Procedure row");
+    recordCall({
+      path: host.ledger,
+      at: procedureRow.hour + 1_000,
+      system: procedureRow.system,
+      credential: procedureRow.credential,
+      operation: "Other",
+      caller: "procedure",
+      unit: "micro-dollars",
+      repository: REPOSITORY,
+      durationMs: 100,
+      requests: 1,
+      cost: null,
+      unknownCost: true,
+      estimated: false,
+      once: "pass:unrelated-other",
+    });
+    const usage = { inputTokens: 1_000, outputTokens: 300 };
+    expect(
+      here(() => withOperation("Other", () => reconcile(store, launch, usage))),
+    ).toBe(true);
+    // The ledger correction is refused while scoped to Other, so held stays set.
+    expect(held(launch)).toBe(1);
+    expect(ledgerRows()).toMatchObject([
+      { operation: "Other", requests: 1, cost: 0, unknownCost: 1 },
+      { operation: "Procedure", requests: 1, cost: 0, unknownCost: 1 },
+    ]);
+    // Retrying without the mismatched scope corrects Procedure and leaves Other untouched.
+    expect(here(() => recover(store))).toEqual({ ended: 0, unclosed: 0 });
+    expect(held(launch)).toBe(0);
+    expect(ledgerRows()).toMatchObject([
+      { operation: "Other", requests: 1, cost: 0, unknownCost: 1 },
+      {
+        operation: "Procedure",
+        requests: 1,
+        cost: 10_000,
+        unknownCost: 0,
+        estimated: 1,
+      },
+    ]);
+  });
+
+  test("reconciles an interrupted attempt after recovery", async () => {
+    const proc = child(
+      `const launch = spend.reserveJudge(store, input.key, input.manifest, charge).value; spend.markSending(store, launch); process.kill(process.pid, "SIGKILL");`,
+    );
+    await proc.exited;
+    expect(here(() => recover(store))).toEqual({ ended: 1, unclosed: 0 });
+    const launch = judged()?.launch;
+    if (launch === undefined) throw new Error("expected interrupted attempt");
+    expect(
+      here(() =>
+        reconcile(store, launch, { inputTokens: 1_000, outputTokens: 300 }),
+      ),
+    ).toBe(true);
+    expect(here(() => closeReservations(store))).toBe(0);
+    expect(launchPass(launch, host.ledger)).toMatchObject({
+      source: "priced",
+      costMicros: 10_000,
+    });
+    expect(shared()).toMatchObject({
+      spentMicros: 10_000,
+      retainedMicros: 0,
+      unknown: 0,
+    });
+    expect(ledgerRows()).toMatchObject([
+      { requests: 1, cost: 10_000, unknownCost: 0, estimated: 1 },
+    ]);
+  }, 30_000);
 });

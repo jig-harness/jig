@@ -1,44 +1,30 @@
 /**
- * The size of a change as the pull-request budget counts it
- * (`pull_requests.size_budget`): the authored changed lines of `git diff
- * --numstat`, leaving out the files the budget does not count. A pure rename
- * or move counts only its changed lines (git's rename detection reports none).
+ * The paths the pull-request size budget leaves out in this repository: the
+ * audit record, paths declared derived or generated, lockfiles and vendored
+ * paths. The installed plugin's matcher (`plugin/shared/drive/change-size.ts`)
+ * applies them; reading them needs the harness's lockfile table, so they are
+ * gathered here.
  */
-import { posix } from "node:path";
 import { readConfig } from "../../../../../../plugin/shared/consumer.ts";
 import {
   type CatalogArea,
   loadCatalogFile,
 } from "../../../../../../plugin/shared/change-areas/change-areas-catalog.ts";
+import {
+  AUDIT_RECORD,
+  type UncountedRule,
+} from "../../../../../../plugin/shared/drive/change-size.ts";
 import { changeAreasCatalogPath } from "../../../../../../plugin/shared/drive/overlay.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
-import { matchesGlob } from "../../../../../../plugin/shared/glob.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import { LOCKFILES } from "../../../shared/conflicts/lockfiles.ts";
 
-/**
- * Files whose changed lines the size budget does not count, and why: the
- * audit record (`/jig:audit`) is rewritten whole by every audit, so counting
- * it would put any pull request that commits it over a budget its own change
- * fits.
- */
-const AUDIT_RECORD: UncountedRule = {
-  pattern: ".config/jig-audit.yaml",
-  kind: "literal",
-  why: "the audit record, rewritten by every audit",
-};
-
-/** One path rule: a literal path, a glob, a lockfile basename, or a `vendor/` path segment. */
-export interface UncountedRule {
-  pattern: string;
-  kind: "literal" | "glob" | "lockfile" | "vendor";
-  why: string;
-}
-
-/** What a repository declares as derived, lock or vendored, beside the audit record. */
-function builtInUncounted(): UncountedRule[] {
-  return [AUDIT_RECORD];
-}
+export {
+  measureChange,
+  type Uncounted,
+  type UncountedRule,
+  uncountedNote,
+} from "../../../../../../plugin/shared/drive/change-size.ts";
 
 function configGeneratedRules(
   overlay: Record<string, unknown>,
@@ -113,112 +99,15 @@ export function uncountedRules(root: string): UncountedRule[] {
   return [
     AUDIT_RECORD,
     ...generatedRules(root),
-    {
-      pattern: "*",
-      kind: "lockfile",
+    ...Object.keys(LOCKFILES).map((name) => ({
+      pattern: name,
+      kind: "basename" as const,
       why: "a lockfile, rebuilt from its manifest",
-    },
+    })),
     {
       pattern: "vendor",
       kind: "vendor",
       why: "a vendored path",
     },
   ];
-}
-
-/** A file left out of the size, with its changed lines and why. */
-export interface Uncounted {
-  path: string;
-  lines: number;
-  why: string;
-}
-
-function isVendorPath(path: string, segment: string): boolean {
-  return path.startsWith(`${segment}/`) || path.includes(`/${segment}/`);
-}
-
-function ruleMatches(rule: UncountedRule, path: string): boolean {
-  switch (rule.kind) {
-    case "literal":
-      return path === rule.pattern;
-    case "glob":
-      return matchesGlob(path, rule.pattern);
-    case "lockfile":
-      return Object.hasOwn(LOCKFILES, posix.basename(path));
-    case "vendor":
-      return isVendorPath(path, rule.pattern);
-  }
-}
-
-function ruleFor(
-  path: string,
-  rules: readonly UncountedRule[],
-): string | undefined {
-  return rules.find((rule) => ruleMatches(rule, path))?.why;
-}
-
-/** The paths a numstat path names: a rename as both its old and its new path. */
-function pathsOf(path: string): string[] {
-  const arrow = path.indexOf(" => ");
-  if (arrow < 0) return [path];
-  if (path.startsWith("{")) {
-    const close = path.indexOf("}");
-    if (close > 0) {
-      const before = path.slice(0, path.indexOf("{"));
-      const after = path.slice(close + 1);
-      const inside = path.slice(path.indexOf("{") + 1, close);
-      const [oldPart = "", newPart = ""] = inside.split(" => ");
-      return [`${before}${oldPart}${after}`, `${before}${newPart}${after}`];
-    }
-  }
-  const oldPath = path.slice(0, arrow);
-  const newPath = path.slice(arrow + 4);
-  return [oldPath, newPath];
-}
-
-/**
- * Changed lines (added plus deleted, binary files ignored) of `git diff
- * --numstat`, and every file the rules leave out of that total. `rules`
- * defaults to the audit record alone, so a caller that did not read the
- * repository still leaves it out and names it.
- */
-export function measureChange(
-  numstat: string,
-  rules: readonly UncountedRule[] = builtInUncounted(),
-): {
-  changedLines: number;
-  uncounted: Uncounted[];
-} {
-  let changedLines = 0;
-  const uncounted: Uncounted[] = [];
-  for (const line of numstat.split("\n")) {
-    const [added, deleted, path] = line.split("\t");
-    if (added === undefined || deleted === undefined) continue;
-    const lines =
-      (/^\d+$/.test(added) ? Number(added) : 0) +
-      (/^\d+$/.test(deleted) ? Number(deleted) : 0);
-    const names = path === undefined ? [] : pathsOf(path);
-    // A rule matching either side of a rename leaves the path out.
-    const why = names
-      .map((name) => ruleFor(name, rules))
-      .find((w) => w !== undefined);
-    if (path !== undefined && why !== undefined)
-      uncounted.push({ path, lines, why });
-    else changedLines += lines;
-  }
-  return { changedLines, uncounted };
-}
-
-/** Changed lines between `baseRef` and HEAD, as `measureChange` counts them. */
-export function countChangedLines(
-  numstat: string,
-  rules?: readonly UncountedRule[],
-): number {
-  return measureChange(numstat, rules).changedLines;
-}
-
-/** What the size leaves out, as a clause after it: `, not counting <path> (<n> lines, <why>)`. */
-export function uncountedNote(uncounted: readonly Uncounted[]): string {
-  if (uncounted.length === 0) return "";
-  return `, not counting ${uncounted.map((u) => `${u.path} (${u.lines} lines, ${u.why})`).join(", ")}`;
 }

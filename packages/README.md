@@ -527,14 +527,20 @@ sign-in itself, and the harness never opens the file:
   keeps nothing of it, and refuses every other request.
 - **A network that is away for a moment.** A client that could not reach its
   sign-in, before the account was looked up, has done no work. The harness asks
-  it again for up to three minutes within the same attempt, so the item does not
-  lose its attempt. A sign-in that Google refused ends the run at once.
+  it again for up to three minutes within the same attempt. A sign-in that
+  Google refused ends the run at once.
+  Once the host claims an item from the hub, the attempt still counts if
+  isolation refuses startup or the run ends because isolation blocked a
+  required address.
 
 The agent can read its sign-in, as with Claude Code. A result or file of its
 that holds a Google access or renewal token is refused, and the tokens are
-blanked in what the harness passes on from standard error. Antigravity names no limit
-before an agent starts: `jig limits antigravity` says `credential-revoked` when
-the sign-in is missing and `unknown` otherwise. Its result names no reset time.
+blanked in what the harness passes on from standard error.
+`jig limits antigravity` reads usage windows in isolation when available.
+If a valid profile is missing its sign-in file or the file fails the privacy checks,
+the command reports `credential-revoked` and names the expected file,
+`.gemini/antigravity-cli/antigravity-oauth-token` under `JIG_ANTIGRAVITY_HOME`.
+A profile with only `antigravity-oauth-token-unified` needs the expected file.
 
 **The sign-in of OpenCode (and its border with the dispatcher).** A managed
 OpenCode runner serves a provider account through OpenCode 2.x inside the same

@@ -86,6 +86,7 @@ import {
   repoPartition,
   type SourceTarget,
 } from "../storage/index.ts";
+import { pullItem } from "../storage/source-facts.ts";
 import { byListedAuthor } from "./adoptions.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
@@ -723,7 +724,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
           (repo) => repo.repositoryId === repositoryId,
         );
         return repository
-          ? storage.pullsToRead(
+          ? storage.capturePullsToRead(
               repoPartition(GITHUB_FORGE, repositoryId),
               `${repository.owner}/${repository.name}`,
               nowMs(),
@@ -876,7 +877,16 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     wake: () => schedule?.wake(),
     lookAtMerge(repo, pull, again) {
       const repositoryId = mergeRepositories.get(repo.toLowerCase());
-      if (repositoryId) mergeViews.note(repositoryId, pull, nowMs(), again);
+      if (!repositoryId) return;
+      mergeViews.note(repositoryId, pull, nowMs(), again);
+      if (again) {
+        const partition = repoPartition(GITHUB_FORGE, repositoryId);
+        void refresher
+          .refresh({ partition, target: pullItem(pull) }, undefined, "repair")
+          .catch((error) =>
+            onDefect({ stage: "refresh", partition, cause: faultKind(error) }),
+          );
+      }
     },
     bindings: createSourceBindingCommands({
       config,

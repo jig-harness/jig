@@ -162,7 +162,7 @@ describe("measureChange authored rules", () => {
   it("counts a rename's own changed lines only and leaves declared paths out", () => {
     const rules = [
       { pattern: "gen/**", kind: "glob" as const, why: "declared generated" },
-      { pattern: "*", kind: "lockfile" as const, why: "a lockfile" },
+      { pattern: "bun.lock", kind: "basename" as const, why: "a lockfile" },
       { pattern: "vendor", kind: "vendor" as const, why: "a vendored path" },
     ];
     const measured = measureChange(
@@ -181,5 +181,33 @@ describe("measureChange authored rules", () => {
       ["sub/bun.lock", 100, "a lockfile"],
       ["third/vendor/lib.js", 100, "a vendored path"],
     ]);
+  });
+});
+
+describe("measureChange across a counted and an uncounted path", () => {
+  const rules = [
+    { pattern: "vendor", kind: "vendor" as const, why: "a vendored path" },
+  ];
+  it("counts the authored side of a move into or out of a vendored path", () => {
+    const into = measureChange("4\t1\t{vendor => src}/lib.ts", rules);
+    expect(into.changedLines).toBe(4);
+    expect(into.uncounted).toEqual([
+      { path: "{vendor => src}/lib.ts", lines: 1, why: "a vendored path" },
+    ]);
+    const out = measureChange("2\t3\tsrc/lib.ts => vendor/lib.ts", rules);
+    expect(out.changedLines).toBe(3);
+    expect(out.uncounted).toEqual([
+      { path: "src/lib.ts => vendor/lib.ts", lines: 2, why: "a vendored path" },
+    ]);
+  });
+});
+
+describe("oversize reason class lookup", () => {
+  it("refuses names inherited from Object.prototype", () => {
+    for (const name of ["constructor", "toString", "__proto__"]) {
+      const r = parseOversizeAcceptance(`${name}: one big change`, null);
+      expect(r.ok).toBe(false);
+      expect(parseOversizeAcceptance("one big change", name).ok).toBe(false);
+    }
   });
 });

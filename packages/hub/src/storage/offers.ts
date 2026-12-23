@@ -413,7 +413,7 @@ type Reoffer = Omit<CheckedHost, "nowMs"> & {
 
 // A decline starts a retry of the explicit dispatch. Its last offer can then
 // expire on a dispatcher that never declines. A claim ends this retry.
-const waitingDispatch = sql`o.evaluation=w.evaluation
+export const waitingDispatch = sql`o.evaluation=w.evaluation
   AND o.status IN ('declined','pending','invalidated')
   AND json_type(o.payload,'$.automatic') IS NULL
   AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
@@ -425,7 +425,7 @@ const waitingDispatch = sql`o.evaluation=w.evaluation
 // A question ended the attempt of an explicit dispatch, and nothing holds the
 // work for it any more. `reofferDispatch` finds this offer stale, so its caller
 // renews the dispatch from a fresh read of the issue.
-const askedDispatch = sql`o.status='claimed' AND w.remaining>=1
+export const askedDispatch = sql`o.status='claimed' AND w.remaining>=1
   AND json_type(o.payload,'$.automatic') IS NULL
   AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
   AND EXISTS (SELECT 1 FROM attempt AS a JOIN attempt_recovery AS r

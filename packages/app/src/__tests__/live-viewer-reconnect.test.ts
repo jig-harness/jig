@@ -672,7 +672,7 @@ test("a quiet Work page makes at most 125 feed requests in 20 minutes", async ()
     polls += 1;
     // The quiet Hub advances both clocks by its requested hold before replying.
     elapsed += waitMs;
-    setSystemTime(wallStart + elapsed + (mark() - started));
+    setSystemTime(Math.floor(wallStart + elapsed + (mark() - started)));
     return reply();
   });
   performance.now = () => mark() + elapsed;

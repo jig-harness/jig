@@ -93,7 +93,8 @@ validate_flags() {
       'pr view:state,headRefName,headRepositoryOwner,headRepository'|'pr view:state,headRefName,headRepositoryOwner,headRepository,url'|\\
       'pr view:state,headRefName,title,body'|\\
       'pr view:state,headRefOid,mergeable,mergeStateStatus,isDraft,labels'|\\
-      'pr view:state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid') ;;
+      'pr view:state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid'|\\
+      'pr view:state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid,createdAt') ;;
       *) echo "gh: unexpected --json projection: $json_fields" >&2; return 2 ;;
     esac
   fi
@@ -237,7 +238,7 @@ resolve_pr_view_hooks() {
   if [ "$is_inner" -eq 0 ] && [ "\${1:-} \${2:-}" = "pr view" ]; then
     for a in "$@"; do
       case "$a" in
-        state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid|state,headRefOid,baseRefOid|state,headRefOid,baseRefOid,baseRefName)
+        state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid|state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid,createdAt|state,headRefOid,baseRefOid|state,headRefOid,baseRefOid,baseRefName)
           printf '%s\\n' "$*" >> "$F/graphql-pull-reads" ;;
       esac
     done
@@ -474,7 +475,7 @@ if [ -n "$rest_pr" ]; then
       "X-Drive-Pr-Caller: recheck")
         rest_read=(--json state); rest_fields="state"; rest_filter="" ;;
       "X-Drive-Pr-Caller: snapshot")
-        rest_fields="state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid"
+        rest_fields="state,isDraft,headRefOid,mergeable,mergeStateStatus,baseRefName,headRefName,baseRefOid,createdAt"
         rest_read=(--json "$rest_fields"); rest_filter=""; rest_doc=1 ;;
       "X-Drive-Pr-Caller: still-on-head")
         rest_fields="state,headRefOid,baseRefOid,baseRefName"

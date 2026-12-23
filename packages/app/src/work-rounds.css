@@ -1,4 +1,6 @@
 .wr-section { margin-block-start: 14px; padding-block: 15px; border-block-start: 1px solid var(--line); font-size: 13px; }
+.wr-hold { visibility: hidden; }
+.detail-later:not(:empty) { margin-block-start: 14px; }
 .wr-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .wr-note { margin: 6px 0 0; font-size: 12px; }
 .wr-key { display: flex; flex-wrap: wrap; gap: 12px; margin-block: 12px 7px; font-size: 12px; color: var(--muted); }

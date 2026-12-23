@@ -88,6 +88,32 @@ test.each(["during the first listing", "between listing passes"])(
   60_000,
 );
 
+test("reports the requested team when the open-issue reply is incomplete", async () => {
+  await using env = await openLinearHub({
+    overrideLinear({ operation }) {
+      if (operation === "JigLinearOpenIssues")
+        return Response.json({
+          data: { organization: { id: WORKSPACE }, team: { id: TEAM } },
+        });
+      return undefined;
+    },
+  });
+  await using _running = env.intake.start();
+  await env.pass(() =>
+    env.linearServer.requests.some(
+      ({ operation }) => operation === "JigLinearOpenIssues",
+    ),
+  );
+  expect(env.defects).toEqual([
+    {
+      stage: "read",
+      partition: LINEAR_PARTITION,
+      target: { kind: "issues", namespace: TEAM },
+      cause: "incomplete-read",
+    },
+  ]);
+});
+
 test("polling-only background reads leave room for marked issues and changes", async () => {
   const callsPerHour = 30;
   await using env = await openLinearHub({

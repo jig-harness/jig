@@ -20,6 +20,21 @@ describe("planEpicSettings", () => {
     expect(DEFAULT_MAX_PLAN_AGE_DAYS).toBe(30);
   });
 
+  it("reads the size budget and ranges without a plan_epic section", () => {
+    const pull_requests = {
+      size_budget: 600,
+      size_ranges: [{ size: "l", min: 301, max: 700 }],
+    };
+    for (const values of [
+      { pull_requests },
+      { pull_requests, plan_epic: null },
+    ])
+      expect(planEpicSettings(values)).toMatchObject({
+        sizeBudget: 600,
+        sizeRanges: [{ size: "l", min: 301, max: 700 }],
+      });
+  });
+
   it("splits a command line into words without a shell", () => {
     expect(
       planEpicSettings({

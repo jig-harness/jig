@@ -432,6 +432,8 @@ export interface DriveState extends CircuitBreakerState {
   summaryAnswersLost?: boolean; // summaryAnswers evicted or cut: absence proves nothing
   resolvedParks?: import("./resolution-receipt.ts").ResolutionReceipt[];
   resolvedParksLost?: boolean; // receipts evicted or cut: absence proves nothing
+  /** Latest recurrence whose anchors were dropped to fit the ledger. */
+  cutEscalationRound?: number;
   churnEvidenceLost?: boolean; // unacknowledged roundPaths cut: brake fails closed
   [extra: string]: unknown;
 }

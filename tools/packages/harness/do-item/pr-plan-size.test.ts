@@ -130,6 +130,8 @@ describe("pr-plan.ts open: authored size", () => {
     const p = JSON.parse(plan("open", "--json").stdout);
     expect(p.size.changedLines).toBe(0);
     expect(p.size.over).toBe(false);
+    // An ordinary plan keeps the size shape earlier releases printed.
+    expect(p.size).not.toHaveProperty("acceptedClass");
   });
 
   it("refuses an oversize change unless the reason and a reason class are stated", () => {

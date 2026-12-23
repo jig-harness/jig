@@ -220,6 +220,7 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "X-Jig-Attempt-Decline": "1",
     "X-Jig-Merge-Wait-Reason": "1",
     "X-Jig-Shown-Occurrence": "1",
+    "X-Jig-Active-Work": "1",
     "X-Jig-Round-Reads": "1",
   });
   expect([page.status, await page.text()]).toEqual([200, "page"]);
@@ -246,6 +247,7 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "x-jig-attempt-decline": "1",
     "x-jig-merge-wait-reason": "1",
     "x-jig-shown-occurrence": "1",
+    "x-jig-active-work": "1",
     "x-jig-round-reads": "1",
     "x-jig-viewer": "alice@example.com",
   });

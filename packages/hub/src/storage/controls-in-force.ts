@@ -30,7 +30,7 @@ export function blockingControls(
 ): readonly ("hold" | "stop")[] {
   const behind = takeoverOfWork(tx, workId)?.issue ?? workId;
   const ref = sourceItemOf(behind);
-  const opens = opensPull(workId);
+  const opens = opensPull(tx, workId);
   // There are few active controls. Look up the effects of their targets by
   // work ID instead of finding every opening effect before filtering controls.
   return tx
