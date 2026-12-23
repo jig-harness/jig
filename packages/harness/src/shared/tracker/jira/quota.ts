@@ -78,7 +78,8 @@ function mergeLegacyQuota(
   now: number,
 ): BudgetRecord | null {
   const prior = current?.complexity ?? EMPTY_WINDOW;
-  const complexity = restrictiveWindow(prior, legacy.complexity, now);
+  const readAt = legacy.complexity.readAt ?? legacy.observedAt;
+  const complexity = restrictiveWindow(prior, legacy.complexity, readAt, now);
   if (current === null) return { ...legacy, complexity };
   const laterHold = (legacy.limitedUntil ?? 0) > (current.limitedUntil ?? 0);
   if (!laterHold && complexity === prior) return null;
@@ -90,29 +91,46 @@ function mergeLegacyQuota(
   };
 }
 
+/**
+ * The tighter of the identity's window and the legacy one read at `readAt`.
+ * The legacy balance does not hold the identity's reservations made after
+ * that reading, so they are taken from it; they stay pending here, where
+ * their answers settle or release them.
+ */
 function restrictiveWindow(
   current: BudgetWindow,
   legacy: BudgetWindow,
+  readAt: number,
   now: number,
 ): BudgetWindow {
   if (legacy.resetAt === null) return current;
-  if (legacy.remaining === null)
-    return current === EMPTY_WINDOW
-      ? { limit: legacy.limit, remaining: null, resetAt: legacy.resetAt }
-      : current;
   const active = activeWindow(current, now);
+  if (legacy.remaining === null) {
+    if (!active)
+      return { limit: legacy.limit, remaining: null, resetAt: legacy.resetAt };
+    return current.limit === null && legacy.limit !== null
+      ? { ...current, limit: legacy.limit }
+      : current;
+  }
+  const later =
+    (current.pending ?? []).filter((at) => at > readAt).length +
+    ((current.overflow?.at ?? 0) > readAt ? (current.overflow?.count ?? 0) : 0);
+  const legacyRemaining = Math.max(0, legacy.remaining - later);
   const remaining = active
-    ? Math.min(current.remaining ?? legacy.remaining, legacy.remaining)
-    : legacy.remaining;
+    ? Math.min(current.remaining ?? legacyRemaining, legacyRemaining)
+    : legacyRemaining;
   const resetAt = Math.max(legacy.resetAt, active ? (current.resetAt ?? 0) : 0);
   if (remaining === current.remaining && resetAt === current.resetAt)
     return current;
-  // Only reservations made against this identity can be settled or released here.
+  // The merged window takes its reset and balance from a reported reading,
+  // so a guessed reset no longer lets the next answer replace it unchecked.
+  const { estimated: _guessed, ...kept } = current;
   return {
-    ...current,
+    ...kept,
     limit: legacy.limit ?? current.limit,
     remaining,
     resetAt,
+    ...(legacy.estimated === true ? { estimated: true } : {}),
   };
 }
 
@@ -263,11 +281,7 @@ function admitJiraProbe(
   );
 }
 
-function checkHold(
-  governor: BudgetGovernor,
-  key: string,
-  fallback: string,
-): void {
+function checkSiteHold(governor: BudgetGovernor, key: string): void {
   if (governor.heldUntil === undefined) {
     governor.admit("jira", key, { windows: [], reserve: null });
     return;
@@ -277,7 +291,19 @@ function checkHold(
     throw new TrackerRateLimited(
       "jira",
       until,
-      budget.read(key)?.why ?? fallback,
+      budget.read(key)?.why ?? "Jira previously refused this site",
+    );
+}
+
+/** Refuse while the host-wide app pool is held, without admitting against it. */
+function checkLegacyHold(): void {
+  const legacy = budget.read(LEGACY_APP);
+  const until = legacy?.limitedUntil ?? null;
+  if (until !== null && until > currentMs())
+    throw new TrackerRateLimited(
+      "jira",
+      until,
+      legacy?.why ?? "Jira previously refused the legacy app pool",
     );
 }
 
@@ -287,16 +313,10 @@ export function admitJira(
   probe: boolean,
 ): JiraAdmission {
   const owner = jiraQuotaOwner(keys, governor);
+  // A tenant window owns its reservations but still honors a pre-upgrade app hold.
   if (governor !== undefined) {
-    if (owner !== keys.credential)
-      checkHold(governor, keys.credential, "Jira previously refused this site");
-    // A tenant window owns its reservations but still honors a pre-upgrade app hold.
-    else if (keys.app !== LEGACY_APP)
-      checkHold(
-        governor,
-        LEGACY_APP,
-        "Jira previously refused the legacy app pool",
-      );
+    if (owner === keys.credential) checkLegacyHold();
+    else checkSiteHold(governor, keys.credential);
   }
   let reserved: string | null = null;
   const sentAt = governor?.admit("jira", owner, {

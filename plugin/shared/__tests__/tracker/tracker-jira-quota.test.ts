@@ -301,6 +301,79 @@ describe("the Jira transport's budget record", () => {
     });
   });
 
+  it("enforces the legacy app hold for a tenant site whose credential names no identity", () => {
+    const result = runLegacyScenario(`
+      const anonymous = jiraBudgetKeys("https://example.atlassian.net", "Bearer token", null);
+      const until = now + 120000;
+      store.update(legacy, () => ({ ...record(), limitedUntil: until, why: "legacy hold" }));
+      store.update(anonymous.credential, () => record({ ...window(50, until), answeredAt: now }));
+      let refusedUntil = null;
+      try {
+        admitJira(governor, anonymous, false);
+      } catch (error) {
+        if (!(error instanceof TrackerRateLimited)) throw error;
+        refusedUntil = error.resetAt;
+      }
+      console.log(JSON.stringify({
+        sameKey: anonymous.app === legacy,
+        refused: refusedUntil === until,
+        tenantRemaining: store.read(anonymous.credential)?.complexity.remaining,
+      }));
+    `);
+    expect(result).toEqual({
+      sameKey: true,
+      refused: true,
+      tenantRemaining: 50,
+    });
+  });
+
+  it("takes identity reservations made after the legacy reading from its balance", () => {
+    const result = runLegacyScenario(`
+      const pending = [now - 3000, now - 1000, now - 500];
+      const overflow = { count: 1, at: now - 800 };
+      store.update(keys.app, () => record({
+        ...window(30, now + 60000), pending, overflow,
+      }));
+      store.update(legacy, () => record({
+        ...window(10, now + 120000), readAt: now - 2000,
+      }));
+      admitJira(undefined, keys, false);
+      const migrated = store.read(keys.app)?.complexity;
+      console.log(JSON.stringify({
+        remaining: migrated?.remaining,
+        pendingKept: JSON.stringify(migrated?.pending) === JSON.stringify(pending),
+      }));
+    `);
+    expect(result).toEqual({ remaining: 7, pendingKept: true });
+  });
+
+  it("drops a rolled-forward estimate when a legacy reading replaces it", () => {
+    const result = runLegacyScenario(`
+      store.update(keys.app, () => record({
+        ...window(99, now + 3600000), readAt: now - 5000, estimated: true, pending: [now - 5000],
+      }));
+      store.update(legacy, () => record({ ...window(10, now + 120000), readAt: now - 2000 }));
+      admitJira(undefined, keys, false);
+      const migrated = store.read(keys.app)?.complexity;
+      console.log(JSON.stringify({
+        remaining: migrated?.remaining,
+        estimated: migrated?.estimated ?? false,
+      }));
+    `);
+    expect(result).toEqual({ remaining: 10, estimated: false });
+  });
+
+  it("carries a legacy limit without a balance into a hold-only identity record", () => {
+    const result = runLegacyScenario(`
+      store.update(keys.app, () => ({ ...record(), limitedUntil: now + 1000, why: "identity hold" }));
+      store.update(legacy, () => record({ limit: 100, remaining: null, resetAt: now + 120000 }));
+      admitJira(undefined, keys, false);
+      const migrated = store.read(keys.app)?.complexity;
+      console.log(JSON.stringify({ limit: migrated?.limit, reset: migrated?.resetAt - now }));
+    `);
+    expect(result).toEqual({ limit: 100, reset: 120_000 });
+  });
+
   it("observes the hourly limit and holds a refused credential before its next search", async () => {
     const base = "https://example.atlassian.net";
     const token = "fixture-jira-hourly-key";
