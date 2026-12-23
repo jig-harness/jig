@@ -2525,6 +2525,8 @@ gc:
   inactive_worktree_roots: [../retired-worktrees]
   scratch_prefixes: [/tmp/example-test.]
   regenerable_paths: [.fallow, dist]
+  verified_files:                        # a covered file keeps its worktree
+    build/generated.bin: /opt/build-tools/verify-generated
 priorities:
   start_policy:
     unallocated: {types: [bug], priority: high}

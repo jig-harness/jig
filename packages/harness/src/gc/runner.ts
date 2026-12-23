@@ -89,20 +89,21 @@ function refuseReportOnly(line: ReceiptLine, proof: Proof): boolean {
   line.reason = proof.reportOnly;
   return true;
 }
+/** Collect a resource whose proof, rechecked under the kind's lock, still holds; the final proof when it no longer does and the resource stays. */
 async function collectResource(
   kind: CollectionKind,
   resource: Resource,
   line: ReceiptLine,
   receipt: Receipt,
   persist: () => void,
-): Promise<void> {
-  await kind.exclusive(async () => {
+): Promise<Proof | null> {
+  return kind.exclusive(async () => {
     const final = await prove(kind, resource, receipt);
     line.reason = final.reason;
     line.outcome = outcome(final);
     const details = mergedDetails(resource.details, final.details);
     if (details !== undefined) line.details = details;
-    if (final.state !== "dead" || refuseReportOnly(line, final)) return;
+    if (final.state !== "dead" || refuseReportOnly(line, final)) return final;
     line.proof = final.reason;
     line.outcome = "unverified";
     line.reason = "collection started; completion not yet recorded";
@@ -112,6 +113,7 @@ async function collectResource(
     Object.assign(line, collected);
     const merged = mergedDetails(before, collected.details);
     if (merged !== undefined) line.details = merged;
+    return null;
   });
 }
 async function evaluate(
@@ -136,15 +138,19 @@ async function evaluate(
   const reportOnly = refuseReportOnly(line, proof);
   if (!receipt.collect) return;
   if (reportOnly || proof.state !== "dead") {
-    await tidyResource(kind, resource, proof, line, receipt);
+    await tidyResource(kind, resource, proof, line, receipt, persist);
     return;
   }
+  let kept: Proof | null = null;
   try {
-    await collectResource(kind, resource, line, receipt, persist);
+    kept = await collectResource(kind, resource, line, receipt, persist);
   } catch (error) {
     line.outcome = "failed";
     line.reason = caught(error);
   }
+  // The proof under the lock kept the resource: it is maintained like any kept one.
+  if (kept !== null)
+    await tidyResource(kind, resource, kept, line, receipt, persist);
   if (line.outcome === "failed")
     failCollection(receipt, kind, "collection-failed", line.reason);
 }
@@ -155,17 +161,28 @@ async function tidyResource(
   proof: Proof,
   line: ReceiptLine,
   receipt: Receipt,
+  persist: () => void,
 ): Promise<void> {
   const tidy = kind.tidy?.bind(kind);
   if (tidy === undefined) return;
+  const before = line.details;
   try {
-    const tidied = await kind.exclusive(() => tidy(resource, proof));
+    const tidied = await kind.exclusive(async () => {
+      // Recorded before anything is touched, as a collection's intent is.
+      line.details = mergedDetails(before, {
+        tidy: "started; completion not yet recorded",
+      });
+      persist();
+      return tidy(resource, proof);
+    });
+    line.details = before;
     if (tidied === null) return;
-    const merged = mergedDetails(line.details, tidied.details);
+    const merged = mergedDetails(before, tidied.details);
     if (merged !== undefined) line.details = merged;
     if (tidied.failure !== undefined)
       failCollection(receipt, kind, "tidy-failed", tidied.failure);
   } catch (error) {
+    line.details = mergedDetails(before, { tidy: `failed: ${message(error)}` });
     failCollection(receipt, kind, "tidy-failed", caught(error));
   }
 }

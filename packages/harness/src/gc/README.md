@@ -165,8 +165,13 @@ report run names the paths a collecting run would prune under
 `details.prune.protected`; it deletes nothing. A collecting run checks again
 under the `worktrees` lock: the same commit and branch, still idle and
 unchanged, each path still listed as ignored and proved rebuildable by the
-same rule, and no process holding the tree. It then removes each path without
-following links, refusing a path below a link or outside the worktree. One
+same rule, and no process holding the tree. The receipt records that pruning started before anything is
+removed. Each path is then removed from inside its parent directory, which
+the collector enters one real directory at a time, checking each is the
+directory it inspected and lies inside the worktree. The path is renamed to a
+private name there and removed without following links, so replacing a
+directory above it with a link cannot redirect the removal; a path below a
+link or outside the worktree is skipped. One
 run spends at most 20 minutes checking kept worktrees for pruning; the rest
 wait for the next run, which finds nothing left to prune in the worktrees
 already pruned. The

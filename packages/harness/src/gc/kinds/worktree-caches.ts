@@ -14,11 +14,13 @@
  * tells the blocks several links share from the blocks that pruning would
  * free: those whose every link lies inside a path to prune.
  */
+import { randomUUID } from "node:crypto";
 import {
   type BigIntStats,
   lstatSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
 } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
@@ -137,7 +139,8 @@ export async function prunable(
   path: string,
   guardMs: number,
 ): Promise<Outcome<WorktreeIdentity, string>> {
-  if (!lstatSync(path).isDirectory())
+  // Gone since the proof, or replaced by a link or a file: nothing to prune.
+  if (lstatSync(path, { throwIfNoEntry: false })?.isDirectory() !== true)
     return failed("not-directory", "the worktree root is not a directory");
   const identity = await worktreeIdentity(path);
   if (!identity.ok)
@@ -183,28 +186,48 @@ function inside(root: string, path: string): boolean {
   );
 }
 /**
- * Whether a target can be removed without leaving the worktree: every
- * directory above it is a real directory, never a link, inside the
- * worktree's real path.
+ * Remove one target from inside its parent, pinned as this process's working
+ * directory: each directory above the target is entered only after `lstat`
+ * shows a real directory, and the directory entered must be that same
+ * inode, inside the worktree's real path. The target is then renamed to a
+ * private name within the pinned parent and removed from there, so swapping
+ * a directory above it for a link, during the removal, cannot redirect it.
+ * Synchronous throughout, so no other work of this process runs while the
+ * working directory is moved.
  */
-function confined(root: string, realRoot: string, target: string): boolean {
+export function removePinned(
+  root: string,
+  realRoot: string,
+  target: string,
+): { removed: true } | { skipped: string } {
   const parts = target.split("/");
-  let current = root;
-  for (const [index, part] of parts.entries()) {
-    current = join(current, part);
-    const stat = lstatSync(current);
-    if (
-      index < parts.length - 1 &&
-      (!stat.isDirectory() || stat.isSymbolicLink())
-    )
-      return false;
+  const name = parts.pop() as string;
+  const home = process.cwd();
+  try {
+    process.chdir(root);
+    if (realpathSync.native(".") !== realRoot)
+      return { skipped: "the worktree moved" };
+    for (const part of parts) {
+      const before = lstatSync(part);
+      if (!before.isDirectory())
+        return { skipped: "a link or a file stands above it" };
+      process.chdir(part);
+      const entered = lstatSync(".");
+      if (entered.dev !== before.dev || entered.ino !== before.ino)
+        return { skipped: "a directory above it changed during removal" };
+    }
+    const parent = realpathSync.native(".");
+    if (parent !== realRoot && !inside(realRoot, parent))
+      return { skipped: "its parent is outside the worktree" };
+    if (lstatSync(name, { throwIfNoEntry: false }) === undefined)
+      return { skipped: "gone before removal" };
+    const quarantine = `.jig-gc-prune-${randomUUID()}`;
+    renameSync(name, quarantine);
+    rmSync(quarantine, { recursive: true });
+    return { removed: true };
+  } finally {
+    process.chdir(home);
   }
-  const parent = parts.length === 1 ? root : join(root, ...parts.slice(0, -1));
-  const realParent = realpathSync.native(parent);
-  return (
-    (realParent === realRoot || inside(realRoot, realParent)) &&
-    inside(realRoot, join(realParent, parts.at(-1) as string))
-  );
 }
 export interface PruneOutcome {
   outcome: "pruned" | "kept" | "failed";
@@ -263,28 +286,13 @@ export async function pruneRetained(
   const realRoot = realpathSync.native(path);
   const removed: PruneTarget[] = [];
   for (const target of targets) {
-    let safe: boolean;
+    let done: ReturnType<typeof removePinned>;
     try {
-      safe = confined(path, realRoot, target.path);
+      done = removePinned(path, realRoot, target.path);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (typeof code !== "string") throw error;
-      skipped.push({ path: target.path, reason: `unreadable: ${code}` });
-      continue;
-    }
-    if (!safe) {
-      skipped.push({
-        path: target.path,
-        reason: "a link or a path outside the worktree",
-      });
-      continue;
-    }
-    try {
-      rmSync(join(path, ...target.path.split("/")), { recursive: true });
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT") {
-        skipped.push({ path: target.path, reason: "gone before removal" });
+      if (code === "ENOENT" || code === "ENOTDIR" || code === "EACCES") {
+        skipped.push({ path: target.path, reason: `not removed: ${code}` });
         continue;
       }
       return {
@@ -293,6 +301,10 @@ export async function pruneRetained(
         removed,
         skipped,
       };
+    }
+    if ("skipped" in done) {
+      skipped.push({ path: target.path, reason: done.skipped });
+      continue;
     }
     removed.push(target);
   }
@@ -377,7 +389,9 @@ export class SpaceLedger {
       let stat: BigIntStats;
       try {
         stat = lstatSync(path, { bigint: true });
-      } catch {
+      } catch (error) {
+        // Gone since its directory was read; anything else leaves a gap.
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") partial = true;
         continue;
       }
       const key = `${stat.dev}:${stat.ino}`;
@@ -396,7 +410,8 @@ export class SpaceLedger {
       let names: string[];
       try {
         names = readdirSync(path);
-      } catch {
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") partial = true;
         continue;
       }
       for (const name of names) {
