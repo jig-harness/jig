@@ -17,6 +17,7 @@ import {
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import { keepOwnerLeases } from "../../packages/dispatcher/src/host/owner-chores.ts";
+import { cloneGit } from "../../packages/dispatcher/src/host/workspace.ts";
 import { EnrollmentFailure } from "../../packages/protocol/src/enrollment-failure.ts";
 import { git } from "../plugin/artifact.ts";
 import {
@@ -893,3 +894,41 @@ test("a repository whose default branch cannot be read stops the enable", async 
     ownerEligible: false,
   });
 });
+
+test("an origin that does not answer the opt-in fetch keeps no other git command of the clone waiting", async () => {
+  using scratch = enrollmentScratch();
+  const clone = writeClone(scratch.directory, LABELS);
+  const connections: unknown[] = [];
+  // Takes the connection and never answers, like a stalled forge.
+  const silent = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: { open: (socket) => void connections.push(socket), data() {} },
+  });
+  git(clone, [
+    "remote",
+    "set-url",
+    "origin",
+    `http://127.0.0.1:${silent.port}/w.git`,
+  ]);
+  const refused = () => Promise.reject(new Error("no lease is asked for"));
+  const stop = new AbortController();
+  const keeping = keepOwnerLeases(
+    { repositories: { [REPO]: clone }, git: "git" },
+    { acquireOwnerLease: refused, renewOwnerLease: refused },
+    scratch.clock,
+    () => undefined,
+    stop.signal,
+  );
+  try {
+    await eventually("the opt-in fetch", () => connections.length > 0);
+    const read = cloneGit("git", clone, live(), 10_000);
+    expect((await read(["rev-parse", "--abbrev-ref", "HEAD"])).trim()).toBe(
+      "stale",
+    );
+  } finally {
+    stop.abort();
+    await keeping;
+    silent.stop(true);
+  }
+}, 8_000);

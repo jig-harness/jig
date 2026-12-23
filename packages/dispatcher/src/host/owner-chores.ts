@@ -16,7 +16,7 @@ import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import type { HostConfig } from "./config.ts";
 import { type HostHub, isDisowned, type OwnerLeaseGrant } from "./hub.ts";
 import { pause } from "./lease.ts";
-import { cloneGit } from "./workspace.ts";
+import { cloneGit, cloneGitBeside } from "./workspace.ts";
 
 const CONFIG = ".config/jig.yaml";
 /** Where a clone keeps the default branch as last fetched for this file. It is
@@ -44,15 +44,18 @@ export type CloneGit = (args: readonly string[]) => Promise<string> | string;
 
 /** What the default branch of the clone's origin opts into, as fetched now.
  * Only a branch without the file opts into nothing: whatever else keeps it from
- * being read is an error. */
+ * being read is an error. `fetch` runs the fetch, which touches only its own
+ * ref and starts no maintenance. */
 export async function readOwnerChores(
   repo: string,
   git: CloneGit,
+  fetch: CloneGit = git,
 ): Promise<OwnerChoreRepository | undefined> {
-  await git([
+  await fetch([
     "fetch",
     "--no-tags",
     "--no-write-fetch-head",
+    "--no-auto-maintenance",
     "origin",
     `+HEAD:${DEFAULT_BRANCH}`,
   ]);
@@ -104,6 +107,8 @@ export async function keepOwnerLeases(
       keepOwnerLease(
         repo,
         cloneGit(config.git, clone, signal, GIT_MS),
+        // A slow origin must not hold up the attempts' commands in the clone.
+        cloneGitBeside(config.git, clone, signal, GIT_MS),
         { hub, clock, log, wait },
         signal,
       ),
@@ -147,13 +152,14 @@ function acquisitions(repo: string, { hub, log }: Keeping) {
 async function keepOwnerLease(
   repo: string,
   git: CloneGit,
+  fetch: CloneGit,
   on: Keeping,
   signal: AbortSignal,
 ) {
   const requests = acquisitions(repo, on);
   while (!signal.aborted)
     try {
-      const opted = await readOwnerChores(repo, git);
+      const opted = await readOwnerChores(repo, git, fetch);
       if (opted) await holdOwnerLease(opted, requests, on, signal);
       else await on.wait(LOOK_AGAIN_MS, signal);
     } catch (error) {

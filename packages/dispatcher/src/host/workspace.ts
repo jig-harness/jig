@@ -104,6 +104,17 @@ export const cloneGit =
   (args: readonly string[]) =>
     cloneAccess(git, clone, timeoutMs).inClone(args, signal);
 
+/** Git in one clone beside its other commands, not in turn with them: only for
+ * a fetch into a ref nothing else uses, so that an origin that is slow to answer
+ * keeps no attempt waiting. */
+export const cloneGitBeside =
+  (git: string, clone: string, signal: AbortSignal, timeoutMs: number) =>
+  (args: readonly string[]) =>
+    runTool(git, ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args], {
+      signal,
+      timeoutMs,
+    });
+
 /** Hold labels configured by `.config/jig.yaml` at `base` in `clone`. */
 export async function readBaseHoldLabels(
   git: string,
