@@ -239,11 +239,7 @@ test("a GitHub issue that gets the pickup label is read after the repository's s
     env.pass(() => false, ms).catch(() => undefined);
 
   await using _running = intake.start();
-  // The listings already take most of the repository's share. The source
-  // scheduler drains a delivery's work in the pass that reads it, so four
-  // commits leave the first reads inside the share; a larger batch lets the
-  // listings spend the rest while the pass drains it.
-  for (let index = 1; index <= 4; index += 1)
+  for (let index = 1; index <= 20; index += 1)
     await deliver({
       action: "completed",
       check_run: {

@@ -175,11 +175,12 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   }
 
   async function refreshOnce(partition: string): Promise<void> {
-    await notifyWork(options, partition, signal);
-    const pass = await refresher.refreshPending(partition, {
-      limit: PASS_READS,
-      signal,
-    });
+    // Carrying obligations over takes no read, so a long backlog must not hold
+    // up the reads a delivery named.
+    const [, pass] = await Promise.all([
+      notifyWork(options, partition, signal),
+      refresher.refreshPending(partition, { limit: PASS_READS, signal }),
+    ]);
     for (const { result } of pass)
       if (result.kind === "refused")
         onDefect({ stage: "refresh", partition, cause: result.code });

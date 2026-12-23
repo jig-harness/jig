@@ -563,11 +563,20 @@ describe("a crash between the source and the work partition", () => {
     hub.storage[Symbol.dispose]();
     expect(written(hub.db).obligations).toMatchObject([{ applied: 0 }]);
 
-    using storage = hub.reopen();
+    using reopened = hub.reopen();
+    // The pass carries the obligation over beside its reads: wait for that.
+    const resumed = Promise.withResolvers<void>();
+    const storage: typeof reopened = {
+      ...reopened,
+      confirmSourceInvalidation(position, atMs) {
+        const decision = reopened.confirmSourceInvalidation(position, atMs);
+        resumed.resolve();
+        return decision;
+      },
+    };
     const clock = createSystemClock();
     const options = { storage, nowMs: () => CLOCK_MS };
     const refresher = createSourceRefresher({ ...options, readers: [] });
-    const refreshed = Promise.withResolvers<void>();
     await using _schedule = startSourceSchedule({
       ...options,
       clock,
@@ -575,10 +584,7 @@ describe("a crash between the source and the work partition", () => {
       scope: hub.scope,
       refresher: {
         ...refresher,
-        async refreshPending(partition) {
-          if (partition === REPO_PARTITION) refreshed.resolve();
-          return [];
-        },
+        refreshPending: async () => [],
       },
       scanner: {
         scan: async () => ({
@@ -591,11 +597,11 @@ describe("a crash between the source and the work partition", () => {
         confirmMissing: () => Promise.resolve(),
       },
       onDefect: (defect) => {
-        refreshed.reject(new HubFixtureError(defect.cause));
+        resumed.reject(new HubFixtureError(defect.cause));
       },
       recover: () => Promise.resolve(),
     });
-    await refreshed.promise;
+    await resumed.promise;
     expect(written(hub.db).obligations).toMatchObject([
       { watermark: 1, applied: 1 },
     ]);
