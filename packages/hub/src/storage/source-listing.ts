@@ -1,6 +1,7 @@
 // Scope: which issues of one repository need a read after its source listed the
 // open ones: those the Hub never read, those that changed since it did, and
 // those it still holds as open although the source no longer lists them.
+import type { IssueDependencyRef } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import {
   first,
@@ -12,9 +13,10 @@ import {
   storedIdentifier,
   storedInteger,
 } from "./connection.ts";
+import { canonicalJson, trackerPartition } from "./records.ts";
 import { issueItem } from "./source-facts.ts";
 import { sourceItemOperations } from "./source-items.ts";
-import type { CapturedTarget } from "./source-model.ts";
+import type { CapturedTarget, SourceItemView } from "./source-model.ts";
 import { latestGap, latestWatermark } from "./source-reads.ts";
 import { checkSourcePartition } from "./source.ts";
 
@@ -26,6 +28,10 @@ export interface ListedIssue {
   readonly labels: readonly string[] | null;
   readonly priority?: number | null;
   readonly state?: string;
+  readonly parentIssueId?: string | null;
+  readonly parentIssueRef?: IssueDependencyRef;
+  /** Null when the listing could not show the whole blocker set. */
+  readonly blockedBy?: readonly IssueDependencyRef[] | null;
   /** A closed issue discovered by the change poll only matters if we knew it. */
   readonly closed?: boolean;
 }
@@ -57,6 +63,66 @@ function confirmedUpdate(db: Queries, p: string, target: string) {
   return row?.at == null
     ? undefined
     : storedInteger(row.at, "source update time");
+}
+
+function labelsChanged(
+  item: SourceItemView,
+  labels: ListedIssue["labels"],
+): boolean {
+  const { issueLabels } = item.families;
+  return (
+    !!issueLabels &&
+    issueLabels.coverage !== "unknown" &&
+    (labels === null ||
+      new Set(labels).symmetricDifference(new Set(item.labels)).size > 0)
+  );
+}
+
+function parentChanged(
+  item: SourceItemView,
+  { parentIssueId, parentIssueRef }: ListedIssue,
+): boolean {
+  if (parentIssueRef === undefined)
+    return (
+      parentIssueId !== undefined &&
+      (item.presence.parentIssueId === "absent" ||
+        item.parentIssueRef !== undefined ||
+        item.parentId !== parentIssueId)
+    );
+  const stored = item.parentIssueRef;
+  return (
+    stored?.trackerInstanceId !== parentIssueRef.trackerInstanceId ||
+    stored.namespace !== parentIssueRef.namespace ||
+    stored.issueId !== parentIssueRef.issueId
+  );
+}
+
+function blockersChanged(
+  db: Queries,
+  item: SourceItemView,
+  { blockedBy }: ListedIssue,
+): boolean {
+  if (blockedBy === undefined) return false;
+  if (blockedBy === null || item.presence.blockedBy === "absent") return true;
+  const expected = new Set(
+    blockedBy.map(({ trackerInstanceId, namespace, issueId }) =>
+      canonicalJson([
+        trackerPartition(trackerInstanceId),
+        issueItem(namespace, issueId),
+      ]),
+    ),
+  );
+  const source = canonicalJson(["observation", item.partition, "blockedBy"]);
+  const stored = db.all<{ peer_p: string; peer: string }>(
+    sql`SELECT peer_p,peer FROM item_edge WHERE p=${item.partition}
+      AND item=${item.item} AND relation='blocked-by' AND assertion_source=${source}`,
+  );
+  return (
+    stored.length !== expected.size ||
+    stored.some(
+      ({ peer_p, peer }) => !expected.has(canonicalJson([peer_p, peer])),
+    )
+  );
 }
 
 export function sourceListingOperations(db: Queries) {
@@ -101,11 +167,9 @@ export function sourceListingOperations(db: Queries) {
         }),
       );
       const since = safeInteger(listing.since, "listing start");
-      /** State and labels can change within the same source timestamp. */
-      const changedFacts = (
-        target: string,
-        { labels, priority, state, closed }: ListedIssue,
-      ): boolean => {
+      /** Listed facts can change within the same source timestamp. */
+      const changedFacts = (target: string, issue: ListedIssue): boolean => {
+        const { labels, priority, state, closed } = issue;
         const item = items.sourceItem(p, target);
         if (!item || item.evidenceRevision > since) return false;
         if (state !== undefined && state !== item.state) return true;
@@ -124,12 +188,10 @@ export function sourceListingOperations(db: Queries) {
         )
           return true;
         if (priority !== undefined && priority !== item.priority) return true;
-        const { issueLabels } = item.families;
         return (
-          !!issueLabels &&
-          issueLabels.coverage !== "unknown" &&
-          (labels === null ||
-            new Set(labels).symmetricDifference(new Set(item.labels)).size > 0)
+          labelsChanged(item, labels) ||
+          parentChanged(item, issue) ||
+          blockersChanged(db, item, issue)
         );
       };
       const held = (target: string) => {
