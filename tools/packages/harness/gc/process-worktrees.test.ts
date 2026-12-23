@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { requireUnshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -109,7 +110,6 @@ test.skipIf(
     const reattached = await prove("unverified");
     if (!reattached.reason.includes("is not recorded yet")) throw Error("a fresh owner with dead identities was not kept: " + JSON.stringify(reattached));
     const gitShim = join(f.bin, "git");
-    process.env.JIG_TEST_REAL_GIT = Bun.which("git");
     writeFileSync(gitShim, [
       "#!/bin/sh",
       'case " $* " in',
@@ -164,6 +164,7 @@ test.skipIf(
           USERPROFILE: join(root, "home"),
           JIG_HOME: join(root, "home/.jig"),
           JIG_USER_LAYER: "off",
+          JIG_TEST_REAL_GIT: requireUnshimmedGit(),
           JIG_OVERLAY: undefined,
           RESOURCE_LOCK_BYPASS: "1",
           PATH: `${join(root, "bin")}${delimiter}${process.env.PATH ?? ""}`,
