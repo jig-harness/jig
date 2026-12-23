@@ -114,3 +114,36 @@ test("a read cancelled while a scope answer is applied reports cancelled, not th
   });
   expect(checks).toBe(2);
 });
+
+test("a cancelled read whose scope check honours the signal reports cancelled, not an unverified scope", async () => {
+  const harness = createHarness();
+  let checks = 0;
+  const started = Promise.withResolvers<void>();
+  const source = sourceOf(
+    {
+      check(_subject, _priority, signal) {
+        checks += 1;
+        if (checks === 1) return Promise.resolve(served);
+        started.resolve();
+        // As the registry scope does: a stopped check answers unavailable.
+        return new Promise<ScopeAnswer>((resolve) => {
+          signal?.addEventListener(
+            "abort",
+            () => resolve({ kind: "unavailable", cause: "stopped" }),
+            { once: true },
+          );
+        });
+      },
+    },
+    harness,
+  );
+  const stop = new AbortController();
+  const reader = startRead(source, SUBJECT, stop.signal);
+  const reading = reader.page({ operation: "Read", query: "", variables: {} });
+  await started.promise;
+  stop.abort();
+  expect(await reading).toMatchObject({
+    ok: false,
+    failure: { code: "cancelled" },
+  });
+});
