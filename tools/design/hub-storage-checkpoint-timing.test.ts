@@ -102,6 +102,12 @@ test("a recovery append attributes synchronous work and leaves asynchronous wait
     time += 5_000;
     release.resolve();
     expect(await pending).toEqual({ ok: true, changed: true });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(_stalls.worst()).toMatchObject({
+      name: "storage.recovery-append",
+      milliseconds: 400,
+      rows: 5,
+    });
   }
   expect(appends).toBe(1);
   expect(samples).toEqual([
