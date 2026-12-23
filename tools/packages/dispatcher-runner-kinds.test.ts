@@ -60,6 +60,114 @@ describe("dispatcher runner kinds", () => {
   afterAll(() => suite?.stop());
 
   test(
+    "a tool that cannot start leaves the pickup try for another runner",
+    async () => {
+      await using world = await openExecutionHost(suite, "tool-unavailable");
+      const wrapper = installStandIn(world, {
+        refusals: {
+          "gpt-5.3-codex": {
+            code: "dependency-unavailable",
+            reason: "Codex could not be started",
+            toolUnavailable: true,
+          },
+        },
+      });
+      world.configure(
+        { program: wrapper },
+        {
+          runners: [
+            {
+              name: "primary",
+              kind: "codex",
+              model: "gpt-5.3-codex",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+            },
+            {
+              name: "backup",
+              kind: "codex",
+              model: "gpt-5.4",
+              procedure: "do-item",
+              minutes: 15,
+              slots: 1,
+            },
+          ],
+        },
+      );
+      const loop = world.start();
+      await loop.event("following");
+      await world.offer({ item: 26, offerId: hex("1"), remaining: 1 });
+      expect(await loop.event("released")).toMatchObject({
+        workId: workIdOf(26),
+        reason: "runner-tool-unavailable",
+      });
+      expect(await loop.event("runner-skipped")).toMatchObject({
+        runner: "primary",
+        why: "tool",
+        reason: "Codex could not be started",
+      });
+      using db = new Database(world.hub.config.databasePath, {
+        readonly: true,
+      });
+      const pickup = db
+        .query<{ remaining: number; evaluation: number }, [string]>(
+          "SELECT remaining,evaluation FROM work_order WHERE p='work' AND work_id=?",
+        )
+        .get(workIdOf(26));
+      assert(pickup);
+      expect(pickup.remaining).toBe(1);
+      await world.offer({
+        item: 26,
+        offerId: hex("2"),
+        evaluation: pickup.evaluation + 1,
+      });
+      await eventually("the backup takes the same issue", () =>
+        readHarnessCalls(world).find(
+          ({ call, model }) => call === "order" && model === "gpt-5.4",
+        ),
+      );
+      expect(
+        readHarnessCalls(world)
+          .filter(({ call }) => call === "order")
+          .map(({ model }) => model),
+      ).toEqual(["gpt-5.3-codex", "gpt-5.4"]);
+      await eventually("the backup finishes the pickup", () =>
+        world.calls().find(({ call }) => call === "finish"),
+      );
+      writeFileSync(
+        world.path("runner-kind-plan.json"),
+        JSON.stringify({
+          refusals: {
+            "gpt-5.4": {
+              code: "dependency-unavailable",
+              reason: "The agent exited with code 1",
+            },
+          },
+        }),
+      );
+      await world.offer({ item: 27, offerId: hex("3"), remaining: 1 });
+      await eventually(
+        "a failure after launch still consumes the try",
+        () =>
+          db
+            .query<{ terminal: string }, [string]>(
+              "SELECT terminal FROM attempt WHERE p='work' AND work_id=?",
+            )
+            .get(workIdOf(27))?.terminal === "released:completed",
+      );
+      expect(
+        db
+          .query<{ remaining: number }, [string]>(
+            "SELECT remaining FROM work_order WHERE p='work' AND work_id=?",
+          )
+          .get(workIdOf(27))?.remaining,
+      ).toBe(0);
+    },
+    SLOW,
+  );
+
+  test(
     "restart gives back a launched pickup without a saved refusal as host-shutdown",
     async () => {
       await using world = await openExecutionHost(suite, "no-refusal");

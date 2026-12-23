@@ -659,6 +659,7 @@ export const workerPart1 = {
           resetsAtMs: Type.Optional(
             Type.Ref("common.schema.json#/$defs/epochMs"),
           ),
+          toolUnavailable: Type.Optional(Type.Literal(true)),
         },
         { additionalProperties: false },
       ),

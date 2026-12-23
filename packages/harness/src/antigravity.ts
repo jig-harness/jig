@@ -27,6 +27,7 @@ import {
   type Outcome,
   type Refusal,
   refuse,
+  unavailableTool,
 } from "./refusal.ts";
 import { type Fields, fields, type Parsed, parseJson, whole } from "./shape.ts";
 import { type Checkpoint, now } from "./time.ts";
@@ -510,38 +511,42 @@ function probeDetail(run: ProbeOutcome): string {
   return parts.join("; ") || "unknown failure";
 }
 
-function classifyVersionProbe(run: ProbeOutcome): Refusal | Ending | undefined {
+function probeStartProblem(
+  run: ProbeOutcome,
+  command: "--version" | "login --status",
+): Refusal | Ending | undefined {
   if (run.ending !== undefined) return run.ending;
   if (run.timedOut)
     return refuse(
       "deadline-passed",
-      `antigravity --version probe timed out (${probeDetail(run)})`,
+      `antigravity ${command} probe timed out (${probeDetail(run)})`,
     );
   if (run.error !== undefined || run.signal !== null)
-    return refuse(
-      "dependency-unavailable",
-      `antigravity version probe failed to run (${probeDetail(run)})`,
+    return unavailableTool(
+      refuse(
+        "dependency-unavailable",
+        `antigravity ${command} probe failed to run (${probeDetail(run)})`,
+      ),
     );
+  return undefined;
+}
+
+function classifyVersionProbe(run: ProbeOutcome): Refusal | Ending | undefined {
+  const start = probeStartProblem(run, "--version");
+  if (start !== undefined) return start;
   if (run.status !== 0)
-    return incompatible(
-      `antigravity version probe failed (${probeDetail(run)})`,
+    return unavailableTool(
+      incompatible(`antigravity version probe failed (${probeDetail(run)})`),
     );
   const verProblem = antigravityVersionProblem(run.stdout);
-  return verProblem === undefined ? undefined : incompatible(verProblem);
+  return verProblem === undefined
+    ? undefined
+    : unavailableTool(incompatible(verProblem));
 }
 
 function classifyLoginProbe(run: ProbeOutcome): Refusal | Ending | undefined {
-  if (run.ending !== undefined) return run.ending;
-  if (run.timedOut)
-    return refuse(
-      "deadline-passed",
-      `antigravity login --status probe timed out (${probeDetail(run)})`,
-    );
-  if (run.error !== undefined || run.signal !== null)
-    return refuse(
-      "dependency-unavailable",
-      `antigravity login probe failed to run (${probeDetail(run)})`,
-    );
+  const start = probeStartProblem(run, "login --status");
+  if (start !== undefined) return start;
   if (run.status !== 0)
     return refuse(
       "credential-revoked",

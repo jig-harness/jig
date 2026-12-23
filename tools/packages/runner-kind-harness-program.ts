@@ -174,6 +174,7 @@ async function handleOrder(
       code: String(refusal.code ?? "dependency-unavailable"),
       reason: String(refusal.reason ?? "Stand-in refused"),
       resetsAtMs: refusal.resetsAtMs,
+      toolUnavailable: refusal.toolUnavailable,
     },
   });
 }

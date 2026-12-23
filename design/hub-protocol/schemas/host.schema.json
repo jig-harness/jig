@@ -2156,6 +2156,24 @@
               },
               "maxItems": 32
             },
+            "runnerToolHolds": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["runner", "retryAtMs"],
+                "properties": {
+                  "runner": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
+                  },
+                  "retryAtMs": {
+                    "$ref": "common.schema.json#/$defs/epochMs"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "maxItems": 32
+            },
             "runnerProviderRoutes": {
               "$ref": "#/$defs/runnerProviderRoutes"
             },
@@ -2956,7 +2974,8 @@
                     "refused-before-launch",
                     "tracker-rate-limited",
                     "source-ineligible",
-                    "runner-budget-exhausted"
+                    "runner-budget-exhausted",
+                    "runner-tool-unavailable"
                   ],
                   "type": "string"
                 }

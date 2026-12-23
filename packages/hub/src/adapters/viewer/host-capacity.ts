@@ -95,6 +95,14 @@ function capacityReason(
   return limitedBy === undefined ? {} : { limitedBy };
 }
 
+function runnerToolHolds(report: Sample["report"] | undefined) {
+  return (report?.runnerToolHolds ?? []).map(({ runner, retryAtMs }) => ({
+    dependency: `runner-tool:${runner}`,
+    state: "open" as const,
+    opensUntilAtMs: retryAtMs,
+  }));
+}
+
 /** How long a host's last day is kept. It moves slowly and takes a read of every
  * attempt in it, while a health summary is built for each page of a snapshot. */
 const METRICS_MS = 60_000;
@@ -195,6 +203,7 @@ export function createHostCapacity({
       );
       // The slots in use tell of all the host's work, also what is hidden here.
       const metrics24h = all ? metricsOf(access, hostId) : null;
+      const fleetReport = all && sample?.boot === boot ? report : undefined;
       const common = {
         hostId,
         displayName: displayName(hostId, label ?? host.label),
@@ -211,9 +220,8 @@ export function createHostCapacity({
         packageSetStatus: "compatible" as const,
         ...capacityReason(boot, sample),
         ...(metrics24h ? { metrics24h } : {}),
-        accountWalls:
-          all && sample?.boot === boot ? (report?.accountWalls ?? []) : [],
-        circuitBreakerStates: [],
+        accountWalls: fleetReport?.accountWalls ?? [],
+        circuitBreakerStates: runnerToolHolds(fleetReport),
         activeAttemptCount,
         unresolvedEffectCount: Math.min(
           1000,

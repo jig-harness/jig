@@ -922,6 +922,18 @@ export const hostPart1 = {
           accountWalls: Type.Optional(
             Type.Array(Type.Ref("#/$defs/accountWallSample"), { maxItems: 32 }),
           ),
+          runnerToolHolds: Type.Optional(
+            Type.Array(
+              Type.Object(
+                {
+                  runner: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+                  retryAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+                },
+                { additionalProperties: false },
+              ),
+              { maxItems: 32 },
+            ),
+          ),
           runnerProviderRoutes: Type.Optional(
             Type.Ref("#/$defs/runnerProviderRoutes"),
           ),

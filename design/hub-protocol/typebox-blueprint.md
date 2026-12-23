@@ -2956,6 +2956,18 @@ export const HostStatusRequest = RequestEnvelope(
       activeAttempts: Type.Integer({ minimum: 0, maximum: 200 }),
       degraded: Type.Boolean(),
       accountWalls: Type.Optional(Type.Array(AccountWallSample, { maxItems: 32 })),
+      runnerToolHolds: Type.Optional(
+        Type.Array(
+          Type.Object(
+            {
+              runner: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+              retryAtMs: EpochMs,
+            },
+            { additionalProperties: false },
+          ),
+          { maxItems: 32 },
+        ),
+      ),
       unplacedWork: Type.Optional(Type.Array(UnplacedWorkSample, { maxItems: 32 })),
       appliedConfigRevision: Type.Optional(NonNegSeq),
       rejectedConfigRevision: Type.Optional(PosSeq),
@@ -3232,6 +3244,7 @@ export const LeaseReleaseRequest = RequestEnvelope(
           Type.Literal("host-shutdown"),
           Type.Literal("refused-before-launch"),
           Type.Literal("runner-budget-exhausted"),
+          Type.Literal("runner-tool-unavailable"),
         ]),
       },
       { additionalProperties: false },
@@ -4003,6 +4016,7 @@ export const WorkerRefusedReply = ReplyEnvelope(
       code: ErrorCode,
       reason: Type.String({ minLength: 1, maxLength: 512 }),
       resetsAtMs: Type.Optional(EpochMs),
+      toolUnavailable: Type.Optional(Type.Literal(true)),
     },
     { additionalProperties: false },
   ),

@@ -80,6 +80,7 @@ const limitReasons = new Map([
   ["paused", "Paused"],
   ["draining", "Draining"],
   ["accounts", "Accounts"],
+  ["runner-tool", "Coding tools"],
   ["load", "Load"],
 ]);
 
@@ -150,6 +151,13 @@ function accountWalls(host: HostCapacityEntry, now: number): HTMLElement {
     : h("p", "muted", "Account limits not reported");
 }
 
+function holdDependency(dependency: string): string {
+  const prefix = "runner-tool:";
+  return dependency.startsWith(prefix)
+    ? `${dependency.slice(prefix.length)} coding tool unavailable`
+    : dependency;
+}
+
 function hostHolds(host: HostCapacityEntry, now: number): HTMLElement {
   const list = h("ul", "health-list");
   for (const breaker of host.circuitBreakerStates) {
@@ -163,7 +171,8 @@ function hostHolds(host: HostCapacityEntry, now: number): HTMLElement {
           : opens > now
             ? `Held. Next check in ${wait(opens, now)}`
             : "Held. Check was due";
-    list.append(h("li", "checking-text", `${breaker.dependency}: ${timing}`));
+    const dependency = holdDependency(breaker.dependency);
+    list.append(h("li", "checking-text", `${dependency}: ${timing}`));
   }
   if (list.childElementCount) return list;
   return h(

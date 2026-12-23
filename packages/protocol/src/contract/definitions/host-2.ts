@@ -358,6 +358,7 @@ export const hostPart2 = {
                 "tracker-rate-limited",
                 "source-ineligible",
                 "runner-budget-exhausted",
+                "runner-tool-unavailable",
               ],
               { type: "string" },
             ),

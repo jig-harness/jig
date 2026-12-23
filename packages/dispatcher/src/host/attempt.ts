@@ -622,7 +622,7 @@ export function hostAttempts(
     let session: HarnessSession | undefined;
     let order: Order | undefined;
     let frozen = given;
-    let mismatch: string | undefined;
+    let mismatch: Awaited<ReturnType<HarnessSession["handshake"]>>;
     const verifyRunner = () => {
       if (!runners.canLaunch(seat.runner())) throw new RunnerLimited();
     };
@@ -871,9 +871,10 @@ export function hostAttempts(
       );
     const refresh = async () => (await read(REFRESH_MS, true)).delivery;
     const answer: Answer =
-      mismatch || signal.aborted
+      signal.aborted || (mismatch && !mismatch.toolUnavailable)
         ? { kind: "ended" }
-        : await answerOrHalt(session, order, refresh, halt, clock.now);
+        : (mismatch ??
+          (await answerOrHalt(session, order, refresh, halt, clock.now)));
     const exitCode = await end(claimed, session, answer, assignment.claim);
     const elapsedMs = clock.now() - beganAtMs;
     seat.agentEnded();
@@ -886,7 +887,8 @@ export function hostAttempts(
       zeroLiveProcesses: true,
       exitedAtMs: clock.now(),
     });
-    if (mismatch) throw new ProgramFailed(mismatch);
+    if (mismatch && !mismatch.toolUnavailable)
+      throw new ProgramFailed(mismatch.reason);
     return finishExecution(
       ports,
       {

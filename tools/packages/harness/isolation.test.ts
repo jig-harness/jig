@@ -898,6 +898,29 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     },
   );
 
+  test("the isolated launcher distinguishes a failed exec from an agent exit", async () => {
+    const { linked } = repository("exec-failure");
+    const { isolation, env } = await built(linked);
+    try {
+      const missing = await run(isolation.enter("/bin/no-jig-agent", []), env);
+      expectSpawnExit(missing, 12, "an agent whose executable is missing");
+      expect(missing.stderr).toContain(
+        "the agent could not be started (ENOENT)",
+      );
+      const exited = await run(
+        isolation.enter("/bin/sh", ["-c", "exit 12"]),
+        env,
+      );
+      expectSpawnExit(
+        exited,
+        11,
+        "an agent that returned the launcher's reserved exit code",
+      );
+    } finally {
+      isolation.end();
+    }
+  });
+
   test("starts the merge that a conflict order asks for, in its own copy only", async () => {
     const { main, linked } = repository("merge");
     writeFileSync(join(main, "a.txt"), "theirs\n");

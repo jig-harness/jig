@@ -1,5 +1,5 @@
-// Scope: whether a runner can work now. One whose account has reached its limit
-// or whose sign-in failed is passed over until it may work again, so that no
+// Scope: whether a runner can work now. A runner whose tool could not start,
+// whose account reached its limit, or whose sign-in failed is passed over, so that no
 // attempt is spent on it. The reason goes to the log and to the Hub.
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -40,6 +40,8 @@ const SHORTEST_MS = 60_000;
 /** And the longest, whatever time was named. */
 const LONGEST_MS = 31 * 86_400_000;
 const LOOK_MS = 20_000;
+/** A host tool failure is given time to recover before another launch tries it. */
+const TOOL_RETRY_MS = 5 * 60_000;
 /** The name of Claude Code's sign-in in a file of environment variables. */
 export const CLAUDE_SIGN_IN = "CLAUDE_CODE_OAUTH_TOKEN";
 /** And the directories of Codex's and Antigravity's. */
@@ -256,6 +258,9 @@ export function openRunners(options: RunnersOptions) {
     log,
   });
   const skips = new Map<string, Skip & { readonly stamp?: string }>();
+  const toolHolds = new Map<string, number>();
+  const toolHeld = ({ name }: Runner) =>
+    (toolHolds.get(name) ?? 0) > clock.now();
   // An old offer can still reach its reserve after a reload. Holds are keyed
   // by reserve value so reloading away and back keeps an unexpired hold.
   const reserveSkips = new Map<string, Map<string, Skip>>();
@@ -400,7 +405,7 @@ export function openRunners(options: RunnersOptions) {
   }
 
   const isUsable = (runner: Runner) =>
-    isLocallyUsable(runner) && !accountSkip(runner);
+    isLocallyUsable(runner) && !toolHeld(runner) && !accountSkip(runner);
 
   /** Whether the runner's account has a wait learned after its launch was
    * admitted. An admitted launch clears the wait it was admitted with. */
@@ -712,8 +717,16 @@ export function openRunners(options: RunnersOptions) {
   const savedRefusal =
     (runner: Runner) =>
     (said: Extract<Answer, { kind: "refused" }>): Refused => {
-      const { code, reason, retryAtMs } = said;
+      const { code, reason, retryAtMs, toolUnavailable } = said;
       const at = clock.now();
+      if (toolUnavailable)
+        return {
+          code,
+          reason,
+          toolUnavailable,
+          runner: runner.name,
+          retryAtMs: at + TOOL_RETRY_MS,
+        };
       if (WHY[code] === "limit") {
         const windows = refusedWindows(
           runner,
@@ -756,6 +769,20 @@ export function openRunners(options: RunnersOptions) {
       saved.retryAtMs <= clock.now()
     )
       return;
+    if (saved.toolUnavailable) {
+      if (toolHeld(runner)) return;
+      toolHolds.set(runner.name, saved.retryAtMs);
+      log("runner-skipped", {
+        runner: runner.name,
+        why: "tool",
+        reason: saved.reason,
+        until: Temporal.Instant.fromEpochMilliseconds(
+          saved.retryAtMs,
+        ).toString(),
+      });
+      tell();
+      return;
+    }
     if (
       saved.stamp === undefined ||
       saved.stamp !== stampOf(runner, unitSignIn)
@@ -778,7 +805,8 @@ export function openRunners(options: RunnersOptions) {
   function learn(runner: Runner, answer: Answer, saved?: Refused) {
     if (answer.kind !== "refused") return;
     const why = WHY[answer.code];
-    if (why === "limit") learnSaved(saved ?? savedRefusal(runner)(answer));
+    if (answer.toolUnavailable || why === "limit")
+      learnSaved(saved ?? savedRefusal(runner)(answer));
     else if (why === "sign-in")
       skip(runner, why, answer.reason, answer.retryAtMs);
   }
@@ -813,17 +841,36 @@ export function openRunners(options: RunnersOptions) {
     },
     isUsable,
     isUnread,
+    toolHeld,
+    toolHolds: () =>
+      config.runners.flatMap((runner) => {
+        const retryAtMs = toolHolds.get(runner.name);
+        return runner.weight !== 0 &&
+          retryAtMs !== undefined &&
+          retryAtMs > clock.now()
+          ? [{ runner: runner.name, retryAtMs }]
+          : [];
+      }),
     canLaunch,
     accountWaiting,
     skippedRunners,
     needsSkipCheck: () =>
       reported.size > 0 ||
       skips.size > 0 ||
+      toolHolds.size > 0 ||
       config.runners.some((runner) => reserveSkipFor(runner) !== undefined),
 
     /** Say of each runner whose time has come that it is back. The Hub offers
      * nothing to a host without one, so no offer would make it look. */
     lookAgain() {
+      let toolRetry = false;
+      for (const [runner, untilMs] of toolHolds) {
+        if (clock.now() < untilMs) continue;
+        toolHolds.delete(runner);
+        log("runner-tool-recheck", { runner });
+        toolRetry = true;
+      }
+      if (toolRetry) tell();
       for (const runner of config.runners) canLaunch(runner);
     },
 
@@ -890,6 +937,7 @@ export type Runners = ReturnType<typeof openRunners>;
 export type AttemptRunners = Pick<
   Runners,
   | "isUsable"
+  | "toolHeld"
   | "canLaunch"
   | "accountWaiting"
   | "capacityUntil"

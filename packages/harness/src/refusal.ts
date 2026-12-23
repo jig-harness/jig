@@ -27,6 +27,8 @@ export interface Refusal {
   readonly ok: false;
   readonly code: RefusalCode;
   readonly reason: string;
+  /** The installed tool was unavailable and no agent ran for this order. */
+  readonly toolUnavailable?: true;
   readonly malformedHandIn?: true;
   /** True when the refusal was specifically a patch that did not apply to the starting commit. */
   readonly patchInvalid?: true;
@@ -51,6 +53,11 @@ export const refuse = (code: RefusalCode, reason: string): Refusal => ({
   ok: false,
   code,
   reason: reason.slice(0, REASON_LENGTH),
+});
+
+export const unavailableTool = (refusal: Refusal): Refusal => ({
+  ...refusal,
+  toolUnavailable: true,
 });
 
 /** Marks an invalid hand-in that can be sent back for one format correction. */

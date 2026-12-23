@@ -137,9 +137,11 @@ export function offerRefusals(
     const reason =
       candidates.length === 0
         ? "policy-refused"
-        : candidates.every((runner) => !runners.isUsable(runner))
-          ? "account-wall"
-          : "no-capacity";
+        : candidates.some(runners.isUsable)
+          ? "no-capacity"
+          : candidates.some(runners.toolHeld)
+            ? "tool-mismatch"
+            : "account-wall";
     const accounts =
       reason === "account-wall"
         ? candidates.map(({ name }) => name)

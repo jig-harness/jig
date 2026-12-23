@@ -1506,6 +1506,9 @@
             },
             "resetsAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "toolUnavailable": {
+              "const": true
             }
           },
           "additionalProperties": false

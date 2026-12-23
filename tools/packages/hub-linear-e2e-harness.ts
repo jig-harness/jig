@@ -105,6 +105,7 @@ for await (const line of rl) {
 export function stubRunners(): AttemptRunners {
   return {
     isUsable: () => true,
+    toolHeld: () => false,
     canLaunch: () => true,
     accountWaiting: () => false,
     capacityUntil: () => undefined,

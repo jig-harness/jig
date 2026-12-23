@@ -247,6 +247,24 @@ describe.skipIf(
       }
     });
 
+    test("a missing installed tool is reported before an order can run", async () => {
+      const home = await spare("missing-program");
+      editRecord(home, (record) => ({
+        ...record,
+        tools: record.tools.map((tool) => ({
+          ...tool,
+          program: join(home.home, "missing-program"),
+        })),
+      }));
+      const session = new Dispatcher(suite, home, suite.checkout);
+      await session.send(handshake(home, true));
+      expect((await session.next())?.payload).toMatchObject({
+        code: "version-incompatible",
+        details: { toolUnavailable: true },
+      });
+      expectRefused(await session.ended(), 4, "is missing");
+    });
+
     test.each([
       ["expectedManifestDigest", "another release manifest"],
       ["expectedPackageDigest", "another harness build"],
