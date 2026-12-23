@@ -1081,6 +1081,25 @@ Before rolling back, remove `cpuCores` from `agentLimits` and remove the entire
 `agentLimits` object if it becomes empty. Older dispatchers reject the new field.
 Then restart with the older dispatcher.
 
+### Reload runner settings
+
+On a running dispatcher, save the changes to the host configuration file that
+the unit starts with. The dispatcher can reload `stages`, `tiers`,
+`stageCaps`, `reserve` and `weight`. Keep the runners in their existing
+order and leave the other settings as they are for a reload.
+
+```sh
+systemctl --user kill --kill-whom=main --signal=HUP jig-dispatcher.service
+journalctl --user -u jig-dispatcher
+```
+
+The dispatcher finishes checking any offer it is already taking, then uses the
+new settings for the next offer. Work it has already claimed continues with
+its original runner settings. The dispatcher reports the new slots and
+provider routes to the Hub. The journal records `runner-settings-reloaded`
+on success or `runner-settings-refused` with the reason. A refused reload
+keeps the previous settings in force.
+
 ### The workspace of an attempt
 
 Each attempt works in a new worktree, and its agent has no network. So the
