@@ -197,6 +197,51 @@ describe("only a closing link moves an item the merge names", () => {
     },
   );
 
+  const leftForPerson: Array<[string, string, string, string | null]> = [
+    ["archived as well as completed at the merge", MERGED_AT, AFTER, AFTER],
+    ["merged at a time that does not read", "not-a-date", AFTER, null],
+    ["completed at a time that does not read", MERGED_AT, "soon", null],
+  ];
+  test.each(leftForPerson)(
+    "a branch-named contribution %s is left for a person",
+    async (_name, mergedAt, completedAt, archivedAt) => {
+      const merged = {
+        ...mergeFacts(facts.itemOf(linear(), "", BRANCH)),
+        mergedAt,
+      };
+      const read = await itemStatus.archivedReferences(merged, async () => ({
+        archivedAt,
+        completedAt,
+      }));
+      expect(read.closedAtMerge).toEqual(["ABC-123"]);
+      expect(read.archived).toEqual([]);
+      const [referenced] = itemStatus.referencedItems(
+        merged,
+        read.archived,
+        read.failures,
+        read.closedAtMerge,
+      );
+      expect(referenced?.kind).toBe("ambiguous");
+      expect(referenced?.comment).toBeNull();
+    },
+  );
+
+  test("an archived item completed before the merge stays archived", async () => {
+    const merged = {
+      ...mergeFacts(facts.itemOf(linear(), "", BRANCH)),
+      mergedAt: MERGED_AT,
+    };
+    const read = await itemStatus.archivedReferences(merged, async () => ({
+      archivedAt: AFTER,
+      completedAt: "2026-12-08T10:00:00Z",
+    }));
+    expect(read).toEqual({
+      archived: ["ABC-123"],
+      closedAtMerge: [],
+      failures: [],
+    });
+  });
+
   test("an item only the description names is not the branch's to close", async () => {
     const merged = {
       ...mergeFacts(facts.itemOf(linear(), "References ABC-5", "topic")),

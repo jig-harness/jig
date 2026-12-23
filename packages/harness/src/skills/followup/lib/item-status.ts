@@ -503,7 +503,8 @@ function referenceComment(
 /**
  * Whether the tracker's integration may have closed `link`'s item by the
  * branch name: the branch carries its key and it was completed no earlier
- * than the merge. An unknown merge time cannot rule that out.
+ * than the merge. A merge or completion time that is missing or does not
+ * read as a timestamp cannot rule that out.
  */
 function mayBeClosedByBranch(
   facts: Facts,
@@ -511,7 +512,10 @@ function mayBeClosedByBranch(
   completedAt: string | null | undefined,
 ): boolean {
   if (!completedAt || !link.namedBy.includes("branch")) return false;
-  return !facts.mergedAt || parseMs(completedAt) >= parseMs(facts.mergedAt);
+  const completed = parseMs(completedAt);
+  const merged = facts.mergedAt ? parseMs(facts.mergedAt) : Number.NaN;
+  if (!Number.isFinite(completed) || !Number.isFinite(merged)) return true;
+  return completed >= merged;
 }
 
 /** Check only Linear items that would receive a reference comment. */
@@ -535,10 +539,11 @@ export async function archivedReferences(
         firstFailure ??= issue;
         continue;
       }
+      // A possible close by the branch is a person's to decide, archived or not.
       const { archivedAt, completedAt } = issue.issue;
-      if (archivedAt) archived.push(link.key);
-      else if (mayBeClosedByBranch(facts, link, completedAt))
+      if (mayBeClosedByBranch(facts, link, completedAt))
         closedAtMerge.push(link.key);
+      else if (archivedAt) archived.push(link.key);
     }
   }
   if (firstFailure !== null)
