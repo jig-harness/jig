@@ -240,6 +240,38 @@ async function storedVersion(
   return version;
 }
 
+/** Every whole number must be one that the Hub's integers can hold. */
+async function requireSafeIntegers(tx: TransactionSQL): Promise<void> {
+  const columns: { name: string; column: string }[] = await tx.unsafe(`
+    SELECT c.relname AS name, a.attname AS column FROM pg_class c
+    JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+    WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' AND a.atttypid='int8'::regtype
+    ORDER BY c.relname,a.attnum`);
+  const checks = Map.groupBy(columns, ({ name }) => name);
+  for (const [name, own] of checks) {
+    const outside = own.map(
+      ({ column }) =>
+        `"${column}" NOT BETWEEN -9007199254740991 AND 9007199254740991`,
+    );
+    const [found] = await tx.unsafe(
+      `SELECT 1 FROM "${name}" WHERE ${outside.join(" OR ")} LIMIT 1`,
+    );
+    if (found) refuse(`invalid Hub integer: ${name}`);
+  }
+}
+
+/** Refuse any database but a complete one of this version, and change nothing. */
+export async function requirePostgresHub(sql: SQL): Promise<void> {
+  await sql.begin("isolation level repeatable read", async (tx) => {
+    await requireByteOrder(tx);
+    await requireOwnDatabase(tx);
+    const version = await storedVersion(tx, postgresSteps());
+    if (version !== HUB_SCHEMA_VERSION)
+      refuse(`unsupported Hub version ${version}`);
+    await requireSafeIntegers(tx);
+  });
+}
+
 export interface PostgresMigration {
   /** Runs in the same transaction as the steps, as its last part. */
   readonly beforeCommit?: (tx: TransactionSQL) => Promise<void>;

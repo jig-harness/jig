@@ -59,6 +59,25 @@ document holds a digest of it, `hub_json_key`, because PostgreSQL limits the
 size of an index entry and can't decode every document that SQLite takes. Look
 such a text up with `hub_text_key`.
 
+### Waiting for PostgreSQL
+
+The [PostgreSQL store](../../packages/hub/src/storage/postgres/connection.ts)
+runs the same decisions as SQLite's through the same writer. Its connection
+lives in a worker thread, and the Hub waits for each answer under a deadline
+([ADR-0016](../../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md)).
+When an answer is missing:
+
+1. A second session ends the lost one and sees that the server is rid of it.
+   Until then it could hold its locks, or a `COMMIT` on its way could land.
+2. If `COMMIT` was sent, the store asks the server what became of that
+   transaction. A committed one is a decision that was made. Any other is gone.
+3. If either can't be found out, the store pauses: it refuses every decision
+   and read until the Hub starts again.
+
+The [store tests](../../tools/packages/hub-postgres-store.test.ts) run one set
+of contract cases on both engines, and break the connection in four ways at
+every statement of a decision. This writer has no recovery log yet.
+
 The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
 version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),
 inject an exception before commit and reopen a serialized image. They also
