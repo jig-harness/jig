@@ -514,13 +514,18 @@ function probeDetail(run: ProbeOutcome): string {
 function probeStartProblem(
   run: ProbeOutcome,
   command: "--version" | "login --status",
+  deadlineAtMs: number,
 ): Refusal | Ending | undefined {
   if (run.ending !== undefined) return run.ending;
-  if (run.timedOut)
-    return refuse(
+  if (run.timedOut) {
+    const refusal = refuse(
       "deadline-passed",
       `antigravity ${command} probe timed out (${probeDetail(run)})`,
     );
+    return command === "--version" && now() < deadlineAtMs
+      ? unavailableTool(refusal)
+      : refusal;
+  }
   if (run.error !== undefined || run.signal !== null)
     return unavailableTool(
       refuse(
@@ -531,8 +536,11 @@ function probeStartProblem(
   return undefined;
 }
 
-function classifyVersionProbe(run: ProbeOutcome): Refusal | Ending | undefined {
-  const start = probeStartProblem(run, "--version");
+function classifyVersionProbe(
+  run: ProbeOutcome,
+  deadlineAtMs: number,
+): Refusal | Ending | undefined {
+  const start = probeStartProblem(run, "--version", deadlineAtMs);
   if (start !== undefined) return start;
   if (run.status !== 0)
     return unavailableTool(
@@ -544,8 +552,11 @@ function classifyVersionProbe(run: ProbeOutcome): Refusal | Ending | undefined {
     : unavailableTool(incompatible(verProblem));
 }
 
-function classifyLoginProbe(run: ProbeOutcome): Refusal | Ending | undefined {
-  const start = probeStartProblem(run, "login --status");
+function classifyLoginProbe(
+  run: ProbeOutcome,
+  deadlineAtMs: number,
+): Refusal | Ending | undefined {
+  const start = probeStartProblem(run, "login --status", deadlineAtMs);
   if (start !== undefined) return start;
   if (run.status !== 0)
     return refuse(
@@ -571,7 +582,7 @@ export async function probeAntigravityCli(args: {
     args.checkpoint,
     args.inbox,
   );
-  const verFailure = classifyVersionProbe(versionRun);
+  const verFailure = classifyVersionProbe(versionRun, args.deadlineAtMs);
   if (verFailure !== undefined) return verFailure;
   const loginRun = await runProbeAsync(
     args.program,
@@ -581,7 +592,7 @@ export async function probeAntigravityCli(args: {
     args.checkpoint,
     args.inbox,
   );
-  return classifyLoginProbe(loginRun);
+  return classifyLoginProbe(loginRun, args.deadlineAtMs);
 }
 
 /**
