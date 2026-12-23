@@ -117,67 +117,61 @@ test("publisher mode requires the exact GitHub CLEAN comparison and requester wr
 });
 
 test("the publisher follows checks and review threads beyond the first page", async () => {
-  const first = {
-    ...fixturePull(),
-    headRef: {
-      target: {
-        oid: target.headSha,
-        statusCheckRollup: {
-          contexts: {
-            nodes: [],
-            pageInfo: { hasNextPage: true, endCursor: "checks-next" },
+  const headPage = (nodes: readonly object[], next?: string) => ({
+    target: {
+      oid: target.headSha,
+      statusCheckRollup: {
+        contexts: {
+          nodes,
+          pageInfo: {
+            hasNextPage: next !== undefined,
+            endCursor: next ?? null,
           },
         },
       },
     },
+  });
+  const first = {
+    ...fixturePull(),
+    headRef: headPage([], "checks-next"),
     reviewThreads: {
       nodes: [],
       totalCount: 1,
       pageInfo: { hasNextPage: true, endCursor: "threads-next" },
     },
   };
+  const thread = {
+    id: "thread-1",
+    isResolved: false,
+    comments: { totalCount: 0, nodes: [] },
+  };
+  const check = {
+    __typename: "CheckRun",
+    databaseId: 1,
+    name: "gates",
+    status: "COMPLETED",
+    conclusion: "SUCCESS",
+    isRequired: true,
+    checkSuite: { app: { slug: "github-actions" } },
+  };
   const second = {
     ...fixturePull(),
-    headRef: {
-      target: {
-        oid: target.headSha,
-        statusCheckRollup: {
-          contexts: {
-            nodes: [
-              {
-                __typename: "CheckRun",
-                databaseId: 1,
-                name: "gates",
-                status: "COMPLETED",
-                conclusion: "SUCCESS",
-                isRequired: true,
-                checkSuite: { app: { slug: "github-actions" } },
-              },
-            ],
-            pageInfo: { hasNextPage: false, endCursor: null },
-          },
-        },
-      },
-    },
+    headRef: headPage([check]),
     reviewThreads: {
-      nodes: [
-        {
-          id: "thread-1",
-          isResolved: false,
-          comments: { totalCount: 0, nodes: [] },
-        },
-      ],
+      nodes: [thread],
       totalCount: 1,
       pageInfo: { hasNextPage: false, endCursor: null },
     },
   };
   const variables: Record<string, unknown>[] = [];
   let nextHead = second.headRef;
+  let replayFirst = first.headRef;
   const request = async (url: string, init?: RequestInit) => {
     if (url.endsWith("/permission"))
       return Response.json({ permission: "write" });
     if (url.includes("/rules/branches/")) return Response.json([]);
     const body = JSON.parse(String(init?.body)) as {
+      query: string;
       variables: Record<string, unknown>;
     };
     variables.push(body.variables);
@@ -188,9 +182,10 @@ test("the publisher follows checks and review threads beyond the first page", as
           nameWithOwner: "Sample/Widgets",
           mergeCommitAllowed: true,
           squashMergeAllowed: true,
-          pullRequest:
-            body.variables.checks !== undefined ||
-            body.variables.threads !== undefined
+          pullRequest: body.query.includes("query JigPullCheckReplay")
+            ? { ...first, checkPage0: replayFirst, checkPage1: nextHead }
+            : body.variables.checks !== undefined ||
+                body.variables.threads !== undefined
               ? { ...second, headRef: nextHead }
               : first,
         },
@@ -207,11 +202,28 @@ test("the publisher follows checks and review threads beyond the first page", as
     kind: "waiting",
     code: "threads-open",
   });
-  expect(variables).toHaveLength(2);
+  expect(variables).toHaveLength(3);
   expect(variables[1]).toMatchObject({
     checks: "checks-next",
     threads: "threads-next",
   });
+  expect(variables[2]).toMatchObject({ check0: null, check1: "checks-next" });
+
+  replayFirst = headPage([], "changed-cursor");
+  expect(await forge.inspect(target)).toEqual({
+    kind: "waiting",
+    code: "github-unread",
+  });
+
+  replayFirst = first.headRef;
+  thread.isResolved = true;
+  const before = await forge.inspect(target);
+  expect(before.kind).toBe("ready");
+  nextHead = headPage([{ ...check, conclusion: "FAILURE" }]);
+  const after = await forge.inspect(target);
+  expect(after.kind).toBe("ready");
+  expect(after).not.toEqual(before);
+
   nextHead = { target: { ...second.headRef.target, oid: appCommit } };
   expect(await forge.inspect(target)).toEqual({
     kind: "waiting",

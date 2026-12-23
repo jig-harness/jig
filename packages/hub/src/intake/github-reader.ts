@@ -1,6 +1,11 @@
 // Scope: the trusted GitHub reader (OP-SRC-03): pull requests, issues and the
 // checks of a commit, each bound to the repository's stable ID.
 import {
+  MAX_PULL_READ_REQUESTS,
+  PULL_CHECK_REPLAY_OPERATION,
+  pullCheckReplay,
+} from "@jig/protocol/merge-readiness";
+import {
   type ChangedFiles,
   changedFiles,
   COMPARE_OPERATION,
@@ -123,9 +128,6 @@ export type {
   ListedIssues,
   ManagedBase,
 } from "./github-reader-types.ts";
-
-/** The most pages one item may take before its read counts as incomplete. */
-const MAX_PAGES = 20;
 
 type Found = {
   readonly kind: "item";
@@ -423,9 +425,10 @@ async function gatherPullContinuations(
   read: PullRead<Found>,
   seekPage: (cursors: PageCursors) => Promise<ReadOutcome<Located>>,
   managed: boolean,
-): Promise<ReadOutcome<void>> {
+): Promise<ReadOutcome<number>> {
   let next = read.nextRequest();
-  for (let page = 1; page < MAX_PAGES && next; page += 1) {
+  let requests = 1;
+  for (; requests < MAX_PULL_READ_REQUESTS && next; requests += 1) {
     const located = await seekPage(next);
     if (!located.ok) return located;
     // A pull that disappears between two pages settles nothing.
@@ -435,7 +438,38 @@ async function gatherPullContinuations(
     if (broken) return pullReadFailure(broken, managed);
     next = read.nextRequest();
   }
-  return next ? unread("incomplete-read") : ok(undefined);
+  return next ? unread("incomplete-read") : ok(requests);
+}
+
+async function verifyPullChecks(
+  session: Session,
+  number: number,
+  found: Found,
+  read: PullRead<Found>,
+  requests: number,
+): Promise<ReadOutcome<void>> {
+  const pages = read.checkPages();
+  if (!pages.length) return ok(undefined);
+  if (requests >= MAX_PULL_READ_REQUESTS) return unread("incomplete-read");
+  const replay = pullCheckReplay(found.item, pages);
+  const answer = await session.pages.page({
+    operation: PULL_CHECK_REPLAY_OPERATION,
+    query: replay.query,
+    variables: { ...address(session.repository), number, ...replay.variables },
+  });
+  if (!answer.ok) return answer;
+  const queryFailure = pullQueryFailure(answer.value, "pullRequest");
+  if (queryFailure) return queryFailure;
+  const repository = visibleRepository(answer.value, session.repository);
+  if (answerErrors(answer.value).length > 0) return unread("incomplete-read");
+  switch (replay.compare(repository?.pullRequest)) {
+    case "same":
+      return ok(undefined);
+    case "changed":
+      return pullReadFailure("source-moved", true);
+    case "incomplete":
+      return unread("incomplete-read");
+  }
 }
 
 async function gatherPull(
@@ -464,9 +498,17 @@ async function gatherPull(
   const complete = await gatherPullContinuations(read, seekPage, managed);
   if (!complete.ok) return complete;
   const found = read.first;
-  return found
+  if (!found) return unread("incomplete-read");
+  const verified = await verifyPullChecks(
+    session,
+    number,
+    found,
+    read,
+    complete.value,
+  );
+  return verified.ok
     ? await finishPull(session, number, found, read)
-    : unread("incomplete-read");
+    : verified;
 }
 
 async function readPull(

@@ -3128,10 +3128,12 @@ error and the leading codes of a refusal.
   Linear team with more, an older issue stays unknown until it changes, and one
   that was closed without a delivery stays open in the Hub.
 - Managed pull readiness reads checks and review threads past their first 100
-  within a 20-page budget. If a required page cannot be read, readiness stays
-  unknown. Standalone commit reads still take the first 100 checks. If there
-  are more, or a check has an unknown state, the Hub leaves the commit's CI
-  state unknown and reads it again every hour.
+  within a 20-request budget. That budget includes a single recheck of the
+  gathered check pages when checks span multiple pages. If the recheck
+  disagrees or a required page cannot be read, readiness stays unknown.
+  Standalone commit reads still take the first 100 checks. If there are more,
+  or a check has an unknown state, the Hub leaves the commit's CI state
+  unknown and reads it again every hour.
 - An issue that moves to another visible team leaves a `stale-unverified` row
   in the old team. The Hub reads it again every hour, and only a scan that finds
   the issue in no visible team removes it.

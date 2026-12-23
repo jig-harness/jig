@@ -260,6 +260,8 @@ async function setup(compareFiles = false) {
       }
       const { variables, query } = JSON.parse(String(init.body));
       if (query.includes("query JigPullComparison")) return comparison();
+      requests += 1;
+      if (query.includes("query JigPullCheckReplay")) return reply(variables);
       expect(query).toContain("query JigPullReadiness");
       for (const required of [
         "statusCheckRollup",
@@ -271,7 +273,6 @@ async function setup(compareFiles = false) {
         'file(path: ".config/jig.yaml")',
       ])
         expect(query).toContain(required);
-      requests += 1;
       return reply(variables);
     },
   });
@@ -596,20 +597,18 @@ test.skipIf(!postgresAddress)(
   "a late failed check beyond the first page blocks readiness",
   async () => {
     await using run = await setup();
-    run.setReply(({ checks }) =>
+    const headPage = (contexts: ReturnType<typeof list>) => ({
+      target: { oid: HEAD, statusCheckRollup: { contexts } },
+    });
+    const first = headPage(list([check()], "checks-next"));
+    const last = headPage(list([check("FAILURE", 13)]));
+    run.setReply(({ checks, check0 }) =>
       answer(
-        pull({
-          headRef: {
-            target: {
-              oid: HEAD,
-              statusCheckRollup: {
-                contexts: checks
-                  ? list([check("FAILURE", 13)])
-                  : list([check()], "checks-next"),
-              },
-            },
-          },
-        }),
+        pull(
+          check0 === null
+            ? { checkPage0: first, checkPage1: last }
+            : { headRef: checks ? last : first },
+        ),
       ),
     );
     await run.read();

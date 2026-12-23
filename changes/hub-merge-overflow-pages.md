@@ -1,3 +1,3 @@
 ### Fixed
 
-- Merge readiness and the merge publisher read every page of a pull request's checks and review threads within the read's request budget. A late failed check or unresolved thread blocks the merge, and a page that cannot be read leaves the merge state unknown instead of ready.
+- Merge readiness and the merge publisher read checks and review threads beyond the first page within the request budget. A late failed check or unresolved thread blocks the merge. If a repeat read of checks disagrees or a required page cannot be read, the merge state stays unknown.

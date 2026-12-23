@@ -56,6 +56,25 @@ export const pullQuery = (
   }
 }`;
 
+/** The same check fields are used when gathering and rechecking a page. */
+export function checkRollup(after: string, ref: "headRef" | "baseRef") {
+  const head = ref === "headRef";
+  const required = head ? "isRequired(pullRequestNumber: $number)" : "";
+  return `statusCheckRollup {
+    contexts(first: 100, after: ${after}) {
+      nodes {
+        __typename
+        ... on CheckRun {
+          ${head ? "databaseId name title" : "name"} status conclusion startedAt completedAt
+          ${required} checkSuite { app { slug } }
+        }
+        ... on StatusContext { context state createdAt ${required} }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }`;
+}
+
 export const pullReadinessQuery = (
   extraThreadComment = "",
   extraPull = "",
@@ -74,21 +93,7 @@ export const pullReadinessQuery = (
     } } }
     headTreeRef: headRef { target { oid ... on Commit { tree { oid } } } }
     headRef { target { oid ... on Commit {
-      statusCheckRollup {
-        contexts(first: 100, after: $checks) {
-          nodes {
-            __typename
-            ... on CheckRun {
-              databaseId name title status conclusion startedAt completedAt
-              isRequired(pullRequestNumber: $number) checkSuite { app { slug } }
-            }
-            ... on StatusContext {
-              context state createdAt isRequired(pullRequestNumber: $number)
-            }
-          }
-          pageInfo { hasNextPage endCursor }
-        }
-      }
+      ${checkRollup("$checks", "headRef")}
     } } }`,
     extraThreadComment,
     extraVariables,
@@ -126,6 +131,102 @@ function object(value: unknown): Readonly<Record<string, unknown>> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Readonly<Record<string, unknown>>)
     : undefined;
+}
+
+/** The request budget for one pull's pages, including any check recheck. */
+export const MAX_PULL_READ_REQUESTS = 20;
+export const PULL_CHECK_REPLAY_OPERATION = "JigPullCheckReplay";
+
+export interface PullCheckPage {
+  readonly ref: "headRef" | "baseRef";
+  readonly cursor: string | null;
+  readonly contexts: unknown;
+}
+
+/** Compare check data and the next-page boundary. GitHub's terminal cursor
+ * has no bearing on whether the check list is whole. */
+export function checkPageEvidence(value: unknown): string | undefined {
+  const contexts = object(value);
+  const page = object(contexts?.pageInfo);
+  if (!Array.isArray(contexts?.nodes)) return undefined;
+  if (page?.hasNextPage === false)
+    return JSON.stringify([contexts.nodes, null]);
+  if (
+    page?.hasNextPage === true &&
+    typeof page.endCursor === "string" &&
+    page.endCursor !== ""
+  )
+    return JSON.stringify([contexts.nodes, page.endCursor]);
+  return undefined;
+}
+
+const targetOf = (ref: unknown) => object(object(ref)?.target);
+
+const REPLAY_FIELDS = [
+  "number",
+  "state",
+  "isDraft",
+  "updatedAt",
+  "headRefOid",
+  "baseRefName",
+] as const;
+
+/** Re-read both check connections together. Each gathering request contributes
+ * at most two aliases with 100 check nodes each. Reserving one request for
+ * this query bounds it at 3,800 check nodes, plus their suites and apps. */
+export function pullCheckReplay(
+  pull: Readonly<Record<string, unknown>>,
+  pages: readonly PullCheckPage[],
+) {
+  const fields = pages.map(
+    (
+      { ref },
+      index,
+    ) => `checkPage${index}: ${ref} { target { oid ... on Commit {
+      ${checkRollup(`$check${index}`, ref)}
+    } } }`,
+  );
+  const declarations = pages.map((_, index) => `$check${index}: String`);
+  const query = `query ${PULL_CHECK_REPLAY_OPERATION}(
+    $owner: String!, $name: String!, $number: Int!, ${declarations.join(", ")}
+  ) {
+    repository(owner: $owner, name: $name) {
+      databaseId nameWithOwner
+      owner { ... on User { databaseId } ... on Organization { databaseId } }
+      pullRequest(number: $number) {
+        ${REPLAY_FIELDS.join(" ")}
+        baseRef { target { oid } }
+        ${fields.join("\n")}
+      }
+    }
+  }`;
+  const base = targetOf(pull.baseRef)?.oid;
+  return {
+    query,
+    variables: Object.fromEntries(
+      pages.map(({ cursor }, index) => [`check${index}`, cursor]),
+    ),
+    compare(value: unknown): "same" | "changed" | "incomplete" {
+      const current = object(value);
+      if (!current) return "incomplete";
+      if (
+        REPLAY_FIELDS.some((field) => current[field] !== pull[field]) ||
+        targetOf(current.baseRef)?.oid !== base
+      )
+        return "changed";
+      for (const [index, { ref, contexts }] of pages.entries()) {
+        const target = targetOf(current[`checkPage${index}`]);
+        const evidence = checkPageEvidence(
+          object(target?.statusCheckRollup)?.contexts,
+        );
+        if (evidence === undefined) return "incomplete";
+        const commit = ref === "headRef" ? pull.headRefOid : base;
+        if (target?.oid !== commit || evidence !== checkPageEvidence(contexts))
+          return "changed";
+      }
+      return "same";
+    },
+  };
 }
 
 /** Older publishers asked for hasNextPage but did not ask for a check cursor. */

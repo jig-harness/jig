@@ -1,7 +1,10 @@
 import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import {
+  MAX_PULL_READ_REQUESTS,
   MERGE_SEND_QUERY,
   mergeReadFingerprint,
+  type PullCheckPage,
+  pullCheckReplay,
 } from "@jig/protocol/merge-readiness";
 import type {
   PublisherMergeReply,
@@ -192,8 +195,6 @@ const asObject = (value: unknown): Json | undefined =>
     ? (value as Json)
     : undefined;
 
-const MAX_PULL_PAGES = 20;
-
 interface ConnectionPage {
   readonly connection: Json;
   readonly nodes: readonly unknown[];
@@ -217,11 +218,12 @@ function connectionPage(value: unknown): ConnectionPage | undefined {
 class ConnectionPages {
   readonly #nodes: unknown[] = [];
   readonly #seen = new Set<string>();
+  readonly #pages = new Map<string | null, Json>();
   #last: ConnectionPage;
 
   constructor(first: ConnectionPage) {
     this.#last = first;
-    this.#keep(first);
+    this.#keep(null, first);
   }
 
   get next() {
@@ -232,7 +234,8 @@ class ConnectionPages {
     return { ...this.#last.connection, nodes: this.#nodes };
   }
 
-  #keep(page: ConnectionPage) {
+  #keep(cursor: string | null, page: ConnectionPage) {
+    this.#pages.set(cursor, page.connection);
     this.#last = page;
     this.#nodes.push(...page.nodes);
     if (page.next) this.#seen.add(page.next);
@@ -242,8 +245,16 @@ class ConnectionPages {
     if (!this.next) return true;
     const page = connectionPage(value);
     if (!page || (page.next && this.#seen.has(page.next))) return false;
-    this.#keep(page);
+    this.#keep(this.next, page);
     return true;
+  }
+
+  checkPages(): PullCheckPage[] {
+    return Array.from(this.#pages, ([cursor, contexts]) => ({
+      ref: "headRef",
+      cursor,
+      contexts,
+    }));
   }
 }
 
@@ -279,9 +290,29 @@ function mergePage(body: unknown) {
 }
 
 type MergePage = NonNullable<ReturnType<typeof mergePage>>;
-interface MergePageCursors {
-  readonly threads?: string;
-  readonly checks?: string;
+type RequestMergePage = (
+  variables: Readonly<Record<string, unknown>>,
+  query: string,
+) => Promise<Answer>;
+
+async function recheckMergePages(
+  first: MergePage,
+  checks: ConnectionPages | undefined,
+  requests: number,
+  request: RequestMergePage,
+): Promise<boolean> {
+  const pages = checks?.checkPages() ?? [];
+  if (pages.length < 2) return true;
+  if (requests >= MAX_PULL_READ_REQUESTS) return false;
+  const replay = pullCheckReplay(first.pull, pages);
+  const answer = await request(replay.variables, replay.query);
+  const later = mergePage(answer.body);
+  return (
+    answer.status === 200 &&
+    later?.repo.databaseId === first.repo.databaseId &&
+    later?.repo.nameWithOwner === first.repo.nameWithOwner &&
+    replay.compare(later?.pull) === "same"
+  );
 }
 
 function withMergePages(
@@ -321,15 +352,19 @@ async function gatherMergePages(
   first: MergePage,
   threads: ConnectionPages,
   checks: ConnectionPages | undefined,
-  request: (cursors: MergePageCursors) => Promise<Answer>,
+  request: RequestMergePage,
 ): Promise<Answer> {
   const core = pageCore(first.pull);
-  for (let page = 1; page < MAX_PULL_PAGES; page += 1) {
+  let requests = 1;
+  for (; requests < MAX_PULL_READ_REQUESTS; requests += 1) {
     if (!threads.next && !checks?.next) break;
-    const answer = await request({
-      ...(threads.next ? { threads: threads.next } : {}),
-      ...(checks?.next ? { checks: checks.next } : {}),
-    });
+    const answer = await request(
+      {
+        ...(threads.next ? { threads: threads.next } : {}),
+        ...(checks?.next ? { checks: checks.next } : {}),
+      },
+      MERGE_SEND_QUERY,
+    );
     const later = mergePage(answer.body);
     if (
       answer.status !== 200 ||
@@ -342,16 +377,17 @@ async function gatherMergePages(
     )
       return { status: answer.status, body: undefined };
   }
-  return threads.next || checks?.next
-    ? { status: 200, body: undefined }
-    : withMergePages(first, threads, checks);
+  if (threads.next || checks?.next) return { status: 200, body: undefined };
+  return (await recheckMergePages(first, checks, requests, request))
+    ? withMergePages(first, threads, checks)
+    : { status: 200, body: undefined };
 }
 
 /** Read the checks and review threads needed for the same fingerprint the Hub
  * recorded. Each page must still describe the original comparison. */
 async function readMergePull(
   first: Answer,
-  request: (cursors: MergePageCursors) => Promise<Answer>,
+  request: RequestMergePage,
 ): Promise<Answer> {
   const page = mergePage(first.body);
   if (!page) return first;
@@ -790,17 +826,20 @@ export function mergeGithub(options: Github) {
       const graphql = options.api.endsWith("/api/v3")
         ? options.api.replace(/\/v3$/, "/graphql")
         : `${options.api}/graphql`;
-      const requestPage = (cursors: MergePageCursors = {}) =>
+      const requestPage = (
+        variables: Readonly<Record<string, unknown>>,
+        query: string,
+      ) =>
         request(
           graphql,
           "POST",
           {
-            query: MERGE_SEND_QUERY,
-            variables: { owner, name, number: target.prNumber, ...cursors },
+            query,
+            variables: { owner, name, number: target.prNumber, ...variables },
           },
           signal,
         );
-      const answer = await requestPage();
+      const answer = await requestPage({}, MERGE_SEND_QUERY);
       if (answer.status !== 200) return waiting("github-unread");
       const clean = cleanPull(answer.body, target, options.identity);
       if (typeof clean === "string") return waiting(clean);

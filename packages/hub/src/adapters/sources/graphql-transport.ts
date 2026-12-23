@@ -1,3 +1,4 @@
+import { PULL_CHECK_REPLAY_OPERATION } from "@jig/protocol/merge-readiness";
 import { MERGEABILITY_OPERATION } from "../../intake/github-base-mergeability.ts";
 // Scope: how the Hub's trusted readers send a GraphQL query to GitHub or
 // Linear. The credential is read again for each query, so the host can
@@ -99,6 +100,7 @@ function restPath({
 const PULL_FAULTS: ReadonlyMap<string, "split" | "isolate"> = new Map([
   ["JigPullBatch", "split"],
   ["JigPullReadiness", "isolate"],
+  [PULL_CHECK_REPLAY_OPERATION, "isolate"],
 ]);
 
 export function createGraphqlTransport(options: GraphqlTransportOptions): {

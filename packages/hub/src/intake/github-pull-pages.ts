@@ -1,6 +1,10 @@
 // Scope: the pages of one pull, which must all describe one comparison.
 // Every list a call needs is gathered across its pages, and the same page
 // shape is kept for the combined read.
+import {
+  checkPageEvidence,
+  type PullCheckPage,
+} from "@jig/protocol/merge-readiness";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import type { CoverageGapReason } from "../storage/source-model.ts";
@@ -60,8 +64,7 @@ function firstHeadPage(pull: Json) {
   const contexts = object(contextsOf(pull.headRef));
   return JSON.stringify([
     target?.statusCheckRollup === null,
-    contexts?.nodes,
-    object(contexts?.pageInfo)?.hasNextPage,
+    checkPageEvidence(contexts),
   ]);
 }
 
@@ -75,19 +78,27 @@ function readinessSnapshot(pull: Json, policy: unknown) {
 class CheckPages {
   readonly #gathered = new Gathered();
   #last: Json | undefined;
+  readonly pages: PullCheckPage[] = [];
   unread = false;
+
+  readonly #ref: PullCheckPage["ref"];
+
+  constructor(ref: PullCheckPage["ref"]) {
+    this.#ref = ref;
+  }
 
   get cursor() {
     return this.unread ? null : cursorOf(this.#gathered);
   }
 
-  take(side: unknown, continuation: boolean): boolean {
+  take(side: unknown, cursor: string | null): boolean {
     const contexts = object(contextsOf(side));
-    if (!contexts && !continuation) return true;
+    if (!contexts && cursor === null) return true;
     if (!this.#gathered.add(contexts)) {
       this.unread = true;
       return false;
     }
+    this.pages.push({ ref: this.#ref, cursor, contexts });
     this.#last = contexts;
     return true;
   }
@@ -112,8 +123,8 @@ class CheckPages {
 export class PullRead<F extends PullPageFound> {
   readonly threads = new Gathered();
   readonly #timeline = new Gathered();
-  readonly #head = new CheckPages();
-  readonly #base = new CheckPages();
+  readonly #head = new CheckPages("headRef");
+  readonly #base = new CheckPages("baseRef");
   #first: F | undefined;
   #compared: string | undefined;
   #core: string | undefined;
@@ -153,10 +164,13 @@ export class PullRead<F extends PullPageFound> {
   }
 
   #manageChecks(pull: Json, cursors: PageCursors, first: boolean): boolean {
-    if ((first || cursors.checks) && !this.#head.take(pull.headRef, !first))
+    if (
+      (first || cursors.checks) &&
+      !this.#head.take(pull.headRef, cursors.checks ?? null)
+    )
       return false;
     if (first || cursors.baseChecks)
-      this.#base.take(pull.baseChecksRef, !first);
+      this.#base.take(pull.baseChecksRef, cursors.baseChecks ?? null);
     return (
       !this.#base.unread || !!this.#head.cursor || !this.#headFailedCheck()
     );
@@ -207,6 +221,16 @@ export class PullRead<F extends PullPageFound> {
         ({ status }) => status === "failed",
       ) ?? false;
     return this.#headFailed;
+  }
+
+  /** Recheck a paged rollup and any gathered base checks used alongside it. */
+  checkPages(): readonly PullCheckPage[] {
+    const base =
+      this.#base.pages.length && this.#headFailedCheck()
+        ? this.#base.pages
+        : [];
+    if (this.#head.pages.length < 2 && base.length < 2) return [];
+    return [...this.#head.pages, ...base];
   }
 
   /** Advance every independent connection in the same request. Read base
