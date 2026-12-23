@@ -61,7 +61,7 @@ test("Health omits hub pauses for an older hub or a non-operator", async () => {
 });
 
 test("the pause read carries CSRF and observes a retry delay set by another read", async () => {
-  const csrfToken = "viewer-csrf";
+  const csrfToken = "viewer-csrf-token";
   const asked: (string | null)[] = [];
   const protocol = new ViewerProtocol(
     browser,

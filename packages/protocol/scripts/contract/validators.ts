@@ -5,8 +5,9 @@
 // removes a field. A module is JavaScript with a declaration file beside it.
 // The checks are for parsed JSON: like any JavaScript `in` test, they accept
 // an optional field set to `undefined` and see inherited properties, which
-// JSON.parse never produces.
-import { Code } from "typebox/compile";
+// JSON.parse never produces. Tests in a clean checkout compile the same
+// definitions in memory instead of reading generated modules.
+import { Code, Compile } from "typebox/compile";
 import { ContractError, type Json } from "./json.ts";
 
 export interface CompiledDocument {
@@ -85,4 +86,36 @@ export function validatorModules(
       modules.set(`${path}.d.ts`, DECLARATION);
     }
   return modules;
+}
+
+/**
+ * A compiled check for one definition, by its schemaRef, compiled from the
+ * contracts on first use.
+ */
+export function validatorChecks(
+  documents: readonly CompiledDocument[],
+): (schemaRef: string) => (value: unknown) => boolean {
+  const context = referenceContext(documents) as Parameters<typeof Code>[0];
+  const definitions = new Map<string, Json>(
+    documents.flatMap((doc) =>
+      Object.entries(doc.definitions).map(
+        ([name, schema]) => [`${doc.file}#/$defs/${name}`, schema] as const,
+      ),
+    ),
+  );
+  const checks = new Map<string, (value: unknown) => boolean>();
+  return (schemaRef) => {
+    const existing = checks.get(schemaRef);
+    if (existing !== undefined) return existing;
+    const schema = definitions.get(schemaRef);
+    if (schema === undefined)
+      throw new ContractError(`no definition for ${schemaRef}`);
+    const compiled = Compile(
+      context as Parameters<typeof Compile>[0],
+      schema as Parameters<typeof Compile>[1],
+    );
+    const check = (value: unknown): boolean => compiled.Check(value);
+    checks.set(schemaRef, check);
+    return check;
+  };
 }
