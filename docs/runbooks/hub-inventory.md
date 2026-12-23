@@ -32,21 +32,31 @@ a rename or a second clone keeps that ID:
    earlier dispatcher served. Write them under `registrations`. Set `stopped`
    to `true` only after you saw that its timers and launchers are off, its
    running work has ended and its write access is revoked.
-3. **Bindings.** On the Hub, run
-   [`bind-source hub.json list`](../../packages/hub/README.md#binding-a-source).
-   It answers in one of two forms:
-   - **The Hub keeps the bindings.** Take each source shown as `served`. Its
-     generation is the `authorityGeneration` that a second `bind` of the same
-     source prints; that `bind` changes nothing.
-   - **A registry keeps them.** Take each source shown as
-     `managed@<generation>`. The ID in brackets after it is the Hub that holds
-     it: write that one as `hub`, also when it isn't yours, so that the
-     comparison can hold the repository. A line with `DRIFT` or `archived`
-     names a binding that no longer fits its source: leave it out and repair
-     it first.
+3. **Bindings.** A repository is one source, and a Linear team whose issues it
+   works on is another. Each has a binding of its own, so write an entry under
+   `bindings` for each. Give both the repository's ID. `source` is
+   `"repository"` for the first and the tracker's `instance` and `namespace`
+   for the second.
 
-   Write each under `bindings`, with the time you read it as `verifiedAt`, in
-   UTC. Take the publisher from the
+   On the Hub, run
+   [`bind-source hub.json list --json`](../../packages/hub/README.md#binding-a-source).
+   It answers in one of two forms:
+   - **Each source has a `state`.** `served` means that this Hub holds it, and
+     `another-hub` that the Hub in `otherHub` does. Leave out one with any
+     other state. `bindings` says where the binding is kept. For `hub`, the
+     generation is the `authorityGeneration` that a second `bind` of a served
+     source prints; that `bind` changes nothing. For `registry`, never bind to
+     find out: read the source's
+     [record in the registry](../../packages/hub/src/core/source-bindings/README.md#the-registry),
+     which has `authorityGeneration` and the holder as `pinnedInstanceId`.
+   - **Each source has a `mode`.** Every source is in a registry then. Take
+     those that are `managed`, with their `pinnedInstanceId` and
+     `authorityGeneration`. Leave out one with a `drift` or an `archivedAt`
+     and repair it first.
+
+   Write the holder as `hub`, also when it isn't yours: the comparison then
+   holds the repository. `verifiedAt` is the time you read it, in UTC. Take the
+   publisher from the
    [publisher's settings](../../packages/hub/README.md#publish-what-an-attempt-made)
    on the host.
 4. **Repositories you want served.** Write each under `repositories`, also one
@@ -80,8 +90,8 @@ same as data.
 | Hold | What to do |
 | --- | --- |
 | `not-in-inventory` | A host, a registration or a binding has a repository that you didn't list. Add it, with a `wait` reason if it shouldn't be served. |
-| `binding-missing` | Bind the source, or give a `wait` reason. |
-| `binding-conflict` | Two bindings exist, or the one names another Hub, publisher or tracker. Find out which is right before anything else. |
+| `binding-missing:repository`, `binding-missing:tracker` | Bind that source, or give a `wait` reason. |
+| `binding-conflict` | One source has two bindings, or a binding names another Hub, publisher or tracker. Find out which is right before anything else. |
 | `binding-stale` | You read it too long ago. Read it again and write the new time; an approval stays valid if nothing else changed. |
 | `earlier-writer:<host>` | Stop that host's earlier automation, as in [Change the active installation](hub.md#change-the-active-installation). |
 | `checkout-missing:<host>`, `host-missing`, `host-unknown:<host>` | Clone it there, list the host's checkouts, or take the host off the list. |

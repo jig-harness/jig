@@ -23,8 +23,10 @@ interface Tracker {
   readonly namespace: string;
 }
 
+/** One source that a Hub holds for a repository: the repository itself, or a
+ * tracker elsewhere whose items it works on. Each has a binding of its own. */
 interface Binding extends RepositoryKey {
-  readonly tracker: Tracker;
+  readonly source: "repository" | Tracker;
   readonly publisher: string;
   readonly hub: string;
   readonly generation: number;
@@ -160,6 +162,14 @@ const object =
 
 const repository = { forge: text, repositoryId: text };
 const tracker = object({ instance: text, namespace: text });
+const source: Check = (value, at) => {
+  must(
+    value === "repository" || isRecord(value),
+    at,
+    '"repository" or a tracker',
+  );
+  if (value !== "repository") tracker(value, at);
+};
 const inventoryFile = object({
   version: (value, at) => must(value === 1, at, "1"),
   hub: text,
@@ -169,7 +179,7 @@ const inventoryFile = object({
   bindings: list(
     object({
       ...repository,
-      tracker,
+      source,
       publisher: text,
       hub: text,
       generation: count,
@@ -233,21 +243,33 @@ function bindingHolds(
   now: Temporal.Instant,
 ): string[] {
   const own = bindings.filter((binding) => keyOf(binding) === keyOf(row));
-  const [binding] = own;
-  if (!binding) return ["binding-missing"];
+  const repository = own.filter(({ source }) => source === "repository");
+  const trackers = own.filter(({ source }) => source !== "repository");
+  // A repository's own issues belong to its own source.
+  const { forge, tracker } = row;
+  const elsewhere = tracker !== undefined && tracker.instance !== forge;
   const wrong =
-    own.length > 1 ||
-    binding.hub !== hub ||
-    binding.publisher !== row.publisher ||
-    !row.tracker ||
-    !sameTracker(binding.tracker, row.tracker);
-  const age =
-    now.epochMilliseconds -
-    Temporal.Instant.from(binding.verifiedAt).epochMilliseconds;
-  return [
-    ...(wrong ? ["binding-conflict"] : []),
+    repository.length > 1 ||
+    trackers.length > (elsewhere ? 1 : 0) ||
+    own.some(
+      (binding) =>
+        binding.hub !== hub ||
+        binding.publisher !== row.publisher ||
+        (binding.source !== "repository" &&
+          !(tracker && sameTracker(binding.source, tracker))),
+    );
+  const stale = own.some(({ verifiedAt }) => {
+    const age =
+      now.epochMilliseconds -
+      Temporal.Instant.from(verifiedAt).epochMilliseconds;
     // A time that is still to come proves no reading.
-    ...(age < 0 || age > bindingMaxAgeHours * HOUR_MS ? ["binding-stale"] : []),
+    return age < 0 || age > bindingMaxAgeHours * HOUR_MS;
+  });
+  return [
+    ...(repository.length ? [] : ["binding-missing:repository"]),
+    ...(elsewhere && !trackers.length ? ["binding-missing:tracker"] : []),
+    ...(wrong ? ["binding-conflict"] : []),
+    ...(stale ? ["binding-stale"] : []),
   ];
 }
 

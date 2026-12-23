@@ -47,8 +47,12 @@ function row(result: ReturnType<typeof reconcile>, repositoryId: string) {
   return found;
 }
 
-function binding(draft: Changed, repositoryId: string) {
-  const found = draft.bindings.find((b) => b.repositoryId === repositoryId);
+function binding(draft: Changed, repositoryId: string, tracker = false) {
+  const found = draft.bindings.find(
+    (b) =>
+      b.repositoryId === repositoryId &&
+      (b.source === "repository") !== tracker,
+  );
   if (!found) throw new Error(`no binding for ${repositoryId}`);
   return found;
 }
@@ -108,10 +112,19 @@ test("a checkout that no earlier registration names is said to the operator", ()
 const other = { instance: "linear.app", namespace: "team-other" };
 test.each<[string, string, (draft: Changed) => void]>([
   [
-    "missing",
-    "binding-missing",
+    "of the repository missing",
+    "binding-missing:repository",
     (draft) => {
-      draft.bindings = draft.bindings.filter((b) => b.repositoryId !== "1002");
+      const own = binding(draft, "1002");
+      draft.bindings = draft.bindings.filter((b) => b !== own);
+    },
+  ],
+  [
+    "of the tracker missing",
+    "binding-missing:tracker",
+    (draft) => {
+      const team = binding(draft, "1002", true);
+      draft.bindings = draft.bindings.filter((b) => b !== team);
     },
   ],
   [
@@ -122,31 +135,38 @@ test.each<[string, string, (draft: Changed) => void]>([
     },
   ],
   [
-    "of another Hub",
+    "of the tracker at another Hub",
     "binding-conflict",
     (draft) => {
-      binding(draft, "1002").hub = "hub-other";
+      binding(draft, "1002", true).hub = "hub-other";
     },
   ],
   [
     "of another tracker",
     "binding-conflict",
     (draft) => {
-      binding(draft, "1002").tracker = other;
+      binding(draft, "1002", true).source = other;
     },
   ],
   [
-    "recorded twice",
+    "of the repository recorded twice",
     "binding-conflict",
     (draft) => {
       draft.bindings.push({ ...binding(draft, "1002"), generation: 2 });
     },
   ],
   [
-    "verified too long ago",
+    "of the tracker recorded twice",
+    "binding-conflict",
+    (draft) => {
+      draft.bindings.push({ ...binding(draft, "1002", true), generation: 2 });
+    },
+  ],
+  [
+    "of the tracker verified too long ago",
     "binding-stale",
     (draft) => {
-      binding(draft, "1002").verifiedAt = "2030-01-01T11:59:59Z";
+      binding(draft, "1002", true).verifiedAt = "2030-01-01T11:59:59Z";
     },
   ],
   [
@@ -271,6 +291,12 @@ test("a misspelled, missing or repeated entry is refused instead of read past", 
       if (first) first.verifiedAt = "yesterday";
     }),
   ).toThrow("UTC time");
+  expect(
+    damaged((d) => {
+      const [first] = d.bindings as { source: unknown }[];
+      if (first) first.source = "team";
+    }),
+  ).toThrow('source must be "repository" or a tracker');
   expect(damaged((d) => (d.version = 2))).toThrow("version must be 1");
   expect(
     damaged((d) => {

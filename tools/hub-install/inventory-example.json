@@ -37,7 +37,7 @@
     {
       "forge": "github.com",
       "repositoryId": "1001",
-      "tracker": { "instance": "github.com", "namespace": "1001" },
+      "source": "repository",
       "publisher": "publisher-acme",
       "hub": "hub-example",
       "generation": 1,
@@ -46,7 +46,16 @@
     {
       "forge": "github.com",
       "repositoryId": "1002",
-      "tracker": { "instance": "linear.app", "namespace": "team-example" },
+      "source": "repository",
+      "publisher": "publisher-labs",
+      "hub": "hub-example",
+      "generation": 1,
+      "verifiedAt": "2030-01-02T11:00:00Z"
+    },
+    {
+      "forge": "github.com",
+      "repositoryId": "1002",
+      "source": { "instance": "linear.app", "namespace": "team-example" },
       "publisher": "publisher-labs",
       "hub": "hub-example",
       "generation": 1,
