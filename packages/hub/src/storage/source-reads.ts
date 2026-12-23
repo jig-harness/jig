@@ -15,6 +15,7 @@ import {
   identifier,
   type Mutate,
   type Queries,
+  readHead,
   readQuery,
   refuse,
   safeInteger,
@@ -595,6 +596,17 @@ export function sourceReadOperations<Result>(
   mutate: Mutate<Result>,
   now?: () => number,
 ) {
+  const firstPages = new Map<
+    string,
+    {
+      readonly operationId: string | null;
+      readonly sequence: number;
+      readonly size: number;
+      readonly since: number;
+      readonly until: number;
+      readonly rows: readonly PendingSourceRefresh[];
+    }
+  >();
   return {
     /** Take the target's fence before reading its source. */
     captureSourceTarget(input: SourceTarget): CapturedTarget {
@@ -674,10 +686,27 @@ export function sourceReadOperations<Result>(
       // The cross join keeps SQLite on one fence per target, instead of every
       // invalidation the partition ever wrote. The entity range
       // holds every pull request, of which only the newest gap is read whole.
-      return readQuery(() =>
-        db
-          .all<{ target: string; gap: string | null }>(
-            sql`WITH stale AS (
+      return readQuery(() => {
+        // Every change to these rows also advances this partition's durable
+        // head. Holds can end independently as wall time advances.
+        const head = from === 0 ? readHead(db, p) : undefined;
+        const saved = firstPages.get(p);
+        if (
+          head &&
+          saved &&
+          saved.size === size &&
+          saved.sequence === head.sequence &&
+          saved.operationId === head.operationId &&
+          now >= saved.since &&
+          now < saved.until
+        )
+          return saved.rows;
+        const [hold, ...page] = db.all<{
+          target: string;
+          gap: string | null;
+          next_at: number | bigint | null;
+        }>(
+          sql`WITH stale AS (
                 SELECT f.target,f.latest,COALESCE((SELECT t.watermark FROM invalidation AS t
                     WHERE t.p=f.p AND t.target=f.target AND ${trustedDelta("t")}='trusted'
                     ORDER BY t.watermark DESC LIMIT 1),0) AS confirmed
@@ -707,20 +736,44 @@ export function sourceReadOperations<Result>(
                   LEFT JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
                 WHERE json_extract(e.body,'$.status')='open'
                   AND COALESCE(i.source_state,'open')='open'
-                  AND e.entity NOT IN (SELECT target FROM stale))
-              SELECT d.target,d.gap FROM due AS d LEFT JOIN invalidation AS untried
-                ON untried.p=${p} AND untried.target=d.target AND untried.watermark=d.seen+1
-              WHERE COALESCE(json_extract(d.gap,'$.holdUntilAtMs'),0)<=${now}
-              ORDER BY d.attempted_ms NULLS FIRST,untried.rowid,d.target
-              LIMIT ${size} OFFSET ${from}`,
-          )
-          .map(({ target, gap }) => ({
-            partition: p,
-            target: storedIdentifier(target),
-            holdUntilAtMs:
-              gap === null ? null : gapBody(eventBody(gap)).holdUntilAtMs,
-          })),
-      );
+                  AND e.entity NOT IN (SELECT target FROM stale)),
+              timed AS (
+                SELECT target,gap,attempted_ms,seen,
+                  COALESCE(json_extract(gap,'$.holdUntilAtMs'),0) AS hold_until
+                FROM due),
+              page AS (
+                SELECT d.target,d.gap,d.attempted_ms,untried.rowid AS untried_at
+                FROM timed AS d LEFT JOIN invalidation AS untried
+                  ON untried.p=${p} AND untried.target=d.target AND untried.watermark=d.seen+1
+                WHERE d.hold_until<=${now}
+                ORDER BY d.attempted_ms NULLS FIRST,untried_at,d.target
+                LIMIT ${size} OFFSET ${from})
+              SELECT target,gap,attempted_ms,untried_at,NULL AS next_at FROM page
+              UNION ALL
+              SELECT NULL,NULL,NULL,NULL,MIN(hold_until) FROM timed WHERE hold_until>${now}
+              ORDER BY attempted_ms NULLS FIRST,untried_at,target`,
+        );
+        // The first row is the earliest future hold, with a null target. A
+        // real target sorts after it and always names an item or commit.
+        const rows = page.map(({ target, gap }) => ({
+          partition: p,
+          target: storedIdentifier(target),
+          holdUntilAtMs:
+            gap === null ? null : gapBody(eventBody(gap)).holdUntilAtMs,
+        }));
+        if (head)
+          firstPages.set(p, {
+            ...head,
+            size,
+            since: now,
+            until:
+              hold?.next_at == null
+                ? Infinity
+                : storedInteger(hold.next_at, "next refresh"),
+            rows,
+          });
+        return rows;
+      });
     },
 
     /** Record that a target, or the scan of a whole scope, could not be read.
