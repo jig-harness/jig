@@ -55,6 +55,7 @@ import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
 import { handoverUnproven } from "./rollout-handover.ts";
 import { recoveryRows } from "./row-changes.ts";
 import { keepStatements } from "./statements.ts";
+import { repairTrackerAssignees } from "./tracker-assignees.ts";
 
 export interface HubRecoveryOptions {
   readonly log: HostedRecoveryLog;
@@ -812,6 +813,7 @@ export async function recoverDatabase(
     const rows = measureLoopWork(() =>
       applyReplay(connected.sqlite, db, replay, fence, place),
     );
+    repairTrackerAssignees(db);
     // This writes to the log, so no rehearsal can do it.
     await repeatLostPurges(db, options.log, fence, replay.markers);
     if (options.reason === "restore") {

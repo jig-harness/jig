@@ -2,6 +2,11 @@
 // work that trusted reads brought into a whole test Hub.
 import { expect, test } from "bun:test";
 import { createRecoveredWorkList } from "../../packages/hub/src/adapters/viewer/recovered-work-list.ts";
+import { provision } from "../../packages/hub/src/storage/program.ts";
+import {
+  sourceItemOf,
+  trackerPartition,
+} from "../../packages/hub/src/storage/index.ts";
 import type { WorkListFilter } from "../../packages/protocol/src/contract/entry.ts";
 import {
   enrollmentScratch,
@@ -28,6 +33,7 @@ import {
   PULL,
   SECRETS,
   storeWork,
+  WIDGETS,
 } from "./hub-work-fixture.ts";
 
 const HOST = "d".repeat(32);
@@ -53,6 +59,129 @@ async function listed(hub: TestHub, payload: object = {}) {
   expect(answer).toMatchObject({ status: 200 });
   const { items, page } = answer.payload as unknown as Listed;
   return { ids: items.map(({ workId }) => workId), ...page };
+}
+
+const LINEAR = "linear";
+const linearAt = (number: number) => `issue:${LINEAR}:team:${number}`;
+
+async function keepTrackerIssue(
+  hub: TestHub,
+  workId: string,
+  atMs: number,
+  assignee: string | null,
+  assigneeId: string | null,
+) {
+  const [, , namespace = "", itemId = ""] = workId.split(":");
+  const ref = sourceItemOf(workId);
+  if (!ref) throw new Error(`not a tracker item: ${workId}`);
+  const captured = hub.hub.captureSourceTarget({
+    partition: ref.partition,
+    target: ref.item,
+  });
+  expect(
+    await hub.hub.recordTrustedRead({
+      captured,
+      sourceUpdatedAtMs: atMs,
+      coverage: "complete",
+      reads: [
+        {
+          kind: "tracker",
+          verifiedRepositoryId: WIDGETS.repositoryId,
+          observation: {
+            sourceInstanceId: LINEAR,
+            namespace,
+            itemId,
+            observedAtMs: atMs + 1,
+            state: "open",
+            title: `Tracker ${itemId}`,
+            workflowState: "in-progress",
+            assignee,
+            assigneeId,
+          },
+        },
+      ],
+      links: [],
+    }),
+  ).toEqual({ ok: true, changed: true });
+}
+
+/** Change a stored tracker issue's assignee as the schema-8 writeRow did: its
+ * SQL lists only the columns it knows, so a non-NULL assignee_id keeps its id. */
+function changeAssigneeThroughOlderRelease(
+  hub: TestHub,
+  workId: string,
+  atMs: number,
+  assignee: string | null,
+  assigneeId: string | null,
+) {
+  const ref = sourceItemOf(workId);
+  if (!ref) throw new Error(`not a tracker item: ${workId}`);
+  storeWork(hub, (db) => {
+    const row = db
+      .query<
+        { family_revision: string; evidence_rev: number; presence: string },
+        [string, string]
+      >(
+        "SELECT family_revision,evidence_rev,presence FROM source_item WHERE p=? AND item=?",
+      )
+      .get(ref.partition, ref.item);
+    if (!row) throw new Error(`no stored item: ${workId}`);
+    const revision =
+      Number(
+        db
+          .query<{ revision: number }, [string]>(
+            "SELECT COALESCE(MAX(revision),0) AS revision FROM observation WHERE p=?",
+          )
+          .get(ref.partition)?.revision ?? 0,
+      ) + 1;
+    const observation = {
+      sourceInstanceId: LINEAR,
+      namespace: "team",
+      itemId: workId.split(":")[3] ?? "",
+      observedAtMs: atMs + 1,
+      sourceRevision: revision,
+      state: "open",
+      title: `Tracker ${workId}`,
+      workflowState: "in-progress",
+      assignee,
+      assigneeId,
+    };
+    db.run(
+      `INSERT INTO observation (p,source,event_id,revision,binding,observed_ms,coverage,details)
+       VALUES (?, 'tracker', ?, ?, ?, ?, 'complete', ?)`,
+      [
+        ref.partition,
+        `trusted:${ref.item}`,
+        revision,
+        ref.item,
+        atMs + 1,
+        JSON.stringify({
+          version: 1,
+          trust: "trusted",
+          coverage: "complete",
+          observation,
+        }),
+      ],
+    );
+    const family = JSON.parse(row.family_revision) as Record<string, unknown>;
+    family.assignee = { revision, trust: "trusted", coverage: "complete" };
+    const presence = {
+      ...(JSON.parse(row.presence) as Record<string, string>),
+      assignee: assignee === null ? "null" : "value",
+    };
+    db.run(
+      `UPDATE source_item SET assignee=?,family_revision=?,evidence_rev=?,presence=?
+       WHERE p=? AND item=?`,
+      [
+        assignee,
+        JSON.stringify(family),
+        Number(row.evidence_rev) + 1,
+        JSON.stringify(presence),
+        ref.partition,
+        ref.item,
+      ],
+    );
+  });
 }
 
 /** Five issues and a pull request, newest first: 21, 20, the pull, 12, and two
@@ -633,6 +762,126 @@ test("Mine drops a GitHub issue once a complete read gives it to several other p
     expect(await listedIn(group, "mine")).not.toContain(at(number));
     expect(await listedIn(group, "everyone")).toContain(at(number));
   }
+});
+
+test("opening repairs tracker assignee ids an older release left behind", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  expect(await hub.hub.addPartition(trackerPartition(LINEAR))).toEqual({
+    ok: true,
+    changed: true,
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [{ source: LINEAR, id: "alice-id" }],
+  });
+  const reassigned = linearAt(47);
+  const removed = linearAt(48);
+  const consistent = linearAt(49);
+  const github = at(70);
+  await keepTrackerIssue(hub, reassigned, now, "Alice", "alice-id");
+  await keepTrackerIssue(hub, removed, now, "Bob", "bob-id");
+  await keepTrackerIssue(hub, consistent, now, "Alice", "alice-id");
+  await keepIssue(hub, github, now, {
+    assignee: "alice",
+    workflowState: "in-progress",
+  });
+  await hub.restart(0, "reconcile", () => {
+    changeAssigneeThroughOlderRelease(
+      hub,
+      reassigned,
+      now + 1_000,
+      "Bob",
+      "bob-id",
+    );
+    changeAssigneeThroughOlderRelease(hub, removed, now + 2_000, null, null);
+  });
+  storeWork(hub, (db) => {
+    expect(
+      db
+        .query<{ item: string; assignee_id: string | null }, []>(
+          "SELECT item,assignee_id FROM source_item WHERE p='tracker:linear' ORDER BY item",
+        )
+        .all(),
+    ).toEqual([
+      { item: '["team","47"]', assignee_id: "bob-id" },
+      { item: '["team","48"]', assignee_id: null },
+      { item: '["team","49"]', assignee_id: "alice-id" },
+    ]);
+    const githubRef = sourceItemOf(github);
+    if (!githubRef) throw new Error(`no GitHub item: ${github}`);
+    const row = db
+      .query<{ assignee_id: string | null }, [string, string]>(
+        "SELECT assignee_id FROM source_item WHERE p=? AND item=?",
+      )
+      .get(githubRef.partition, githubRef.item);
+    expect(row?.assignee_id ?? null).toBeNull();
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [{ source: LINEAR, id: "bob-id" }],
+  });
+  expect(
+    (await listed(hub, { filter: { group: "active", workScope: "mine" } })).ids,
+  ).toEqual([reassigned]);
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [{ source: LINEAR, id: "alice-id" }],
+  });
+  expect(
+    (await listed(hub, { filter: { group: "active", workScope: "mine" } })).ids,
+  ).toEqual([consistent]);
+  await hub.admin.allowViewer({
+    ...terms,
+    forgeLogins: { sample: "alice" },
+  });
+  expect(
+    (await listed(hub, { filter: { group: "active", workScope: "mine" } })).ids,
+  ).toContain(github);
+});
+
+test("provisioning repairs a stale tracker assignee id before the Hub starts", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  expect(await hub.hub.addPartition(trackerPartition(LINEAR))).toEqual({
+    ok: true,
+    changed: true,
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [{ source: LINEAR, id: "alice-id" }],
+  });
+  const item = linearAt(50);
+  await keepTrackerIssue(hub, item, now, "Alice", "alice-id");
+  await hub.restart(0, "reconcile", () => {
+    changeAssigneeThroughOlderRelease(hub, item, now + 1_000, "Bob", "bob-id");
+    provision(hub.config);
+    storeWork(hub, (db) => {
+      expect(
+        db
+          .query<{ assignee_id: string | null }, [string, string]>(
+            "SELECT assignee_id FROM source_item WHERE p=? AND item=?",
+          )
+          .get("tracker:linear", '["team","50"]')?.assignee_id,
+      ).toBe("bob-id");
+    });
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [{ source: LINEAR, id: "alice-id" }],
+  });
+  expect(
+    (await listed(hub, { filter: { group: "active", workScope: "mine" } })).ids,
+  ).not.toContain(item);
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [{ source: LINEAR, id: "bob-id" }],
+  });
+  expect(
+    (await listed(hub, { filter: { group: "active", workScope: "mine" } })).ids,
+  ).toEqual([item]);
 });
 
 test("the hello names every Work account a valid grant gives, and no grant gives more than it can name", async () => {
