@@ -254,7 +254,8 @@ acting:
      in use), or an error in a file this branch did not touch.
 3. **judgment** — If only unrelated errors remain: do not bypass the hook.
    Rebase onto a green `<base>`, repair the shared failure when it is safely
-   in scope, or stop and report the blocker. If the failure looks systemic
+   in scope, or report the blocker; the retry rule below decides whether to
+   push again. If the failure looks systemic
    (flaky across branches, configuration drift, a missing CI step), file a bug
    with `issue_tracker.file_command`, and, when reflection is on, record it
    with [`/jig:reflect`](../../reflect/SKILL.md) so the class of failure gets
@@ -264,16 +265,19 @@ acting:
    committed content runs the complete validation plan and every applicable
    `do_item.gates` approval on the repair before its commit, as the skill's
    commit step requires, then repeats the pre-PR review (a new validation
-   with its own two runs) before another push. On a dispatched pass, its
-   validation bound stops retrying: there, a repair that changes no
-   committed content, an unrelated failure, and a second final-hook failure
-   stop without pushing again, and the pass records `failed`
-   ([dispatched-passes.md](dispatched-passes.md)). An interactive session
-   with no dispatch deadline has no such stop rule: it reports the blocker,
-   and may push again when the user asks or the failure clears, after any
-   repair that changes committed content returns through the validation
-   plan and pre-PR review above.
+   with its own two runs) before another push; the retry rule below decides
+   whether to push again.
 5. **judgment** — If you cannot tell, assume related and investigate.
+
+**Retry rule**, for related and unrelated errors alike: on a dispatched pass,
+its validation bound stops retrying: there, a repair that changes no
+committed content, an unrelated failure, and a second final-hook failure stop
+without pushing again, and the pass records `failed`
+([dispatched-passes.md](dispatched-passes.md)). An interactive session with no
+dispatch deadline has no such stop rule: it reports the blocker, and may push
+again when the user asks or the failure clears, after any repair that changes
+committed content returns through the validation plan and pre-PR review in
+step 4.
 
 Repository hooks are mandatory: a failing hook means the branch is not ready
 to push. Never bypass one.

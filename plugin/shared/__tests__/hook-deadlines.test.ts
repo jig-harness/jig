@@ -339,14 +339,45 @@ describe("hook-running commands carry a deadline", () => {
       join(PLUGIN, "skills/do-item/references/review-and-arm.md"),
       "utf8",
     ).replace(/\s+/g, " ");
-    // A dispatched pass has no person to decide and a deadlineless
-    // validation bound; an interactive session has the user, so it may
-    // retry once the failure clears or the user asks.
-    expect(text).toContain(
-      "On a dispatched pass, its validation bound stops retrying: there, a repair that changes no committed content, an unrelated failure, and a second final-hook failure stop without pushing again",
-    );
-    expect(text).toContain(
-      "An interactive session with no dispatch deadline has no such stop rule",
-    );
+    // The procedure for a hook that ran and failed, which the lock-wait
+    // paragraph before it does not share.
+    const start = text.indexOf("When the hook ran and failed");
+    const end = text.indexOf("Repository hooks are mandatory", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const procedure = text.slice(start, end);
+
+    // The unrelated-error and related-error branches both hand the decision
+    // to push again to the one retry rule.
+    const branch = (from: string, to: string) => {
+      const at = procedure.indexOf(from);
+      expect(at).toBeGreaterThan(-1);
+      return procedure.slice(at, procedure.indexOf(to, at));
+    };
+    for (const step of [
+      branch(
+        "3. **judgment** — If only unrelated errors remain",
+        "4. **judgment**",
+      ),
+      branch("4. **judgment** — If any error is related", "5. **judgment**"),
+    ])
+      expect(step).toContain(
+        "the retry rule below decides whether to push again.",
+      );
+
+    // A dispatched pass has no person to ask; an interactive session has the
+    // user. Pinning every sentence that speaks of stopping or of not pushing
+    // makes a stop rule added to any step fail here, scoped or not.
+    const stops = procedure
+      .split(/(?<=\.) /)
+      .filter((sentence) =>
+        /\bstop(s|ped|ping)?\b|\bwithout pushing\b|\b(not|never) push\b/i.test(
+          sentence,
+        ),
+      );
+    expect(stops).toEqual([
+      "**Retry rule**, for related and unrelated errors alike: on a dispatched pass, its validation bound stops retrying: there, a repair that changes no committed content, an unrelated failure, and a second final-hook failure stop without pushing again, and the pass records `failed` ([dispatched-passes.md](dispatched-passes.md)).",
+      "An interactive session with no dispatch deadline has no such stop rule: it reports the blocker, and may push again when the user asks or the failure clears, after any repair that changes committed content returns through the validation plan and pre-PR review in step 4.",
+    ]);
   });
 });
