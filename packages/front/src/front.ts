@@ -9,6 +9,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { encoder, encodingFor } from "./compress.ts";
+import { verifyHubSocket } from "./files.ts";
 import {
   isSignInPath,
   OFFER_PATH,
@@ -187,6 +188,14 @@ function passOn(
   person: string,
 ): void {
   const pageStatus = watchPage(reply, path, headers[FETCH_MODE]);
+  if (options.hubSocketPath !== undefined) {
+    try {
+      verifyHubSocket(options.hubSocketPath, true);
+    } catch {
+      answer(reply, pageStatus(502), "Can’t reach Jig. Try again in a moment.");
+      return;
+    }
+  }
   const passed = DEVICE_PATHS.some((prefix) => path.startsWith(prefix))
     ? [...PASSED, ...DEVICE_HEADERS]
     : PASSED;

@@ -8,7 +8,6 @@ export const HUB_USER = "jig-hub";
 export const AGENTS_USER = "jig-agents";
 export const DASHBOARD_PORT = 8450;
 export const DEFAULT_PORTS = { webhooks: 8080, host: 8081 } as const;
-export const ACCOUNT_MARKER = ".jig-hub-install";
 export const ACCOUNT_MARKER_TEXT = "jig-hub-install\n";
 export const INSTALL_MARKER_TEXT = "jig-hub-install\n";
 export const STAGING_PREFIX = ".jig-install-";
@@ -33,9 +32,18 @@ export const DEFAULT_LAYOUT: HubInstallLayout = {
   runDir: "/run/jig-hub",
   systemdDir: "/etc/systemd/system",
   tmpfilesDir: "/etc/tmpfiles.d",
-  lockFile: "/run/lock/jig-hub-install.lock",
+  lockFile: "/run/jig-hub-install/install.lock",
   marker: "/etc/jig/hub-install",
 };
+
+/** Root-owned ownership marker for one installer-managed account, kept in
+ * `etcDir` so unprivileged preflight can verify it without entering `0700` homes. */
+export function accountMarkerPath(
+  layout: HubInstallLayout,
+  name: string,
+): string {
+  return join(layout.etcDir, `account-${name}`);
+}
 
 export function layoutWith(
   overrides: Partial<HubInstallLayout> = {},

@@ -1,5 +1,5 @@
 import { observeLoopPass } from "./adapters/loop-stalls.ts";
-import { chmodSync, lstatSync, rmSync } from "node:fs";
+import { chmodSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server as NetServer } from "node:net";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -8,6 +8,7 @@ import { reportDefect } from "./server/defect.ts";
 import { type DispatchContext, dispatch } from "./server/dispatch.ts";
 import { quarantineSource } from "./server/quarantine.ts";
 import { takeOver } from "./server/takeover.ts";
+import { prepareUnixSocket } from "./server/unix-socket.ts";
 import {
   RELAY_BUILD_HEADER,
   relayFrame,
@@ -356,15 +357,7 @@ async function bind(
       takeOver(server, reservation);
       resolve();
     } else if ("path" in address) {
-      const left = lstatSync(address.path, { throwIfNoEntry: false });
-      if (left !== undefined) {
-        if (!left.isSocket())
-          return failed(
-            "listener-bind-failed",
-            `${address.path} is not a socket`,
-          );
-        rmSync(address.path, { force: true });
-      }
+      await prepareUnixSocket(address.path);
       server.listen(address.path, resolve);
     } else {
       server.listen({ host: address.hostname, port: address.port }, resolve);

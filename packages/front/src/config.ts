@@ -2,7 +2,13 @@
 import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import type { CertificateFiles } from "./certificate.ts";
-import { FrontError, ours, readPrivate, refuseShared } from "./files.ts";
+import {
+  FrontError,
+  ours,
+  readPrivate,
+  refuseShared,
+  verifyHubSocket,
+} from "./files.ts";
 import type { FrontOptions } from "./front.ts";
 
 /** Behind Tailscale Serve, which brings the certificate and the name. */
@@ -84,6 +90,8 @@ export function readConfig(file: string): ServeConfig | OwnNameConfig {
   for (const [name, value] of Object.entries(fields))
     if (/(?:File|Path|Socket)$/.test(name) && !isAbsolute(value))
       throw new FrontError(`${name} must be absolute`);
+  if (fields[HUB_SOCKET] !== undefined)
+    verifyHubSocket(fields[HUB_SOCKET], false);
   const common = {
     ...(fields[OPTIONAL] === undefined
       ? {}

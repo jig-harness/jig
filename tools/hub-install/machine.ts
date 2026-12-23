@@ -9,14 +9,15 @@ import {
   statSync,
 } from "node:fs";
 import { dirname } from "node:path";
+import { isRecord } from "../../lib/record.ts";
 import { harnesses } from "../../plugin/shared/agent-harness/index.ts";
 import {
   CLAUDE_CODE_RUNTIME,
   CODEX_RUNTIME,
 } from "../../plugin/shared/agent-harness/port.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
-import { type Runner, runCommand } from "./commands.ts";
 import { accountsProblem, readAccounts } from "./accounts.ts";
+import { type Runner, runCommand } from "./commands.ts";
 import { dashboardOriginFor, existingPorts, readJson } from "./config.ts";
 import {
   DASHBOARD_PORT,
@@ -28,6 +29,9 @@ import {
 } from "./layout.ts";
 import { serveState } from "./services.ts";
 import { HubInstallError } from "./staging.ts";
+
+/** The exact bubblewrap executable the harness and dispatcher invoke. */
+export const BUBBLEWRAP = "/usr/bin/bwrap";
 
 export interface TailscaleInfo {
   readonly dnsName: string;
@@ -51,7 +55,22 @@ function which(name: string): string | undefined {
   return Bun.which(name) ?? undefined;
 }
 
-function rootOwnedProblem(path: string): string | undefined {
+function ancestorsProblem(
+  start: string,
+  expectedOwner: number,
+): string | undefined {
+  for (let at = dirname(start); ; at = dirname(at)) {
+    const parent = statSync(at);
+    const sticky = (parent.mode & 0o1000) !== 0;
+    const ownerOk =
+      parent.uid === 0 || (expectedOwner !== 0 && parent.uid === expectedOwner);
+    if (!ownerOk || ((parent.mode & 0o022) !== 0 && !sticky))
+      return `${at} can be changed by another account`;
+    if (at === dirname(at)) return undefined;
+  }
+}
+
+function rootOwnedProblem(path: string, expectedOwner = 0): string | undefined {
   let real: string;
   try {
     real = realpathSync(path);
@@ -64,26 +83,18 @@ function rootOwnedProblem(path: string): string | undefined {
   } catch {
     return `${path} cannot be read`;
   }
-  if (stat.uid !== 0 || (stat.mode & 0o022) !== 0)
+  if (!stat.isFile() || (stat.mode & 0o111) === 0)
+    return `${real} is not an executable file`;
+  if (stat.uid !== expectedOwner || (stat.mode & 0o022) !== 0)
     return `${real} is not owned by root and protected from other writers`;
-  for (let at = dirname(real); ; at = dirname(at)) {
-    const parent = statSync(at);
-    const sticky = (parent.mode & 0o1000) !== 0;
-    if (
-      (parent.uid !== 0 && !sticky) ||
-      ((parent.mode & 0o022) !== 0 && !sticky)
-    )
-      return `${at} can be changed by another account`;
-    if (at === dirname(at)) return undefined;
-  }
+  return (
+    ancestorsProblem(path, expectedOwner) ??
+    (real === path ? undefined : ancestorsProblem(real, expectedOwner))
+  );
 }
 
 function requires(name: string): string | undefined {
-  const found = which(name);
-  if (found === undefined) return `${name} is not on PATH`;
-  if (name === "bwrap" && rootOwnedProblem(found) !== undefined)
-    return rootOwnedProblem(found);
-  return undefined;
+  return which(name) === undefined ? `${name} is not on PATH` : undefined;
 }
 
 function systemdProblem(runner: Runner): string | undefined {
@@ -95,12 +106,17 @@ function systemdProblem(runner: Runner): string | undefined {
   return undefined;
 }
 
-function bubblewrapProblem(runner: Runner): string | undefined {
-  const found = which("bwrap");
-  if (found === undefined) return "bubblewrap is not on PATH";
+export function bubblewrapProblem(
+  runner: Runner,
+  bwrapPath: string = BUBBLEWRAP,
+  expectedOwner = 0,
+): string | undefined {
+  const trust = rootOwnedProblem(bwrapPath, expectedOwner);
+  if (trust !== undefined)
+    return `bubblewrap at ${bwrapPath} is not trusted: ${trust}`;
   const ran = runner(
     [
-      found,
+      bwrapPath,
       "--unshare-user",
       "--unshare-net",
       "--ro-bind",
@@ -158,6 +174,15 @@ function agentCliProblem(): string | undefined {
     : `Claude Code or Codex is not at a root-owned path: ${problem}`;
 }
 
+function readTailscaleLogin(users: unknown, userId: unknown): string {
+  if (!isRecord(users) || userId === undefined) return "installer";
+  const user = users[String(userId)];
+  if (!isRecord(user)) return "installer";
+  return typeof user.LoginName === "string" && user.LoginName
+    ? user.LoginName
+    : "installer";
+}
+
 export function readTailscale(runner: Runner): TailscaleInfo {
   const ran = runner(["tailscale", "status", "--json"], { timeoutMs: 15_000 });
   if (ran.exitCode !== 0)
@@ -170,31 +195,17 @@ export function readTailscale(runner: Runner): TailscaleInfo {
   } catch {
     throw new HubInstallError("Tailscale status is not valid JSON");
   }
-  if (typeof status !== "object" || status === null)
-    throw new HubInstallError("Tailscale status is empty");
-  const record = status as Record<string, unknown>;
-  if (record.BackendState !== "Running")
+  if (!isRecord(status)) throw new HubInstallError("Tailscale status is empty");
+  if (status.BackendState !== "Running")
     throw new HubInstallError("Tailscale is not up");
-  const self = record.Self;
-  if (typeof self !== "object" || self === null)
+  if (!isRecord(status.Self))
     throw new HubInstallError("Tailscale did not name this machine");
-  const selfRecord = self as Record<string, unknown>;
-  if (typeof selfRecord.DNSName !== "string" || !selfRecord.DNSName)
+  if (typeof status.Self.DNSName !== "string" || !status.Self.DNSName)
     throw new HubInstallError("Tailscale gave this machine no name");
-  let login = "installer";
-  const userId = selfRecord.UserID;
-  const users = record.User;
-  if (typeof users === "object" && users !== null && userId !== undefined) {
-    const user = (users as Record<string, unknown>)[String(userId)];
-    if (typeof user === "object" && user !== null) {
-      const name = (user as Record<string, unknown>).LoginName;
-      if (typeof name === "string" && name) login = name;
-    }
-  }
-  const dnsName = selfRecord.DNSName.replace(/\.$/, "").toLowerCase();
+  const dnsName = status.Self.DNSName.replace(/\.$/, "").toLowerCase();
   return {
     dnsName,
-    login,
+    login: readTailscaleLogin(status.User, status.Self.UserID),
     dashboardOrigin: dashboardOriginFor(dnsName),
   };
 }
@@ -238,32 +249,25 @@ function portAvailable(port: number): boolean {
   }
 }
 
-function conflictChecks(
-  runner: Runner,
-  layout: HubInstallLayout,
-  paths: HubInstallPaths,
+function homeConflict(
+  home: string,
+  accountExists: boolean,
   existing: boolean,
 ): string | undefined {
-  const accounts = readAccounts(runner, layout);
-  if (accounts.hub !== undefined || accounts.agents !== undefined) {
-    if (accounts.hub === undefined || accounts.agents === undefined)
-      return "only one of this installer's accounts exists";
-    return accountsProblem({
-      hub: accounts.hub,
-      agents: accounts.agents,
-    });
+  if (existing || accountExists) return undefined;
+  const stat = lstatSync(home, { throwIfNoEntry: false });
+  if (stat === undefined) return undefined;
+  let empty = false;
+  try {
+    empty = stat.isDirectory() && readdirSync(home).length === 0;
+  } catch (error) {
+    swallow(error, `${home} cannot be read during preflight`);
+    empty = false;
   }
-  const hubHome = lstatSync(layout.hubHome, { throwIfNoEntry: false });
-  if (hubHome !== undefined && !existing) {
-    let empty = false;
-    try {
-      empty = hubHome.isDirectory() && readdirSync(layout.hubHome).length === 0;
-    } catch {
-      empty = false;
-    }
-    if (!empty)
-      return `${layout.hubHome} exists without this installer's marker`;
-  }
+  return empty ? undefined : `${home} exists without this installer's marker`;
+}
+
+function unitsConflict(paths: HubInstallPaths): string | undefined {
   for (const unit of [paths.hubUnit, paths.frontUnit, paths.tmpfiles]) {
     const stat = lstatSync(unit, { throwIfNoEntry: false });
     if (stat === undefined) continue;
@@ -274,21 +278,50 @@ function conflictChecks(
     )
       return `${unit} already exists and belongs to another installation`;
   }
-  if (!existing) {
-    for (const [port, name] of [
-      [DEFAULT_PORTS.webhooks, "webhooks"],
-      [DEFAULT_PORTS.host, "host"],
-    ] as const)
-      if (!portAvailable(port))
-        return `The ${name} port ${port} is already in use`;
-  }
+  return undefined;
+}
+
+function portsConflict(existing: boolean): string | undefined {
+  if (existing) return undefined;
+  for (const [port, name] of [
+    [DEFAULT_PORTS.webhooks, "webhooks"],
+    [DEFAULT_PORTS.host, "host"],
+  ] as const)
+    if (!portAvailable(port))
+      return `The ${name} port ${port} is already in use`;
+  return undefined;
+}
+
+function serveConflict(
+  runner: Runner,
+  paths: HubInstallPaths,
+): string | undefined {
   const serve = runner(["tailscale", "serve", "status", "--json"], {
     timeoutMs: 30_000,
   });
   if (serve.exitCode !== 0)
     return `cannot read the Tailscale Serve status: ${serve.stderr.trim()}`;
   const state = serveState(serve.stdout, paths.frontSocket, DASHBOARD_PORT);
-  if (state.state === "conflict") return state.reason;
+  return state.state === "conflict" ? state.reason : undefined;
+}
+
+export function conflictChecks(
+  runner: Runner,
+  layout: HubInstallLayout,
+  paths: HubInstallPaths,
+  existing: boolean,
+  markerOwner = 0,
+): string | undefined {
+  const accounts = readAccounts(runner, layout);
+  const accountIssue = accountsProblem(layout, accounts, markerOwner);
+  if (accountIssue !== undefined) return accountIssue;
+  const conflict =
+    homeConflict(layout.hubHome, accounts.hub !== undefined, existing) ??
+    homeConflict(layout.agentsHome, accounts.agents !== undefined, existing) ??
+    unitsConflict(paths) ??
+    portsConflict(existing) ??
+    serveConflict(runner, paths);
+  if (conflict !== undefined) return conflict;
   if (existing) {
     const config = readJson(paths.hubConfig);
     if (config !== undefined) existingPorts(config);
@@ -303,6 +336,23 @@ function lockHeld(runner: Runner, layout: HubInstallLayout): boolean {
   if (ran.exitCode === 0) return false;
   if (/No such file|Permission denied/i.test(ran.stderr)) return false;
   return true;
+}
+
+function firstToolProblem(
+  runner: Runner,
+  skipAgentCli: boolean,
+): string | undefined {
+  const toolProblems = [
+    systemdProblem(runner),
+    requires("sudo"),
+    requires("bun"),
+    requires("git"),
+    requires("gh"),
+    requires("openssl"),
+    bubblewrapProblem(runner),
+    skipAgentCli ? undefined : agentCliProblem(),
+  ];
+  return toolProblems.find((problem) => problem !== undefined);
 }
 
 export function checkMachine(options: {
@@ -323,18 +373,8 @@ export function checkMachine(options: {
 
   if (process.platform !== "linux")
     fail("system", "The hub installer requires Linux");
-  const toolProblems = [
-    ["systemd", systemdProblem(runner)],
-    ["sudo", requires("sudo")],
-    ["bun", requires("bun")],
-    ["git", requires("git")],
-    ["gh", requires("gh")],
-    ["openssl", requires("openssl")],
-    ["bubblewrap", bubblewrapProblem(runner)],
-    ["agent CLI", options.skipAgentCli ? undefined : agentCliProblem()],
-  ] as const;
-  const badTool = toolProblems.find(([, problem]) => problem !== undefined);
-  if (badTool !== undefined) fail("tools", badTool[1] ?? "");
+  const badTool = firstToolProblem(runner, options.skipAgentCli === true);
+  if (badTool !== undefined) fail("tools", badTool);
   add(
     "tools",
     "Linux with systemd, sudo, bun, git, gh, openssl, bubblewrap, the agent CLI",
@@ -343,14 +383,7 @@ export function checkMachine(options: {
   if (lockHeld(runner, layout))
     fail("concurrent", "Another hub installer is running on this machine");
 
-  let existing: boolean;
-  try {
-    existing = existingInstall(layout);
-  } catch (error) {
-    throw new HubInstallError(
-      error instanceof Error ? error.message : String(error),
-    );
-  }
+  const existing = existingInstall(layout);
   const conflict = conflictChecks(runner, layout, paths, existing);
   if (conflict !== undefined) fail("conflicts", conflict);
   const login = loginProblem(runner);
@@ -362,14 +395,7 @@ export function checkMachine(options: {
       : `only the installing person has a login here; ports ${DEFAULT_PORTS.webhooks} and ${DEFAULT_PORTS.host} are available`,
   );
 
-  let tailscale: TailscaleInfo;
-  try {
-    tailscale = readTailscale(runner);
-  } catch (error) {
-    throw new HubInstallError(
-      error instanceof Error ? error.message : String(error),
-    );
-  }
+  const tailscale = readTailscale(runner);
   add(
     "tailscale",
     `Tailscale is up: the dashboard will be ${tailscale.dashboardOrigin}`,

@@ -4,8 +4,7 @@
 // replaced; a rerun keeps the matching ones and repairs what is missing.
 import { lstatSync, readFileSync } from "node:fs";
 import { isRecord } from "../../lib/record.ts";
-import { writeWhole } from "./commands.ts";
-import type { Ran, Runner } from "./commands.ts";
+import { mustRun, type Runner, writeWhole } from "./commands.ts";
 import {
   DASHBOARD_PORT,
   HUB_USER,
@@ -163,36 +162,28 @@ export function writeUnits(input: UnitCommand): void {
   writeOwnedFile(input.paths.tmpfiles, tmpfilesEntry(input.layout), owner);
 }
 
-function mustRun(
-  runner: Runner,
-  command: readonly string[],
-  what: string,
-): Ran {
-  const ran = runner(command, { timeoutMs: 60_000 });
-  if (ran.exitCode !== 0)
-    throw new HubInstallError(
-      `${what} failed${ran.exitCode === null ? "" : ` (exit ${ran.exitCode})`}${
-        ran.stderr.trim() ? `: ${ran.stderr.trim()}` : ""
-      }`,
-    );
-  return ran;
-}
-
 export function reloadAndEnable(runner: Runner): void {
-  mustRun(runner, ["systemctl", "daemon-reload"], "Reloading systemd units");
+  mustRun(runner, ["systemctl", "daemon-reload"], "Reloading systemd units", {
+    timeoutMs: 60_000,
+  });
   mustRun(
     runner,
     ["systemctl", "enable", "jig-hub.service", "jig-front.service"],
     "Enabling the Jig services",
+    { timeoutMs: 60_000 },
   );
 }
 
 export function startUnit(runner: Runner, unit: string): void {
-  mustRun(runner, ["systemctl", "start", unit], `Starting ${unit}`);
+  mustRun(runner, ["systemctl", "start", unit], `Starting ${unit}`, {
+    timeoutMs: 60_000,
+  });
 }
 
 export function stopUnit(runner: Runner, unit: string): void {
-  mustRun(runner, ["systemctl", "stop", unit], `Stopping ${unit}`);
+  mustRun(runner, ["systemctl", "stop", unit], `Stopping ${unit}`, {
+    timeoutMs: 60_000,
+  });
 }
 
 export type ServeState =
@@ -213,6 +204,56 @@ function exposesPublic(value: unknown): boolean {
   return false;
 }
 
+function webEntryMatches(entry: unknown, target: string): boolean {
+  if (!isRecord(entry) || !isRecord(entry.Handlers)) return false;
+  const handlers = Object.values(entry.Handlers);
+  return (
+    handlers.length > 0 &&
+    handlers.every((handler) => isRecord(handler) && handler.Proxy === target)
+  );
+}
+
+function webServeState(
+  web: unknown,
+  target: string,
+  port: number,
+): ServeState | undefined {
+  if (!isRecord(web)) return undefined;
+  const portText = String(port);
+  let configured = false;
+  for (const [name, entry] of Object.entries(web)) {
+    if (!name.endsWith(`:${portText}`) && name !== portText) continue;
+    if (!webEntryMatches(entry, target))
+      return {
+        state: "conflict",
+        reason: `Tailscale Serve already uses port ${port}`,
+      };
+    configured = true;
+  }
+  return configured ? { state: "configured" } : undefined;
+}
+
+function tcpServeConflict(
+  tcp: unknown,
+  port: number,
+  configured: boolean,
+): ServeState | undefined {
+  const portText = String(port);
+  if (!isRecord(tcp) || !Object.hasOwn(tcp, portText)) return undefined;
+  const entry = tcp[portText];
+  if (!isRecord(entry) || entry.HTTPS !== true)
+    return {
+      state: "conflict",
+      reason: `Tailscale Serve already uses port ${port} without HTTPS`,
+    };
+  if (!configured)
+    return {
+      state: "conflict",
+      reason: `Tailscale Serve already uses port ${port}`,
+    };
+  return undefined;
+}
+
 /** What a `tailscale serve status --json` answer says about our route. */
 export function serveState(
   text: string,
@@ -226,59 +267,21 @@ export function serveState(
   try {
     status = JSON.parse(trimmed);
   } catch {
-    if (/Funnel on|funnel/i.test(trimmed))
-      return { state: "conflict", reason: "Tailscale Funnel is enabled" };
-    return {
-      state: "conflict",
-      reason: "Tailscale Serve answered unknown status",
-    };
+    return /Funnel on|funnel/i.test(trimmed)
+      ? { state: "conflict", reason: "Tailscale Funnel is enabled" }
+      : {
+          state: "conflict",
+          reason: "Tailscale Serve answered unknown status",
+        };
   }
   if (exposesPublic(status))
     return { state: "conflict", reason: "Tailscale Funnel is enabled" };
   if (!isRecord(status)) return { state: "absent" };
-  const target = `unix:${socketPath}`;
-  const portText = String(port);
-  let configured = false;
-  const web = status.Web;
-  if (isRecord(web)) {
-    for (const [name, entry] of Object.entries(web)) {
-      if (!name.endsWith(`:${portText}`) && name !== portText) continue;
-      if (!isRecord(entry) || !isRecord(entry.Handlers))
-        return {
-          state: "conflict",
-          reason: `Tailscale Serve already uses port ${port}`,
-        };
-      const handlers = Object.values(entry.Handlers);
-      if (handlers.length === 0)
-        return {
-          state: "conflict",
-          reason: `Tailscale Serve already uses port ${port}`,
-        };
-      for (const handler of handlers) {
-        const proxy = isRecord(handler) ? handler.Proxy : undefined;
-        if (proxy !== target)
-          return {
-            state: "conflict",
-            reason: `Tailscale Serve already uses port ${port}`,
-          };
-      }
-      configured = true;
-    }
-  }
-  const tcp = status.TCP;
-  if (isRecord(tcp) && Object.hasOwn(tcp, portText)) {
-    const entry = tcp[portText];
-    if (!isRecord(entry) || entry.HTTPS !== true)
-      return {
-        state: "conflict",
-        reason: `Tailscale Serve already uses port ${port} without HTTPS`,
-      };
-    if (!configured)
-      return {
-        state: "conflict",
-        reason: `Tailscale Serve already uses port ${port}`,
-      };
-  }
+  const web = webServeState(status.Web, `unix:${socketPath}`, port);
+  if (web?.state === "conflict") return web;
+  const configured = web?.state === "configured";
+  const tcp = tcpServeConflict(status.TCP, port, configured);
+  if (tcp !== undefined) return tcp;
   return configured ? { state: "configured" } : { state: "absent" };
 }
 
@@ -307,6 +310,7 @@ export function configureServe(
       `unix:${paths.frontSocket}`,
     ],
     "Configuring Tailscale Serve",
+    { timeoutMs: 60_000 },
   );
   const after = runner(["tailscale", "serve", "status", "--json"], {
     timeoutMs: 30_000,

@@ -1,6 +1,7 @@
-import { chmodSync, lstatSync, rmSync } from "node:fs";
+import { chmodSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import type { HubAddress, HubListener } from "../server/types.ts";
+import { prepareUnixSocket } from "../server/unix-socket.ts";
 import { Refusal } from "./failure.ts";
 
 function closeServer(server: Server) {
@@ -24,7 +25,9 @@ export interface Reservations {
 
 export async function reserveListeners(
   listeners: Readonly<Partial<Record<HubListener, HubAddress>>>,
+  options?: { readonly chmod?: (path: string, mode: number) => void },
 ): Promise<Reservations> {
+  const chmod = options?.chmod ?? chmodSync;
   const servers: Partial<Record<HubListener, Server>> = {};
   const release = async () => {
     await Promise.all(Object.values(servers).map(closeServer));
@@ -38,28 +41,25 @@ export async function reserveListeners(
       server.maxConnections = 0;
       servers[name] = server;
       try {
+        if ("path" in address) await prepareUnixSocket(address.path);
         await new Promise<void>((resolve, reject) => {
           server.once("error", reject);
           if ("path" in address) {
-            const left = lstatSync(address.path, { throwIfNoEntry: false });
-            if (left !== undefined) {
-              if (!left.isSocket()) {
-                reject(new Error(`${address.path} is not a socket`));
-                return;
-              }
-              rmSync(address.path, { force: true });
-            }
             server.listen(address.path, () => {
-              chmodSync(address.path, 0o600);
+              server.off("error", reject);
               resolve();
             });
           } else {
             server.listen(
               { host: address.hostname, port: address.port },
-              resolve,
+              () => {
+                server.off("error", reject);
+                resolve();
+              },
             );
           }
         });
+        if ("path" in address) chmod(address.path, 0o600);
       } catch (cause) {
         throw new Refusal(
           "listener-bind-failed",
