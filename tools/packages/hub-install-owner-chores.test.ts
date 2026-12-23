@@ -903,7 +903,12 @@ test("an origin that does not answer the opt-in fetch keeps no other git command
   const silent = Bun.listen({
     hostname: "127.0.0.1",
     port: 0,
-    socket: { open: (socket) => void connections.push(socket), data() {} },
+    socket: {
+      open: (socket) => void connections.push(socket),
+      data() {
+        // What git asks for gets no answer.
+      },
+    },
   });
   git(clone, [
     "remote",
