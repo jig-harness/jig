@@ -179,6 +179,21 @@ export function pickupRefusalRelease({ code, toolUnavailable }: Refused) {
   return undefined;
 }
 
+export const reportWorkerExit = (
+  ledger: Pick<LaunchLedger, "exited">,
+  { workId, attempt }: Grant,
+  workerRunId: string,
+  exitCode: number,
+  exitedAtMs: number,
+) =>
+  ledger.exited(workId, attempt, {
+    kind: "launch-exited",
+    workerRunId,
+    exitCode,
+    zeroLiveProcesses: true,
+    exitedAtMs,
+  });
+
 /** Settle an admitted launch that an account wait learned since its admission
  * stopped before its first order. The refusal stays in the slot for recovery,
  * the launch effect is reported exited and the lease gives the pickup back. */
@@ -221,18 +236,13 @@ export async function interruptedLaunch(
   seat.agentEnded();
   ports.log("ended", { workId, attempt, answer: "ended", exitCode });
   lease.workerEnded();
-  await ledger.exited(workId, attempt, {
-    kind: "launch-exited",
-    workerRunId: runId,
-    exitCode,
-    zeroLiveProcesses: true,
-    exitedAtMs: ports.clock.now(),
-  });
+  await reportWorkerExit(ledger, grant, runId, exitCode, ports.clock.now());
   await undoClaim?.(signal, lease.live, lease.live);
   return "runner-budget-exhausted";
 }
 
-/** Hand the answer to publication, or return a pickup the runner could not start. */
+/** Save the proposal before reporting the worker exit, then hand it to
+ * publication. Return the pickup if the runner could not start. */
 export async function finishExecution(
   ports: Pick<HostPorts, "config" | "finish" | "outlives">,
   result: Pick<
@@ -241,23 +251,27 @@ export async function finishExecution(
   >,
   lease: KeptLease,
   undoClaim: UndoClaim | undefined,
+  reportExit?: () => Promise<void>,
 ): Promise<ReleaseReason | undefined> {
   const { offer, grant, answer, signal } = result;
   const { config } = ports;
+  const root = join(config.attempts, grant.leaseId);
+  const files = join(config.unpublished, grant.leaseId);
+  try {
+    if (answer.kind === "proposed") {
+      mkdirSync(config.unpublished, { recursive: true, mode: 0o700 });
+      renameSync(join(root, OUTPUT), files);
+    }
+  } finally {
+    await reportExit?.();
+  }
   if (offer.target.targetKind === "pickup" && answer.kind === "refused") {
     // Without a worker the lease can run out here while the signal stays open.
     await undoClaim?.(signal, lease.live, lease.live);
     const reason = pickupRefusalRelease(answer);
     if (reason) return reason;
   }
-  const root = join(config.attempts, grant.leaseId);
   const measured = measuredIn(root, grant);
-  const files = join(config.unpublished, grant.leaseId);
-  // Keep a proposal where it can outlive the attempt's directory.
-  if (answer.kind === "proposed") {
-    mkdirSync(config.unpublished, { recursive: true, mode: 0o700 });
-    renameSync(join(root, OUTPUT), files);
-  }
   if (!signal.aborted)
     await ports.finish({
       ...result,

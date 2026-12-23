@@ -75,7 +75,7 @@ async function withFirstRun(
     world: FirstRun,
     serve: (
       walk: () => Promise<void>,
-      options?: { crash: boolean },
+      options?: { crash?: boolean; clockOffsetMs?: number },
     ) => Promise<unknown>,
     program: Program,
   ) => Promise<void>,
@@ -96,11 +96,11 @@ async function withFirstRun(
     clock.set(-HOLD_MS);
     await run(
       world,
-      (walk, options) =>
+      (walk, { clockOffsetMs = 0, ...options } = {}) =>
         program.serve(
           async (listeners) => {
             world.hubIsAt(listeners);
-            clock.set(0);
+            clock.set(clockOffsetMs);
             await walk();
           },
           { ...world.apis.start, overrides: { sources }, ...options },
@@ -137,6 +137,86 @@ const withLimitedCodex = (run: Parameters<typeof withFirstRun>[0]) => {
     },
   });
 };
+
+test.skipIf(isSkipped).each(["host link", "Hub restart"] as const)(
+  "publish one draft when the agent finishes during a %s outage",
+  async (outage) => {
+    const tenMinutes = 10 * 60_000;
+    await withFirstRun(async (world, serve, program) => {
+      const { forge } = world;
+      const issue = 12;
+      const text = "Kept through the outage.\n";
+      const launch = async () => {
+        await world.enroll();
+        world.startUnit();
+        await world.event("following");
+        world.openIssue(issue);
+        plan(world, text, true);
+        await world.dispatch(issue);
+        await agentEvent(suite, "staying");
+        world.holdExitReport();
+      };
+      const finishOffline = async () => {
+        signalIsolatedAgent(suite);
+        try {
+          await eventually(
+            "the launch exit report is pending",
+            world.exitReportWaiting,
+          );
+          expect(world.unpublished()).toEqual([forge.patchOf(text)]);
+          expect(forge.pulls).toEqual([]);
+        } finally {
+          world.releaseExitReport();
+        }
+        await world.event("hub-disconnected");
+        await world.waiting(issue, "hub");
+      };
+      const publish = async () => {
+        world.approve(await world.waiting(issue, "approval"));
+        await world.event("released", issue);
+        await world.event("hub-reconnected");
+        expect(world.attempts(issue)).toEqual(["completed"]);
+        expect(forge.pushes).toBe(1);
+        expect(forge.pulls).toMatchObject([
+          { draft: true, head: "jig/issue-12-1" },
+        ]);
+        expect(world.unpublished()).toEqual([]);
+        expect(
+          world
+            .events()
+            .map(({ event }) => event)
+            .filter(
+              (event) =>
+                event === "hub-disconnected" || event === "hub-reconnected",
+            ),
+        ).toEqual(["hub-disconnected", "hub-reconnected"]);
+      };
+      if (outage === "host link") {
+        await serve(async () => {
+          await launch();
+          program.hostConnection(false);
+          try {
+            await finishOffline();
+            expect(await world.dispatch(issue, 1)).toStartWith(
+              "already-claimed:",
+            );
+          } finally {
+            program.hostConnection(true);
+          }
+          await publish();
+        });
+      } else {
+        await serve(launch, { crash: true });
+        await finishOffline();
+        const leaseExpiry = world.leaseExpiry(issue);
+        program.clock.set(tenMinutes);
+        expect(program.clock.now()).toBeGreaterThan(leaseExpiry);
+        await serve(publish, { clockOffsetMs: tenMinutes });
+      }
+    });
+  },
+  SLOW,
+);
 
 test.skipIf(isSkipped)(
   "take an issue from dispatch to one draft pull request, and then the next issue",
