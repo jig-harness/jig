@@ -319,11 +319,8 @@ async function browserMerge(standing: boolean) {
     await heading.waitFor({ timeout: 8_000 });
     expect(await merge.count()).toBe(0);
     await tick();
-    let releaseSnapshot = () => {};
-    if (standing)
-      snapshotHeld = new Promise((resolve) => {
-        releaseSnapshot = resolve;
-      });
+    const snapshot = Promise.withResolvers<void>();
+    if (standing) snapshotHeld = snapshot.promise;
     await page.reload();
     if (standing) {
       const toggle = page.getByRole("switch", {
@@ -338,7 +335,7 @@ async function browserMerge(standing: boolean) {
       expect(
         await page.locator(".connection").getAttribute("data-phase"),
       ).not.toBe("live");
-      releaseSnapshot();
+      snapshot.resolve();
       // The switch comes with the live feed, however early Merge's answer came.
       step = "the live feed after the publisher's report";
       await page

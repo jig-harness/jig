@@ -63,10 +63,7 @@ test("an answer read while catching up shows the switch once the feed is live", 
 
 test("the pane records whether its heading shows the Hub's answer", async () => {
   const fixture = await writesFixture();
-  let answer = () => {};
-  const answered = new Promise<void>((resolve) => {
-    answer = resolve;
-  });
+  const { promise: answered, resolve: answer } = Promise.withResolvers<void>();
   const control = mergeable({ button: "none", whenReady: "off" });
   Object.defineProperty(fixture.viewer, "merge", {
     value: async () => {
