@@ -307,6 +307,8 @@ export function tabState(
   return child ? "busy" : "idle";
 }
 
+const UNREADABLE_TABLE = "the process table could not be read";
+
 /** How closing one tab ended. */
 export type CloseOutcome =
   | "closed"
@@ -315,7 +317,7 @@ export type CloseOutcome =
   | "gone"
   | "shell gone"
   | "out of time"
-  | "the process table could not be read"
+  | typeof UNREADABLE_TABLE
   | { failed: string };
 
 /** A busy tab is "reused" when a child lies outside the ending run's `known` set. */
@@ -372,7 +374,7 @@ export async function closeRunTab(
   const tableBudget = within(until, TABLE_CALL_SEC);
   if (tableBudget === null) return "out of time";
   const rows = await deps.table(tableBudget);
-  if (rows === null) return "the process table could not be read";
+  if (rows === null) return UNREADABLE_TABLE;
   const state = tabState(tab, rows);
   if (state === "gone") {
     // The terminal can outlive its shell: only Orca's own answer drops it.
@@ -609,7 +611,7 @@ function childPids(tab: RunTab, rows: ProcessRow[]): number[] {
  * a child of the shell outside it is a person's new work: the closer stops
  * there and leaves the tab.
  */
-async function closeAfterExit(
+export async function closeAfterExit(
   handle: string,
   pid: number,
   known: ReadonlySet<number>,
@@ -623,7 +625,11 @@ async function closeAfterExit(
   for (;;) {
     const outcome = await closeRunTab(tab, deps, undefined, known);
     if (outcome === "reused") return "busy";
-    if (outcome !== "busy" || deps.now() >= deadline) return outcome;
+    if (
+      (outcome !== "busy" && outcome !== UNREADABLE_TABLE) ||
+      deps.now() >= deadline
+    )
+      return outcome;
     await deps.sleep(POLL_MS);
   }
 }
