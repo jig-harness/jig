@@ -45,7 +45,7 @@ export function harnesses(): readonly AgentHarness[] {
 }
 
 /** How long discovery may take across every reader before it reports nothing. */
-export const RUNNING_SESSION_DEADLINE_MS = 3_000;
+const RUNNING_SESSION_DEADLINE_MS = 3_000;
 
 /** A reader's answer by `ms`; a reader that throws, rejects or is late counts as not detected. */
 async function readBy(
