@@ -417,23 +417,30 @@ describe("repoScope memoisation and explicit repository scoping", () => {
 
   it("keeps configured Git scope and reuses it with a copied forge environment", () => {
     const config = join(root, "global.gitconfig");
+    const otherConfig = join(root, "other.gitconfig");
     writeFileSync(
       config,
       '[remote "origin"]\n\tgh-resolved = scoped/project\n',
     );
+    writeFileSync(
+      otherConfig,
+      '[remote "origin"]\n\tgh-resolved = other/project\n',
+    );
     const script = `
       import { writeFileSync } from "node:fs";
       import { ghRunScopeForCall } from ${JSON.stringify(import.meta.resolve("../outbound/github-scope.ts"))};
-      const [repo, config] = process.argv.slice(1);
+      const [repo, config, otherConfig] = process.argv.slice(1);
       const args = ["api", "repos/{owner}/{repo}/issues"];
       const opts = { signal: new AbortController().signal };
       const first = await ghRunScopeForCall(args, process.env, repo, opts);
       writeFileSync(config, '[remote "origin"]\\n\\tgh-resolved = moved/project\\n');
       const second = await ghRunScopeForCall(args, { ...process.env }, repo, opts);
-      console.log(JSON.stringify([first, second]));
+      const otherEnv = { ...process.env, GIT_CONFIG_GLOBAL: otherConfig };
+      const third = await ghRunScopeForCall(args, otherEnv, repo, opts);
+      console.log(JSON.stringify([first, second, third]));
     `;
     const result = Bun.spawnSync(
-      [process.execPath, "-e", script, repo, config],
+      [process.execPath, "-e", script, repo, config, otherConfig],
       {
         env: {
           PATH: CLEAN_GIT_ENV.PATH,
@@ -448,6 +455,7 @@ describe("repoScope memoisation and explicit repository scoping", () => {
     expect(JSON.parse(result.stdout.toString())).toEqual([
       "scoped/project",
       "scoped/project",
+      "other/project",
     ]);
   });
 

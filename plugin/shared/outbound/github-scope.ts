@@ -27,6 +27,7 @@
  * repository.
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { credentialKey } from "./budget.ts";
 import { apiRoute, VALUED } from "./gh-route.ts";
@@ -191,7 +192,7 @@ const ORIGINS_KEPT = 256;
 /** How long a read of a directory's remote is reused, so a changed remote is read again. */
 const ORIGIN_TTL_MS = 30_000;
 
-/** What this process read of each directory's repository, by its resolved path. */
+/** What this process read of a directory's repository, for the Git environment used. */
 const origins = new Map<string, { repo: string | null; at: number }>();
 
 /** One local `git` read in `dir`: its stdout, or `null` when the read failed (a spawn error, a timeout), which is not an absence. */
@@ -258,7 +259,7 @@ function gitReadAsync(
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let child: ReturnType<typeof spawnCommand>;
-    const windows = windowsProcessLifecycle(gitIdentityEnv(env));
+    const windows = windowsProcessLifecycle(env);
     const detached = !windows.enabled;
     try {
       child = spawnCommand([git, "-C", dir, ...args], {
@@ -368,7 +369,7 @@ export async function originRepoFresh(
   opts: OriginReadOptions = {},
 ): Promise<string | null> {
   if (gitConfigEnvOverride(env)) return null;
-  return readOriginRepoAsync(resolve(dir), env, opts);
+  return readOriginRepoAsync(resolve(dir), gitIdentityEnv(env), opts);
 }
 
 /** Bounds one fresh origin read: either cancels it, or gives the whole read one epoch deadline. */
@@ -475,7 +476,7 @@ async function readOriginRepoAsync(
 ): Promise<string | null> {
   const resolved = await gitReadAsync(
     at,
-    ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"],
+    ["config", "--includes", "--get-regexp", "^remote\\..*\\.gh-resolved$"],
     env,
     opts,
   );
@@ -484,7 +485,7 @@ async function readOriginRepoAsync(
   if (repo !== null) return repo;
   const url = await gitReadAsync(
     at,
-    ["config", "--get", `remote.${remote}.url`],
+    ["config", "--includes", "--get", `remote.${remote}.url`],
     env,
     opts,
   );
@@ -534,18 +535,22 @@ export async function ghRunScopeForCall(
   cwd: string | undefined,
   opts: OriginReadOptions,
 ): Promise<string | null> {
-  if (opts.signal === undefined && opts.deadlineAt === undefined)
-    return ghRunScope(args, env, cwd);
   const named = ghRunScope(args, env, cwd, null);
   if (named !== null || githubToken(env) !== null) return named;
   const at = resolve(cwd ?? process.cwd());
-  const known = origins.get(at);
+  // Git can consult configuration overrides, home directories and PATH
+  // wrappers. Key by the entire invocation environment without retaining it.
+  const entries = Object.entries(env).filter(
+    ([, value]) => value !== undefined,
+  );
+  const key = createHash("sha256")
+    .update(JSON.stringify([at, entries.sort()]))
+    .digest("hex");
+  const known = origins.get(key);
   if (known !== undefined && currentMs() - known.at < ORIGIN_TTL_MS)
     return known.repo;
-  // Match originRepo's Git environment and cache. The invocation's forge
-  // environment determines the explicit scope above and may be a copy.
-  const repo = await readOriginRepoAsync(at, process.env, opts);
-  return repo === null ? null : keep(at, repo);
+  const repo = await readOriginRepoAsync(at, env, opts);
+  return repo === null ? null : keep(key, repo);
 }
 
 /**
