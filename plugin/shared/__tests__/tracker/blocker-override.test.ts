@@ -526,4 +526,12 @@ describe("SKILL.md blocker-override shell quoting and native Linear guidance", (
     );
     expect(guidance).toContain("stop the native claim");
   });
+
+  it("documents the read-only tracker command for native blocker checks", () => {
+    const operations = readFileSync(
+      join(skillPath, "../references/config-and-tracker.md"),
+      "utf8",
+    );
+    expect(operations).toContain('skill do-item tracker relations "<KEY>"');
+  });
 });
