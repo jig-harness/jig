@@ -660,7 +660,9 @@ test("a hold or stop of the issue, or a label, reaches the round that runs", asy
   }
 });
 
-test("a review round preview still compares after its base advances", async () => {
+// Dashboard approval and a decision-gated push both ask this of the preview;
+// the publisher rechecks that the newer base still contains the round's base.
+test("a review or conflict round preview still compares after its base advances", async () => {
   await using on = await pullOnHub();
   await on.read({ "thread-1": 1 });
   expect(await on.offer()).toMatchObject({ ok: true });
@@ -672,13 +674,16 @@ test("a review round preview still compares after its base advances", async () =
     baseSha: BASE,
     baseBranch: "main",
   } as NonNullable<PublicationPreview["round"]>;
+  const conflict = { ...round, conflict: { outside: [], files: [] } };
   const compares = () => {
     using sqlite = new Database(on.hub.config.databasePath, {
       readonly: true,
     });
-    return currentRoundComparison(drizzle(sqlite), lease.workId, round);
+    return [round, conflict].map((each) =>
+      currentRoundComparison(drizzle(sqlite), lease.workId, each),
+    );
   };
-  expect(compares()).toBe(true);
+  expect(compares()).toEqual([true, true]);
   const later = "9".repeat(40);
   await on.read(
     { "thread-1": 1 },
@@ -688,7 +693,7 @@ test("a review round preview still compares after its base advances", async () =
       updatedAt: "2026-12-16T11:30:00Z",
     },
   );
-  expect(compares()).toBe(true);
+  expect(compares()).toEqual([true, true]);
 });
 
 test("a conflict round outlives its base, also with its push in flight", async () => {
