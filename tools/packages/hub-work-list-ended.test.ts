@@ -158,7 +158,8 @@ test("at 12,000 attempts of a day a figure's page reads about what the whole lis
   );
   // The day adds a row per item of the figure and a few statements.
   expect(figure.runs + dayRows.runs).toBeLessThanOrEqual(whole.runs + 5);
-  expect(dayRows.rows).toBeLessThanOrEqual(4_002);
+  // A row for each of the 4,000 items, and a few of the grant.
+  expect(dayRows.rows).toBeLessThanOrEqual(4_000 + 8);
   expect(figure.rows + dayRows.rows).toBeLessThanOrEqual(whole.rows * 1.5);
   expect(figure.bytes).toBeLessThanOrEqual(whole.bytes * 1.05);
 }, 120_000);

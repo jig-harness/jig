@@ -17,7 +17,17 @@ import { readOpenIssueWithLabels } from "./issue.ts";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
 import { readHoldLabels, readReviewSizeBounds, readSetup } from "./setup.ts";
 import type { Offer } from "./slot.ts";
-import { takeTurns } from "../turns.ts";
+import { atMost, takeTurns } from "../turns.ts";
+
+/** Waits for the turn to prepare a workspace, and gives it back when disposed. */
+export type PreparationTurns = (signal: AbortSignal) => Promise<Disposable>;
+const always: PreparationTurns = () =>
+  Promise.resolve({ [Symbol.dispose]: () => undefined });
+
+/** The host's line of preparations, one at a time unless it says how many. */
+export const hostPreparations = ({
+  preparations = 1,
+}: Pick<HostConfig, "preparations">): PreparationTurns => atMost(preparations);
 
 const GIT_MS = 300_000;
 const inTurn = takeTurns();
@@ -252,12 +262,14 @@ export function issueReads(
     );
 }
 
-/** `registries` are those the host's owner added for the repository. */
+/** `registries` are those the host's owner added for the repository.
+ * `preparing` gives the turns that the host's preparations share. */
 export function attemptWorkspace(
   git: string,
   clone: string,
   root: string,
   registries: readonly string[],
+  preparing: PreparationTurns = always,
 ) {
   const { inClone, have } = cloneAccess(git, clone);
 
@@ -287,6 +299,13 @@ export function attemptWorkspace(
       if (base !== sha) await have(base, signal);
       const setup = await readSetup(inClone, base, signal);
       const at = join(root, WORKSPACE);
+      // The checkout and the install write much in a short time, so they wait
+      // for the host's other preparations.
+      using _turn = await preparing(signal).catch(() => {
+        throw new ProgramFailed(
+          "The workspace was stopped before its turn to be prepared",
+        );
+      });
       await checkout(sha, signal);
       await prepareWorkspace(root, at, setup, signal, { registries });
     },

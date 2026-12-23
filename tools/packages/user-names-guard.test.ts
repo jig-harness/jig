@@ -87,6 +87,12 @@ const ALLOW_LIST: readonly AllowRule[] = [
   },
   {
     pattern:
+      /^released:(?:runner-budget-exhausted|runner-tool-unavailable|host-shutdown)$/,
+    reason:
+      "Stored release codes of an attempt (lease.release reasons), matched but never shown.",
+  },
+  {
+    pattern:
       /^(?:One (?:label|owner\/repo|name) per line|Use one line without control characters\.|Command line|Let the jig command line or a private tool read Jig as you\.|Changed lines ?|Lines changed | lines before |line|lines|Compare issue priority first, then total additions and deletions\. Unknown values sort last in each comparison\. Jig does not report waiting pickups, high-risk lines or the time a pull request has been ready yet, so they do not count\.)$/,
     reason:
       "Ordinary English line of text, diff lines, or command line (not factory line).",

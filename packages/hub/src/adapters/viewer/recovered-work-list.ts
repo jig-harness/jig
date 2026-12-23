@@ -48,6 +48,9 @@ export interface RecoveredWorkListOptions {
   readonly storage: Pick<RecoveredHubStorage, "openWorkItems" | "linkedItems"> &
     Partial<Pick<RecoveredHubStorage, "endedWork24h">>;
   readonly repositories: readonly BoundRepository[];
+  /** The bindings a machine's day is read against: the native ones, whose
+   * measurements a grant can see. */
+  readonly measuredRepositories?: readonly BoundRepository[];
   readonly pickupLabels?: readonly string[];
   /** A secret of this Hub instance for nothing but cursors. */
   readonly cursorKey: Uint8Array;
@@ -153,8 +156,12 @@ export function createRecoveredWorkList({
   recoveryEpoch,
   now,
   pickupLabels = [],
+  measuredRepositories = repositories,
 }: RecoveredWorkListOptions) {
-  const { names, visible, rowOf } = workRows({ storage, repositories });
+  const { names, nameOf, visible, scope, rowOf } = workRows({
+    storage,
+    repositories,
+  });
   const cursors = viewerCursors(cursorKey);
 
   function opened(
@@ -191,7 +198,7 @@ export function createRecoveredWorkList({
       {
         subject: viewerSubject(access.principalId),
         grantRevision: access.grantRevision,
-        repositories,
+        repositories: measuredRepositories,
       },
       endedOn.hostId,
       endedOn.outcome,
@@ -232,23 +239,27 @@ export function createRecoveredWorkList({
       );
     const tally = endedTally(ended, Boolean(canSelect));
     const page = selectPage(order, limit, after);
+    const linkedRepositories = scope(access);
     const args: Parameters<RecoveredHubStorage["openWorkItems"]> = [
-      visible(access, repoIds),
+      scope(access, repoIds),
       whole ? MAX_ITEMS : limit,
       filter.includeRecentlyDone ? nowMs - RECENTLY_DONE_MS : undefined,
       search && {
         linkedIssueRepositories:
           others.issueKeys || others.epicIds || group !== undefined
-            ? visible(access)
+            ? linkedRepositories
             : undefined,
-        matches: ({ repositoryId, ...fields }, mayHaveLinkedIssues) =>
+        matches: (
+          { partition, repositoryId, ...fields },
+          mayHaveLinkedIssues,
+        ) =>
           search(
-            { ...fields, repoId: names.get(repositoryId) ?? "" },
+            { ...fields, repoId: nameOf({ partition, repositoryId }) ?? "" },
             mayHaveLinkedIssues,
           ),
       },
       {
-        linkedRepositories: visible(access),
+        linkedRepositories,
         rejectOverflow: !!whole,
         ...tally.read,
         ...(others.workflowStates?.every(
@@ -268,6 +279,7 @@ export function createRecoveredWorkList({
                 forgeLogins: access,
                 everyone: workScope === "everyone",
                 repositoryNames: names,
+                repositoryNameOf: nameOf,
                 pickupLabels,
               },
             }),
@@ -446,6 +458,7 @@ export function createRecoveredWorkList({
           position,
           page: page(wanted.value, found, access),
           repositoryIds: visible(access),
+          scopedRepositories: scope(access),
         });
       },
       signal,
