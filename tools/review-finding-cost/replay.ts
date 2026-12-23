@@ -306,12 +306,11 @@ function accumulateAvoidable(
 ) {
   const agent: BoundedRange = { low: 0, high: 0, missingEvents: 0 };
   const human: BoundedRange = { low: 0, high: 0, missingEvents: 0 };
-  const extraRounds = { low: 0, high: 0 };
+  const extraRoundRoles = new Map<string, { exclusive: boolean }>();
   const perFindingAgent = new Map<string, number | null>();
   const perFindingHuman = new Map<string, number | null>();
   const perFindingShared = new Map<string, string[]>();
 
-  const countedExtraRounds = new Set<string>();
   for (const { changeId, event, keys } of eventLinks) {
     if (!AVOIDABLE_EVENT_KINDS.has(event.kind)) continue;
     const role = classifyPreventedEvent(keys, preventedKeys);
@@ -321,11 +320,12 @@ function accumulateAvoidable(
     addRangeValue(agent, event.respondingAgentSpendUsd, isExclusive);
     addRangeValue(human, event.humanEffortMinutes, isExclusive);
     if (event.kind === "extra-round") {
-      const roundKey = `${changeId}:${event.revision}:${event.round}`;
-      if (!countedExtraRounds.has(roundKey)) {
-        countedExtraRounds.add(roundKey);
-        extraRounds.high++;
-        if (isExclusive) extraRounds.low++;
+      const roundKey = JSON.stringify([changeId, event.revision, event.round]);
+      const seen = extraRoundRoles.get(roundKey);
+      if (seen === undefined) {
+        extraRoundRoles.set(roundKey, { exclusive: isExclusive });
+      } else if (isExclusive) {
+        seen.exclusive = true;
       }
     }
     recordFindingAttribution(
@@ -338,6 +338,11 @@ function accumulateAvoidable(
       perFindingShared,
     );
   }
+
+  const extraRounds = {
+    low: [...extraRoundRoles.values()].filter((r) => r.exclusive).length,
+    high: extraRoundRoles.size,
+  };
 
   return {
     agent,

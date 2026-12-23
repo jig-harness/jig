@@ -221,13 +221,13 @@ function buildSeverityRow(
   const confirmed = group.filter(
     (f) => f.independentStatus === "confirmed",
   ).length;
-  const missingEventCount = group.reduce(
-    (total, f) =>
-      total +
-      f.missingEvents.length +
-      (changeMissingEventCounts.get(f.changeId) ?? 0),
-    0,
-  );
+  const missingEventCount =
+    group.reduce((total, f) => total + f.missingEvents.length, 0) +
+    [...new Set(group.map((f) => f.changeId))].reduce(
+      (total, changeId) =>
+        total + (changeMissingEventCounts.get(changeId) ?? 0),
+      0,
+    );
   const agent: SeverityCostTotals = {
     total: 0,
     measured: 0,

@@ -400,6 +400,222 @@ describe("extra-round scoping and positive control losses", () => {
     expect(replay.simulatedEffects.avoidableExtraRounds.high).toBe(4);
   });
 
+  test("keeps the round key unambiguous when ids and revisions contain delimiters", () => {
+    const change = (
+      id: string,
+      revision: string,
+      cause: string,
+    ): EvidenceDataset["changes"][number] => ({
+      id,
+      sample: "ordinary",
+      revisions: [{ id: revision, round: 2, at: "2026-12-01T10:00:00Z" }],
+      reviewerRuns: [],
+      findings: [
+        {
+          id: `${id}-finding`,
+          reviewer: "rev-a",
+          revision,
+          round: 1,
+          at: "2026-12-01T10:01:00Z",
+          cause,
+          anchor: { path: "src/a.ts", line: 1 },
+          severity: "medium",
+          presentation: "actionable-patch",
+          proposedPatch: true,
+          proofGap: true,
+          claim: "Unproven patch suggestion",
+          evidence: [
+            {
+              id: `${id}-evidence`,
+              kind: "assertion-only",
+              summary: "no evidence",
+              hasProofGap: true,
+            },
+          ],
+        },
+      ],
+      events: [
+        {
+          id: `${id}-extra`,
+          kind: "extra-round",
+          revision,
+          round: 2,
+          at: "2026-12-01T10:30:00Z",
+          findingIds: [`${id}-finding`],
+          unnecessaryChange: true,
+          respondingAgentSpendUsd: 0.3,
+          spendEstimated: false,
+          humanEffortMinutes: 3,
+          elapsedWaitMs: 10_000,
+        },
+      ],
+    });
+    const dataset: EvidenceDataset = {
+      schemaVersion: SCHEMA_VERSION,
+      datasetName: "ambiguous-round-key",
+      changes: [
+        change("a:b", "c", "false-alarm-a-b"),
+        change("a", "b:c", "false-alarm-a"),
+      ],
+      verdicts: [
+        {
+          changeId: "a:b",
+          cause: "false-alarm-a-b",
+          diagnosisVerdict: "refuted",
+          patchVerdict: "unnecessary",
+          evidence: "Refuted by independent test",
+          grader: "g1",
+        },
+        {
+          changeId: "a",
+          cause: "false-alarm-a",
+          diagnosisVerdict: "refuted",
+          patchVerdict: "unnecessary",
+          evidence: "Refuted by independent test",
+          grader: "g1",
+        },
+      ],
+      missingEvents: [],
+    };
+    const traced = traceDataset(dataset);
+    const metrics = computeSampleMetrics(
+      traced.changes,
+      DEFAULT_PROTOCOL,
+      "ordinary",
+    );
+    const replay = replayAdvisoryAlternative(
+      traced.changes,
+      metrics,
+      DEFAULT_PROTOCOL,
+    );
+    expect(replay.simulatedEffects.avoidableExtraRounds.low).toBe(2);
+    expect(replay.simulatedEffects.avoidableExtraRounds.high).toBe(2);
+  });
+
+  test("counts a round's lower bound when a later event is exclusive", () => {
+    const dataset: EvidenceDataset = {
+      schemaVersion: SCHEMA_VERSION,
+      datasetName: "shared-then-exclusive-extra-round",
+      changes: [
+        {
+          id: "PR-703",
+          sample: "ordinary",
+          revisions: [
+            { id: "r1", round: 1, at: "2026-12-01T10:00:00Z" },
+            { id: "r2", round: 2, at: "2026-12-01T10:20:00Z" },
+          ],
+          reviewerRuns: [],
+          findings: [
+            {
+              id: "f-false",
+              reviewer: "rev-a",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:01:00Z",
+              cause: "false-alarm",
+              anchor: { path: "src/a.ts", line: 1 },
+              severity: "medium",
+              presentation: "actionable-patch",
+              proposedPatch: true,
+              proofGap: true,
+              claim: "Unproven patch suggestion",
+              evidence: [
+                {
+                  id: "e-false",
+                  kind: "assertion-only",
+                  summary: "no evidence",
+                  hasProofGap: true,
+                },
+              ],
+            },
+            {
+              id: "f-keep",
+              reviewer: "rev-a",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:02:00Z",
+              cause: "kept-defect",
+              anchor: { path: "src/b.ts", line: 2 },
+              severity: "high",
+              presentation: "actionable-patch",
+              proposedPatch: true,
+              proofGap: false,
+              claim: "Verified defect",
+              evidence: [
+                {
+                  id: "e-keep",
+                  kind: "failing-test",
+                  summary: "repro",
+                  hasProofGap: false,
+                },
+              ],
+            },
+          ],
+          events: [
+            {
+              id: "ev-shared",
+              kind: "extra-round",
+              revision: "r2",
+              round: 2,
+              at: "2026-12-01T10:30:00Z",
+              findingIds: ["f-false", "f-keep"],
+              unnecessaryChange: true,
+              respondingAgentSpendUsd: 0.5,
+              spendEstimated: false,
+              humanEffortMinutes: 3,
+              elapsedWaitMs: 10_000,
+            },
+            {
+              id: "ev-exclusive",
+              kind: "extra-round",
+              revision: "r2",
+              round: 2,
+              at: "2026-12-01T10:40:00Z",
+              findingIds: ["f-false"],
+              unnecessaryChange: true,
+              respondingAgentSpendUsd: 0.2,
+              spendEstimated: false,
+              humanEffortMinutes: 1,
+              elapsedWaitMs: 5_000,
+            },
+          ],
+        },
+      ],
+      verdicts: [
+        {
+          changeId: "PR-703",
+          cause: "false-alarm",
+          diagnosisVerdict: "refuted",
+          patchVerdict: "unnecessary",
+          evidence: "Refuted by independent test",
+          grader: "g1",
+        },
+        {
+          changeId: "PR-703",
+          cause: "kept-defect",
+          diagnosisVerdict: "confirmed",
+          patchVerdict: "valid",
+          evidence: "Confirmed by independent test",
+          grader: "g1",
+        },
+      ],
+      missingEvents: [],
+    };
+    const traced = traceDataset(dataset);
+    const metrics = computeSampleMetrics(
+      traced.changes,
+      DEFAULT_PROTOCOL,
+      "ordinary",
+    );
+    const replay = replayAdvisoryAlternative(
+      traced.changes,
+      metrics,
+      DEFAULT_PROTOCOL,
+    );
+    expect(replay.simulatedEffects.avoidableExtraRounds.low).toBe(1);
+    expect(replay.simulatedEffects.avoidableExtraRounds.high).toBe(1);
+  });
+
   test("counts a confirmed finding with a harmful patch as lost in the positive control", () => {
     const controlChange = {
       id: "CTRL-POS-HARMFUL",
@@ -438,6 +654,28 @@ describe("extra-round scoping and positive control losses", () => {
               kind: "assertion-only" as const,
               summary: "patch suggested without proof",
               hasProofGap: true,
+            },
+          ],
+        },
+        {
+          id: "f-keep",
+          reviewer: "rev-a",
+          revision: "r1",
+          round: 1,
+          at: "2026-12-01T10:03:00Z",
+          cause: "severe-defect-kept",
+          anchor: { path: "src/b.ts", line: 2 },
+          severity: "high" as const,
+          presentation: "actionable-patch" as const,
+          proposedPatch: true,
+          proofGap: false,
+          claim: "Severe defect with a well-evidenced patch",
+          evidence: [
+            {
+              id: "e2",
+              kind: "failing-test" as const,
+              summary: "independent failing test",
+              hasProofGap: false,
             },
           ],
         },
@@ -499,6 +737,14 @@ describe("extra-round scoping and positive control losses", () => {
           evidence: "Independent test confirmed the defect and harmful patch",
           grader: "g1",
         },
+        {
+          changeId: "CTRL-POS-HARMFUL",
+          cause: "severe-defect-kept",
+          diagnosisVerdict: "confirmed",
+          patchVerdict: "valid",
+          evidence: "Independent test confirmed the defect and valid patch",
+          grader: "g1",
+        },
       ],
       missingEvents: [],
     };
@@ -513,7 +759,9 @@ describe("extra-round scoping and positive control losses", () => {
       controlMetrics,
       DEFAULT_PROTOCOL,
     );
-    const harmful = controlReplay.findings[0];
+    const harmful = controlReplay.findings.find(
+      (finding) => finding.cause === "severe-defect-harmful-patch",
+    );
     expect(harmful?.classification).toBe("confirmed-harmful-patch-avoided");
     const emptyMetrics = computeSampleMetrics([], DEFAULT_PROTOCOL, "ordinary");
     const emptyReplay = replayAdvisoryAlternative(
@@ -529,6 +777,7 @@ describe("extra-round scoping and positive control losses", () => {
       DEFAULT_PROTOCOL,
     );
     expect(decision.controls[0]?.passed).toBe(false);
+    expect(decision.controls[0]?.detail).toContain("kept=1");
     expect(decision.controls[0]?.detail).toContain("lost=1");
   });
 });
