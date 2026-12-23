@@ -108,16 +108,31 @@ test.skipIf(
     writeWorktreeOwner(admin, { ...owner, pending: [id], processes: [dead] });
     const reattached = await prove("unverified");
     if (!reattached.reason.includes("is not recorded yet")) throw Error("a fresh owner with dead identities was not kept: " + JSON.stringify(reattached));
-    for (const [file, reason] of [
-      ["uncommitted.txt", "uncommitted or untracked changes"],
-      ["notes.local", "ignored local content (notes.local)"],
+    const gitShim = join(f.bin, "git");
+    process.env.JIG_TEST_REAL_GIT = Bun.which("git");
+    writeFileSync(gitShim, [
+      "#!/bin/sh",
+      'case " $* " in',
+      '  *" ls-files --others "*) [ "$JIG_TEST_FAIL_LOCAL_GIT" != ignored ] || exit 1 ;;',
+      '  *" ls-files -v "*) [ "$JIG_TEST_FAIL_LOCAL_GIT" != tracked ] || exit 1 ;;',
+      "esac",
+      'exec "$JIG_TEST_REAL_GIT" "$@"',
+      "",
+    ].join("\\n"), { mode: 0o755 });
+    for (const [file, reason, failRead] of [
+      ["uncommitted.txt", "uncommitted or untracked changes", "ignored"],
+      ["notes.local", "ignored local content (notes.local)", "tracked"],
     ]) {
       const path = join(tree, file);
       writeFileSync(path, "local work");
-      const proof = await prove("unverified");
-      if (!proof.reason.includes("is not recorded yet") || !proof.reason.includes(reason)) throw Error("the pending launch hid local work: " + JSON.stringify(proof));
+      for (const unavailable of ["", failRead]) {
+        process.env.JIG_TEST_FAIL_LOCAL_GIT = unavailable;
+        const proof = await prove("unverified");
+        if (!proof.reason.includes("is not recorded yet") || !proof.reason.includes(reason)) throw Error("the pending launch hid local work with failed read " + unavailable + ": " + JSON.stringify(proof));
+      }
       rmSync(path);
     }
+    rmSync(gitShim);
     writeWorktreeOwner(admin, { ...owner, pending: [], processes: [dead] });
     await prove("dead");
     writeAged({ ...owner, pending: [id], processes: [dead] }); await prove("dead");

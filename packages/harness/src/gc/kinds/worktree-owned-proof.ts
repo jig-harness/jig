@@ -30,16 +30,19 @@ async function startingCheckoutReason(
   reason: string,
 ): Promise<string> {
   const tracked = await trackedState(path, identity.admin);
-  if (!tracked.ok) return reason;
   const ignored = await ignoredContentOf(
     path,
     { regenerablePaths: policy.regenerablePaths },
     true,
   );
-  if (!ignored.ok) return reason;
+  // Only observations that succeeded can add to the existing launch hold.
   const veto = localWorktreeVeto({
-    ...tracked.value,
-    ignoredContent: ignored.value,
+    dirty: tracked.ok && tracked.value.dirty,
+    hiddenIndexChanges: tracked.ok && tracked.value.hiddenIndexChanges,
+    operation: tracked.ok ? tracked.value.operation : null,
+    ignoredContent: ignored.ok
+      ? ignored.value
+      : { rebuildable: [], setAside: [], other: [] },
   });
   return veto === null
     ? reason
