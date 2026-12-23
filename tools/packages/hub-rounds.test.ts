@@ -64,6 +64,7 @@ import {
   WRITERS,
   review,
   checked,
+  readAtHead,
   type Author,
   openingEffects,
   pullOnHub,
@@ -333,16 +334,6 @@ test("a round needs a read after the one that the round before began from", asyn
   expect(on.due()).toEqual([]);
   await on.read({ "thread-1": 1 });
   expect(on.due()).toEqual([ROUND]);
-});
-
-const readAtHead = (head: string) => ({
-  headRefOid: head,
-  headRef: {
-    target: {
-      oid: head,
-      statusCheckRollup: checked("FAILURE").headRef.target.statusCheckRollup,
-    },
-  },
 });
 
 async function releaseBeforeStart(

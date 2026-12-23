@@ -280,7 +280,10 @@ function soleAssignee(issue: Json): {
 }
 
 /** Issue numbers are local to the repository that issued them. */
-function parentOf(issue: Json, { forgeId, repositoryId }: GithubContext) {
+export function githubIssueParent(
+  issue: Json,
+  { forgeId, repositoryId }: Pick<GithubContext, "forgeId" | "repositoryId">,
+) {
   if (issue.parent === null) return { parentIssueId: null, complete: true };
   const parent = issueIdentity(object(issue.parent) ?? {});
   if (!parent) return { complete: false };
@@ -301,14 +304,8 @@ function parentOf(issue: Json, { forgeId, repositoryId }: GithubContext) {
 export const issueLabels = (issue: Json) =>
   wholeList(members(issue.labels, labelName, MAX_MEMBERS));
 
-export function issueFacts(
-  issue: Json,
-  context: GithubContext,
-  priority?: number | null,
-): Found | undefined {
-  const { forgeId, repositoryId, observedAtMs } = context;
-  const labels = members(issue.labels, labelName, MAX_MEMBERS);
-  const blockers = members(
+export function githubIssueBlockers(issue: Json, forgeId: string) {
+  return members(
     issue.blockedBy,
     (blocker) => {
       const blocking = issueIdentity(blocker);
@@ -323,8 +320,18 @@ export function issueFacts(
     },
     MAX_MEMBERS,
   );
+}
+
+export function issueFacts(
+  issue: Json,
+  context: GithubContext,
+  priority?: number | null,
+): Found | undefined {
+  const { forgeId, repositoryId, observedAtMs } = context;
+  const labels = members(issue.labels, labelName, MAX_MEMBERS);
+  const blockers = githubIssueBlockers(issue, forgeId);
   const { complete: assigned, ...assignee } = soleAssignee(issue);
-  const { complete: placed, ...parent } = parentOf(issue, context);
+  const { complete: placed, ...parent } = githubIssueParent(issue, context);
   const number = itemNumber(issue.number);
   const sourceUpdatedAtMs = instantMs(issue.updatedAt);
   const closedAtMs = issue.closedAt === null ? null : instantMs(issue.closedAt);

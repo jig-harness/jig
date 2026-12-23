@@ -7,6 +7,8 @@ import type {
   GithubReader,
   GithubRepository,
 } from "../intake/github-reader.ts";
+import type { GithubEpicChildren } from "../intake/github-reader-types.ts";
+import { RefusedCommand } from "./administration-input.ts";
 import { unread } from "../intake/read.ts";
 import { scopeNamespace, targetNamespace } from "../intake/targets.ts";
 import {
@@ -64,6 +66,25 @@ export function readsOf(
   return () => readToken(file);
 }
 
+/** Let one owner's issue read ask the reader that owns a child repository. */
+export function createGithubReadersByOwner(
+  github: NonNullable<SourcesConfig["github"]>,
+  create: (ownerId: string, readChildren: GithubEpicChildren) => GithubReader,
+): GithubReader {
+  const readChildren: GithubEpicChildren = (...args) =>
+    reader.readEpicChildFacts(...args);
+  const reader = byOwner(
+    new Map(
+      github.owners.map(({ ownerId }) => [
+        ownerId,
+        create(ownerId, readChildren),
+      ]),
+    ),
+    github.repositories,
+  );
+  return reader;
+}
+
 /** One reader per owner, as one. Every request goes to the reader of the
  * repository's owner, and one that no owner reads goes to none. */
 export function byOwner(
@@ -103,12 +124,21 @@ export function byOwner(
         signal,
         openOnly,
       ),
+    releaseInventory: (repositoryId, signal) =>
+      ofRepository(repositoryId).releaseInventory(repositoryId, signal),
     followupThreads: (repositoryId, number, mergeSha, signal) =>
       ofRepository(repositoryId).followupThreads(
         repositoryId,
         number,
         mergeSha,
         signal,
+      ),
+    readEpicChildFacts: (repositoryId, numbers, signal, timeoutMs) =>
+      ofRepository(repositoryId).readEpicChildFacts(
+        repositoryId,
+        numbers,
+        signal,
+        timeoutMs,
       ),
     readPulls: (repositoryId, targets, signal) =>
       ofRepository(repositoryId).readPulls(repositoryId, targets, signal),
@@ -172,5 +202,35 @@ export function forgeByOwner(
           })
         : apiOf(ownerId).rest(request);
     },
+  };
+}
+
+/** Resolve an administrator's report through the configured repository's reader. */
+export function releaseInventoryFor(
+  reader: GithubReader | undefined,
+  repositories: readonly GithubRepository[] | undefined,
+  signal: AbortSignal,
+) {
+  if (!reader || !repositories) return undefined;
+  return async (repo: string) => {
+    const repository = repositories.find(
+      ({ owner, name }) =>
+        `${owner}/${name}`.toLowerCase() === repo.toLowerCase(),
+    );
+    if (!repository)
+      throw new RefusedCommand(
+        "not-bound",
+        "the GitHub repository is not configured",
+      );
+    const answer = await reader.releaseInventory(
+      repository.repositoryId,
+      signal,
+    );
+    if (!answer.ok)
+      throw new RefusedCommand(
+        answer.failure.code,
+        "the release inventory could not be read",
+      );
+    return answer.value;
   };
 }

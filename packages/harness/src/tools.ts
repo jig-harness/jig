@@ -11,6 +11,10 @@ import {
   antigravityUsage,
   isAntigravityOrchestrator,
 } from "./antigravity.ts";
+import {
+  type ClaudeAccountRefusal,
+  claudeAccountRefusal,
+} from "./claude-refusal.ts";
 import { MODEL_PORT } from "./model-gateway.ts";
 import {
   OPENCODE_CONFIG_DIR,
@@ -89,8 +93,11 @@ interface Tool {
     dirs: readonly string[],
     env: Readonly<Record<string, string | undefined>>,
   ) => readonly string[];
-  /** The status the model's service refused the run with, where the tool's output says one. */
-  readonly refusedWith?: (stdout: string) => number | undefined;
+  /** What the model's account did to a run that left no result, where the tool's output says it. */
+  readonly refusedWith?: (
+    stdout: string,
+    nowMs: number,
+  ) => ClaudeAccountRefusal | undefined;
   /** The tokens used, read from the tool's output; undefined when it says none. */
   readonly usage: (
     stdout: string,
@@ -242,12 +249,7 @@ const TABLE = {
         join(dir, ".claude", "settings.local.json"),
       ]),
     ],
-    refusedWith: (stdout) =>
-      lastLine(stdout, (line) =>
-        line.type === "result"
-          ? held(tokens(line.api_error_status, "status"))
-          : undefined,
-      ),
+    refusedWith: claudeAccountRefusal,
     usage: (stdout, model) =>
       lastLine(stdout, (line) => {
         if (line.type !== "result") return undefined;

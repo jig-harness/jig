@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -11,8 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { withFileLock } from "../../file-lock.ts";
-import { outboundFailure } from "../../outbound/failure.ts";
+import { fileLockPath, withFileLock } from "../../file-lock.ts";
 import { guarded, holdUnanswered, stopHolding } from "../../outbound/hold.ts";
 import type { CallRecord } from "../../outbound/ledger.ts";
 import { failed, ok } from "../../outcome.ts";
@@ -167,6 +167,57 @@ describe("a Linear application's token", () => {
     expect(forms).toHaveLength(2);
   });
 
+  it("fails the renewal without requesting again if OAuth reissues the refused token", async () => {
+    const refused = "token-refused";
+    const { forms, fetchImpl } = tokenEndpoint((request) =>
+      request > 2
+        ? new Response("unexpected further renewal", { status: 503 })
+        : Response.json({
+            access_token: refused,
+            expires_in: THIRTY_DAYS_S,
+          }),
+    );
+    const source = appTokenSource({
+      settings: SETTINGS,
+      dir: scratch(),
+      resolve,
+      fetchImpl,
+      record: () => undefined,
+    });
+    expect(await source.token()).toMatchObject({
+      ok: true,
+      value: { token: refused },
+    });
+    const renewed = await source.token(refused);
+    expect(forms).toHaveLength(2);
+    expect(renewed).toMatchObject({
+      ok: false,
+      failure: { code: "unauthorized" },
+    });
+  });
+
+  it("renews for a waiter if a shared request obtains the token that waiter refused", async () => {
+    const release = Promise.withResolvers<void>();
+    const { forms, fetchImpl } = tokenEndpoint();
+    const source = appTokenSource({
+      settings: SETTINGS,
+      dir: scratch(),
+      resolve: async (reference) => {
+        await release.promise;
+        return resolve(reference);
+      },
+      fetchImpl,
+      record: () => undefined,
+    });
+    const first = source.token();
+    const other = source.token("token-1-abcdefgh");
+    release.resolve();
+    const [initial, renewed] = await Promise.all([first, other]);
+    expect(initial.ok && initial.value.token).toBe("token-1-abcdefgh");
+    expect(renewed.ok && renewed.value.token).toBe("token-2-abcdefgh");
+    expect(forms).toHaveLength(2);
+  });
+
   it("is obtained once when processes ask at the same time: each reads the cache again under the lock", async () => {
     const dir = scratch();
     const { forms, fetchImpl } = tokenEndpoint();
@@ -186,6 +237,100 @@ describe("a Linear application's token", () => {
       "token-1-abcdefgh",
     ]);
     expect(forms).toHaveLength(1);
+  });
+
+  it.each(["first", "second"] as const)(
+    "cancelling the %s waiter leaves one token request for the other",
+    async (which) => {
+      const entered = Promise.withResolvers<AbortSignal | null | undefined>();
+      const reply = Promise.withResolvers<Response>();
+      let requests = 0;
+      const source = appTokenSource({
+        settings: SETTINGS,
+        dir: scratch(),
+        resolve,
+        fetchImpl: (async (_url, init) => {
+          requests++;
+          entered.resolve(init?.signal);
+          return reply.promise;
+        }) as typeof fetch,
+        record: () => undefined,
+      });
+      const caller = new AbortController();
+      const first = source.token(
+        undefined,
+        which === "first" ? caller.signal : undefined,
+      );
+      const sentSignal = await entered.promise;
+      const second = source.token(
+        undefined,
+        which === "second" ? caller.signal : undefined,
+      );
+      const [stopped, active] =
+        which === "first" ? [first, second] : [second, first];
+      caller.abort(new Error("reader stopped"));
+      try {
+        expect(sentSignal?.aborted).toBe(false);
+        const result = await stopped;
+        expect(result.ok ? "" : result.failure.reason).toContain("cancelled");
+      } finally {
+        reply.resolve(
+          Response.json({
+            access_token: "shared-token",
+            expires_in: THIRTY_DAYS_S,
+          }),
+        );
+        await Promise.all([stopped, active]);
+      }
+      const result = await active;
+      expect(result.ok && result.value.token).toBe("shared-token");
+      expect(requests).toBe(1);
+    },
+  );
+
+  it("stops resolving the client between its two credentials when every waiter cancels", async () => {
+    const dir = scratch();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const references: string[] = [];
+    const signals: Array<AbortSignal | undefined> = [];
+    const source = appTokenSource({
+      settings: SETTINGS,
+      dir,
+      resolve: async (reference, signal) => {
+        references.push(reference);
+        signals.push(signal);
+        if (reference === SETTINGS.clientId) {
+          entered.resolve();
+          await release.promise;
+          return ok(CLIENT_ID);
+        }
+        return ok(SECRET);
+      },
+      fetchImpl: (async () => {
+        throw new Error("no token request follows every caller giving up");
+      }) as unknown as typeof fetch,
+      record: () => undefined,
+    });
+    const caller = new AbortController();
+    const waiting = source.token(undefined, caller.signal);
+    await entered.promise;
+    caller.abort(new Error("reader stopped"));
+    release.resolve();
+    const result = await waiting;
+    expect(result.ok ? "" : result.failure.reason).toContain("cancelled");
+    // The renewal lets go of the cache lock only after it has stopped.
+    const lockFile = fileLockPath(
+      appCacheFile(dir, SETTINGS),
+      dir,
+      "linear-app",
+    );
+    const deadline = performance.now() + 5_000;
+    while (existsSync(lockFile) && performance.now() < deadline)
+      await Bun.sleep(10);
+    expect(existsSync(lockFile)).toBe(false);
+    expect(references).toEqual([SETTINGS.clientId]);
+    expect(signals[0]?.aborted).toBe(true);
   });
 
   it("fails as a closed failure class when the request fails, recorded under the application", async () => {
@@ -306,6 +451,24 @@ describe("a Linear application's token", () => {
     },
   );
 
+  it("does not enter a lock freed after its waiter cancels", async () => {
+    const dir = scratch();
+    const key = join(dir, "cache");
+    const lock = { root: dir, name: "test" };
+    const release = Promise.withResolvers<void>();
+    const holder = withFileLock(key, () => release.promise, lock);
+    const caller = new AbortController();
+    const waiting = withFileLock(key, async () => "entered", {
+      ...lock,
+      signal: caller.signal,
+    });
+    caller.abort();
+    release.resolve();
+    await holder;
+    expect(await waiting).toBeNull();
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
   it("stops waiting for another process's lock when the caller cancels, without holding the application off", async () => {
     const dir = scratch();
     const { forms, fetchImpl } = tokenEndpoint();
@@ -339,29 +502,36 @@ describe("a Linear application's token", () => {
     expect(forms).toHaveLength(1);
   });
 
-  it("is not requested while the run holds Linear, which did not answer", async () => {
+  it("is not requested again while the run holds the OAuth endpoint, which did not answer", async () => {
     const holds = join(scratch(), "..", "holds.json");
     holdUnanswered(holds);
     try {
-      await guarded(
-        "linear",
-        async () => "no answer",
-        () => outboundFailure("unreachable", "Linear did not answer"),
-        () => "refused",
+      const { forms, fetchImpl } = tokenEndpoint(
+        () => new Response("down", { status: 503 }),
       );
-      const { forms, fetchImpl } = tokenEndpoint();
-      const got = await appTokenSource({
-        settings: SETTINGS,
-        dir: scratch(),
-        resolve,
-        fetchImpl,
-        record: () => undefined,
-      }).token();
-      expect(got.ok ? null : got.failure.code).toBe("unreachable");
+      const open = () =>
+        appTokenSource({
+          settings: SETTINGS,
+          dir: scratch(),
+          resolve,
+          fetchImpl,
+          record: () => undefined,
+        });
+      expect((await open().token()).ok).toBe(false);
+      expect(
+        await guarded(
+          "linear",
+          async () => "sent",
+          () => null,
+          () => "held",
+        ),
+      ).toBe("sent");
+      const got = await open().token();
+      expect(got.ok ? null : got.failure.code).toBe("server-fault");
       expect(got.ok ? "" : got.failure.reason).toContain(
         "not asked again before the next",
       );
-      expect(forms).toHaveLength(0);
+      expect(forms).toHaveLength(1);
     } finally {
       stopHolding();
     }

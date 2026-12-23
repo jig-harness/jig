@@ -7,6 +7,7 @@ import {
 } from "../recovery-log/port.ts";
 import type { HubStartupEvidence } from "../server/types.ts";
 import type { HubClock } from "../core/clock.ts";
+import type { PushTransitionKeys } from "../storage/push-seed.ts";
 import type { ListenerStorageConfig } from "../storage/connection.ts";
 import {
   type HubRecoveryOptions,
@@ -41,6 +42,8 @@ export interface RecoveryPorts {
   readonly beforeFence?: () => Promise<void>;
   /** The package that starts, for a handover that was prepared to it. */
   readonly hubDigest?: string;
+  /** Inspects replayed decisions so Push keeps transition first positions. */
+  readonly pushTransitionKeys?: PushTransitionKeys | undefined;
 }
 
 function verified<T>(
@@ -123,6 +126,7 @@ export async function recoverAuthority(
     onRehearsed,
     beforeFence,
     hubDigest,
+    pushTransitionKeys,
   }: RecoveryPorts,
   storage: ListenerStorageConfig,
   clock: HubClock,
@@ -173,6 +177,7 @@ export async function recoverAuthority(
     now: clock.wallMs,
     ...(hubDigest === undefined ? {} : { start: { hubDigest, cleanStop } }),
     ...(onFailure ? { onFailure } : {}),
+    ...(pushTransitionKeys ? { pushTransitionKeys } : {}),
   };
   verified(
     await rehearseRecovery(storage, {
@@ -276,7 +281,10 @@ export async function connectRecovery(
   clock: HubClock,
   logger: Logger,
   reason: Reason = "reconcile",
-  checks: Pick<RecoveryPorts, "onRehearsed" | "beforeFence" | "hubDigest"> = {},
+  checks: Pick<
+    RecoveryPorts,
+    "onRehearsed" | "beforeFence" | "hubDigest" | "pushTransitionKeys"
+  > = {},
 ) {
   const connection = connect(source, logger);
   const { log, logPath } = connection;

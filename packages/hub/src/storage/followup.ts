@@ -14,9 +14,10 @@ import { blockingControls } from "./controls-in-force.ts";
 import { holdsWork } from "./lapse.ts";
 import {
   madeEffect,
-  managedNumbers,
   managedPulls,
   type OpenedPull,
+  openingsIn,
+  repoScopes,
 } from "./publication.ts";
 import { readinessFacts, storedReadinessBody } from "./pull-readiness.ts";
 import {
@@ -24,7 +25,7 @@ import {
   settlementOf,
   storedSettlementBody,
 } from "./pull-settlement.ts";
-import { takenNumbers, takeoverOf } from "./pull-takeover.ts";
+import { TAKEOVER_FAMILY as TAKEOVER, takeoverOf } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import {
   pullRepositoryId,
@@ -37,6 +38,7 @@ import { sourceItemOperations } from "./source-items.ts";
 import { eventBody } from "./source-events.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
+import type { WorkRepository } from "./work-repositories.ts";
 
 /** Follow-ups of one merge that the Hub offers by itself. A person may ask for
  * another one. */
@@ -211,34 +213,54 @@ interface MergeProof extends SourceItemRef {
   readonly taken: bigint;
 }
 
-function managedProofs(tx: Queries, repositoryIds: readonly string[]) {
-  const scopes = tx.all<{ p: string; forge: string; repo: string }>(sql`
-    SELECT p,json_extract(substr(p,6),'$[0]') AS forge,
-      json_extract(substr(p,6),'$[1]') AS repo FROM partition_head
-    WHERE p>='repo:' AND p<'repo;' AND json_extract(substr(p,6),'$[1]') IN
-      (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))
-  `);
-  return scopes.flatMap(({ p, forge, repo }) =>
-    tx.all<MergeProof>(sql`
-      SELECT i.p AS partition,i.item,${storedSettlementBody} AS settlement,
-        ${storedReadinessBody} AS readiness,
-        CAST(i.pr_number AS TEXT) IN (${takenNumbers(p)}) AS taken,
-        EXISTS (SELECT 1 FROM attempt a WHERE a.p='work'
-          AND a.work_id='pull:' || ${forge} || ':' || ${repo} || ':' || i.pr_number) AS attempted
-      FROM (${managedNumbers(forge, repo)}) AS managed
-      CROSS JOIN source_item AS i ON i.p=${p} AND i.repo=${repo}
-        AND i.pr_number=CAST(managed.number AS INTEGER)
-        AND CAST(i.pr_number AS TEXT)=CAST(managed.number AS TEXT)
-      WHERE i.source_state IS NOT 'closed' OR json_extract(${storedSettlementBody},'$.outcome')='merged'
-    `),
+/** The managed pulls of every listed repository in one statement. Finding the
+ * openings reads every effect, so it is done once for all of them. */
+export function managedProofs(
+  tx: Queries,
+  repositoryIds: readonly WorkRepository[],
+) {
+  const partitions = repositoryIds.flatMap((binding) =>
+    typeof binding === "string" ? [] : [binding.partition],
   );
+  const ids = repositoryIds.flatMap((binding) =>
+    typeof binding === "string" ? [binding] : [],
+  );
+  const scopeFilter =
+    partitions.length && ids.length
+      ? sql`(p IN (SELECT value FROM json_each(${JSON.stringify(partitions)}))
+          OR repo IN (SELECT value FROM json_each(${JSON.stringify(ids)})))`
+      : partitions.length
+        ? sql`p IN (SELECT value FROM json_each(${JSON.stringify(partitions)}))`
+        : sql`repo IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+  const scopes = sql`SELECT * FROM (${repoScopes}) WHERE ${scopeFilter}`;
+  return tx.all<MergeProof>(sql`
+    WITH scopes AS MATERIALIZED (${scopes}),
+    managed AS MATERIALIZED (
+      SELECT p,forge,repo,number FROM (${openingsIn(sql`SELECT * FROM scopes`)})
+      UNION
+      SELECT s.p,s.forge,s.repo,CAST(json_extract(t.entity,'$[1]') AS TEXT)
+        FROM scopes AS s CROSS JOIN event_record AS t ON t.p=s.p AND t.family=${TAKEOVER}
+    )
+    SELECT i.p AS partition,i.item,${storedSettlementBody} AS settlement,
+      ${storedReadinessBody} AS readiness,
+      CAST(i.pr_number AS TEXT) IN (SELECT CAST(json_extract(entity,'$[1]') AS TEXT)
+        FROM event_record WHERE p=m.p AND family=${TAKEOVER}) AS taken,
+      EXISTS (SELECT 1 FROM attempt a WHERE a.p='work'
+        AND a.work_id='pull:' || m.forge || ':' || m.repo || ':' || i.pr_number) AS attempted
+    FROM managed AS m
+    CROSS JOIN source_item AS i ON i.p=m.p AND i.repo=m.repo
+      AND i.pr_number=CAST(m.number AS INTEGER)
+      AND CAST(i.pr_number AS TEXT)=CAST(m.number AS TEXT)
+    WHERE i.source_state IS NOT 'closed' OR json_extract(${storedSettlementBody},'$.outcome')='merged'
+    ORDER BY m.p,m.forge,m.repo,m.number
+  `);
 }
 
 /** Read the proofs for managed pulls directly from their openings. The hub
  * keeps a pull until it closes without a merge or completes its follow-up. */
 export function managedPullRoster(
   tx: Queries,
-  repositoryIds: readonly string[],
+  repositoryIds: readonly WorkRepository[],
   nowMs: number,
 ) {
   const members: string[] = [];

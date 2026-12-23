@@ -4,7 +4,14 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { recoverHubStorage } from "../../packages/hub/src/storage/index.ts";
+import {
+  recoverHubStorage,
+  repoPartition,
+} from "../../packages/hub/src/storage/index.ts";
+import {
+  encodeStats,
+  ofValue,
+} from "../../packages/hub/src/storage/measurement/stats.ts";
 import {
   ALPHA,
   BETA,
@@ -43,6 +50,18 @@ import { sha } from "./hub-storage-read-fixture.ts";
 
 const BOTH = ["owner/repository", "owner/other"];
 const NARROW = ["owner/repository"];
+const COLLIDING_PARTITION = repoPartition("another-forge", ALPHA.repositoryId);
+
+function withForgeBindings(reader: Reader): Reader {
+  return {
+    ...reader,
+    repositories: [ALPHA, BETA].map(({ repositoryId, repo, pull }) => ({
+      repositoryId,
+      repoId: repo,
+      workPartition: pull.partition,
+    })),
+  };
+}
 /** The dimensions of every token line here. */
 const ALL_TOKENS = {
   provider: "anthropic",
@@ -199,6 +218,100 @@ test("a narrowed grant hides the removed scope in rows and totals at once", asyn
   m.clock.ms += DAY;
   await m.settle();
   showsOnlyAlpha(m, narrow);
+});
+
+test("work evidence requires the forge partitions of every offer", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using hub = m.hub;
+  expect(await hub.addPartition(COLLIDING_PARTITION)).toEqual(accepted);
+  const foreignPull = { ...ALPHA.pull, partition: COLLIDING_PARTITION };
+  await m.readPull(
+    { ...ALPHA, pull: foreignPull },
+    { sourceInstanceId: "another-forge" },
+  );
+  await measure(m, ALPHA, "alpha-charge");
+  await measure(m, BETA, "beta-charge");
+  const reader = withForgeBindings(await m.grantReader(BOTH));
+  const runIds = () => rows(m, reader).map(({ runId }) => runId);
+  expect(runIds()).toContain("alpha-run");
+  const next = { ...ALPHA, leaseId: "c".repeat(32) };
+  await m.startAttempt(next, 2, [foreignPull, BETA.pull]);
+  expect(
+    await m.report(next, {
+      attempt: 2,
+      usage: usageOf(lineOf()),
+      runEvidence: runOf("other-forge-run"),
+    }),
+  ).toMatchObject({ ok: true });
+  await m.offer(ALPHA, 3, [ALPHA.pull]);
+  const visible = runIds();
+  expect(visible).toContain("beta-run");
+  expect(visible).not.toContain("alpha-run");
+  expect(visible).not.toContain("other-forge-run");
+  expect(hub.hostMetrics24h(reader, runner.hostId)).toEqual({
+    ok: true,
+    metrics: null,
+  });
+  expect(figures(m, reader, "input-tokens")).toEqual([
+    { ...ALL_TOKENS, kind: "withheld" },
+  ]);
+});
+
+test("a stored mixed total from an unauthorized forge partition is excluded", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using hub = m.hub;
+  expect(await hub.addPartition(COLLIDING_PARTITION)).toEqual(accepted);
+  // Published cycle time combines the merge's repository with the repositories
+  // of the work that opened the pull. The stored boundary uses bare IDs.
+  for (const [partition, boundary, value] of [
+    [BETA.pull.partition, [BETA.repositoryId], 30],
+    [COLLIDING_PARTITION, [BETA.repositoryId, ALPHA.repositoryId], 90],
+  ] as const) {
+    f.db.run(
+      `INSERT INTO period_summary
+        (p,binding,resolution,start_ms,measure,definition,dimensions,revision,stats)
+        VALUES (?,?,'day',?,'cycle-time-ms','merge/1','{}',1,?)`,
+      [
+        partition,
+        JSON.stringify(boundary),
+        DAY_ONE,
+        encodeStats(ofValue(value)),
+      ],
+    );
+  }
+  const reader = withForgeBindings(await m.grantReader(BOTH));
+  expect(figures(m, reader, "cycle-time-ms")).toEqual([
+    { total: 30, count: 1 },
+  ]);
+  expect(figures(m, reader, "cycle-time-ms", MONTH_ONE, "month")).toEqual([
+    { total: 30, count: 1 },
+  ]);
+});
+
+test("a native merge tied to hidden work withholds a partial cycle-time total", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  for (const [partition, boundary, value] of [
+    [BETA.pull.partition, [BETA.repositoryId], 30],
+    [ALPHA.pull.partition, [ALPHA.repositoryId, BETA.repositoryId], 90],
+  ] as const) {
+    f.db.run(
+      `INSERT INTO period_summary
+        (p,binding,resolution,start_ms,measure,definition,dimensions,revision,stats)
+        VALUES (?,?,'day',?,'cycle-time-ms','merge/1','{}',1,?)`,
+      [
+        partition,
+        JSON.stringify(boundary),
+        DAY_ONE,
+        encodeStats(ofValue(value)),
+      ],
+    );
+  }
+  const reader = withForgeBindings(await m.grantReader([BETA.repo]));
+  expect(figures(m, reader, "cycle-time-ms")).toEqual([{ kind: "withheld" }]);
 });
 
 test("a grant that ended, or that does not cover work, reads nothing", async () => {

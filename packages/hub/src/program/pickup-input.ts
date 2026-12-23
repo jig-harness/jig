@@ -47,6 +47,7 @@ export interface Answers {
   readonly servedTeams?: ReadonlySet<string>;
   readonly granted: ReadonlySet<GithubRepository>;
   readonly bases: ReadonlyMap<GithubRepository, ManagedBase | string>;
+  readonly reviewerHolds?: ReadonlyMap<GithubRepository, string>;
   /** Stored hold labels per repository (`null` when invalid), used before `bases` is populated. */
   readonly holdLabels?: ReadonlyMap<GithubRepository, RepoHoldLabels>;
 }
@@ -300,6 +301,7 @@ export function eligibilityInput(
       enrolled: answers.served.has(repository),
       coordinatorGranted: work.hostReady && answers.granted.has(repository),
       defaultBranchSha: typeof base === "object" ? base.baseSha : UNREAD_BASE,
+      hold: answers.reviewerHolds?.has(repository) === true,
       ...(order ? { ranking: order.policyOf(repo) } : {}),
     });
   }

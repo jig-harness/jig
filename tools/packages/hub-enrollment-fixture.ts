@@ -63,13 +63,17 @@ import { deliveredUsageHandler } from "../../packages/hub/src/viewer/delivered-u
 import { healthTotalsHandler } from "../../packages/hub/src/viewer/health-totals.ts";
 import { healthUseHandler } from "../../packages/hub/src/viewer/health-use.ts";
 import type { PrioritiesOverview } from "../../packages/hub/src/program/priorities-overview.ts";
+import { inboxPostHandlers } from "../../packages/hub/src/viewer/inbox-post.ts";
 import { prioritiesStatusHandler } from "../../packages/hub/src/viewer/priorities-status.ts";
 import { workDiffHandler } from "../../packages/hub/src/viewer/work-diff.ts";
 import type { PullDiffReader } from "../../packages/hub/src/adapters/sources/pull-diff.ts";
 import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
 import type { SourcesConfig } from "../../packages/hub/src/program/sources-config.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
-import type { PushDeliveryHandle } from "../../packages/hub/src/push/delivery.ts";
+import {
+  type PushDeliveryHandle,
+  pushTransitionKeysFor,
+} from "../../packages/hub/src/push/delivery.ts";
 import {
   openOptionalPushStore,
   optionalPushHandlers,
@@ -172,6 +176,19 @@ function githubPolicy({
   };
 }
 
+function fixturePushTransitions(
+  options: {
+    readonly push?: PushRuntimeConfig;
+    readonly pushTransitionKeys?: HubRecoveryOptions["pushTransitionKeys"];
+  },
+  repositories: Parameters<typeof pushTransitionKeysFor>[0],
+) {
+  return (
+    options.pushTransitionKeys ??
+    (options.push ? pushTransitionKeysFor(repositories) : undefined)
+  );
+}
+
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -198,6 +215,7 @@ export async function openHub(
     readonly repositories?: WorkReadOptions["repositories"];
     /** What the Hub reads of GitHub when an owner decides an effect. */
     readonly workDiff?: PullDiffReader;
+    readonly pushTransitionKeys?: HubRecoveryOptions["pushTransitionKeys"];
     readonly forge?: HubIdentityOptions["forge"];
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
@@ -242,6 +260,7 @@ export async function openHub(
     databasePath: join(scratch.directory, `${instanceId}.sqlite`),
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
     pickupLabels: options.pickupLabels ?? [],
+    repositories: options.repositories ?? [],
   };
   provision(config);
   if (!options.quarantine) endFirstStartHold(config.databasePath);
@@ -277,6 +296,8 @@ export async function openHub(
     const fence = await coordinator.readCoordinator(instanceId);
     assert(fence.ok);
     const log = options.recovery?.log ?? anchor;
+    const repositories = options.repositories ?? [];
+
     const recovered = await recoverHubStorage(config, {
       log: options.wrapLog?.(log) ?? log,
       coordinator,
@@ -284,13 +305,13 @@ export async function openHub(
       reason,
       now: scratch.clock.now,
       ...starting.recovery,
+      pushTransitionKeys: fixturePushTransitions(options, repositories),
     });
     assert(recovered.ok, JSON.stringify(recovered));
     const hub = recovered.value;
     await starting.settle(hub);
     assert((await hub.resumeGrants()).ok);
     assert((await hub.repairTrackerAssignees()).ok);
-    const repositories = options.repositories ?? [];
     const { repositoryOf } = createRecoveredWorkProjection({
       storage: hub,
       repositories,
@@ -358,6 +379,7 @@ export async function openHub(
       ...deliveredUsageHandler(views),
       ...healthUseHandler(views),
       ...workRoundsHandler(views),
+      ...inboxPostHandlers(views),
       ...workDiffHandler({ ...views, workDiff: options.workDiff }),
       ...prioritiesStatusHandler({
         ...views,
