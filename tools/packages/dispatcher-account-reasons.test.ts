@@ -198,6 +198,17 @@ test("a Hub that knows no window duration keeps the rest of the account report",
     activeAttempts: 0,
     degraded: false,
     usableSlots: 1,
+    stageSlots: { pickup: 1, repair: 0, review: 0, followup: 0 },
+    runnerSettingsRevision: 2,
+    runnerProviderRoutes: [
+      {
+        repo: "sample/widgets",
+        pickup: ["google"],
+        repair: [],
+        review: [],
+        followup: [],
+      },
+    ],
     accountBudgets: [
       {
         name: "Studio",
@@ -220,6 +231,9 @@ test("a Hub that knows no window duration keeps the rest of the account report",
   });
   expect(tried).toHaveLength(2);
   expect(tried[1]).toContain('"group":"gemini"');
+  expect(tried[1]).toContain('"runnerProviderRoutes"');
+  expect(tried[1]).toContain('"runnerSettingsRevision":2');
+  expect(tried[1]).toContain('"stageSlots"');
   expect(tried[1]).toContain('"reservePercent":10');
   expect(tried[1]).not.toContain("durationMs");
   expect(client.acceptsExecutionPlace()).toBe(true);

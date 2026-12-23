@@ -459,6 +459,12 @@ export function hostHub(
         }
       }
 
+      async function sendExtended(payload: HostStatusRequest["payload"]) {
+        if (await send(payload, true)) return true;
+        const compatible = withoutDurations(payload);
+        return compatible !== payload && (await send(compatible, true));
+      }
+
       const extended = [
         { feature: runnerToolHolds, payload: sample },
         { feature: testPostgresMajors, payload: withPostgres },
@@ -466,7 +472,7 @@ export function hostHub(
         { feature: runnerProviderRoutes, payload: withRoutes },
       ];
       for (const { feature, payload } of extended)
-        if (feature !== undefined && (await send(payload, true))) {
+        if (feature !== undefined && (await sendExtended(payload))) {
           capacityReports = hadCapacity;
           return;
         }
