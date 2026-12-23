@@ -223,13 +223,63 @@ describe("the GitHub store", () => {
     ]);
   });
 
-  it("does not write to an issue someone who cannot write opened for a change", async () => {
+  it("trusts effective repository write permission, not author association", async () => {
+    const a = sampleFinding(ID(1), "first");
+    await append([a]);
+    const issue = fake.issues[0] as (typeof fake.issues)[number];
+    // An organization member whose repository permission is read-only is ignored.
+    fake.setPermission("org-member", "READ");
+    const byMember = sampleFinding(ID(2), "by a read-only member");
+    fake.addComment(issue, storeComment([byMember]), "org-member", "MEMBER");
+    // An account that can write is trusted without any association.
+    fake.setPermission("contractor", "WRITE");
+    const byContractor = sampleFinding(ID(3), "by a write-capable contractor");
+    fake.addComment(issue, storeComment([byContractor]), "contractor", "NONE");
+    // An author whose permission cannot be verified is withheld.
+    fake.setPermission("unreadable", null);
+    const byUnreadable = sampleFinding(ID(4), "by an unverifiable owner");
+    fake.addComment(issue, storeComment([byUnreadable]), "unreadable", "OWNER");
+    expect(await listed()).toEqual([eventText(a), eventText(byContractor)]);
+
+    const r = await store("diagnose");
+    expectSpawnExit(spawnResult(r), 0, "diagnose");
+    const notices = r.stdout
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line));
+    expect(notices).toEqual([
+      expect.objectContaining({
+        kind: "untrusted-record",
+        author: "org-member",
+        association: "MEMBER",
+      }),
+      expect.objectContaining({
+        kind: "untrusted-record",
+        author: "unreadable",
+        association: "OWNER",
+      }),
+    ]);
+  });
+
+  it("trusts the signed-in identity's own records when its permission cannot be read", async () => {
+    fake.setPermission(fake.viewer.login, null);
+    fake.viewer.association = "NONE";
+    const a = sampleFinding(ID(1), "first");
+    await append([a]);
+    expect(await listed()).toEqual([eventText(a)]);
+    expect(fake.countRequests("TrackerCollaborator")).toBe(0);
+  });
+
+  it("does not write to an issue a read-only member opened for a change", async () => {
     const a = sampleFinding(ID(1), "first");
     const key = `${a.change.repository}#branch:${a.change.branch}`;
+    fake.setPermission("org-member", "READ");
     const planted = fake.addIssue(
       "planted",
       `<!-- jig-reflection-change: ${encodeURIComponent(key)} -->`,
-      "NONE",
+      "MEMBER",
+      ["jig-reflection"],
+      "org-member",
     );
     await append([a]);
     expect(planted.comments).toHaveLength(0);

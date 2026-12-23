@@ -4,8 +4,11 @@
  * to their change's issue, recomputing each issue's title and description,
  * and reporting what disagrees with the events.
  *
- * Only a comment whose author can write to the repository (an owner,
- * member or collaborator) is read as a record: an event-shaped comment by
+ * Only a comment whose author can write to the repository is read as a
+ * record, as the author's effective repository permission is verified;
+ * GitHub's author association alone is not enough, and an author whose
+ * permission cannot be verified is withheld. The signed-in credential's own
+ * comments are trusted without that lookup. An event-shaped comment by
  * anyone else is ignored, and `diagnose` reports it.
  */
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
@@ -26,6 +29,13 @@ import {
   parseEvent,
   type ReflectionEvent,
 } from "../../../../shared/reflection/events.ts";
+import { diskPermissionStore } from "../../../../shared/permission-cache.ts";
+import { collaboratorPermission } from "../../../../shared/tracker/github/assigner.ts";
+import {
+  type RepositoryAuthorTrust,
+  repositoryAuthorTrust,
+  verifyGitHubComment,
+} from "../../../../shared/trusted-authors.ts";
 import { type GitHubClient, GitHubApiError } from "./api.ts";
 import {
   type Comment,
@@ -38,9 +48,6 @@ import {
   UNFILED_KEY,
 } from "./model.ts";
 import { type Repository, stringOr } from "./repository.ts";
-
-/** Author associations of people who can write to the repository. */
-const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 /** Issues per page; each brings its first `COMMENT_PAGE` comments along. */
 const ISSUE_PAGE = 25;
@@ -87,14 +94,15 @@ export interface IssueRead {
   ignored: Ignored[];
 }
 
-const COMMENT_FIELDS = `nodes { id url body authorAssociation author { login } }
+const COMMENT_FIELDS = `nodes { id url body authorAssociation viewerDidAuthor author { __typename login } }
       pageInfo { hasNextPage endCursor }`;
 
 const ISSUES_QUERY = `query JigReflectionIssues($owner: String!, $name: String!, $labels: [String!], $first: Int!, $comments: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     issues(first: $first, after: $after, labels: $labels, states: [OPEN, CLOSED], orderBy: {field: CREATED_AT, direction: ASC}) {
       nodes {
-        id number url title body createdAt authorAssociation
+        id number url title body createdAt authorAssociation viewerDidAuthor
+        author { __typename login }
         comments(first: $comments) {
       ${COMMENT_FIELDS}
         }
@@ -203,12 +211,18 @@ function copiesIn(comment: CommentRead, issue: string): Copy[] {
 }
 
 /** Take a comment in: its records when its author is trusted. */
-function takeComment(issue: IssueRead, node: unknown): void {
+async function takeComment(
+  issue: IssueRead,
+  node: unknown,
+  trust: RepositoryAuthorTrust,
+): Promise<void> {
   if (!isRecord(node)) return;
   const comment = commentOf(node, issue.url);
-  if (TRUSTED.has(comment.association))
+  if (!isStoreComment(comment.body)) return;
+  const verified = await verifyGitHubComment(node, trust);
+  if (verified.authorRepositoryWriter === true)
     issue.copies.push(...copiesIn(comment, issue.id));
-  else if (isStoreComment(comment.body))
+  else
     issue.ignored.push({
       ref: comment.ref,
       author: comment.author,
@@ -216,11 +230,10 @@ function takeComment(issue: IssueRead, node: unknown): void {
     });
 }
 
-function issueOf(node: unknown): IssueRead {
+function issueOf(node: unknown, trusted: boolean): IssueRead {
   if (!isRecord(node) || typeof node.id !== "string")
     throw new GitHubApiError("GitHub returned an issue without an id");
   const body = stringOr(node.body, "");
-  const trusted = TRUSTED.has(stringOr(node.authorAssociation, ""));
   return {
     id: node.id,
     number: Number(node.number),
@@ -235,17 +248,44 @@ function issueOf(node: unknown): IssueRead {
   };
 }
 
+/**
+ * Whether an author can write to the repository, verified through the
+ * store's governed transport; answers are shared per login for the read and
+ * kept between reads where the host's credential cache applies.
+ */
+function storeTrust(
+  client: GitHubClient,
+  repo: Repository,
+): RepositoryAuthorTrust {
+  return repositoryAuthorTrust(repo.nameWithOwner, {
+    permissionStore: process.env.JIG_GITHUB_GRAPHQL_URL?.trim()
+      ? null
+      : diskPermissionStore(),
+    readPermission: (_repo, login, options) =>
+      collaboratorPermission(
+        {
+          home: { owner: repo.owner, name: repo.name },
+          transport: client.transport,
+        },
+        login,
+        options.signal,
+      ),
+  });
+}
+
 async function readIssue(
   client: GitHubClient,
   node: unknown,
+  trust: RepositoryAuthorTrust,
 ): Promise<IssueRead> {
-  const issue = issueOf(node);
+  const verified = await verifyGitHubComment(node, trust);
+  const issue = issueOf(node, verified.authorRepositoryWriter === true);
   const comments = await commentsOf(
     client,
     node as Record<string, unknown>,
     issue.url,
   );
-  for (const comment of comments) takeComment(issue, comment);
+  for (const comment of comments) await takeComment(issue, comment, trust);
   return issue;
 }
 
@@ -270,8 +310,9 @@ export async function readStore(
     picker(["repository", "issues"]),
     `the ${STORE_LABEL} issues of ${repo.nameWithOwner}`,
   );
+  const trust = storeTrust(client, repo);
   const issues: IssueRead[] = [];
-  for (const node of nodes) issues.push(await readIssue(client, node));
+  for (const node of nodes) issues.push(await readIssue(client, node, trust));
   return issues;
 }
 

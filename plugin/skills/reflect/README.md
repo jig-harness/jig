@@ -531,13 +531,17 @@ the command above).
   hold a valid event is an error naming its comment. In the readable text,
   `@` and `#` are kept from mentioning people or linking issues.
 - **Only writers' records count.** A comment is read as a record only when
-  its author can write to the repository (GitHub's author association
-  `OWNER`, `MEMBER` or `COLLABORATOR`); anyone else's is ignored, and
-  `diagnose` reports it (`untrusted-record`, with the comment, its author and
-  the association) so a person sees it. GitHub works the association out
-  when the store is read, so the records of someone who loses access to the
-  repository stop counting: `diagnose` then shows them. An issue opened by
-  someone who cannot write is never the issue a change's events go to.
+  its author can write to the repository: the store verifies the author's
+  effective repository permission (an admin, maintainer or writer) before
+  trusting the comment, since GitHub's author association alone can name a
+  member or collaborator with read-only access. The signed-in account's own
+  comments are trusted without that lookup, and a permission that cannot be
+  verified is withheld like anyone else's. Anyone else's comment is ignored,
+  and `diagnose` reports it (`untrusted-record`, with the comment, its
+  author and the association) so a person sees it. The records of someone
+  who loses write access stop counting, and `diagnose` then shows them. An
+  issue opened by someone who cannot write is never the issue a change's
+  events go to.
 - **The title and description are a view.** They are recomputed from the
   events after every write, against the whole store's
   [computed state](#computed-state): the change's status (as the Notion
