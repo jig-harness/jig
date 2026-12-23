@@ -1,6 +1,7 @@
 // Scope: seed push badges and first-seen serials from one hub snapshot.
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
+import type { ReadyBaseline } from "./baseline-writes.ts";
 import { inspectChangedWork } from "./events.ts";
 import type { PushStore } from "./store.ts";
 
@@ -23,12 +24,14 @@ export async function seedOpenPullBaselines(
   onSerial?: (serial: number) => void,
 ): Promise<number> {
   const { storage, store, repoNames, allRepositoryIds } = env;
-  const readyEntries: {
-    workId: string;
-    repoId: string;
-    expiresAtMs: number;
-  }[] = [];
-  const baselineKeys: { dedupKey: string; serial: number }[] = [];
+  using staged = measureLoopWork(() => store.stageBaselines());
+  const readyEntries: ReadyBaseline[] = [];
+  const baselineKeys: string[] = [];
+  const stage = () => {
+    measureLoopWork(() => staged.add(readyEntries, baselineKeys));
+    readyEntries.length = 0;
+    baselineKeys.length = 0;
+  };
   const serial = await storage.readPushSnapshot(
     nowMs,
     async (read, turn) => {
@@ -36,7 +39,11 @@ export async function seedOpenPullBaselines(
       onSerial?.(serial);
       const pullIds = read.openPullIds(allRepositoryIds);
       for (const [index, workId] of pullIds.entries()) {
-        if (index > 0) await turn(index % BASELINE_CHUNK === 0);
+        if (index > 0) {
+          const full = index % BASELINE_CHUNK === 0;
+          if (full) stage();
+          await turn(full);
+        }
         const work = read.workItem(workId, allRepositoryIds);
         if (!work) continue;
         const repoId = repoNames.get(work.item.repositoryId ?? "");
@@ -58,17 +65,15 @@ export async function seedOpenPullBaselines(
           });
         }
         for (const event of inspected.events) {
-          baselineKeys.push({ dedupKey: event.dedupKey, serial });
+          baselineKeys.push(event.dedupKey);
         }
       }
+      stage();
       return serial;
     },
     signal,
   );
   signal.throwIfAborted();
-  measureLoopWork(() => {
-    store.replaceReadyPulls(readyEntries);
-    store.recordTransitionSerials(baselineKeys, nowMs);
-  });
+  measureLoopWork(() => staged.publish(serial, nowMs));
   return serial;
 }

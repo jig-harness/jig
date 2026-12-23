@@ -23,3 +23,8 @@ export function listenerDrainMs(
       : Math.max(0, shutdownMs - Math.max(0, nowMs - startedAtMs));
   return Math.max(0, remainingMs - reserveMs);
 }
+
+/** Let a stop unwind startup and cancel its work through ordinary disposal. */
+export function startedBeforeStop(started: Promise<void>, stop: Promise<void>) {
+  return Promise.race([started.then(() => true), stop.then(() => false)]);
+}

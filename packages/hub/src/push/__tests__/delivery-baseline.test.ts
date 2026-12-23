@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { expect, spyOn, test } from "bun:test";
 import { strict as assert } from "node:assert";
 import { generateKeyPairSync } from "node:crypto";
 import { createSystemClock } from "../../adapters/system-clock.ts";
@@ -72,7 +73,11 @@ class RecordingStore extends PushStore {
   }
 }
 
-function fixture(store: RecordingStore, alreadyEscalated = false) {
+function fixture(
+  store: RecordingStore,
+  alreadyEscalated = false,
+  many = false,
+) {
   let serial = 2;
   let escalated = alreadyEscalated;
   let reads = 0;
@@ -83,11 +88,28 @@ function fixture(store: RecordingStore, alreadyEscalated = false) {
     openPullIds: () => ids,
     workItem(workId: string) {
       reads++;
+      if (many) {
+        const work = closed(workId);
+        return {
+          ...work,
+          open: true,
+          item: {
+            ...work.item,
+            state: "open",
+            readinessExpiresAtMs: 2 * nowMs,
+            headSha: "1".repeat(40),
+          },
+        };
+      }
       return workId === lastId ? closed(workId) : undefined;
     },
     mergeWishOf: () => undefined,
     escalatedEffectsOf: (workId: string) =>
-      workId === lastId && hasEscalated ? ["reservation"] : [],
+      many
+        ? [workId]
+        : workId === lastId && hasEscalated
+          ? ["reservation"]
+          : [],
   });
   const firstView = view(serial, escalated);
   const storage = {
@@ -107,9 +129,11 @@ function fixture(store: RecordingStore, alreadyEscalated = false) {
         snapshot: ReturnType<typeof view>,
         turn: (force?: boolean) => Promise<void>,
       ) => Promise<T>,
+      signal: AbortSignal,
     ): Promise<T> {
       return await run(view(serial, escalated), async (force) => {
         if (force) await onBatch?.();
+        signal.throwIfAborted();
       });
     },
     findViewer: (): StoredViewer => ({
@@ -189,7 +213,12 @@ test("push startup yields before reading the rest of the pull requests", async (
   }
   await delivery.flush();
   expect(testHub.readCount()).toBe(ids.length);
-  expect(store.firstSerials.get("need-parked:effect:reservation")).toBe(2);
+  const key = "need-parked:effect:reservation";
+  expect(
+    store
+      .recordTransitionSerials([{ dedupKey: key, serial: 3 }], nowMs)
+      .get(key),
+  ).toBe(2);
 });
 
 test("gap reseeding preserves the first serial after a device subscribes during a slice", async () => {
@@ -235,4 +264,52 @@ test("gap reseeding preserves the first serial after a device subscribes during 
       .listPendingForSubscription(subscription, nowMs)
       .map(({ serial }) => serial),
   ).toEqual([3]);
+});
+
+test("push commits ready rows and first-seen keys with one statement per group", async () => {
+  using store = new RecordingStore(":memory:", "instance");
+  using nativeWrites = spyOn(Database.prototype, "run");
+  const key = `need-parked:effect:${lastId}`;
+  store.recordTransitionSerials([{ dedupKey: key, serial: 1 }], nowMs);
+  nativeWrites.mockClear();
+  await using delivery = fixture(store, true, true).start();
+  await delivery.started;
+  const statements = nativeWrites.mock.calls.map(([statement]) =>
+    statement.trim(),
+  );
+  expect(
+    statements.filter((sql) => sql.startsWith("INSERT INTO push_ready_pull")),
+  ).toHaveLength(1);
+  expect(
+    statements.filter((sql) =>
+      sql.startsWith("INSERT OR IGNORE INTO push_transition"),
+    ),
+  ).toHaveLength(1);
+  expect(store.countReadyPulls(["example/project"], nowMs)).toBe(ids.length);
+  expect(
+    store
+      .recordTransitionSerials([{ dedupKey: key, serial: 3 }], nowMs)
+      .get(key),
+  ).toBe(1);
+});
+
+test("cancelled staging leaves the previous ready rows and can start over", async () => {
+  using store = new RecordingStore(":memory:", "instance");
+  store.setReadyPull("old-pull", "example/project", 2 * nowMs);
+  const hub = fixture(store, true, true);
+  const paused = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  hub.gate(() => {
+    paused.resolve();
+    return resume.promise;
+  });
+  await using delivery = hub.start();
+  await paused.promise;
+  const stopping = delivery.stop();
+  resume.resolve();
+  await stopping;
+  expect(store.countReadyPulls(["example/project"], nowMs)).toBe(1);
+  await using retry = fixture(store, true, true).start();
+  await retry.started;
+  expect(store.countReadyPulls(["example/project"], nowMs)).toBe(ids.length);
 });
