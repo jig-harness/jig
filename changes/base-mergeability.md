@@ -4,4 +4,4 @@ release: patch
 
 ### Fixed
 
-- When a pull request’s base branch moves, Merge shows that Jig is checking again. The hub checks open pull requests together and refuses a Merge press based on an earlier reading.
+- When a pull request’s base branch moves, Merge checks its current comparison again. If the forge keeps giving no answer, Merge shows when it last asked and offers Ask again.

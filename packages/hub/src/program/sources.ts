@@ -1,3 +1,4 @@
+import { mergeabilityViews } from "../intake/base-mergeability.ts";
 // Scope: connect the signed intake to the started Hub: the verifier and
 // handlers of the webhooks listener, the governed readers of each source, and
 // the schedule that keeps them current. Everything it writes goes through the
@@ -136,6 +137,7 @@ export interface SourceIntake {
   readonly handlers: NonNullable<HubHandlers["webhooks"]>;
   /** A connector reported a source: read soon what that left stale. */
   wake(): void;
+  readonly lookAtMerge: (repo: string, pull: number, again: boolean) => void;
   confirmMissing(scan: EnumeratedScan): void;
   /** What a command needs to read one GitHub issue now. */
   readonly issues?: IssueSource;
@@ -807,6 +809,13 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     }
   }
 
+  const mergeViews = mergeabilityViews();
+  const mergeRepositories = new Map(
+    github?.repositories.map((repo) => [
+      `${repo.owner}/${repo.name}`.toLowerCase(),
+      repo.repositoryId,
+    ]),
+  );
   let schedule: SourceSchedule | undefined;
   const intake = createWebhookHandlers({
     ...notice,
@@ -862,6 +871,10 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       },
     },
     wake: () => schedule?.wake(),
+    lookAtMerge(repo, pull, again) {
+      const repositoryId = mergeRepositories.get(repo.toLowerCase());
+      if (repositoryId) mergeViews.note(repositoryId, pull, nowMs(), again);
+    },
     bindings: createSourceBindingCommands({
       config,
       storage,
@@ -900,7 +913,15 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         ...(linearLister ? { linearLister } : {}),
         ...(pulls ? { pulls } : {}),
         ...(githubReader
-          ? { mergeability: { storage, reader: githubReader, clock, onDefect } }
+          ? {
+              mergeability: {
+                storage,
+                reader: githubReader,
+                clock,
+                onDefect,
+                views: mergeViews,
+              },
+            }
           : {}),
         icons: repoIcons?.lister,
         recover,

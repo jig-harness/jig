@@ -416,8 +416,15 @@ export class LiveViewer {
     return result;
   }
 
-  merge(workId: string, signal: AbortSignal) {
-    return this.#call("merge.show", { workIds: [workId] }, signal);
+  merge(workId: string, signal: AbortSignal, again = false) {
+    return this.#call(
+      "merge.show",
+      { workIds: [workId] },
+      signal,
+      undefined,
+      undefined,
+      again,
+    );
   }
 
   async thread(payload: FeedThreadGetRequest["payload"], signal: AbortSignal) {
@@ -555,6 +562,7 @@ export class LiveViewer {
     signal: AbortSignal,
     csrfToken?: string,
     onHeaders?: (headers: Headers) => void,
+    askMergeAgain = false,
   ): Promise<Answer<N>> {
     const { authority, phase, scopeEpoch } = this.state;
     const connection = this.#loop;
@@ -571,6 +579,7 @@ export class LiveViewer {
         active,
         csrfToken,
         onHeaders,
+        askMergeAgain,
       );
       active.throwIfAborted();
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");

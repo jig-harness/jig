@@ -521,7 +521,6 @@ function settle(
           source.partition,
           {
             ref: stored.baseRef,
-            sha: outcome.mergeCommitSha,
           },
           caller.nowMs,
         );

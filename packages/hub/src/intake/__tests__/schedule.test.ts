@@ -1,4 +1,7 @@
-import { watchBaseMergeability } from "../base-mergeability.ts";
+import {
+  mergeabilityViews,
+  watchBaseMergeability,
+} from "../base-mergeability.ts";
 import { expect, test } from "bun:test";
 import {
   createScriptedClock,
@@ -263,40 +266,40 @@ test("a listing that stopped waits for the hold its source named, for an hour at
   }
 });
 
-test("nearby branch changes share one read of 20 pulls and unknown has two retries", async () => {
+test("nine busy repositories share one governed query per owner slot", async () => {
   const clock = createScriptedClock();
   const controller = new AbortController();
-  const partition = "repo";
-  let revision = 0;
-  let unknown = false;
-  const calls: number[][] = [];
-  const pulls = Array.from({ length: 20 }, (_, index) => ({
-    partition,
-    target: String(index + 1),
-    number: index + 1,
-    watermark: 1,
+  const repositories = Array.from({ length: 9 }, (_, i) => ({
+    partition: String(i),
+    repositoryId: String(i),
+    bound: () => true,
   }));
+  const counts: number[] = [];
+  let due = false;
   const watching = watchBaseMergeability(
     {
       clock,
+      views: mergeabilityViews(),
       storage: {
-        baseMoveRevision: () => revision,
         reconcilePublishedBaseMoves: () => ({ ok: true, changed: false }),
-        captureMergeability: () => pulls,
+        captureMergeability: (partition) =>
+          Array.from({ length: 20 }, (_, i) => ({
+            partition,
+            target: String(i),
+            number: i + 1,
+            watermark: 1,
+            due,
+          })),
         recordMergeability: () => ({ ok: true, changed: false }),
       },
       reader: {
-        async readMergeability(_repository, numbers) {
-          calls.push([...numbers]);
+        async readMergeability(requests) {
+          counts.push(
+            requests.reduce((sum, { numbers }) => sum + numbers.length, 0),
+          );
           return {
             ok: true,
-            value: numbers.map((number) => ({
-              number,
-              base: "a".repeat(40),
-              head: "b".repeat(40),
-              ref: "main",
-              state: unknown ? "unknown" : "clean",
-            })),
+            value: requests.map(({ numbers }) => numbers.map(() => null)),
           };
         },
       },
@@ -304,32 +307,19 @@ test("nearby branch changes share one read of 20 pulls and unknown has two retri
         throw new Error(JSON.stringify(defect));
       },
     },
-    {
-      partition,
-      repositoryId: "1001",
-      bound: () => true,
-      signal: controller.signal,
-    },
+    repositories,
+    controller.signal,
   );
   try {
     await clock.advance(0);
-    expect(calls).toHaveLength(1);
-    unknown = true;
-    revision += 1;
-    await clock.advance(5_000);
-    revision += 1;
-    await clock.advance(5_000);
-    expect(calls).toHaveLength(2);
-    expect(calls[1]).toEqual(pulls.map(({ number }) => number));
-    await clock.advance(5_000);
-    expect(calls).toHaveLength(3);
-    await clock.advance(15_000);
-    expect(calls).toHaveLength(4);
-    await clock.advance(89_999);
-    expect(calls).toHaveLength(4);
-    unknown = false;
+    expect(counts).toEqual([]);
+    due = true;
+    await clock.advance(59_999);
+    expect(counts).toEqual([]);
     await clock.advance(1);
-    expect(calls).toHaveLength(5);
+    expect(counts).toEqual([180]);
+    await clock.advance(59 * 60_000);
+    expect(counts).toEqual(Array(60).fill(180));
   } finally {
     controller.abort();
     await watching;

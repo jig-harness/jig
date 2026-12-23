@@ -44,6 +44,7 @@ interface Target {
   readonly prNumber: number;
   readonly repoId: string;
   readonly url?: string | null;
+  readonly unanswered?: string | undefined;
   /** The page that stays open while this is merged, if not Merge. */
   readonly at?: string;
   /** The Inbox item a card shows: only its commit is merged there, on the
@@ -704,6 +705,25 @@ export class MergeActions {
     ];
   }
 
+  #askAgain(workId: string | undefined): HTMLElement[] {
+    if (!workId || !this.#allowed || this.#sending) return [];
+    return [
+      action("Ask again", () =>
+        this.#run((signal) => this.#viewer.merge(workId, signal, true)),
+      ),
+    ];
+  }
+
+  #status(): readonly [string, string] {
+    if (this.#live && this.#target?.unanswered)
+      return ["No answer from the forge", this.#target.unanswered];
+    if (this.#live && this.#item) return status(this.#item);
+    const offline = this.#stamp
+      ? `Can’t reach Jig. Last update on ${this.#stamp}. Merge controls are off.`
+      : "Waiting for Jig.";
+    return ["Checking again", offline];
+  }
+
   #paint(): void {
     const key = JSON.stringify([
       this.#item,
@@ -714,16 +734,14 @@ export class MergeActions {
       this.#allowed,
       this.#canLift,
       this.#target?.url,
+      this.#target?.unanswered,
     ]);
     if (key === this.#paintKey) return;
     this.#paintKey = key;
     this.root.hidden = !this.#target || (!this.#allowed && !this.#canLift);
     const item = this.#item;
-    const offline = this.#stamp
-      ? `Can’t reach Jig. Last update on ${this.#stamp}. Merge controls are off.`
-      : "Waiting for Jig.";
-    const [title, message] =
-      this.#live && item ? status(item) : ["Checking again", offline];
+    const waiting = this.#live && this.#target?.unanswered;
+    const [title, message] = this.#status();
     const heading = h(
       "strong",
       "",
@@ -743,6 +761,7 @@ export class MergeActions {
       heading,
       h("p", "", this.#note || message),
       ...(item ? this.#actions(item) : []),
+      ...this.#askAgain(waiting ? this.#target?.workId : undefined),
       ...this.#retryButton(),
       ...mergeBranchQueue(item),
     );

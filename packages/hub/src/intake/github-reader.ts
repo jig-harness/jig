@@ -11,7 +11,7 @@ import {
   rememberComparison,
   TREE_OPERATION,
 } from "./github-changed-files.ts";
-import { readBaseMergeability } from "./github-base-mergeability.ts";
+import { readRepositoryMergeability } from "./github-base-mergeability.ts";
 import { ok } from "../core/outcome.ts";
 import {
   BATCH_RETRY,
@@ -289,9 +289,9 @@ class PullRead {
 
   /** The page as this read compares it. */
   compared(found: Found): Found {
-    return this.#managed
+    return this.#managed || "baseRef" in found.item
       ? { ...found, item: againstBaseTip(found.item) }
-      : found;
+      : { ...found, item: { ...found.item, mergeable: "UNKNOWN" } };
   }
 
   /** Take one page. Answers why the pages are not whole, if they are not. */
@@ -814,12 +814,14 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     origin?: Parameters<typeof startRead>[3],
     priority = false,
     delivery = false,
+    additionalSubjects?: readonly ReturnType<typeof subject>[],
   ) => ({
     forgeId,
     repository,
     pages: startRead(
       {
         ...options,
+        ...(additionalSubjects ? { additionalSubjects } : {}),
         budgetKey: delivery
           ? options.deliveryBudgetKey
           : options.budgetFor?.(repository.repositoryId, priority),
@@ -941,17 +943,14 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         open(repository, signal, origin),
       );
     },
-    async readMergeability(repositoryId, numbers, signal) {
-      const repository = byId.get(repositoryId);
-      return repository
-        ? readBaseMergeability(
-            open(repository, signal).pages,
-            address(repository),
-            numbers,
-            (page) => visibleRepository(page, repository),
-          )
-        : unread("outside-scope");
-    },
+    readMergeability: (requests, signal) =>
+      readRepositoryMergeability(
+        requests,
+        byId,
+        (first, others) =>
+          open(first, signal, undefined, false, false, others.map(subject))
+            .pages,
+      ),
     async openIssues(repositoryId, cursor, signal) {
       const repository = byId.get(repositoryId);
       return repository

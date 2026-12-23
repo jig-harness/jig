@@ -276,6 +276,33 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     }
   }
 
+  async function watchMergeability() {
+    const mergeability = options.mergeability;
+    if (!mergeability) return;
+    const owners = Map.groupBy(
+      sources.filter(({ subject }) => subject.kind === "repository"),
+      ({ subject }) => (subject.kind === "repository" ? subject.ownerId : ""),
+    );
+    await Promise.all(
+      [...owners.values()].map(async (group) => {
+        await Promise.all(group.map((source) => checked.get(source)?.promise));
+        const repositories = group.flatMap((source) => {
+          const { subject } = source;
+          return subject.kind === "repository"
+            ? [
+                {
+                  partition: subjectPartition(subject),
+                  repositoryId: subject.repoId,
+                  bound: () => !unbound.has(source),
+                },
+              ]
+            : [];
+        });
+        await watchBaseMergeability(mergeability, repositories, signal);
+      }),
+    );
+  }
+
   /** The loops of one source need its partitions, so its check comes first. */
   async function sourceLoops(source: ConfiguredSource): Promise<void> {
     await checked.get(source)?.promise;
@@ -285,13 +312,6 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
         ? [
             listLoop(source, options.lister, LIST_MS),
             listLoop(source, options.pulls, PULL_MS),
-            options.mergeability &&
-              watchBaseMergeability(options.mergeability, {
-                partition: subjectPartition(subject),
-                repositoryId: subject.repoId,
-                bound: () => !unbound.has(source),
-                signal,
-              }),
             listLoop(source, options.icons, LIST_MS),
           ]
         : [listLoop(source, options.linearLister, LIST_MS)]),
@@ -309,7 +329,12 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   }
 
   async function run(): Promise<void> {
-    await Promise.all([bindLoop(), recoverLoop(), ...sources.map(sourceLoops)]);
+    await Promise.all([
+      bindLoop(),
+      recoverLoop(),
+      watchMergeability(),
+      ...sources.map(sourceLoops),
+    ]);
   }
 
   const running = run();

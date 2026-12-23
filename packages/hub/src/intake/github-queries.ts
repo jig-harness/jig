@@ -1,3 +1,4 @@
+import { MERGE_COMPARISON_FIELDS } from "./github-readiness.ts";
 // Scope: the GitHub GraphQL queries of the trusted reader. Every query names
 // the repository's stable ID beside the item, so one answer proves both which
 // repository it describes and whether the item is in it.
@@ -18,7 +19,8 @@ const THREAD_COMMENT =
 /** The branch and the text say which Hub opened the pull request. */
 export const PULL_QUERY = pullQuery(
   "JigPull",
-  "createdAt headRefName headRepository { databaseId } body",
+  `createdAt headRefName headRepository { databaseId } body mergeable
+    baseRef { target { oid } } ${MERGE_COMPARISON_FIELDS.replace("baseRefOid ", "")}`,
   THREAD_COMMENT,
 );
 
@@ -39,7 +41,7 @@ const BASE_CHECKS = `baseChecksRef: baseRef { target { ... on Commit {
     `;
 export const PULL_READINESS_QUERY = pullReadinessQuery(
   THREAD_COMMENT,
-  BASE_CHECKS,
+  `${BASE_CHECKS}${MERGE_COMPARISON_FIELDS.replace("baseRefOid ", "")} `,
 );
 
 export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $name: String!, $number: Int!) {

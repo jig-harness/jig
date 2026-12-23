@@ -114,13 +114,11 @@ function pullEvent(
   );
   const base = object(pull.base);
   const ref = text(base?.ref, 255);
-  const sha = commitSha(pull.merge_commit_sha);
   return payload.action === "closed" &&
     pull.merged === true &&
     ref &&
-    sha &&
     stableId(object(base?.repo)?.id) === repository.repoId
-    ? { ...event, baseMove: { ref, sha } }
+    ? { ...event, baseMove: { ref } }
     : event;
 }
 
@@ -135,7 +133,6 @@ function pushEvent(
     !name?.startsWith("refs/heads/") ||
     !sha ||
     !before ||
-    sha === before ||
     name.length === 11 ||
     typeof payload.deleted !== "boolean"
   )
@@ -147,7 +144,7 @@ function pushEvent(
       target: canonicalJson(["base", ref]),
     },
     occurrence: { source: "github", shape: "push", action: null, commit: sha },
-    baseMove: { ref, sha },
+    baseMove: { ref },
     baseOnly: true,
   };
 }

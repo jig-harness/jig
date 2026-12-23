@@ -818,3 +818,20 @@ test("a signed branch push is recorded once and does not enqueue a pull read by 
   expect(deliveries).toHaveLength(1);
   expect(fences).toEqual([]);
 });
+
+test("a signed deletion revokes the base even when a distinct delivery repeats the branch", async () => {
+  await using hub = await openIntake();
+  const body = {
+    repository: repository(),
+    ref: "refs/heads/main",
+    before: BASE,
+    after: "0".repeat(40),
+    deleted: true,
+  };
+  const send = async (deliveryId: string) =>
+    replied(await hub.send("github", githubDelivery(body, { deliveryId })));
+  expect(await send("delete-one")).toMatchObject({ status: 202 });
+  expect(await send("delete-one")).toMatchObject({ status: 200 });
+  expect(await send("delete-two")).toMatchObject({ status: 202 });
+  expect(hub.storage.baseMoveRevision(REPO_PARTITION)).toBe(2);
+});

@@ -1,5 +1,9 @@
 import { latestWatermark } from "./source-fence.ts";
-import { expectedBase, invalidateBase } from "./base-mergeability.ts";
+import {
+  baseMovedWhileReading,
+  baseMoveRevision,
+  invalidateBase,
+} from "./base-mergeability.ts";
 // Scope: governed reads and their gaps. A read names the fence it started
 // from, so a delivery that landed meanwhile refuses it instead of being
 // certified by an older answer.
@@ -84,6 +88,14 @@ export function checkedCapture(captured: CapturedTarget): CapturedTarget {
   return {
     ...checkedTarget(captured),
     watermark: safeInteger(captured.watermark, "captured watermark"),
+    ...(captured.baseRevision === undefined
+      ? {}
+      : {
+          baseRevision: safeInteger(
+            captured.baseRevision,
+            "captured repository revision",
+          ),
+        }),
   };
 }
 
@@ -301,6 +313,32 @@ function overtakenReadiness(tx: Queries, read: TrustedReadCommit): boolean {
   return !!gap?.open && gap.observedAtMs > observed;
 }
 
+function provenMergeability({ reads, pullReadiness }: TrustedReadCommit) {
+  const read = reads[0];
+  if (read?.kind !== "forge") return false;
+  const state = read.observation.mergeableState;
+  return (
+    !!state &&
+    state !== "unknown" &&
+    (!pullReadiness ||
+      pullReadiness.mergeable === "MERGEABLE" ||
+      pullReadiness.mergeable === "CONFLICTING")
+  );
+}
+
+function learnMerge(
+  tx: Queries,
+  input: TrustedReadCommit,
+  observedAtMs: number,
+) {
+  const read = input.reads[0];
+  if (read?.kind !== "forge" || read.observation.state !== "merged") return;
+  const { partition, target } = input.captured;
+  const ref = read.observation.approvalEvidence?.baseRef;
+  if (ref && readRow(tx, partition, target)?.columns.source_state === "open")
+    invalidateBase(tx, partition, { ref }, observedAtMs);
+}
+
 /** Commit every answer, the links and one work obligation in one decision. */
 function commitRead(
   tx: Queries,
@@ -310,10 +348,6 @@ function commitRead(
 ) {
   const { captured, coverage, reads, links = [], sourceUpdatedAtMs } = input;
   const { partition, target, watermark } = captured;
-  const previous =
-    reads[0]?.kind === "forge" && reads[0].observation.state === "merged"
-      ? readRow(tx, partition, target)
-      : undefined;
   const sourceRevision = allocateRevision(tx, input, entities);
   const answers = keepAnswers(tx, input, sourceRevision);
   const { kind, observedAtMs, factFamilies, delta } = confirmationOf(
@@ -335,6 +369,7 @@ function commitRead(
     },
     { sourceUpdatedAtMs, capturedWatermark: watermark },
   );
+  learnMerge(tx, input, observedAtMs);
   const headSha = commitOf(target);
   if (headSha) projectChecks(tx, partition, headSha);
   else
@@ -353,25 +388,13 @@ function commitRead(
     },
     links,
   );
-  const forge = reads[0]?.kind === "forge" ? reads[0].observation : undefined;
-  const landed = forge?.landed;
-  const ref = forge?.approvalEvidence?.baseRef;
-  if (
-    forge?.state === "merged" &&
-    landed &&
-    ref &&
-    previous?.columns.source_state === "open"
-  )
-    invalidateBase(
-      tx,
-      partition,
-      { ref, sha: landed.afterSha },
-      landed.occurredAtMs,
-    );
   recordPullReadiness(tx, input, now);
   foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);
-  addInvalidation(tx, partition, target, delta);
+  const confirmed = provenMergeability(input)
+    ? canonicalJson({ ...JSON.parse(delta), mergeabilityResolved: true })
+    : delta;
+  addInvalidation(tx, partition, target, confirmed);
 }
 
 function isGapReason(value: unknown): value is CoverageGapReason {
@@ -558,6 +581,15 @@ export const openGap = (alias: string) =>
     AND ${alias}.revision=(SELECT MAX(g.revision) FROM event_record AS g
       WHERE g.p=${alias}.p AND g.family=${alias}.family AND g.entity=${alias}.entity)`);
 
+function overtakenBase(db: Queries, { captured, reads }: TrustedReadCommit) {
+  const answer = reads[0];
+  const ref =
+    answer?.kind === "forge"
+      ? answer.observation.approvalEvidence?.baseRef
+      : undefined;
+  return ref !== undefined && baseMovedWhileReading(db, captured, ref);
+}
+
 export function sourceReadOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
@@ -567,10 +599,16 @@ export function sourceReadOperations<Result>(
     /** Take the target's fence before reading its source. */
     captureSourceTarget(input: SourceTarget): CapturedTarget {
       const target = checkedTarget(input);
-      return readQuery(() => ({
-        ...target,
-        watermark: latestWatermark(db, target),
-      }));
+      return readQuery(() => {
+        const baseRevision = target.target.startsWith('["pull",')
+          ? baseMoveRevision(db, target.partition)
+          : 0;
+        return {
+          ...target,
+          watermark: latestWatermark(db, target),
+          ...(baseRevision ? { baseRevision } : {}),
+        };
+      });
     },
 
     /** Commit what one governed read found. Refuses `stale-evidence` when the
@@ -588,16 +626,11 @@ export function sourceReadOperations<Result>(
         (tx) => {
           if (latestWatermark(tx, read.captured) !== read.captured.watermark)
             return refuse("stale-evidence");
-          const answer = read.reads[0];
-          if (answer?.kind === "forge" && answer.observation.state === "open") {
-            const { baseSha, approvalEvidence } = answer.observation;
-            const expected = approvalEvidence
-              ? expectedBase(tx, read.captured, approvalEvidence.baseRef)
-              : undefined;
-            if (expected && expected !== baseSha)
-              return refuse("stale-evidence");
-          }
-          if (answeredBefore(tx, read) || overtakenReadiness(tx, read))
+          if (
+            answeredBefore(tx, read) ||
+            overtakenReadiness(tx, read) ||
+            overtakenBase(tx, read)
+          )
             return refuse("stale-evidence");
           commitRead(tx, read, entities, now);
           return changed;

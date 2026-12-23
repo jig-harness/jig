@@ -119,7 +119,10 @@ async function record(
 ): Promise<Kept> {
   const kept = await keep(options, {
     ...target,
-    authenticatedIdentity: identity,
+    authenticatedIdentity:
+      baseMove && deliveryHint !== undefined
+        ? JSON.stringify([identity, deliveryHint])
+        : identity,
     bodyDigest,
     ...(deliveryHint === undefined ? {} : { providerDeliveryId: deliveryHint }),
     receivedAtMs: options.nowMs(),

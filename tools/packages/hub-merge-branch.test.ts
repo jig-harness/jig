@@ -118,24 +118,6 @@ test("an uncertain merge blocks only its base and the next press needs the new c
   ).toMatchObject({ status: 200 });
   // The PR snapshot can still look ready immediately after GitHub settles.
   expect((await reserve(next)).status).not.toBe(200);
-  // Even a new press after settlement cannot use the old cached comparison.
-  scratch.advance(1);
-  await keep(hub, scratch.clock.now(), { prNumber: 11, paths: ["widget.ts"] });
-  const oldWorkId = "pull:github.com:1001:11";
-  const [old] = (await show(hub, headers, [oldWorkId])).items;
-  assert(old);
-  const stalePress = await browserPost(
-    hub,
-    headers,
-    "wish",
-    wish(old.evidenceRevision, {
-      workId: oldWorkId,
-      prNumber: 11,
-      idempotencyKey: "after-settlement-old-base",
-    }),
-  );
-  expect(stalePress.status).toBe(409);
-  expect(old.button).toBe("none");
   scratch.advance(1);
   await keep(hub, scratch.clock.now(), {
     prNumber: 9,
@@ -164,23 +146,16 @@ test("an uncertain merge blocks only its base and the next press needs the new c
   expect(await reserve(next)).toMatchObject({ status: 200 });
   expect((await reserve(standing)).status).not.toBe(200);
 
-  // A base reset to the commit that a merge here replaced stays blocked. Any
-  // new commit on the branch frees it.
+  // An independently confirmed return can be merged, even after a hub merge
+  // replaced that commit earlier.
   const twelfth = "pull:github.com:1001:12";
-  const buttonAt = async (base: string) => {
-    scratch.advance(1);
-    await keep(hub, scratch.clock.now(), {
-      prNumber: 12,
-      base,
-      paths: ["widget.ts"],
-    });
-    return (await show(hub, headers, [twelfth])).items[0];
-  };
-  expect(await buttonAt(BASE)).toMatchObject({
-    button: "none",
-    waitsFor: ["evidence"],
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), {
+    prNumber: 12,
+    base: BASE,
+    paths: ["widget.ts"],
   });
-  expect((await buttonAt("e".repeat(40)))?.button).toBe("merge");
+  expect((await show(hub, headers, [twelfth])).items[0]?.button).toBe("merge");
 });
 
 test("a base push withdraws old merge evidence before the next read", async () => {
@@ -223,7 +198,7 @@ test("a base push withdraws old merge evidence before the next read", async () =
     authenticatedIdentity: "base-push",
     bodyDigest: `sha256:${"f".repeat(64)}`,
     receivedAtMs: scratch.clock.now(),
-    baseMove: { ref: "main", sha: "c".repeat(40) },
+    baseMove: { ref: "main" },
     baseOnly: true,
   };
   expect(await hub.hub.recordWebhookDelivery(delivery)).toMatchObject({
@@ -268,23 +243,11 @@ test("a base push withdraws old merge evidence before the next read", async () =
     await hub.hub.recordWebhookDelivery({
       ...delivery,
       authenticatedIdentity: "next-push",
-      baseMove: { ref: "main", sha: newest },
+      baseMove: { ref: "main" },
     }),
   ).toMatchObject({ ok: true, changed: true });
   const [fresh] = hub.hub.captureMergeability(partition, "");
   assert(fresh);
-  expect(
-    await hub.hub.recordMergeability(partition, [
-      {
-        ...fresh,
-        answer: { ...answer, base: delivery.baseMove.sha, state: "dirty" },
-      },
-    ]),
-  ).toMatchObject({ ok: true, changed: false });
-  expect(await row()).toMatchObject({
-    mergeableState: "unknown",
-    mergeReadiness: "checking",
-  });
   expect(
     await hub.hub.recordMergeability(partition, [
       {
@@ -365,7 +328,8 @@ test("a publisher settlement survives a restart before repository invalidation",
     hub.hub
       .captureMergeability(partition, "")
       .find(({ number }) => number === 8),
-  ).toMatchObject({ expected: { ref: "main", sha } });
+  ).toMatchObject({ number: 8 });
+  expect(hub.hub.baseMoveRevision(partition)).toBe(1);
   expect(await hub.hub.reconcilePublishedBaseMoves(partition)).toMatchObject({
     ok: true,
     changed: false,
