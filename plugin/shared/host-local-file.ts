@@ -46,6 +46,7 @@ import {
   resolve,
   sep,
 } from "node:path";
+import { swallow } from "./errors.ts";
 import { failed, ok, type Outcome } from "./outcome.ts";
 
 /** The largest file the reader reads: a declaration file is a few kilobytes. */
@@ -176,26 +177,42 @@ function linkOnTheWay(path: string): string | null {
  * a missing file under a dangling link is refused, never read as absent.
  */
 function danglingAbove(path: string): string | null {
-  let at = dirname(path);
-  for (;;) {
-    let stats: Stats | null = null;
-    try {
-      stats = lstatSync(at);
-    } catch {
-      // Missing too: look further up.
-    }
-    if (stats !== null) {
-      if (!stats.isSymbolicLink()) return null;
-      try {
-        realpathSync(at);
-        return null;
-      } catch {
-        return at;
-      }
-    }
+  return nearestDanglingLink(dirname(path));
+}
+
+/**
+ * Walk up from `start` to the nearest path that exists, and return it when it
+ * is a symbolic link whose target does not resolve, else `null`. A reader
+ * that met a missing file asks this first, so a dangling link at the file or
+ * above it is refused rather than read as absent.
+ */
+export function nearestDanglingLink(start: string): string | null {
+  for (let at = start; ; ) {
+    const stats = lstatOrNull(at);
+    if (stats !== null) return isDangling(at, stats) ? at : null;
     const parent = dirname(at);
     if (parent === at) return null;
     at = parent;
+  }
+}
+
+function lstatOrNull(path: string): Stats | null {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    swallow(error, `${path} is missing or cannot be inspected; looking above`);
+    return null;
+  }
+}
+
+function isDangling(path: string, stats: Stats): boolean {
+  if (!stats.isSymbolicLink()) return false;
+  try {
+    realpathSync(path);
+    return false;
+  } catch (error) {
+    swallow(error, `${path} is a symbolic link whose target does not resolve`);
+    return true;
   }
 }
 

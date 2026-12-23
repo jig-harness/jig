@@ -17,9 +17,10 @@
  * whose target does not resolve is refused as unreadable, never read as a
  * missing file. Every problem is named, for the tick report.
  */
-import { lstatSync, readFileSync, realpathSync, type Stats } from "node:fs";
-import { dirname, join } from "node:path";
+import { lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { jigHome } from "../config-layers.ts";
+import { nearestDanglingLink } from "../host-local-file.ts";
 import { load } from "../yaml.ts";
 import { isRecord } from "../guards.ts";
 import {
@@ -73,7 +74,7 @@ export function readLaneWeights(file: string = weightsFilePath()): LaneWeights {
 function absence(file: string, error: unknown): "absent" | string {
   if (code(error) !== "ENOENT")
     return `${file} cannot be read: ${message(error)}`;
-  const dangling = danglingLink(file);
+  const dangling = nearestDanglingLink(file);
   if (dangling !== null)
     return dangling === file
       ? `${file} is a symbolic link whose target does not resolve`
@@ -86,34 +87,6 @@ function absence(file: string, error: unknown): "absent" | string {
     return "absent";
   }
   return `${file} cannot be read: ${message(error)}`;
-}
-
-/**
- * The nearest existing path at or above `file` that is a symbolic link whose
- * target does not resolve, or `null`.
- */
-function danglingLink(file: string): string | null {
-  let at = file;
-  for (;;) {
-    let stats: Stats | null = null;
-    try {
-      stats = lstatSync(at);
-    } catch (error) {
-      if (code(error) !== "ENOENT") return null;
-    }
-    if (stats !== null) {
-      if (!stats.isSymbolicLink()) return null;
-      try {
-        realpathSync(at);
-        return null;
-      } catch {
-        return at;
-      }
-    }
-    const parent = dirname(at);
-    if (parent === at) return null;
-    at = parent;
-  }
 }
 
 function code(error: unknown): string | undefined {
