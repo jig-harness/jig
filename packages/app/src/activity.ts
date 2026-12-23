@@ -16,7 +16,21 @@ import {
   issueLabel,
   type Step,
 } from "./epic-progress.ts";
-import { age, duration, reported } from "./health-model.ts";
+import { DayTips } from "./day-tips.ts";
+import {
+  attemptsOf,
+  breakdownFigure,
+  type DayFigure,
+  machineFacts,
+  machineFigure,
+  outcomeFigure,
+  outcomes,
+  slotFigure,
+  staleFigure,
+  sum,
+  totalFigure,
+} from "./day-words.ts";
+import { reported } from "./health-model.ts";
 import { icon } from "./icons.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { ViewerError } from "./protocol.ts";
@@ -38,7 +52,6 @@ const DAY_MS = 24 * AGAIN_MS;
 /** More children than this get one bar for each state instead of a mark each. */
 const MARKS_MAX = 60;
 
-const outcomes = ["Completed", "Failed", "Aborted"] as const;
 const steps = [
   "done",
   "in-progress",
@@ -65,28 +78,30 @@ const keyItem = (label: string, value?: number) =>
     value !== undefined && h("b", "", reported(value)),
   );
 
-type Metrics = NonNullable<HostCapacityEntry["metrics24h"]>;
+/** A figure that says what it is, in the popover and to a screen reader. */
+function said<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  { key, text, says }: DayFigure,
+  ...more: (Node | string)[]
+): HTMLElementTagNameMap[K] {
+  const node = h(tag, `act-tip ${className}`.trim(), text, ...more);
+  node.dataset.tip = key;
+  node.dataset.focus = `act-${key}`;
+  node.setAttribute("aria-label", says);
+  if (tag === "button") node.setAttribute("type", "button");
+  return node;
+}
 
-const attemptsOf = (metrics: Metrics) => [
-  metrics.completedAttempts,
-  metrics.failedAttempts,
-  metrics.abortedAttempts,
-];
-const sum = (values: readonly number[]) =>
-  values.reduce((total, value) => total + value, 0);
+function bar(parts: readonly HTMLElement[]) {
+  return h("div", "act-track", ...parts);
+}
 
-function bar(values: readonly number[], peak: number, label: string) {
-  const track = h("div", "act-track");
-  track.setAttribute("role", "img");
-  track.setAttribute("aria-label", label);
-  for (const [index, value] of values.entries()) {
-    const part = mark(
-      values.length > 1 ? (outcomes[index] ?? "") : "utilization",
-    );
-    part.style.width = `${(value * 100) / peak}%`;
-    track.append(part);
-  }
-  return track;
+function segment(figure: DayFigure, kind: string, share: number) {
+  const part = said("button", "act-seg", { ...figure, text: "" });
+  part.dataset.kind = kind;
+  part.style.width = `${share}%`;
+  return part;
 }
 
 const activityTime = new Intl.DateTimeFormat(undefined, {
@@ -100,7 +115,7 @@ function hostRow(
   now: number,
 ): HTMLElement {
   const metrics = host.metrics24h;
-  const name = h("b", "act-name", host.displayName);
+  const name = said("button", "act-name", machineFigure(host, now));
   if (!metrics) {
     const since = now - DAY_MS;
     const time = h("time", "", activityTime.format(since));
@@ -109,12 +124,17 @@ function hostRow(
       "div",
       "act-row",
       name,
-      h("span", "act-stale", "No figures in window since ", time),
+      said(
+        "button",
+        "act-stale",
+        staleFigure(host, activityTime.format(since)),
+        time,
+      ),
     );
   }
   const ended = attemptsOf(metrics);
   const slotUse = metrics.slotUtilizationPct;
-  const used = slotUse === null ? undefined : Math.round(slotUse);
+  const slots = slotFigure(host, slotUse);
   return h(
     "div",
     "act-row",
@@ -124,38 +144,36 @@ function hostRow(
       "act-measure",
       h("span", "", "Attempts"),
       bar(
-        ended,
-        peak,
-        outcomes
-          .map((outcome, index) => `${outcome} ${ended[index]}`)
-          .join(", "),
+        outcomes.flatMap((outcome, index) => {
+          const count = ended[index] ?? 0;
+          return count
+            ? [
+                segment(
+                  outcomeFigure(host, outcome, count),
+                  outcome.toLowerCase(),
+                  (count * 100) / peak,
+                ),
+              ]
+            : [];
+        }),
       ),
-      h("strong", "", reported(sum(ended))),
-      h("span", "act-breakdown", ended.map(reported).join(" / ")),
+      said("button", "act-count", totalFigure(host, metrics)),
+      said("button", "act-breakdown", breakdownFigure(host, metrics)),
     ),
     slotUse === null
-      ? h("span", "act-stale", "Slot use unavailable")
+      ? said("button", "act-stale", slots)
       : h(
           "div",
           "act-measure",
           h("span", "", "Slot use"),
-          bar([slotUse], 100, `Slot utilization ${used}%`),
-          h("strong", "", `${used}%`),
+          bar([segment(slots, "utilization", slotUse)]),
+          said("button", "act-count", { ...slots, key: `${slots.key}:pct` }),
         ),
   );
 }
 
 function hostDetail(host: HostCapacityEntry, now: number): HTMLElement {
-  const metrics = host.metrics24h;
-  const ms = metrics?.medianAttemptDurationMs;
-  const median =
-    ms != null && metrics && sum(attemptsOf(metrics))
-      ? `${duration(ms)} median attempt`
-      : "Duration unavailable";
-  const seen = host.lastSeenAtMs
-    ? `last report ${age(host.lastSeenAtMs, now)} ago`
-    : "no reports yet";
-  return h("li", "", `${host.displayName} · ${median} · ${seen}`);
+  return h("li", "", `${host.displayName} · ${machineFacts(host, now)}`);
 }
 
 type StepCount = readonly [step: Step, count: number];
@@ -243,9 +261,9 @@ export class Activity {
   readonly #toggle = button("", "act-toggle");
   readonly #toggleText = h("span");
   readonly #panels = h("div", "act-panels");
-  readonly #hosts = h("section");
+  readonly #hosts = h("section", "act-hosts");
   readonly #chart = h("div", "act-chart");
-  readonly #chartKey = h("div", "act-key");
+  readonly #tips: DayTips;
   readonly #reports = h("ul");
   readonly #epics = h("section");
   readonly #epic: EpicPicker;
@@ -289,7 +307,6 @@ export class Activity {
     this.#hosts.append(
       h("div", "act-top", h("h2", "", "Last 24 hours")),
       this.#chart,
-      this.#chartKey,
       h(
         "details",
         "",
@@ -305,6 +322,12 @@ export class Activity {
       this.#steps,
       h("details", "", this.#waitsTitle, this.#waits),
     );
+    this.#chart.setAttribute("role", "group");
+    this.#chart.setAttribute(
+      "aria-label",
+      "Attempts and slot use of each machine",
+    );
+    this.#tips = new DayTips(this.#hosts, this.#chart);
     this.#panels.append(this.#hosts, this.#epics);
     this.root = h("section", "act", this.#toggle, this.#panels);
     this.root.setAttribute("aria-label", "Activity and epic progress");
@@ -438,6 +461,7 @@ export class Activity {
     const hosts = this.#renderHosts();
     const epics = this.#renderEpics();
     this.#hosts.hidden = !hosts;
+    if (!hosts) this.#tips.close();
     this.#epics.hidden = !epics;
     this.root.hidden = !hosts && !epics;
     const title = !hosts
@@ -462,14 +486,14 @@ export class Activity {
         return metrics ? sum(attemptsOf(metrics)) : 0;
       }),
     );
-    paint(
-      this.#chart,
-      hosts.map((host) => hostRow(host, peak, now)),
+    const rows = hosts.map((host) => hostRow(host, peak, now));
+    this.#tips.rove(
+      rows.flatMap((row) => [
+        ...row.querySelectorAll<HTMLElement>("[data-tip]"),
+      ]),
     );
-    paint(
-      this.#chartKey,
-      outcomes.map((outcome) => keyItem(outcome)),
-    );
+    paint(this.#chart, rows);
+    this.#tips.refresh();
     paint(
       this.#reports,
       hosts.map((host) => hostDetail(host, now)),

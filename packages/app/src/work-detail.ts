@@ -280,6 +280,8 @@ function detailsChanged(
 export class WorkDetail {
   readonly root = h("aside", "work-detail");
   readonly #body = h("div", "detail-body");
+  /** What stands below the review rounds: approval history and the rest. */
+  readonly #later = h("div", "detail-body detail-later");
   readonly #viewer: LiveViewer;
   readonly #actions: WorkActions;
   readonly #merge: MergeActions;
@@ -315,6 +317,7 @@ export class WorkDetail {
     this.root.append(
       this.#body,
       this.#rounds.root,
+      this.#later,
       this.#publication.root,
       actions.root,
       this.#merge.dialog,
@@ -641,6 +644,7 @@ export class WorkDetail {
     const heading = this.#heading();
     if (this.#route.section === "merge") {
       this.#renderPull(row, status, committed);
+      this.#later.replaceChildren();
       return;
     }
     const detail = this.#show;
@@ -652,11 +656,13 @@ export class WorkDetail {
       ...timeFacts(row, this.#state.now).map((fact) => this.#fold(fact)),
       linkedRecords(row, this.#state.view?.repoIcons),
     ];
+    const later: HTMLElement[] = [];
     if (detail?.approvalHistory)
-      content.push(approvalTimeline(row, detail.approvalHistory));
-    if (detail) content.push(this.#more(row.workId, detail));
-    if (this.#message) content.push(notice(this.#message));
+      later.push(approvalTimeline(row, detail.approvalHistory));
+    if (detail) later.push(this.#more(row.workId, detail));
+    if (this.#message) later.push(notice(this.#message));
     replaceWithFocus(this.#body, ...content);
+    replaceWithFocus(this.#later, ...later);
   }
 
   /** What merging this would touch, which changes as others' evidence ages. */
@@ -703,6 +709,7 @@ export class WorkDetail {
     if (!id) {
       this.#syncPanels(this.#state, undefined);
       this.#body.replaceChildren();
+      this.#later.replaceChildren();
       this.#key = "";
       return;
     }
@@ -731,6 +738,7 @@ export class WorkDetail {
     ]);
     if (key === this.#key) {
       tick(this.#body, state.now);
+      tick(this.#later, state.now);
       return;
     }
     this.#key = key;
@@ -742,6 +750,7 @@ export class WorkDetail {
           ? "Loading work details…"
           : "Work details unavailable.");
       replaceWithFocus(this.#body, this.#heading(), notice(message));
+      this.#later.replaceChildren();
     }
   }
 }

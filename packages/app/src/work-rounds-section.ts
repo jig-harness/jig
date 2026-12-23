@@ -19,6 +19,7 @@ const utcDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 const readMs = 60_000;
+const CAPTION = "× Failed  ◆ Conflict  · None  ? Unread, withheld or withdrawn";
 const unservedMs = 10 * readMs;
 
 function svgEl<K extends keyof SVGElementTagNameMap>(
@@ -373,6 +374,39 @@ function roundKey(rounds: readonly WorkRound[]): HTMLElement {
   );
 }
 
+/** The room the plot and its reading take, held unseen while the rounds are
+ * read, so that what stands below them does not move when they arrive. */
+function roundsHold(): HTMLElement {
+  // Plural counts, so that the held lines wrap as a usual round's do.
+  const some = { kind: "measured", count: 2 } as const;
+  const round: WorkRound = {
+    round: 1,
+    headSha: "0".repeat(40),
+    startedAtMs: 0,
+    endedAtMs: 0,
+    newComments: some,
+    openThreads: some,
+    openComments: some,
+    failures: some,
+    conflicts: some,
+  };
+  const hold = h(
+    "div",
+    "wr-hold",
+    roundKey([round]),
+    h(
+      "div",
+      "wr-plot-wrap",
+      svgEl("svg", { viewBox: "0 0 390 186", class: "wr-svg" }),
+    ),
+    h("p", "wr-caption", CAPTION),
+    h("div", "wr-step", h("span", "wr-step-btn")),
+    h("div", "wr-reading", ...readingNodes(round)),
+  );
+  hold.setAttribute("aria-hidden", "true");
+  return hold;
+}
+
 export class WorkRoundsSection {
   readonly root = h("section", "wr-section");
   readonly #viewer: LiveViewer;
@@ -482,6 +516,20 @@ export class WorkRoundsSection {
       ]);
       return;
     }
+    // Only the first read holds the room: a later one keeps what is shown.
+    const first = this.#readFrom === 0;
+    if (phase === "live" && !this.#problem && this.#inflight && first) {
+      paint(this.root, [
+        h(
+          "div",
+          "wr-head",
+          h("h3", "wr-title", "Review rounds"),
+          h("span", "muted", "Loading review rounds…"),
+        ),
+        roundsHold(),
+      ]);
+      return;
+    }
     const text =
       phase === "live"
         ? (this.#problem ??
@@ -571,11 +619,7 @@ export class WorkRoundsSection {
         "wr-plot-wrap",
         buildPlot(rounds, at, (i) => this.#step(i)),
       ),
-      h(
-        "p",
-        "wr-caption",
-        "× Failed  ◆ Conflict  · None  ? Unread, withheld or withdrawn",
-      ),
+      h("p", "wr-caption", CAPTION),
       h(
         "div",
         "wr-step",

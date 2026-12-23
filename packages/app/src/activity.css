@@ -10,14 +10,23 @@
 .act-top h2 { font-size: 17px; }
 .act-chart { display: grid; gap: 8px; }
 .act-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: baseline; gap: 3px 10px; }
-.act-name { grid-row: span 2; overflow-wrap: anywhere; }
+.act-name { grid-row: span 2; overflow-wrap: anywhere; font-weight: 700; }
 .act-measure { display: grid; grid-column: 2; grid-template-columns: 3.8rem minmax(0, 1fr) auto; align-items: center; gap: 4px 6px; }
-.act-measure strong, .act-breakdown { text-align: end; }
+.act-count { font-weight: 700; }
+.act-count, .act-breakdown { justify-self: end; text-align: end; }
 .act-breakdown { grid-column: 2 / -1; }
-.act-row span, .act-key, .act-note { color: var(--muted); font-size: 12px; }
-.act-row .act-stale { grid-column: 2; color: var(--warning); }
-.act-track { display: flex; height: 11px; overflow: hidden; border-radius: 3px; background: var(--raised); }
-.act-track i { height: 100%; border-inline-end: 1px solid var(--panel); }
+.act-row span, .act-breakdown, .act-key, .act-note { color: var(--muted); font-size: 12px; }
+.act-row .act-stale { grid-column: 2; justify-self: start; color: var(--warning); font-size: 12px; text-align: start; }
+/* Each figure is a button that says what it is; it looks like its text. */
+.act-tip { margin: 0; padding: 0; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; line-height: inherit; text-align: start; cursor: help; }
+.act-tip:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.act-track { display: flex; height: 11px; border-radius: 3px; background: var(--raised); }
+.act-track .act-seg { flex: none; height: 100%; min-width: 2px; border-radius: 0; border-inline-end: 1px solid var(--panel); }
+.act-track .act-seg:first-child { border-start-start-radius: 3px; border-end-start-radius: 3px; }
+.act-track .act-seg:focus-visible { outline-offset: 1px; }
+.act-hosts { position: relative; }
+.act-pop { position: absolute; z-index: 30; width: max-content; max-width: min(18rem, calc(100vw - 16px)); padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 20px rgb(0 0 0 / 22%); color: var(--text); font-size: 13px; line-height: 1.4; pointer-events: none; }
+.act-pop[hidden] { display: none; }
 .act-key { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; margin-block-start: 8px; }
 .act-key span { display: flex; align-items: center; gap: 5px; }
 .act-key i { width: 8px; height: 8px; border-radius: 2px; }
@@ -29,12 +38,15 @@
 .act-blocks { display: flex; align-items: center; gap: 3px; height: 31px; }
 .act-blocks i { flex: 1; max-width: 45px; height: 20px; border-radius: 3px; }
 .act-blocks i[style] { max-width: none; }
-.act i { background: var(--muted); }
-.act i:is([data-kind="completed"], [data-kind="done"]) { background: var(--accent); }
-.act i:is([data-kind="in-progress"], [data-kind="utilization"]) { background: var(--blue); }
-.act i:is([data-kind="aborted"], [data-kind="blocked"]) { background: var(--warning); }
-.act i:is([data-kind="failed"], [data-kind="cancelled"]) { background: var(--error); }
-.act i:is([data-kind="backlogged"], [data-kind="unknown"]) { background: var(--line); }
+.act :is(i, .act-seg) { background: var(--muted); }
+.act :is(i, .act-seg):is([data-kind="completed"], [data-kind="done"]) { background: var(--accent); }
+.act :is(i, .act-seg):is([data-kind="in-progress"], [data-kind="utilization"]) { background: var(--blue); }
+.act :is(i, .act-seg):is([data-kind="aborted"], [data-kind="blocked"]) { background: var(--warning); }
+.act :is(i, .act-seg):is([data-kind="failed"], [data-kind="cancelled"]) { background: var(--error); }
+.act :is(i, .act-seg):is([data-kind="backlogged"], [data-kind="unknown"]) { background: var(--line); }
+/* Not by colour alone: a failed part is striped, an aborted one dotted. */
+.act .act-seg[data-kind="failed"] { background-image: repeating-linear-gradient(135deg, transparent 0 3px, rgb(255 255 255 / 45%) 3px 5px); }
+.act .act-seg[data-kind="aborted"] { background-image: radial-gradient(rgb(0 0 0 / 40%) 1px, transparent 1.4px); background-size: 4px 4px; }
 .act details { margin-block-start: 8px; padding-block-start: 7px; border-block-start: 1px solid var(--line); }
 .act summary { color: var(--blue); }
 .act ul { margin: 6px 0; padding-inline-start: 17px; }
@@ -57,7 +69,7 @@
 }
 
 @media (forced-colors: active) {
-  .act i { forced-color-adjust: none; }
+  .act :is(i, .act-seg) { forced-color-adjust: none; }
 }
 
 /* Account budgets in Fleet Health. */
