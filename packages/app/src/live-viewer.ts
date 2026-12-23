@@ -564,7 +564,9 @@ export class LiveViewer {
     const connection = this.#loop;
     if (!authority || !readable(kind, phase) || !connection)
       throw new ViewerRefusal("offline");
-    if (csrfToken === undefined) this.#assertRetryReady();
+    // The pause read also carries CSRF on the auth listener.
+    if (csrfToken === undefined || kind === "health.stall")
+      this.#assertRetryReady();
     const sent = this.#clock.mark();
     const active = AbortSignal.any([signal, connection.signal]);
     try {

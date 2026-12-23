@@ -1,5 +1,5 @@
 import { observedQueries } from "./observed-queries.ts";
-import { countLoopRead, measureLoopWork } from "../adapters/loop-stalls.ts";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -809,10 +809,9 @@ export async function recoverDatabase(
     const local = localPositions(db);
     const replay = await readReplay(options, fence, local, place);
     verifyGeneration(local, current, options.reason);
-    const rows = measureLoopWork(() => {
-      countLoopRead(replay.adopted.length + replay.entries.length);
-      return applyReplay(connected.sqlite, db, replay, fence, place);
-    });
+    const rows = measureLoopWork(() =>
+      applyReplay(connected.sqlite, db, replay, fence, place),
+    );
     // This writes to the log, so no rehearsal can do it.
     await repeatLostPurges(db, options.log, fence, replay.markers);
     if (options.reason === "restore") {
