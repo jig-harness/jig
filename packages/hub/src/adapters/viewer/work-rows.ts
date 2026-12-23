@@ -216,8 +216,8 @@ function rowReason(
 ) {
   const at = work.pullJudgment?.unansweredAtMs;
   if (at !== undefined) {
-    const time = new Date(at).toISOString().slice(0, 16).replace("T", " ");
-    return `The forge gave no answer. Last asked ${time} UTC.`;
+    const lastAsked = time(at).slice(0, 16).replace("T", " ");
+    return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
   }
   return fitted(
     reasonOf(work, nowMs, visibleHosts, hostVisible, fleetVisible),

@@ -299,6 +299,12 @@ const acceptOf = (kind: Route) =>
     ? VIEWER_ICONS_ACCEPT
     : WORK_TIMING_ACCEPT;
 
+export interface ViewerReadOptions {
+  readonly csrfToken?: string | undefined;
+  readonly onHeaders?: ((headers: Headers) => void) | undefined;
+  readonly askMergeAgain?: boolean;
+}
+
 export class ViewerProtocol {
   readonly #transport: ViewerTransport;
   readonly #binding: AudienceBinding<ViewerCalls>;
