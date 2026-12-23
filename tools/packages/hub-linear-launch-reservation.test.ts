@@ -161,6 +161,58 @@ test("an unanswered launch reservation stops waiting at the lease cutoff", async
   expect(world.remaining()).toBe(1);
 }, 20_000);
 
+test("the lease cutoff undoes the claim when launch reservation status stalls", async () => {
+  await using world = await openClaimWorld();
+  const { host } = world;
+  const { claim } = host.hub;
+  using _claims = spyOn(host.hub, "claim").mockImplementation(
+    async (asked) => ({
+      ...(await claim(asked)),
+      endsAtMs: Date.now() + 35_000,
+    }),
+  );
+  const signed = host.hub.client.signed.bind(host.hub.client);
+  let reserved = false;
+  let cancelled = false;
+  using _status = spyOn(host.hub.client, "signed").mockImplementation(
+    async (path, message, signer, verify, options) => {
+      if (path === statusPath && reserved && !cancelled && options?.signal) {
+        await sleep(10_000, undefined, { signal: options.signal }).catch(() => {
+          cancelled = options.signal?.aborted === true;
+        });
+        throw new EnrollmentFailure(
+          "hub-unreachable",
+          "The Hub did not answer",
+        );
+      }
+      const reply = await signed(path, message, signer, verify, options);
+      if (
+        path === launchPath &&
+        "payload" in message &&
+        (message.payload as { effectKind: string }).effectKind === "launch"
+      ) {
+        expect(reply).toMatchObject({ kind: "effect.reserved" });
+        reserved = true;
+      }
+      return reply;
+    },
+  );
+  await host.takeNewest();
+  expect(cancelled).toBe(true);
+  expect(host.agentRan()).toBe(false);
+  expect(host.events.map(({ event }) => event)).toContain("claim-undone");
+  expect(released(world)).toMatchObject({
+    attempt: 1,
+    reason: "source-ineligible",
+  });
+  expect(world.linear.mutations).toMatchObject({
+    stateUpdates: 2,
+    assignUpdates: 2,
+  });
+  await world.pollLinear();
+  expect(world.remaining()).toBe(1);
+}, 20_000);
+
 test.each([launchPath, statusPath])(
   "a signed refusal at %s ends the claim immediately",
   async (refusedAt) => {

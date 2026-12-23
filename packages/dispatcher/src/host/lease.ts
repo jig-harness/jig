@@ -168,7 +168,9 @@ function endReservationWait({ state, code = "" }: Asked, signal: AbortSignal) {
   if (
     signal.reason === "lease-expired" &&
     state === "not-started" &&
-    (RESERVATION_PENDING.has(code) || code === "deadline-passed")
+    (RESERVATION_PENDING.has(code) ||
+      code === "reserved" ||
+      code === "deadline-passed")
   )
     throw new ReservationWaitEnded(`The launch was not admitted: ${code}`);
 }
