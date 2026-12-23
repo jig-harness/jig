@@ -357,6 +357,14 @@ export function makeFacets(
     toggle,
   );
   const form = h("form", "query-form", bar, group, error);
+  let active = 0;
+  let orderInPanel = false;
+  const showCount = () => {
+    // An order other than the first one counts once it is under Filters.
+    const hiddenOrder = orderInPanel && order.control.value !== "0" ? 1 : 0;
+    const total = active + hiddenOrder;
+    count.textContent = total > 0 ? String(total) : "";
+  };
   const layout =
     ownership &&
     workFilterLayout(
@@ -367,6 +375,10 @@ export function makeFacets(
       toggle,
       sortOptions,
       () => open(true),
+      (inPanel) => {
+        orderInPanel = inPanel;
+        showCount();
+      },
     );
   let live = false;
   let owed = false;
@@ -459,8 +471,8 @@ export function makeFacets(
       readLabelsAndDates(filter);
       const terms = readTerms(sort);
       order.follow(terms);
-      const active = Object.keys(filter).length - open;
-      count.textContent = active > 0 ? String(active) : "";
+      active = Object.keys(filter).length - open;
+      showCount();
       fail("");
       apply({ filter, sort: terms, limit: limit.valueAsNumber });
     } catch (issue) {
@@ -476,7 +488,8 @@ export function makeFacets(
     if (ownership && scope !== undefined) ownership.control.value = scope;
     order.follow(start.sort);
     layout?.sync();
-    count.textContent = "";
+    active = 0;
+    showCount();
     fail("");
     apply(start);
   };

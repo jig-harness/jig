@@ -28,6 +28,7 @@ export function workFilterLayout(
   toggle: HTMLButtonElement,
   sortOptions: HTMLFieldSetElement,
   showFilters: () => void,
+  placed: (orderInPanel: boolean) => void,
 ) {
   const mine = filterMenu(scope.control);
   const repos = filterMenu(repository, "All repos");
@@ -57,6 +58,7 @@ export function workFilterLayout(
       mine.root.remove();
     }
     sync();
+    placed(phone.matches);
     focused?.focus();
   };
   phone.addEventListener("change", place);
