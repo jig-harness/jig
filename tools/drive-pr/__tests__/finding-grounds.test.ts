@@ -564,7 +564,7 @@ describe("the loop-economy grounds report", () => {
     const brake = replayOf({
       roundPaths: roundPaths.map((entry) => ({
         ...entry,
-        loweredSevere: blocker.loweredSevere!,
+        loweredSevere: blocker.loweredSevere === true,
       })),
       churnRounds: 4,
     }).brake;
@@ -716,7 +716,8 @@ describe("the loop-economy grounds report", () => {
         };
       expect(replayOf(await read()).brake.wouldPark?.kind).toBe("same-file");
 
-      const last = roundPaths[3]!;
+      const last = roundPaths.at(-1);
+      if (last === undefined) throw new Error("expected a final round");
       const retry = { ...last, loweredSevere: true };
       expectSpawnExit(
         await state(

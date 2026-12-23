@@ -223,7 +223,8 @@ function readBotGrounds(
   );
   for (const thread of severe) {
     const author = thread.startedBy ?? "(unknown author)";
-    const bucket = (byAuthor[author] ??= emptyGrounds());
+    byAuthor[author] ??= emptyGrounds();
+    const bucket = byAuthor[author];
     const verdict = verdictFor(thread, verdicts);
     const pass = verdict?.passGrounds;
     const status = pass ?? readFindingGrounds(thread.body).status;

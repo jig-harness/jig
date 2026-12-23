@@ -2,10 +2,9 @@
 import {
   isFindingGrounds,
   isGroundStatus,
-  type FindingGrounds,
-  type GroundStatus,
 } from "../../../../../../../plugin/shared/drive/finding-grounds.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
+import type { LadderGroundsObservation } from "../../../../shared/review-threads/ladder.ts";
 
 const SEVERITY_TOKENS = [
   "blocker",
@@ -15,18 +14,12 @@ const SEVERITY_TOKENS = [
   "unknown",
 ] as const;
 
-export interface RecordedLadderVerdict {
+export interface RecordedLadderVerdict extends LadderGroundsObservation {
   key: string;
   stance: "accepted" | "declined";
   round: number;
   /** The severity the triaging pass read for the finding, beside its verdict. */
   severity?: (typeof SEVERITY_TOKENS)[number];
-  /** Automatic reading of the individual grounds in a severe finding's text. */
-  grounds?: FindingGrounds;
-  /** The pass's aggregate judgment, which may leave individual grounds unknown. */
-  passGrounds?: GroundStatus;
-  /** The stance with one severity step lowered under the same policy and inputs. */
-  loweredStance?: RecordedLadderVerdict["stance"];
 }
 
 function usableGrounds(value: Record<string, unknown>): boolean {

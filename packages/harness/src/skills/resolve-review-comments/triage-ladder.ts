@@ -124,6 +124,7 @@ import {
 import {
   CANONICAL_SEVERITIES,
   CATEGORY_UNKNOWN,
+  type LadderGroundsObservation,
   type LadderInput,
   type LoadResult,
   loadLadder,
@@ -147,7 +148,6 @@ import {
   POLICY_BOUND_VARIABLE,
 } from "../../../../../plugin/shared/autonomy.ts";
 import { skillArgv } from "../self.ts";
-import type { RecordedLadderVerdict } from "../drive-pr/lib/state/ladder-verdict-model.ts";
 
 /** The exact tokens `severityOf` (harness:skills/drive-pr/summary-findings.ts) can
  * produce — a malformed value (`urgent`, a typo) must not silently reach the
@@ -597,7 +597,7 @@ function ladderGrounds(
   obligatory: boolean,
   findingText: string,
   groundsRaw: string,
-): Pick<RecordedLadderVerdict, "grounds" | "passGrounds" | "loweredStance"> {
+): LadderGroundsObservation {
   if (!isSevereSeverity(input.severity)) return {};
   const reading = isGroundStatus(groundsRaw)
     ? { passGrounds: groundsRaw }
