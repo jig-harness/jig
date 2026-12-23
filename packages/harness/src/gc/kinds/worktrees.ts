@@ -211,14 +211,13 @@ async function orcaInventory(
     (claim) => !listed(claim.id) && !known.has(resolvedPath(claim.id)),
   );
   const replaced = new Set(gone.map((claim) => resolvedPath(claim.id)));
-  const standing = standingClaims();
+  const standing = standingClaims(resolvedPath);
   const kept = selected.filter(
     (entry) => !replaced.has(resolvedPath(entry.id)),
   );
   markManaged(kept, managed.value);
   for (const entry of kept) {
-    const row = managed.value.get(canonicalWorktree(entry.id));
-    const path = row?.path ?? entry.id;
+    const path = resolvedPath(entry.id);
     if (standing.has(path)) {
       const submitted = standing.get(path);
       entry.details.claim = "standing";
@@ -229,7 +228,8 @@ async function orcaInventory(
 }
 /** The path with its nearest existing ancestor resolved, the spelling git and the disk agree on. */
 function resolvedPath(path: string): string {
-  let ancestor = normalize(path);
+  // Resolve links in filesystem order before collapsing any parent segments.
+  let ancestor = path;
   let suffix = "";
   for (;;) {
     try {
@@ -800,7 +800,7 @@ export function worktreesKind(
         "kept: inactive root or worktree ownership changed",
       );
     // A previous Orca removal may still be in flight after Orca is disabled.
-    if (standingClaims().has(resource.id))
+    if (standingClaims(resolvedPath).has(resolvedPath(resource.id)))
       return failed(
         "orca-removal-pending",
         "kept: an Orca removal claim still stands",

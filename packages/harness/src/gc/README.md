@@ -61,7 +61,6 @@ user's own fetches. See
 | `tool-state` | Runs drive-pr's state reaper in report mode for each configured clone: the files a clone keeps beside the drive's database that the reaper would retire. Receipts retain its full per-family proof. See [expired drive state](#expired-drive-state) for the collection boundary.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `scratch`    | Inventories only declared directory prefixes. Owner records include captured process creation identities; a live owner anywhere in the subtree keeps the root. Where the identity cannot be captured (no readable process table), the record says so and the root is kept as unverified. Missing ownership is a finding. Registered test scopes can be collected only when their persistent registration proves every holder gone; incomplete registrations and other scratch remain report-only.                                                                                                                                                                                                                                                                                                                  |
 | `worktrees`  | Reports Git changes, hidden index flags, operations, pull request state, remote commit coverage, process holders and idleness. The primary checkout and paths outside declared roots are excluded, except the worktrees an agent tool makes inside the clone ([below](#worktrees-an-agent-tool-makes)) and the process opener's runs root. Ignored local content needs preservation evidence unless a rule accounts for it ([below](#ignored-content)); the receipt lists every path set aside and the rule that set it aside. A worktree [Orca](https://www.onorca.dev) manages is marked `runtime: orca` and collected through Orca ([below](#worktrees-orca-manages)); an agent tool's worktree is marked `runtime: agent-tool` and collected with git; a process opener's worktree is marked `runtime: process` and collected with git under shared session admission; other worktrees can only be collected under [declared inactive roots](#worktrees-from-inactive-openers). |
-| `prune-command` | Runs the confirmed [cache pruning command](#pruning-build-caches) during collection and records its result in the receipt. |
 | `receipts`   | Machine kind; removes receipts past retention while preserving the latest completed report for each repository and kind. Unfinished receipts and runs whose inventory failed never take that place. Removes the one-time archives of collected worktrees' ignored content past the same retention.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `orca-terminals` | Machine kind, planned when the machine entry names Orca's command (`orca.command`); closes [run tabs](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) whose run was killed before it closed its own tab, and parked run tabs nobody returned to ([below](#run-tabs)). |
 
@@ -114,8 +113,15 @@ Use `gc.inactive_worktree_roots` for directories whose opener has been retired
 or otherwise cannot start new sessions there. Each entry must name a physical
 directory also listed in `gc.worktree_roots`. The base branch and the confirmed
 machine installation must both name the root before collection can act.
-Remove the opt-in before allowing an opener to use that root again. With no
-opt-in, eligible worktrees from unsupported managers are report-only.
+The drive refuses to create a checkout inside any inactive root. Keep an
+active destination first in `gc.worktree_roots` if the drive should create
+worktrees for this repository. With no opt-in, eligible worktrees from
+unsupported managers are report-only.
+
+Before reactivating a root, pause scheduled collections and prevent manual
+collections. Remove the opt-in from the base branch and the machine's bounds,
+then wait for any collection that already loaded the old bounds to finish.
+Resume the opener and collections once both conditions are met.
 
 The collector still requires the usual pull request, commit, file, process,
 and idle evidence. Worktrees known to Orca, the process opener or the agent
@@ -126,30 +132,10 @@ holder or newly registered owner, and removes it with Git without forcing.
 This removes the Git worktree. Records in the retired manager remain with
 that manager.
 
-### Pruning build caches
-
-Include `prune-command` in `gc.kinds` and supply `gc.prune_command` as a list
-starting with the absolute, canonical path of a machine-installed executable,
-followed by its literal arguments. Both the fetched base and the machine's
-confirmed installation must hold the same list. Review the entire list when
-refreshing the installation. Keep the executable, any scripts it loads, and
-its dependencies under machine control outside checkouts. On Windows the
-executable must be a native program. The command runs from the executable's
-directory, so name cache locations explicitly in its arguments. The command
-should limit itself to regenerable data, be safe to repeat after interruption,
-and finish all its work before exiting. A command that touches caches shared
-with processes outside the heavy-run lock must coordinate with those users.
-
-The scheduled job runs the command on collection days or under disk pressure,
-under the same machine-wide heavy-run lock as manual collection. Report runs
-only list the command. The collector stops it after 60 seconds or after it
-exceeds 64 KiB of combined output. The receipt records the executable, outcome,
-exit status, and bounded output. Keep secrets out of the command's output.
-
 ### Expired drive state
 
-The `tool-state` kind always reports. Its reaper lock keeps a second reaper
-out while the report runs. Drive processes can still open or update the files
+The `tool-state` kind always reports. The reaper takes its lock only for
+deletion. Drive processes can still open or update the files
 after the reaper checks them. Collection would need the state creators to
 hold shared admission across every use, so the collector keeps the files.
 

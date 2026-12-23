@@ -327,17 +327,7 @@ export function boundDeclaration(
   current: Declaration,
   bounds: Declaration,
 ): { declaration: Declaration; widened: boolean } {
-  const prune = current.prune_command;
-  const installedPrune = bounds.prune_command;
-  const pruneConfirmed =
-    prune !== undefined &&
-    installedPrune?.length === prune.length &&
-    prune.every((word, index) => installedPrune[index] === word);
-  const kinds = current.kinds.filter(
-    (kind) =>
-      bounds.kinds.includes(kind) &&
-      (kind !== "prune-command" || pruneConfirmed),
-  );
+  const kinds = current.kinds.filter((kind) => bounds.kinds.includes(kind));
   const worktree_roots = current.worktree_roots.filter((path) =>
     bounds.worktree_roots.includes(path),
   );
@@ -364,7 +354,6 @@ export function boundDeclaration(
       ...(inactive_worktree_roots.length === 0
         ? {}
         : { inactive_worktree_roots }),
-      ...(pruneConfirmed ? { prune_command: prune } : {}),
     },
     widened:
       regenerable_paths.length !== currentPaths.length ||

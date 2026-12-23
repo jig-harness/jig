@@ -5,7 +5,13 @@
  * or the command to run there.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -38,6 +44,9 @@ function withRoots(): { c: Clone; roots: string } {
 describe("attach-pr.ts --place", () => {
   test("from the primary checkout creates a tree under gc.worktree_roots", () => {
     const { c, roots } = withRoots();
+    const inactive = `${roots}-retired`;
+    c.env.JIG__GC__WORKTREE_ROOTS = JSON.stringify([roots, inactive]);
+    c.env.JIG__GC__INACTIVE_WORKTREE_ROOTS = JSON.stringify([inactive]);
     const r = c.attach(c.primary, "42", "--place");
     expectSpawnExit(r, 0, "attach --place");
     const placed = JSON.parse(r.stdout) as { tree: string };
@@ -57,6 +66,32 @@ describe("attach-pr.ts --place", () => {
       created: false,
     });
   });
+
+  test.each(["same", "nested", "checkout path", "alias"])(
+    "refuses to create a tree in an inactive root (%s)",
+    (kind) => {
+      const { c, roots } = withRoots();
+      mkdirSync(roots);
+      const alias = join(c.root, "alias");
+      const destination =
+        kind === "nested"
+          ? join(roots, "new")
+          : kind === "alias"
+            ? join(alias, "new")
+            : roots;
+      if (kind === "alias") symlinkSync(roots, alias, "junction");
+      const inactive =
+        kind === "checkout path" ? join(roots, "clone-pr-42") : roots;
+      c.env.JIG__GC__WORKTREE_ROOTS = JSON.stringify(
+        destination === inactive ? [destination] : [destination, inactive],
+      );
+      c.env.JIG__GC__INACTIVE_WORKTREE_ROOTS = JSON.stringify([inactive]);
+      const r = c.attach(c.primary, "42", "--place");
+      expectSpawnExit(r, 2, "attach --place");
+      expect(r.stderr).toContain("gc.inactive_worktree_roots");
+      expect(() => realpathSync(join(destination, "clone-pr-42"))).toThrow();
+    },
+  );
 
   test("from another working tree drives from that tree", () => {
     const c = fresh();

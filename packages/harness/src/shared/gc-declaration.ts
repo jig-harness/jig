@@ -1,5 +1,5 @@
 /** The repository's `gc` declaration, read the same way by the machine's collector and the audit's configuration check. */
-import { isAbsolute, resolve } from "node:path";
+import { resolve } from "node:path";
 import { isMapping } from "../../../../plugin/shared/config-layers.ts";
 import { regenerablePaths } from "./gc-regenerable-paths.ts";
 import { parseVerifiedFiles } from "./gc-verified-files.ts";
@@ -10,12 +10,7 @@ import {
   type Outcome,
 } from "../../../../plugin/shared/outcome.ts";
 
-export const REPOSITORY_KINDS = [
-  "worktrees",
-  "tool-state",
-  "scratch",
-  "prune-command",
-] as const;
+export const REPOSITORY_KINDS = ["worktrees", "tool-state", "scratch"] as const;
 /** The kinds that belong to the machine, not to a repository. */
 const MACHINE_KINDS = ["receipts", "orca-terminals"] as const;
 export const GC_KINDS = [...REPOSITORY_KINDS, ...MACHINE_KINDS] as const;
@@ -26,7 +21,6 @@ export interface Declaration {
   kinds: Exclude<KindName, (typeof MACHINE_KINDS)[number]>[];
   worktree_roots: string[];
   inactive_worktree_roots?: string[];
-  prune_command?: string[];
   scratch_prefixes: string[];
   /** Literal paths relative to a worktree; absent on older machine records. */
   regenerable_paths?: string[];
@@ -95,7 +89,6 @@ export function parseDeclaration(
       "kinds",
       "worktree_roots",
       "inactive_worktree_roots",
-      "prune_command",
       "scratch_prefixes",
       "regenerable_paths",
       "verified_files",
@@ -107,11 +100,6 @@ export function parseDeclaration(
   if (!kinds.ok) return kinds;
   const paths = declaredPaths(gc.value, root);
   if (!paths.ok) return paths;
-  const prune = parsePruneCommand(
-    gc.value.prune_command,
-    kinds.value.includes("prune-command"),
-  );
-  if (!prune.ok) return prune;
   const regenerable = regenerablePaths(gc.value.regenerable_paths);
   if (!regenerable.ok) return regenerable;
   const verified = parseVerifiedFiles(gc.value.verified_files);
@@ -119,7 +107,6 @@ export function parseDeclaration(
   return ok({
     ...(verified.value === undefined ? {} : { verified_files: verified.value }),
     ...paths.value,
-    ...(prune.value === undefined ? {} : { prune_command: prune.value }),
     regenerable_paths: regenerable.value,
     kinds: kinds.value as Declaration["kinds"],
   });
@@ -137,9 +124,16 @@ function declaredPaths(
   const paths = (
     field: "worktree_roots" | "inactive_worktree_roots" | "scratch_prefixes",
   ): Configured<string[]> => {
-    const listed = list(gc[field] ?? [], `gc.${field}`);
+    const value = gc[field];
+    const inactive = field === "inactive_worktree_roots";
+    const listed = list(
+      inactive && value !== undefined ? value : (value ?? []),
+      `gc.${field}`,
+    );
     if (!listed.ok) return listed;
     const absolute = listed.value.map((path) => resolve(root, path));
+    if (inactive && new Set(absolute).size !== absolute.length)
+      return refused(`gc.${field} must name distinct normalized paths`);
     if (absolute.some((path) => path === resolve(path, "..")))
       return refused(`gc.${field} cannot name the filesystem root`);
     return ok(absolute);
@@ -161,30 +155,4 @@ function declaredPaths(
       : { inactive_worktree_roots: inactive.value }),
     scratch_prefixes: scratch.value,
   });
-}
-
-/** Executable and literal arguments. Empty or repeated arguments are valid. */
-function parsePruneCommand(
-  value: unknown,
-  required: boolean,
-): Configured<string[] | undefined> {
-  if (value === undefined)
-    return required
-      ? refused("the prune-command kind requires gc.prune_command")
-      : ok(undefined);
-  if (
-    !Array.isArray(value) ||
-    !value.every(
-      (word): word is string =>
-        typeof word === "string" && !word.includes("\0"),
-    ) ||
-    !value[0] ||
-    /\p{Cc}/u.test(value[0]) ||
-    !isAbsolute(value[0]) ||
-    resolve(value[0]) !== value[0]
-  )
-    return refused(
-      "gc.prune_command must be a list starting with a normalized absolute executable path",
-    );
-  return ok(value);
 }

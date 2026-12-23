@@ -16,8 +16,16 @@
  * names; with none mapped, the caller is given the command to run there.
  */
 import { driveScript, scriptArgv } from "./scripts.ts";
-import { existsSync, mkdirSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import {
   clonePath,
   isMapping,
@@ -41,6 +49,7 @@ import {
   requireOrigin,
 } from "./attach.ts";
 import type { AdmittedHead } from "../../../local/launch-proof.ts";
+import { list } from "../../../shared/gc-declaration.ts";
 import { fetchTimeoutSeconds } from "../../../../../../plugin/shared/drive/base-drift.ts";
 import { peekCloneKey } from "./state/clone-key.ts";
 import { defaultStateRoot } from "./state/store.ts";
@@ -214,6 +223,46 @@ async function headBranch(
   return meta.headRefName;
 }
 
+/** Resolve a destination before creation, including aliases of existing parents. */
+function physicalPlacementPath(path: string): string {
+  try {
+    if (lstatSync(path, { throwIfNoEntry: false }) !== undefined)
+      return realpathSync.native(path);
+  } catch (error) {
+    refuse(
+      2,
+      `cannot check gc.inactive_worktree_roots against ${path}: ${String(error)}`,
+    );
+  }
+  const parent = dirname(path);
+  if (parent === path)
+    refuse(2, `cannot check gc.inactive_worktree_roots against ${path}`);
+  return join(physicalPlacementPath(parent), basename(path));
+}
+
+function requireActiveDestination(
+  primary: string,
+  path: string,
+  inactive: unknown,
+): void {
+  if (inactive === undefined) return;
+  const roots = list(inactive, "gc.inactive_worktree_roots");
+  if (!roots.ok) refuse(2, roots.failure.reason);
+  if (roots.value.length === 0) return;
+  const destination = physicalPlacementPath(path);
+  for (const root of roots.value) {
+    const rel = relative(
+      physicalPlacementPath(resolve(primary, root)),
+      destination,
+    );
+    if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+      refuse(
+        2,
+        `cannot create a worktree at ${path}: it is in gc.inactive_worktree_roots (${root}); set an active directory first in gc.worktree_roots`,
+      );
+  }
+}
+
 /**
  * Create a detached tree for `pr` under the clone's first worktree root, and
  * nothing when the fetched branch is not at `held`, the commit a local run is
@@ -229,7 +278,8 @@ async function createTree(
 ): Promise<string> {
   // The destination clone's configuration, not the one this session selects.
   const gc = layeredConfig(primary, applyEnv(process.env, env)).values.gc;
-  const roots = isMapping(gc) ? gc.worktree_roots : undefined;
+  const { worktree_roots: roots, inactive_worktree_roots: inactive } =
+    isMapping(gc) ? gc : {};
   const root = Array.isArray(roots) ? roots[0] : undefined;
   if (typeof root !== "string" || root === "")
     refuse(
@@ -238,6 +288,7 @@ async function createTree(
     );
   const dir = isAbsolute(root) ? root : resolve(primary, root);
   const path = join(dir, `${basename(primary)}-pr-${pr}`);
+  requireActiveDestination(primary, path, inactive);
   if (existsSync(path))
     refuse(
       2,
@@ -269,6 +320,7 @@ async function createTree(
     `the fetched '${branch}'`,
   );
   refuseFor(commitProblem(pr, held, tip, "its branch now"));
+  requireActiveDestination(primary, path, inactive);
   mkdirSync(dir, { recursive: true });
   // Checking out a large repository can outlast a local git call's deadline;
   // it is bounded like the fetch before it.

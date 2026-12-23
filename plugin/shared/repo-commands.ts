@@ -43,9 +43,6 @@ export const REFLECTION_STORE_UNAVAILABLE_EXIT = 3;
 /** Seconds one operation of a reflection store's command may take unless `reflection.timeout_sec` says otherwise; `list` and `diagnose` get five times it. */
 export const DEFAULT_REFLECTION_TIMEOUT_SEC = 120;
 
-/** Seconds one run of `gc.prune_command` may take; fixed. */
-export const PRUNE_COMMAND_TIMEOUT_SEC = 60;
-
 /** Seconds one run of `plan_epic.ops_check_command` may take; fixed. */
 export const OPS_CHECK_TIMEOUT_SEC = 60;
 
@@ -282,18 +279,6 @@ export const REPO_COMMANDS = {
     deadline: null,
     exits: {},
     meaning: "Builds one explainer figure.",
-  },
-  "gc.prune_command": {
-    runBy: ["audit", "gc"],
-    shell: false,
-    given:
-      "The declared arguments, as separate words. It runs from the installed executable's directory with no standard input.",
-    answers: `Exit 0 when the cache was pruned. The receipt records exit status and output, with a combined ${REPO_COMMAND_MAX_OUTPUT_BYTES / 1024} KiB limit.`,
-    commandStore: false,
-    deadline: { seconds: PRUNE_COMMAND_TIMEOUT_SEC, changedBy: "fixed" },
-    exits: {},
-    meaning:
-      "Prunes regenerable caches during resource collection under the heavy-run lock. The fetched base and the machine's installed bounds must name the same executable and arguments.",
   },
   "plan_epic.ops_check_command": {
     runBy: ["plan-epic", "do-item", "work-batch", "followup", "dispatch"],

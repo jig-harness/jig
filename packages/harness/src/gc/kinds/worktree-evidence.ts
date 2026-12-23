@@ -107,9 +107,11 @@ function withoutRequest(
     return unknown("base ancestry could not be verified");
   if (aheadOfBase > 0)
     return live("branch without a pull request is ahead of the base");
-  // An agent tool's subagent ends with its session, so a clean tree with no
-  // commit of its own past the idle guard holds nothing the base lacks.
-  if (coordinated === "agent-tool" || coordinated === "process")
+  if (
+    coordinated === "agent-tool" ||
+    coordinated === "process" ||
+    coordinated === "inactive"
+  )
     return candidate(
       "worktree without a pull request holds no commit the base lacks",
       coordinated,
