@@ -31,7 +31,7 @@ repository does not have.
 
 ```bash
 bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item pr-plan branch --issue "<KEY>" --title "<issue title>" --issue-json issue.json
-bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item pr-plan open --issue "<KEY>" --issue-json issue.json [--stack-on <branch>] [--accept-oversize "<reason>"] [--json]
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" skill do-item pr-plan open --issue "<KEY>" --issue-json issue.json [--stack-on <branch>] [--accept-oversize "<class>: <reason>"] [--accept-oversize-class <class>] [--json]
 ```
 
 - `branch` prints the branch name for the issue, for a **new** pull request,
@@ -97,8 +97,18 @@ work around it:
 - **Over `size_budget`**: split the change into pull requests that each fit
   (as a stack when `stacking` allows one, opening each upper layer with
   `--stack-on` the layer below). Only when it genuinely cannot be split,
-  re-run with `--accept-oversize "<why>"` and state that reason under
-  `## Size` in the body.
+  re-run with `--accept-oversize "<class>: <reason>"` (or
+  `--accept-oversize-class <class>` beside `--accept-oversize <reason>`),
+  the class one of `mechanical-rewrite`,
+  `generated-output-outside-declared-paths` or `indivisible-change`, and
+  state `- Reason class: <class>` and `- Reason: <reason>` under `## Size`
+  in the body, so the class can be counted from the pull request. An
+  acceptance without a class is refused, naming the list.
+- **What the size counts**: authored changed lines. Paths the repository
+  declares derived or generated, lockfiles, vendored paths and the audit
+  record are left out and named beside the size; a pure rename counts only
+  its changed lines. `pull_requests.size_ranges` warns before code is
+  written when the issue's size implies a pull request over the budget.
 
 ## Stacking
 

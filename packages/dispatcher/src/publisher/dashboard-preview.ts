@@ -25,6 +25,7 @@ export const PULL_REQUEST_KEYS = [
   "branch_name",
   "issue_link",
   "size_budget",
+  "size_ranges",
   "labels",
   "labels_from_issue",
   "reviewers_from_issue",

@@ -1,0 +1,23 @@
+---
+release: minor
+---
+
+### Added
+
+- `pull_requests.size_ranges` maps each issue size to its expected authored
+  changed lines, drawn from the repository's own merged history. Filing and
+  planning warn before code is written when an item's size implies a pull
+  request over `pull_requests.size_budget`.
+- `do-item size-distribution` prints a window of merged pull requests'
+  authored size by issue size and kind of work with the share over a budget,
+  and suggests `size_ranges`; `do-item size-check` checks one issue size.
+
+### Changed
+
+- `pull_requests.size_budget` counts authored change: paths the repository
+  declares derived or generated, lock files and vendored paths are left out
+  and named beside the size, and a pure rename counts only its changed
+  lines. An accepted oversize must name a reason class from the closed list
+  (mechanical rewrite, generated output outside the declared paths,
+  indivisible change) beside its free-text reason, readable from the pull
+  request.

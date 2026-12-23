@@ -69,10 +69,18 @@ export async function main(
         );
     },
   };
-  const { scope } = runtime.settings();
+  const settings = runtime.settings();
   const healths = (
     await fetchSnapshots(tracker, epics, { ...ctx, nowMs }, bound)
-  ).map((snap) => computeEpicHealth(snap, { nowMs, maxAgeDays: age, scope }));
+  ).map((snap) =>
+    computeEpicHealth(snap, {
+      nowMs,
+      maxAgeDays: age,
+      scope: settings.scope,
+      sizeBudget: settings.sizeBudget,
+      sizeRanges: settings.sizeRanges,
+    }),
+  );
   const ranked = rankEpics(healths);
   out(json ? formatJson(ranked) : formatSweepTable(ranked));
   return EXIT.ok;

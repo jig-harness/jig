@@ -734,7 +734,13 @@ pull_requests:                # how agents open and stack pull requests
   mark_ready: 1               # drive marks a draft Ready after round N | converged | never; default 1
   branch_name: "{key_lower}-{slug}"   # must contain {key} or {key_lower}
   issue_link: closes          # closes | refs | none
-  size_budget: 600            # changed lines per pull request; default: no budget
+  size_budget: 600            # authored changed lines per pull request; default: no budget
+  size_ranges:                # expected authored lines per issue size, from merged history
+    - { size: xs, min: 1, max: 150 }
+    - { size: small, min: 151, max: 449 }
+    - { size: medium, min: 450, max: 600 }
+    - { size: large, min: 601, max: 1296 }
+    - { size: xl, min: 1297, max: 2315 }
 review:
   reviewer_app: example-review   # GitHub App whose check runs show the AI reviewer ran; naming it (or reviewer_check_pattern) is what makes drive-pr wait for a reviewer; default: none, no reviewer expected
 drive:

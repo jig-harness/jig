@@ -14,6 +14,8 @@ describe("planEpicSettings", () => {
         opsCheckCommand: null,
         maxPlanAgeDays: 30,
         scope: DEFAULT_SCOPE,
+        sizeBudget: null,
+        sizeRanges: [],
       });
     expect(DEFAULT_MAX_PLAN_AGE_DAYS).toBe(30);
   });

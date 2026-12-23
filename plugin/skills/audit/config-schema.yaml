@@ -884,7 +884,16 @@ fields:
   pull_requests.size_budget:
     type: integer
     min: 1
-    read_by: [do-item]
+    read_by: [do-item, file-issue, plan-epic]
+  pull_requests.size_ranges:
+    type: list
+    items:
+      fields:
+        size: string
+        min: { type: integer, min: 0 }
+        max: { type: integer, min: 0 }
+    since: next
+    read_by: [do-item, file-issue, plan-epic]
   pull_requests.labels:
     type: list
     items: string

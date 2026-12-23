@@ -303,10 +303,13 @@ function lintCommand(inv: Invocation): number {
       : Number(values.maxPlanAgeDays);
   if (!Number.isFinite(maxAge) || maxAge < 0)
     throw new UsageError("--maxPlanAgeDays must be a non-negative number");
+  const settings = runtime.settings();
   const findings = lint(snap, {
     maxAgeDays: maxAge,
     nowMs: runtime.nowMs(),
-    scope: runtime.settings().scope,
+    scope: settings.scope,
+    sizeBudget: settings.sizeBudget,
+    sizeRanges: settings.sizeRanges,
   });
   if (values.format === "json") out(formatJson(findings));
   else if (findings.length === 0) out("No findings.");

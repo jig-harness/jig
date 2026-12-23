@@ -245,6 +245,18 @@ pull_requests:
       - "packages/harness/src/shared/**/*credential*.ts"
   # One pull request per change, with main as the default base. A person merges.
   stacking: none
+  # Chosen from Jig's own merged history on 2026-12-23 (`do-item
+  # size-distribution --days 90 --budget 600`, 199 merged pull requests):
+  # authored changed lines p25 143, median 449, p75 1296, p90 2315; 43.2%
+  # (86 of 199) were over 600. The ranges are the repository's merged sizes
+  # mapped to the issue sizes; large and xl imply a pull request over budget.
+  size_budget: 600
+  size_ranges:
+    - { size: xs, min: 1, max: 150 }
+    - { size: small, min: 151, max: 449 }
+    - { size: medium, min: 450, max: 600 }
+    - { size: large, min: 601, max: 1296 }
+    - { size: xl, min: 1297, max: 2315 }
 drive:
   # Rounds a drive may spend before it stops unconverged. Late rounds on
   # Jig's pull requests mostly rework wording and prose; the structural-churn

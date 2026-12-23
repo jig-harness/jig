@@ -52,7 +52,7 @@ stop, report what was written before it, and do not send it another way.
 | Mechanical: `skill plan-epic plan-epic` | Judgment: you, in this session |
 | --- | --- |
 | Read the epic and its children, and fail closed on a listing it could not read to the end | Which children are obsolete, duplicates or already done |
-| Lint: cycles, stale, outside or reversed blockers, missing sizes, a plan out of date or old | Which order between two children is real, and in which direction |
+| Lint: cycles, stale, outside or reversed blockers, missing sizes, a size over the pull-request budget, a plan out of date or old | Which order between two children is real, and in which direction |
 | Priorities from the rule below | Lanes, batch opportunities, the one-line intent |
 | Render the section, its step table and its dated stamp | A priority that departs from the rule, with its reason |
 | Compare plan and tracker, list the changes, apply them, check them again | Showing the changes that need approval to a person |

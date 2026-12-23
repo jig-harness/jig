@@ -53,6 +53,8 @@ import {
 } from "../../../../../plugin/shared/tracker/port.ts";
 import { readConfig } from "../../../../../plugin/shared/consumer.ts";
 import { parseTrackerLabels } from "../../../../../plugin/shared/tracker-labels.ts";
+import { parsePrPolicy } from "../../../../../plugin/shared/drive/pr-policy.ts";
+import { sizeBudgetWarning } from "../../../../../plugin/shared/drive/size-budget.ts";
 import { taxonomyPath } from "../../../../../plugin/shared/taxonomy/config.ts";
 import { lintTaxonomyFile } from "../../../../../plugin/shared/taxonomy/taxonomy.ts";
 import {
@@ -615,6 +617,20 @@ async function run(argv: string[], deps: Deps): Promise<number> {
   let result = validateLabels(labels, taxonomy, facets, issueType(nativeType));
   if (options.checkTracker)
     result = await checkTracker(deps, issue, taxonomy, result);
+  const size = issue.facets?.size ?? null;
+  if (size !== null) {
+    try {
+      const policy = parsePrPolicy(readConfig());
+      const warning = sizeBudgetWarning(
+        policy.sizeRanges,
+        size,
+        policy.sizeBudget,
+      );
+      if (warning !== null) result.warnings.push(warning);
+    } catch {
+      // The rest of the check reports a configuration the skills refuse.
+    }
+  }
   print(result, options.json);
   return result.valid ? 0 : 3;
 }

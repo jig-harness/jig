@@ -183,10 +183,17 @@ criteria:
     statement: >-
       How pull requests are shaped is declared once where the PR-opening agent
       reads it: whether they may stack and how, the maximum stack depth,
-      branch naming, the issue link, and a size budget.
+      branch naming, the issue link, and a size budget counting authored
+      change (declared derived or generated paths, lock files and vendored
+      paths left out and listed beside it), chosen from the repository's own
+      merged distribution; an accepted oversize names a closed-list reason
+      class beside its reason.
     observe:
       - "a configuration file or instructions section declares the stacking mode (none, forge-native, or plain branch chains)"
       - "the same place declares branch naming, the issue link and the size budget, or states the defaults apply"
+      - "the size budget's value comes from the repository's merged distribution of authored size, or from the starting value of about 500 authored changed lines with its evidence and recalibration step stated in M7"
+      - "the PR-opening tool counts authored change, leaving out declared derived paths, lock files and vendored paths, and lists them beside the size"
+      - "accepting an oversize requires a reason class from the closed list (mechanical rewrite, generated output outside the declared paths, indivisible change), readable from the pull request"
 
   - id: pr-final-target-resolvable
     level: strict
@@ -195,10 +202,12 @@ criteria:
       Every open PR's final integration target is resolvable by tooling, and
       the tool that opens PRs refuses one whose target is not: a stack the
       policy forbids, a base no open PR chain leads from, a stack deeper than
-      allowed, or a change over the size budget without a stated reason.
+      allowed, or a change over the size budget without a reason class and
+      reason, or with a class outside the closed list.
     observe:
       - "the PR-opening tool applies the declared policy and exits non-zero on a violation"
       - "on recent PRs, every base is the integration branch, a forge-native stack, or a chain of open same-repository PRs ending at it"
+      - "an oversize acceptance names a closed-list reason class in the pull request body, and one without it is refused"
 
   - id: hitl-registry-published
     level: strict
