@@ -163,4 +163,7 @@
     min-inline-size: 0;
     overflow-wrap: anywhere;
   }
+
+  /* Mine and Everyone break only between words; the repository yields room. */
+  .work-filter-scope > .work-filter-value { overflow-wrap: normal; }
 }
