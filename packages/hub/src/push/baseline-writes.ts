@@ -35,6 +35,10 @@ export function stageBaselines(db: Database, instanceId: string) {
     },
     publish(serial: number, nowMs: number) {
       db.transaction(() => {
+        db.run(
+          "INSERT OR IGNORE INTO push_state(instance_id, last_serial, seeded_at_ms) VALUES (?, ?, ?)",
+          [instanceId, serial, nowMs],
+        );
         db.run("DELETE FROM push_ready_pull WHERE instance_id=?", [instanceId]);
         db.run(
           `INSERT INTO push_ready_pull(instance_id, work_id, repo_id, expires_at_ms)

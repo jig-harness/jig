@@ -296,6 +296,7 @@ test("push commits ready rows and first-seen keys with one statement per group",
 test("cancelled staging leaves the previous ready rows and can start over", async () => {
   using store = new RecordingStore(":memory:", "instance");
   store.setReadyPull("old-pull", "example/project", 2 * nowMs);
+  using nativeWrites = spyOn(Database.prototype, "run");
   const hub = fixture(store, true, true);
   const paused = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
@@ -308,8 +309,12 @@ test("cancelled staging leaves the previous ready rows and can start over", asyn
   const stopping = delivery.stop();
   resume.resolve();
   await stopping;
+  expect(
+    nativeWrites.mock.calls.some(([sql]) => sql.includes("INTO push_state")),
+  ).toBe(false);
   expect(store.countReadyPulls(["example/project"], nowMs)).toBe(1);
   await using retry = fixture(store, true, true).start();
   await retry.started;
+  expect(store.getOrInitSerial(99, nowMs).lastSerial).toBe(2);
   expect(store.countReadyPulls(["example/project"], nowMs)).toBe(ids.length);
 });

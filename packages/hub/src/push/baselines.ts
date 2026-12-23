@@ -21,7 +21,6 @@ export async function seedOpenPullBaselines(
   env: BaselineEnv,
   nowMs: number,
   signal: AbortSignal,
-  onSerial?: (serial: number) => void,
 ): Promise<number> {
   const { storage, store, repoNames, allRepositoryIds } = env;
   using staged = measureLoopWork(() => store.stageBaselines());
@@ -36,7 +35,6 @@ export async function seedOpenPullBaselines(
     nowMs,
     async (read, turn) => {
       const { serial } = read.feedPosition(nowMs);
-      onSerial?.(serial);
       const pullIds = read.openPullIds(allRepositoryIds);
       for (const [index, workId] of pullIds.entries()) {
         if (index > 0) {

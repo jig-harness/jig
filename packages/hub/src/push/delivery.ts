@@ -597,14 +597,10 @@ export function startPushDelivery(
 
   // Initialize watermark and seed ready-PR baselines once on startup so
   // pre-existing backlog sends NOTHING while ready counts start accurate.
-  const firstAtMs = lastSweepAtMs;
   const started = seedOpenPullBaselines(
     env,
-    firstAtMs,
+    lastSweepAtMs,
     stopping.signal,
-    (serial) => {
-      store.getOrInitSerial(serial, firstAtMs);
-    },
   ).then(() => undefined);
 
   async function buildPendingEntries(
