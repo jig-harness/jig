@@ -17,9 +17,9 @@ const CHECK: Record<Row["check"], string> = {
   signature: "signature did not match",
   body: "body is not a JSON object",
   shape: "event lacks the IDs it needs",
-  scope: "source not served by this hub",
-  busy: "hub busy, sender asked to retry",
-  deadline: "hub answered too late",
+  scope: "source not served here",
+  busy: "busy, sender asked to retry",
+  deadline: "answered too late",
   "sender-left": "sender gave up before the answer",
   other: "refused",
 };

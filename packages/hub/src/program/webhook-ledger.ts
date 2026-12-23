@@ -13,7 +13,7 @@ const HOUR_MS = 3_600_000;
 /** Refusals one hour keeps at most; a flood beyond it keeps the newest. */
 const MAX_KEPT = 10_000;
 /** Rows Health shows, the largest groups first. */
-export const MAX_HEALTH_ROWS = 32;
+const MAX_HEALTH_ROWS = 32;
 
 export type WebhookRefusalRow = NonNullable<
   ViewerHealthSummary["webhookRefusals"]
