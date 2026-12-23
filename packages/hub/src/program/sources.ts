@@ -80,7 +80,7 @@ import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
 import { createLinearIssueLister } from "../intake/linear-listing.ts";
 import { startDeliveryRepair } from "../intake/delivery-repair.ts";
 import { targetNamespace } from "../intake/targets.ts";
-import type { HubAuth, HubHandlers } from "../server/types.ts";
+import type { HubAuth, HubHandlers, WebhookSource } from "../server/types.ts";
 import {
   type RecoveredHubStorage,
   repoPartition,
@@ -130,6 +130,8 @@ export interface SourceIntakeOptions {
   readonly fetch: Fetch;
   readonly onDefect: (defect: IntakeDefect) => void;
   readonly onBudgetExhausted?: (wait: BudgetWait) => void;
+  /** Told of a signed delivery of a kind the Hub does not use. */
+  readonly onWebhookIgnored?: (source: WebhookSource, event: string) => void;
 }
 
 export interface SourceIntake {
@@ -823,6 +825,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     forgeId: GITHUB_FORGE,
     ...(linear ? { linear } : {}),
     onLabel: noteLabel,
+    onIgnored: options.onWebhookIgnored,
   });
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),

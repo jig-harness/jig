@@ -10,10 +10,17 @@ import {
   type RequestFailure,
   requestFailure,
   RequestRefusal,
+  checkOf,
 } from "./refusal.ts";
 import type { ListenerRoute } from "./routes.ts";
 import type { createHubReplySigner } from "./signatures.ts";
-import type { HubListener, HubOptions, HubReply, HubRequest } from "./types.ts";
+import type {
+  HubListener,
+  HubOptions,
+  HubReply,
+  HubRequest,
+  WebhookSource,
+} from "./types.ts";
 import { object } from "./wire.ts";
 
 type ReplySigner = ReturnType<typeof createHubReplySigner>;
@@ -37,6 +44,11 @@ export interface ReplyCorrelation {
   traceId?: string;
   method?: string;
   deadlineAtMs?: number;
+  /** Who a webhook request says it comes from, for its refusal report. */
+  webhook?: {
+    readonly source: WebhookSource | "unknown";
+    readonly event: string;
+  };
 }
 
 export interface ReplyFrame {
@@ -333,20 +345,27 @@ export function withoutHubQuestions(reply: HubReply): HubReply {
   };
 }
 
-/** Older viewers use a closed schema for `viewerHealthSummary`. */
-export function withoutTokenRenewals(reply: HubReply): HubReply {
+/** Older viewers use a closed schema for `viewerHealthSummary`, so a field
+ * added to it goes only to a viewer that asks for it. */
+function withoutHealthField(reply: HubReply, field: string): HubReply {
   const message = object(reply.message);
   const payload = object(message?.payload);
   if (!message || !payload || typeof message.kind !== "string") return reply;
   const section = hostCapacityRows.get(message.kind);
   const container = section ? object(payload[section]) : undefined;
-  if (!section || !container || !("tokenRenewals" in container)) return reply;
-  const { tokenRenewals: _tokenRenewals, ...rest } = container;
+  if (!section || !container || !(field in container)) return reply;
+  const { [field]: _field, ...rest } = container;
   return {
     ...reply,
     message: { ...message, payload: { ...payload, [section]: rest } },
   };
 }
+
+export const withoutTokenRenewals = (reply: HubReply) =>
+  withoutHealthField(reply, "tokenRenewals");
+
+export const withoutWebhookRefusals = (reply: HubReply) =>
+  withoutHealthField(reply, "webhookRefusals");
 
 export function checkReply(
   reply: HubReply,
@@ -434,6 +453,29 @@ function signFrame(
   return frame;
 }
 
+export function reportWebhookRefusal(
+  context: ReplyContext,
+  correlation: ReplyCorrelation,
+  refused: RequestFailure,
+): void {
+  try {
+    context.onWebhookRefusal?.({
+      code: refused.code,
+      status: refused.status,
+      source: correlation.webhook?.source ?? "unknown",
+      event: correlation.webhook?.event ?? "unknown",
+      check: checkOf(refused),
+    });
+  } catch (cause) {
+    reportDefect(context.onDefect, {
+      phase: "request",
+      listener: "webhooks",
+      traceId: replyTraceId(correlation),
+      cause,
+    });
+  }
+}
+
 export function frameRefusal(
   context: ReplyContext,
   listener: HubListener,
@@ -442,18 +484,8 @@ export function frameRefusal(
   permitSigning = true,
 ): ReplyFrame {
   const traceId = replyTraceId(correlation);
-  if (listener === "webhooks") {
-    try {
-      context.onWebhookRefusal?.(refused.code, refused.status);
-    } catch (cause) {
-      reportDefect(context.onDefect, {
-        phase: "request",
-        listener,
-        traceId,
-        cause,
-      });
-    }
-  }
+  if (listener === "webhooks")
+    reportWebhookRefusal(context, correlation, refused);
   if (refused.cause !== undefined) {
     reportDefect(context.onDefect, {
       phase: "request",

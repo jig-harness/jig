@@ -57,6 +57,11 @@ import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 import type { PushDeliveryHandle } from "../push/delivery.ts";
 import {
+  createWebhookLedger,
+  WEBHOOK_LOG_EVENTS,
+  withWebhookRefusals,
+} from "./webhook-ledger.ts";
+import {
   openOptionalPushStore,
   optionalPushHandlers,
   pushCleanupHooks,
@@ -217,6 +222,10 @@ async function serve(
     now: clock.wallMs,
   });
   const onDefect = (defect: IntakeDefect) => logger.log(sourceDefect(defect));
+  const webhooks = createWebhookLedger({
+    nowMs: clock.wallMs,
+    log: (input) => logger.log(input),
+  });
   const intake =
     sources && sourceSecrets
       ? connectSources({
@@ -227,6 +236,7 @@ async function serve(
           clock,
           fetch: (url, init) => fetch(url, init),
           onDefect,
+          onWebhookIgnored: webhooks.ignored,
           onBudgetExhausted: ({ source, retryAtMs }) =>
             logger.log({
               level: "warn",
@@ -300,7 +310,7 @@ async function serve(
   const feed = feedReads({
     ...views,
     budgetHealth,
-    sourceHealth,
+    sourceHealth: withWebhookRefusals(sourceHealth, repositories, webhooks),
     repoIcons,
   });
   const viewReads = {
@@ -344,19 +354,13 @@ async function serve(
     }),
   };
   using stop = termination(config.shutdownMs, clock, armDeadline);
-  let webhookRefusals = 0;
   const result = await startHub({
     ...server,
     relay,
     reservations: reserved.servers,
     signingKey: config.signingKey,
     now: clock.wallMs,
-    onWebhookRefusal: (code, status) =>
-      logger.log({
-        level: "warn",
-        event: "hub.webhook.refused",
-        fields: { code, status, count: ++webhookRefusals },
-      }),
+    onWebhookRefusal: webhooks.refused,
     onDefect: ({ phase, listener, traceId }) =>
       logger.log({
         level: "error",
@@ -573,11 +577,7 @@ export async function run(command: "start" | "provision", args: string[]) {
           rows: "finite",
           bytes: "finite",
         },
-        "hub.webhook.refused": {
-          code: "identifier",
-          status: "finite",
-          count: "finite",
-        },
+        ...WEBHOOK_LOG_EVENTS,
         "hub.defect": {
           phase: {
             codes: [
