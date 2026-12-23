@@ -21,6 +21,12 @@ import { checkCandidate } from "./check.ts";
 import { fetchClientCandidate, type PublisherSources } from "./fetch.ts";
 import { cleanStagingDirs, withClientLock } from "./lock.ts";
 import {
+  adoptionDecision,
+  appendCheckResult,
+  CLIENT_CONTRACT_REVISION,
+  readCheckResults,
+} from "./results.ts";
+import {
   activeAttemptPins,
   type DiscardCandidateTarget,
   discardUnkeptCandidate,
@@ -76,7 +82,7 @@ export interface ToolUpdateResult {
     | "skipped-uninstalled";
   readonly version?: string;
   readonly previousVersion?: string;
-  readonly check?: ClientCheckName | "fetch" | "verify" | "switch";
+  readonly check?: ClientCheckName | "fetch" | "verify" | "switch" | "result";
   readonly reason: string;
 }
 
@@ -536,6 +542,14 @@ async function updateOneTool(
     });
   }
 
+  const checkedArtifact = {
+    tool: tool.id,
+    version: cand.version,
+    programDigest: cand.programDigest,
+    target: options.platform ?? options.place.running.platform,
+    contractRevision: CLIENT_CONTRACT_REVISION,
+    source: cand.verification.source,
+  };
   const checked = await checkCandidate({
     tool: tool.id,
     version: cand.version,
@@ -547,6 +561,17 @@ async function updateOneTool(
     accounts: options.accountsByTool?.[tool.id],
     activeDir,
     timeoutMs: options.timeoutMs,
+  });
+  const recorded = appendCheckResult(options.home, {
+    ...checkedArtifact,
+    checkedAtMs: now(),
+    ...(checked.ok
+      ? { outcome: "pass" as const }
+      : {
+          outcome: "fail" as const,
+          failedCheck: checked.check,
+          reason: checked.reason,
+        }),
   });
   if (!checked.ok) {
     return await recordFailedCandidate(
@@ -565,6 +590,28 @@ async function updateOneTool(
         programDigest: cand.programDigest,
       },
     );
+  }
+  // A candidate is adopted only through a passing result recorded for this
+  // exact artifact, target and contract; without one the client in use stays
+  // and the next run tries again.
+  const decision = adoptionDecision(
+    recorded.ok ? readCheckResults(options.home) : [],
+    checkedArtifact,
+  );
+  if (!decision.adopt) {
+    await discard();
+    return ok({
+      result: {
+        tool: tool.id,
+        status: "refused",
+        version: cand.version,
+        check: "result",
+        reason: recorded.ok
+          ? decision.reason
+          : `${decision.reason}: ${recorded.reason}`,
+      },
+      nextState,
+    });
   }
   return commitVerifiedCandidate(
     options,
