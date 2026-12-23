@@ -44,6 +44,8 @@ import { askOpsCheck } from "./ops-check.ts";
 import {
   claimLinearIssue,
   observeLinearClaim,
+  tracedClaim,
+  unansweredFields,
   undoLinearClaim,
   workerMayHaveStarted,
   writtenClaim,
@@ -303,18 +305,21 @@ export function hostEffects(
           const written = writtenClaim(record, tries);
           if (!written || (!refusedHolds && workerMayHaveStarted(tries)))
             return;
-          if (written === "unconfirmed") {
-            log("claim-left", {
-              workId,
-              attempt,
-              reason: "The Linear claim has no mutation receipt",
-            });
+          const unanswered = unansweredFields(record, tries);
+          const confirmed = written === "unconfirmed" ? undefined : written;
+          const traced = unanswered.length
+            ? await tracedClaim(settings, grant, record, unanswered, confirmed)
+            : (confirmed ?? {
+                reason: "The Linear claim has no mutation receipt",
+              });
+          if ("reason" in traced) {
+            log("claim-left", { workId, attempt, reason: traced.reason });
             return;
           }
           const left = await undoLinearClaim(
             settings,
             grant,
-            written,
+            traced,
             ended,
             refusedHolds,
             liveHolds,

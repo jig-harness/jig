@@ -17,6 +17,7 @@ import type {
 } from "./linear-settings.ts";
 import { LinearRateLimited, person, Unanswered } from "./problem.ts";
 import { linearFollowupOperations } from "./linear-followup.ts";
+import { readClaimHistory } from "./linear-claim-history.ts";
 import {
   type LinearJson as Json,
   linearEpochMs as epochMs,
@@ -729,6 +730,8 @@ export function linearClient(
     incompleteFiling: followup.incompleteFiling,
     createFollowup: followup.createFollowup,
     relateFollowup: followup.relateFollowup,
+    claimHistory: (teamId: string, itemId: string) =>
+      readClaimHistory(graphql, organizationId, teamId, itemId),
 
     async canPark(teamId: string, itemId: string, state: string) {
       const read = await readIssue(teamId, itemId, { openOnly: false });

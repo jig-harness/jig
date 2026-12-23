@@ -11,6 +11,10 @@ import {
 } from "../effects/ledger.ts";
 import type { AppliedProof, TrackerTarget } from "../publisher/effects.ts";
 import {
+  type ClaimIntent,
+  claimVerdict,
+} from "../publisher/linear-claim-history.ts";
+import {
   type ClaimedFields,
   claimRefusal,
   type LinearClaimWrite,
@@ -246,6 +250,8 @@ export interface ClaimRecord {
   receipts?: Partial<Record<keyof ClaimedFields, number>>;
   /** The issue changed after the state write, before the assignment. */
   stateChangedSinceReceipt?: true;
+  /** What each write asked for, saved before it was sent. */
+  intents?: Partial<Record<keyof ClaimedFields, ClaimIntent>>;
   /** The last revision in older slots, which did not distinguish reads. */
   revision?: number;
 }
@@ -293,6 +299,72 @@ export function writtenClaim(
     },
     revision: Math.max(stateRevision ?? 0, assigneeRevision ?? 0),
   };
+}
+
+/** The fields that the journal shows written with no mutation answer to prove
+ * that the claim wrote them. */
+export function unansweredFields(
+  record: ClaimRecord,
+  tries: readonly EffectTry[],
+): (keyof ClaimedFields)[] {
+  const answered = new Set(Object.keys(record.receipts ?? {}));
+  const open = new Set<keyof ClaimedFields>();
+  for (const { field, receipt } of claimRevisions(tries)) {
+    if (receipt) answered.add(field);
+    else if (record.claimed?.[field] !== record.before?.[field])
+      open.add(field);
+  }
+  return [...open].filter((field) => !answered.has(field));
+}
+
+/** Settle `fields`, which no answer proves, by the issue's history: what the
+ * claim may take back, together with what receipts prove (`confirmed`), or why
+ * it stays. */
+export async function tracedClaim(
+  settings: PublisherSettings,
+  { workId }: Pick<Grant, "workId">,
+  record: ClaimRecord,
+  fields: readonly (keyof ClaimedFields)[],
+  confirmed?: ClaimRecord,
+): Promise<(ClaimRecord & { revision: number }) | { readonly reason: string }> {
+  const intents: Partial<Record<keyof ClaimedFields, ClaimIntent>> = {};
+  for (const field of fields) {
+    const intent = record.intents?.[field];
+    if (!intent) return { reason: "The Linear claim has no mutation receipt" };
+    intents[field] = intent;
+  }
+  const work = parseLinearWorkId(workId);
+  const org = work && settings.linear?.[work.organizationId];
+  if (!work || !org)
+    return { reason: "The Linear organization is not configured" };
+  try {
+    const client = linearClient(
+      work.organizationId,
+      org.endpoint,
+      tokenUse.of(org.tokenFile),
+    );
+    const history = await client.claimHistory(work.teamId, work.itemId);
+    const verdict = claimVerdict(history, intents);
+    if (verdict === "person")
+      return { reason: "Somebody else changed the issue since the claim" };
+    if (verdict === "unknown")
+      return {
+        reason: "The issue's history does not show who made the change",
+      };
+    const { stateId, assigneeId } = record.claimed ?? {};
+    return {
+      ...record,
+      claimed: {
+        ...confirmed?.claimed,
+        ...(fields.includes("stateId") && stateId !== undefined && { stateId }),
+        ...(fields.includes("assigneeId") &&
+          assigneeId !== undefined && { assigneeId }),
+      },
+      revision: history.updatedAtMs,
+    };
+  } catch (error) {
+    return { reason: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /** Journal steps that prove a launch has handed over no live worker. */
@@ -497,6 +569,20 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
     };
     const reason = refusal(read);
     if (reason) throw new ProgramFailed(reason);
+    /** Save what a write asks for before it is sent, unless it is set. */
+    const intended = (
+      field: keyof ClaimedFields,
+      toId: string,
+      shown: typeof read,
+    ) => {
+      if (shown[field] === toId || !shown.viewerId) return;
+      const { viewerId, updatedAtMs: sinceMs } = shown;
+      record.intents = {
+        ...record.intents,
+        [field]: { toId, viewerId, sinceMs },
+      };
+      save();
+    };
     record.claimed = {
       ...(resolved ? { stateId: resolved.id } : {}),
       ...(assignee ? { assigneeId: assignee.id } : {}),
@@ -527,7 +613,11 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
               work.teamId,
               work.itemId,
               resolved.name,
-              refusal,
+              (shown) => {
+                const refused = refusal(shown);
+                if (!refused) intended("stateId", resolved.id, shown);
+                return refused;
+              },
               signal,
             ),
           ),
@@ -567,7 +657,9 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
                   record.stateChangedSinceReceipt = true;
                   save();
                 }
-                return refusal(shown, true);
+                const refused = refusal(shown, true);
+                if (!refused) intended("assigneeId", assignee.id, shown);
+                return refused;
               },
               signal,
             ),
