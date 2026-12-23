@@ -36,6 +36,7 @@ import {
   DAY,
   frame,
   HOUR,
+  refused,
 } from "../packages/hub-viewer-requests.ts";
 import {
   commitForge,
@@ -169,9 +170,9 @@ test("a row carries its rounds, tells zero from unread, and changes when a round
   const workId = pullId(7);
   expect(await roundsOf(hub, workId)).toEqual({
     count: 3,
-    newComments: [2, 0, "absent"],
+    newComments: [2, 0, "absent"] as (number | "absent")[],
     comments: 2,
-    partial: true,
+    partial: true as const,
     openThreads: 1,
     openThreadsRound: 2,
   });
@@ -310,6 +311,145 @@ test("a trusted read updates current open comments when only resolution changes"
   expect(ambiguous?.reviewRounds?.newComments).toEqual(["absent"]);
 });
 
+const earlyRounds = {
+  count: 3,
+  newComments: [2, 0, "absent"] as (number | "absent")[],
+  comments: 2,
+  partial: true as const,
+  openThreads: 1,
+  openThreadsRound: 2,
+};
+const laterRounds = {
+  count: 3,
+  newComments: [2, 0, 1],
+  comments: 3,
+  openThreads: 1,
+};
+
+async function snapshotWithPosition(hub: TestHub, payload: object) {
+  const response = await fetch(`${hub.listeners.feed?.origin}/feed/snapshot`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...asking },
+    body: JSON.stringify(frame("viewer.snapshot", payload)),
+  });
+  expect(response.status).toBe(200);
+  const { payload: page } = (await response.json()) as ViewerSnapshotReply;
+  return { ...page, viewPosition: response.headers.get("x-jig-view-position") };
+}
+
+/** Run one snapshot read that commits a newer review page while it yields. */
+async function snapshotDuringReviewUpdate(
+  hub: TestHub,
+  payload: object,
+  commits: () => Promise<void>,
+) {
+  const original = hub.hub.readViewer;
+  let committed = false;
+  hub.hub.readViewer = (at, run, signal) =>
+    original(
+      at,
+      (view, turn) =>
+        run(view, async (force) => {
+          if (!committed) {
+            committed = true;
+            await commits();
+          }
+          await turn(force);
+        }),
+      signal,
+    );
+  try {
+    const page = await snapshotWithPosition(hub, payload);
+    expect(committed).toBe(true);
+    return page;
+  } finally {
+    hub.hub.readViewer = original;
+  }
+}
+
+test("a first snapshot page shows the rounds of its own position", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  const [, , headSha] = await threeRounds(hub, 7, base);
+  const page = await snapshotDuringReviewUpdate(
+    hub,
+    { views: ["work"], limit: 1 },
+    () =>
+      commitReview(
+        hub,
+        WIDGETS,
+        { prNumber: 7, headSha, observedAtMs: base + 8 * HOUR },
+        [reviewThread("t-3", [base + 7 * HOUR + 1_000])],
+      ),
+  );
+  expect(page.rows[0]?.reviewRounds).toEqual(earlyRounds);
+  const batch = await read<ViewerBatchReply["payload"]>(
+    hub,
+    "/feed/changes",
+    "viewer.changes",
+    { cursor: page.cursor },
+    asking,
+  );
+  expect(
+    batch.updates.find((row) => row.workId === pullId(7))?.reviewRounds,
+  ).toEqual(laterRounds);
+});
+
+test("a kept snapshot page and its rounds stay at one position", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  const numbers = [7, 8];
+  const updates: { prNumber: number; headSha: string }[] = [];
+  for (const prNumber of numbers) {
+    const [, , headSha] = await threeRounds(hub, prNumber, base);
+    updates.push({ prNumber, headSha });
+  }
+  const first = await snapshotDuringReviewUpdate(
+    hub,
+    { views: ["work"], limit: 1 },
+    async () => {
+      for (const [index, { prNumber, headSha }] of updates.entries())
+        await commitReview(
+          hub,
+          WIDGETS,
+          {
+            prNumber,
+            headSha,
+            observedAtMs: base + 8 * HOUR + index,
+          },
+          [reviewThread(`t-3-${prNumber}`, [base + 7 * HOUR + 1_000])],
+        );
+    },
+  );
+  expect(first.page.hasMore).toBe(true);
+  const next = await snapshotWithPosition(hub, {
+    views: ["work"],
+    limit: 1,
+    pageCursor: first.page.nextCursor,
+  });
+  expect(first.viewPosition).toMatch(/^\d+:\d+$/);
+  expect(next.viewPosition).toBe(first.viewPosition);
+  const rows = [...first.rows, ...next.rows];
+  for (const prNumber of numbers)
+    expect(
+      rows.find((row) => row.workId === pullId(prNumber))?.reviewRounds,
+    ).toEqual(earlyRounds);
+  const batch = await read<ViewerBatchReply["payload"]>(
+    hub,
+    "/feed/changes",
+    "viewer.changes",
+    { cursor: first.cursor },
+    asking,
+  );
+  for (const prNumber of numbers)
+    expect(
+      batch.updates.find((row) => row.workId === pullId(prNumber))
+        ?.reviewRounds,
+    ).toEqual(laterRounds);
+});
+
 test("a burst coalesces by row and stays off a feed that did not ask for rounds", async () => {
   using scratch = enrollmentScratch();
   await using hub = await opened(scratch);
@@ -403,6 +543,110 @@ async function offerAcross(scratch: Scratch, hub: TestHub, base: number) {
     }),
   ).toMatchObject({ ok: true });
 }
+
+const snapshotQuery = { views: ["work"], limit: 1 };
+
+async function firstOfTwo(scratch: Scratch, hub: TestHub, base: number) {
+  await threeRounds(hub, 7, base);
+  await threeRounds(hub, 8, base + 2 * HOUR);
+  scratch.advance(DAY);
+  const first = await read<ViewerSnapshotReply["payload"]>(
+    hub,
+    "/feed/snapshot",
+    "viewer.snapshot",
+    snapshotQuery,
+    asking,
+  );
+  expect(first.rows[0]?.workId).toBe(pullId(8));
+  assert(first.page.nextCursor, "expected a kept second page");
+  return first.page.nextCursor;
+}
+
+const nextSnapshot = (hub: TestHub, pageCursor: string) =>
+  ask(
+    hub,
+    "feed",
+    "/feed/snapshot",
+    asking,
+    frame("viewer.snapshot", { ...snapshotQuery, pageCursor }),
+  );
+
+test("a kept page ends when an offer makes its rounds private", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  await commitForge(hub, OTHER, 7, base + HOUR);
+  const cursor = await firstOfTwo(scratch, hub, base);
+  await offerAcross(scratch, hub, base);
+  expect(await roundsOf(hub, pullId(7))).toMatchObject({
+    comments: "withheld",
+  });
+  expect(await nextSnapshot(hub, cursor)).toEqual(
+    refused(400, "cursor-invalid"),
+  );
+});
+
+test("a purge ends a kept page before its cursor expires", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  const cursor = await firstOfTwo(scratch, hub, base);
+  expect((await nextSnapshot(hub, cursor)).status).toBe(200);
+  scratch.advance(1);
+  expect(await hub.hub.purgeMeasurements(OTHER)).toMatchObject({ ok: true });
+  expect((await nextSnapshot(hub, cursor)).status).toBe(200);
+  expect(await hub.hub.purgeMeasurements(WIDGETS)).toMatchObject({ ok: true });
+  expect(await roundsOf(hub, pullId(7))).toMatchObject({
+    comments: "withdrawn",
+  });
+  expect(await nextSnapshot(hub, cursor)).toEqual(
+    refused(400, "cursor-invalid"),
+  );
+});
+
+test("a snapshot checks cancellation between bounded round reads", async () => {
+  using scratch = enrollmentScratch();
+  const base = scratch.clock.now();
+  await using hub = await opened(scratch);
+  for (const prNumber of [7, 8, 9, 10, 11]) {
+    await commitForge(hub, WIDGETS, prNumber, base + HOUR);
+  }
+  const original = hub.hub.readViewer;
+  const batches: number[] = [];
+  let checkedBetweenReads = false;
+  hub.hub.readViewer = (at, run, signal) =>
+    original(
+      at,
+      (view, turn) =>
+        run(
+          {
+            ...view,
+            rowRounds(reader, ids) {
+              batches.push(ids.length);
+              return view.rowRounds(reader, ids);
+            },
+          },
+          async (force) => {
+            if (batches.length === 1) checkedBetweenReads = true;
+            await turn(force);
+          },
+        ),
+      signal,
+    );
+  try {
+    await read<ViewerSnapshotReply["payload"]>(
+      hub,
+      "/feed/snapshot",
+      "viewer.snapshot",
+      snapshotQuery,
+      asking,
+    );
+    expect(batches).toEqual([4, 1]);
+    expect(checkedBetweenReads).toBe(true);
+  } finally {
+    hub.hub.readViewer = original;
+  }
+});
 
 test("rounds that rest on a hidden repository are withheld, total and all", async () => {
   using scratch = enrollmentScratch();

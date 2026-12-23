@@ -183,6 +183,7 @@ export async function labelLinear(
 
 const DISPATCH_REFUSALS: Readonly<Record<string, RefusalCode>> = {
   "work-held": "work-stopped",
+  "reviewer-silent": "dependency-unavailable",
   "effect-forbidden": "effect-forbidden",
   "already-offered": "exclusivity-held",
   "already-claimed": "exclusivity-held",
@@ -213,7 +214,11 @@ export function mapDispatchRefusal(code: string): RequestRefusal {
     DISPATCH_REFUSALS[code] ?? "dependency-unavailable",
     undefined,
     undefined,
-    code === "work-held" ? DISPATCH_HELD_REASON : undefined,
+    code === "work-held"
+      ? DISPATCH_HELD_REASON
+      : code === "reviewer-silent"
+        ? "The repository’s reviewer is silent. Work resumes after it reports."
+        : undefined,
   );
 }
 

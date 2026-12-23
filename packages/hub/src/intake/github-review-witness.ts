@@ -1,5 +1,5 @@
 // Treat review bodies as data. Persist only whether the configured GitHub
-// reviewer vouched for this head.
+// reviewer vouched for this head and when it last reported.
 import type { MergePolicy } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
 import { members, wholeList } from "./graphql.ts";
@@ -91,4 +91,46 @@ export function reviewedHead(
   return witness.mode === "sticky"
     ? stickyReviewed(pull, witness)
     : reviewObjectReviewed(pull, witness);
+}
+
+/** Actual forge timestamps only. An old review read again is still old. */
+function reviewerReportedAt(
+  pull: Json,
+  timeline: readonly unknown[],
+  witness: ReviewWitness | null | undefined,
+): number | undefined {
+  if (!witness) return undefined;
+  const times =
+    witness.mode === "sticky"
+      ? (members(pull.witnessComments, (comment) => comment, 100).values ?? [])
+          .flatMap((comment) => stickySummary(comment, witness))
+          .map(({ updated }) => updated)
+      : timeline.flatMap((entry) => {
+          const review = object(entry);
+          return review?.__typename === "PullRequestReview" &&
+            review.state !== "PENDING" &&
+            isReviewer(review.author, witness)
+            ? [instantMs(review.submittedAt)]
+            : [];
+        });
+  return (
+    times.reduce<number>((latest, time) => Math.max(latest, time ?? 0), 0) ||
+    undefined
+  );
+}
+
+export function reviewerFacts(
+  pull: Json,
+  timeline: readonly unknown[],
+  witness: ReviewWitness | null | undefined,
+  managedBase: string | undefined,
+) {
+  const reported = reviewerReportedAt(pull, timeline, witness);
+  return {
+    ...(managedBase === undefined ? {} : { managedBase }),
+    ...(reported === undefined ? {} : { reviewerReportedAtMs: reported }),
+    reviewerWitnessComplete:
+      witness?.mode !== "sticky" ||
+      members(pull.witnessComments, (comment) => comment, 100).complete,
+  };
 }

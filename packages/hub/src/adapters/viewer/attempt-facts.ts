@@ -76,6 +76,8 @@ const ROUND_WAITS: Record<
     "The next repair round waits until the checks of this commit have finished.",
   reviewer:
     "The next repair round waits until the reviewer of this commit has finished.",
+  "reviewer-silent":
+    "The next repair round waits for the repository’s reviewer to report again.",
   "round-limit": `Jig used its ${MAX_ROUNDS} rounds for this, so a person takes over.`,
   "comparison-refused":
     "This comparison was refused. The next repair waits until the head or base changes.",
