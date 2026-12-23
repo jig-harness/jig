@@ -10,6 +10,8 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
+import { connectRecovery } from "../../packages/hub/src/program/recovery.ts";
 import { type Program, withProgram } from "./hub-program-install.ts";
 import { within } from "./hub-server-inbox.ts";
 import { sendRequest } from "./hub-server-wire.ts";
@@ -258,6 +260,73 @@ test("provision, start, decide, kill, start, back up and restore with the log in
     );
   });
 }, 90_000);
+
+test("a start settles a tracker assignee id that an older release left behind", async () => {
+  await withProgram(async (program) => {
+    const { config, run, serve } = program;
+    const { database, log } = paths(program);
+    const overrides = logAt(log);
+    run("provision", overrides);
+    {
+      const { instanceId, generation, expectedManifestDigest } = config;
+      await using opened = await connectRecovery(
+        { logPath: log },
+        {
+          databasePath: database,
+          instance: {
+            instanceId,
+            generation,
+            manifestDigest: expectedManifestDigest,
+          },
+        },
+        createSystemClock(),
+        { log: () => undefined },
+      );
+      const { authority } = opened;
+      const partition = "tracker:linear";
+      expect((await authority.addPartition(partition)).ok).toBe(true);
+      const sourceUpdatedAtMs = Date.now();
+      const read = await authority.recordTrustedRead({
+        captured: authority.captureSourceTarget({
+          partition,
+          target: '["team","1"]',
+        }),
+        sourceUpdatedAtMs,
+        coverage: "complete",
+        reads: [
+          {
+            kind: "tracker",
+            observation: {
+              sourceInstanceId: "linear",
+              namespace: "team",
+              itemId: "1",
+              observedAtMs: sourceUpdatedAtMs,
+              state: "open",
+              assignee: "Bob",
+              assigneeId: "bob-id",
+            },
+          },
+        ],
+      });
+      expect(read.ok).toBe(true);
+    }
+    {
+      using db = new Database(database);
+      db.run(`UPDATE source_item SET assignee_id='alice-id',
+        family_revision=json_set(family_revision,'$.assigneeId.revision',1)`);
+    }
+    await serve(
+      async ({ feed }) => {
+        expect(await readiness(feed)).toBe(200);
+        using db = new Database(database, { readonly: true });
+        expect(db.query("SELECT assignee_id FROM source_item").all()).toEqual([
+          { assignee_id: "bob-id" },
+        ]);
+      },
+      { overrides },
+    );
+  });
+}, 60_000);
 
 test("each refusal of the log says in one line what happened, where and what to do", async () => {
   await withProgram(async (program) => {

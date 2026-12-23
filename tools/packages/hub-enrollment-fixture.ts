@@ -289,6 +289,7 @@ export async function openHub(
     const hub = recovered.value;
     await starting.settle(hub);
     assert((await hub.resumeGrants()).ok);
+    assert((await hub.repairTrackerAssignees()).ok);
     const repositories = options.repositories ?? [];
     const { repositoryOf } = createRecoveredWorkProjection({
       storage: hub,
