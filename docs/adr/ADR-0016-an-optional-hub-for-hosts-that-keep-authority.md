@@ -469,7 +469,8 @@ writes, and writes the tracker claim, status changes, comments and follow-ups
 with it. The hub still writes nothing on the tracker, and the tracker claim
 stays the dispatcher's fence. Jira has no conditional write, so the hub's
 lease decides who may claim, and the dispatcher proves its claim from the
-issue's history. A Jira project the hub serves is served by nothing else. Jira
+issue's history. A Jira project the hub serves must be served by nothing
+else; the hub cannot enforce that, so the operator confirms it at setup. Jira
 Cloud's webhooks can be verified, so the hub may take them once it does, with
 polling kept as the sweep; that needs no change to this record.
 [design/hub-jira.md](../../design/hub-jira.md) has how it works.

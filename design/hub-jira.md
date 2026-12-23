@@ -52,8 +52,13 @@ and rate limits) can move as they are once those three are passed in.
   served by that Hub alone: by no other Hub (its
   [source binding](../GLOSSARY.md#source-binding),
   [ADR-0035](../docs/adr/ADR-0035-a-hub-keeps-its-bindings-until-an-owner-adds-a-registry.md)),
-  no dispatcher outside the Hub and no skill host. Setup refuses a project
-  that something else serves.
+  no dispatcher outside the Hub and no skill host. The Hub cannot enforce
+  this: its binding is its own record, and nothing outside it excludes
+  another server. So setup asks the operator to confirm it for each
+  project, and a claim by any other account, which shows in the issue's
+  history (see [Claiming](#claiming)), stops the project until the operator
+  confirms again. Between such a claim and its discovery, two servers can
+  start the same issue.
 - **An assignment must be traceable to a person.** Work starts from an
   assignment only when the issue's history shows who made it. An assignee
   set when the issue was created, or by an automation rule, starts nothing.
@@ -66,8 +71,12 @@ and rate limits) can move as they are once those three are passed in.
 ### Reading
 
 The Hub polls each served project with one search for the issues updated
-since its last pass (`updated >=` in JQL), then reads each changed issue by
-its key. Jira's search index can lag a write by
+since its last pass (`updated >=` in JQL), started a margin before the
+previous cursor so that passes overlap, then reads each changed issue by
+its key. The cursor moves only once every page of a pass is read. An
+update that the index shows later than the overlap is found by a sweep that
+lists every open issue of the project, as the Hub's regular sweep does for
+the other sources. Jira's search index can lag a write by
 "[a few seconds to minutes](https://developer.atlassian.com/cloud/jira/platform/search-and-reconcile/)",
 so a decision is never made from a search result. After its own writes the
 dispatcher names the issues it changed (up to 50) so the next search
@@ -105,18 +114,36 @@ comment or issue property. So Jira cannot be the lock.
 3. **The dispatcher writes the claim:** it records the intent in its effect
    ledger, then sets the assignee, moves the issue to its in-progress
    status and adds a marker comment naming the lease.
-4. **It checks the claim in the issue's history:** exactly one change of
-   assignee, from nobody to ours, made by the service account. If the write
-   replaced someone, it puts them back and refuses, the proof the Linear
-   claim already uses.
-5. **A lost answer is settled from history** on the next pass, so an
-   uncertain transition is not written twice.
+   For an issue a person assigned to the served identity, the assignee is
+   already set, and the dispatcher writes only the status and the marker.
+4. **It checks the claim in the issue's history,** looking only at changes
+   made since it recorded the intent. For a label pickup: exactly one
+   change of assignee, from nobody to ours, made by the service account.
+   For an assignment pickup: no change of assignee since the intent, and
+   the newest change before it made by a person (the start rule above).
+   This is the proof the Linear claim already uses.
+5. **A failed claim takes back only what is still its own.** Each write
+   (assignee, status, marker) is an entry in the effect ledger. When the
+   proof fails or Jira refuses the transition, the dispatcher undoes each
+   write only while the issue's history shows no later change to that
+   field, and puts back a replaced assignee on the same condition. Anything
+   it cannot undo safely it leaves as it is and raises as a need for a
+   person. Jira has no conditional write, so an undo could otherwise
+   overwrite a newer change.
+6. **A lost answer is settled from history** on the next pass, so an
+   uncertain write is not made twice. An issue in progress with the marker
+   of the Hub's own live lease is the dispatcher's, not someone else's.
 
 ### Writing back
 
 On publication the dispatcher moves the issue through the team's configured
 statuses, adds one comment with the pull request's link (written so that a
-replay does not add a second), and files follow-up issues linked to it. The
+replay does not add a second), and files follow-up issues linked to it.
+A follow-up's creation and its link are separate entries in the effect
+ledger. The created issue carries a marker naming that entry, and after a
+lost answer the dispatcher looks for the marker, waiting longer than the
+index lag, before it creates again; the link is retried until the history
+shows it. The
 page shows Jira's refusals in its own words.
 
 ### Signing in
@@ -132,7 +159,9 @@ An organization has
 more need Atlassian Guard, and the OAuth credential needs the
 organization's centralized user management. Setup checks the account's
 rights read-only and refuses one that can administer the site or reach a
-project the Hub does not serve.
+project the Hub does not serve. It also refuses a Hub credential whose
+scopes include a write, or whose scopes it cannot read; whether each kind
+of credential reports its scopes is part of the live proof below.
 
 ## Build order
 
