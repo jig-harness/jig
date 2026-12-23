@@ -589,32 +589,28 @@ export function createInboxItems({
     const merges = yield* escalatedMergeEntries(repositoryIds, works);
     entries.push(...merges.entries);
     const attention = new Set<string>();
-    const candidates = new Set(
-      storage.inboxCandidateWorkIds(repositoryIds, nowMs),
-    );
     const stored = keepCandidates
       ? storage.dashboardAttentionWorkIds(repositoryIds, nowMs)
       : undefined;
-    if (stored) {
-      for (const id of stored.records) candidates.add(id);
-      for (const id of stored.labelled) candidates.add(id);
-    }
+    const candidates = new Set([
+      ...storage.inboxCandidateWorkIds(repositoryIds, nowMs),
+      ...(stored?.records ?? []),
+      ...(stored?.labelled ?? []),
+    ]);
     for (const workId of candidates) {
       yield;
-      const work = works.has(workId)
-        ? works.get(workId)
-        : storage.workItem(workId, repositoryIds);
-      works.set(workId, work);
+      const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
       entries.push(...workEntries(work, repoId, access, nowMs, merges.pullIds));
       if (stored && waitsForPerson(work, stored.labelled.has(workId), nowMs))
         attention.add(workId);
     }
-    if (keepCandidates) {
-      // The Inbox caps cards for a reply. All their subjects still need rows.
-      for (const { item } of entries) attention.add(item.workId);
-    }
+    // The Inbox caps cards for a reply. All their subjects still need rows.
+    if (keepCandidates)
+      entries.forEach(({ item }) => {
+        attention.add(item.workId);
+      });
     entries.sort(
       (a, b) =>
         a.rank - b.rank ||

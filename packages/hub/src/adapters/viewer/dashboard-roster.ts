@@ -30,6 +30,17 @@ export function dashboardRows(
   };
 }
 
+function membershipChanges(
+  previous: ReadonlySet<string>,
+  members: ReadonlySet<string>,
+) {
+  const removed: Delta[] = [];
+  const added: string[] = [];
+  for (const id of previous) if (!members.has(id)) removed.push({ gone: id });
+  for (const id of members) if (!previous.has(id)) added.push(id);
+  return { removed, added };
+}
+
 /** Compute only a cursor's own changes against the shared current membership. */
 export async function diffDashboardRoster(
   previous: ReadonlySet<string> | undefined,
@@ -40,15 +51,12 @@ export async function diffDashboardRoster(
 ) {
   if (!previous && rosterStamp(rosterKeys(members)) !== expected)
     return undefined;
-  const deltas: Delta[] = [];
-  const updated = new Set<string>();
-  for (const id of changed.keys()) if (members.has(id)) updated.add(id);
-  if (previous) {
-    for (const id of previous) if (!members.has(id)) deltas.push({ gone: id });
-    for (const id of members) if (!previous.has(id)) updated.add(id);
-  }
-  const membershipChanged =
-    !previous || members.size !== previous.size || deltas.length > 0;
+  const { removed: deltas, added } = previous
+    ? membershipChanges(previous, members)
+    : { removed: [], added: [] };
+  const updated = new Set([...changed.keys()].filter((id) => members.has(id)));
+  for (const id of added) updated.add(id);
+  const membershipChanged = !previous || added.length > 0 || deltas.length > 0;
   for (const row of await rows(updated)) deltas.push({ row });
   return { deltas, ...(membershipChanged ? { roster: members } : {}) };
 }

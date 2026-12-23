@@ -40,7 +40,7 @@ export function dashboardState(
     saved.delete(key);
   }
 
-  return async (
+  async function read(
     storage: Storage,
     turn: ReadTurn,
     access: ViewerAccess,
@@ -48,23 +48,7 @@ export function dashboardState(
     visible: readonly string[],
     query: FeedQuery,
     position: FeedPosition,
-  ): Promise<DashboardState> => {
-    const owner: CursorOwner = ownerOf(access, epoch);
-    const key = JSON.stringify([owner, query]);
-    const match = saved.get(key);
-    if (
-      match &&
-      match.position.serial === position.serial &&
-      match.position.purgeStamp === position.purgeStamp &&
-      match.position.atMs <= position.atMs &&
-      position.atMs < match.deadline
-    ) {
-      saved.delete(key);
-      saved.set(key, match);
-      return match;
-    }
-    forget(key);
-
+  ): Promise<DashboardState> {
     const inbox = await createInboxItems({
       storage,
       repositories,
@@ -98,7 +82,7 @@ export function dashboardState(
         deadline,
         work?.repair?.reviewExpiresAtMs ?? Number.POSITIVE_INFINITY,
       );
-    const current = {
+    return {
       position,
       members,
       inbox,
@@ -106,6 +90,42 @@ export function dashboardState(
       deadline,
       size: members.size + (inbox.candidates?.size ?? 0) + inbox.items.length,
     };
+  }
+
+  return async (
+    storage: Storage,
+    turn: ReadTurn,
+    access: ViewerAccess,
+    scoped: readonly string[],
+    visible: readonly string[],
+    query: FeedQuery,
+    position: FeedPosition,
+  ): Promise<DashboardState> => {
+    const owner: CursorOwner = ownerOf(access, epoch);
+    const key = JSON.stringify([owner, query]);
+    const match = saved.get(key);
+    if (
+      match &&
+      match.position.serial === position.serial &&
+      match.position.purgeStamp === position.purgeStamp &&
+      match.position.atMs <= position.atMs &&
+      position.atMs < match.deadline
+    ) {
+      saved.delete(key);
+      saved.set(key, match);
+      return match;
+    }
+    forget(key);
+
+    const current = await read(
+      storage,
+      turn,
+      access,
+      scoped,
+      visible,
+      query,
+      position,
+    );
     if (current.size <= maxRows) {
       saved.set(key, current);
       size += current.size;

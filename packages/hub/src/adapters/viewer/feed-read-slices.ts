@@ -1,6 +1,7 @@
 import type { ViewerSnapshotRequest } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { FeedPosition, RecoveredHubStorage } from "../../storage/index.ts";
+import type { ReadTurn } from "../../storage/viewer-read.ts";
 import { type CursorOwner, sameGrant, sameViewer } from "./cursor.ts";
 import { dashboardRows, diffDashboardRoster } from "./dashboard-roster.ts";
 import {
@@ -11,6 +12,10 @@ import type { Delta } from "./feed-batch.ts";
 import { createInboxItems, type InboxSnapshot } from "./inbox-items.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 import { shownIn } from "./work-snapshot.ts";
+
+type ReadStore = Parameters<
+  Parameters<RecoveredHubStorage["readViewer"]>[1]
+>[0];
 
 interface DashboardRead {
   readonly read: DashboardReader;
@@ -117,6 +122,57 @@ export function readChangesInSlices({
   readonly signal: AbortSignal;
 }) {
   const prior = options.reuse;
+  const since = options.since ?? cursorPosition;
+
+  async function readCompact(
+    dashboard: DashboardRead,
+    view: ReadStore,
+    turn: ReadTurn,
+    position: FeedPosition,
+  ): Promise<PreparedChanges> {
+    const empty = { found: undefined, position, owner };
+    const state = await dashboard.read(
+      view,
+      turn,
+      access,
+      scoped,
+      repositoryIds,
+      query,
+      position,
+    );
+    const changed = await dashboardChangesSince(
+      state,
+      view,
+      turn,
+      since,
+      repositoryIds,
+      access.workRounds,
+    );
+    if (!changed) return empty;
+    const { members, inbox } = state;
+    const delta = await diffDashboardRoster(
+      dashboard.previous,
+      dashboard.stamp,
+      members,
+      changed.work,
+      dashboardRows(
+        view,
+        turn,
+        repositories,
+        access,
+        scoped,
+        inbox.candidates,
+        position.atMs,
+      ),
+    );
+    if (!delta || delta.deltas.length > MAX_CHANGES) return empty;
+    return {
+      ...empty,
+      found: { ...changed, nowMs: position.atMs, ...delta },
+      inbox,
+    };
+  }
+
   let moment = 0;
   return storage.readViewer(
     () => {
@@ -133,49 +189,7 @@ export function readChangesInSlices({
       const position = view.feedPosition(moment, repositoryIds);
       const empty = { found: undefined, position, owner };
       if (position.purgeStamp !== cursorPosition.purgeStamp) return empty;
-      const since = options.since ?? cursorPosition;
-      if (dashboard) {
-        const state = await dashboard.read(
-          view,
-          turn,
-          access,
-          scoped,
-          repositoryIds,
-          query,
-          position,
-        );
-        const changed = await dashboardChangesSince(
-          state,
-          view,
-          turn,
-          since,
-          repositoryIds,
-          access.workRounds,
-        );
-        if (!changed) return empty;
-        const { members, inbox } = state;
-        const delta = await diffDashboardRoster(
-          dashboard.previous,
-          dashboard.stamp,
-          members,
-          changed.work,
-          dashboardRows(
-            view,
-            turn,
-            repositories,
-            access,
-            scoped,
-            inbox.candidates,
-            moment,
-          ),
-        );
-        if (!delta || delta.deltas.length > MAX_CHANGES) return empty;
-        return {
-          ...empty,
-          found: { ...changed, nowMs: moment, ...delta },
-          inbox,
-        };
-      }
+      if (dashboard) return readCompact(dashboard, view, turn, position);
       const changed = await view.feedChangesInSlices(
         turn,
         since,
