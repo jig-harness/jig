@@ -28,6 +28,7 @@ import { keptEvents } from "./source-history.ts";
 import { type DeclineReason, lastDecline } from "./offer-declines.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
+import { changedMs, sourceChangedAt } from "./source-change.ts";
 import { type FailedRead, failedReadOf } from "./source-reads.ts";
 import type {
   SourceItemRef,
@@ -207,12 +208,6 @@ const mayLinkIssues = (repositories: readonly string[]) => {
       WHERE e.peer_p=i.p AND e.peer=i.item AND e.relation<>'blocked-by' AND ${visiblePeer}
   ))`;
 };
-
-/** When the source last changed the item, or when the Hub last heard of it if
- * the source gave no time. */
-const changedMs = sql`(SELECT MAX(COALESCE(NULLIF(json_extract(e.body,'$.sourceUpdatedAtMs'),0),e.occurred_ms))
-  FROM event_record AS e WHERE e.p=i.p AND e.entity=i.item
-    AND e.family IN ('trusted-confirmation','connector-hint'))`;
 
 function candidateWindow(
   running: readonly SourceItemRef[],
@@ -572,7 +567,7 @@ export function workItemOperations(
         closed_ms: bigint | null;
         readiness_expires: bigint | null;
       }>(
-        sql`SELECT i.p,i.item,i.evidence_rev,${search ? sql`NULL` : changedMs} AS changed,
+        sql`SELECT i.p,i.item,i.evidence_rev,${search || db.pinned ? sql`NULL` : changedMs} AS changed,
           ${isOpen} AS open, i.repo,i.title,i.issue_key,i.pr_number,i.epic_id,i.priority,i.closed_ms,i.readiness_expires,
           ${search?.linkedIssueRepositories ? mayLinkIssues(search.linkedIssueRepositories) : sql`0`} AS may_link FROM ${source}
           WHERE ${within(repositoryIds)} AND ${allowed}`,
@@ -620,7 +615,7 @@ export function workItemOperations(
           )
             return [];
           const sourceChangedMs = storedInteger(
-            (search ? sourceChange(ref) : changed) ?? 0,
+            (search || db.pinned ? sourceChangedAt(db, p, item) : changed) ?? 0,
             "item change",
           );
           const grantedMs = started.get(workId)?.granted_ms ?? 0;
@@ -646,14 +641,6 @@ export function workItemOperations(
           b.changedAtMs - a.changedAtMs || (a.workId < b.workId ? -1 : 1),
       );
     return { matching, revision };
-  }
-
-  function sourceChange({ partition, item }: SourceItemRef) {
-    return first<{ changed: bigint | null }>(
-      db,
-      sql`SELECT ${changedMs} AS changed FROM source_item AS i
-        WHERE i.p=${partition} AND i.item=${item}`,
-    )?.changed;
   }
 
   type Candidate = ReturnType<typeof candidates>["matching"][number];
@@ -814,9 +801,9 @@ export function workItemOperations(
       const ref = sourceItemOf(workId);
       if (!ref) return undefined;
       return readQuery(() => {
-        const found = first<{ changed: bigint | null; open: bigint }>(
+        const found = first<{ open: bigint }>(
           db,
-          sql`SELECT ${changedMs} AS changed,${isOpen} AS open FROM source_item AS i
+          sql`SELECT ${isOpen} AS open FROM source_item AS i
             WHERE i.p=${ref.partition} AND i.item=${ref.item} AND ${within(repositoryIds)}`,
         );
         return (
@@ -824,7 +811,10 @@ export function workItemOperations(
           load(
             workId,
             ref,
-            storedInteger(found.changed ?? 0, "item change"),
+            storedInteger(
+              sourceChangedAt(db, ref.partition, ref.item) ?? 0,
+              "item change",
+            ),
             found.open === 1n,
             undefined,
             undefined,
