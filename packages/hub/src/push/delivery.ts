@@ -23,6 +23,7 @@ import { encryptWebPush, validatePushKeys } from "./crypto.ts";
 import {
   type DeltaScan,
   groupByKey,
+  drainWithin,
   InFlightTracker,
   type OpeningsReader,
   openingsReader,
@@ -98,8 +99,9 @@ export interface PushDeliveryHandle extends AsyncDisposable {
   cancelViewer(viewer: string): void;
   /** Aborts any in-flight unsent sends for one `subscriptionId` immediately. */
   cancelSubscription(subscriptionId: string): void;
-  /** Stops new sends and waits for dispatched sends to settle. */
-  stop(): Promise<void>;
+  /** Stops new sends and waits for dispatched sends to settle; after
+   * `budgetMs`, aborts them as after a deadline. */
+  stop(budgetMs?: number): Promise<void>;
 }
 
 type ViewerEligibility =
@@ -437,7 +439,8 @@ function settleOutcome(input: {
       store.recordSuccess(sub.subscriptionId, sub.version, keys, nowMs);
       return;
     case "gone":
-      store.deleteById(sub.subscriptionId);
+      // A renewal during the send keeps the ID; only the version sent is gone.
+      store.deleteIfVersion(sub.subscriptionId, sub.version);
       return;
     case "aborted":
       return;
@@ -617,7 +620,7 @@ export function startPushDelivery(
     subs: readonly StoredPushSubscription[],
     events: readonly PushCandidateEvent[],
     nowMs: number,
-  ): Promise<StoredPendingPush[]> {
+  ): Promise<StoredPendingPush[] | undefined> {
     if (events.length === 0 || subs.length === 0) return [];
     const byRepo = groupByKey(events, (event) => event.repoId);
     const byViewer = groupByKey(subs, (sub) => sub.viewer);
@@ -626,7 +629,8 @@ export function startPushDelivery(
     for (const [viewerId, viewerSubs] of byViewer) {
       processed += 1;
       if (processed % YIELD_EVERY_ITEMS === 0) await yieldTurn();
-      if (stopping.signal.aborted) break;
+      // A partial batch must not advance the cursor past the viewers it skipped.
+      if (stopping.signal.aborted) return undefined;
       const viewer = activePushViewer(storage, viewerId, nowMs);
       if (!viewer) continue;
       const viewerEvents = visibleEventsForViewer(storage, viewer, byRepo);
@@ -720,6 +724,7 @@ export function startPushDelivery(
       stamped,
       nowMs,
     );
+    if (pendingEntries === undefined) return;
     store.commitPendingAndCursor(cursor, pendingEntries, nowMs);
   }
 
@@ -954,7 +959,7 @@ export function startPushDelivery(
   }, RETRY_SWEEP_MS);
   retryTimer.unref?.();
 
-  async function stop(): Promise<void> {
+  async function stop(budgetMs?: number): Promise<void> {
     if (stopping.signal.aborted) return running;
     stopping.abort();
     unsubscribeDecision();
@@ -966,7 +971,8 @@ export function startPushDelivery(
       clearInterval(retryTimer);
       retryTimer = undefined;
     }
-    await running;
+    if (running === undefined || budgetMs === undefined) return running;
+    await drainWithin(running, budgetMs, () => inFlight.abortAll());
   }
 
   return {
