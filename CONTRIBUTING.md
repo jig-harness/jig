@@ -693,8 +693,10 @@ longer than the cap; it goes with their split
 The nightly run holds its tests against a *known-failure baseline*
 ([GLOSSARY.md](GLOSSARY.md)), `.config/nightly-baseline.yaml`: the tests that
 fail on macOS or Windows today, grouped by platform, each group with the
-reason and the issue that owns the fix. Each test step of the nightly names
-the file in `JIG_NIGHTLY_BASELINE`, and `bun run test`
+reason and the issue that owns the fix. The nightly's gate-set, drive-pr
+suite, procedures suite and website test steps name the file in
+`JIG_NIGHTLY_BASELINE` (the PowerShell smoke step and the report job's own
+reporter tests run without it), and `bun run test`
 ([`scripts/test.ts`](scripts/test.ts), with
 [`scripts/nightly/`](scripts/nightly/)) then:
 
@@ -735,9 +737,16 @@ or if it exited with Bun's test-failure status and the closing summary
 agrees with the report on a nonzero failure count and shows no errors
 outside tests.
 
-A hook entry is stale if its scope has a non-skipped result, including
-results in nested blocks, and no failed hook in that file and exact scope
-has a message containing the entry's recorded failure text.
+A hook entry is stale only if the report is complete, a named test that
+was not skipped ran in the entry's scope (in its block, read from the
+report's suites rather than from the joined name, or in a block nested in
+it; for a top-level hook, anywhere in its file), every failed hook in that
+file is one the baseline records, and no failed hook in that exact scope
+has a message containing the entry's recorded failure text. A failed hook
+alone does not show its scope ran, since bun skips what follows a failed
+`beforeAll`, and an entry whose scope more than one chain of blocks in the
+report could spell, such as a block titled `outer > inner` beside `inner`
+nested in `outer`, is never reported stale.
 
 ### Where Jig's gates fall short
 

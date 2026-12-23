@@ -78,34 +78,45 @@ describe("a nightly invocation's failures against the baseline", () => {
       {
         file: "lib/a.test.ts",
         name: "outer > inner > recorded & failing",
+        blocks: ["outer", "inner"],
         result: "failed",
         message: "no",
       },
       {
         file: "lib/a.test.ts",
         name: "outer > inner > recorded, now passing",
+        blocks: ["outer", "inner"],
         result: "passed",
         message: "",
       },
       {
         file: "lib/a.test.ts",
         name: "outer > (unnamed)",
+        blocks: ["outer"],
         result: "failed",
         message: "EBUSY: resource busy or locked, rm 'C:\\tmp\\x'",
       },
       {
         file: "lib/a.test.ts",
         name: "unrecorded",
+        blocks: [],
         result: "failed",
         message: "new",
       },
       {
         file: "lib/a.test.ts",
         name: "skipped",
+        blocks: [],
         result: "skipped",
         message: "",
       },
-      { file: "lib/b.test.ts", name: "passes", result: "passed", message: "" },
+      {
+        file: "lib/b.test.ts",
+        name: "passes",
+        blocks: [],
+        result: "passed",
+        message: "",
+      },
     ]);
   });
 
@@ -267,16 +278,96 @@ describe("a nightly invocation's failures against the baseline", () => {
     expect(result.detail).toMatch(/exited 137/);
   });
 
-  test("a hook entry needs a result in its scope and matches failures only in that scope", () => {
+  test("a hook entry needs a named result in its scope and matches failures only in that scope", () => {
     const nested = hook("lib/a.test.ts", "never ran > (unnamed)");
     const sibling = hook("lib/a.test.ts", "outer > inner > (unnamed)");
+    const enclosing = hook("lib/a.test.ts", "outer > (unnamed)");
     const stale = (entries: BaselineEntry[]) =>
       classify(input({ status: 0, entries })).stale.map((s) => s.name);
     // The file ran, but nothing ran under "never ran".
-    expect(stale([nested])).toEqual([]);
+    expect(stale([nested, enclosing])).toEqual([]);
     // The same failure text was reported for a hook in the enclosing scope.
-    expect(stale([sibling])).toEqual([sibling.name]);
+    expect(stale([sibling, enclosing])).toEqual([sibling.name]);
+    // A failed hook no entry records leaves every hook entry in its file alone.
+    expect(stale([sibling])).toEqual([]);
     expect(stale([hook("lib/b.test.ts", "(unnamed)")])).toEqual(["(unnamed)"]);
+  });
+
+  test("a hook entry is not stale beside a report that may be incomplete", () => {
+    const old = hook("lib/a.test.ts", "outer > (unnamed)", "ENOENT: no such");
+    const entries = [...RECORDED, old, entry("lib/a.test.ts", "unrecorded")];
+    expect(classify(input({ entries })).stale.map((s) => s.name)).toEqual([
+      "outer > inner > recorded, now passing",
+      "outer > (unnamed)",
+    ]);
+    for (const overrides of [
+      { status: 137 },
+      { summary: undefined },
+      { summary: { fail: 4, error: 0 } },
+      { summary: { fail: 3, error: 1 } },
+    ])
+      expect(
+        classify(input({ entries, ...overrides })).stale.map((s) => s.name),
+      ).toEqual(["outer > inner > recorded, now passing"]);
+  });
+
+  /** A report of one file, \`lib/h.test.ts\`, holding \`body\`. */
+  const report = (body: string) =>
+    parseJunitReport(
+      `<testsuites><testsuite name="lib/h.test.ts">${body}</testsuite></testsuites>`,
+    );
+  const failedHook = (message: string) =>
+    `<testcase name="(unnamed)"><failure message="${message}">x</failure></testcase>`;
+  const staleIn = (body: string, entries: BaselineEntry[]) =>
+    classify(input({ status: 0, report: report(body), entries })).stale.map(
+      (s) => s.name,
+    );
+
+  test("a failed hook alone does not show that a later hook in its scope ran", () => {
+    const first = hook(
+      "lib/h.test.ts",
+      "scope > (unnamed)",
+      "first hook threw",
+    );
+    const later = hook(
+      "lib/h.test.ts",
+      "scope > (unnamed)",
+      "later hook threw",
+    );
+    const hookOnly = `<testsuite name="scope">${failedHook("first hook threw")}</testsuite>`;
+    expect(staleIn(hookOnly, [first, later])).toEqual([]);
+    // Beside a named result in the same scope, the unreported text goes stale.
+    const withTest = `<testsuite name="scope">${failedHook("first hook threw")}<testcase name="runs"/></testsuite>`;
+    expect(staleIn(withTest, [first, later])).toEqual(["scope > (unnamed)"]);
+    // A skipped test is no evidence either.
+    const skipped = `<testsuite name="scope">${failedHook("first hook threw")}<testcase name="runs"><skipped/></testcase></testsuite>`;
+    expect(staleIn(skipped, [first, later])).toEqual([]);
+  });
+
+  test("a hook entry's scope is read from the report's suites, and an ambiguous one is left alone", () => {
+    const entry = hook("lib/h.test.ts", "scope > (unnamed)", "the hook threw");
+    // A top-level test whose title holds the delimiter is not in the block.
+    expect(
+      staleIn('<testcase name="scope &gt; misleading"/>', [entry]),
+    ).toEqual([]);
+    expect(
+      staleIn('<testsuite name="scope"><testcase name="runs"/></testsuite>', [
+        entry,
+      ]),
+    ).toEqual(["scope > (unnamed)"]);
+    // "outer > inner" as one title, and inner nested in outer, join alike.
+    const deep = hook(
+      "lib/h.test.ts",
+      "outer > inner > (unnamed)",
+      "the hook threw",
+    );
+    const literal =
+      '<testsuite name="outer &gt; inner"><testcase name="runs"/></testsuite>';
+    const nestedSuites =
+      '<testsuite name="outer"><testsuite name="inner"><testcase name="runs"/></testsuite></testsuite>';
+    expect(staleIn(literal, [deep])).toEqual([deep.name]);
+    expect(staleIn(nestedSuites, [deep])).toEqual([deep.name]);
+    expect(staleIn(literal + nestedSuites, [deep])).toEqual([]);
   });
 
   test("a run that passed stays passed, whatever its report", () => {

@@ -16,13 +16,18 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { formatFinding, githubAnnotation } from "../../lib/findings.ts";
-import { inlineCode } from "../../lib/inline-code.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import {
   parseJunitReport,
   type JunitReport,
 } from "../../plugin/shared/junit-report.ts";
-import { platformName, readBaseline, type TestId } from "./baseline.ts";
+import {
+  failureCode,
+  failureLiteral,
+  platformName,
+  readBaseline,
+  type TestId,
+} from "./baseline.ts";
 import {
   classify,
   type NightlyResult,
@@ -76,7 +81,7 @@ export function printResult(
     for (const finding of findings) console.log(githubAnnotation(finding));
   for (const test of result.stale) {
     const change = test.failure
-      ? `did not report a failure containing ${JSON.stringify(test.failure)}`
+      ? `did not report a failure containing ${failureLiteral(test.failure)}`
       : "passed, or is no longer in its file,";
     const text = `${at(test)} ${change} on ${result.platform}; remove its entry from .config/nightly-baseline.yaml (${test.issue})`;
     console.error(`nightly baseline: stale: ${text}`);
@@ -92,7 +97,7 @@ export function printResult(
 
 const list = (tests: (TestId & Partial<StaleEntry>)[]) =>
   tests.map((test) => {
-    const failure = test.failure ? ` with ${inlineCode(test.failure)}` : "";
+    const failure = test.failure ? ` with ${failureCode(test.failure)}` : "";
     return `- \`${test.file}\`: ${test.name.replaceAll("`", "'")}${failure}`;
   });
 

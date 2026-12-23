@@ -17,7 +17,7 @@ import {
   ghProcess,
   type GhTransport,
 } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
-import { NightlyError, type TestId } from "./baseline.ts";
+import { failureCode, NightlyError, type TestId } from "./baseline.ts";
 import type { NightlyResult, StaleEntry } from "./classify.ts";
 import { parseRunJobList, readResults } from "./results.ts";
 import { githubTracking, reconcileTrackingIssue } from "./tracking-issue.ts";
@@ -73,7 +73,7 @@ export function listJobs(
 type Listed = TestId & Partial<StaleEntry> & { platform?: string };
 
 const line = (test: Listed) =>
-  `- ${code(test.file)}: ${code(test.name)}${test.failure ? ` with ${code(test.failure)}` : ""}${test.platform ? ` on ${test.platform}` : ""}${test.issue ? ` (${test.issue.replace(/\s+/g, " ")})` : ""}`;
+  `- ${code(test.file)}: ${code(test.name)}${test.failure ? ` with ${failureCode(test.failure)}` : ""}${test.platform ? ` on ${test.platform}` : ""}${test.issue ? ` (${test.issue.replace(/\s+/g, " ")})` : ""}`;
 
 function capped(tests: Listed[]): string[] {
   return capItems(tests, line);

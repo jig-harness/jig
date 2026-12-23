@@ -20,7 +20,11 @@ afterAll(() => {
   for (const path of temporary) rmSync(path, { recursive: true, force: true });
 });
 
-const SUITE = `import { describe, expect, test } from "bun:test";
+const SUITE = `import { afterAll, describe, expect, test } from "bun:test";
+describe("hooked", () => {
+  afterAll(() => { throw new Error("EBUSY: resource busy"); });
+  test("runs", () => expect(1).toBe(1));
+});
 describe("outer", () => {
   test("known to fail", () => expect(1).toBe(2));
   test("recorded, now passing", () => expect(1).toBe(1));
@@ -38,11 +42,16 @@ groups:
       suite.test.ts:
         - "outer > known to fail"
         - "outer > recorded, now passing"
-        - { name: "outer > (unnamed)", failure: "resource busy" }
+        - { name: "hooked > (unnamed)", failure: "resource busy" }
+        - { name: "hooked > (unnamed)", failure: "ENOENT: no such file" }
 `;
 
 /** A fixture suite with `extra` files, run through scripts/test.ts with the nightly's variables unless `nightly` is false. */
-function run(extra: Record<string, string>, nightly = true) {
+function run(
+  extra: Record<string, string>,
+  nightly = true,
+  more: Record<string, string> = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "jig-nightly-run-"));
   temporary.push(root);
   writeFileSync(join(root, "suite.test.ts"), SUITE);
@@ -54,6 +63,7 @@ function run(extra: Record<string, string>, nightly = true) {
   const env: Record<string, string | undefined> = {
     ...process.env,
     RESOURCE_LOCK_BYPASS: "1",
+    ...more,
   };
   if (nightly)
     Object.assign(env, {
@@ -81,34 +91,48 @@ function run(extra: Record<string, string>, nightly = true) {
 
 describe("bun run test on the nightly run", () => {
   test("a suite that fails only on recorded tests passes and reports stale tests and hooks", () => {
-    const { child, result, summary } = run({});
+    const { child, result, summary } = run({}, true, {
+      GITHUB_ACTIONS: "true",
+    });
     expectSpawnExit(child, 0);
     expect(result).toMatchObject({
       job: "gates (fixture)",
       verdict: "known",
       status: 0,
-      knownFailures: [{ file: "suite.test.ts", name: "outer > known to fail" }],
-      stale: [
-        {
-          file: "suite.test.ts",
-          name: "outer > recorded, now passing",
-          issue: "#7",
-        },
-        {
-          file: "suite.test.ts",
-          name: "outer > (unnamed)",
-          issue: "#7",
-          failure: "resource busy",
-        },
+      knownFailures: [
+        { file: "suite.test.ts", name: "hooked > (unnamed)" },
+        { file: "suite.test.ts", name: "outer > known to fail" },
       ],
     });
-    expect(child.stderr.toString()).toContain(
+    expect(result.stale).toEqual([
+      {
+        file: "suite.test.ts",
+        name: "outer > recorded, now passing",
+        issue: "#7",
+      },
+      {
+        file: "suite.test.ts",
+        name: "hooked > (unnamed)",
+        issue: "#7",
+        failure: "ENOENT: no such file",
+      },
+    ]);
+    const stderr = child.stderr.toString();
+    const stdout = child.stdout.toString();
+    expect(stderr).toContain(
       "stale: suite.test.ts: outer > recorded, now passing passed",
     );
-    expect(child.stderr.toString()).toContain(
-      'outer > (unnamed) did not report a failure containing "resource busy"',
+    expect(stderr).toContain(
+      'hooked > (unnamed) did not report a failure containing "ENOENT: no such file"',
     );
-    expect(summary).toContain("outer > (unnamed) with `resource busy`");
+    expect(stdout).toMatch(/::warning .*ENOENT: no such file/);
+    expect(summary).toContain(
+      'hooked > (unnamed) with `"ENOENT: no such file"`',
+    );
+    // The entry whose text the hook's failure holds stays in every output.
+    expect(summary).not.toContain('`"resource busy"`');
+    expect(stderr).not.toContain('containing "resource busy"');
+    expect(stdout).not.toMatch(/::warning .*resource busy/);
   });
 
   test("a failure the baseline does not record fails the run and is named", () => {

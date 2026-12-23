@@ -16,8 +16,13 @@
 // the report is shown complete and no hook in the file failed, since bun
 // leaves the tests under a failed hook out. Only what ran in this invocation
 // counts, so a shard never calls another shard's entries stale. A recorded
-// hook failure, `(unnamed)`, is stale when its scope has a non-skipped result
-// and no failed hook in that scope has a message containing its recorded text.
+// hook failure, `(unnamed)`, is stale only when the report is shown
+// complete, its scope ran a named test that was not skipped, no failed hook
+// in its file is one the baseline does not record, and no failed hook in
+// that scope has a message containing its recorded text. The scope is read
+// from the report's own suites, not from the joined name, and an entry whose
+// scope more than one chain of suites could spell is left alone; a failed
+// hook alone never shows its scope ran, since bun skips what follows it.
 import {
   caseResult,
   type CaseResult,
@@ -34,6 +39,8 @@ import {
 
 /** One test case's result, under bun's name for it, with its failure message when it failed. */
 export interface Outcome extends TestId {
+  /** The titles of the blocks that hold it, outermost first, as the report's suites give them. */
+  blocks: string[];
   result: CaseResult;
   message: string;
 }
@@ -50,6 +57,7 @@ export function outcomes(report: JunitReport): Outcome[] {
     return {
       file: (file ?? "").replaceAll("\\", "/"),
       name: [...blocks, c.name].join(" > "),
+      blocks,
       result: caseResult(c),
       message: c.message ?? "",
     };
@@ -154,18 +162,49 @@ function staleEntries(
   const passed = new Set(
     ran.filter((o) => o.result === "passed").map((o) => testKey(o)),
   );
-  const ranTests = ran.filter((o) => o.result !== "skipped");
   const failedHooks = ran.filter(
     (o) => o.result === "failed" && isUnnamed(o.name),
   );
   const failedHookFiles = new Set(failedHooks.map((o) => o.file));
-  // Look for a non-skipped result in the entry's block or, for a top-level
-  // hook, anywhere in its file.
+  // A failed hook no entry records: the run is not one the baseline explains.
+  const unrecordedHookFiles = new Set(
+    failedHooks
+      .filter(
+        (o) =>
+          !recorded.some(
+            (e) => testKey(e) === testKey(o) && accountsFor(e, o.message),
+          ),
+      )
+      .map((o) => o.file),
+  );
+  // The one chain of suites the entry's scope names in its file, or none when
+  // the report shows no such chain or more than one chain that joins to it.
+  const scopeOf = (entry: BaselineEntry): string[] | undefined => {
+    const scope = entry.name.split(" > ").slice(0, -1).join(" > ");
+    if (!scope) return [];
+    const chains = new Map<string, string[]>();
+    for (const o of ran) {
+      if (o.file !== entry.file) continue;
+      for (let i = 1; i <= o.blocks.length; i++) {
+        const chain = o.blocks.slice(0, i);
+        if (chain.join(" > ") === scope)
+          chains.set(JSON.stringify(chain), chain);
+      }
+    }
+    return chains.size === 1 ? [...chains.values()][0] : undefined;
+  };
+  // A named test that ran in the scope's chain, nested blocks included.
   const scopeRan = (entry: BaselineEntry) => {
-    const blocks = entry.name.split(" > ").slice(0, -1).join(" > ");
-    return ranTests.some(
-      (o) =>
-        o.file === entry.file && (!blocks || o.name.startsWith(`${blocks} > `)),
+    const chain = scopeOf(entry);
+    return (
+      chain !== undefined &&
+      ran.some(
+        (o) =>
+          o.file === entry.file &&
+          o.result !== "skipped" &&
+          !isUnnamed(o.name) &&
+          chain.every((title, i) => o.blocks[i] === title),
+      )
     );
   };
   const gone = (entry: BaselineEntry) =>
@@ -176,6 +215,8 @@ function staleEntries(
   const testStale = (entry: BaselineEntry) =>
     !failed.has(testKey(entry)) && (passed.has(testKey(entry)) || gone(entry));
   const hookStale = (entry: BaselineEntry) =>
+    complete &&
+    !unrecordedHookFiles.has(entry.file) &&
     scopeRan(entry) &&
     !failedHooks.some(
       (o) => testKey(o) === testKey(entry) && accountsFor(entry, o.message),

@@ -67,6 +67,26 @@ export const accountsFor = (entry: BaselineEntry, message: string): boolean =>
     entry.failure.trim().length >= MIN_FAILURE_TEXT &&
     message.includes(entry.failure));
 
+/**
+ * A recorded failure text as a quoted, escaped literal that keeps every
+ * character apart: a space beside another space is escaped too, since
+ * Markdown and log views collapse a run of them. It is never shortened, so
+ * two entries that differ only late in their text stay apart.
+ */
+export const failureLiteral = (text: string): string =>
+  JSON.stringify(text).replace(/ (?= )|(?<= ) /g, "\\u0020");
+
+/** A recorded failure text as one Markdown code span around its literal. */
+export function failureCode(text: string): string {
+  const literal = failureLiteral(text);
+  const longest = Math.max(
+    0,
+    ...(literal.match(/`+/g) ?? []).map((run) => run.length),
+  );
+  const fence = "`".repeat(longest + 1);
+  return `${fence}${literal}${fence}`;
+}
+
 const GROUP_KEYS = new Set(["platform", "issue", "reason", "tests"]);
 
 /** A problem with the baseline's content, located by its group. */
