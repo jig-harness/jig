@@ -865,6 +865,7 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
   .detail-intro h2 { font-size: 23px; }
   .record-identity .source-link { display: inline-flex; align-items: center; min-height: 44px; }
   .query-bar:has(> .query-find) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .query-bar:has(> .work-filter-scope) { grid-template-columns: minmax(min-content, 1fr) minmax(0, 2fr); align-items: stretch; }
   .query-find { grid-area: 1 / 1 / 2 / 3; margin-inline-end: 52px; }
   .query-find .icon { inset-block-start: 14px; }
   .query-bar select { max-width: none; }

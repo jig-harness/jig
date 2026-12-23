@@ -2,7 +2,9 @@
  * `tracker.ts claim` run in its own process against a fake GitHub: the
  * claim's reads and writes, and the issues an item is blocked by.
  */
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgs } from "../skill-script.ts";
+import { TAXONOMY } from "../tracker-answers.ts";
 import {
   existsSync,
   mkdirSync,
@@ -46,12 +48,12 @@ function defaultBranch(
       },
       stderr: "pipe",
     });
-    if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+    expectSpawnExit(r, 0, `git ${args[0]}`);
   };
   git("init", "-q", "-b", "main");
   mkdirSync(join(dir, ".config"));
   writeFileSync(join(dir, ".config", "jig.yaml"), config);
-  git("add", ".config/jig.yaml");
+  git("add", ".config/jig.yaml", "label-taxonomy.yaml");
   git("commit", "-q", "-m", "base");
   // A base is read as the remote holds it now, so a clone with one can fetch.
   if (fetchable || Object.keys(bases).length > 0)
@@ -81,6 +83,8 @@ export async function cli(
     committed?: string;
     /** Branches on the remote beside the default branch, each with its `.config/jig.yaml` additions. */
     bases?: Record<string, string>;
+    /** Alternate spelling of the issue key passed to the tracker command. */
+    issueKey?: string;
     /** Arguments after `claim #5` (or command args when `command` is set). */
     args?: string[];
     /** Command to run instead of `claim`: e.g. `comment`. */
@@ -102,10 +106,11 @@ export async function cli(
   });
   const dir = extra.cwd ?? mkdtempSync(join(tmpdir(), "jig-claim-"));
   const overlay = join(dir, "overlay.yaml");
-  // Both facets named, so no detection read precedes the claim's.
+  // All facets named, so no detection read precedes the claim's.
   const base =
-    "issue_tracker:\n  adapter: github\n  github:\n    repository: acme/app\n  facets:\n    type: { store: label }\n    priority: { store: label }\n";
+    "issue_tracker:\n  adapter: github\n  github:\n    repository: acme/app\n  facets:\n    type: { store: label }\n    priority: { store: label }\n    size: { store: label }\n";
   writeFileSync(overlay, base + (extra.overlay ?? ""));
+  writeFileSync(join(dir, "label-taxonomy.yaml"), TAXONOMY);
   if (extra.committed !== undefined)
     defaultBranch(
       dir,
@@ -124,7 +129,7 @@ export async function cli(
         process.execPath,
         ...scriptArgs("do-item/tracker"),
         extra.command ?? "claim",
-        ...(extra.command === "start" ? [] : ["#5"]),
+        ...(extra.command === "start" ? [] : [extra.issueKey ?? "#5"]),
         ...(extra.args ?? []),
       ],
       {

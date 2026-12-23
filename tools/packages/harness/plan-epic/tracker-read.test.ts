@@ -289,7 +289,7 @@ describe("the in-memory tracker the planner's tests stand on", () => {
     expect(name).toBe(memoryState("done").name);
     await t.postComment("ENG-2", "a reason");
     expect(await t.listComments("ENG-2")).toEqual([
-      { body: "a reason", self: true },
+      { body: "a reason", self: true, createdAt: "2026-12-01T00:00:00.000Z" },
     ]);
   });
 });

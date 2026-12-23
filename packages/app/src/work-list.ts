@@ -175,15 +175,19 @@ export class WorkList {
         this.#pickGroup("queue"),
       );
     }
-    this.#facets = makeFacets((query) => {
-      this.keepCurrentOrder();
-      this.#query = query;
-      this.#outdated = true;
-      this.#needsRefresh = true;
-      this.#confirmed = false;
-      this.#pages.reset();
-      this.#request(true);
-    }, section);
+    this.#facets = makeFacets(
+      (query) => {
+        this.keepCurrentOrder();
+        this.#query = query;
+        this.#outdated = true;
+        this.#needsRefresh = true;
+        this.#confirmed = false;
+        this.#pages.reset();
+        this.#request(true);
+      },
+      section,
+      this.#groups?.scope,
+    );
     this.#list = h("div", "results-panel");
     this.#list.tabIndex = -1;
     this.#summary.setAttribute("role", "status");
@@ -236,7 +240,7 @@ export class WorkList {
     if (state.scopeEpoch !== this.#state.scopeEpoch) {
       this.#page = undefined;
       this.#confirmed = false;
-      this.dispose();
+      this.#cancelRead();
       this.#pages.reset();
       this.#message = undefined;
       this.#groupCounts = undefined;
@@ -252,7 +256,7 @@ export class WorkList {
       this.#needsRefresh ||=
         !!this.#signal || state.parallelWork === true || !visible;
       this.#confirmed = false;
-      this.dispose();
+      this.#cancelRead();
     } else if (
       !this.#signal &&
       (resumed || this.#needsRefresh || this.#outsideReadDue(state))
@@ -380,6 +384,11 @@ export class WorkList {
   }
 
   dispose(): void {
+    this.#facets.dispose();
+    this.#cancelRead();
+  }
+
+  #cancelRead(): void {
     this.#signal?.abort();
     this.#signal = undefined;
     this.#pendingRead = undefined;
@@ -391,7 +400,7 @@ export class WorkList {
   }
 
   #request(preserve = false): void {
-    this.dispose();
+    this.#cancelRead();
     if (!workReadReady(this.#state) || !this.#visible) {
       this.#render();
       return;

@@ -121,14 +121,11 @@ export function makeWorkGroups(
     root.append(h("label", "work-group", radio, h("span", "", label), count));
     return { group, radio, count };
   });
-  const panel = h(
-    "div",
-    "work-choices",
-    h("div", "work-owner-choice", note, selector),
-    root,
-  );
+  const ownerChoice = h("div", "work-owner-choice", note, selector);
+  const panel = h("div", "work-choices", ownerChoice, root);
   return {
     root: panel,
+    scope: { control: selector, home: ownerChoice },
     update(
       group: WorkGroup,
       counts: Counts | undefined,
@@ -143,6 +140,7 @@ export function makeWorkGroups(
       selector.value =
         !identified || scope === "everyone" ? "Everyone" : "Mine";
       selector.disabled = !identified;
+      selector.hidden = hidden;
       for (const control of controls) {
         control.radio.checked =
           control.group === (group === "outside" ? "queue" : group);
