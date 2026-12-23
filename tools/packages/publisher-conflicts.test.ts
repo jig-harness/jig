@@ -297,6 +297,28 @@ test.each([
     },
     "The commit does not merge the base branch into the pull request",
   ],
+  [
+    "the pull request gets a hold label",
+    ({ forge }: PublisherScratch) => {
+      forge.pulls = forge.pulls.map((pull) => ({
+        ...pull,
+        labels: [{ name: "jig:hold" }],
+      }));
+    },
+    "The pull request carries the hold label jig:hold",
+  ],
+  [
+    "the base makes one of its labels a hold label",
+    ({ forge, remote }: PublisherScratch) => {
+      forge.pulls = forge.pulls.map((pull) => ({
+        ...pull,
+        labels: [{ name: "frozen" }],
+      }));
+      remote.commit(".config/jig.yaml", "ci:\n  hold_label: frozen\n");
+      remote.git("push", "--quiet", "origin", "main");
+    },
+    "The pull request carries the hold label frozen",
+  ],
 ])("an approved merge is not pushed once %s", async (_name, change, reason) => {
   await using host = publisherScratch();
   const { resolved, claim } = host.conflict();

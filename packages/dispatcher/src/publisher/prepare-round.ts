@@ -1,4 +1,5 @@
 // Scope: prepare a repair round and check its comparison before publication.
+import { matchedHoldLabel, parseHoldLabels } from "@jig/protocol/hold-labels";
 import {
   combineFiles,
   ownFiles,
@@ -38,6 +39,7 @@ type Round = NonNullable<PublicationClaim["round"]>;
 type Alone = <T>(run: () => Promise<T>) => Promise<T>;
 
 const RETARGETED = "The pull request was retargeted to a different base branch";
+const HOLDS_INVALID = "The base branch's hold labels are invalid";
 
 /** A fixed subject, because the agent writes none for a round. */
 const roundTitle = (
@@ -100,7 +102,7 @@ async function comparisonTip(
     merges?: string | undefined;
   },
   signal?: AbortSignal,
-  allowBaseAdvance = false,
+  exactBase = false,
 ) {
   const reference = await forge.roundComparison(expected.prNumber, signal);
   if (reference.branch !== expected.branch)
@@ -113,15 +115,26 @@ async function comparisonTip(
   }
   if (reference.baseBranch !== expected.baseBranch)
     throw new PublicationProblem("failed", RETARGETED);
-  if (expected.merges) {
-    if (!allowBaseAdvance) {
-      if ((await git.head(expected.baseBranch, signal)) !== expected.merges)
-        throw new PublicationProblem("failed", BASE_MOVED);
-      return expected.merges;
-    }
-    return await git.roundBaseTip(expected.baseBranch, expected.merges);
-  }
-  return await git.roundBaseTip(expected.baseBranch, expected.baseSha);
+  const exact = exactBase ? expected.merges : undefined;
+  if (exact && (await git.head(expected.baseBranch, signal)) !== exact)
+    throw new PublicationProblem("failed", BASE_MOVED);
+  const tip =
+    exact ??
+    (await git.roundBaseTip(
+      expected.baseBranch,
+      expected.merges ?? expected.baseSha,
+    ));
+  // A hold label, or a hold rule the base gained, can reach GitHub before the
+  // Hub observes it: read both at their source before any write of the round.
+  const holds = parseHoldLabels(await git.publicationPolicy(tip));
+  if (!holds) throw new PublicationProblem("failed", HOLDS_INVALID);
+  const held = matchedHoldLabel(reference.labels, holds);
+  if (held)
+    throw new PublicationProblem(
+      "failed",
+      `The pull request carries the hold label ${held}`,
+    );
+  return tip;
 }
 
 /** Re-read the conflict's pull request and exact base before starting its worker. */
@@ -143,6 +156,7 @@ export async function checkConflictOffer(
       merges: round.merges,
     },
     signal,
+    true,
   );
 }
 
@@ -285,20 +299,14 @@ export async function prepareRound(
     preparedAtMs,
   };
   if (!comparisonBaseSha) return publication.prepare(content);
-  const tip = await comparisonTip(
-    forge,
-    git,
-    {
-      prNumber,
-      branch,
-      headSha: baseSha,
-      baseSha: comparisonBaseSha,
-      baseBranch,
-      merges,
-    },
-    undefined,
-    true,
-  );
+  const tip = await comparisonTip(forge, git, {
+    prNumber,
+    branch,
+    headSha: baseSha,
+    baseSha: comparisonBaseSha,
+    baseBranch,
+    merges,
+  });
   const config = await git.publicationPolicy(tip);
   const fileReview = await previewFiles(git, baseSha, made, merges);
   const own = await ownFiles(git, content, merges);
@@ -345,20 +353,14 @@ export async function requireRoundComparison(
     prepared.preview?.round?.baseSha,
 ) {
   if (!prepared.round || !comparisonBaseSha) return undefined;
-  return await comparisonTip(
-    forge,
-    git,
-    {
-      prNumber: prepared.round.prNumber,
-      branch: prepared.branch,
-      headSha,
-      baseSha: comparisonBaseSha,
-      baseBranch: prepared.baseBranch,
-      merges: prepared.round.merges,
-    },
-    undefined,
-    true,
-  );
+  return await comparisonTip(forge, git, {
+    prNumber: prepared.round.prNumber,
+    branch: prepared.branch,
+    headSha,
+    baseSha: comparisonBaseSha,
+    baseBranch: prepared.baseBranch,
+    merges: prepared.round.merges,
+  });
 }
 
 export class RoundProtectionChanged extends Error {

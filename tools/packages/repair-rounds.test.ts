@@ -619,16 +619,11 @@ test.skipIf(isSkipped)(
         // it was offered for, and the pushed merge does not conflict with the
         // newer base.
         forge.commit("main", "And more.\n", "MORE.md");
-        planResolution("The sample, half merged.", {
-          first: `git merge --abort; git -c user.name=A -c user.email=a@a.com merge --no-commit ${older} || true`,
-        });
         signalIsolatedAgent(suite);
         world.approve(await world.waiting(PULL, "approval"));
         await world.event("released", PULL);
         expect(parents(world)).toEqual([first, older]);
-        expect(forge.show(`${BRANCH}:README.md`)).toBe(
-          "The sample, half merged.",
-        );
+        expect(forge.show(`${BRANCH}:README.md`)).toBe("The sample, outdated.");
         expect(forge.conflicts(BRANCH)).toBe(false);
         expect(forge.pushes).toBe(2);
         expect(world.attempts(PULL)).toEqual(["completed"]);

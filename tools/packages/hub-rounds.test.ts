@@ -1,7 +1,9 @@
 // Scope: what the Hub lets one repair round do: exactly the push and the
 // replies it was offered for, once each, and nothing of another pull request.
 import { strict as assert } from "node:assert";
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
 import {
   createHarness,
   uniqueRequestId,
@@ -22,6 +24,8 @@ import {
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
+import { currentRoundComparison } from "../../packages/hub/src/storage/publication-round.ts";
+import type { PublicationPreview } from "../../packages/protocol/src/contract/entry.ts";
 import type {
   ViewerBatchReply,
   ViewerSnapshotReply,
@@ -470,6 +474,37 @@ test("a hold or stop of the issue, or a label, reaches the round that runs", asy
     expect(await ask()).toBe("stale-evidence");
     expect(await on.renew(lease)).toMatchObject({ stopReason: action });
   }
+});
+
+test("a review round preview still compares after its base advances", async () => {
+  await using on = await pullOnHub();
+  await on.read({ "thread-1": 1 });
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  const round = {
+    prNumber: 7,
+    headSha: HEAD,
+    baseSha: BASE,
+    baseBranch: "main",
+  } as NonNullable<PublicationPreview["round"]>;
+  const compares = () => {
+    using sqlite = new Database(on.hub.config.databasePath, {
+      readonly: true,
+    });
+    return currentRoundComparison(drizzle(sqlite), lease.workId, round);
+  };
+  expect(compares()).toBe(true);
+  const later = "9".repeat(40);
+  await on.read(
+    { "thread-1": 1 },
+    {
+      baseRefOid: later,
+      baseRef: { target: { oid: later, file: null } },
+      updatedAt: "2026-12-16T11:30:00Z",
+    },
+  );
+  expect(compares()).toBe(true);
 });
 
 test("a conflict round outlives its base, also with its push in flight", async () => {

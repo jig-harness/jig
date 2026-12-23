@@ -5,3 +5,6 @@
   commit. The publisher rechecks the pull request's head and the current
   policy before pushing, and another conflict round starts only when the forge
   still reports a conflict.
+- A Hub repair round reads the pull request's labels and the current base
+  branch's hold labels again before it pushes or replies, and publishes
+  nothing while the pull request carries a hold label.
