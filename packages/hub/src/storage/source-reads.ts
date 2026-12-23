@@ -602,22 +602,38 @@ function overtakenBase(db: Queries, { captured, reads }: TrustedReadCommit) {
   return ref !== undefined && baseMovedWhileReading(db, captured, ref);
 }
 
+interface RefreshPage {
+  readonly operationId: string | null;
+  readonly sequence: number;
+  readonly size: number;
+  readonly since: number;
+  readonly until: number;
+  readonly rows: readonly PendingSourceRefresh[];
+}
+
+function pageStillDue(
+  page: RefreshPage | undefined,
+  head: ReturnType<typeof readHead>,
+  size: number,
+  now: number,
+): page is RefreshPage {
+  return (
+    !!page &&
+    !!head &&
+    page.size === size &&
+    page.sequence === head.sequence &&
+    page.operationId === head.operationId &&
+    now >= page.since &&
+    now < page.until
+  );
+}
+
 export function sourceReadOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
   now?: () => number,
 ) {
-  const firstPages = new Map<
-    string,
-    {
-      readonly operationId: string | null;
-      readonly sequence: number;
-      readonly size: number;
-      readonly since: number;
-      readonly until: number;
-      readonly rows: readonly PendingSourceRefresh[];
-    }
-  >();
+  const firstPages = new Map<string, RefreshPage>();
   return {
     /** Take the target's fence before reading its source. */
     captureSourceTarget(input: SourceTarget): CapturedTarget {
@@ -702,16 +718,7 @@ export function sourceReadOperations<Result>(
         // head. Holds can end independently as wall time advances.
         const head = from === 0 ? readHead(db, p) : undefined;
         const saved = firstPages.get(p);
-        if (
-          head &&
-          saved &&
-          saved.size === size &&
-          saved.sequence === head.sequence &&
-          saved.operationId === head.operationId &&
-          now >= saved.since &&
-          now < saved.until
-        )
-          return saved.rows;
+        if (pageStillDue(saved, head, size, now)) return saved.rows;
         const [hold, ...page] = db.all<{
           target: string;
           gap: string | null;
