@@ -133,6 +133,7 @@ export async function runHost(
         log,
         () => status.say(runners.skippedRunners()),
       ),
+    runners.weeklyReset,
   );
   const blockedUntil = () =>
     config.isPaused()

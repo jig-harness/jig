@@ -383,6 +383,18 @@ export function accountBudgets(
         : undefined;
     },
 
+    /** When the reading says this account's weekly window resets, when it
+     * still has one. */
+    weeklyReset(runner: Runner, nowMs: number): number | undefined {
+      if (!canTrackBudget(runner)) return undefined;
+      const read = reads.get(keyOf(runner));
+      if (!read || read.atMs === null || read.atMs > nowMs) return undefined;
+      const group = quotaGroup(runner);
+      return activeWindows(read.windows, nowMs).find(
+        (window) => window.name === "weekly" && window.group === group,
+      )?.resetsAtMs;
+    },
+
     report(
       whenLimited: (runner: Runner) => number | null,
       whyUnread: (runner: Runner) => NoReading,

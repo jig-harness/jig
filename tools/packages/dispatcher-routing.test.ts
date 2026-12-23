@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -377,6 +377,108 @@ test("a runner whose reserve cannot be read is taken only when no other can be",
   expect(take()?.runner().name).toBe("own");
   expect(take()?.runner().name).toBe("shared");
   expect(take("shared")?.runner().name).toBe("shared");
+});
+
+test("a runner whose weekly limit resets first is preferred within its provider and says so", () => {
+  const seats = openSeats(
+    {
+      runners: [runner("later", { slots: 2 }), runner("sooner", { slots: 2 })],
+      limit: 4,
+    },
+    () => true,
+    () => undefined,
+    undefined,
+    () => false,
+    undefined,
+    ({ name }) => (name === "sooner" ? 1_000 : 9_000),
+  );
+  const seat = seats.take(undefined, { stage: "pickup" });
+  expect(seat?.runner().name).toBe("sooner");
+  expect(seat?.reason()).toStartWith("Chose sooner for pickup");
+  expect(seat?.reason()).toContain("weekly limit resets first");
+});
+
+test("unread usage stays last even when its weekly limit resets first", () => {
+  const seats = openSeats(
+    {
+      runners: [runner("shared", { slots: 2 }), runner("own", { slots: 1 })],
+      limit: 3,
+    },
+    () => true,
+    () => undefined,
+    undefined,
+    ({ name }) => name === "shared",
+    undefined,
+    ({ name }) => (name === "shared" ? 1_000 : 9_000),
+  );
+  const take = () => seats.take(undefined, { stage: "repair" });
+  expect(take()?.runner().name).toBe("own");
+  expect(take()?.runner().name).toBe("shared");
+});
+
+test("a weekly reset orders runners within a provider, not across providers", () => {
+  const seats = openSeats(
+    {
+      runners: [
+        runner("claude"),
+        runner("codex", {
+          kind: "codex",
+          model: "gpt-6.2-sol",
+        }),
+      ],
+      limit: 2,
+    },
+    () => true,
+    () => undefined,
+    undefined,
+    () => false,
+    undefined,
+    ({ name }) => (name === "claude" ? 9_000 : 1_000),
+  );
+  expect(seats.take(undefined, { stage: "pickup" })?.runner().name).toBe(
+    "claude",
+  );
+});
+
+test("a runner's weekly reset is read from its account", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-weekly-reset-"));
+  try {
+    const signIn = (name: string) => {
+      const file = join(dir, `${name}.env`);
+      writeFileSync(file, `CLAUDE_CODE_OAUTH_TOKEN=${name}\n`);
+      return file;
+    };
+    const base = 2_000_000_000_000;
+    const resetOf = (name: string) =>
+      base + (name === "sooner" ? 600_000 : 900_000);
+    const say = (name: string) =>
+      `echo '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"weekly","usedPercent":20,"resetsAtMs":${resetOf(name)}}]}'`;
+    const program = join(dir, "harness");
+    writeFileSync(
+      program,
+      `#!/bin/sh\ncase "$CLAUDE_CODE_OAUTH_TOKEN" in sooner) ${say("sooner")};; later) ${say("later")};; esac\n`,
+    );
+    chmodSync(program, 0o755);
+    const first = runner("sooner", { signIn: signIn("sooner") });
+    const second = runner("later", { signIn: signIn("later") });
+    const seen = openRunners({
+      config: {
+        harness: { program, manifestDigest: "", packageDigest: "" },
+        runners: [first, second],
+      },
+      unitSignIn: {},
+      clock: { now: () => base, sleep: () => Promise.resolve() },
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    const { signal } = new AbortController();
+    expect(await seen.ready(first, signal)).toBeDefined();
+    expect(await seen.ready(second, signal)).toBeDefined();
+    expect(seen.weeklyReset(first)).toBe(resetOf("sooner"));
+    expect(seen.weeklyReset(second)).toBe(resetOf("later"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test.each(["{", "null", '{"a":"5","b":null}'])(

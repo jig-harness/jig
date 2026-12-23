@@ -3,6 +3,7 @@
 // agent proposed may then wait for its owner, so it counts only toward the
 // host's limit.
 import type { HostConfig, Runner, RunnerStage } from "./config.ts";
+import { dispatchProvider } from "./dispatch-provider.ts";
 import type { MemoryRoom } from "./memory.ts";
 import {
   choiceReason,
@@ -54,6 +55,8 @@ export function openSeats(
   isUnread: (runner: Runner) => boolean = () => false,
   /** How many agents the host's memory holds, when the operator sized one. */
   memory?: MemoryRoom,
+  /** When the runner's weekly limit resets, when its usage says. */
+  weeklyReset: (runner: Runner) => number | undefined = () => undefined,
 ) {
   const { limit } = config;
   const repos = Object.keys(config.repositories ?? {});
@@ -116,6 +119,40 @@ export function openSeats(
     return read;
   }
 
+  /** Within each provider, keep only runners whose weekly limit resets
+   * first. A runner whose usage says no reset competes with the others
+   * unchanged, and unread usage has already been passed over. */
+  function preferWeeklyReset(eligible: readonly Runner[]) {
+    if (eligible.length < 2) return { eligible, preferred: new Set<Runner>() };
+    const resets = new Map(
+      eligible.map((runner) => [runner, weeklyReset(runner)] as const),
+    );
+    const groups = Map.groupBy(eligible, dispatchProvider);
+    const kept = new Set<Runner>();
+    const preferred = new Set<Runner>();
+    for (const group of groups.values()) {
+      const known = group.flatMap((runner) => {
+        const reset = resets.get(runner);
+        return reset === undefined ? [] : [reset];
+      });
+      if (known.length === 0) {
+        for (const runner of group) kept.add(runner);
+        continue;
+      }
+      const earliest = Math.min(...known);
+      const winners = group.filter((runner) => resets.get(runner) === earliest);
+      for (const runner of winners) kept.add(runner);
+      if (winners.length < group.length && winners.length === 1) {
+        const [winner] = winners;
+        if (winner) preferred.add(winner);
+      }
+    }
+    return {
+      eligible: eligible.filter((runner) => kept.has(runner)),
+      preferred,
+    };
+  }
+
   function choose(runners: readonly Runner[], route: Route, name?: string) {
     const turn = turnFor(runners);
     const able: Runner[] = [];
@@ -130,18 +167,26 @@ export function openSeats(
       if (reason) passed.push(reason);
       else able.push(runner);
     }
-    const eligible = readFirst(able, passed);
+    const readable = readFirst(able, passed);
+    const { eligible, preferred } =
+      name === undefined
+        ? preferWeeklyReset(readable)
+        : { eligible: readable, preferred: new Set<Runner>() };
     const runner =
       name === undefined && turn ? turn.choose(eligible) : eligible[0];
+    const weeklyChoice = runner !== undefined && preferred.has(runner);
     const decision =
       name !== undefined
         ? "by issue label"
-        : turn
-          ? `by weighted turn (weight ${runner?.weight ?? 1})`
-          : "by list order";
+        : weeklyChoice
+          ? "because its weekly limit resets first"
+          : turn
+            ? `by weighted turn (weight ${runner?.weight ?? 1})`
+            : "by list order";
     return {
       runner,
       eligible,
+      weeklyChoice,
       reason: choiceReason(runner, route, decision, passed),
     };
   }
@@ -250,10 +295,14 @@ export function openSeats(
       };
     },
 
-    explain: (name: string | undefined, route: Route) =>
-      config.runners.some(routingEnabled) || route.allowedProviders
-        ? choose(config.runners, route, name).reason
-        : undefined,
+    explain: (name: string | undefined, route: Route) => {
+      const choice = choose(config.runners, route, name);
+      return config.runners.some(routingEnabled) ||
+        route.allowedProviders ||
+        choice.weeklyChoice
+        ? choice.reason
+        : undefined;
+    },
 
     take(name?: string, route: Route = { stage: "pickup" }): Seat | undefined {
       if (held >= limit) return undefined;
@@ -287,7 +336,8 @@ export function openSeats(
       return {
         route,
         runner: () => at,
-        reason: () => (routing ? selected.reason : undefined),
+        reason: () =>
+          routing || selected.weeklyChoice ? selected.reason : undefined,
         started() {
           if (started || state !== "runs") return;
           share?.launched();
