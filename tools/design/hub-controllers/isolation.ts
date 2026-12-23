@@ -8,14 +8,17 @@
  * so a new form is a finding until someone teaches it here:
  *
  * - `import … from`, `export … from` and `import(…)` with a literal path,
- *   type-only ones included, are followed;
+ *   type-only ones included, are followed, and so is
+ *   `new Worker(new URL("./file.ts", import.meta.url), { … })` with no option
+ *   but `workerData` and `transferList`. `node:worker_threads` may be imported
+ *   for that, by the names in `THREAD_NAMES` and under no other name;
  * - a path is relative, a built-in, an installed package, or a workspace
  *   package's entry that its `exports` maps to one plain file. Subpath
  *   imports (`#name`), path aliases, conditional or wildcard exports, URLs and
  *   absolute paths are refused, and so is a page, which can load scripts,
  *   unless `type: "text"` makes it a string;
  * - a computed path, `require` and `createRequire` under any receiver,
- *   `import x = require(…)`, `new Worker(…)` and the modules in
+ *   `import x = require(…)`, any other use of `Worker` and the modules in
  *   `REFUSED_MODULES` are refused. `bun:test` is one of them, so shipped code
  *   never holds the `mock` whose `module` method loads a file. A module's own
  *   top-level `function require` is not the loader;
@@ -47,6 +50,16 @@ const NAMES_TEST_ONLY =
 const BUILTINS = new Set(builtinModules);
 /** Built-ins that load a file by a path the check does not see. */
 const REFUSED_MODULES = new Set(["bun:test", "module", "vm", "worker_threads"]);
+/** What shipped code may import from `node:worker_threads`: `Worker`, whose uses are checked, and names that load nothing. */
+const THREAD_NAMES = new Set([
+  "MessageChannel",
+  "MessagePort",
+  "receiveMessageOnPort",
+  "Worker",
+  "workerData",
+]);
+/** The worker options that load nothing. */
+const WORKER_OPTIONS = new Set(["transferList", "workerData"]);
 const LOADER_NAMES = new Set(["require", "createRequire"]);
 const SOURCED = new Set([
   "ImportDeclaration",
@@ -195,6 +208,69 @@ function namesLoader(node: AstNode, parent: AstNode | undefined): boolean {
   );
 }
 
+const STARTS_WORKER = cannotInspect("starts a worker");
+
+const isNamed = (node: unknown, name: string): boolean =>
+  isNode(node) && node.type === "Identifier" && node.name === name;
+
+const nodesIn = (value: unknown): AstNode[] =>
+  Array.isArray(value) ? value.filter(isNode) : [];
+
+/** Whether an import takes only `THREAD_NAMES` from `node:worker_threads`, each under its own name. */
+function importsThreads(node: AstNode, specifier: string): boolean {
+  const names = nodesIn(node.specifiers);
+  return (
+    specifier === "node:worker_threads" &&
+    node.type === "ImportDeclaration" &&
+    names.length > 0 &&
+    names.every(
+      ({ type, imported, local }) =>
+        type === "ImportSpecifier" &&
+        isNode(imported) &&
+        isNode(local) &&
+        imported.name === local.name &&
+        THREAD_NAMES.has(String(local.name)),
+    )
+  );
+}
+
+/** Whether `node` names `Worker` where nothing else can start one: its import, a type, or the `new` that `workerPath` reads. */
+const isPlainWorker = (node: AstNode, parent: AstNode | undefined): boolean =>
+  parent?.type === "ImportSpecifier" ||
+  parent?.type === "TSTypeReference" ||
+  (parent?.type === "NewExpression" && parent.callee === node);
+
+const isImportMetaUrl = (node: AstNode | undefined): boolean =>
+  node?.type === "MemberExpression" &&
+  isNode(node.object) &&
+  node.object.type === "MetaProperty" &&
+  node.computed !== true &&
+  isNamed(node.property, "url");
+
+const isPlainOption = ({ type, key, computed }: AstNode): boolean =>
+  type === "Property" &&
+  computed !== true &&
+  isNode(key) &&
+  WORKER_OPTIONS.has(String(key.name ?? key.value));
+
+/** The literal relative path of the file a `new Worker(…)` starts, unless its form or an option could load another. */
+function workerPath(node: AstNode): string | undefined {
+  const [url, options, ...rest] = nodesIn(node.arguments);
+  if (url?.type !== "NewExpression" || !isNamed(url.callee, "URL"))
+    return undefined;
+  const [path, base] = nodesIn(url.arguments);
+  const specifier = path === undefined ? null : literalText(path);
+  const plain =
+    rest.length === 0 &&
+    isImportMetaUrl(base) &&
+    (options === undefined ||
+      (options.type === "ObjectExpression" &&
+        nodesIn(options.properties).every(isPlainOption)));
+  return plain && specifier !== null && /^\.{1,2}\//u.test(specifier)
+    ? specifier
+    : undefined;
+}
+
 /** The loading form `node` is that the check does not follow, if it is one. */
 function refusedForm(
   node: AstNode,
@@ -203,10 +279,8 @@ function refusedForm(
 ): string | undefined {
   if (node.type === "TSExternalModuleReference")
     return cannotInspect("loads a module with require");
-  if (node.type === "NewExpression" && isNode(node.callee))
-    return node.callee.name === "Worker"
-      ? cannotInspect("starts a worker")
-      : undefined;
+  if (node.type === "Identifier" && node.name === "Worker")
+    return isPlainWorker(node, parent) ? undefined : STARTS_WORKER;
   if (!namesLoader(node, parent) || (ownRequire && isOwnRequire(node, parent)))
     return undefined;
   return cannotInspect("uses require or createRequire");
@@ -248,6 +322,7 @@ function sourceOf(tree: Tree, from: string, program: AstNode): Source {
   const load = (node: AstNode): void => {
     if (!isNode(node.source)) return;
     const specifier = literalText(node.source);
+    if (specifier !== null && importsThreads(node, specifier)) return;
     const to =
       specifier === null
         ? undefined
@@ -258,7 +333,15 @@ function sourceOf(tree: Tree, from: string, program: AstNode): Source {
         `imports ${specifier ?? "a computed module specifier"}`,
       );
   };
+  const start = (node: AstNode): void => {
+    const path = workerPath(node);
+    const to = path === undefined ? undefined : localFile(tree, from, path);
+    if (to === undefined) problem ??= STARTS_WORKER;
+    else loads.push(to);
+  };
   const visit = (node: AstNode, parent?: AstNode): void => {
+    if (node.type === "NewExpression" && isNamed(node.callee, "Worker"))
+      start(node);
     if (SOURCED.has(node.type)) load(node);
     else {
       problem ??= refusedForm(node, parent, ownRequire);
