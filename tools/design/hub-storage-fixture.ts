@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { StoredEnrollment } from "../../packages/hub/src/storage/enrollment-records.ts";
 import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
 import {
   type ExclusiveTarget,
@@ -75,6 +76,37 @@ export const grant = {
   actor: "admin",
   recordedAtMs: 100,
 };
+/** Seed the enrollment for a fixture that exercises the raw grant adapter. */
+export function ownerEnrollment(
+  db: Database,
+  { subject, incarnation, revision, expiresAtMs }: typeof grant,
+  repository = "repository",
+) {
+  const enrollment: StoredEnrollment = {
+    version: 1,
+    hostId: subject,
+    generation: 1,
+    credentialId: subject,
+    credentialHash: "fixture",
+    keyFingerprint: "fixture",
+    boot: incarnation,
+    role: "dispatcher",
+    hostKind: "shared",
+    ownerEligible: true,
+    totalSlots: 1,
+    label: subject,
+    scope: { repositories: [repository], queues: [] },
+    grantRevision: revision,
+    grantExpiresAtMs: expiresAtMs,
+    status: "active",
+  };
+  db.run(
+    `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+    VALUES ('directory','enrollment',?,?,'1',100,?)`,
+    [subject, revision, JSON.stringify(enrollment)],
+  );
+}
+
 export const branch = {
   kind: "branch",
   sourceInstanceId: "forge",

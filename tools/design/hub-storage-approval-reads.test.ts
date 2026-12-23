@@ -91,6 +91,33 @@ const disputes = ({ db }: { readonly db: Database }) =>
 const HISTORY = JSON.stringify(["forge", pull.target]);
 const MERGE = JSON.stringify(["forge", pull.target, "merge"]);
 
+test("the approval receipt keeps the comparison and a digest of its reviews", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
+  await readNow(store, pull, [
+    pullRead({ approvalEvidence: approvedBy(["one"]) }),
+  ]);
+  const receipt = f.db
+    .query<{ body: string }, []>(
+      "SELECT body FROM event_record WHERE family='approval'",
+    )
+    .get();
+  assert(receipt);
+  expect(JSON.parse(receipt.body)).toEqual({
+    version: 1,
+    decision: "approved",
+    coverage: "complete",
+    baseRef: "main",
+    baseSha: pullFacts.baseSha,
+    headSha: pullFacts.headSha,
+    reviewDigest: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+  });
+  expect(emitted(store, 2_000)).toMatchObject({
+    ok: true,
+    value: { decision: "approved" },
+  });
+});
+
 test("a trusted read that omits the approval ends the earlier one", async () => {
   for (const coverage of ["partial", "complete"] as const) {
     using f = recoveryFixture();

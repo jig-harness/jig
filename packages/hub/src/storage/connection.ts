@@ -75,6 +75,8 @@ export type StorageRefusal =
   | "person-required"
   | "rate-limited"
   | "outside-scope"
+  | "owner-ineligible"
+  | "invalid-cursor"
   | "host-conflict"
   | "credential-revoked"
   | "incarnation-fenced"
