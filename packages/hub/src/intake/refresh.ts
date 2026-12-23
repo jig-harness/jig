@@ -11,7 +11,12 @@ import type {
 } from "../storage/index.ts";
 import { faultKind } from "./defect.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
-import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
+import {
+  readSent,
+  type ReadOutcome,
+  type SourceReader,
+  type TargetAnswer,
+} from "./read.ts";
 import type { StoragePort } from "./storage-port.ts";
 import { parseTarget, targetNamespace } from "./targets.ts";
 
@@ -21,6 +26,7 @@ export type RefreshStorage = StoragePort<
   | "recordTrustedAbsence"
   | "pendingSourceRefreshes"
   | "recordCoverageGap"
+  | "recordReadinessAttempt"
 > & {
   readonly recordRepoHoldLabels?: RecoveredHubStorage["recordRepoHoldLabels"];
 } & DrainStorage;
@@ -55,7 +61,7 @@ export interface SourceRefresher {
   refresh(
     target: SourceTarget,
     signal?: AbortSignal,
-    priority?: "pickup",
+    priority?: "pickup" | "repair",
   ): Promise<RefreshResult>;
   /** Capture all targets before a shared read, then settle each fenced answer. */
   refreshBatch(
@@ -177,6 +183,7 @@ export function createSourceRefresher(
     item: SourceTarget | CapturedTarget,
     reason: CoverageGapReason,
     named: number | null,
+    sent = true,
   ): Promise<RefreshResult> {
     const { partition, target } = item;
     const observedAtMs = nowMs();
@@ -191,6 +198,7 @@ export function createSourceRefresher(
       reason,
       holdUntilAtMs,
       observedAtMs,
+      sent,
       ...("watermark" in item ? { watermark: item.watermark } : {}),
     });
     if (!decision.ok) return { kind: "refused", code: decision.code };
@@ -238,7 +246,9 @@ export function createSourceRefresher(
       const { code, holdUntilAtMs, cause } = answer.failure;
       if (cause !== undefined)
         options.onDefect?.({ stage: "read", partition, cause });
-      return unlessOvertaken(await leaveGap(captured, code, holdUntilAtMs));
+      return unlessOvertaken(
+        await leaveGap(captured, code, holdUntilAtMs, readSent(answer.failure)),
+      );
     }
     if (answer.value.kind === "absent") return await settleAbsence(captured);
     const {
@@ -293,7 +303,9 @@ export function createSourceRefresher(
     priority?: "pickup" | "repair",
   ): Promise<RefreshResult> {
     const reader = readerOf(target);
-    if (!reader) return await leaveGap(target, "outside-scope", null);
+    if (!reader) {
+      return await leaveGap(target, "outside-scope", null, false);
+    }
     let moved: CoverageGapReason = "stale-evidence";
     let readAt: SourceTarget | CapturedTarget = target;
     for (let reads = 0; reads < maxReads; reads += 1) {
@@ -328,7 +340,9 @@ export function createSourceRefresher(
     priority?: "pickup" | "poll",
   ): Promise<RefreshResult | undefined> {
     const reader = readerOf(captured);
-    if (!reader) return await leaveGap(captured, "outside-scope", null);
+    if (!reader) {
+      return await leaveGap(captured, "outside-scope", null, false);
+    }
     const { partition, target } = captured;
     const now = await storage.captureSourceTarget({ partition, target });
     return now.watermark === captured.watermark
@@ -398,10 +412,21 @@ export function createSourceRefresher(
     const current = await storage.captureSourceTarget(captured);
     if (current.watermark !== captured.watermark) return undefined;
     const { code: reason, holdUntilAtMs } = answer.failure;
+    const atMs = nowMs();
+    if (captured.target.startsWith('["pull",')) {
+      const recorded = await storage.recordReadinessAttempt({
+        partition: captured.partition,
+        target: captured.target,
+        atMs,
+        sent: readSent(answer.failure),
+        failed: true,
+      });
+      if (!recorded.ok) return { kind: "refused", code: recorded.code };
+    }
     return {
       kind: "unread",
       reason,
-      holdUntilAtMs: holdFor(reason, holdUntilAtMs, nowMs()),
+      holdUntilAtMs: holdFor(reason, holdUntilAtMs, atMs),
     };
   }
 

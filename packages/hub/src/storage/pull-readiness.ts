@@ -1,7 +1,4 @@
-import {
-  publisherBasePending,
-  unansweredMergeability,
-} from "./base-mergeability.ts";
+import { publisherBasePending } from "./base-mergeability.ts";
 // The evidence and verdict of a governed read belong to the same decision as
 // the pull projection. Both replay through the existing durable tables.
 import { sql } from "drizzle-orm/sql";
@@ -29,6 +26,7 @@ import {
 } from "./pull-takeover.ts";
 import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
 import { pullItem } from "./source-facts.ts";
+import { unansweredReadiness } from "./readiness-attempt.ts";
 import type {
   SourceItemView,
   SourceTarget,
@@ -319,6 +317,7 @@ export function pullJudgment(
   | (PullJudgment & {
       readonly checkedAtMs?: number;
       readonly unansweredAtMs?: number;
+      readonly unansweredSinceMs?: number;
     })
   | undefined {
   if (
@@ -327,9 +326,20 @@ export function pullJudgment(
     item.state === "merged"
   )
     return undefined;
-  const unansweredAtMs = unansweredMergeability(db, item.partition, item.item);
-  if (unansweredAtMs !== undefined)
-    return { reasons: ["evidence"], checks: null, unansweredAtMs };
+  const unanswered = unansweredReadiness(
+    db,
+    { partition: item.partition, target: item.item },
+    nowMs,
+  );
+  if (unanswered !== undefined)
+    return {
+      reasons: ["evidence"],
+      checks: null,
+      unansweredSinceMs: unanswered.since,
+      ...(unanswered.asked === null
+        ? {}
+        : { unansweredAtMs: unanswered.asked }),
+    };
   if (publisherBasePending(db, item.partition, item.approval?.baseRef))
     return { reasons: ["evidence"], checks: null };
   return recordedVerdict(db, item, nowMs);
@@ -407,10 +417,6 @@ export function pullReadinessOperations(db: Queries) {
             i.source_state IS 'open' AND i.readiness_expires IS NOT NULL
             AND COALESCE(readiness.occurred_ms,0)>${nowMs - QUIET_POLL_MS}
             AND json_extract(readiness.body,'$.quiet') IS 1)
-          AND NOT (i.source_state='open' AND i.mergeable_state='unknown' AND (
-            SELECT json_extract(body,'$.unanswered') FROM event_record
-            WHERE p=i.p AND entity=i.item AND family='mergeability-attempt'
-            ORDER BY revision DESC LIMIT 1) IS 1)
         ORDER BY i.source_state IS 'closed',COALESCE(readiness.occurred_ms,0),o.number LIMIT 100`)
           .flatMap(({ number }) =>
             /^[1-9]\d{0,14}$/.test(number)

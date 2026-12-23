@@ -66,7 +66,7 @@ type Check = {
   readonly since: number;
   readonly next: number;
   readonly unanswered: boolean;
-  readonly asked: number;
+  readonly asked: number | null;
 };
 
 function lastCheck(db: Queries, target: CapturedTarget) {
@@ -86,18 +86,6 @@ function knownSince(db: Queries, captured: CapturedTarget, watermark: number) {
 function checkOf(db: Queries, target: CapturedTarget) {
   const check = lastCheck(db, target);
   return check?.watermark === target.watermark ? check : undefined;
-}
-
-export function unansweredMergeability(
-  db: Queries,
-  partition: string,
-  target: string,
-) {
-  const capture = { partition, target, watermark: 0 };
-  const check = lastCheck(db, capture);
-  return check?.unanswered && !knownSince(db, capture, check.watermark)
-    ? check.asked
-    : undefined;
 }
 
 function retire(
@@ -283,7 +271,7 @@ function isDue(
     return last.next <= now && (last.since > 0 || watched);
   const since = doubtfulSince(db, capture);
   if (last?.unanswered && !knownSince(db, capture, last.watermark))
-    return last.next <= now || (since ?? 0) > last.asked;
+    return last.next <= now || (since ?? 0) > (last.asked ?? 0);
   return row.mergeable_state === "unknown" || since !== undefined || watched;
 }
 
@@ -329,7 +317,7 @@ function keepAttempt(
       watermark: latestWatermark(db, captured),
       since,
       next,
-      asked: sent ? at : (previous?.asked ?? at),
+      asked: sent ? at : (previous?.asked ?? null),
       unanswered: failed && age >= UNANSWERED_MS,
     },
   });

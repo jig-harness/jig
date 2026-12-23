@@ -11,14 +11,15 @@ import { bounded } from "../core/bounded-wait.ts";
 import { type Deadline, startDeadline } from "../core/clock.ts";
 import { type Outcome, failed, ok } from "../core/outcome.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
-import type {
-  CoverageGapReason,
-  InventoryScope,
-  LinkAssertion,
-  SourceCoverage,
-  SourceTarget,
-  TrustedRead,
-  TrustedReadCommit,
+import {
+  type CoverageGapReason,
+  type InventoryScope,
+  type LinkAssertion,
+  type SourceCoverage,
+  type SourceTarget,
+  type TrustedRead,
+  type TrustedReadCommit,
+  UNSENT_READ_REASONS,
 } from "../storage/source-model.ts";
 import { faultKind } from "./defect.ts";
 import type { SourceScope } from "./scope.ts";
@@ -83,6 +84,17 @@ export interface ReadHold {
   readonly cause?: string;
   /** A moved comparison has a published readiness that may need withdrawing. */
   readonly retireReadiness?: true;
+  /** Whether a request actually left the Hub. Absent means it did; false is a
+   * refusal before sending, such as a spent budget. */
+  readonly sent?: boolean;
+}
+
+/** Whether a failed read actually sent its request. */
+export function readSent(failure: {
+  readonly code: CoverageGapReason;
+  readonly sent?: boolean;
+}): boolean {
+  return failure.sent ?? !UNSENT_READ_REASONS.has(failure.code);
 }
 export type ReadOutcome<Value> = Outcome<Value, CoverageGapReason, ReadHold>;
 
@@ -145,10 +157,12 @@ export function unread(
   reason: CoverageGapReason,
   holdUntilAtMs: number | null = null,
   cause?: string,
+  sent?: boolean,
 ): { ok: false; failure: { code: CoverageGapReason } & ReadHold } {
   return failed(reason, {
     holdUntilAtMs,
     ...(cause === undefined ? {} : { cause }),
+    ...(sent === undefined ? {} : { sent }),
   });
 }
 
@@ -222,21 +236,25 @@ export function startRead(
         throw error;
       }
     });
-    if (deadline.aborted()) return unread("cancelled");
-    if (checked.kind === "threw") return unread("defect", null, thrown);
+    if (deadline.aborted()) return unread("cancelled", null, undefined, false);
+    if (checked.kind === "threw") return unread("defect", null, thrown, false);
     if (checked.kind !== "done")
       return unread(
         checked.kind === "deadline" ? "deadline-passed" : "cancelled",
+        null,
+        undefined,
+        false,
       );
     const answer = checked.value;
     if (answer.kind === "unavailable")
-      return unread("scope-unverified", null, answer.cause);
-    if (answer.kind === "outside") return unread("outside-scope");
+      return unread("scope-unverified", null, answer.cause, false);
+    if (answer.kind === "outside")
+      return unread("outside-scope", null, undefined, false);
     generation ??= answer.authorityGeneration;
     additionalGenerations ??= answer.generations;
     return generation === answer.authorityGeneration
       ? ok(generation)
-      : unread("outside-scope");
+      : unread("outside-scope", null, undefined, false);
   }
 
   return {
@@ -251,7 +269,8 @@ export function startRead(
       const served = await verified(priority);
       if (!served.ok) return served;
       const reset = source.quotaResetAtMs?.();
-      if (reset !== undefined) return unread("quota-wait", reset);
+      if (reset !== undefined)
+        return unread("quota-wait", reset, undefined, false);
       let thrown: string | undefined;
       const call: CallRequest<SourceAnswer> = {
         key: source.key,
@@ -280,16 +299,23 @@ export function startRead(
         // Keep the answer only if the source is still served at the same
         // authority generation now that it has arrived, on any page.
         const still = await verified(priority);
-        if (!still.ok) return still;
-        if (deadline.aborted()) return unread("cancelled");
-        if (deadline.expired()) return unread("deadline-passed");
+        if (!still.ok)
+          return {
+            ...still,
+            failure: { ...still.failure, sent: true },
+          };
+        if (deadline.aborted())
+          return unread("cancelled", null, undefined, true);
+        if (deadline.expired())
+          return unread("deadline-passed", null, undefined, true);
         return ok({ ...outcome.value, authorityGeneration: served.value });
       }
-      const { code, held, waitMs } = outcome.failure;
+      const { code, held, waitMs, requests } = outcome.failure;
       return unread(
         held ? "breaker-open" : code,
         waitMs === null ? null : clock.wallMs() + waitMs,
         thrown,
+        requests === 1,
       );
     },
   };

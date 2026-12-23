@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { readRepositoryMergeability } from "../../packages/hub/src/intake/github-base-mergeability.ts";
+import { createSourceRefresher } from "../../packages/hub/src/intake/index.ts";
+import { unread } from "../../packages/hub/src/intake/read.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { ask, frame } from "./hub-viewer-requests.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
@@ -8,6 +10,7 @@ import {
   browserPost,
   wish,
   configuredPublisher,
+  publisherPoll,
   firstControl,
   keep,
 } from "./hub-merge-fixture.ts";
@@ -43,9 +46,11 @@ async function snapshotPull(
     frame("viewer.snapshot", { views: ["work"] }),
   );
   expect(reply.status).toBe(200);
-  return (reply.payload as unknown as { rows: { workId: string }[] }).rows.find(
-    ({ workId }) => workId === `pull:github.com:1001:${number}`,
-  );
+  return (
+    reply.payload as unknown as {
+      rows: ({ workId: string; reason?: string } & object)[];
+    }
+  ).rows.find(({ workId }) => workId === `pull:github.com:1001:${number}`);
 }
 
 test("a late old push cannot prevent a trusted read of the current tip", async () => {
@@ -155,58 +160,178 @@ test("the hub refuses an old Merge press after a force push back", async () => {
   ).toMatchObject({ status: 409, payload: { code: "stale-revision" } });
 });
 
-test("failed answers end checking, explain the last attempt and a closure settles the row", async () => {
+test("a full read keeps the wait for readiness, and a successful one restores it", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
-  const { headers } = await configuredPublisher(scratch, hub);
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  const ref = { partition, target: '["pull",7]' };
   await recordPush(hub, earlierTip, scratch.clock.now());
-  const selection = () => ({ now: scratch.clock.now() });
-  const capture = () =>
+  const startedAt = scratch.clock.now();
+  const lightweight = () =>
     hub.hub
-      .captureMergeability(partition, "", selection())
+      .captureMergeability(partition, "", { now: scratch.clock.now() })
       .find(({ number }) => number === 7);
-  for (const wait of [0, 60_000, 180_000, 360_000]) {
-    scratch.advance(wait);
-    const pull = capture();
-    expect(pull?.due).toBe(true);
+  const succeedLightweight = async (at: number) => {
+    const pull = lightweight();
     if (!pull) throw new Error("Missing pull");
     expect(
       await hub.hub.recordMergeability(
         partition,
-        [{ ...pull, answer: null }],
-        scratch.clock.now(),
+        [
+          {
+            ...pull,
+            answer: {
+              number: 7,
+              base: "b".repeat(40),
+              head: "a".repeat(40),
+              ref: "main",
+              state: "clean",
+            },
+          },
+        ],
+        at,
       ),
     ).toMatchObject({ ok: true, changed: true });
+  };
+  await succeedLightweight(startedAt);
+  expect(await snapshotPull(hub, headers, 7)).toMatchObject({
+    mergeReadiness: "checking",
+  });
+  for (const wait of [0, 60_000, 180_000, 360_000]) {
+    scratch.advance(wait);
+    expect(
+      await hub.hub.recordCoverageGap({
+        ...ref,
+        reason: "quota-wait",
+        holdUntilAtMs: scratch.clock.now() + 300_000,
+        observedAtMs: scratch.clock.now(),
+        sent: true,
+      }),
+    ).toMatchObject({ ok: true, changed: true });
+    if (wait === 180_000) await succeedLightweight(scratch.clock.now());
   }
   expect(await snapshotPull(hub, headers, 7)).toMatchObject({
     mergeReadiness: "blocked",
     checking: false,
     reason: expect.stringMatching(/^The forge gave no answer\. Last asked /),
   });
-  const previous = capture();
-  expect(previous?.due).toBe(false);
-  if (!previous) throw new Error("Missing pull");
-  const now = scratch.clock.now();
-  const manual = hub.hub.captureMergeability(partition, "", {
-    now: now + 1,
-    views: new Map([[7, { at: now + 1, again: now + 1 }]]),
+  // The hub refuses a merge throughout the unconfirmed period.
+  expect(await signed(publisherPoll)).toMatchObject({ status: 200 });
+  expect((await firstControl(hub, headers)).button).not.toBe("merge");
+  // A successful full read restores normal readiness.
+  scratch.advance(1_000);
+  await keep(hub, scratch.clock.now(), { paths: ["widget.ts"] });
+  expect(await snapshotPull(hub, headers, 7)).toMatchObject({
+    mergeReadiness: "ready",
   });
-  expect(manual[0]?.due).toBe(true);
+  expect(await signed(publisherPoll)).toMatchObject({ status: 200 });
+  expect((await firstControl(hub, headers)).button).toBe("merge");
+});
+
+test("the wait for a full readiness read lasts across restart and closes with the pull", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers } = await configuredPublisher(scratch, hub);
+  const ref = { partition, target: '["pull",7]' };
+  await recordPush(hub, earlierTip, scratch.clock.now());
+  const initial = scratch.clock.now();
+  scratch.advance(1);
+  expect(
+    await hub.hub.recordCoverageGap({
+      ...ref,
+      reason: "budget-exhausted",
+      holdUntilAtMs: scratch.clock.now() + 300_000,
+      observedAtMs: scratch.clock.now(),
+      sent: false,
+    }),
+  ).toMatchObject({ ok: true, changed: true });
+  scratch.advance(600_000);
+  await hub.restart();
+  const lost = new Date(initial).toISOString().slice(0, 16).replace("T", " ");
+  expect(await snapshotPull(hub, headers, 7)).toMatchObject({
+    mergeReadiness: "blocked",
+    checking: false,
+    reason: `The forge gave no answer. Last asked ${lost} UTC.`,
+  });
+  // A later read that was actually sent is the one the page names.
+  scratch.advance(60_000);
+  expect(
+    await hub.hub.recordCoverageGap({
+      ...ref,
+      reason: "budget-exhausted",
+      holdUntilAtMs: scratch.clock.now() + 300_000,
+      observedAtMs: scratch.clock.now(),
+      sent: true,
+    }),
+  ).toMatchObject({ ok: true, changed: true });
+  expect((await snapshotPull(hub, headers, 7))?.reason).toMatch(
+    /^The forge gave no answer\. Last asked /,
+  );
+  const at = scratch.clock.now();
+  // A refusal before sending does not move the last request actually sent.
+  scratch.advance(60_000);
+  expect(
+    await hub.hub.recordCoverageGap({
+      ...ref,
+      reason: "budget-exhausted",
+      holdUntilAtMs: scratch.clock.now() + 300_000,
+      observedAtMs: scratch.clock.now(),
+      sent: false,
+    }),
+  ).toMatchObject({ ok: true, changed: true });
+  expect((await snapshotPull(hub, headers, 7))?.reason).toContain(
+    `Last asked ${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC.`,
+  );
+  const previous = lightweightPull(hub, scratch.clock.now());
+  if (!previous) throw new Error("Missing pull");
   expect(
     await hub.hub.recordMergeability(
       partition,
-      [
-        {
-          ...previous,
-          answer: { number: 7, ended: "merged" },
-        },
-      ],
-      now + 1,
+      [{ ...previous, answer: { number: 7, ended: "merged" } }],
+      scratch.clock.now() + 1,
     ),
   ).toMatchObject({ ok: true, changed: true });
-  expect(capture()).toBeUndefined();
   expect(await snapshotPull(hub, headers, 7)).toBeUndefined();
 });
+
+test("a background budget refusal records an unsent full readiness attempt", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers } = await configuredPublisher(scratch, hub);
+  const ref = { partition, target: '["pull",7]' };
+  await recordPush(hub, earlierTip, scratch.clock.now());
+  const initial = scratch.clock.now();
+  scratch.advance(1);
+  const refresher = createSourceRefresher({
+    storage: hub.hub,
+    readers: [],
+    nowMs: scratch.clock.now,
+  });
+  const at = scratch.clock.now();
+  expect(
+    await refresher.refreshBatch([ref], async () => [
+      unread("budget-exhausted", at + 300_000, undefined, false),
+    ]),
+  ).toEqual([
+    { kind: "unread", reason: "budget-exhausted", holdUntilAtMs: at + 300_000 },
+  ]);
+  scratch.advance(600_000);
+  const lost = new Date(initial).toISOString().slice(0, 16).replace("T", " ");
+  expect(await snapshotPull(hub, headers, 7)).toMatchObject({
+    mergeReadiness: "blocked",
+    checking: false,
+    reason: `The forge gave no answer. Last asked ${lost} UTC.`,
+  });
+});
+
+function lightweightPull(
+  hub: Awaited<ReturnType<typeof openWork>>,
+  now: number,
+) {
+  return hub.hub
+    .captureMergeability(partition, "", { now })
+    .find(({ number }) => number === 7);
+}
 
 test("owner batch publishes only a comparison the same answer ties to the current tip", async () => {
   const repository = { owner: "sample", ownerId: "9" };

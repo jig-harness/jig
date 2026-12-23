@@ -140,6 +140,20 @@ export const COVERAGE_GAP_REASONS = [
 ] as const;
 export type CoverageGapReason = (typeof COVERAGE_GAP_REASONS)[number];
 
+/** Failures that happen before any request leaves the Hub, unless the read
+ * says otherwise. */
+export const UNSENT_READ_REASONS: ReadonlySet<CoverageGapReason> = new Set([
+  "budget-exhausted",
+  "budget-unavailable",
+  "breaker-open",
+  "key-unregistered",
+  "local-contention",
+  "outside-scope",
+  "reservation-unknown",
+  "scope-unverified",
+  "store-unavailable",
+]);
+
 /** A target nobody could read, or a whole scope (`inventoryTarget`) whose scan
  * failed. */
 export interface CoverageGap extends SourceTarget {
@@ -152,6 +166,9 @@ export interface CoverageGap extends SourceTarget {
  * moved the target's fence past it. */
 export interface CoverageGapWrite extends CoverageGap {
   readonly watermark?: number;
+  /** Whether the failed read actually sent a request. False when the budget
+   * refused it before sending. */
+  readonly sent?: boolean;
 }
 
 export type FieldPresence = "absent" | "null" | "empty" | "value";

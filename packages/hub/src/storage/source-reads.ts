@@ -50,11 +50,13 @@ import {
   type TrustedAbsence,
   type TrustedRead,
   type TrustedReadCommit,
+  UNSENT_READ_REASONS,
 } from "./source-model.ts";
 import {
   recordPullReadiness,
   withholdPullReadiness,
 } from "./pull-readiness.ts";
+import { noteReadinessAttempt } from "./readiness-attempt.ts";
 import { projectChecks, projectObservation } from "./source-projection.ts";
 import { readRow } from "./source-row.ts";
 import {
@@ -393,6 +395,11 @@ function commitRead(
   recordPullReadiness(tx, input, now);
   foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);
+  noteReadinessAttempt(tx, captured, {
+    atMs: observedAtMs,
+    sent: true,
+    failed: false,
+  });
   completeDeliveryRefresh(tx, captured, observedAtMs);
   const confirmed = provenMergeability(input)
     ? canonicalJson({ ...JSON.parse(delta), mergeabilityResolved: true })
@@ -800,6 +807,9 @@ export function sourceReadOperations<Result>(
       const target = checkedTarget(input);
       const { reason, holdUntilAtMs } = input;
       if (!isGapReason(reason)) invalid("unknown coverage gap reason");
+      if (input.sent !== undefined && typeof input.sent !== "boolean")
+        invalid("invalid coverage gap send flag");
+      const sent = input.sent ?? !UNSENT_READ_REASONS.has(reason);
       if (holdUntilAtMs !== null) safeInteger(holdUntilAtMs, "retry time");
       const observedAtMs = safeInteger(input.observedAtMs, "gap time");
       const { watermark } = input;
@@ -823,6 +833,11 @@ export function sourceReadOperations<Result>(
         );
         if (repeated || known > observedAtMs) return unchanged;
         withholdPullReadiness(tx, target);
+        noteReadinessAttempt(tx, target, {
+          atMs: observedAtMs,
+          sent,
+          failed: true,
+        });
         appendGap(
           tx,
           target,
@@ -831,6 +846,31 @@ export function sourceReadOperations<Result>(
         );
         return changed;
       });
+    },
+
+    /** Record one full readiness read of a pull that did not confirm it,
+     * without writing a coverage gap: a background budget refusal holds no
+     * pending refresh. */
+    recordReadinessAttempt(input: {
+      readonly partition: string;
+      readonly target: string;
+      readonly atMs: number;
+      readonly sent: boolean;
+      readonly failed: boolean;
+    }): Result {
+      const target = checkedTarget(input);
+      const atMs = safeInteger(input.atMs, "readiness attempt time");
+      if (typeof input.sent !== "boolean" || typeof input.failed !== "boolean")
+        invalid("invalid readiness attempt");
+      return mutate(target.partition, [], (tx) =>
+        noteReadinessAttempt(tx, target, {
+          atMs,
+          sent: input.sent,
+          failed: input.failed,
+        })
+          ? changed
+          : unchanged,
+      );
     },
 
     openCoverageGaps(partition: string, limit: number): readonly CoverageGap[] {
