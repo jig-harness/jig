@@ -346,7 +346,12 @@ function coordinatorWriter(
       // Read the Push transition keys while the decision's rows are still
       // uncommitted and before the log holds it. A failure rolls the decision
       // back, so no later edit can move a transition's first position.
-      const keys = await transitionsAt(inspect, feedChange, atMs, entry);
+      // Without Push nothing is read and nothing awaited: the append stays in
+      // the caller's synchronous turn, where the loop-stall monitor counts it.
+      const keys =
+        inspect && feedChange
+          ? await transitionsAt(inspect, feedChange, atMs, entry)
+          : [];
       if (paused || disposed) return refuse("recovery-paused");
       const evidence = config?.evidence?.();
       const request: AppendRecoveryEntry = {
