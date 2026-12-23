@@ -617,13 +617,14 @@ export function createRecoveredFeed({
         allowIcons,
         initialHealth,
       );
-      return confirmActiveSnapshot(
-        snapshot,
-        query.activeWork,
-        () =>
-          storage.feedPosition(now(), built.repositoryIds).serial ===
-          built.position.serial,
-      );
+      return confirmActiveSnapshot(snapshot, query.activeWork, () => {
+        const atMs = now();
+        return (
+          atMs < (built.activeUntil ?? Number.POSITIVE_INFINITY) &&
+          storage.feedPosition(atMs, built.repositoryIds).serial ===
+            built.position.serial
+        );
+      });
     }
     const kept = await copySnapshot(() =>
       persistWorkSnapshot(storage, snapshotKey(access, query), built, now()),

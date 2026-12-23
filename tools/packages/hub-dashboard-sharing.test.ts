@@ -9,6 +9,7 @@ import {
   keepIssue,
   openWork,
   PULL,
+  storeWork,
   WIDGETS,
 } from "./hub-work-fixture.ts";
 
@@ -124,4 +125,47 @@ test("same grant and query share a pinned Inbox and roster while each cursor get
   await delta(scoped);
   await delta(separate, another);
   expect({ groups, inbox }).toEqual({ groups: 3, inbox: 3 });
+});
+
+test("a hold that expires during snapshot authorization withholds current confirmation", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const nowMs = scratch.clock.now();
+  await keepIssue(hub, ISSUE, nowMs, {
+    assignee: "bob",
+    workflowState: "backlogged",
+  });
+  storeWork(hub, (db) => {
+    db.run(
+      "INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments) VALUES ('work','timed-hold',?,'hold','operator',1,?)",
+      [ISSUE, JSON.stringify({ args: { holdUntilAtMs: nowMs + 1_000 } })],
+    );
+  });
+  const feed = createRecoveredFeed({
+    storage: hub.hub,
+    repositories: [WIDGETS],
+    cursorKey: new Uint8Array(32),
+    recoveryEpoch: hub.hub.fence.recoveryEpoch,
+    now: scratch.clock.now,
+  });
+  const signal = new AbortController().signal;
+  const result = await feed.snapshotInSlices(
+    { views: ["work", "inbox"] },
+    reader,
+    false,
+    signal,
+    async () => {
+      scratch.advance(1_000);
+      return reader;
+    },
+    true,
+  );
+  assert(result.ok, JSON.stringify(result));
+  expect(result.value.rows.map(({ workId }) => workId)).toContain(ISSUE);
+  expect(result.value.currentActiveWork).toBeUndefined();
+  const request = { cursor: result.value.cursor, waitMs: 0 };
+  const prepared = await feed.prepareChanges(request, reader, signal);
+  const next = feed.changes(request, reader, false, undefined, prepared);
+  assert(next.ok, JSON.stringify(next));
+  expect(next.value.removals).toContain(ISSUE);
 });

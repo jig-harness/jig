@@ -142,6 +142,10 @@ export function confirmActiveSnapshot<T extends object>(
     : snapshot;
 }
 
+type SnapshotRead = SnapshotContent & {
+  readonly activeUntil: number | undefined;
+};
+
 export function readWorkSnapshot(
   storage: Pick<RecoveredHubStorage, "readViewer">,
   repositories: readonly BoundRepository[],
@@ -157,7 +161,7 @@ export function readWorkSnapshot(
   let nowMs = 0;
   return storage.readViewer(
     () => (nowMs = moment()),
-    async (read, turn): Promise<SnapshotContent | undefined> => {
+    async (read, turn): Promise<SnapshotRead | undefined> => {
       const position = read.feedPosition(nowMs, repositoryIds);
       const active = await dashboard?.(
         read,
@@ -245,6 +249,7 @@ export function readWorkSnapshot(
         position,
         repositoryIds,
         rows,
+        activeUntil: active?.deadline,
         ...(inbox
           ? {
               inbox: inbox.items,
