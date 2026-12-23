@@ -6,8 +6,13 @@ import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import type { GithubRepository } from "../intake/github-reader.ts";
 import { LINEAR_WORKFLOW } from "../intake/linear-facts.ts";
 import { issueTarget } from "../intake/targets.ts";
-import { OPEN_PICKUP_WORKFLOWS } from "../storage/pickups.ts";
+import {
+  OPEN_PICKUP_WORKFLOWS,
+  type PickupIssue,
+  type PickupWork,
+} from "../storage/pickups.ts";
 import { canonicalJson } from "../storage/records.ts";
+import type { RepoHoldLabels } from "../storage/repo-hold-labels.ts";
 import type { SourceItemView } from "../storage/source-model.ts";
 import type {
   LinearCheckIssue,
@@ -240,13 +245,15 @@ function translateWaitReason(
 ): IssueExclusionReason[] {
   if (reason.code === "held") {
     const held = matchedHoldLabel(issue.labels);
-    return [
-      {
-        kind: "label",
-        detail: held ? `carries "${held}"` : "issue is held",
-      },
-    ];
+    if (held !== undefined)
+      return [{ kind: "label", detail: `carries "${held}"` }];
+    return [{ kind: "state", detail: "held" }];
   }
+  if (reason.code === "stopped") return [{ kind: "state", detail: "stopped" }];
+  if (reason.code === "active-lease")
+    return [{ kind: "state", detail: "active-lease" }];
+  if (reason.code === "pending-offer")
+    return [{ kind: "state", detail: "pending-offer" }];
   if (reason.code === "blocked-by")
     return reason.blockerIds.map((id) => ({
       kind: "blocked",
@@ -289,6 +296,28 @@ const summaryOf = (
   assignee: issue.assignee?.displayName ?? null,
 });
 
+function withStoredHubState(
+  candidate: PickupCandidate,
+  stored: PickupIssue,
+): PickupCandidate {
+  return {
+    ...candidate,
+    issue: {
+      ...candidate.issue,
+      watermark: stored.watermark,
+      stopped: stored.stopped,
+      evaluation: stored.evaluation,
+      record: stored.record,
+      ...(stored.remaining === undefined
+        ? {}
+        : { remaining: stored.remaining }),
+      ...(stored.hold === undefined ? {} : { hold: stored.hold }),
+      ...(stored.offer === undefined ? {} : { offer: stored.offer }),
+      ...(stored.attempt === undefined ? {} : { attempt: stored.attempt }),
+    },
+  };
+}
+
 function dedupeIssues(
   issues: readonly LinearCheckIssue[],
 ): readonly LinearCheckIssue[] {
@@ -320,6 +349,11 @@ export function classifyCheckIssues(options: {
   readonly claimState: LinearStateInfo | undefined;
   readonly claimAssignee: ResolvedClaimAssignee | undefined;
   readonly nowMs: number;
+  readonly hubWork?:
+    | (Pick<PickupWork, "quarantine" | "issues"> & {
+        readonly holdLabels?: RepoHoldLabels;
+      })
+    | undefined;
 }): {
   readonly linearMatches: readonly LinearMatch[];
   readonly linearExclusions: readonly SkippedIssueSummary[];
@@ -333,6 +367,9 @@ export function classifyCheckIssues(options: {
   });
   const candidates: PickupCandidate[] = [];
   const byWorkId = new Map<string, LinearCheckIssue>();
+  const storedByWorkId = new Map(
+    (options.hubWork?.issues ?? []).map((issue) => [issue.workId, issue]),
+  );
   const blockerByWorkId = new Map<string, string>();
   const linearExclusions: SkippedIssueSummary[] = [];
 
@@ -348,7 +385,10 @@ export function classifyCheckIssues(options: {
       issue,
       options.nowMs,
     );
-    candidates.push(candidate);
+    const stored = storedByWorkId.get(candidate.issue.workId);
+    candidates.push(
+      stored === undefined ? candidate : withStoredHubState(candidate, stored),
+    );
     byWorkId.set(candidate.issue.workId, issue);
     registerBlockers(names, issue, blockerByWorkId);
   }
@@ -366,12 +406,22 @@ export function classifyCheckIssues(options: {
         },
       ],
     ]),
+    ...(options.hubWork?.holdLabels === undefined
+      ? {}
+      : {
+          holdLabels: new Map([
+            [options.repository, options.hubWork.holdLabels],
+          ]),
+        }),
   };
   const decision = decidePickups(
     candidates,
     {
       nowMs: options.nowMs,
-      quarantine: { active: false, endsAtMs: null },
+      quarantine: options.hubWork?.quarantine ?? {
+        active: false,
+        endsAtMs: null,
+      },
       hostReady: true,
     },
     answers,

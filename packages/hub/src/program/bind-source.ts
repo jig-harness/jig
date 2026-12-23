@@ -52,6 +52,7 @@ import {
   type StateOverrides,
   validateLinearTeamSetup,
 } from "./bind-source-check.ts";
+import { readHubPickupPreview } from "./bind-source-hub-state.ts";
 import {
   bindingSummary,
   classifyCheckIssues,
@@ -75,6 +76,9 @@ type Action = (typeof ACTIONS)[number];
 
 const HUB_OFFER_LIMITATIONS =
   "The running Hub also checks stops, holds, running work, limits, and host readiness, so it may offer fewer issues.";
+
+const HUB_STATE_OFFER_LIMITATIONS =
+  "The preview reads recorded stops, holds, pending offers, and running attempts from this Hub's store; the running Hub also checks host readiness and offer limits, so it may offer fewer issues.";
 
 const USAGE = `Usage: bind-source <hub.json> <bind|remove> <owner/repo or team ID>
        bind-source <hub.json> list
@@ -902,6 +906,14 @@ async function handleCheck(
       ? await client.readLabeledIssues(linear.pickupLabel)
       : { issues: [] as readonly LinearCheckIssue[], truncated: false };
 
+  const hubWork = readHubPickupPreview({
+    storage: config.storage,
+    organizationId: linear.organizationId,
+    teamId: targetTeam.id,
+    repository: setup.repository,
+    pickupLabel: linear.pickupLabel,
+    nowMs,
+  });
   const classified = classifyCheckIssues({
     organizationId: linear.organizationId,
     repository: setup.repository,
@@ -912,6 +924,7 @@ async function handleCheck(
     claimState: setup.claimState,
     claimAssignee: setup.claimAssignee,
     nowMs: nowMs(),
+    ...(hubWork === undefined ? {} : { hubWork }),
   });
 
   const report = {
@@ -931,7 +944,10 @@ async function handleCheck(
       repository: bindingSummary(repoBinding, instanceId),
     },
     truncated: teamIssues.truncated || labeledIssues.truncated,
-    hubOfferLimitations: HUB_OFFER_LIMITATIONS,
+    hubOfferLimitations:
+      hubWork === undefined
+        ? HUB_OFFER_LIMITATIONS
+        : HUB_STATE_OFFER_LIMITATIONS,
     ...classified,
   };
 

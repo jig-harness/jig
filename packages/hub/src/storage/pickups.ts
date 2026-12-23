@@ -269,11 +269,8 @@ function keep(tx: Queries, kept: KeptPickup): boolean {
   return stored?.eligibility !== record || withdrawn !== undefined;
 }
 
-export function pickupOperations(
-  mutate: RecoveryMutation,
-  read: Queries,
-  now: () => number,
-) {
+/** Read-only views of pickup state, for a preview that writes nothing. */
+export function pickupReadOperations(read: Queries, now: () => number) {
   const { sourceItem } = sourceItemOperations(read);
 
   function issueOf(
@@ -342,6 +339,16 @@ export function pickupOperations(
         };
       });
     },
+  };
+}
+
+export function pickupOperations(
+  mutate: RecoveryMutation,
+  read: Queries,
+  now: () => number,
+) {
+  return {
+    ...pickupReadOperations(read, now),
 
     keepDispatchBaseRefusal(
       { workId, target }: Pick<KeptPickup, "workId" | "target">,
