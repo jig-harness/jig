@@ -1,0 +1,103 @@
+# Taking stock before a second host runs Hub work
+
+**What problem this solves.** Two machines can hold clones of the same
+repository, and each may still run automation from before the Hub. If a second
+machine starts work before anyone has compared them, both can publish the same
+change, or one can publish with the wrong account. This procedure lists every
+repository, says which may start and gives a reason for each that must wait.
+
+Run it before you let a second host take work, and again whenever a host, a
+repository, a publisher or a [source binding](../../GLOSSARY.md#source-binding)
+changes. It changes nothing: you read from each source, write one private file
+and let a program compare it.
+
+## Keep the file private
+
+The file names your machines, repositories, accounts and payers. Keep it
+outside every repository, readable by you alone (`chmod 600`), with the
+program's output beside it. Use names for accounts and payers, never a token
+or a key. The [example](../../tools/hub-install/inventory-example.json) uses
+made-up names and is safe to copy from.
+
+## Write down what is there
+
+Identify a repository by its forge and the ID that the forge gives it, because
+a rename or a second clone keeps that ID:
+`gh api repos/<owner>/<name> --jq .id` prints it on GitHub.
+
+1. **Checkouts.** On each host, list the clones that its agents' account can
+   reach, and look up the ID of each `origin`. Write them under `hosts`. Write
+   a second clone on the same host as a second entry.
+2. **Earlier registrations.** On each host, read which repositories its
+   earlier dispatcher served. Write them under `registrations`. Set `stopped`
+   to `true` only after you saw that its timers and launchers are off, its
+   running work has ended and its write access is revoked.
+3. **Bindings.** On the Hub, run
+   [`bind-source hub.json list`](../../packages/hub/README.md#binding-a-source).
+   Write each source that it shows as `served` under `bindings`, with the time
+   you read it. Take the publisher from the
+   [publisher's settings](../../packages/hub/README.md#publish-what-an-attempt-made)
+   on the host. The generation is the `authorityGeneration` that `bind-source`
+   prints: a second `bind` of a source that is already `served` prints it again
+   and changes nothing.
+4. **Repositories you want served.** Write each under `repositories`, also one
+   that no host has yet. Take this list from what the team works on, not from
+   the clones. Give the tracker its own instance and namespace, because one
+   project can span several repositories. Name the publisher, the hosts that
+   may run its work, the account that runs it and who pays. Name one
+   `initialWriter`, a small `trialScope` for the first run and the
+   `rollbackOwner` who can take it back. For one that isn't decided, give the
+   reason in `wait` instead.
+5. **People.** Under `people`, write for each person the repositories that the
+   Hub [grants](../../packages/hub/README.md#let-a-viewer-in) them and the
+   ones they chose to work on.
+
+`takenAt` is when you began, in UTC. `bindingMaxAgeHours` is how old a binding
+you read may be; 24 is a good start.
+
+## Compare
+
+From a Jig checkout:
+
+```sh
+bun --no-env-file tools/hub-install/inventory.ts /path/to/inventory.json
+```
+
+It exits 0 when every repository is `ready` or `waits` with your reason, 1
+while one is on `hold`, and 2 when it can't read the file. `--json` prints the
+same as data.
+
+| Hold | What to do |
+| --- | --- |
+| `not-in-inventory` | A host, a registration or a binding has a repository that you didn't list. Add it, with a `wait` reason if it shouldn't be served. |
+| `binding-missing` | Bind the source, or give a `wait` reason. |
+| `binding-conflict` | Two bindings exist, or the one names another Hub, publisher or tracker. Find out which is right before anything else. |
+| `binding-stale` | Read the binding again and write the new time. |
+| `earlier-writer:<host>` | Stop that host's earlier automation, as in [Change the active installation](hub.md#change-the-active-installation). |
+| `checkout-missing:<host>`, `host-missing`, `host-unknown:<host>` | Clone it there, list the host's checkouts, or take the host off the list. |
+| `<field>-missing`, `initialWriter-ineligible` | Fill in the field. The initial writer must be one of the `hosts`. |
+| `not-approved`, `approval-outdated` | See the next section. |
+
+Having a clone never lets a person see a repository. The second part of the
+output lists what each person may discover and what they work on. It comes from
+the grants alone, and `outside the grant` marks a choice that no grant covers.
+
+## Approve the first run
+
+Each row has a revision: a short code over your entry and everything you read
+about that repository. When its other holds are gone, check the `confirm` lines
+of the row yourself, then write the revision into `approvedRevision` and run
+the program again. If a binding, a host or an earlier registration changes
+later, the revision changes too, and the approval ends.
+
+Then activate one repository at a time: only its initial writer, only its trial
+scope. The `first run` and `way back` parts of the output say what to try and
+who can undo it. If the first run does anything you didn't expect, hold that
+repository and follow [Recover managed work](hub.md#recover-managed-work).
+
+## What this doesn't prove
+
+The program compares what you wrote down. It can't see a clone you didn't list
+or a timer you believed was off. It also doesn't show that a second host takes
+over safely when the first fails. That needs its own
+[test on the installation](../../design/post-hub-operations.md#run-and-recover-an-attempt).

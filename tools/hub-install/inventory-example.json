@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "hub": "hub-example",
+  "takenAt": "2030-01-02T12:00:00Z",
+  "bindingMaxAgeHours": 24,
+  "hosts": [
+    {
+      "host": "builder-one",
+      "checkouts": [
+        { "forge": "github.com", "repositoryId": "1001" },
+        { "forge": "github.com", "repositoryId": "1002" }
+      ]
+    },
+    {
+      "host": "builder-two",
+      "checkouts": [
+        { "forge": "github.com", "repositoryId": "1001" },
+        { "forge": "github.com", "repositoryId": "1002" },
+        { "forge": "github.com", "repositoryId": "1003" }
+      ]
+    }
+  ],
+  "registrations": [
+    {
+      "host": "builder-one",
+      "forge": "github.com",
+      "repositoryId": "1001",
+      "stopped": true
+    },
+    {
+      "host": "builder-two",
+      "forge": "github.com",
+      "repositoryId": "1001",
+      "stopped": true
+    }
+  ],
+  "bindings": [
+    {
+      "forge": "github.com",
+      "repositoryId": "1001",
+      "tracker": { "instance": "github.com", "namespace": "1001" },
+      "publisher": "publisher-acme",
+      "hub": "hub-example",
+      "generation": 1,
+      "verifiedAt": "2030-01-02T11:00:00Z"
+    },
+    {
+      "forge": "github.com",
+      "repositoryId": "1002",
+      "tracker": { "instance": "linear.app", "namespace": "team-example" },
+      "publisher": "publisher-labs",
+      "hub": "hub-example",
+      "generation": 1,
+      "verifiedAt": "2030-01-02T11:00:00Z"
+    }
+  ],
+  "repositories": [
+    {
+      "forge": "github.com",
+      "repositoryId": "1001",
+      "name": "acme/app",
+      "tracker": { "instance": "github.com", "namespace": "1001" },
+      "publisher": "publisher-acme",
+      "hosts": ["builder-one", "builder-two"],
+      "account": "agent-account-one",
+      "payer": "acme",
+      "initialWriter": "builder-one",
+      "trialScope": "one issue labelled for the trial",
+      "rollbackOwner": "operator"
+    },
+    {
+      "forge": "github.com",
+      "repositoryId": "1002",
+      "name": "acme-labs/tools",
+      "tracker": { "instance": "linear.app", "namespace": "team-example" },
+      "publisher": "publisher-labs",
+      "hosts": ["builder-one", "builder-two"],
+      "account": "agent-account-two",
+      "payer": "acme-labs",
+      "initialWriter": "builder-two",
+      "trialScope": "one issue of the example team",
+      "rollbackOwner": "operator"
+    },
+    {
+      "forge": "github.com",
+      "repositoryId": "1004",
+      "name": "acme/archive",
+      "wait": "its owner has not chosen a publisher"
+    }
+  ],
+  "people": [
+    {
+      "person": "developer-one",
+      "granted": [
+        { "forge": "github.com", "repositoryId": "1001" },
+        { "forge": "github.com", "repositoryId": "1002" }
+      ],
+      "chosen": [{ "forge": "github.com", "repositoryId": "1001" }]
+    }
+  ]
+}
