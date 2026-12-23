@@ -5,6 +5,7 @@ import {
   budgetGaps,
   leadingWindow,
   WEEK_MS,
+  windowDuration,
 } from "../account-pace.ts";
 
 const hour = 3_600_000;
@@ -142,6 +143,8 @@ test("uses a supplied duration even for a nonweekly window classified as weekly"
     ...weekly(75, now + 24 * hour),
     durationMs: 48 * hour,
   };
+  expect(windowDuration(reading)).toBe(48 * hour);
+  expect(windowDuration(withoutDuration(reading))).toBeUndefined();
   expect(accountPace(reading, now, now)).toMatchObject({
     kind: "forecast",
     reaches: now + 8 * hour,
