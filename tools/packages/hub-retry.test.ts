@@ -390,13 +390,14 @@ postgres(retryUnconsumed, async () => {
     authorityGeneration: 1,
   });
   expect(await reserve()).toMatchObject({ ok: true });
-  // The host died before it knew of the reservation, so it names none.
+  // A refusal before launch spends the try, so exercise the manual Retry path.
+  // The host never consumed the reservation and does not name it on release.
   expect(
     await hub.hub.releaseLease({
       ...held,
       id: "release",
       idempotencyKey: "release",
-      reason: "host-shutdown",
+      reason: "refused-before-launch",
     }),
   ).toMatchObject({ ok: true });
   expect((await retry(offers, await browser(hub))).status).toBe(200);
