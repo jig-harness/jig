@@ -30,6 +30,7 @@ import { quotaPrivatePaths } from "./quotas.ts";
 import { openSeats } from "./seats.ts";
 import type { Held, Offer, Refused, Slot } from "./slot.ts";
 import { statusReport } from "./status.ts";
+import { hostPreparations } from "./workspace.ts";
 
 const RETRY_MS = 5_000;
 const RECOVER_MS = 60_000;
@@ -149,10 +150,12 @@ export async function runHost(
     blockedUntil,
     toolHolds: runners.toolHolds,
   });
+  const preparing = ports.preparing ?? hostPreparations(config);
   const openAttempts = () =>
     hostAttempts(
       {
         ...ports,
+        preparing,
         config: { ...config },
         testPostgresReady: status.providesTestPostgres,
       },

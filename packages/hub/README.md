@@ -951,6 +951,7 @@ agent, with a number of slots:
 | `repositories` | Repositories this runner serves, each one of the host's `repositories`. Leave out to serve every one. It takes no pickup, repair round, review response or follow-up of another repository, even when it is the only free runner. |
 | `repositoryStages` | Kinds of work this runner serves in a repository, in place of `stages` there, for example `{"owner/name": ["repair"]}`. Each repository is one of the host's and of the runner's `repositories`. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
+| `preparations` | How many workspaces the host [prepares](#the-workspace-of-an-attempt) at once. Without it, one. |
 
 A new attempt takes the next eligible runner by weight, or in list order when
 no runner names a weight. The host keeps the weighted turn across restarts.
@@ -1244,6 +1245,14 @@ Whatever runs, a package's install script or a script of the worktree itself,
 can read the worktree and send it to one of those registries. For private code,
 list only commands whose scripts you trust. Nothing is kept for the next
 attempt, because another repository's files could have put it there.
+
+A host prepares one workspace at a time. The checkout and an install that copies
+every package write gigabytes within seconds, and while the disk catches up,
+everything else on the same file system waits for it, the Hub's own writes too.
+So an attempt that the host claimed while another one is prepared waits for its
+turn, with its lease kept, and its agent starts that much later. On a host
+whose disk keeps up, allow more at once with `"preparations": 2` in the host's
+configuration (at most 200).
 
 When a command fails, the agent is not started and the attempt is spent. The
 journal says `not-started` with the command, its exit code and the last lines it
@@ -3170,9 +3179,14 @@ error and the leading codes of a refusal.
   farther down the list waits for its page. An issue closed without a delivery
   can stay open in the Hub until a complete listing finds it missing and a
   direct read confirms the closure.
-- More than 100 checks on a commit, or one check of an unknown state, hide the
-  commit's whole CI state. The Hub records no part of such a set and reads it
-  again every hour.
+- Managed pull readiness reads checks and review threads past their first 100
+  in at most 20 page reads, including a recheck when checks span multiple
+  pages. Transport retries also count against the source request budget. If
+  the check results disagree across reads or a required page cannot be read,
+  readiness stays unknown.
+  Standalone commit reads still take the first 100 checks. If there are more,
+  or a check has an unknown state, the Hub leaves the commit's CI state
+  unknown and reads it again every hour.
 - An issue that moves to another visible team leaves a `stale-unverified` row
   in the old team. The Hub reads it again every hour, and only a scan that finds
   the issue in no visible team removes it.
