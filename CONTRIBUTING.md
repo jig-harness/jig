@@ -702,8 +702,8 @@ the file in `JIG_NIGHTLY_BASELINE`, and `bun run test`
   fails one with any failure the baseline does not record, naming it;
 - keeps a step red when its failures cannot all be tied to named tests in
   the test report, such as a test file that failed to load;
-- reports a recorded test that passed as stale, in a warning and in the job
-  summary, without failing the step.
+- reports stale baseline entries for the step's platform in a warning and
+  in the job summary, without failing the step.
 
 The run's last job reads how every job ended and keeps one tracking issue:
 a failing run on `main` opens it, or comments on it, with the run link, each
@@ -725,9 +725,19 @@ excuses hook failures in that scope whose message contains the recorded text.
 (`scripts/check-nightly-baseline.ts`): the name must be a test's chain of
 `describe`, `test` or `it` titles as the test file or a file it imports
 declares them. The gate reads the source without running it, so a computed
-title or a shared helper nothing calls can keep an entry; the nightly reports
-such an entry as stale once the report is complete, includes results for that
-file, has no failed hook in that file, and no longer names the entry.
+title or a shared helper nothing calls can keep an entry.
+
+With a readable report, a named test entry is stale if the test passed and
+no result for it failed. A test absent from the report is stale if the report
+is complete and includes results for the entry's file with no failed hook in
+that file. A report is treated as complete if the step exited successfully,
+or if it exited with Bun's test-failure status and the closing summary
+agrees with the report on a nonzero failure count and shows no errors
+outside tests.
+
+A hook entry is stale if its scope has a non-skipped result, including
+results in nested blocks, and no failed hook in that file and exact scope
+has a message containing the entry's recorded failure text.
 
 ### Where Jig's gates fall short
 

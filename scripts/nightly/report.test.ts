@@ -225,18 +225,25 @@ describe("the nightly run's report", () => {
     for (const row of rows) expect(row.match(/`/g)?.length ?? 0).toBe(4);
   });
 
-  test("a stale entry names the platform it recovered on", () => {
+  test("a stale hook entry names its platform and failure text", () => {
     const { text } = buildReport({
       ...base,
       jobs: [job("gates (windows, 1/2)", "success")],
       results: [
         result({
           verdict: "passed",
-          stale: [{ file: "a.test.ts", name: "recovers", issue: "#1" }],
+          stale: [
+            {
+              file: "a.test.ts",
+              name: "(unnamed)",
+              issue: "#1",
+              failure: "resource busy",
+            },
+          ],
         }),
       ],
     });
-    expect(text).toContain("`recovers` on windows (#1)");
+    expect(text).toContain("`(unnamed)` with `resource busy` on windows (#1)");
   });
 
   test("an unreadable result or a failed download turns the run red and says so", () => {

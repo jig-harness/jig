@@ -16,13 +16,19 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { formatFinding, githubAnnotation } from "../../lib/findings.ts";
+import { inlineCode } from "../../lib/inline-code.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import {
   parseJunitReport,
   type JunitReport,
 } from "../../plugin/shared/junit-report.ts";
 import { platformName, readBaseline, type TestId } from "./baseline.ts";
-import { classify, type NightlyResult, readSummary } from "./classify.ts";
+import {
+  classify,
+  type NightlyResult,
+  readSummary,
+  type StaleEntry,
+} from "./classify.ts";
 
 export const BASELINE_ENV = "JIG_NIGHTLY_BASELINE";
 export const RESULTS_ENV = "JIG_NIGHTLY_RESULTS";
@@ -69,7 +75,10 @@ export function printResult(
   if (actions)
     for (const finding of findings) console.log(githubAnnotation(finding));
   for (const test of result.stale) {
-    const text = `${at(test)} passed, or is no longer in its file, on ${result.platform}; remove its entry from .config/nightly-baseline.yaml (${test.issue})`;
+    const change = test.failure
+      ? `did not report a failure containing ${JSON.stringify(test.failure)}`
+      : "passed, or is no longer in its file,";
+    const text = `${at(test)} ${change} on ${result.platform}; remove its entry from .config/nightly-baseline.yaml (${test.issue})`;
     console.error(`nightly baseline: stale: ${text}`);
     if (actions)
       console.log(
@@ -81,8 +90,11 @@ export function printResult(
   );
 }
 
-const list = (tests: TestId[]) =>
-  tests.map((test) => `- \`${test.file}\`: ${test.name.replaceAll("`", "'")}`);
+const list = (tests: (TestId & Partial<StaleEntry>)[]) =>
+  tests.map((test) => {
+    const failure = test.failure ? ` with ${inlineCode(test.failure)}` : "";
+    return `- \`${test.file}\`: ${test.name.replaceAll("`", "'")}${failure}`;
+  });
 
 /** The invocation's step summary, in Markdown. */
 export function summaryMarkdown(result: NightlyResult): string {

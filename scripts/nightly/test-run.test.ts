@@ -38,6 +38,7 @@ groups:
       suite.test.ts:
         - "outer > known to fail"
         - "outer > recorded, now passing"
+        - { name: "outer > (unnamed)", failure: "resource busy" }
 `;
 
 /** A fixture suite with `extra` files, run through scripts/test.ts with the nightly's variables unless `nightly` is false. */
@@ -79,7 +80,7 @@ function run(extra: Record<string, string>, nightly = true) {
 }
 
 describe("bun run test on the nightly run", () => {
-  test("a suite that fails only on recorded tests passes, and reports the recorded test that passed", () => {
+  test("a suite that fails only on recorded tests passes and reports stale tests and hooks", () => {
     const { child, result, summary } = run({});
     expectSpawnExit(child, 0);
     expect(result).toMatchObject({
@@ -93,12 +94,21 @@ describe("bun run test on the nightly run", () => {
           name: "outer > recorded, now passing",
           issue: "#7",
         },
+        {
+          file: "suite.test.ts",
+          name: "outer > (unnamed)",
+          issue: "#7",
+          failure: "resource busy",
+        },
       ],
     });
     expect(child.stderr.toString()).toContain(
       "stale: suite.test.ts: outer > recorded, now passing passed",
     );
-    expect(summary).toContain("Recorded failures that passed");
+    expect(child.stderr.toString()).toContain(
+      'outer > (unnamed) did not report a failure containing "resource busy"',
+    );
+    expect(summary).toContain("outer > (unnamed) with `resource busy`");
   });
 
   test("a failure the baseline does not record fails the run and is named", () => {

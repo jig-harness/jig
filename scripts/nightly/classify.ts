@@ -16,9 +16,8 @@
 // the report is shown complete and no hook in the file failed, since bun
 // leaves the tests under a failed hook out. Only what ran in this invocation
 // counts, so a shard never calls another shard's entries stale. A recorded
-// hook failure, `(unnamed)`, is stale when a test in
-// its scope ran and no hook in its file failed; the report does not say which
-// hooks ran, so a scope with no test that ran is left alone.
+// hook failure, `(unnamed)`, is stale when its scope has a non-skipped result
+// and no failed hook in that scope has a message containing its recorded text.
 import {
   caseResult,
   type CaseResult,
@@ -92,9 +91,10 @@ export function readSummary(output: string): Summary | undefined {
   return { fail: counts.fail ?? 0, error: counts.error ?? counts.errors ?? 0 };
 }
 
-/** A recorded test that passed or is gone: its entry is ready to go. */
+/** A recorded failure whose baseline entry is ready to remove. */
 export interface StaleEntry extends TestId {
   issue: string;
+  failure?: string;
 }
 
 /** What one invocation found, as the workflow's report job reads it. */
@@ -155,13 +155,12 @@ function staleEntries(
     ran.filter((o) => o.result === "passed").map((o) => testKey(o)),
   );
   const ranTests = ran.filter((o) => o.result !== "skipped");
-  const failedHookFiles = new Set(
-    ran
-      .filter((o) => o.result === "failed" && isUnnamed(o.name))
-      .map((o) => o.file),
+  const failedHooks = ran.filter(
+    (o) => o.result === "failed" && isUnnamed(o.name),
   );
-  // Whether a test ran in the scope an `(unnamed)` entry's name opens: the
-  // block before it, or the whole file.
+  const failedHookFiles = new Set(failedHooks.map((o) => o.file));
+  // Look for a non-skipped result in the entry's block or, for a top-level
+  // hook, anywhere in its file.
   const scopeRan = (entry: BaselineEntry) => {
     const blocks = entry.name.split(" > ").slice(0, -1).join(" > ");
     return ranTests.some(
@@ -176,13 +175,21 @@ function staleEntries(
     !reported.has(testKey(entry));
   const testStale = (entry: BaselineEntry) =>
     !failed.has(testKey(entry)) && (passed.has(testKey(entry)) || gone(entry));
+  const hookStale = (entry: BaselineEntry) =>
+    scopeRan(entry) &&
+    !failedHooks.some(
+      (o) => testKey(o) === testKey(entry) && accountsFor(entry, o.message),
+    );
   return recorded
     .filter((entry) =>
-      isUnnamed(entry.name)
-        ? scopeRan(entry) && !failedHookFiles.has(entry.file)
-        : testStale(entry),
+      isUnnamed(entry.name) ? hookStale(entry) : testStale(entry),
     )
-    .map(({ file, name, issue }) => ({ file, name, issue }));
+    .map(({ file, name, issue, failure }) => ({
+      file,
+      name,
+      issue,
+      ...(failure === undefined ? {} : { failure }),
+    }));
 }
 
 /** Why a failed run's failures are not all accounted for, if they are not. */

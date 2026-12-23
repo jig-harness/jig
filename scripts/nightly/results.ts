@@ -15,7 +15,10 @@ const isTest = (value: unknown): value is TestId =>
   typeof value.name === "string";
 
 const isStale = (value: unknown): value is StaleEntry =>
-  isTest(value) && typeof (value as Partial<StaleEntry>).issue === "string";
+  isRecord(value) &&
+  isTest(value) &&
+  typeof value.issue === "string" &&
+  (value.failure === undefined || typeof value.failure === "string");
 
 const VERDICTS = ["passed", "known", "new", "unexplained"];
 

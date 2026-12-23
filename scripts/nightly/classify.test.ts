@@ -167,6 +167,16 @@ describe("a nightly invocation's failures against the baseline", () => {
     expect(classify(input({ entries: empty })).verdict).toBe("new");
   });
 
+  test("only the unreported failure text goes stale in a scope with several entries", () => {
+    const file = "lib/a.test.ts";
+    const name = "outer > (unnamed)";
+    const old = hook(file, name, "ENOENT: no such file");
+    const result = classify(input({ entries: [hook(file, name), old] }));
+    expect(result.stale).toEqual([
+      { file, name, issue: "#9", failure: "ENOENT: no such file" },
+    ]);
+  });
+
   test("an entry for another platform excuses nothing", () => {
     const macos = [...RECORDED, entry("lib/a.test.ts", "unrecorded", "macos")];
     expect(classify(input({ entries: macos })).verdict).toBe("new");
@@ -185,7 +195,12 @@ describe("a nightly invocation's failures against the baseline", () => {
       hook("lib/c.test.ts", "(unnamed)"),
     ];
     expect(classify(input({ status: 0, entries: hooks })).stale).toEqual([
-      { file: "lib/b.test.ts", name: "(unnamed)", issue: "#9" },
+      {
+        file: "lib/b.test.ts",
+        name: "(unnamed)",
+        issue: "#9",
+        failure: "EBUSY: resource busy",
+      },
     ]);
   });
 
@@ -252,15 +267,15 @@ describe("a nightly invocation's failures against the baseline", () => {
     expect(result.detail).toMatch(/exited 137/);
   });
 
-  test("a hook entry goes stale only when a test ran in its scope and no hook in the file failed", () => {
+  test("a hook entry needs a result in its scope and matches failures only in that scope", () => {
     const nested = hook("lib/a.test.ts", "never ran > (unnamed)");
     const sibling = hook("lib/a.test.ts", "outer > inner > (unnamed)");
     const stale = (entries: BaselineEntry[]) =>
       classify(input({ status: 0, entries })).stale.map((s) => s.name);
     // The file ran, but nothing ran under "never ran".
     expect(stale([nested])).toEqual([]);
-    // A hook elsewhere in the file failed: the report cannot say it was not this one.
-    expect(stale([sibling])).toEqual([]);
+    // The same failure text was reported for a hook in the enclosing scope.
+    expect(stale([sibling])).toEqual([sibling.name]);
     expect(stale([hook("lib/b.test.ts", "(unnamed)")])).toEqual(["(unnamed)"]);
   });
 

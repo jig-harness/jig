@@ -73,7 +73,7 @@ export function listJobs(
 type Listed = TestId & Partial<StaleEntry> & { platform?: string };
 
 const line = (test: Listed) =>
-  `- ${code(test.file)}: ${code(test.name)}${test.platform ? ` on ${test.platform}` : ""}${test.issue ? ` (${test.issue.replace(/\s+/g, " ")})` : ""}`;
+  `- ${code(test.file)}: ${code(test.name)}${test.failure ? ` with ${code(test.failure)}` : ""}${test.platform ? ` on ${test.platform}` : ""}${test.issue ? ` (${test.issue.replace(/\s+/g, " ")})` : ""}`;
 
 function capped(tests: Listed[]): string[] {
   return capItems(tests, line);
