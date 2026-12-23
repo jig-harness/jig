@@ -541,14 +541,28 @@ export class WorkList {
     return (this.#outdated ? undefined : this.#page) ?? this.#savedPage?.page;
   }
 
+  /** Before Work choices were saved, the device kept one list of open work. */
+  get #legacyKeptWork(): boolean {
+    const { view, keptWork } = this.#state;
+    return (
+      this.#offlineWork &&
+      !!view &&
+      !view.activeWork &&
+      !keptWork &&
+      this.#group === "active" &&
+      this.#defaultPage()
+    );
+  }
+
   #listedRows(): ListedRow[] {
     const roster = this.#state.view?.rows;
     if (!roster) return [];
     const fallback =
-      !this.#offlineWork &&
-      !this.#page &&
-      this.#defaultPage() &&
-      (!this.#groups || this.#listed || this.#groupSupported === false);
+      this.#legacyKeptWork ||
+      (!this.#offlineWork &&
+        !this.#page &&
+        this.#defaultPage() &&
+        (!this.#groups || this.#listed || this.#groupSupported === false));
     const results = this.#shownPage?.items ?? (fallback ? roster.values() : []);
     const rows: ListedRow[] = [];
     for (const result of results) {
@@ -592,6 +606,7 @@ export class WorkList {
 
   #offlineMessage(): string | undefined {
     if (!this.#offlineWork || !this.#state.view) return undefined;
+    if (this.#legacyKeptWork) return "No saved work.";
     return this.#shownPage
       ? emptyGroup[this.#group]
       : "This Work choice can’t be shown offline.";
@@ -725,7 +740,7 @@ export class WorkList {
     this.#groups?.update(
       this.#group,
       this.#offlineWork ? this.#savedPage?.page.groupCounts : this.#groupCounts,
-      this.#listed || this.#groupSupported === false,
+      this.#listed || this.#groupSupported === false || this.#legacyKeptWork,
       this.#scope,
       this.#identified,
       (live && this.#groupSupported === true) || !!state.keptWork,
