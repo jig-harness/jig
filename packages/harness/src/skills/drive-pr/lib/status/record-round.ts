@@ -76,6 +76,7 @@ interface RoundStateContext {
 export interface RecordedRound {
   ok: boolean;
   publishFacts?: () => Promise<boolean>;
+  withdrawFacts?: () => Promise<boolean>;
 }
 
 async function writePaths(
@@ -88,6 +89,7 @@ async function writePaths(
     scriptPath: ctx.driveStateScript,
     stdin: JSON.stringify(input),
   });
+  if (input.judged !== undefined) return r.code === 4 || r.code === 5;
   if (r.code !== 0) {
     writeCliStderr(
       `drive-status: could not record this round's finding anchors for #${ctx.pr} (record-paths exited ${r.code}) — the structural-churn brake cannot judge this round\n`,
@@ -136,14 +138,14 @@ export async function persistRoundPaths(
     );
     return { ok: false };
   }
+  const facts = {
+    blobs: read.blobs,
+    ...(report.roundSevere === null ? {} : { severe: report.roundSevere }),
+  };
+  const entry = { paths: normalized, round: countedRound };
   return {
     ok,
-    publishFacts: () =>
-      writePaths(ctx, {
-        paths: normalized,
-        round: countedRound,
-        blobs: read.blobs,
-        ...(report.roundSevere === null ? {} : { severe: report.roundSevere }),
-      }),
+    publishFacts: () => writePaths(ctx, { ...entry, ...facts }),
+    withdrawFacts: () => writePaths(ctx, { ...entry, judged: facts }),
   };
 }

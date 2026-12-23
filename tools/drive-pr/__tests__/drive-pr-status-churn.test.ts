@@ -633,6 +633,32 @@ describe("drive-status.ts structural-churn brake", () => {
     },
   );
 
+  it("withholds the park when the PR moves after the measurement is certified", async () => {
+    const repo = history(5);
+    const early = await rounds(["medium", "low", "medium"], repo);
+    for (const r of early.results) expectSpawnExit(exitOf(r), 0);
+    const head4 = repo.heads[3] as string;
+    const head5 = repo.heads[4] as string;
+    const fx = writeFixture({
+      head: head4,
+      headMovesTo: head5,
+      // Liveness, evaluation and measurement certification see head 4.
+      headMovesAfter: 3,
+      threads: [finding("PRRT_4", "low")],
+    });
+    const result = await probeIn(fx.dir, early.stateDir, head4, [], {
+      env: ENV,
+      cwd: repo.cwd,
+    });
+    expectSpawnExit(exitOf(result), 4);
+    expect(result.state).toBe("HEAD_MOVED");
+    const state = await stored(early.stateDir, repo.cwd);
+    expect(state.parked).toEqual([]);
+    expect(state.churnAckRound).toBeUndefined();
+    expect(state.roundPaths?.at(-1)?.severe).toBeUndefined();
+    expect(state.roundPaths?.at(-1)?.blobs).toBeUndefined();
+  });
+
   it("binds production record-paths to the counted round and refuses a superseded write", async () => {
     const repo = history(3);
     const [head1, head2] = repo.heads as [string, string];

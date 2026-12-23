@@ -262,8 +262,8 @@ function snapshotMoved(
 async function verifyPrStillOnHead(
   ctx: BrakeContext,
   report: BrakeReport,
+  subject = `round ${ctx.countedRound}'s structural-churn evidence`,
 ): Promise<number | null> {
-  const subject = `round ${ctx.countedRound}'s structural-churn evidence`;
   if (ctx.owner === undefined || ctx.repo === undefined)
     return indeterminate(
       report,
@@ -455,9 +455,21 @@ export async function runChurnBrake(
       report,
       `${describeTrip(trip)}, but the replied-thread reconciliation sweep did not complete on #${ctx.pr}, so the ${CHURN_CLASS} park is withheld; the drive stops here, so re-arm it for a counting pass`,
     );
-  if (recorded.publishFacts === undefined) {
-    const moved = await verifyPrStillOnHead(ctx, report);
-    if (moved !== null) return moved;
+  const moved = await verifyPrStillOnHead(
+    ctx,
+    report,
+    `the structural-churn park for round ${round}`,
+  );
+  if (moved !== null) {
+    if (
+      recorded.withdrawFacts !== undefined &&
+      !(await recorded.withdrawFacts())
+    )
+      return indeterminate(
+        report,
+        `${report.reason}; round ${round}'s facts could not be withdrawn`,
+      );
+    return moved;
   }
   return recordChurnPark(ctx, report, trip, round, n);
 }
