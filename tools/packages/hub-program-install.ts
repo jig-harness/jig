@@ -13,6 +13,7 @@ import {
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
+import { waitForProgramOutput } from "./hub-program-output.ts";
 import { signInInside } from "./hub-program-sign-in.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
@@ -283,13 +284,13 @@ async function install(cwd: string) {
     });
     const errors = child.stderr.text();
     try {
-      const first = await within(readLine(child.stdout), 10000);
-      if (!first) {
-        if (first === undefined)
-          throw new HubFixtureError("Timed out waiting for listeners");
-        throw new HubFixtureError(await errors);
-      }
-      const stdout = first;
+      const stdout = await waitForProgramOutput(
+        child,
+        readLine(child.stdout),
+        errors,
+        "Hub start before listeners",
+        10_000,
+      );
       const { listeners, keyFingerprint } = JSON.parse(stdout);
       expect(keyFingerprint).toBe(hubKeyFingerprint);
       expect(Object.keys(listeners).sort()).toEqual([
@@ -338,7 +339,8 @@ async function install(cwd: string) {
       }
       return logs;
     } finally {
-      if (child.exitCode === null) child.kill("SIGKILL");
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
       await child.exited;
       await errors;
     }
