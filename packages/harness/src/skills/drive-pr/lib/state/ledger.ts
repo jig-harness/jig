@@ -110,6 +110,7 @@ import {
   OLDER_ROUND_PATHS_CUT,
   seedChurnFields,
 } from "./ledger-churn.ts";
+import { isOptionalCutEscalationRound } from "./round-paths.ts";
 import {
   cutToFit,
   OLDER_PARKS_CUT,
@@ -230,6 +231,7 @@ export interface Ledger
   roundPaths?: RoundPaths[];
   olderRoundPaths?: RoundPaths[];
   churnAckRound?: number;
+  cutEscalationRound?: number;
   roundEvidence?: LedgerRoundObservation[];
   driver: LedgerDriver;
   /** The handoff narrative's last lines. */
@@ -515,6 +517,8 @@ function ledgerFault(v: Record<string, unknown>): string {
     roundPaths: () => isOptionalLedgerRoundPaths(v.roundPaths, v.round),
     olderRoundPaths: () =>
       isOptionalOlderRoundPaths(v.olderRoundPaths, v.roundPaths, v.round),
+    cutEscalationRound: () =>
+      isOptionalCutEscalationRound(v.cutEscalationRound, v.round),
     churnAckRound: () => isOptionalChurnAckRound(v.churnAckRound, v.round),
     roundEvidence: () =>
       isOptionalLedgerRoundEvidence(v.roundEvidence, v.round),
@@ -845,6 +849,7 @@ export function seedFromLedger(
   const {
     churnAckRound: _churnAck,
     churnEvidenceLost: _churnLost,
+    cutEscalationRound: _cutEscalation,
     roundRecordsLost: _roundsLost,
     summaryAnswers: _summaryAnswers,
     summaryAnswersLost: _summaryAnswersLost,

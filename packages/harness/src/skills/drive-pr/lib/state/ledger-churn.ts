@@ -7,6 +7,7 @@
  */
 import {
   isUsableRoundPaths,
+  latestStructuralRecurrence,
   pruneRoundPaths,
   ROUND_PATHS_WINDOW,
   type RoundPaths,
@@ -47,12 +48,15 @@ function splitRoundPaths(paths: readonly RoundPaths[]): {
 /** The brake's bounded evidence and acknowledgment as the ledger carries them. */
 export function ledgerChurnFields(s: {
   roundPaths: readonly RoundPaths[];
+  lastEscalatedRound: number;
   churnAckRound?: number;
+  cutEscalationRound?: number;
   roundEvidence?: readonly LedgerRoundObservation[];
 }): {
   roundPaths?: RoundPaths[];
   olderRoundPaths?: RoundPaths[];
   churnAckRound?: number;
+  cutEscalationRound?: number;
   roundEvidence?: LedgerRoundObservation[];
 } {
   // Keep `roundPaths` within `ROUND_PATHS_WINDOW` so existing readers accept
@@ -61,6 +65,10 @@ export function ledgerChurnFields(s: {
   // stays present, distinct from a legacy ledger that never carried the field.
   return {
     ...splitRoundPaths(s.roundPaths),
+    ...(s.cutEscalationRound === undefined ||
+    s.cutEscalationRound <= s.lastEscalatedRound
+      ? {}
+      : { cutEscalationRound: s.cutEscalationRound }),
     ...(s.churnAckRound === undefined
       ? {}
       : { churnAckRound: s.churnAckRound }),
@@ -122,12 +130,14 @@ export function isOptionalChurnAckRound(
 
 /**
  * Trim `roundPaths` oldest-first until the rendered body fits `limit`, keeping
- * `churnAckRound` intact so an answered park is never forgotten under size pressure.
+ * `churnAckRound` and the newest recurrence that would lose a path entry.
+ * This keeps structural escalation armed independently of the brake.
  */
 export function cutRoundPathsToFit<
   L extends {
     roundPaths?: RoundPaths[];
     olderRoundPaths?: RoundPaths[];
+    cutEscalationRound?: number;
     cut: string[];
   },
 >(
@@ -143,13 +153,24 @@ export function cutRoundPathsToFit<
     (c) => c !== ROUND_PATHS_CUT && c !== OLDER_ROUND_PATHS_CUT,
   );
   let current = ledger;
-  for (let keep = paths.length - 1; keep >= 0; keep--) {
+  let cutEscalationRound = ledger.cutEscalationRound ?? 0;
+  for (let dropped = 1; dropped <= paths.length; dropped++) {
     const { olderRoundPaths: _older, ...rest } = ledger;
-    const split = splitRoundPaths(paths.slice(paths.length - keep));
+    const remaining = paths.slice(dropped);
+    // This cut can remove the pair spanning the last dropped entry and the
+    // first surviving one. Earlier iterations accounted for older pairs.
+    cutEscalationRound = Math.max(
+      cutEscalationRound,
+      latestStructuralRecurrence(paths.slice(dropped - 1, dropped + 1)),
+    );
     current = {
       ...rest,
-      ...split,
-      cut: [...cutBefore, keep === 0 ? ROUND_PATHS_CUT : OLDER_ROUND_PATHS_CUT],
+      ...splitRoundPaths(remaining),
+      ...(cutEscalationRound === 0 ? {} : { cutEscalationRound }),
+      cut: [
+        ...cutBefore,
+        remaining.length === 0 ? ROUND_PATHS_CUT : OLDER_ROUND_PATHS_CUT,
+      ],
     } as L;
     const measured = measure(current);
     if (measured.bytes <= limit)
@@ -227,6 +248,7 @@ export function seedChurnFields(
     rounds: number;
     roundPaths: RoundPaths[];
     lastEscalatedRound?: number;
+    cutEscalationRound?: number;
     churnAckRound?: number;
     churnEvidenceLost?: boolean;
     roundEvidence?: readonly LedgerRoundObservation[];
@@ -236,6 +258,7 @@ export function seedChurnFields(
     roundPaths?: RoundPaths[];
     olderRoundPaths?: RoundPaths[];
     churnAckRound?: number;
+    cutEscalationRound?: number;
     cut: readonly string[];
     roundEvidence?: readonly LedgerRoundObservation[];
   },
@@ -243,6 +266,7 @@ export function seedChurnFields(
   roundPaths: RoundPaths[];
   churnAckRound?: number;
   churnEvidenceLost?: boolean;
+  cutEscalationRound?: number;
   roundEvidence?: LedgerRoundObservation[];
 } {
   const rewound = ledger.round < local.rounds;
@@ -275,10 +299,12 @@ export function seedChurnFields(
     ack: churnAckRound ?? 0,
     localLost: local.churnEvidenceLost === true,
   });
-  const roundPaths = pruneRoundPaths(
-    importedRoundPaths,
-    rewound ? 0 : (local.lastEscalatedRound ?? 0),
+  const lastEscalatedRound = rewound ? 0 : (local.lastEscalatedRound ?? 0);
+  const cutEscalationRound = Math.max(
+    ledger.cutEscalationRound ?? 0,
+    rewound ? 0 : (local.cutEscalationRound ?? 0),
   );
+  const roundPaths = pruneRoundPaths(importedRoundPaths, lastEscalatedRound);
   const roundEvidence = seededRoundEvidence(
     local.roundEvidence,
     ledger.roundEvidence,
@@ -289,6 +315,7 @@ export function seedChurnFields(
     roundPaths,
     ...(churnAckRound === undefined ? {} : { churnAckRound }),
     ...(lost ? { churnEvidenceLost: true } : {}),
+    ...(cutEscalationRound <= lastEscalatedRound ? {} : { cutEscalationRound }),
     ...(roundEvidence === undefined ? {} : { roundEvidence }),
   };
 }

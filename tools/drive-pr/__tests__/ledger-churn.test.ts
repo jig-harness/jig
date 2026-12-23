@@ -175,6 +175,7 @@ describe("ledger structural-churn evidence", () => {
     const cut = renderLedger(l, fullBytes - 200);
     if ("error" in cut) throw new Error(cut.error);
     expect(cut.ledger.churnAckRound).toBe(2);
+    expect(cut.ledger.cutEscalationRound).toBeUndefined();
     expect(cut.ledger.roundPaths?.length ?? 0).toBeLessThan(entries.length);
     expect(
       cut.ledger.cut.some(
@@ -441,6 +442,81 @@ describe("ledger structural-churn evidence", () => {
     if ("error" in trimmedAllOlder) throw new Error(trimmedAllOlder.error);
     expect(trimmedAllOlder.ledger.olderRoundPaths).toBeUndefined();
     expect(trimmedAllOlder.ledger.roundPaths).toHaveLength(12);
+  });
+
+  it("carries a cut recurrence until structural escalation is acknowledged", () => {
+    const shared = `src/${"p".repeat(240)}.ts`;
+    const entries = Array.from({ length: 14 }, (_, i) => ({
+      round: i + 1,
+      paths: [i < 2 ? shared : `src/unique-${i}.ts`],
+    }));
+    const full = ledger({
+      round: 14,
+      olderRoundPaths: entries.slice(0, 2),
+      roundPaths: entries.slice(2),
+      churnAckRound: 10,
+    });
+    const uncut = renderLedger(full);
+    if ("error" in uncut) throw new Error(uncut.error);
+    const boundary = renderLedger(full, Buffer.byteLength(uncut.body) - 50);
+    if ("error" in boundary) throw new Error(boundary.error);
+    expect(boundary.ledger.olderRoundPaths).toEqual(entries.slice(1, 2));
+    expect(boundary.ledger.cutEscalationRound).toBe(2);
+    const withoutPair = renderLedger({
+      ...full,
+      olderRoundPaths: [],
+      cut: ["the older round paths"],
+    });
+    if ("error" in withoutPair) throw new Error(withoutPair.error);
+    const cut = renderLedger(full, Buffer.byteLength(withoutPair.body) + 150);
+    if ("error" in cut) throw new Error(cut.error);
+    const parsed = parseLedger(cut.body);
+    if (parsed?.kind !== "ledger") throw new Error("expected ledger");
+    expect(parsed.ledger.cutEscalationRound).toBe(2);
+    for (const invalid of [1, 2.5, 15]) {
+      const bad = cut.body.replace(
+        '"cutEscalationRound":2',
+        `"cutEscalationRound":${invalid}`,
+      );
+      expect(parseLedger(bad)?.kind).toBe("malformed");
+    }
+    expect(parsed.ledger.olderRoundPaths).toBeUndefined();
+    expect(parsed.ledger.roundPaths).toEqual(entries.slice(2));
+
+    const takeOver = (local: DriveState, incoming: Ledger) => {
+      const result = seedFromLedger(local, incoming);
+      if ("error" in result) throw new Error(result.error);
+      return result.state;
+    };
+    const seeded = takeOver(freshState(999), parsed.ledger);
+    expect(seeded.churnAckRound).toBe(10);
+    expect(seeded.churnEvidenceLost).toBeUndefined();
+    expect(structuralEscalationArmed(seeded)).toBe(true);
+    expect(
+      structuralEscalationArmed(
+        takeOver({ ...seeded, lastEscalatedRound: 1 }, parsed.ledger),
+      ),
+    ).toBe(true);
+    expect(
+      structuralEscalationArmed(
+        takeOver({ ...seeded, lastEscalatedRound: 2 }, parsed.ledger),
+      ),
+    ).toBe(false);
+
+    const rerendered = renderLedger(
+      ledgerFromState(seeded, {
+        generation: 5,
+        driver: full.driver,
+        narrative: [],
+        claims: [],
+      }),
+    );
+    if ("error" in rerendered) throw new Error(rerendered.error);
+    const next = parseLedger(rerendered.body);
+    if (next?.kind !== "ledger") throw new Error("expected ledger");
+    expect(
+      structuralEscalationArmed(takeOver(freshState(999), next.ledger)),
+    ).toBe(true);
   });
 
   it("writes an empty roundPaths array so it is distinct from a legacy ledger", () => {

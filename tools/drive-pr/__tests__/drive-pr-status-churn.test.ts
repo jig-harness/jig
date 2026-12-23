@@ -496,7 +496,7 @@ describe("drive-status.ts structural-churn brake", () => {
     expect(after?.churnEvidenceLost).toBeUndefined();
   }, 30000);
 
-  it("polls past a transient HEAD_MOVED from the churn brake and withdraws uncertified facts", async () => {
+  it("polls past a transient HEAD_MOVED from the churn brake without publishing facts", async () => {
     const repo = history(5);
     const early = await rounds(["medium", "low", "medium"], repo);
     for (const r of early.results) expectSpawnExit(exitOf(r), 0);
@@ -529,7 +529,7 @@ describe("drive-status.ts structural-churn brake", () => {
     expect(round4?.blobs).toBeUndefined();
   }, 30000);
 
-  it("withdraws uncertified facts on a non-tripping counting round when the PR moves", async () => {
+  it("withholds facts on a non-tripping counting round when the PR moves", async () => {
     const repo = history(2);
     const [head1, head2] = repo.heads as [string, string];
     const fx = writeFixture({
@@ -549,6 +549,89 @@ describe("drive-status.ts structural-churn brake", () => {
     expect(round1?.severe).toBeUndefined();
     expect(round1?.blobs).toBeUndefined();
   });
+
+  it.each(["head moved", "state unreadable"] as const)(
+    "keeps measurements out of durable state with a cut marker when %s",
+    async (failure) => {
+      const repo = history(2);
+      const [head1, head2] = repo.heads as [string, string];
+      const fx = writeFixture({
+        head: head1,
+        ...(failure === "head moved"
+          ? { headMovesTo: head2, headMovesAfter: 2 }
+          : {}),
+        threads: [finding("PRRT_1")],
+      });
+      const scoped = scopedStateDir(fx.stateDir, repo.cwd);
+      const seed = await driveState(
+        fx.stateDir,
+        ["bump-round", "999", "--head", head1],
+        repo.cwd,
+      );
+      expectSpawnExit({ ...seed, stderr: null }, 0);
+      const initial = readState(scoped, "999");
+      if (initial === null) throw new Error("expected drive state");
+      writeState(scoped, "999", { ...initial, churnEvidenceLost: true });
+
+      const preload = join(fx.dir, "observe-round-write.ts");
+      const log = join(fx.dir, "first-paths-write.json");
+      const module = new URL(
+        "../../../packages/harness/src/skills/drive-pr/lib/state/client.ts",
+        import.meta.url,
+      ).pathname;
+      writeFileSync(
+        preload,
+        `
+        import { mock } from "bun:test";
+        import { writeFileSync } from "node:fs";
+        import * as real from ${JSON.stringify(module)};
+        const original = real.runDriveState;
+        let written = false;
+        mock.module(${JSON.stringify(module)}, () => ({
+          ...real,
+          async runDriveState(args, opts) {
+            if (written && args[0] === "get" && ${failure === "state unreadable"})
+              return { code: 1, stdout: "", stderr: "test state reread failed" };
+            const result = await original(args, opts);
+            if (!written && args[0] === "record-paths" && result.code === 0) {
+              written = true;
+              writeFileSync(${JSON.stringify(log)}, result.stdout);
+            }
+            return result;
+          },
+        }));
+      `,
+      );
+      const result = await probeIn(fx.dir, fx.stateDir, head1, [], {
+        env: ENV,
+        cwd: repo.cwd,
+        preload,
+      });
+      expect(JSON.parse(readFileSync(log, "utf8"))).toEqual([
+        { round: 1, paths: ["a.ts"] },
+      ]);
+      expectSpawnExit(exitOf(result), failure === "head moved" ? 4 : 1);
+      expect(result.state).toBe(
+        failure === "head moved" ? "HEAD_MOVED" : "INDETERMINATE",
+      );
+      if (failure === "state unreadable")
+        expect(result.json.reason).toContain("test state reread failed");
+      expect(readState(scoped, "999")).toMatchObject({
+        churnEvidenceLost: true,
+        roundPaths: [{ round: 1, paths: ["a.ts"] }],
+      });
+      const cleared = await driveState(
+        fx.stateDir,
+        ["clear-churn-evidence-lost", "999"],
+        repo.cwd,
+      );
+      expectSpawnExit({ ...cleared, stderr: null }, 0);
+      expect(readState(scoped, "999")?.churnEvidenceLost).toBeUndefined();
+      expect((await stored(fx.stateDir, repo.cwd)).roundPaths).toEqual([
+        { round: 1, paths: ["a.ts"] },
+      ]);
+    },
+  );
 
   it("binds production record-paths to the counted round and refuses a superseded write", async () => {
     const repo = history(3);

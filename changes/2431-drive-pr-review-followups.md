@@ -8,10 +8,11 @@ release: patch
   history on the ledger (keeping `roundPaths` within the 12-round window for
   existing readers and carrying overflow entries in `olderRoundPaths`, with an
   explicit empty `roundPaths` list), reconciles imported history with a
-  returning clone's retained `lastEscalatedRound`, binds production
-  `record-paths` writes to the counted round, rechecks the pull request after
-  recording non-tripping measurements, withdraws every measured entry of an
-  uncertified round when the pull request moves, records an unknown finding
+  returning clone's retained `lastEscalatedRound`, preserves structural
+  escalation when a ledger size cut drops a recurring pair, binds
+  `record-paths` to the current head's counted round, publishes churn
+  measurements only after rereading the pull request's head and base, and
+  records an unknown finding
   severity as unmeasured rather than non-severe, validates `judged` facts
   strictly, reports standing churn parks and their actionable keys before
   reviewer gates, retries transient brake stops (including polling through
