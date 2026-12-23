@@ -39,7 +39,10 @@ import type { LiveQuotaReading, LiveQuotaWindow } from "./port.ts";
  */
 const MAX_SCAN_ENTRIES = 200_000;
 const MAX_SCAN_MS = 2000;
-const MAX_ROLLOUT_BYTES = 256 * 1024;
+const MAX_ROLLOUT_BYTES = 4 * 1024 * 1024;
+// The old 64 tails could read 16 MiB in total. Share that budget so a
+// larger individual rollout can be checked in full.
+const MAX_TOTAL_ROLLOUT_BYTES = 16 * 1024 * 1024;
 const INSTANT_LIMIT_MS = 8.64e15;
 const MTIME_SKEW_MARGIN_MS = 60_000;
 const MAX_FILES_READ = 64;
@@ -106,14 +109,19 @@ function parseWindowSlot(value: unknown): ParsedWindow | null {
 }
 
 /** Read the whole rollout within budget, or report that its records are unknown. */
-function readRollout(path: string): string | null | typeof PARTIAL {
+function readRollout(
+  path: string,
+  budget: { remainingBytes: number },
+): string | null | typeof PARTIAL {
   let fd: number | null = null;
   try {
     fd = openSync(path, "r");
     const length = fstatSync(fd).size;
     // A rollout can contain out-of-order timestamps. A record in the suffix
     // cannot establish that an omitted record is older.
-    if (length > MAX_ROLLOUT_BYTES) return PARTIAL;
+    if (length > MAX_ROLLOUT_BYTES || length > budget.remainingBytes)
+      return PARTIAL;
+    budget.remainingBytes -= length;
     const buf = Buffer.alloc(length);
     let filled = 0;
     while (filled < length) {
@@ -155,11 +163,11 @@ function recordJsonlFile(dir: string, name: string, state: ScanState): void {
   const fullPath = join(dir, name);
   try {
     state.files.push({ path: fullPath, mtimeMs: statSync(fullPath).mtimeMs });
+    if (state.files.length === 2 * MAX_CANDIDATES) keepNewestFiles(state.files);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT")
       state.statFailed = true;
   }
-  if (state.files.length === 2 * MAX_CANDIDATES) keepNewestFiles(state.files);
 }
 
 function readDirEntries(
@@ -351,6 +359,7 @@ interface Scan {
   unattributed: CandidateFile | null;
   partial: CandidateFile | null;
   passed: Passed;
+  remainingBytes: number;
 }
 
 interface NewestReading {
@@ -363,27 +372,28 @@ const UNREADABLE = Symbol("unreadable");
 const UNATTRIBUTED = Symbol("unattributed");
 
 /**
- * Read records from this login's rollouts. A partial rollout or an
- * unattributable record can supersede an older reading, so preserve those
- * signals unless a rollout is known to come from another login.
+ * The body of this login's rollout if it carries quota records, or `null`
+ * when there are none or a different login created it. The caller treats
+ * `UNREADABLE` (I/O failure), `UNATTRIBUTED` (unknown creator), and `PARTIAL`
+ * (incomplete body) as signals that newer telemetry may be missing.
  */
 function ownRateLimitsBody(
   path: string,
   login: CodexLogin,
-  passed: Passed,
+  scan: Scan,
 ): string | null | typeof UNREADABLE | typeof UNATTRIBUTED | typeof PARTIAL {
-  const body = readRollout(path);
+  const body = readRollout(path, scan);
   if (body === null) return UNREADABLE;
   if (body !== PARTIAL && !body.includes('"rate_limits"')) return null;
   const creator = rolloutCreator(path);
   if (creator === undefined) return UNREADABLE;
   if (creator === null || namesTooLittle(creator, login)) {
     if (body === PARTIAL) return PARTIAL;
-    passed.unattributed++;
+    scan.passed.unattributed++;
     return UNATTRIBUTED;
   }
   if (!createdBy(creator, login)) {
-    if (body !== PARTIAL) passed.foreign++;
+    if (body !== PARTIAL) scan.passed.foreign++;
     return null;
   }
   return body;
@@ -399,7 +409,7 @@ function supersedes(
 
 /** Fold one candidate file into the scan: a new best reading, or the file that keeps it unknown. */
 function absorb(scan: Scan, file: CandidateFile, login: CodexLogin): void {
-  const body = ownRateLimitsBody(file.path, login, scan.passed);
+  const body = ownRateLimitsBody(file.path, login, scan);
   if (body === UNREADABLE) scan.unreadable ??= file;
   else if (body === UNATTRIBUTED) scan.unattributed ??= file;
   else if (body === PARTIAL) scan.partial ??= file;
@@ -416,7 +426,7 @@ function incompleteReason(
   if (unattributed !== null && best !== null && supersedes(best, unattributed))
     return `rollout file ${unattributed.path} names no creating login this account can match, and could be newer than its best reading`;
   if (partial !== null && supersedes(best, partial))
-    return `rollout file ${partial.path} was not fully read within the ${MAX_ROLLOUT_BYTES / 1024} KiB read budget and could contain newer telemetry`;
+    return `rollout file ${partial.path} could contain newer telemetry and was not fully read within the quota read budget`;
   return null;
 }
 
@@ -436,6 +446,7 @@ function findNewestReading(
     unattributed: null,
     partial: null,
     passed: { foreign: 0, unattributed: 0 },
+    remainingBytes: MAX_TOTAL_ROLLOUT_BYTES,
   };
   let readCount = 0;
   for (const file of files) {
