@@ -222,7 +222,7 @@ export function previewOf(
   config: string | undefined,
   diff: string | undefined,
   round?: PublicationPreview["round"],
-  own: readonly ChangedFile[] = files,
+  protectedFiles?: readonly string[],
 ): PublicationPreview | undefined {
   const paths = files.map(({ path }) => path).sort();
   if (
@@ -241,13 +241,14 @@ export function previewOf(
     paths.some((path) => path.length > 512 || /[\p{C}\uFFFD]/u.test(path))
   )
     return undefined;
-  const protectedFiles = protectedPaths(own, config).sort();
   const material = {
     commit,
     title,
     body,
     files: paths,
-    protectedFiles,
+    protectedFiles: protectedFiles
+      ? [...protectedFiles]
+      : protectedPaths(files, config).sort(),
     ...(round ? { round } : {}),
     ...(diff !== undefined && diff.length <= 24_576 && !diff.includes("\uFFFD")
       ? { diff }
