@@ -1,5 +1,5 @@
 ### Fixed
 
-- When the dashboard cannot reach Jig, its connection notice shows the
-  privacy-safe failure detail (the route and refusal reason) beneath the short
-  status, so an operator can see and report what failed.
+- When the dashboard cannot reach Jig and has a route and a privacy-safe
+  refusal reason to report, its connection notice shows those details beneath
+  the short status so an operator can report what failed.
