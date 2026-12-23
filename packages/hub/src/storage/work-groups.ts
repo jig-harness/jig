@@ -51,6 +51,12 @@ export interface WorkGroupScope {
   readonly pickupLabels?: readonly string[];
 }
 
+export interface WorkGroupSelection extends WorkGroupScope {
+  readonly selected: WorkGroup;
+  /** Search needs counts after matching all the filters. */
+  readonly searchAll: boolean;
+}
+
 type Ref = SourceItemRef & {
   readonly workId: string;
   readonly repo: string;
@@ -87,6 +93,22 @@ export interface WorkGroups {
   readonly representedByPull: ReadonlySet<string>;
   readonly counts: WorkGroupCounts;
   groupOf(workId: string): WorkGroup | undefined;
+}
+
+/** Older searches cover the full inventory. The outside-progress search reads only these four groups. */
+export function groupCandidates(
+  scope: WorkGroupSelection | undefined,
+  groups: WorkGroups | undefined,
+) {
+  if (!scope || !groups) return undefined;
+  if (!scope.searchAll) return groups[scope.selected];
+  if (!scope.outsideProgress) return undefined;
+  return new Map([
+    ...groups.active,
+    ...groups.pulls,
+    ...groups.queue,
+    ...groups.outside,
+  ]);
 }
 
 type Recorded = {

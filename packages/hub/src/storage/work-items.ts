@@ -45,6 +45,7 @@ import {
   type WorkAttempt,
 } from "./work-attempt.ts";
 import {
+  groupCandidates,
   isOpen,
   readWorkGroups,
   refsIn,
@@ -53,6 +54,7 @@ import {
   type WorkGroup,
   type WorkGroupCounts,
   type WorkGroupScope,
+  type WorkGroupSelection,
   type WorkGroups,
 } from "./work-groups.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
@@ -176,11 +178,7 @@ export interface WorkCandidate {
 interface WorkListRead {
   readonly linkedRepositories: readonly string[];
   readonly rejectOverflow?: boolean;
-  readonly groups?: WorkGroupScope & {
-    readonly selected: WorkGroup;
-    /** Search needs counts after matching all the filters. */
-    readonly searchAll: boolean;
-  };
+  readonly groups?: WorkGroupSelection;
   readonly updatedTimes?: boolean;
   /** A query restricted to terminal workflow states cannot match source-open rows. */
   readonly endedOnly?: boolean;
@@ -224,21 +222,6 @@ const changedMs = sql`(SELECT MAX(COALESCE(NULLIF(json_extract(e.body,'$.sourceU
   FROM event_record AS e WHERE e.p=i.p AND e.entity=i.item
     AND e.family IN ('trusted-confirmation','connector-hint'))`;
 
-function candidateGroup(
-  scope: WorkListRead["groups"],
-  groups: WorkGroups | undefined,
-) {
-  if (!scope || !groups) return undefined;
-  if (!scope.searchAll) return groups[scope.selected];
-  if (!scope.outsideProgress) return undefined;
-  return new Map([
-    ...groups.active,
-    ...groups.pulls,
-    ...groups.queue,
-    ...groups.outside,
-  ]);
-}
-
 function candidateWindow(
   running: readonly SourceItemRef[],
   closedSinceMs: number | undefined,
@@ -246,7 +229,7 @@ function candidateWindow(
   groups: WorkGroups | undefined,
 ) {
   const scope = selection?.groups;
-  const groupRefs = candidateGroup(scope, groups);
+  const groupRefs = groupCandidates(scope, groups);
   const open = selection?.endedOnly
     ? sql`0`
     : groupRefs
