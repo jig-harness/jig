@@ -49,6 +49,7 @@ import {
 } from "./source-binding-commands.ts";
 import {
   boundTarget,
+  DISPATCH_HELD_REASON,
   dispatchTarget,
   ensureFresh,
   labelLinear,
@@ -90,7 +91,7 @@ const REASONS = {
   "quarantine-active": "nothing new is offered during the recovery quarantine",
   "grant-unavailable":
     "the host has not connected with its current grant; start it, then try again",
-  "work-held": "the issue is held or stopped",
+  "work-held": DISPATCH_HELD_REASON,
   "already-offered": "the issue is already offered to a host",
   "already-claimed": "a host already works on the issue",
   "work-completed": "an attempt has completed this issue",
@@ -211,7 +212,11 @@ function startable(
       "the repository's .config/jig.yaml hold labels are invalid",
     );
   const held = matchedHoldLabel(item.labels, holdLabels);
-  if (held) throw new RefusedCommand("held", `the issue has the label ${held}`);
+  if (held)
+    throw new RefusedCommand(
+      "held",
+      `The issue has the label ${held}. Remove that label in the tracker, then dispatch again.`,
+    );
   return { title: item.title, watermark };
 }
 

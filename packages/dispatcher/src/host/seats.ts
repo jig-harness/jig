@@ -3,6 +3,7 @@
 // agent proposed may then wait for its owner, so it counts only toward the
 // host's limit.
 import type { HostConfig, Runner, RunnerStage } from "./config.ts";
+import { dispatchProvider } from "./dispatch-provider.ts";
 import type { MemoryRoom } from "./memory.ts";
 import {
   choiceReason,
@@ -43,6 +44,34 @@ export interface Seat {
   readonly leave: () => void;
 }
 
+type Choice =
+  | {
+      readonly runner: Runner;
+      readonly turnRunner: Runner;
+      readonly eligible: readonly Runner[];
+      readonly weeklyChoice: boolean;
+      readonly reason: string;
+    }
+  | {
+      readonly runner: undefined;
+      readonly turnRunner: undefined;
+      readonly eligible: readonly Runner[];
+      readonly weeklyChoice: false;
+      readonly reason: string;
+    };
+
+function choiceDecision(
+  runner: Runner | undefined,
+  name: string | undefined,
+  weeklyChoice: boolean,
+  weighted: boolean,
+): string {
+  if (name !== undefined) return "by issue label";
+  if (weeklyChoice) return "because its weekly limit resets first";
+  if (weighted) return `by weighted turn (weight ${runner?.weight ?? 1})`;
+  return "by list order";
+}
+
 /** `freed` is told whenever another attempt may fit. */
 export function openSeats(
   config: Pick<HostConfig, "runners" | "limit"> &
@@ -54,6 +83,8 @@ export function openSeats(
   isUnread: (runner: Runner) => boolean = () => false,
   /** How many agents the host's memory holds, when the operator sized one. */
   memory?: MemoryRoom,
+  /** When the runner's weekly limit resets, when its usage says. */
+  weeklyReset: (runner: Runner) => number | undefined = () => undefined,
 ) {
   const { limit } = config;
   const repos = Object.keys(config.repositories ?? {});
@@ -116,7 +147,41 @@ export function openSeats(
     return read;
   }
 
-  function choose(runners: readonly Runner[], route: Route, name?: string) {
+  /** Within the chosen runner's provider, keep only runners whose weekly limit
+   * resets first. When any peer has a known reset, peers with an unknown reset
+   * are excluded alongside later ones; when none has a known reset, the chosen
+   * runner stands unchanged. Unread usage has already been passed over when any
+   * runner's reserve can be read. */
+  function preferWeeklyReset(
+    picked: Runner,
+    readable: readonly Runner[],
+    turn: ReturnType<typeof runnerTurn> | undefined,
+  ) {
+    const provider = dispatchProvider(picked);
+    const peers = readable.filter(
+      (runner) => dispatchProvider(runner) === provider,
+    );
+    if (peers.length < 2) return { runner: picked, weeklyChoice: false };
+    const resets = new Map(
+      peers.map((runner) => [runner, weeklyReset(runner)] as const),
+    );
+    const known = [...resets.values()].filter(
+      (reset): reset is number => reset !== undefined,
+    );
+    if (known.length === 0) return { runner: picked, weeklyChoice: false };
+    const earliest = Math.min(...known);
+    const winners = peers.filter((runner) => resets.get(runner) === earliest);
+    const weeklyChoice = winners.length < peers.length;
+    if (winners.includes(picked)) return { runner: picked, weeklyChoice };
+    const runner = (turn ? turn.choose(winners) : winners[0]) ?? picked;
+    return { runner, weeklyChoice };
+  }
+
+  function choose(
+    runners: readonly Runner[],
+    route: Route,
+    name?: string,
+  ): Choice {
     const turn = turnFor(runners);
     const able: Runner[] = [];
     const passed: string[] = [];
@@ -131,17 +196,31 @@ export function openSeats(
       else able.push(runner);
     }
     const eligible = readFirst(able, passed);
-    const runner =
+    const turnRunner =
       name === undefined && turn ? turn.choose(eligible) : eligible[0];
-    const decision =
-      name !== undefined
-        ? "by issue label"
-        : turn
-          ? `by weighted turn (weight ${runner?.weight ?? 1})`
-          : "by list order";
+    if (!turnRunner)
+      return {
+        runner: undefined,
+        turnRunner: undefined,
+        eligible,
+        weeklyChoice: false,
+        reason: choiceReason(
+          undefined,
+          route,
+          choiceDecision(undefined, name, false, Boolean(turn)),
+          passed,
+        ),
+      };
+    const { runner, weeklyChoice } =
+      name === undefined
+        ? preferWeeklyReset(turnRunner, eligible, turn)
+        : { runner: turnRunner, weeklyChoice: false };
+    const decision = choiceDecision(runner, name, weeklyChoice, Boolean(turn));
     return {
       runner,
+      turnRunner,
       eligible,
+      weeklyChoice,
       reason: choiceReason(runner, route, decision, passed),
     };
   }
@@ -250,29 +329,34 @@ export function openSeats(
       };
     },
 
-    explain: (name: string | undefined, route: Route) =>
-      config.runners.some(routingEnabled) || route.allowedProviders
-        ? choose(config.runners, route, name).reason
-        : undefined,
+    explain: (name: string | undefined, route: Route) => {
+      const choice = choose(config.runners, route, name);
+      return config.runners.some(routingEnabled) ||
+        route.tier ||
+        route.allowedProviders ||
+        choice.weeklyChoice
+        ? choice.reason
+        : undefined;
+    },
 
     take(name?: string, route: Route = { stage: "pickup" }): Seat | undefined {
       if (held >= limit) return undefined;
       memory?.sample(agents());
       if (!hasMemory()) return undefined;
       const { runners } = config;
-      const routing = runners.some(routingEnabled);
+      const routing = route.tier !== undefined || runners.some(routingEnabled);
       const turn = turnFor(runners);
-      let selected = choose(runners, route, name);
-      const first = selected.runner;
-      if (!first) return undefined;
+      const initial = choose(runners, route, name);
+      if (!initial.runner) return undefined;
       const share = memory?.hold();
-      let at = first;
+      let selected = initial;
+      let at = initial.runner;
       let started = false;
       const occupy = (change: 1 | -1) => {
         count(at, change);
         const key = keyOf(at, route.stage);
         stages.set(key, atStage(at, route.stage) + change);
-        if (!started) turn?.reserve(at, change);
+        if (!started) turn?.reserve(selected.turnRunner, change);
       };
       occupy(1);
       held += 1;
@@ -287,12 +371,13 @@ export function openSeats(
       return {
         route,
         runner: () => at,
-        reason: () => (routing ? selected.reason : undefined),
+        reason: () =>
+          routing || selected.weeklyChoice ? selected.reason : undefined,
         started() {
           if (started || state !== "runs") return;
           share?.launched();
-          turn?.started(at, selected.eligible);
-          turn?.reserve(at, -1);
+          turn?.started(selected.turnRunner, selected.eligible);
+          turn?.reserve(selected.turnRunner, -1);
           started = true;
         },
         move() {

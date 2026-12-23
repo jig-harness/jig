@@ -1,7 +1,7 @@
 // Scope: what the eligibility evaluator knows of each issue marked for pickup,
 // read at one moment, and what it decided about the ones it does not offer.
 // Offers themselves are recorded in `offers.ts`, with the same record.
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import {
   changed,
   first,
@@ -14,6 +14,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { SHUTDOWN_TRY_RETURNED } from "./lapse.ts";
 import { claimable, type PendingOffer, type PickupRecord } from "./offers.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
 import {
@@ -44,8 +45,8 @@ export interface PickupQuery {
   readonly partition: string;
   /** The stable IDs of the repositories to look in. */
   readonly repositoryIds: readonly string[];
-  /** The label that marks an issue for pickup. */
-  readonly label: string;
+  /** The label that marks an issue for pickup, when automatic label pickup is enabled. */
+  readonly label?: string | undefined;
   readonly workIdOf: (item: string) => string;
   readonly host?: Omit<CheckedHost, "nowMs">;
 }
@@ -64,6 +65,8 @@ export interface PickupIssue {
   readonly current: boolean;
   readonly blockers: readonly PickupBlocker[];
   readonly stopped: boolean;
+  /** A host stop returned the try of the latest attempt, which a dispatch started. */
+  readonly dispatched?: boolean;
   /** A hold in force, and when the last one ends. */
   readonly hold?: { readonly untilMs: number | null };
   /** 0 before the first evaluation. */
@@ -250,6 +253,36 @@ function openAttempt(
     : {};
 }
 
+function returnedShutdownDispatch(workId: SQL) {
+  return sql`EXISTS (SELECT 1 FROM attempt AS a
+    JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id
+      AND r.attempt_no=a.attempt_no
+    JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
+    JOIN event_record AS e ON e.p=a.p AND e.family=${SHUTDOWN_TRY_RETURNED}
+      AND e.entity=a.work_id AND e.revision=a.attempt_no
+    JOIN work_order AS w ON w.p=a.p AND w.work_id=a.work_id
+    WHERE a.p='work' AND a.work_id=${workId}
+      AND a.attempt_no=(SELECT max(attempt_no) FROM attempt
+        WHERE p='work' AND work_id=a.work_id)
+      AND a.terminal='released:host-shutdown'
+      AND w.remaining>=1
+      AND o.status='claimed'
+      AND json_type(o.payload,'$.automatic') IS NULL
+      AND json_type(o.payload,'$.round') IS NULL
+      AND json_type(o.payload,'$.followup') IS NULL)`;
+}
+
+function dispatchedOf(
+  db: Queries,
+  workId: string,
+): Pick<PickupIssue, "dispatched"> {
+  const dispatched = first(
+    db,
+    sql`SELECT 1 WHERE ${returnedShutdownDispatch(sql`${workId}`)}`,
+  );
+  return dispatched ? { dispatched: true } : {};
+}
+
 function evaluationOf(
   db: Queries,
   workId: string,
@@ -302,13 +335,24 @@ function keep(tx: Queries, kept: KeptPickup): boolean {
 function markedIssues(query: PickupQuery) {
   const partition = checkSourcePartition(query.partition);
   const repositories = JSON.stringify(query.repositoryIds.map(identifier));
+  const openInRepos = sql`i.source_kind='issue' AND i.closed_ms IS NULL
+    AND i.source_state IS NOT 'closed'
+    AND COALESCE(i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'), 0)
+    AND json_extract(i.item,'$[0]') IN (SELECT value FROM json_each(${repositories}))`;
+  const returned = sql`SELECT i.p,i.item FROM event_record AS e
+    JOIN work_order AS w ON w.p=e.p AND w.work_id=e.entity
+    JOIN source_item AS i ON i.p=json_extract(w.target,'$[0]')
+      AND i.item=json_extract(w.target,'$[1]')
+    WHERE e.p='work' AND e.family=${SHUTDOWN_TRY_RETURNED}
+      AND ${returnedShutdownDispatch(sql`w.work_id`)}
+      AND i.p=${partition}
+      AND ${openInRepos}`;
+  if (query.label === undefined) return returned;
   return sql`SELECT i.p,i.item FROM item_facet AS f
     CROSS JOIN source_item AS i ON i.p=f.p AND i.item=f.item
     WHERE f.p=${partition} AND f.facet='issue-label' AND f.value_text=${query.label}
-      AND i.source_kind='issue' AND i.closed_ms IS NULL
-      AND i.source_state IS NOT 'closed'
-      AND COALESCE(i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'), 0)
-      AND json_extract(i.item,'$[0]') IN (SELECT value FROM json_each(${repositories}))`;
+      AND ${openInRepos}
+    UNION ${returned}`;
 }
 
 /** Read-only views of pickup state, for a preview that writes nothing. */
@@ -327,6 +371,7 @@ export function pickupReadOperations(read: Queries, now: () => number) {
       target,
       watermark: latestWatermark(read, { partition, target: item }),
       ...controlsOf(read, workId, target, { partition, item }, nowMs),
+      ...dispatchedOf(read, workId),
       ...evaluationOf(read, workId),
       ...openOffer(read, workId, nowMs),
       ...openAttempt(read, workId),
@@ -431,7 +476,9 @@ export function pickupReadOperations(read: Queries, now: () => number) {
             host !== undefined &&
             hostGrantMatches(read, "work", { ...host, nowMs }),
           issues: read
-            .all<{ item: string }>(sql`${marked} ORDER BY i.item`)
+            .all<{ item: string }>(
+              sql`SELECT item FROM (${marked}) ORDER BY item`,
+            )
             .map(({ item }) => issueOf(query, storedIdentifier(item), nowMs))
             .filter(({ workId }) => !coveredByTakeover(read, workId)),
         };

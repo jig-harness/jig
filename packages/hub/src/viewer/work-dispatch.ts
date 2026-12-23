@@ -204,10 +204,16 @@ const DISPATCH_REFUSALS: Readonly<Record<string, RefusalCode>> = {
   "recovery-paused": "recovery-paused",
 };
 
+export const DISPATCH_HELD_REASON =
+  "The issue is held or stopped. A person can list its holds with jig hub work show and lift one with jig hub work release --hold. If the hold comes from related work, release it there. If a tracker label holds the issue, remove it in the tracker. Then dispatch again.";
+
 export function mapDispatchRefusal(code: string): RequestRefusal {
   if (code === "busy") return new RequestRefusal("hub-busy", 1_000);
   return new RequestRefusal(
     DISPATCH_REFUSALS[code] ?? "dependency-unavailable",
+    undefined,
+    undefined,
+    code === "work-held" ? DISPATCH_HELD_REASON : undefined,
   );
 }
 

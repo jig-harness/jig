@@ -88,6 +88,66 @@ test.each(["during the first listing", "between listing passes"])(
   60_000,
 );
 
+test("reports the requested team when the open-issue reply is incomplete", async () => {
+  await using env = await openLinearHub({
+    overrideLinear({ operation }) {
+      if (operation === "JigLinearOpenIssues")
+        return Response.json({
+          data: { organization: { id: WORKSPACE }, team: { id: TEAM } },
+        });
+      return undefined;
+    },
+  });
+  await using _running = env.intake.start();
+  await env.pass(() =>
+    env.linearServer.requests.some(
+      ({ operation }) => operation === "JigLinearOpenIssues",
+    ),
+  );
+  expect(env.defects).toEqual([
+    {
+      stage: "read",
+      partition: LINEAR_PARTITION,
+      target: { kind: "issues", namespace: TEAM },
+      cause: "incomplete-read",
+    },
+  ]);
+});
+
+test("the Linear open listing reconciles relations without an update or a marked issue", async () => {
+  await using env = await openLinearHub({ linearPickupLabel: PICKUP_LABEL });
+  const { hub, intake, linearServer } = env;
+  const id = issueId(0);
+  const parent = { id: issueId(1) };
+  const blocker = makeIssue(issueId(2));
+  const blockers = () =>
+    hub.hub.sourceLinks(LINEAR_PARTITION, issueTarget(TEAM, id));
+  const assign = (relations: Parameters<typeof makeIssue>[1]) =>
+    linearServer.issues.set(id, makeIssue(id, { labels: [], ...relations }));
+  assign({});
+  await using _running = intake.start();
+  await env.pass(() => item(env, id) !== undefined);
+  assign({ parent });
+  await env.pass(() => item(env, id)?.parentId === parent.id, 2 * PASS_MS);
+  expect(blockers()).toEqual([]);
+
+  assign({ parent, blockedBy: [blocker] });
+  await env.pass(() => blockers().length === 1, 2 * PASS_MS);
+  expect(blockers()).toMatchObject([
+    { relation: "blocked-by", peer: { item: issueTarget(TEAM, blocker.id) } },
+  ]);
+
+  assign({});
+  await env.pass(() => item(env, id)?.parentId === null, 2 * PASS_MS);
+  expect(blockers()).toEqual([]);
+  expect(
+    linearServer.requests.some(
+      ({ operation }) => operation === "JigLinearIssue",
+    ),
+  ).toBe(false);
+  expect(env.defects).toEqual([]);
+}, 60_000);
+
 test("polling-only background reads leave room for marked issues and changes", async () => {
   const callsPerHour = 30;
   await using env = await openLinearHub({

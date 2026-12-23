@@ -10,6 +10,7 @@ import type {
   LinearChanges,
   LinearListingProgress,
 } from "../storage/linear-listing-progress.ts";
+import { reportReadFailure } from "./defect.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
 import {
   ENDS_PASS,
@@ -66,8 +67,8 @@ export function createLinearIssueLister(
   const { storage, reader, refresher, nowMs, repositoryFor } = options;
   const partition = trackerPartition(options.organizationId);
 
-  function report(cause: string, stage: "read" | "refresh" = "refresh") {
-    options.onDefect?.({ stage, partition, cause });
+  function report(cause: string) {
+    options.onDefect?.({ stage: "refresh", partition, cause });
   }
 
   function stopped(result: RefreshResult | undefined) {
@@ -139,8 +140,12 @@ export function createLinearIssueLister(
       selection,
     );
     if (!answer.ok) {
-      if (answer.failure.cause !== undefined)
-        report(answer.failure.cause, "read");
+      reportReadFailure(
+        options.onDefect,
+        partition,
+        { kind: "issues", namespace: teamId },
+        answer.failure,
+      );
       return stopFor(answer.failure.code);
     }
     const page = answer.value;

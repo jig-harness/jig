@@ -201,6 +201,16 @@ export function overlongReason(
     : undefined;
 }
 
+function heldRetry({ holds }: ScopedWork): ViewerFailure {
+  const release = holds.length
+    ? "A person can find it with jig hub work show and lift it with jig hub work release --hold. Release any remaining hold or stop at its source."
+    : "A person must release it at its source, such as the related work or through the Hub administrator.";
+  return refuse(
+    "work-stopped",
+    `The work is held or stopped. ${release} Then reread the work and use jig hub work retry --attempt with the current attempt and evidence revision.`,
+  );
+}
+
 function precondition(request: WorkRequest, work: ScopedWork, now: number) {
   if (
     "expectedEvidenceRevision" in request.payload &&
@@ -211,7 +221,7 @@ function precondition(request: WorkRequest, work: ScopedWork, now: number) {
       "The work evidence changed. Read the current work before making a new request.",
     );
   if (request.kind === "work.retry" && (work.held || work.humanStopped))
-    return refuse("work-stopped", "The work is held or stopped.");
+    return heldRetry(work);
   if (
     request.kind === "work.hold" &&
     request.payload.holdUntilAtMs !== undefined &&

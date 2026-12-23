@@ -213,6 +213,16 @@ const CLOSED = {
   closedAt: "2026-12-16T12:59:00Z",
 };
 
+test("moving an issue under another repository's parent keeps its result", async () => {
+  await using attempt = await started();
+  await edit(attempt.offers, {
+    parent: { number: 2, repository: { databaseId: REPO_ID + 1 } },
+  });
+  expect(await attempt.push()).toMatchObject(done);
+  expect(await attempt.draft()).toMatchObject(done);
+  expect(attempt.opens()).toBe(1);
+});
+
 test.each([
   ["closed", CLOSED],
   ["with its pickup label taken off", { labels: labels("area:docs") }],

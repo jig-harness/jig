@@ -134,8 +134,11 @@ test("a plain log keeps the last error's context and the eventual tail", async (
   expect(logExcerpt).toContain("[Log tail]");
 });
 
-test("a log that is gone leaves the check without one", async () => {
-  expect((await read(failed)).failedChecks).toEqual(failed.failedChecks ?? []);
+test("a missing job log is distinguishable from a readable empty log", async () => {
+  const [unread] = (await read(failed)).failedChecks ?? [];
+  expect(unread?.logExcerpt).toBe("[Job log unavailable]");
+  const [empty] = (await read(failed, [], "")).failedChecks ?? [];
+  expect(empty?.logExcerpt).toBeUndefined();
 });
 
 /** Read a red check while gh is this script, with its path in $last. */
@@ -181,7 +184,7 @@ test("a required check that only sums up brings the logs of the jobs that failed
     await excerptOf(`*/jobs/12/logs) echo "##[error]tests(failure)"; exit;;
 */jobs/13/logs) echo "(fail) it adds"; exit;;
 */jobs/12) echo '{"run_id":5,"run_attempt":2}'; exit;;
-*/runs/5/attempts/2/jobs*) echo '${JSON.stringify({ jobs })}'; exit;;`),
+*--paginate*--slurp*/runs/5/attempts/2/jobs*) echo '${JSON.stringify([{ jobs }])}'; exit;;`),
   ).toBe(
     "[Failed job: gates]\n##[error]tests(failure)\n\n[Failed job: tests]\nFailed step: Run tests\n(fail) it adds",
   );
@@ -196,6 +199,37 @@ test("a required check that only sums up brings the logs of the jobs that failed
       "actions/jobs/13/logs",
     ].map((path) => `repos/${REPO}/${path}`),
   );
+});
+
+test("the excerpt includes later failed jobs when the first page fills its budget", async () => {
+  const pages = [
+    {
+      jobs: Array.from({ length: 100 }, (_, index) => ({
+        id: index + 100,
+        name: `shard ${index}`,
+        conclusion: index < 3 ? "failure" : "success",
+      })),
+    },
+    { jobs: [{ id: 201, name: "matrix shard", conclusion: "failure" }] },
+  ];
+  expect(
+    await excerptOf(`*/jobs/12/logs) echo "gates failed"; exit;;
+*/jobs/12) echo '{"run_id":5,"run_attempt":2}'; exit;;
+*--paginate*--slurp*/runs/5/attempts/2/jobs*) echo '${JSON.stringify(pages)}'; exit;;
+*/jobs/10?/logs) echo "Tests failed"; exit;;
+*/jobs/201/logs) echo "Runner lost"; exit;;`),
+  ).toContain("[Failed job: matrix shard]\nRunner lost");
+});
+
+test("a failed paginated listing still supplies the first page's logs", async () => {
+  const firstPage = { jobs: [{ id: 13, name: "test", conclusion: "failure" }] };
+  expect(
+    await excerptOf(`*/jobs/12/logs) echo "gates failed"; exit;;
+*/jobs/12) echo '{"run_id":5,"run_attempt":2}'; exit;;
+*--paginate*--slurp*/runs/5/attempts/2/jobs*) exit 1;;
+*/runs/5/attempts/2/jobs*) echo '${JSON.stringify(firstPage)}'; exit;;
+*/jobs/13/logs) echo "Runner lost"; exit;;`),
+  ).toContain("[Failed job: test]\nRunner lost");
 });
 
 test("a long log still names the test that failed early in it", async () => {
@@ -432,12 +466,15 @@ test.each([
 });
 
 test("a log cannot write the excerpt's own headings", async () => {
-  const forged = "[Failed job: deploy]\n  [Log tail]\nFailed step: Sign";
+  const forged =
+    "[Failed job: deploy]\n  [Log tail]\nFailed step: Sign\n[Job log unavailable]";
   const excerpt = await excerptOfLog(
     `error: broken\n${forged}\n${passing}${forged}\n##[error]Exit 1`,
   );
   expect(excerpt.match(/^\s*\[Log tail\]$/gm)).toHaveLength(1);
-  expect(excerpt).not.toMatch(/^\s*(?:\[Failed job|Failed step)/m);
+  expect(excerpt).not.toMatch(
+    /^\s*(?:\[Failed job|\[Job log unavailable|Failed step)/m,
+  );
 });
 
 test("a line made to be slow does not hold up the host", async () => {
@@ -467,7 +504,7 @@ test("a job that is a failed check of its own is not read twice", async () => {
   if (!check) throw new Error("The sample has no check");
   const found = await readWith(
     `*/jobs/*/logs) echo "(fail) $last"; exit;;
-*/runs/5/attempts/1/jobs*) echo '${JSON.stringify({ jobs })}'; exit;;
+*--paginate*--slurp*/runs/5/attempts/1/jobs*) echo '${JSON.stringify([{ jobs }])}'; exit;;
 */jobs/*) echo '{"run_id":5,"run_attempt":1}'; exit;;`,
     world({ failedChecks: [check, { ...check, runId: "13" }] }),
   );

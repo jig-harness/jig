@@ -7,6 +7,7 @@ import type {
   GithubReader,
   GithubRepository,
 } from "../intake/github-reader.ts";
+import { RefusedCommand } from "./administration-input.ts";
 import { unread } from "../intake/read.ts";
 import { scopeNamespace, targetNamespace } from "../intake/targets.ts";
 import {
@@ -103,6 +104,8 @@ export function byOwner(
         signal,
         openOnly,
       ),
+    releaseInventory: (repositoryId, signal) =>
+      ofRepository(repositoryId).releaseInventory(repositoryId, signal),
     followupThreads: (repositoryId, number, mergeSha, signal) =>
       ofRepository(repositoryId).followupThreads(
         repositoryId,
@@ -112,10 +115,14 @@ export function byOwner(
       ),
     readPulls: (repositoryId, targets, signal) =>
       ofRepository(repositoryId).readPulls(repositoryId, targets, signal),
-    readMergeability: (requests, signal) => {
+    readMergeability: (requests, signal, onInvalid) => {
       const first = requests[0];
       return first
-        ? ofRepository(first.repositoryId).readMergeability(requests, signal)
+        ? ofRepository(first.repositoryId).readMergeability(
+            requests,
+            signal,
+            onInvalid,
+          )
         : Promise.resolve(unread("outside-scope"));
     },
     openIssues: (repositoryId, cursor, signal) =>
@@ -168,5 +175,35 @@ export function forgeByOwner(
           })
         : apiOf(ownerId).rest(request);
     },
+  };
+}
+
+/** Resolve an administrator's report through the configured repository's reader. */
+export function releaseInventoryFor(
+  reader: GithubReader | undefined,
+  repositories: readonly GithubRepository[] | undefined,
+  signal: AbortSignal,
+) {
+  if (!reader || !repositories) return undefined;
+  return async (repo: string) => {
+    const repository = repositories.find(
+      ({ owner, name }) =>
+        `${owner}/${name}`.toLowerCase() === repo.toLowerCase(),
+    );
+    if (!repository)
+      throw new RefusedCommand(
+        "not-bound",
+        "the GitHub repository is not configured",
+      );
+    const answer = await reader.releaseInventory(
+      repository.repositoryId,
+      signal,
+    );
+    if (!answer.ok)
+      throw new RefusedCommand(
+        answer.failure.code,
+        "the release inventory could not be read",
+      );
+    return answer.value;
   };
 }

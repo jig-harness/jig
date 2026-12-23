@@ -749,21 +749,6 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
         ];
       }),
 
-    /** Open pull request work IDs across `repositoryIds`, used only for
-     * startup/gap seeding of the Web Push ready-count index (never per send). */
-    openPullIds: (repositoryIds: readonly string[]): readonly string[] =>
-      readQuery(() => {
-        if (repositoryIds.length === 0) return [];
-        return db
-          .all<{ partition: string; item: string }>(
-            sql`SELECT p AS partition, item FROM source_item
-                WHERE p LIKE 'repo:%' AND source_kind='pull' AND closed_ms IS NULL
-                  AND repo IN (SELECT value FROM json_each(${list(repositoryIds)}))`,
-          )
-          .map(workIdOf)
-          .filter((id): id is string => id !== undefined);
-      }),
-
     /** Incrementally changed work IDs from `stream_delta` after `afterSerial`
      * without scanning all items. Expands control targets via `work_order.target`
      * and includes controls that lapsed between `sinceAtMs` and `nowMs`. Returns

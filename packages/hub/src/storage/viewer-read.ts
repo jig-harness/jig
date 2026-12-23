@@ -9,6 +9,7 @@ import { storageFailure } from "./connection.ts";
 import { feedOperations } from "./feed.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { KEPT_CHANGES, keptChangeTimes } from "./source-change.ts";
 import { keepStatements } from "./statements.ts";
 import { workItemOperations, type WorkItems } from "./work-items.ts";
 import { sliceWorkRead, type WorkReadRows } from "./work-read-rows.ts";
@@ -69,6 +70,9 @@ export function viewerRead(
   foldLog: () => Promise<void>,
 ) {
   const admitted = readerQueue();
+  // Stored facts this Hub's readers keep between reads; never shared with
+  // another Hub in the same process.
+  const keptChanges = keptChangeTimes();
   return async <T>(
     /** The moment to read at. A function is asked once the reader is admitted,
      * in the same turn that pins what it reads. */
@@ -91,7 +95,10 @@ export function viewerRead(
       reader
         .query("SELECT generation FROM instance_root WHERE singleton=1")
         .get();
-      const db = observedQueries(drizzle(reader), new Map());
+      const db = observedQueries(
+        drizzle(reader),
+        new Map([[KEPT_CHANGES, keptChanges]]),
+      );
       const readRows: WorkReadRows = function* <Row>(query: SQL) {
         const { sql, params } = dialect.sqlToQuery(query);
         for (const row of reader
