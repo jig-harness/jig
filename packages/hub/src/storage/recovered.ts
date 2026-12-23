@@ -140,10 +140,15 @@ interface MutationConfig {
 type Refused = Extract<Decision, { ok: false }>;
 
 interface GatheredPart {
-  readonly partition: string;
-  readonly alsoLock: readonly string[];
   readonly decide: (db: Queries) => Decision;
   readonly answer: PromiseWithResolvers<Decision>;
+}
+
+/** What `together` gathered for one partition. Filled while `build` runs. */
+interface GatheredGroup {
+  readonly partition: string;
+  readonly locks: string[];
+  readonly parts: GatheredPart[];
 }
 
 export type RecoveryMutation = <Result extends Decision>(
@@ -371,32 +376,26 @@ function coordinatorWriter(
     "SELECT total_changes() AS count",
   );
 
-  /** Make the decisions of one partition that `together` gathered one
-   * decision: one log entry and one commit. Each part runs in a savepoint of
-   * its own and keeps its own outcome, so a part that refuses, changes nothing
-   * or throws leaves the rest as they would stand alone. The decision is
-   * refused, or fails, for all of them at once. */
-  async function decideGathered(group: readonly GatheredPart[]) {
-    const [first] = group;
-    if (!first) return;
-    if (group.length === 1) {
-      first.answer.resolve(
-        mutate(first.partition, first.alsoLock, first.decide),
-      );
-      return;
-    }
+  /** Make the decisions of one partition that `together` gathers one
+   * decision: one log entry and one commit. It takes its place in the writer's
+   * queue when the first of them is asked for, and runs once `build` returned,
+   * so it decides them all. Each part runs in a savepoint of its own and keeps
+   * its own outcome, so a part that refuses, changes nothing or throws leaves
+   * the rest as they would stand alone. The decision is refused, or fails, for
+   * all of them at once. */
+  async function decideGathered(group: GatheredGroup) {
     const outcomes = new Map<GatheredPart, Decision | { error: unknown }>();
     let discarded = 0n;
     const count = () => totalChanges.get()?.count ?? 0n;
     try {
       const decided = await decision(
-        first.partition,
-        [...new Set(group.flatMap(({ alsoLock }) => alsoLock))],
+        group.partition,
+        group.locks,
         (db) => {
           outcomes.clear();
           discarded = 0n;
           let kept = false;
-          for (const part of group) {
+          for (const part of group.parts) {
             const before = count();
             sqlite.run("SAVEPOINT gathered");
             let outcome: Decision | { error: unknown };
@@ -420,7 +419,7 @@ function coordinatorWriter(
         undefined,
         () => discarded,
       );
-      for (const part of group) {
+      for (const part of group.parts) {
         const outcome = outcomes.get(part);
         if (!decided.ok || outcome === undefined) part.answer.resolve(decided);
         else if ("error" in outcome)
@@ -428,33 +427,35 @@ function coordinatorWriter(
         else part.answer.resolve(outcome);
       }
     } catch (error) {
-      for (const part of group) part.answer.reject(error);
+      for (const part of group.parts) part.answer.reject(error);
     }
   }
 
   /** Gather the decisions that `build` asks for, in its synchronous part, and
    * make those of each partition one decision. A pass that writes many rows
-   * then waits for the disk once instead of once a row. A decision asked for
-   * after `build` returned is made alone. */
+   * then waits for the disk once instead of once a row. Each partition's
+   * decision keeps the place of its first part among the writer's other
+   * decisions. One asked for after `build` returned is made alone. */
   function together<T>(build: (gathered: Mutate<Promise<Decision>>) => T): T {
-    const parts: GatheredPart[] = [];
+    const groups = new Map<string, GatheredGroup>();
     let open = true;
     try {
       return build((partition, alsoLock, decide) => {
         if (!open) return mutate(partition, alsoLock, decide);
+        let group = groups.get(partition);
+        if (!group) {
+          group = { partition, locks: [], parts: [] };
+          groups.set(partition, group);
+          void decideGathered(group);
+        }
+        for (const key of alsoLock)
+          if (!group.locks.includes(key)) group.locks.push(key);
         const answer = Promise.withResolvers<Decision>();
-        parts.push({ partition, alsoLock, decide, answer });
+        group.parts.push({ decide, answer });
         return answer.promise;
       });
     } finally {
-      // Those asked for before a throw are decided too, in this order, as
-      // separate decisions would be.
       open = false;
-      for (const group of Map.groupBy(
-        parts,
-        ({ partition }) => partition,
-      ).values())
-        void decideGathered(group);
     }
   }
 
