@@ -82,8 +82,8 @@ async function roundParents(
   if (!hasComparison && claim.baseBranch !== undefined)
     await forge.requireBase(prNumber, branch, baseBranch);
   await alone(async () => {
-    if (merges) await git.prepare(baseBranch, merges, BASE_MOVED);
     await git.prepare(branch, claim.baseSha, BRANCH_MOVED);
+    if (merges) await git.roundBaseTip(baseBranch, merges);
   });
   return baseBranch;
 }
@@ -100,6 +100,7 @@ async function comparisonTip(
     merges?: string | undefined;
   },
   signal?: AbortSignal,
+  allowBaseAdvance = false,
 ) {
   const reference = await forge.roundComparison(expected.prNumber, signal);
   if (reference.branch !== expected.branch)
@@ -113,9 +114,12 @@ async function comparisonTip(
   if (reference.baseBranch !== expected.baseBranch)
     throw new PublicationProblem("failed", RETARGETED);
   if (expected.merges) {
-    if ((await git.head(expected.baseBranch, signal)) !== expected.merges)
-      throw new PublicationProblem("failed", BASE_MOVED);
-    return expected.merges;
+    if (!allowBaseAdvance) {
+      if ((await git.head(expected.baseBranch, signal)) !== expected.merges)
+        throw new PublicationProblem("failed", BASE_MOVED);
+      return expected.merges;
+    }
+    return await git.roundBaseTip(expected.baseBranch, expected.merges);
   }
   return await git.roundBaseTip(expected.baseBranch, expected.baseSha);
 }
@@ -281,14 +285,20 @@ export async function prepareRound(
     preparedAtMs,
   };
   if (!comparisonBaseSha) return publication.prepare(content);
-  const tip = await comparisonTip(forge, git, {
-    prNumber,
-    branch,
-    headSha: baseSha,
-    baseSha: comparisonBaseSha,
-    baseBranch,
-    merges,
-  });
+  const tip = await comparisonTip(
+    forge,
+    git,
+    {
+      prNumber,
+      branch,
+      headSha: baseSha,
+      baseSha: comparisonBaseSha,
+      baseBranch,
+      merges,
+    },
+    undefined,
+    true,
+  );
   const config = await git.publicationPolicy(tip);
   const fileReview = await previewFiles(git, baseSha, made, merges);
   const own = await ownFiles(git, content, merges);
@@ -335,14 +345,20 @@ export async function requireRoundComparison(
     prepared.preview?.round?.baseSha,
 ) {
   if (!prepared.round || !comparisonBaseSha) return undefined;
-  return await comparisonTip(forge, git, {
-    prNumber: prepared.round.prNumber,
-    branch: prepared.branch,
-    headSha,
-    baseSha: comparisonBaseSha,
-    baseBranch: prepared.baseBranch,
-    merges: prepared.round.merges,
-  });
+  return await comparisonTip(
+    forge,
+    git,
+    {
+      prNumber: prepared.round.prNumber,
+      branch: prepared.branch,
+      headSha,
+      baseSha: comparisonBaseSha,
+      baseBranch: prepared.baseBranch,
+      merges: prepared.round.merges,
+    },
+    undefined,
+    true,
+  );
 }
 
 export class RoundProtectionChanged extends Error {
@@ -365,11 +381,9 @@ export async function requireRoundPush(
     comparisonBaseSha,
   );
   const previous = prepared.protectedFiles ?? prepared.preview?.protectedFiles;
-  if (!tip || !previous || prepared.round?.merges) return;
-  const paths = protectedPaths(
-    prepared.files,
-    await services.git.publicationPolicy(tip),
-  );
+  if (!tip || !previous) return;
+  const own = await ownFiles(services.git, prepared, prepared.round?.merges);
+  const paths = protectedPaths(own, await services.git.publicationPolicy(tip));
   const covered = new Set(previous);
   if (paths.some((path) => !covered.has(path)))
     throw new RoundProtectionChanged(

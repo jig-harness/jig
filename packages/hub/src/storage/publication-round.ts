@@ -69,7 +69,9 @@ export function currentRoundComparison(
   return (
     item?.state === "open" &&
     item.headSha === head &&
-    (!round.conflict || item.baseSha === round.baseSha) &&
+    // A conflict round keeps its merge against the base it was offered for;
+    // the publisher rechecks that the base still contains that commit.
+    (!!round.conflict || item.baseSha === round.baseSha) &&
     (item.approval?.baseRef === undefined ||
       item.approval.baseRef === round.baseBranch)
   );

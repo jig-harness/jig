@@ -225,14 +225,40 @@ test("a resolution may keep the branch exactly as it is", async () => {
   );
 });
 
+test("an approved merge is pushed when the base only advanced", async () => {
+  await using host = publisherScratch();
+  const { head, base, resolved, claim } = host.conflict();
+  const proposal = host.propose(resolved(BOTH));
+  host.onWait((count) => {
+    if (count > 1) return;
+    host.remote.commit("LATER.md", "later\n");
+    host.remote.git("push", "--quiet", "origin", "main");
+    const { id } = JSON.parse(host.cli("proposals").stdout);
+    expectSpawnExit(host.cli("approve", id), 0);
+  });
+  expect(await host.start().publish(host.request(proposal, claim))).toEqual(
+    published,
+  );
+  // The merge commit keeps the base commit that the round was offered for.
+  expect(host.remote.show("show", "-s", "--format=%P", BRANCH)).toBe(
+    `${head} ${base}`,
+  );
+  expect(host.effects.handOvers).toEqual(["git.push"]);
+});
+
 test.each([
   [
-    "the base moves",
-    (host: PublisherScratch) => {
-      host.remote.commit("LATER.md", "later\n");
-      host.remote.git("push", "--quiet", "origin", "main");
+    "the base is rewritten",
+    ({ remote }: PublisherScratch) => {
+      remote.git(
+        "push",
+        "--quiet",
+        "--force",
+        "origin",
+        `${remote.baseSha}:refs/heads/main`,
+      );
     },
-    "The base branch moved while the round resolved its conflict",
+    "The base branch no longer contains the round's recorded base commit",
   ],
   [
     "the branch moves",

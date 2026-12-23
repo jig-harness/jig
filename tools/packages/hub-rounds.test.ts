@@ -472,7 +472,7 @@ test("a hold or stop of the issue, or a label, reaches the round that runs", asy
   }
 });
 
-test("a push lets a conflict round outlive its base only while it counts", async () => {
+test("a conflict round outlives its base, also with its push in flight", async () => {
   const conflicting = { mergeable: "CONFLICTING" };
   const later = {
     ...conflicting,
@@ -485,9 +485,9 @@ test("a push lets a conflict round outlive its base only while it counts", async
     reason: "stale info",
   } as const;
   const applied = { ...pushed, observedCommitSha: "7".repeat(40) };
-  for (const [ended, state, renewal] of [
-    [{ refused }, "refused", { stopReason: "round-over" }],
-    [{ applied }, "applied", { status: "renewed" }],
+  for (const [ended, state] of [
+    [{ refused }, "refused"],
+    [{ applied }, "applied"],
   ] as const) {
     await using on = await pullOnHub();
     await on.read({}, conflicting);
@@ -495,15 +495,16 @@ test("a push lets a conflict round outlive its base only while it counts", async
     const lease = await on.claim();
     assert(typeof lease === "object", String(lease));
     recordProposal(on.hub, lease);
+    await on.read({}, later);
+    expect(await on.renew(lease)).toMatchObject({ status: "renewed" });
     expect(
       await on.ledger.perform(lease, moved(HEAD), async () => ended),
     ).toMatchObject({ state });
-    await on.read({}, later);
-    expect(await on.renew(lease)).toMatchObject(renewal);
+    expect(await on.renew(lease)).toMatchObject({ status: "renewed" });
   }
 });
 
-test("a conflict round stands only on the two commits it was offered for", async () => {
+test("a conflict round keeps its merge after a base advance and asks again while it conflicts", async () => {
   await using on = await pullOnHub();
   const conflicting = { mergeable: "CONFLICTING" };
   await on.read({}, { ...checked("SUCCESS"), mergeable: "UNKNOWN" });
@@ -519,23 +520,59 @@ test("a conflict round stands only on the two commits it was offered for", async
       code: "effect-forbidden",
     });
 
-  // Another base ends it, and the conflict with that one asks for a new round.
+  // Another base does not end it, and the merge against the first base pushes.
   const later = {
     ...conflicting,
     baseRef: { target: { oid: "9".repeat(40), file: null } },
     updatedAt: "2026-12-16T11:30:00Z",
   };
   await on.read({ "thread-1": 1 }, later);
-  expect(await on.reserve(lease, moved(HEAD))).toMatchObject({
-    code: "stale-evidence",
-  });
+  expect(await on.renew(lease)).toMatchObject({ status: "renewed" });
+  const pushedHead = "7".repeat(40);
+  const applied = { ...pushed, observedCommitSha: pushedHead };
+  expect(
+    await on.ledger.perform(lease, moved(HEAD), async () => ({
+      applied,
+    })),
+  ).toMatchObject({ state: "applied" });
   expect(await on.end(lease)).toMatchObject({ ok: true });
-  await on.read({ "thread-1": 1 }, later);
+
+  // A read showing the pushed head with another base starts the next round.
+  await on.read(
+    {},
+    {
+      ...conflicting,
+      headRefOid: pushedHead,
+      baseRefOid: "9".repeat(40),
+      headRef: {
+        target: { oid: pushedHead, statusCheckRollup: { contexts: list([]) } },
+      },
+      baseRef: { target: { oid: "9".repeat(40), file: null } },
+      updatedAt: "2026-12-16T11:31:00Z",
+    },
+  );
   expect(await on.offer()).toMatchObject({ ok: true });
+  const second = await on.claim();
+  expect(second).toMatchObject({ attempt: 2 });
+  assert(typeof second === "object", String(second));
+  expect(await on.end(second)).toMatchObject({ ok: true });
 
   // A base that no longer conflicts leaves nothing to claim.
-  await on.read({}, { ...later, mergeable: "MERGEABLE" });
-  expect(await on.claim()).toBe("stale-evidence");
+  await on.read(
+    {},
+    {
+      ...conflicting,
+      headRefOid: pushedHead,
+      baseRefOid: "9".repeat(40),
+      headRef: {
+        target: { oid: pushedHead, statusCheckRollup: { contexts: list([]) } },
+      },
+      baseRef: { target: { oid: "9".repeat(40), file: null } },
+      mergeable: "MERGEABLE",
+      updatedAt: "2026-12-16T11:32:00Z",
+    },
+  );
+  expect(await on.offer()).toMatchObject({ code: "stale-evidence" });
   expect(on.due()).toEqual([]);
 });
 
