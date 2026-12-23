@@ -65,6 +65,13 @@ test("Work loads only the selected pull's changes on demand and displays names a
     );
     expect(view.root.querySelector(".work-diff img, .work-diff b")).toBeNull();
 
+    const revised = { ...pull, evidenceRevision: pull.evidenceRevision + 1 };
+    fixture.rows(revised);
+    view.update(fixture.state, { section: "work", workId: pull.workId });
+    expect(view.root.textContent).not.toContain("image.png");
+    load?.click();
+    await until(() => view.root.textContent?.includes("image.png") === true);
+
     view.update(
       { ...fixture.state, scopeEpoch: fixture.state.scopeEpoch + 1 },
       { section: "work", workId: pull.workId },

@@ -43,6 +43,7 @@ export class WorkDiffSection {
   readonly #files = h("div", "");
   #workId: string | undefined;
   #selection = "";
+  #rowWithoutComparison: ViewerRowUpdate | undefined;
   #request: AbortController | undefined;
 
   constructor(viewer: LiveViewer) {
@@ -69,9 +70,16 @@ export class WorkDiffSection {
           target?.baseSha,
         ])
       : "";
-    if (key !== this.#selection) {
+    // When Work lacks comparison SHAs, a replacement row can represent a
+    // different comparison even if the request's evidence revision is fixed.
+    const rowWithoutComparison = workId && !target ? row : undefined;
+    if (
+      key !== this.#selection ||
+      rowWithoutComparison !== this.#rowWithoutComparison
+    ) {
       this.dispose();
       this.#selection = key;
+      this.#rowWithoutComparison = rowWithoutComparison;
     }
     this.#workId = workId;
     this.root.hidden = workId === undefined;

@@ -64,14 +64,12 @@ export type WorkDiffPreview = Pick<
 export const WORK_DIFF_ROUTE = {
   name: "work.diff",
   opIds: [],
-  endpoints: [
-    {
-      method: "POST",
-      path: WORK_DIFF_PATH,
-      listener: "feed",
-      direction: "client-to-hub",
-    },
-  ],
+  endpoints: (["feed", "auth"] as const).map((listener) => ({
+    method: "POST",
+    path: WORK_DIFF_PATH,
+    listener,
+    direction: "client-to-hub",
+  })),
   version: 1,
   idempotencyClass: "read-idempotent",
   capabilities: ["work.read"],

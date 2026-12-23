@@ -865,3 +865,37 @@ test("the selected pull's diff is read under its grant and drops a reply overtak
   expect(JSON.stringify(outside)).not.toContain("secret.ts");
   expect(calls).toBe(2);
 });
+
+test.each([
+  { term: "grant", ttl: MINUTE, status: 403, code: "grant-changed" },
+  { term: "session", ttl: 12 * 60 * MINUTE, status: 401, code: "unauthorized" },
+])(
+  "the selected pull's diff reply cannot outlive the viewer $term",
+  async ({ term, ttl, status, code }) => {
+    using scratch = enrollmentScratch();
+    let asked = false;
+    await using hub = await openWork(scratch, {
+      workDiff: async () => {
+        asked = true;
+        scratch.advance(ttl);
+        return {
+          files: [{ path: "expired.ts", binary: false, hunk: "+content" }],
+          truncated: false,
+        };
+      },
+    });
+    if (term === "grant")
+      await hub.admin.allowViewer({ ...terms, lifetimeMs: ttl });
+    const credentials = term === "grant" ? asAlice : (await signIn(hub)).write;
+    const reply = await ask(
+      hub,
+      term === "grant" ? "feed" : "auth",
+      "/feed/work/diff",
+      credentials,
+      frame("work.diff", { workId: PULL }),
+    );
+    expect(asked).toBe(true);
+    expect(reply).toEqual(refused(status, code));
+    expect(JSON.stringify(reply)).not.toContain("expired.ts");
+  },
+);
