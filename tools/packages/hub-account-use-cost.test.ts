@@ -10,7 +10,7 @@ import type { SQL } from "drizzle-orm/sql";
 import {
   type AccountUse,
   accountUseOperations,
-  LAUNCH_PIECE,
+  EFFECT_PIECE,
   type Launch,
   launchesQuery,
   periodOf,
@@ -213,39 +213,82 @@ test("pages asking at once share one read, done in pieces with the loop free bet
   expect(started).toBe(1);
 });
 
-test("launches are read a piece at a time", async () => {
+test("launches are read a bounded run of effect records at a time, matching or not", async () => {
   await using setup = await attemptOnHub();
   const { hub, lease, scratch } = setup;
   const nowMs = scratch.clock.now();
+  const total = 2 * EFFECT_PIECE + 3;
+  // The first records are reservations not consumed yet: no launch to count,
+  // so the pieces that hold only them find nothing, and still stop at the bound.
+  const reserved = EFFECT_PIECE + 400;
   {
     using db = new Database(hub.config.databasePath, { readwrite: true });
     const insert =
       db.prepare(`INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
-      VALUES ('work',?,?,?,?,'launch','{}','digest',?,'settled',?,?)`);
+      VALUES ('work',?,?,?,?,'launch','{}','digest',?,?,?,?)`);
     db.transaction(() => {
-      for (let index = 0; index < 2 * LAUNCH_PIECE + 3; index++)
+      for (let index = 0; index < total; index++)
         insert.run(
           `launch-${index}`,
           lease.workId,
           lease.attempt,
-          index.toString(16).padStart(32, "0"),
+          index < reserved ? null : index.toString(16).padStart(32, "0"),
           nowMs + HOUR,
+          index < reserved ? "reserved" : "settled",
           JSON.stringify({
-            startedAtMs: nowMs - DAY + index * MINUTE,
-            appliedProof: { exitedAtMs: nowMs - DAY + index * MINUTE + 30_000 },
+            startedAtMs: nowMs - DAY + index * 10_000,
+            appliedProof: { exitedAtMs: nowMs - DAY + index * 10_000 + 30_000 },
           }),
-          nowMs - DAY + index * MINUTE,
+          index < reserved ? null : nowMs - DAY + index * 10_000,
         );
     })();
   }
   const reader = drizzle(new Database(hub.config.databasePath));
-  const pieces = accountUseOperations(reader).accountUsePieces(nowMs);
+  const effects = counted(reader);
+  const pieces = accountUseOperations(effects.read).accountUsePieces(nowMs);
   let count = 1;
   let piece = pieces.next();
   for (; !piece.done; piece = pieces.next()) count += 1;
-  // Three pieces of launches, one host, then the waiting work.
+  // Three runs of effect records, one host, then the waiting work.
   expect(count).toBe(5);
   expect(
     piece.value.hosts.reduce((sum, { week }) => sum + week.launches, 0),
-  ).toBe(2 * LAUNCH_PIECE + 3);
+  ).toBe(total - reserved);
+});
+
+test("a read that let other work run gives nothing to a viewer whose grant ended meanwhile", async () => {
+  let checks = 0;
+  const access = {
+    fleetScope: "all",
+    repositories: [],
+    visibleHostIds: [],
+    grantRevision: 1,
+    grantExpiresAtMs: 2 * DAY,
+    scopeDigest: "digest",
+  };
+  const { "health.use": ask } = healthUseHandler({
+    hub: {
+      ready: async () => true,
+      *accountUsePieces(): Generator<void, AccountUse> {
+        yield;
+        return { hosts: [], waitingForHost: 0, waitingForApproval: 0 };
+      },
+    },
+    viewers: {
+      verifyAccess: () =>
+        ++checks === 1
+          ? { ok: true, value: access }
+          : { ok: false, code: "unauthorized", reason: "grant ended" },
+    },
+    repositories: [],
+    now: () => DAY,
+  } as unknown as Parameters<typeof healthUseHandler>[0]);
+  await expect(
+    ask({
+      principal: { session: { access } },
+      message: { id: "one" },
+      signal: new AbortController().signal,
+    } as unknown as Parameters<typeof ask>[0]),
+  ).rejects.toThrow();
+  expect(checks).toBe(2);
 });

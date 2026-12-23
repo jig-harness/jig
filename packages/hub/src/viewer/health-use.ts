@@ -67,10 +67,13 @@ export function healthUseHandler({
     async "health.use"(request) {
       const { access } = sessionOf(request);
       const message = request.message as HealthUseRequest;
-      await checkAuthority(hub, request.signal);
-      viewerValue(viewers.verifyAccess(access));
-      if (access.fleetScope !== "all")
-        throw new RequestRefusal("outside-scope");
+      const allowed = async () => {
+        await checkAuthority(hub, request.signal);
+        viewerValue(viewers.verifyAccess(access));
+        if (access.fleetScope !== "all")
+          throw new RequestRefusal("outside-scope");
+      };
+      await allowed();
       const withheld = !repositories.every(({ repoId }) =>
         access.repositories.includes(repoId),
       );
@@ -81,6 +84,9 @@ export function healthUseHandler({
             use: { hosts: [], waitingForHost: 0, waitingForApproval: 0 },
           }
         : await read(nowMs);
+      // The read lets other work run: the grant or the hub's authority may
+      // have ended meanwhile.
+      await allowed();
       const visible = use.hosts
         .filter(({ hostId }) => access.visibleHostIds.includes(hostId))
         .sort((a, b) => b.slots - a.slots);

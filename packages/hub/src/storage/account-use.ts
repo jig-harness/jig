@@ -54,7 +54,6 @@ export interface AccountUse {
 }
 
 interface LaunchRow {
-  readonly sequence: bigint | number;
   readonly host_id: string;
   readonly boot: string;
   readonly status: string;
@@ -260,13 +259,13 @@ export function modelsOf(
   ];
 }
 
-/** The most launches one piece reads. */
-export const LAUNCH_PIECE = 500;
+/** The most effect records one piece looks at, launches or not. */
+export const EFFECT_PIECE = 1_000;
 
-/** The launches that touch the window, with what each attempt reported, in
- * record order after `afterSequence`, at most `LAUNCH_PIECE` of them. */
+/** The launches that touch the window, with what each attempt reported, among
+ * the effect records after `afterSequence`, `EFFECT_PIECE` of them at most. */
 export const launchesQuery = (sinceMs: number, afterSequence = 0) => sql`
-    SELECT e.rowid AS sequence, a.host_id, a.boot, a.terminal, a.proposal IS NOT NULL AS proposed,
+    SELECT a.host_id, a.boot, a.terminal, a.proposal IS NOT NULL AS proposed,
       e.status, e.consumed_ms, e.evidence,
       json_extract(e.target_body,'$.model') AS launch_model,
       -- CROSS JOIN keeps SQLite on the attempt's own observations first: led by
@@ -299,8 +298,8 @@ export const launchesQuery = (sinceMs: number, afterSequence = 0) => sql`
     WHERE e.p='work' AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL
       AND (e.consumed_ms>=${sinceMs} OR a.terminal IS NULL
         OR CAST(json_extract(e.evidence,'$.appliedProof.exitedAtMs') AS INTEGER)>=${sinceMs})
-      AND e.rowid>${afterSequence}
-    ORDER BY e.rowid LIMIT ${LAUNCH_PIECE}`;
+      AND e.rowid>${afterSequence} AND e.rowid<=${afterSequence + EFFECT_PIECE}
+    ORDER BY e.rowid`;
 
 /** One piece of the launches: those read, and where the next piece starts. */
 function launchPiece(
@@ -309,14 +308,18 @@ function launchPiece(
   afterSequence: number,
   nowMs: number,
 ) {
-  const rows = read.all<LaunchRow>(launchesQuery(sinceMs, afterSequence));
-  return {
-    launches: rows.map((row) => launchOf(row, nowMs)),
-    next:
-      rows.length < LAUNCH_PIECE
-        ? undefined
-        : storedInteger(rows.at(-1)?.sequence, "launch sequence"),
-  };
+  const last = storedInteger(
+    first<{ top: bigint | null }>(
+      read,
+      sql`SELECT max(rowid) AS top FROM effect`,
+    )?.top ?? 0n,
+    "last effect",
+  );
+  const launches = read
+    .all<LaunchRow>(launchesQuery(sinceMs, afterSequence))
+    .map((row) => launchOf(row, nowMs));
+  const next = afterSequence + EFFECT_PIECE;
+  return { launches, next: next < last ? next : undefined };
 }
 
 type Status = HostStatusRequest["payload"];
@@ -537,8 +540,8 @@ export function accountUseOperations(read: Queries) {
     const weekMs = Math.max(0, nowMs - WEEK_MS);
     const launched: Launch[] = [];
     let next: number | undefined = 0;
-    while (next !== undefined) {
-      if (launched.length) yield;
+    for (let round = 0; next !== undefined; round++) {
+      if (round) yield;
       const after: number = next;
       const piece = readQuery(() =>
         launchPiece(read, nowMs - WEEK_MS, after, nowMs),
