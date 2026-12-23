@@ -2,7 +2,7 @@
 // One reference document rendered whole, with a side index of its sections:
 // the plugin's configuration reference, its extending guide and its map of
 // the deterministic and reasoned parts.
-import Base from "../layouts/Base.astro";
+import Relay from "../layouts/Relay.astro";
 import { md } from "../lib/markdown.ts";
 import { REPO_URL } from "../lib/routes.ts";
 import { read } from "../lib/site.ts";
@@ -23,7 +23,7 @@ const html = await md(withoutTitle(text), from);
 const title = titleLine(text);
 ---
 
-<Base title={title} description={description}>
+<Relay title={title} description={description}>
   <section class="page wrap with-side">
     <SideIndex title="On this page" items={parts.slice(1).map((p) => ({ label: p.title.replace(/[`*]/g, ""), href: `#${headingId(p.title)}` }))} />
     <article class="main" style="--main-max:860px">
@@ -33,7 +33,7 @@ const title = titleLine(text);
       <p class="source"><a class="out" href={`${REPO_URL}/blob/main/${from}`}>Source: {from}</a></p>
     </article>
   </section>
-</Base>
+</Relay>
 
 <style>
   h1 {

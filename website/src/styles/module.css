@@ -219,9 +219,9 @@
   margin-top: 14px;
 }
 .h2 {
-  font-family: var(--serif);
+  font-family: var(--sans);
   font-size: 21px;
-  font-weight: 500;
+  font-weight: 650;
   margin: 30px 0 12px;
 }
 
@@ -268,8 +268,8 @@
   color: var(--muted);
 }
 .map-title {
-  font-family: var(--serif);
-  font-weight: 500;
+  font-family: var(--sans);
+  font-weight: 650;
   font-size: 21px;
   margin: 28px 0 10px;
 }

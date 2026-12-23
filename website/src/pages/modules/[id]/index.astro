@@ -1,5 +1,5 @@
 ---
-import Base from "../../../layouts/Base.astro";
+import Relay from "../../../layouts/Relay.astro";
 import Idea from "../../../components/module/Idea.astro";
 import Mechanics from "../../../components/module/Mechanics.astro";
 import Practice from "../../../components/module/Practice.astro";
@@ -24,7 +24,7 @@ const areaHtml = await mdInline(meta.area, "modules/README.md");
 ---
 
 
-<Base title={`${id} ${meta.title}`} description={summary}>
+<Relay title={`${id} ${meta.title}`} description={summary}>
   <section class="page wrap">
     <nav class="crumbs" aria-label="Breadcrumb">
       <a href="/modules/">Modules</a><span aria-hidden="true">/</span><span>{id}</span>
@@ -48,7 +48,7 @@ const areaHtml = await mdInline(meta.area, "modules/README.md");
       <Rail id={id} />
     </div>
   </section>
-</Base>
+</Relay>
 
 <script>
   import "../../../scripts/module.ts";

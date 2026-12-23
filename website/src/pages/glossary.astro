@@ -1,5 +1,5 @@
 ---
-import Base from "../layouts/Base.astro";
+import Relay from "../layouts/Relay.astro";
 import { slug } from "../lib/glossary.ts";
 import { glossary } from "../lib/data/index.ts";
 import { mdInline } from "../lib/markdown.ts";
@@ -23,7 +23,7 @@ const groups = await Promise.all(
 );
 ---
 
-<Base title="Glossary" description={`${entries.length} terms of art, in plain language.`}>
+<Relay title="Glossary" description={`${entries.length} terms of art, in plain language.`}>
   <section class="page wrap">
     <div class="intro">
       <span class="eyebrow">Glossary · {entries.length} terms</span>
@@ -61,7 +61,7 @@ const groups = await Promise.all(
     <p class="none" data-none hidden>No term matches. Try a shorter word, or browse the groups above.</p>
     <p class="source"><a class="out" href={`${REPO_URL}/blob/main/GLOSSARY.md`}>Source: GLOSSARY.md</a></p>
   </section>
-</Base>
+</Relay>
 
 <script>
   // The glossary's filter: narrows the list to the entries whose term or
@@ -152,9 +152,9 @@ const groups = await Promise.all(
     font-size: 13.5px;
   }
   h2 {
-    font-family: var(--serif);
+    font-family: var(--sans);
     font-size: 24px;
-    font-weight: 500;
+    font-weight: 650;
     margin: 32px 0 6px;
     scroll-margin-top: 140px;
   }

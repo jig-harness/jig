@@ -1,5 +1,5 @@
 ---
-import Base from "../../layouts/Base.astro";
+import Relay from "../../layouts/Relay.astro";
 import { principles } from "../../lib/data/index.ts";
 import { md } from "../../lib/markdown.ts";
 import { read } from "../../lib/site.ts";
@@ -31,7 +31,7 @@ const list = await Promise.all(
 );
 ---
 
-<Base title="Principles" description={`The ${countWord(count)} principles behind every module.`}>
+<Relay title="Principles" description={`The ${countWord(count)} principles behind every module.`}>
   <section class="page wrap" style="max-width:calc(900px + 2 * var(--gutter))">
     <div class="intro">
       <span class="eyebrow">{countWord(count, true)} principles</span>
@@ -63,7 +63,7 @@ const list = await Promise.all(
       }
     </ol>
   </section>
-</Base>
+</Relay>
 
 <style>
   h1 {
@@ -83,9 +83,9 @@ const list = await Promise.all(
     padding: 26px 0 22px;
   }
   .num {
-    font-family: var(--serif);
+    font-family: var(--sans);
     font-size: clamp(30px, 3vw, 40px);
-    font-weight: 500;
+    font-weight: 650;
     line-height: 1;
     letter-spacing: -0.03em;
     color: var(--muted);
@@ -97,8 +97,8 @@ const list = await Promise.all(
     min-width: 0;
   }
   .title {
-    font-family: var(--serif);
-    font-weight: 500;
+    font-family: var(--sans);
+    font-weight: 650;
     font-size: clamp(22px, 2.2vw, 28px);
     line-height: 1.2;
     margin: 0;

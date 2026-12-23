@@ -1,7 +1,7 @@
 ---
 import Ladder from "../../components/Ladder.astro";
 import SideIndex from "../../components/SideIndex.astro";
-import Base from "../../layouts/Base.astro";
+import Relay from "../../layouts/Relay.astro";
 import { principles } from "../../lib/data/index.ts";
 import { md } from "../../lib/markdown.ts";
 import { REPO_URL } from "../../lib/routes.ts";
@@ -24,7 +24,7 @@ const consHtml = await md(p.consequences, p.file);
 const isLadder = /enforcement ladder/i.test(p.statement);
 ---
 
-<Base title={`${p.n} — ${p.title}`} description={p.oneLiner}>
+<Relay title={`${p.n} — ${p.title}`} description={p.oneLiner}>
   <section class="page wrap with-side">
     <SideIndex title={`${countWord(all.length, true)} principles`} items={all.map((x) => ({ label: x.title, href: `/principles/${x.n}/`, num: x.n, current: x.n === n }))} />
     <article class="main" style="--main-max:780px">
@@ -44,13 +44,13 @@ const isLadder = /enforcement ladder/i.test(p.statement);
       <p class="source"><a class="out" href={`${REPO_URL}/blob/main/${p.file}`}>Source: {p.file}</a></p>
     </article>
   </section>
-</Base>
+</Relay>
 
 <style>
   .big {
-    font-family: var(--serif);
+    font-family: var(--sans);
     font-size: clamp(40px, 4.4vw, 64px);
-    font-weight: 500;
+    font-weight: 650;
     line-height: 1;
     letter-spacing: -0.03em;
   }
@@ -76,9 +76,9 @@ const isLadder = /enforcement ladder/i.test(p.statement);
     background: var(--card);
   }
   .h2 {
-    font-family: var(--serif);
+    font-family: var(--sans);
     font-size: 22px;
-    font-weight: 500;
+    font-weight: 650;
     margin: 30px 0 10px;
   }
   .pn {

@@ -3,7 +3,7 @@ import LevelGlyph from "../../components/LevelGlyph.astro";
 import PlanRail from "../../components/PlanRail.astro";
 import SectionHead from "../../components/SectionHead.astro";
 import SkillCommand from "../../components/SkillCommand.astro";
-import Base from "../../layouts/Base.astro";
+import Relay from "../../layouts/Relay.astro";
 import { brownfield, profiles } from "../../lib/data/index.ts";
 import { md, mdInline } from "../../lib/markdown.ts";
 
@@ -26,7 +26,7 @@ const constraintsHtml = await md(b.constraints, FROM);
 const grandfatheringHtml = await md(b.grandfathering, FROM);
 ---
 
-<Base title="Adopt Jig in an existing repository" description="Decide how far to go, then climb one rung at a time: the audit, the ladder, and your plan.">
+<Relay title="Adopt Jig in an existing repository" description="Decide how far to go, then climb one rung at a time: the audit, the ladder, and your plan.">
   <section class="page wrap with-side">
     <article class="main" style="--main-max:880px">
       <div class="banner" role="status" data-handed-over hidden>
@@ -85,7 +85,7 @@ const grandfatheringHtml = await md(b.grandfathering, FROM);
     </article>
     <PlanRail audit listLabel="Step 3 · adopt in this order, one rung at a time" path="/adopt/existing/" />
   </section>
-</Base>
+</Relay>
 
 <script>
   import "../../scripts/adopt.ts";

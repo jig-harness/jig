@@ -45,23 +45,27 @@ export interface NavEntry extends NavLink {
   pages?: readonly NavLink[];
 }
 
-/* What Jig is and its scope, then the steps of putting it to use, then the
-   reference behind it, each deeper into the detail. */
+/**
+ * The site's menu: how Jig works, how to adopt it, then the reference behind
+ * both. The home page is the logo. An entry joins the menu in the change that
+ * brings its page, so no entry leads nowhere. The order once all pages exist:
+ * How it works, Dashboard, Models and learning, Security, Adopt, Docs.
+ */
 export const NAV: readonly NavEntry[] = [
-  { label: "Features", href: "/features/" },
   {
-    label: "Factory",
+    label: "How it works",
     href: "/factory/",
-    /* FACTORY.md's order: the line a work item travels, what keeps it
-       moving with nobody at the keyboard, what comes before it, what it
-       stands on, and the loop around it. */
+    /* FACTORY.md's order: the line a work item travels, what a hub adds to
+       it, what comes before it, what it stands on, and the loop around it;
+       then the list of what a team gets. */
     pages: [
       { label: "Overview", href: "/factory/" },
       { label: "The line", href: "/factory/line/" },
-      { label: "With nobody at the keyboard", href: "/factory/unattended/" },
+      { label: "With a hub", href: "/factory/unattended/" },
       { label: "Deciding what to build", href: "/factory/design/" },
       { label: "What it stands on", href: "/factory/scaffolding/" },
       { label: "The loop that sharpens it", href: "/factory/learning-loop/" },
+      { label: "What you get", href: "/features/" },
     ],
   },
   {
@@ -77,8 +81,51 @@ export const NAV: readonly NavEntry[] = [
       { label: "Mechanisms", href: "/adopt/mechanisms/" },
     ],
   },
-  { label: "Modules", href: "/modules/" },
-  { label: "Skills", href: "/skills/" },
-  { label: "Principles", href: "/principles/" },
-  { label: "Glossary", href: "/glossary/" },
+  {
+    label: "Docs",
+    href: "/docs/",
+    pages: [
+      { label: "All reference", href: "/docs/" },
+      { label: "Modules", href: "/modules/" },
+      { label: "Skills", href: "/skills/" },
+      { label: "Principles", href: "/principles/" },
+      { label: "Glossary", href: "/glossary/" },
+      { label: "Protocol", href: "/protocol/" },
+      { label: "What's new", href: "/whats-new/" },
+      { label: "Statistics", href: "/stats/" },
+    ],
+  },
 ];
+
+/** Where a page stands in the menu: its entry, and the entry's page it is or
+    lies below. */
+export interface Place {
+  entry: NavEntry;
+  page?: NavLink;
+}
+
+/**
+ * The place of a page's address in the menu, by the longest menu address it
+ * begins with: `/modules/M2/` stands under Docs at Modules, and
+ * `/factory/line/` at The line rather than at the overview above it.
+ */
+export function placeOf(
+  path: string,
+  nav: readonly NavEntry[] = NAV,
+): Place | undefined {
+  const at = path.replace(/\/?$/, "/");
+  return nav
+    .flatMap((entry): { href: string; place: Place }[] => [
+      { href: entry.href, place: { entry } },
+      ...(entry.pages ?? []).map((page) => ({
+        href: page.href,
+        place: { entry, page },
+      })),
+    ])
+    .filter(({ href }) => at.startsWith(href))
+    .reduce<{ href: string; place: Place } | undefined>(
+      (best, next) =>
+        best && best.href.length > next.href.length ? best : next,
+      undefined,
+    )?.place;
+}

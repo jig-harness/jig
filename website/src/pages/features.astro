@@ -3,7 +3,7 @@ import ActorChip from "../components/ActorChip.astro";
 import ModChip from "../components/ModChip.astro";
 import Plate from "../components/Plate.astro";
 import SideIndex from "../components/SideIndex.astro";
-import Base from "../layouts/Base.astro";
+import Relay from "../layouts/Relay.astro";
 import type { Actor } from "../lib/data/factory.ts";
 import { FEATURE_PLATES } from "../lib/data/features.ts";
 import { features, skillActor } from "../lib/data/index.ts";
@@ -48,7 +48,7 @@ const list = await Promise.all(
 );
 ---
 
-<Base title="What you get" description="What a team can run, install or copy from Jig today, each with the practice it carries out and what is on the roadmap.">
+<Relay title="What you get" description="What a team can run, install or copy from Jig today, each with the practice it carries out and what is on the roadmap.">
   <section class="page wrap">
     <div class="intro-row bleed" style="--bleed-w: min(50vw, 820px); --bleed-shift: 0">
       <div class="intro">
@@ -156,7 +156,7 @@ const list = await Promise.all(
       <p class="source"><a class="out" href={`${REPO_URL}/blob/main/${FROM}`}>Source: {FROM}</a></p>
     </article>
   </section>
-</Base>
+</Relay>
 
 <style>
   .intro .prose {
@@ -217,7 +217,7 @@ const list = await Promise.all(
     min-width: 0;
   }
   .card-problem {
-    font-family: var(--serif);
+    font-family: var(--sans);
     font-size: 14.5px;
     line-height: 1.4;
     color: var(--muted);
@@ -242,7 +242,7 @@ const list = await Promise.all(
     text-decoration: underline;
   }
   .card-title {
-    font-family: var(--serif);
+    font-family: var(--sans);
     font-size: 17.5px;
     line-height: 1.25;
     text-wrap: balance;
@@ -278,8 +278,8 @@ const list = await Promise.all(
     display: flex;
     align-items: baseline;
     gap: 12px;
-    font-family: var(--serif);
-    font-weight: 500;
+    font-family: var(--sans);
+    font-weight: 650;
     font-size: clamp(22px, 2.2vw, 28px);
     line-height: 1.2;
     margin: 0;
@@ -300,7 +300,7 @@ const list = await Promise.all(
   }
   .problem p {
     margin: 0;
-    font-family: var(--serif);
+    font-family: var(--sans);
     font-size: 19px;
     line-height: 1.4;
     text-wrap: pretty;

@@ -8,7 +8,7 @@ import Plate from "../components/Plate.astro";
 import JigModel from "../components/JigModel.astro";
 import SkillCommand from "../components/SkillCommand.astro";
 import Walkthrough from "../components/Walkthrough.astro";
-import Base from "../layouts/Base.astro";
+import Relay from "../layouts/Relay.astro";
 import { features, modules, profiles, readme, walkthrough } from "../lib/data/index.ts";
 import { LEVEL_NAME } from "../lib/data/modules.ts";
 import { mdInline } from "../lib/markdown.ts";
@@ -83,7 +83,7 @@ const LIMITS = [
 ];
 ---
 
-<Base title="Jig">
+<Relay title="Jig">
   <section class="hero wrap">
     <h1 class="display" set:html={heroHead} />
     <p class="lede" set:html={heroLede} />
@@ -320,7 +320,7 @@ const LIMITS = [
     </div>
     <span class="close-plate"><Plate name="slab" tone={0.7} /></span>
   </section>
-</Base>
+</Relay>
 
 <style>
   /* The hero: the statement and the two reader paths on the left; the jig
@@ -460,7 +460,7 @@ const LIMITS = [
     border-color: var(--accent);
   }
   .problem-line {
-    font: 19px/1.35 var(--serif);
+    font: 19px/1.35 var(--sans);
     text-wrap: pretty;
   }
   .problem-feature {

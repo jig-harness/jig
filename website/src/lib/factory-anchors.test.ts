@@ -105,7 +105,7 @@ describe("RENAMED_PAGES", () => {
       expect(hrefs).toContain(`/factory/${to}/`);
       expect(hrefs).not.toContain(`/factory/${old}/`);
     }
-    for (const href of hrefs)
+    for (const href of hrefs.filter((h) => h.startsWith("/factory/")))
       expect({
         href,
         page: existsSync(pageFile(href.replace(/^\/factory\/|\/$/g, ""))),

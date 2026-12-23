@@ -147,7 +147,7 @@
   align-items: baseline;
 }
 .layer-n {
-  font-family: var(--serif);
+  font-family: var(--sans);
   font-size: 13px;
 }
 .layer-name {
@@ -389,6 +389,8 @@
   margin: 28px 0 0;
 }
 .matrix-wrap {
+  /* Holds the cells' hidden labels, so they scroll with the table. */
+  position: relative;
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: var(--r-card);
@@ -435,7 +437,7 @@
   text-decoration: underline;
 }
 .st-n {
-  font-family: var(--serif);
+  font-family: var(--sans);
   font-size: 12px;
   color: var(--muted);
 }
@@ -573,7 +575,7 @@
   border-radius: 2px;
 }
 .phase-n {
-  font-family: var(--serif);
+  font-family: var(--sans);
   font-size: 12px;
   color: var(--muted);
 }
