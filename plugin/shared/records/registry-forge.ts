@@ -272,7 +272,7 @@ export const TRACKER: RecordKind[] = [
     markers: ["jig:blocker-override"],
     version: 0,
     meaning:
-      "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting and never duplicates a comment whose response was lost.",
+      "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting. The check and the write are separate tracker calls, so another host or a lagging listing can still allow a duplicate.",
   },
   {
     name: "followup-reference-comment",

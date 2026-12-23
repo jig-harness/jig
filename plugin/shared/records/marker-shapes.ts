@@ -7,15 +7,23 @@ export const CLAIM_OUTCOMES = ["claimed", "released", "unresolved"] as const;
  * the identity the claim acted as, the override's attempt id, and each open
  * blocker's key and state as the claim read them (`null` for one it could
  * not read or whose shared visibility is unverified); `preflight` is the
- * repository's preflight refusal for blockers it cleared.
+ * category of the preflight refusal it cleared, when present.
  */
-export const CLAIM_OVERRIDE_SHAPE = s.object({
+const CLAIM_OVERRIDE_FIELDS = {
   attempt: s.optional(s.string()),
   reason: s.string(),
   person: s.string(),
   blockers: s.array(
     s.object({ key: s.string(), state: s.nullable(s.string()) }),
   ),
+};
+export const CLAIM_OVERRIDE_SHAPE = s.object({
+  ...CLAIM_OVERRIDE_FIELDS,
+  preflight: s.optional(s.literal("blockers")),
+});
+// Historical extra metadata remains readable and carries no claim authority.
+export const CLAIM_OVERRIDE_READ_SHAPE = s.object({
+  ...CLAIM_OVERRIDE_FIELDS,
   preflight: s.optional(s.string()),
 });
 export const CLAIM_MARKER_PAYLOAD_SHAPE = s.object({
@@ -24,8 +32,7 @@ export const CLAIM_MARKER_PAYLOAD_SHAPE = s.object({
   session: s.string(),
   branch: s.string(),
   claimant: s.string(),
-  // A record for people, shaped as CLAIM_OVERRIDE_SHAPE: like a malformed attempt, it never governs acceptance.
-  override: s.optional(s.unknown()),
+  override: s.optional(CLAIM_OVERRIDE_SHAPE),
 });
 export const CLAIM_OUTCOME_PAYLOAD_SHAPE = s.object({
   attempt: s.string(),

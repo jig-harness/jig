@@ -182,9 +182,11 @@ make, use the entry's term instead.
   item before the items it is blocked by are finished. A claim refuses an
   item with an open blocker; in an interactive session the person may claim
   it anyway with a reason (`do-item tracker claim --override-blockers`), which
-  clears that refusal alone. The claim states what starting early risks,
-  then records who decided, why and which blockers were open, on the item
-  and in its pull request. An agent never decides one on its own
+  clears refusals for open blockers. The claim states what starting early
+  risks. The tracker record names the identity used to claim the item,
+  the person's reason and the open blocker keys. The pull request gives
+  the reason and any blocker keys as merge advice. The decision belongs
+  to the person
   ([do-item](plugin/skills/do-item/README.md#starting-ahead-of-open-blockers)).
 - **Tracker namespace** — the stable name of the tracker collection whose
   served assignments a repository reads: `linear:<team>` for Linear, or

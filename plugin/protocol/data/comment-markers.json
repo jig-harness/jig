@@ -1,7 +1,7 @@
 {
   "chapter": "comment-markers",
   "title": "Hidden comment markers on the forge and the tracker",
-  "version": 6,
+  "version": 7,
   "status": "stable",
   "fields": {
     "kind": {
@@ -378,7 +378,7 @@
       "version": 0,
       "key": null,
       "writtenBy": "Jig",
-      "meaning": "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting and never duplicates a comment whose response was lost."
+      "meaning": "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting. The check and the write are separate tracker calls, so another host or a lagging listing can still allow a duplicate."
     },
     {
       "kind": "active",
@@ -4648,7 +4648,48 @@
             "claimant": {
               "type": "string"
             },
-            "override": true
+            "override": {
+              "type": "object",
+              "properties": {
+                "attempt": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "person": {
+                  "type": "string"
+                },
+                "blockers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["key", "state"],
+                    "additionalProperties": true
+                  }
+                },
+                "preflight": {
+                  "const": "blockers"
+                }
+              },
+              "required": ["reason", "person", "blockers"],
+              "additionalProperties": true
+            }
           },
           "required": ["session", "branch", "claimant"],
           "additionalProperties": true
