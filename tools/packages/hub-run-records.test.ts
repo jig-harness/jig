@@ -1,0 +1,353 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import type { Sight } from "../../packages/hub/src/storage/measurement/boundary.ts";
+import { readRunRecords } from "../../packages/hub/src/storage/measurement/run-records.ts";
+import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
+
+const ISSUE = "issue:github.com:1001:10";
+const PULL = "pull:github.com:1001:41";
+const PARTITION = 'repo:["github.com","1001"]';
+const MODEL = "claude-opus-5-5";
+const ROUTE = {
+  runner: "private-runner",
+  tier: "standard",
+  effort: "medium",
+  supplier: "anthropic",
+};
+let invocations = 0;
+
+function order(db: Database, workId: string) {
+  db.run(
+    `INSERT OR IGNORE INTO work_order(p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
+    VALUES ('work',?,?,1,1,1,'{}')`,
+    [workId, workId],
+  );
+}
+
+function launch(
+  db: Database,
+  workId: string,
+  attempt: number,
+  workflow: string,
+  options: {
+    terminal?: string;
+    route?: Record<string, string> | null;
+    started?: boolean;
+  } = {},
+) {
+  order(db, workId);
+  db.run(
+    `INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,terminal,granted_ms)
+    VALUES('work',?,?,'private-host','boot',1,?,999999,?,1)`,
+    [
+      workId,
+      attempt,
+      `${workId}-${attempt}`,
+      options.terminal ?? "released:completed",
+    ],
+  );
+  invocations += 1;
+  const route = options.route === undefined ? ROUTE : options.route;
+  db.run(
+    `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+    VALUES ('work',?,?,?,?, 'launch',?,'digest',999999,'settled',?,90)`,
+    [
+      `${workId}-${attempt}`,
+      workId,
+      attempt,
+      String(invocations).padStart(32, "0"),
+      JSON.stringify({
+        model: MODEL,
+        workflow,
+        ...(route ? { route } : {}),
+      }),
+      JSON.stringify(
+        options.started === false
+          ? {}
+          : {
+              startedAtMs: 100 + attempt,
+              appliedProof: { exitedAtMs: 60_100 + attempt },
+            },
+      ),
+    ],
+  );
+}
+
+function openPull(db: Database, workId: string, attempt: number, pull: number) {
+  invocations += 1;
+  db.run(
+    `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+    VALUES('work',?,?,?,?,'forge.write',?,'digest',999999,'confirmed-applied',?,300)`,
+    [
+      `opened-${workId}-${attempt}`,
+      workId,
+      attempt,
+      String(invocations).padStart(32, "0"),
+      JSON.stringify({ action: "pr-open", repo: "example/app" }),
+      JSON.stringify({ appliedProof: { forgeRecordId: String(pull) } }),
+    ],
+  );
+}
+
+function settle(db: Database, pull: number, outcome = "merged") {
+  const entity = JSON.stringify(["pull", pull]);
+  db.run(
+    `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+    VALUES (?,'pull-settlement',?,1,?,500000,?)`,
+    [
+      PARTITION,
+      entity,
+      entity,
+      JSON.stringify({ outcome, mergeSha: "a".repeat(40), version: 1 }),
+    ],
+  );
+}
+
+interface Line {
+  model: string;
+  input: number;
+  output: number;
+  cacheRead?: number | null;
+  cacheWrite?: number | null;
+}
+
+function report(
+  db: Database,
+  workId: string,
+  attempt: number,
+  lines: readonly Line[],
+  revision = 1,
+) {
+  const eventId = JSON.stringify(["result", workId, attempt, "terminal"]);
+  db.run(
+    `INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,work_id,attempt_no,run_id,details)
+    VALUES('work','host',?,?,'b',200,200,'complete',?,?,?,'{}')`,
+    [eventId, revision, workId, attempt, `run-${workId}-${attempt}`],
+  );
+  for (const [ordinal, line] of lines.entries())
+    db.run(
+      `INSERT INTO token_line(p,source,event_id,revision,ordinal,provider,model,started_ms,ended_ms,
+        input_tokens,output_tokens,cache_read,cache_write)
+      VALUES('work','host',?,?,?,'anthropic',?,100,200,?,?,?,?)`,
+      [
+        eventId,
+        revision,
+        ordinal,
+        line.model,
+        line.input,
+        line.output,
+        line.cacheRead === undefined ? 0 : line.cacheRead,
+        line.cacheWrite === undefined ? 0 : line.cacheWrite,
+      ],
+    );
+}
+
+function charge(
+  db: Database,
+  id: string,
+  workId: string,
+  amountMicros: number,
+  currency = "USD",
+) {
+  db.run(
+    `INSERT INTO charge(p,provider,account_id,charge_id,revision,binding,work_id,occurred_ms,amount_micro,currency)
+    VALUES('work','anthropic','acct',?,1,'b',?,150,?,?)`,
+    [id, workId, amountMicros, currency],
+  );
+}
+
+/** A reader's sight as the caller resolves it from a current grant. */
+const sees = (seen: (workRepos: readonly string[]) => boolean): Sight => ({
+  covers: ["example/app"],
+  of: (boundary) => (seen(boundary) ? "visible" : "mixed"),
+  seesPartition: () => true,
+});
+const everything = sees(() => true);
+
+const readOf =
+  (db: Database, sight = everything) =>
+  () =>
+    readRunRecords(drizzle(db), sight, ISSUE, 600_000);
+
+/** An issue picked up once, published at the first attempt, repaired twice
+ * and merged. */
+function delivered(db: Database) {
+  launch(db, ISSUE, 1, "pickup");
+  openPull(db, ISSUE, 1, 41);
+  report(db, ISSUE, 1, [{ model: MODEL, input: 100, output: 20 }]);
+  launch(db, PULL, 1, "ci.repair");
+  launch(db, PULL, 2, "review.respond");
+  report(db, PULL, 1, [{ model: MODEL, input: 0, output: 0 }]);
+}
+
+test("follows an issue through pickup, publication, two repairs and a verified merge", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  delivered(db);
+  const read = readOf(db);
+  const before = read();
+  const [pickup] = before.runs;
+  expect(pickup).toMatchObject({
+    workId: ISSUE,
+    attempt: 1,
+    kind: "pickup",
+    applied: {
+      runner: "private-runner",
+      tier: "standard",
+      effort: "medium",
+      supplier: "anthropic",
+      model: MODEL,
+    },
+    observed: { models: [MODEL], evidence: "reported" },
+    pull: { repo: "example/app", number: 41 },
+    firstAttemptPublished: true,
+    merge: null,
+    repairRounds: 2,
+    failure: null,
+  });
+  // The merge is not inferred from an ended attempt.
+  expect(pickup?.unknown.merge).toBe("not-settled");
+  expect(pickup?.unknown.issueSize).toBe("not-recorded");
+  expect(pickup?.unknown.issueType).toBe("not-recorded");
+
+  settle(db, 41);
+  const after = read();
+  expect(after.runs[0]).toMatchObject({
+    merge: { repo: "example/app", number: 41, mergeSha: "a".repeat(40) },
+    repairRounds: 2,
+  });
+  expect(after.runs[0]?.unknown.merge).toBeUndefined();
+  // The pull request's own runs are the repairs, counted once on the pickup.
+  expect(after.runs.map(({ workId, attempt }) => [workId, attempt])).toEqual([
+    [ISSUE, 1],
+    [PULL, 1],
+    [PULL, 2],
+  ]);
+  expect(
+    after.runs.filter(({ repairRounds }) => repairRounds !== null),
+  ).toHaveLength(1);
+  // A measured zero stays a zero; a run without a report has no streams.
+  expect(after.runs[1]?.streams).toEqual([
+    {
+      provider: "anthropic",
+      model: MODEL,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: null,
+    },
+  ]);
+  expect(after.runs[2]?.streams).toBeNull();
+  expect(after.runs[2]?.unknown.streams).toBe("not-reported");
+  // Reading again reconciles to the same record.
+  expect(read()).toEqual(after);
+  expect(JSON.stringify(after)).not.toMatch(/private-host/);
+});
+
+test("a repeated report keeps only its newest revision and is not counted twice", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  delivered(db);
+  report(db, ISSUE, 1, [{ model: MODEL, input: 100, output: 20 }], 2);
+  const [pickup] = readOf(db)().runs;
+  expect(pickup?.streams).toHaveLength(1);
+  expect(pickup?.streams?.[0]).toMatchObject({ inputTokens: 100 });
+});
+
+test("legacy runs, an account refusal and a mixed-model run keep their gaps visible", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  launch(db, ISSUE, 1, "pickup", { route: null });
+  launch(db, ISSUE, 2, "pickup", {
+    terminal: "released:runner-budget-exhausted",
+  });
+  launch(db, ISSUE, 3, "pickup");
+  report(db, ISSUE, 3, [
+    { model: MODEL, input: 10, output: 1, cacheRead: null },
+    { model: "claude-haiku-5-5", input: 5, output: 1 },
+  ]);
+  openPull(db, ISSUE, 3, 41);
+  settle(db, 41, "closed");
+  const [legacy, refused, mixed] = readOf(db)().runs;
+  expect(legacy?.applied).toMatchObject({
+    runner: null,
+    tier: null,
+    supplier: null,
+    model: MODEL,
+  });
+  expect(legacy?.unknown).toMatchObject({ route: "not-recorded" });
+  expect(legacy?.failure).toBeNull();
+  expect(refused?.failure).toBe("account");
+  expect(mixed).toMatchObject({
+    observed: { models: ["claude-haiku-5-5", MODEL], evidence: "mixed" },
+    firstAttemptPublished: false,
+    merge: null,
+    repairRounds: 0,
+  });
+  expect(mixed?.unknown.merge).toBe("closed");
+  // Both streams are kept apart, and an unstated cache read is no zero.
+  expect(mixed?.streams?.map(({ model }) => model)).toEqual([
+    MODEL,
+    "claude-haiku-5-5",
+  ]);
+  expect(mixed?.streams?.[0]?.cacheReadTokens).toBeNull();
+});
+
+test("costs keep confirmed charges, unknown prices and shared charges apart", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  delivered(db);
+  settle(db, 41);
+  charge(db, "c-pickup", ISSUE, 1_500_000);
+  charge(db, "c-shared", PULL, 700_000);
+  charge(db, "c-euro", PULL, 300_000, "EUR");
+  const record = readOf(db)();
+  const [pickup, repairOne, repairTwo] = record.runs;
+  // The issue's only run carries its confirmed charge.
+  expect(pickup?.cost.confirmed).toEqual([
+    { amountMicros: 1_500_000, currency: "USD" },
+  ]);
+  // No price source: an estimate is never made up.
+  expect(pickup?.cost.estimate).toBeNull();
+  expect(pickup?.unknown.estimate).toBe("no-price-source");
+  // The pull request's two runs share its charges: neither gets them.
+  for (const run of [repairOne, repairTwo]) {
+    expect(run?.cost.confirmed).toBeNull();
+    expect(run?.unknown.confirmed).toBe("unapportioned");
+  }
+  expect(record.unassignedCharges).toEqual([
+    { workId: PULL, amountMicros: 300_000, currency: "EUR" },
+    { workId: PULL, amountMicros: 700_000, currency: "USD" },
+  ]);
+  // A run of work that has no confirmed charge has none, rather than zero.
+  using bare = new Database(":memory:");
+  migrateHub(bare);
+  delivered(bare);
+  const [lone] = readOf(bare)().runs;
+  expect(lone?.cost.confirmed).toBeNull();
+  expect(lone?.unknown.confirmed).toBe("not-confirmed");
+});
+
+test("a run that never started is no run, and other issues stay out of scope", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  launch(db, ISSUE, 1, "pickup", { started: false });
+  launch(db, "issue:github.com:1001:11", 1, "pickup");
+  expect(readOf(db)().runs).toEqual([]);
+});
+
+test("a run the reader does not see whole is withheld and counted", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  delivered(db);
+  let calls = 0;
+  const firstOnly = sees(() => {
+    calls += 1;
+    return calls === 1;
+  });
+  const record = readOf(db, firstOnly)();
+  expect(record.runs.map(({ workId }) => workId)).toEqual([ISSUE]);
+  expect(record.withheld).toBe(2);
+});
