@@ -33,6 +33,12 @@ test("it says the dispatcher's own settings are left to the dispatcher", () => {
   );
 });
 
+test("it does not call a misspelt dispatch key a dispatcher setting", () => {
+  const findings = reported("dispatch:\n  stalled_aftr: 30m\n");
+  expect(findings).toContain("unknown:dispatch.stalled_aftr");
+  expect(findings).not.toContain("unchecked:dispatch-settings");
+});
+
 test("it says nothing of the dispatcher where only local settings are declared", () => {
   expect(reported("dispatch:\n  labels:\n    enabled: false\n")).not.toContain(
     "unchecked:dispatch-settings",
