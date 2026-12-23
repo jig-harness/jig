@@ -36,15 +36,16 @@ const OWNED: Record<OwnWriter, ReadonlySet<StateName>> = {
   followup: new Set(statesWrittenBy("followup")),
 };
 
-/** The two forge calls a write makes, each under the writer's own deadline. */
+/** The forge operations a write uses, each under the writer's own deadline. */
 export interface OwnForge {
   /** The pull request's label names, with its head commit where the read asks for it. */
   labels(pr: number): Promise<Outcome<{ labels: string[]; head?: string }>>;
-  /** Add labels, then remove labels, on the pull request; the removal runs only when the additions succeeded. */
+  /** Add labels before removing others, rechecking the head read for the plan and the new labels between edits. */
   edit(
     pr: number,
     add: readonly string[],
     remove: readonly string[],
+    head: string | undefined,
   ): Promise<Outcome<void>>;
 }
 
@@ -93,7 +94,11 @@ export async function writeOwnState(input: OwnWriteInput): Promise<OwnWrite> {
       detail: `the ${writer} does not write ${projected === "unknown" || projected.state === null ? "this state" : labelName(config, projected.state)}; the dispatcher's tick does`,
     };
   const decide = async (): Promise<
-    { done: OwnWrite } | { change: NonNullable<ReturnType<typeof labelChange>> }
+    | { done: OwnWrite }
+    | {
+        change: NonNullable<ReturnType<typeof labelChange>>;
+        head: string | undefined;
+      }
   > => {
     const read = await forge.labels(pr);
     if (!read.ok)
@@ -117,20 +122,21 @@ export async function writeOwnState(input: OwnWriteInput): Promise<OwnWrite> {
       projected,
       writer === "drive",
     );
-    return change === null ? { done: { outcome: "agrees" } } : { change };
+    return change === null ? { done: { outcome: "agrees" } } : { change, head };
   };
   const first = await decide();
   if ("done" in first) return first.done;
-  let { change } = first;
+  let plan = first;
   if (input.beforeEdit !== undefined) {
     const left = await input.beforeEdit();
     if (left !== null) return { outcome: "held", detail: left };
     // The ownership check is a remote read: the head and the labels are read again after it, and the edit is planned from them.
     const again = await decide();
     if ("done" in again) return again.done;
-    change = again.change;
+    plan = again;
   }
-  const edited = await forge.edit(pr, change.add, change.remove);
+  const { change, head } = plan;
+  const edited = await forge.edit(pr, change.add, change.remove, head);
   return edited.ok
     ? { outcome: "written", detail: describe(change.add, change.remove) }
     : { outcome: "refused", detail: edited.failure.reason };

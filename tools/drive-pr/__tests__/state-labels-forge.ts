@@ -21,8 +21,9 @@ const LABELS_ON = "dispatch:\n  labels:\n    enabled: true\n";
  * call applied, as `gh`'s independent mutations would) and a removal while
  * `refuse-remove` exists (leaving the additions applied), puts
  * `status-after-converged.json` in place of the fixture's `status.json` once
- * an edit adds `jig:converged` (CI the label write disturbed), and runs the
- * stub forge for everything else.
+ * an edit adds `jig:converged` (CI the label write disturbed). A push or a
+ * label replacement can be injected after that addition. Everything else
+ * runs through the stub forge.
  */
 const LABEL_GH = (stub: string, fixture: string) => `#!/usr/bin/env bun
 const fs = require("node:fs");
@@ -84,6 +85,10 @@ if (args[0] === "pr" && args[1] === "edit" && [...add, ...remove].some((l) => l.
     }
     if (fs.existsSync(after))
       fs.copyFileSync(after, path.join(${JSON.stringify(fixture)}, "status.json"));
+    if (fs.existsSync(path.join(dir, "push-after-converged")))
+      fs.writeFileSync(path.join(dir, "head"), "b".repeat(40));
+    if (fs.existsSync(path.join(dir, "replace-converged-with-stale")))
+      fs.writeFileSync(file, JSON.stringify([...new Set(read().filter((l) => l !== "jig:converged").concat("jig:stale"))]));
   }
   process.exit(0);
 }

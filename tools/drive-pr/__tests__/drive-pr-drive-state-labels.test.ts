@@ -10,7 +10,7 @@
  */
 import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   binDir,
@@ -282,6 +282,51 @@ describe("a drive writes its own state label", () => {
     expect(run.edits().every((e) => e.remove.length === 0)).toBe(true);
     expect(run.edits().some((e) => e.add.includes("jig:driving"))).toBe(true);
   });
+
+  for (const { name, signals, labels } of [
+    {
+      name: "a push workflow replaces converged with stale",
+      signals: ["push-after-converged", "replace-converged-with-stale"],
+      labels: ["jig:stale"],
+    },
+    {
+      name: "the head moves before the push workflow runs",
+      signals: ["push-after-converged"],
+      labels: ["jig:stale", "jig:converged"],
+    },
+    {
+      name: "another writer removes the replacement at the same head",
+      signals: ["replace-converged-with-stale"],
+      labels: ["jig:stale"],
+    },
+  ]) {
+    it(`keeps stale when ${name} between label edits`, () => {
+      const run = labelled({ threads: [] }, ["jig:stale"]);
+      for (const signal of signals) writeFileSync(join(run.bin, signal), "");
+      const script = `
+        import { labelForge } from ${JSON.stringify(import.meta.resolve("../../../packages/harness/src/shared/pr-labels/forge.ts"))};
+        import { writeOwnState } from ${JSON.stringify(import.meta.resolve("../../../packages/harness/src/shared/pr-labels/write.ts"))};
+        console.log(JSON.stringify(await writeOwnState({
+          config: { enabled: true, prefix: "jig:", onlyLabeled: false },
+          pr: 999,
+          writer: "drive",
+          projected: { state: "converged" },
+          forge: labelForge("example/project"),
+        })));
+      `;
+      const result = Bun.spawnSync([process.execPath, "-e", script], {
+        cwd: run.tree,
+        env: {
+          ...process.env,
+          PATH: [run.bin, binDir, process.env.PATH].join(delimiter),
+        },
+      });
+      expectSpawnExit(result, 0);
+      expect(run.labels()).toEqual(labels);
+      expect(run.edits()).toEqual([{ add: ["jig:converged"], remove: [] }]);
+      expect(JSON.parse(result.stdout.toString()).outcome).toBe("refused");
+    });
+  }
 
   it("keeps the new state label when removing the old one is refused", async () => {
     const run = labelled({ threads: [] }, ["jig:stale"]);
