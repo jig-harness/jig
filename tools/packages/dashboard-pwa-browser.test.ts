@@ -25,6 +25,7 @@ import {
   ISSUE,
   keepIssue,
   SECRETS,
+  storeRunningAttempts,
 } from "./hub-work-fixture.ts";
 
 // Callbacks passed to `page.evaluate` run in Chromium, not Bun.
@@ -101,6 +102,17 @@ function storedWorkChoices(): Promise<boolean> {
       };
     };
   });
+}
+
+/** `waitForFunction` takes the promise of such a read for a yes, so ask here.
+ * The page writes what it keeps at most every 10 seconds. */
+async function untilStored(
+  page: Page,
+  stored: () => Promise<boolean>,
+): Promise<void> {
+  const by = Date.now() + 15_000;
+  while (Date.now() < by && !(await page.evaluate(stored))) await Bun.sleep(50);
+  expect(await page.evaluate(stored)).toBe(true);
 }
 
 async function phonePictures(page: Page) {
@@ -357,11 +369,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       }
 
       // Reopen the last confirmed view with no network at all.
-      const savedBy = Date.now() + 15_000;
-      while (Date.now() < savedBy && !(await page.evaluate(storedViewExists))) {
-        await Bun.sleep(50);
-      }
-      expect(await page.evaluate(storedViewExists)).toBe(true);
+      await untilStored(page, storedViewExists);
       await page.goto(`${proxy.origin}/#work`);
       await page.getByText("Fix the widget", { exact: true }).waitFor();
       const whose = page.getByRole("combobox", { name: "Whose work" });
@@ -372,24 +380,12 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       expect(
         await page.getByText("Teammate newest task", { exact: true }).count(),
       ).toBe(0);
-      const choicesSavedBy = Date.now() + 15_000;
-      while (
-        Date.now() < choicesSavedBy &&
-        !(await page.evaluate(storedWorkChoices))
-      ) {
-        await Bun.sleep(50);
-      }
-      expect(await page.evaluate(storedWorkChoices)).toBe(true);
+      await untilStored(page, storedWorkChoices);
       await page.goto("about:blank");
       await page.setViewportSize({ width: 390, height: 844 });
       await context.setOffline(true);
-      // A page opened under the emulation may still read itself as online.
-      const readsOffline = await page.addInitScript(() => {
-        Object.defineProperty(navigator, "onLine", {
-          configurable: true,
-          value: false,
-        });
-      });
+      // Chromium may still call itself online here, as it does on an interface
+      // that is up with nothing behind it. The page has to find out by asking.
       const connectionWakes = Bun.sleep(4_000);
       const saved = await page.goto(`${proxy.origin}/`, {
         waitUntil: "domcontentloaded",
@@ -435,11 +431,6 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       ).toBeNull();
       await connectionWakes;
       await context.setOffline(false);
-      await readsOffline.dispose();
-      await page.evaluate(() => {
-        Reflect.deleteProperty(navigator, "onLine");
-        window.dispatchEvent(new window.Event("online"));
-      });
       await page.getByText("Live", { exact: true }).waitFor();
       expect(
         await page.locator("body").getAttribute("data-offline-start"),
@@ -658,6 +649,11 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
           assignee: "person-2",
           workflowState: "in-progress",
         });
+        storeRunningAttempts(
+          stack.hub,
+          [ISSUE, `issue:${FORGE}:1001:99`, HIDDEN],
+          now,
+        );
 
         await using browser = await chromium.launch(browserLaunchOptions());
         const context = await browser.newContext({
@@ -675,7 +671,8 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         await whose.selectOption("Everyone");
         await page.getByText("Teammate newest task", { exact: true }).waitFor();
         await whose.selectOption("Mine");
-        await page.waitForFunction(storedWorkChoices);
+        await untilStored(page, storedViewExists);
+        await untilStored(page, storedWorkChoices);
         await page.goto("about:blank");
 
         gatewayViewer = "bob@example.com";
@@ -698,20 +695,28 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
             characterDataOldValue: true,
           });
         }, priorTitles);
-        const hello = page.waitForRequest(
-          (request) => new URL(request.url()).pathname === "/feed/hello",
-        );
+        const priorShown = () =>
+          page.locator("html").getAttribute("data-prior-work-shown");
+        const isHello = (request: { url(): string }) =>
+          new URL(request.url()).pathname === "/feed/hello";
+        let bobAnswered = false;
+        page.on("response", (response) => {
+          bobAnswered ||= isHello(response);
+        });
+        const hello = page.waitForRequest(isHello);
         await page.goto(address, { waitUntil: "domcontentloaded" });
         await hello;
         await page.getByText(/^Connecting(?: · as of .+)?$/).waitFor();
         expect(await priorRows.count()).toBe(0);
         await page.getByText("Waiting for Jig.", { exact: true }).waitFor();
+        // Alice's list is still there to be shown, and never was.
+        expect(await page.evaluate(storedWorkChoices)).toBe(true);
+        expect(await priorShown()).toBeNull();
+        expect(bobAnswered).toBe(false);
         await page.getByText("Live", { exact: true }).waitFor();
         await page.getByText("Bob’s work", { exact: true }).first().waitFor();
         expect(await priorRows.count()).toBe(0);
-        expect(
-          await page.locator("html").getAttribute("data-prior-work-shown"),
-        ).toBeNull();
+        expect(await priorShown()).toBeNull();
       } finally {
         stack.close();
         await stack.stopHub();

@@ -1,9 +1,11 @@
-import { expect, setSystemTime, test } from "bun:test";
+import { expect, setSystemTime, spyOn, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { ViewKeep } from "../kept-start.ts";
 import { LiveViewer } from "../live-viewer.ts";
 import { mergeStatus } from "../merge-evidence.ts";
+import { ViewerProtocol } from "../protocol.ts";
 import type { KeptView } from "../view-store.ts";
+import { browser } from "./binding.ts";
 import { heartbeat, hello, NOW, ready, scope, snapshot } from "./fixtures.ts";
 import { mine, peer, shared } from "./health-case.ts";
 import {
@@ -305,6 +307,112 @@ test("a feed that fails hides the saved list again until the next hello", async 
     expect(asking.kept).toBe(false);
     expect(asking.confirmedAtMs).toBeUndefined();
     expect(hellos).toBe(2);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("a hello that reaches nothing shows the saved list until the next try", async () => {
+  let hellos = 0;
+  const { viewer } = viewerWith(keptList(), (message, signal) => {
+    if (message.kind !== "viewer.hello") throw new Error("Unexpected read");
+    hellos += 1;
+    return hellos === 2
+      ? pending(signal)
+      : Promise.reject(new TypeError("Failed to fetch"));
+  });
+  try {
+    viewer.setActive(true);
+    const shown = await until(viewer, (state) => state.view !== undefined);
+    expect(shown.phase).toBe("offline");
+    expect(shown.kept).toBe(true);
+    expect(shown.current).toBe(false);
+    expect(shown.confirmedAtMs).toBeDefined();
+    expect(shown.view?.rows.size).toBe(2);
+    expect(shown.keptWork?.pages.length).toBe(2);
+
+    // Someone may answer this one, for whoever is signed in now.
+    const asking = await until(viewer, (state) => state.withheld === true);
+    expect(hellos).toBe(2);
+    expect(asking.view).toBeUndefined();
+    expect(asking.keptWork).toBeUndefined();
+    expect(asking.confirmedAtMs).toBeUndefined();
+
+    viewer.setActive(false);
+    viewer.setActive(true);
+    expect(viewer.state.view).toBeUndefined();
+    await until(viewer, (state) => state.view !== undefined);
+    expect(hellos).toBe(3);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+for (const [what, answer] of [
+  ["a gateway error", () => new Response("Bad gateway", { status: 502 })],
+  [
+    "a Hub that is busy",
+    (message: Message) =>
+      respond(message, "error", { code: "hub-busy", reason: "Busy" }, 503),
+  ],
+  [
+    "an answer cut off after it began",
+    () =>
+      new Response(
+        new ReadableStream({
+          pull: (body) => body.error(new TypeError("Connection lost")),
+        }),
+      ),
+  ],
+  [
+    "no answer in time",
+    () => Promise.reject(new DOMException("Too slow", "TimeoutError")),
+  ],
+] as const)
+  test(`${what} to hello keeps the saved list hidden`, async () => {
+    const { viewer } = viewerWith(keptList(), (message) => answer(message));
+    const shown: boolean[] = [];
+    try {
+      viewer.subscribe(({ view, keptWork }) =>
+        shown.push(view !== undefined || keptWork !== undefined),
+      );
+      viewer.setActive(true);
+      const failed = await until(
+        viewer,
+        ({ problem, dataVersion }) => problem !== undefined && dataVersion > 0,
+      );
+      expect(["offline", "busy"]).toContain(failed.phase);
+      expect(failed.withheld).toBe(true);
+      expect(shown).not.toContain(true);
+    } finally {
+      viewer.dispose();
+    }
+  });
+
+test("a gateway that redirects hello to its sign-in keeps the saved list hidden", async () => {
+  // As a browser does it: "error" fails like no network, "manual" says so.
+  using fetched = spyOn(globalThis, "fetch").mockImplementation(((
+    _path: string,
+    init?: RequestInit,
+  ) => {
+    if (init?.redirect !== "manual")
+      return Promise.reject(new TypeError("Failed to fetch"));
+    const redirect = new Response(null);
+    Object.defineProperty(redirect, "type", { value: "opaqueredirect" });
+    return Promise.resolve(redirect);
+  }) as typeof fetch);
+  const { keep } = device(keptList());
+  const viewer = new LiveViewer(new ViewerProtocol(browser), undefined, keep);
+  try {
+    viewer.setActive(true);
+    const failed = await until(
+      viewer,
+      ({ problem, dataVersion }) => problem !== undefined && dataVersion > 0,
+    );
+    expect(fetched).toHaveBeenCalled();
+    expect(failed.phase).toBe("offline");
+    expect(failed.withheld).toBe(true);
+    expect(failed.view).toBeUndefined();
   } finally {
     viewer.dispose();
   }

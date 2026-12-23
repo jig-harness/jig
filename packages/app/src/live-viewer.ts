@@ -14,6 +14,7 @@ import {
   diagnosticDetail,
   type Mutation,
   type ViewerAnswer,
+  Unreachable,
   ViewerError,
   type ViewerCalls,
   type ViewerDataRoute,
@@ -86,9 +87,8 @@ export class LiveViewer {
   #superseded = false;
   #sessionUntilLocal = 0;
   #phase: Phase = "connecting";
-  #offline = false;
-  /** The last hello named the person and grant the rows here are for. */
-  #scopeConfirmed = false;
+  /** Whether hello named whose rows these are, or nothing answers to ask. */
+  #scope: "unknown" | "confirmed" | "unreachable" = "unknown";
   #problem: string | undefined;
   #diagnostic: string | undefined;
   #scopeEpoch = 0;
@@ -121,9 +121,8 @@ export class LiveViewer {
   get state(): LiveState {
     const now = this.#clock.now() || this.#start.now();
     const expired = this.#authority !== undefined && now >= this.#grantUntil;
-    // Keep the rows and cursor for hello without exposing any of them while
-    // the gateway sign-in is still unknown on a connected page.
-    const withheld = !!this.#view && !this.#scopeConfirmed && !this.#offline;
+    // Hello needs the rows and cursor, but nobody sees them until it answers.
+    const withheld = !!this.#view && this.#scope === "unknown";
     const visible = !expired && !withheld;
     return {
       authority: expired ? undefined : this.#authority,
@@ -153,7 +152,6 @@ export class LiveViewer {
   /** Follows the feed, or stops. Said again of a page that already follows it,
    * it tries at once instead of after the wait that follows a failure. */
   setActive(active: boolean, { offline = false } = {}): void {
-    this.#offline = !active && offline;
     // Read the device view while hello is in flight, or show it offline.
     if (!this.#view && !this.#authority) this.#restoring ??= this.#restore();
     if (active) {
@@ -161,6 +159,8 @@ export class LiveViewer {
       else this.#begin();
       return;
     }
+    if (this.#scope !== "confirmed")
+      this.#scope = offline ? "unreachable" : "unknown";
     this.#loop?.abort();
     this.#loop = undefined;
     this.#phase = "offline";
@@ -615,7 +615,7 @@ export class LiveViewer {
     this.#loop?.abort();
     const connection = new AbortController();
     this.#loop = connection;
-    this.#scopeConfirmed = false;
+    this.#scope = "unknown";
     this.#phase = "connecting";
     this.#current = false;
     this.#problem = problem;
@@ -818,8 +818,8 @@ export class LiveViewer {
     if (reuseGrant && this.#authority) return this.#authority;
     this.#assertRetryReady();
     // The gateway may sign in someone else between two sessions of one loop.
-    if (this.#scopeConfirmed) {
-      this.#scopeConfirmed = false;
+    if (this.#scope !== "unknown") {
+      this.#scope = "unknown";
       this.#emit();
     }
     const asked = this.#age.ask();
@@ -847,7 +847,7 @@ export class LiveViewer {
     this.#age.restart(next, asked);
     if (!next.capabilities.includes("work.read"))
       throw new ViewerError("outside-scope");
-    this.#scopeConfirmed = true;
+    this.#scope = "confirmed";
     this.#phase = "catching-up";
     this.#problem = undefined;
     this.#diagnostic = undefined;
@@ -962,6 +962,8 @@ export class LiveViewer {
       code === "outside-scope" ||
       code === "version-incompatible";
     if (unavailable) this.#forget();
+    if (this.#scope === "unknown" && error instanceof Unreachable)
+      this.#scope = "unreachable";
     const busy = busyText.get(code);
     this.#current = false;
     this.#phase = unavailable ? "unavailable" : busy ? "busy" : "offline";
