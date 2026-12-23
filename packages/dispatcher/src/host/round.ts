@@ -218,10 +218,10 @@ export function roundReader(
 
   /** A job's log has colors, which gh prints only when it is told to. A gh
    * that is too old to be told prints them anyway. */
-  async function jobLog(id: string): Promise<string> {
+  async function jobLog(id: string): Promise<string | undefined> {
     const path = `repos/${repo}/actions/jobs/${id}/logs`;
     const log = await given("--allow-escape-sequences", path);
-    return log ?? (await given(path)) ?? "";
+    return log ?? (await given(path));
   }
 
   /** The log of a job, and of the jobs that failed in the same run: a required
@@ -241,9 +241,12 @@ export function roundReader(
       typeof run === "number" &&
       typeof tried === "number" &&
       (await given(
+        "--paginate",
+        "--slurp",
         `repos/${repo}/actions/runs/${run}/attempts/${tried}/jobs?per_page=100`,
       ));
-    const others = list(jobs && object(JSON.parse(jobs)).jobs)
+    const others = list(jobs && JSON.parse(jobs))
+      .flatMap((page) => list(page.jobs))
       .filter(
         (one) => one.conclusion === "failure" && !asked.has(String(one.id)),
       )
