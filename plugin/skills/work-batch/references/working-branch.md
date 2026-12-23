@@ -40,7 +40,7 @@ Once the batch has commits, create it from the current commit, so they come
 along:
 
 ```bash
-bun "<skill-dir>/../../shared/command.ts" -- git switch -c <printed-branch-name>
+bun "<skill-dir>/../../shared/command.ts" --timeout-seconds 3600 -- git switch -c <printed-branch-name>
 ```
 
 Check the new name too. When it is refused as well, the issue's title names
