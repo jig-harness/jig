@@ -12,10 +12,11 @@ release: patch
   ambiguous equal-time or untimestamped conflicts rather than guessing from
   listing order.
 - `apply` marks a move record landed immediately after posting it, reads the
-  epic's comments again so a destination recorded meanwhile is seen, and
-  reuses a trusted recorded destination whose opening was edited while
-  keeping its move reference line (refusing instead of duplicating if the
-  reference is gone).
+  epic's comments again so a destination recorded meanwhile is seen (and
+  one already seen is kept if that read omits it), stops when the record no
+  longer stands for the approval being applied, and reuses a trusted
+  recorded destination whose opening was edited while keeping its move
+  reference line (refusing instead of duplicating if the reference is gone).
 - A child's claim marker is ended by a trusted `released` or `unresolved`
   outcome; a verified non-writer's claim is ignored, while a claim-shaped
   comment whose authorship cannot be verified yields `indeterminate` and

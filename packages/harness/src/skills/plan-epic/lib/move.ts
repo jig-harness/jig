@@ -390,9 +390,15 @@ export async function runMove(
     // below still records the row in the partial-write report.
     landed();
     // Read again after the record is posted, so a destination marker already
-    // recorded on the epic is seen.
+    // recorded on the epic is seen. The record must still stand for this
+    // approval, and a destination already seen is kept when the read omits it.
     markers = movesMarkers(await tracker.listComments(epic), token);
-    recorded = resolveMarkers(markers, o.issue).recorded;
+    const after = resolveMarkers(markers, o.issue);
+    if (after.rec.kind !== "standing" || after.rec.digest !== run.digest)
+      throw new MoveRefusedError(
+        `${o.issue}: the move record no longer stands for this approval after it was posted`,
+      );
+    recorded = after.recorded ?? recorded;
   } else {
     landed();
   }

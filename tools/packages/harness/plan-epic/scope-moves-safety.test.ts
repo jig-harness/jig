@@ -305,6 +305,73 @@ describe("only what the planner can vouch for counts", () => {
     expect(t.issue("ENG-3").parent).toBe("ENG-1");
   });
 
+  it("keeps a recorded destination that the read after posting the record no longer lists", async () => {
+    const t = await waiting();
+    t.add(
+      memoryIssue("ENG-90", {
+        title: "Edited follow-up",
+        description: [
+          "Human-edited opening text.",
+          "",
+          `The record of the move is on ENG-1. Move reference: ${TOKEN}`,
+        ].join("\n"),
+        labels: ["epic"],
+        isEpic: true,
+      }),
+    );
+    const destination = `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-90"} -->`;
+    t.comments.set("ENG-1", [destination]);
+    const p = movePlan();
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    let posted = false;
+    const origPost = t.postComment.bind(t);
+    t.postComment = async (key, body) => {
+      await origPost(key, body);
+      if (key === "ENG-1") posted = true;
+    };
+    const origList = t.listComments.bind(t);
+    t.listComments = async (key) => {
+      const comments = await origList(key);
+      return posted && key === "ENG-1"
+        ? comments.filter((c) => c.body !== destination)
+        : comments;
+    };
+    await applyPlan(t, "ENG-1", p, first.digest, withEvidence(), now);
+    expect(followUps(t)).toHaveLength(1);
+    expect(t.issue("ENG-3").parent).toBe("ENG-90");
+  });
+
+  it("refuses to reparent when a newer retraction stands after the record is posted", async () => {
+    const t = await waiting();
+    const p = movePlan();
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    const origPost = t.postComment.bind(t);
+    let retracted = false;
+    t.postComment = async (key, body) => {
+      await origPost(key, body);
+      if (key === "ENG-1" && !retracted && body.includes(`"issue":"ENG-3"`)) {
+        retracted = true;
+        await origPost(
+          key,
+          `<!-- plan-epic:move {"token":"${TOKEN}","retracted":true} -->`,
+        );
+      }
+    };
+    const error = await applyPlan(
+      t,
+      "ENG-1",
+      p,
+      first.digest,
+      withEvidence(),
+      now,
+    ).catch((e: unknown) => e);
+    expect(retracted).toBe(true);
+    expect(error).toBeInstanceOf(PartialApplyError);
+    expect((error as PartialApplyError).cause).toBeInstanceOf(MoveRefusedError);
+    expect(followUps(t)).toHaveLength(0);
+    expect(t.issue("ENG-3").parent).toBe("ENG-1");
+  });
+
   it("refuses before writing when trusted destination markers tie at the same newest time", async () => {
     const t = await waiting();
     t.listComments = async () => [
