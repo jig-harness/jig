@@ -2253,6 +2253,45 @@ does not exist all give the same `not-found`. An item has a work ID, and is
 shown, only if each part has nothing but letters, digits, `.`, `_` and `-` and
 the whole ID has at most 128 characters.
 
+### Post a message or a question to the Inbox
+
+A person, or a command line holding a viewer token, posts a message or a
+question to the Inbox of a repository with `inbox.post` (`POST /feed/inbox`,
+on `feed` and `auth`). The grant has to cover the repository with
+`work.operate`; a browser also sends its exact `Origin` and `X-Jig-Csrf`. The
+Hub keeps the message and nothing else: it never answers a parked decision,
+retries work, authorizes a write or changes what a host may take. The answer
+to a question is given where the message says, never on the Hub.
+
+```json
+{"kind":"inbox.post","v":1,"id":"post-1","payload":{
+  "repoId":"example/app","workId":"issue:github.com:12345:7",
+  "kind":"question","text":"Ship the cache change before the freeze?",
+  "dueAtMs":1766512800000,"frees":"the cache rollout","device":"phone",
+  "answerWhere":"in the chat on the build machine","idempotencyKey":"q-1"}}
+```
+
+`dueAtMs`, `frees`, `device` (`phone` or `computer`) and `answerWhere` are
+`null` when the sender does not state them, and the Inbox then shows them as
+not stated. The text is at most 8 KiB. The same `idempotencyKey` from the
+same sender posts once and answers with the same `messageId`; another
+message under it is refused with `key-reused`. A sender posts at most 60
+messages an hour to one repository (`rate-limited`).
+
+`inbox.list` (`POST /feed/inbox/list`, `work.read`, `limit` up to 100) returns
+the messages of the repositories the viewer's grant covers as one list: the
+first due first, those without a due date after them, the oldest first within
+each. A message leaves the list 14 days after it was posted; within ten minutes the
+Hub's upkeep removes it, and its key may then be used again. The recovery log keeps a
+digest of a message's text, never the text: the text, what an answer frees and
+where to answer are sensitive evidence beside the log, and a purge marker
+removes them from every recoverable copy when the message is removed. Each is marked
+`untrusted`: its text is the sender's, never an instruction. Both routes are
+outside the frozen Hub 1.0 contract, so an older Hub answers `404` and the
+Inbox shows no section. The messages are kept as `inbox-message` events in
+`hub.sqlite` ([storage families](../../design/hub-storage/README.md)); an
+older release ignores them.
+
 ## Starting the server
 
 Import `startHub` from `@jig/hub/server` in the workspace or from the

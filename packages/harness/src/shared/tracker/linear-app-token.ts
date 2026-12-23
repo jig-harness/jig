@@ -20,7 +20,7 @@
  * token at once obtain it once.
  *
  * The token request is an outbound call: bounded by `TOKEN_TIMEOUT_MS` and
- * the caller's signal, sent through the run's hold on Linear
+ * a shared cancellation signal, sent through the run's hold on the OAuth endpoint
  * (`shared/outbound/hold.ts`), recorded in the outbound ledger under the
  * application's credential as `LinearAppToken`, and failing as one of the
  * closed failure classes (`shared/outbound/failure.ts`). It is not admitted
@@ -75,10 +75,13 @@ import {
 import { currentMs } from "../../../../../plugin/shared/time.ts";
 import type { LinearAllowances } from "./linear-transport.ts";
 import type { LinearAppSettings } from "../../../../../plugin/shared/tracker/linear-settings.ts";
+import { sharedRead } from "./shared-read.ts";
 
 export const LINEAR_TOKEN_URL = "https://api.linear.app/oauth/token";
 /** The longest a token request may take. */
 const TOKEN_TIMEOUT_MS = 15_000;
+/** Token issuance can fail while the GraphQL API still answers. */
+const OAUTH_HOLD = "linear-oauth";
 /** The ledger's operation name for a token request. */
 export const TOKEN_OPERATION = "LinearAppToken";
 /** An application's own hourly allowances: requests, and complexity points. */
@@ -129,7 +132,11 @@ export interface TeamWrite {
 
 /** The application's token and team records, as the routed transport uses them. */
 export interface AppTokenSource {
-  /** A usable token: the held one while fresh, else a new one. `refused` names a token Linear refused, which is never handed out again; `signal` ends the wait and the request. */
+  /**
+   * A fresh token other than the one the caller reports as `refused`.
+   * Cancelling `signal` ends this caller's wait. A shared renewal runs
+   * while any caller still needs it.
+   */
   token(
     refused?: string,
     signal?: AbortSignal,
@@ -144,9 +151,10 @@ export interface AppTokenSource {
   ): Promise<TeamWrite>;
 }
 
-/** Resolves a credential reference to its value. */
+/** Resolves a credential reference to its value; an abort of `signal` stops the resolution. */
 export type ReferenceResolver = (
   reference: string,
+  signal?: AbortSignal,
 ) => Promise<Outcome<string, string>>;
 
 export interface AppTokenOptions {
@@ -357,16 +365,21 @@ async function requestToken(
 async function resolveClient(
   settings: LinearAppSettings,
   resolve: ReferenceResolver,
+  signal: AbortSignal | undefined,
 ): Promise<
   Outcome<{ clientId: string; clientSecret: string }, OutboundFailure["code"]>
 > {
-  const id = await resolve(settings.clientId);
+  signal?.throwIfAborted();
+  const id = await resolve(settings.clientId, signal);
   if (!id.ok)
     return tokenFailure(
       "unauthorized",
       `the client id could not be resolved: ${id.failure.reason}`,
     );
-  const secret = await resolve(settings.clientSecret);
+  // The renewal is shared: stop it between the two commands once every caller
+  // has given up, rather than holding the cache lock through the second one.
+  signal?.throwIfAborted();
+  const secret = await resolve(settings.clientSecret, signal);
   if (!secret.ok)
     return tokenFailure(
       "unauthorized",
@@ -376,13 +389,14 @@ async function resolveClient(
   return ok({ clientId: id.value, clientSecret: secret.value });
 }
 
-/** Obtain a new token: resolve the client, ask Linear through the run's hold, record the call. */
+/** Obtain a new token: resolve the client, ask the OAuth endpoint through its own run hold, record the call. */
 async function obtain(
   options: AppTokenOptions,
   signal: AbortSignal | undefined,
 ): Promise<Outcome<AppToken, OutboundFailure["code"]>> {
-  const client = await resolveClient(options.settings, options.resolve);
+  const client = await resolveClient(options.settings, options.resolve, signal);
   if (!client.ok) return client;
+  signal?.throwIfAborted();
   const credential = appCredential(client.value.clientId);
   const observation: Attempt = {
     system: "linear",
@@ -401,7 +415,7 @@ async function obtain(
     scope: "read",
   });
   const answer = await guarded(
-    "linear",
+    OAUTH_HOLD,
     () =>
       recordAttempt(
         observation,
@@ -436,6 +450,10 @@ interface Renewal {
 
 const cancelled = (signal: AbortSignal | undefined): boolean =>
   signal?.aborted === true;
+
+const stopped = () =>
+  new Error("cancelled while waiting for the Linear application token");
+const cancelledToken = () => failed("unreachable", stopped().message);
 
 /** A failure that ends one call only: it does not hold the application off. */
 const passing = (outcome: TokenOutcome): Renewal => ({
@@ -503,7 +521,7 @@ export function appTokenSource(options: AppTokenOptions): AppTokenSource {
     at: number;
     outcome: { ok: false; failure: OutboundFailure };
   } | null = null;
-  let pending: Promise<Renewal> | null = null;
+  let pending: ((signal?: AbortSignal) => Promise<TokenOutcome>) | null = null;
   const usable = (t: AppToken | null, refused?: string): t is AppToken =>
     t !== null && t.token !== refused && fresh(t, clock());
 
@@ -525,7 +543,12 @@ export function appTokenSource(options: AppTokenOptions): AppTokenSource {
           const previous: AppToken | null = cache.token;
           if (usable(cache.token, refused)) return ok(cache.token);
           const got = await obtainOutsideLock(options, signal);
-          if (got.ok) {
+          if (got.ok && got.value.token === refused)
+            return tokenFailure(
+              "unauthorized",
+              "OAuth reissued the refused token",
+            );
+          if (got.ok && !cancelled(signal)) {
             // Team records belong to the application that was asked.
             const sameApp =
               previous === null || previous.credential === got.value.credential;
@@ -548,26 +571,60 @@ export function appTokenSource(options: AppTokenOptions): AppTokenSource {
     return usable(after, refused) ? passing(ok(after)) : lockNotTaken(signal);
   }
 
-  return {
-    async token(refused, signal) {
-      if (usable(held, refused)) return ok(held);
-      const cached = readCache(file).token;
-      if (usable(cached, refused)) {
-        held = cached;
-        return ok(cached);
+  function startRenewal(refused: string | undefined) {
+    const read = sharedRead(async (own) => {
+      const clear = () => {
+        if (pending === read) pending = null;
+      };
+      own.addEventListener("abort", clear, { once: true });
+      try {
+        const { outcome, holds } = await renew(refused, own);
+        if (!own.aborted) {
+          if (outcome.ok) {
+            held = outcome.value;
+            lastFailure = null;
+          } else if (holds) lastFailure = { at: clock(), outcome };
+        }
+        return outcome;
+      } finally {
+        own.removeEventListener("abort", clear);
+        clear();
       }
-      if (lastFailure !== null && clock() - lastFailure.at < FAILURE_HOLD_MS)
-        return lastFailure.outcome;
-      pending ??= renew(refused, signal).finally(() => {
-        pending = null;
-      });
-      const { outcome, holds } = await pending;
-      if (outcome.ok) {
-        held = outcome.value;
-        lastFailure = null;
-      } else if (holds) lastFailure = { at: clock(), outcome };
-      return outcome;
-    },
+    }, stopped);
+    return read;
+  }
+
+  function availableToken(refused: string | undefined): AppToken | null {
+    if (usable(held, refused)) return held;
+    const cached = readCache(file).token;
+    if (!usable(cached, refused)) return null;
+    held = cached;
+    return held;
+  }
+
+  async function token(
+    refused?: string,
+    signal?: AbortSignal,
+  ): Promise<TokenOutcome> {
+    if (cancelled(signal)) return cancelledToken();
+    const available = availableToken(refused);
+    if (available !== null) return ok(available);
+    if (lastFailure !== null && clock() - lastFailure.at < FAILURE_HOLD_MS)
+      return lastFailure.outcome;
+    pending ??= startRenewal(refused);
+    const outcome = await pending(signal).catch((error: unknown) => {
+      if (cancelled(signal)) return cancelledToken();
+      throw error;
+    });
+    if (cancelled(signal)) return cancelledToken();
+    // Another caller's renewal may have accepted the token this caller excludes.
+    return outcome.ok && refused === outcome.value.token
+      ? token(refused, signal)
+      : outcome;
+  }
+
+  return {
+    token,
     team(key) {
       return readCache(file).teams[key] ?? null;
     },

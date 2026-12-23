@@ -177,6 +177,24 @@ export const EVENT_FAMILIES = {
     writers: [],
     readers: [],
   },
+  "inbox-message": {
+    name: "inbox-message",
+    entity:
+      "One sender's message under one idempotency key, in the work partition, written once",
+    binding: "The repository, in lower case",
+    body: "The sender's principal, the repository, the work it concerns, whether it is a message or a question, the due date, whether a phone is enough or a computer is needed, and the digest of its free text (the message, what an answer frees and where to answer), which is sensitive evidence beside the log",
+    bodyFields: [
+      "sender",
+      "repoId",
+      "workId",
+      "kind",
+      "dueAtMs",
+      "device",
+      "contentDigest",
+    ],
+    writers: ["OP-EXT-12"],
+    readers: ["OP-EXT-13"],
+  },
   "issue-offer-clock": {
     name: "issue-offer-clock",
     entity: "Issue work in the work partition",

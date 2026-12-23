@@ -26,7 +26,8 @@
  *                   those met a conflict before they merged. The merged pull
  *                   requests are read from the forge, one listing of the range
  *                   (`lib/cohort.ts`); `--cohort-cache <file>` keeps that
- *                   listing, so the next run lists only what changed since.
+ *                   listing. Reuse the same cache to continue a cut listing
+ *                   and check for updates before writing rates.
  *                   `--out <file>` writes the rates there, whole or not at
  *                   all, instead of printing them.
  *
@@ -47,8 +48,9 @@
  * `--propose-serialize`, no change-area catalog configured or one that does
  * not read), git older than 2.43, or a partial clone with git older than 2.45;
  * 3 with `--rates`, the merged pull requests did not read in full (a listing
- * that failed, or one cut at its bound): nothing was written, and a file at
- * `--out` stays as it was.
+ * that failed, or one cut at its bound): the rates were not written, and a
+ * file at `--out` stays as it was, while a cut listing keeps its partial
+ * progress in `--cohort-cache` for the next run.
  */
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
 import { fail, runMain } from "../../../../../plugin/shared/cli.ts";

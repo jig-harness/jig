@@ -1838,10 +1838,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "0a21973007e6c51d8d1db912cd39554e7555708161bc9fee69f4786101028152",
+      "specSha256": "621cd8f9bf2b1ccae0621f7512b80075c3be9d44b643e7ae6139bbc4f4b6b46f",
       "disposition": "not-modeled",
       "rules": [],
-      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+      "reason": "Built on feed and auth as context only: a message answers no decision, authorizes no write and changes no eligibility, so no modeled rule reads it; the host route is not built.",
+      "unchangedReason": "A message stays context only: it answers no decision, authorizes no write and changes no eligibility, so no modeled rule reads it"
     },
     {
       "id": "OP-EXT-13",
@@ -1849,10 +1850,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "31f8e58544c353ea422d30b89fbadcc6651a9112e8cbf99eea8a1a595d41046c",
+      "specSha256": "b6b429d0ddea1c0c0a5551424d13de341c768e66672bdeab7ae40e462b5f7945",
       "disposition": "not-modeled",
       "rules": [],
-      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+      "reason": "Built on feed and auth as a read of untrusted context within the viewer's grant; no modeled rule reads it; the host route is not built.",
+      "unchangedReason": "A read of untrusted context within the viewer's grant; no modeled rule reads it"
     },
     {
       "id": "OP-EXT-14",

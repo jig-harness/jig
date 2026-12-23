@@ -109,6 +109,10 @@ export type {
   PickupRecord,
 } from "./offers.ts";
 export type {
+  InboxMessageTerms,
+  StoredInboxMessage,
+} from "./inbox-messages.ts";
+export type {
   OwnerPriorities,
   OwnerPrioritiesTerms,
 } from "./owner-priorities.ts";
