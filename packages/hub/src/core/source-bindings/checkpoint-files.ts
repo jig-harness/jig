@@ -81,30 +81,60 @@ function manifestDigests(text: string, oid: string): string[] {
   return digests;
 }
 
-/** Reassembles the signed document and retains the parts for history checks. The parts are read together, so a split checkpoint costs one round of requests, not one per part. */
+/** Reads all named parts as one operation where the adapter can batch them. */
+async function readParts(
+  pass: Pass,
+  oid: string,
+  count: number,
+): Promise<(string | null)[]> {
+  if (count === 0) return [];
+  const paths = Array.from({ length: count }, (_, index) => partPath(index));
+  const readTogether = pass.store.readCheckpointParts;
+  if (readTogether !== undefined) {
+    return read(
+      pass,
+      `reading checkpoint parts at ${oid}`,
+      () => readTogether.call(pass.store, oid, paths),
+      (value): value is (string | null)[] =>
+        Array.isArray(value) &&
+        value.length === count &&
+        Array.from(value).every(isTextOrNull),
+      "history-unreadable",
+    );
+  }
+  const reads = await Promise.allSettled(
+    paths.map((path) => readCheckpointFile(pass, oid, path)),
+  );
+  return reads.map((result) => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
+}
+
+/** Reassembles the signed document and retains the parts for history checks. */
 export async function readCheckpointDocument(
   pass: Pass,
   oid: string,
   text: string,
 ): Promise<{ text: string; parts: string[] }> {
   if (!text.startsWith(MANIFEST_PREFIX)) return { text, parts: [] };
-  const parts = await Promise.all(
-    manifestDigests(text, oid).map(async (digest, index) => {
-      const path = partPath(index);
-      const part = await readCheckpointFile(pass, oid, path);
+  const digests = manifestDigests(text, oid);
+  const parts = await readParts(pass, oid, digests.length);
+  const verified = await Promise.all(
+    parts.map(async (part, index) => {
       if (
         part === null ||
         part.length === 0 ||
         encoder.encode(part).length > CHECKPOINT_FILE_BYTES ||
-        (await sha256Hex(part)) !== digest
+        (await sha256Hex(part)) !== digests[index]
       )
         refuse(
-          `checkpoint-corrupt: ${path} at ${oid} is missing, oversized or differs from its manifest`,
+          `checkpoint-corrupt: ${partPath(index)} at ${oid} is missing, oversized or differs from its manifest`,
         );
       return part;
     }),
   );
-  return { text: parts.join(""), parts };
+  return { text: verified.join(""), parts: verified };
 }
 
 /** Proves the files a checkpoint names stayed identical along its walk. */
@@ -113,13 +143,11 @@ export async function verifyCheckpointPartsAt(
   oid: string,
   parts: readonly string[],
 ): Promise<void> {
-  await Promise.all(
-    parts.map(async (part, index) => {
-      const path = partPath(index);
-      if ((await readCheckpointFile(pass, oid, path)) !== part)
-        refuse(
-          `checkpoint-disputed: ${path} at ${oid} differs from its checkpoint`,
-        );
-    }),
-  );
+  const actual = await readParts(pass, oid, parts.length);
+  for (const [index, part] of parts.entries()) {
+    if (actual[index] !== part)
+      refuse(
+        `checkpoint-disputed: ${partPath(index)} at ${oid} differs from its checkpoint`,
+      );
+  }
 }

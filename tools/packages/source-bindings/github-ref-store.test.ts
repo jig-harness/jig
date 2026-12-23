@@ -375,7 +375,7 @@ describe("a registry with checkpoints", () => {
     );
   }, 30_000);
 
-  test("a split checkpoint's parts are asked for together", async () => {
+  test("cold verification batches file queries and reads part blobs together", async () => {
     const registry = githubRegistry();
     const { signer, publicKey } = await generateCheckpointKeyPair("owner-k1");
     const open = () =>
@@ -385,27 +385,59 @@ describe("a registry with checkpoints", () => {
         nowMs: registry.clock.nowMs,
         checkpointKeys: [publicKey],
       });
+    const pinnedInstanceId = "\u0800".repeat(256);
     seed(registry.repository, [
       Object.fromEntries(
         Array.from({ length: 5_000 }, (_, i) => [
           `repos/${1001 + i}.json`,
-          recordText({ pinnedInstanceId: "hub-a" }),
+          recordText({ pinnedInstanceId }),
         ]),
       ),
     ]);
+    const before = await open().verify(SUBJECT);
+    expect(before).toMatchObject({ mode: "managed", pinnedInstanceId });
     const checkpoint = await open().checkpoint({ signer });
     if (!("commitOid" in checkpoint)) throw new Error(checkpoint.reason);
     const manifest = await registry
       .store()
       .readFile(checkpoint.commitOid, CHECKPOINT_PATH);
     const { parts } = JSON.parse(manifest ?? "") as { parts: string[] };
-    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.length).toBeGreaterThan(6);
+    const commit = registry.repository.commit(checkpoint.commitOid);
+    if (commit === undefined) throw new Error("Missing checkpoint commit");
+    let head = checkpoint.commitOid;
+    for (let i = 0; i < 400; i += 1) {
+      head = registry.repository.addCommit({
+        tree: commit.tree,
+        parents: [head],
+        message: `Unchanged registry ${i}`,
+        signature: null,
+      });
+    }
+    registry.repository.refs.set("refs/heads/main", head);
 
     // Each content read waits until no other is about to start, so the
     // largest number waiting at once is how many were sent together.
     let waiting = 0;
     let together = 0;
+    let filesInFlight = 0;
+    let peakFiles = 0;
     registry.fake.hook = async (request, serve) => {
+      if (request.operation === "JigRegistryFiles") {
+        const active = ++filesInFlight;
+        peakFiles = Math.max(peakFiles, active);
+        try {
+          await Bun.sleep(5);
+          return active > 100
+            ? new Response('{"message":"simulated secondary rate limit"}', {
+                status: 429,
+                headers: { "retry-after": "60" },
+              })
+            : serve();
+        } finally {
+          filesInFlight -= 1;
+        }
+      }
       if (request.operation !== "JigRegistryBlob") return serve();
       together = Math.max(together, ++waiting);
       await new Promise((resolve) => setTimeout(resolve, 1));
@@ -413,7 +445,9 @@ describe("a registry with checkpoints", () => {
       return serve();
     };
     registry.fake.requests.length = 0;
-    expect(await open().verify(SUBJECT)).toMatchObject({ mode: "managed" });
+    expect(await open().verify(SUBJECT)).toEqual({ ...before, head });
+    expect(peakFiles).toBeLessThanOrEqual(25);
+    expect(count(registry, "JigRegistryFiles")).toBeLessThanOrEqual(75);
     // The manifest is read first; every part after it, at once.
     expect(count(registry, "JigRegistryBlob")).toBe(parts.length + 1);
     expect(together).toBe(parts.length);

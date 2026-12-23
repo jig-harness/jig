@@ -42,6 +42,12 @@ export interface GitRefStore {
     path: string,
     bounds?: CallBounds,
   ): Promise<string | null>;
+  /** The named checkpoint parts in order, with the same absence rules as readFile. */
+  readCheckpointParts?(
+    commitOid: string,
+    paths: readonly string[],
+    bounds?: CallBounds,
+  ): Promise<(string | null)[]>;
   /** The regular files of that commit, sorted: each one at the root and in a record directory. Anything else at a path the registry uses is an error. */
   listFiles(commitOid: string, bounds?: CallBounds): Promise<string[]>;
   /** Whether `descendantOid` descends from `ancestorOid` along single-parent commits (true when equal once readable). */

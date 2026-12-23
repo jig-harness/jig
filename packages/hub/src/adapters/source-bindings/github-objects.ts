@@ -163,8 +163,39 @@ export class RegistryObjects {
     oid: string,
     path: string,
   ): Promise<string | null> {
-    const read =
-      this.#held(oid, path) ?? (await this.#readFiles(calls, oid, path));
+    const [read] = await this.#readFiles(
+      calls,
+      oid,
+      [path],
+      [directoryOf(path) ?? path, ...ALWAYS_READ],
+    );
+    return this.#fileText(calls, oid, path, read);
+  }
+
+  /** All checkpoint paths share one paged read-ahead, then their blobs are read together. */
+  async checkpointParts(
+    calls: RegistryCalls,
+    oid: string,
+    paths: readonly string[],
+  ): Promise<(string | null)[]> {
+    const reads = await this.#readFiles(calls, oid, paths, []);
+    const texts = await Promise.allSettled(
+      paths.map((path, i) => this.#fileText(calls, oid, path, reads[i])),
+    );
+    return texts.map((result) => {
+      if (result.status === "rejected") throw result.reason;
+      return result.value;
+    });
+  }
+
+  async #fileText(
+    calls: RegistryCalls,
+    oid: string,
+    path: string,
+    read: FileRead | undefined,
+  ): Promise<string | null> {
+    if (read === undefined)
+      throw new RegistryOperationError(`${path} in commit ${oid} was not read`);
     if ("problem" in read)
       throw new RegistryOperationError(
         `${path} in commit ${oid} ${read.problem}`,
@@ -281,7 +312,7 @@ export class RegistryObjects {
   ): Promise<void> {
     const key = fileKey(oid, directory);
     if (!this.#isHeld(oid, directory))
-      await this.#readFiles(calls, oid, directory);
+      await this.#readFiles(calls, oid, [directory], ALWAYS_READ);
     if (this.#directories.get(key) === true) return;
     if (this.#files.get(key) !== null)
       throw new RegistryOperationError(
@@ -390,43 +421,53 @@ export class RegistryObjects {
     return commits;
   }
 
-  /** The files still to read from commit `oid` on, `oid`'s first: `path`, the directory it is in, and what each verification reads too. */
-  #wanted(oid: string, path: string): Wanted[] {
-    const all = [...new Set([path, directoryOf(path) ?? path, ...ALWAYS_READ])];
+  /** The files still to read from commit `oid` on, with requested paths first. */
+  #wanted(
+    oid: string,
+    paths: readonly string[],
+    beside: readonly string[],
+  ): Wanted[] {
+    const all = [...new Set([...paths, ...beside])];
     return this.#ahead(oid)
       .map((commit) => ({
         oid: commit,
         // The file asked for goes first, whatever is held of it.
         paths: all.filter(
           (name) =>
-            (name === path && commit === oid) || !this.#isHeld(commit, name),
+            (commit === oid && paths.includes(name)) ||
+            !this.#isHeld(commit, name),
         ),
       }))
       .filter(({ paths }) => paths.length > 0);
   }
 
-  /** Reads `path` in commit `oid`, and ahead of it. Only the query that holds that commit can fail the read. */
+  /** Reads the requested paths in order. Only the page holding `oid` can fail the read. */
   async #readFiles(
     calls: RegistryCalls,
     oid: string,
-    path: string,
-  ): Promise<FileRead> {
-    const wanted = this.#wanted(oid, path);
-    const queries: Promise<FileRead>[] = [];
+    paths: readonly string[],
+    beside: readonly string[],
+  ): Promise<(FileRead | undefined)[]> {
+    const cached = paths.map((path) => this.#held(oid, path));
+    const missing = paths.filter((_, i) => cached[i] === undefined);
+    if (missing.length === 0) return cached;
+    const wanted = this.#wanted(oid, missing, beside);
+    const queries: Promise<FileRead[]>[] = [];
     for (let at = 0; at < wanted.length; at += COMMITS_PER_QUERY)
       queries.push(
         this.#query(calls, wanted.slice(at, at + COMMITS_PER_QUERY)),
       );
     const [asked] = await Promise.allSettled(queries);
-    if (asked?.status === "fulfilled") return asked.value;
-    throw asked?.reason;
+    if (asked?.status !== "fulfilled") throw asked?.reason;
+    let at = 0;
+    return cached.map((read) => read ?? asked.value[at++]);
   }
 
   /** Asks for the files of up to `COMMITS_PER_QUERY` commits and keeps what is certain; the first of them. */
   async #query(
     calls: RegistryCalls,
     wanted: readonly Wanted[],
-  ): Promise<FileRead> {
+  ): Promise<FileRead[]> {
     const files = wanted.flatMap(({ oid, paths }, commit) =>
       paths.map((path) => ({
         commit,
@@ -458,6 +499,6 @@ export class RegistryObjects {
       if ("blob" in read) this.#blobs.set(key, read.blob);
       return read;
     });
-    return reads[0] ?? { problem: "was not read" };
+    return reads.slice(0, wanted[0]?.paths.length);
   }
 }
