@@ -8,6 +8,11 @@ import {
   parseHostSignature,
   verifyHostSignature,
 } from "../../packages/hub/src/server/signatures.ts";
+import { createHubClient } from "../../packages/protocol/src/hub-client.ts";
+import {
+  keyFingerprint,
+  wirePublicKey,
+} from "../../packages/protocol/src/host-proof.ts";
 
 const host = generateKeyPairSync("ed25519");
 const hub = generateKeyPairSync("ed25519");
@@ -200,6 +205,65 @@ test("rejects malformed and missing proof headers without losing unique reply co
   expect(parseHostSignature(wrongDigest)).toEqual({
     ok: false,
     code: "invalid-request",
+  });
+});
+
+test("the pinned client requires HTTP 200 for a signed success reply", async () => {
+  const instanceId = "hub-test";
+  const signReply = createHubReplySigner(hub.privateKey);
+  let status = 200;
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const {
+        id,
+        payload: { challenge },
+      } = (await request.json()) as {
+        id: string;
+        payload: { challenge: string };
+      };
+      const replyBody = Buffer.from(
+        JSON.stringify({
+          kind: "epoch.current",
+          v: 1,
+          id: "reply",
+          replyTo: id,
+          payload: {
+            instanceId,
+            recoveryEpoch: 2,
+            quarantineActive: false,
+            quarantineEndsAtMs: 0,
+            issuedAtMs: 100,
+            challenge,
+          },
+        }),
+      );
+      const headers = new Headers();
+      signReply(headers, {
+        instanceId,
+        recoveryEpoch: 2,
+        nonce: challenge,
+        kind: "epoch.current",
+        version: 1,
+        status,
+        body: replyBody,
+      });
+      return new Response(new Uint8Array(replyBody), { headers, status });
+    },
+  });
+  const client = createHubClient(
+    {
+      hubUrl: server.url.origin,
+      instanceId,
+      hubKeyFingerprint: keyFingerprint(wirePublicKey(hub.publicKey)),
+    },
+    { now: () => 100 },
+  );
+  expect(await client.fetchEpoch()).toMatchObject({ recoveryEpoch: 2 });
+  status = 503;
+  await expect(client.fetchEpoch()).rejects.toMatchObject({
+    code: "unverified-reply",
   });
 });
 

@@ -164,9 +164,12 @@ export function createHubClient(
       throw unverified("its signature is invalid");
     if (epoch < recoveryEpoch)
       throw unverified("it comes from before the hub's last recovery");
+    const body = bytes.toString("utf8");
+    if (response.status !== 200 && !isErrorEnvelope(parsed(body)))
+      throw unverified(`HTTP ${response.status} cannot carry a success reply`);
     recoveryEpoch = epoch;
     hubKey = wireKey;
-    return bytes.toString("utf8");
+    return body;
   }
 
   /** A request the hub answers over a fresh challenge, without a credential. */
