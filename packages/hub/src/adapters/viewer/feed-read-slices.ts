@@ -132,7 +132,7 @@ export function readChangesInSlices({
     async (view, turn): Promise<PreparedChanges> => {
       const position = view.feedPosition(moment, repositoryIds);
       const empty = { found: undefined, position, owner };
-      if (view.feedPurgeChanged(cursorPosition, repositoryIds)) return empty;
+      if (position.purgeStamp !== cursorPosition.purgeStamp) return empty;
       const since = options.since ?? cursorPosition;
       if (dashboard) {
         const state = await dashboard.read(

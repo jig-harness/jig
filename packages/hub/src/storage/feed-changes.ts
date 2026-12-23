@@ -47,18 +47,25 @@ const moved = ({ before, after }: RowWrite, columns: readonly string[]) =>
   !after ||
   columns.some((column) => before[column] !== after[column]);
 
-const pickupFacts = (eligibility: unknown) => {
+const orderFacts = (eligibility: unknown) => {
   const value = parseStoredJson(String(eligibility ?? "null")) as {
     waitingStage?: string;
     pickupPosition?: number;
+    baseRefusal?: string;
+    dispatchBaseRefusal?: string;
   } | null;
-  return JSON.stringify([value?.waitingStage, value?.pickupPosition]);
+  return JSON.stringify([
+    value?.waitingStage,
+    value?.pickupPosition,
+    value?.baseRefusal,
+    value?.dispatchBaseRefusal,
+  ]);
 };
 
-function pickupMoved({ before, after }: RowWrite) {
+function eligibilityMoved({ before, after }: RowWrite) {
   return (
     before?.eligibility !== after?.eligibility &&
-    pickupFacts(before?.eligibility) !== pickupFacts(after?.eligibility)
+    orderFacts(before?.eligibility) !== orderFacts(after?.eligibility)
   );
 }
 
@@ -246,7 +253,7 @@ export function feedChangeOf(
         link(write, row);
         break;
       case "work_order":
-        if (moved(write, ORDER_COLUMNS) || pickupMoved(write))
+        if (moved(write, ORDER_COLUMNS) || eligibilityMoved(write))
           work.add(String(row.work_id));
         break;
       case "offer":

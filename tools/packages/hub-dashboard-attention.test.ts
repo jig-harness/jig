@@ -3,6 +3,7 @@ import type {
   ViewerBatchReply,
   ViewerSnapshotReply,
 } from "@jig/protocol/contract";
+import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { asAlice, ask, browser, frame, terms } from "./hub-viewer-requests.ts";
@@ -383,3 +384,55 @@ test("an unresolved merge outcome holds its pull outside Mine until acknowledged
     PULL,
   );
 });
+
+for (const field of ["baseRefusal", "dispatchBaseRefusal"] as const) {
+  test(`${field} keeps the reason current when an outside item is already in the roster`, async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    await grantMine(hub);
+    await keepIssue(hub, ISSUE, scratch.clock.now(), outside);
+    const ref = sourceItemOf(ISSUE);
+    if (!ref) throw new TypeError("The issue must have a source reference.");
+    const source = hub.hub.captureSourceTarget({
+      partition: ref.partition,
+      target: ref.item,
+    });
+    const pickup = {
+      workId: ISSUE,
+      target: canonicalJson([ref.partition, ref.item]),
+      watermark: source.watermark,
+      evaluation: 1,
+    };
+    await hub.hub.keepPickups([{ ...pickup, record: {} }], []);
+    const prior = await snapshot(hub);
+    expect(prior.rows.map(({ workId }) => workId)).not.toContain(ISSUE);
+    const keep = async (reason: string) => {
+      scratch.advance(1);
+      expect(
+        await hub.hub.keepPickups(
+          [{ ...pickup, record: { [field]: reason } }],
+          [],
+        ),
+      ).toMatchObject({ ok: true, changed: true });
+    };
+    await keep("The managed base branch is missing.");
+    const entered = await changes(hub, prior.cursor);
+    expect(entered.updates.map(({ workId }) => workId)).toContain(ISSUE);
+    expect((await snapshot(hub)).rows.map(({ workId }) => workId)).toContain(
+      ISSUE,
+    );
+    await keep("The managed base branch cannot be read.");
+    const updated = await changes(hub, entered.cursor);
+    expect(updated.updates).toContainEqual(
+      expect.objectContaining({
+        workId: ISSUE,
+        reason: expect.stringContaining("cannot be read"),
+      }),
+    );
+    await keep("");
+    expect((await changes(hub, updated.cursor)).removals).toContain(ISSUE);
+    expect(
+      (await snapshot(hub)).rows.map(({ workId }) => workId),
+    ).not.toContain(ISSUE);
+  });
+}
