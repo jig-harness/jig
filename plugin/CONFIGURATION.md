@@ -1292,6 +1292,7 @@ the pass itself keeps the agent's own
 |-------|------|-------------|---------|--------------|
 | `routing.complex_flags` | list of labels | `[has-migration, api-change, dpa-relevant]`, the sensitivity names `decide` uses | do-item | Labels that make an item `complex` at any type and size, matched as [rule matchers](protocol/rule-matchers.md) say: one the item carries, or one an area it seeds (through `do_item.agents.codearea_areas`, and their `impliedBy` closure) declares under `tracker.flags`. `[]` turns the rule off. A catalog that is declared and cannot be read is taken to carry one. To force the complex tier without a sensitivity, name a flag whose only meaning is that — one that fires no review, gate or promotion block and is outside the applicable `routing.raise.flags` (or a catalog area's `tracker.flags` where `routing.raise.flags` is `catalog`) — and list it here; the route record names it as the reason for the tier where it is the first matching entry in this list |
 | `routing.types` | map from a work type to `{tier, effort}` | The table below | do-item | Each type's effort (`low`, `medium`, `high`, `max`), and a tier (`simple`, `standard`, `complex`) that replaces the [complexity table](#the-complexity-table)'s for that type; a complex flag still sets `complex`. An entry overrides single fields and keeps the rest of the row; a type outside the default list must set both. `execution` and `strategic`, the tier names of earlier releases, read as `standard` and `complex`. Refused: an entry for a type outside `issue_tracker.types`, an entry for `unknown`, and a value outside the lists |
+| `routing.pickup_tiers_by_size` | map from `xs`, `s`, `m`, `l` or `xl` to `simple`, `standard` or `complex` | The type override or the table below | do-item, dispatch | Sets the pickup tier for a known type and a matching issue size. For an issue tracker with an Effort size field, `{xs: simple, s: simple}` makes those sizes simple for known types without an explicit tier. Unlisted, missing and unrecognized sizes use the existing type and table rules. Complex flags still force `complex`. Hosted pickups read these rules and their tracker facets from the offered base commit |
 | `routing.raise.flags` | list of labels, or `catalog` | `catalog`: every flag the catalog's areas declare under `tracker.flags` | do-item | Flag labels that move the effort up one step, matched as [rule matchers](protocol/rule-matchers.md) say |
 | `routing.raise.sizes` | list of sizes | The known sizes (the size facet's values where the label taxonomy has a size group, with `work_batch.sizes`, else `issue_tracker.labels.batch_sizes`, and `review.taxonomy.sizes`) outside `issue_tracker.labels.batch_sizes`; `[large]` where that leaves none | do-item | Sizes that move the effort up one step, matched as [rule matchers](protocol/rule-matchers.md) say: against the item's size facet where the repository has one, else against its labels. A batchable size never raises by default |
 | `routing.raise.reviews` | `true` or `false` | `true` | do-item | Whether an area with a mandatory review (`review.skills` naming a skill) among the areas the item's labels reach through `do_item.agents.codearea_areas`, and every area their `impliedBy` closure adds, moves the effort up one step |
@@ -2154,6 +2155,7 @@ says only what the key is.
 | `dispatch.pickup_within` | duration | How long a pickup may take to open a pull request (default `2h`) |
 | `dispatch.pickup_deadline` | duration | The deadline of a pickup's headless `do-item` pass (default `3h`) |
 | `dispatch.allowed_providers` | list of provider names | The model providers the repository's code and tracker text may go to; without a list, the local dispatcher uses Claude and OpenAI subscription accounts only, and a hosted Hub [restricts no provider](https://github.com/jig-harness/jig/blob/main/packages/hub/README.md#several-agents-at-once). The audit reads it |
+| `dispatch.review_size` | map with positive integers `max_lines` and `max_files` | Review and repair work has no tier | Hosted dispatchers apply runner `tiers` to review responses and repairs when this setting is present on the repository's base branch. See [review and repair size](#review-and-repair-size) |
 | `dispatch.test_postgres.major` | PostgreSQL major version | A hosted Hub pickup needs a host that provides this major. Omit `dispatch.test_postgres` when pickups need no database. Set both fields to request a database |
 | `dispatch.test_postgres.url_env` | list of environment variable names | A hosted Hub pickup sets each variable to the same URL for its private PostgreSQL database. Give up to eight distinct names, each up to 64 characters, using `DATABASE_URL`, `DB_URL` or either with an uppercase prefix such as `TEST_DATABASE_URL` |
 | `dispatch.epic_width` | retired | Accepted and ignored |
@@ -2267,6 +2269,33 @@ checking that each role's brief profile can be read:
 | `ttl` | duration | `24h` | How long a finished run's directory is kept |
 | `roles.<role>` | mapping | none | `account` or `accounts` (one is required, each listed under `accounts[]`), and the optional `profile`, `model`, `effort`, `timeout`, `max_concurrency` and `max_turns` |
 | `model_families.<family>` | `{models, profile}` | none | The brief profile for each model listed |
+
+### Review and repair size
+
+Set both limits in the repository's managed base branch.
+
+```yaml
+dispatch:
+  review_size:
+    max_lines: 100
+    max_files: 5
+```
+
+The hosted dispatcher compares the offered PR head with its merge base
+against the offered base commit. It counts lines added plus lines removed and
+counts changed paths. Git compares raw file contents as newline-delimited
+text with the Myers algorithm. Binary files also count toward the path
+limit. A rename counts as a removal and an addition. A change at or below
+both limits uses the `simple` tier. Once the dispatcher has read the bounds,
+larger changes and comparisons it cannot measure use `standard`. It waits
+for a readable base policy before routing. Review responses, CI repairs and
+conflict repairs of the PR use the same measure.
+
+A runner limited to `tiers: [simple]` can take a small change. It shares
+work with the other eligible runners in list order or by weight, subject to
+the dispatcher's reserve and weekly reset preferences. If that runner is
+full or unavailable, the dispatcher considers the other eligible runners
+in the same pass.
 
 ## `workspace`
 
@@ -2557,6 +2586,7 @@ dispatch:
   pickup_within: 2h
   pickup_deadline: 3h
   allowed_providers: [anthropic, openai]
+  review_size: { max_lines: 100, max_files: 5 }
   test_postgres:                         # only when hosted pickups need a database
     major: 16
     url_env: [TEST_DATABASE_URL]
@@ -2827,6 +2857,7 @@ file_issue:
     move: false                          # comment on an incomplete issue, never move it
 routing:                                 # absent: routes derived and printed, none applied
   complex_flags: [has-migration, api-change, dpa-relevant]
+  pickup_tiers_by_size: { xs: simple, s: simple }
   types:
     feature: { effort: max }
   raise:

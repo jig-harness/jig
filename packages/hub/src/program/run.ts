@@ -57,6 +57,7 @@ import { healthStallHandler } from "../viewer/health-stall.ts";
 import { healthTotalsHandler } from "../viewer/health-totals.ts";
 import { healthUseHandler } from "../viewer/health-use.ts";
 import { prioritiesStatusHandler } from "../viewer/priorities-status.ts";
+import { workDiffHandler } from "../viewer/work-diff.ts";
 import { workRoundsHandler } from "../viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
@@ -190,6 +191,8 @@ async function serve(
     // A stop between a revocation and its last partition left work to finish.
     const resumed = await authority.resumeGrants();
     if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
+    const repaired = await authority.repairTrackerAssignees();
+    if (!repaired.ok) throw new Refusal("recovery-unavailable", repaired);
   });
   const { sources, sourceSecrets } = config;
   const repositories = mergeRepositories(sources);
@@ -235,6 +238,8 @@ async function serve(
     sourceHealth,
     followupThreads,
     repoIcons,
+    workDiff,
+    releases,
   } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
   const pushConfig = pushRuntimeConfig(
@@ -312,6 +317,7 @@ async function serve(
     ...deliveredUsageHandler(views),
     ...healthUseHandler(views),
     ...workRoundsHandler(views),
+    ...workDiffHandler({ ...views, workDiff }),
     ...prioritiesStatusHandler({ ...views, overview: priorities.overview }),
     ...optionalPushHandlers({
       ...views,
@@ -411,6 +417,7 @@ async function serve(
       ...identity.administration,
       modelPerformance: authority.modelPerformance,
       reviewerHealth: () => reviewerHealth(),
+      releases,
       bindings: intake?.bindings,
       rollout: createRolloutCommands(authority, rollout, hubDigest),
       dispatch: createDispatch({

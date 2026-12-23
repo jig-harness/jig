@@ -11,6 +11,7 @@ import type { SourceTarget } from "../storage/source-model.ts";
 import type { FollowupThreads } from "./github-followup-threads.ts";
 import type { PrioritiesFile } from "./github-priorities-record.ts";
 import type { HubMark } from "./github-hub-mark.ts";
+import type { ReleaseInventory } from "./github-releases.ts";
 import type { RepoIconResult } from "./github-repo-icon.ts";
 import type {
   GovernedSource,
@@ -81,6 +82,11 @@ export interface ManagedBase {
 }
 
 export interface GithubReader extends SourceReader {
+  releaseInventory(
+    repositoryId: string,
+    signal?: AbortSignal,
+  ): Promise<ReadOutcome<ReleaseInventory>>;
+
   followupThreads(
     repositoryId: string,
     number: number,

@@ -173,6 +173,7 @@ const DEFAULT_COMPLEX_FLAGS = [
 export const ROUTING_FIELDS = [
   "complex_flags",
   "types",
+  "pickup_tiers_by_size",
   "raise",
   "models",
   "model_tiers",
@@ -193,6 +194,8 @@ export interface RoutingRules {
   rows: Record<string, RouteRow>;
   /** The row of an item whose type cannot be derived: the complex tier and the highest effort of any row. */
   unknownRow: { tier: Tier; effort: Effort };
+  /** Pickup tiers for explicitly known sizes. */
+  pickupTiersBySize: Partial<Record<SizeStep, Tier>>;
   /** Labels that make an item complex at any size. */
   complexFlags: string[];
   raise: {
@@ -325,6 +328,25 @@ function strictestRow(
   return { tier: "complex", effort: EFFORTS[highest] as Effort };
 }
 
+function parsePickupTiersBySize(
+  raw: unknown,
+): RoutingRules["pickupTiersBySize"] {
+  if (raw === undefined || raw === null) return {};
+  const field = "routing.pickup_tiers_by_size";
+  const values = mapping(raw, field, "map size steps to pickup tiers");
+  refuseUnknownKeys(
+    values,
+    SIZE_STEPS.map((size) => size.toLowerCase()),
+    field,
+  );
+  return Object.fromEntries(
+    Object.entries(values).map(([size, tier]) => [
+      size.toUpperCase(),
+      tierField(tier, `${field}.${size}`),
+    ]),
+  );
+}
+
 function parseRaise(raw: unknown): RoutingRules["raise"] {
   const out: RoutingRules["raise"] = {
     flags: "catalog",
@@ -419,6 +441,7 @@ export function parseRouting(
     declared,
     rows,
     unknownRow: strictestRow(rows, workTypes),
+    pickupTiersBySize: parsePickupTiersBySize(section.pickup_tiers_by_size),
     complexFlags:
       section.complex_flags === undefined || section.complex_flags === null
         ? [...DEFAULT_COMPLEX_FLAGS]

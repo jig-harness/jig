@@ -38,6 +38,11 @@ import {
   type PrioritiesStatusRequest,
 } from "@jig/protocol/priorities-status";
 import {
+  WORK_DIFF_ROUTE,
+  type WorkDiffReply,
+  type WorkDiffRequest,
+} from "@jig/protocol/work-diff";
+import {
   WORK_ROUNDS_ROUTE,
   OPEN_COMMENTS_HEADER,
   ROUND_READS_HEADER,
@@ -85,6 +90,10 @@ export type ViewerCalls = BrowserCalls & {
     request: PrioritiesStatusRequest;
     reply: PrioritiesStatusReply | ErrorEnvelope;
   };
+  "work.diff": {
+    request: WorkDiffRequest;
+    reply: WorkDiffReply | ErrorEnvelope;
+  };
   "work.rounds": {
     request: WorkRoundsRequest;
     reply: WorkRoundsReply | ErrorEnvelope;
@@ -118,6 +127,7 @@ export type ViewerSessionRoute =
   | "request.show"
   | ViewerStatusRoute
   | `health.${"totals" | "deliveries" | "stall" | "use"}`
+  | "work.diff"
   | "work.rounds"
   | "viewer.token.list"
   | "push.config"
@@ -146,6 +156,7 @@ type Route =
   | "health.deliveries"
   | "health.stall"
   | "health.use"
+  | "work.diff"
   | "work.rounds"
   | "priorities.status"
   | "viewer.token.list"
@@ -198,6 +209,7 @@ const limits: Record<
   "health.deliveries": [5_000, 1_048_576],
   "health.stall": [5_000, 4_096],
   "health.use": [5_000, 1_048_576],
+  "work.diff": [5_000, 1_048_576],
   "work.rounds": [5_000, 1_048_576],
   "priorities.status": [5_000, MAX_PRIORITIES_STATUS_BYTES],
   "viewer.token.list": [2_000, 1_048_576],
@@ -328,6 +340,7 @@ function withExtensions({
       [HEALTH_DELIVERIES_ROUTE.name]: extend(HEALTH_DELIVERIES_ROUTE),
       [HEALTH_STALL_ROUTE.name]: extend(HEALTH_STALL_ROUTE),
       [HEALTH_USE_ROUTE.name]: extend(HEALTH_USE_ROUTE),
+      [WORK_DIFF_ROUTE.name]: extend(WORK_DIFF_ROUTE),
       [WORK_ROUNDS_ROUTE.name]: extend(WORK_ROUNDS_ROUTE),
       [PRIORITIES_STATUS_ROUTE.name]: extend(PRIORITIES_STATUS_ROUTE),
       "push.config": extend(PUSH_ROUTES["push.config"]),

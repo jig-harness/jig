@@ -40,6 +40,9 @@ const FEED_WAIT_MS = 30_000;
 /** The hub answers a held poll within this. */
 const FEED_DEADLINE_MS = 40_000;
 
+export const hubUnreachable = (error: unknown) =>
+  error instanceof EnrollmentFailure && error.code === "hub-unreachable";
+
 export type DeclineReason = WorkDeclineRequest["payload"]["reason"];
 export type Claim = WorkClaimRequest["payload"];
 export type Grant = WorkGrantedReply["payload"] & {
@@ -179,9 +182,37 @@ function checkedSample(
 const ASK_AGAIN_MS = 600_000;
 
 export interface HostHubOptions {
+  readonly connectivity?: (reachable: boolean) => void;
   /** Re-greet the Hub as this process's own incarnation after a restore moves
    * the recovery epoch, so `state` learns the new authority generation. */
   readonly greet?: (incarnation: string) => Promise<void>;
+}
+
+export function trackHubConnectivity(changed: HostHubOptions["connectivity"]) {
+  let reachable = true;
+  let requests = 0;
+  let answeredThrough = 0;
+
+  function observe(connected: boolean) {
+    if (connected === reachable) return;
+    reachable = connected;
+    changed?.(reachable);
+  }
+
+  return () => {
+    const request = ++requests;
+    return {
+      answered() {
+        answeredThrough = requests;
+        observe(true);
+      },
+      failed() {
+        // A timeout from a request already in flight at the last verified
+        // reply does not show that contact was lost again.
+        if (request > answeredThrough) observe(false);
+      },
+    };
+  };
 }
 
 export function hostHub(
@@ -191,6 +222,26 @@ export function hostHub(
 ) {
   const opened = state.current();
   const raw = createHubClient(opened, clock, opened.recoveryEpoch);
+  const connectivity = trackHubConnectivity(options?.connectivity);
+  const send: HubClient["signed"] = async (
+    path,
+    message,
+    signer,
+    reply,
+    limits,
+  ) => {
+    const request = connectivity();
+    try {
+      const answer = await raw.signed(path, message, signer, reply, limits);
+      request.answered();
+      return answer;
+    } catch (error) {
+      if (error instanceof HubRefusal) request.answered();
+      if (hubUnreachable(error) && !limits?.signal?.aborted) request.failed();
+      throw error;
+    }
+  };
+
   let { incarnation } = opened;
   let publicationEvents = false;
   /** What this host tells the Hub in the feed that an older one refuses, the
@@ -238,13 +289,7 @@ export function hostHub(
       await syncEpoch();
       const activeSigner = ownSigner ? self() : signerValue;
       try {
-        const reply = await raw.signed(
-          path,
-          message,
-          activeSigner,
-          isReply,
-          limits,
-        );
+        const reply = await send(path, message, activeSigner, isReply, limits);
         await syncEpoch();
         return reply;
       } catch (error) {
@@ -255,7 +300,7 @@ export function hostHub(
           error.code === "grant-stale" &&
           state.current().authorityGeneration > activeSigner.authorityGeneration
         )
-          return await raw.signed(
+          return await send(
             path,
             { ...message, id: randomId() },
             self(),

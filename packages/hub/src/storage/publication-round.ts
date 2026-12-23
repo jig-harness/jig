@@ -69,7 +69,8 @@ export function currentRoundComparison(
   return (
     item?.state === "open" &&
     item.headSha === head &&
-    (!round.conflict || item.baseSha === round.baseSha) &&
+    // Any round may publish after the base advanced: the publisher rechecks
+    // that the current base still contains the commit the round compared with.
     (item.approval?.baseRef === undefined ||
       item.approval.baseRef === round.baseBranch)
   );
