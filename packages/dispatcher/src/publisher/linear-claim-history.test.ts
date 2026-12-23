@@ -70,3 +70,14 @@ test("a field with a mutation answer needs no entry of its own", () => {
     claimVerdict(history(), { stateId: intent }, ["stateId"], []).stateId,
   ).toBe("mine");
 });
+
+test("a page that may not reach back to the first intent tells nothing, also with an answer", () => {
+  const others = Array.from({ length: 50 }, (_, n) => ({
+    ...entry(SINCE + 10 + n, "user-p"),
+    touchesState: false,
+  }));
+  const cut = { ...history(...others), hasNextPage: true };
+  expect(claimVerdict(cut, { stateId: intent }, ["stateId"], []).stateId).toBe(
+    "unknown",
+  );
+});
