@@ -144,6 +144,36 @@ function withoutReasons(
   };
 }
 
+/** The sample with provider routes only for the repositories in scope, checked
+ * against the contract before it is sent. */
+function checkedSample(
+  sample: HostStatusRequest["payload"],
+  repositories: () => readonly string[],
+): HostStatusRequest["payload"] {
+  const routes = sample.runnerProviderRoutes;
+  const scoped = routes
+    ? {
+        ...sample,
+        runnerProviderRoutes: routes.filter(({ repo }) =>
+          repositories().includes(repo),
+        ),
+      }
+    : sample;
+  if (
+    !isHostStatusRequest({
+      kind: "host.status",
+      v: 1,
+      id: "local-sample",
+      payload: scoped,
+    })
+  )
+    throw new EnrollmentFailure(
+      "invalid-arguments",
+      "The host status report is invalid",
+    );
+  return scoped;
+}
+
 /** When a hub that refused what an older one does not know is asked again. */
 const ASK_AGAIN_MS = 600_000;
 
@@ -311,27 +341,7 @@ export function hostHub(
       sample: HostStatusRequest["payload"],
       onLegacy?: () => void,
     ): Promise<void> {
-      if (sample.runnerProviderRoutes) {
-        const { repositories } = state.current().scope;
-        sample = {
-          ...sample,
-          runnerProviderRoutes: sample.runnerProviderRoutes.filter(({ repo }) =>
-            repositories.includes(repo),
-          ),
-        };
-      }
-      if (
-        !isHostStatusRequest({
-          kind: "host.status",
-          v: 1,
-          id: "local-sample",
-          payload: sample,
-        })
-      )
-        throw new EnrollmentFailure(
-          "invalid-arguments",
-          "The host status report is invalid",
-        );
+      sample = checkedSample(sample, () => state.current().scope.repositories);
       const { runnerSettingsRevision, ...withRoutes } = sample;
       const { runnerProviderRoutes, ...known } = withRoutes;
       const plain = withoutReasons(runnerProviderRoutes ? known : withRoutes);

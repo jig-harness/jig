@@ -278,6 +278,18 @@ function settingsChanged(
   );
 }
 
+/** Whether the host process was replaced or reloaded its runner settings. */
+function hostChanged(
+  host: Host,
+  priorBoot: string,
+  decline: Decline,
+  sample: ReturnType<typeof latestHostSample>,
+): boolean {
+  return (
+    host.boot !== priorBoot || settingsChanged(host, priorBoot, decline, sample)
+  );
+}
+
 /** Whether a decline for lack of room for its stage no longer holds: the
  * host can start that stage, and its stage room grew, its process was replaced,
  * its runner settings changed or an attempt of that stage ended. Undefined when
@@ -298,10 +310,27 @@ function stageRoomReturned(
   const now = open.stages[stage];
   return (
     reported > stageSlots ||
-    host.boot !== priorBoot ||
-    settingsChanged(host, priorBoot, decline, sample) ||
+    hostChanged(host, priorBoot, decline, sample) ||
     now.running < (decline.stageRunning ?? now.running) ||
     now.held < (decline.stageHeld ?? now.held)
+  );
+}
+
+/** Whether a decline for lack of room no longer holds, by stage when both the
+ * decline and the latest sample count room by stage. */
+function capacityLifted(
+  db: Queries,
+  host: Host,
+  priorBoot: string,
+  decline: Decline,
+  sample: ReturnType<typeof latestHostSample>,
+): boolean {
+  return (
+    stageRoomReturned(db, host, priorBoot, decline, sample) ??
+    (capacity(sample) > decline.slots ||
+      (hostChanged(host, priorBoot, decline, sample) &&
+        (sample?.availableSlots ?? 0) > 0) ||
+      attempts(db, host.hostId) < decline.held)
   );
 }
 
@@ -316,14 +345,7 @@ function lifted(
   const sample = latestHostSample(db, host);
   switch (decline.reason) {
     case "no-capacity":
-      return (
-        stageRoomReturned(db, host, priorBoot, decline, sample) ??
-        (capacity(sample) > decline.slots ||
-          ((host.boot !== priorBoot ||
-            settingsChanged(host, priorBoot, decline, sample)) &&
-            (sample?.availableSlots ?? 0) > 0) ||
-          attempts(db, host.hostId) < decline.held)
-      );
+      return capacityLifted(db, host, priorBoot, decline, sample);
     case "draining":
       return (
         sample !== undefined &&
@@ -349,10 +371,7 @@ function lifted(
         host.boot !== priorBoot || passingLifted(sample, decline, timing, nowMs)
       );
     case "policy-refused":
-      return (
-        host.boot !== priorBoot ||
-        settingsChanged(host, priorBoot, decline, sample)
-      );
+      return hostChanged(host, priorBoot, decline, sample);
     default:
       return host.boot !== priorBoot;
   }
