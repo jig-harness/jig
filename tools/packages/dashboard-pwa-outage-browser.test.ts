@@ -344,9 +344,8 @@ async function runWorkerOffOutage(
       );
     }
     let loads = 0;
-    page.on("framenavigated", (frame) => {
-      if (frame === page.mainFrame() && frame.url() === `${proxy.origin}/`)
-        loads += 1;
+    page.on("domcontentloaded", () => {
+      loads += 1;
     });
     const cached = await page.goto(`${proxy.origin}/`, {
       waitUntil: "domcontentloaded",
