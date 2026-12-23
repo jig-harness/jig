@@ -55,33 +55,53 @@ test.each([
     expect(plan.areas).not.toContain("website");
     expect(plan.areas).not.toContain("tools-procedures");
     // Every test leg is narrowed to the packages' own test directories and
-    // the contract and model checks in tools/, plus the test files the walk reaches (a
-    // test spelling the file's full path).
+    // the contract and model checks in tools/, plus the test files the walk
+    // reaches (a test spelling the file's path).
     const reached = testReach([file], tracked, cachedReader).tests.map(
       (test) => `./${test}`,
     );
+    const packagePaths =
+      /^\.\/(?:packages|tools\/packages|tools\/design|tools\/formal)\//;
     const legs = testsOf(plan.matrix);
     expect(legs.length).toBeGreaterThan(0);
     for (const leg of legs)
       for (const path of leg.paths?.split(" ") ?? [undefined]) {
-        if (path?.endsWith("/") === false) expect(reached).toContain(path);
-        else
-          expect(path).toMatch(
-            /^\.\/(?:packages|tools\/packages|tools\/design|tools\/formal)\//,
-          );
+        if (path?.endsWith("/") === false) {
+          expect(reached).toContain(path);
+          // A reached test outside the package paths is listed only because
+          // its code names the changed file; check that separately, so a
+          // broadened walk cannot put an unrelated file anywhere in the leg.
+          if (!packagePaths.test(path))
+            expect(cachedReader(path.slice(2))).toContain(
+              file.replace(/\.[^./]+$/, ""),
+            );
+        } else expect(path).toMatch(packagePaths);
       }
   },
 );
 
 test("on Jig's catalog a protocol change also runs the packages that depend on it", () => {
   const plan = planOf(pkgFile("protocol", "src/index.ts"));
+  // Every package whose manifest depends on the protocol, not only the
+  // dispatcher: the package gate selects these dependents from the manifests.
   expect(plan.areas).toEqual(
-    expect.arrayContaining(["package-protocol", "package-dispatcher"]),
+    expect.arrayContaining([
+      "package-protocol",
+      "package-harness",
+      "package-hub",
+      "package-app",
+      "package-dispatcher",
+      "package-front",
+      "package-integration",
+    ]),
   );
   const paths = testsOf(plan.matrix).flatMap(
     (leg) => leg.paths?.split(" ") ?? [],
   );
   // The packages' own replays run under the package gate, not these legs.
   expect(paths).toContain("./tools/packages/");
+  // package-hub's own tests own ./tools/formal/, reached only through its
+  // dependency on the protocol.
+  expect(paths).toContain("./tools/formal/");
   expect(paths).not.toContain(`./${"packages"}/dispatcher/`);
 });

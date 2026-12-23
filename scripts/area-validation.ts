@@ -155,9 +155,9 @@ export function ownTestsProblems(catalog: SharedCatalog): string[] {
  * in either direction: every gate-set leg skips the suite's directory, and the
  * suite's job runs only when its own area is owed, so tests in the overlap (a
  * directory inside the suite, or the suite inside a directory) would run
- * nowhere. The overlap is allowed when the suite's area lists the overlapping
- * area in `impliedBy`, since owing that area then owes the suite and its job
- * runs.
+ * nowhere. The overlap is allowed when the overlapping area reaches the
+ * suite's area through `impliedBy` (the same transitive closure CI uses to
+ * select jobs), since owing that area then owes the suite and its job runs.
  */
 function nestedOwnTestsProblems(catalog: SharedCatalog): string[] {
   const entries = Object.entries(catalog.areas);
@@ -167,16 +167,16 @@ function nestedOwnTestsProblems(catalog: SharedCatalog): string[] {
       ownTestDirs(area).map((dir) => ({
         id,
         dir,
-        impliedBy: area.impliedBy,
       })),
     );
   const problems: string[] = [];
   for (const [id, area] of entries) {
+    const implied = applyImpliedClosure([id], catalog);
     for (const dir of ownTestDirs(area))
       for (const suite of suites)
         if (
           suite.id !== id &&
-          !suite.impliedBy.includes(id) &&
+          !implied.has(suite.id) &&
           dirsOverlap(dir, suite.dir)
         )
           problems.push(
