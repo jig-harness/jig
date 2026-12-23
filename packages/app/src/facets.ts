@@ -366,6 +366,7 @@ export function makeFacets(
       order.control,
       toggle,
       sortOptions,
+      () => open(true),
     );
   let live = false;
   let owed = false;

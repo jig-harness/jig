@@ -460,7 +460,63 @@ test("phone Work filters share a row with full-size touch targets", async () => 
       "390-long-200",
     );
   }
+  const breakpointFaults = await filterFocusAcrossBreakpoint(page);
+  await hub.admin.allowViewer(terms);
+  await page.reload();
+  const note = page.getByText(/^No accounts are linked/);
+  await note.waitFor({ timeout });
+  expect(await scope.isDisabled()).toBe(true);
+  const opacity = await scope.evaluate(
+    (element) =>
+      (globalThis as unknown as Window).getComputedStyle(element).opacity,
+  );
+  if (opacity !== "0")
+    breakpointFaults.push(
+      "The disabled native menu overlaps its selected label",
+    );
+  const disabledMenu = await scope.boundingBox();
+  if (!disabledMenu) throw new Error("Missing disabled Work scope");
+  expect((await note.boundingBox())?.y).toBeGreaterThanOrEqual(
+    disabledMenu.y + disabledMenu.height,
+  );
+  expect(breakpointFaults).toEqual([]);
 }, 75_000);
+
+async function filterFocusAcrossBreakpoint(page: Page) {
+  const faults: string[] = [];
+  const controls = [
+    {
+      name: "Whose work",
+      width: 1440,
+      target: ".work-owner-choice .work-scope",
+    },
+    {
+      name: "Repository",
+      width: 390,
+      target: ".query-bar .work-filter-repository select",
+    },
+    {
+      name: "Sort order",
+      width: 390,
+      target: ".facets select[aria-label='Sort order']",
+    },
+  ];
+  for (const { name, width, target } of controls) {
+    if (name === "Sort order")
+      await page.setViewportSize({ width: 1440, height: 900 });
+    const control = page.getByRole("combobox", { name, exact: true });
+    await control.focus({ timeout });
+    await page.setViewportSize({ width, height: 900 });
+    await page.locator(target).waitFor({ state: "attached", timeout });
+    if (
+      !(await page
+        .locator(target)
+        .evaluate((element) => element.matches(":focus")))
+    )
+      faults.push(`${name} lost focus across the phone breakpoint`);
+  }
+  return faults;
+}
 
 async function filterPictures(
   page: Page,

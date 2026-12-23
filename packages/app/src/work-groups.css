@@ -133,6 +133,7 @@
   .work-filter-menu:has(> select[hidden]) { display: none; }
   .work-filter-scope:has(> select[hidden]) + .work-filter-repository { grid-column: 1 / -1; }
   .work-filter-menu:has(> select:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .work-filter-menu:has(> select:disabled) { color: var(--muted); }
 
   .work-filter-menu > select {
     position: absolute;
@@ -142,6 +143,8 @@
     appearance: auto;
     opacity: 0;
   }
+
+  .work-filter-menu > select:disabled { opacity: 0; }
 
   .work-filter-menu::after {
     position: absolute;

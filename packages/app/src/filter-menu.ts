@@ -27,6 +27,7 @@ export function workFilterLayout(
   order: HTMLSelectElement,
   toggle: HTMLButtonElement,
   sortOptions: HTMLFieldSetElement,
+  showFilters: () => void,
 ) {
   const mine = filterMenu(scope.control);
   const repos = filterMenu(repository, "All repos");
@@ -42,16 +43,21 @@ export function workFilterLayout(
     sort.sync();
   };
   const place = () => {
+    const focused = [scope.control, repository, order].find(
+      (control) => control === document.activeElement,
+    );
     if (phone.matches) {
       mine.root.append(scope.control);
       bar.append(toggle, mine.root, repos.root);
       sortOptions.firstElementChild?.after(sort.root);
+      if (focused === order) showFilters();
     } else {
       scope.home.append(scope.control);
       bar.append(repos.root, sort.root, toggle);
       mine.root.remove();
     }
     sync();
+    focused?.focus();
   };
   phone.addEventListener("change", place);
   place();
