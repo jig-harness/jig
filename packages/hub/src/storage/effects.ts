@@ -62,6 +62,7 @@ import {
   saveReplay,
   workAdmissionRefusal,
 } from "./replay.ts";
+import { spentEffectReceipt } from "./spent-effect-receipt.ts";
 import {
   currentAttemptEvidence,
   type ExclusiveTarget,
@@ -341,9 +342,7 @@ function replayReservation(outcome: unknown) {
 
 function unspentReservation(db: Queries, input: ConsumeEffect) {
   const {
-    id,
     reservationId,
-    invocationId,
     workId,
     attempt,
     hostId,
@@ -351,16 +350,7 @@ function unspentReservation(db: Queries, input: ConsumeEffect) {
     nowMs,
     expectedEvidenceRevision,
   } = input;
-  const spent = first<{ caller: string }>(
-    db,
-    sql`SELECT caller FROM (
-      SELECT caller FROM spent_admission WHERE operation='OP-EFF-02' AND identity=${reservationId}
-      UNION ALL
-      SELECT caller FROM spent_admission WHERE operation='OP-EFF-02' AND invocation=${invocationId}
-      UNION ALL
-      SELECT caller FROM spent_admission WHERE operation='OP-EFF-02' AND caller=${hostId} AND request_id=${id}
-    ) ORDER BY (caller=${hostId}) DESC LIMIT 1`,
-  );
+  const spent = spentEffectReceipt(db, input);
   if (spent)
     return spent.caller === hostId
       ? conflict("already-consumed")
