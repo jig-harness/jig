@@ -50,7 +50,13 @@ import {
   refuse,
 } from "./refusal.ts";
 import { now, type Checkpoint, Stopped, yieldInput } from "./time.ts";
-import { isolatedTool, TOOLS, type ToolId, type ModelUsage } from "./tools.ts";
+import {
+  isolatedTool,
+  orderArgs,
+  TOOLS,
+  type ToolId,
+  type ModelUsage,
+} from "./tools.ts";
 import { type VerifiedLaunch, verifyLaunch } from "./verify.ts";
 import {
   type Broken,
@@ -153,16 +159,20 @@ function launch(
       ? brief
       : correctionPrompt(brief, order, correction);
   const remainingSec = Math.max(1, Math.ceil((deadlineAtMs - now()) / 1_000));
-  const args = spec.order({
-    model,
-    effort,
-    workspace,
-    outputDir,
-    pluginRoot: tool.pluginRoot,
-    prompt: spec.promptOnStdin === false ? prompt : undefined,
-    settingsFile: isolation?.settingsFile,
-    timeoutSeconds: remainingSec,
-  });
+  const args = orderArgs(
+    tool.id,
+    {
+      model,
+      effort,
+      workspace,
+      outputDir,
+      pluginRoot: tool.pluginRoot,
+      prompt: spec.promptOnStdin === false ? prompt : undefined,
+      settingsFile: isolation?.settingsFile,
+      timeoutSeconds: remainingSec,
+    },
+    process.env,
+  );
   const merge =
     order.kind === "conflict.resolve" && correction === undefined
       ? order.payload.baseSha

@@ -438,8 +438,11 @@ again to see it confirmed.
 ## Compare models by kind of work
 
 Run `bun main.js model-performance hub.json` on the Hub. Its administration
-socket returns one row per model and kind of work for launches in the past
-28 days. The report counts each attempt once. `sample` is `too few` below 30
+socket returns one row per model, kind of work and brief guidance digest for
+launches in the past 28 days. A run whose host gave its worker extra brief
+guidance records the text's digest in the launch route, so trials of two texts
+on the same stage and model family are compared apart. The report counts each
+attempt once. `sample` is `too few` below 30
 known outcomes, and a share or median of fewer than 30 values is `null`. It
 uses a model reported in token evidence when available and counts
 configured-model fallbacks separately. A run with several reported models counts
@@ -451,7 +454,7 @@ have an unknown outcome, and so has a repair that was cut short.
 `medianRounds` uses settled pulls opened by the Hub, including pulls with zero
 repair launches. `medianMinutes` uses recorded agent start and exit times.
 The report has no per-attempt identifiers, runner names, credentials or prompt
-text.
+text; a brief guidance digest names a text without showing it.
 
 A runner that uses a custom endpoint may set `supplier` to the provider's
 public name in lower case, such as `sample-provider`. The dispatcher records
@@ -1114,6 +1117,42 @@ That address belongs to the attempt's private network and needs no password.
 The server uses the same process, memory and processor limits as the agent. Its
 data lives on the isolation's temporary filesystem, which disappears with the
 isolation, including on a forced stop.
+
+### Brief guidance by model family and stage
+
+A host may give its Claude Code and Codex workers a short extra text as system
+instructions, chosen by the runner's model family and the attempt's stage. Add
+`guidance` to the dispatcher's `host.json` and restart it:
+
+```json
+"guidance": {
+  "families": { "sonnet": "/home/jig/guidance/sonnet.md" },
+  "stages": {
+    "repair": "/home/jig/guidance/repair.md",
+    "review": { "terra": "/home/jig/guidance/review-terra.md" }
+  }
+}
+```
+
+- **Keys.** `families` takes the family aliases Jig knows for Claude Code
+  (`haiku`, `sonnet`, `opus`, `fable`) and Codex (`luna`, `terra`, `sol`,
+  `astra`). `stages` takes `pickup`, `repair`, `followup` and `review`; each
+  names one file for every family, or a file per family alias. The dispatcher
+  refuses to start with any other key.
+- **Which file applies.** A stage's single file comes first, then the stage's
+  file for the model's family, then the family's file in `families`. A model
+  outside the known families gets none, and so does an OpenCode or Antigravity
+  runner.
+- **The files.** Each value is an absolute path to a file on the host, read the
+  way the host reads its other local files: owned by the dispatcher's user or
+  `root`, writable by no one else along its path, and not tracked by Git. It
+  holds at most 64 KiB once JSON-escaped, is not blank and has no NUL byte. A
+  launch whose file fails these checks is refused rather than started without
+  it.
+
+The launch route records the digest of the text, and `model-performance`
+compares runs by it ([Compare models by kind of work](#compare-models-by-kind-of-work)).
+Use a dispatcher, harness and Hub that all support this setting.
 
 ### Reload runner settings
 

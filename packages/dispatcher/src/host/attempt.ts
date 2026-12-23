@@ -57,10 +57,10 @@ import {
 } from "./lease.ts";
 import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
-import { workflowPushMissingFromFile } from "../publisher/workflow-right.ts";
 import { PROCEDURES, readRoundEvidence, roundOf } from "./round.ts";
 import { tierOf } from "./pickup-tier.ts";
-import { launchSelection, routedLaunch } from "./attempt-route.ts";
+import { routedLaunch } from "./attempt-route.ts";
+import { launchGuidance } from "./guidance.ts";
 import {
   type Decline,
   OfferMismatch,
@@ -618,6 +618,7 @@ export function hostAttempts(
     },
   ) {
     const { workId, attempt, leaseId, grantRevision, evidenceRevision } = grant;
+    const guidance = launchGuidance(config, seat, offer.repo, signIn);
     const runId = randomId();
     let session: HarnessSession | undefined;
     let order: Order | undefined;
@@ -660,7 +661,7 @@ export function hostAttempts(
           effectKind: "launch",
           target: {
             workflow,
-            ...launchSelection(seat, signIn),
+            ...guidance.selection(),
             workspaceDigest: workspaceDigest(offer.repo, commit),
             bindingAuthorityGeneration: grant.authorityGeneration,
           },
@@ -684,9 +685,7 @@ export function hostAttempts(
               { ...signIn, ...usageRequest(rootOf(grant)) },
               group && { group, clock },
               config.git,
-              workflowPushMissingFromFile(config.publisherFile, offer.repo)
-                ? { JIG_NO_WORKFLOW_PUSH: "1" }
-                : undefined,
+              guidance.env,
             );
           } catch (error) {
             if (!(error instanceof ProgramFailed)) throw error;
