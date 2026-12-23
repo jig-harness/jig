@@ -25,6 +25,7 @@ import {
 } from "./hub-linear-claim-world.ts";
 import {
   makeLinearIssue,
+  personEdit,
   type StandInLinearIssue,
   VIEWER_A,
 } from "./hub-linear-e2e-fixture.ts";
@@ -502,6 +503,107 @@ test("claim recovery preserves a matching state edit between its two writes", as
   expect(world.linear.mutations.stateUpdates).toBe(1);
   expect(world.linear.mutations.assignUpdates).toBe(2);
 }, 40_000);
+
+/** Claim as a host that is killed when Linear has `mutation` (or would have
+ * it) and its answer is lost; `meanwhile` runs then. Restart the host. */
+async function lostAnswer(
+  world: ClaimWorld,
+  mutation: "JigLinearUpdateState" | "JigLinearAssign",
+  {
+    applied = true,
+    meanwhile = () => undefined,
+  }: {
+    readonly applied?: boolean;
+    readonly meanwhile?: () => void;
+  } = {},
+) {
+  const { ports } = world.host;
+  const { offer, grant } = await world.host.claimNewest();
+  const slot = ports.slots.open();
+  const record: ClaimRecord = {};
+  const save = () =>
+    slot.write({ phase: "granted", offer, grant, claim: record });
+  save();
+  const killed = new AbortController();
+  const lose = (query: string) => {
+    if (!query.includes(`mutation ${mutation}`)) return false;
+    meanwhile();
+    killed.abort();
+    return true;
+  };
+  if (applied) world.linear.dropAnswer(lose);
+  else
+    world.linear.answerEarly((query) =>
+      lose(query) ? new Response(null, { status: 502 }) : undefined,
+    );
+  await Promise.allSettled([
+    ports.linear?.claim(offer, grant, killed.signal, record, save),
+  ]);
+  expect(killed.signal.aborted).toBe(true);
+  world.linear.dropAnswer(undefined);
+  world.linear.answerEarly(undefined);
+  await restartClaimHost(world);
+}
+
+describe("recovery tells the claim's own write from a person's by the issue's history", () => {
+  test("a state write that Linear took, whose answer was lost, is taken back", async () => {
+    await using world = await openClaimWorld();
+    await lostAnswer(world, "JigLinearUpdateState");
+    expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+    expect(world.linear.mutations.stateUpdates).toBe(2);
+    expect(logged(world, "claim-undone")).toBe(true);
+  }, 40_000);
+
+  test("a person's matching state stays when the claim's write never applied", async () => {
+    await using world = await openClaimWorld();
+    await lostAnswer(world, "JigLinearUpdateState", {
+      applied: false,
+      meanwhile: () => personEdit(world.issue, { state: PROGRESS }, updatedAt),
+    });
+    expect(world.issue).toMatchObject({ state: PROGRESS, updatedAt });
+    expect(world.linear.mutations.stateUpdates).toBe(0);
+    expect(logged(world, "claim-left")).toBe(true);
+  }, 40_000);
+
+  test("an assignment that Linear took, whose answer was lost, is taken back alone", async () => {
+    await using world = await openClaimWorld({ state: PROGRESS });
+    await lostAnswer(world, "JigLinearAssign");
+    expect(world.issue).toMatchObject({ state: PROGRESS, assignee: null });
+    expect(world.linear.mutations.stateUpdates).toBe(0);
+    expect(world.linear.mutations.assignUpdates).toBe(2);
+    expect(logged(world, "claim-undone")).toBe(true);
+  }, 40_000);
+
+  test("when the history since the claim is longer than one page, the claim stays", async () => {
+    await using world = await openClaimWorld();
+    await lostAnswer(world, "JigLinearUpdateState", {
+      meanwhile: () => {
+        // People edit other fields, which pushes the claim's entry off the page.
+        world.issue.history = [
+          ...(world.issue.history ?? []),
+          ...Array.from({ length: 60 }, (_, n) => ({
+            createdAt: `2026-12-20T10:30:${String(n).padStart(2, "0")}.000Z`,
+            actorId: "user-p",
+          })),
+        ];
+      },
+    });
+    expect(world.issue).toMatchObject({ state: PROGRESS, assignee: null });
+    expect(world.linear.mutations.stateUpdates).toBe(1);
+    expect(logged(world, "claim-left")).toBe(true);
+  }, 40_000);
+
+  test("a matching edit made as the host's own Linear user is taken back, as before", async () => {
+    await using world = await openClaimWorld();
+    await lostAnswer(world, "JigLinearUpdateState", {
+      applied: false,
+      meanwhile: () =>
+        personEdit(world.issue, { state: PROGRESS }, updatedAt, VIEWER_A.id),
+    });
+    expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+    expect(logged(world, "claim-undone")).toBe(true);
+  }, 40_000);
+});
 
 test.each([
   ["state", { state: { id: "st-review", name: "In Review", type: "started" } }],
