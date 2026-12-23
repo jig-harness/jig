@@ -327,19 +327,24 @@ function nativeDriverError(error: unknown): unknown {
   return unwrapSqlite(error) ?? drizzleCause(error) ?? error;
 }
 
+function sqliteFailure(error: SQLiteError): HubStorageError {
+  const primary = error.errno & 0xff;
+  // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
+  const corrupt = primary === 11 || primary === 26;
+  return new HubStorageError(
+    corrupt ? "invalid-database" : "storage-error",
+    error.message ||
+      (corrupt
+        ? "Hub SQLite database is corrupt"
+        : "Hub SQLite storage failure"),
+    { cause: error },
+  );
+}
+
 export function storageFailure(error: unknown): HubStorageError {
   if (error instanceof HubStorageError) return error;
   const native = nativeDriverError(error);
-  if (native instanceof SQLiteError) {
-    const primary = native.errno & 0xff;
-    // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
-    if (primary === 11 || primary === 26)
-      return new HubStorageError(
-        "invalid-database",
-        native.message || "Hub SQLite database is corrupt",
-        { cause: native },
-      );
-  }
+  if (native instanceof SQLiteError) return sqliteFailure(native);
   return new HubStorageError(
     "storage-error",
     native instanceof Error && native.message
@@ -368,21 +373,7 @@ function databaseFailure(error: unknown): HubStorageError {
     return error;
   }
   const native = nativeDriverError(error);
-  if (native instanceof SQLiteError) {
-    const primary = native.errno & 0xff;
-    // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
-    if (primary === 11 || primary === 26)
-      return new HubStorageError(
-        "invalid-database",
-        native.message || "Hub SQLite database is corrupt",
-        { cause: native },
-      );
-    return new HubStorageError(
-      "storage-error",
-      native.message || "Hub SQLite storage failure",
-      { cause: native },
-    );
-  }
+  if (native instanceof SQLiteError) return sqliteFailure(native);
   return new HubStorageError(
     "invalid-database",
     native instanceof Error && native.message

@@ -36,16 +36,11 @@ export async function seedOpenPullBaselines(
     async (read, turn) => {
       const { serial } = read.feedPosition(nowMs);
       const pullIds = read.openPullIds(allRepositoryIds);
-      for (const [index, workId] of pullIds.entries()) {
-        if (index > 0) {
-          const full = index % BASELINE_CHUNK === 0;
-          if (full) stage();
-          await turn(full);
-        }
+      const inspect = (workId: string) => {
         const work = read.workItem(workId, allRepositoryIds);
-        if (!work) continue;
+        if (!work) return;
         const repoId = repoNames.get(work.item.repositoryId ?? "");
-        if (!repoId) continue;
+        if (!repoId) return;
         const mergeWish = read.mergeWishOf(workId);
         const inspected = inspectChangedWork({
           work,
@@ -65,6 +60,14 @@ export async function seedOpenPullBaselines(
         for (const event of inspected.events) {
           baselineKeys.push(event.dedupKey);
         }
+      };
+      for (const [index, workId] of pullIds.entries()) {
+        if (index > 0) {
+          const full = index % BASELINE_CHUNK === 0;
+          if (full) stage();
+          await turn(full);
+        }
+        inspect(workId);
       }
       stage();
       return serial;
