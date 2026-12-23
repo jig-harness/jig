@@ -20,7 +20,7 @@ import {
   signatureRetries,
 } from "./hub.ts";
 import { keepLease, pause, untilAnswered } from "./lease.ts";
-import { acquireOwnerLeases } from "./owner-chores.ts";
+import { keepOwnerLeases } from "./owner-chores.ts";
 import { endLeftover } from "./process.ts";
 import type { ResumePublication } from "./publication.ts";
 import { type MemoryReading, memoryRoom, readMemory } from "./memory.ts";
@@ -247,6 +247,7 @@ export async function runHost(
     return isTold ? "completed" : reasonOf(held);
   }
 
+  let owning: Promise<void> | undefined;
   /** End the attempts an earlier process held, except those whose saved result
    * can still be published: they go on. */
   async function recover() {
@@ -259,7 +260,9 @@ export async function runHost(
         await attempts.askClaim(slot, found.offer, found.claim);
     }
     await patiently(ports.takeOver);
-    await acquireOwnerLeases(config, hub, log);
+    // Beside everything else: the chores are optional, so neither a refusal
+    // nor a Hub that does not answer may keep ordinary work waiting.
+    owning = keepOwnerLeases(config, hub, clock, log, ending);
     await Promise.all(
       left.map(async (slot) => {
         const held = slot.read();
@@ -636,6 +639,7 @@ export async function runHost(
     await Promise.allSettled([...open].map(({ ended }) => ended));
     await recovering;
     await reading;
+    await owning;
     await status.ended();
     await merging;
     await probing;

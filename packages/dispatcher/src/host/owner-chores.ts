@@ -1,10 +1,9 @@
 // Scope: which repositories of this host have opted into the hub owner's
-// chores in their `.config/jig.yaml`, and acquiring their owner leases when
-// the host starts. A repository without a chore enabled gets no owner lease.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+// chores on their default branch, and keeping the owner lease of each while
+// the host runs. A repository without a chore enabled gets no owner lease.
 import {
   hasOwnerChores,
+  type OwnerChoreName,
   ownerChoreNames,
   parseOwnerChores,
   type OwnerChoresOptIn,
@@ -13,76 +12,202 @@ import {
   EnrollmentFailure,
   HubRefusal,
 } from "@jig/protocol/enrollment-failure";
+import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import type { HostConfig } from "./config.ts";
-import type { HostHub, OwnerLeaseGrant } from "./hub.ts";
+import { type HostHub, isDisowned, type OwnerLeaseGrant } from "./hub.ts";
+import { pause } from "./lease.ts";
+import { cloneGit } from "./workspace.ts";
+
+const CONFIG = ".config/jig.yaml";
+/** Where a clone keeps the default branch as last fetched for this file. It is
+ * no branch, so it disturbs nothing that is checked out. */
+const DEFAULT_BRANCH = "refs/jig/default-branch";
+const GIT_MS = 60_000;
+const RENEW_MS = 60_000;
+const FIRST_RETRY_MS = 1_000;
+const MOST_RETRY_MS = 60_000;
+/** When a host that may not own a repository asks again. */
+const INELIGIBLE_MS = 300_000;
+/** When a repository without a chore is looked at again. */
+const LOOK_AGAIN_MS = 1_800_000;
+/** The key of a request that got one of these can bring no lease any more. */
+const KEY_SPENT = new Set(["lease-expired", "key-reused"]);
 
 export interface OwnerChoreRepository {
   readonly repo: string;
   readonly optIn: OwnerChoresOptIn;
-  readonly chores: readonly ("labels" | "notices" | "board")[];
+  readonly chores: readonly OwnerChoreName[];
 }
 
-/** Repositories of this host whose `.config/jig.yaml` opts into a chore. */
-export function ownerChoreRepositories(
-  config: Pick<HostConfig, "repositories">,
-): readonly OwnerChoreRepository[] {
-  const found: OwnerChoreRepository[] = [];
-  for (const repo of Object.keys(config.repositories).sort()) {
-    const clone = config.repositories[repo];
-    if (clone === undefined) continue;
-    let text: string;
-    try {
-      text = readFileSync(join(clone, ".config/jig.yaml"), "utf8");
-    } catch {
-      continue;
-    }
-    const optIn = parseOwnerChores(text);
-    if (!hasOwnerChores(optIn)) continue;
-    found.push({ repo, optIn, chores: ownerChoreNames(optIn) });
-  }
-  return found;
+/** Runs git in one repository's clone and returns what it printed. */
+export type CloneGit = (args: readonly string[]) => Promise<string> | string;
+
+/** What the default branch of the clone's origin opts into, as fetched now.
+ * Only a branch without the file opts into nothing: whatever else keeps it from
+ * being read is an error. */
+export async function readOwnerChores(
+  repo: string,
+  git: CloneGit,
+): Promise<OwnerChoreRepository | undefined> {
+  await git([
+    "fetch",
+    "--no-tags",
+    "--no-write-fetch-head",
+    "origin",
+    `+HEAD:${DEFAULT_BRANCH}`,
+  ]);
+  const commit = (await git(["rev-parse", "--verify", DEFAULT_BRANCH])).trim();
+  const entry = await git(["ls-tree", "-z", commit, "--", CONFIG]);
+  if (!entry) return undefined;
+  if (!/^100(644|755) blob /.test(entry))
+    throw new EnrollmentFailure(
+      "invalid-arguments",
+      `${CONFIG} of ${repo} is not a regular file`,
+    );
+  const optIn = parseOwnerChores(
+    await git(["cat-file", "blob", `${commit}:${CONFIG}`]),
+  );
+  return hasOwnerChores(optIn)
+    ? { repo, optIn, chores: ownerChoreNames(optIn) }
+    : undefined;
 }
 
-export interface OwnerLeaseAttempt {
-  readonly repo: string;
-  readonly chores: readonly ("labels" | "notices" | "board")[];
-  readonly lease?: OwnerLeaseGrant;
-  readonly refusal?: string;
+type OwnerHub = Pick<HostHub, "acquireOwnerLease" | "renewOwnerLease">;
+type Log = (event: string, details?: object) => void;
+
+interface Keeping {
+  readonly hub: OwnerHub;
+  readonly clock: Pick<HostClock, "now">;
+  readonly log: Log;
+  /** Waits for some time or for the end of the signal. */
+  readonly wait: typeof pause;
 }
 
-/** Acquire the owner lease of each repository that opts into a chore. A
- * refusal leaves owner duties off for that repository while ordinary work and
- * the other repositories continue. */
-export async function acquireOwnerLeases(
-  config: Pick<HostConfig, "repositories">,
-  hub: Pick<HostHub, "acquireOwnerLease">,
-  log: (event: string, details?: object) => void = () => undefined,
-): Promise<readonly OwnerLeaseAttempt[]> {
-  const attempts: OwnerLeaseAttempt[] = [];
-  for (const { repo, chores } of ownerChoreRepositories(config)) {
-    try {
-      const lease = await hub.acquireOwnerLease(repo);
-      log("owner-lease-acquired", {
+const reasonOf = (error: unknown) =>
+  error instanceof HubRefusal || error instanceof EnrollmentFailure
+    ? error.code
+    : String(error);
+
+/** Keep the owner lease of every repository that opts into a chore until
+ * `signal` ends or the Hub takes another process for this host. Never rejects:
+ * what fails is logged and tried again. */
+export async function keepOwnerLeases(
+  config: Pick<HostConfig, "repositories" | "git">,
+  hub: OwnerHub,
+  clock: Pick<HostClock, "now">,
+  log: Log,
+  signal: AbortSignal,
+  wait = pause,
+): Promise<void> {
+  await Promise.all(
+    Object.entries(config.repositories).map(([repo, clone]) =>
+      keepOwnerLease(
         repo,
-        chores,
-        ownerLeaseId: lease.ownerLeaseId,
-        ownerGeneration: lease.ownerGeneration,
-        leaseExpiresAtMs: lease.leaseExpiresAtMs,
-      });
-      attempts.push({ repo, chores, lease });
+        cloneGit(config.git, clone, signal, GIT_MS),
+        { hub, clock, log, wait },
+        signal,
+      ),
+    ),
+  );
+}
+
+const newKey = () => `owner-lease:${randomId()}`;
+
+/** The requests for one repository's lease: the key they carry, and how long to
+ * wait after one that failed. */
+function acquisitions(repo: string, { hub, log }: Keeping) {
+  let idempotencyKey = newKey();
+  let retryMs = FIRST_RETRY_MS;
+  let said: string | undefined;
+  return {
+    async take(signal: AbortSignal): Promise<OwnerLeaseGrant> {
+      const lease = await hub.acquireOwnerLease(repo, idempotencyKey, signal);
+      idempotencyKey = newKey();
+      retryMs = FIRST_RETRY_MS;
+      said = undefined;
+      return lease;
+    },
+    /** An answer may have been lost, so the next request keeps the key unless
+     * the Hub says that it is spent. */
+    waitAfter(error: unknown): number {
+      const reason = reasonOf(error);
+      // The same reason again and again is said once.
+      if (reason !== said) log("owner-lease-waiting", { repo, reason });
+      said = reason;
+      if (KEY_SPENT.has(reason)) idempotencyKey = newKey();
+      if (reason === "owner-ineligible") return INELIGIBLE_MS;
+      const waitMs = retryMs;
+      retryMs = Math.min(retryMs * 2, MOST_RETRY_MS);
+      return waitMs;
+    },
+  };
+}
+
+/** Take one repository's lease again whenever it ends. */
+async function keepOwnerLease(
+  repo: string,
+  git: CloneGit,
+  on: Keeping,
+  signal: AbortSignal,
+) {
+  const requests = acquisitions(repo, on);
+  while (!signal.aborted)
+    try {
+      const opted = await readOwnerChores(repo, git);
+      if (opted) await holdOwnerLease(opted, requests, on, signal);
+      else await on.wait(LOOK_AGAIN_MS, signal);
     } catch (error) {
-      if (
-        error instanceof HubRefusal ||
-        (error instanceof EnrollmentFailure &&
-          error.code !== "invalid-arguments")
-      ) {
-        const refusal = error.code;
-        log("owner-lease-refused", { repo, chores, reason: refusal });
-        attempts.push({ repo, chores, refusal });
+      if (signal.aborted) return;
+      const waitMs = requests.waitAfter(error);
+      if (isDisowned(error)) return;
+      await on.wait(waitMs, signal);
+    }
+}
+
+/** Take the lease and keep it until it ends. */
+async function holdOwnerLease(
+  { repo, chores }: OwnerChoreRepository,
+  requests: ReturnType<typeof acquisitions>,
+  on: Keeping,
+  signal: AbortSignal,
+) {
+  const lease = await requests.take(signal);
+  const { ownerLeaseId, ownerGeneration, leaseExpiresAtMs } = lease;
+  on.log("owner-lease-acquired", {
+    repo,
+    chores,
+    ownerLeaseId,
+    ownerGeneration,
+    leaseExpiresAtMs,
+  });
+  const reason = await untilEnded(lease, on, signal);
+  if (reason) on.log("owner-lease-ended", { repo, reason });
+}
+
+/** Renew a lease until the Hub says that it ended, or it ran out unanswered.
+ * Undefined when `signal` ended it. */
+async function untilEnded(
+  lease: OwnerLeaseGrant,
+  { hub, clock, wait }: Keeping,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  let { endsAtMs } = lease;
+  let waitMs = RENEW_MS;
+  for (;;) {
+    await wait(waitMs, signal);
+    if (signal.aborted) return undefined;
+    try {
+      const renewal = await hub.renewOwnerLease(lease, signal);
+      if (renewal.status === "renewed") {
+        ({ endsAtMs } = renewal);
+        waitMs = RENEW_MS;
         continue;
       }
-      throw error;
+      if (renewal.status !== "quarantine-active") return renewal.status;
+    } catch (error) {
+      if (isDisowned(error)) throw error;
     }
+    if (clock.now() >= endsAtMs) return "lease-expired";
+    waitMs = FIRST_RETRY_MS * 5;
   }
-  return attempts;
 }

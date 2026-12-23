@@ -48,9 +48,9 @@ export type {
 } from "./source.ts";
 export * from "./source-model.ts";
 export { inventoryTarget } from "./inventory.ts";
+export type { OwnerLease } from "./owner-leases.ts";
 export type {
   ExclusiveTarget,
-  OwnerLease,
   WorkClaim,
   WorkControl,
   WorkOffer,

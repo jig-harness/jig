@@ -4,11 +4,13 @@
 // before enabling. The default install stays non-owner-eligible.
 import {
   chmodSync,
+  chownSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,42 +19,37 @@ import { cli, strictOptions } from "../../lib/cli.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
 import { isRecord } from "../../lib/record.ts";
 import {
-  parseSettings,
-  type PublisherSettings,
-  SettingsProblem,
-  tokenFileOf,
-} from "../../packages/dispatcher/src/publisher/settings.ts";
-import {
-  ownerChoreRepositories,
   type OwnerChoreRepository,
+  readOwnerChores,
 } from "../../packages/dispatcher/src/host/owner-chores.ts";
 import {
   readHostConfig,
   type HostConfig,
 } from "../../packages/dispatcher/src/host/config.ts";
 import {
-  hasOwnerChores,
+  type HostScope,
+  isHostScope,
+} from "../../packages/protocol/src/contract/entry.ts";
+import { readEnrollmentFile } from "../../packages/protocol/src/enrollment-file.ts";
+import {
+  type OwnerChoreName,
   ownerChoreNames,
   type OwnerChoresOptIn,
-} from "@jig/protocol/owner-chores";
-import { readEnrollmentFile } from "@jig/protocol/enrollment-file";
-import {
-  parseToken,
-  parseTokenPermissions,
-  permissionsFile,
-  type StoredToken,
-  tokenDigestOf,
-} from "@jig/protocol/token-file";
-import type { HostScope } from "@jig/protocol/contract";
-import { isHostScope } from "@jig/protocol/contract";
-import { runCommand, type Runner, writeWhole } from "./commands.ts";
+} from "../../packages/protocol/src/owner-chores.ts";
+import { mustRun, runCommand, type Runner, writeWhole } from "./commands.ts";
 import { type HubInstallLayout, layoutWith, pathsOf } from "./layout.ts";
+import {
+  type PreflightOptions,
+  preflightPublisherTokens,
+} from "./owner-rights.ts";
 import { HubInstallError } from "./staging.ts";
 
 export interface OwnerChoresState {
   readonly version: 1;
   readonly hostId?: string;
   readonly ownerEligible: boolean;
+  /** The Hub was asked for this and has not been seen to agree. */
+  readonly pending?: true;
   readonly repositories: Readonly<Record<string, OwnerChoresOptIn>>;
   readonly updatedAtMs: number;
 }
@@ -89,10 +86,8 @@ export interface OwnerChoresOptions {
   readonly hubConfig?: string;
   readonly admin?: OwnerChoresAdmin;
   readonly runner?: Runner;
-  readonly readOAuthScopes?: (
-    token: string,
-    api: string,
-  ) => Promise<readonly string[] | undefined> | readonly string[] | undefined;
+  readonly forgeApi?: string;
+  readonly readOAuthScopes?: PreflightOptions["readOAuthScopes"];
   readonly now?: () => number;
 }
 
@@ -129,6 +124,7 @@ function readStateFile(path: string, nowMs: number): OwnerChoresState {
     version: 1,
     ...(typeof value.hostId === "string" ? { hostId: value.hostId } : {}),
     ownerEligible: value.ownerEligible,
+    ...(value.pending === true ? { pending: true } : {}),
     repositories: value.repositories as Record<string, OwnerChoresOptIn>,
     updatedAtMs:
       typeof value.updatedAtMs === "number" &&
@@ -147,223 +143,13 @@ export function readOwnerChoresState(
   return readStateFile(path, nowMs);
 }
 
-export function writeOwnerChoresState(
-  path: string,
-  state: OwnerChoresState,
-): void {
+function writeOwnerChoresState(path: string, state: OwnerChoresState): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o755 });
   const uid = process.getuid?.();
   writeWhole(path, `${JSON.stringify(state, null, 2)}\n`, {
     mode: 0o644,
     ...(uid === undefined ? {} : { uid, gid: process.getgid?.() ?? uid }),
   });
-}
-
-function requiredRights(
-  optIn: OwnerChoresOptIn,
-): Readonly<Record<string, "read" | "write">> {
-  const required: Record<string, "read" | "write"> = {};
-  if (optIn.labels || optIn.notices || optIn.board) {
-    required.issues = "write";
-    required.pull_requests = "write";
-  }
-  if (optIn.notices) required.contents = "write";
-  if (optIn.board) required.projects = "write";
-  return required;
-}
-
-export function requiredPublisherRights(
-  optIn: OwnerChoresOptIn,
-): Readonly<Record<string, "read" | "write">> {
-  return requiredRights(optIn);
-}
-
-const LEVEL = { read: 1, write: 2, admin: 3 } as const;
-
-/** The permissions this token's rights lack for `required`, by name. */
-export function missingTokenRights(
-  granted: Readonly<Record<string, string>>,
-  required: Readonly<Record<string, "read" | "write">>,
-): string[] {
-  const missing: string[] = [];
-  for (const [name, need] of Object.entries(required)) {
-    const have = granted[name];
-    const rank =
-      have === undefined ? 0 : (LEVEL[have as keyof typeof LEVEL] ?? 0);
-    if (rank < LEVEL[need]) missing.push(`${name}: ${need}`);
-  }
-  return missing;
-}
-
-function readPrivateFile(path: string, what: string): string {
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (stat === undefined)
-    throw new HubInstallError(`${what} ${path} is missing`);
-  if (!stat.isFile() || stat.isSymbolicLink())
-    throw new HubInstallError(`${what} ${path} must be a regular file`);
-  if ((stat.mode & 0o077) !== 0)
-    throw new HubInstallError(
-      `${what} ${path} must be readable by its owner only (mode 0600)`,
-    );
-  return readFileSync(path, "utf8");
-}
-
-function storedTokenOf(path: string): StoredToken {
-  const stored = parseToken(readPrivateFile(path, "The publisher token file"));
-  if (!stored)
-    throw new HubInstallError(
-      `The publisher token file ${path} does not hold one forge token`,
-    );
-  return stored;
-}
-
-async function classicScopes(
-  token: string,
-  api: string,
-): Promise<readonly string[] | undefined> {
-  let response: Response;
-  try {
-    response = await fetch(`${api}/rate_limit`, {
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token}`,
-        "User-Agent": "jig-hub-install",
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-      redirect: "manual",
-      signal: AbortSignal.timeout(15_000),
-    });
-  } catch (error) {
-    swallow(error, "a classic token's scopes could not be read");
-    return undefined;
-  }
-  const header = response.headers.get("x-oauth-scopes");
-  await response.body?.cancel().catch(() => undefined);
-  if (header === null) return undefined;
-  return header
-    .split(",")
-    .map((scope) => scope.trim().toLowerCase())
-    .filter((scope) => scope !== "");
-}
-
-function permissionsFromScopes(
-  scopes: readonly string[],
-): Readonly<Record<string, "read" | "write">> {
-  const permissions: Record<string, "read" | "write"> = {};
-  if (scopes.includes("repo") || scopes.includes("public_repo")) {
-    permissions.issues = "write";
-    permissions.pull_requests = "write";
-    permissions.contents = "write";
-  }
-  if (scopes.includes("project")) permissions.projects = "write";
-  return permissions;
-}
-
-function sidecarRights(
-  tokenFile: string,
-  stored: StoredToken,
-  nowMs: number,
-): Readonly<Record<string, string>> | undefined {
-  const metaPath = permissionsFile(tokenFile);
-  const stat = lstatSync(metaPath, { throwIfNoEntry: false });
-  if (stat === undefined) return undefined;
-  const meta = parseTokenPermissions(
-    readPrivateFile(metaPath, "The publisher token permissions file"),
-  );
-  if (!meta) return undefined;
-  if (meta.tokenDigest !== tokenDigestOf(stored.token)) return undefined;
-  if (meta.endsAt.epochMilliseconds <= nowMs) return undefined;
-  if (stored.endsAt !== undefined && !meta.endsAt.equals(stored.endsAt))
-    return undefined;
-  return meta.permissions;
-}
-
-async function tokenRightsOf(
-  tokenFile: string,
-  stored: StoredToken,
-  api: string,
-  nowMs: number,
-  readOAuthScopes: NonNullable<OwnerChoresOptions["readOAuthScopes"]>,
-): Promise<Readonly<Record<string, string>> | undefined> {
-  if (stored.endsAt !== undefined && stored.endsAt.epochMilliseconds <= nowMs)
-    return undefined;
-  const fromSidecar = sidecarRights(tokenFile, stored, nowMs);
-  if (fromSidecar !== undefined) return fromSidecar;
-  const scopes = await readOAuthScopes(stored.token, api);
-  return scopes === undefined ? undefined : permissionsFromScopes(scopes);
-}
-
-export interface PreflightOptions {
-  readonly publisherFile: string;
-  readonly repositories: readonly OwnerChoreRepository[];
-  readonly scope: HostScope;
-  readonly nowMs: number;
-  readonly readOAuthScopes?: OwnerChoresOptions["readOAuthScopes"];
-}
-
-/** Check each opt-in repository's publisher token has the rights its chores
- * need. Returns the repositories whose rights were checked. */
-export async function preflightPublisherTokens(
-  options: PreflightOptions,
-): Promise<readonly string[]> {
-  const checked: string[] = [];
-  const optedIn = options.repositories.filter(({ optIn }) =>
-    hasOwnerChores(optIn),
-  );
-  if (optedIn.length === 0) return checked;
-  let settings: PublisherSettings;
-  try {
-    settings = parseSettings(
-      readPrivateFile(options.publisherFile, "The publisher settings file"),
-    );
-  } catch (error) {
-    if (error instanceof SettingsProblem)
-      throw new HubInstallError(
-        `The publisher settings cannot be used: ${error.message}`,
-      );
-    throw error;
-  }
-  const readOAuthScopes = options.readOAuthScopes ?? classicScopes;
-  for (const { repo, optIn, chores } of optedIn) {
-    if (!options.scope.repositories.includes(repo))
-      throw new HubInstallError(
-        `${repo} opts into ${chores.join(", ")}, but it is not in this host's scope`,
-      );
-    const required = requiredRights(optIn);
-    let tokenFile: string;
-    try {
-      tokenFile = tokenFileOf(settings, repo);
-    } catch (error) {
-      if (error instanceof SettingsProblem)
-        throw new HubInstallError(
-          `The publisher settings have no token for ${repo}: ${error.message}`,
-        );
-      throw error;
-    }
-    const stored = storedTokenOf(tokenFile);
-    const granted = await tokenRightsOf(
-      tokenFile,
-      stored,
-      settings.forge.api,
-      options.nowMs,
-      readOAuthScopes,
-    );
-    if (granted === undefined)
-      throw new HubInstallError(
-        `The publisher token for ${repo} has no readable rights; grant ${Object.entries(
-          required,
-        )
-          .map(([name, level]) => `${name}: ${level}`)
-          .join(", ")} and keep its permissions record beside the token`,
-      );
-    const missing = missingTokenRights(granted, required);
-    if (missing.length > 0)
-      throw new HubInstallError(
-        `The publisher token for ${repo} lacks the rights for ${chores.join(", ")}: ${missing.join(", ")}`,
-      );
-    checked.push(repo);
-  }
-  return checked;
 }
 
 function hostViewOf(value: unknown, what: string): InstalledHostView {
@@ -433,6 +219,51 @@ function scopeOf(host: InstalledHostView, hostId: string): HostScope {
   return host.scope;
 }
 
+/** The account that owns `path`, when this process is root and must act as it:
+ * the Hub refuses secrets of another account, and git another's clone. */
+function ownerAccount(path: string): { uid?: number; gid?: number } {
+  if (process.getuid?.() !== 0) return {};
+  const { uid, gid } = statSync(path);
+  return { uid, gid };
+}
+
+const gitHome = (layout: HubInstallLayout) =>
+  process.getuid?.() === 0 ? layout.agentsHome : process.env.HOME;
+
+/** What each repository of the host opts into on its default branch. One that
+ * cannot be read stops the command, so that none is left unchecked. */
+async function ownerChoreRepositories(
+  host: HostConfig,
+  options: OwnerChoresOptions,
+): Promise<readonly OwnerChoreRepository[]> {
+  const runner = options.runner ?? runCommand;
+  const home = gitHome(layoutWith(options.layout));
+  const found: OwnerChoreRepository[] = [];
+  for (const [repo, clone] of Object.entries(host.repositories).sort(
+    ([left], [right]) => (left < right ? -1 : 1),
+  )) {
+    const opted = await readOwnerChores(
+      repo,
+      (args) =>
+        mustRun(
+          runner,
+          [host.git, "-C", clone, "-c", "core.hooksPath=/dev/null", ...args],
+          `Reading the default branch of ${repo}`,
+          {
+            ...ownerAccount(clone),
+            env: {
+              PATH: process.env.PATH ?? "/usr/bin:/bin",
+              GIT_TERMINAL_PROMPT: "0",
+              ...(home === undefined ? {} : { HOME: home }),
+            },
+          },
+        ).stdout,
+    );
+    if (opted) found.push(opted);
+  }
+  return found;
+}
+
 function adminFor(options: OwnerChoresOptions): OwnerChoresAdmin {
   if (options.admin) return options.admin;
   const layout = layoutWith(options.layout);
@@ -440,11 +271,12 @@ function adminFor(options: OwnerChoresOptions): OwnerChoresAdmin {
   const hubConfig = options.hubConfig ?? pathsOf(layout).hubConfig;
   if (!installed)
     throw new HubInstallError(
-      "Name the installed programs with --installed, or --installed <path>",
+      "Name the installed programs with --installed <dir>",
     );
   const runner = options.runner ?? runCommand;
   const run = (args: readonly string[]): unknown => {
-    const ran = runner(
+    const ran = mustRun(
+      runner,
       [
         process.execPath,
         "--no-env-file",
@@ -452,22 +284,17 @@ function adminFor(options: OwnerChoresOptions): OwnerChoresAdmin {
         join(installed, "hub/main.js"),
         ...args,
       ],
+      "The Hub command",
       {
+        ...ownerAccount(layout.hubHome),
         cwd: join(installed, "hub"),
         env: {
           PATH: process.env.PATH ?? "/usr/bin:/bin",
           HOME: layout.hubHome,
           XDG_RUNTIME_DIR: layout.runDir,
         },
-        timeoutMs: 120_000,
       },
     );
-    if (ran.exitCode !== 0)
-      throw new HubInstallError(
-        `The Hub command failed${ran.exitCode === null ? "" : ` (exit ${ran.exitCode})`}${
-          ran.stderr.trim() ? `: ${ran.stderr.trim()}` : ""
-        }`,
-      );
     try {
       return JSON.parse(ran.stdout.trim());
     } catch {
@@ -483,6 +310,9 @@ function adminFor(options: OwnerChoresOptions): OwnerChoresAdmin {
         const scopeFile = join(dir, "scope.json");
         writeFileSync(scopeFile, JSON.stringify(scope), { mode: 0o600 });
         chmodSync(scopeFile, 0o600);
+        const { uid, gid } = ownerAccount(layout.hubHome);
+        if (uid !== undefined && gid !== undefined)
+          for (const path of [scopeFile, dir]) chownSync(path, uid, gid);
         return run([
           "grant",
           hubConfig,
@@ -537,7 +367,7 @@ export interface OwnerChoresResult {
   readonly grantExpiresAtMs?: number;
   readonly repositories: readonly {
     readonly repo: string;
-    readonly chores: readonly ("labels" | "notices" | "board")[];
+    readonly chores: readonly OwnerChoreName[];
   }[];
   readonly checkedTokens: readonly string[];
   readonly statePath: string;
@@ -566,78 +396,107 @@ function result(
   };
 }
 
+/** Change the grant between two records: the first says what was asked for, so
+ * that a command cut short in between is completed by the next one. */
 async function setEligible(
-  options: OwnerChoresOptions,
+  at: Current,
   enable: boolean,
-  preflight: boolean,
+  repositories: OwnerChoresState["repositories"],
+): Promise<InstalledHostView> {
+  const { hostId } = at.view;
+  const state: OwnerChoresState = {
+    version: 1,
+    hostId,
+    ownerEligible: enable,
+    repositories,
+    updatedAtMs: at.nowMs,
+  };
+  writeOwnerChoresState(at.statePath, { ...state, pending: true });
+  const granted = await at.admin.grant(hostId, at.scope, enable);
+  const view = hostViewOf(granted, "The Hub grant answer");
+  writeOwnerChoresState(at.statePath, state);
+  return view;
+}
+
+async function enableAt(
+  at: Current,
+  options: OwnerChoresOptions,
 ): Promise<OwnerChoresResult> {
-  const at = await current(options);
-  if (enable && at.view.role === "integration")
+  if (at.view.role === "integration")
     throw new HubInstallError(
       "An integration host reports about sources and cannot hold an owner lease",
     );
-  const repositories = ownerChoreRepositories(at.host);
-  const checkedTokens =
-    enable && preflight
-      ? await preflightPublisherTokens({
-          publisherFile: options.publisherFile ?? at.host.publisherFile,
-          repositories,
-          scope: at.scope,
-          nowMs: at.nowMs,
-          ...(options.readOAuthScopes
-            ? { readOAuthScopes: options.readOAuthScopes }
-            : {}),
-        })
-      : [];
-  const granted = await at.admin.grant(at.view.hostId, at.scope, enable);
-  const view = hostViewOf(granted, "The Hub grant answer");
-  writeOwnerChoresState(at.statePath, {
-    version: 1,
-    hostId: at.view.hostId,
-    ownerEligible: enable,
-    repositories: Object.fromEntries(
-      repositories.map(({ repo, optIn }) => [repo, optIn]),
-    ),
-    updatedAtMs: at.nowMs,
+  const repositories = await ownerChoreRepositories(at.host, options);
+  const checkedTokens = await preflightPublisherTokens({
+    publisherFile: options.publisherFile ?? at.host.publisherFile,
+    repositories,
+    scope: at.scope,
+    nowMs: at.nowMs,
+    forgeApi: options.forgeApi,
+    readOAuthScopes: options.readOAuthScopes,
   });
-  return result(view, enable, repositories, checkedTokens, at.statePath);
+  const view = await setEligible(
+    at,
+    true,
+    Object.fromEntries(repositories.map(({ repo, optIn }) => [repo, optIn])),
+  );
+  return result(view, true, repositories, checkedTokens, at.statePath);
 }
 
 /** Enable `--owner-eligible` after checking required token rights, and record
  * the opt-in so a later renewal keeps it. */
-export function enableOwnerChores(
+export async function enableOwnerChores(
   options: OwnerChoresOptions,
 ): Promise<OwnerChoresResult> {
-  return setEligible(options, true, true);
+  return await enableAt(await current(options), options);
 }
 
-/** Disable `--owner-eligible` and record that the host opted out. */
-export function disableOwnerChores(
+/** Disable `--owner-eligible` and record that the host opted out. It reads no
+ * repository, so nothing that fails there keeps the chores on. */
+export async function disableOwnerChores(
   options: OwnerChoresOptions,
 ): Promise<OwnerChoresResult> {
-  return setEligible(options, false, false);
+  const at = await current(options);
+  const view = await setEligible(at, false, {});
+  return result(view, false, [], [], at.statePath);
+}
+
+/** Whether a renewal may go by the record: it is this host's, or there is none
+ * and the Hub has the chores off as well. */
+function checkRecord({ state, view }: Current): void {
+  const isRecorded = state.hostId !== undefined;
+  if (isRecorded && state.hostId !== view.hostId)
+    throw new HubInstallError(
+      `The recorded choice is for host ${state.hostId}, not ${view.hostId}. Run enable or disable for ${view.hostId}`,
+    );
+  if (!isRecorded && view.ownerEligible === true)
+    throw new HubInstallError(
+      `The Hub has the owner's chores on for ${view.hostId}, and this machine has no record of it. Run enable or disable`,
+    );
 }
 
 /** Re-grant the installed host during the 90-day renewal, keeping
- * `--owner-eligible` when the host opted in. */
+ * `--owner-eligible` when the host opted in. An enable that was cut short is
+ * completed, with its checks. */
 export async function renewOwnerChores(
   options: OwnerChoresOptions,
 ): Promise<OwnerChoresResult> {
   const at = await current(options);
-  const enabled = at.state.ownerEligible;
-  const repositories = ownerChoreRepositories(at.host);
-  const granted = await at.admin.grant(at.view.hostId, at.scope, enabled);
-  const view = hostViewOf(granted, "The Hub grant answer");
-  writeOwnerChoresState(at.statePath, {
-    version: 1,
-    hostId: at.view.hostId,
-    ownerEligible: enabled,
-    repositories: Object.fromEntries(
-      repositories.map(({ repo, optIn }) => [repo, optIn]),
-    ),
-    updatedAtMs: at.nowMs,
-  });
-  return result(view, enabled, repositories, [], at.statePath);
+  checkRecord(at);
+  const { ownerEligible, pending, repositories } = at.state;
+  if (ownerEligible && pending) return await enableAt(at, options);
+  const view = await setEligible(at, ownerEligible, repositories);
+  return result(
+    view,
+    ownerEligible,
+    Object.entries(repositories).map(([repo, optIn]) => ({
+      repo,
+      optIn,
+      chores: ownerChoreNames(optIn),
+    })),
+    [],
+    at.statePath,
+  );
 }
 
 /** Show the host's grant at the Hub beside the opt-in recorded on this machine. */
@@ -645,20 +504,23 @@ export async function ownerChoresStatus(options: OwnerChoresOptions): Promise<{
   readonly hostId: string;
   readonly ownerEligible: boolean;
   readonly recordedOwnerEligible: boolean;
+  /** A change was cut short; `renew` completes it. */
+  readonly pending: boolean;
   readonly grantRevision?: number;
   readonly grantExpiresAtMs?: number;
   readonly repositories: readonly {
     readonly repo: string;
-    readonly chores: readonly ("labels" | "notices" | "board")[];
+    readonly chores: readonly OwnerChoreName[];
   }[];
   readonly statePath: string;
 }> {
   const at = await current(options);
-  const repositories = ownerChoreRepositories(at.host);
+  const repositories = await ownerChoreRepositories(at.host, options);
   return {
     hostId: at.view.hostId,
     ownerEligible: at.view.ownerEligible === true,
     recordedOwnerEligible: at.state.ownerEligible,
+    pending: at.state.pending === true,
     ...(at.view.grantRevision === undefined
       ? {}
       : { grantRevision: at.view.grantRevision }),
@@ -670,14 +532,63 @@ export async function ownerChoresStatus(options: OwnerChoresOptions): Promise<{
   };
 }
 
-/** The chores one repository's `.config/jig.yaml` opts into, for documents and
- * checks that print them. */
-export function choresOf(optIn: OwnerChoresOptIn) {
-  return ownerChoreNames(optIn);
+const USAGE =
+  "usage: bun --no-env-file tools/hub-install/owner-chores.ts <enable|disable|renew|status> --host-config <host.json> [--publisher <publisher.json>] [--host <host-id>] [--installed <dir>] [--hub-config <file>] [--forge-api <url>]";
+
+const CHANGES = {
+  enable: enableOwnerChores,
+  disable: disableOwnerChores,
+  renew: renewOwnerChores,
+} as const;
+type Change = keyof typeof CHANGES;
+const isChange = (command: string | undefined): command is Change =>
+  command !== undefined && Object.hasOwn(CHANGES, command);
+
+const onOff = (on: boolean) => (on ? "enabled" : "off");
+
+function sayGrant({
+  grantRevision,
+  grantExpiresAtMs,
+  repositories,
+}: Pick<
+  OwnerChoresResult,
+  "grantRevision" | "grantExpiresAtMs" | "repositories"
+>) {
+  for (const { repo, chores } of repositories)
+    console.log(`  ${repo}: ${chores.join(", ")}`);
+  if (grantRevision !== undefined)
+    console.log(`  grant revision ${grantRevision}`);
+  if (grantExpiresAtMs !== undefined)
+    console.log(
+      `  grant ends ${Temporal.Instant.fromEpochMilliseconds(grantExpiresAtMs).toString()}`,
+    );
 }
 
-const USAGE =
-  "usage: bun --no-env-file tools/hub-install/owner-chores.ts <enable|disable|renew|status> --host-config <host.json> [--publisher <publisher.json>] [--host <host-id>] [--installed <dir>] [--hub-config <file>]";
+async function sayStatus(options: OwnerChoresOptions): Promise<void> {
+  const status = await ownerChoresStatus(options);
+  console.log(
+    `Owner eligibility of ${status.hostId}: ${onOff(status.ownerEligible)} at the Hub, ${onOff(status.recordedOwnerEligible)} recorded`,
+  );
+  if (status.pending)
+    console.log("  the last change was cut short; run renew to complete it");
+  sayGrant(status);
+}
+
+async function change(command: Change, options: OwnerChoresOptions) {
+  const outcome = await CHANGES[command](options);
+  console.log(
+    `Owner eligibility of ${outcome.hostId}: ${onOff(outcome.ownerEligible)}`,
+  );
+  if (outcome.checkedTokens.length > 0)
+    console.log(
+      `  checked token rights for ${outcome.checkedTokens.join(", ")}`,
+    );
+  sayGrant(outcome);
+  if (outcome.ownerEligible)
+    console.log(
+      "  the host may hold the owner leases; the Hub offers no owner duty yet",
+    );
+}
 
 async function main(): Promise<number> {
   const { values, positionals } = strictOptions(
@@ -690,63 +601,28 @@ async function main(): Promise<number> {
         host: { type: "string" },
         installed: { type: "string" },
         "hub-config": { type: "string" },
+        "forge-api": { type: "string" },
       },
     },
     USAGE,
   );
   const [command, ...extra] = positionals;
-  if (
-    !command ||
-    !["enable", "disable", "renew", "status"].includes(command) ||
-    extra.length > 0 ||
-    !values["host-config"]
-  )
-    throw new HubInstallError(USAGE);
-  const options: OwnerChoresOptions = {
-    hostConfig: values["host-config"],
-    ...(values.publisher ? { publisherFile: values.publisher } : {}),
-    ...(values.host ? { hostId: values.host } : {}),
-    ...(values.installed ? { installed: values.installed } : {}),
-    ...(values["hub-config"] ? { hubConfig: values["hub-config"] } : {}),
+  const hostConfig = values["host-config"];
+  if (extra.length > 0 || !hostConfig) throw new HubInstallError(USAGE);
+  const named = {
+    publisherFile: values.publisher,
+    hostId: values.host,
+    installed: values.installed,
+    hubConfig: values["hub-config"],
+    forgeApi: values["forge-api"],
   };
-  if (command === "status") {
-    const status = await ownerChoresStatus(options);
-    console.log(
-      `Owner chores on ${status.hostId}: ${
-        status.ownerEligible ? "enabled" : "off"
-      } at the Hub, ${status.recordedOwnerEligible ? "enabled" : "off"} recorded`,
-    );
-    for (const { repo, chores } of status.repositories)
-      console.log(`  ${repo}: ${chores.join(", ")}`);
-    if (status.grantExpiresAtMs !== undefined)
-      console.log(
-        `  grant ends ${Temporal.Instant.fromEpochMilliseconds(status.grantExpiresAtMs).toString()}`,
-      );
-    return 0;
-  }
-  const outcome =
-    command === "enable"
-      ? await enableOwnerChores(options)
-      : command === "disable"
-        ? await disableOwnerChores(options)
-        : await renewOwnerChores(options);
-  console.log(
-    `Owner chores on ${outcome.hostId}: ${
-      outcome.ownerEligible ? "enabled" : "off"
-    }`,
-  );
-  if (outcome.grantRevision !== undefined)
-    console.log(`  grant revision ${outcome.grantRevision}`);
-  if (outcome.grantExpiresAtMs !== undefined)
-    console.log(
-      `  grant ends ${Temporal.Instant.fromEpochMilliseconds(outcome.grantExpiresAtMs).toString()}`,
-    );
-  if (command === "enable" && outcome.checkedTokens.length > 0)
-    console.log(
-      `  checked token rights for ${outcome.checkedTokens.join(", ")}`,
-    );
-  for (const { repo, chores } of outcome.repositories)
-    console.log(`  ${repo}: ${chores.join(", ")}`);
+  const options: OwnerChoresOptions = {
+    hostConfig,
+    ...Object.fromEntries(Object.entries(named).filter(([, value]) => value)),
+  };
+  if (command === "status") await sayStatus(options);
+  else if (isChange(command)) await change(command, options);
+  else throw new HubInstallError(USAGE);
   return 0;
 }
 

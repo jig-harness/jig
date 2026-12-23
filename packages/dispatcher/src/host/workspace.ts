@@ -93,6 +93,12 @@ function cloneAccess(git: string, clone: string, timeoutMs = GIT_MS) {
   return { inClone, have };
 }
 
+/** Git in one clone, in turn with every other command there. */
+export const cloneGit =
+  (git: string, clone: string, signal: AbortSignal, timeoutMs: number) =>
+  (args: readonly string[]) =>
+    cloneAccess(git, clone, timeoutMs).inClone(args, signal);
+
 /** Hold labels configured by `.config/jig.yaml` at `base` in `clone`. */
 export async function readBaseHoldLabels(
   git: string,

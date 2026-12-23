@@ -29,39 +29,64 @@ leaves service setup and hub provisioning to the caller.
 
 ## Owner's chores on an installed single-machine host
 
-A fresh install joins without `--owner-eligible`. Owner's chores — pull-request
-state labels, notices and board updates — stay off until the installing person
-enables them with the repeatable `owner-chores` command:
+A fresh install joins without `--owner-eligible`. The owner role, which the
+owner's chores need (pull-request state labels, notices and board updates),
+stays off until the installing person enables it with the repeatable
+`owner-chores` command.
+
+The Hub does not hand out the chores themselves yet: it offers no owner duty,
+so no label, notice or board update is written under this lease. Enabling
+prepares the host: it checks the credentials and lets the host hold the owner
+lease of each opted-in repository.
+
+Run the command from the trusted checkout as root:
 
 ```sh
-bun --no-env-file tools/hub-install/owner-chores.ts enable \
+sudo env HOME=/var/lib/jig-agents "$(bun -p process.execPath)" --no-env-file \
+  tools/hub-install/owner-chores.ts enable \
   --installed /opt/jig/<commit> \
   --host-config /var/lib/jig-agents/.jig/dispatcher/host.json
 ```
 
-The command reads the installed host's enrollment and clones from `host.json`,
-checks the publisher token rights each opted-in repository needs, and grants
-`--owner-eligible` through the Hub's administration socket. It records the
-opt-in in `/etc/jig/owner-chores.json` (the `etcDir` of the install layout). A
-later renewal must repeat `--owner-eligible`: run
-`bun --no-env-file tools/hub-install/owner-chores.ts renew` with the same
-options during the 90-day grant renewal. `disable` removes
-`--owner-eligible` and records the opt-out; `status` shows the grant beside the
-recorded opt-in. `--publisher` names another `publisher.json`; `--host` names
-the host when the Hub has several.
+Root is needed because the host's settings, the Hub's administration socket and
+`/etc/jig` are private to other accounts. The command runs the Hub's program as
+the Hub's account and Git as the owner of each clone. `HOME` names the agents'
+account, whose `.jig/dispatcher` directory is the default for the host's
+enrollment and `publisher.json`. Bun must be at a root-owned path that both
+accounts can run, as for the installer.
 
-Before changing the grant, `enable` checks each repository that opts into a
-chore against the publisher token in `publisher.json`. It reads the token's
-`.permissions` record (written beside a token renewed by the GitHub App) or
-the OAuth scopes GitHub reports for a classic token. A missing or unreadable
-record refuses the enable before the grant changes; the required rights are:
+`enable` fetches each clone's default branch and reads `.config/jig.yaml` there,
+whatever the clone has checked out. A repository that cannot be read stops the
+command. It then checks the credentials that the opted-in chores need and grants
+`--owner-eligible`. The choice is recorded in `/etc/jig/owner-chores.json` (the
+`etcDir` of the install layout) before the grant changes and confirmed after it.
+If the command is cut short, `status` says so and `renew` completes the change.
 
-| Chore | `.config/jig.yaml` opt-in | Publisher token rights |
+A later renewal must repeat `--owner-eligible`: run the command with `renew` in
+place of `enable`, with the same options, during the 90-day grant renewal. It
+refuses when the record is about another host, or when the Hub has the owner
+role on and there is no record. `disable` removes `--owner-eligible` and records
+the opt-out; `status` shows the grant beside the recorded choice. `--publisher`
+names another `publisher.json`; `--host` names the host when the Hub has several.
+
+For the forge token, `enable` reads the token's `.permissions` record (written
+beside a token renewed by the GitHub App). Without one it asks the forge for the
+OAuth scopes of a classic token. The token is sent to `https://api.github.com`
+only; for a GitHub Enterprise Server, name its API with
+`--forge-api https://<host>/api/v3`. Rights that are missing or cannot be read
+refuse the enable before the grant changes:
+
+| Chore | `.config/jig.yaml` opt-in | Credential it needs |
 | --- | --- | --- |
-| Pull-request state labels | `dispatch.labels.enabled: true` | Issues: write, Pull requests: write |
-| Notices | `dispatch.notices_branch: <branch>` | Issues: write, Pull requests: write, Contents: write |
-| Board updates | `issue_tracker.states` with the workflow states needed; GitHub Projects boards also set `issue_tracker.github.states_from: project` and `issue_tracker.github.project` | GitHub Projects: write (project scope, or organization/user Projects write), or the tracker's write credential for Linear/Jira |
+| Pull-request state labels | `dispatch.labels.enabled: true` | Forge token with Issues: write, Pull requests: write |
+| Notices | `dispatch.notices_branch: <branch>` | Forge token with Issues: write, Pull requests: write, Contents: write |
+| Board updates, GitHub labels | `issue_tracker.states` | Forge token with Issues: write |
+| Board updates, GitHub Projects | `issue_tracker.github.states_from: project` and `issue_tracker.github.project` | Forge token with Projects: write (`project` scope) |
+| Board updates, Linear | `issue_tracker.adapter: linear` and `issue_tracker.states` | An unexpired token in `publisher.json`'s `linear` section, for an organization with a team of this repository |
+| Board updates, Jira | `issue_tracker.adapter: jira` and `issue_tracker.states` | None: the publisher holds no Jira credential, so `enable` refuses |
 
-A repository whose `.config/jig.yaml` opts into no chore acquires no owner
-lease, even after the host is enabled. The host loop acquires an owner lease
-at startup for each repository that opts into one.
+The host takes the owner lease of each repository that opts into a chore, renews
+it every minute, and tries again with growing pauses when the Hub refuses or
+does not answer. Ordinary work goes on meanwhile. After `enable`, a running host
+asks again within five minutes. It looks at a repository that opts into nothing
+every 30 minutes, and such a repository gets no owner lease.

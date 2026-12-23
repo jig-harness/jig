@@ -40,6 +40,8 @@ import type { EnrollmentState } from "../enrollment/state.ts";
 const FEED_WAIT_MS = 30_000;
 /** The hub answers a held poll within this. */
 const FEED_DEADLINE_MS = 40_000;
+/** The deadline of an owner lease request (OP-HOST-05, OP-HOST-09). */
+const OWNER_DEADLINE_MS = 2_000;
 
 export type DeclineReason = WorkDeclineRequest["payload"]["reason"];
 export type Claim = WorkClaimRequest["payload"];
@@ -47,6 +49,13 @@ export type Grant = WorkGrantedReply["payload"] & {
   /** When the lease ends on this machine's clock. */
   readonly endsAtMs: number;
 };
+type OwnerResult = NonNullable<
+  LeaseRenewReply["payload"]["ownerResults"]
+>[number];
+export interface OwnerRenewal {
+  readonly status: OwnerResult["status"];
+  readonly endsAtMs: number;
+}
 export type ReleaseReason = Extract<
   LeaseReleaseRequest["payload"],
   { leaseId: string }
@@ -435,22 +444,56 @@ export function hostHub(
       }
     },
 
-    /** Take the single writer's owner lease of a repository this host serves. */
-    async acquireOwnerLease(repo: string): Promise<OwnerLeaseGrant> {
+    /** Take the single writer's owner lease of a repository this host serves.
+     * Asked again with the same key, the Hub names the lease it gave. */
+    async acquireOwnerLease(
+      repo: string,
+      idempotencyKey: string,
+      signal: AbortSignal,
+    ): Promise<OwnerLeaseGrant> {
       const askedAtMs = clock.now();
-      const { grantRevision, incarnation } = state.current();
       const { payload } = await ask(
         "/v1/owner/acquire",
         "owner.lease.acquire",
-        {
-          idempotencyKey: `owner-lease:${repo}:${incarnation}`,
-          repo,
-          grantRevision,
-        },
+        { idempotencyKey, repo, grantRevision: state.current().grantRevision },
         isOwnerLeaseAcquireReply,
+        { deadlineMs: OWNER_DEADLINE_MS, signal },
       );
+      if (payload.repo !== repo)
+        throw new EnrollmentFailure(
+          "unverified-reply",
+          "The Hub granted the owner lease of another repository",
+        );
       const leftMs = payload.leaseExpiresAtMs - payload.serverTimeMs;
       return { ...payload, endsAtMs: endOf(askedAtMs, leftMs) };
+    },
+
+    /** Extend an owner lease, or learn why it ended. */
+    async renewOwnerLease(
+      { ownerLeaseId, repo, ownerGeneration }: OwnerLeaseGrant,
+      signal: AbortSignal,
+    ): Promise<OwnerRenewal> {
+      const askedAtMs = clock.now();
+      const { payload } = await ask(
+        "/v1/lease/renew",
+        "lease.renew",
+        { leases: [], ownerLeases: [{ ownerLeaseId, repo, ownerGeneration }] },
+        isLeaseRenewReply,
+        { deadlineMs: OWNER_DEADLINE_MS, signal },
+      );
+      const result = payload.ownerResults?.find(
+        (each) => each.ownerLeaseId === ownerLeaseId,
+      );
+      if (!result)
+        throw new EnrollmentFailure(
+          "unverified-reply",
+          "The hub renewed another owner lease",
+        );
+      const { status, leaseExpiresAtMs = payload.serverTimeMs } = result;
+      return {
+        status,
+        endsAtMs: endOf(askedAtMs, leaseExpiresAtMs - payload.serverTimeMs),
+      };
     },
 
     async claim(claim: Claim): Promise<Grant> {
