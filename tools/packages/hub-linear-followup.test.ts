@@ -507,11 +507,15 @@ for (const foundBy of ["the look before the write", "a refused issueCreate"]) {
       mergeSha,
     );
     const isRefused = foundBy === "a refused issueCreate";
-    // The title and so the mark are the same. Only the work differs.
+    // The title and mark agree. The earlier description can differ only in
+    // indentation, which changes how Markdown renders the text.
+    const description = isRefused
+      ? "Other work."
+      : `    Left for later.\n\nLeft over from #${issue.id}, merged in #${pull.number}.`;
     const other = makeLinearIssue("lin-900", {
       identifier: "ENG-900",
       title: "Deferred item",
-      description: `Other work.\n\n${marks.filed("Deferred item")}`,
+      description: `${description}\n\n${marks.filed("Deferred item")}`,
       inverseRelations: isRefused
         ? []
         : [

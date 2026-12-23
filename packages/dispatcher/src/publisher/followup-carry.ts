@@ -287,8 +287,6 @@ function commentWithFiledLink(
   };
 }
 
-const oneSpaced = (text: string) => text.replace(/\s+/g, " ").trim();
-
 /** Whether the issue found or made for a filing holds what the filing asks
  * for. Text that somebody edited or Linear reformatted counts as other work:
  * the comment then keeps the deferrals, and none is lost. A tracker that does
@@ -298,12 +296,28 @@ function holdsFiling(
   { filed }: ObservedWrite,
 ): boolean {
   if (!filed) return true;
-  // Linear can drop the hidden mark from a description.
-  const asked = oneSpaced(write.body.replace(write.mark, () => ""));
+  // Linear can drop the hidden mark from a description. Keep the whitespace
+  // within the text, where it can change Markdown rendering.
+  const description = (text: string) =>
+    text.replace(write.mark, "").replaceAll("\r\n", "\n").trimEnd();
   return (
-    oneSpaced(filed.title) === oneSpaced(write.title) &&
-    oneSpaced(filed.body).includes(asked)
+    filed.title.trim() === write.title.trim() &&
+    description(filed.body) === description(write.body)
   );
+}
+
+function filingUrl(
+  write: TrackerWrite & { action: "create-followup" },
+  observed: ObservedWrite,
+  leftOut: string[],
+): string | undefined {
+  const { url } = observed;
+  if (!url || holdsFiling(write, observed)) return url;
+  if (!write.relatesOnly)
+    leftOut.push(
+      `create-followup: "${write.title}" was not filed: this merge already has a follow-up issue for other work, ${url}`,
+    );
+  return undefined;
 }
 
 function refusedFilingNote(
@@ -361,12 +375,8 @@ export async function carryFollowup(
         write,
       );
       if (result.stays) return ended(result.stays.message);
-      if (write.action !== "create-followup" || !result.written?.url) continue;
-      if (holdsFiling(write, result.written)) filedUrl = result.written.url;
-      else if (!write.relatesOnly)
-        leftOut.push(
-          `create-followup: "${write.title}" was not filed: this merge already has a follow-up issue for other work, ${result.written.url}`,
-        );
+      if (write.action === "create-followup" && result.written)
+        filedUrl = filingUrl(write, result.written, leftOut);
     } catch (error) {
       const note = refusedFilingNote(write, followup, error);
       if (!note) throw error;
