@@ -34,13 +34,23 @@ import { spawnSync } from "node:child_process";
  * or unanswerable are therefore one position — `past` — and re-ask the finding.
  * Re-asking costs one round; the alternative costs a live finding.
  *
- * BOTH revisions are resolved through git before anything is compared, and that
- * is a correctness requirement rather than hygiene. `reviewedShaFrom` accepts
- * `[0-9a-f]{7,40}`, so the reviewer may stamp an ABBREVIATED SHA; deciding the
- * equal case by raw string comparison then misses it and falls through to `--is-ancestor`, which exits 0 for two equal
- * commits — reporting the reviewer as strictly behind a fix it is sitting
- * exactly on. Under the `at` grace that would silently extend a backlog-only
- * exemption to every finding, so equality is git's answer, not the string's.
+ * BOTH revisions are resolved to COMMIT OBJECT IDs before anything is
+ * compared, by the same rules as the exact-head review witness
+ * (`resolveMarkerSha` in `lib/status/reviewed-sha.ts`), and that is a
+ * correctness requirement rather than hygiene. `reviewedShaFrom` accepts
+ * `[0-9a-f]{7,40}`, so the reviewer may stamp an ABBREVIATED SHA; deciding
+ * the equal case by raw string comparison then misses it and falls through to
+ * `--is-ancestor`, which exits 0 for two equal commits — reporting the
+ * reviewer as strictly behind a fix it is sitting exactly on. Under the `at`
+ * grace that would silently extend a backlog-only exemption to every finding,
+ * so equality is the commits' answer, not the strings'.
+ *
+ * Resolving through `rev-parse <rev>^{commit}` instead would also accept a
+ * ref of that name, or peel a tag object to the commit it points at, and so
+ * date a stamp that names no commit. A marker must name a commit object
+ * directly: only commits compete for an abbreviation (a blob, tree or tag
+ * sharing the prefix does not make it ambiguous), and a ref-only spelling,
+ * a tag object or an ambiguous prefix names nothing datable here.
  *
  * `git merge-base --is-ancestor` needs no network, and its exit status carries
  * more than the pass/fail a caller tends to assume:
@@ -71,18 +81,51 @@ const GIT = Bun.which("git");
  */
 const commitIds = new Map<string, string>();
 
-// `^{commit}` so a revision that resolves to some other object type is a
-// non-answer rather than an id that can never equal a commit's.
-function commitId(git: string, rev: string): string | null {
-  const key = `${process.cwd()}\0${rev}`;
+// Resolve only a commit object id: no ref names and no tag peeling. An
+// abbreviation lists object ids (never `rev-parse <name>`, which would prefer
+// a ref spelled like the hex), and only commits compete for it.
+function commitId(git: string, rev: string, cwd?: string): string | null {
+  const root = cwd ?? process.cwd();
+  const key = `${root}\0${rev}`;
   const known = commitIds.get(key);
   if (known !== undefined) return known;
-  const r = spawnSync(git, ["rev-parse", "--verify", `${rev}^{commit}`], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  // A signalled or unspawnable child reports a null status, not a number.
-  const id = r.status === 0 ? r.stdout.trim() || null : null;
+  let candidates: string[];
+  if (rev.length === 40) {
+    if (!/^[0-9a-f]{40}$/i.test(rev)) return null;
+    candidates = [rev.toLowerCase()];
+  } else {
+    if (!/^[0-9a-f]{4,39}$/i.test(rev)) return null;
+    const listed = spawnSync(
+      git,
+      ["rev-parse", `--disambiguate=${rev.toLowerCase()}`],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        ...(cwd === undefined ? {} : { cwd }),
+      },
+    );
+    if (listed.status !== 0 || !listed.stdout.trim()) return null;
+    candidates = listed.stdout.trim().split(/\r?\n/);
+  }
+  const typed = spawnSync(
+    git,
+    ["--no-replace-objects", "cat-file", "--batch-check=%(objecttype)"],
+    {
+      encoding: "utf8",
+      input: `${candidates.join("\n")}\n`,
+      stdio: ["pipe", "pipe", "pipe"],
+      ...(cwd === undefined ? {} : { cwd }),
+    },
+  );
+  if (typed.status !== 0) return null;
+  const types = typed.stdout.trim().split(/\r?\n/);
+  if (
+    types.length !== candidates.length ||
+    types.some((type) => !/^(blob|tree|tag|commit)$/.test(type))
+  )
+    return null;
+  const commits = candidates.filter((_, index) => types[index] === "commit");
+  const id = commits.length === 1 ? (commits[0] ?? null) : null;
   if (id !== null) commitIds.set(key, id);
   return id;
 }
@@ -93,10 +136,11 @@ const positions = new Map<string, ReviewerPosition>();
 export function reviewerPosition(
   sha: string,
   reviewedSha?: string,
+  cwd?: string,
 ): ReviewerPosition {
   if (!reviewedSha || !GIT) return "past";
   try {
-    const to = commitId(GIT, sha);
+    const to = commitId(GIT, sha, cwd);
     // The MARKER's own SHA not resolving is a different failure from every
     // other one here, and the only one that has to be told apart: the others
     // say "the reviewer's position relative to this fix is unknown", which
@@ -107,10 +151,10 @@ export function reviewerPosition(
     // dating requirement" contract in `AddressedOptions.winddownDeferred`. A
     // distinct value, checked there.
     if (!to) return "unknown";
-    const from = commitId(GIT, reviewedSha);
+    const from = commitId(GIT, reviewedSha, cwd);
     if (!from) return "past";
     if (from === to) return "at";
-    const key = `${process.cwd()}\0${from}..${to}`;
+    const key = `${cwd ?? process.cwd()}\0${from}..${to}`;
     const known = positions.get(key);
     if (known !== undefined) return known;
     const { status } = spawnSync(
@@ -118,6 +162,7 @@ export function reviewerPosition(
       ["merge-base", "--is-ancestor", from, to],
       {
         stdio: "ignore",
+        ...(cwd === undefined ? {} : { cwd }),
       },
     );
     // Same null-status reasoning: an answer git did not give must land in
