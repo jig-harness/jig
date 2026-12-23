@@ -7,10 +7,8 @@
  * `port.ts` and listing it here; `registerHarness` adds one for the life of
  * the process, which is how a test runs a harness Jig does not ship.
  *
- * The native Antigravity CLI adapter (`antigravity.ts`) is not listed until
- * the pass launch boundary can enforce its opt-in read-only settings and its
- * seat, scope, host and version admission; its Hub route runs through the
- * standalone harness and host dispatcher admission path.
+ * Antigravity supplies running-session discovery here. Its Hub launch route
+ * runs through the standalone harness and host dispatcher admission path.
  *
  * Callers find a harness by what they hold: an account's or a launch
  * record's vendor (`harnessNamed`), the program a pass command starts
@@ -18,10 +16,16 @@
  */
 import { basename } from "node:path";
 import { Defect } from "../outcome.ts";
+import { antigravitySessionReader } from "./antigravity-session.ts";
 import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
 import { opencode } from "./opencode.ts";
-import type { AgentHarness, HarnessName, HostEnvironment } from "./port.ts";
+import type {
+  AgentHarness,
+  HarnessName,
+  HostEnvironment,
+  RunningSession,
+} from "./port.ts";
 
 export type {
   AccountIdentity,
@@ -37,6 +41,18 @@ const registered: AgentHarness[] = [claudeCode, codex, opencode];
 /** Every registered harness, built-in ones first. */
 export function harnesses(): readonly AgentHarness[] {
   return registered;
+}
+
+/** The harness and session that started this command, when identifiable. */
+export async function runningSession(
+  env: HostEnvironment = process.env,
+): Promise<RunningSession | null> {
+  for (const harness of [...registered, antigravitySessionReader]) {
+    const observed = await harness.runningSession?.(env);
+    if (observed != null)
+      return { harness: harness.name, session: observed.session };
+  }
+  return null;
 }
 
 /** The harness a caller with no session to read falls back to: the first registered, Claude Code. */

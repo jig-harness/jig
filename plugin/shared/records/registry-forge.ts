@@ -215,7 +215,18 @@ export const TRACKER: RecordKind[] = [
     version: 1,
     key: TRACKER_ITEM_KEY,
     meaning:
-      "An item's predicted repository paths and change areas, its source and base commit. The running pickup's newest prediction stands; otherwise the newest trusted record stands, with labels or unknown when absent.",
+      "An item's predicted repository paths and change areas, its source and base commit. A pickup prediction also records its holder. The running pickup's newest prediction stands; otherwise the newest trusted record stands, with labels or unknown when absent.",
+  },
+  {
+    name: "tracker-pickup-holder",
+    medium: "tracker",
+    owner: "harness:shared/pickup/pickup-holder.ts",
+    at: "a comment on an item after an interactive claim succeeds with claim markers disabled",
+    markers: ["jig:pickup-holder"],
+    version: 1,
+    key: TRACKER_ITEM_KEY,
+    meaning:
+      "An observation of the interactive pickup's harness, session or process id when available, and workspace digest. The envelope names the host and observation time. This record supplies no claim authority.",
   },
   {
     name: "do-item-pr-association",
@@ -294,7 +305,7 @@ export const TRACKER: RecordKind[] = [
     version: 1,
     key: CLAIM_MARKER_KEY,
     meaning:
-      "The token a claim posts on an item before it writes the item, naming the claim's attempt, its session, its branch and the claimant, so another tool sees which session holds the item, and of two hosts claiming it at once the earliest marker wins; a claim a person started ahead of the item's open blockers adds an override naming their reason, the person and each blocker's key and state, which never decides who holds the item; beside it, each attempt records once how it ended (claimed, released or unresolved), and a marker whose attempt recorded released or unresolved holds nothing.",
+      "The token a claim posts on an item before it writes the item, naming the claim's attempt, its session, its branch and the claimant, with a holder observation for interactive pickups. Of two hosts claiming it at once the earliest marker wins; a claim a person started ahead of the item's open blockers adds an override naming their reason, the person and each blocker's key and state, which never decides who holds the item; beside it, each attempt records once how it ended (claimed, released or unresolved), and a marker whose attempt recorded released or unresolved holds nothing.",
   },
   {
     name: "tracker-related",
