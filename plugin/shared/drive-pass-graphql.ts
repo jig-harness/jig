@@ -68,100 +68,83 @@ type GraphqlToken =
   | { kind: "name"; value: string }
   | { kind: "string" | "number" | "..." | "punct"; value: string };
 
+const GRAPHQL_IGNORED = /(?:[ \t\r\n,\uFEFF]+|#[^\r\n]*)/y;
+const GRAPHQL_NAME = /[A-Za-z_][A-Za-z0-9_]*/y;
+const GRAPHQL_NUMBER = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
+
+function matchAt(
+  pattern: RegExp,
+  source: string,
+  index: number,
+): string | null {
+  pattern.lastIndex = index;
+  return pattern.exec(source)?.[0] ?? null;
+}
+
+function endOfBlockString(source: string, index: number): number | null {
+  while (index < source.length) {
+    if (source.startsWith('\\"""', index)) index += 4;
+    else if (source.startsWith('"""', index)) return index + 3;
+    else index++;
+  }
+  return null;
+}
+
+function endOfQuotedString(source: string, index: number): number | null {
+  while (index < source.length) {
+    switch (source[index]) {
+      case "\n":
+      case "\r":
+        return null;
+      case '"':
+        return index + 1;
+      case "\\":
+        index += 2;
+        break;
+      default:
+        index++;
+    }
+  }
+  return null;
+}
+
+function endOfString(source: string, index: number): number | null {
+  return source.startsWith('"""', index)
+    ? endOfBlockString(source, index + 3)
+    : endOfQuotedString(source, index + 1);
+}
+
+function unquotedToken(source: string, index: number): GraphqlToken | null {
+  if (source.startsWith("...", index)) return { kind: "...", value: "..." };
+  const ch = source.charAt(index);
+  if ("!$&():=@[|]{}".includes(ch)) return { kind: "punct", value: ch };
+  const name = matchAt(GRAPHQL_NAME, source, index);
+  if (name !== null) return { kind: "name", value: name };
+  const number = matchAt(GRAPHQL_NUMBER, source, index);
+  return number === null ? null : { kind: "number", value: number };
+}
+
 /** Tokenize a GraphQL executable document; null on lexical error. */
 function tokenizeGraphql(source: string): GraphqlToken[] | null {
   const tokens: GraphqlToken[] = [];
   let index = 0;
   while (index < source.length) {
-    const ch = source[index] ?? "";
-    if (
-      ch === " " ||
-      ch === "\t" ||
-      ch === "\r" ||
-      ch === "\n" ||
-      ch === "," ||
-      ch === "\uFEFF"
-    ) {
-      index++;
+    const ignored = matchAt(GRAPHQL_IGNORED, source, index);
+    if (ignored !== null) {
+      index += ignored.length;
       continue;
     }
-    if (ch === "#") {
-      while (
-        index < source.length &&
-        source[index] !== "\n" &&
-        source[index] !== "\r"
-      )
-        index++;
-      continue;
-    }
-    if (source.startsWith('"""', index)) {
-      index += 3;
-      let closed = false;
-      while (index < source.length) {
-        if (source.startsWith('\\"""', index)) {
-          index += 4;
-          continue;
-        }
-        if (source.startsWith('"""', index)) {
-          index += 3;
-          closed = true;
-          break;
-        }
-        index++;
-      }
-      if (!closed) return null;
+    if (source[index] === '"') {
+      const end = endOfString(source, index);
+      if (end === null) return null;
       tokens.push({ kind: "string", value: "" });
+      index = end;
       continue;
     }
-    if (ch === '"') {
-      index++;
-      let closed = false;
-      while (index < source.length) {
-        const cur = source[index] ?? "";
-        if (cur === "\n" || cur === "\r") return null;
-        if (cur === "\\") {
-          index += 2;
-          continue;
-        }
-        if (cur === '"') {
-          index++;
-          closed = true;
-          break;
-        }
-        index++;
-      }
-      if (!closed) return null;
-      tokens.push({ kind: "string", value: "" });
-      continue;
-    }
-    if (source.startsWith("...", index)) {
-      tokens.push({ kind: "...", value: "..." });
-      index += 3;
-      continue;
-    }
-    if ("!$&():=@[|]{}".includes(ch)) {
-      tokens.push({ kind: "punct", value: ch });
-      index++;
-      continue;
-    }
-    if (/[A-Za-z_]/.test(ch)) {
-      const start = index++;
-      while (index < source.length && /[A-Za-z0-9_]/.test(source[index] ?? ""))
-        index++;
-      tokens.push({ kind: "name", value: source.slice(start, index) });
-      continue;
-    }
-    if (ch === "-" || (ch >= "0" && ch <= "9")) {
-      const match =
-        /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(
-          source.slice(index),
-        );
-      if (match === null) return null;
-      tokens.push({ kind: "number", value: match[0] });
-      index += match[0].length;
-      continue;
-    }
-    return null;
+    const token = unquotedToken(source, index);
+    if (token === null) return null;
+    tokens.push(token);
+    index += token.value.length;
   }
   return tokens;
 }
@@ -171,162 +154,175 @@ interface SelectionSummary {
   spreads: Set<string>;
 }
 
+function emptySelection(): SelectionSummary {
+  return { fields: new Set(), spreads: new Set() };
+}
+
+const CLOSING_PUNCTUATION = new Map([
+  ["(", ")"],
+  ["{", "}"],
+  ["[", "]"],
+]);
+const CLOSERS = new Set(CLOSING_PUNCTUATION.values());
+
 /**
- * Lowercased root field names reachable from any `mutation` operation in
- * `source` (including through inline and named fragments), or null when the
- * document cannot be parsed so the caller fails closed.
+ * Reads just enough of an executable document to identify mutation root
+ * fields. Arguments, variables and child field selections are skipped with
+ * balanced delimiters. Inline fragments remain at the same field level.
  */
-function mutationRootFields(source: string): Set<string> | null {
-  const tokens = tokenizeGraphql(source);
-  if (tokens === null) return null;
-  let pos = 0;
-  const peek = (): GraphqlToken | undefined => tokens[pos];
-  const isPunct = (value: string): boolean => {
-    const token = peek();
+class GraphqlDocument {
+  private readonly tokens: GraphqlToken[];
+  private pos = 0;
+  private readonly mutations = emptySelection();
+  private readonly fragments = new Map<string, SelectionSummary>();
+
+  constructor(tokens: GraphqlToken[]) {
+    this.tokens = tokens;
+  }
+
+  private peek(): GraphqlToken | undefined {
+    return this.tokens[this.pos];
+  }
+
+  private isPunct(value: string): boolean {
+    const token = this.peek();
     return token?.kind === "punct" && token.value === value;
-  };
-  const consumeName = (): string | null => {
-    const token = peek();
+  }
+
+  private takePunct(value: string): boolean {
+    if (!this.isPunct(value)) return false;
+    this.pos++;
+    return true;
+  }
+
+  private consumeName(): string | null {
+    const token = this.peek();
     if (token?.kind !== "name") return null;
-    pos++;
+    this.pos++;
     return token.value;
-  };
-  const skipBalanced = (open: string, close: string, depth = 0): boolean => {
-    if (depth > MAX_GRAPHQL_DEPTH || !isPunct(open)) return false;
-    pos++;
-    while (pos < tokens.length) {
-      const token = peek();
-      if (token?.kind === "punct") {
-        if (token.value === close) {
-          pos++;
-          return true;
-        }
-        if (token.value === "(") {
-          if (!skipBalanced("(", ")", depth + 1)) return false;
-          continue;
-        }
-        if (token.value === "{") {
-          if (!skipBalanced("{", "}", depth + 1)) return false;
-          continue;
-        }
-        if (token.value === "[") {
-          if (!skipBalanced("[", "]", depth + 1)) return false;
-          continue;
-        }
-        if (token.value === ")" || token.value === "}" || token.value === "]")
-          return false;
-      }
-      pos++;
+  }
+
+  /** Skip a group after its opening punctuation has been consumed. */
+  private skipGroup(close: string, depth = 0): boolean {
+    if (depth > MAX_GRAPHQL_DEPTH) return false;
+    while (this.pos < this.tokens.length) {
+      const token = this.tokens[this.pos++];
+      if (token?.kind !== "punct") continue;
+      if (token.value === close) return true;
+      if (CLOSERS.has(token.value)) return false;
+      const nestedClose = CLOSING_PUNCTUATION.get(token.value);
+      if (nestedClose !== undefined && !this.skipGroup(nestedClose, depth + 1))
+        return false;
     }
     return false;
-  };
-  const skipDirectives = (): boolean => {
-    while (isPunct("@")) {
-      pos++;
-      if (consumeName() === null) return false;
-      if (isPunct("(") && !skipBalanced("(", ")")) return false;
+  }
+
+  private skipOptionalGroup(open: string, close: string): boolean {
+    return !this.takePunct(open) || this.skipGroup(close);
+  }
+
+  private skipDirectives(): boolean {
+    while (this.takePunct("@")) {
+      if (this.consumeName() === null || !this.skipOptionalGroup("(", ")"))
+        return false;
     }
     return true;
-  };
-  const collectSelection = (
-    target: SelectionSummary,
-    depth: number,
-  ): boolean => {
-    if (depth > MAX_GRAPHQL_DEPTH || !isPunct("{")) return false;
-    pos++;
-    while (pos < tokens.length) {
-      if (isPunct("}")) {
-        pos++;
-        return true;
-      }
-      if (peek()?.kind === "...") {
-        pos++;
-        const next = peek();
-        if (next?.kind === "name" && next.value !== "on") {
-          pos++;
-          target.spreads.add(next.value);
-          if (!skipDirectives()) return false;
-          continue;
-        }
-        if (next?.kind === "name" && next.value === "on") {
-          pos++;
-          if (consumeName() === null) return false;
-        }
-        if (!skipDirectives()) return false;
-        if (!collectSelection(target, depth + 1)) return false;
-        continue;
-      }
-      const first = consumeName();
-      if (first === null) return false;
-      let fieldName = first;
-      if (isPunct(":")) {
-        pos++;
-        const actual = consumeName();
-        if (actual === null) return false;
-        fieldName = actual;
-      }
-      target.fields.add(fieldName.toLowerCase());
-      if (isPunct("(") && !skipBalanced("(", ")")) return false;
-      if (!skipDirectives()) return false;
-      if (isPunct("{") && !skipBalanced("{", "}")) return false;
+  }
+
+  private collectSpread(target: SelectionSummary, depth: number): boolean {
+    this.pos++; // ...
+    const name = this.consumeName();
+    if (name !== null && name !== "on") {
+      target.spreads.add(name);
+      return this.skipDirectives();
+    }
+    if (name === "on" && this.consumeName() === null) return false;
+    return this.skipDirectives() && this.collectSelection(target, depth + 1);
+  }
+
+  private collectField(target: SelectionSummary): boolean {
+    const first = this.consumeName();
+    if (first === null) return false;
+    const field = this.takePunct(":") ? this.consumeName() : first;
+    if (field === null) return false;
+    target.fields.add(field.toLowerCase());
+    return (
+      this.skipOptionalGroup("(", ")") &&
+      this.skipDirectives() &&
+      this.skipOptionalGroup("{", "}")
+    );
+  }
+
+  private collectSelection(target: SelectionSummary, depth = 0): boolean {
+    if (depth > MAX_GRAPHQL_DEPTH || !this.takePunct("{")) return false;
+    while (this.pos < this.tokens.length) {
+      if (this.takePunct("}")) return true;
+      const parsed =
+        this.peek()?.kind === "..."
+          ? this.collectSpread(target, depth)
+          : this.collectField(target);
+      if (!parsed) return false;
     }
     return false;
-  };
-
-  const mutations: SelectionSummary = { fields: new Set(), spreads: new Set() };
-  const fragments = new Map<string, SelectionSummary>();
-
-  while (pos < tokens.length) {
-    if (isPunct("{")) {
-      // Shorthand selection set is always a `query`, never a `mutation`.
-      if (!skipBalanced("{", "}")) return null;
-      continue;
-    }
-    const keyword = consumeName();
-    if (keyword === "query" || keyword === "subscription") {
-      if (peek()?.kind === "name") pos++;
-      if (isPunct("(") && !skipBalanced("(", ")")) return null;
-      if (!skipDirectives()) return null;
-      if (!skipBalanced("{", "}")) return null;
-      continue;
-    }
-    if (keyword === "mutation") {
-      if (peek()?.kind === "name") pos++;
-      if (isPunct("(") && !skipBalanced("(", ")")) return null;
-      if (!skipDirectives()) return null;
-      if (!collectSelection(mutations, 0)) return null;
-      continue;
-    }
-    if (keyword === "fragment") {
-      const name = consumeName();
-      if (name === null || name === "on") return null;
-      if (consumeName() !== "on") return null;
-      if (consumeName() === null) return null;
-      if (!skipDirectives()) return null;
-      const summary: SelectionSummary = {
-        fields: new Set(),
-        spreads: new Set(),
-      };
-      if (!collectSelection(summary, 0)) return null;
-      fragments.set(name, summary);
-      continue;
-    }
-    return null;
   }
 
-  const rootFields = new Set(mutations.fields);
-  const visited = new Set<string>();
-  const queue = [...mutations.spreads];
-  while (queue.length > 0) {
-    const name = queue.pop();
-    if (name === undefined || visited.has(name)) continue;
-    visited.add(name);
-    const fragment = fragments.get(name);
-    if (fragment === undefined) return null;
-    for (const field of fragment.fields) rootFields.add(field);
-    for (const spread of fragment.spreads) queue.push(spread);
+  private collectFragment(): boolean {
+    const name = this.consumeName();
+    if (name === null || name === "on" || this.consumeName() !== "on")
+      return false;
+    if (this.consumeName() === null || !this.skipDirectives()) return false;
+    const summary = emptySelection();
+    if (!this.collectSelection(summary)) return false;
+    this.fragments.set(name, summary);
+    return true;
   }
-  return rootFields;
+
+  private readDefinition(): boolean {
+    // A shorthand selection set is a query.
+    if (this.takePunct("{")) return this.skipGroup("}");
+    const keyword = this.consumeName();
+    if (keyword === "fragment") return this.collectFragment();
+    if (
+      keyword !== "query" &&
+      keyword !== "subscription" &&
+      keyword !== "mutation"
+    )
+      return false;
+    this.consumeName(); // Optional operation name.
+    if (!this.skipOptionalGroup("(", ")") || !this.skipDirectives())
+      return false;
+    return keyword === "mutation"
+      ? this.collectSelection(this.mutations)
+      : this.takePunct("{") && this.skipGroup("}");
+  }
+
+  mutationRootFields(): Set<string> | null {
+    while (this.pos < this.tokens.length) {
+      if (!this.readDefinition()) return null;
+    }
+
+    const rootFields = new Set(this.mutations.fields);
+    const visited = new Set<string>();
+    const queue = [...this.mutations.spreads];
+    while (queue.length > 0) {
+      const name = queue.pop();
+      if (name === undefined || visited.has(name)) continue;
+      visited.add(name);
+      const fragment = this.fragments.get(name);
+      if (fragment === undefined) return null;
+      for (const field of fragment.fields) rootFields.add(field);
+      for (const spread of fragment.spreads) queue.push(spread);
+    }
+    return rootFields;
+  }
+}
+
+/** Lowercased root mutation fields, or null when the guard cannot parse the document. */
+function mutationRootFields(source: string): Set<string> | null {
+  const tokens = tokenizeGraphql(source);
+  return tokens === null
+    ? null
+    : new GraphqlDocument(tokens).mutationRootFields();
 }
 
 export type StdinReader = () => string | null;
@@ -413,6 +409,19 @@ function requestQueries(
   return queries;
 }
 
+function queryRefusal(query: string, hook: boolean): string | null {
+  if (GRAPHQL_PLACEHOLDER.test(stripGraphqlLiterals(query)))
+    return UNREADABLE_QUERY_REFUSAL;
+  const fields = mutationRootFields(query);
+  if (fields === null) return UNINSPECTABLE_REQUEST_REFUSAL;
+  for (const field of fields) {
+    if (GRAPHQL_MERGE_FIELDS.has(field)) return FORGE_MERGE_REFUSAL;
+  }
+  if (hook && fields.has(GRAPHQL_RESOLVE_THREAD_FIELD))
+    return THREAD_RESOLUTION_REFUSAL;
+  return null;
+}
+
 /** Only the hook guards thread resolution. The shim also runs inside
  * resolve-thread.ts after the reply check has passed. */
 export function graphqlRefusal(
@@ -426,15 +435,8 @@ export function graphqlRefusal(
   const queries = requestQueries(args, readStdin);
   if (!queries) return UNINSPECTABLE_REQUEST_REFUSAL;
   for (const query of queries) {
-    const code = stripGraphqlLiterals(query);
-    if (GRAPHQL_PLACEHOLDER.test(code)) return UNREADABLE_QUERY_REFUSAL;
-    const fields = mutationRootFields(query);
-    if (fields === null) return UNINSPECTABLE_REQUEST_REFUSAL;
-    for (const field of fields) {
-      if (GRAPHQL_MERGE_FIELDS.has(field)) return FORGE_MERGE_REFUSAL;
-    }
-    if (hook && fields.has(GRAPHQL_RESOLVE_THREAD_FIELD))
-      return THREAD_RESOLUTION_REFUSAL;
+    const refusal = queryRefusal(query, hook);
+    if (refusal !== null) return refusal;
   }
   return null;
 }

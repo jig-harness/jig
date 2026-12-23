@@ -327,7 +327,8 @@ Finish a tree the round inherits first. Sync before resolving the plan, then
 run every check it emits. Conflict repair merges the base even on a clean
 tree if the fetch succeeds and the base has advanced, as `resolve-conflicts`
 Step 1 makes that merge: its pre-merge changelog conversion first where the
-repository opted in, then its merge base.
+repository opted in, then its merge base. In a guarded pass, base sync checks
+the forge again before merging, after any changelog conversion.
 
 ```bash
 bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr base-sync [PR] --json

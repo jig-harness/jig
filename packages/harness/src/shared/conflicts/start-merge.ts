@@ -653,12 +653,12 @@ export async function preflightStartMerge(input: StartMergeInput): Promise<
   return { ok: true, verified, head, theirs };
 }
 
-/** Merge `<remote>/<base>` into the checked-out branch, choosing the merge base. */
+/** Merge the base, identifying failures from the read-only preflight for callers. */
 export async function startMerge(
   input: StartMergeInput,
-): Promise<StartMergeReport> {
+): Promise<{ phase: "preflight" | "merge"; report: StartMergeReport }> {
   const preflight = await preflightStartMerge(input);
-  if (!preflight.ok) return preflight.report;
+  if (!preflight.ok) return { phase: "preflight", report: preflight.report };
   const { root, remote, base } = input;
   const { verified, head, theirs } = preflight;
   const ref = `${remote}/${base}`;
@@ -668,17 +668,27 @@ export async function startMerge(
   // simply move past before git resolves it (unverified outside one).
   const mergeTarget = verified ?? theirs;
   const chosen = await chooseBase(input, head, mergeTarget);
-  return chosen.base === null
-    ? gitMerge(
-        root,
-        ref,
-        mergeTarget,
-        head,
-        theirs,
-        chosen.detection,
-        chosen.landing,
-      )
-    : mergeWithBase(root, ref, base, head, theirs, chosen.base, chosen.landing);
+  const result =
+    chosen.base === null
+      ? gitMerge(
+          root,
+          ref,
+          mergeTarget,
+          head,
+          theirs,
+          chosen.detection,
+          chosen.landing,
+        )
+      : mergeWithBase(
+          root,
+          ref,
+          base,
+          head,
+          theirs,
+          chosen.base,
+          chosen.landing,
+        );
+  return { phase: "merge", report: result };
 }
 
 function parseArgs(argv: string[]): {
@@ -739,7 +749,7 @@ export async function main(): Promise<number> {
   }
   const named = args.pr ?? process.env.DRIVE_PR_TARGET ?? "";
   const pr = await resolvePr(named, root);
-  const result = await startMerge({
+  const { report: result } = await startMerge({
     root,
     remote,
     base: args.base,

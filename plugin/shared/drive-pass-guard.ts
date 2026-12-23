@@ -496,9 +496,10 @@ const GIT_CONFIG_SUBCOMMANDS = new Set([
   "edit",
 ]);
 
-/** Whether a `git config` invocation names an `alias.*` configuration key. */
+/** Whether `git config` names an alias key or renames an alias section. */
 function configTargetsAlias(parameters: string[]): boolean {
   let index = GIT_CONFIG_SUBCOMMANDS.has(parameters[0] ?? "") ? 1 : 0;
+  let rename = parameters[0] === "rename-section";
   while (index < parameters.length) {
     const arg = parameters[index] ?? "";
     if (arg === "--") {
@@ -506,12 +507,25 @@ function configTargetsAlias(parameters: string[]): boolean {
       break;
     }
     if (!arg.startsWith("-")) break;
+    if (arg === "--rename-section") rename = true;
     const takesNext =
       GIT_CONFIG_OPTIONS_WITH_VALUE.has(arg) ||
       shortOptionConsumesNext(arg, GIT_CONFIG_OPTIONS_WITH_VALUE);
     index += takesNext ? 2 : 1;
   }
+  if (rename) {
+    return parameters
+      .slice(index, index + 2)
+      .some((section) => /^alias(?:\.|$)/i.test(section));
+  }
   return GIT_ALIAS_ARG.test(parameters[index] ?? "");
+}
+
+function inlineAliasConfig(option: string, next: string): boolean {
+  return (
+    GIT_ATTACHED_ALIAS_ARG.test(option) ||
+    ((option === "-c" || option === "--config-env") && GIT_ALIAS_ARG.test(next))
+  );
 }
 
 function inspectGitArgs(args: string[]): {
@@ -522,20 +536,9 @@ function inspectGitArgs(args: string[]): {
   let index = 0;
   let hasAliasConfig = false;
   while (index < args.length && (args[index] ?? "").startsWith("-")) {
-    const arg = args[index] ?? "";
-    if (GIT_ATTACHED_ALIAS_ARG.test(arg)) {
-      hasAliasConfig = true;
-      index++;
-      continue;
-    }
-    if (arg === "-c" || arg === "--config-env") {
-      if (GIT_ALIAS_ARG.test(args[index + 1] ?? "")) {
-        hasAliasConfig = true;
-      }
-      index += 2;
-      continue;
-    }
-    index += GIT_OPTIONS_WITH_VALUE.has(arg) ? 2 : 1;
+    const option = args[index] ?? "";
+    if (inlineAliasConfig(option, args[index + 1] ?? "")) hasAliasConfig = true;
+    index += GIT_OPTIONS_WITH_VALUE.has(option) ? 2 : 1;
   }
   const subcommand = args[index] ?? "";
   const parameters = args.slice(index + 1);

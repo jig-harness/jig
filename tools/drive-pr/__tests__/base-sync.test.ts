@@ -602,8 +602,9 @@ describe("unmerged-path detection distinguishes a hook block from a real conflic
   });
 });
 
-describe("prepareAndMergeBase ordering", () => {
-  it("refuses an unverified guarded merge before converting or committing changelog edits", () => {
+it.each(["unverified", "advanced after conversion"] as const)(
+  "prepareAndMergeBase refuses a guarded merge with a base that is %s",
+  (scenario) => {
     const dir = mkdtempSync(join(tmpdir(), "base-sync-order-"));
     try {
       const remote = join(dir, "remote.git");
@@ -686,6 +687,43 @@ describe("prepareAndMergeBase ordering", () => {
       gitIn(tree, ["add", "CHANGELOG.md"]);
       gitIn(tree, ["commit", "-q", "-m", "edit changelog directly"]);
       const headBefore = gitIn(tree, ["rev-parse", "HEAD"]);
+      const base = gitIn(tree, ["rev-parse", "origin/main"]);
+      const shimDir = join(dir, "shim");
+      const bin = join(dir, "bin");
+      if (scenario === "advanced after conversion") {
+        mkdirSync(shimDir);
+        mkdirSync(bin);
+        writeFileSync(
+          join(shimDir, "config.json"),
+          JSON.stringify({
+            shimDir,
+            drivenCommonDir: join(tree, ".git"),
+            drivenWorktree: tree,
+            drivenPr: "42",
+            drivenRemotes: ["origin"],
+            tempRoot: null,
+          }),
+        );
+        writeFileSync(
+          join(tree, ".git", "hooks", "post-commit"),
+          "#!/bin/sh\ntouch .git/base-advanced\n",
+          { mode: 0o755 },
+        );
+        writeFakeProgram(
+          join(bin, "gh"),
+          `#!/usr/bin/env bun
+import { existsSync } from "node:fs";
+const oid = existsSync(".git/base-advanced") ? ${JSON.stringify(headBefore)} : ${JSON.stringify(base)};
+console.log(JSON.stringify({ data: {
+  repository: { pullRequest: {
+    baseRefName: "main",
+    baseRef: { target: { oid } },
+    timelineItems: { nodes: [] },
+  } },
+} }));
+`,
+        );
+      }
 
       const preparedMergeUrl = pathToFileURL(
         join(
@@ -709,7 +747,9 @@ console.log(JSON.stringify(result));
         cwd: tree,
         env: scrubbedGitEnv({
           JIG_DRIVE_PASS_GUARD: "1",
-          JIG_DRIVE_PASS_SHIM_DIR: join(dir, "missing-shim-dir"),
+          JIG_DRIVE_PASS_SHIM_DIR: shimDir,
+          PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+          JIG_HOME: join(dir, "jig-home"),
         }),
         stdout: "pipe",
         stderr: "pipe",
@@ -719,6 +759,15 @@ console.log(JSON.stringify(result));
         kind: string;
         reason?: string;
       };
+      if (scenario === "advanced after conversion") {
+        expect(existsSync(join(tree, ".git", "base-advanced"))).toBe(true);
+        expect(gitIn(tree, ["rev-parse", "HEAD^"])).toBe(headBefore);
+        expect(result).toMatchObject({
+          kind: "failed",
+          reason: expect.stringContaining("is not #42's base branch head"),
+        });
+        return;
+      }
       expect(result.kind).toBe("refused");
       expect(gitIn(tree, ["rev-parse", "HEAD"])).toBe(headBefore);
       expect(existsSync(join(tree, "changes"))).toBe(false);
@@ -728,5 +777,5 @@ console.log(JSON.stringify(result));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-});
+  },
+);

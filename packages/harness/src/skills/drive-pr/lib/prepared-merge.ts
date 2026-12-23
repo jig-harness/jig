@@ -54,7 +54,7 @@ export interface PreparedMergeInput {
 
 export type PreparedMerge =
   | { kind: "merged"; mergeCommit: string | null }
-  /** `start-merge.ts` refused before touching anything. */
+  /** Preparation stopped before this attempt changed the tree. */
   | { kind: "refused"; reason: string }
   /** A merge it started that may still be open, with no conflict left. */
   | { kind: "failed"; reason: string }
@@ -138,7 +138,7 @@ async function convertBeforeMerge(
   };
 }
 
-/** Reuse one forge query answer across preflight and `startMerge`. */
+/** Share answers between authorization and earlier-base discovery in one merge. */
 function memoizeAsk(ask: AskForge): AskForge {
   const cache = new Map<string, ReturnType<AskForge>>();
   return (query, fields) => {
@@ -161,23 +161,17 @@ function memoizeAsk(ask: AskForge): AskForge {
 export async function prepareAndMergeBase(
   input: PreparedMergeInput,
 ): Promise<PreparedMerge> {
-  const ask = memoizeAsk(askForge(input.root));
   const mergeInput = {
     root: input.root,
     remote: input.remote,
     base: input.baseBranch,
     pr: input.pr,
-    ask,
+    ask: askForge(input.root),
   };
-  // Verify pass-guard identity, forge base authorization, and clean git state
-  // BEFORE `convertBeforeMerge` writes or commits anything on the branch.
+  // Verify authorization and local refs before conversion can write or commit.
   const preflight = await preflightStartMerge(mergeInput);
-  if (!preflight.ok) {
-    return {
-      kind: preflight.report.outcome === "failed" ? "failed" : "refused",
-      reason: preflight.report.reason,
-    };
-  }
+  if (!preflight.ok)
+    return { kind: "refused", reason: preflight.report.reason };
   const conversion = await convertBeforeMerge(
     input.root,
     input.baseRef,
@@ -185,7 +179,14 @@ export async function prepareAndMergeBase(
   );
   if (conversion.refused !== null)
     return { kind: "conversion-refused", ...conversion.refused };
-  const merge = await startMerge(mergeInput);
+  // Conversion hooks can outlast the first authorization read. Reuse forge
+  // answers only within the merge that follows conversion.
+  const { phase, report: merge } = await startMerge({
+    ...mergeInput,
+    ask: memoizeAsk(mergeInput.ask),
+  });
+  if (phase === "preflight" && !conversion.converted)
+    return { kind: "refused", reason: merge.reason };
   if (merge.outcome === "merged") {
     const head = await git(["-C", input.root, "rev-parse", "HEAD"], {
       stderr: "ignore",

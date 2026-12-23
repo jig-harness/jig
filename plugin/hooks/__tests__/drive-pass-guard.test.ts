@@ -743,6 +743,35 @@ test("refusalForArgv enforces the same git and forge rules on direct invocations
   expect(refusalForArgv(["git", "push", "origin", "HEAD"], {})).toBeNull();
 });
 
+test.each(["rename-section", "--rename-section"])(
+  "refusalForArgv checks both git config %s operands",
+  (rename) => {
+    const pass = { JIG_DRIVE_PASS_GUARD: "1" };
+    for (const sections of [
+      ["Alias.example", "user.example"],
+      ["user.example", "Alias.example"],
+      ["user", "alias"],
+    ]) {
+      expect(
+        refusalForArgv(["git", "config", rename, "--", ...sections], pass),
+      ).toContain("refusing a git alias.* configuration");
+    }
+    expect(
+      refusalForArgv(
+        [
+          "git",
+          "config",
+          rename,
+          "--",
+          "user.alias.example",
+          "aliasing.example",
+        ],
+        pass,
+      ),
+    ).toBeNull();
+  },
+);
+
 test("refusalForArgv reads a GraphQL request document from stdin", () => {
   const safeJson = JSON.stringify({ query: SAFE_QUERY });
   const mergeJson = JSON.stringify({ query: MERGE_QUERY });
