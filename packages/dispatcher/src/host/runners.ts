@@ -813,6 +813,9 @@ export function openRunners(options: RunnersOptions) {
     },
     isUsable,
     isUnread,
+    /** When the account's weekly window resets, from its latest reading. */
+    weeklyReset: (runner: Runner) =>
+      isUnread(runner) ? undefined : budgets.weeklyReset(runner, clock.now()),
     canLaunch,
     accountWaiting,
     skippedRunners,

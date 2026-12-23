@@ -17,7 +17,7 @@ const idList = (ids: readonly string[]) =>
 
 export function within(
   repositories: readonly WorkRepository[],
-  row: "i" | "peer" = "i",
+  row: "i" | "peer" | "source_item" = "i",
 ) {
   const repo = sql.raw(`${row}.repo`);
   const partition = sql.raw(`${row}.p`);
