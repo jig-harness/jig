@@ -21,27 +21,19 @@ import {
   runHost,
 } from "../../packages/dispatcher/src/host/loop.ts";
 import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
-import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { statusReport } from "../../packages/dispatcher/src/host/status.ts";
+import {
+  makeLoopConfig as makeConfig,
+  makeLoopHarness,
+  type StatusPayload,
+  writeLimitsHarness,
+} from "./dispatcher-loop-fixture.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "jig-account-budgets-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-type StatusPayload = Parameters<LoopPorts["hub"]["status"]>[0];
-type FeedEvents = Awaited<ReturnType<LoopPorts["hub"]["feed"]>>["events"];
-
-/** `body` runs for a reading of the limits, and not when the host greets. */
-function writeHarness(name: string, body: string): HostConfig["harness"] {
-  const program = join(scratch, `${name}.sh`);
-  writeFileSync(program, `#!/bin/sh\n[ "$1" != stdio ] || exit 1\n${body}\n`, {
-    mode: 0o700,
-  });
-  return {
-    program,
-    manifestDigest: `sha256:${"a".repeat(64)}`,
-    packageDigest: `sha256:${"b".repeat(64)}`,
-  };
-}
+const writeHarness = (name: string, body: string) =>
+  writeLimitsHarness(scratch, name, body);
 
 function baseRunner(overrides: Partial<Runner>): Runner {
   return {
@@ -55,31 +47,6 @@ function baseRunner(overrides: Partial<Runner>): Runner {
   };
 }
 
-function makeConfig(
-  dir: string,
-  instance: string,
-  harness: HostConfig["harness"],
-  runners: readonly Runner[],
-): HostConfig {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return {
-    instance,
-    state: dir,
-    harness,
-    repositories: {},
-    registries: {},
-    runners,
-    limit: 2,
-    git: "/usr/bin/git",
-    gh: "/usr/bin/gh",
-    attempts: join(dir, "attempts"),
-    unpublished: join(dir, "unpublished"),
-    publisherFile: join(dir, "publisher.json"),
-    pauseFile: join(dir, "paused"),
-    isPaused: () => false,
-  };
-}
-
 async function waitFor(label: string, check: () => boolean): Promise<void> {
   const deadline = performance.now() + 5_000;
   while (performance.now() < deadline) {
@@ -88,127 +55,6 @@ async function waitFor(label: string, check: () => boolean): Promise<void> {
   }
   throw new Error(`timed out waiting for: ${label}`);
 }
-
-function makeLoopHarness(
-  config: HostConfig,
-  clock: {
-    now(): number;
-    sleep(ms: number, signal?: AbortSignal): Promise<void>;
-  },
-) {
-  const statuses: StatusPayload[] = [];
-  let polls = 0;
-  let wakeFeed: ((events?: FeedEvents) => void) | undefined;
-  const ports: LoopPorts = {
-    config,
-    clock,
-    log: () => undefined,
-    slots: openSlots(
-      join(config.state, `${config.instance}.slots`),
-      join(config.state, `${config.instance}.slot.json`),
-    ),
-    finish: async () => undefined,
-    takeOver: async () => undefined,
-    hub: {
-      feed: async (_cursor: string | null, signal: AbortSignal) => {
-        polls += 1;
-        const events = await new Promise<FeedEvents>((resolve) => {
-          const done = (events: FeedEvents = []) => {
-            signal.removeEventListener("abort", aborted);
-            wakeFeed = undefined;
-            resolve(events);
-          };
-          const aborted = () => done();
-          if (signal.aborted) {
-            aborted();
-            return;
-          }
-          wakeFeed = done;
-          signal.addEventListener("abort", aborted, { once: true });
-        });
-        return { cursor: "c1", events };
-      },
-      status: async (payload: StatusPayload) => {
-        statuses.push(payload);
-      },
-      decline: async () => true,
-    } as unknown as LoopPorts["hub"],
-  };
-  return {
-    ports,
-    statuses,
-    polls: () => polls,
-    tickFeed: (events?: FeedEvents) => wakeFeed?.(events),
-  };
-}
-
-test("an unchanged branch push does not send a status between heartbeats", async () => {
-  let paused = true;
-  let nowMs = 1_766_340_000_000;
-  const config = makeConfig(
-    join(scratch, "push-capacity"),
-    "host",
-    writeHarness("push-capacity", "exit 2"),
-    [
-      baseRunner({
-        name: "claude",
-        kind: "claude",
-        model: "claude-sonnet-5-5",
-      }),
-    ],
-  );
-  const loop = makeLoopHarness(
-    { ...config, isPaused: () => paused },
-    { now: () => nowMs, sleep: () => Promise.resolve() },
-  );
-  const stop = new AbortController();
-  const done = runHost(loop.ports, stop.signal);
-  const push = (streamSeq: number): FeedEvents => [
-    {
-      kind: "repo.default-branch-moved",
-      v: 1,
-      id: `event-${streamSeq}`,
-      payload: {
-        streamSeq,
-        repo: "acme/app",
-        defaultBranch: "main",
-        previousSha: "a".repeat(40),
-        newSha: "b".repeat(40),
-        observedAtMs: nowMs,
-      },
-    },
-  ];
-  const round = async (events: FeedEvents = []) => {
-    const polls = loop.polls();
-    loop.tickFeed(events);
-    await waitFor("the next feed poll", () => loop.polls() > polls);
-    // The in-process status port records requests synchronously. Drain the
-    // loop's queued status work before inspecting every call.
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  };
-  const sent = () => loop.statuses.map(({ availableSlots }) => availableSlots);
-  try {
-    await waitFor("the first feed poll", () => loop.polls() > 0);
-    expect(sent()).toEqual([0]);
-    paused = false;
-    await round(push(1));
-    expect(sent()).toEqual([0, 1]);
-
-    nowMs += 29_999;
-    await round(push(2));
-    expect(sent()).toEqual([0, 1]);
-
-    nowMs += 1;
-    await round();
-    expect(sent()).toEqual([0, 1, 1]);
-
-    await round(push(3));
-    expect(sent()).toEqual([0, 1, 1]);
-  } finally {
-    stop.abort();
-    await done;
-  }
-});
 
 test("remembers a learned limit across restart and sign-in renewal until its reset", () => {
   const dir = join(scratch, "learned-through-renewal");
