@@ -55,11 +55,13 @@ import { homeEnv, installInto, runProgram } from "./suite.ts";
 const waitForPublishedMarker = async (
   path: string,
   deadline: number,
+  onEmpty: () => void,
 ): Promise<string> => {
   while (now() < deadline) {
     if (existsSync(path)) {
       const published = readFileSync(path, "utf8").trim();
       if (published !== "") return published;
+      onEmpty();
     }
     await new Promise((r) => setTimeout(r, 25));
   }
@@ -113,14 +115,9 @@ describe.skipIf(
     try {
       const marker = join(dir, "started.flag");
       writeFileSync(marker, "");
-      const publishing = new Promise<void>((resolve) =>
-        setTimeout(() => {
-          writeFileSync(marker, "2.1.100\n");
-          resolve();
-        }, 100),
-      );
-      const wait = waitForPublishedMarker(marker, now() + 5_000);
-      await publishing;
+      const wait = waitForPublishedMarker(marker, now() + 5_000, () => {
+        writeFileSync(marker, "2.1.100\n");
+      });
       await expect(wait).resolves.toBe("2.1.100");
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -627,7 +624,16 @@ ${
   startedGate && releaseGate
     ? `if [ -n "$OUT" ]; then
   : > "$OUT/${startedGate}"
-  sleep 0.2
+  # Publish only after the waiter has read the empty marker.
+  i=0
+  while [ ! -f "$OUT/${startedGate}.observed" ] && [ "$i" -lt 300 ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  if [ ! -f "$OUT/${startedGate}.observed" ]; then
+    echo "start marker was not observed" >&2
+    exit 1
+  fi
   echo "${version}" > "$OUT/${startedGate}"
   i=0
   while [ ! -f "$OUT/${releaseGate}" ] && [ "$i" -lt 200 ]; do
@@ -718,9 +724,12 @@ exit 0
       // Wait until Attempt #1's v2.1.100 agent is actively running
       const startedPath = join(attempt1.outputDir, "started.flag");
       const deadline = now() + 15_000;
-      expect(await waitForPublishedMarker(startedPath, deadline)).toBe(
-        "2.1.100",
+      const startedVersion = await waitForPublishedMarker(
+        startedPath,
+        deadline,
+        () => writeFileSync(`${startedPath}.observed`, ""),
       );
+      expect(startedVersion).toBe("2.1.100");
 
       // Switch installation.json to v2.1.200 WHILE Attempt #1 is in flight
       const { switchInstallationTool } = await import(
