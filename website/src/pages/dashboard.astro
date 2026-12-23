@@ -1,0 +1,136 @@
+---
+import DashboardPicture from "../components/DashboardPicture.astro";
+import HubStatus from "../components/HubStatus.astro";
+import Relay from "../layouts/Relay.astro";
+import { dashboardViews } from "../lib/dashboard-views.ts";
+
+const views = {
+  work: {
+    question: "What is moving?",
+    alt: {
+      desktop: "Work on desktop shows active items across three repositories and details of a failed overnight check under repair.",
+      phone: "Work on a phone shows filters, active work and one repair round for a failed overnight check.",
+    },
+    text: "A maintainer can filter by repository or narrow the list to their own work. An item shows its machine, its latest check and what is holding it up. With permission, a maintainer can hold an item, stop an active attempt or retry an ended attempt.",
+  },
+  merge: {
+    question: "What can merge?",
+    alt: {
+      desktop: "Merge on desktop shows one ready pull request, a held change and the checks for the selected pull request.",
+      phone: "Merge on a phone puts the ready reminder change above pull requests waiting on checks or a hold.",
+    },
+    text: "Jig suggests an order for ready pull requests using issue priority and change size. A maintainer can open a pull request to see the checks and files. Dashboard merges are off by default. When enabled, a maintainer with permission can ask Jig to merge or pick Merge when ready.",
+  },
+  inbox: {
+    question: "What needs a person?",
+    alt: {
+      desktop: "Inbox on desktop shows an agent's question about when a waiting-list offer expires and a pull request ready for a decision.",
+      phone: "Inbox on a phone shows the agent's open question and a reminder change ready to merge.",
+    },
+    text: "An agent's question appears alongside pull requests and other items that need a person. A maintainer with permission can open the question, read the options and answer. Jig records the answer for the next attempt.",
+  },
+  queue: {
+    question: "What is waiting for pickup?",
+    alt: {
+      desktop: "Queue on desktop lists workshop issues by priority and shows that a translation depends on the large-print check-in sheet.",
+      phone: "Queue on a phone shows issues waiting for pickup and a control to preview a different order.",
+    },
+    text: "The list shows items waiting for pickup in the tracker and flags dependencies that keep them waiting. Reordering the Queue changes only the order in that browser. Jig uses its dispatch rules when a machine is ready for work.",
+  },
+  health: {
+    question: "Where is there room to run?",
+    alt: {
+      desktop: "Health on desktop shows three accounts at different limits and slot use across two machines.",
+      phone: "Health on a phone shows how much room each account has and three of seven machine slots in use.",
+    },
+    text: "A maintainer can see how many machine slots are busy, how much room the accounts have left and when their limits reset. Health also shows holds and priorities. The details a maintainer can see depend on their access.",
+  },
+} satisfies Record<(typeof dashboardViews)[number]["id"], { question: string; alt: { desktop: string; phone: string }; text: string }>;
+---
+
+<Relay title="Dashboard" description="See what Jig’s dashboard shows about work, merges, decisions, the queue and capacity.">
+  <article class="dashboard-page">
+    <header class="dashboard-intro">
+      <h1>Dashboard</h1>
+      <p class="dashboard-lead">With a hub, a team can see what agents are working on, what needs a decision and which changes are ready to merge.</p>
+      <HubStatus />
+    </header>
+    <nav class="dashboard-index" aria-label="Dashboard views">
+      {dashboardViews.map(({ id, name }) => <a href={`#${id}`}>{name}</a>)}
+    </nav>
+    {dashboardViews.map(({ id, name }) => {
+      const { question, alt, text } = views[id];
+      return (
+        <section class="dashboard-view" id={id} aria-labelledby={`${id}-title`}>
+          <h2 id={`${id}-title`}>{name}</h2>
+          <DashboardPicture view={id} name={name} alt={alt} />
+          <div class="dashboard-answer">
+            <h3>{question}</h3>
+            <p>{text}</p>
+          </div>
+        </section>
+      );
+    })}
+  </article>
+</Relay>
+
+<style>
+  .dashboard-page {
+    width: min(74rem, calc(100% - clamp(2rem, 6vw, 5rem)));
+    margin-inline: auto;
+    padding-block: clamp(2rem, 4vw, 3.75rem) clamp(3rem, 8vw, 6rem);
+  }
+  .dashboard-intro h1 {
+    margin: 0;
+    font-size: clamp(2.75rem, 7vw, 5rem);
+    line-height: 1;
+    letter-spacing: -0.045em;
+  }
+  .dashboard-lead {
+    max-width: 48ch;
+    margin-block: 0.85rem 1rem;
+    font-size: clamp(1.05rem, 1.65vw, 1.35rem);
+    line-height: 1.45;
+  }
+  .dashboard-index {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.15rem clamp(0.95rem, 2.5vw, 2rem);
+    margin-top: clamp(1.75rem, 4vw, 3rem);
+    padding-block: 0.45rem;
+    border-block: 1px solid var(--line);
+  }
+  .dashboard-index a {
+    display: flex;
+    align-items: center;
+    min-height: 2.75rem;
+    color: inherit;
+    font-weight: 650;
+    text-underline-offset: 0.25em;
+  }
+  .dashboard-index a:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+  }
+  .dashboard-view {
+    padding-block: clamp(1.75rem, 4vw, 3rem);
+    border-bottom: 1px solid var(--line);
+  }
+  .dashboard-view h2 {
+    margin: 0 0 0.65rem;
+    font-size: clamp(1.8rem, 4vw, 2.65rem);
+    line-height: 1.1;
+  }
+  .dashboard-answer {
+    display: grid;
+    grid-template-columns: minmax(0, 15rem) minmax(0, 63ch);
+    gap: 1rem;
+    margin-top: clamp(1.25rem, 3vw, 2rem);
+  }
+  .dashboard-answer h3, .dashboard-answer p { margin: 0; }
+  .dashboard-answer h3 { font-size: 1.15rem; line-height: 1.45; }
+  @media (max-width: 700px) {
+    .dashboard-index { column-gap: 0.75rem; }
+    .dashboard-answer { grid-template-columns: 1fr; gap: 0.25rem; }
+  }
+</style>

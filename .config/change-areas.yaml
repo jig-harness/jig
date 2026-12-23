@@ -1382,6 +1382,42 @@ areas:
           The website steps in gates.yml and the deploy in website.yml install
           with --frozen-lockfile in website/, with the same limit as the root
           lockfile's entry.
+      - outputs:
+          - "website/public/dashboard/capture.json"
+          - "website/public/dashboard/health-desktop-dark.webp"
+          - "website/public/dashboard/health-desktop-light.webp"
+          - "website/public/dashboard/health-phone-dark.webp"
+          - "website/public/dashboard/health-phone-light.webp"
+          - "website/public/dashboard/inbox-desktop-dark.webp"
+          - "website/public/dashboard/inbox-desktop-light.webp"
+          - "website/public/dashboard/inbox-phone-dark.webp"
+          - "website/public/dashboard/inbox-phone-light.webp"
+          - "website/public/dashboard/merge-desktop-dark.webp"
+          - "website/public/dashboard/merge-desktop-light.webp"
+          - "website/public/dashboard/merge-phone-dark.webp"
+          - "website/public/dashboard/merge-phone-light.webp"
+          - "website/public/dashboard/queue-desktop-dark.webp"
+          - "website/public/dashboard/queue-desktop-light.webp"
+          - "website/public/dashboard/queue-phone-dark.webp"
+          - "website/public/dashboard/queue-phone-light.webp"
+          - "website/public/dashboard/work-desktop-dark.webp"
+          - "website/public/dashboard/work-desktop-light.webp"
+          - "website/public/dashboard/work-phone-dark.webp"
+          - "website/public/dashboard/work-phone-light.webp"
+        source:
+          - "packages/app/**"
+          - "packages/protocol/**"
+          - "tools/packages/build-package.ts"
+          - "website/scripts/dashboard-shots.ts"
+          - "website/src/lib/dashboard-sample.ts"
+          - "website/src/lib/dashboard-views.ts"
+        command: "bun website/scripts/dashboard-shots.ts"
+        check: "bun website/scripts/check-dashboard-shots.ts"
+        parallel: true
+        notes: >-
+          Dated captures of the real app on sample data. The check covers the
+          inventory and file headers. Recapture and inspect the pictures on a
+          machine with Chromium and cwebp when the sampled views change.
 
   site-sources:
     title: "What the website reads from the rest of the repository"

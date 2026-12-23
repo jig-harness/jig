@@ -1,0 +1,15 @@
+{
+  "captureDate": "2026-12-23",
+  "devices": {
+    "desktop": {
+      "width": 1240,
+      "height": 900,
+      "scale": 1.5
+    },
+    "phone": {
+      "width": 390,
+      "height": 900,
+      "scale": 2
+    }
+  }
+}

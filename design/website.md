@@ -97,7 +97,8 @@ or go straight to a station, an interactive guide or Docs.
 
 | Home-page material | Destination |
 |--------------------|-------------|
-| Feature problems, feature grid and the whole capability list | `/features/` |
+| Feature problems, feature grid and the whole capability list | `/dashboard/` | `packages/app`, the hub operator guide | Work, Merge, Inbox, Queue and Health on sample data, with what a person can see and do |
+| `/features/` |
 | Recorded run, full station table, actor matrix and handoffs | `/factory/line/`; the factory overview links the other factory pages |
 | Operational dashboard reference, accounts, restarts, notices and operating limits | `/factory/unattended/`, with status labels from the inventory below |
 | Scaffolding jobs, module map and enforcement ladder | `/factory/scaffolding/`, `/modules/` and the principles pages |
@@ -381,15 +382,20 @@ existing plates and model. They remain relevant to its maintenance.
   Which plate stands beside which feature is the site's choice, kept in
   `FEATURE_PLATES` (`website/src/lib/data/features.ts`) by the feature's
   heading id; the tests check every feature has one and every plate is drawn.
-- **Shots** (`public/shots/*.webp`, drawn by `DashboardShot.astro`): what
-  a page of Jig's own looks like, where a drawing would not show it. They
-  are screenshots of the real page served over its fixtures, never a
-  person's data, taken by a script at twice the pixel density on a desk and
-  on a phone, once per theme; the component shows the pair matching the
-  reader's theme, and a narrow window the phone alone. The dispatch
-  dashboard's were drawn from the page's `loud` fixture and are kept as
-  they were; the page that drew them has left the repository.
-  Unlike a plate, a shot says something, so each carries its alt text.
+- **Dashboard pictures** (`public/dashboard/*.webp`, drawn by
+  `DashboardPicture.astro`): desktop and phone captures for each of the five
+  main tabs, in both themes. Each view has alt text and a date. The page
+  uses a light or dark picture to match the reader's theme.
+
+From the repository root, run `bun website/scripts/dashboard-shots.ts` after
+`bun install`, with Chromium and `cwebp` available. The script builds
+`packages/app`, follows the browser setup in
+[`dashboard-phone-width.test.ts`](../tools/packages/dashboard-phone-width.test.ts),
+and answers the app from `website/src/lib/dashboard-sample.ts` at a fixed time.
+The resulting date is the capture date in UTC. For the page's actions and
+limits, check the [operator guide](../packages/hub/README.md) and the Work,
+Merge, Inbox, Queue and Health views in `packages/app/src`. The section-name
+test compares the page's names to the tabs the app renders.
 
 ### Drawing a plate
 

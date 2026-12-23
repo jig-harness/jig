@@ -84,6 +84,11 @@ const START_PAGE: Link = {
 /** Pages that belong to no section's file, listed in the root index. */
 const ROOT_PAGES: readonly Link[] = [
   {
+    title: "Dashboard",
+    route: "/dashboard/",
+    note: "Work, Merge, Inbox, Queue and Health on the hub's dashboard, shown on sample data",
+  },
+  {
     title: "What you get",
     route: "/features/",
     note: "what a team can run, install or copy from Jig today, and what is on the roadmap",

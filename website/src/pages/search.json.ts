@@ -43,6 +43,11 @@ const PAGES: [string, string, string][] = [
     "features what you get tooling skills gates audit learning loop reflection change notes changelog tracker configuration launcher",
   ],
   [
+    "Dashboard",
+    "/dashboard/",
+    "dashboard hub screenshots work merge pull requests inbox answer question queue hold stop retry health machines accounts capacity",
+  ],
+  [
     "Get started with Jig",
     "/adopt/",
     "get started getting started install claude code codex agent prompt setup jig.yaml configure requirements bun first audit",

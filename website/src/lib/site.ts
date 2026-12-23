@@ -68,6 +68,7 @@ export const NAV: readonly NavEntry[] = [
       { label: "What you get", href: "/features/" },
     ],
   },
+  { label: "Dashboard", href: "/dashboard/" },
   {
     label: "Adopt",
     href: "/adopt/",

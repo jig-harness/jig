@@ -10,6 +10,8 @@
     "dashboard/serve-fixture.ts",
     // The page's own entry, which the dashboard's build hands to the bundler.
     "dashboard/src/main.tsx",
+    "website/scripts/dashboard-shots.ts",
+    "website/scripts/check-dashboard-shots.ts",
     "plugin/skills/*/scripts/**/*.ts",
     "modules/*/reference/**/*.ts"
   ],
