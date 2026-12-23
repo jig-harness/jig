@@ -116,10 +116,11 @@ export async function keepPull(
     readiness,
   }: PullCase = {},
 ) {
-  const workId = `pull:${FORGE}:${repository.repositoryId}:${facts.prNumber ?? 7}`;
+  const source = facts.sourceInstanceId ?? FORGE;
+  const workId = `pull:${source}:${repository.repositoryId}:${facts.prNumber ?? 7}`;
   const links = closes && [
     {
-      producer: FORGE,
+      producer: source,
       scope: repository.repositoryId,
       factFamily: "closing-references",
       relation: "closes" as const,

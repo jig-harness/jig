@@ -1,9 +1,11 @@
 // Scope: capture transition keys at a fixed Hub decision boundary, then
 // rebuild the ready-count index in bounded turns before delivery resumes.
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
+import type { repositoryNameOf } from "../adapters/viewer/work-rows.ts";
 import type { FeedPosition, RecoveredHubStorage } from "../storage/index.ts";
 import type { SharedPullOpenings } from "../storage/publication.ts";
 import type { SourceItemRef } from "../storage/source-model.ts";
+import type { WorkRepository } from "../storage/work-repositories.ts";
 import { inspectChangedWork, type PullReadyUpdate } from "./events.ts";
 import type { SeedPull } from "./seed-store.ts";
 import type { PushStore } from "./store.ts";
@@ -19,8 +21,8 @@ type PushSeedReads = PushWorkReads &
   Pick<RecoveredHubStorage, "openPullIds" | "pushTransitionsSince">;
 
 export interface PushWorkScope {
-  readonly repoNames: ReadonlyMap<string, string>;
-  readonly allRepositoryIds: readonly string[];
+  readonly repoNameOf: ReturnType<typeof repositoryNameOf>;
+  readonly allRepositories: readonly WorkRepository[];
 }
 
 /** What one boundary showed. It is kept in memory until the store has sealed
@@ -47,8 +49,8 @@ export function inspectPushWork(
   nowMs: number,
   sharedOpenings?: SharedPullOpenings,
 ) {
-  const work = reads.workItem(workId, scope.allRepositoryIds, sharedOpenings);
-  const repoId = scope.repoNames.get(work?.item.repositoryId ?? "");
+  const work = reads.workItem(workId, scope.allRepositories, sharedOpenings);
+  const repoId = work && scope.repoNameOf(work.item);
   if (!work || !repoId) return undefined;
   const mergeWish = workId.startsWith("pull:")
     ? reads.mergeWishOf(workId)
@@ -78,7 +80,7 @@ async function* openPullPages(
     await nextTurn();
     if (signal?.aborted) return;
     const page = reads.openPullIds(
-      scope.allRepositoryIds,
+      scope.allRepositories,
       after,
       PULLS_PER_TURN,
     );

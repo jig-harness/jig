@@ -14,6 +14,7 @@ import {
   type ListenerStorageConfig,
   type RecoveredHubStorage,
   recoverHubStorage,
+  repoPartition,
 } from "../../packages/hub/src/storage/index.ts";
 import { pushReadOperations } from "../../packages/hub/src/storage/push-reads.ts";
 import {
@@ -671,6 +672,23 @@ if (childCase) {
       await capture;
     }
     expect(captured).toBe(hub.hub.feedPosition(now()).serial);
+  });
+
+  test("a bounded Push seed includes only pulls from the bound forge", async () => {
+    using scratch = enrollmentScratch();
+    await using hub = await openWork(scratch);
+    const sourceInstanceId = "forge.example";
+    await hub.hub.addPartition(
+      repoPartition(sourceInstanceId, WIDGETS.repositoryId),
+    );
+    await keepPull(hub, scratch.clock.now(), undefined, {
+      facts: { sourceInstanceId, repo: "sample/other" },
+    });
+    const native = {
+      repositoryId: WIDGETS.repositoryId,
+      partition: repoPartition(FORGE, WIDGETS.repositoryId),
+    };
+    expect(hub.hub.openPullIds([native], undefined, 4).workIds).toEqual([PULL]);
   });
 
   test("a page of open pulls looks at a bounded number of items", async () => {
