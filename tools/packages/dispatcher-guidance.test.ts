@@ -6,6 +6,7 @@ import { parseHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import {
   digestOf,
   guidancePath,
+  launchGuidance,
   readGuidance,
 } from "../../packages/dispatcher/src/host/guidance.ts";
 
@@ -138,4 +139,41 @@ test("refuses an unknown guidance stage or a relative profile", () => {
       guidance: { families: { sonnet: "guidance.md" }, stages: {} },
     }),
   ).toThrow();
+  expect(() =>
+    parseHostConfig({
+      ...config,
+      guidance: { families: { sonnett: "/srv/guidance.md" }, stages: {} },
+    }),
+  ).toThrow(/not a model family/);
+  expect(() =>
+    parseHostConfig({
+      ...config,
+      guidance: {
+        families: {},
+        stages: { review: { sonnett: "/srv/guidance.md" } },
+      },
+    }),
+  ).toThrow(/not a model family/);
+});
+
+test("refuses guidance that escaping would make too long for one argument", () => {
+  const file = profile("controls.md", "\u0001".repeat(20_000));
+  const read = readGuidance(
+    { families: { terra: file }, stages: {} },
+    runner("codex", "gpt-6.1-terra"),
+    "pickup",
+  );
+  expect(read).toMatchObject({ ok: false });
+  if (!read.ok) expect(read.reason).toContain("once escaped");
+});
+
+test("clears inherited guidance when the launch selects none", () => {
+  const host = parseHostConfig(config);
+  const seat = {
+    runner: () => ({ kind: "claude", model: "claude-sonnet-5-5" }),
+    route: { stage: "pickup" },
+  } as unknown as Parameters<typeof launchGuidance>[1];
+  const launch = launchGuidance(host, seat, "acme/app");
+  expect(launch.digest).toBeUndefined();
+  expect(launch.env.JIG_BRIEF_GUIDANCE).toBe("");
 });

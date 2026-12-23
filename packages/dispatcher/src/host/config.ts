@@ -11,6 +11,11 @@ import {
   type AccountBudget,
 } from "@jig/protocol/contract";
 import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
+import {
+  CLAUDE_CODE_RUNTIME,
+  CODEX_RUNTIME,
+} from "../../../../plugin/shared/agent-harness/port.ts";
+import { familiesOf } from "../../../../plugin/shared/model-families.ts";
 import { defaultStateDirectory } from "../enrollment/state.ts";
 import type { HarnessRelease } from "./harness.ts";
 import type { MemorySettings } from "./memory.ts";
@@ -153,7 +158,10 @@ function path(from: Fields, name: string): string {
   return value;
 }
 
-const FAMILY = /^[a-z][a-z0-9_-]{0,63}$/;
+/** The family aliases a runner's model can resolve to (`model-families.ts`). */
+const KNOWN_FAMILIES: readonly string[] = [CLAUDE_CODE_RUNTIME, CODEX_RUNTIME]
+  .flatMap((runtime) => familiesOf(runtime)?.families ?? [])
+  .map(({ alias }) => alias);
 const GUIDANCE_STAGES = ["pickup", "repair", "followup", "review"] as const;
 
 function readGuidanceProfiles(
@@ -164,8 +172,10 @@ function readGuidanceProfiles(
   const entries = fields(value, where);
   return Object.fromEntries(
     Object.entries(entries).map(([family, raw]) => {
-      if (!FAMILY.test(family))
-        throw invalid(`"${where}.${family}" is a model family name`);
+      if (!KNOWN_FAMILIES.includes(family))
+        throw invalid(
+          `"${where}.${family}" is not a model family (${KNOWN_FAMILIES.join(", ")})`,
+        );
       if (typeof raw !== "string" || !isAbsolute(raw))
         throw invalid(`"${where}.${family}" is an absolute path`);
       return [family, raw];

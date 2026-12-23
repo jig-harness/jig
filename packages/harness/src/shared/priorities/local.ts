@@ -6,7 +6,7 @@
  * ([ADR-0028](../../../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)).
  *
  * It is read through the fail-closed host-file reader
- * (`../host-local-file.ts`). A missing, blank or comment-only file is no
+ * (`plugin/shared/host-local-file.ts`). A missing, blank or comment-only file is no
  * override. A file that is refused, does not parse, is not an individual
  * record or has an unresolved reference of its own is invalid, and an
  * invalid file blocks objective allocation on the host: it never falls back

@@ -19,7 +19,7 @@ import { ProgramFailed } from "./process.ts";
 import type { Seat } from "./seats.ts";
 
 /** The same bound as a brief profile (`worker-profiles.ts`). */
-export const MAX_GUIDANCE_BYTES = 64 * 1024;
+const MAX_GUIDANCE_BYTES = 64 * 1024;
 
 export interface BriefGuidance {
   readonly text: string;
@@ -29,7 +29,7 @@ export interface BriefGuidance {
 const DIGEST = "sha256:";
 
 /** Whether a runner's harness can add guidance to the system prompt. */
-export function guidanceSupported({ kind }: Pick<Runner, "kind">): boolean {
+function guidanceSupported({ kind }: Pick<Runner, "kind">): boolean {
   return kind !== "opencode" && kind !== "antigravity";
 }
 
@@ -90,6 +90,13 @@ export function readGuidance(
       ok: false,
       reason: `the brief guidance holds a NUL byte: ${file}`,
     };
+  // Codex takes the text JSON-encoded in one argument, and escaping can make
+  // it several times longer than the file: bound what the argument holds.
+  if (Buffer.byteLength(JSON.stringify(text), "utf8") > MAX_GUIDANCE_BYTES)
+    return {
+      ok: false,
+      reason: `the brief guidance is longer than ${MAX_GUIDANCE_BYTES} bytes once escaped: ${file}`,
+    };
   return { ok: true, value: { text, digest: digestOf(text) } };
 }
 
@@ -110,9 +117,8 @@ export function launchGuidance(
       ...(workflowPushMissingFromFile(config.publisherFile, repo)
         ? { JIG_NO_WORKFLOW_PUSH: "1" }
         : {}),
-      ...(read.value === undefined
-        ? {}
-        : { JIG_BRIEF_GUIDANCE: read.value.text }),
+      // Empty clears any value the harness would inherit from this process.
+      JIG_BRIEF_GUIDANCE: read.value?.text ?? "",
     },
   };
 }

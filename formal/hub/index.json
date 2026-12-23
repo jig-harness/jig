@@ -1597,7 +1597,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "dbe143770a99a6252c017fe694fa5dc8db559a84c16738df431f0963e9c274fa",
+      "specSha256": "b16312198168b629305316c8b9de31a5cbe27afd0997715bf1356c4c053dbdaf",
       "disposition": "modeled",
       "rules": [
         "access",
@@ -1606,7 +1606,7 @@
         "recovery",
         "review-pages"
       ],
-      "unchangedReason": "The route fields, including the configured account alias, carry optional measurements. The model binds the abstract effect to the same attempt, lease and target and uses the same admission and recovery transitions."
+      "unchangedReason": "The route fields, including the configured account alias and the brief guidance digest, carry optional measurements. The model binds the abstract effect to the same attempt, lease and target and uses the same admission and recovery transitions."
     },
     {
       "id": "OP-EFF-02",
