@@ -188,7 +188,11 @@ answer has reported the core window in the last minute, whatever answers
 reported the other windows; `load.forge_floor` reads the same record. A
 GraphQL request sent over HTTPS instead of through the client (with
 `JIG_GITHUB_GRAPHQL_URL` set) is admitted and recorded as a `gh api graphql`
-call is, under the record of the token it sends.
+call is, under the record of its token's quota owner once the machine knows
+it, else under the token's own. It never asks who the owner is; what the
+token's own record holds is carried into the owner's before the request is
+admitted. A local run's reads of GitHub's API (`packages/harness/src/local/github.ts`)
+find their record the same way.
 
 **GitHub's quota owner.** GitHub counts its primary limits per user across
 every personal token of that user (classic or fine-grained), and per

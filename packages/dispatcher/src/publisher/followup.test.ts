@@ -51,6 +51,9 @@ async function prepare(
     closedStates = [] as readonly string[],
     baseBranch = "stable",
     canReadRules = true,
+    incompleteFiling = undefined as
+      | { readonly title: string; readonly description: string }
+      | undefined,
   } = {},
 ) {
   const artifact = (
@@ -108,6 +111,7 @@ async function prepare(
       return !closedStates.includes(state);
     },
     filed: seen,
+    incompleteFiling: async () => incompleteFiling,
     commented: seen,
   } as unknown as Tracker;
   const asked: unknown[] = [];
@@ -394,19 +398,92 @@ test("what a retry leaves for later is kept when an earlier try filed the issue"
   expect(said.leftOut).toContainEqual(expect.stringContaining('"Second"'));
 });
 
-test("what a Linear merge leaves for later stands in its comment", async () => {
+test("what a Linear merge leaves for later is filed and linked in its comment", async () => {
   const item = { sourceInstanceId: "org", itemId: "12" };
-  const { actions, body, leftOut } = await prepare(
+  const { actions, body, leftOut, writes } = await prepare(
     [
       { ...item, action: "create-followup", title: "Retry", comment: "Later." },
       { ...item, action: "comment", comment: "Merged." },
     ],
     { issueWorkId: "issue:org:team:12" },
   );
-  expect(actions).toEqual(["comment"]);
+  expect(actions).toEqual(["create-followup", "comment"]);
+  expect(leftOut).toEqual([]);
   expect(body).toContain("Merged.");
   expect(body).toContain("### Retry\n\nLater.");
-  expect(leftOut).toEqual([expect.stringContaining('"Retry"')]);
+  expect(writes[1]).toMatchObject({
+    action: "comment",
+    filedLink: {
+      block:
+        "Left for later, and not filed as an issue:\n\n### Retry\n\nLater.",
+      title: "Retry",
+    },
+  });
+});
+
+test("a Linear retry keeps newly discovered deferrals when an earlier try filed an issue", async () => {
+  const item = { sourceInstanceId: "org", itemId: "12" };
+  const { filed } = marksOf(scratch, REPO, 41, MERGE);
+  const { actions, body, leftOut, writes } = await prepare(
+    [
+      {
+        ...item,
+        action: "create-followup",
+        title: "Second",
+        comment: "Found later.",
+      },
+      { ...item, action: "comment", comment: "Merged." },
+    ],
+    { issueWorkId: "issue:org:team:12", marks: [filed("First")] },
+  );
+  expect(actions).toEqual(["comment"]);
+  expect(body).toContain("Left for later, and not filed as an issue:");
+  expect(body).toContain("### Second\n\nFound later.");
+  expect(writes[0]).toBeDefined();
+  expect("filedLink" in (writes[0] ?? {})).toBe(false);
+  expect(leftOut).toContainEqual(expect.stringContaining('"Second"'));
+});
+
+test("an incomplete Linear filing recovers its relation and keeps new deferrals in the comment", async () => {
+  const item = { sourceInstanceId: "org", itemId: "12" };
+  const incompleteFiling = {
+    title: "Earlier deferral",
+    description: "Earlier work.",
+  };
+  const changed = await prepare(
+    [
+      {
+        ...item,
+        action: "create-followup",
+        title: "Second",
+        comment: "Found later.",
+      },
+      { ...item, action: "comment", comment: "Merged." },
+    ],
+    { issueWorkId: "issue:org:team:12", incompleteFiling },
+  );
+  expect(changed.actions).toEqual(["create-followup", "comment"]);
+  expect(changed.writes[0]).toMatchObject({
+    action: "create-followup",
+    title: "Earlier deferral",
+    body: "Earlier work.",
+    relatesOnly: true,
+  });
+  expect(changed.body).toContain("Left for later, and not filed as an issue:");
+  expect(changed.body).toContain("### Second\n\nFound later.");
+  expect("filedLink" in (changed.writes[1] ?? {})).toBe(false);
+  expect(changed.leftOut).toContainEqual(expect.stringContaining('"Second"'));
+
+  const noNew = await prepare(
+    [{ ...item, action: "comment", comment: "Merged." }],
+    { issueWorkId: "issue:org:team:12", incompleteFiling },
+  );
+  expect(noNew.actions).toEqual(["create-followup", "comment"]);
+  expect(noNew.writes[0]).toMatchObject({
+    action: "create-followup",
+    title: "Earlier deferral",
+  });
+  expect("filedLink" in (noNew.writes[1] ?? {})).toBe(false);
 });
 
 const PARKING = `issue_tracker:

@@ -1,3 +1,4 @@
+import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: offer due pull request work after decisions, host reports and deadlines.
 import type { AllowedProviders } from "@jig/protocol/contract";
 import type { HubClock } from "../core/clock.ts";
@@ -29,6 +30,7 @@ export interface PullOfferOptions {
 }
 
 interface PullWork {
+  readonly pass: "rounds" | "followups";
   due: RecoveredHubStorage["roundsToOffer"];
   stage: (workId: string) => HostStage;
   offer: (terms: PullOfferTerms) => Promise<{ readonly ok: boolean }>;
@@ -110,13 +112,15 @@ export function startPullOffers(
     let dueAtMs = 0;
     while (!signal.aborted) {
       try {
-        const changes = storage.decisions() + storage.hostsAnnounced();
-        if (changes !== seen || dueAtMs <= clock.wallMs()) {
-          // Read before the offers, so one made meanwhile counts as new.
-          seen = changes;
-          dueAtMs = clock.wallMs() + AGAIN_MS;
-          await offerPullWork(signal, options, from, work);
-        }
+        await observeLoopPass(work.pass, async () => {
+          const changes = storage.decisions() + storage.hostsAnnounced();
+          if (changes !== seen || dueAtMs <= clock.wallMs()) {
+            // Read before the offers, so one made meanwhile counts as new.
+            seen = changes;
+            dueAtMs = clock.wallMs() + AGAIN_MS;
+            await offerPullWork(signal, options, from, work);
+          }
+        });
       } catch {
         onDefect();
       }

@@ -1,3 +1,4 @@
+import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: offers made without a command. After a decision that could matter, and
 // when a stored deadline passes, the Hub evaluates every open issue with the
 // pickup label (GitHub and Linear), offers each eligible one to a host that may
@@ -579,15 +580,17 @@ export function startPickups(
     let dueAtMs: number | null = null;
     while (!signal.aborted) {
       try {
-        const decisions = storage.decisions();
-        if (
-          decisions !== seen ||
-          (dueAtMs !== null && dueAtMs <= clock.wallMs())
-        ) {
-          // Read before the evaluation, so one made during it counts as new.
-          seen = decisions;
-          dueAtMs = await evaluateWaiting(from);
-        }
+        await observeLoopPass("pickups", async () => {
+          const decisions = storage.decisions();
+          if (
+            decisions !== seen ||
+            (dueAtMs !== null && dueAtMs <= clock.wallMs())
+          ) {
+            // Read before the evaluation, so one made during it counts as new.
+            seen = decisions;
+            dueAtMs = await evaluateWaiting(from);
+          }
+        });
       } catch {
         dueAtMs = clock.wallMs() + RETRY_MS;
         onDefect();

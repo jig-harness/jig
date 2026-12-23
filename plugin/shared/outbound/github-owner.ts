@@ -319,6 +319,16 @@ export interface GithubOwnerResolver {
   /** The owner the machine already knows, sending nothing; `null` for a credential never asked. */
   known(env: Env, scope?: string | null): OwnerResolution | null;
   /**
+   * `known`, for a call about to be admitted against the owner: the carries
+   * owed to its record are completed first, waited for as `resolve` waits,
+   * until `until` or the caller's cancellation. Asks GitHub nothing.
+   */
+  knownSettled(
+    env: Env,
+    until: number,
+    signal?: AbortSignal,
+  ): Promise<OwnerResolution | null>;
+  /**
    * GitHub refused a run of this credential and scope for the allowance of
    * user `userId`, not the owner it was admitted against: the mapping is
    * taken to be that user's until it is asked again, which the next run
@@ -376,7 +386,7 @@ export function githubOwnerResolver(deps: {
   >();
   const inflight = new Map<string, Promise<OwnerResolution>>();
   const queried = new Map<string, OutboundFailure | null>();
-  const seeded = new Set<string>();
+  const seeded = new Map<string, string | null>();
   /** Discovery windows not yet carried to their owner, by owner, until the lock is free. */
   const unsettled = new Map<string, BudgetRecord>();
 
@@ -434,16 +444,21 @@ export function githubOwnerResolver(deps: {
   const slotOf = (env: Env, credential: string, scope?: string | null) =>
     scopedCredential(credential, githubToken(env) === null ? scope : null);
 
-  /** Carry the credential's earlier record into its owner's, once a process; `false` while the lock refuses it. */
+  /** Carry each version of the credential's record once; `false` while the lock refuses it. */
   const seed = (env: Env, owner: string): boolean => {
     const legacy = legacyGithubCredential(env);
+    if (legacy === owner) return true;
     const pair = `${legacy}>${owner}`;
-    if (legacy === owner || seeded.has(pair)) return true;
+    const storedLogin = githubToken(env) === null;
+    if (storedLogin && seeded.has(pair)) return true;
     const earlier = deps.budget.read(legacy);
     if (earlier === null) {
-      seeded.add(pair);
+      seeded.set(pair, null);
       return true;
     }
+    // HTTPS may still be recording a request admitted before discovery.
+    const revision = JSON.stringify(earlier);
+    if (seeded.get(pair) === revision) return true;
     const now = clock();
     if (
       !whenFree(() =>
@@ -451,7 +466,7 @@ export function githubOwnerResolver(deps: {
       )
     )
       return false;
-    seeded.add(pair);
+    seeded.set(pair, revision);
     return true;
   };
 
@@ -484,8 +499,13 @@ export function githubOwnerResolver(deps: {
     env: Env,
     owner: string,
     until: number,
+    signal?: AbortSignal,
   ): Promise<void> => {
-    while (!settleOnce(env, owner) && clock() < until)
+    while (
+      !settleOnce(env, owner) &&
+      clock() < until &&
+      signal?.aborted !== true
+    )
       await sleep(SETTLE_POLL_MS);
   };
 
@@ -602,6 +622,16 @@ export function githubOwnerResolver(deps: {
       githubHost(env),
     );
     return entry === null ? null : fromEntry(env, credential, entry);
+  };
+
+  const knownSettled = async (
+    env: Env,
+    until: number,
+    signal?: AbortSignal,
+  ): Promise<OwnerResolution | null> => {
+    const found = known(env);
+    if (found !== null) await settle(env, found.owner, until, signal);
+    return found;
   };
 
   const misattributed = (
@@ -724,7 +754,7 @@ export function githubOwnerResolver(deps: {
     return found;
   };
 
-  return { resolve, known, misattributed };
+  return { resolve, known, knownSettled, misattributed };
 }
 
 /** Where a discovery's answer is kept, and how the question is asked. */

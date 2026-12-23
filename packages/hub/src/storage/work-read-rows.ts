@@ -1,3 +1,4 @@
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import type { SQL } from "drizzle-orm/sql";
 
 export type WorkReadRows = <Row>(query: SQL) => Iterable<Row>;
@@ -19,7 +20,8 @@ export async function sliceWorkRead<T>(
   turn: () => Promise<void>,
 ): Promise<T> {
   try {
-    for (let next = read.next(); ; next = read.next()) {
+    const chunk = () => measureLoopWork(() => read.next());
+    for (let next = chunk(); ; next = chunk()) {
       if (next.done) return next.value;
       await turn();
     }

@@ -6,6 +6,11 @@
 // grant (`work.read` + repos + host visibility), and live work state right
 // before the outbound socket write, and cancels in-flight unsent sends on
 // revocation, logout, or unsubscribe.
+import {
+  countLoopRead,
+  measureLoopWork,
+  observeLoopPass,
+} from "../adapters/loop-stalls.ts";
 import { visibleHosts } from "../adapters/viewer/recovered-directory.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { HubClock } from "../core/clock.ts";
@@ -859,10 +864,16 @@ export function startPushDelivery(
     if (stopping.signal.aborted || !(await storage.ready())) return;
     try {
       const nowMs = clock.wallMs();
-      const subs = store.listSubscriptions();
-      await ingestDeltaChanges(subs, nowMs);
-      ingestTokenAlarms(subs, nowMs);
-      store.pruneExpired(nowMs);
+      const subs = measureLoopWork(() => {
+        const found = store.listSubscriptions();
+        countLoopRead(found.length);
+        return found;
+      });
+      await measureLoopWork(() => ingestDeltaChanges(subs, nowMs));
+      measureLoopWork(() => {
+        ingestTokenAlarms(subs, nowMs);
+        store.pruneExpired(nowMs);
+      });
       const dueIds = await collectDueSubscriptions(subs, nowMs);
       await runBounded(dueIds, MAX_CONCURRENCY, deliverOne, () =>
         options.onDefect?.("push"),
@@ -878,7 +889,7 @@ export function startPushDelivery(
       try {
         do {
           dirty = false;
-          await drain();
+          await observeLoopPass("push", drain);
         } while (dirty && !stopping.signal.aborted);
       } finally {
         running = undefined;

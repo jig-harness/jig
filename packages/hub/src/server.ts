@@ -1,3 +1,4 @@
+import { observeLoopPass } from "./adapters/loop-stalls.ts";
 import { createServer } from "node:http";
 import type { Server as NetServer } from "node:net";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -173,30 +174,33 @@ async function requestFrame(
   relayBuild?: string,
 ): Promise<ReplyFrame> {
   const outcome = await dispatch(context, listener, request, correlation);
-  if (!outcome.ok)
-    return guardHostFrame(context, listener, correlation, (sign) =>
-      frameRefusal(context, listener, correlation, outcome.failure, sign),
-    );
-  try {
-    const frame = await guardHostFrame(
-      context,
-      listener,
-      correlation,
-      (sign) => frameReply(context, listener, correlation, outcome.value, sign),
-      outcome.value,
-    );
-    return withRelayBuild(relayBuild, outcome.value, frame);
-  } catch (cause) {
-    return guardHostFrame(context, listener, correlation, (sign) =>
-      frameRefusal(
+  return observeLoopPass("request.reply", async () => {
+    if (!outcome.ok)
+      return guardHostFrame(context, listener, correlation, (sign) =>
+        frameRefusal(context, listener, correlation, outcome.failure, sign),
+      );
+    try {
+      const frame = await guardHostFrame(
         context,
         listener,
         correlation,
-        requestFailure("internal-defect", undefined, cause),
-        sign,
-      ),
-    );
-  }
+        (sign) =>
+          frameReply(context, listener, correlation, outcome.value, sign),
+        outcome.value,
+      );
+      return withRelayBuild(relayBuild, outcome.value, frame);
+    } catch (cause) {
+      return guardHostFrame(context, listener, correlation, (sign) =>
+        frameRefusal(
+          context,
+          listener,
+          correlation,
+          requestFailure("internal-defect", undefined, cause),
+          sign,
+        ),
+      );
+    }
+  });
 }
 
 // Relay lives on the viewer origin, so nothing that origin answers, an error

@@ -16,6 +16,7 @@ import {
   howToRead,
 } from "./health-page.ts";
 import { DeliveredUsageSection } from "./delivered-usage-section.ts";
+import { HealthStallSection } from "./health-stall-section.ts";
 import { HealthTotalsSection } from "./health-totals-section.ts";
 import { tokenRenewalAlerts } from "./health-token-renewals.ts";
 import { HealthUseSection } from "./health-use-section.ts";
@@ -83,6 +84,7 @@ export class FleetHealth {
   readonly #totals: HealthTotalsSection;
   readonly #deliveries: DeliveredUsageSection;
   readonly #use: HealthUseSection;
+  readonly #stall: HealthStallSection;
   readonly #facts = h("div", "health-facts-row");
   readonly #capacity = h("div", "");
   readonly #reports = h("div", "");
@@ -131,6 +133,7 @@ export class FleetHealth {
     this.#priorities = new PrioritiesSection(viewer);
     this.#rollout = new RolloutSection(viewer);
     this.#use = new HealthUseSection(viewer);
+    this.#stall = new HealthStallSection(viewer);
     this.#state = viewer.state;
     this.#hostId = hostId;
     // An earlier view's refused read still holds this one back.
@@ -181,6 +184,7 @@ export class FleetHealth {
       "section",
       "fleet-health",
       this.#alerts,
+      this.#stall.root,
       this.#accounts,
       this.#use.root,
       h(
@@ -271,6 +275,7 @@ export class FleetHealth {
     this.#priorities.dispose();
     this.#deliveries.dispose();
     this.#use.dispose();
+    this.#stall.dispose();
     this.#rollout.dispose();
     clearTimeout(this.#timer);
   }
@@ -378,6 +383,7 @@ export class FleetHealth {
     this.#priorities.update(this.#state, allowed);
     this.#deliveries.update(this.#state, allowed);
     this.#use.update(this.#state, allowed);
+    this.#stall.update(this.#state);
     this.#rollout.update(this.#state, allowed);
     this.#render();
   }
