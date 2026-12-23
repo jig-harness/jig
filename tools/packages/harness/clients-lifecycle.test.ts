@@ -52,6 +52,20 @@ import { skipsIsolation } from "./isolated-host.ts";
 import { Dispatcher, handshake, message, newAttempt } from "./session.ts";
 import { homeEnv, installInto, runProgram } from "./suite.ts";
 
+const waitForPublishedMarker = async (
+  path: string,
+  deadline: number,
+): Promise<string> => {
+  while (now() < deadline) {
+    if (existsSync(path)) {
+      const published = readFileSync(path, "utf8").trim();
+      if (published !== "") return published;
+    }
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return "";
+};
+
 describe.skipIf(
   skipsOnWindows("file-system", "host units and client folders are POSIX"),
 )("client update lifecycle, rollback, pruning and host units", () => {
@@ -90,6 +104,27 @@ describe.skipIf(
     expect(files["jig-clients.service"]).toContain("21");
     expect(files["jig-clients.timer"]).toContain("OnCalendar=*-*-* 03:00:00");
     expect(files["jig-clients.timer"]).toContain("Persistent=true");
+  });
+
+  test("start marker wait ignores an empty marker until its version is published", async () => {
+    const dir = realpathSync.native(
+      mkdtempSync(join(tmpdir(), "jig-published-marker-")),
+    );
+    try {
+      const marker = join(dir, "started.flag");
+      writeFileSync(marker, "");
+      const publishing = new Promise<void>((resolve) =>
+        setTimeout(() => {
+          writeFileSync(marker, "2.1.100\n");
+          resolve();
+        }, 100),
+      );
+      const wait = waitForPublishedMarker(marker, now() + 5_000);
+      await publishing;
+      await expect(wait).resolves.toBe("2.1.100");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -591,6 +626,8 @@ done
 ${
   startedGate && releaseGate
     ? `if [ -n "$OUT" ]; then
+  : > "$OUT/${startedGate}"
+  sleep 0.2
   echo "${version}" > "$OUT/${startedGate}"
   i=0
   while [ ! -f "$OUT/${releaseGate}" ] && [ "$i" -lt 200 ]; do
@@ -681,10 +718,9 @@ exit 0
       // Wait until Attempt #1's v2.1.100 agent is actively running
       const startedPath = join(attempt1.outputDir, "started.flag");
       const deadline = now() + 15_000;
-      while (!existsSync(startedPath) && now() < deadline)
-        await new Promise((r) => setTimeout(r, 25));
-      expect(existsSync(startedPath)).toBe(true);
-      expect(readFileSync(startedPath, "utf8").trim()).toBe("2.1.100");
+      expect(await waitForPublishedMarker(startedPath, deadline)).toBe(
+        "2.1.100",
+      );
 
       // Switch installation.json to v2.1.200 WHILE Attempt #1 is in flight
       const { switchInstallationTool } = await import(
