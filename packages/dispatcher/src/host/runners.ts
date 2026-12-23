@@ -372,6 +372,14 @@ export function openRunners(options: RunnersOptions) {
   const isUsable = (runner: Runner) =>
     isLocallyUsable(runner) && !accountSkip(runner);
 
+  /** Whether the runner's account has a wait learned after its launch was
+   * admitted. An admitted launch clears the wait it was admitted with. */
+  function accountWaiting(runner: Runner): boolean {
+    if (waits.get(accountOf(runner)).wait !== undefined) return true;
+    const external = storage && outsideReportedLimit(storage, runner);
+    return !!external && external > clock.now();
+  }
+
   function canLaunch(runner: Runner): boolean {
     reportAccount(runner, "A run reported the account limit");
     const external = storage && outsideReportedLimit(storage, runner);
@@ -770,6 +778,7 @@ export function openRunners(options: RunnersOptions) {
     isUsable,
     isUnread,
     canLaunch,
+    accountWaiting,
     skippedRunners,
     needsSkipCheck: () => reported.size > 0 || skips.size > 0,
 
@@ -841,6 +850,7 @@ export type AttemptRunners = Pick<
   Runners,
   | "isUsable"
   | "canLaunch"
+  | "accountWaiting"
   | "capacityUntil"
   | "ready"
   | "learn"

@@ -223,10 +223,11 @@ export function mergeTotals(
   partition: string,
   startMs: number,
   openings = openingsOf(tx),
+  merges: readonly Evidence[] = mergesOf(tx, partition, startMs),
 ): Map<string, Total> {
   const boundaries = boundaryReader(tx);
   return summed(
-    mergesOf(tx, partition, startMs).flatMap((row) =>
+    merges.flatMap((row) =>
       fromEvidence(tx, boundaries, row, startMs, openings),
     ),
   );

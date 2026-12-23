@@ -175,14 +175,20 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   }
 
   async function refreshOnce(partition: string): Promise<void> {
-    await notifyWork(options, partition, signal);
-    const pass = await refresher.refreshPending(partition, {
-      limit: PASS_READS,
-      signal,
-    });
-    for (const { result } of pass)
-      if (result.kind === "refused")
-        onDefect({ stage: "refresh", partition, cause: result.code });
+    // Carrying obligations over takes no read, so a long backlog must not hold
+    // up the reads a delivery named. The pass still ends with its drain.
+    const drained = notifyWork(options, partition, signal);
+    try {
+      const pass = await refresher.refreshPending(partition, {
+        limit: PASS_READS,
+        signal,
+      });
+      for (const { result } of pass)
+        if (result.kind === "refused")
+          onDefect({ stage: "refresh", partition, cause: result.code });
+    } finally {
+      await drained;
+    }
   }
 
   async function refreshLoop(partition: string, alarm: Alarm): Promise<void> {
