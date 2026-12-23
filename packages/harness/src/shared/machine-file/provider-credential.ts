@@ -178,6 +178,13 @@ function collidesWithMarker(value: string): boolean {
   );
 }
 
+/**
+ * How a rate limit is negated on one diagnostic line: `not` or `no` before it,
+ * with an adverb in between (`not currently rate limited`), or `not` after it.
+ */
+const NEGATED_RATE_LIMIT =
+  /\b(?:not|no)\s+(?:(?:currently|presently|now|yet|actually|really|being|getting|longer|anymore|at all|at present|at the moment)\s+){0,2}(?:rate[ _-]+limited|too many requests)\b|\b(?:rate[ _-]+limit|request cap)\s+(?:was |is )?(?:(?:currently|presently|now|yet|actually|really)\s+)?not\b/i;
+
 /** Classify a child that exited unsuccessfully, without copying its diagnostics. */
 function failedCommandExit(
   done: Awaited<ReturnType<typeof run>>,
@@ -185,12 +192,7 @@ function failedCommandExit(
   const flood = learnCommandOutput(done.stdout, done.stderrTail);
   if (flood !== null) return flood;
   const limited = done.stderrTail.split(/\r?\n/).some((line) => {
-    if (
-      /\b(?:not|no)\s+(?:rate[ _-]+limited|too many requests)\b|\b(?:rate[ _-]+limit|request cap)\s+(?:was |is )?not\b/i.test(
-        line,
-      )
-    )
-      return false;
+    if (NEGATED_RATE_LIMIT.test(line)) return false;
     return /\brate[ _-]+limited\b|\btoo many requests\b|\b(?:http(?: status)?|status(?: code)?)[ :]+429\b|\b(?:rate[ _-]+limit|daily (?:request )?(?:limit|cap)) (?:was |has been )?(?:exceeded|reached|exhausted)\b|\b(?:hit|reached|exceeded|exhausted) (?:the |a )?(?:daily )?(?:rate[ _-]+limit|request cap)\b/i.test(
       line,
     );
