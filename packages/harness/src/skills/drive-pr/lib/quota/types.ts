@@ -591,8 +591,6 @@ export interface BoundedTailRead {
    * earlier work.
    */
   fromStart: boolean;
-  /** Whether the file still matches the pre-spawn append position. */
-  fromSnapshot: boolean;
 }
 
 export function readBoundedTail(
@@ -631,7 +629,6 @@ export function readBoundedTailInfo(
       text:
         start > 0 && firstNewline === -1 ? "" : slice.toString("utf8", offset),
       fromStart,
-      fromSnapshot,
     };
   } finally {
     closeSync(fd);
@@ -680,17 +677,6 @@ export interface QuotaAdapter {
    * `snapshotQuotaSessions()` propagates it to `detect()`.
    */
   snapshotSessions(): CandidateScan;
-  /**
-   * `transcripts` with the append positions of session `sessionId` sampled
-   * again, without walking the state tree: this runs between a pass's final
-   * dispatch checkpoint and its spawn, where a walk must not block.
-   * Optional: only a vendor whose snapshot records append positions has any.
-   * MUST NOT THROW.
-   */
-  resampleSession?(
-    transcripts: ReadonlyMap<string, TranscriptSnapshot>,
-    sessionId: string,
-  ): ReadonlyMap<string, TranscriptSnapshot>;
   /**
    * Claim an about-to-be-spawned pass and correlate it against an identity —
    * one this driver minted itself, or one the pass command already named —

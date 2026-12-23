@@ -1,7 +1,7 @@
 /**
- * A dispatch honors a stop during either transcript scan. It refreshes the
- * resumed session's append position after the initial mailbox checkpoint so
- * evidence appended during that check stays outside the pass's byte boundary.
+ * A dispatch honors a stop during its transcript scan and charges a pass only
+ * after its last mailbox checkpoint. Evidence an earlier invocation of the
+ * resumed session appends during that checkpoint is not read as the pass's.
  */
 
 import { afterEach, expect, test } from "bun:test";
@@ -54,9 +54,9 @@ function refusalTemplate(): Record<string, unknown> {
 }
 
 function runScenario(opts: {
-  checkpointRecord: "refusal" | "work";
+  checkpointRecord: "refusal" | "rounded refusal" | "work";
   passWritesRefusal: boolean;
-}): number {
+}): { exit: number; chargedAtCheckpoints: number[]; charged: number } {
   const root = mkdtempSync(join(tmpdir(), "drive-pr-dispatch-snap-"));
   roots.push(root);
   const tree = join(root, "tree");
@@ -128,12 +128,24 @@ function runScenario(opts: {
   writeFakeProgram(claudeStub, stubBody);
   chmodSync(claudeStub, 0o755);
 
-  const checkpointLine = opts.checkpointRecord === "refusal" ? refusal : work;
+  const checkpointLine = opts.checkpointRecord === "work" ? work : refusal;
+  const rounded = opts.checkpointRecord === "rounded refusal";
   const script = `
-    import { appendFileSync } from "node:fs";
+    import { appendFileSync, readdirSync, readFileSync } from "node:fs";
     import { runReviewPassPhase } from ${JSON.stringify(REVIEW_PASS)};
     const startedAt = Date.now();
-    let injected = false;
+    // The attempts the durable drive state holds right now.
+    const charged = () => {
+      const dir = ${JSON.stringify(stateDir)};
+      const found = readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => /"attempts":\\s*(\\d+)/.exec(
+          readFileSync(entry.parentPath + "/" + entry.name, "utf8"),
+        ))
+        .filter((match) => match !== null);
+      return Math.max(0, ...found.map((match) => Number(match[1])));
+    };
+    const chargedAtCheckpoints = [];
     const context = {
       backlogVerificationHeads: new Set(),
       passes: 0,
@@ -172,21 +184,29 @@ function runScenario(opts: {
       uncommittedBeforePass: false,
       uncommittedMeasured: false,
       mailboxCheckpoint: async (o) => {
-        if (o?.beforePass && !injected) {
-          injected = true;
-          const deadline = Date.now() + 1000;
-          while (Date.now() <= startedAt + 5 && Date.now() < deadline) {
+        if (o?.beforePass) {
+          chargedAtCheckpoints.push(charged());
+          // A rounded stamp is written early in its second, so that the spawn
+          // can fall in the same one.
+          const rounded = ${JSON.stringify(rounded)};
+          const deadline = Date.now() + 2000;
+          while (
+            (rounded ? Date.now() % 1000 > 100 : Date.now() <= startedAt + 5) &&
+            Date.now() < deadline
+          ) {
             await Bun.sleep(1);
           }
-          const rec = { ...${JSON.stringify(checkpointLine)}, timestamp: new Date().toISOString() };
+          const now = new Date().toISOString();
+          const timestamp = rounded ? now.replace(/\\.\\d+Z$/, "Z") : now;
+          const rec = { ...${JSON.stringify(checkpointLine)}, timestamp };
           appendFileSync(${JSON.stringify(transcript)}, JSON.stringify(rec) + "\\n");
         }
         return "clear";
       },
       roundBoundaryTakeoverCheck: async () => null,
     };
-    const outcome = await runReviewPassPhase(context, "0123456789abcdef0123456789abcdef01234567", 1);
-    console.log("OUTCOME=" + JSON.stringify(outcome));
+    const exit = await runReviewPassPhase(context, "0123456789abcdef0123456789abcdef01234567", 1);
+    console.log("OUTCOME=" + JSON.stringify({ exit, chargedAtCheckpoints, charged: charged() }));
   `;
 
   const env: Record<string, string> = {};
@@ -220,29 +240,46 @@ function runScenario(opts: {
       `Missing OUTCOME line.\nstdout: ${result.stdout.toString()}\nstderr: ${result.stderr.toString()}`,
     );
   }
-  return JSON.parse(match[1] as string) as number;
+  return JSON.parse(match[1] as string) as ReturnType<typeof runScenario>;
 }
 
 test("a prior refusal appended during the spawn mailbox checkpoint does not park a resumed pass", () => {
   expect(
-    runScenario({ checkpointRecord: "refusal", passWritesRefusal: false }),
+    runScenario({ checkpointRecord: "refusal", passWritesRefusal: false }).exit,
+  ).toBe(1);
+});
+
+test("a prior refusal stamped with only the spawn second does not park a resumed pass", () => {
+  expect(
+    runScenario({
+      checkpointRecord: "rounded refusal",
+      passWritesRefusal: false,
+    }).exit,
   ).toBe(1);
 });
 
 test("an intervening model turn appended during the spawn mailbox checkpoint does not suppress a resumed pass's startup refusal", () => {
   expect(
-    runScenario({ checkpointRecord: "work", passWritesRefusal: true }),
+    runScenario({ checkpointRecord: "work", passWritesRefusal: true }).exit,
   ).toBe(QUOTA_PARKED_EXIT);
 });
 
+test("a review pass is charged only after its last mailbox checkpoint", () => {
+  const { chargedAtCheckpoints, charged } = runScenario({
+    checkpointRecord: "work",
+    passWritesRefusal: false,
+  });
+  expect({ chargedAtCheckpoints, charged }).toEqual({
+    chargedAtCheckpoints: [0],
+    charged: 1,
+  });
+});
+
 /**
- * Dispatch a pass while a stop lands during transcript I/O, and say what
- * the dispatch returned and whether the agent ran.
+ * Dispatch a pass while a stop lands during the transcript walk, and say
+ * what the dispatch returned and whether the agent ran.
  */
-function dispatchWithStopDuring(
-  phase: "walk" | "refresh",
-  dispatch: string,
-): {
+function dispatchWithStopDuringWalk(dispatch: string): {
   outcome: unknown;
   ran: boolean;
 } {
@@ -265,19 +302,13 @@ function dispatchWithStopDuring(
     import { mock } from "bun:test";
     const lib = ${JSON.stringify(LIB)};
     const quota = { ...(await import(lib + "/quota/index.ts")) };
-    const phase = ${JSON.stringify(phase)};
     let stopped = false;
     mock.module(lib + "/quota/index.ts", () => ({
       ...quota,
       snapshotQuotaSessions: () => {
         const snapshot = quota.snapshotQuotaSessions();
-        if (phase === "walk") stopped = true;
+        stopped = true;
         return snapshot;
-      },
-      resampleQuotaSession: (snapshot, prepared) => {
-        const sampled = quota.resampleQuotaSession(snapshot, prepared);
-        if (phase === "refresh") stopped = true;
-        return { ...sampled };
       },
     }));
     const agent = ${JSON.stringify(agent)};
@@ -310,42 +341,28 @@ function dispatchWithStopDuring(
   };
 }
 
-const stopPhases = ["walk", "refresh"] as const;
-
-test.each(stopPhases)(
-  "a stop landing during the session %s prevents the review pass",
-  (phase) => {
-    expect(
-      dispatchWithStopDuring(
-        phase,
-        `
+test("a stop landing during the session walk prevents the review pass", () => {
+  expect(
+    dispatchWithStopDuringWalk(`
       const { dispatchReviewPass } = await import(lib + "/driver/review-dispatch.ts");
       const context = { pr: "42", agent, held: [], passes: 0, mailboxCheckpoint: checkpoint };
       const outcome = await dispatchReviewPass(context, "0".repeat(40), 1, null, process.env);
-    `,
-      ),
-    ).toEqual({ outcome: MAILBOX_STOPPED_EXIT, ran: false });
-  },
-);
+    `),
+  ).toEqual({ outcome: MAILBOX_STOPPED_EXIT, ran: false });
+});
 
-test.each(stopPhases)(
-  "a stop landing during the session %s prevents the repair pass",
-  (phase) => {
-    expect(
-      dispatchWithStopDuring(
-        phase,
-        `
+test("a stop landing during the session walk prevents the repair pass", () => {
+  expect(
+    dispatchWithStopDuringWalk(`
       const { runRepairPass } = await import(lib + "/driver/repair.ts");
       const outcome = await runRepairPass(agent, [], "ci-repair", "gates", checkpoint);
-    `,
-      ),
-    ).toEqual({
-      outcome: {
-        dispatched: false,
-        resumed: false,
-        code: MAILBOX_STOPPED_EXIT,
-      },
-      ran: false,
-    });
-  },
-);
+    `),
+  ).toEqual({
+    outcome: {
+      dispatched: false,
+      resumed: false,
+      code: MAILBOX_STOPPED_EXIT,
+    },
+    ran: false,
+  });
+});

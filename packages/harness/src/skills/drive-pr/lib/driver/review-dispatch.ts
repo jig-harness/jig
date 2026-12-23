@@ -14,7 +14,6 @@ import {
 import { driverRuntime } from "./runtime.ts";
 
 import {
-  resampleQuotaSession,
   snapshotQuotaSessions,
   prepareQuotaSpawn,
   reportPreparedQuotaSpawn,
@@ -156,7 +155,7 @@ export async function prepareReviewPass(
   }
   // Binding evidence to this pass starts by giving the pass an identity
   // chosen here where the vendor allows it (`prepareQuotaSpawn()`). The
-  // session snapshot is taken in `dispatchReviewPass()`, around its final
+  // session snapshot is taken in `dispatchReviewPass()`, before its final
   // checkpoint, and the start time immediately before `runRoundPass()`.
   const baseEnv = withPassRound(passEnv(), round);
   // Everything the pass starts inherits it, so a task it leaves running when
@@ -256,21 +255,10 @@ async function chargeReviewPass(
       `cannot record this pass against PR #${context.pr}'s head; stopping rather than driving unbounded`,
     );
   }
-  return null;
-}
-
-async function reviewSpawnRefusal(
-  context: DriveRoundContext,
-  round: number,
-  refreshed: boolean,
-): Promise<number | "continue" | null> {
-  if (refreshed) {
-    const mailbox = await context.mailboxCheckpoint({ beforePass: true });
-    if (mailbox !== "clear") {
-      context.passes -= 1;
-      return mailbox === "resumed" ? "continue" : mailbox;
-    }
-  }
+  // The attempt write above is the last await before the spawn; a cap that
+  // ran out during it stops the drive here instead of starting an agent
+  // with a one-second deadline. The write landed, so the local pass counter
+  // is given back to stay in step with what ran.
   if (context.circuit !== undefined && wallClockReached(context.circuit)) {
     context.passes -= 1;
     return await stopAtCeiling(context.circuit, "wall-clock", round, false);
@@ -309,43 +297,38 @@ export async function dispatchReviewPass(
   // while a probe blocks, the event loop can process no heartbeat, takeover
   // notification or directive, so an install placed after the checkpoint
   // would let a claim revoked or a directive posted during its probes still
-  // spawn a pass.
+  // spawn a pass. Prepared first, the checkpoint below stays the last await
+  // before the charge and the spawn.
   const passPrepared = prepareRoundPass(prepared?.argv ?? context.agent, {
     env: prepared?.env ?? baseEnv,
   });
   let passRes: RoundPassResult;
+  let preexistingSnapshot: QuotaSnapshot;
   let passHandle: RunHandle | null;
   let ancestors: number[] | undefined;
   let passCgroup: string | undefined;
   let passCgroupNamespace: string | undefined;
-  let preexistingSnapshot: QuotaSnapshot;
   let passStartedAt: Temporal.Instant;
   try {
     // Walked before the checkpoint for the same reason as the preparation
     // above: the walk covers every vendor's session tree synchronously and
-    // can block for seconds.
-    const walkedSnapshot = snapshotQuotaSessions();
-    // Observe directives and claims from preparation before charging the pass.
-    const mailboxBeforeCharge = await context.mailboxCheckpoint({
+    // can block for seconds. Nothing reads a transcript again before the
+    // spawn: detection dates what is appended from here on by `passStartedAt`.
+    preexistingSnapshot = snapshotQuotaSessions();
+    // The last await before the charge and the spawn that follows it. It
+    // reads the mailbox and the ledger's claims, so a directive or takeover
+    // that landed during the preparation stops the pass before it is charged.
+    const mailboxAtSpawn = await context.mailboxCheckpoint({
       beforePass: true,
     });
-    if (typeof mailboxBeforeCharge === "number") return mailboxBeforeCharge;
-    if (mailboxBeforeCharge === "resumed") return "continue";
+    if (typeof mailboxAtSpawn === "number") return mailboxAtSpawn;
+    if (mailboxAtSpawn === "resumed") return "continue";
     const charged = await chargeReviewPass(context, apiHead, round);
     if (charged !== null) return charged;
     context.passIdentity = resolveAccountIdentity(context.agent);
     ancestors = passAncestors();
     passCgroup = pendingPassCgroup();
     passCgroupNamespace = currentCgroupNamespace();
-    // Capture appends made during the first checkpoint and charge. A refresh
-    // can block in stat, so check the mailbox and claims again after it.
-    preexistingSnapshot = resampleQuotaSession(walkedSnapshot, prepared);
-    const refused = await reviewSpawnRefusal(
-      context,
-      round,
-      preexistingSnapshot !== walkedSnapshot,
-    );
-    if (refused !== null) return refused;
     const spawnDeadlineSec = passDeadlineUnderCap(
       context.circuit,
       passTimeoutSeconds(),

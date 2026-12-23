@@ -22,7 +22,6 @@ import {
   type QuotaBlock,
   type QuotaSnapshot,
   reportPreparedQuotaSpawn,
-  resampleQuotaSession,
   snapshotQuotaSessions,
 } from "../quota/index.ts";
 import { resolveAccountIdentity, type AccountIdentity } from "../identity.ts";
@@ -208,23 +207,6 @@ function repairSpawnRefusal(
   return null;
 }
 
-async function checkRepairSpawn(
-  mailboxCheckpoint: DriveRoundContext["mailboxCheckpoint"],
-  refreshed: boolean,
-  stopBeforeSpawn: (() => Promise<number> | null) | undefined,
-): Promise<RepairDispatch | null> {
-  if (refreshed) {
-    const refused = repairSpawnRefusal(
-      await mailboxCheckpoint({ beforePass: true }),
-    );
-    if (refused !== null) return refused;
-  }
-  const stop = stopBeforeSpawn?.();
-  return stop == null
-    ? null
-    : { dispatched: false, resumed: false, code: await stop };
-}
-
 export async function runRepairPass(
   // `string[]`, not `readonly string[]`: `run()`'s own argv parameter is
   // mutable, and widening here would only move the variance error to the call.
@@ -291,7 +273,8 @@ export async function runRepairPass(
   // below: while a probe blocks, the event loop can process no heartbeat,
   // takeover notification or directive, so an install placed after the
   // checkpoint would let a claim revoked or a directive posted during its
-  // probes still spawn the pass.
+  // probes still spawn the pass. Prepared first, the checkpoint below
+  // stays the last await before an admitted spawn.
   const passPrepared = prepareRoundPass(prepared?.argv ?? repairAgent, {
     env: prepared?.env ?? env,
   });
@@ -305,20 +288,19 @@ export async function runRepairPass(
   try {
     // Walked before the checkpoint, as a review pass's is: the walk covers
     // every vendor's session tree synchronously and can block for seconds.
-    const walkedSnapshot = snapshotQuotaSessions();
-    // Recheck after preparation, including the awaited account identity refresh.
+    preexisting = snapshotQuotaSessions();
+    // Rechecked after the preparation, whose identity refresh is itself an
+    // await a directive or takeover can land during.
     const blocked = repairSpawnRefusal(
       await mailboxCheckpoint({ beforePass: true }),
     );
     if (blocked !== null) return blocked;
+    // Only a refusal awaits its recording. The admitted path spawns without
+    // yielding after the mailbox checkpoint.
+    const stop = stopBeforeSpawn?.();
+    if (stop != null)
+      return { dispatched: false, resumed: false, code: await stop };
     identity = resolveAccountIdentity(agent);
-    preexisting = resampleQuotaSession(walkedSnapshot, prepared);
-    const refused = await checkRepairSpawn(
-      mailboxCheckpoint,
-      preexisting !== walkedSnapshot,
-      stopBeforeSpawn,
-    );
-    if (refused !== null) return refused;
     const resolvedDeadlineSec =
       typeof deadlineSec === "function" ? deadlineSec() : deadlineSec;
     passStartedAt = Temporal.Now.instant();

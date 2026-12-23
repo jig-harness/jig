@@ -80,7 +80,6 @@ function detectWritten(
   resume?: {
     since: string;
     priorContent: string;
-    refreshUnavailable?: boolean;
   },
 ): unknown {
   const root = mkdtempSync(join(tmpdir(), "quota-provider-"));
@@ -94,19 +93,11 @@ function detectWritten(
   const script = `
     import { claudeAdapter } from ${JSON.stringify(CLAUDE)};
     import { snapshotQuotaSessions } from ${JSON.stringify(QUOTA)};
-    import { appendFileSync, renameSync, utimesSync } from "node:fs";
+    import { appendFileSync, utimesSync } from "node:fs";
     const snapshot = ${resume === undefined ? "null" : "snapshotQuotaSessions()"};
-    let transcripts = snapshot?.transcripts;
     if (snapshot !== null) {
       const path = ${JSON.stringify(file)};
       appendFileSync(path, ${JSON.stringify(resume === undefined ? "" : content)});
-      if (${resume?.refreshUnavailable === true}) {
-        if (!snapshot.transcripts.has(path)) throw new Error("Missing initial append position");
-        const unavailable = path + ".unavailable";
-        renameSync(path, unavailable);
-        transcripts = claudeAdapter.resampleSession(snapshot.transcripts, ${JSON.stringify(SESSION)});
-        renameSync(unavailable, path);
-      }
       utimesSync(path, ${written}, ${written});
     }
     const block = claudeAdapter.detect({
@@ -118,7 +109,7 @@ function detectWritten(
           ? ""
           : `correlation: { vendor: "claude", sessionId: ${JSON.stringify(SESSION)} },
              preexistingSessions: snapshot.files,
-             preexistingTranscripts: transcripts,`
+             preexistingTranscripts: snapshot.transcripts,`
       }
     });
     console.log(JSON.stringify(block === null ? null : { ...block, resetAt: block.resetAt?.toString() ?? null, observedAt: block.observedAt.toString() }));
@@ -272,45 +263,35 @@ describe("on a subscription account", () => {
     ).toBeNull();
   });
 
-  test("a failed refresh cannot attribute an intervening refusal to the resumed pass", () => {
-    const refusal = {
-      ...record("claude-code-transcript-sign-in.jsonl"),
-      timestamp: "2026-11-29T09:00:00.100Z",
-    };
-    expect(
-      detectWritten(
-        `${JSON.stringify(refusal)}\n`,
-        {},
-        {
-          since: "2026-11-29T09:00:00.500Z",
-          priorContent: "\n",
-          refreshUnavailable: true,
-        },
-      ),
-    ).toBeNull();
-  });
-
-  test("a refusal appended after a refresh but before the exact spawn time is ignored", () => {
-    const refusal = {
-      ...record("claude-code-transcript-sign-in.jsonl"),
-      timestamp: "2026-11-29T09:00:00.100Z",
-    };
-    expect(
-      detectWritten(
-        `${JSON.stringify(refusal)}\n`,
-        {},
-        {
-          since: "2026-11-29T09:00:00.500Z",
-          priorContent: "\n",
-        },
-      ),
-    ).toBeNull();
-  });
+  test.each([
+    // Written before the spawn, precisely stamped.
+    "2026-11-29T09:00:00.100Z",
+    // Stamped with only the spawn second: either side of the spawn.
+    "2026-11-29T09:00:00Z",
+  ])(
+    "a refusal appended after the snapshot and stamped %s, before the spawn, is ignored",
+    (timestamp) => {
+      const refusal = {
+        ...record("claude-code-transcript-sign-in.jsonl"),
+        timestamp,
+      };
+      expect(
+        detectWritten(
+          `${JSON.stringify(refusal)}\n`,
+          {},
+          {
+            since: "2026-11-29T09:00:00.500Z",
+            priorContent: "\n",
+          },
+        ),
+      ).toBeNull();
+    },
+  );
 
   test("a resumed session's work earlier in the spawn second leaves startup open", () => {
     const refusal = {
       ...record("claude-code-transcript-sign-in.jsonl"),
-      timestamp: "2026-11-29T09:00:00Z",
+      timestamp: "2026-11-29T09:00:00.600Z",
     };
     expect(
       detectWritten(

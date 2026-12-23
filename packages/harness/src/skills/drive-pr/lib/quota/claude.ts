@@ -69,11 +69,7 @@ import {
   signInBlockOf,
   workLineOfThisPass,
 } from "./sign-in.ts";
-import {
-  candidateFiles,
-  resampleSessionTranscripts,
-  withSessionFiles,
-} from "./claude-transcripts.ts";
+import { candidateFiles, withSessionFiles } from "./claude-transcripts.ts";
 
 // The measured notice (this file's header comment) is a SELF-CONTAINED text
 // block — the phrase, then the reset clause, and nothing else. Every earlier
@@ -329,19 +325,6 @@ function blockOf(
  */
 const claudeVendor = "claude";
 
-/** Accept a rounded spawn-second wall only when its byte position ties it to the pass. */
-function wallTime(
-  timestamp: unknown,
-  sinceMs: number,
-  untilMs: number,
-  roundedSpawnMs: number | undefined,
-): number | null {
-  if (typeof timestamp !== "string") return null;
-  const ts = parseMs(timestamp);
-  if (!Number.isFinite(ts) || ts > untilMs) return null;
-  return ts >= sinceMs || ts === roundedSpawnMs ? ts : null;
-}
-
 export const claudeAdapter: QuotaAdapter = {
   vendor: claudeVendor,
   /**
@@ -354,7 +337,6 @@ export const claudeAdapter: QuotaAdapter = {
     const transcripts = new Map<string, TranscriptSnapshot>();
     return { ...candidateFiles(0, transcripts), transcripts };
   },
-  resampleSession: resampleSessionTranscripts,
   prepareSpawn(
     argv: readonly string[],
     env: NodeJS.ProcessEnv,
@@ -685,7 +667,6 @@ export const claudeAdapter: QuotaAdapter = {
       }
       let body: string;
       let tailFromStart: boolean;
-      let fromSnapshot: boolean;
       try {
         const tail = readBoundedTailInfo(
           path,
@@ -694,7 +675,6 @@ export const claudeAdapter: QuotaAdapter = {
         );
         body = tail.text;
         tailFromStart = tail.fromStart;
-        fromSnapshot = tail.fromSnapshot;
       } catch {
         if (lookup.own.has(path)) ownReadFailed = true;
         continue;
@@ -703,17 +683,17 @@ export const claudeAdapter: QuotaAdapter = {
       // transcript with no rate-limit record anywhere cannot contribute one.
       if (!mayHoldWall(body)) continue;
 
-      // The byte boundary excludes records already present at refresh. The
-      // spawn time also excludes precise timestamps from the checkpoint
-      // after that refresh. Only the byte boundary admits a rounded refusal
-      // in the spawn second on a potentially pre-existing file.
+      // The byte boundary excludes records already present at the snapshot.
+      // The final checkpoint and the charge run between that snapshot and
+      // the spawn, so an earlier invocation can still append to a file that
+      // may predate the pass. Its walls count only from the exact spawn time:
+      // one stamped with just the spawn second could be from either side, and
+      // is left an ordinary pass failure. A model turn so stamped counts as
+      // this pass's work (`workLineOfThisPass`), which never frees a charge.
       const recordSinceMs =
-        fromSnapshot ||
-        isPreexisting ||
-        opts.preexistingSessionsTruncated === true
+        isPreexisting || opts.preexistingSessionsTruncated === true
           ? sinceMs
           : sinceFloorMs;
-      const roundedWallMs = fromSnapshot ? sinceFloorMs : undefined;
       // A model turn in this file makes any startup refusal in it stale.
       // Decide that before ranking walls so a recovered refusal cannot
       // displace an earlier usage wall. A bounded tail may omit a model turn.
@@ -752,13 +732,12 @@ export const claudeAdapter: QuotaAdapter = {
         // manufacture a sleep/QUOTA_PARKED for an unrelated pass failure.
         if (!isWallRecord(record, provider, !worked)) continue;
         if (!belongsToWorktree(record.cwd, opts.cwd)) continue;
-        const ts = wallTime(
-          record.timestamp,
-          recordSinceMs,
-          untilMs,
-          roundedWallMs,
-        );
-        if (ts === null) continue;
+        const ts =
+          typeof record.timestamp === "string"
+            ? parseMs(record.timestamp)
+            : Number.NaN;
+        if (!Number.isFinite(ts) || ts < recordSinceMs || ts > untilMs)
+          continue;
         // The exact, authoritative binding when we have one: every record
         // Claude Code writes carries the `sessionId` of the session that
         // wrote it, and `prepareSpawn` above chose that id itself before the

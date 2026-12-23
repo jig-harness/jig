@@ -184,12 +184,11 @@ evidence before the spawn:
   (cause `unknown`), since "no wall found" was then not a finding; that
   Claude scan's part of that warning is withheld when the by-name lookup read
   the pass's session whole, because the pass's own transcript was then
-  checked. The pre-spawn walk runs before checking the mailbox and claims.
-  `resampleQuotaSession()` then refreshes the resumed session's append
-  positions. When it probes files, the driver checks the mailbox and claims
-  again before spawning. If a probe fails, detection uses the exact spawn
-  time for that file's refusals. Another
-  adapter's truncated scan (Codex) still raises its own.
+  checked. The pre-spawn walk runs before the final check of the mailbox and claims.
+  A review pass is charged only after that check. In a transcript that
+  existed before the pass, a wall counts only from the exact spawn time.
+  One stamped with only the spawn second may predate the pass, so it is
+  treated as an ordinary failure. Another adapter's truncated scan (Codex) still raises its own.
   Subagent records carry the parent
   session id and use the same exact-id correlation below. Both vendors
   create a session's file when the session starts, so anything
