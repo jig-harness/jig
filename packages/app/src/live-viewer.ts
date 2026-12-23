@@ -14,10 +14,14 @@ import {
   diagnostic,
   diagnosticDetail,
   type Mutation,
+  type ViewerAnswer,
   ViewerError,
   type ViewerCalls,
+  type ViewerDataRoute,
   ViewerRefusal,
   type ViewerProtocol,
+  type ViewerSessionRoute,
+  type ViewerStatusRoute,
 } from "./protocol.ts";
 import { type CommittedView, SnapshotAssembly } from "./viewer-state.ts";
 import {
@@ -58,30 +62,6 @@ import { deviceNow } from "./wall-time.ts";
 export type { LiveState };
 
 type Authority = ViewerHelloReply["payload"];
-type DataRoute =
-  | "work.list"
-  | "work.show"
-  | "merge.show"
-  | "work.publication.show"
-  | "host.capacity"
-  | "receipt.get"
-  | "thread.get";
-/** A status that Health reads as it is: the rollout's or the priorities'. */
-type Status = "rollout.status" | "priorities.status";
-type SessionRoute =
-  | DataRoute
-  | "viewer.snapshot"
-  | "request.show"
-  | Status
-  | `health.${"totals" | "deliveries" | "use"}`
-  | "work.rounds"
-  | "viewer.token.list"
-  | "push.config"
-  | Mutation;
-type Answer<N extends SessionRoute> = Exclude<
-  ViewerCalls[N]["reply"],
-  { kind: "error" }
->["payload"];
 /** The most rows the contract lets one snapshot page carry. The Hub counts
  * requests per person and minute, so small pages would spend that count on a
  * few page loads of a long history. */
@@ -225,33 +205,11 @@ export class LiveViewer {
     scope: KeptWorkPage["scope"],
     page: KeptWorkPage["page"],
   ): void {
-    const { authority, confirmedAtMs, current, view } = this.state;
-    if (
-      !current ||
-      !authority ||
-      confirmedAtMs === undefined ||
-      !view ||
-      authority.grantRevision !== page.grantRevision ||
-      authority.scopeDigest !== page.scopeDigest
-    )
-      return;
-    const at = deviceNow();
-    const identified = !!authority.workIdentities?.length;
-    this.#start.rememberWork(
-      {
-        group,
-        scope: identified ? scope : "everyone",
-        page,
-        readAtMs: Math.floor(at),
-      },
-      identified,
-    );
-    this.#start.keep(
-      view,
-      authority,
+    this.#start.keepWork(
+      { group, scope, page },
+      this.state,
       this.#grantUntil,
-      confirmedAtMs,
-      this.#clock.now() - at + confirmedAtMs,
+      () => this.#clock.now(),
     );
   }
 
@@ -519,7 +477,7 @@ export class LiveViewer {
     payload: ViewerCalls[N]["request"]["payload"],
     signal: AbortSignal,
     onHeaders?: (headers: Headers) => void,
-  ): Promise<Answer<N>> {
+  ): Promise<ViewerAnswer<N>> {
     const csrfToken = this.#authority?.csrfToken;
     if (csrfToken === undefined)
       return Promise.reject(new ViewerRefusal("csrf-failed"));
@@ -530,7 +488,7 @@ export class LiveViewer {
     return this.#call("request.show", { requestId }, signal);
   }
 
-  status<N extends Status>(kind: N, signal: AbortSignal) {
+  status<N extends ViewerStatusRoute>(kind: N, signal: AbortSignal) {
     return this.#call(kind, {}, signal);
   }
 
@@ -580,11 +538,11 @@ export class LiveViewer {
     return this.change("push.unsubscribe", selector, signal);
   }
 
-  async #query<N extends DataRoute>(
+  async #query<N extends ViewerDataRoute>(
     kind: N,
     payload: ViewerCalls[N]["request"]["payload"],
     signal: AbortSignal,
-  ): Promise<Answer<N>> {
+  ): Promise<ViewerAnswer<N>> {
     const { view } = this.state;
     const answer = await this.#call(kind, payload, signal);
     const rowsMoved =
@@ -594,13 +552,13 @@ export class LiveViewer {
     return answer;
   }
 
-  async #call<N extends SessionRoute>(
+  async #call<N extends ViewerSessionRoute>(
     kind: N,
     payload: ViewerCalls[N]["request"]["payload"],
     signal: AbortSignal,
     csrfToken?: string,
     onHeaders?: (headers: Headers) => void,
-  ): Promise<Answer<N>> {
+  ): Promise<ViewerAnswer<N>> {
     const { authority, phase, scopeEpoch } = this.state;
     const connection = this.#loop;
     if (!authority || !readable(kind, phase) || !connection)
@@ -624,7 +582,7 @@ export class LiveViewer {
       const meta = "meta" in reply ? reply.meta : undefined;
       this.#checkStamp(stamp, meta?.serverTimeMs, sent);
       this.#emit();
-      return reply.payload as Answer<N>;
+      return reply.payload as ViewerAnswer<N>;
     } catch (error) {
       this.#recordRefusal(error);
       if (this.#authorityLost(error, active, scopeEpoch))

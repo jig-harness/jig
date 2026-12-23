@@ -93,6 +93,30 @@ export type ViewerCalls = BrowserCalls & {
   };
 };
 
+export type ViewerDataRoute =
+  | "work.list"
+  | "work.show"
+  | "merge.show"
+  | "work.publication.show"
+  | "host.capacity"
+  | "receipt.get"
+  | "thread.get";
+export type ViewerStatusRoute = "rollout.status" | "priorities.status";
+export type ViewerSessionRoute =
+  | ViewerDataRoute
+  | "viewer.snapshot"
+  | "request.show"
+  | ViewerStatusRoute
+  | `health.${"totals" | "deliveries" | "use"}`
+  | "work.rounds"
+  | "viewer.token.list"
+  | "push.config"
+  | Mutation;
+export type ViewerAnswer<N extends ViewerSessionRoute> = Exclude<
+  ViewerCalls[N]["reply"],
+  { kind: "error" }
+>["payload"];
+
 type Route =
   | "viewer.hello"
   | "viewer.snapshot"
