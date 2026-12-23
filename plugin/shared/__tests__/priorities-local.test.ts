@@ -11,7 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { privateTempDir } from "../../../lib/test-helpers/private-dir.ts";
 import { readHostLocalFile } from "../../../packages/harness/src/shared/host-local-file.ts";
@@ -274,6 +274,76 @@ describe("reading the individual priorities file on Windows", () => {
       platform: "win32",
     });
     expect(invalidWhy(read)).toContain("cannot be checked on Windows");
+  });
+});
+
+describe.skipIf(!posix)("checking the individual file in a checkout", () => {
+  const SCRIPT = resolve(
+    import.meta.dir,
+    "../../../packages/harness/src/skills/priorities/priorities.ts",
+  );
+
+  const REPOSITORY = `format: priorities/v1
+level: repository
+scope: platform
+revision: 1
+objectives:
+  - id: focus
+    class: core
+    purpose: p
+    endState: e
+    owner: maintainers
+    epics:
+      - scope: acme/widgets
+        keys: ["#100"]
+`;
+
+  function checkout(): string {
+    const dir = home();
+    expectSpawnExit(git(dir, "init", "-q"), 0);
+    expectSpawnExit(
+      git(
+        dir,
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/acme/widgets.git",
+      ),
+      0,
+    );
+    mkdirSync(join(dir, ".config"), { recursive: true });
+    writeFileSync(join(dir, ".config", "priorities.yaml"), REPOSITORY);
+    return dir;
+  }
+
+  function validate(cwd: string, scope: string) {
+    const text = INDIVIDUAL.replace(
+      `    epics:
+      - scope: ${SCOPE}
+        keys: ["#200"]
+`,
+      `    refs:
+      - level: repository
+        scope: ${scope}
+        id: missing
+`,
+    );
+    return Bun.spawnSync(
+      ["bun", SCRIPT, "validate", "--local", "--file", write(home(), text)],
+      { cwd, stdout: "pipe", stderr: "pipe" },
+    );
+  }
+
+  test("a reference naming the checkout by its real slug is refused", () => {
+    const out = validate(checkout(), "acme/widgets");
+    expectSpawnExit(out, 1);
+    expect(out.stdout.toString()).toContain("repository:acme/widgets:missing");
+  });
+
+  test("a reference naming the checkout by its record's scope is refused", () => {
+    const out = validate(checkout(), "platform");
+    expectSpawnExit(out, 1);
+    expect(out.stdout.toString()).toContain("repository:platform:missing");
   });
 });
 

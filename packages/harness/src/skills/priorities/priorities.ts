@@ -149,7 +149,11 @@ function validateLocal(given: string | undefined): number {
   const here = readRecord(resolve(PRIORITIES_FILE));
   let problem: string | null = null;
   if ("record" in here && here.record.level === "repository")
-    problem = repositoryReferenceProblem(read, here.record);
+    problem = repositoryReferenceProblem(
+      read,
+      here.record,
+      originRepo({ quiet: true }),
+    );
   else {
     const unreadable =
       "problems" in here
@@ -189,14 +193,16 @@ function weights(args: string[]): number {
 }
 
 /** The repository's `owner/name` from its `origin` remote, or `null`. */
-function originRepo(): string | null {
+function originRepo(options: { quiet?: boolean } = {}): string | null {
   const out = Bun.spawnSync(["git", "remote", "get-url", "origin"], {
     stdout: "pipe",
     stderr: "pipe",
   });
   if (out.exitCode !== 0) {
-    const tail = out.stderr.toString().trim().split("\n").slice(-1)[0] ?? "";
-    console.error(`no origin remote to name the repository by: ${tail}`);
+    if (options.quiet !== true) {
+      const tail = out.stderr.toString().trim().split("\n").slice(-1)[0] ?? "";
+      console.error(`no origin remote to name the repository by: ${tail}`);
+    }
     return null;
   }
   const url = out.stdout.toString().trim();
