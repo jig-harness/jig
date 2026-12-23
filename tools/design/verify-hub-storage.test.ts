@@ -10,6 +10,7 @@ import {
   canonical,
   openHub,
 } from "../../design/hub-storage/replay-delivery.ts";
+import { project } from "../../design/hub-storage/project-delivery.ts";
 import { checkFactMatrix } from "../../design/hub-storage/check-fact-matrix.ts";
 import fixture from "../../design/hub-storage/fixtures/worked-delivery.json";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -125,6 +126,18 @@ describe("fact matrix", () => {
       "**StoredUnexpected.** Totals",
       /decision must start/,
     ],
+    ["**Stored.** Totals", "**Stored2.** Totals", /decision must start/],
+    ["**Stored.** Totals", "**Stored-Other.** Totals", /decision must start/],
+    [
+      "`sources.schema.json#trackerObservation.state`",
+      "`common.schema.json#subjectId`",
+      /is not carried by OP-SRC-05/,
+    ],
+    [
+      "| Code | Retention rule ([measurement horizons](README.md#facts-to-keep-from-cutover)) |",
+      "| Code | Retention note |",
+      /unexpected legend table/,
+    ],
   ])("rejects a drifted cell %s", (from, to, message) => {
     expect(text).toContain(from);
     expect(() => checkFactMatrix(db, text.replace(from, to))).toThrow(message);
@@ -180,4 +193,414 @@ test("a payload hashes the same whatever order its properties arrive in", () => 
     canonical({ b: { f: null, c: [1, { e: 3, d: 2 }] }, a: 1 }),
   );
   expect(canonical({ a: [1, 2] })).not.toBe(canonical({ a: [2, 1] }));
+});
+
+describe("storage regressions", () => {
+  const accepted = (file: string) =>
+    JSON.parse(
+      readFileSync(
+        join(root, "design", "hub-protocol", "fixtures", "accepted", file),
+        "utf8",
+      ),
+    ) as {
+      kind: string;
+      v: number;
+      id: string;
+      payload: Record<string, unknown>;
+    };
+  const setPath = (target: unknown, path: string, value: unknown) => {
+    const keys = path.split(".");
+    const last = keys.pop() ?? "";
+    let node = target as Record<string, unknown> | unknown[];
+    for (const key of keys)
+      node = (Array.isArray(node) ? node[Number(key)] : node[key]) as
+        | Record<string, unknown>
+        | unknown[];
+    if (Array.isArray(node)) node[Number(last)] = value;
+    else (node as Record<string, unknown>)[last] = value;
+  };
+  function arrivalsOf(
+    worked: WorkedDelivery,
+    extra: Record<string, unknown>[] = [],
+    drop: string[] = [],
+  ) {
+    const dropped = new Set(drop);
+    const byLabel = new Map<string, unknown>();
+    const arrivals = [];
+    for (const entry of [...worked.stream, ...extra] as unknown as Record<
+      string,
+      unknown
+    >[]) {
+      const label = String(entry.label);
+      if (dropped.has(label)) continue;
+      const base = entry.message
+        ? entry.message
+        : entry.fixture
+          ? accepted(String(entry.fixture))
+          : byLabel.get(String(entry.from));
+      const message = structuredClone(base) as Record<string, unknown>;
+      for (const [path, value] of Object.entries(
+        (entry.set ?? {}) as Record<string, unknown>,
+      ))
+        setPath(message, path, value);
+      byLabel.set(label, message);
+      arrivals.push({
+        label,
+        at: Number(entry.at),
+        caller: String(entry.caller),
+        message,
+      });
+    }
+    return arrivals as {
+      label: string;
+      at: number;
+      caller: string;
+      message: {
+        kind: string;
+        v: number;
+        id: string;
+        payload: Record<string, unknown>;
+      };
+    }[];
+  }
+  const projection = (
+    worked: WorkedDelivery,
+    arrivals: ReturnType<typeof arrivalsOf>,
+    ledger = worked.ledger,
+  ) => {
+    const hub = openHub(
+      structuredClone(ledger),
+      worked.epic,
+      ledger.verifiedCharges,
+    );
+    for (const arrival of arrivals) {
+      hub.apply(arrival as never);
+    }
+    const result = project(hub, {
+      ...worked,
+      requiredChecks: ledger.requiredChecks,
+      verified: ledger.verifiedCharges,
+    });
+    hub.db.close();
+    return result;
+  };
+
+  test("a complete tracker report that omits a kept event withholds scope", () => {
+    const worked = structuredClone(fixture) as unknown as WorkedDelivery;
+    const done = worked.stream.find((entry) => entry.label === "done");
+    expect(done).toBeDefined();
+    const message = (
+      done as unknown as {
+        message: {
+          payload: {
+            observations: {
+              deliveryHistory: { events: { eventId: string }[] };
+            }[];
+          };
+        };
+      }
+    ).message;
+    const history = message.payload.observations[0]?.deliveryHistory;
+    expect(history).toBeDefined();
+    if (history)
+      history.events = history.events.filter(
+        (event) => event.eventId !== "scope-1",
+      );
+    const result = projection(worked, arrivalsOf(worked));
+    expect(result.scope.current).toBeNull();
+    expect(result.scope.revisions.map((r) => r.event)).toEqual([
+      "scope-1",
+      "scope-2",
+    ]);
+    expect(result.acceptance).toBeNull();
+  });
+
+  test("a conflicting newest scope observation withholds the current scope", () => {
+    const worked = structuredClone(fixture) as unknown as WorkedDelivery;
+    const conflict = {
+      label: "scope-conflict",
+      at: 5_402_000,
+      caller: "connector",
+      message: {
+        kind: "tracker.observed",
+        v: 1,
+        id: "scope-conflict",
+        payload: {
+          idempotencyKey: "scope-conflict",
+          observations: [
+            {
+              sourceInstanceId: "tracker",
+              itemId: "item",
+              sourceRevision: 4,
+              observedAtMs: 5_401_000,
+              state: "Done",
+              deliveryHistory: {
+                coverage: "complete",
+                events: [
+                  {
+                    eventId: "entered",
+                    revision: 1,
+                    occurredAtMs: 1000,
+                    eventKind: "workflow",
+                    state: "Todo",
+                  },
+                  {
+                    eventId: "scope-1",
+                    revision: 1,
+                    occurredAtMs: 1001,
+                    eventKind: "scope",
+                    criteriaDigest:
+                      "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    actor: "planner",
+                    reason: "initial delivery scope",
+                    requiredPulls: [
+                      { forgeId: "forge", repo: "sample/app", prNumber: 1 },
+                    ],
+                  },
+                  {
+                    eventId: "scope-2",
+                    revision: 1,
+                    occurredAtMs: 1201000,
+                    eventKind: "scope",
+                    criteriaDigest:
+                      "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    actor: "planner",
+                    reason: "changed required pulls",
+                    requiredPulls: [
+                      { forgeId: "forge", repo: "sample/app", prNumber: 2 },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    };
+    const result = projection(worked, [...arrivalsOf(worked, [conflict])]);
+    expect(result.scope.current).toBeNull();
+    expect(result.disputed).toContain(`scope-conflict ["history","scope-2"]`);
+  });
+
+  test("a complete approval report that omits a kept event withholds forge approval only", () => {
+    const worked = structuredClone(fixture) as unknown as WorkedDelivery;
+    const result = projection(
+      worked,
+      arrivalsOf(worked, [
+        {
+          label: "approval-e-on-pr1",
+          at: 4_683_000,
+          caller: "connector",
+          fixture: "delivery-merge.json",
+          set: {
+            id: "approval-e-on-pr1",
+            "payload.idempotencyKey": "approval-e-on-pr1",
+            "payload.observations.0.sourceRevision": 9,
+            "payload.observations.0.observedAtMs": 4_682_000,
+            "payload.observations.0.approvalEvidence": {
+              baseRef: "main",
+              forgeDecision: "approved",
+              coverage: "complete",
+              events: [
+                {
+                  eventId: "review-e",
+                  revision: 1,
+                  occurredAtMs: 4_681_000,
+                  action: "approved",
+                  reviewId: "re",
+                  actorId: "reviewer",
+                  actorKind: "bot",
+                  reviewerId: "reviewer",
+                  reviewerKind: "bot",
+                  reviewedHeadSha: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                },
+              ],
+            },
+          },
+        },
+      ]),
+    );
+    expect(result.reviews.coveringCurrentHead["forge:sample/app#1"]).toEqual([
+      "item/2",
+    ]);
+  });
+
+  test("a CI correction at the highest revision wins and disputes withhold it", () => {
+    const worked = structuredClone(fixture) as unknown as WorkedDelivery;
+    const ci = (
+      label: string,
+      revision: number,
+      status: string,
+      at: number,
+      provider = "github-actions",
+      sourceInstanceId = "ci",
+    ) => ({
+      label,
+      at,
+      caller: "connector",
+      message: {
+        kind: "ci.observed",
+        v: 1,
+        id: label,
+        payload: {
+          idempotencyKey: label,
+          observations: [
+            {
+              sourceInstanceId,
+              repo: "sample/app",
+              provider,
+              runId: "ci-1",
+              runAttempt: 1,
+              headSha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              checkName: "test",
+              sourceRevision: revision,
+              observedAtMs: 3_302_000,
+              status,
+            },
+          ],
+        },
+      },
+    });
+    const corrected = projection(worked, [
+      ...arrivalsOf(worked, [ci("ci-pr1-corrected", 2, "failed", 3_303_000)]),
+    ]);
+    expect(corrected.checksAtMerge["forge:sample/app#1"]).toBe("failed");
+    const disputed = projection(worked, [
+      ...arrivalsOf(worked, [
+        ci("ci-pr1-rev2-failed", 2, "failed", 3_303_000),
+        {
+          ...ci("ci-pr1-rev2-passed", 2, "passed", 3_303_000),
+          caller: "connector2",
+        },
+      ]),
+    ]);
+    expect(disputed.checksAtMerge["forge:sample/app#1"]).toBeNull();
+    const otherProvider = projection(worked, [
+      ...arrivalsOf(worked, [
+        ci("ci-pr1-other", 1, "failed", 3_303_000, "other-provider"),
+      ]),
+    ]);
+    expect(otherProvider.checksAtMerge["forge:sample/app#1"]).toBeNull();
+  });
+
+  test("a head subtotal counts a charge only at its folded revision", () => {
+    const worked = structuredClone(fixture) as unknown as WorkedDelivery;
+    const cost = accepted("delivery-check.json") as unknown as {
+      payload: {
+        runEvidence: { charges: Record<string, unknown>[] };
+      };
+    };
+    const late = worked.stream.find(
+      (entry) => entry.label === "late-review-a",
+    ) as unknown as {
+      message: {
+        payload: { runEvidence: { charges: Record<string, unknown>[] } };
+      };
+    };
+    expect(late).toBeDefined();
+    late.message.payload.runEvidence.charges = [
+      {
+        provider: "engine",
+        accountId: "bill",
+        chargeId: "charge1",
+        revision: 1,
+        amountMicros: 1_000_000,
+        currency: "USD",
+        occurredAtMs: 1_861_000,
+      },
+    ];
+    const correction = {
+      label: "charge1-correction",
+      at: 5_521_000,
+      caller: "h1",
+      fixture: "delivery-check.json",
+      set: {
+        id: "evidence-correction",
+        "payload.idempotencyKey": "evidence-correction",
+        "payload.runEvidence.charges": [
+          {
+            ...(cost.payload.runEvidence.charges[0] ?? {}),
+            chargeId: "charge1",
+            revision: 2,
+            amountMicros: 1_500_000,
+            occurredAtMs: 2_401_000,
+          },
+        ],
+      },
+    };
+    const result = projection(worked, arrivalsOf(worked, [correction]));
+    expect(result.reviewAttempts.A?.confirmedMicros).toBeNull();
+    expect(result.reviewAttempts.B?.confirmedMicros).toBe(3_500_000);
+  });
+
+  test("acceptance time is the verdict settlement time", () => {
+    const worked = structuredClone(fixture) as unknown as WorkedDelivery;
+    const ledger = structuredClone(worked.ledger);
+    const [verdict] = ledger.verdicts;
+    expect(verdict).toBeDefined();
+    if (verdict) verdict.settledAtMs = 6_001_000;
+    const result = projection(worked, arrivalsOf(worked), ledger);
+    expect(result.acceptance).toEqual({
+      coversCurrentScope: true,
+      minute: 100,
+    });
+    expect(result.commitmentToAcceptanceMinutes).toBe(100);
+  });
+
+  test("a conflicting observation dispute names every arrival label", () => {
+    const worked = structuredClone(fixture) as unknown as WorkedDelivery;
+    const message = (label: string, state: string) => ({
+      label,
+      at: 5_402_000,
+      caller: "connector",
+      message: {
+        kind: "tracker.observed",
+        v: 1,
+        id: label,
+        payload: {
+          idempotencyKey: label,
+          observations: [
+            {
+              sourceInstanceId: "tracker",
+              itemId: "item",
+              sourceRevision: 5,
+              observedAtMs: 5_402_000,
+              state,
+              deliveryHistory: {
+                coverage: "complete",
+                events: [
+                  {
+                    eventId: "fresh",
+                    revision: 1,
+                    occurredAtMs: 1000,
+                    eventKind: "workflow",
+                    state,
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    });
+    const run = (entries: unknown[]) => {
+      const hub = openHub(
+        structuredClone(worked.ledger),
+        worked.epic,
+        worked.ledger.verifiedCharges,
+      );
+      for (const entry of entries) hub.apply(entry as never);
+      const result = project(hub, {
+        ...worked,
+        requiredChecks: worked.ledger.requiredChecks,
+        verified: worked.ledger.verifiedCharges,
+      });
+      hub.db.close();
+      return result;
+    };
+    const first = run([message("one", "Todo"), message("two", "Done")]);
+    const second = run([message("two", "Done"), message("one", "Todo")]);
+    expect(first.disputed).toEqual(second.disputed);
+    expect(first.disputed).toHaveLength(2);
+  });
 });

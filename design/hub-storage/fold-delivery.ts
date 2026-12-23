@@ -128,6 +128,19 @@ export interface Fold {
   attributed: ReadonlyMap<string, string>;
 }
 
+const historySummary = (
+  events: readonly { eventId: string; revision: number }[],
+) =>
+  events
+    .map(({ eventId, revision }) => ({ eventId, revision }))
+    .sort((a, b) =>
+      a.eventId < b.eventId
+        ? -1
+        : a.eventId > b.eventId
+          ? 1
+          : a.revision - b.revision,
+    );
+
 export function foldTracker(db: Database, o: Tracker, observe: Observe) {
   const p = `tracker:${o.sourceInstanceId}`;
   db.query(`INSERT INTO source_item(p,item,source_kind,source_state,family_revision,evidence_rev,presence,closed_ms)
@@ -150,7 +163,10 @@ export function foldTracker(db: Database, o: Tracker, observe: Observe) {
     binding: o.itemId,
     observed: o.observedAtMs,
     coverage: o.deliveryHistory?.coverage ?? "unknown",
-    details: { coverage: o.deliveryHistory?.coverage ?? "unknown" },
+    details: {
+      coverage: o.deliveryHistory?.coverage ?? "unknown",
+      events: historySummary(o.deliveryHistory?.events ?? []),
+    },
   });
   for (const event of o.deliveryHistory?.events ?? [])
     observe({
@@ -210,6 +226,17 @@ export function foldForge(db: Database, o: Forge, observe: Observe) {
       coverage: o.approvalEvidence?.coverage ?? "unknown",
       actor: event.actorId,
       details: event,
+    });
+  if (o.approvalEvidence)
+    observe({
+      ...row,
+      event: tuple("approvalcov", o.sourceInstanceId, o.repo, o.prNumber),
+      revision: o.sourceRevision,
+      coverage: o.approvalEvidence.coverage ?? "unknown",
+      details: {
+        coverage: o.approvalEvidence.coverage ?? "unknown",
+        events: historySummary(o.approvalEvidence.events ?? []),
+      },
     });
 }
 

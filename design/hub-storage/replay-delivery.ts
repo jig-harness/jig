@@ -84,6 +84,8 @@ export interface Hub {
   disputed: Set<string>;
   /** Observation identities (source, event, revision) whose content differs. */
   disputedKeys: Set<string>;
+  /** The first arrival label that wrote each observation identity. */
+  labels: Map<string, string>;
   apply(arrival: Arrival): void;
 }
 
@@ -150,6 +152,7 @@ export function openHub(
     refused: new Set(),
     disputed: new Set(),
     disputedKeys: new Set(),
+    labels: new Map(),
     apply: (arrival) => apply(hub, attributed, arrival),
   };
   return hub;
@@ -323,6 +326,9 @@ function observer(hub: Hub, label: string): Observe {
   );
   return (row) => {
     const details = canonical(row.details);
+    const key = disputeKey(row.p, row.source, row.event, row.revision);
+    const first = hub.labels.get(key);
+    if (first === undefined) hub.labels.set(key, label);
     const values = { ...UNSET, ...row, details };
     insert.run(
       Object.fromEntries(
@@ -336,10 +342,9 @@ function observer(hub: Hub, label: string): Observe {
       details: string;
     };
     if (stored.details !== details) {
-      hub.disputed.add(`${label} ${row.event}`);
-      hub.disputedKeys.add(
-        disputeKey(row.p, row.source, row.event, row.revision),
-      );
+      hub.disputed.add(`${first ?? label} ${row.event}`);
+      if (first !== undefined) hub.disputed.add(`${label} ${row.event}`);
+      hub.disputedKeys.add(key);
     }
   };
 }

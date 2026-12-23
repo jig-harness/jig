@@ -198,9 +198,15 @@ function tables(text: string): { codes: Legends; rows: FactRow[] } {
   blocks(text).forEach(([header = [], ...body], table) => {
     // Legend tables define the access and retention codes rows may cite.
     if (header[0] === "Code") {
-      const legend = /^Access/.test(header[1] ?? "")
-        ? codes.access
-        : codes.retention;
+      const heading = header[1] ?? "";
+      const legend =
+        heading === "Access rule"
+          ? codes.access
+          : heading.startsWith("Retention rule")
+            ? codes.retention
+            : undefined;
+      assert(legend, `unexpected legend table ${heading}`);
+      if (!legend) return;
       for (const row of body)
         for (const code of ticked(row[0] ?? "")) legend.add(code);
       return;
@@ -224,6 +230,7 @@ function checkLocation(
   fact: string,
   location: string,
   ops: string[],
+  pinned: string | undefined,
   source: SchemaSource,
   context: FactMatrixContext,
 ): number {
@@ -247,8 +254,9 @@ function checkLocation(
       // carries; a row naming the hub may also cite hub-read replies.
       const [root = ""] = (wire[2] ?? "").split(".");
       assert(
-        ops.length === 0 ||
-          source.carried(ops, context.registry).has(`${wire[1]}#${root}`),
+        (pinned === undefined || pinned === wire[1]) &&
+          (ops.length === 0 ||
+            source.carried(ops, context.registry).has(`${wire[1]}#${root}`)),
         `${fact}: ${token} is not carried by ${ops.join(", ")}`,
       );
       assert(
@@ -265,18 +273,43 @@ function checkLocation(
  * schema file its wire paths must come from when one operation family
  * produces the fact; a row naming the hub or several families may cite any.
  */
+function schemaFileOf(op: {
+  requestSchemaRef?: string;
+  replySchemaRef?: string;
+}): string | undefined {
+  for (const ref of [op.requestSchemaRef, op.replySchemaRef])
+    if (ref) return ref.split("#")[0];
+  return undefined;
+}
+
 function checkProducer(
   fact: string,
   producer: string,
   context: FactMatrixContext,
-): { ops: string[]; hub: boolean } {
-  const operations = new Set(context.registry.operations.map((op) => op.opId));
+): { ops: string[]; hub: boolean; pinned: string | undefined } {
+  const operations = new Map(
+    context.registry.operations.map((op) => [op.opId, op]),
+  );
+  const fileOf = (op: string) =>
+    schemaFileOf(
+      operations.get(op) as {
+        requestSchemaRef?: string;
+        replySchemaRef?: string;
+      },
+    );
   const ops = producer.match(/OP-[A-Z]+-\d+/g) ?? [];
   for (const op of ops)
     assert(operations.has(op), `${fact}: unknown producer ${op}`);
   const hub = /\bhub\b/i.test(producer);
   assert(ops.length > 0 || hub || producer === "None", `${fact}: no producer`);
-  return { ops, hub };
+  // One operation family pins its wire paths to its own schema file; a row
+  // naming the hub or several families may cite any schema it reaches.
+  const files = new Set(ops.map(fileOf));
+  const pinned =
+    !hub && files.size === 1 && !files.has(undefined)
+      ? [...files][0]
+      : undefined;
+  return { ops, hub, pinned };
 }
 
 /** A kept fact names where; a deferred or unsupported one says None. */
@@ -320,10 +353,10 @@ function checkRow(
     `${fact}: empty cell`,
   );
   // The whole leading word is the decision: `StoredUnexpected` is not one.
-  const word = /^\**([A-Za-z]+)/.exec(decision)?.[1];
+  const word = /^\**([A-Za-z0-9_-]+)/.exec(decision)?.[1];
   const kind = DECISIONS.find((d) => d === word);
   assert(kind, `${fact}: decision must start with ${DECISIONS.join(", ")}`);
-  const { ops } = checkProducer(fact, producer, context);
+  const { ops, pinned } = checkProducer(fact, producer, context);
   const cited = ticked(access);
   // Each cited code is known, with at least one from each legend.
   assert(
@@ -338,7 +371,7 @@ function checkRow(
     fact,
     kind,
     location,
-    checkLocation(db, fact, location, ops, source, context),
+    checkLocation(db, fact, location, ops, pinned, source, context),
   );
   return kind;
 }
