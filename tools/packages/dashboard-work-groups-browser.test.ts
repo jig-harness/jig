@@ -484,35 +484,24 @@ test("phone Work filters share a row with full-size touch targets", async () => 
 
 async function filterFocusAcrossBreakpoint(page: Page) {
   const faults: string[] = [];
-  const controls = [
-    {
-      name: "Whose work",
-      width: 1440,
-      target: ".work-owner-choice .work-scope",
-    },
-    {
-      name: "Repository",
-      width: 390,
-      target: ".query-bar .work-filter-repository select",
-    },
-    {
-      name: "Sort order",
-      width: 390,
-      target: ".facets select[aria-label='Sort order']",
-    },
-  ];
-  for (const { name, width, target } of controls) {
-    if (name === "Sort order")
-      await page.setViewportSize({ width: 1440, height: 900 });
+  const phoneScope = page.locator(".query-bar .work-filter-scope");
+  const resize = async (width: 390 | 1440) => {
+    await page.setViewportSize({ width, height: 900 });
+    await phoneScope.waitFor({
+      state: width === 390 ? "attached" : "detached",
+      timeout,
+    });
+  };
+  for (const [name, width] of [
+    ["Whose work", 1440],
+    ["Repository", 390],
+    ["Sort order", 390],
+  ] as const) {
+    if (name === "Sort order") await resize(1440);
     const control = page.getByRole("combobox", { name, exact: true });
     await control.focus({ timeout });
-    await page.setViewportSize({ width, height: 900 });
-    await page.locator(target).waitFor({ state: "attached", timeout });
-    if (
-      !(await page
-        .locator(target)
-        .evaluate((element) => element.matches(":focus")))
-    )
+    await resize(width);
+    if (!(await control.evaluate((element) => element.matches(":focus"))))
       faults.push(`${name} lost focus across the phone breakpoint`);
   }
   return faults;
