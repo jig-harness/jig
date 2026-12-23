@@ -474,25 +474,7 @@ export class WorkList {
           this.#request(preserve);
           return;
         }
-        // An answer to another question starts another order.
-        if (this.#outdated) {
-          this.#suggestions.forget();
-          this.#workOrder = [];
-        }
-        this.#pageQuery =
-          this.#groupSupported === false
-            ? { ...query, filter: baseFilter }
-            : query;
-        this.#boundary = page.page.hasMore ? page.items.at(-1) : undefined;
-        this.#page =
-          this.#section === "work" && query.filter.group !== "queue"
-            ? keepWorkOrder(page, this.#workOrder)
-            : page;
-        this.#workOrder =
-          this.#section === "work"
-            ? this.#page.items.map(({ workId }) => workId)
-            : [];
-        this.#outdated = false;
+        this.#acceptPage(page, query, baseFilter);
         if (this.#needsRefresh) this.#request(true);
         else {
           this.#keepDefaultPage();
@@ -535,6 +517,30 @@ export class WorkList {
         this.#message = diagnostic(error, "Work results unavailable.");
         this.#render();
       });
+  }
+
+  #acceptPage(
+    page: ListPage,
+    query: ListQuery,
+    baseFilter: WorkListFilter,
+  ): void {
+    // An answer to another question starts another order.
+    if (this.#outdated) {
+      this.#suggestions.forget();
+      this.#workOrder = [];
+    }
+    this.#pageQuery =
+      this.#groupSupported === false ? { ...query, filter: baseFilter } : query;
+    this.#boundary = page.page.hasMore ? page.items.at(-1) : undefined;
+    this.#page =
+      this.#section === "work" && query.filter.group !== "queue"
+        ? keepWorkOrder(page, this.#workOrder)
+        : page;
+    this.#workOrder =
+      this.#section === "work"
+        ? this.#page.items.map(({ workId }) => workId)
+        : [];
+    this.#outdated = false;
   }
 
   #reconcileAnswer(
@@ -827,6 +833,20 @@ export class WorkList {
     replaceWithFocus(this.#list, ...groups);
   }
 
+  #renderOutside(): void {
+    const counts = this.#shownPage?.groupCounts;
+    const searching = this.#pageQuery && hasWorkSearch(this.#pageQuery.filter);
+    const outside = counts?.outsideProgress;
+    const showOutside =
+      outside !== undefined &&
+      (this.#group === "queue" || (!!searching && this.#group !== "outside"));
+    this.#outside.hidden = !showOutside || !!this.#signal;
+    const outsideText = `In progress outside Jig (${outside?.toLocaleString() ?? "0"})`;
+    if (this.#outside.textContent !== outsideText)
+      this.#outside.textContent = outsideText;
+    this.#outsideBack.hidden = this.#group !== "outside";
+  }
+
   #render(): void {
     this.#restoreOnReturn();
     const state = this.#state;
@@ -852,17 +872,7 @@ export class WorkList {
     this.#default = rows[0]?.row.workId;
     const merging = this.#section === "merge" ? this.#merging(rows) : undefined;
     this.#onPick(this.#default, merging && pickLabel(merging));
-    const counts = this.#shownPage?.groupCounts;
-    const searching = this.#pageQuery && hasWorkSearch(this.#pageQuery.filter);
-    const outside = counts?.outsideProgress;
-    const showOutside =
-      outside !== undefined &&
-      (this.#group === "queue" || (!!searching && this.#group !== "outside"));
-    this.#outside.hidden = !showOutside || !!this.#signal;
-    const outsideText = `In progress outside Jig (${outside?.toLocaleString() ?? "0"})`;
-    if (this.#outside.textContent !== outsideText)
-      this.#outside.textContent = outsideText;
-    this.#outsideBack.hidden = this.#group !== "outside";
+    this.#renderOutside();
     this.#renderPager(live, rows.length);
     const orderDiffers = this.#orderDiffers();
     const key = JSON.stringify([
