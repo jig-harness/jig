@@ -769,10 +769,11 @@ test("a feed checkpoint is bound to the host and the position in its cursor", as
   await using offers = await openOffers();
   const { feed, host, hub, scratch } = offers;
   await offers.join();
+  const { cursor: start } = await feed.poll(null);
   await offers.dispatch();
   const { cursor, events } = await feed.poll(null);
   const event = events.find(({ kind }) => kind === "work.offered");
-  if (event?.kind !== "work.offered" || !cursor)
+  if (event?.kind !== "work.offered" || !cursor || !start)
     throw new Error("expected an offered work cursor");
   const { streamSeq } = event.payload;
   const ack = (cursor: string, streamSeq: number, from = host) =>
@@ -798,6 +799,12 @@ test("a feed checkpoint is bound to the host and the position in its cursor", as
   expect(await feed.ask(cursor, { ackedStreamSeq: streamSeq })).toMatchObject({
     status: 200,
   });
+  const forged = `${start.startsWith("A") ? "B" : "A"}${start.slice(1)}`;
+  for (const at of [null, cursor, forged])
+    expect(await feed.ask(at, { ackedStreamSeq: 0 })).toMatchObject({
+      payload: { code: "invalid-cursor" },
+    });
+  expect((await feed.ask(start, { ackedStreamSeq: 0 })).status).toBe(200);
   expect(await ack(cursor, streamSeq)).toMatchObject({
     status: 200,
     payload: { ackedStreamSeq: streamSeq },

@@ -12,7 +12,7 @@ import { derivedKey, type HubIdentityOptions } from "../identity/context.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
-import type { HostCheckpoint } from "../storage/host.ts";
+import { checkpointNamed, type HostCheckpoint } from "../storage/host.ts";
 import type { OfferedWork } from "../storage/index.ts";
 import { parseStoredJson } from "../storage/records.ts";
 
@@ -288,14 +288,24 @@ export function hostFeed(options: HubIdentityOptions) {
     if (!isHostFeedRequest(message))
       throw new RequestRefusal("invalid-request");
     const { ackedStreamSeq, cursor } = message.payload;
-    if (ackedStreamSeq) {
+    if (ackedStreamSeq !== undefined) {
       if (cursor === null) throw new RequestRefusal("invalid-cursor");
-      await acknowledge(request, {
-        kind: "host.ack",
-        v: 1,
-        id: message.id,
-        payload: { streamSeq: ackedStreamSeq, cursor },
-      });
+      if (ackedStreamSeq === 0) {
+        // Every stream starts there, so there is nothing to record, but the
+        // cursor must still be this process's at that position.
+        const { hostId, boot, grantRevision } = enrolled(request);
+        const start = { hostId, boot, grantRevision, recoveryEpoch };
+        if (
+          !checkpointNamed(verifyCheckpoint(cursor), { ...start, streamSeq: 0 })
+        )
+          throw new RequestRefusal("invalid-cursor");
+      } else
+        await acknowledge(request, {
+          kind: "host.ack",
+          v: 1,
+          id: message.id,
+          payload: { streamSeq: ackedStreamSeq, cursor },
+        });
     }
     const signal = AbortSignal.any([request.signal, stopping.signal]);
     const endsAt = performance.now() + message.payload.waitMs;

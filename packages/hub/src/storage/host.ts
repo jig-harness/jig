@@ -59,6 +59,21 @@ export interface HostCheckpoint {
 
 type VerifyCheckpoint = (cursor: string) => HostCheckpoint | undefined;
 
+/** Whether a verified cursor is the asking process's, under its grant and the
+ * recovery epoch, at the acknowledged position. */
+export function checkpointNamed(
+  mark: HostCheckpoint | undefined,
+  expected: HostCheckpoint,
+): boolean {
+  return (
+    mark?.hostId === expected.hostId &&
+    mark.boot === expected.boot &&
+    mark.grantRevision === expected.grantRevision &&
+    mark.recoveryEpoch === expected.recoveryEpoch &&
+    mark.streamSeq === expected.streamSeq
+  );
+}
+
 /** The active process's last accepted report, including work-specific walls. */
 export function latestHostSample(
   db: Queries,
@@ -177,14 +192,8 @@ export function hostOperations<Result>(
         const host = decidedNow(request, now);
         if (!hostGrantMatches(tx, partition, host))
           return refuse("grant-unavailable");
-        const mark = verify?.(cursor);
-        if (
-          mark?.hostId !== hostId ||
-          mark.boot !== boot ||
-          mark.grantRevision !== grantRevision ||
-          mark.recoveryEpoch !== recoveryEpoch ||
-          mark.streamSeq !== streamSeq
-        )
+        const expected = { hostId, boot, grantRevision, recoveryEpoch };
+        if (!checkpointNamed(verify?.(cursor), { ...expected, streamSeq }))
           return refuse("invalid-cursor");
         // Earlier checkpoint formats carried no verified grant or epoch.
         const stream = canonicalJson([boot, grantRevision, recoveryEpoch]);
