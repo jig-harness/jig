@@ -37,6 +37,9 @@ interface HostInput {
   readonly draftBody?: string;
   readonly snapshotOut?: string;
   readonly followupComment?: string;
+  readonly followupSummary?: string;
+  readonly followupStatus?: "settled" | "skipped";
+  readonly followupTransition?: boolean;
   readonly maxSleepMs?: number;
 }
 
@@ -249,10 +252,10 @@ async function runFollowup(
     JSON.stringify({
       mergeSha: offer.target.mergeSha,
       settledArms: [
-        { armId: "tracker", status: "settled" },
+        { armId: "tracker", status: input.followupStatus ?? "settled" },
         { armId: "deferrals", status: "settled" },
       ],
-      summary: "Merged cleanly.",
+      summary: input.followupSummary ?? "Merged cleanly.",
     }),
   );
   const updateBytes = Buffer.from(
@@ -264,12 +267,16 @@ async function runFollowup(
           action: "comment",
           comment: input.followupComment ?? "Delivered on main.",
         },
-        {
-          sourceInstanceId: tracker.sourceInstanceId,
-          itemId: tracker.itemId,
-          action: "state-transition",
-          state: "closed",
-        },
+        ...(input.followupTransition === false
+          ? []
+          : [
+              {
+                sourceInstanceId: tracker.sourceInstanceId,
+                itemId: tracker.itemId,
+                action: "state-transition",
+                state: "closed",
+              },
+            ]),
         {
           sourceInstanceId: tracker.sourceInstanceId,
           itemId: tracker.itemId,
@@ -292,7 +299,7 @@ async function runFollowup(
         attempt: grant.attempt,
         evidenceRevision: grant.evidenceRevision,
         settledArms: ["tracker", "deferrals"],
-        summary: "Merged cleanly.",
+        summary: input.followupSummary ?? "Merged cleanly.",
         artifacts: [
           {
             artifactId: "verdict",

@@ -161,6 +161,21 @@ describe("how an agent is told to work", () => {
     },
   );
 
+  test("a hosted follow-up settles the issue bound to the pickup even for a Refs link", () => {
+    const prompt = told("followup.execute", "followup");
+    expect(prompt).toContain(
+      "The snapshot's `tracker` is the issue the Hub bound to the pickup",
+    );
+    expect(prompt).toContain(
+      "Even when the pull request only references the issue",
+    );
+    expect(prompt).toContain("A `Refs` link or a checked box alone");
+    expect(prompt).toContain(
+      "the publisher moves it to the repository's configured settlement state",
+    );
+    expect(prompt).toContain("request no transition and say why");
+  });
+
   test("a pickup's pull request says what was run", () => {
     expect(told("pickup.execute")).toContain(
       "This goes into the pull request's text",

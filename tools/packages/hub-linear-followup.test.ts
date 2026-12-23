@@ -2,9 +2,13 @@
 // links in its comment, and does when filing is refused or the host is killed.
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { marksOf } from "../../packages/dispatcher/src/publisher/marks.ts";
 import { publisherDirectory } from "../../packages/dispatcher/src/publisher/publications.ts";
+import { orderPrompt } from "../../packages/harness/src/prompt.ts";
+import type { Order } from "../../packages/harness/src/protocol.ts";
 import {
   HOST_PACKAGE,
   openE2eWorld,
@@ -12,6 +16,7 @@ import {
 } from "./hub-linear-e2e-world.ts";
 import {
   makeLinearIssue,
+  ORG_A,
   REPO,
   REPO_ID,
   seedLinearPickup,
@@ -20,7 +25,7 @@ import {
 
 type World = Awaited<ReturnType<typeof openE2eWorld>>;
 
-async function mergedPull(world: World) {
+async function mergedPull(world: World, draftBody = "Fixes the issue.") {
   const issue = seedLinearPickup(world.linear.issues);
   await world.offerPickup("lin-42");
   const common = {
@@ -31,6 +36,7 @@ async function mergedPull(world: World) {
     ...common,
     mode: "pickup",
     patchFile: world.patchFile,
+    draftBody,
   });
   expectSpawnExit(pickup, 0, "pickup child");
   const [pull] = world.forge.pulls;
@@ -99,6 +105,113 @@ test("a Linear follow-up files one related issue without pickup labels and links
   );
   expect(comment).toContain(filed?.url ?? "");
   expect(comment).not.toContain("not filed as an issue");
+}, 60_000);
+
+test("a hosted Linear follow-up settles the pickup issue when the pull request only says Refs", async () => {
+  await using world = await openE2eWorld(false);
+  const unrelated = makeLinearIssue("lin-99", { identifier: "ENG-99" });
+  world.linear.issues.set(unrelated.id, unrelated);
+  world.tracker.pullText = "Refs ENG-42, ENG-99";
+  const { issue, pull, mergeSha, common } = await mergedPull(world);
+  expect(issue.state.name).toBe("In Progress");
+  const snapshotOut = join(world.dir, "followup-snapshot.json");
+  const followup = await runChildHost({
+    ...common,
+    mode: "followup",
+    snapshotOut,
+  });
+  expectSpawnExit(followup, 0, "followup child");
+  const evidence = JSON.parse(readFileSync(snapshotOut, "utf8")) as {
+    tracker?: { itemId?: string; issueKey?: string };
+  };
+  expect(evidence.tracker).toMatchObject({
+    itemId: "lin-42",
+    issueKey: "ENG-42",
+  });
+  const prompt = orderPrompt(
+    {
+      kind: "followup.execute",
+      payload: {
+        workId: `pull:github.com:${REPO_ID}:${pull.number}`,
+        attempt: 1,
+        authorityGeneration: 1,
+        repo: REPO,
+        prNumber: pull.number,
+        mergeSha,
+        owedArms: ["tracker", "deferrals"],
+        execution: { procedure: "followup", deadlineAtMs: Date.now() + 60_000 },
+      },
+    } as unknown as Order,
+    { snapshot: "/s.json", outputDir: "/out", pluginRoot: "/plugin" },
+  );
+  expect(prompt).toContain(
+    "The snapshot's `tracker` is the issue the Hub bound to the pickup",
+  );
+  expect(prompt).toContain(
+    "Even when the pull request only references the issue",
+  );
+  expect(world.linear.mutations.settleStateUpdates).toBe(1);
+  expect(issue.state.name).toBe("Done");
+  expect(unrelated.state.name).toBe("Todo");
+  // A retry after the issue settled writes no second transition.
+  const retry = await runChildHost({ ...common, mode: "followup" });
+  expectSpawnExit(retry, 0, "retried followup child");
+  expect(world.linear.mutations.settleStateUpdates).toBe(1);
+  expect(issue.state.name).toBe("Done");
+}, 60_000);
+
+test("a hosted Linear follow-up honors the configured settlement state", async () => {
+  await using world = await openE2eWorld(false);
+  const publisher = join(world.stateDir, "publisher.json");
+  const settings = JSON.parse(readFileSync(publisher, "utf8")) as {
+    linear: Record<string, { teams: Record<string, { settleState: string }> }>;
+  };
+  const team = settings.linear[ORG_A]?.teams[TEAM_A];
+  if (!team) throw new Error("No Linear team settings");
+  team.settleState = "Canceled";
+  writeFileSync(publisher, JSON.stringify(settings));
+  world.tracker.pullText = "Refs ENG-42";
+  const { issue, common } = await mergedPull(world);
+  const followup = await runChildHost({ ...common, mode: "followup" });
+  expectSpawnExit(followup, 0, "followup child");
+  expect(issue.state.name).toBe("Canceled");
+}, 60_000);
+
+test("a hosted Linear follow-up keeps the issue open on an explicit Part of link", async () => {
+  await using world = await openE2eWorld(false);
+  world.tracker.pullText = "Refs ENG-42\n\nPart of ENG-42";
+  const { issue, pull, common } = await mergedPull(world);
+  const followup = await runChildHost({
+    ...common,
+    mode: "followup",
+    followupComment: "The pull request is only part of this issue.",
+  });
+  expectSpawnExit(followup, 0, "followup child");
+  expect(world.linear.mutations.settleStateUpdates).toBe(0);
+  expect(issue.state.name).toBe("In Progress");
+  const summary = followupSummary(world, pull.number);
+  expect(summary).toContain("only part of ENG-42");
+}, 60_000);
+
+test("a hosted Linear follow-up records why an unmet criterion leaves the issue open", async () => {
+  await using world = await openE2eWorld(false);
+  world.tracker.pullText = "Refs ENG-42";
+  const { issue, pull, common } = await mergedPull(world);
+  const reason = "Acceptance criterion 2 is not met: retries still repeat.";
+  const followup = await runChildHost({
+    ...common,
+    mode: "followup",
+    followupComment: reason,
+    followupSummary: reason,
+    followupStatus: "skipped",
+    followupTransition: false,
+  });
+  expectSpawnExit(followup, 0, "followup child");
+  expect(world.linear.mutations.settleStateUpdates).toBe(0);
+  expect(issue.state.name).toBe("In Progress");
+  expect(issue.comments.at(-1)?.body).toContain(reason);
+  const summary = followupSummary(world, pull.number);
+  expect(summary).toContain('did not settle "tracker": skipped');
 }, 60_000);
 
 test("a host killed between the filed issue and its comment files no second issue on recovery", async () => {
