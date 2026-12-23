@@ -230,3 +230,11 @@ export function storeRunningAttempts(
     }
   });
 }
+
+/** One item as it is read alone, and as the list has it. */
+export const bothReads = (hub: TestHub, workId: string) => [
+  hub.hub.workItem(workId, [WIDGETS.repositoryId]),
+  hub.hub
+    .openWorkItems([WIDGETS.repositoryId], 100, 0)
+    .items.find((item) => item.workId === workId),
+];
