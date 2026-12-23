@@ -33,6 +33,7 @@ import {
   sourcesConfig,
   teamDelivery,
   until,
+  webhookHealth,
 } from "./hub-sources-fixture.ts";
 import { frame } from "./hub-viewer-requests.ts";
 import { LOCATION } from "./source-bindings/github-registry.ts";
@@ -764,14 +765,7 @@ test.skipIf(!postgres)(
           "--class",
           "human-cli",
         ]);
-        const answer = await sendRequest(new URL(feed), {
-          path: "/feed/snapshot",
-          headers: [
-            ["Authorization", `Bearer ${token}`],
-            ["X-Jig-Webhook-Refusals", "1"],
-          ],
-          body: JSON.stringify(frame("viewer.snapshot", { views: ["health"] })),
-        });
+        const answer = await webhookHealth(feed, token);
         expect(answer.status).toBe(200);
         expect(JSON.parse(answer.bytes.toString())).toMatchObject({
           payload: { health: { webhookRefusals: { total: refused } } },
