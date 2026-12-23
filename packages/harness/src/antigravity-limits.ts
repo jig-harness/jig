@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseMs } from "../../../plugin/shared/time.ts";
 import type { Environment } from "./agent-env.ts";
-import { ANTIGRAVITY_PROFILE_ENV, validateProfileDir } from "./antigravity.ts";
+import {
+  ANTIGRAVITY_PROFILE_ENV,
+  ANTIGRAVITY_SIGN_IN,
+  antigravitySignInProblem,
+  validateProfileDir,
+} from "./antigravity.ts";
 import { initSmokeRepo, runBounded } from "./clients/check-sandbox.ts";
 import { isolate } from "./isolation.ts";
 import type { Limits, LimitsWindow } from "./limits-command.ts";
@@ -71,7 +76,10 @@ export async function antigravityLimits(
   record: InstallationRecord,
   env: Environment,
 ): Promise<Limits> {
-  if (validateProfileDir(env[ANTIGRAVITY_PROFILE_ENV])) return UNKNOWN;
+  const profile = env[ANTIGRAVITY_PROFILE_ENV];
+  if (profile === undefined || validateProfileDir(profile)) return UNKNOWN;
+  const signIn = antigravitySignInProblem(join(profile, ANTIGRAVITY_SIGN_IN));
+  if (signIn) return { state: "credential-revoked", reason: signIn.reason };
   const deadlineAtMs = now() + LOOK_MS;
   const scratch = mkdtempSync(join(tmpdir(), "jig-agy-usage-"));
   try {
@@ -120,7 +128,7 @@ async function readUsage(
     return isolated.code === "credential-revoked"
       ? {
           state: "credential-revoked",
-          reason: "The Antigravity profile needs a sign-in",
+          reason: isolated.reason,
         }
       : UNKNOWN;
   try {
