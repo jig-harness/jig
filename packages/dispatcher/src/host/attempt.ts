@@ -14,6 +14,7 @@ import {
   interruptedLaunch,
   orderExecution,
   questionsOf,
+  reportWorkerExit,
   type UndoClaim,
   workerEnd,
 } from "./finished.ts";
@@ -856,19 +857,11 @@ export function hostAttempts(
         : (mismatch ??
           (await answerOrHalt(session, order, refresh, halt, clock.now)));
     const exitCode = await end(claimed, session, answer, assignment.claim);
-    const elapsedMs = clock.now() - beganAtMs;
+    const endedAtMs = clock.now();
+    const elapsedMs = endedAtMs - beganAtMs;
     seat.agentEnded();
     log("ended", { workId, attempt, answer: answer.kind, exitCode });
     lease.workerEnded();
-    await ledger.exited(workId, attempt, {
-      kind: "launch-exited",
-      workerRunId: runId,
-      exitCode,
-      zeroLiveProcesses: true,
-      exitedAtMs: clock.now(),
-    });
-    if (mismatch && !mismatch.toolUnavailable)
-      throw new ProgramFailed(mismatch.reason);
     return finishExecution(
       ports,
       {
@@ -880,6 +873,11 @@ export function hostAttempts(
       },
       lease,
       assignment.undoClaim,
+      async () => {
+        await reportWorkerExit(ledger, grant, runId, exitCode, endedAtMs);
+        if (mismatch && !mismatch.toolUnavailable)
+          throw new ProgramFailed(mismatch.reason);
+      },
     );
   }
 

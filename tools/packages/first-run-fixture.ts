@@ -221,6 +221,7 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
   const killPushAt = at("kill-push-at");
   const cutsFile = at("cuts.json");
   const restartGate = at("restart-gate");
+  const exitReport = at("exit-report");
   writeFileSync(
     clock,
     `delete process.env.BUN_OPTIONS;
@@ -231,6 +232,16 @@ const restartBy = performance.now() + 20_000;
 while (existsSync(restartGate) && performance.now() < restartBy) await Bun.sleep(20);
 const fetch = globalThis.fetch;
 globalThis.fetch = Object.assign((url, options) => {
+  const exitReport = ${JSON.stringify(exitReport)};
+  if (String(url).endsWith("/v1/effect/reconcile") &&
+      String(options?.body).includes('"kind":"launch-started"') &&
+      existsSync(exitReport)) {
+    return (async () => {
+      writeFileSync(exitReport + ".waiting", "");
+      while (existsSync(exitReport) && !options?.signal?.aborted) await Bun.sleep(20);
+      return fetch(url, options);
+    })();
+  }
   const marker = ${JSON.stringify(killPushAt)};
   if (existsSync(marker)) {
     const step = readFileSync(marker, "utf8");
@@ -599,6 +610,9 @@ globalThis.setTimeout = Object.assign(
       }
     },
     killBeforePullReport: () => writeFileSync(killBeforeReport, ""),
+    holdExitReport: () => writeFileSync(exitReport, ""),
+    releaseExitReport: () => rmSync(exitReport, { force: true }),
+    exitReportWaiting: () => existsSync(`${exitReport}.waiting`),
     killRoundPushBefore: (step: "consume" | "reconcile" | "work/result") =>
       writeFileSync(killPushAt, step),
     /** Kill the dispatcher at each of these, one after the other. */
