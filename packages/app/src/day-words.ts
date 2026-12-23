@@ -68,9 +68,11 @@ export function breakdownFigure(
     (outcome, index) =>
       `${reported(counts[index] ?? 0)} ${outcome.toLowerCase()}`,
   );
+  // A line may break between the parts, never inside one.
+  const shown = parts.map((part) => part.replaceAll(" ", "\u00a0"));
   return figure(
     `${host.hostId}:breakdown`,
-    parts.join(" · "),
+    shown.join(" · "),
     `Of the ${attempts(sum(counts))} that ended on ${host.displayName} ${DAY}, ${parts.join(", ")}, in the order of the bar.`,
   );
 }

@@ -754,7 +754,7 @@ test("every figure of the last day says what it is, in one place, and the legend
       ],
       ["10", "Attempts: 10 attempts ended on Cedar in the last 24 hours."],
       [
-        "6 completed · 3 failed · 1 aborted",
+        "6\u00a0completed · 3\u00a0failed · 1\u00a0aborted",
         "Of the 10 attempts that ended on Cedar in the last 24 hours, 6 completed, 3 failed, 1 aborted, in the order of the bar.",
       ],
       [
