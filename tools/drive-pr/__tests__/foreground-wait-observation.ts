@@ -62,6 +62,34 @@ export async function capturedRunner(
   return targets ?? [];
 }
 
+/** A Windows table that binds the runner, then fails until a snapshot is supplied. */
+export function installWindowsOutageFixture(cwd: string) {
+  const shim = join(cwd, "shim");
+  mkdirSync(shim);
+  const snapshotFile = join(cwd, "native-snapshot.json");
+  const runnerFile = join(cwd, "runner-own.pid");
+  const marker = join(cwd, "owned.pid");
+  const deadlineGate = join(cwd, "start-deadline");
+  writeFakeProgram(
+    join(shim, "powershell.exe"),
+    `#!/usr/bin/env bun
+const fs = require("node:fs");
+if (!fs.existsSync(${JSON.stringify(marker)})) {
+  const pid = Number(fs.readFileSync(${JSON.stringify(runnerFile)}, "utf8"));
+  process.stdout.write(JSON.stringify([{
+    ProcessId: pid, ParentProcessId: 0,
+    CreationDate: "2026-10-19T00:00:00.0000000Z", CommandLine: "runner",
+  }]));
+} else {
+  const snapshot = ${JSON.stringify(snapshotFile)};
+  if (!fs.existsSync(snapshot)) process.exit(1);
+  process.stdout.write(fs.readFileSync(snapshot));
+}
+`,
+  );
+  return { shim, snapshotFile, runnerFile, marker, deadlineGate };
+}
+
 /** Process-enumerator fixture with observable failure and recovery boundaries. */
 export function installSnapshotFailureFixture(cwd: string) {
   const shim = join(cwd, "shim");
