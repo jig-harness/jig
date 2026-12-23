@@ -1099,8 +1099,10 @@ add the majors it can serve to its `host.json` (for example
 `"testPostgresMajors": [16]`) and restart the dispatcher. The dispatcher reports
 no major while it runs as root. Use a dispatcher and harness that both support
 this setting.
-The dispatcher reports enabled majors with executable server programs
-in its first status after connecting and in subsequent status reports.
+Shortly after connecting, the dispatcher asks the pinned harness whether it
+supports this setting. Once the harness confirms, the dispatcher reports the
+enabled majors with executable server programs in a fresh status and in every
+later one. Its first status after connecting may come before that answer.
 Work shows a reason when every eligible host lacks the required major.
 
 The harness initializes an empty database inside the pickup agent's isolation.
