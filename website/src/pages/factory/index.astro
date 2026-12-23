@@ -22,12 +22,12 @@ const mapHtml = await mdInline(f.intro[f.intro.length - 1] ?? "", "FACTORY.md");
 const pages = (NAV.find((n) => n.href === "/factory/")?.pages ?? []).slice(1);
 ---
 
-<Relay title="Jig as a software factory" description="The line every work item travels, what keeps it moving with nobody at the keyboard, and the scaffolding every station stands on.">
+<Relay title="Jig as a software factory" description="The line every work item travels, what a hub adds to it, and the scaffolding every station stands on.">
   <section class="page wrap">
     <div class="intro-row bleed">
       <div class="intro">
         <span class="eyebrow">Jig as a software factory · FACTORY.md</span>
-        <h1 class="display">One line for every change, kept moving when nobody is there.</h1>
+        <h1 class="display">One line for every change, from pickup to follow-up.</h1>
         <p class="problem" set:html={problemHtml} />
         <div class="prose" set:html={frameHtml} />
         <p class="muted small" set:html={mapHtml} />

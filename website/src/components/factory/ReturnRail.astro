@@ -5,10 +5,10 @@
 //
 // Given the line's stations, it draws the line's two rails instead. The
 // upper one is where a person merges, joined to the Merge station. The
-// lower one is the dispatcher, which runs where the follow-up return runs
-// and taps up into each station it starts when nobody does.
+// lower one is the hub, which runs where the follow-up return runs
+// and taps up into each station it starts by itself.
 import "../../styles/factory.css";
-import { dispatcherTaps, type Station } from "../../lib/data/factory.ts";
+import { hubTaps, type Station } from "../../lib/data/factory.ts";
 import { factory } from "../../lib/data/index.ts";
 import StatusMark from "../StatusMark.astro";
 
@@ -17,7 +17,7 @@ interface Props {
 }
 const { line } = Astro.props;
 const taps = line
-  ? [...dispatcherTaps(factory()).entries()].flatMap(([id, said]) => {
+  ? [...hubTaps(factory()).entries()].flatMap(([id, said]) => {
       const at = line.findIndex((s) => s.id === id);
       const s = line[at];
       return s ? [{ col: at + 1, n: s.n, name: s.name, said: said.join(" · ") }] : [];
@@ -51,7 +51,7 @@ const merge = line?.[mergeAt - 1];
           <span><span class="vh">The upper rail, at station {merge.n}, {merge.name}: </span>a person merges by default</span>
         </p>
       )}
-      <ul class="taps" aria-label="The stations the dispatcher starts">
+      <ul class="taps" aria-label="The stations the hub starts">
         {taps.map((t) => (
           <li style={`--c: ${t.col}`}>
             <span class="tap-n">{t.n}</span>
@@ -62,7 +62,7 @@ const merge = line?.[mergeAt - 1];
       </ul>
       <p class="return-text rail-text">
         <span>
-          On main's release, <a class="rail-name" href="/factory/unattended/">the dispatcher</a> started these stations when nobody did, every few minutes. A person merges by default; on main's release it merges only under an approved opt-in policy. ↺ Follow-up items enter the line again at station {line[0]?.n}.
+          With <a class="rail-name" href="/factory/unattended/">a hub</a>, these stations start by themselves. In your session, a person starts them. A person merges by default. ↺ Follow-up items enter the line again at station {line[0]?.n}.
         </span>
       </p>
     </div>
@@ -78,7 +78,7 @@ const merge = line?.[mergeAt - 1];
 
 <style>
   /* The line's two rails, under its stations: the upper one where a
-     person merges, joined to the Merge station, and the dispatcher's below it,
+     person merges, joined to the Merge station, and the hub's below it,
      where the follow-up return runs, tapping up into each station it starts.
      `--c` is a station's column; `--at` its center, on the row's own grid. */
   .rails {

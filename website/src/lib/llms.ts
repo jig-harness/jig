@@ -9,8 +9,8 @@
  * The glossary is not included: it is large, and most of it is not about Jig.
  */
 import { plain } from "./data/modules.ts";
+import { readmeOpening } from "./data/readme.ts";
 import { SITE_ORIGIN } from "./origin.ts";
-import { paragraphs } from "./source.ts";
 
 export interface Link {
   title: string;
@@ -61,9 +61,9 @@ export const SECTIONS: readonly SectionEntry[] = [
   {
     slug: "factory",
     summary:
-      "Jig as a software factory: the line every work item travels, the dispatcher that keeps it moving, and the scaffolding it stands on.",
+      "Jig as a software factory: the line every work item travels, the hub that can start the work, and the scaffolding it stands on.",
     title: "Software factory",
-    note: "the line, the dispatcher, the design pipeline, the scaffolding and the learning loop",
+    note: "the line, the step with a hub, the design pipeline, the scaffolding and the learning loop",
   },
   {
     slug: "adopt",
@@ -87,6 +87,11 @@ const ROOT_PAGES: readonly Link[] = [
     title: "Dashboard",
     route: "/dashboard/",
     note: "Work, Merge, Inbox, Queue and Health on the hub's dashboard, shown on sample data",
+  },
+  {
+    title: "Docs",
+    route: "/docs/",
+    note: "every document by what you want to do, and the reference by kind",
   },
   {
     title: "What you get",
@@ -132,7 +137,7 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
     {
       title: "Jig as a software factory",
       route: "/factory/",
-      note: "the line every work item travels, what keeps it moving with nobody at the keyboard, and the scaffolding every station stands on",
+      note: "the line every work item travels, what a hub adds to it, and the scaffolding every station stands on",
     },
     {
       title: "The line",
@@ -140,9 +145,9 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
       note: "the stations one work item passes from pickup to follow-up, who runs each and what each hands on, and the pull-request loop they run",
     },
     {
-      title: "With nobody at the keyboard",
+      title: "With a hub",
       route: "/factory/unattended/",
-      note: "the dispatcher: what it starts every few minutes, what reaches a person, the outcome log and its dashboard, accounts and their usage limits, and what it never does",
+      note: "the second step, where a server the team runs starts the work: what it starts, what reaches a person, what the dashboard shows, accounts and their usage limits, and what it never does",
     },
     {
       title: "Deciding what to build",
@@ -223,19 +228,11 @@ export function render(file: LlmsFile): string {
   return `${out.join("\n")}\n`;
 }
 
-/** README's bold tagline and the paragraph before it, which says what Jig is. */
+/** README's headline and what Jig is, as the root file's summary and opening. */
 export function readmeLead(readme: string): { summary: string; intro: string } {
-  const tagline = /^\*\*(.+?)\*\*\s*$/m.exec(readme)?.[1] ?? "Jig";
-  const before = readme
-    .slice(0, readme.indexOf(tagline))
-    .replace(/\*\*\s*$/, "");
-  const statement =
-    paragraphs(before)
-      .filter((p) => !/^!\[/.test(p))
-      .at(-1)
-      ?.replace(/\s*\n\s*/g, " ") ?? "";
+  const { headline, statement } = readmeOpening(readme);
   return {
-    summary: plain(tagline).replace(/\.$/, ""),
+    summary: plain(headline).replace(/\.$/, ""),
     intro: plain(statement),
   };
 }

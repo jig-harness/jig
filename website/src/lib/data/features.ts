@@ -249,9 +249,7 @@ export function parseFeatures(markdown: string): Features {
 export const FEATURE_PLATES: Record<string, PlateName> = {
   "an-audit-of-where-you-stand": "theodolite",
   "a-work-item-carried-from-pickup-to-merge": "crate",
-  // Stands in for the `timer` plate, which design/website.md's plate table
-  // holds as not yet drawn.
-  "a-line-that-runs-with-nobody-at-the-keyboard": "numberer",
+  "work-that-starts-by-itself-with-a-hub": "numberer",
   "review-in-tiers-with-an-arbiter-for-contested-findings": "sieves",
   "a-learning-loop-built-into-the-process": "ratchet",
   "decisions-recorded-found-again-and-turned-into-checks": "ledger",

@@ -3,7 +3,13 @@
  * menus, and search. The search index loads the first time search opens.
  */
 import { escapeHtml } from "../lib/escape-html.ts";
-import { type SearchEntry, search } from "../lib/search.ts";
+import {
+  movedTo,
+  opensSearch,
+  type SearchEntry,
+  search,
+  searchStatus,
+} from "../lib/search.ts";
 
 // ---------- theme: the system's until the reader picks light or dark ----------
 type Theme = "light" | "dark";
@@ -116,11 +122,23 @@ function loadIndex(): Promise<SearchEntry[] | undefined> {
   return index;
 }
 
-function setUpSearch(dialog: HTMLDialogElement): void {
+/** Whether the reader is typing in it, so `/` is a character and not a command. */
+const isField = (target: EventTarget | null): boolean =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || target.matches("input, textarea, select"));
+
+/** The dialog's field, its results and its status line, when it has all three. */
+function searchParts(dialog: HTMLDialogElement) {
   const input = dialog.querySelector<HTMLInputElement>("[data-search-input]");
   const list = dialog.querySelector<HTMLElement>("[data-search-results]");
   const status = dialog.querySelector<HTMLElement>("[data-search-status]");
-  if (!input || !list || !status) return;
+  return input && list && status ? { input, list, status } : undefined;
+}
+
+function setUpSearch(dialog: HTMLDialogElement): void {
+  const parts = searchParts(dialog);
+  if (!parts) return;
+  const { input, list, status } = parts;
   let results: SearchEntry[] = [];
   let selected = 0;
 
@@ -153,13 +171,7 @@ function setUpSearch(dialog: HTMLDialogElement): void {
     if (query !== input.value) return;
     results = search(entries ?? [], query);
     render();
-    status.textContent = !entries
-      ? "Search did not load. Docs, in the menu, lists every page."
-      : !query.trim()
-        ? "Type a word, a module id (M7) or a skill (drive-pr)."
-        : results.length
-          ? "↑ ↓ move · Enter open · Esc close"
-          : `Nothing matches “${query.trim()}”. Try a broader word, such as review.`;
+    status.textContent = searchStatus(!!entries, query, results.length);
   };
   const open = () => {
     if (document.querySelector("dialog[open]")) return;
@@ -168,37 +180,26 @@ function setUpSearch(dialog: HTMLDialogElement): void {
     void update();
   };
 
-  document.addEventListener("click", (event) => {
-    if (!(event.target instanceof Element)) return;
-    if (event.target.closest("[data-search-open]")) open();
+  for (const button of document.querySelectorAll("[data-search-open]"))
+    button.addEventListener("click", open);
+  dialog.addEventListener("click", (event) => {
     // A press on the dialog itself is a press on its backdrop.
-    else if (
-      event.target === dialog ||
-      event.target.closest("[data-search-close], .result")
-    )
+    const { target } = event;
+    if (!(target instanceof Element)) return;
+    if (target === dialog || target.closest("[data-search-close], .result"))
       dialog.close();
   });
   input.addEventListener("input", () => void update());
   input.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      if (!results.length) return;
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      select((selected + step + results.length) % results.length);
-    } else if (event.key === "Enter") {
-      list.querySelectorAll<HTMLElement>("[role=option]")[selected]?.click();
-    }
+    if (event.key === "Enter")
+      list.querySelector<HTMLElement>("[aria-selected=true]")?.click();
+    const to = movedTo(event.key, selected, results.length);
+    if (to === undefined) return;
+    event.preventDefault();
+    select(to);
   });
   document.addEventListener("keydown", (event) => {
-    const target = event.target;
-    const typing =
-      target instanceof HTMLElement &&
-      (target.isContentEditable ||
-        /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
-    const slash =
-      event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey;
-    const commandK = event.key === "k" && (event.metaKey || event.ctrlKey);
-    if (!(commandK || (slash && !typing))) return;
+    if (!opensSearch(event, isField(event.target))) return;
     event.preventDefault();
     open();
   });

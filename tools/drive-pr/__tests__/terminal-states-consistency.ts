@@ -531,12 +531,10 @@ const DRIVER_ONLY_EXIT_NAMES: ReadonlyArray<{
     constantName: "MAILBOX_PAUSE_TIMEOUT_EXIT",
     stateName: "MAILBOX_PAUSE_TIMEOUT",
   },
+  { constantName: "PUSH_HOLD_TIMEOUT_EXIT", stateName: "PUSH_HOLD_TIMEOUT" },
   { constantName: "TAKEN_OVER_EXIT", stateName: "TAKEN_OVER" },
   { constantName: "CI_REPAIR_SPENT_EXIT", stateName: "CI_REPAIR_SPENT" },
-  {
-    constantName: "CI_INFRA_PERSISTED_EXIT",
-    stateName: "CI_INFRA_PERSISTED",
-  },
+  { constantName: "CI_INFRA_PERSISTED_EXIT", stateName: "CI_INFRA_PERSISTED" },
 ];
 
 /**

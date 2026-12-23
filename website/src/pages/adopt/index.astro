@@ -2,7 +2,8 @@
 import SideIndex from "../../components/SideIndex.astro";
 import SkillCommand from "../../components/SkillCommand.astro";
 import Relay from "../../layouts/Relay.astro";
-import { md } from "../../lib/markdown.ts";
+import { readme } from "../../lib/data/index.ts";
+import { md, mdInline } from "../../lib/markdown.ts";
 import { START_SECTIONS } from "../../lib/plugin-guide.ts";
 import { REPO_URL } from "../../lib/routes.ts";
 import { read } from "../../lib/site.ts";
@@ -31,6 +32,7 @@ const stations = await Promise.all(
     html: await md(demote(take(source)), FROM),
   })),
 );
+const ways = await Promise.all(readme().ways.map((w) => mdInline(w.body, "README.md")));
 const auditStation = `st-${stations.length + 1}`;
 ---
 
@@ -43,6 +45,7 @@ const auditStation = `st-${stations.length + 1}`;
         ...stations.map((s, i) => ({ label: s.title, href: `#${s.id}`, num: String(i + 1) })),
         { label: "Run your first audit", href: `#${auditStation}`, num: String(stations.length + 1) },
         { label: "Then follow your guide", href: "#guides" },
+        { label: "Ways to use Jig", href: "#ways" },
       ]}
     />
     <article class="main">
@@ -91,6 +94,12 @@ const auditStation = `st-${stations.length + 1}`;
           </a>
         </div>
       </section>
+      <section class="ways" id="ways">
+        <h2>Ways to use Jig</h2>
+        <ul>
+          {ways.map((w) => <li set:html={w} />)}
+        </ul>
+      </section>
       <p class="source"><a class="out" href={`${REPO_URL}/blob/main/${FROM}`}>Source: {FROM}</a> · <a href="/adopt/plugin/">The rest of the plugin guide</a> · <a href="/adopt/configuration/">Every configuration field</a></p>
     </article>
   </section>
@@ -117,7 +126,8 @@ const auditStation = `st-${stations.length + 1}`;
   }
   .agent h2,
   .yourself,
-  .guides h2 {
+  .guides h2,
+  .ways h2 {
     font-family: var(--sans);
     font-weight: 650;
     font-size: 26px;
@@ -142,6 +152,20 @@ const auditStation = `st-${stations.length + 1}`;
   }
   .station > p {
     max-width: 70ch;
+  }
+  .ways {
+    margin-top: 40px;
+  }
+  .ways ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .ways li {
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+    max-width: 76ch;
+    line-height: 1.55;
   }
   .guides {
     margin-top: 44px;

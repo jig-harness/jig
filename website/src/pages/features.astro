@@ -1,5 +1,6 @@
 ---
 import ActorChip from "../components/ActorChip.astro";
+import HubStatus from "../components/HubStatus.astro";
 import ModChip from "../components/ModChip.astro";
 import Plate from "../components/Plate.astro";
 import SideIndex from "../components/SideIndex.astro";
@@ -13,6 +14,10 @@ import { stationsRunBy } from "../lib/skills-view.ts";
 import { headingId } from "../lib/view.ts";
 
 const FROM = "FEATURES.md";
+/** The feature that needs a hub, whose status stands under it. */
+const HUB = "work-that-starts-by-itself-with-a-hub";
+/** Anchors a feature had under an earlier heading. */
+const FORMER: Record<string, string[]> = { [HUB]: ["a-line-that-runs-with-nobody-at-the-keyboard"] };
 const f = features();
 const introHtml = await md(f.intro, FROM);
 // The Practice field beside its module chips: what it says besides the module
@@ -32,6 +37,7 @@ const list = await Promise.all(
       n: i + 1,
       id,
       plate,
+      former: FORMER[id] ?? [],
       problemHtml: `“${await mdInline(x.problem, FROM)}”`,
       bodyHtml: await md(x.body, FROM),
       practiceHtml: await mdInline(besideModules(x.practice), FROM),
@@ -91,6 +97,7 @@ const list = await Promise.all(
       {
         list.map((x) => (
           <section class="feature" id={x.id}>
+            {x.former.map((id) => <span id={id} />)}
             <div class="feature-head">
               <h2>
                 <span class="num">{x.n}</span>
@@ -102,6 +109,7 @@ const list = await Promise.all(
               <p set:html={x.problemHtml} />
             </blockquote>
             <div class="prose" set:html={x.bodyHtml} />
+            {x.id === HUB && <HubStatus />}
             <dl class="rail">
               {x.runs.length > 0 && (
                 <div class="row">
@@ -119,7 +127,7 @@ const list = await Promise.all(
                   {x.modules.map((m) => (
                     <ModChip id={m} />
                   ))}
-                  {x.practiceHtml && <span class="practice" set:html={x.practiceHtml} />}
+                  <span class="practice" hidden={!x.practiceHtml} set:html={x.practiceHtml} />
                 </dd>
               </div>
               {x.stations.length > 0 && (
