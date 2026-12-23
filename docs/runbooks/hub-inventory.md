@@ -34,12 +34,21 @@ a rename or a second clone keeps that ID:
    running work has ended and its write access is revoked.
 3. **Bindings.** On the Hub, run
    [`bind-source hub.json list`](../../packages/hub/README.md#binding-a-source).
-   Write each source that it shows as `served` under `bindings`, with the time
-   you read it. Take the publisher from the
+   It answers in one of two forms:
+   - **The Hub keeps the bindings.** Take each source shown as `served`. Its
+     generation is the `authorityGeneration` that a second `bind` of the same
+     source prints; that `bind` changes nothing.
+   - **A registry keeps them.** Take each source shown as
+     `managed@<generation>`. The ID in brackets after it is the Hub that holds
+     it: write that one as `hub`, also when it isn't yours, so that the
+     comparison can hold the repository. A line with `DRIFT` or `archived`
+     names a binding that no longer fits its source: leave it out and repair
+     it first.
+
+   Write each under `bindings`, with the time you read it as `verifiedAt`, in
+   UTC. Take the publisher from the
    [publisher's settings](../../packages/hub/README.md#publish-what-an-attempt-made)
-   on the host. The generation is the `authorityGeneration` that `bind-source`
-   prints: a second `bind` of a source that is already `served` prints it again
-   and changes nothing.
+   on the host.
 4. **Repositories you want served.** Write each under `repositories`, also one
    that no host has yet. Take this list from what the team works on, not from
    the clones. Give the tracker its own instance and namespace, because one
@@ -49,11 +58,12 @@ a rename or a second clone keeps that ID:
    `rollbackOwner` who can take it back. For one that isn't decided, give the
    reason in `wait` instead.
 5. **People.** Under `people`, write for each person the repositories that the
-   Hub [grants](../../packages/hub/README.md#let-a-viewer-in) them and the
-   ones they chose to work on.
+   Hub [grants](../../packages/hub/README.md#let-a-viewer-in) them, the
+   grant's `capabilities` and the repositories they chose to work on.
 
-`takenAt` is when you began, in UTC. `bindingMaxAgeHours` is how old a binding
-you read may be; 24 is a good start.
+`hub` is your Hub's instance ID, which `list` prints in its registry form and
+`hub.json` holds as `server.instanceId`. `bindingMaxAgeHours` is how long ago
+you may have read a binding when you compare; 24 is a good start.
 
 ## Compare
 
@@ -72,7 +82,7 @@ same as data.
 | `not-in-inventory` | A host, a registration or a binding has a repository that you didn't list. Add it, with a `wait` reason if it shouldn't be served. |
 | `binding-missing` | Bind the source, or give a `wait` reason. |
 | `binding-conflict` | Two bindings exist, or the one names another Hub, publisher or tracker. Find out which is right before anything else. |
-| `binding-stale` | Read the binding again and write the new time. |
+| `binding-stale` | You read it too long ago. Read it again and write the new time; an approval stays valid if nothing else changed. |
 | `earlier-writer:<host>` | Stop that host's earlier automation, as in [Change the active installation](hub.md#change-the-active-installation). |
 | `checkout-missing:<host>`, `host-missing`, `host-unknown:<host>` | Clone it there, list the host's checkouts, or take the host off the list. |
 | `<field>-missing`, `initialWriter-ineligible` | Fill in the field. The initial writer must be one of the `hosts`. |
@@ -80,12 +90,13 @@ same as data.
 
 Having a clone never lets a person see a repository. The second part of the
 output lists what each person may discover and what they work on. It comes from
-the grants alone, and `outside the grant` marks a choice that no grant covers.
+the grants alone, and only a grant with the capability `work.read` shows work.
+`outside the grant` marks a choice that no such grant covers.
 
 ## Approve the first run
 
 Each row has a revision: a short code over your entry and everything you read
-about that repository. When its other holds are gone, check the `confirm` lines
+about that repository, with the number of clones on each host. When its other holds are gone, check the `confirm` lines
 of the row yourself, then write the revision into `approvedRevision` and run
 the program again. If a binding, a host or an earlier registration changes
 later, the revision changes too, and the approval ends.

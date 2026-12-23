@@ -1,7 +1,6 @@
 {
   "version": 1,
   "hub": "hub-example",
-  "takenAt": "2030-01-02T12:00:00Z",
   "bindingMaxAgeHours": 24,
   "hosts": [
     {
@@ -91,6 +90,7 @@
   "people": [
     {
       "person": "developer-one",
+      "capabilities": ["work.read"],
       "granted": [
         { "forge": "github.com", "repositoryId": "1001" },
         { "forge": "github.com", "repositoryId": "1002" }

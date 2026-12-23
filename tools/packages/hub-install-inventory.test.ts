@@ -15,6 +15,11 @@ const program = fileURLToPath(
   new URL("../hub-install/inventory.ts", import.meta.url),
 );
 
+/** When these tests compare: an hour after the example's bindings were read. */
+const NOW = "2030-01-02T12:00:00Z";
+const compare = (value: unknown, now = NOW) =>
+  reconcile(readInventory(value), Temporal.Instant.from(now));
+
 type Changed = {
   -readonly [K in keyof Inventory]: Inventory[K] extends readonly (infer T)[]
     ? { -readonly [F in keyof T]: T[F] }[]
@@ -22,15 +27,18 @@ type Changed = {
 };
 
 /** The example with every row that can be ready approved, then changed. */
-function inventory(change: (draft: Changed) => void = () => undefined) {
+function inventory(
+  change: (draft: Changed) => void = () => undefined,
+  now?: string,
+) {
   const draft = JSON.parse(readFileSync(example, "utf8")) as Changed;
-  const { rows } = reconcile(readInventory(draft));
+  const { rows } = compare(draft);
   for (const row of draft.repositories) {
     const found = rows.find((r) => r.repositoryId === row.repositoryId);
     if (found && row.wait === undefined) row.approvedRevision = found.revision;
   }
   change(draft);
-  return reconcile(readInventory(draft));
+  return compare(draft, now);
 }
 
 function row(result: ReturnType<typeof reconcile>, repositoryId: string) {
@@ -49,9 +57,7 @@ test("two repositories with different trackers and publishers are ready once the
   const result = inventory();
   expect(row(result, "1001")).toMatchObject({ state: "ready", holds: [] });
   expect(row(result, "1002")).toMatchObject({ state: "ready", holds: [] });
-  const unapproved = reconcile(
-    readInventory(JSON.parse(readFileSync(example, "utf8"))),
-  );
+  const unapproved = compare(JSON.parse(readFileSync(example, "utf8")));
   expect(row(unapproved, "1001").holds).toEqual(["not-approved"]);
 });
 
@@ -81,6 +87,10 @@ test("overlapping hosts have one initial writer, and the operator confirms who s
   expect(row(running, "1001").holds).toEqual([
     "earlier-writer:builder-two",
     "approval-outdated",
+  ]);
+  expect(row(running, "1001").confirm).toEqual([
+    "only builder-one writes until the first run is accepted",
+    "earlier automation on builder-one is stopped",
   ]);
   const elsewhere = inventory((draft) => {
     for (const r of draft.repositories)
@@ -140,7 +150,7 @@ test.each<[string, string, (draft: Changed) => void]>([
     },
   ],
   [
-    "verified after the inventory",
+    "verified later than now",
     "binding-stale",
     (draft) => {
       binding(draft, "1002").verifiedAt = "2030-01-02T12:00:01Z";
@@ -163,6 +173,34 @@ test("an approval ends with a changed fact and outlives a fresh read of the same
     draft.hosts.reverse();
   });
   expect(row(reread, "1001").state).toBe("ready");
+});
+
+test("an approved repository is held again once its binding was read too long ago", () => {
+  expect(row(inventory(undefined, "2030-01-03T11:00:00Z"), "1001").state).toBe(
+    "ready",
+  );
+  expect(
+    row(inventory(undefined, "2030-01-03T11:00:01Z"), "1001").holds,
+  ).toEqual(["binding-stale"]);
+});
+
+test("another clone on the same host ends the approval, and so does its removal", () => {
+  const clone = { forge: "github.com", repositoryId: "1001" };
+  const add = (draft: Changed) => {
+    draft.hosts = draft.hosts.map((host) =>
+      host.host === "builder-one"
+        ? { ...host, checkouts: [...host.checkouts, clone] }
+        : host,
+    );
+  };
+  const two = row(inventory(add), "1001");
+  expect(two.holds).toEqual(["approval-outdated"]);
+  expect(two.confirm).toContain("builder-one has 2 checkouts of it");
+  const one = inventory((draft) => {
+    for (const r of draft.repositories)
+      if (r.repositoryId === "1001") r.approvedRevision = two.revision;
+  });
+  expect(row(one, "1001").holds).toEqual(["approval-outdated"]);
 });
 
 test("an eligible host without a checkout holds the repository", () => {
@@ -202,6 +240,18 @@ test("a clone on every host gives a person nothing that was not granted", () => 
   });
 });
 
+test("a grant without the right to read work lets a person discover nothing", () => {
+  const [person] = inventory((draft) => {
+    for (const each of draft.people) each.capabilities = ["health.read"];
+  }).people;
+  expect(person).toEqual({
+    person: "developer-one",
+    mayDiscover: [],
+    worksOn: [],
+    outsideGrant: ["github.com#1001"],
+  });
+});
+
 test("a misspelled, missing or repeated entry is refused instead of read past", () => {
   const damaged = (change: (draft: Record<string, unknown>) => void) => {
     const draft = JSON.parse(readFileSync(example, "utf8"));
@@ -212,7 +262,15 @@ test("a misspelled, missing or repeated entry is refused instead of read past", 
     "inventory.registrations must be a list",
   );
   expect(damaged((d) => (d.binding = []))).toThrow('unknown field "binding"');
-  expect(damaged((d) => (d.takenAt = "yesterday"))).toThrow("UTC time");
+  expect(damaged((d) => (d.bindingMaxAgeHours = "a day"))).toThrow(
+    "a whole number",
+  );
+  expect(
+    damaged((d) => {
+      const [first] = d.bindings as { verifiedAt: string }[];
+      if (first) first.verifiedAt = "yesterday";
+    }),
+  ).toThrow("UTC time");
   expect(damaged((d) => (d.version = 2))).toThrow("version must be 1");
   expect(
     damaged((d) => {
@@ -234,6 +292,10 @@ test("the program prints the example's holds and exits 1 while one is open", () 
   expectSpawnExit(shown, 1);
   expect(shown.stderr.toString()).toBe("");
   expect(shown.stdout.toString()).toContain("hold: not-in-inventory");
+  expect(shown.stdout.toString()).toContain(
+    "may discover: acme/app, acme-labs/tools",
+  );
+  expect(shown.stdout.toString()).toContain("works on: acme/app");
   expect(
     JSON.parse(run(example, "--json").stdout.toString()).rows,
   ).toHaveLength(4);

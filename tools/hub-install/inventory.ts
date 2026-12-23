@@ -55,6 +55,8 @@ interface Registration extends RepositoryKey {
 
 interface Person {
   readonly person: string;
+  /** What the Hub's grant allows, as it names it. */
+  readonly capabilities: readonly string[];
   readonly granted: readonly RepositoryKey[];
   readonly chosen: readonly RepositoryKey[];
 }
@@ -62,7 +64,6 @@ interface Person {
 export interface Inventory {
   readonly version: 1;
   readonly hub: string;
-  readonly takenAt: string;
   readonly bindingMaxAgeHours: number;
   readonly hosts: readonly {
     readonly host: string;
@@ -162,7 +163,6 @@ const tracker = object({ instance: text, namespace: text });
 const inventoryFile = object({
   version: (value, at) => must(value === 1, at, "1"),
   hub: text,
-  takenAt: time,
   bindingMaxAgeHours: count,
   hosts: list(object({ host: text, checkouts: list(object(repository)) })),
   registrations: list(object({ ...repository, host: text, stopped: flag })),
@@ -196,6 +196,7 @@ const inventoryFile = object({
   people: list(
     object({
       person: text,
+      capabilities: list(text),
       granted: list(object(repository)),
       chosen: list(object(repository)),
     }),
@@ -223,14 +224,13 @@ export function readInventory(value: unknown): Inventory {
   return inventory;
 }
 
-const msOf = (instant: string) =>
-  Temporal.Instant.from(instant).epochMilliseconds;
 const sameTracker = (a: Tracker, b: Tracker) =>
   a.instance === b.instance && a.namespace === b.namespace;
 
 function bindingHolds(
-  { hub, takenAt, bindingMaxAgeHours, bindings }: Inventory,
+  { hub, bindingMaxAgeHours, bindings }: Inventory,
   row: Intended,
+  now: Temporal.Instant,
 ): string[] {
   const own = bindings.filter((binding) => keyOf(binding) === keyOf(row));
   const [binding] = own;
@@ -241,10 +241,12 @@ function bindingHolds(
     binding.publisher !== row.publisher ||
     !row.tracker ||
     !sameTracker(binding.tracker, row.tracker);
-  const age = msOf(takenAt) - msOf(binding.verifiedAt);
+  const age =
+    now.epochMilliseconds -
+    Temporal.Instant.from(binding.verifiedAt).epochMilliseconds;
   return [
     ...(wrong ? ["binding-conflict"] : []),
-    // One verified after the inventory was taken belongs to a later one.
+    // A time that is still to come proves no reading.
     ...(age < 0 || age > bindingMaxAgeHours * HOUR_MS ? ["binding-stale"] : []),
   ];
 }
@@ -271,13 +273,17 @@ const REQUIRED = [
   "rollbackOwner",
 ] as const satisfies readonly (keyof Intended)[];
 
-function rowHolds(inventory: Inventory, row: Intended): string[] {
+function rowHolds(
+  inventory: Inventory,
+  row: Intended,
+  now: Temporal.Instant,
+): string[] {
   const writer = row.initialWriter;
   return [
     ...REQUIRED.filter((field) => row[field] === undefined).map(
       (field) => `${field}-missing`,
     ),
-    ...bindingHolds(inventory, row),
+    ...bindingHolds(inventory, row, now),
     ...hostHolds(inventory, row),
     ...(writer !== undefined && !row.hosts?.includes(writer)
       ? ["initialWriter-ineligible"]
@@ -287,6 +293,9 @@ function rowHolds(inventory: Inventory, row: Intended): string[] {
       .map(({ host }) => `earlier-writer:${host}`),
   ];
 }
+
+/** The same order on every machine, whatever its language. */
+const byCode = (a: string, b: string) => (a < b ? -1 : Number(a > b));
 
 /** What an approval of this row rests on: the row itself and every fact that
  * was read about its repository. */
@@ -304,11 +313,11 @@ function revisionOf(
     Array.isArray(value)
       ? value
           .map(canonical)
-          .sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1))
+          .sort((a, b) => byCode(JSON.stringify(a), JSON.stringify(b)))
       : isRecord(value)
         ? Object.fromEntries(
             Object.keys(value)
-              .sort()
+              .sort(byCode)
               .map((field) => [field, canonical(value[field])]),
           )
         : value;
@@ -318,8 +327,8 @@ function revisionOf(
     bound,
     registered: about(registrations),
     onHosts: hosts
-      .filter(({ checkouts }) => about(checkouts).length)
-      .map(({ host }) => host),
+      .map(({ host, checkouts }) => ({ host, count: about(checkouts).length }))
+      .filter(({ count }) => count),
   };
   return createHash("sha256")
     .update(JSON.stringify(canonical(facts)))
@@ -334,12 +343,15 @@ function confirmations(
 ): string[] {
   const { hosts, registrations } = inventory;
   const same = (entry: RepositoryKey) => keyOf(entry) === keyOf(key);
-  const earlier = registrations.filter(same).map(({ host }) => host);
+  const earlier = registrations.filter(same);
   return [
     ...(row?.initialWriter
       ? [`only ${row.initialWriter} writes until the first run is accepted`]
       : []),
-    ...earlier.map((host) => `earlier automation on ${host} is stopped`),
+    // One that still runs is a hold, and nothing to confirm yet.
+    ...earlier
+      .filter(({ stopped }) => stopped)
+      .map(({ host }) => `earlier automation on ${host} is stopped`),
     ...(earlier.length ? [] : ["no earlier registration names it"]),
     ...hosts.flatMap(({ host, checkouts }) => {
       const count = checkouts.filter(same).length;
@@ -352,10 +364,11 @@ function holdsOf(
   inventory: Inventory,
   row: Intended | undefined,
   revision: string,
+  now: Temporal.Instant,
 ): string[] {
   if (!row) return ["not-in-inventory"];
   if (row.wait !== undefined) return [`waits: ${row.wait}`];
-  const holds = rowHolds(inventory, row);
+  const holds = rowHolds(inventory, row, now);
   if (row.approvedRevision === undefined) return [...holds, "not-approved"];
   return row.approvedRevision === revision
     ? holds
@@ -377,9 +390,10 @@ function rowOf(
   inventory: Inventory,
   key: RepositoryKey,
   row: Intended | undefined,
+  now: Temporal.Instant,
 ): InventoryRow {
   const revision = revisionOf(inventory, key, row);
-  const holds = holdsOf(inventory, row, revision);
+  const holds = holdsOf(inventory, row, revision, now);
   const closed = row?.wait === undefined ? "hold" : "waits";
   const { name, ...rest } = planned(row ?? {});
   return {
@@ -393,7 +407,10 @@ function rowOf(
   };
 }
 
-export function reconcile(inventory: Inventory): {
+export function reconcile(
+  inventory: Inventory,
+  now: Temporal.Instant,
+): {
   rows: InventoryRow[];
   people: PersonRow[];
 } {
@@ -410,11 +427,14 @@ export function reconcile(inventory: Inventory): {
     if (!all.has(keyOf(key))) all.set(keyOf(key), key);
   }
   const rows = [...all].map(([id, { forge, repositoryId }]) =>
-    rowOf(inventory, { forge, repositoryId }, intended.get(id)),
+    rowOf(inventory, { forge, repositoryId }, intended.get(id), now),
   );
   // Only a grant lets a person see a repository. A checkout or a registration
   // is about a host, so neither is read here.
-  const people = inventory.people.map(({ person, granted, chosen }) => {
+  const people = inventory.people.map((entry) => {
+    const { person, capabilities, chosen } = entry;
+    // The Hub shows work only to a grant that also has this capability.
+    const granted = capabilities.includes("work.read") ? entry.granted : [];
     const may = new Set(granted.map(keyOf));
     const names = (keys: readonly RepositoryKey[]) => [
       ...new Set(keys.map(nameOf)),
@@ -442,11 +462,18 @@ function printed({ rows, people }: ReturnType<typeof reconcile>): string {
         `         first run: ${row.trialScope}; way back: ${row.rollbackOwner ?? "nobody"}`,
       );
   }
+  const known = new Map(rows.map((row) => [nameOf(row), row.name]));
+  const listed = (names: readonly string[]) =>
+    names.map((name) => known.get(name) ?? name).join(", ") || "nothing";
   lines.push("People");
   for (const { person, mayDiscover, worksOn, outsideGrant } of people)
     lines.push(
-      `  ${person}: may discover ${mayDiscover.length}, works on ${worksOn.length}`,
-      ...outsideGrant.map((name) => `         outside the grant: ${name}`),
+      `  ${person}`,
+      `         may discover: ${listed(mayDiscover)}`,
+      `         works on: ${listed(worksOn)}`,
+      ...(outsideGrant.length
+        ? [`         outside the grant: ${listed(outsideGrant)}`]
+        : []),
     );
   return lines.join("\n");
 }
@@ -464,6 +491,7 @@ function main(): number {
   if (!file || extra) throw new HubInstallError(USAGE);
   const result = reconcile(
     readInventory(JSON.parse(readFileSync(file, "utf8"))),
+    Temporal.Now.instant(),
   );
   console.log(values.json ? JSON.stringify(result, null, 2) : printed(result));
   const open =
