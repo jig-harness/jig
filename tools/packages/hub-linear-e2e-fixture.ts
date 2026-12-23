@@ -87,6 +87,30 @@ export interface StandInHistoryEntry {
   readonly toAssigneeId?: string | null;
 }
 
+/** Add an update's change of the state or assignee, made as `actorId`, to the
+ * issue's history. */
+function recordUpdate(
+  before: { readonly stateId: string; readonly assigneeId: string | null },
+  after: StandInLinearIssue,
+  actorId: string,
+) {
+  const stateId = after.state.id;
+  const assigneeId = after.assignee?.id ?? null;
+  const entry: StandInHistoryEntry = {
+    createdAt: after.updatedAt,
+    actorId,
+    ...(stateId !== before.stateId && {
+      fromStateId: before.stateId,
+      toStateId: stateId,
+    }),
+    ...(assigneeId !== before.assigneeId && {
+      fromAssigneeId: before.assigneeId,
+      toAssigneeId: assigneeId,
+    }),
+  };
+  after.history = [...(after.history ?? []), entry];
+}
+
 /** A person changes the state or assignee at `at`, and the issue's history
  * says so. */
 export function personEdit(
@@ -397,9 +421,9 @@ export function startStandInLinearServer(
         data: { issueUpdate: { success: false, issue: null } },
       });
     const states = org.teams[found.teamId] ?? [];
-    const from = {
-      state: found.state.id,
-      assignee: found.assignee?.id ?? null,
+    const before = {
+      stateId: found.state.id,
+      assigneeId: found.assignee?.id ?? null,
     };
     let kind: LinearMutationKind | undefined;
     if (typeof input.stateId === "string") {
@@ -414,24 +438,10 @@ export function startStandInLinearServer(
       kind = "claim-assign";
     }
     const { updatedAt } = found;
-    const to = { state: found.state.id, assignee: found.assignee?.id ?? null };
-    if (kind)
-      found.history = [
-        ...(found.history ?? []),
-        {
-          createdAt: updatedAt,
-          actorId: org.viewer.id,
-          ...(from.state !== to.state && {
-            fromStateId: from.state,
-            toStateId: to.state,
-          }),
-          ...(from.assignee !== to.assignee && {
-            fromAssigneeId: from.assignee,
-            toAssigneeId: to.assignee,
-          }),
-        },
-      ];
-    if (kind) await onAfterMutation?.(kind, { issueId: id });
+    if (kind) {
+      recordUpdate(before, found, org.viewer.id);
+      await onAfterMutation?.(kind, { issueId: id });
+    }
     return Response.json({
       data: {
         organization: { id: org.orgId },

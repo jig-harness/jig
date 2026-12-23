@@ -515,6 +515,25 @@ interface ClaimOptions {
   readonly save?: () => void;
 }
 
+/** Save what a write asks for before it is sent, unless the issue `shown`
+ * right before it has the value already. */
+const intend =
+  (
+    record: ClaimRecord,
+    save: () => void,
+    field: keyof ClaimedFields,
+    toId: string,
+  ) =>
+  (shown: ClaimedFields & { viewerId: string | null; updatedAtMs: number }) => {
+    if (shown[field] === toId || !shown.viewerId) return;
+    const { viewerId, updatedAtMs: sinceMs } = shown;
+    record.intents = {
+      ...record.intents,
+      [field]: { toId, viewerId, sinceMs },
+    };
+    save();
+  };
+
 async function tryClaim(options: ClaimOptions): Promise<void> {
   const { settings, offer, grant, ledger, now, signal } = options;
   const { record = {}, save = () => undefined } = options;
@@ -569,20 +588,6 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
     };
     const reason = refusal(read);
     if (reason) throw new ProgramFailed(reason);
-    /** Save what a write asks for before it is sent, unless it is set. */
-    const intended = (
-      field: keyof ClaimedFields,
-      toId: string,
-      shown: typeof read,
-    ) => {
-      if (shown[field] === toId || !shown.viewerId) return;
-      const { viewerId, updatedAtMs: sinceMs } = shown;
-      record.intents = {
-        ...record.intents,
-        [field]: { toId, viewerId, sinceMs },
-      };
-      save();
-    };
     record.claimed = {
       ...(resolved ? { stateId: resolved.id } : {}),
       ...(assignee ? { assigneeId: assignee.id } : {}),
@@ -615,7 +620,8 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
               resolved.name,
               (shown) => {
                 const refused = refusal(shown);
-                if (!refused) intended("stateId", resolved.id, shown);
+                if (!refused)
+                  intend(record, save, "stateId", resolved.id)(shown);
                 return refused;
               },
               signal,
@@ -658,7 +664,8 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
                   save();
                 }
                 const refused = refusal(shown, true);
-                if (!refused) intended("assigneeId", assignee.id, shown);
+                if (!refused)
+                  intend(record, save, "assigneeId", assignee.id)(shown);
                 return refused;
               },
               signal,
