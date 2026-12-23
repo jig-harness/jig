@@ -754,6 +754,15 @@ export class MergeActions {
     return ["Checking again", offline];
   }
 
+  /** What the heading shows, for whoever waits on the pane: the Hub's answer,
+   * a request on its way, or a wait for Jig. */
+  #shows(): "answered" | "sending" | "checking" {
+    if (this.#sending || this.#retry) return "sending";
+    if (this.#live && (this.#target?.unanswered || this.#item))
+      return "answered";
+    return "checking";
+  }
+
   #paint(): void {
     const key = JSON.stringify([
       this.#item,
@@ -788,7 +797,7 @@ export class MergeActions {
           ? "stopped"
           : "pending";
     heading.dataset.focus = "merge-status";
-    heading.dataset.mergeStatus = "";
+    heading.dataset.mergeStatus = this.#shows();
     replaceWithFocus(
       this.root,
       heading,
