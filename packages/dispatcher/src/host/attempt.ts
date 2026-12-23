@@ -48,6 +48,7 @@ import {
   retryLinearClaim,
 } from "./linear-claim.ts";
 import {
+  HubReadCancelled,
   keepLease,
   type KeptLease,
   mayStartLater,
@@ -736,10 +737,12 @@ export function hostAttempts(
     const read = async (timeoutMs: number, isRunning = false) => {
       reads += 1;
       const name = String(reads);
-      const evidence = () => assignment.read(signal, timeoutMs, isRunning);
-      const said = isRunning
-        ? await evidence()
-        : await untilHubRead(evidence, signal);
+      const evidence = (bounded: AbortSignal) =>
+        assignment.read(bounded, timeoutMs, isRunning);
+      const said =
+        isRunning || offer.target.targetKind === "pickup"
+          ? await evidence(signal)
+          : await untilHubRead(evidence, signal);
       return workspace.freeze(name, offer, grant, said, clock.now());
     };
     const prevented = new ProgramFailed("The attempt can no longer launch");
@@ -850,7 +853,10 @@ export function hostAttempts(
           reason = await work(claimed, ledger, { signal, stop }, lease);
         } catch (error) {
           if (!(error instanceof ProgramFailed)) throw error;
-          const free = freeEnd(error);
+          const free =
+            error instanceof HubReadCancelled
+              ? error.releaseReason
+              : freeEnd(error);
           if (free)
             reason = signal.reason === "work-stopped" ? "stopped" : free;
           log("not-started", { workId: grant.workId, reason: error.message });

@@ -8,6 +8,7 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { eventually } from "./dispatcher-host-fixture.ts";
 import { readHub, until } from "./hub-sources-fixture.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
 import { type FirstRun, REPO } from "./first-run-fixture.ts";
@@ -373,7 +374,21 @@ test.skipIf(isSkipped)(
           join(world.cwd, "no-sign-in.env"),
         );
         review.check("FAILURE");
-        await world.tell("2026-12-16T11:00:00.0Z line\n##[error]Lint is red.");
+        const pid = world.mainPid();
+        {
+          using reads = world.holdHubReads();
+          await world.tell(
+            "2026-12-16T11:00:00.0Z line\n##[error]Lint is red.",
+          );
+          await eventually(
+            "the round retries twice or ends",
+            () => reads.attempts() > 2 || world.attempts(PULL).some(Boolean),
+            60_000,
+          );
+          expect(reads.attempts()).toBeGreaterThan(2);
+          expect(world.attempts(PULL)).toEqual([null]);
+          expect(world.mainPid()).toBe(pid);
+        }
         await agentEvent(suite, "staying");
         const roundStart = await world.event("started", PULL);
         expect(roundStart).toMatchObject({ runner: "unsigned" });
