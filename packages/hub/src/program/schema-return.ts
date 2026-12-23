@@ -17,7 +17,9 @@ function returnTo(databasePath: string) {
     throw new Refusal(
       "invalid-configuration",
       undefined,
-      `this Hub has recorded a rollout (${used}), and the release before it cannot repeat that from the recovery log. Go on with this release or a newer one`,
+      used === "push_seed_boundary"
+        ? "this Hub has an unapplied Push seed. Let Push finish applying it before returning to schema 7"
+        : `this Hub has recorded a rollout (${used}), and the release before it cannot repeat that from the recovery log. Go on with this release or a newer one`,
     );
   }
   db.run("COMMIT");

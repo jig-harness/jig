@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import type { Clock } from "../../clock.ts";
+import { isoFromMs } from "../../time.ts";
 import {
   type ClaimResult,
   type ClaimTracker,
@@ -588,8 +589,9 @@ describe("the claim marker as the claim's token", () => {
     expect(ran).toBe(false);
   });
 
-  it("settles two attempts with same-time markers, each missing its own marker for one read: the earlier-listed reclaims and the later-listed stands down", async () => {
-    const sameAt = new Date().toISOString();
+  it.each([0, 15_000])("settles a %i ms recovery stagger", async (stagger) => {
+    let now = 1_800_000_000_000;
+    const sameAt = isoFromMs(now);
     const s = store();
     // Each host lists only its own marker on the read-back, misses it on the
     // read after the write, then lists every comment in the shared order.
@@ -615,31 +617,27 @@ describe("the claim marker as the claim's token", () => {
         },
       });
     };
-    let writing = 0;
-    const bothWriting = Promise.withResolvers<void>();
-    // Each attempt has its own clock, which every pause moves on.
-    const clockOf = (): Clock => {
-      let now = Date.now();
-      return {
-        now: () => now,
-        sleep: async () => {
-          now += 3_000;
-        },
-      };
-    };
-    const claimIt = () =>
-      claimWithMarker(
-        host(),
-        "#5",
-        FACTS,
-        async () => {
-          if (++writing === 2) bothWriting.resolve();
-          await bothWriting.promise;
-          return claimed();
-        },
-        clockOf(),
-      );
-    const [a, b] = await Promise.all([claimIt(), claimIt()]);
+    const firstWrite = Promise.withResolvers<void>();
+    const secondWrite = Promise.withResolvers<void>();
+    let tick = Promise.withResolvers<void>();
+    const clock: Clock = { now: () => now, sleep: () => tick.promise };
+    const claimIt = (write: Promise<void>) =>
+      claimWithMarker(host(), "#5", FACTS, () => write.then(claimed), clock);
+    const claims = Promise.all([
+      claimIt(firstWrite.promise),
+      claimIt(secondWrite.promise),
+    ]);
+    firstWrite.resolve();
+    // Flush both hosts' in-memory tracker calls before the next recovery read.
+    for (let elapsed = 0; elapsed <= RECOVERY_DEADLINE_MS; elapsed += 3_000) {
+      if (elapsed === stagger) secondWrite.resolve();
+      const previous = tick;
+      tick = Promise.withResolvers<void>();
+      previous.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      now += 3_000;
+    }
+    const [a, b] = await claims;
     expect([a.recovery, b.recovery]).toEqual(["reclaimed", "unresolved"]);
     expect([a.outcome, b.outcome]).toEqual(["claimed", "stood_down"]);
   });

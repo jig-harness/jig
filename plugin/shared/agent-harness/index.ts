@@ -7,10 +7,8 @@
  * `port.ts` and listing it here; `registerHarness` adds one for the life of
  * the process, which is how a test runs a harness Jig does not ship.
  *
- * The native Antigravity CLI adapter (`antigravity.ts`) is not listed until
- * the pass launch boundary can enforce its opt-in read-only settings and its
- * seat, scope, host and version admission; its Hub route runs through the
- * standalone harness and host dispatcher admission path.
+ * Antigravity supplies running-session discovery here. Its Hub launch route
+ * runs through the standalone harness and host dispatcher admission path.
  *
  * Callers find a harness by what they hold: an account's or a launch
  * record's vendor (`harnessNamed`), the program a pass command starts
@@ -18,10 +16,17 @@
  */
 import { basename } from "node:path";
 import { Defect } from "../outcome.ts";
+import { antigravitySessionReader } from "./antigravity-session.ts";
 import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
 import { opencode } from "./opencode.ts";
-import type { AgentHarness, HarnessName, HostEnvironment } from "./port.ts";
+import type {
+  AgentHarness,
+  HarnessName,
+  HostEnvironment,
+  RunningSession,
+  RunningSessionReader,
+} from "./port.ts";
 
 export type {
   AccountIdentity,
@@ -37,6 +42,50 @@ const registered: AgentHarness[] = [claudeCode, codex, opencode];
 /** Every registered harness, built-in ones first. */
 export function harnesses(): readonly AgentHarness[] {
   return registered;
+}
+
+/** How long discovery may take across every reader before it reports nothing. */
+const RUNNING_SESSION_DEADLINE_MS = 3_000;
+
+/** A reader's answer by `ms`; a reader that throws, rejects or is late counts as not detected. */
+async function readBy(
+  read: () => ReturnType<RunningSessionReader>,
+  ms: number,
+): Promise<{ session: string | null } | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      Promise.resolve()
+        .then(read)
+        .catch(() => null),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The harness and session that started this command, when identifiable.
+ * Every reader shares one deadline, so discovery always settles.
+ */
+export async function runningSession(
+  env: HostEnvironment = process.env,
+  deadlineMs = RUNNING_SESSION_DEADLINE_MS,
+): Promise<RunningSession | null> {
+  const until = performance.now() + deadlineMs;
+  for (const harness of [...registered, antigravitySessionReader]) {
+    const reader = harness.runningSession;
+    if (reader === undefined) continue;
+    const left = until - performance.now();
+    if (left <= 0) return null;
+    const observed = await readBy(() => reader(env), left);
+    if (observed != null)
+      return { harness: harness.name, session: observed.session };
+  }
+  return null;
 }
 
 /** The harness a caller with no session to read falls back to: the first registered, Claude Code. */

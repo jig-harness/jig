@@ -6,6 +6,7 @@
  * instructions.
  */
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
+import { GITHUB_LOGIN_SOURCE } from "../../../../../plugin/shared/forge-logins.ts";
 import { homedir } from "node:os";
 import { isAbsolute, join, type posix, resolve } from "node:path";
 import {
@@ -204,11 +205,14 @@ function notionSetting(value: unknown): string | null {
 }
 
 /**
- * An `owner/name` GitHub repository: an owner of letters, digits and single
- * inner hyphens, and a name of letters, digits, `.`, `_` and `-`.
+ * An `owner/name` GitHub repository: an owner in the login grammar (letters,
+ * digits and single inner hyphens, optionally an Enterprise Managed User's
+ * short code such as `mona_acme`, at most 39 characters in all), and a name
+ * of letters, digits, `.`, `_` and `-`.
  */
-const GITHUB_REPOSITORY =
-  /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\/[A-Za-z0-9._-]{1,100}$/;
+const GITHUB_REPOSITORY = new RegExp(
+  `^${GITHUB_LOGIN_SOURCE}/[A-Za-z0-9._-]{1,100}$`,
+);
 
 /** `reflection.github`: the repository the store keeps its issues in. */
 export function githubSetting(value: unknown): string | null {

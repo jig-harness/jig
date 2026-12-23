@@ -112,4 +112,10 @@ export const BUDGET_MIGRATIONS: readonly Migration[] = [
       unit TEXT NOT NULL, repository TEXT NOT NULL
     );`,
   },
+  {
+    // An account's open reservations, which count on every day until they
+    // settle (`provider-budget.ts`), found without reading its settled rows.
+    additive: true,
+    sql: "CREATE INDEX provider_pass_account_open ON provider_pass (account) WHERE source = 'reserved';",
+  },
 ];

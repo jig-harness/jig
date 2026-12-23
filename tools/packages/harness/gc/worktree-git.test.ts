@@ -326,7 +326,7 @@ test("a detached worktree is proven by the pull request a drive attached it to, 
     value: {
       state: "live",
       reason:
-        "branch has an open pull request; HEAD is detached; pull request #7 is named by the drive's tree record",
+        "detached HEAD has an open pull request; HEAD is detached; pull request #7 is named by the drive's tree record",
     },
   });
   expect(ghCalls(f)).toContain("pr view 7 --repo github.com/team/repo");
@@ -350,7 +350,7 @@ test("a detached worktree no drive recorded is judged by the pull requests the f
     value: {
       state: "live",
       reason:
-        "branch has an open pull request; HEAD is detached; the forge lists pull requests #9, #10 as holding its commit",
+        "detached HEAD has an open pull request; HEAD is detached; the forge lists pull requests #9, #10 as holding its commit",
     },
   });
   expect(ghCalls(f)).toContain(
@@ -498,7 +498,7 @@ test("a detached worktree moved onto a stacked branch's work is not proven by th
     value: {
       state: "live",
       reason:
-        "branch has an open pull request; HEAD is detached; the forge lists pull request #8 as holding its commit",
+        "detached HEAD has an open pull request; HEAD is detached; the forge lists pull request #8 as holding its commit",
     },
   });
   // The record's own branch holding the head makes it the drive's work again

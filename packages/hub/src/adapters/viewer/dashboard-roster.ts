@@ -3,6 +3,7 @@ import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
+import type { WorkRepository } from "../../storage/work-repositories.ts";
 import type { Delta } from "./feed-batch.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
@@ -13,7 +14,7 @@ export function dashboardRows(
   turn: ReadTurn,
   repositories: readonly BoundRepository[],
   access: ViewerAccess,
-  scoped: readonly string[],
+  scoped: readonly WorkRepository[],
   candidates: ReadonlyMap<string, WorkItem | undefined> | undefined,
   atMs: number,
   projected?: Map<string, ViewerRowUpdate | null>,

@@ -1,6 +1,7 @@
 // Scope: Last 24 hours and the review rounds in a real browser. Every figure of
 // the day explains itself by hover, focus and tap, inside a phone's width; a
-// thin part keeps its target; and the review rounds hold their room while read.
+// thin part keeps its target; a part of a bar links to its items in Work by
+// pointer, keyboard and finger; and the review rounds hold their room while read.
 import { expect, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -31,7 +32,7 @@ async function build(directory: string) {
       availableSlots: 6, activeAttemptCount: 2, metrics24h: metrics });
     const state = {
       phase: "live", now: NOW, scopeEpoch: 1, current: true,
-      authority: { fleetScope: "all" },
+      authority: { fleetScope: "all", workFilters: ["endedOn"] },
       view: { rows: new Map(), inbox: new Map(), health: { hosts: [
         host("a", "Cedar", { completedAttempts: 300, failedAttempts: 1,
           abortedAttempts: 40, medianAttemptDurationMs: 1560000,
@@ -211,7 +212,8 @@ const popover = (page: Page) =>
   page.$eval(".act-pop", (node) => {
     if ((node as HTMLElement).hidden) return undefined;
     const { left, right, top, bottom } = node.getBoundingClientRect();
-    return { text: node.textContent, left, right, top, bottom };
+    const text = node.querySelector("span")?.textContent;
+    return { text, left, right, top, bottom };
   });
 
 async function checkBottomEdge(
@@ -276,9 +278,10 @@ async function checkFigures(
       fail(`${key} needs one accessible name`);
   }
   for (const input of ["hover", "focus", "tap"]) {
-    await page.mouse.move(0, 0);
-    await page.keyboard.press("Escape");
     for (const figure of figures) {
+      // An open popover's link may stand over the next figure.
+      await page.mouse.move(0, 0);
+      await page.keyboard.press("Escape");
       const { x, y } = await atFigure(page, figure.key);
       if (input === "tap") await page.touchscreen.tap(x, y);
       else if (input === "hover") await page.mouse.move(x, y);
@@ -561,6 +564,120 @@ async function checkPendingFull(page: Page, fail: (message: string) => void) {
     fail("the combined pending item puts rounds after approval history");
 }
 
+const LINKED = `${"b".repeat(32)}:failed`;
+
+/** The link of a part's popover: where it stands, and whether it has focus. */
+const itemsLink = (page: Page) =>
+  page.$eval(".act-pop-link", (node) => {
+    const { document, window } = globalThis as unknown as Window;
+    const link = node as unknown as HTMLElement;
+    const pop = link.closest(".act-pop") as HTMLElement | null;
+    if (link.hidden || pop?.hidden) return undefined;
+    const { left, right, top, bottom } = link.getBoundingClientRect();
+    return {
+      left,
+      right,
+      top,
+      bottom,
+      href: link.getAttribute("href"),
+      focused: document.activeElement === link,
+      coarse: window.matchMedia("(pointer: coarse)").matches,
+    };
+  });
+
+const address = (page: Page) =>
+  page.evaluate(() => (globalThis as unknown as Window).location.hash);
+
+/** "Show these items" by pointer, keyboard and finger. */
+async function checkItemsLink(
+  page: Page,
+  name: string,
+  width: number,
+  theme: string,
+  evidence: string | undefined,
+  fail: (message: string) => void,
+) {
+  const phone = width < 600;
+  const expected = `#work?ended=${"b".repeat(32)}.failed`;
+  const reset = async () => {
+    await page.mouse.move(0, 0);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => {
+      const { history } = globalThis as unknown as Window;
+      history.replaceState(null, "", "#");
+    });
+  };
+  const fits = async (how: string) => {
+    const link = await itemsLink(page);
+    if (!link) {
+      fail(`${how}: no link in the popover`);
+      return undefined;
+    }
+    if (link.href !== expected) fail(`${how}: the link goes to ${link.href}`);
+    if (link.left < 0 || link.right > width)
+      fail(`${how}: the link is cut off`);
+    const tall = link.bottom - link.top;
+    if (tall < (link.coarse ? TOUCH_AIM_PX : 24) - 0.5)
+      fail(`${how}: the link is ${tall}px tall`);
+    return link;
+  };
+  // A pointer opens it and crosses over to the link without losing it.
+  await reset();
+  const at = await atFigure(page, LINKED);
+  await page.mouse.move(at.x, at.y);
+  const hovered = await fits("hover");
+  if (hovered) {
+    await page.mouse.move(
+      (hovered.left + hovered.right) / 2,
+      (hovered.top + hovered.bottom) / 2,
+      { steps: 8 },
+    );
+    if (!(await itemsLink(page))) fail("the link goes away on the way to it");
+    if (evidence && !phone)
+      await page.screenshot({
+        path: join(evidence, `${name}-${width}-${theme}-items-link.png`),
+        animations: "disabled",
+      });
+    await page.mouse.click(
+      (hovered.left + hovered.right) / 2,
+      (hovered.top + hovered.bottom) / 2,
+    );
+    if ((await address(page)) !== expected) fail("a click on the link stays");
+  }
+  // The keyboard: Tab from the part reaches the link; Escape returns.
+  await reset();
+  await page.locator(`[data-tip="${LINKED}"]`).focus();
+  await page.keyboard.press("Tab");
+  if (!(await fits("keyboard"))?.focused) fail("Tab does not reach the link");
+  await page.keyboard.press("Escape");
+  if (await popover(page)) fail("Escape on the link leaves the popover open");
+  const back = await page
+    .locator(`[data-tip="${LINKED}"]`)
+    .evaluate((node) => node === node.ownerDocument.activeElement);
+  if (!back) fail("Escape on the link leaves focus off the part");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  if ((await address(page)) !== expected) fail("Enter on the link stays");
+  // A finger: a tap opens it and a tap on the link follows it.
+  await reset();
+  await page.touchscreen.tap(at.x, at.y);
+  const tapped = await fits("tap");
+  if (tapped) {
+    if (evidence && phone)
+      await page.screenshot({
+        path: join(evidence, `${name}-${width}-${theme}-items-link.png`),
+        animations: "disabled",
+      });
+    await page.touchscreen.tap(
+      (tapped.left + tapped.right) / 2,
+      (tapped.top + tapped.bottom) / 2,
+    );
+    if ((await address(page)) !== expected) fail("a tap on the link stays");
+  }
+  await reset();
+}
+
 async function check(
   browser: Browser,
   name: string,
@@ -633,6 +750,7 @@ async function check(
     }
 
     await checkFigures(page, name, width, theme, evidence, fail);
+    await checkItemsLink(page, name, width, theme, evidence, fail);
     await checkPendingApproval(page, name, width, theme, evidence, fail);
     await checkPendingEmpty(page, fail);
     await checkPendingFull(page, fail);

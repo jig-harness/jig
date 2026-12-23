@@ -5,6 +5,7 @@ import { MERGE_COMPARISON_FIELDS } from "./github-readiness.ts";
 
 import {
   ACTOR,
+  checkRollup,
   pullQuery,
   pullReadinessQuery,
 } from "@jig/protocol/merge-readiness";
@@ -37,21 +38,15 @@ export const PULL_QUERY = pullQuery(
 /** The checks of the base branch's tip, read with the pull so that they need no
  * delivery of their own. Its alias keeps them out of the shared fingerprint. */
 const BASE_CHECKS = `baseChecksRef: baseRef { target { ... on Commit {
-      statusCheckRollup {
-        contexts(first: 100) {
-          nodes {
-            __typename
-            ... on CheckRun { name status conclusion startedAt completedAt checkSuite { app { slug } } }
-            ... on StatusContext { context state createdAt }
-          }
-          pageInfo { hasNextPage }
-        }
-      }
-    } } }
-    `;
+  ${checkRollup("$baseChecks", "baseRef")}
+} } } `;
 export const PULL_READINESS_QUERY = pullReadinessQuery(
   THREAD_COMMENT,
   `${BASE_CHECKS}${MERGE_COMPARISON_FIELDS.replace("baseRefOid ", "")} ${ASSIGNEES} `,
+  ", $checks: String, $baseChecks: String",
+).replace(
+  "databaseId nameWithOwner",
+  "databaseId nameWithOwner defaultBranchRef { name }",
 );
 
 export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $name: String!, $number: Int!) {
@@ -66,6 +61,8 @@ export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $
   }
 }`;
 
+export const EPIC_SUMMARY = "subIssuesSummary { total completed }";
+
 export const ISSUE_QUERY = `query JigIssue($owner: String!, $name: String!, $number: Int!, $policy: String!) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
@@ -73,6 +70,8 @@ export const ISSUE_QUERY = `query JigIssue($owner: String!, $name: String!, $num
     ${PRIORITY_POLICY}
     issue(number: $number) {
       number title url state stateReason updatedAt closedAt
+      issueType { name }
+      ${EPIC_SUMMARY}
       author { ${ACTOR} }
       ${ASSIGNEES}
       labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
@@ -155,7 +154,7 @@ export const OPEN_ISSUES_QUERY = `query JigOpenIssues($owner: String!, $name: St
     ${PRIORITIES_RECORD}
     issues(first: 100, after: $cursor, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
-        number updatedAt
+        number updatedAt ${EPIC_SUMMARY}
         labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
         ${ISSUE_FIELD_VALUES}
         ${issueRelations(16)}

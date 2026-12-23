@@ -32,6 +32,7 @@ import {
   readinessOf,
   sourceEnd,
 } from "./merge-facts.ts";
+import type { WorkRepository } from "../../storage/work-repositories.ts";
 import { linkFacts } from "./work-links.ts";
 
 type Row = ViewerRowUpdate;
@@ -41,6 +42,8 @@ export interface BoundRepository {
   readonly repositoryId: string;
   /** `owner/name` in lower case, as grants name it. */
   readonly repoId: string;
+  readonly workPartition?: string;
+  readonly trackerWork?: boolean;
 }
 
 const MAX_REASON = 256;
@@ -236,6 +239,7 @@ function rowReason(
   hostVisible: boolean,
   fleetVisible: boolean,
   lastSentence: string,
+  epicWork: readonly string[],
 ) {
   if (work.pullJudgment?.unansweredSinceMs !== undefined) {
     const at = work.pullJudgment.unansweredAtMs;
@@ -244,9 +248,27 @@ function rowReason(
     return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
   }
   return fitted(
-    reasonOf(work, nowMs, visibleHosts, hostVisible, fleetVisible),
+    [
+      ...epicWork,
+      ...reasonOf(work, nowMs, visibleHosts, hostVisible, fleetVisible),
+    ],
     [...failedReadText(work, nowMs), lastSentence].filter(Boolean).join(" "),
   );
+}
+
+/** A completion claim also reveals something about every child repository. */
+function epicWorkText(
+  item: SourceItemView,
+  names: ReadonlyMap<string, string>,
+  granted: readonly string[],
+): readonly string[] {
+  return item.state === "open" &&
+    item.verification === "current" &&
+    item.epicWorkCompleteIn?.every((id) =>
+      granted.includes(names.get(id) ?? ""),
+    )
+    ? ["Epic work is complete."]
+    : [];
 }
 
 /** What a pull request's row says about merging it. */
@@ -346,23 +368,78 @@ export interface WorkRowOptions {
   readonly repositories: readonly BoundRepository[];
 }
 
+export function repositoryNameOf(repositories: readonly BoundRepository[]) {
+  const byPartition = new Map(
+    repositories.flatMap((binding) =>
+      binding.workPartition ? [[binding.workPartition, binding] as const] : [],
+    ),
+  );
+  const byId = new Map(
+    repositories
+      .filter(({ workPartition }) => !workPartition)
+      .map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+  );
+  const trackers = new Map(
+    repositories
+      .filter(({ trackerWork }) => trackerWork)
+      .map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+  );
+  return ({
+    partition,
+    repositoryId,
+  }: Pick<SourceItemView, "partition" | "repositoryId">) => {
+    if (repositoryId === null) return undefined;
+    const binding = byPartition.get(partition);
+    if (binding?.repositoryId === repositoryId) return binding.repoId;
+    return (
+      (partition.startsWith("tracker:")
+        ? trackers.get(repositoryId)
+        : undefined) ?? byId.get(repositoryId)
+    );
+  };
+}
+
+export function repositoryScope(
+  repositories: readonly BoundRepository[],
+): WorkRepository[] {
+  return repositories.map(({ repositoryId, workPartition, trackerWork }) =>
+    workPartition
+      ? {
+          repositoryId,
+          partition: workPartition,
+          trackerWork: trackerWork ?? false,
+        }
+      : repositoryId,
+  );
+}
+
 /** The rows of the repositories bound to this Hub. */
 export function workRows({ storage, repositories }: WorkRowOptions) {
   const names = new Map(
     repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
   );
-  const nameOf = ({ repositoryId }: SourceItemView) =>
-    names.get(repositoryId ?? "");
-
-  /** The stable IDs of the bound repositories the viewer may see. */
-  const visible = (access: ViewerAccess, among?: readonly string[]) =>
+  const nameOf = repositoryNameOf(repositories);
+  // Tracker relationships name native repositories. Connector bindings may
+  // share their numeric IDs.
+  const trackerNames = new Map(
     repositories
-      .filter(
-        ({ repoId }) =>
-          access.repositories.includes(repoId) &&
-          (among?.includes(repoId) ?? true),
-      )
-      .map(({ repositoryId }) => repositoryId);
+      .filter(({ trackerWork }) => trackerWork !== false)
+      .map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+  );
+
+  const allowed = (access: ViewerAccess, among?: readonly string[]) =>
+    repositories.filter(
+      ({ repoId }) =>
+        access.repositories.includes(repoId) &&
+        (among?.includes(repoId) ?? true),
+    );
+  const visible = (access: ViewerAccess, among?: readonly string[]) =>
+    allowed(access, among).map(({ repositoryId }) => repositoryId);
+  const scope = (
+    access?: ViewerAccess,
+    among?: readonly string[],
+  ): WorkRepository[] =>
+    repositoryScope(access ? allowed(access, among) : repositories);
 
   const canSeeFleet = ({ fleetScope, visibleHostIds }: ViewerAccess) =>
     fleetScope === undefined
@@ -390,6 +467,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         : []),
       ...blockersOf(work, nowMs),
     ];
+    const epicWork = epicWorkText(item, trackerNames, access.repositories);
     const reason = rowReason(
       work,
       nowMs,
@@ -397,15 +475,16 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       hostVisible,
       canSeeFleet(access),
       lastSentence,
+      epicWork,
     );
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
-    const linked = loadedLinks ?? storage.linkedItems(item, visible(access));
+    const linked = loadedLinks ?? storage.linkedItems(item, scope(access));
     return {
       workId: work.workId,
       repoId,
       ...facts(item),
-      ...parentFacts(item, repoId, names, access.repositories),
+      ...parentFacts(item, repoId, trackerNames, access.repositories),
       ...(work.pullJudgment
         ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
         : {}),
@@ -432,7 +511,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     };
   }
 
-  return { names, nameOf, visible, rowOf };
+  return { names, nameOf, visible, scope, rowOf };
 }
 
 /** A row as it was copied. The server checks the whole reply once more. */

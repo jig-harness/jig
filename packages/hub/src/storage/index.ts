@@ -49,9 +49,9 @@ export type {
 } from "./source.ts";
 export * from "./source-model.ts";
 export { inventoryTarget } from "./inventory.ts";
+export type { OwnerLease } from "./owner-leases.ts";
 export type {
   ExclusiveTarget,
-  OwnerLease,
   WorkClaim,
   WorkControl,
   WorkOffer,
@@ -108,6 +108,10 @@ export type {
   OfferTerms,
   PickupRecord,
 } from "./offers.ts";
+export type {
+  InboxMessageTerms,
+  StoredInboxMessage,
+} from "./inbox-messages.ts";
 export type {
   OwnerPriorities,
   OwnerPrioritiesTerms,

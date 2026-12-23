@@ -31,7 +31,8 @@ import {
   readinessOf,
 } from "./merge-facts.ts";
 import { boundedQuestions, questionItem } from "./question-card.ts";
-import type { BoundRepository } from "./work-rows.ts";
+import type { WorkRepository } from "../../storage/work-repositories.ts";
+import { type BoundRepository, repositoryNameOf } from "./work-rows.ts";
 
 /** Maximum Inbox items carried in one snapshot or batch part by the contract. */
 const MAX_INBOX = 200;
@@ -463,15 +464,12 @@ export function createInboxItems({
   readonly storage: InboxStorage;
   readonly repositories: readonly BoundRepository[];
 }) {
-  const repoNames = new Map(
-    repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
-  );
-  const repoOf = (work: WorkItem) =>
-    repoNames.get(work.item.repositoryId ?? "");
+  const nameOf = repositoryNameOf(repositories);
+  const repoOf = (work: WorkItem) => nameOf(work.item);
 
   function loadWork(
     works: Map<string, WorkItem | undefined>,
-    repositoryIds: readonly string[],
+    repositoryIds: readonly WorkRepository[],
     workId: string,
   ): WorkItem | undefined {
     if (!works.has(workId))
@@ -481,7 +479,7 @@ export function createInboxItems({
 
   function* escalatedEffectEntries(
     access: ViewerAccess,
-    repositoryIds: readonly string[],
+    repositoryIds: readonly WorkRepository[],
     works: Map<string, WorkItem | undefined>,
   ) {
     const entries: RankedItem[] = [];
@@ -516,7 +514,7 @@ export function createInboxItems({
   }
 
   function* escalatedMergeEntries(
-    repositoryIds: readonly string[],
+    repositoryIds: readonly WorkRepository[],
     works: Map<string, WorkItem | undefined>,
   ) {
     const entries: RankedItem[] = [];
@@ -577,7 +575,7 @@ export function createInboxItems({
    * urgency rank, then oldest first. */
   function* scan(
     access: ViewerAccess,
-    repositoryIds: readonly string[],
+    repositoryIds: readonly WorkRepository[],
     nowMs: number,
     keepCandidates = false,
     previousManagedPulls?: ManagedPullRoster,

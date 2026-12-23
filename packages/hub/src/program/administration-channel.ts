@@ -56,6 +56,7 @@ export type Operations = Administration & {
   readonly bindings?: SourceBindingCommands | undefined;
   readonly rollout?: RolloutCommands;
   readonly modelPerformance?: () => unknown;
+  readonly reviewerHealth?: () => unknown;
   readonly releases?: ((repo: string) => Promise<unknown>) | undefined;
 };
 
@@ -104,6 +105,10 @@ const commands: Readonly<
   Record<string, (operations: Operations, input: Input) => unknown>
 > = {
   ...viewerCommands,
+  "reviewer-health": (operations) => {
+    if (!operations.reviewerHealth) throw noSource();
+    return operations.reviewerHealth();
+  },
   "model-performance": (operations) => {
     if (!operations.modelPerformance)
       throw new InvalidCommand("unknown command");

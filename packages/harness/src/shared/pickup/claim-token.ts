@@ -47,8 +47,8 @@
  * its attempt may have read itself the earliest and recorded `claimed` in a
  * comment this listing does not show yet. Two attempts whose markers carry
  * the same time can each wait on the other that way; the one listed later
- * breaks the tie once half of `RECOVERY_DEADLINE_MS` has passed, standing
- * down `unresolved`, which lets the earlier-listed one reclaim.
+ * breaks the tie half a recovery deadline after the shared marker time. It
+ * stands down `unresolved`, which lets the earlier-listed one reclaim.
  * An attempt's first recorded outcome is the one that counts.
  *
  * "Earliest" is the tracker's own order of an item's comments
@@ -69,12 +69,12 @@ import { type Clock, systemClock } from "../../../../../plugin/shared/clock.ts";
 import { launchOf } from "../../../../../plugin/shared/launched-session.ts";
 import { markerOverride, type BlockerOverride } from "./blocker-override.ts";
 import { claimStillStands, type ClaimResult } from "./claim.ts";
+import type { PickupObservation } from "./pickup-holder.ts";
 import {
   type ClaimMarkerFacts,
   type ClaimOutcome,
   claimBranch,
   claimMarkerBody,
-  claimSession,
   claimOutcomeBody,
   isTerminalClaimOutcome,
   readClaimMarker,
@@ -118,7 +118,7 @@ export type TokenTracker = Pick<
 /** What the marker names, beside the time and the attempt this module fills in. */
 export type MarkerFacts = Pick<
   ClaimMarkerFacts,
-  "session" | "branch" | "claimant" | "override"
+  "session" | "branch" | "claimant" | "override" | "holder"
 >;
 
 /** What the claim's JSON says of the marker. */
@@ -398,7 +398,7 @@ export async function claimWithMarker(
       if (settled === "reclaimed") return reclaim(last, expired);
       if (
         settled === "yield" &&
-        clock.now() - startedAt >= RECOVERY_DEADLINE_MS / 2
+        clock.now() - ownAt >= RECOVERY_DEADLINE_MS / 2
       )
         return standDownUnresolved(
           `${key} was assigned and started, but a claim listed before this one, whose marker carries the same time or later, recorded no outcome; this one stands down so that one can hold it, and a person must check it if it does not`,
@@ -514,6 +514,7 @@ export async function claimWithMarkerFor(
   root: string,
   key: string,
   override: BlockerOverride | null,
+  observed: PickupObservation | null,
   body: () => Promise<ClaimResult>,
 ) {
   // The marker names who the item will be assigned to, before it is.
@@ -522,7 +523,8 @@ export async function claimWithMarkerFor(
     tracker,
     key,
     {
-      session: launchOf() ?? claimSession(),
+      session: launchOf() ?? observed?.session ?? "unknown",
+      ...(observed === null ? {} : { holder: observed.holder }),
       branch: await claimBranch(root),
       claimant,
       ...markerOverride(override),
