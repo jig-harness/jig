@@ -28,7 +28,7 @@ import {
   type SourceAnswer,
   unread,
 } from "./read.ts";
-import { type Json, stableId } from "./values.ts";
+import { type Json, stableId, text } from "./values.ts";
 
 /** The expected repository in an answer. A missing one, another repository
  * under the same name, or the same repository under another owner (it was
@@ -44,6 +44,10 @@ export function visibleRepository(
     ? found
     : undefined;
 }
+
+/** The ref configured for pickup, or the default branch reported by GitHub. */
+export const managedBaseOf = (repository: GithubRepository, answer: Json) =>
+  repository.baseBranch ?? text(object(answer.defaultBranchRef)?.name, 255);
 
 /** Git object expression for `.config/jig.yaml` on the repository's base branch. */
 export const issuePolicyRef = ({ baseBranch }: GithubRepository) =>

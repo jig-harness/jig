@@ -1,3 +1,5 @@
+import { configuredReviewer } from "../core/reviewer-health.ts";
+import { reviewerHold } from "./reviewer-health.ts";
 // Scope: what the database knows of the repair rounds of one pull request that
 // the Hub's own work opened or that an owner handed over. A round is an attempt
 // on the pull request itself, so its attempt number is the number of the round.
@@ -435,11 +437,18 @@ export function roundState(
       round.baseSha === pull.baseSha &&
       (round.baseBranch === undefined || round.baseBranch === pull.baseBranch),
   );
+  const reviewer = configuredReviewer(readiness?.policy);
   let decision = next;
   if (next.kind === "round") {
     if (refused) decision = { kind: "wait", reason: "comparison-refused" };
     else if (refusedAtSource(db, ref, rounds, headSha))
       decision = { kind: "person", reason: "refused-at-source" };
+    else if (
+      next.round.task !== "conflict.resolve" &&
+      reviewer &&
+      reviewerHold(db, ref.partition)?.key === reviewer.key
+    )
+      decision = { kind: "wait", reason: "reviewer-silent" };
   }
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };

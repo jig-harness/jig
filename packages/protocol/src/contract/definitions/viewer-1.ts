@@ -583,6 +583,31 @@ export const viewerPart1 = {
         ),
       ),
       webhookRefusals,
+      reviewers: Type.Optional(
+        Type.Array(
+          Type.Object(
+            {
+              repo: Type.String({ minLength: 1, maxLength: 256 }),
+              reviewer: Type.String({ minLength: 1, maxLength: 256 }),
+              waitingHeads: Type.Integer({
+                minimum: 0,
+                maximum: Number.MAX_SAFE_INTEGER,
+              }),
+              lastReportAtMs: Type.Ref(
+                "common.schema.json#/$defs/nullableEpochMs",
+              ),
+              silentSinceMs: Type.Ref(
+                "common.schema.json#/$defs/nullableEpochMs",
+              ),
+              recoveredAtMs: Type.Ref(
+                "common.schema.json#/$defs/nullableEpochMs",
+              ),
+            },
+            { additionalProperties: false },
+          ),
+          { maxItems: 64 },
+        ),
+      ),
       escalatedEffects: Type.Integer({ minimum: 0, maximum: 10000 }),
       accounts: Type.Optional(
         Type.Array(Type.Ref("common.schema.json#/$defs/accountBudget"), {

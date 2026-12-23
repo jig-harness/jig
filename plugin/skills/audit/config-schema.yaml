@@ -777,6 +777,13 @@ fields:
   review.reviewer_check_pattern:
     type: regex
     read_by: [drive-pr, dispatch]
+  review.reviewer_silent_pulls:
+    type: integer
+    min: 2
+    max: 100
+    default: 3
+    read_by: [dispatch]
+    since: next
   review.reviewer_poll_max_seconds:
     type: integer
     min: 1

@@ -416,6 +416,7 @@ export class ViewerProtocol {
       "x-jig-host-capacity-reason": "1",
       "x-jig-token-renewals": "1",
       "x-jig-webhook-refusals": "1",
+      "x-jig-reviewer-health": "1",
       "x-jig-work-ran-on": "1",
       "x-jig-work-rounds": "1",
       "x-jig-work-identity": "1",

@@ -2880,6 +2880,19 @@ all-clear notice is sent. New Web Push subscriptions include token renewal
 alarms by default; devices enrolled before this release enable "A GitHub token
 renewal fails or recovers" on the Account page.
 
+### Reviewer health
+
+Health and `jig hub reviewer-health <configuration>` show when GitHub last
+reported a review or reviewer check and how many commits are waiting for each
+repository's configured reviewer. Once the number of overdue heads reaches
+`review.reviewer_silent_pulls` (3 by default), Jig holds new pickups and repair
+rounds that need that reviewer. It sends one notice per incident to each
+device subscribed to reviewer notices with Health access to the repository.
+The next report releases the hold and Jig goes back to its normal scheduling
+order. Health shows the recovery. The reading comes from GitHub and describes
+what the hub can observe about the reviews and check runs it reads.
+
+
 To update an existing renewal timer after upgrading the Hub, replace
 `/usr/local/lib/jig-renew-tokens` with the new Hub build owned by `root`, run
 `systemctl start jig-renew-tokens.service` once, and confirm `<file>.status.json`

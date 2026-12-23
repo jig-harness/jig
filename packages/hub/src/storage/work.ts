@@ -1,3 +1,4 @@
+import { reviewerHold } from "./reviewer-health.ts";
 import { endHeldWishes } from "./merge-wish-rows.ts";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -26,6 +27,7 @@ import {
   hostGrantMatches,
   isSourcePartition,
   quarantined,
+  repoPartition,
 } from "./records.ts";
 import { readEnrollment } from "./enrollment-records.ts";
 import { blockingControls } from "./controls-in-force.ts";
@@ -516,12 +518,41 @@ export function offeredScopeRefusal(
 export function offerStands(
   tx: Queries,
   workId: string,
-  { inputs, round, followup, addedLabel }: ReturnType<typeof decodeOffer>,
+  {
+    inputs,
+    targets,
+    round,
+    followup,
+    addedLabel,
+  }: ReturnType<typeof decodeOffer>,
   nowMs: number,
   feedOffer = true,
+  offerId?: string,
 ): boolean {
   if (round) return roundStands(tx, workId, round, nowMs);
   if (followup) return followupStands(tx, workId, followup, nowMs);
+  if (feedOffer) {
+    const branch = targets.find(({ kind }) => kind === "branch");
+    const target = parseStoredJson(branch?.id);
+    const hold =
+      Array.isArray(target) &&
+      typeof target[0] === "string" &&
+      typeof target[1] === "string" &&
+      reviewerHold(tx, repoPartition(target[0], target[1]));
+    if (hold) {
+      const feed = offerId && offeredEventRow(tx, offerId);
+      const event = feed
+        ? (parseStoredJson(feed.delta) as
+            | { target?: { baseBranch?: string } }
+            | undefined)
+        : undefined;
+      if (
+        event?.target?.baseBranch === undefined ||
+        event.target.baseBranch === hold.base
+      )
+        return false;
+    }
+  }
   return (
     !coveredByTakeover(tx, workId) &&
     !linkedPullOpen(tx, workId) &&
@@ -548,7 +579,9 @@ function claim(
     if (scope) return scope;
   }
   const feedOffer = offeredEventRow(tx, input.offerId) !== undefined;
-  if (!offerStands(tx, offer.work_id, body, input.nowMs, feedOffer))
+  if (
+    !offerStands(tx, offer.work_id, body, input.nowMs, feedOffer, input.offerId)
+  )
     return refuse("stale-evidence");
   if (!eligibleWork(tx, offer, clock)) return refuse("work-unavailable");
   if (

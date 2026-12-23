@@ -664,6 +664,57 @@ describe("PushStore cap, viewer isolation, and lock-screen payload privacy", () 
     }
   });
 
+  test("queues a reviewer incident once after sending and reopening the store", () => {
+    const path = join(makeTempDir(), "hub.sqlite.push");
+    const client = generateClientKeys();
+    function enqueue(store: PushStore, at: number) {
+      const subscribed = store.upsertSubscription({
+        viewer: "front:alice",
+        sessionHash: null,
+        grantRevision: 1,
+        endpoint: "https://push.example.com/review",
+        p256dh: client.p256dh,
+        authSecret: client.auth,
+        eventKinds: ["reviewer-silent"],
+        nowMs: at,
+        currentSerial: 5,
+      });
+      assert(subscribed.ok);
+      const { subscriptionId } = subscribed;
+      store.commitReviewerAlarm(
+        "1001",
+        1_000,
+        [
+          {
+            subscriptionId,
+            dedupKey: "reviewer-silent:1001:1000",
+            workId: "reviewer:1001",
+            repoId: "sample/widgets",
+            kind: "reviewer-silent",
+            path: "/#health",
+            serial: 0,
+            enqueuedAtMs: at,
+          },
+        ],
+        at,
+      );
+      return subscriptionId;
+    }
+    {
+      using store = new PushStore(path, "inst-1");
+      const subscription = enqueue(store, 1_000);
+      expect(
+        store.listPendingForSubscription(subscription, 1_000),
+      ).toHaveLength(1);
+      store.deletePendingKeys(subscription, ["reviewer-silent:1001:1000"]);
+    }
+    using reopened = new PushStore(path, "inst-1");
+    const subscription = enqueue(reopened, 2_000);
+    expect(
+      reopened.listPendingForSubscription(subscription, 2_000),
+    ).toHaveLength(0);
+  });
+
   const HOUR = 3_600_000;
   const TERM = 7 * 24 * HOUR;
   const ENDPOINT = "https://push.example.com/phone";

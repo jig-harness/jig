@@ -374,6 +374,9 @@ export const withoutTokenRenewals = (reply: HubReply) =>
 export const withoutWebhookRefusals = (reply: HubReply) =>
   withoutHealthField(reply, "webhookRefusals");
 
+export const withoutReviewerHealth = (reply: HubReply) =>
+  withoutHealthField(reply, "reviewers");
+
 export function checkReply(
   reply: HubReply,
   route: ListenerRoute,

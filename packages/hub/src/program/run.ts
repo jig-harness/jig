@@ -1,3 +1,4 @@
+import { reviewerHealthFor } from "./reviewer-health.ts";
 import { enableLoopStalls, observeLoopPass } from "../adapters/loop-stalls.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -284,11 +285,20 @@ async function serve(
   const inTurn = takeTurns();
   const priorities = connectPriorities(authority, clock, issueSource);
   const pickupLabels = viewerPickupLabels(issueSource);
+  const reviewerHealth = reviewerHealthFor(authority, repositories);
+  const externalHealth = withWebhookRefusals(
+    sourceHealth,
+    repositories,
+    webhooks,
+  );
   const feed = feedReads({
     ...views,
     pickupLabels,
     budgetHealth,
-    sourceHealth: withWebhookRefusals(sourceHealth, repositories, webhooks),
+    sourceHealth: (ids) => ({
+      ...externalHealth(ids),
+      reviewers: reviewerHealth(ids).slice(0, 64),
+    }),
     repoIcons,
   });
   const viewReads = {
@@ -400,6 +410,7 @@ async function serve(
     {
       ...identity.administration,
       modelPerformance: authority.modelPerformance,
+      reviewerHealth: () => reviewerHealth(),
       bindings: intake?.bindings,
       rollout: createRolloutCommands(authority, rollout, hubDigest),
       dispatch: createDispatch({

@@ -126,6 +126,29 @@ function dashboardMerge(root: Json): Pick<MergePolicy, "dashboardMerge"> {
   };
 }
 
+function reviewerHealthSettings(
+  root: Json,
+  review: Json | undefined,
+):
+  | Pick<MergePolicy, "reviewerSilentPulls" | "reviewerReviewsDrafts">
+  | undefined {
+  const silentPulls = review?.reviewer_silent_pulls;
+  if (
+    silentPulls !== undefined &&
+    (typeof silentPulls !== "number" ||
+      !Number.isInteger(silentPulls) ||
+      silentPulls < 2 ||
+      silentPulls > 100)
+  )
+    return undefined;
+  return {
+    ...(silentPulls === undefined ? {} : { reviewerSilentPulls: silentPulls }),
+    ...(object(root.drive)?.reviews_drafts === true
+      ? { reviewerReviewsDrafts: true }
+      : {}),
+  };
+}
+
 function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
   const root = object(value);
   if (!root) return undefined;
@@ -140,6 +163,8 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
     review?.reviewer_app === undefined ? null : text(review.reviewer_app, 128);
   if (!requiredChecks || !holds || app === undefined || app?.trim() === "")
     return undefined;
+  const health = reviewerHealthSettings(root, review);
+  if (!health) return undefined;
   const pattern = reviewPattern(app, review?.reviewer_check_pattern);
   if (pattern === undefined) return undefined;
   const witness = pattern === null ? null : reviewWitness(review, app);
@@ -149,6 +174,7 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
     requiredChecks,
     reviewerApp: app,
     reviewerPattern: pattern,
+    ...health,
     reviewWitness: witness,
     holdLabels: holds,
     ...driveLabels(root),
@@ -186,6 +212,7 @@ function pullCheck(check: Json): PullCheck | undefined {
   if (!id || !name || !status || typeof check.isRequired !== "boolean")
     return undefined;
   const app = object(object(check.checkSuite)?.app)?.slug;
+  const completedAtMs = instantMs(check.completedAt);
   return {
     id,
     kind: check.__typename,
@@ -199,6 +226,7 @@ function pullCheck(check: Json): PullCheck | undefined {
           ? "failed"
           : "pending",
     startedAtMs: instantMs(check.startedAt ?? check.createdAt) ?? null,
+    ...(completedAtMs === undefined ? {} : { completedAtMs }),
     reviewSkipped:
       check.conclusion === "SKIPPED" ||
       (typeof check.title === "string" &&

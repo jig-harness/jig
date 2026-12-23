@@ -1,3 +1,4 @@
+import { reviewerHold } from "./reviewer-health.ts";
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
 import type { HostStage } from "./host-stages.ts";
@@ -27,6 +28,7 @@ import {
   hostGrantMatches,
   parseStoredJson,
   quarantined,
+  repoPartition,
 } from "./records.ts";
 import {
   type DeclineInput,
@@ -150,6 +152,7 @@ type OfferPage = {
 
 export interface PendingOffer {
   readonly work_id: string;
+  readonly offer_id?: string;
   readonly host_id: string;
   readonly boot: string;
   readonly grant_rev: bigint;
@@ -170,7 +173,14 @@ export function claimable(
   };
   return (
     hostGrantMatches(tx, "work", host) &&
-    offerStands(tx, offer.work_id, decodeOffer(offer.payload), nowMs)
+    offerStands(
+      tx,
+      offer.work_id,
+      decodeOffer(offer.payload),
+      nowMs,
+      true,
+      offer.offer_id,
+    )
   );
 }
 
@@ -247,7 +257,7 @@ function obstacle(
   )
     return refuse("attempts-exhausted");
   const pending = tx.all<PendingOffer>(
-    sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
+    sql`SELECT offer_id,work_id,host_id,boot,grant_rev,payload FROM offer
       WHERE p='work' AND work_id=${workId} AND status='pending' AND expires_ms>${nowMs}`,
   );
   return pending.some((offer) => claimable(tx, offer, nowMs))
@@ -383,6 +393,16 @@ function decide(
     return refuse("grant-unavailable");
   const targets = heldTargets(tx, terms);
   if (held(tx, sourceIds(targets))) return refuse("recovery-paused");
+  const { offered, publishTo } = terms;
+  if (
+    offered.targetKind === "pickup" &&
+    reviewerHold(
+      tx,
+      repoPartition(publishTo.sourceInstanceId, publishTo.repositoryId),
+      offered.baseBranch,
+    )
+  )
+    return refuse("reviewer-silent");
   const free = obstacle(tx, { ...terms, targets }, nowMs);
   if (!free.ok) return free;
   if (!terms.inputs.every((input) => offerEvidenceMatches(tx, input, true)))
@@ -484,7 +504,8 @@ function replaceDeclined(
   // A close ended the dispatch. Stale evidence would have it renewed instead.
   if (body.inputs.some((position) => closedSinceDispatch(tx, position)))
     return refuse("work-unavailable");
-  if (!offerStands(tx, workId, body, nowMs)) return refuse("stale-evidence");
+  if (!offerStands(tx, workId, body, nowMs, true, previous.offerId))
+    return refuse("stale-evidence");
   const free = obstacle(
     tx,
     { workId, target: row.target, targets: [] },
@@ -736,7 +757,7 @@ function* pendingInFeed(read: Queries, position: OfferPosition, nowMs: number) {
   const size = Math.max(32, position.limit);
   for (;;) {
     const pending = read.all<FeedOffer>(
-      sql`SELECT o.work_id,o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
+      sql`SELECT o.offer_id,o.work_id,o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
         FROM offer AS o JOIN stream_delta AS s ON s.p=o.p AND s.audience=${AUDIENCE}
           AND s.binding=o.host_id AND json_extract(s.delta,'$.offerId')=o.offer_id
         WHERE o.p='work' AND o.host_id=${hostId} AND o.status='pending'

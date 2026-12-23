@@ -1,3 +1,4 @@
+import type { PushStore } from "./store.ts";
 // Scope: Web Push state machine and authorization for per-owner GitHub token
 // renewal alarms and all-clear recovery notices. Commits incident transitions
 // and pending notices in one SQLite transaction so restarts never lose or
@@ -262,4 +263,22 @@ export function buildTokenAlarmRows(input: {
     }
   }
   return rows;
+}
+
+export function ingestTokenAlarms({
+  sources,
+  store,
+  ...input
+}: Omit<Parameters<typeof buildTokenAlarmRows>[0], "transitions"> & {
+  readonly sources: SourcesConfig | undefined;
+  readonly store: PushStore;
+}): void {
+  if (!sources) return;
+  const states = ownerAlarmStates(sources, input.nowMs);
+  if (!states.length) return;
+  store.commitTokenAlarms(
+    states,
+    (transitions) => buildTokenAlarmRows({ ...input, transitions }),
+    input.nowMs,
+  );
 }
