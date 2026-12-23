@@ -98,6 +98,16 @@ export function readSent(failure: {
 }
 export type ReadOutcome<Value> = Outcome<Value, CoverageGapReason, ReadHold>;
 
+/** A refusal of a later page still belongs to a read that sent a request. */
+export function withReadSendEvidence<T>(
+  answer: ReadOutcome<T>,
+  sent: boolean,
+): ReadOutcome<T> {
+  return sent && !answer.ok
+    ? { ...answer, failure: { ...answer.failure, sent: true } }
+    : answer;
+}
+
 /** What a trusted read of one target found. */
 export type TargetAnswer =
   | {
@@ -183,8 +193,9 @@ export interface PageReader {
 }
 
 interface ReadOrigin {
-  readonly startedAtMs: number;
-  readonly authorityGeneration: number;
+  readonly startedAtMs?: number;
+  readonly authorityGeneration?: number;
+  readonly sent?: boolean;
 }
 
 /**
@@ -198,13 +209,14 @@ export function startRead(
   subject: SourceSubject,
   signal: AbortSignal | undefined,
   origin?: ReadOrigin,
-): PageReader {
+): PageReader & { readonly sent: boolean } {
   const { clock } = source.governed;
   const deadline = startDeadline(clock, {
     allowancesMs: [source.timeoutMs ?? READ_TIMEOUT_MS],
     ...(signal === undefined ? {} : { signal }),
   });
   let generation = origin?.authorityGeneration;
+  let sent = origin?.sent ?? false;
   let additionalGenerations: readonly number[] | undefined;
 
   /** The generation the source is served at, which no page may change. */
@@ -259,6 +271,9 @@ export function startRead(
 
   return {
     startedAtMs: origin?.startedAtMs ?? clock.wallMs(),
+    get sent() {
+      return sent;
+    },
     get authorityGeneration() {
       return generation;
     },
@@ -295,6 +310,7 @@ export function startRead(
         },
       };
       const outcome = await governedCall(source.governed, call);
+      sent ||= outcome.ok || outcome.failure.requests > 0;
       if (outcome.ok) {
         // Keep the answer only if the source is still served at the same
         // authority generation now that it has arrived, on any page.

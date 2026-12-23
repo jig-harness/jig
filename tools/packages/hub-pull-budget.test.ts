@@ -15,7 +15,8 @@ import {
   createSourceRefresher,
   type SourceReader,
 } from "../../packages/hub/src/intake/index.ts";
-import { unread } from "../../packages/hub/src/intake/read.ts";
+import { PULL_BATCH_SIZE } from "../../packages/hub/src/intake/github-pull-batch.ts";
+import { readSent, unread } from "../../packages/hub/src/intake/read.ts";
 import {
   BASE,
   FORGE,
@@ -33,6 +34,7 @@ import {
   REPOSITORY,
   success,
 } from "./hub-read-fixture.ts";
+import { PULL_POLL_LIMIT } from "../../packages/hub/src/storage/pull-readiness.ts";
 import type { SourceTarget } from "../../packages/hub/src/storage/index.ts";
 import { CLOCK_MS } from "./hub-server-data.ts";
 
@@ -52,9 +54,10 @@ function standIn(
     | "server fault"
     | "resource limit",
   onBatch?: () => void,
+  capacity = 1_200,
 ) {
   let broken = failure;
-  const governed = createHarness({ capacity: 1_200 });
+  const governed = createHarness({ capacity });
   const overrides = new Map<number, Record<string, unknown>>();
   const movedOnCompare = new Map<number, string>();
   const facts = (number: number) =>
@@ -195,7 +198,7 @@ test("40 open pulls stay inside the hourly budget with fresh evidence", async ()
     nowMs,
   });
   const lister = createPullLister({
-    targets: () => targets,
+    targets: () => targets.map((target) => storage.captureSourceTarget(target)),
     reader,
     refresher,
     onDefect: ({ cause }) => {
@@ -218,6 +221,105 @@ test("40 open pulls stay inside the hourly budget with fresh evidence", async ()
   }
   expect(counts()).toEqual({ comparisons: 40, requests: 280 });
 }, 90_000);
+
+test.each([
+  { name: "a standalone read", count: 1, mode: undefined },
+  { name: "a batch continuation", count: 2, mode: undefined },
+  { name: "a fallback after a failed batch", count: 2, mode: "batch" as const },
+])(
+  "$name preserves the send before a later budget refusal",
+  async ({ count, mode }) => {
+    const { reader, overrides, counts } = standIn(0, mode, undefined, 1);
+    overrides.set(1, {
+      reviewThreads: {
+        nodes: [],
+        totalCount: 0,
+        pageInfo: { hasNextPage: true, endCursor: "second-page" },
+      },
+    });
+    const [first] = await reader.readPulls(
+      REPOSITORY.repositoryId,
+      targets.slice(0, count),
+    );
+    expect(counts().requests).toBe(1);
+    assert(first && !first.ok);
+    expect(first.failure.code).toBe("budget-exhausted");
+    expect(readSent(first.failure)).toBe(true);
+  },
+);
+
+test("a spent pull batch starts the wait for later due pulls without sending for them", async () => {
+  using database = openIntakeStorage();
+  const { storage, db } = database;
+  const count = PULL_POLL_LIMIT + 2;
+  const moved = JSON.stringify(["pull", 50]);
+  for (let number = 1; number <= count; number++)
+    db.run(
+      `INSERT INTO source_item (p,item,source_kind,source_state,repo,pr_number,
+        family_revision,evidence_rev,presence,author)
+        VALUES (?,?,'pull','open',?,?,'{}',1,'{}','robot')`,
+      [
+        PULL.partition,
+        JSON.stringify(["pull", number]),
+        String(REPO_ID),
+        number,
+      ],
+    );
+  const { reader, clock, counts } = standIn(0, undefined, undefined, 0);
+  const at = clock.wallMs();
+  const normal = new Set(
+    storage
+      .pullsToRead(PULL.partition, "example-owner/sample", at, ["robot"])
+      .map(({ target }) => target),
+  );
+  const due = storage.capturePullsToRead(
+    PULL.partition,
+    "example-owner/sample",
+    at,
+    ["robot"],
+  );
+  const beyondBatch = due[PULL_BATCH_SIZE];
+  const beyondPassLimit = due.find(({ target }) => !normal.has(target));
+  assert(beyondBatch && beyondPassLimit);
+  expect(
+    due.findIndex(({ target }) => target === moved),
+  ).toBeGreaterThanOrEqual(PULL_BATCH_SIZE);
+
+  const refresher = createSourceRefresher({
+    storage,
+    readers: [reader],
+    nowMs: clock.wallMs,
+  });
+  const lister = createPullLister({
+    targets: () => due,
+    reader: {
+      readPulls(repositoryId, batch, signal) {
+        deliver(storage, { ...PULL, target: moved });
+        return reader.readPulls(repositoryId, batch, signal);
+      },
+    },
+    refresher,
+    onDefect: ({ cause }) => {
+      throw new Error(cause);
+    },
+  });
+  expect(
+    await lister.list(REPOSITORY.repositoryId, new AbortController().signal),
+  ).toMatchObject({ read: 0, short: true });
+  expect(counts().requests).toBe(0);
+  const attempts = db.query(
+    "SELECT json_extract(body, '$.since') AS since, json_extract(body, '$.asked') AS asked FROM event_record WHERE p=? AND family='readiness-attempt' AND entity=?",
+  );
+  expect(attempts.get(PULL.partition, beyondBatch.target)).toEqual({
+    since: at,
+    asked: null,
+  });
+  expect(attempts.get(PULL.partition, beyondPassLimit.target)).toEqual({
+    since: at,
+    asked: null,
+  });
+  expect(attempts.get(PULL.partition, moved)).toBeNull();
+});
 
 test("a slow batch gives each comparison its own deadline and preserves the first page time", async () => {
   const { reader, clock } = standIn(1_000);
@@ -519,7 +621,7 @@ test("drafts and pulls waiting for review poll less often, but a check delivery 
       ["person-501"],
     );
   const lister = createPullLister({
-    targets: polls,
+    targets: () => polls().map((target) => storage.captureSourceTarget(target)),
     reader,
     refresher,
     onDefect: ({ cause }) => {

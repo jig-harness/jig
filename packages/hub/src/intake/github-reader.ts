@@ -100,13 +100,13 @@ import {
 } from "./graphql.ts";
 import {
   type InventoryAnswer,
-  type PageReader,
   type PageRequest,
   type ReadOutcome,
   type SourcePage,
   startRead,
   type TargetAnswer,
   unread,
+  withReadSendEvidence,
 } from "./read.ts";
 import {
   type ParsedTarget,
@@ -213,7 +213,7 @@ function comparison(pull: Json): string {
 interface Session {
   readonly forgeId: string;
   readonly repository: GithubRepository;
-  readonly pages: PageReader;
+  readonly pages: ReturnType<typeof startRead>;
   readonly permissions: ReturnType<typeof createReviewPermissionCache>;
   readonly comparisonFiles: boolean;
   readonly markOf: (pull: Json) => Promise<void>;
@@ -538,7 +538,7 @@ async function readPull(
         { field: "pullRequest", id: "number", value: number },
       ));
     firstPage = undefined;
-    if (!located.ok) return located;
+    if (!located.ok) return withReadSendEvidence(located, session.pages.sent);
     // A pull that disappears between two pages settles nothing.
     if (located.value.kind === "absent")
       return page === 0
@@ -547,7 +547,11 @@ async function readPull(
     const found = read.compared(located.value);
     const broken = read.take(found);
     if (broken) return pullReadFailure(broken, managed);
-    if (read.done) return finishPull(session, number, found, read);
+    if (read.done)
+      return withReadSendEvidence(
+        await finishPull(session, number, found, read),
+        session.pages.sent,
+      );
   }
   return unread("incomplete-read");
 }
@@ -565,9 +569,10 @@ async function readPullBatch(
   if (!page.ok && !BATCH_RETRY.includes(page.failure.code))
     return numbers.map(() => page);
   const answers: ReadOutcome<TargetAnswer>[] = [];
+  const sent = session.pages.sent;
   for (const [index, number] of numbers.entries()) {
     if (!page.ok) {
-      answers.push(await readPull(continueRead(), number, true));
+      answers.push(await readPull(continueRead({ sent }), number, true));
       continue;
     }
     const alias = pullPage(page.value, index);
@@ -581,11 +586,12 @@ async function readPullBatch(
     const origin = {
       startedAtMs: session.pages.startedAtMs,
       authorityGeneration: page.value.authorityGeneration,
+      sent,
     };
     answers.push(
       first.ok
         ? await readPull(continueRead(origin), number, true, first)
-        : await readPull(continueRead(), number, true),
+        : await readPull(continueRead({ sent }), number, true),
     );
   }
   return answers;

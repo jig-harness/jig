@@ -60,6 +60,7 @@ export async function keep(
   at: number,
   options: {
     whenReady?: boolean;
+    coverage?: "complete" | "partial";
     failed?: boolean;
     conflict?: boolean;
     headBranch?: string;
@@ -79,6 +80,7 @@ export async function keep(
 ) {
   const {
     whenReady = true,
+    coverage,
     failed,
     conflict,
     headBranch,
@@ -142,6 +144,7 @@ export async function keep(
     {
       closes: repository === WIDGETS ? [ISSUE] : [],
       repository,
+      ...(coverage === undefined ? {} : { coverage }),
       readiness,
       facts: {
         prNumber,

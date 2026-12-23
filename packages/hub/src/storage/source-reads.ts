@@ -395,11 +395,12 @@ function commitRead(
   recordPullReadiness(tx, input, now);
   foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);
-  noteReadinessAttempt(tx, captured, {
-    atMs: observedAtMs,
-    sent: true,
-    failed: false,
-  });
+  if (input.pullReadiness)
+    noteReadinessAttempt(tx, captured, {
+      atMs: observedAtMs,
+      sent: true,
+      failed: coverage !== "complete",
+    });
   completeDeliveryRefresh(tx, captured, observedAtMs);
   const confirmed = provenMergeability(input)
     ? canonicalJson({ ...JSON.parse(delta), mergeabilityResolved: true })
@@ -851,26 +852,26 @@ export function sourceReadOperations<Result>(
     /** Record one full readiness read of a pull that did not confirm it,
      * without writing a coverage gap: a background budget refusal holds no
      * pending refresh. */
-    recordReadinessAttempt(input: {
-      readonly partition: string;
-      readonly target: string;
-      readonly atMs: number;
-      readonly sent: boolean;
-      readonly failed: boolean;
-    }): Result {
-      const target = checkedTarget(input);
+    recordReadinessAttempt(
+      input: CapturedTarget & {
+        readonly atMs: number;
+        readonly sent: boolean;
+      },
+    ): Result {
+      const captured = checkedCapture(input);
       const atMs = safeInteger(input.atMs, "readiness attempt time");
-      if (typeof input.sent !== "boolean" || typeof input.failed !== "boolean")
-        invalid("invalid readiness attempt");
-      return mutate(target.partition, [], (tx) =>
-        noteReadinessAttempt(tx, target, {
+      if (typeof input.sent !== "boolean") invalid("invalid readiness attempt");
+      return mutate(captured.partition, [], (tx) => {
+        if (latestWatermark(tx, captured) !== captured.watermark)
+          return refuse("stale-evidence");
+        return noteReadinessAttempt(tx, captured, {
           atMs,
           sent: input.sent,
-          failed: input.failed,
+          failed: true,
         })
           ? changed
-          : unchanged,
-      );
+          : unchanged;
+      });
     },
 
     openCoverageGaps(partition: string, limit: number): readonly CoverageGap[] {

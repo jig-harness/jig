@@ -724,7 +724,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
           (repo) => repo.repositoryId === repositoryId,
         );
         return repository
-          ? storage.pullsToRead(
+          ? storage.capturePullsToRead(
               repoPartition(GITHUB_FORGE, repositoryId),
               `${repository.owner}/${repository.name}`,
               nowMs(),

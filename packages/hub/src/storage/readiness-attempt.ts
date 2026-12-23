@@ -1,12 +1,13 @@
 // The full readiness read of a pull is separate from the lightweight
 // mergeability poll. Its attempts stay in their own event, so a successful
 // mergeability poll cannot end the wait for a readiness answer.
+import { sql } from "drizzle-orm/sql";
 import { latestWatermark } from "./source-fence.ts";
 import { appendEvent, latestEvent } from "./source-events.ts";
 import type { Queries } from "./connection.ts";
 import type { SourceTarget } from "./source-model.ts";
 
-const READINESS_ATTEMPT = "readiness-attempt";
+export const READINESS_ATTEMPT = "readiness-attempt";
 /** How long unsuccessful full reads wait before they count as unanswered. */
 const READINESS_UNANSWERED_MS = 600_000;
 
@@ -25,10 +26,14 @@ const isPull = (target: string) => target.startsWith('["pull",');
 function latestReadinessAttempt(
   db: Queries,
   { partition, target }: SourceTarget,
-): ReadinessAttempt | undefined {
-  return latestEvent(db, partition, READINESS_ATTEMPT, target)?.body as
-    | ReadinessAttempt
-    | undefined;
+) {
+  const event = latestEvent(db, partition, READINESS_ATTEMPT, target);
+  return (
+    event && {
+      atMs: event.occurredAtMs,
+      attempt: event.body as unknown as ReadinessAttempt,
+    }
+  );
 }
 
 /** Keep one full readiness read's outcome. A successful read clears the run of
@@ -44,10 +49,14 @@ export function noteReadinessAttempt(
   },
 ): boolean {
   if (!isPull(target)) return false;
-  const prior = latestReadinessAttempt(tx, { partition, target });
+  const latest = latestReadinessAttempt(tx, { partition, target });
+  if (change.failed && latest && change.atMs < latest.atMs) return false;
+  const prior = latest?.attempt;
   const watermark = latestWatermark(tx, { partition, target });
   const since = change.failed ? prior?.since || change.atMs : 0;
-  const asked = change.sent ? change.atMs : (prior?.asked ?? null);
+  const asked = change.sent
+    ? Math.max(change.atMs, prior?.asked ?? 0)
+    : (prior?.asked ?? null);
   if (
     prior &&
     prior.watermark === watermark &&
@@ -73,9 +82,26 @@ export function unansweredReadiness(
   { partition, target }: SourceTarget,
   nowMs: number,
 ): { readonly since: number; readonly asked: number | null } | undefined {
-  const attempt = latestReadinessAttempt(db, { partition, target });
+  const attempt = latestReadinessAttempt(db, { partition, target })?.attempt;
   if (!attempt || attempt.since <= 0) return undefined;
   return nowMs - attempt.since >= READINESS_UNANSWERED_MS
     ? { since: attempt.since, asked: attempt.asked }
     : undefined;
+}
+
+/** Open pulls whose current unanswered run crosses its deadline after this time. */
+export function readinessDeadlinesAfter(fromMs: number) {
+  const since = sql`json_extract(e.body,'$.since')`;
+  return sql`
+    SELECT e.p AS partition,e.entity AS item,${since}+${READINESS_UNANSWERED_MS} AS at
+    FROM partition_head AS h
+    CROSS JOIN event_record AS e ON e.p=h.p AND e.family=${READINESS_ATTEMPT}
+    JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
+    WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_kind='pull'
+      AND i.source_state IS NOT 'closed' AND i.source_state IS NOT 'merged'
+      AND ${since}>${Math.max(0, fromMs - READINESS_UNANSWERED_MS)}
+      AND NOT EXISTS (SELECT 1 FROM event_record AS newer
+        WHERE newer.p=e.p AND newer.family=e.family AND newer.entity=e.entity
+          AND newer.revision>e.revision)
+  `;
 }

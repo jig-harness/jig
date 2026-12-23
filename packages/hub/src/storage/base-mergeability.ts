@@ -83,11 +83,6 @@ function knownSince(db: Queries, captured: CapturedTarget, watermark: number) {
   );
 }
 
-function checkOf(db: Queries, target: CapturedTarget) {
-  const check = lastCheck(db, target);
-  return check?.watermark === target.watermark ? check : undefined;
-}
-
 function retire(
   db: Queries,
   partition: string,
@@ -275,9 +270,14 @@ function isDue(
   return row.mergeable_state === "unknown" || since !== undefined || watched;
 }
 
-function unansweredSince(db: Queries, captured: CapturedTarget) {
-  const prior = lastCheck(db, captured);
-  return prior?.since && !knownSince(db, captured, prior.watermark)
+function unansweredSince(
+  db: Queries,
+  captured: CapturedTarget,
+  prior: Check | undefined,
+) {
+  return prior?.since &&
+    (prior.watermark === captured.watermark ||
+      !knownSince(db, captured, prior.watermark))
     ? prior.since
     : undefined;
 }
@@ -287,12 +287,11 @@ function keepAttempt(
   captured: CapturedTarget,
   at: number,
   failed: boolean,
-  previous?: ReturnType<typeof checkOf>,
-  sent = true,
+  previous: Check | undefined,
+  sent: boolean,
 ) {
   const since = failed
-    ? previous?.since ||
-      unansweredSince(db, captured) ||
+    ? unansweredSince(db, captured, previous) ||
       doubtfulSince(db, captured) ||
       at
     : 0;
@@ -379,7 +378,7 @@ function keepCheckedPull(
     if (answer.ended === "merged" && answer.ref) merged.add(answer.ref);
     return true;
   }
-  const previous = checkOf(tx, captured);
+  const previous = lastCheck(tx, captured);
   const updated = answer
     ? keepComparison(tx, partition, captured, answer)
     : false;

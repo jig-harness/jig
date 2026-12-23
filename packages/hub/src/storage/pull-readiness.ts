@@ -9,7 +9,7 @@ import {
   type PullJudgment,
   type PullReadinessFacts,
 } from "../core/pull-readiness.ts";
-import { first, type Queries, readQuery } from "./connection.ts";
+import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { decidedNow } from "./records.ts";
 import { APPROVAL_FAMILY } from "./source-facts.ts";
 import { readRow } from "./source-row.ts";
@@ -28,6 +28,7 @@ import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
 import { pullItem } from "./source-facts.ts";
 import { unansweredReadiness } from "./readiness-attempt.ts";
 import type {
+  CapturedTarget,
   SourceItemView,
   SourceTarget,
   TrustedReadCommit,
@@ -38,6 +39,7 @@ import { standingObservation } from "./standing-merge.ts";
 const FAMILY = "pull-readiness";
 const FRESH_MS = 120_000;
 const QUIET_POLL_MS = 300_000;
+export const PULL_POLL_LIMIT = 100;
 const ACTIVE: readonly MergeReason[] = [
   "checks",
   "check-failed",
@@ -359,43 +361,24 @@ function openingWork(
     .map(({ work_id }) => work_id);
 }
 
-export function pullReadinessOperations(db: Queries) {
-  return {
-    tracksPullReadiness: (repo: string, number: number) =>
-      readQuery(() => openingWork(db, repo, number).length > 0),
-    /** Whether an owner handed this pull request over. */
-    isTakenOver: (workId: string) =>
-      readQuery(() => takeoverOfWork(db, workId) !== undefined),
-    /** Whether one of these authors opened this pull request, which is open. */
-    isByAuthor: (
-      partition: string,
-      number: number,
-      authors: readonly string[],
-    ) =>
-      readQuery(
-        () =>
-          !!first(
-            db,
-            sql`SELECT 1 FROM (${authoredNumbers(partition, authors)}) WHERE number=${String(number)}`,
-          ),
-      ),
-    // A check or pull delivery clears the expiry, which makes a quiet pull due.
-    pullsToRead(
-      partition: string,
-      repo: string,
-      nowMs: number,
-      authors: readonly string[] = [],
-    ) {
-      return readQuery(() =>
-        db
-          .all<{ number: string }>(sql`
+/** A check or pull delivery clears the expiry, which makes a quiet pull due. */
+function duePulls(
+  db: Queries,
+  partition: string,
+  repo: string,
+  nowMs: number,
+  authors: readonly string[],
+  limit: number,
+): readonly CapturedTarget[] {
+  return db
+    .all<{ number: string; watermark: bigint }>(sql`
         WITH opened AS (
           SELECT DISTINCT ${openedPullNumber} AS number FROM effect AS e
           WHERE ${openedPullEffect} AND lower(json_extract(e.target_body,'$.repo'))=${repo.toLowerCase()}
           UNION ${takenNumbers(partition)}
           UNION ${authoredNumbers(partition, authors)}
         )
-        SELECT o.number FROM opened AS o
+        SELECT o.number,COALESCE(f.latest,0) AS watermark FROM opened AS o
         LEFT JOIN source_item AS i ON i.p=${partition}
           AND i.item=json_array('pull',CAST(o.number AS INTEGER))
         LEFT JOIN event_record AS readiness ON readiness.p=i.p AND readiness.entity=i.item
@@ -417,13 +400,62 @@ export function pullReadinessOperations(db: Queries) {
             i.source_state IS 'open' AND i.readiness_expires IS NOT NULL
             AND COALESCE(readiness.occurred_ms,0)>${nowMs - QUIET_POLL_MS}
             AND json_extract(readiness.body,'$.quiet') IS 1)
-        ORDER BY i.source_state IS 'closed',COALESCE(readiness.occurred_ms,0),o.number LIMIT 100`)
-          .flatMap(({ number }) =>
-            /^[1-9]\d{0,14}$/.test(number)
-              ? [{ partition, target: pullItem(Number(number)) }]
-              : [],
+        ORDER BY i.source_state IS 'closed',COALESCE(readiness.occurred_ms,0),o.number LIMIT ${limit}`)
+    .flatMap(({ number, watermark }) =>
+      /^[1-9]\d{0,14}$/.test(number)
+        ? [
+            {
+              partition,
+              target: pullItem(Number(number)),
+              watermark: storedInteger(watermark, "pull poll watermark"),
+            },
+          ]
+        : [],
+    );
+}
+
+export function pullReadinessOperations(db: Queries) {
+  return {
+    tracksPullReadiness: (repo: string, number: number) =>
+      readQuery(() => openingWork(db, repo, number).length > 0),
+    /** Whether an owner handed this pull request over. */
+    isTakenOver: (workId: string) =>
+      readQuery(() => takeoverOfWork(db, workId) !== undefined),
+    /** Whether one of these authors opened this pull request, which is open. */
+    isByAuthor: (
+      partition: string,
+      number: number,
+      authors: readonly string[],
+    ) =>
+      readQuery(
+        () =>
+          !!first(
+            db,
+            sql`SELECT 1 FROM (${authoredNumbers(partition, authors)}) WHERE number=${String(number)}`,
           ),
+      ),
+    pullsToRead(
+      partition: string,
+      repo: string,
+      nowMs: number,
+      authors: readonly string[] = [],
+    ): readonly SourceTarget[] {
+      return readQuery(() =>
+        duePulls(db, partition, repo, nowMs, authors, PULL_POLL_LIMIT).map(
+          ({ target }) => ({ partition, target }),
+        ),
       );
+    },
+
+    /** Capture the whole due set for a background poll. It reads a bounded
+     * prefix, but a shared refusal can also hold the remaining pulls. */
+    capturePullsToRead(
+      partition: string,
+      repo: string,
+      nowMs: number,
+      authors: readonly string[] = [],
+    ) {
+      return readQuery(() => duePulls(db, partition, repo, nowMs, authors, -1));
     },
   };
 }

@@ -71,6 +71,11 @@ export interface SourceRefresher {
     ) => Promise<readonly ReadOutcome<TargetAnswer>[]>,
     signal?: AbortSignal,
   ): Promise<readonly RefreshResult[]>;
+  /** Account for due pulls the poll skipped after a shared refusal. */
+  recordSkippedReadiness(
+    captures: readonly CapturedTarget[],
+    reason: CoverageGapReason,
+  ): Promise<void>;
   /** Read a target once, if `captured` is still its newest evidence, and keep
    * the answer only while that holds. Undefined when it moved. */
   refreshUnmoved(
@@ -405,24 +410,21 @@ export function createSourceRefresher(
   async function settleBackground(
     captured: CapturedTarget,
     answer: ReadOutcome<TargetAnswer>,
+    askedAtMs: number,
   ): Promise<RefreshResult | undefined> {
     if (answer.ok || !waitsForQuota(answer.failure.code))
       return settle(captured, answer);
     // The poll takes this hold, but a delivery can still use the reserve.
-    const current = await storage.captureSourceTarget(captured);
-    if (current.watermark !== captured.watermark) return undefined;
     const { code: reason, holdUntilAtMs } = answer.failure;
     const atMs = nowMs();
-    if (captured.target.startsWith('["pull",')) {
-      const recorded = await storage.recordReadinessAttempt({
-        partition: captured.partition,
-        target: captured.target,
-        atMs,
-        sent: readSent(answer.failure),
-        failed: true,
-      });
-      if (!recorded.ok) return { kind: "refused", code: recorded.code };
-    }
+    const recorded = await storage.recordReadinessAttempt({
+      ...captured,
+      atMs: askedAtMs,
+      sent: readSent(answer.failure),
+    });
+    // The refusal still holds the poll when this pull's evidence has moved.
+    if (!recorded.ok && recorded.code !== "stale-evidence")
+      return { kind: "refused", code: recorded.code };
     return {
       kind: "unread",
       reason,
@@ -440,7 +442,10 @@ export function createSourceRefresher(
     const captured = Promise.all(
       idle.map((target) => storage.captureSourceTarget(target)),
     );
-    const answers = captured.then(() => read(idle));
+    const answers = captured.then(async () => {
+      const atMs = nowMs();
+      return { atMs, outcomes: await read(idle) };
+    });
     // When capture itself fails, no attempt reaches the shared read.
     void answers.catch(() => undefined);
     return Promise.all(
@@ -449,9 +454,10 @@ export function createSourceRefresher(
           const known = (await captured)[index];
           if (!known) return OVERTAKEN;
           began(known);
-          const answer = (await answers)[index];
+          const { atMs, outcomes } = await answers;
+          const answer = outcomes[index];
           if (!answer) return OVERTAKEN;
-          const result = await settleBackground(known, answer);
+          const result = await settleBackground(known, answer, atMs);
           if (signal?.aborted) return result ?? OVERTAKEN;
           if (!result)
             return readAndSettle(
@@ -483,6 +489,23 @@ export function createSourceRefresher(
   return {
     refresh,
     refreshBatch,
+    async recordSkippedReadiness(captures, reason) {
+      if (!waitsForQuota(reason)) return;
+      const atMs = nowMs();
+      for (const captured of captures) {
+        const recorded = await storage.recordReadinessAttempt({
+          ...captured,
+          atMs,
+          sent: false,
+        });
+        if (!recorded.ok && recorded.code !== "stale-evidence")
+          options.onDefect?.({
+            stage: "refresh",
+            partition: captured.partition,
+            cause: recorded.code,
+          });
+      }
+    },
     refreshUnmoved: (captured, signal, priority) =>
       attempt(captured, () => readUnmoved(captured, signal, priority)),
     settle,

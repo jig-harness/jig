@@ -3,6 +3,7 @@
 // deleted item leaves nothing behind here and each reader's scope applies when
 // the feed is read. Replaying a decision writes the same entry again.
 import { sql } from "drizzle-orm/sql";
+import { READINESS_ATTEMPT } from "./readiness-attempt.ts";
 import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
 import type { Queries } from "./connection.ts";
 import { kindOf } from "./measurement/model.ts";
@@ -252,7 +253,8 @@ export function feedChangeOf(
     if (
       row.family === "pull-takeover" ||
       row.family === "pull-settlement" ||
-      row.family === "mergeability-attempt"
+      row.family === "mergeability-attempt" ||
+      row.family === READINESS_ATTEMPT
     )
       touch(row.p, row.entity);
     const isPull = String(row.entity).startsWith('["pull",');
