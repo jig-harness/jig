@@ -362,6 +362,28 @@ objectives:
     expect(out.stdout.toString()).toContain("repository:acme/widgets:focus");
   });
 
+  test("a reference reached through the repository record needs a readable origin", () => {
+    const cwd = checkout(null);
+    writeFileSync(
+      join(cwd, ".config", "priorities.yaml"),
+      REPOSITORY.replace(
+        '    epics:\n      - scope: acme/widgets\n        keys: ["#100"]',
+        "    refs:\n      - level: repository\n        scope: acme/widgets\n        id: missing",
+      ),
+    );
+    const out = validate(cwd, "Platform", "focus");
+    expectSpawnExit(out, 1);
+    expect(out.stdout.toString()).toContain("identity is unavailable");
+    expect(out.stdout.toString()).toContain("repository:acme/widgets:missing");
+  });
+
+  test("a local-path origin does not supply a repository slug", () => {
+    const out = validate(checkout("../mirrors/widgets.git"), "acme/widgets");
+    expectSpawnExit(out, 1);
+    expect(out.stdout.toString()).toContain("identity is unavailable");
+    expect(out.stdout.toString()).toContain("repository:acme/widgets:missing");
+  });
+
   test("a reference naming the readable record's own scope passes without origin", () => {
     const out = validate(checkout(null), "platform", "focus");
     expectSpawnExit(out, 0);

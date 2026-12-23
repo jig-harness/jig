@@ -21,6 +21,7 @@ import { skillArgv } from "../self.ts";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ExitError, runMain } from "../../../../../plugin/shared/cli.ts";
+import { repoOfRemote } from "../../../../../plugin/shared/outbound/github-scope.ts";
 import {
   laneShares,
   WEIGHTED_LANES,
@@ -205,9 +206,7 @@ function originRepo(options: { quiet?: boolean } = {}): string | null {
     }
     return null;
   }
-  const url = out.stdout.toString().trim();
-  const match = /[:/]([^/:]+\/[^/]+?)(?:\.git)?$/.exec(url);
-  return match?.[1] ?? null;
+  return repoOfRemote(out.stdout.toString());
 }
 
 async function batchable(args: string[]): Promise<number> {

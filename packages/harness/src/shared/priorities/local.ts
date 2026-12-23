@@ -36,7 +36,7 @@ import {
 
 const LOCAL_FILE = "priorities.local.yaml";
 const UNAVAILABLE_IDENTITY =
-  "the repository's identity is unavailable (no readable GitHub origin), so the individual file's references to repository objectives could not be checked";
+  "the repository's identity is unavailable (no origin URL naming a repository), so the individual file's references to repository objectives could not be checked";
 
 /** The individual priorities file's path. */
 export function localPrioritiesPath(
@@ -180,19 +180,18 @@ export function repositoryReferenceProblem(
   slug: string | null = null,
 ): string | null {
   const scope = repository.scope;
-  const blocked = effectiveRecords(
-    local,
-    { slug: slug ?? scope, scope, record: repository },
-    null,
-  ).blocked;
+  const repo = { slug: slug ?? scope, scope, record: repository };
+  const blocked = effectiveRecords(local, repo, null).blocked;
   if (blocked !== null || slug !== null) return blocked;
+  const read = withRepositoryAliases([local.record, repository], repo);
   const unchecked = [
     ...new Set(
-      local.record.objectives.flatMap((o) =>
-        (o.refs ?? [])
-          .filter((r) => r.level === "repository" && !sameScope(r.scope, scope))
-          .map((r) => refKey(r.level, r.scope, r.id)),
-      ),
+      referenceProblems(read)
+        .filter(
+          (p) =>
+            p.from.level === "individual" && p.target.level === "repository",
+        )
+        .map(({ target: r }) => refKey(r.level, r.scope, r.id)),
     ),
   ];
   return unchecked.length === 0
