@@ -211,7 +211,13 @@ function sizeOf({ additions, deletions }: ViewerRowUpdate) {
         "p",
         "detail-lines",
         "Changed lines ",
-        h("code", "", `+${additions ?? "?"} −${deletions ?? "?"}`),
+        h(
+          "code",
+          "",
+          h("span", "good", `+${additions ?? "?"}`),
+          " ",
+          h("span", "bad", `−${deletions ?? "?"}`),
+        ),
       );
 }
 

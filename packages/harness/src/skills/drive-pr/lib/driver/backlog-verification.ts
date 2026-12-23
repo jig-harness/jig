@@ -13,7 +13,7 @@ import {
   stopAtCeiling,
   wallClockReached,
 } from "./circuit-breaker.ts";
-import { readDriveState } from "./rearm.ts";
+import { readDriveState, rearmPass } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
 import { handleRepairProviderWall } from "./review-quota.ts";
 import {
@@ -163,6 +163,7 @@ export async function verifyCarriedBacklog(
         backlogVerificationTimeoutSeconds(),
       ),
     () => stopAtWallClock(context),
+    rearmPass(context),
   );
   if (!result.dispatched) {
     await releaseBacklogVerification(context.pr, witness.head);

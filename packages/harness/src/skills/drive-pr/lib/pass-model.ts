@@ -180,7 +180,7 @@ export function resolveModelValue(
   const model = modelForPass(runtime, cell.model, modelIds);
   return {
     model,
-    source: `${where}: ${named}, ${cell.field}${model === cell.model ? "" : ` (${cell.model})`}`,
+    source: `${where}: ${named}, ${cell.source}${model === cell.model ? "" : ` (${cell.model})`}`,
   };
 }
 
@@ -210,7 +210,7 @@ export function configuredPassModel(
     const model = modelForPass(PASS_RUNTIME, own.model, modelIds);
     return {
       model,
-      source: `${own.field}; drive.pass_model is not set${model === own.model ? "" : ` (${own.model})`}`,
+      source: `${own.source}; drive.pass_model is not set${model === own.model ? "" : ` (${own.model})`}`,
     };
   }
   return {
@@ -296,7 +296,7 @@ export function configuredCodexModel(
   const model = modelForPass(CODEX_RUNTIME, cell.model);
   return {
     model,
-    source: `${cell.field}${model === cell.model ? "" : ` (${cell.model})`}`,
+    source: `${cell.source}${model === cell.model ? "" : ` (${cell.model})`}`,
   };
 }
 
@@ -373,6 +373,59 @@ export function passCommandNamesModel(argv: readonly string[]): boolean {
   return own !== null && PASS_MODEL_PATTERN.test(own.value);
 }
 
+/**
+ * Whether the environment declares a context window for `harness`'s model.
+ * `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is Claude Code's own setting: a pass of
+ * another harness can inherit it from the session that started the drive, and
+ * it says nothing of that pass's model.
+ */
+function declaresContextWindow(harness: AgentHarness | null): boolean {
+  return (
+    harness?.runtime === PASS_RUNTIME &&
+    process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined
+  );
+}
+
+/**
+ * Enforce a declared context window on a Claude Code pass. When a provider
+ * account or `JIG_PROVIDER_MODEL` is active, the pass model must match
+ * `JIG_PROVIDER_MODEL` as written (provider aliases have the provider's
+ * meaning). Otherwise, `--pass-model` cannot replace the pass command's own
+ * model with a different one while a context window is declared.
+ */
+function assertContextWindow(
+  harness: AgentHarness | null,
+  model: string | null | undefined,
+  provider: string | undefined,
+  override?: { flag: string | undefined; own: string | undefined },
+): void {
+  if (!declaresContextWindow(harness)) return;
+  const declared = process.env[PROVIDER_MODEL_VARIABLE];
+  if (provider !== undefined || declared !== undefined) {
+    if (declared !== model)
+      throw new RoutingError(
+        `the pass command's model cannot be kept with a declared context window unless ${PROVIDER_MODEL_VARIABLE} names the same model`,
+      );
+    return;
+  }
+  if (override?.flag !== undefined && !sameNamedModel(override.own, model))
+    throw new RoutingError(
+      "--pass-model cannot replace the model of a pass with a declared context window",
+    );
+}
+
+/** Whether both name a Claude Code model, and the same one. */
+function sameNamedModel(
+  own: string | undefined,
+  model: string | null | undefined,
+): boolean {
+  return (
+    own !== undefined &&
+    typeof model === "string" &&
+    sameModel(PASS_RUNTIME, own, model)
+  );
+}
+
 /** Keep a command model pinned when a provider route is possible. */
 function keepProviderPin(
   harness: AgentHarness,
@@ -391,17 +444,6 @@ function keepProviderPin(
   )
     return false;
 
-  // Provider aliases have the provider's meaning. Compare the declared
-  // context window's model as written by the account.
-  const declared = process.env[PROVIDER_MODEL_VARIABLE];
-  if (
-    process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined &&
-    (provider !== undefined || declared !== undefined) &&
-    declared !== model
-  )
-    throw new RoutingError(
-      `the pass command's model cannot be kept with a declared context window unless ${PROVIDER_MODEL_VARIABLE} names the same model`,
-    );
   console.error(
     `  CI repair pass model: ${model} (the pass command's own model, kept for the account's route).`,
   );
@@ -412,7 +454,8 @@ function keepProviderPin(
  * Apply an explicit CI-repair role to a registered pass command.
  * `commandNamesModel` identifies a model in the original command before
  * the driver fills in a default. A profiled account with a declared
- * context window requires the command model to match the profile's model.
+ * context window requires the command model to match the profile's model,
+ * including when `--pass-model` (`passModelOverride`) keeps the pass model.
  */
 export function ciRepairPassModel(
   argv: string[],
@@ -421,10 +464,13 @@ export function ciRepairPassModel(
   provider = pinnedProvider(),
   commandNamesModel = true,
   modelIds = provider === undefined,
+  passModelOverride = false,
 ): string[] {
   const harness = harnessOfProgram(argv[0]);
   if (harness === null) return argv;
   const own = modelOption(argv);
+  assertContextWindow(harness, own?.value, provider);
+  if (passModelOverride) return argv;
   // Read the trusted routing table before any early return, so a malformed
   // `routing.subagents` entry is still refused while the pin stands
   // (`subagentModelCell` validates the whole table). The cell itself is only
@@ -454,7 +500,7 @@ export function ciRepairPassModel(
       );
   }
   const pinned = own?.value;
-  if (process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined) {
+  if (declaresContextWindow(harness)) {
     if (pinned === undefined || !sameModel(harness.runtime, pinned, model))
       throw new RoutingError(
         `${cell.field} cannot replace the model of a pass with a declared context window`,
@@ -464,7 +510,7 @@ export function ciRepairPassModel(
     );
     return argv;
   }
-  console.error(`  CI repair pass model: ${model} (${cell.field}).`);
+  console.error(`  CI repair pass model: ${model} (${cell.source}).`);
   return withHarnessModel(argv, model);
 }
 
@@ -624,7 +670,7 @@ function configuredProviderModel(
         `${cell.field} must name a provider-qualified model for ${runtime}`,
       );
     if (context.provider === undefined || model.provider === context.provider)
-      return { model: cell.model, source: cell.field };
+      return { model: cell.model, source: cell.source };
   }
   return null;
 }
@@ -799,7 +845,7 @@ export function effectivePassAt(
     ? claudeModelIds(argv[0], process.env, process.cwd(), argv)
     : false,
 ): EffectivePass {
-  return effectivePass(
+  const pass = effectivePass(
     argv,
     flag,
     () => configuredPassModel(stage, overlay, passModelSetting, modelIds),
@@ -808,4 +854,9 @@ export function effectivePassAt(
       resolveModelValue(value, where, overlay, runtime, stage, modelIds),
     { stage, provider, overlay, modelIds },
   );
+  assertContextWindow(harnessOfProgram(argv[0]), pass.model, provider, {
+    flag,
+    own: modelOption(argv)?.value,
+  });
+  return pass;
 }

@@ -167,8 +167,8 @@ describe("the CI repair pass model", () => {
         process.stdout.write(JSON.stringify({ message }));
       `,
     );
-    expect(String(out.message)).toContain(
-      "cannot replace the model of a pass with a declared context window",
+    expect(String(out.message)).toBe(
+      "routing.models.claude-code.standard cannot replace the model of a pass with a declared context window",
     );
   });
 
@@ -412,7 +412,7 @@ describe("the pass model", () => {
     const r = await dryRun([], { JIG__DRIVE__PASS_MODEL: "strategic" });
     expect(wouldRun(r.stderr)).toStartWith("claude --model claude-opus-5-5 -p");
     expect(r.stderr).toContain(
-      "pass model: claude-opus-5-5 (drive.pass_model: the complex tier (strategic), routing.models.claude-code.complex (opus))",
+      "pass model: claude-opus-5-5 (drive.pass_model: the complex tier (strategic), the default for claude-code (opus))",
     );
   });
 
@@ -475,7 +475,7 @@ describe("the pass model", () => {
       JIG__DRIVE__PASS_MODEL: "strategic",
     });
     expect(setting.stderr).toContain(
-      "pass model: claude-opus-5-5 (drive.pass_model: the complex tier (strategic), routing.models.claude-code.complex (opus), as the pass command's --model)",
+      "pass model: claude-opus-5-5 (drive.pass_model: the complex tier (strategic), the default for claude-code (opus), as the pass command's --model)",
     );
     expect(wouldRun(setting.stderr)).toContain(
       "claude --model claude-opus-5-5 -p /jig:drive-pr 999",
@@ -485,7 +485,7 @@ describe("the pass model", () => {
       "claude --model claude-opus-5-5 -p /jig:drive-pr 999",
     );
     expect(flag.stderr).toContain(
-      "pass model: claude-opus-5-5 (--pass-model: the complex tier, routing.models.claude-code.complex (opus))",
+      "pass model: claude-opus-5-5 (--pass-model: the complex tier, the default for claude-code (opus))",
     );
   });
 
