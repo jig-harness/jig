@@ -521,7 +521,7 @@ export async function recoverHubStorage(
       ),
     ),
     Object.assign(
-      hostOperations(mutate, now),
+      hostOperations(mutate, now, fence.recoveryEpoch),
       accountBudgetOperations(read),
       accountUseOperations(read),
     ),
