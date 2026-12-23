@@ -19,6 +19,7 @@ import { readSecretFile } from "./secret-file.ts";
 import { loadOptionalVapidKey, type VapidKeyPair } from "../push/vapid.ts";
 import type { RolloutTrust } from "../storage/rollout-files.ts";
 import {
+  mergeRepositories,
   readRepositories,
   readSources,
   readSourceSecrets,
@@ -232,6 +233,7 @@ function readBase(value: unknown) {
         sources?.github?.pickupLabel,
         sources?.linear?.pickupLabel,
       ].filter((label) => label !== undefined),
+      repositories: mergeRepositories(sources),
     },
     recoveryLogPath:
       input.recoveryLogPath === undefined

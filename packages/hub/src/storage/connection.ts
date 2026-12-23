@@ -23,6 +23,14 @@ export interface ListenerStorageConfig {
   /** The labels that make the Hub offer an issue. Taking one off withdraws the
    * start. */
   readonly pickupLabels?: readonly string[];
+  /** The repositories the Hub is configured for, by stable ID and by the
+   * lower-case `owner/name` an offer names. */
+  readonly repositories?: readonly ConfiguredRepository[];
+}
+
+export interface ConfiguredRepository {
+  readonly repositoryId: string;
+  readonly repoId: string;
 }
 
 export type StorageRefusal =
