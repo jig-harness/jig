@@ -6,7 +6,6 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
 import { roundState, type RoundView } from "./drive-rounds.ts";
-import { type FollowupState, followupState } from "./followup.ts";
 import { linkedWork } from "./linked-work.ts";
 import {
   type PublicationLinks,
@@ -16,22 +15,18 @@ import { completeWorkRead, type WorkReadRows } from "./work-read-rows.ts";
 import {
   type AgentRun,
   agentRunOf,
-  matchesOpeningBase,
   managedPulls,
   type SharedPullOpenings,
   openedPullsIn as readOpenedPullsIn,
   openedPullEffect,
   openedPullNumber,
-  startedRepairRounds,
 } from "./publication.ts";
 import { pullJudgment } from "./pull-readiness.ts";
-import { type Settlement, settlementOf } from "./pull-settlement.ts";
 import { everTaken } from "./pull-takeover.ts";
 import { type RepoHoldLabels, repoHoldLabels } from "./repo-hold-labels.ts";
 import { keptEvents } from "./source-history.ts";
 import { type DeclineReason, lastDecline } from "./offer-declines.ts";
 import { sourceItemOperations } from "./source-items.ts";
-import { standingUntil } from "./standing-merge.ts";
 import { itemLinks } from "./source-links.ts";
 import { type FailedRead, failedReadOf } from "./source-reads.ts";
 import type {
@@ -47,8 +42,10 @@ import {
   type WorkAttempt,
 } from "./work-attempt.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
+import { publicationFields, type SettledPull } from "./work-publication.ts";
 
 export type { WorkAttempt } from "./work-attempt.ts";
+export type { SettledPull } from "./work-publication.ts";
 
 export interface WorkItem {
   readonly workId: string;
@@ -107,13 +104,6 @@ export interface WorkItem {
     readonly count: number;
     readonly repoIds: readonly string[];
   };
-}
-
-export interface SettledPull {
-  readonly prNumber: number;
-  readonly settlement: Settlement;
-  /** Only after a merge. */
-  readonly followup?: FollowupState["kind"];
 }
 
 /** A link of an item, to a peer the read may see. */
@@ -273,66 +263,6 @@ export function workItemOperations(
         ),
         remaining: storedInteger(row.remaining, "work_order.remaining"),
       },
-    };
-  }
-
-  function settledPull(
-    ref: SourceItemRef,
-    nowMs: number,
-    managed?: { readonly pullId: string },
-    sharedOpenings?: SharedPullOpenings,
-  ): SettledPull | undefined {
-    const pullId = (
-      managed ?? managedPulls(db, ref, sharedOpenings?.pulls).at(-1)
-    )?.pullId;
-    const pull = pullId === undefined ? undefined : sourceItemOf(pullId);
-    const settlement = pull && settlementOf(db, pull);
-    if (!pullId || !settlement || settlement.outcome === "reopened")
-      return undefined;
-    const followup = followupState(
-      db,
-      pullId,
-      nowMs,
-      sharedOpenings ? { openings: () => sharedOpenings.pulls } : undefined,
-    )?.kind;
-    return {
-      prNumber: Number(pullId.split(":").at(-1)),
-      settlement,
-      ...(followup ? { followup } : {}),
-    };
-  }
-
-  /** What only a pull request has: a base that moved, and a switch in force. */
-  function pullState(
-    workId: string,
-    ref: SourceItemRef,
-    { approval }: SourceItemView,
-    nowMs: number,
-    managed?: readonly { readonly hostId?: string; readonly repoId: string }[],
-    sharedOpenings?: SharedPullOpenings,
-  ): Pick<WorkItem, "autoMergeUntilMs" | "baseChanged" | "repairRounds"> {
-    const autoMergeUntilMs = standingUntil(db, workId, nowMs);
-    const baseChanged =
-      approval &&
-      !matchesOpeningBase(db, ref, approval.baseRef, sharedOpenings);
-    const repoIds = managed
-      ? managed.flatMap(({ hostId, repoId }) =>
-          hostId === undefined ? [] : [repoId],
-        )
-      : managedPulls(db, ref, sharedOpenings?.pulls).flatMap(
-          ({ attempt, repoId }) => (attempt === undefined ? [] : [repoId]),
-        );
-    return {
-      ...(autoMergeUntilMs === undefined ? {} : { autoMergeUntilMs }),
-      ...(baseChanged ? { baseChanged: true } : {}),
-      ...(repoIds.length
-        ? {
-            repairRounds: {
-              count: startedRepairRounds(db, workId).count,
-              repoIds,
-            },
-          }
-        : {}),
     };
   }
 
@@ -513,6 +443,7 @@ export function workItemOperations(
       ...(judgment ? { pullJudgment: judgment } : {}),
       ...(sourceOpen && item.kind === "pull" ? failedReadOf(db, item) : {}),
       ...publicationFields(
+        db,
         workId,
         item,
         nowMs,
@@ -529,27 +460,6 @@ export function workItemOperations(
       ...controlsOf(workId, target, nowMs, records, published),
       ...refusalHoldField(workId, records),
       ...issueHold(item, sourceOpen, records),
-    };
-  }
-
-  function publicationFields(
-    workId: string,
-    item: SourceItemView,
-    nowMs: number,
-    published: boolean,
-    managed: PublicationLinks | undefined,
-    sharedOpenings?: SharedPullOpenings,
-  ) {
-    const links = managed ? (managed.get(workId) ?? []) : undefined;
-    const opened = links?.at(-1);
-    const settled = (links ? opened !== undefined : published)
-      ? settledPull(item, nowMs, opened, sharedOpenings)
-      : undefined;
-    return {
-      ...(item.kind === "pull"
-        ? pullState(workId, item, item, nowMs, links, sharedOpenings)
-        : {}),
-      ...(settled ? { settled } : {}),
     };
   }
 
