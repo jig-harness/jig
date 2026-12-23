@@ -1506,6 +1506,13 @@
             },
             "resetsAtMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "toolUnavailable": {
+              "const": true
+            },
+            "installationTool": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
             }
           },
           "additionalProperties": false

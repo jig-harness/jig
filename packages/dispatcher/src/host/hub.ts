@@ -36,12 +36,16 @@ import {
 import { waitsItOut } from "../enrollment/join.ts";
 import { signer } from "../enrollment/lifecycle.ts";
 import type { EnrollmentState } from "../enrollment/state.ts";
+import { TOOL_RETRY_MS } from "./tool-holds.ts";
 
 const FEED_WAIT_MS = 30_000;
 /** The hub answers a held poll within this. */
 const FEED_DEADLINE_MS = 40_000;
 /** The deadline of an owner lease request (OP-HOST-05, OP-HOST-09). */
 const OWNER_DEADLINE_MS = 2_000;
+
+export const hubUnreachable = (error: unknown) =>
+  error instanceof EnrollmentFailure && error.code === "hub-unreachable";
 
 export type DeclineReason = WorkDeclineRequest["payload"]["reason"];
 export type Claim = WorkClaimRequest["payload"];
@@ -193,9 +197,37 @@ function checkedSample(
 const ASK_AGAIN_MS = 600_000;
 
 export interface HostHubOptions {
+  readonly connectivity?: (reachable: boolean) => void;
   /** Re-greet the Hub as this process's own incarnation after a restore moves
    * the recovery epoch, so `state` learns the new authority generation. */
   readonly greet?: (incarnation: string) => Promise<void>;
+}
+
+export function trackHubConnectivity(changed: HostHubOptions["connectivity"]) {
+  let reachable = true;
+  let requests = 0;
+  let answeredThrough = 0;
+
+  function observe(connected: boolean) {
+    if (connected === reachable) return;
+    reachable = connected;
+    changed?.(reachable);
+  }
+
+  return () => {
+    const request = ++requests;
+    return {
+      answered() {
+        answeredThrough = requests;
+        observe(true);
+      },
+      failed() {
+        // A timeout from a request already in flight at the last verified
+        // reply does not show that contact was lost again.
+        if (request > answeredThrough) observe(false);
+      },
+    };
+  };
 }
 
 export function hostHub(
@@ -205,6 +237,26 @@ export function hostHub(
 ) {
   const opened = state.current();
   const raw = createHubClient(opened, clock, opened.recoveryEpoch);
+  const connectivity = trackHubConnectivity(options?.connectivity);
+  const send: HubClient["signed"] = async (
+    path,
+    message,
+    signer,
+    reply,
+    limits,
+  ) => {
+    const request = connectivity();
+    try {
+      const answer = await raw.signed(path, message, signer, reply, limits);
+      request.answered();
+      return answer;
+    } catch (error) {
+      if (error instanceof HubRefusal) request.answered();
+      if (hubUnreachable(error) && !limits?.signal?.aborted) request.failed();
+      throw error;
+    }
+  };
+
   let { incarnation } = opened;
   let publicationEvents = false;
   /** What this host tells the Hub in the feed that an older one refuses, the
@@ -252,13 +304,7 @@ export function hostHub(
       await syncEpoch();
       const activeSigner = ownSigner ? self() : signerValue;
       try {
-        const reply = await raw.signed(
-          path,
-          message,
-          activeSigner,
-          isReply,
-          limits,
-        );
+        const reply = await send(path, message, activeSigner, isReply, limits);
         await syncEpoch();
         return reply;
       } catch (error) {
@@ -269,7 +315,7 @@ export function hostHub(
           error.code === "grant-stale" &&
           state.current().authorityGeneration > activeSigner.authorityGeneration
         )
-          return await raw.signed(
+          return await send(
             path,
             { ...message, id: randomId() },
             self(),
@@ -357,7 +403,8 @@ export function hostHub(
       onLegacy?: () => void,
     ): Promise<void> {
       sample = checkedSample(sample, () => state.current().scope.repositories);
-      const { testPostgresMajors, ...withSettings } = sample;
+      const { runnerToolHolds, ...withPostgres } = sample;
+      const { testPostgresMajors, ...withSettings } = withPostgres;
       const { runnerSettingsRevision, ...withRoutes } = withSettings;
       const { runnerProviderRoutes, ...known } = withRoutes;
       const plain = withoutReasons(known);
@@ -392,7 +439,8 @@ export function hostHub(
       }
 
       const extended = [
-        { feature: testPostgresMajors, payload: sample },
+        { feature: runnerToolHolds, payload: sample },
+        { feature: testPostgresMajors, payload: withPostgres },
         { feature: runnerSettingsRevision, payload: withSettings },
         { feature: runnerProviderRoutes, payload: withRoutes },
       ];
@@ -421,12 +469,26 @@ export function hostHub(
       }: Pick<WorkDeclineRequest["payload"], "offerId" | "workId">,
       reason: DeclineReason,
       signal: AbortSignal,
+      toolRetryAtMs?: number,
     ): Promise<boolean> {
+      const toolRetryInMs =
+        toolRetryAtMs === undefined
+          ? undefined
+          : Math.min(
+              TOOL_RETRY_MS,
+              Math.max(0, Math.ceil(toolRetryAtMs - clock.now())),
+            );
       try {
         const { payload } = await ask(
           "/v1/work/decline",
           "work.decline",
-          { offerId, workId, reason, idempotencyKey: `decline:${offerId}` },
+          {
+            offerId,
+            workId,
+            reason,
+            idempotencyKey: `decline:${offerId}`,
+            ...(toolRetryInMs === undefined ? {} : { toolRetryInMs }),
+          },
           isWorkDeclineReply,
           { deadlineMs: 2_000, signal },
         );

@@ -40,7 +40,6 @@ it can be relied on, in this order:
    [#3937](https://github.com/jig-harness/jig/issues/3937). A failure that
    passes by itself spends no attempt:
    [#4319](https://github.com/jig-harness/jig/issues/4319),
-   [#4274](https://github.com/jig-harness/jig/issues/4274),
    [#4239](https://github.com/jig-harness/jig/issues/4239).
 3. **A person can run it from a phone**: the Inbox
    ([#3990](https://github.com/jig-harness/jig/issues/3990)), with the

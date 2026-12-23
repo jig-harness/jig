@@ -566,6 +566,7 @@ export function evaluateEligibility(
       objectiveId: draft.item.objectiveId,
       memberCount: draft.memberWorkIds.length,
       expedited: draft.expedited,
+      dispatched: draft.item.dispatched === true,
       draft,
     })),
     repoOrder: input.repos.map((r) => r.repo),

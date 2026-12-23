@@ -64,6 +64,8 @@ import { healthTotalsHandler } from "../../packages/hub/src/viewer/health-totals
 import { healthUseHandler } from "../../packages/hub/src/viewer/health-use.ts";
 import type { PrioritiesOverview } from "../../packages/hub/src/program/priorities-overview.ts";
 import { prioritiesStatusHandler } from "../../packages/hub/src/viewer/priorities-status.ts";
+import { workDiffHandler } from "../../packages/hub/src/viewer/work-diff.ts";
+import type { PullDiffReader } from "../../packages/hub/src/adapters/sources/pull-diff.ts";
 import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
 import type { SourcesConfig } from "../../packages/hub/src/program/sources-config.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
@@ -195,6 +197,7 @@ export async function openHub(
     /** The repositories bound to this Hub. */
     readonly repositories?: WorkReadOptions["repositories"];
     /** What the Hub reads of GitHub when an owner decides an effect. */
+    readonly workDiff?: PullDiffReader;
     readonly forge?: HubIdentityOptions["forge"];
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
@@ -286,6 +289,7 @@ export async function openHub(
     const hub = recovered.value;
     await starting.settle(hub);
     assert((await hub.resumeGrants()).ok);
+    assert((await hub.repairTrackerAssignees()).ok);
     const repositories = options.repositories ?? [];
     const { repositoryOf } = createRecoveredWorkProjection({
       storage: hub,
@@ -354,6 +358,7 @@ export async function openHub(
       ...deliveredUsageHandler(views),
       ...healthUseHandler(views),
       ...workRoundsHandler(views),
+      ...workDiffHandler({ ...views, workDiff: options.workDiff }),
       ...prioritiesStatusHandler({
         ...views,
         overview: options.prioritiesOverview,

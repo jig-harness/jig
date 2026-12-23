@@ -24,6 +24,7 @@ import { confirm } from "./confirm.ts";
 import { GitObjects } from "./git-objects.ts";
 import { type GuardedAttempt, guardedAttempt } from "./guard.ts";
 import { type Isolation, isolate, signInsOf, VERDICT } from "./isolation.ts";
+import { TOOL_START_FAILED } from "./isolated-agent.ts";
 import {
   createOpencodeUsageStream,
   opencodeStdoutRefusal,
@@ -48,9 +49,16 @@ import {
   ok,
   type Refusal,
   refuse,
+  unavailableTool,
 } from "./refusal.ts";
 import { now, type Checkpoint, Stopped, yieldInput } from "./time.ts";
-import { isolatedTool, TOOLS, type ToolId, type ModelUsage } from "./tools.ts";
+import {
+  isolatedTool,
+  orderArgs,
+  TOOLS,
+  type ToolId,
+  type ModelUsage,
+} from "./tools.ts";
 import { type VerifiedLaunch, verifyLaunch } from "./verify.ts";
 import {
   type Broken,
@@ -153,16 +161,20 @@ function launch(
       ? brief
       : correctionPrompt(brief, order, correction);
   const remainingSec = Math.max(1, Math.ceil((deadlineAtMs - now()) / 1_000));
-  const args = spec.order({
-    model,
-    effort,
-    workspace,
-    outputDir,
-    pluginRoot: tool.pluginRoot,
-    prompt: spec.promptOnStdin === false ? prompt : undefined,
-    settingsFile: isolation?.settingsFile,
-    timeoutSeconds: remainingSec,
-  });
+  const args = orderArgs(
+    tool.id,
+    {
+      model,
+      effort,
+      workspace,
+      outputDir,
+      pluginRoot: tool.pluginRoot,
+      prompt: spec.promptOnStdin === false ? prompt : undefined,
+      settingsFile: isolation?.settingsFile,
+      timeoutSeconds: remainingSec,
+    },
+    process.env,
+  );
   const merge =
     order.kind === "conflict.resolve" && correction === undefined
       ? order.payload.baseSha
@@ -229,6 +241,10 @@ async function sendRefusal(
       code: refusal.code,
       reason: refusal.reason,
       ...(resetsAtMs === undefined ? {} : { resetsAtMs }),
+      ...(refusal.toolUnavailable ? { toolUnavailable: true } : {}),
+      ...(refusal.installationTool
+        ? { installationTool: refusal.installationTool }
+        : {}),
     },
     refusal.limit === undefined ? undefined : limitMeta(resetsAtMs),
   );
@@ -504,6 +520,7 @@ async function runVerified(
   const secrets = isolation?.secrets ?? [];
   const allModels: ModelUsage[] = [];
   let usageComplete = true;
+  let launches = 0;
   const run = async (correction?: {
     reason: Refusal;
     original: RefusedHandIn;
@@ -513,8 +530,9 @@ async function runVerified(
     const usageStream =
       id === "opencode" ? createOpencodeUsageStream(model) : undefined;
     const end = await untilSignedIn(
-      () =>
-        runWatchedAgent(
+      () => {
+        launches += 1;
+        return runWatchedAgent(
           order,
           prepared,
           session,
@@ -524,7 +542,8 @@ async function runVerified(
           usage,
           prGuidance,
           correction?.reason,
-        ),
+        );
+      },
       (came) =>
         id === "antigravity" &&
         "stdout" in came &&
@@ -540,6 +559,17 @@ async function runVerified(
       if (refused.length > 0)
         session.say(`the isolation refused ${id} ${refused.join(", ")}`);
     }
+    if (
+      launches === 1 &&
+      isolation !== undefined &&
+      end.code === TOOL_START_FAILED
+    )
+      return unavailableTool(
+        refuse(
+          "dependency-unavailable",
+          `${id} could not be started inside the isolation`,
+        ),
+      );
     const models = usageStream
       ? usageStream.finish()
       : TOOLS[id].usage(end.stdout, model);
