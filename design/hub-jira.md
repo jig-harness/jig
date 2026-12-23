@@ -121,10 +121,13 @@ comment or issue property. So Jira cannot be the lock.
    change of assignee, from nobody to ours, made by the service account.
    For an assignment pickup: no change of assignee since the intent, and
    the newest change before it made by a person (the start rule above).
-   This is the proof the Linear claim already uses. A change of assignee,
-   status or marker made by any other account than the service account or
-   a person stops the project until the operator confirms again that
-   nothing else serves it.
+   This is the proof the Linear claim already uses. A Jig claim marker
+   naming another lease, or a change of assignee or status made by an
+   account that is neither the service account nor a person, stops the
+   project until the operator confirms again that nothing else serves it.
+   Another server that works with a person's credential and writes no
+   marker looks like that person's own edit; against it only the
+   operator's confirmation guards.
 5. **A failed claim takes back only what is still its own.** Each write
    (assignee, status, marker) is an entry in the effect ledger. When the
    proof fails or Jira refuses the transition, the dispatcher undoes each
