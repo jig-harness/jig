@@ -20,38 +20,40 @@ function start(root: HTMLElement) {
   const last = items.length;
   let step = 1;
 
-  function show(to: number, byReader = true) {
-    if (byReader && to === step) return;
-    root.classList.toggle("forward", byReader && to > step);
+  function show(to: number) {
     step = to;
     for (const part of parts) {
       const { shown, now } = shownAt(part.dataset, step);
       part.classList.toggle("shown", shown);
       part.classList.toggle("now", now);
     }
-    for (const [i, item] of items.entries()) mark(item, i + 1 === step);
-    for (const [i, button] of direct.entries()) mark(button, i + 1 === step);
+    mark(items, step);
+    mark(direct, step);
     // aria-disabled keeps the focus where it is when a walk reaches an end.
     prev?.setAttribute("aria-disabled", String(step === 1));
     next?.setAttribute("aria-disabled", String(step === last));
-    if (!byReader || !said) return;
-    const item = items[step - 1];
-    const title = item?.querySelector("strong")?.textContent ?? "";
-    const text = item?.querySelector("p")?.textContent ?? "";
-    said.textContent = `Step ${step} of ${last}. ${title}. ${text}`;
   }
 
-  prev.addEventListener("click", () => show(Math.max(1, step - 1)));
-  next.addEventListener("click", () => show(Math.min(last, step + 1)));
+  /** A step the reader asked for: it may move, and it is read out. */
+  function walk(to: number) {
+    if (to === step) return;
+    root.classList.toggle("forward", to > step);
+    show(to);
+    if (said)
+      said.textContent = `Step ${to} of ${last}. ${wordsOf(items[to - 1])}`;
+  }
+
+  prev.addEventListener("click", () => walk(Math.max(1, step - 1)));
+  next.addEventListener("click", () => walk(Math.min(last, step + 1)));
   for (const [i, button] of direct.entries())
-    button.addEventListener("click", () => show(i + 1));
+    button.addEventListener("click", () => walk(i + 1));
   root.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
       return;
     const to = stepAfter(event.key, step, last);
     if (to === undefined) return;
     event.preventDefault();
-    show(to);
+    walk(to);
     // A direct button that had the focus hands it to the step now shown.
     if (direct.includes(document.activeElement as HTMLElement))
       direct[to - 1]?.focus();
@@ -59,10 +61,19 @@ function start(root: HTMLElement) {
 
   root.classList.add("live");
   controls.hidden = false;
-  show(1, false);
+  show(1);
 }
 
-function mark(element: HTMLElement, current: boolean) {
-  if (current) element.setAttribute("aria-current", "step");
-  else element.removeAttribute("aria-current");
+function mark(elements: readonly HTMLElement[], step: number) {
+  for (const [i, element] of elements.entries())
+    if (i + 1 === step) element.setAttribute("aria-current", "step");
+    else element.removeAttribute("aria-current");
+}
+
+/** A step's title and sentence, as a screen reader hears them. */
+function wordsOf(item: HTMLElement | undefined): string {
+  return [...(item?.querySelectorAll("strong, p") ?? [])]
+    .map((part) => part.textContent?.trim().replace(/\.$/, ""))
+    .map((part) => `${part}.`)
+    .join(" ");
 }

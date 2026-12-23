@@ -16,15 +16,17 @@ interface Props {
   size?: number;
   from?: number;
   until?: number;
+  /** Its outline stands in the figure before its step. */
+  ghost?: boolean;
 }
-const { x, y, w, h = 36, text, tone = "plain", size = 14, from, until } = Astro.props;
+const { x, y, w, h = 36, text, tone = "plain", size = 14, from, until, ghost } = Astro.props;
 const lines = typeof text === "string" ? [text] : text;
 const lead = size * 1.25;
 const top = y + h / 2 - ((lines.length - 1) * lead) / 2 + size * 0.35;
 const mark = tone === "plain" ? 0 : size + 8;
 ---
 
-<g data-from={from} data-until={until}>
+<g data-from={from} data-until={until} class:list={{ ghost }}>
   <g class:list={["chip", tone]}>
     <rect x={x} y={y} width={w} height={h} rx="9" />
     {tone !== "plain" && <Icon name={tone} x={x + 8} y={y + h / 2 - size * 0.6} size={size * 1.2} />}

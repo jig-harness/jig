@@ -60,6 +60,7 @@ export const NAV: readonly NavEntry[] = [
        then the list of what a team gets. */
     pages: [
       { label: "Overview", href: "/factory/" },
+      { label: "Architecture", href: "/factory/architecture/" },
       { label: "The line", href: "/factory/line/" },
       { label: "With a hub", href: "/factory/unattended/" },
       { label: "Deciding what to build", href: "/factory/design/" },

@@ -30,22 +30,23 @@ const label =
     <Chip x={196} y={114} w={160} h={40} text="checks of A" size={15} from={3} />
     <Chip x={386} y={88} w={166} h={40} tone="stop" text="no longer" size={15} from={3} />
     <Chip x={582} y={88} w={160} h={40} tone="stop" text="ended" size={15} from={3} />
-    <Stop n={1} x={552} y={62} />
-    <Stop n={2} x={742} y={62} />
+    <Stop n={1} x={534} y={64} />
+    <Stop n={2} x={724} y={64} />
 
-    <Wire d="M40 120V256" from={3} />
-    <g data-from="3"><g><rect class="frame new" x="8" y="200" width="748" height="140" rx="17" /><circle class="commit" cx="40" cy="270" r="12" /><text x="64" y="276" font-size="17">Commit B</text></g></g>
+    <g data-from="3" class="ghost"><g><rect class="frame new" x="8" y="200" width="748" height="140" rx="17" /><circle class="commit" cx="40" cy="270" r="12" /><text x="64" y="276" font-size="17">Commit B</text></g></g>
+    <Wire d="M40 120V257" from={3} />
     <Stop n={3} x={98} y={228} />
+    <Chip x={196} y={250} w={160} h={40} tone="wait" text="none for B" size={15} from={3} until={3} />
     <Chip x={386} y={250} w={166} h={40} tone="wait" text="checking" size={15} from={3} until={3} />
     <Chip x={196} y={224} w={160} h={40} tone="ok" text="review" size={15} from={4} />
     <Chip x={196} y={276} w={160} h={40} tone="ok" text="checks" size={15} from={4} />
     <Wire d="M356 270H376" from={4} />
     <Chip x={386} y={250} w={166} h={40} tone="ok" text="yes, commit B" size={15} from={4} />
-    <Stop n={4} x={552} y={224} />
+    <Stop n={4} x={534} y={226} />
     <Chip x={582} y={250} w={160} h={40} tone="ok" text="merge B" size={15} from={5} />
-    <Stop n={5} x={742} y={224} />
+    <Stop n={5} x={724} y={226} />
     <Wire d="M662 290V379" tip={[662, 388, 90]} from={5} />
-    <g data-from="5"><g><rect class="base" x="8" y="388" width="748" height="36" rx="12" /><g class="place"><Icon name="pull" x={22} y={395} size={22} /></g><text x="54" y="411" font-size="15">The base branch, now with commit B</text></g></g>
+    <g data-from="5" class="ghost"><g><rect class="base" x="8" y="388" width="748" height="36" rx="12" /><g class="place"><Icon name="pull" x={22} y={395} size={22} /></g><text x="54" y="411" font-size="15">The base branch, now with commit B</text></g></g>
   </svg>
   <svg class="slim" viewBox="0 0 288 640" role="img" aria-label={label}>
     <rect class="frame" x="2" y="2" width="284" height="268" rx="17" />
@@ -64,9 +65,10 @@ const label =
     <Stop n={1} x={264} y={160} r={11} />
     <Stop n={2} x={264} y={228} r={11} />
 
-    <Wire d="M24 40V302" from={3} />
-    <g data-from="3"><g><rect class="frame new" x="2" y="284" width="284" height="268" rx="17" /><circle class="commit" cx="24" cy="312" r="10" /><text x="44" y="317" font-size="16">Commit B</text></g></g>
+    <g data-from="3" class="ghost"><g><rect class="frame new" x="2" y="284" width="284" height="268" rx="17" /><circle class="commit" cx="24" cy="312" r="10" /><text x="44" y="317" font-size="16">Commit B</text></g></g>
+    <Wire d="M24 40V301" from={3} />
     <Stop n={3} x={264} y={312} r={11} />
+    <Chip x={44} y={356} w={196} h={36} tone="wait" text="none for B" size={13.5} from={3} until={3} />
     <g data-from="3"><g>
       <text class="quiet" x="44" y="348" font-size="13">Evidence</text>
       <text class="quiet" x="44" y="416" font-size="13">Ready to merge</text>
@@ -80,7 +82,7 @@ const label =
     <Chip x={44} y={492} w={196} h={36} tone="ok" text="merge B" size={13.5} from={5} />
     <Stop n={5} x={264} y={510} r={11} />
     <Wire d="M142 528V583" tip={[142, 592, 90]} from={5} />
-    <g data-from="5"><g><rect class="base" x="2" y="592" width="284" height="44" rx="12" /><g class="place"><Icon name="pull" x={12} y={604} size={20} /></g><text x="40" y="619" font-size="13.5">The base branch, with commit B</text></g></g>
+    <g data-from="5" class="ghost"><g><rect class="base" x="2" y="592" width="284" height="44" rx="12" /><g class="place"><Icon name="pull" x={12} y={604} size={20} /></g><text x="40" y="619" font-size="13.5">The base branch, with commit B</text></g></g>
   </svg>
 </div>
 

@@ -14,7 +14,9 @@ const PLACES: readonly { name: string; short: string; icon: IconName }[] = [
   { name: "The machine", short: "Machine", icon: "machine" },
   { name: "Pull request", short: "Pull req.", icon: "pull" },
 ];
-/** Each step: the place it happens at, and what it leaves in which place. */
+/** Each step: the place it happens at, and what it leaves in which place. The
+    phone drawing has one line for each record: the words together, or the
+    shorter ones of BRIEF. */
 const STEPS: readonly { at: number; leaves: readonly (readonly [number, string, string?])[] }[] = [
   { at: 0, leaves: [[0, "The issue"], [1, "Offer for one", "machine"]] },
   { at: 1, leaves: [[1, "Lease,", "five minutes"], [0, "In progress,", "assigned"]] },
@@ -25,8 +27,19 @@ const STEPS: readonly { at: number; leaves: readonly (readonly [number, string, 
   { at: 0, leaves: [[0, "Comment and link,", "issue done"], [1, "Follow-up result"]] },
 ];
 
+const BRIEF: Readonly<Record<string, string>> = {
+  "Branch and draft pull request": "Branch and draft",
+  "Permission for each write": "Permission to write",
+  "Comment and link, issue done": "Comment, issue done",
+};
+
 const label =
   "One issue's journey in seven steps, through the issue tracker, the hub, a machine and the pull request, then back to the tracker. Each step leaves records in those places. The list of steps describes each.";
+
+const brief = (text: readonly (string | undefined)[]) => {
+  const whole = text.filter((t) => t !== undefined).join(" ");
+  return BRIEF[whole] ?? whole;
+};
 
 /** The route from one stop to the next: down, across in the gap, down. */
 function route(x0: number, y0: number, x1: number, y1: number, turn: number, r: number) {
@@ -57,12 +70,12 @@ const legs = (at: typeof wide, drop: number) =>
         </g>
       ))
     }
-    {legs(wide, 26).map((d, i) => <Wire d={d} from={i + 2} />)}
+    {legs(wide, 26).map((d, i) => <Wire d={d} from={i + 2} ghost />)}
     {
       STEPS.map((step, row) => (
         <>
           {step.leaves.map(([lane, ...text]) => (
-            <Chip x={wide.x(lane) + 22} y={wide.y(row) - 23} w={150} h={46} text={text.filter((t) => t !== undefined)} from={row + 1} />
+            <Chip x={wide.x(lane) + 22} y={wide.y(row) - 23} w={150} h={46} text={text.filter((t) => t !== undefined)} from={row + 1} ghost />
           ))}
           <Stop n={row + 1} x={wide.x(step.at)} y={wide.y(row)} r={wide.r} />
         </>
@@ -79,11 +92,11 @@ const legs = (at: typeof wide, drop: number) =>
       ))
     }
     <text class="quiet" x="108" y="18" font-size="13.5">What each step leaves</text>
-    {legs(slim, 14).map((d, i) => <Wire d={d} from={i + 2} />)}
+    {legs(slim, 14).map((d, i) => <Wire d={d} from={i + 2} ghost />)}
     {
       STEPS.map((step, row) => (
         <>
-          <g data-from={row + 1}>
+          <g data-from={row + 1} class="ghost">
             <g>
               <rect class="row" x="102" y={slim.y(row) - 32} width="186" height="64" rx="10" />
               {[...step.leaves].sort(([a], [b]) => a - b).map(([lane, ...text], i) => {
@@ -92,7 +105,7 @@ const legs = (at: typeof wide, drop: number) =>
                   place && (
                     <>
                       <g class="place"><Icon name={place.icon} x={109} y={slim.y(row) - 24 + i * 28} size={18} /></g>
-                      <text x="133" y={slim.y(row) - 10 + i * 28} font-size={13}>{text.filter((t) => t !== undefined).join(" ")}</text>
+                      <text x="133" y={slim.y(row) - 10 + i * 28} font-size={13}>{brief(text)}</text>
                     </>
                   )
                 );

@@ -130,6 +130,11 @@ export const FIXED_PAGES: Readonly<Record<string, readonly Link[]>> = {
       note: "the line every work item travels, what keeps it moving with nobody at the keyboard, and the scaffolding every station stands on",
     },
     {
+      title: "Architecture",
+      route: "/factory/architecture/",
+      note: "what runs where in your session and with a hub, one issue's journey, how one machine wins a piece of work, who may do what, and what happens when contact is lost",
+    },
+    {
       title: "The line",
       route: "/factory/line/",
       note: "the stations one work item passes from pickup to follow-up, who runs each and what each hands on, and the pull-request loop they run",

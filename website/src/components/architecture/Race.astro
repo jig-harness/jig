@@ -12,9 +12,31 @@ const label =
 
 /** One drawing's measures. Everything else follows from them. */
 const LAYOUTS = [
-  { name: "wide", width: 764, a: 90, hub: 382, b: 674, party: 156, size: 15, r: 13, chip: 172, bar: 14, step: 62, top: 100, note: 126 },
-  { name: "slim", width: 288, a: 24, hub: 144, b: 264, party: 0, size: 13, r: 10, chip: 116, bar: 10, step: 66, top: 92, note: 104 },
-] as const;
+  {
+    ...{ name: "wide", width: 764, a: 90, hub: 382, b: 674, size: 15, r: 13, bar: 14, step: 62, top: 100 },
+    ...{ chip: 172, silentW: 112, refusedX: 22, refusedW: 254, countsX: 132, countsW: 226 },
+    says: {
+      lease: "lease for five minutes",
+      ends: "the lease runs out",
+      again: "offer, claim, new lease",
+      late: "late result, late write",
+      refused: ["result kept, changes nothing", "write refused"],
+      counts: "counts: go on to publish",
+    },
+  },
+  {
+    ...{ name: "slim", width: 288, a: 24, hub: 144, b: 264, size: 13, r: 12, bar: 10, step: 66, top: 92 },
+    ...{ chip: 116, silentW: 78, refusedX: 15, refusedW: 92, countsX: 34, countsW: 90 },
+    says: {
+      lease: "lease",
+      ends: "lease ends",
+      again: "new lease",
+      late: "late result",
+      refused: ["changes", "nothing"],
+      counts: "counts",
+    },
+  },
+];
 ---
 
 <div class="fig">
@@ -32,7 +54,7 @@ const LAYOUTS = [
       const fromB = (row: number) => ({ d: `M${l.b - gap} ${y(row)}H${l.hub + hubEdge + 9}`, tip: [l.hub + hubEdge, y(row), 180] as const });
       const midA = (row: number): [number, number] => [(l.a + l.hub) / 2 - 2, y(row) - 9];
       const midB = (row: number): [number, number] => [(l.b + l.hub) / 2 + 2, y(row) - 9];
-      const end = y(8) + 22;
+      const end = y(7) + 34;
       const chipAt = l.hub - l.chip / 2;
       return (
         <svg class={l.name} viewBox={`0 0 ${l.width} ${end + 8}`} role="img" aria-label={label}>
@@ -56,21 +78,21 @@ const LAYOUTS = [
           <g data-from="4"><g><rect class="bar" x={l.a - l.bar / 2} y={y(2)} width={l.bar} height={l.step} rx="5" /><rect class="bar over" x={l.a - l.bar / 2} y={y(3)} width={l.bar} height={l.step * 1.5} rx="5" /></g></g>
           <g data-from="4"><g><rect class="bar" x={l.b - l.bar / 2} y={y(5)} width={l.bar} height={end - y(5) - 6} rx="5" /></g></g>
 
-          <Wire {...toA(0)} label="offer" at={midA(0)} size={s} from={1} />
-          <Wire {...toB(0)} label="offer" at={midB(0)} size={s} from={1} />
-          <Wire {...fromA(1)} label="claim" at={midA(1)} size={s} from={2} />
-          <Wire {...fromB(1)} label="claim" at={midB(1)} size={s} from={2} />
-          <Wire {...toA(2)} label={slim ? "lease" : "lease for five minutes"} at={midA(2)} size={s} from={3} />
-          <Wire {...toB(2)} dashed label="refused" at={midB(2)} size={s} from={3} />
+          <Wire {...toA(0)} label="offer" at={midA(0)} size={s} from={1} ghost />
+          <Wire {...toB(0)} label="offer" at={midB(0)} size={s} from={1} ghost />
+          <Wire {...fromA(1)} label="claim" at={midA(1)} size={s} from={2} ghost />
+          <Wire {...fromB(1)} label="claim" at={midB(1)} size={s} from={2} ghost />
+          <Wire {...toA(2)} label={l.says.lease} at={midA(2)} size={s} from={3} ghost />
+          <Wire {...toB(2)} dashed label="refused" at={midB(2)} size={s} from={3} ghost />
 
-          <Chip x={slim ? l.a + 12 : l.a + 18} y={y(3) - 18} w={slim ? 78 : 112} h={34} tone="stop" text="silent" size={s} from={4} />
-          <Chip x={chipAt} y={y(4) - 18} w={l.chip} h={slim ? 36 : 36} tone="wait" text={slim ? "lease ends" : "the lease runs out"} size={s} from={4} />
-          <Wire {...toB(5)} label={slim ? "new lease" : "offer, claim, new lease"} at={midB(5)} size={s} from={4} />
+          <Chip x={l.a + l.bar / 2 + 9} y={y(3) - 18} w={l.silentW} h={34} tone="stop" text="silent" size={s} from={4} ghost />
+          <Chip x={chipAt} y={y(4) - 18} w={l.chip} h={36} tone="wait" text={l.says.ends} size={s} from={4} ghost />
+          <Wire {...toB(5)} label={l.says.again} at={midB(5)} size={s} from={4} ghost />
 
-          <Wire {...fromA(6)} dashed label={slim ? "late result" : "late result, late write"} at={midA(6)} size={s} from={5} />
-          <Chip x={l.hub + hubEdge + (slim ? -2 : 6)} y={y(6) - 23} w={slim ? 92 : 214} h={46} tone="stop" text={slim ? ["changes", "nothing"] : ["result kept, changes nothing", "write refused"]} size={slim ? 12.5 : 13.5} from={5} />
-          <Wire {...fromB(7)} label="result" at={midB(7)} size={s} from={6} />
-          <Chip x={slim ? 34 : 150} y={y(7) - 18} w={slim ? 90 : 208} h={36} tone="ok" text={slim ? "counts" : "counts: go on to publish"} size={s} from={6} />
+          <Wire {...fromA(6)} dashed label={l.says.late} at={midA(6)} size={s} from={5} ghost />
+          <Chip x={l.hub + l.refusedX} y={y(6) - 23} w={l.refusedW} h={46} tone="stop" text={l.says.refused} size={l.size - 1} from={5} ghost />
+          <Wire {...fromB(7)} label="result" at={midB(7)} size={s} from={6} ghost />
+          <Chip x={l.countsX} y={y(7) - 18} w={l.countsW} h={36} tone="ok" text={l.says.counts} size={s} from={6} ghost />
 
           <Stop n={1} x={l.hub} y={y(0)} r={l.r} />
           <Stop n={2} x={l.hub} y={y(1)} r={l.r} />

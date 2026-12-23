@@ -4,7 +4,6 @@
 // lib/architecture.ts.
 import Icon from "./Icon.astro";
 import Node from "./Node.astro";
-import Chip from "./Chip.astro";
 import Wire from "./Wire.astro";
 
 const session =
@@ -18,12 +17,12 @@ const hub =
     <figcaption><strong>In your session</strong><span>You start the work and stay with it.</span></figcaption>
     <div class="fig">
       <svg class="wide" viewBox="0 0 560 560" role="img" aria-label={session}>
-        <Wire d="M145 74V298" tip={[145, 307, 90]} label="starts it, answers it" at={[158, 178]} anchor="start" size={15} />
         <Node x={20} y={8} w={250} h={66} icon="person" name="You" lines={["Start, answer, merge"]} size={15} />
         <rect class="frame none" x="306" y="112" width="234" height="120" rx="17" />
         <text class="quiet" x="423" y="177" font-size="15" text-anchor="middle">No server runs</text>
         <rect class="frame" x="20" y="276" width="520" height="174" rx="17" />
         <text class="frame-name" x="292" y="300" font-size="14">Your machine</text>
+        <Wire d="M145 74V298" tip={[145, 307, 90]} label="starts it, answers it" at={[158, 178]} anchor="start" size={15} />
         <Node x={34} y={310} w={236} h={126} icon="agent" name="Your agent" lines={["Follows Jig's rules,", "runs its skills", "and checks"]} size={15} strong />
         <g class="holds">
           <rect x="290" y="312" width="236" height="56" rx="12" /><Icon name="records" x={302} y={329} />
@@ -32,18 +31,18 @@ const hub =
           <text x="334" y="404" font-size="15">Credentials</text><text class="quiet" x="334" y="424" font-size="14">Your own sign-ins</text>
         </g>
         <Wire d="M145 450V480" tip={[145, 489, 90]} />
-        <Wire d="M415 450V480" tip={[415, 489, 90]} label="publishes as you" at={[430, 475]} anchor="start" size={15} />
+        <Wire d="M415 450V480" tip={[415, 489, 90]} label="publishes as you" at={[404, 475]} anchor="end" size={15} />
         <Node x={20} y={490} w={250} h={62} icon="tracker" name="Issue tracker" lines={["Issue and comments"]} size={14} />
         <Node x={290} y={490} w={250} h={62} icon="pull" name="Pull request" lines={["Commits, review, merge"]} size={14} />
       </svg>
       <svg class="slim" viewBox="0 0 288 486" role="img" aria-label={session}>
-        <Wire d="M40 58V147" tip={[40, 156, 90]} label="starts it," at={[54, 98]} anchor="start" size={13.5} />
         <text x="54" y="116" font-size="13.5">answers it</text>
         <Node x={2} y={2} w={284} h={56} icon="person" name="You" lines={["Start, answer, merge"]} size={13.5} />
         <rect class="frame none" x="140" y="76" width="146" height="54" rx="14" />
         <text class="quiet" x="213" y="108" font-size="13.5" text-anchor="middle">No server runs</text>
         <rect class="frame" x="2" y="156" width="284" height="236" rx="17" />
-        <text class="frame-name" x="16" y="178" font-size="13.5">Your machine</text>
+        <text class="frame-name" x="54" y="178" font-size="13.5">Your machine</text>
+        <Wire d="M40 58V181" tip={[40, 190, 90]} label="starts it," at={[54, 98]} anchor="start" size={13.5} />
         <Node x={14} y={190} w={260} h={74} icon="agent" name="Your agent" lines={["Follows Jig's rules, runs", "its skills and checks"]} size={13.5} strong />
         <g class="holds">
           <rect x="14" y="274" width="260" height="48" rx="12" /><Icon name="records" x={24} y={287} />

@@ -9,9 +9,9 @@ interface Props {
 const { n, x, y, r = 13 } = Astro.props;
 ---
 
-<g data-from={n}>
+<g data-from={n} class="ghost">
   <g class="stop-n">
     <circle cx={x} cy={y} r={r} />
-    <text x={x} y={y + r * 0.36} font-size={r * 1.05}>{n}</text>
+    <text x={x} y={y + r * 0.36} font-size={r * 1.1}>{n}</text>
   </g>
 </g>

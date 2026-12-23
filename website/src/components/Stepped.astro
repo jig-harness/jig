@@ -9,6 +9,7 @@
 //   data-from="3"               appears at step 3 and stays
 //   data-from="1" data-until="2"  appears at step 1 and is gone after step 2;
 //                               the still picture leaves it out
+//   class="ghost"             its outline stands there before its step
 interface Step {
   title: string;
   text: string;
@@ -186,6 +187,10 @@ const { id, label, steps } = Astro.props;
     }
   }
   @media (width >= 1000px) {
+    /* Beside the figure every step keeps its title, the current one its text. */
+    .stepped:global(.live) .steps li:not([aria-current]) p {
+      display: none;
+    }
     .stepped {
       grid-template-columns: minmax(0, 1fr) clamp(320px, 31%, 390px);
       gap: clamp(20px, 2.4vw, 36px);
@@ -214,6 +219,14 @@ const { id, label, steps } = Astro.props;
     }
     .stepped.live [data-from].shown {
       visibility: visible;
+    }
+    /* What is still to come stands as an outline without words. */
+    .stepped.live .ghost[data-from]:not(.shown) {
+      visibility: visible;
+      opacity: 0.22;
+    }
+    .stepped.live .ghost[data-from]:not(.shown) :is(text, .icon) {
+      visibility: hidden;
     }
     .stepped.live.forward [data-from].now {
       animation: step-in 280ms ease-out both;

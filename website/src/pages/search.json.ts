@@ -83,6 +83,11 @@ const PAGES: [string, string, string][] = [
     "software factory line dispatcher scaffolding context verification guides catches knowledge stations design planning pipeline pr loop learning loop flywheel platform person merge",
   ],
   [
+    "Architecture: what runs where, and who decides",
+    "/factory/architecture/",
+    "architecture hub server session machine worker publisher viewer administrator lease claim credentials records merge request offline outage",
+  ],
+  [
     "The line",
     "/factory/line/",
     "line execution work item pull request loop pick up build open drive repair merge follow up stations rails",
