@@ -19,7 +19,13 @@ import {
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 import { terms } from "./hub-viewer-requests.ts";
-import { FORGE, ISSUE, keepIssue } from "./hub-work-fixture.ts";
+import {
+  FORGE,
+  HIDDEN,
+  ISSUE,
+  keepIssue,
+  SECRETS,
+} from "./hub-work-fixture.ts";
 
 // Callbacks passed to `page.evaluate` run in Chromium, not Bun.
 declare const document: BrowserWindow["document"];
@@ -575,6 +581,121 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await context.close();
       stack.close();
       await stack.stopHub();
+      proxy.close();
+    }
+  },
+  90_000,
+);
+
+test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
+  "Chromium waits for the gateway viewer before showing saved Work",
+  async () => {
+    await prepareProtocol();
+    using scratch = enrollmentScratch({ realTime: true });
+    const dir = join(scratch.directory, "relay");
+    const { digest } = await buildPackage(ROOT, "packages/app", dir);
+    let assetsSocket = "";
+    let feedSocket = "";
+    let gatewayViewer = "alice@example.com";
+    const proxy = await openServeProxy(
+      () => assetsSocket,
+      () => feedSocket,
+      () => true,
+      undefined,
+      {
+        gatewayViewer: () => gatewayViewer,
+        responseDelay: (path, headers) =>
+          path === "/feed/hello" &&
+          headers["tailscale-user-login"] === "bob@example.com"
+            ? 4_000
+            : 0,
+      },
+    );
+    try {
+      const stack = await openRelayStack(
+        scratch,
+        proxy.origin,
+        loadRelay(dir, digest),
+        false,
+      );
+      try {
+        assetsSocket = stack.assets.socketPath;
+        feedSocket = stack.feed.socketPath;
+        await stack.hub.admin.allowViewer({
+          ...terms,
+          workIdentities: [{ source: FORGE, id: "person-1" }],
+        });
+        await stack.hub.admin.allowViewer({
+          ...terms,
+          viewer: "front:bob@example.com",
+          repositories: [SECRETS.repoId],
+        });
+        const now = scratch.clock.now();
+        await keepIssue(stack.hub, ISSUE, now, {
+          title: "Fix the widget",
+          assignee: "person-1",
+          workflowState: "in-progress",
+        });
+        await keepIssue(stack.hub, `issue:${FORGE}:1001:99`, now + 1, {
+          title: "Teammate newest task",
+          assignee: "other",
+          workflowState: "in-progress",
+        });
+        await keepIssue(stack.hub, HIDDEN, now + 2, {
+          title: "Bob’s work",
+          workflowState: "in-progress",
+        });
+
+        await using browser = await chromium.launch(browserLaunchOptions());
+        const context = await browser.newContext({
+          viewport: { width: 390, height: 844 },
+          serviceWorkers: "block",
+        });
+        const page = await context.newPage();
+        const address = `${proxy.origin}/#work`;
+        const priorTitles = ["Fix the widget", "Teammate newest task"];
+        const priorRows = page.getByText(/Fix the widget|Teammate newest task/);
+
+        await page.goto(address);
+        await page.getByText("Fix the widget", { exact: true }).waitFor();
+        const whose = page.getByRole("combobox", { name: "Whose work" });
+        await whose.selectOption("Everyone");
+        await page.getByText("Teammate newest task", { exact: true }).waitFor();
+        await whose.selectOption("Mine");
+        await page.waitForFunction(storedWorkChoices);
+        await page.goto("about:blank");
+
+        gatewayViewer = "bob@example.com";
+        await page.addInitScript((titles) => {
+          new window.MutationObserver(() => {
+            const text = document.body?.textContent ?? "";
+            if (titles.some((title) => text.includes(title)))
+              document.documentElement.dataset.priorWorkShown = "yes";
+          }).observe(document, {
+            subtree: true,
+            childList: true,
+            characterData: true,
+          });
+        }, priorTitles);
+        const hello = page.waitForRequest(
+          (request) => new URL(request.url()).pathname === "/feed/hello",
+        );
+        await page.goto(address, { waitUntil: "domcontentloaded" });
+        await hello;
+        await page.getByText(/^Connecting(?: · as of .+)?$/).waitFor();
+        expect(await priorRows.count()).toBe(0);
+        await page.getByText("Waiting for Jig.", { exact: true }).waitFor();
+        await page.getByText("Live", { exact: true }).waitFor();
+        await page.getByText("Bob’s work", { exact: true }).first().waitFor();
+        expect(await priorRows.count()).toBe(0);
+        expect(
+          await page.locator("html").getAttribute("data-prior-work-shown"),
+        ).toBeNull();
+      } finally {
+        stack.close();
+        await stack.stopHub();
+      }
+    } finally {
       proxy.close();
     }
   },

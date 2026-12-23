@@ -4,7 +4,7 @@ import type { ViewKeep } from "../kept-start.ts";
 import { LiveViewer } from "../live-viewer.ts";
 import { mergeStatus } from "../merge-evidence.ts";
 import type { KeptView } from "../view-store.ts";
-import { heartbeat, hello, NOW, ready, snapshot } from "./fixtures.ts";
+import { heartbeat, hello, NOW, ready, scope, snapshot } from "./fixtures.ts";
 import { mine, peer, shared } from "./health-case.ts";
 import {
   fixture,
@@ -40,6 +40,20 @@ function keptList(principalId = hello.principalId): KeptView {
       ]),
       inbox: new Map(),
       health: snapshot.health,
+    },
+    work: {
+      identified: true,
+      pages: (["mine", "everyone"] as const).map((whose) => ({
+        group: "pulls",
+        scope: whose,
+        readAtMs: Date.now() - 60_000,
+        page: {
+          ...scope,
+          items: whose === "mine" ? [ready] : [ready, other],
+          page: snapshot.page,
+          groupCounts: { active: 0, pulls: 2, queue: 0 },
+        },
+      })),
     },
     confirmedAtMs: Date.now() - 60_000,
     serverTimeMs: NOW - 60_000,
@@ -86,7 +100,7 @@ function viewerWith(kept: KeptView | undefined, handle: Handle) {
   return { viewer, reads, ...store };
 }
 
-test("a start shows the kept list before hello and goes on from its cursor", async () => {
+test("a connected start waits for matching hello before showing saved work", async () => {
   const helloReply = Promise.withResolvers<void>();
   const { viewer, reads, keptViews } = viewerWith(
     keptList(),
@@ -103,16 +117,26 @@ test("a start shows the kept list before hello and goes on from its cursor", asy
   );
   try {
     viewer.setActive(true);
+    const restored = await until(viewer, (state) => state.dataVersion > 0);
+    expect(restored.phase).toBe("connecting");
+    expect(restored.view).toBeUndefined();
+    expect(restored.keptWork).toBeUndefined();
+    expect(restored.confirmedAtMs).toBeUndefined();
+    expect(restored.kept).toBe(false);
+    helloReply.resolve();
     const shown = await until(viewer, (state) => state.view !== undefined);
-    expect(shown.phase).toBe("connecting");
+    expect(shown.phase).toBe("catching-up");
     expect(shown.kept).toBe(true);
     expect(shown.current).toBe(false);
-    expect(shown.authority).toBeUndefined();
+    expect(shown.authority?.principalId).toBe(hello.principalId);
     expect(shown.view?.rows.size).toBe(2);
+    expect(shown.keptWork?.pages.map(({ scope }) => scope)).toEqual([
+      "mine",
+      "everyone",
+    ]);
     // Kept evidence never says a pull request may merge now.
     for (const row of shown.view?.rows.values() ?? [])
       expect(mergeStatus(row, shown.now)).not.toBe("ready");
-    helloReply.resolve();
     const live = await until(viewer, (state) => state.phase === "live");
     expect(reads.some((read) => read.kind === "viewer.snapshot")).toBe(false);
     expect(live.kept).toBe(false);
@@ -220,7 +244,7 @@ test("the offline start restores rows but cannot send an action", async () => {
     throw new Error("Offline startup must not call the Hub");
   });
   try {
-    viewer.setActive(false);
+    viewer.setActive(false, { offline: true });
     const state = await until(viewer, (next) => next.kept === true);
     expect(state.phase).toBe("offline");
     expect(state.confirmedAtMs).toBeDefined();
@@ -228,6 +252,31 @@ test("the offline start restores rows but cannot send an action", async () => {
       viewer.pushUnsubscribe({}, new AbortController().signal),
     ).rejects.toMatchObject({ code: "csrf-failed" });
     expect(reads).toEqual([]);
+  } finally {
+    viewer.dispose();
+  }
+});
+
+test("going online again hides the saved list until the new hello", async () => {
+  let hellos = 0;
+  const { viewer } = viewerWith(keptList(), (message, signal) => {
+    if (message.kind === "viewer.hello" && ++hellos === 1)
+      return respond(message, "viewer.hello", hello);
+    return pending(signal);
+  });
+  try {
+    viewer.setActive(true);
+    await until(viewer, (state) => state.kept === true);
+    viewer.setActive(false, { offline: true });
+    expect(viewer.state.view?.rows.size).toBe(2);
+    expect(viewer.state.keptWork?.pages.length).toBe(2);
+
+    viewer.setActive(true);
+    expect(hellos).toBe(2);
+    expect(viewer.state.phase).toBe("connecting");
+    expect(viewer.state.view).toBeUndefined();
+    expect(viewer.state.keptWork).toBeUndefined();
+    expect(viewer.state.confirmedAtMs).toBeUndefined();
   } finally {
     viewer.dispose();
   }
@@ -247,20 +296,20 @@ test("another person's kept list is dropped before anything is read", async () =
       return respond(message, "viewer.batch", heartbeat);
     },
   );
-  const epochs = new Set<number>();
+  const shown: number[] = [];
   try {
-    viewer.subscribe((state) => {
-      if (state.authority) {
-        epochs.add(state.scopeEpoch);
-        expect(state.view?.rows.has(other.workId) ?? false).toBe(false);
-      }
+    viewer.subscribe(({ view, keptWork }) => {
+      shown.push(
+        Number(view?.rows.has(other.workId) === true),
+        keptWork?.pages.length ?? 0,
+      );
     });
+    const epoch = viewer.state.scopeEpoch;
     viewer.setActive(true);
-    const shown = await until(viewer, (state) => state.view !== undefined);
-    const epoch = shown.scopeEpoch;
     const live = await until(viewer, (state) => state.phase === "live");
     expect(live.scopeEpoch).toBeGreaterThan(epoch);
     expect(live.view?.rows.has(other.workId)).toBe(false);
+    expect(Math.max(...shown)).toBe(0);
     expect(calls).toContain("clear");
   } finally {
     viewer.dispose();
@@ -503,7 +552,7 @@ test("a page hidden while a refused page waits stays offline", async () => {
   }
 });
 
-test("a kept list whose grant ends before the Hub answers goes", async () => {
+test("a kept list whose grant ends while offline goes", async () => {
   const kept = keptList();
   const ending = {
     ...kept,
@@ -514,7 +563,7 @@ test("a kept list whose grant ends before the Hub answers goes", async () => {
     throw new Error("Unexpected read");
   });
   try {
-    viewer.setActive(true);
+    viewer.setActive(false, { offline: true });
     await until(viewer, (state) => state.kept === true);
     const gone = await until(viewer, (state) => state.view === undefined);
     expect(gone.kept).toBeFalsy();
@@ -535,7 +584,7 @@ test("a clock set back does not keep a kept list past its grant", async () => {
     throw new Error("Unexpected read");
   });
   try {
-    viewer.setActive(true);
+    viewer.setActive(false, { offline: true });
     await until(viewer, (state) => state.kept === true);
     setSystemTime(new Date(Date.now() - 3_600_000));
     await until(viewer, (state) => state.view === undefined);
@@ -556,7 +605,7 @@ test("a phone that slept past the grant does not show the kept list on waking", 
     throw new Error("Unexpected read");
   });
   try {
-    viewer.setActive(true);
+    viewer.setActive(false, { offline: true });
     await until(viewer, (state) => state.kept === true);
     // Its own clock went on through the sleep; the page's paused.
     setSystemTime(new Date(Date.now() + 2 * 3_600_000));
@@ -567,13 +616,13 @@ test("a phone that slept past the grant does not show the kept list on waking", 
   }
 });
 
-test("forgetting the device takes a kept list off the screen before hello", async () => {
+test("forgetting the device takes a kept list off the screen offline", async () => {
   const { viewer } = viewerWith(keptList(), (message, signal) => {
     if (message.kind === "viewer.hello") return pending(signal);
     throw new Error("Unexpected read");
   });
   try {
-    viewer.setActive(true);
+    viewer.setActive(false, { offline: true });
     await until(viewer, (state) => state.kept === true);
     await viewer.forgetDevice();
     expect(viewer.state.view).toBeUndefined();

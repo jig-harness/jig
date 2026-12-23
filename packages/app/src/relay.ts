@@ -599,7 +599,10 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     const returned = visible && !looking;
     if (returned) word.looked();
     looking = visible;
-    viewer.setActive(!left && navigator.onLine && visible);
+    const offline = navigator.onLine === false;
+    viewer.setActive(!left && !offline && visible, {
+      offline: !left && offline,
+    });
     if (returned && !left && pointers.size === 0) workList?.restoreOnReturn();
   };
   const returned = () => {

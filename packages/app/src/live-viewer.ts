@@ -86,6 +86,8 @@ export class LiveViewer {
   #superseded = false;
   #sessionUntilLocal = 0;
   #phase: Phase = "connecting";
+  #offline = false;
+  #checkedKeptScope = false;
   #problem: string | undefined;
   #diagnostic: string | undefined;
   #scopeEpoch = 0;
@@ -118,13 +120,18 @@ export class LiveViewer {
   get state(): LiveState {
     const now = this.#clock.now() || this.#start.now();
     const expired = this.#authority !== undefined && now >= this.#grantUntil;
+    // Keep the cursor for hello without exposing any saved list while the
+    // gateway sign-in is still unknown on a connected page.
+    const kept = this.#start.kept;
+    const waiting = kept && !this.#checkedKeptScope && !this.#offline;
+    const visible = !expired && !waiting;
     return {
       authority: expired ? undefined : this.#authority,
-      view: expired ? undefined : this.#view,
-      kept: this.#start.kept,
-      keptWork: expired ? undefined : this.#start.work,
+      view: visible ? this.#view : undefined,
+      kept: kept && !waiting,
+      keptWork: visible ? this.#start.work : undefined,
       progress: this.#progress,
-      confirmedAtMs: this.#confirmedAtMs,
+      confirmedAtMs: waiting ? undefined : this.#confirmedAtMs,
       current: !expired && this.#current,
       phase: expired ? "connecting" : this.#phase,
       problem: this.#problem,
@@ -144,8 +151,9 @@ export class LiveViewer {
 
   /** Follows the feed, or stops. Said again of a page that already follows it,
    * it tries at once instead of after the wait that follows a failure. */
-  setActive(active: boolean): void {
-    // The device view can start while the browser is still off the network.
+  setActive(active: boolean, { offline = false } = {}): void {
+    this.#offline = !active && offline;
+    // Read the device view while hello is in flight, or show it offline.
     if (!this.#view && !this.#authority) this.#restoring ??= this.#restore();
     if (active) {
       if (this.#loop && !this.#loop.signal.aborted) this.#nudge.abort();
@@ -606,6 +614,7 @@ export class LiveViewer {
     this.#loop?.abort();
     const connection = new AbortController();
     this.#loop = connection;
+    this.#checkedKeptScope = false;
     this.#phase = "connecting";
     this.#current = false;
     this.#problem = problem;
@@ -657,7 +666,7 @@ export class LiveViewer {
     }
   }
 
-  /** Shows the list this device kept, once, before the Hub is asked. */
+  /** Loads the saved list once, so hello can check its scope before resuming. */
   async #restore(): Promise<void> {
     const kept = await this.#start.load();
     if (!kept || this.#view || this.#authority) return;
@@ -832,6 +841,7 @@ export class LiveViewer {
     this.#age.restart(next, asked);
     if (!next.capabilities.includes("work.read"))
       throw new ViewerError("outside-scope");
+    this.#checkedKeptScope = true;
     this.#phase = "catching-up";
     this.#problem = undefined;
     this.#diagnostic = undefined;
