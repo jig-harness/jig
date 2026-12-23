@@ -264,11 +264,15 @@ acting:
    committed content runs the complete validation plan and every applicable
    `do_item.gates` approval on the repair before its commit, as the skill's
    commit step requires, then repeats the pre-PR review (a new validation
-   with its own two runs) before another push; a repair that
-   changes no committed content, an unrelated failure, and a second
-   final-hook failure stop without pushing again. A dispatched pass records
-   `failed` under its validation bound
-   ([dispatched-passes.md](dispatched-passes.md)).
+   with its own two runs) before another push. On a dispatched pass, its
+   validation bound stops retrying: there, a repair that changes no
+   committed content, an unrelated failure, and a second final-hook failure
+   stop without pushing again, and the pass records `failed`
+   ([dispatched-passes.md](dispatched-passes.md)). An interactive session
+   with no dispatch deadline has no such stop rule: it reports the blocker,
+   and may push again when the user asks or the failure clears, after any
+   repair that changes committed content returns through the validation
+   plan and pre-PR review above.
 5. **judgment** — If you cannot tell, assume related and investigate.
 
 Repository hooks are mandatory: a failing hook means the branch is not ready

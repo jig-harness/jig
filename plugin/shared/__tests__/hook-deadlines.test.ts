@@ -333,4 +333,20 @@ describe("hook-running commands carry a deadline", () => {
       "a fix that changes committed content runs the complete validation plan and every applicable `do_item.gates` approval on the repair before its commit, as the skill's commit step requires, then repeats the pre-PR review",
     );
   });
+
+  test("do-item scopes the pre-push hook stop rule to dispatched passes", () => {
+    const text = readFileSync(
+      join(PLUGIN, "skills/do-item/references/review-and-arm.md"),
+      "utf8",
+    ).replace(/\s+/g, " ");
+    // A dispatched pass has no person to decide and a deadlineless
+    // validation bound; an interactive session has the user, so it may
+    // retry once the failure clears or the user asks.
+    expect(text).toContain(
+      "On a dispatched pass, its validation bound stops retrying: there, a repair that changes no committed content, an unrelated failure, and a second final-hook failure stop without pushing again",
+    );
+    expect(text).toContain(
+      "An interactive session with no dispatch deadline has no such stop rule",
+    );
+  });
 });
