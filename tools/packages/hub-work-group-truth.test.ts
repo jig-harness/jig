@@ -174,3 +174,45 @@ test("hub records, not tracker claims, put work into Active in Mine and Everyone
   );
   expect(unidentified.groupCounts?.outsideProgress).toBe(0);
 });
+
+test("hub work linked to a pull request the viewer does not see stays in Active", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [{ source: FORGE, id: "alice" }],
+  });
+  await keepIssue(hub, id(80), now, {
+    title: "Unassigned running",
+    state: "open",
+  });
+  storeWork(hub, (db) => {
+    db.run(
+      `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,?,?,NULL,NULL,NULL,1)`,
+      [id(80), "d".repeat(32), "lease-80", now + 60_000],
+    );
+  });
+  await keepPull(hub, now + 1, undefined, {
+    facts: { prNumber: 8, author: "bob" },
+    closes: [id(80)],
+  });
+  const groups: Record<string, string[]> = {};
+  for (const group of ["active", "pulls", "queue", "outside"]) {
+    const answer = await ask(
+      hub,
+      "feed",
+      "/feed/work/list",
+      headers,
+      frame("work.list", { filter: { group, workScope: "mine" } }),
+    );
+    const payload = answer.payload as unknown as WorkListReply["payload"];
+    groups[group] = payload.items.map(({ workId }) => workId);
+  }
+  expect(groups).toEqual({
+    active: [id(80)],
+    pulls: [],
+    queue: [],
+    outside: [],
+  });
+});

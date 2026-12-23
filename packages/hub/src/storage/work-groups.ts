@@ -345,13 +345,19 @@ function putIssue(
   ref: Ref,
   ownership: ReturnType<typeof workOwnership>,
   byId: ReadonlyMap<string, Recorded>,
-  linkedToPull: ReadonlySet<string>,
+  pullSets: {
+    readonly represented: ReadonlySet<string>;
+    readonly linked: ReadonlySet<string>;
+  },
   active: Map<string, Ref>,
   queue: Map<string, Ref>,
   outside: Map<string, Ref> | undefined,
 ): void {
   const { workId, assignee, assignee_id } = ref;
-  if (linkedToPull.has(workId)) return;
+  // A pull request the viewer sees stands for its issues. One the viewer
+  // doesn't see leaves hub work and Queue in place and only ends the
+  // tracker-only claim.
+  if (pullSets.represented.has(workId)) return;
   const source = ref.partition.slice("tracker:".length);
   const people = readPeople(ref.people);
   const assigned =
@@ -373,7 +379,12 @@ function putIssue(
     (assigned && ref.todoWorkflow === 1n && ref.outsideWorkflow !== 1n)
   ) {
     queue.set(workId, ref);
-  } else if (assigned && !facts && ref.outsideWorkflow === 1n) {
+  } else if (
+    assigned &&
+    !facts &&
+    ref.outsideWorkflow === 1n &&
+    !pullSets.linked.has(workId)
+  ) {
     outside?.set(workId, ref);
   }
 }
@@ -544,7 +555,7 @@ export function* readWorkGroups(
       ref,
       ownership,
       byId,
-      linkedToPull,
+      { represented: representedByPull, linked: linkedToPull },
       active,
       queue,
       scope.outsideProgress ? outside : undefined,
