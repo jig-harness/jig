@@ -421,9 +421,9 @@ failure on the base usually means the setup did not install what the test
 needs; never read it as a stale test.
 
 - `"verdict": "change"` (exit 0): the failure is this change's. Fix the code,
-  or the test when the change deliberately altered the behaviour it asserts.
+  or the test when the change deliberately altered the behaviour it asserts. Its repair names that change in a `Repair-Origin` trailer, or `unknown` ([references/repair-origin.md](references/repair-origin.md)).
 - `"verdict": "pre-existing"` (exit 1): the test is **stale**: the same
-  test case failed on the base, so its failure predates the change. Then, in this order:
+  test case failed on the base, so its failure predates the change. Its repair states `Repair-Origin: none` when the stale test is fixed inline. Then, in this order:
   1. **Fix it inline when the fix is cheap** (an assertion value, a mock's
      return value, an import path, a renamed export): read the implementation
      to learn the current behaviour, apply the smallest fix, run that file.
@@ -525,7 +525,7 @@ here errors were parsed but the local checks do not show them.
 
 Once every check passes, write the commit message to `ci-fix-message.txt`
 with the file-writing tool. Include the run ID, what changed and which local
-checks passed. Keep generated summaries as literal file content.
+checks passed, and one `Repair-Origin` trailer ([references/repair-origin.md](references/repair-origin.md)); keep generated summaries as literal file content.
 
 Stage only the files this repair changed or regenerated, by name. Never
 stage the whole checkout with `git add` using `-A` or the `.` path: that

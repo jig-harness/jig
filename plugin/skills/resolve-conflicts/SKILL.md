@@ -525,7 +525,7 @@ again.
 ## Step 7: Conclude
 
 For a merge, a cherry-pick or a revert, commit with git's prepared message
-plus the recorded section. `--commit-message` runs the check again and prints
+plus the recorded section (a revert also adds one `Repair-Origin` trailer naming the reverted change; see [repair-origin.md](references/repair-origin.md)). `--commit-message` runs the check again and prints
 nothing unless it passes:
 
 ```bash

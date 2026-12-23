@@ -109,6 +109,7 @@ import {
   shellQuote,
 } from "./lib/pr-plan-format.ts";
 import { trackerConfigFrom } from "../../../../../plugin/shared/tracker/config.ts";
+import { checkRepairOriginStatement } from "./lib/repair-origin-gap.ts";
 import {
   ANY_TEAM_KEY,
   type IssueKeys,
@@ -624,6 +625,8 @@ async function buildOpenPlan(opts: {
         : `Split it into a stack (pull_requests.stacking is ${policy.stacking}; re-run with --stack-on for each upper layer), or, if it cannot be split, re-run with --accept-oversize <reason> and put that reason in the pull request body.`,
     );
 
+  await checkRepairOriginStatement(root, baseRef, opts.issueJson, warnings);
+
   // --- Opening ------------------------------------------------------------
   const context = await prDiffContext(root, baseRef, policy.labels);
   warnings.push(...context.warnings);
@@ -807,6 +810,10 @@ interface IssueJson {
   title: string | null;
   /** The issue's key as the JSON carries it; `null` when it has none. */
   identifier: string | null;
+  /** The issue's type facet (work type), `null` for none. */
+  type: string | null;
+  /** The tracker's own issue type, `null` for none. */
+  nativeType: string | null;
 }
 
 /**
@@ -838,6 +845,11 @@ function readIssueJson(
     identifier:
       isRecord(data) && typeof data.identifier === "string"
         ? data.identifier
+        : null,
+    type: isRecord(data) && typeof data.type === "string" ? data.type : null,
+    nativeType:
+      isRecord(data) && typeof data.nativeType === "string"
+        ? data.nativeType
         : null,
   };
 }

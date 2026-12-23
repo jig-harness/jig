@@ -437,8 +437,12 @@ when the change persists:
    returns.
 8. **Do not count a repair as the problem.** A change that says it repairs a
    finding the replay had already raised is left out of the measures, so the
-   fix never reads as fresh rework. It is listed on the finding and the same
-   comparison rechecks it, concluding only from windows after its merge that
+   fix never reads as fresh rework. Every repair states its
+   [repair origin](../../GLOSSARY.md#repair-origin) in one `Repair-Origin`
+   commit trailer (a change, `none` or `unknown`), so the measures tell a
+   repair from a fresh defect and trace it to the change it repairs. It is
+   listed on the finding and the same comparison rechecks it, concluding
+   only from windows after its merge that
    could be judged. A claim that matches no finding is ordinary work.
 9. **[Opposing edits](../../GLOSSARY.md#opposing-edits) are lines, not files.** Two changes touching one file is
    overlap. Change B undoes change A only when, at the same path and later,

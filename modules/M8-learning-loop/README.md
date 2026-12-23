@@ -209,7 +209,15 @@ older version.
 
 A repair can fail quietly: the same cause comes back in a later window. The
 learning loop treats a cause that returns as a finding it has not closed, and
-keeps the judgement away from the agents that produced the work:
+keeps the judgement away from the agents that produced the work. Every repair
+states its [repair origin](../../GLOSSARY.md#repair-origin) in one
+`Repair-Origin` commit trailer: a change (the pull request or commit that
+introduced the defect, with how it was established — a bisect, a base probe,
+the blamed lines), `none` when the defect is not a regression, or `unknown`
+when the origin was looked for and not established. `unknown` is always
+acceptable, so the statement costs nothing to satisfy honestly, and a guessed
+origin is worse than `unknown`. Once the origin is known, the reflection
+asks which check should have caught the defect.
 
 - **Independent check.** Someone other than the author of the changes the
   finding is about, and other than the author of the repair, checks the
