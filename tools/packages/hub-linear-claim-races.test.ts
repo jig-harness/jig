@@ -647,6 +647,62 @@ describe("recovery tells the claim's own write from a person's by the issue's hi
     expect(world.linear.mutations.stateUpdates).toBe(1);
   }, 40_000);
 
+  /** Claim to the end in a slot, with `lose` choosing writes whose answer is
+   * lost, then restart the host as if it had been killed before the launch. */
+  async function claimedThenRestarted(
+    world: ClaimWorld,
+    lose: (query: string) => boolean = () => false,
+    meanwhile: () => void = () => undefined,
+  ) {
+    const { ports } = world.host;
+    const { offer, grant } = await world.host.claimNewest();
+    const slot = ports.slots.open();
+    const record: ClaimRecord = {};
+    const save = () =>
+      slot.write({ phase: "granted", offer, grant, claim: record });
+    save();
+    world.linear.dropAnswer(lose);
+    await ports.linear?.claim(
+      offer,
+      grant,
+      new AbortController().signal,
+      record,
+      save,
+    );
+    world.linear.dropAnswer(undefined);
+    expect(world.issue).toMatchObject({ assignee: VIEWER_A });
+    meanwhile();
+    await restartClaimHost(world);
+  }
+
+  test("an assignment whose answer was lost and that the claim then saw done is taken back with the state", async () => {
+    await using world = await openClaimWorld();
+    let lost = false;
+    await claimedThenRestarted(world, (query) => {
+      if (lost || !query.includes("mutation JigLinearAssign")) return false;
+      lost = true;
+      return true;
+    });
+    expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+    expect(logged(world, "claim-undone")).toBe(true);
+  }, 40_000);
+
+  test("a person's state change after both answered writes stays, and the assignment is taken back", async () => {
+    await using world = await openClaimWorld();
+    const review = {
+      id: "st-review",
+      name: "In Review",
+      type: "started",
+    } as const;
+    await claimedThenRestarted(world, undefined, () =>
+      personEdit(world.issue, { state: review }, updatedAt),
+    );
+    expect(world.issue).toMatchObject({
+      state: { id: "st-review" },
+      assignee: null,
+    });
+  }, 40_000);
+
   test("a matching edit made as the host's own Linear user is taken back, as before", async () => {
     await using world = await openClaimWorld();
     await lostAnswer(world, "JigLinearUpdateState", {

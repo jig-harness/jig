@@ -81,3 +81,32 @@ test("a page that may not reach back to the first intent tells nothing, also wit
     "unknown",
   );
 });
+
+test("a history answer without its page information counts as one with more pages", async () => {
+  const { readClaimHistory } = await import("./linear-claim-history.ts");
+  const read = await readClaimHistory(
+    async () => ({
+      status: 200,
+      hasErrors: false,
+      data: {
+        organization: { id: "org" },
+        team: {
+          id: "team",
+          issues: {
+            nodes: [
+              {
+                id: "issue",
+                updatedAt: "2026-12-20T10:00:00.000Z",
+                history: { nodes: [] },
+              },
+            ],
+          },
+        },
+      },
+    }),
+    "org",
+    "team",
+    "issue",
+  );
+  expect(read.hasNextPage).toBe(true);
+});
