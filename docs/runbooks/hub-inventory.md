@@ -55,9 +55,10 @@ a rename or a second clone keeps that ID:
      and repair it first.
 
    For a tracker, also run `bind-source hub.json check` with the team and the
-   repository. It reads and writes nothing, and says when the binding is for
-   another repository or the team was renamed or archived. Leave such a binding
-   out and repair it first.
+   repository. It only reads, and says when the binding is for another
+   repository or the team was archived. Leave such a binding out and repair it
+   first. It can miss that a team was renamed, so use the team's ID as the
+   `namespace`, here and in step 4: a new name doesn't change it.
 
    Write the holder as `hub`, also when it isn't yours: the comparison then
    holds the repository. `verifiedAt` is the time you read it, in UTC. Take the
