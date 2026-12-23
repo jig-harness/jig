@@ -133,3 +133,19 @@ test("reports a contiguous pause when its parts fall below the limit", () => {
   ]);
   expect(stalls.worst()).toEqual(emitted[0] ?? null);
 });
+
+test("includes every nested part in the combined report", () => {
+  const { monitor, emitted, spend, endTurn } = fixture(100);
+  using _stalls = monitor;
+  observeLoopPass("outer", () => {
+    spend(50);
+    observeLoopPass("middle", () => {
+      spend(60);
+      observeLoopPass("inner", () => spend(70));
+    });
+  });
+  endTurn();
+  expect(emitted).toEqual([
+    { name: "loop.combined", milliseconds: 180, rows: 0, bytes: 0 },
+  ]);
+});

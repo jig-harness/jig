@@ -20,11 +20,11 @@ interface Turn {
   rows: number;
   bytes: number;
   nested?: NestedWork;
+  outermost?: Turn;
 }
 
 interface NestedWork {
   milliseconds: number;
-  longest: number;
   rows: number;
   bytes: number;
 }
@@ -50,14 +50,15 @@ const scheduleFlush: ScheduleFlush = (flush) => {
 };
 
 /** Report a combined turn when each named part is below the limit. */
-function overLimit(pass: Pass, limit: number) {
+function overLimit(pass: Pass, limit: number, covered: ReadonlySet<Turn>) {
   const { turn, name } = pass;
   if (!turn) return undefined;
   if (turn.milliseconds > limit) return { name, turn };
   const part = turn.nested;
   if (
     !part ||
-    part.longest > limit ||
+    turn.outermost ||
+    covered.has(turn) ||
     turn.milliseconds + part.milliseconds <= limit
   )
     return undefined;
@@ -72,16 +73,14 @@ function overLimit(pass: Pass, limit: number) {
   };
 }
 
-function addNested(caller: Turn, work: Omit<NestedWork, "longest">) {
+function addNested(caller: Turn, work: NestedWork) {
   caller.nested ??= {
     milliseconds: 0,
-    longest: 0,
     rows: 0,
     bytes: 0,
   };
   const part = caller.nested;
   part.milliseconds += work.milliseconds;
-  part.longest = Math.max(part.longest, work.milliseconds);
   part.rows += work.rows;
   part.bytes += work.bytes;
 }
@@ -133,8 +132,12 @@ function monitor(
   function finish() {
     cancelFlush = undefined;
     const slow: { name: string; turn: Turn }[] = [];
+    const covered = new Set<Turn>();
+    for (const { turn } of pending)
+      if (turn?.outermost && turn.milliseconds > limitMs)
+        covered.add(turn.outermost);
     for (const pass of pending) {
-      const sample = overLimit(pass, limitMs);
+      const sample = overLimit(pass, limitMs, covered);
       pass.turn = undefined;
       if (sample) slow.push(sample);
     }
@@ -152,7 +155,10 @@ function monitor(
     // until the step returns, so the two accounts do not include the same work.
     const caller = measuringTurn;
     const before = caller && readsOf(turn);
-    if (caller) caller.milliseconds += started - caller.startedAt;
+    if (caller) {
+      caller.milliseconds += started - caller.startedAt;
+      turn.outermost ??= caller.outermost ?? caller;
+    }
     measuringTurn = turn;
     try {
       return work();
