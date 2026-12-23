@@ -101,3 +101,19 @@ test("expires each sample an hour after its measured work finished", () => {
   spend(460);
   expect(stalls.worst()).toBeNull();
 });
+
+test("accounts for a shared checkpoint separately from the request that triggers it", () => {
+  const { monitor, emitted, spend, endTurn } = fixture();
+  using _stalls = monitor;
+  observeLoopPass("request.authenticate", () => {
+    spend(40);
+    countLoopRead(6);
+    observeLoopPass("storage.wal-checkpoint", () => spend(300));
+    spend(20);
+  });
+  endTurn();
+  expect(emitted).toEqual([
+    { name: "storage.wal-checkpoint", milliseconds: 300, rows: 0, bytes: 0 },
+    { name: "request.authenticate", milliseconds: 60, rows: 6, bytes: 0 },
+  ]);
+});

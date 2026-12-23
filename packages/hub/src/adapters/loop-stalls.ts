@@ -15,6 +15,7 @@ interface Sample {
 
 interface Turn {
   milliseconds: number;
+  startedAt: number;
   endedAt: number;
   rows: number;
   bytes: number;
@@ -50,6 +51,7 @@ function monitor(
   let first = 0;
   const pending = new Set<Pass>();
   let cancelFlush: (() => void) | undefined;
+  let measuringTurn: Turn | undefined;
 
   function expire() {
     const cutoff = now() - HOUR_MS;
@@ -100,19 +102,32 @@ function monitor(
     measure<T>(pass: Pass, work: () => T): T {
       if (pass.measuring) return work();
       if (!pass.turn) {
-        pass.turn = { milliseconds: 0, endedAt: 0, rows: 0, bytes: 0 };
+        pass.turn = {
+          milliseconds: 0,
+          startedAt: 0,
+          endedAt: 0,
+          rows: 0,
+          bytes: 0,
+        };
         pending.add(pass);
         cancelFlush ??= schedule(finish);
       }
       const turn = pass.turn;
       pass.measuring = true;
-      const started = now();
+      turn.startedAt = now();
+      // A named step can run inside another pass. Suspend the caller's clock
+      // until the step returns, so the two accounts do not include the same work.
+      const caller = measuringTurn;
+      if (caller) caller.milliseconds += turn.startedAt - caller.startedAt;
+      measuringTurn = turn;
       try {
         return work();
       } finally {
         const ended = now();
-        turn.milliseconds += ended - started;
+        turn.milliseconds += ended - turn.startedAt;
         turn.endedAt = ended;
+        if (caller) caller.startedAt = ended;
+        measuringTurn = caller;
         pass.measuring = false;
       }
     },
