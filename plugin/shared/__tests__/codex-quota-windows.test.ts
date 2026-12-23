@@ -322,3 +322,41 @@ test("another account's rollout counts as foreign when only one side names a use
     reason: expect.stringContaining("name no creating login"),
   });
 });
+
+test("the same account's rollout stays unattributed when only one side names a user", () => {
+  const anonymousLogin = quotaHome();
+  signInAs(anonymousLogin, null);
+  namedRollout(
+    anonymousLogin,
+    "colleague.jsonl",
+    BASE_SECONDS,
+    { account: ACCOUNT, user: "user-b" },
+    [rateLimits(BASE_SECONDS, 98)],
+  );
+  expect(readCodexQuotaWindows(anonymousLogin)).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining("name no creating login"),
+  });
+
+  const knownLogin = quotaHome();
+  signInAs(knownLogin, "user-a");
+  namedRollout(
+    knownLogin,
+    "own.jsonl",
+    BASE_SECONDS,
+    { account: ACCOUNT, user: "user-a" },
+    [rateLimits(BASE_SECONDS, 12)],
+  );
+  namedRollout(
+    knownLogin,
+    "anonymous.jsonl",
+    BASE_SECONDS + 10,
+    { account: ACCOUNT, user: null },
+    [rateLimits(BASE_SECONDS + 10, 98)],
+  );
+  expect(readCodexQuotaWindows(knownLogin)).toMatchObject({
+    ok: false,
+    truncated: true,
+    reason: expect.stringContaining("names no creating login"),
+  });
+});
