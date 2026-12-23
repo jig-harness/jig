@@ -797,6 +797,11 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
   removed and a limit of 512 characters. Return it on Work rows and spent
   attempts in Inbox only to viewers who may see the attempt's host and send
   `X-Jig-Attempt-Decline: 1`. Omit it when no decline reason was recorded.
+- **Paused priority lane.** `pausedLane` names the weighted priority lane
+  (`core`, `tactical`, `peripheral` or `bug-other`) whose weight is zero and
+  holds the pickup. It is omitted while the lane runs, and `reason` says the
+  lane is paused. Return it on Work rows only to viewers who send
+  `X-Jig-Paused-Lane: 1`.
 - **Limits, Timeouts & Retries:** Response max 4 MiB; p95 latency target 300 ms; 5s deadline; safe idempotent retry
 - **Coded failure modes:** `invalid-request`, `cursor-invalid`, `unauthorized`, `token-revoked`, `outside-scope`, `grant-stale`, `grant-changed`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
 

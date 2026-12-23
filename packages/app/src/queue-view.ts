@@ -27,6 +27,7 @@ import {
   queueOrders,
 } from "./queue.ts";
 import { hasFleetAccess, visibleHosts } from "./query.ts";
+import { lanePaused } from "./priority-words.ts";
 import { priorityName, recordId } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
@@ -69,17 +70,24 @@ function dependency({ row, needs }: QueueItem): HTMLElement {
 }
 
 /** Where a queued issue stands without naming a machine. */
-function queueStanding({ state }: ViewerRowUpdate): string {
+function queueStanding({
+  state,
+  blockerKinds,
+  pausedLane,
+}: ViewerRowUpdate): string {
   if (state === "running") return "Running";
   if (state === "queued") return "Offered";
+  if (pausedLane && state !== "stopped" && !blockerKinds?.includes("stopped"))
+    return "Held";
   return "Waiting";
 }
 
 /** What else the Hub says of its pickup. */
-function standing({ state, blockerKinds }: ViewerRowUpdate) {
+function standing({ state, blockerKinds, pausedLane }: ViewerRowUpdate) {
   if (state === "stopped" || blockerKinds?.includes("stopped"))
     return "Stopped";
   if (blockerKinds?.includes("hold")) return "On hold";
+  if (pausedLane) return lanePaused(pausedLane);
   return state === "blocked" ? "Blocked" : undefined;
 }
 

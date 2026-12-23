@@ -221,6 +221,9 @@ export const viewerPart1 = {
         OneOf([Type.Integer({ minimum: 0, maximum: 4 }), Type.Null()]),
       ),
       reason: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+      pausedLane: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/weightedLane"),
+      ),
       attemptDecline: Type.Optional(
         Type.String({ minLength: 1, maxLength: 512 }),
       ),

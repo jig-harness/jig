@@ -507,6 +507,9 @@
           "minLength": 1,
           "maxLength": 256
         },
+        "pausedLane": {
+          "$ref": "common.schema.json#/$defs/weightedLane"
+        },
         "attemptDecline": {
           "type": "string",
           "minLength": 1,

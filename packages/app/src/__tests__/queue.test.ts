@@ -240,6 +240,21 @@ test("a line tells what an issue waits for and who has it", () => {
   expect(keys(view)).toEqual([2]);
 });
 
+test("a paused priority lane holds its pickups apart from work that can start", () => {
+  const view = new QueueView(
+    stateOf([issue(1, { pausedLane: "tactical" }), issue(2)]),
+  );
+  expect(said(view, ".rq-host")).toEqual([
+    "HeldTactical priority lane paused",
+    "Waiting",
+  ]);
+  // Once the lane resumes, the pickup is offered like any other.
+  view.update(
+    stateOf([issue(1, { state: "queued", evidenceRevision: 2 }), issue(2)]),
+  );
+  expect(said(view, ".rq-host")).toEqual(["Offered", "Waiting"]);
+});
+
 test("search, repository and their counts follow one query", () => {
   const view = new QueueView(
     stateOf([issue(1), issue(2), issue(12, { repoId: "example/site" })]),
