@@ -170,6 +170,7 @@ export class DayTips {
       this.close();
       return;
     }
+    figure.focus({ preventScroll: true });
     this.#rove(figure);
     this.#show(figure, true);
   }

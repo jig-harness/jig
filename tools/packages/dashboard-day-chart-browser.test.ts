@@ -204,6 +204,8 @@ async function checkFigures(
   );
   if (figures.length < 12) fail(`only ${figures.length} figures`);
   const chart = page.locator(".act-chart");
+  if (!(await chart.getAttribute("aria-label"))?.includes("arrow keys"))
+    fail("the chart does not explain how to reach its figures by keyboard");
   for (const { key, says } of figures) {
     if (
       !says ||
@@ -262,6 +264,10 @@ async function checkFigures(
     else await page.mouse.click(x - off, y);
     if ((await popover(page))?.text !== thin.says)
       fail(`a thin part is not reached ${off}px away`);
+    const focused = await page
+      .locator(`[data-tip="${thin.key}"]`)
+      .evaluate((node) => node === node.ownerDocument.activeElement);
+    if (!focused) fail("a redirected press leaves focus on the wrong figure");
     // A tap elsewhere closes it.
     if (phone) await page.touchscreen.tap(width / 2, 880);
     else await page.mouse.click(width / 2, 880);

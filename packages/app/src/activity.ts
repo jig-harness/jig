@@ -346,7 +346,7 @@ export class Activity {
     this.#chart.setAttribute("role", "group");
     this.#chart.setAttribute(
       "aria-label",
-      "Attempts and slot use of each machine",
+      "Attempts and slot use of each machine. Use the arrow keys to move between figures.",
     );
     this.#tips = new DayTips(this.#hosts, this.#chart);
     this.#panels.append(this.#hosts, this.#epics);
