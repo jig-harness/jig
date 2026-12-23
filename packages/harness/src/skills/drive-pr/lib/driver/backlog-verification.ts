@@ -1,4 +1,5 @@
 /** Dispatch one bounded, existing-head-only carried-backlog verification pass. */
+import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { runRepairPass } from "./repair.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import {
@@ -101,10 +102,34 @@ async function previewVerification(
   return "continue";
 }
 
+/** Give back the claim before reporting a provider wall or a concurrent stop. */
+async function releaseProviderWallClaim(
+  pr: string,
+  head: string,
+  result: Extract<RepairDispatch, { dispatched: true }>,
+): Promise<boolean> {
+  // runRepairPass only reports a provider wall after a witnessed pass end.
+  if (
+    result.providerWall == null ||
+    result.code === 5 ||
+    driverRuntime.compromised !== ""
+  )
+    return true;
+  try {
+    await releaseBacklogVerification(pr, head);
+    return true;
+  } catch (error) {
+    console.error(
+      `drive.ts: could not give back the carried-backlog verification claim for ${head}`,
+    );
+    swallow(error, "release the carried-backlog verification claim");
+    return false;
+  }
+}
+
 /** What the drive does after a verification pass that ran. */
 async function afterVerification(
   context: DriveRoundContext,
-  head: string,
   result: Extract<RepairDispatch, { dispatched: true }>,
 ): Promise<number | "continue"> {
   if (result.postPassMailboxExit !== null) return result.postPassMailboxExit;
@@ -118,7 +143,6 @@ async function afterVerification(
   }
   if (result.code === 5) return result.code;
   if (result.providerWall != null) {
-    await releaseBacklogVerification(context.pr, head);
     // A re-arm can verify the head again, without an uncounted retry loop
     // when the same account reports successive short windows.
     return await handleRepairProviderWall(
@@ -175,6 +199,8 @@ export async function verifyCarriedBacklog(
     await releaseBacklogVerification(context.pr, witness.head);
     return result.resumed ? "continue" : result.code;
   }
+  if (!(await releaseProviderWallClaim(context.pr, witness.head, result)))
+    return result.postPassMailboxExit ?? 1;
   context.backlogVerificationHeads.add(witness.head);
-  return await afterVerification(context, witness.head, result);
+  return await afterVerification(context, result);
 }

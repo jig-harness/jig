@@ -299,6 +299,22 @@ describe("OpenCode 2.x error events", () => {
     ).toBeNull();
   });
 
+  test("requires consistent billing fields before inferring 402 from provider.quota", () => {
+    const line = JSON.stringify({
+      type: "error",
+      error: {
+        type: "provider.quota",
+        status: 200,
+        response: {
+          body: JSON.stringify({
+            error: { code: "other", type: "billing_error" },
+          }),
+        },
+      },
+    });
+    expect(classifyProviderRefusal(line, AT)).toBeNull();
+  });
+
   test("keeps the explicit rate limit when its billing fields conflict", () => {
     const line = JSON.stringify({
       type: "error",

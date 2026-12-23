@@ -194,6 +194,7 @@ async function standDownsAt(pr: string, head: string): Promise<number | null> {
 
 const INCOMPLETE =
   "The diagnosing repair report must contain a diagnosis and either a tracker issue key or an open park key.";
+const PROVIDER_WALL_SKIP = "the diagnosing pass stopped at a provider wall";
 
 /** A receipt the driver accepted, a refused one, or a report of a moved head. */
 export type Receipt =
@@ -411,6 +412,7 @@ async function settleMailboxExit(
   head: string,
   exit: number,
   receipt: Receipt,
+  providerWall: boolean,
 ): Promise<number> {
   if ("standDown" in receipt) {
     const taken = await standDownsAt(pr, head);
@@ -418,12 +420,23 @@ async function settleMailboxExit(
     const counted = receipt.read?.reviewWork === true ? 0 : 1;
     if (taken !== null)
       await recordSkipped(pr, head, STOOD_DOWN, taken + counted);
+    return exit;
   }
-  if ("text" in receipt)
-    await reportOutcome(
+  if ("text" in receipt) {
+    const recorded = await reportOutcome(
       pr,
       head,
       `${receipt.text} The diagnosing pass completed before the mailbox stopped the drive.`,
+    );
+    if (!recorded)
+      console.error(
+        `  The drive could not save the completed CI diagnosis on head ${head}. The receipt is in the driver log above.`,
+      );
+    return exit;
+  }
+  if (providerWall && !(await recordSkipped(pr, head, PROVIDER_WALL_SKIP)))
+    console.error(
+      `  The drive could not release the CI diagnosis reservation on head ${head} after the provider wall.`,
     );
   return exit;
 }
@@ -551,6 +564,7 @@ async function settleDiagnosis(
       head,
       result.postPassMailboxExit,
       receipt,
+      result.providerWall != null,
     );
   if (result.code === 5) return 5;
   if (result.postPassStop !== undefined)
@@ -566,9 +580,12 @@ async function settleDiagnosis(
     return await settleUndiagnosed(pr, head, result.code, receipt);
 
   // Release the unfinished reservation before parking so a re-arm can try again.
-  const reason = "the diagnosing pass stopped at a provider wall";
-  if (!(await recordSkipped(pr, head, reason)))
-    return stopFinalCi("release CI diagnosis reservation", reason, "tool");
+  if (!(await recordSkipped(pr, head, PROVIDER_WALL_SKIP)))
+    return stopFinalCi(
+      "release CI diagnosis reservation",
+      PROVIDER_WALL_SKIP,
+      "tool",
+    );
   return await handleRepairProviderWall(
     result.providerWall,
     context,

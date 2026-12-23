@@ -117,11 +117,13 @@ function eventDetail(error: unknown): string {
     .join("\n");
 }
 
-/** Read a billing code from the provider's JSON body, including a wrapped error. */
-function spentEventBody(error: unknown): {
+interface BillingEvidence {
   spent: boolean;
   conflicting: boolean;
-} {
+}
+
+/** Read a billing code from the provider's JSON body, including a wrapped error. */
+function spentEventBody(error: unknown): BillingEvidence {
   const body = field(field(error, "response"), "body");
   if (typeof body !== "string") return { spent: false, conflicting: false };
   try {
@@ -143,25 +145,31 @@ function spentEventBody(error: unknown): {
 }
 
 /** The status an OpenCode 2.x error event reports: its refusal status, else what its type and detail say; `null` when it reports none of these. */
-function eventStatus(
-  error: unknown,
-  spent: { spent: boolean; conflicting: boolean },
-): number | null {
+function eventStatus(error: unknown, spent: BillingEvidence): number | null {
   const code = field(error, "status");
-  if (typeof code === "number" && CLASS_OF_STATUS[code] !== undefined)
-    return code;
-  // An explicit non-refusal status remains authoritative, except OpenCode's
-  // successful HTTP envelope around a provider refusal.
-  if (typeof code === "number" && code !== 200) return null;
+  // An explicit status is authoritative, except OpenCode's successful HTTP
+  // envelope around a provider refusal.
+  if (typeof code === "number" && code !== 200)
+    return CLASS_OF_STATUS[code] === undefined ? null : code;
   const type = field(error, "type");
   if (typeof type !== "string") return null;
-  if (Object.hasOwn(OPENCODE_STATUS_OF_TYPE, type))
-    return OPENCODE_STATUS_OF_TYPE[type] ?? null;
+  if (Object.hasOwn(OPENCODE_STATUS_OF_TYPE, type)) {
+    const inferred = OPENCODE_STATUS_OF_TYPE[type];
+    return inferred === 402 && spent.conflicting ? null : (inferred ?? null);
+  }
+  return inferProviderStatus(type, field(error, "message"), spent);
+}
+
+/** Infer a refusal for an otherwise unknown provider error type. */
+function inferProviderStatus(
+  type: string,
+  message: unknown,
+  spent: BillingEvidence,
+): number | null {
   if (!type.startsWith("provider.") || OPENCODE_NON_REFUSAL_TYPES.has(type))
     return null;
   if (spent.conflicting) return null;
   if (spent.spent) return 402;
-  const message = field(error, "message");
   if (typeof message !== "string") return null;
   if (ENTITLEMENT.test(message) || SPENT_MESSAGE.test(message)) return 402;
   return ALLOWANCE_SPENT.test(message) ? 429 : null;

@@ -220,10 +220,9 @@ status JSON. Those entries need no reply and do not block convergence.
 For blocking backlog entries, the drive distinguishes findings the reviewer
 confirmed at the current head from [carried-forward](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#re-detection) entries. Before admitting
 a review round, the drive can run one verification pass per head, counted
-across re-arms in this clone. If a provider wall interrupts verification, the
-drive parks and leaves that head eligible for verification on re-arm. The pass
-answers findings already fixed in the tree without pushing another commit.
-Entries without proof of a fix stay open.
+across re-arms in this clone. A provider wall frees the head's verification
+claim for the next re-arm. The pass answers findings already fixed in the tree
+without pushing another commit. Entries without proof of a fix stay open.
 Reviewer authors can use the [backlog re-detection contract](../../EXTENDING.md#sticky-backlog-re-detection)
 to report the last confirmed commit per entry.
 When a round answers several summary findings, it posts their outcomes and

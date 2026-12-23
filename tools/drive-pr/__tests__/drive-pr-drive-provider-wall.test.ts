@@ -12,6 +12,7 @@ import {
 import {
   lastDiagnosisAt,
   diagnosisPrefix,
+  diagnosisSkippedPrefix,
 } from "../../../packages/harness/src/skills/drive-pr/lib/state/ci-actions.ts";
 import {
   DORMANT_ARM,
@@ -46,20 +47,33 @@ const RETRY_WINDOW = JSON.stringify({
 
 const PROVIDER_ACCOUNT = "provider:example:0123456789ab";
 const DIAGNOSIS = "the fixture gate failed";
+const MAILBOX_PATH = join(
+  import.meta.dir,
+  "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox.ts",
+);
 
 const diagnosisCases = [
-  ["no directive", null, CI_REPAIR_SPENT_EXIT],
-  ["stop", "stop", MAILBOX_STOPPED_EXIT],
-  ["pause timeout", "pause", MAILBOX_PAUSE_TIMEOUT_EXIT],
+  ["receipt only", null, true, CI_REPAIR_SPENT_EXIT],
+  ["receipt and stop", "stop", true, MAILBOX_STOPPED_EXIT],
+  ["receipt and pause timeout", "pause", true, MAILBOX_PAUSE_TIMEOUT_EXIT],
+  ["stop without a receipt", "stop", false, MAILBOX_STOPPED_EXIT],
+  [
+    "pause timeout without a receipt",
+    "pause",
+    false,
+    MAILBOX_PAUSE_TIMEOUT_EXIT,
+  ],
 ] as const;
 
 describe.skipIf(skipLongDriveFixture)(
   "a provider wall at the end of a repair",
   () => {
     it.each(diagnosisCases)(
-      "keeps the diagnosis receipt with %s",
-      async (_label, directive, expectedExit) => {
-        const tree = makeScratchRepo(`provider-diagnosis-${expectedExit}`);
+      "settles diagnosis with %s",
+      async (_label, directive, hasReceipt, expectedExit) => {
+        const tree = makeScratchRepo(
+          `provider-diagnosis-${expectedExit}-${hasReceipt}`,
+        );
         const { dir, stateDir } = writeFixture(
           {
             threads: [],
@@ -69,17 +83,15 @@ describe.skipIf(skipLongDriveFixture)(
           },
           tree.dir,
         );
-        const mailboxPath = join(
-          import.meta.dir,
-          "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox.ts",
-        );
         const pass = writeFakeProgram(
           join(dir, "opencode"),
           [
             "#!/usr/bin/env bun",
-            `import { appendDirective } from ${JSON.stringify(mailboxPath)};`,
+            `import { appendDirective } from ${JSON.stringify(MAILBOX_PATH)};`,
             'if (process.env.DRIVE_PR_ROUND_TASK !== "ci-diagnose") process.exit(0);',
-            `await Bun.write(process.env.DRIVE_PR_CI_DIAGNOSIS_REPORT, JSON.stringify({diagnosis: ${JSON.stringify(DIAGNOSIS)}, issue: "#4321"}));`,
+            hasReceipt
+              ? `await Bun.write(process.env.DRIVE_PR_CI_DIAGNOSIS_REPORT, JSON.stringify({diagnosis: ${JSON.stringify(DIAGNOSIS)}, issue: "#4321"}));`
+              : "",
             `console.log(${JSON.stringify(SPENT_CREDIT)});`,
             directive === null
               ? ""
@@ -107,20 +119,33 @@ describe.skipIf(skipLongDriveFixture)(
         const stored = JSON.parse(persisted.stdout);
         expect(
           lastDiagnosisAt(stored.ciActions, tree.head)?.detail,
-        ).toStartWith(`${diagnosisPrefix(tree.head)}issue #4321. ${DIAGNOSIS}`);
+        ).toStartWith(
+          hasReceipt
+            ? `${diagnosisPrefix(tree.head)}issue #4321. ${DIAGNOSIS}`
+            : diagnosisSkippedPrefix(tree.head),
+        );
         expect(stored.quotaPark).toBeNull();
       },
       120_000,
     );
 
     const verificationWalls = [
-      ["too-costly", SPENT_CREDIT],
-      ["rate-limited", RETRY_WINDOW],
+      ["too-costly", SPENT_CREDIT, null, QUOTA_PARKED_EXIT],
+      ["rate-limited", RETRY_WINDOW, null, QUOTA_PARKED_EXIT],
+      ["credit refusal with stop", SPENT_CREDIT, "stop", MAILBOX_STOPPED_EXIT],
+      [
+        "credit refusal with pause timeout",
+        SPENT_CREDIT,
+        "pause",
+        MAILBOX_PAUSE_TIMEOUT_EXIT,
+      ],
     ] as const;
     it.each(verificationWalls)(
-      "retries backlog verification on another account after a %s wall",
-      async (window, answer) => {
-        const tree = makeScratchRepo(`provider-backlog-${window}`);
+      "retries backlog verification on another account after %s",
+      async (label, answer, directive, expectedExit) => {
+        const tree = makeScratchRepo(
+          `provider-backlog-${label.replaceAll(" ", "-")}`,
+        );
         const { dir, stateDir } = writeFixture(
           {
             threads: [],
@@ -147,8 +172,14 @@ describe.skipIf(skipLongDriveFixture)(
           join(dir, "opencode"),
           [
             "#!/usr/bin/env bun",
+            `import { appendDirective } from ${JSON.stringify(MAILBOX_PATH)};`,
             'console.error("provider fixture task:", process.env.DRIVE_PR_ROUND_TASK);',
-            `if (process.env.JIG_PROVIDER_IDENTITY === ${JSON.stringify(PROVIDER_ACCOUNT)}) console.log(${JSON.stringify(answer)});`,
+            `if (process.env.JIG_PROVIDER_IDENTITY === ${JSON.stringify(PROVIDER_ACCOUNT)}) {`,
+            `  console.log(${JSON.stringify(answer)});`,
+            directive === null
+              ? ""
+              : `  await appendDirective(process.env.DRIVE_PR_MAILBOX_DIR, "999", "test", ${JSON.stringify(directive)});`,
+            "}",
             "process.exit(1);",
           ].join("\n"),
         );
@@ -162,11 +193,15 @@ describe.skipIf(skipLongDriveFixture)(
           "pass for 999",
         ];
         const first = await runDriveIn(dir, stateDir, args, tree.dir, {
-          env: { JIG_PROVIDER_IDENTITY: PROVIDER_ACCOUNT },
+          env: {
+            JIG_PROVIDER_IDENTITY: PROVIDER_ACCOUNT,
+            DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox"),
+            DRIVE_PR_PAUSE_MAX_SEC: "1",
+          },
         });
-        expectSpawnExit({ ...first, stdout: null }, QUOTA_PARKED_EXIT);
+        expectSpawnExit({ ...first, stdout: null }, expectedExit);
         expect(first.stderr).toContain("provider fixture task: backlog-verify");
-        expect(first.stderr).toContain(`(${window})`);
+        if (directive === null) expect(first.stderr).toContain(`(${label})`);
 
         const second = await runDriveIn(dir, stateDir, args, tree.dir, {
           env: { JIG_PROVIDER_IDENTITY: "provider:example:abcdef012345" },
