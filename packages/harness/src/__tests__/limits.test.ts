@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -18,9 +19,22 @@ import recorded from "./fixtures/claude-usage.json";
 const token = "synthetic-claude-sign-in";
 const installed = { record: { tools: [] } } as unknown as Installed;
 
-test.skipIf(process.platform !== "linux")(
-  "Antigravity limits names the expected sign-in file when login wrote only the unified file",
-  async () => {
+test.skipIf(process.platform !== "linux").each([
+  [
+    "login wrote only the unified file",
+    "antigravity-oauth-token-unified",
+    0o600,
+    " (ENOENT)",
+  ],
+  [
+    "the expected file is not private",
+    "antigravity-oauth-token",
+    0o644,
+    " must be a private file",
+  ],
+] as const)(
+  "Antigravity limits names the expected sign-in file when %s",
+  async (_case, file, mode, detail) => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "jig-agy-limits-")));
     try {
       const profile = join(dir, "profile");
@@ -31,9 +45,9 @@ test.skipIf(process.platform !== "linux")(
       const script = "#!/bin/sh\nexit 1\n";
       mkdirSync(tokenDir, { recursive: true, mode: 0o700 });
       mkdirSync(pluginRoot);
-      writeFileSync(join(tokenDir, "antigravity-oauth-token-unified"), signIn, {
-        mode: 0o600,
-      });
+      const signInPath = join(tokenDir, file);
+      writeFileSync(signInPath, signIn, { mode: 0o600 });
+      chmodSync(signInPath, mode);
       writeFileSync(program, script, { mode: 0o700 });
       const agy = {
         record: {
@@ -57,7 +71,7 @@ test.skipIf(process.platform !== "linux")(
       expect(JSON.parse(line)).toMatchObject({
         state: "credential-revoked",
         reason: expect.stringContaining(
-          "JIG_ANTIGRAVITY_HOME/.gemini/antigravity-cli/antigravity-oauth-token (ENOENT)",
+          `JIG_ANTIGRAVITY_HOME/.gemini/antigravity-cli/antigravity-oauth-token${detail}`,
         ),
       });
       expect(line).not.toContain(signIn);
