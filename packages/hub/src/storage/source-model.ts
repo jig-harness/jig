@@ -4,6 +4,7 @@
 import type {
   CiObservation,
   ForgeObservation,
+  IssueDependencyRef,
   TrackerObservation,
 } from "@jig/protocol/contract";
 
@@ -237,6 +238,7 @@ export interface SourceItemView extends SourceItemRef {
   readonly priority: number | null;
   readonly epicId: string | null;
   readonly parentId: string | null;
+  readonly parentIssueRef?: IssueDependencyRef;
   readonly assignee: string | null;
   readonly assigneeId: string | null;
   readonly assignees: readonly string[];
