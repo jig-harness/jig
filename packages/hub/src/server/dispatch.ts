@@ -463,6 +463,7 @@ async function authenticateRequest(
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
     accountDetails: headers.get("x-jig-account-details") === "1",
+    askMergeAgain: headers.get("x-jig-merge-ask-again") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
     shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
     ...deliveryHint(listener, headers),

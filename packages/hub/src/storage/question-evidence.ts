@@ -3,7 +3,7 @@
 import type { Queries } from "./connection.ts";
 import { canonicalJson } from "./records.ts";
 import {
-  appliedSource,
+  newerTrustedWatermark,
   observed,
   type SourcePosition,
   sourceEvidenceMatches,
@@ -29,12 +29,8 @@ export function questionEvidence(
 ): "same" | "changed" | "unknown" {
   if (sourceEvidenceMatches(tx, input)) return "same";
   const { partition, target, watermark } = input;
-  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
-  if (
-    current <= watermark ||
-    !sourceEvidenceMatches(tx, { partition, target, watermark: current })
-  )
-    return "unknown";
+  const current = newerTrustedWatermark(tx, input);
+  if (current === undefined) return "unknown";
   const kept = (at: number) => {
     const read = trackerFacts(tx, partition, target, at);
     const facts = read && observed(read.facts);
