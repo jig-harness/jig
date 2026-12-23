@@ -4,7 +4,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
-import type { WebhookStorage } from "../../packages/hub/src/intake/index.ts";
 import {
   createWebhookLedger,
   withWebhookRefusals,
@@ -104,7 +103,7 @@ test("a sender that leaves before the answer is reported as gone, not as a bad r
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   await using hub = await openIntake({
-    storage: (storage): WebhookStorage => ({
+    storage: (storage) => ({
       ...storage,
       async recordWebhookDelivery(delivery) {
         entered.resolve();
@@ -137,7 +136,7 @@ test("a stored delivery whose answer was lost is applied once on retry", async (
   const stored = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   await using hub = await openIntake({
-    storage: (storage): WebhookStorage => ({
+    storage: (storage) => ({
       ...storage,
       async recordWebhookDelivery(delivery) {
         const result = await storage.recordWebhookDelivery(delivery);
@@ -164,6 +163,10 @@ test("a stored delivery whose answer was lost is applied once on retry", async (
     status: 200,
     result: "duplicate",
   });
+  expect(written(hub.db).obligations).toMatchObject([
+    { watermark: 1, applied: 0 },
+  ]);
+  await hub.drain();
   const { deliveries, obligations, work } = written(hub.db);
   expect(deliveries).toHaveLength(1);
   expect(obligations).toMatchObject([{ watermark: 1, applied: 1 }]);
