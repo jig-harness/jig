@@ -387,7 +387,7 @@ this order:
    `bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" skill do-item tracker states` maps a name to its canonical key) and restore the
    recorded assignee. If someone changed either since the claim, leave that
    change in place and name the issue in your report for a person to settle.
-   Either way, comment on it that it left the batch and why. Then rerun the branch check above on the remaining rows.
+   Either way, comment on it that it left the batch and why. Then, when rows remain, rerun the branch check above on them; with none left, go straight to substep 3.
 3. **Stop if nothing remains.** Undo everything step 3 wrote: the issues are
    released by substep 2; remove this session's intent-chain copy, so
    [Refocus](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) stops putting released issues in front of you, and drop the
