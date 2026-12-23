@@ -1839,8 +1839,11 @@ offers it again as one of its three tries, and the new host writes it unasked.
 Then `proposals` lists the texts under `followup.writes`, and `approve <id>`
 releases them. The publisher makes these writes in order:
 
-1. It files one issue for everything that the change left for later. For a
-   Linear issue it files none, and the comment lists what was left.
+1. It files one issue for everything that the change left for later. On
+   Linear it files the issue in the source issue's team, in a triage or
+   backlog state, unassigned, with no pickup label, and related to the
+   source issue; the comment links to it. When Linear refuses the filing,
+   the comment lists what was left and the result says why.
 2. It comments on the issue.
 3. It closes the issue, when the agent found its criteria met and nothing about
    the issue blocked. It leaves the issue open when the pull request says only
