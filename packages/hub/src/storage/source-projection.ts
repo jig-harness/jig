@@ -108,7 +108,11 @@ function keepsOmitted(row: ItemRow, facts: FactFamily, next: Decided): boolean {
   );
 }
 
-function mergeFamily(row: ItemRow, facts: FactFamily, next: Decided): boolean {
+export function mergeFamily(
+  row: ItemRow,
+  facts: FactFamily,
+  next: Decided,
+): boolean {
   if (!supersedes(next, row.families[facts.family])) return false;
   const keep = keepsOmitted(row, facts, next);
   for (const { field, column, value } of facts.fields) {
@@ -143,7 +147,7 @@ function doubtOmitted(
       row.families[name] = { ...family, coverage: "unknown" };
 }
 
-function forgetFamily(
+export function forgetFamily(
   row: ItemRow,
   family: string,
   columns: readonly FactColumn[],

@@ -1,6 +1,5 @@
 import { Database } from "bun:sqlite";
 import { statSync } from "node:fs";
-import { drizzle } from "drizzle-orm/bun-sqlite";
 import {
   ForeignInstance,
   type ListenerStorageConfig,
@@ -8,10 +7,6 @@ import {
 } from "./connection.ts";
 import { inspectDatabase } from "./origin.ts";
 import { migrateHub } from "./schema.ts";
-import {
-  repairTrackerAssignees,
-  trackerAssigneesOutdated,
-} from "./tracker-assignees.ts";
 import { HUB_SCHEMA_VERSION } from "./version.ts";
 
 /** Whether provisioning ran to its end: the file holds the instance row. An
@@ -49,39 +44,21 @@ function schemaVersion(databasePath: string): number {
   return Number(db.query("PRAGMA main.user_version").values()[0]?.[0]);
 }
 
-/** Repair what an older release wrote while it knew no tracker id column.
- * A consistent database is only read, so a Hub that serves it is not
- * disturbed. */
-function repairProvisioned(databasePath: string) {
-  using check = new Database(databasePath, { readonly: true, strict: true });
-  if (!trackerAssigneesOutdated(drizzle(check))) return;
-  using db = new Database(databasePath, { readwrite: true, strict: true });
-  db.exec("PRAGMA busy_timeout=1000; PRAGMA foreign_keys=ON");
-  db.transaction(() => {
-    repairTrackerAssignees(drizzle(db));
-  }).immediate();
-}
-
 /** Keep migration and identity checks in one transaction so even a schema
  * upgrade rolls back on a foreign database. A file that an earlier run left
  * empty, or migrated without its instance row, is finished here. A complete
- * one is only read unless an older release left a tracker assignee id behind,
- * so a Hub that serves it is not disturbed. */
+ * one is only read, so a Hub that serves it is not disturbed. */
 export function provision(config: ListenerStorageConfig) {
   const { databasePath, instance } = config;
   if (
     isProvisioned(databasePath) &&
     schemaVersion(databasePath) === HUB_SCHEMA_VERSION
-  ) {
-    verifyStored(config);
-    repairProvisioned(databasePath);
-    return;
-  }
+  )
+    return verifyStored(config);
   using db = new Database(databasePath, { create: true, readwrite: true });
   db.exec("PRAGMA foreign_keys=ON");
   db.transaction(() => {
     migrateHub(db);
-    repairTrackerAssignees(drizzle(db));
     const { instanceId, generation, manifestDigest } = instance;
     if (!db.query("SELECT 1 FROM instance_root WHERE singleton=1").get()) {
       db.run("INSERT INTO instance_root VALUES (1,?,?,?,0)", [

@@ -114,6 +114,7 @@ import {
 } from "./source-bindings.ts";
 import { giveBackOperations, giveBackReads } from "./source-give-back.ts";
 import { sourceOperations } from "./source.ts";
+import { repairTrackerAssignees } from "./tracker-assignees.ts";
 import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { viewerOperations } from "./viewers.ts";
 import { workOperations } from "./work.ts";
@@ -606,6 +607,7 @@ export async function recoverHubStorage(
       propagateGrant: (subject: string) =>
         propagateGrant(directory, subject, now),
       resumeGrants: () => resumeGrants(directory, now),
+      repairTrackerAssignees: () => repairTrackerAssignees(read, mutate),
     },
   );
   const effects = Object.assign(
