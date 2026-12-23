@@ -182,9 +182,11 @@ make, use the entry's term instead.
   item before the items it is blocked by are finished. A claim refuses an
   item with an open blocker; in an interactive session the person may claim
   it anyway with a reason (`do-item tracker claim --override-blockers`), which
-  clears that refusal alone. The claim states what starting early risks,
-  then records who decided, why and which blockers were open, on the item
-  and in its pull request. An agent never decides one on its own
+  clears refusals for open blockers. The claim states what starting early
+  risks. The tracker record names the identity used to claim the item,
+  the person's reason and the open blocker keys. The pull request gives
+  the reason and any blocker keys as merge advice. The decision belongs
+  to the person
   ([do-item](plugin/skills/do-item/README.md#starting-ahead-of-open-blockers)).
 - **Tracker namespace** — the stable name of the tracker collection whose
   served assignments a repository reads: `linear:<team>` for Linear, or
@@ -1319,24 +1321,25 @@ make, use the entry's term instead.
   unparented and moved to the standing destination for its kind. New review
   deferrals go straight to the backlog with related links; they never become
   children merely because their origin belongs to the epic.
-- **Follow-up epic** — an *epic* that holds work found while another epic
+- <a id="follow-up-epic"></a>**Follow-up epic** — an *epic* that holds work found while another epic
   was under way, which that epic's designed scope does not need. It is
   linked to the original epic by a `related` relation, never as its child,
   may have another type (quality work beside a feature, for example), and
   starts only when a person assigns it or opts the host in, since ranking
   grants no authority to start
   ([ADR-0031](docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
-- **Placed child** — an open child of an *epic* that was added after the
+- <a id="placed-child"></a>**Placed child** — an open child of an *epic* that was added after the
   epic's *execution plan* was last rendered. `/jig:plan-epic` places it in a
   lane of its own with no edge, since plans default to parallel, and holds it
   as a *human gate* until a planning session has read it against its open
   siblings, so an open step with no blocking edge never becomes eligible
   unexamined.
-- **Scope candidate** — a not-started child of an *epic* that carries a
-  mechanical sign its designed scope may not need it: its priority is below
-  what the epic's priority rule gives the epic's children, or it waits on an
-  unfinished issue outside the epic. A sign is evidence for a person to weigh;
-  a move to a *follow-up epic* is always an approval row
+- <a id="scope-candidate"></a>**Scope candidate** — a not-started child of an *epic* that carries a
+  mechanical sign its designed scope may not need it: its live priority is set
+  and both its live and rule-derived priorities are below the baseline the
+  epic's priority rule gives its children, or it waits on an unfinished issue
+  outside the epic. A sign is evidence for a person to weigh; a move to a
+  *follow-up epic* is always an approval row
   ([ADR-0031](docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
 - **Person-checks list** — one standing open issue that holds the checks only
   a person can perform after an epic's designed scope is delivered. At
