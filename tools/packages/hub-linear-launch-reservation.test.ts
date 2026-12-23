@@ -161,59 +161,83 @@ test("an unanswered launch reservation stops waiting at the lease cutoff", async
   expect(world.remaining()).toBe(1);
 }, 20_000);
 
-test("the lease cutoff undoes the claim when launch reservation status stalls", async () => {
-  await using world = await openClaimWorld();
-  const { host } = world;
-  const { claim } = host.hub;
-  using _claims = spyOn(host.hub, "claim").mockImplementation(
-    async (asked) => ({
-      ...(await claim(asked)),
-      endsAtMs: Date.now() + 35_000,
-    }),
-  );
-  const signed = host.hub.client.signed.bind(host.hub.client);
-  let reserved = false;
-  let cancelled = false;
-  using _status = spyOn(host.hub.client, "signed").mockImplementation(
-    async (path, message, signer, verify, options) => {
-      if (path === statusPath && reserved && !cancelled && options?.signal) {
-        await sleep(10_000, undefined, { signal: options.signal }).catch(() => {
-          cancelled = options.signal?.aborted === true;
-        });
-        throw new EnrollmentFailure(
-          "hub-unreachable",
-          "The Hub did not answer",
-        );
-      }
-      const reply = await signed(path, message, signer, verify, options);
-      if (
-        path === launchPath &&
-        "payload" in message &&
-        (message.payload as { effectKind: string }).effectKind === "launch"
-      ) {
-        expect(reply).toMatchObject({ kind: "effect.reserved" });
-        reserved = true;
-      }
-      return reply;
-    },
-  );
-  await host.takeNewest();
-  expect(cancelled).toBe(true);
-  expect(host.agentRan()).toBe(false);
-  expect(host.events.map(({ event }) => event)).toContain("claim-undone");
-  expect(released(world)).toMatchObject({
-    attempt: 1,
-    reason: "source-ineligible",
-  });
-  expect(world.linear.mutations).toMatchObject({
-    stateUpdates: 2,
-    assignUpdates: 2,
-  });
-  await world.pollLinear();
-  expect(world.remaining()).toBe(1);
-}, 20_000);
+test.each([false, true])(
+  "a stalled launch status stops when its lease ends (Hub reported expiry: %s)",
+  async (expired) => {
+    await using world = await openClaimWorld();
+    const { host } = world;
+    const { claim } = host.hub;
+    using _claims = spyOn(host.hub, "claim").mockImplementation(
+      async (asked) => ({
+        ...(await claim(asked)),
+        endsAtMs: Date.now() + 35_000,
+      }),
+    );
+    const signed = host.hub.client.signed.bind(host.hub.client);
+    const { promise: checking, resolve: checked } =
+      Promise.withResolvers<void>();
+    const renew = host.hub.renew;
+    using _renew = spyOn(host.hub, "renew").mockImplementation(async (grant) =>
+      expired
+        ? {
+            leaseId: grant.leaseId,
+            status: "lease-expired",
+            endsAtMs: Date.now(),
+          }
+        : renew(grant),
+    );
+    let reserved = false;
+    let cancelled = false;
+    using _status = spyOn(host.hub.client, "signed").mockImplementation(
+      async (path, message, signer, verify, options) => {
+        if (path === statusPath && reserved && !cancelled && options?.signal) {
+          checked();
+          await sleep(10_000, undefined, { signal: options.signal }).catch(
+            () => {
+              cancelled = options.signal?.aborted === true;
+            },
+          );
+          throw new EnrollmentFailure(
+            "hub-unreachable",
+            "The Hub did not answer",
+          );
+        }
+        const reply = await signed(path, message, signer, verify, options);
+        if (
+          path === launchPath &&
+          "payload" in message &&
+          (message.payload as { effectKind: string }).effectKind === "launch"
+        ) {
+          expect(reply).toMatchObject({ kind: "effect.reserved" });
+          reserved = true;
+        }
+        return reply;
+      },
+    );
+    const taken = await host.start();
+    await Promise.race([checking, taken.ended]);
+    if (expired) taken.renewNow();
+    await taken.ended;
+    expect(cancelled).toBe(true);
+    expect(host.agentRan()).toBe(false);
+    expect(host.events.some(({ event }) => event === "claim-undone")).toBe(
+      !expired,
+    );
+    expect(released(world)).toMatchObject({
+      attempt: 1,
+      reason: "source-ineligible",
+    });
+    expect(world.linear.mutations).toMatchObject({
+      stateUpdates: expired ? 1 : 2,
+      assignUpdates: expired ? 1 : 2,
+    });
+    await world.pollLinear();
+    expect(world.remaining()).toBe(1);
+  },
+  20_000,
+);
 
-test.each([launchPath, statusPath])(
+test.each(["reserve", "status by key", "status by id"])(
   "a signed refusal at %s ends the claim immediately",
   async (refusedAt) => {
     await using world = await openClaimWorld();
@@ -229,17 +253,20 @@ test.each([launchPath, statusPath])(
           (message.payload as { effectKind: string }).effectKind === "launch"
         ) {
           reservations += 1;
-          if (refusedAt === launchPath)
+          if (refusedAt === "reserve")
             throw new HubRefusal("stale-revision", "The issue changed");
-          throw new EnrollmentFailure(
-            "hub-unreachable",
-            "The Hub did not answer",
-          );
+          if (refusedAt === "status by key")
+            throw new EnrollmentFailure(
+              "hub-unreachable",
+              "The Hub did not answer",
+            );
         }
         if (
           path === statusPath &&
           "payload" in message &&
-          "idempotencyKey" in (message.payload as object) &&
+          reservations > 0 &&
+          (refusedAt === "status by id") ===
+            "reservationId" in (message.payload as object) &&
           ++lookups === 1
         )
           throw new HubRefusal("stale-revision", "The issue changed");
@@ -249,7 +276,7 @@ test.each([launchPath, statusPath])(
     await host.takeNewest();
     expect(host.agentRan()).toBe(false);
     expect(reservations).toBe(1);
-    expect(lookups).toBe(refusedAt === statusPath ? 2 : 0);
+    expect(lookups).toBe(refusedAt === "reserve" ? 0 : 2);
     expect(host.events).toContainEqual(
       expect.objectContaining({
         event: "launch-refused",

@@ -511,9 +511,13 @@ export function effectLedger(options: LedgerOptions) {
       latest = await resolve(effect, signal);
       return await report(latest, signal);
     } catch (error) {
-      // A refused lookup ends this pickup's wait. Keep the reservation in
-      // the journal so recovery can still settle it when the lease is released.
-      if (signal && effect.step === "reserving" && error instanceof HubRefusal)
+      // A signed refusal ends this pickup's reservation wait. Keep the
+      // journal open so release can replay any unfinished settlement.
+      if (
+        signal &&
+        error instanceof HubRefusal &&
+        (effect.step === "reserving" || latest.code === "never-consumed")
+      )
         return { ...latest, code: error.code };
       if (
         hubCode(error) !== "reconciliation-proof-invalid" ||
@@ -593,7 +597,10 @@ export function effectLedger(options: LedgerOptions) {
     } catch (error) {
       const code = hubCode(error);
       const { step } = effect;
-      if (step === "reserving" && error instanceof HubRefusal)
+      if (
+        error instanceof HubRefusal &&
+        (step === "reserving" || (signal && step === "reserved"))
+      )
         return {
           effect: journal.move(effect, "not-started", { code }),
         };

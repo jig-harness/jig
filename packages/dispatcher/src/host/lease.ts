@@ -245,6 +245,18 @@ export function keepLease(
     return waitMs;
   }
 
+  function refused(status: Exclude<Renewal["status"], "renewed">) {
+    if (
+      !hasWorker &&
+      PASSING.includes(status) &&
+      (!recovering || status !== "lease-expired")
+    )
+      return later();
+    if (status === "lease-expired") confirmed = false;
+    stop(CANCELS[status]);
+    return undefined;
+  }
+
   /** How long until the next renewal, or undefined when the work must stop. */
   async function renew(): Promise<number | undefined> {
     let renewal: Renewal;
@@ -260,16 +272,7 @@ export function keepLease(
     const wasObstructed = obstacle();
     const { status, stopReason } = renewal;
     isHeld = status === "work-stopped" && stopReason === "hold";
-    if (status !== "renewed" && !isHeld) {
-      if (
-        !hasWorker &&
-        PASSING.includes(status) &&
-        (!recovering || status !== "lease-expired")
-      )
-        return later();
-      stop(CANCELS[status]);
-      return undefined;
-    }
+    if (status !== "renewed" && !isHeld) return refused(status);
     confirmed = true;
     retryMs = RETRY_MS;
     runsUntil(renewal.endsAtMs);
