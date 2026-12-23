@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
-import { workRows } from "../../packages/hub/src/adapters/viewer/work-rows.ts";
+import {
+  type BoundRepository,
+  workRows,
+} from "../../packages/hub/src/adapters/viewer/work-rows.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
+import { repoPartition } from "../../packages/hub/src/storage/records.ts";
 import { issueTarget } from "../../packages/hub/src/intake/targets.ts";
 import type { TrustedReadCommit } from "../../packages/hub/src/storage/source-model.ts";
 import {
@@ -41,14 +45,14 @@ function access(...repositories: string[]): ViewerAccess {
   };
 }
 
-function fixture() {
+function fixture(bindings: readonly BoundRepository[] = repositories) {
   const local = openIntakeStorage();
   const { storage } = local;
   const rows = workRows({
     storage: {
       linkedItems: () => ({ links: [], unseenBlocker: false, published: [] }),
     },
-    repositories,
+    repositories: bindings,
   });
   const captured = storage.captureSourceTarget(parent);
   const read = {
@@ -112,6 +116,27 @@ test("shows completion only to viewers who may see all child repositories", () =
     message,
   );
   expect(world.reason(access("example/work"))).not.toContain(message);
+});
+
+test("a connector grant does not reveal completion of a native child with the same repository ID", () => {
+  using world = fixture([
+    ...repositories,
+    {
+      repositoryId: OTHER,
+      repoId: "example/connector",
+      workPartition: repoPartition("connector", OTHER),
+      trackerWork: false,
+    },
+  ]);
+  expect(world.storage.recordTrustedRead(world.read)).toMatchObject({
+    ok: true,
+  });
+  expect(
+    world.reason(access("example/work", "example/connector")),
+  ).not.toContain(message);
+  expect(world.reason(access("example/work", "example/other"))).toContain(
+    message,
+  );
 });
 
 test("a child delivery withdraws the proof and fences an in-flight epic read", () => {

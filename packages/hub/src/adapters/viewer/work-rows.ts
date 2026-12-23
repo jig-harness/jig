@@ -419,9 +419,9 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
   );
   const nameOf = repositoryNameOf(repositories);
-  // A tracker parent names a native repository; a connector binding may share
-  // its numeric ID.
-  const parentNames = new Map(
+  // Tracker relationships name native repositories. Connector bindings may
+  // share their numeric IDs.
+  const trackerNames = new Map(
     repositories
       .filter(({ trackerWork }) => trackerWork !== false)
       .map(({ repositoryId, repoId }) => [repositoryId, repoId]),
@@ -467,7 +467,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         : []),
       ...blockersOf(work, nowMs),
     ];
-    const epicWork = epicWorkText(item, names, access.repositories);
+    const epicWork = epicWorkText(item, trackerNames, access.repositories);
     const reason = rowReason(
       work,
       nowMs,
@@ -484,7 +484,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       workId: work.workId,
       repoId,
       ...facts(item),
-      ...parentFacts(item, repoId, parentNames, access.repositories),
+      ...parentFacts(item, repoId, trackerNames, access.repositories),
       ...(work.pullJudgment
         ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
         : {}),
