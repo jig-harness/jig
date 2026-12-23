@@ -19,7 +19,10 @@
  * identity, the operation the stage that ran, the cost in micro-dollars.
  */
 import { credentialKey } from "../../../../../plugin/shared/outbound/budget.ts";
-import { recordCall } from "../../../../../plugin/shared/outbound/ledger.ts";
+import {
+  reconcileCall,
+  recordCall,
+} from "../../../../../plugin/shared/outbound/ledger.ts";
 import {
   MICROS_PER_DOLLAR,
   pricedMicros,
@@ -237,5 +240,39 @@ export function recordPassLedger(entry: PassLedgerEntry): boolean {
     at: entry.at,
     ...(entry.path === undefined ? {} : { path: entry.path }),
     ...(entry.launch === undefined ? {} : { once: `pass:${entry.launch}` }),
+  });
+}
+
+/** What a pass's reconciled ledger correction is written from. */
+export interface PassLedgerReconciliation
+  extends Omit<PassLedgerEntry, "launch"> {
+  /** The launch being corrected. */
+  launch: string;
+  /** Any known cost already recorded when the pass first closed as unknown, micro-dollars. */
+  priorCostMicros?: number;
+}
+
+/** Correct an unknown pass's hourly ledger row once its cost is known, or write it whole if the first write never landed. Idempotent per launch. */
+export function reconcilePassLedger(entry: PassLedgerReconciliation): boolean {
+  const system = providerSystem(entry.provider);
+  return reconcileCall({
+    system,
+    credential: credentialKey(system, entry.identity),
+    operation: stageOperation(entry.action),
+    ...(entry.caller === undefined ? {} : { caller: entry.caller }),
+    repository: entry.repository,
+    requests: 1,
+    cost: entry.cost.costMicros ?? entry.cost.reportedMicros ?? null,
+    unknownCost: entry.cost.costMicros === null,
+    unit: passUnit(entry.cost),
+    estimated: entry.cost.estimated,
+    durationMs: entry.durationMs,
+    at: entry.at,
+    ...(entry.path === undefined ? {} : { path: entry.path }),
+    initialOnce: `pass:${entry.launch}`,
+    reconcileOnce: `pass-reconcile:${entry.launch}`,
+    ...(entry.priorCostMicros === undefined
+      ? {}
+      : { priorCost: entry.priorCostMicros }),
   });
 }
