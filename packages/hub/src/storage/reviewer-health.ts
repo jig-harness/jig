@@ -172,6 +172,30 @@ function lastReport(facts: PullReadinessFacts, now: number) {
   );
 }
 
+function matchesPolicy(
+  previous: StoredReviewerHealth | undefined,
+  base: string | undefined,
+  reviewer: Reviewer | undefined,
+) {
+  return (
+    previous?.key === reviewer?.key &&
+    previous?.base === base &&
+    previous?.threshold === reviewer?.threshold
+  );
+}
+
+function previousReading(
+  previous: StoredReviewerHealth | undefined,
+  base: string,
+  key: string,
+  threshold: number,
+) {
+  if (!previous || previous.key !== key || previous.base !== base) return null;
+  return previous.threshold === threshold
+    ? previous
+    : { ...previous, silentSinceMs: null };
+}
+
 function readHealth(
   db: Queries,
   partition: string,
@@ -187,7 +211,7 @@ function readHealth(
     base,
     threshold,
     ...reviewHealth(
-      previous?.key === key && previous.base === base ? previous : null,
+      previousReading(previous, base, key, threshold),
       waitingHeads(db, partition, base, key, now),
       report,
       now,
@@ -204,11 +228,15 @@ function keepHealth(
   policyObservedAtMs: number,
 ) {
   const event = latestEvent(db, partition, FAMILY, ENTITY);
-  if (
-    canonicalJson(health) === canonicalJson(event?.body.health ?? null) &&
-    policyObservedAtMs === (event?.body.policyObservedAtMs ?? 0)
-  )
+  const same =
+    canonicalJson(health) === canonicalJson(event?.body.health ?? null);
+  if (same && policyObservedAtMs === (event?.body.policyObservedAtMs ?? 0))
     return unchanged;
+  if (same && event) {
+    db.run(sql`UPDATE event_record SET body=${canonicalJson({ ...event.body, policyObservedAtMs })}
+      WHERE p=${partition} AND family=${FAMILY} AND entity=${ENTITY} AND revision=${event.revision}`);
+    return changed;
+  }
   appendEvent(db, {
     partition,
     family: FAMILY,
@@ -236,16 +264,16 @@ export function recordReviewerHealth(
   complete: boolean,
 ) {
   const fence = policyFence(db, partition);
-  if (pull.observedAtMs < fence) return;
   const prev = storedReviewerHealth(db, partition);
   const base = facts.managedBase;
+  const reviewer = configuredReviewer(facts.policy);
+  if (pull.observedAtMs < fence && !matchesPolicy(prev, base, reviewer)) return;
   if (
     base &&
     base === pull.approvalEvidence?.baseRef &&
     complete &&
     facts.policy
   ) {
-    const reviewer = configuredReviewer(facts.policy);
     const health = reviewer
       ? readHealth(
           db,
@@ -300,20 +328,11 @@ export function reviewerHealthOperations(
         const fence = policyFence(tx, partition);
         if (observedAtMs < fence) return unchanged;
         const prior = storedReviewerHealth(tx, partition);
-        if (!policy && !prior) return unchanged;
         const { nowMs } = decidedNow({ nowMs: observedAtMs }, now);
         const health = policy
           ? readHealth(tx, partition, base, null, policy, nowMs, prior)
           : null;
-        const policyChanged =
-          prior?.key !== policy?.key || prior?.base !== base;
-        return keepHealth(
-          tx,
-          partition,
-          health,
-          nowMs,
-          policyChanged ? observedAtMs : fence,
-        );
+        return keepHealth(tx, partition, health, nowMs, observedAtMs);
       });
     },
   };

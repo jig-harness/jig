@@ -189,6 +189,22 @@ test("silence stops an already-offered pickup and a fresh report allows its clai
   });
 });
 
+test("a managed-base read with no reviewer fences an older pull before Health has a row", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const old = scratch.clock.now();
+  scratch.advance(1000);
+  await hub.hub.recordReviewerBase(
+    FORGE,
+    WIDGETS.repositoryId,
+    "main",
+    null,
+    scratch.clock.now(),
+  );
+  await keep(hub, FORGE, WIDGETS, old, 14);
+  expect(hub.hub.reviewerHealth(FORGE, WIDGETS.repositoryId)).toBeUndefined();
+});
+
 test("a trusted managed-base policy retires the incident and fences older pull reads", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);

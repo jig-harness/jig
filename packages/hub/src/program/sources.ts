@@ -654,6 +654,11 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
               relabelled: (target) =>
                 (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
               onManagedReviewer: async (id, base, observedAtMs) => {
+                const configured = github.repositories.find(
+                  ({ repositoryId }) => repositoryId === id,
+                )?.baseBranch;
+                if (configured !== undefined && configured !== base.baseBranch)
+                  return;
                 if (base.reviewerPolicy !== undefined)
                   await storage.recordReviewerBase(
                     GITHUB_FORGE,
