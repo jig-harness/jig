@@ -2,14 +2,14 @@
 // say. Finding it reads every such record of the item, one table page each, so
 // a viewer's read keeps the answer for the next read while those records stay
 // as they were. Whether they did is seen in the primary key alone.
-import { sql } from "drizzle-orm/sql";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 
 const FAMILIES = sql`('trusted-confirmation','connector-hint')`;
 
 /** When the source last changed the item, or when the Hub last heard of it if
  * the source gave no time. In SQL, for an item aliased `i`. */
-export const changedMs = sql`(SELECT MAX(COALESCE(NULLIF(json_extract(e.body,'$.sourceUpdatedAtMs'),0),e.occurred_ms))
+const changedMs = sql`(SELECT MAX(COALESCE(NULLIF(json_extract(e.body,'$.sourceUpdatedAtMs'),0),e.occurred_ms))
   FROM event_record AS e WHERE e.p=i.p AND e.entity=i.item
     AND e.family IN ${FAMILIES})`;
 
@@ -70,23 +70,107 @@ export function sourceChangedAt(
   if (now.empty) return null;
   const known = kept.get(now.key);
   if (known?.stamp === now.stamp) {
-    kept.delete(now.key);
-    kept.set(now.key, known);
+    keep(now.key, known);
     return known.at;
   }
   const at = read();
-  kept.delete(now.key);
-  kept.set(now.key, { stamp: now.stamp, at });
+  keep(now.key, { stamp: now.stamp, at });
+  return at;
+}
+
+/** Keep an item's time as the newest, letting go of the eldest beyond the cap. */
+function keep(
+  key: string,
+  entry: { readonly stamp: string; readonly at: bigint | null },
+) {
+  kept.delete(key);
+  kept.set(key, entry);
   for (const eldest of kept.keys()) {
     if (kept.size <= MAX_KEPT) break;
     kept.delete(eldest);
   }
-  return at;
 }
 
-/** Whether a list reads each item's change time after filtering its rows,
- * rather than in the row read: a search reads few items, and a pinned reader
- * keeps the times it read. */
-export function changeReadPerItem(db: Queries, search: unknown): boolean {
-  return search !== undefined || db.pinned !== undefined;
+/** What an item's records are now, in the form `stampOf` gives, or NULL when
+ * it has none. In SQL, for an item aliased `i`; it reads the primary key only. */
+const changeStamp = sql`(SELECT count(*)||':'||max(e.revision)||':'||max(e.rowid)
+  FROM event_record AS e WHERE e.p=i.p AND e.family IN ${FAMILIES} AND e.entity=i.item)`;
+
+/** The columns `changed` and `stamp` of a list's row read, for an item
+ * aliased `i`. A search reads the few items it keeps one by one afterwards; a
+ * pinned reader reads stamps and keeps the times; any other reads the times. */
+export function changeColumns(db: Queries, search: unknown): SQL {
+  if (search !== undefined) return sql`NULL AS changed,NULL AS stamp`;
+  if (!db.pinned) return sql`${changedMs} AS changed,NULL AS stamp`;
+  return sql`NULL AS changed,${changeStamp} AS stamp`;
+}
+
+interface StampedRow {
+  readonly p: string;
+  readonly item: string;
+  readonly stamp: string | null;
+}
+
+/** How a list finds each row's change time when `changeColumns` left it
+ * out, or undefined when the row read has it. */
+export function changeReader(
+  db: Queries,
+  search: unknown,
+  rows: readonly StampedRow[],
+): ((partition: string, item: string) => bigint | null) | undefined {
+  if (search !== undefined)
+    return (partition, item) => sourceChangedAt(db, partition, item);
+  return db.pinned ? keptChanges(db, rows) : undefined;
+}
+
+/** The change times of a list's rows: kept where an item's stamp is as it
+ * was, and read in one statement for all the others. */
+function keptChanges(db: Queries, rows: readonly StampedRow[]) {
+  const root = first<{ instance: string; generation: bigint }>(
+    db,
+    sql`SELECT instance_id AS instance,generation FROM instance_root WHERE singleton=1`,
+  );
+  if (!root)
+    return (partition: string, item: string) =>
+      sourceChangedAt(db, partition, item);
+  const keyOf = (partition: string, item: string) =>
+    JSON.stringify([root.instance, String(root.generation), partition, item]);
+  const { found, missing } = knownChanges(rows, keyOf);
+  for (const { p, item, changed } of readChanges(db, [...missing.values()])) {
+    const key = keyOf(p, item);
+    found.set(key, changed);
+    keep(key, { stamp: missing.get(key)?.stamp ?? "", at: changed });
+  }
+  return (partition: string, item: string) =>
+    found.get(keyOf(partition, item)) ?? null;
+}
+
+/** The rows whose stamp is as kept, with their times, and the others. A row
+ * without records has no time and is in neither. */
+function knownChanges(
+  rows: readonly StampedRow[],
+  keyOf: (partition: string, item: string) => string,
+) {
+  const found = new Map<string, bigint | null>();
+  const missing = new Map<string, StampedRow>();
+  for (const row of rows) {
+    if (row.stamp === null) continue;
+    const key = keyOf(row.p, row.item);
+    const known = kept.get(key);
+    if (known?.stamp === row.stamp) {
+      keep(key, known);
+      found.set(key, known.at);
+    } else missing.set(key, row);
+  }
+  return { found, missing };
+}
+
+/** The change times of the given items, in one statement. */
+function readChanges(db: Queries, rows: readonly StampedRow[]) {
+  if (!rows.length) return [];
+  const asked = JSON.stringify(rows.map((row) => [row.p, row.item]));
+  return db.all<{ p: string; item: string; changed: bigint | null }>(
+    sql`SELECT i.p,i.item,${changedMs} AS changed FROM (SELECT json_extract(value,'$[0]') AS p,
+      json_extract(value,'$[1]') AS item FROM json_each(${asked})) AS i`,
+  );
 }

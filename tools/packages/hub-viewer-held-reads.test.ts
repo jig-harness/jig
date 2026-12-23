@@ -22,7 +22,11 @@ import {
 import { storedReadinessBody } from "../../packages/hub/src/storage/pull-readiness.ts";
 import { storedSettlementBody } from "../../packages/hub/src/storage/pull-settlement.ts";
 import { takenNumbers } from "../../packages/hub/src/storage/pull-takeover.ts";
-import { sourceChangedAt } from "../../packages/hub/src/storage/source-change.ts";
+import {
+  changeColumns,
+  changeReader,
+  sourceChangedAt,
+} from "../../packages/hub/src/storage/source-change.ts";
 import { HELD_READ_GAP_MS } from "../../packages/hub/src/viewer/feed-reads.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
@@ -204,6 +208,8 @@ test("a Work list read again reads the history only of what changed since", asyn
     using counted = countRuns();
     await list();
     expect(histories(counted.rows)).toBe(0);
+    // The list asks for its items' records in its own read, not item by item.
+    expect(runsOf(counted.runs, /AS records/)).toBe(0);
     // No statement of the list reads every record to build an index first.
     using db = new Database(hub.config.databasePath, { readonly: true });
     const planOf = (text: string) => {
@@ -382,10 +388,20 @@ test("a kept change time is the one the history gives, over random histories", a
       }
     });
     using db = readers(hub.config.databasePath);
-    for (const each of items)
-      expect(sourceChangedAt(db.pinned, partition, each)).toEqual(
-        sourceChangedAt(db.plain, partition, each),
-      );
+    // A list keeps the times of all its items through one statement.
+    const listed = changeReader(
+      db.pinned,
+      undefined,
+      db.pinned.all<{ p: string; item: string; stamp: string | null }>(
+        sql`SELECT i.p,i.item,${changeColumns(db.pinned, undefined)} FROM (SELECT ${partition} AS p,
+          value AS item FROM json_each(${JSON.stringify(items)})) AS i`,
+      ),
+    );
+    for (const each of items) {
+      const direct = sourceChangedAt(db.plain, partition, each);
+      expect(listed?.(partition, each)).toEqual(direct);
+      expect(sourceChangedAt(db.pinned, partition, each)).toEqual(direct);
+    }
   }
 }, 60_000);
 

@@ -29,8 +29,8 @@ import { type DeclineReason, lastDecline } from "./offer-declines.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
 import {
-  changeReadPerItem,
-  changedMs,
+  changeColumns,
+  changeReader,
   sourceChangedAt,
 } from "./source-change.ts";
 import { type FailedRead, failedReadOf } from "./source-reads.ts";
@@ -536,7 +536,6 @@ export function workItemOperations(
     groups: WorkGroups | undefined,
   ) {
     if (!repositoryIds.length) return { matching: [], revision: 0 };
-    const perItem = changeReadPerItem(db, search);
     const started = new Map(
       db
         .all<{ work_id: string; granted_ms: bigint; open: bigint }>(
@@ -555,28 +554,30 @@ export function workItemOperations(
       groups,
     );
     let revision = 0;
-    const matching = db
-      .all<{
-        p: string;
-        item: string;
-        evidence_rev: bigint;
-        changed: bigint | null;
-        open: bigint;
-        repo: string;
-        title: string | null;
-        issue_key: string | null;
-        pr_number: bigint | null;
-        epic_id: string | null;
-        may_link: bigint;
-        priority: bigint | null;
-        closed_ms: bigint | null;
-        readiness_expires: bigint | null;
-      }>(
-        sql`SELECT i.p,i.item,i.evidence_rev,${perItem ? sql`NULL` : changedMs} AS changed,
+    const rows = db.all<{
+      p: string;
+      item: string;
+      evidence_rev: bigint;
+      changed: bigint | null;
+      stamp: string | null;
+      open: bigint;
+      repo: string;
+      title: string | null;
+      issue_key: string | null;
+      pr_number: bigint | null;
+      epic_id: string | null;
+      may_link: bigint;
+      priority: bigint | null;
+      closed_ms: bigint | null;
+      readiness_expires: bigint | null;
+    }>(
+      sql`SELECT i.p,i.item,i.evidence_rev,${changeColumns(db, search)},
           ${isOpen} AS open, i.repo,i.title,i.issue_key,i.pr_number,i.epic_id,i.priority,i.closed_ms,i.readiness_expires,
           ${search?.linkedIssueRepositories ? mayLinkIssues(search.linkedIssueRepositories) : sql`0`} AS may_link FROM ${source}
           WHERE ${within(repositoryIds)} AND ${allowed}`,
-      )
+    );
+    const changeOf = changeReader(db, search, rows);
+    const matching = rows
       .flatMap(
         ({
           p,
@@ -620,7 +621,7 @@ export function workItemOperations(
           )
             return [];
           const sourceChangedMs = storedInteger(
-            (perItem ? sourceChangedAt(db, p, item) : changed) ?? 0,
+            (changeOf ? changeOf(p, item) : changed) ?? 0,
             "item change",
           );
           const grantedMs = started.get(workId)?.granted_ms ?? 0;
