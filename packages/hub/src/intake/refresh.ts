@@ -528,7 +528,7 @@ export function createSourceRefresher(
     refresh,
     refreshBatch,
     async recordSkippedReadiness(captures, reason) {
-      if (!waitsForQuota(reason)) return;
+      if (!waitsForQuota(reason) && reason !== "breaker-open") return;
       const atMs = nowMs();
       for (const captured of captures) {
         const recorded = await storage.recordReadinessAttempt({

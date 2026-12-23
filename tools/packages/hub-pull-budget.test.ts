@@ -295,7 +295,9 @@ test.each(["background", "repair"] as const)(
   },
 );
 
-test("a spent pull batch starts the wait for later due pulls without sending for them", async () => {
+async function expectSkippedReadiness(
+  reason: "budget-exhausted" | "breaker-open",
+) {
   using database = openIntakeStorage();
   const { storage, db } = database;
   const count = PULL_POLL_LIMIT + 2;
@@ -303,8 +305,8 @@ test("a spent pull batch starts the wait for later due pulls without sending for
   for (let number = 1; number <= count; number++)
     db.run(
       `INSERT INTO source_item (p,item,source_kind,source_state,repo,pr_number,
-        family_revision,evidence_rev,presence,author)
-        VALUES (?,?,'pull','open',?,?,'{}',1,'{}','robot')`,
+      family_revision,evidence_rev,presence,author)
+      VALUES (?,?,'pull','open',?,?,'{}',1,'{}','robot')`,
       [
         PULL.partition,
         JSON.stringify(["pull", number]),
@@ -342,7 +344,11 @@ test("a spent pull batch starts the wait for later due pulls without sending for
     reader: {
       readPulls(repositoryId, batch, signal) {
         deliver(storage, { ...PULL, target: moved });
-        return reader.readPulls(repositoryId, batch, signal);
+        return reason === "breaker-open"
+          ? Promise.resolve(
+              batch.map(() => unread(reason, clock.wallMs() + 900_000)),
+            )
+          : reader.readPulls(repositoryId, batch, signal);
       },
     },
     refresher,
@@ -366,7 +372,13 @@ test("a spent pull batch starts the wait for later due pulls without sending for
     asked: null,
   });
   expect(attempts.get(PULL.partition, moved)).toBeNull();
-});
+}
+
+test("a spent pull batch starts the wait for later due pulls without sending for them", () =>
+  expectSkippedReadiness("budget-exhausted"));
+
+test("an open breaker starts the wait for later due pulls without sending for them", () =>
+  expectSkippedReadiness("breaker-open"));
 
 test("a slow batch gives each comparison its own deadline and preserves the first page time", async () => {
   const { reader, clock } = standIn(1_000);
@@ -641,6 +653,27 @@ test("one server fault on the read of a single pull is repeated at once", async 
   await clock.advance(1_000);
   expect(await answer).toMatchObject({ kind: "success" });
   expect(sent).toBe(2);
+});
+
+test("a lightweight poll preserves a refusal before the transport sends", async () => {
+  const governed = createHarness();
+  const reader = createGithubReader({
+    forgeId: FORGE,
+    repositories: [REPOSITORY],
+    scope: { check: async () => ({ kind: "served", authorityGeneration: 1 }) },
+    governed,
+    key: TRACKER,
+    requestId: () => uniqueRequestId("unsent-mergeability"),
+    async transport(request) {
+      request.onSend?.(null);
+      return refused("quota-wait");
+    },
+  });
+  const result = await reader.readMergeability([
+    { repositoryId: REPOSITORY.repositoryId, numbers: [1] },
+  ]);
+  assert(!result.ok);
+  expect(readSent(result.failure)).toBe(false);
 });
 
 test("a full readiness read keeps the time of its HTTP retry", async () => {

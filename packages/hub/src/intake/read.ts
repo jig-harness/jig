@@ -318,7 +318,7 @@ export function startRead(
     const outcome = await governedCall(source.governed, call);
     if (sentAtMs !== null && (outcome.ok || outcome.failure.requests > 0))
       lastSentAtMs = Math.max(lastSentAtMs ?? sentAtMs, sentAtMs);
-    return { outcome, thrown };
+    return { outcome, thrown, sentAtMs };
   }
 
   return {
@@ -338,7 +338,11 @@ export function startRead(
       const reset = source.quotaResetAtMs?.();
       if (reset !== undefined)
         return unread("quota-wait", reset, undefined, false);
-      const { outcome, thrown } = await sendPage(request, budgetKey, priority);
+      const { outcome, thrown, sentAtMs } = await sendPage(
+        request,
+        budgetKey,
+        priority,
+      );
       if (outcome.ok) {
         // Keep the answer only if the source is still served at the same
         // authority generation now that it has arrived, on any page.
@@ -359,7 +363,7 @@ export function startRead(
         held ? "breaker-open" : code,
         waitMs === null ? null : clock.wallMs() + waitMs,
         thrown,
-        requests === 1,
+        sentAtMs !== null && requests === 1,
       );
     },
   };
