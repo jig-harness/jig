@@ -3,6 +3,7 @@
 // its result and how it ended are details of the host that ran it, for a viewer
 // who may see that host.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import type { WeightedLane } from "../../core/eligibility/index.ts";
 import type { WorkItem } from "../../storage/index.ts";
 import { MAX_ROUNDS, type RoundDecision } from "../../drives/round.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
@@ -203,6 +204,31 @@ function idleState(
   if (work.settled?.settlement.outcome === "merged") return "waiting";
   if (hostVisible && isPublished(work)) return "waiting";
   return order?.remaining === 0 || order?.baseRefusal ? "blocked" : "waiting";
+}
+
+const LANE_NAMES: Record<WeightedLane, string> = {
+  core: "Core",
+  tactical: "Tactical",
+  peripheral: "Peripheral",
+  "bug-other": "Other bugs",
+};
+
+/** The weighted priority lane whose pause holds the pickup, for any viewer. */
+export function pausedLaneOf(work: WorkItem) {
+  if (
+    !work.open ||
+    work.offeredUntilMs !== undefined ||
+    work.attempt?.terminal === null
+  )
+    return {};
+  const pausedLane = work.order?.pausedLane;
+  return pausedLane ? { pausedLane } : {};
+}
+
+/** Why a pickup is held, while its weighted priority lane is paused. */
+export function pausedLaneText(work: WorkItem): string[] {
+  const { pausedLane: lane } = pausedLaneOf(work);
+  return lane ? [`Held: the ${LANE_NAMES[lane]} priority lane is paused.`] : [];
 }
 
 export function controlText(

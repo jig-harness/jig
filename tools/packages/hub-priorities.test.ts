@@ -13,6 +13,10 @@ import { createPrioritiesCommand } from "../../packages/hub/src/program/prioriti
 import { createPriorities } from "../../packages/hub/src/program/priorities.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
 import { WORK_LEASE_MS } from "../../packages/hub/src/storage/lease.ts";
+import type {
+  ViewerBatchReply,
+  ViewerSnapshotReply,
+} from "../../packages/protocol/src/contract/entry.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { claim, openOffers, PARTITION, REPO } from "./hub-offers-fixture.ts";
 import {
@@ -23,6 +27,7 @@ import {
   openIssuesAnswer,
   person,
 } from "./hub-read-fixture.ts";
+import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
 
 const LABEL = "pickup";
 const LEVELS = ["Urgent", "High", "Medium", "Low"];
@@ -311,6 +316,74 @@ test("a lane without weight waits, and says why", async () => {
   await hub.send({ record: INDIVIDUAL, weights: "lanes: { tactical: 0 }" });
   expect(await hub.offered()).toEqual([24, 23, 21]);
   expect(hub.reasons(22)).toEqual([{ code: "lane-paused", lane: "tactical" }]);
+});
+
+test("a paused lane holds its pickup in the queue row and resumes", async () => {
+  await using hub = await openPriorities(file(REPOSITORY_RECORD));
+  await hub.hub.admin.allowViewer({ ...terms, repositories: [REPO] });
+  await putBacklog(hub);
+  await hub.send({ record: INDIVIDUAL, weights: "lanes: { tactical: 0 }" });
+  expect(await hub.offered()).toEqual([24, 23, 21]);
+  const snapshot = async (headers: Record<string, string>) => {
+    const reply = await ask(
+      hub.hub,
+      "feed",
+      "/feed/snapshot",
+      headers,
+      frame("viewer.snapshot", { views: ["work"] }),
+    );
+    expect(reply.status).toBe(200);
+    return reply.payload as unknown as ViewerSnapshotReply["payload"];
+  };
+  const optedIn = { ...asAlice, "x-jig-paused-lane": "1" };
+  const rowOf = async (headers: Record<string, string>) =>
+    (await snapshot(headers)).rows.find(({ workId }) => workId === work(22));
+  expect(await rowOf(optedIn)).toMatchObject({
+    state: "waiting",
+    pausedLane: "tactical",
+  });
+  expect((await rowOf(optedIn))?.reason).toContain(
+    "the Tactical priority lane is paused.",
+  );
+  expect(await rowOf(asAlice)).not.toHaveProperty("pausedLane");
+  // A lane change is visible to an open Queue even without an offer.
+  const storage = hub.hub.hub;
+  const pickup = storage
+    .pickupWork({
+      partition: PARTITION,
+      repositoryIds: [String(REPO_ID)],
+      label: LABEL,
+      workIdOf: (item) => work(Number(JSON.parse(item)[1])),
+    })
+    .issues.find(({ workId }) => workId === work(22));
+  if (!pickup?.record.waiting) throw new Error("expected waiting pickup");
+  const record = {};
+  for (const next of [record, pickup.record]) {
+    const { cursor } = await snapshot(optedIn);
+    await storage.keepPickups(
+      [{ ...pickup, record: next }],
+      [work(21), work(23), work(24)],
+    );
+    const reply = await ask(
+      hub.hub,
+      "feed",
+      "/feed/changes",
+      optedIn,
+      frame("viewer.changes", { cursor, waitMs: 0 }),
+    );
+    expect(reply.status).toBe(200);
+    const { updates } = reply.payload as unknown as ViewerBatchReply["payload"];
+    const row = updates.find(({ workId }) => workId === pickup.workId);
+    expect(row?.state).toBe("waiting");
+    expect(row?.pausedLane).toBe(next === record ? undefined : "tactical");
+  }
+  // Lifting the pause offers the pickup, and its row stops saying it is held.
+  await hub.send({ record: INDIVIDUAL, weights: "lanes: {}" });
+  expect(await hub.offered()).toContain(22);
+  const resumed = await rowOf(optedIn);
+  expect(resumed).toMatchObject({ state: "queued" });
+  expect(resumed).not.toHaveProperty("pausedLane");
+  expect(resumed?.reason ?? "").not.toContain("paused");
 });
 
 test("a broken or unreadable record holds no issue and is named", async () => {
