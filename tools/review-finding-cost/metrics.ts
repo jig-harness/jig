@@ -24,6 +24,7 @@ export interface CostPerConfirmed {
   measuredCount: number;
   totalCount: number;
   missingCount: number;
+  missingEventCount: number;
   sharedExcludedTotal: number;
   sharedExcludedEventCount: number;
   sharedMissingCount: number;
@@ -82,12 +83,14 @@ function buildCostPerConfirmed(
   sharedExcludedTotal = 0,
   sharedExcludedEventCount = 0,
   sharedMissingCount = 0,
+  missingEventCount = 0,
 ): CostPerConfirmed {
   const missingCount = totalCount - measuredCount;
   if (
     missingCount > 0 ||
     sharedMissingCount > 0 ||
-    sharedExcludedEventCount > 0
+    sharedExcludedEventCount > 0 ||
+    missingEventCount > 0
   ) {
     return {
       observedTotal,
@@ -97,6 +100,7 @@ function buildCostPerConfirmed(
       measuredCount,
       totalCount,
       missingCount,
+      missingEventCount,
       sharedExcludedTotal,
       sharedExcludedEventCount,
       sharedMissingCount,
@@ -111,6 +115,7 @@ function buildCostPerConfirmed(
       measuredCount,
       totalCount,
       missingCount: 0,
+      missingEventCount: 0,
       sharedExcludedTotal,
       sharedExcludedEventCount,
       sharedMissingCount: 0,
@@ -124,6 +129,7 @@ function buildCostPerConfirmed(
     measuredCount,
     totalCount,
     missingCount: 0,
+    missingEventCount: 0,
     sharedExcludedTotal,
     sharedExcludedEventCount,
     sharedMissingCount: 0,
@@ -209,11 +215,19 @@ function buildSeverityRow(
   severity: Severity,
   findings: TracedFinding[],
   eventEntries: EventSeverityEntry[],
+  changeMissingEventCounts: Map<string, number>,
 ): SeverityRow {
   const group = findings.filter((f) => f.severity === severity);
   const confirmed = group.filter(
     (f) => f.independentStatus === "confirmed",
   ).length;
+  const missingEventCount = group.reduce(
+    (total, f) =>
+      total +
+      f.missingEvents.length +
+      (changeMissingEventCounts.get(f.changeId) ?? 0),
+    0,
+  );
   const agent: SeverityCostTotals = {
     total: 0,
     measured: 0,
@@ -259,6 +273,7 @@ function buildSeverityRow(
       agent.sharedTotal,
       sharedEventCount,
       agent.sharedMissing,
+      missingEventCount,
     ),
     observedHumanEffort: buildCostPerConfirmed(
       human.total,
@@ -268,6 +283,7 @@ function buildSeverityRow(
       human.sharedTotal,
       sharedEventCount,
       human.sharedMissing,
+      missingEventCount,
     ),
     sharedEventCount,
   };
@@ -287,6 +303,12 @@ export function computeSampleMetrics(
   ).length;
   const eventEntries = indexEventSeverities(changes);
   const totals = costAccounting.total;
+  const changeMissingEventCounts = new Map(
+    changes.map((c) => [c.id, c.missingEvents.length]),
+  );
+  const missingEventCount =
+    changes.reduce((total, c) => total + c.missingEvents.length, 0) +
+    findings.reduce((total, f) => total + f.missingEvents.length, 0);
 
   const isGraded = (c: TracedChange) =>
     c.findings.every((f) => f.independentStatus !== "ungraded");
@@ -328,22 +350,34 @@ export function computeSampleMetrics(
         confirmedFindings,
         totals.reviewerSpendUsd.measuredCount,
         totals.reviewerSpendUsd.totalCount,
+        0,
+        0,
+        0,
+        missingEventCount,
       ),
       respondingAgentSpendUsd: buildCostPerConfirmed(
         totals.respondingAgentSpendUsd.measuredTotal,
         confirmedFindings,
         totals.respondingAgentSpendUsd.measuredCount,
         totals.respondingAgentSpendUsd.totalCount,
+        0,
+        0,
+        0,
+        missingEventCount,
       ),
       observedHumanEffortMinutes: buildCostPerConfirmed(
         totals.observedHumanEffortMinutes.measuredTotal,
         confirmedFindings,
         totals.observedHumanEffortMinutes.measuredCount,
         totals.observedHumanEffortMinutes.totalCount,
+        0,
+        0,
+        0,
+        missingEventCount,
       ),
     },
     bySeverity: SEVERITIES.map((sev) =>
-      buildSeverityRow(sev, findings, eventEntries),
+      buildSeverityRow(sev, findings, eventEntries, changeMissingEventCounts),
     ),
     costAccounting,
   };

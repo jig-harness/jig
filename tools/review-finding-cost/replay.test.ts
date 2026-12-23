@@ -366,3 +366,224 @@ describe("replayAdvisoryAlternative and evaluateDecision (AC-4)", () => {
     expect(pr1False?.directAvoidableHumanMinutes).toBeNull();
   });
 });
+
+describe("extra-round scoping and positive control losses", () => {
+  test("counts extra rounds on the same revision and round separately across changes", () => {
+    const dataset = buildReplayDataset(false);
+    for (const change of dataset.changes) {
+      change.events.push({
+        id: `${change.id}-extra-false`,
+        kind: "extra-round",
+        revision: "r2",
+        round: 2,
+        at: "2026-12-01T10:50:00Z",
+        findingIds: [`${change.id.replace("PR-70", "f-")}-false`],
+        unnecessaryChange: true,
+        respondingAgentSpendUsd: 0.3,
+        spendEstimated: false,
+        humanEffortMinutes: 3,
+        elapsedWaitMs: 10_000,
+      });
+    }
+    const traced = traceDataset(dataset);
+    const metrics = computeSampleMetrics(
+      traced.changes,
+      DEFAULT_PROTOCOL,
+      "ordinary",
+    );
+    const replay = replayAdvisoryAlternative(
+      traced.changes,
+      metrics,
+      DEFAULT_PROTOCOL,
+    );
+    expect(replay.simulatedEffects.avoidableExtraRounds.low).toBe(4);
+    expect(replay.simulatedEffects.avoidableExtraRounds.high).toBe(4);
+  });
+
+  test("counts a confirmed finding with a harmful patch as lost in the positive control", () => {
+    const controlChange = {
+      id: "CTRL-POS-HARMFUL",
+      sample: "control-positive" as const,
+      controlLabel: "confirmed defect with harmful patch",
+      revisions: [{ id: "r1", round: 1, at: "2026-12-01T10:00:00Z" }],
+      reviewerRuns: [
+        {
+          id: "rr-pos",
+          reviewer: "rev-a",
+          revision: "r1",
+          round: 1,
+          at: "2026-12-01T10:01:00Z",
+          spendUsd: 0.5,
+          spendEstimated: false,
+          elapsedWaitMs: 10_000,
+        },
+      ],
+      findings: [
+        {
+          id: "f-pos",
+          reviewer: "rev-a",
+          revision: "r1",
+          round: 1,
+          at: "2026-12-01T10:02:00Z",
+          cause: "severe-defect-harmful-patch",
+          anchor: { path: "src/a.ts", line: 1 },
+          severity: "critical" as const,
+          presentation: "actionable-patch" as const,
+          proposedPatch: true,
+          proofGap: true,
+          claim: "Severe defect with a harmful patch",
+          evidence: [
+            {
+              id: "e1",
+              kind: "assertion-only" as const,
+              summary: "patch suggested without proof",
+              hasProofGap: true,
+            },
+          ],
+        },
+      ],
+      events: [
+        {
+          id: "ev-ver",
+          kind: "verification" as const,
+          revision: "r1",
+          round: 1,
+          at: "2026-12-01T10:05:00Z",
+          findingIds: ["f-pos"],
+          unnecessaryChange: false,
+          respondingAgentSpendUsd: 0.1,
+          spendEstimated: false,
+          humanEffortMinutes: 1,
+          elapsedWaitMs: 1_000,
+        },
+        {
+          id: "ev-fix",
+          kind: "fix" as const,
+          revision: "r1",
+          round: 1,
+          at: "2026-12-01T10:10:00Z",
+          findingIds: ["f-pos"],
+          commit: "bad1",
+          unnecessaryChange: true,
+          respondingAgentSpendUsd: 1.0,
+          spendEstimated: false,
+          humanEffortMinutes: 5,
+          elapsedWaitMs: 5_000,
+        },
+        {
+          id: "ev-disp",
+          kind: "disposition" as const,
+          revision: "r1",
+          round: 1,
+          at: "2026-12-01T10:12:00Z",
+          findingIds: ["f-pos"],
+          disposition: "addressed" as const,
+          unnecessaryChange: true,
+          respondingAgentSpendUsd: 0,
+          spendEstimated: false,
+          humanEffortMinutes: 0,
+          elapsedWaitMs: 0,
+        },
+      ],
+    };
+    const dataset: EvidenceDataset = {
+      schemaVersion: SCHEMA_VERSION,
+      datasetName: "positive-control-harmful-patch",
+      changes: [controlChange],
+      verdicts: [
+        {
+          changeId: "CTRL-POS-HARMFUL",
+          cause: "severe-defect-harmful-patch",
+          diagnosisVerdict: "confirmed",
+          patchVerdict: "harmful",
+          evidence: "Independent test confirmed the defect and harmful patch",
+          grader: "g1",
+        },
+      ],
+      missingEvents: [],
+    };
+    const traced = traceDataset(dataset);
+    const controlMetrics = computeSampleMetrics(
+      traced.changes,
+      DEFAULT_PROTOCOL,
+      "controls",
+    );
+    const controlReplay = replayAdvisoryAlternative(
+      traced.changes,
+      controlMetrics,
+      DEFAULT_PROTOCOL,
+    );
+    const harmful = controlReplay.findings[0];
+    expect(harmful?.classification).toBe("confirmed-harmful-patch-avoided");
+    const emptyMetrics = computeSampleMetrics([], DEFAULT_PROTOCOL, "ordinary");
+    const emptyReplay = replayAdvisoryAlternative(
+      [],
+      emptyMetrics,
+      DEFAULT_PROTOCOL,
+    );
+    const decision = evaluateDecision(
+      emptyMetrics,
+      emptyReplay,
+      traced.changes,
+      controlReplay,
+      DEFAULT_PROTOCOL,
+    );
+    expect(decision.controls[0]?.passed).toBe(false);
+    expect(decision.controls[0]?.detail).toContain("lost=1");
+  });
+});
+
+describe("missing lifecycle events in simulated spend share", () => {
+  test("withholds the avoidable spend share while recorded lifecycle events are missing", () => {
+    const dataset = buildReplayDataset(false);
+    const before = traceDataset(dataset);
+    const beforeMetrics = computeSampleMetrics(
+      before.changes,
+      DEFAULT_PROTOCOL,
+      "ordinary",
+    );
+    const beforeReplay = replayAdvisoryAlternative(
+      before.changes,
+      beforeMetrics,
+      DEFAULT_PROTOCOL,
+    );
+    expect(
+      beforeReplay.simulatedEffects.avoidableSpendShareOfResponding.low,
+    ).toBeNull();
+    expect(
+      beforeReplay.simulatedEffects.avoidableSpendShareOfResponding.high,
+    ).toBeNull();
+
+    for (const change of dataset.changes) {
+      for (const finding of change.findings) {
+        change.events.push({
+          id: `${finding.id}-ver`,
+          kind: "verification",
+          revision: finding.revision,
+          round: finding.round,
+          at: finding.at,
+          findingIds: [finding.id],
+          unnecessaryChange: false,
+          respondingAgentSpendUsd: 0,
+          spendEstimated: false,
+          humanEffortMinutes: 0,
+          elapsedWaitMs: 0,
+        });
+      }
+    }
+    const after = traceDataset(dataset);
+    const afterMetrics = computeSampleMetrics(
+      after.changes,
+      DEFAULT_PROTOCOL,
+      "ordinary",
+    );
+    const afterReplay = replayAdvisoryAlternative(
+      after.changes,
+      afterMetrics,
+      DEFAULT_PROTOCOL,
+    );
+    expect(
+      afterReplay.simulatedEffects.avoidableSpendShareOfResponding.low,
+    ).toBeCloseTo(6.0 / 10.8, 6);
+  });
+});
