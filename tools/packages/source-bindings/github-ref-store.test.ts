@@ -375,6 +375,50 @@ describe("a registry with checkpoints", () => {
     );
   }, 30_000);
 
+  test("a split checkpoint's parts are asked for together", async () => {
+    const registry = githubRegistry();
+    const { signer, publicKey } = await generateCheckpointKeyPair("owner-k1");
+    const open = () =>
+      createSourceBindings({
+        store: registry.store(),
+        location: LOCATION,
+        nowMs: registry.clock.nowMs,
+        checkpointKeys: [publicKey],
+      });
+    seed(registry.repository, [
+      Object.fromEntries(
+        Array.from({ length: 5_000 }, (_, i) => [
+          `repos/${1001 + i}.json`,
+          recordText({ pinnedInstanceId: "hub-a" }),
+        ]),
+      ),
+    ]);
+    const checkpoint = await open().checkpoint({ signer });
+    if (!("commitOid" in checkpoint)) throw new Error(checkpoint.reason);
+    const manifest = await registry
+      .store()
+      .readFile(checkpoint.commitOid, CHECKPOINT_PATH);
+    const { parts } = JSON.parse(manifest ?? "") as { parts: string[] };
+    expect(parts.length).toBeGreaterThan(1);
+
+    // Each content read waits until no other is about to start, so the
+    // largest number waiting at once is how many were sent together.
+    let waiting = 0;
+    let together = 0;
+    registry.fake.hook = async (request, serve) => {
+      if (request.operation !== "JigRegistryBlob") return serve();
+      together = Math.max(together, ++waiting);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      waiting -= 1;
+      return serve();
+    };
+    registry.fake.requests.length = 0;
+    expect(await open().verify(SUBJECT)).toMatchObject({ mode: "managed" });
+    // The manifest is read first; every part after it, at once.
+    expect(count(registry, "JigRegistryBlob")).toBe(parts.length + 1);
+    expect(together).toBe(parts.length);
+  }, 30_000);
+
   test("a checkpoint's text is read once, however many commits follow it", async () => {
     const registry = githubRegistry();
     const { signer, publicKey } = await generateCheckpointKeyPair("owner-k1");

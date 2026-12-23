@@ -184,9 +184,9 @@ domain-separated UTF-8 bytes
 directly in `checkpoint.json`. A larger checkpoint is split at UTF-8 character
 boundaries into numbered files, each at most 500,000 bytes. In that case
 `checkpoint.json` is a canonical manifest with the SHA-256 digest of each part
-in order. All files are written in one commit. A reader checks each named
-part against its digest, joins the parts, and verifies the canonical document
-and its signature. The digest in the next checkpoint's link covers the exact
+in order. All files are written in one commit. A reader asks for the named
+parts together, checks each against its digest, joins the parts, and verifies
+the canonical document and its signature. The digest in the next checkpoint's link covers the exact
 bytes of `checkpoint.json`, including the ordered part digests when split.
 Files beyond the range named by the manifest can remain from a previous
 checkpoint and are ignored. Readers must support split checkpoints before

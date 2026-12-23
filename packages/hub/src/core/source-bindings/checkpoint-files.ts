@@ -10,6 +10,9 @@ import { CHECKPOINT_PART_PREFIX, CHECKPOINT_PATH } from "./subjects.ts";
 /** GitHub truncates larger blob texts. Keep the writer and adapter limits in step. */
 export const CHECKPOINT_FILE_BYTES = 500_000;
 const MAX_CHECKPOINT_PARTS = 32;
+/** The most text one checkpoint's files hold together: its parts and the manifest that names them. */
+export const CHECKPOINT_MOST_TEXT =
+  (MAX_CHECKPOINT_PARTS + 1) * CHECKPOINT_FILE_BYTES;
 const MANIFEST_PREFIX = '{"parts":';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -78,28 +81,29 @@ function manifestDigests(text: string, oid: string): string[] {
   return digests;
 }
 
-/** Reassembles the signed document and retains the parts for history checks. */
+/** Reassembles the signed document and retains the parts for history checks. The parts are read together, so a split checkpoint costs one round of requests, not one per part. */
 export async function readCheckpointDocument(
   pass: Pass,
   oid: string,
   text: string,
 ): Promise<{ text: string; parts: string[] }> {
   if (!text.startsWith(MANIFEST_PREFIX)) return { text, parts: [] };
-  const parts: string[] = [];
-  for (const [index, digest] of manifestDigests(text, oid).entries()) {
-    const path = partPath(index);
-    const part = await readCheckpointFile(pass, oid, path);
-    if (
-      part === null ||
-      part.length === 0 ||
-      encoder.encode(part).length > CHECKPOINT_FILE_BYTES ||
-      (await sha256Hex(part)) !== digest
-    )
-      refuse(
-        `checkpoint-corrupt: ${path} at ${oid} is missing, oversized or differs from its manifest`,
-      );
-    parts.push(part);
-  }
+  const parts = await Promise.all(
+    manifestDigests(text, oid).map(async (digest, index) => {
+      const path = partPath(index);
+      const part = await readCheckpointFile(pass, oid, path);
+      if (
+        part === null ||
+        part.length === 0 ||
+        encoder.encode(part).length > CHECKPOINT_FILE_BYTES ||
+        (await sha256Hex(part)) !== digest
+      )
+        refuse(
+          `checkpoint-corrupt: ${path} at ${oid} is missing, oversized or differs from its manifest`,
+        );
+      return part;
+    }),
+  );
   return { text: parts.join(""), parts };
 }
 
@@ -109,11 +113,13 @@ export async function verifyCheckpointPartsAt(
   oid: string,
   parts: readonly string[],
 ): Promise<void> {
-  for (const [index, part] of parts.entries()) {
-    const path = partPath(index);
-    if ((await readCheckpointFile(pass, oid, path)) !== part)
-      refuse(
-        `checkpoint-disputed: ${path} at ${oid} differs from its checkpoint`,
-      );
-  }
+  await Promise.all(
+    parts.map(async (part, index) => {
+      const path = partPath(index);
+      if ((await readCheckpointFile(pass, oid, path)) !== part)
+        refuse(
+          `checkpoint-disputed: ${path} at ${oid} differs from its checkpoint`,
+        );
+    }),
+  );
 }

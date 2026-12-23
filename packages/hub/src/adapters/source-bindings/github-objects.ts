@@ -3,6 +3,7 @@
 // Git names an object by its content, so what a commit holds never changes:
 // it is kept, up to a bound, and reused by its OID. Where the branch points
 // and what protects it can change, so neither is kept here.
+import { CHECKPOINT_MOST_TEXT } from "../../core/source-bindings/checkpoint-files.ts";
 import { RegistryOperationError } from "../../core/source-bindings/git-ref-store.ts";
 import { isOid } from "../../core/source-bindings/reader.ts";
 import {
@@ -30,6 +31,10 @@ const MOST_AHEAD = 400;
 const MOST_COMMITS = 50_000;
 /** Characters of paths and texts. */
 const MOST_TEXT = 16_000_000;
+/** Characters of the contents read by their ID: the checkpoint's files. A
+ * successor's verification reads its own checkpoint and the prior one, so
+ * both fit whole, and neither pushes the other out on every pass. */
+const MOST_CHECKPOINT_TEXT = 2 * CHECKPOINT_MOST_TEXT;
 
 /** What each verification reads in every commit it walks, beside the subject's record. */
 const ALWAYS_READ = [ORG_DEFAULT_PATH, CHECKPOINT_PATH];
@@ -120,7 +125,10 @@ export class RegistryObjects {
   );
   /** The content each file holds that is read by its ID, and the text of each such content. */
   readonly #blobs = new Held<string>(MOST_COMMITS, () => 1);
-  readonly #texts = new Held<string>(MOST_TEXT, (_id, text) => text.length);
+  readonly #texts = new Held<string>(
+    MOST_CHECKPOINT_TEXT,
+    (_id, text) => text.length,
+  );
   /** Each commit, with one proven to be before it on its chain. */
   readonly #descends = new Held<true>(MOST_COMMITS, () => 1);
   readonly #listings = new RegistryListings((oid) => this.#ahead(oid));
