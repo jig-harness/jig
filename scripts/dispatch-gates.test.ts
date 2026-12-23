@@ -8,10 +8,13 @@
 //   share of the host's test lock.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
+  closeSync,
+  constants,
   cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -24,9 +27,11 @@ import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
 import { identityOf, reapOwnedIdentities } from "../lib/test-reap-children.ts";
 import { readBounded } from "../lib/tree-root.ts";
-import { localRunner } from "../packages/harness/src/shared/orca-workspace/runner.ts";
-import { cwdHolders } from "../packages/harness/src/shared/process-cwd.ts";
-import { processTable } from "../plugin/shared/process-table.ts";
+import {
+  hasLinuxStartTick,
+  processTable,
+  type ProcessRow,
+} from "../plugin/shared/process-table.ts";
 import { git as runGit } from "../tools/plugin/artifact.ts";
 import {
   CLEANUP_BUDGET_MS,
@@ -86,36 +91,108 @@ function writeFixture(root: string, path: string, text: string): void {
   writeFileSync(file, text);
 }
 
-/**
- * End every process still working in `ws` and witness it gone; why that could
- * not be done, if so. Once the runner has exited, a descendant in a group of
- * its own has no parent link or group left to find it by, but it keeps its
- * working directory, and only the runner's descendants work in the scratch
- * copy. Scanned again after each reap, for what one started meanwhile.
- */
-async function endOrphans(ws: string): Promise<string | undefined> {
-  const deadline = performance.now() + ORPHAN_BUDGET_MS;
-  const left = (): number => Math.max(1, deadline - performance.now());
+/** Open the writer without blocking, then switch to a blocking reader. */
+function openOutputPipe(path: string): { read: number; write: number } {
+  const opening = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
-    while (performance.now() < deadline) {
-      const holders = cwdHolders(
-        (argv, cwd) =>
-          localRunner(argv, {
-            timeoutMs: Math.ceil(left()),
-            ...(cwd === undefined ? {} : { cwd }),
-          }),
-        ws,
-      );
-      if ("unknown" in holders) return holders.unknown;
-      if (holders.pids.length === 0) return undefined;
-      const rows = await processTable(left() / 1000);
-      if (rows === null) return "the process table could not be read";
-      await reapOwnedIdentities(
-        rows.filter((row) => holders.pids.includes(String(row.pid))),
-        { timeoutMs: left() },
-      );
+    const write = openSync(path, constants.O_WRONLY);
+    try {
+      return { read: openSync(path, constants.O_RDONLY), write };
+    } catch (error) {
+      closeSync(write);
+      throw error;
     }
-    return `processes still work in ${ws} after ${ORPHAN_BUDGET_MS} ms`;
+  } finally {
+    closeSync(opening);
+  }
+}
+
+/** Look up the holders of just this invocation's named output pipes. */
+function outputHolders(paths: readonly string[], timeout: number): number[] {
+  const result = Bun.spawnSync(
+    ["lsof", "-nP", "-t", "+w", "-a", "-p", `^${process.pid}`, "--", ...paths],
+    { stdout: "pipe", stderr: "pipe", timeout, killSignal: "SIGKILL" },
+  );
+  const out = result.stdout.toString().trim();
+  const err = result.stderr.toString().trim();
+  // lsof returns 1 when either named pipe has no holder, even if the other does.
+  if (
+    err ||
+    (result.exitCode !== 0 && result.exitCode !== 1) ||
+    (out !== "" && !/^\d+(?:\s+\d+)*$/.test(out))
+  )
+    throw new Error(
+      `could not enumerate output pipe holders: ${err || result.signalCode || result.exitCode}`,
+    );
+  return out ? out.split(/\s+/).map(Number) : [];
+}
+
+/** A reused or unreadable PID never inherits an earlier pipe observation. */
+function boundOutputHolders(
+  before: readonly ProcessRow[],
+  pids: readonly number[],
+  after: readonly ProcessRow[],
+): ProcessRow[] {
+  const held = new Set(pids);
+  const starts = new Map(before.map((row) => [row.pid, row.start]));
+  return after.filter(
+    (row) =>
+      held.has(row.pid) &&
+      !row.stat.startsWith("Z") &&
+      row.start !== "" &&
+      (process.platform !== "linux" || hasLinuxStartTick(row.start)) &&
+      starts.get(row.pid) === row.start,
+  );
+}
+
+test("an output pipe observation cannot authorize a reused PID", () => {
+  const row: ProcessRow = {
+    pid: 123,
+    ppid: 1,
+    pgid: 123,
+    start: "Wed Dec 23 02:43:05 2026 [linux-start:100]",
+    stat: "S",
+    args: "sleep 60",
+  };
+  const reused = { ...row, start: row.start.replace(":100]", ":101]") };
+  const unrelated = { ...row, pid: 124 };
+  expect(
+    boundOutputHolders([row, unrelated], [row.pid], [row, unrelated]),
+  ).toEqual([row]);
+  expect(boundOutputHolders([row], [row.pid], [reused])).toEqual([]);
+});
+
+/**
+ * Reap holders after the runner has exited, even if they detached and
+ * changed directory before the runner could observe them. Each holder
+ * observation is bracketed by creation-identity snapshots. Take a fresh
+ * observation after each reap for a pipe passed on during cleanup.
+ */
+async function endOrphans(
+  paths: readonly string[],
+): Promise<string | undefined> {
+  const deadline = performance.now() + ORPHAN_BUDGET_MS;
+  const left = (): number => Math.max(0, deadline - performance.now());
+  const table = (seconds = left() / 1000) => {
+    const timeout = Math.min(seconds, left() / 1000);
+    return timeout > 0
+      ? processTable(timeout, undefined, true)
+      : Promise.resolve(null);
+  };
+  try {
+    while (left() >= 1) {
+      const before = await table();
+      if (before === null) return "the process table could not be read";
+      if (left() < 1) break;
+      const pids = outputHolders(paths, Math.ceil(left()));
+      if (pids.length === 0) return undefined;
+      const after = await table();
+      if (after === null) return "the process table could not be read";
+      const targets = boundOutputHolders(before, pids, after);
+      if (targets.length > 0)
+        await reapOwnedIdentities(targets, { table, timeoutMs: left() });
+    }
+    return `output pipe holders could not be cleared within ${ORPHAN_BUDGET_MS} ms`;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
@@ -132,7 +209,7 @@ async function endOrphans(ws: string): Promise<string | undefined> {
  * whole descendant tree (including any groups already stopped during cleanup)
  * and `readBounded` caps how long stray descendants may hold stdout or stderr.
  * A stream still held then fails the warm-up whatever the runner's exit code,
- * after `endOrphans` has ended the descendants left in the workspace.
+ * after `endOrphans` has ended the remaining output pipe holders.
  */
 async function warmPackages(
   ws: string,
@@ -149,8 +226,49 @@ async function warmPackages(
 ): Promise<void> {
   if (budgetMs <= 0)
     throw new Error("the scratch preparation left no time to warm packages");
+  const output = mkdtempSync(join(tmpdir(), "jig-dispatch-output-"));
+  const paths = [join(output, "stdout"), join(output, "stderr")];
+  const pipes: ReturnType<typeof openOutputPipe>[] = [];
+  try {
+    expectSpawnExit(
+      Bun.spawnSync(["mkfifo", ...paths], { timeout: 1_000 }),
+      0,
+      "create warm-up pipes",
+    );
+    for (const path of paths) pipes.push(openOutputPipe(path));
+    const [stdout, stderr] = pipes;
+    if (!stdout || !stderr) throw new Error("warm-up pipes were not opened");
+    await runWarmPackages(
+      ws,
+      budgetMs,
+      commandMs,
+      killGraceMs,
+      env,
+      paths,
+      stdout,
+      stderr,
+    );
+  } finally {
+    for (const pipe of pipes) {
+      closeSync(pipe.read);
+      if (pipe.write !== -1) closeSync(pipe.write);
+    }
+    rmSync(output, { recursive: true, force: true });
+  }
+}
+
+async function runWarmPackages(
+  ws: string,
+  budgetMs: number,
+  commandMs: number,
+  killGraceMs: number,
+  env: Record<string, string | undefined>,
+  paths: readonly string[],
+  out: ReturnType<typeof openOutputPipe>,
+  err: ReturnType<typeof openOutputPipe>,
+): Promise<void> {
   // The script itself, not `bun run packages`: the signal must reach it.
-  // Detached on POSIX so `warm.pid` leads its own process group and the
+  // Detached so `warm.pid` leads its own process group and the
   // watchdog can end the whole descendant tree if `warm` outlives its grace.
   const warm = Bun.spawn(
     [process.execPath, "tools/packages/check.ts", "--all"],
@@ -163,19 +281,19 @@ async function warmPackages(
         // ends, so a stalled task's output would be lost.
         GITHUB_ACTIONS: undefined,
       },
-      detached: process.platform !== "win32",
-      stdout: "pipe",
-      stderr: "pipe",
+      detached: true,
+      stdout: out.write,
+      stderr: err.write,
     },
   );
+  for (const pipe of [out, err]) {
+    closeSync(pipe.write);
+    pipe.write = -1;
+  }
   let label = "warm scratch packages";
   let kill: ReturnType<typeof setTimeout> | undefined;
   const endWarmTree = (): void => {
     if (warm.exitCode !== null || warm.signalCode !== null) return;
-    if (process.platform === "win32") {
-      warm.kill("SIGKILL");
-      return;
-    }
     const cleanupError = endWithDescendantGroups(warm.pid, "SIGKILL");
     if (cleanupError !== undefined)
       label += ` (cleanup error: ${cleanupError})`;
@@ -195,14 +313,14 @@ async function warmPackages(
   });
   try {
     const [stdout, stderr] = await Promise.all([
-      readBounded(warm.stdout, exited),
-      readBounded(warm.stderr, exited),
+      readBounded(Bun.file(out.read).stream(), exited),
+      readBounded(Bun.file(err.read).stream(), exited),
       exited,
     ]);
     const complete = stdout.complete && stderr.complete;
     if (!complete) {
       label += " (output streams stayed open past drain grace)";
-      const cleanupError = await endOrphans(ws);
+      const cleanupError = await endOrphans(paths);
       if (cleanupError !== undefined)
         label += ` (cleanup error: ${cleanupError})`;
     }
@@ -531,7 +649,7 @@ test
     skipsOnWindows("process-lifecycle", "needs sleep and detached descendants"),
   )
   .each([0, 1])(
-  "warmPackages fails within the drain grace and ends a detached descendant that retains stdout and stderr when the runner exits %i",
+  "warmPackages ends a detached descendant outside the workspace holding one output pipe after exit %i",
   async (exitCode) => {
     const root = mkdtempSync(join(tmpdir(), "jig-dispatch-warm-stdio-"));
     scratchDirs.push(root);
@@ -542,7 +660,9 @@ test
       `import { writeFileSync } from "node:fs";
 const child = Bun.spawn(["sleep", "60"], {
   detached: true,
-  stdio: ["ignore", "inherit", "inherit"],
+  cwd: "..",
+  stdout: ${JSON.stringify(exitCode === 0 ? "inherit" : "ignore")},
+  stderr: ${JSON.stringify(exitCode === 1 ? "inherit" : "ignore")},
 });
 writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
 child.unref();
