@@ -341,6 +341,43 @@ describe("only what the planner can vouch for counts", () => {
     expect(t.issue("ENG-3").parent).toBe("ENG-90");
   });
 
+  it("keeps the newer of two seen destinations when the read after posting drops it", async () => {
+    const t = await waiting();
+    for (const key of ["ENG-90", "ENG-91"])
+      t.add(
+        memoryIssue(key, {
+          title: `Follow-up ${key}`,
+          description: [
+            "Human-edited opening text.",
+            "",
+            `The record of the move is on ENG-1. Move reference: ${TOKEN}`,
+          ].join("\n"),
+          labels: ["epic"],
+          isEpic: true,
+        }),
+      );
+    const older = `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-90"} -->`;
+    const newer = `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-91"} -->`;
+    t.comments.set("ENG-1", [older, newer]);
+    const p = movePlan();
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    let posted = false;
+    const origPost = t.postComment.bind(t);
+    t.postComment = async (key, body) => {
+      await origPost(key, body);
+      if (key === "ENG-1") posted = true;
+    };
+    const origList = t.listComments.bind(t);
+    t.listComments = async (key) => {
+      const comments = await origList(key);
+      return posted && key === "ENG-1"
+        ? comments.filter((c) => c.body !== newer)
+        : comments;
+    };
+    await applyPlan(t, "ENG-1", p, first.digest, withEvidence(), now);
+    expect(t.issue("ENG-3").parent).toBe("ENG-91");
+  });
+
   it("refuses to reparent when a newer retraction stands after the record is posted", async () => {
     const t = await waiting();
     const p = movePlan();

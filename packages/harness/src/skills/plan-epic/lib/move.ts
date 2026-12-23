@@ -381,8 +381,8 @@ export async function runMove(
   const epic = snap.epic.identifier;
   await assertNotStarted(tracker, o.issue, run);
   const token = moveToken(epic, o.issue, o.to);
-  let markers = movesMarkers(await tracker.listComments(epic), token);
-  const before = resolveMarkers(markers, o.issue);
+  const seen = movesMarkers(await tracker.listComments(epic), token);
+  const before = resolveMarkers(seen, o.issue);
   let recorded = before.recorded;
   if (before.rec.kind !== "standing" || before.rec.digest !== run.digest) {
     await tracker.postComment(epic, recordBody(snap, o, run));
@@ -391,14 +391,15 @@ export async function runMove(
     landed();
     // Read again after the record is posted, so a destination marker already
     // recorded on the epic is seen. The record must still stand for this
-    // approval, and a destination already seen is kept when the read omits it.
-    markers = movesMarkers(await tracker.listComments(epic), token);
-    const after = resolveMarkers(markers, o.issue);
+    // approval, and the destination is chosen from both reads, so one the
+    // second read omits still counts.
+    const fresh = movesMarkers(await tracker.listComments(epic), token);
+    const after = resolveMarkers(fresh, o.issue);
     if (after.rec.kind !== "standing" || after.rec.digest !== run.digest)
       throw new MoveRefusedError(
         `${o.issue}: the move record no longer stands for this approval after it was posted`,
       );
-    recorded = after.recorded ?? recorded;
+    recorded = resolveMarkers([...seen, ...fresh], o.issue).recorded;
   } else {
     landed();
   }
