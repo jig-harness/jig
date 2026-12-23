@@ -623,7 +623,15 @@ test.skipIf(process.platform === "win32")(
     const checked = join(trusted, "holder-check");
     writeFakeProgram(
       join(trusted, "lsof"),
-      `#!/bin/sh\nprintf '%s\\n' "$@" > ${shellQuote(checked)}\nexit 1\n`,
+      `#!/bin/sh
+if [ "$1" = -a ]; then
+  # The working-directory probe falls back to lsof when /proc is unavailable.
+  printf 'p%s\\nn/\\n' "$$"
+  exit 0
+fi
+printf '%s\\n' "$@" > ${shellQuote(checked)}
+exit 1
+`,
     );
     writeFakeProgram(
       join(trusted, "find"),
@@ -641,9 +649,8 @@ test.skipIf(process.platform === "win32")(
     expectSpawnExit(result, 0);
     sessions.push(JSON.parse(result.stdout).session);
     expect(existsSync(marker)).toBe(false);
-    const checkedArgs = readFileSync(checked, "utf8").split("\n");
-    expect(checkedArgs).toContain("+D");
-    expect(checkedArgs).toContain(dirname(first.session));
+    const checkedArgs = readFileSync(checked, "utf8").trimEnd().split("\n");
+    expect(checkedArgs.slice(-2)).toEqual(["+D", dirname(first.session)]);
     expect(existsSync(first.baseTree)).toBe(false);
   },
 );
