@@ -78,6 +78,151 @@ test("publisher mode requires the exact GitHub CLEAN comparison and requester wr
   expect(await forge.inspect(target)).toEqual({ kind: "access-ended" });
 });
 
+test("the publisher follows checks and review threads beyond the first page", async () => {
+  const first = {
+    ...fixturePull(),
+    headRef: {
+      target: {
+        oid: target.headSha,
+        statusCheckRollup: {
+          contexts: {
+            nodes: [],
+            pageInfo: { hasNextPage: true, endCursor: "checks-next" },
+          },
+        },
+      },
+    },
+    reviewThreads: {
+      nodes: [],
+      totalCount: 1,
+      pageInfo: { hasNextPage: true, endCursor: "threads-next" },
+    },
+  };
+  const second = {
+    ...fixturePull(),
+    headRef: {
+      target: {
+        oid: target.headSha,
+        statusCheckRollup: {
+          contexts: {
+            nodes: [
+              {
+                __typename: "CheckRun",
+                databaseId: 1,
+                name: "gates",
+                status: "COMPLETED",
+                conclusion: "SUCCESS",
+                isRequired: true,
+                checkSuite: { app: { slug: "github-actions" } },
+              },
+            ],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        },
+      },
+    },
+    reviewThreads: {
+      nodes: [
+        {
+          id: "thread-1",
+          isResolved: false,
+          comments: { totalCount: 0, nodes: [] },
+        },
+      ],
+      totalCount: 1,
+      pageInfo: { hasNextPage: false, endCursor: null },
+    },
+  };
+  const variables: Record<string, unknown>[] = [];
+  const request = async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/permission"))
+      return Response.json({ permission: "write" });
+    if (url.includes("/rules/branches/")) return Response.json([]);
+    const body = JSON.parse(String(init?.body)) as {
+      variables: Record<string, unknown>;
+    };
+    variables.push(body.variables);
+    return Response.json({
+      data: {
+        repository: {
+          databaseId: 1001,
+          nameWithOwner: "Sample/Widgets",
+          mergeCommitAllowed: true,
+          squashMergeAllowed: true,
+          pullRequest:
+            body.variables.checks !== undefined ||
+            body.variables.threads !== undefined
+              ? second
+              : first,
+        },
+      },
+    });
+  };
+  const forge = mergeGithub({
+    api: origin,
+    identity: "publisher",
+    token: () => "fake",
+    fetch: request as typeof fetch,
+  });
+  expect(await forge.inspect(target)).toEqual({
+    kind: "waiting",
+    code: "threads-open",
+  });
+  expect(variables).toHaveLength(2);
+  expect(variables[1]).toMatchObject({
+    checks: "checks-next",
+    threads: "threads-next",
+  });
+});
+
+test("a checks page the publisher cannot read leaves the merge unknown", async () => {
+  const first = {
+    ...fixturePull(),
+    headRef: {
+      target: {
+        oid: target.headSha,
+        statusCheckRollup: {
+          contexts: {
+            nodes: [],
+            pageInfo: { hasNextPage: true, endCursor: "checks-next" },
+          },
+        },
+      },
+    },
+  };
+  const request = async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/permission"))
+      return Response.json({ permission: "write" });
+    if (url.includes("/rules/branches/")) return Response.json([]);
+    const body = JSON.parse(String(init?.body)) as {
+      variables: Record<string, unknown>;
+    };
+    if (body.variables.checks !== undefined)
+      return Response.json({ errors: [{ message: "cut short" }] });
+    return Response.json({
+      data: {
+        repository: {
+          databaseId: 1001,
+          nameWithOwner: "Sample/Widgets",
+          mergeCommitAllowed: true,
+          squashMergeAllowed: true,
+          pullRequest: first,
+        },
+      },
+    });
+  };
+  const forge = mergeGithub({
+    api: origin,
+    identity: "publisher",
+    token: () => "fake",
+    fetch: request as typeof fetch,
+  });
+  expect(await forge.inspect(target)).toEqual({
+    kind: "waiting",
+    code: "github-unread",
+  });
+});
+
 test("the dedicated App requires evidence of installation and enforceable branch protection", async () => {
   let onInstallation = false;
   let bypass = ["owner"];

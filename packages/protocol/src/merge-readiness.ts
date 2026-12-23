@@ -26,7 +26,8 @@ export const pullQuery = (
   operation: string,
   extraPull = "",
   extraThreadComment = "",
-) => `query ${operation}($owner: String!, $name: String!, $number: Int!, $threads: String, $history: String) {
+  extraVariables = "",
+) => `query ${operation}($owner: String!, $name: String!, $number: Int!, $threads: String, $history: String${extraVariables}) {
   repository(owner: $owner, name: $name) {
     databaseId nameWithOwner
     owner { ... on User { databaseId } ... on Organization { databaseId } }
@@ -55,7 +56,11 @@ export const pullQuery = (
   }
 }`;
 
-export const pullReadinessQuery = (extraThreadComment = "", extraPull = "") =>
+export const pullReadinessQuery = (
+  extraThreadComment = "",
+  extraPull = "",
+  extraVariables = ", $checks: String",
+) =>
   pullQuery(
     "JigPullReadiness",
     `${extraPull}mergeable headRefName headRepository { databaseId }
@@ -70,7 +75,7 @@ export const pullReadinessQuery = (extraThreadComment = "", extraPull = "") =>
     headTreeRef: headRef { target { oid ... on Commit { tree { oid } } } }
     headRef { target { oid ... on Commit {
       statusCheckRollup {
-        contexts(first: 100) {
+        contexts(first: 100, after: $checks) {
           nodes {
             __typename
             ... on CheckRun {
@@ -81,11 +86,12 @@ export const pullReadinessQuery = (extraThreadComment = "", extraPull = "") =>
               context state createdAt isRequired(pullRequestNumber: $number)
             }
           }
-          pageInfo { hasNextPage }
+          pageInfo { hasNextPage endCursor }
         }
       }
     } } }`,
     extraThreadComment,
+    extraVariables,
   );
 
 export const PULL_READINESS_QUERY = pullReadinessQuery();

@@ -223,6 +223,9 @@ function baseCheck(check: Json): BaseCheck | undefined {
   };
 }
 
+/** Most check runs or review threads a read carries across the pages it reads. */
+const MAX_PAGED_NODES = 2_000;
+
 /** Only the checks that failed on the head are compared with the base. */
 function baseChecksOf(
   pull: Json,
@@ -232,7 +235,7 @@ function baseChecksOf(
   if (!failed.length) return {};
   const rollup = object(object(pull.baseChecksRef)?.target)?.statusCheckRollup;
   if (rollup === null) return { baseChecks: [] };
-  const found = members(object(rollup)?.contexts, baseCheck, 100);
+  const found = members(object(rollup)?.contexts, baseCheck, MAX_PAGED_NODES);
   return {
     baseChecks: found.complete
       ? found.values.filter((base) =>
@@ -244,7 +247,7 @@ function baseChecksOf(
 
 function completeThreads(connection: unknown): boolean {
   const threads = wholeList(
-    members(connection, (thread) => text(thread.id, 128), 100),
+    members(connection, (thread) => text(thread.id, 128), MAX_PAGED_NODES),
   );
   return (
     !!threads &&
@@ -408,7 +411,7 @@ export function readReadiness(
 ): Omit<PullReadinessFacts, "points" | keyof ReviewPermissionEvidence> {
   const head = object(object(pull.headRef)?.target);
   const rollup = head?.statusCheckRollup;
-  const read = members(object(rollup)?.contexts, pullCheck, 100);
+  const read = members(object(rollup)?.contexts, pullCheck, MAX_PAGED_NODES);
   const checks = rollup === null ? [] : read.complete ? read.values : null;
   const mergeable = pull.mergeable;
   const parsedPolicy = readPolicy(policy);

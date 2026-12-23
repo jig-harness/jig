@@ -26,12 +26,7 @@ import type {
   CoverageGapReason,
   InventoryScope,
 } from "../storage/source-model.ts";
-import {
-  commitFacts,
-  type GithubContext,
-  issueFacts,
-  pullFacts,
-} from "./github-facts.ts";
+import { commitFacts, type GithubContext, issueFacts } from "./github-facts.ts";
 import {
   baseAt,
   createHoldLabelCache,
@@ -75,11 +70,13 @@ import {
 import {
   againstBaseTip,
   comparisonMoved,
-  readReadiness,
   reviewEvidence,
-  reviewPoints,
-  sameAcrossPages,
 } from "./github-readiness.ts";
+import {
+  type PagePhase,
+  PullRead,
+  pullComparison,
+} from "./github-pull-pages.ts";
 import { createReviewPermissionCache } from "./github-review-permission.ts";
 import type {
   GithubReader,
@@ -91,7 +88,6 @@ import type {
 import {
   answerErrors,
   below,
-  Gathered,
   nodesOf,
   members,
   missing,
@@ -196,19 +192,6 @@ function locate(
     : unread("not-visible");
 }
 
-/** What every page of one pull must agree on: both compared commits, the base
- * branch, and that nothing else about the pull changed. */
-function comparison(pull: Json): string {
-  return JSON.stringify([
-    pull.headRefOid,
-    pull.headRefName,
-    object(pull.headRepository)?.databaseId,
-    pull.baseRefOid,
-    pull.baseRefName,
-    pull.updatedAt,
-  ]);
-}
-
 /** One read in progress: its pages, and the repository it asks about. */
 interface Session {
   readonly forgeId: string;
@@ -255,88 +238,6 @@ function factContext(
     partial,
     observedAtMs: pages.startedAtMs,
   };
-}
-
-/** The pages of one pull, which must all describe one comparison. */
-class PullRead {
-  readonly threads = new Gathered();
-  readonly timeline = new Gathered();
-  #compared: string | undefined;
-  #partial = false;
-  #multiplePages = false;
-  #readiness: ReturnType<typeof readReadiness> | undefined;
-  #readinessSnapshot: string | undefined;
-
-  readonly #managed: boolean;
-
-  constructor(managed: boolean) {
-    this.#managed = managed;
-  }
-
-  #compareReadiness(pull: Json, policy: unknown): boolean {
-    if (comparisonMoved(pull)) return false;
-    const readiness = readReadiness(pull, policy);
-    const snapshot = JSON.stringify([
-      sameAcrossPages(readiness),
-      pull.isDraft,
-      pull.state,
-      pull.reviewDecision,
-    ]);
-    this.#readinessSnapshot ??= snapshot;
-    this.#readiness = readiness;
-    return snapshot === this.#readinessSnapshot;
-  }
-
-  /** The page as this read compares it. */
-  compared(found: Found): Found {
-    return this.#managed || "baseRef" in found.item
-      ? { ...found, item: againstBaseTip(found.item) }
-      : { ...found, item: { ...found.item, mergeable: "UNKNOWN" } };
-  }
-
-  /** Take one page. Answers why the pages are not whole, if they are not. */
-  take({ item: pull, partial, policy }: Found): CoverageGapReason | undefined {
-    const compared = comparison(pull);
-    this.#multiplePages = this.#compared !== undefined;
-    this.#compared ??= compared;
-    if (compared !== this.#compared) return "source-moved";
-    if (this.#managed && !this.#compareReadiness(pull, policy))
-      return "source-moved";
-    this.#partial ||= partial;
-    return this.threads.add(pull.reviewThreads) &&
-      this.timeline.add(pull.timelineItems)
-      ? undefined
-      : "incomplete-read";
-  }
-
-  finish(session: Session, found: Found): ReadOutcome<TargetAnswer> {
-    const facts = pullFacts(
-      {
-        pull: found.item,
-        threads: this.threads.nodes,
-        timeline: this.timeline.nodes,
-      },
-      factContext(session, { ...found, partial: this.#partial }),
-    );
-    if (!facts) return unread("invalid-reply");
-    return ok(
-      this.#readiness
-        ? {
-            ...facts,
-            pullReadiness: {
-              ...this.#readiness,
-              points: reviewPoints(found.item, this.threads.nodes),
-              threadsComplete:
-                !this.#multiplePages && this.#readiness.threadsComplete,
-            },
-          }
-        : facts,
-    );
-  }
-
-  get done(): boolean {
-    return this.threads.done && this.timeline.done;
-  }
 }
 
 function pullReadFailure(reason: CoverageGapReason, managed: boolean) {
@@ -401,7 +302,7 @@ function stillCompares(current: ReadOutcome<Located>, found: Found): boolean {
   return (
     now.state === "OPEN" &&
     !comparisonMoved(now) &&
-    comparison(now) === comparison(found.item)
+    pullComparison(now) === pullComparison(found.item)
   );
 }
 
@@ -523,33 +424,40 @@ async function readPull(
   const operation = managed ? "JigPullReadiness" : "JigPull";
   const query = managed ? PULL_READINESS_QUERY : PULL_QUERY;
   const read = new PullRead(managed);
-  const { threads, timeline } = read;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const variables = {
-      number,
-      threads: threads.cursor,
-      history: timeline.cursor,
-    };
-    const located =
-      firstPage ??
-      (await seek(
+  let pages = 0;
+  let last: Found | undefined;
+  while (pages < MAX_PAGES) {
+    let located: ReadOutcome<Located>;
+    let phase: PagePhase;
+    if (pages === 0 && firstPage) {
+      located = firstPage;
+      firstPage = undefined;
+      phase = "first";
+    } else {
+      const next = read.nextRequest();
+      if (!next) break;
+      phase = next.phase;
+      const variables = { number, ...next.variables };
+      located = await seek(
         session,
         { operation, query, variables },
         { field: "pullRequest", id: "number", value: number },
-      ));
-    firstPage = undefined;
+      );
+    }
+    pages += 1;
     if (!located.ok) return located;
     // A pull that disappears between two pages settles nothing.
     if (located.value.kind === "absent")
-      return page === 0
+      return pages === 1
         ? ok(located.value)
         : pullReadFailure("source-moved", managed);
     const found = read.compared(located.value);
-    const broken = read.take(found);
+    const broken = read.take(found, phase);
     if (broken) return pullReadFailure(broken, managed);
-    if (read.done) return finishPull(session, number, found, read);
+    last = found;
   }
-  return unread("incomplete-read");
+  if (!last || read.nextRequest()) return unread("incomplete-read");
+  return finishPull(session, number, last, read);
 }
 
 async function readPullBatch(

@@ -123,6 +123,39 @@ test.each([
   else expect(policy?.holdLabels).toEqual(expected);
 });
 
+test("readiness keeps checks and review threads beyond the first hundred", () => {
+  const checks = Array.from({ length: 101 }, (_, index) =>
+    check("SUCCESS", index + 1),
+  );
+  const threads = Array.from({ length: 101 }, (_, index) => ({
+    id: `thread-${index}`,
+    isResolved: true,
+  }));
+  const many = readReadiness(
+    pull({
+      reviewThreads: {
+        nodes: threads,
+        totalCount: threads.length,
+        pageInfo: { hasNextPage: false, endCursor: null },
+      },
+      headRef: {
+        target: {
+          oid: HEAD,
+          statusCheckRollup: {
+            contexts: {
+              nodes: checks,
+              pageInfo: { hasNextPage: false, endCursor: null },
+            },
+          },
+        },
+      },
+    }),
+    policy,
+  );
+  expect(many.checks).toHaveLength(101);
+  expect(many.threadsComplete).toBe(true);
+});
+
 function answer(
   pullRequest: ReturnType<typeof pull> | null,
   configuredPolicy: string | null = policy,
@@ -533,6 +566,104 @@ test.skipIf(!postgresAddress)(
       mergeReadiness: "blocked",
       unresolvedThreadCount: 1,
       reason: expect.stringContaining("review threads to be resolved"),
+    });
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "a late failed check beyond the first page blocks readiness",
+  async () => {
+    await using run = await setup();
+    run.setReply(({ checks }) =>
+      answer(
+        pull({
+          headRef: {
+            target: {
+              oid: HEAD,
+              statusCheckRollup: {
+                contexts: checks
+                  ? list([check("FAILURE", 13)])
+                  : list([check()], "checks-next"),
+              },
+            },
+          },
+        }),
+      ),
+    );
+    await run.read();
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "blocked",
+      ciStatus: "failed",
+      blockerKinds: ["ci-failing"],
+      reason: expect.stringContaining("a failed check to be fixed"),
+    });
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "a check page that cannot be read leaves readiness unknown",
+  async () => {
+    await using run = await setup();
+    run.setReply(() =>
+      answer(
+        pull({
+          headRef: {
+            target: {
+              oid: HEAD,
+              statusCheckRollup: {
+                contexts: list([check()], "checks-next"),
+              },
+            },
+          },
+        }),
+      ),
+    );
+    await run.read();
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "checking",
+      reason: expect.stringContaining("fresh facts from GitHub"),
+    });
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "a late unresolved thread beyond the first page blocks readiness",
+  async () => {
+    await using run = await setup();
+    run.setReply(({ threads: cursor }) =>
+      answer(
+        pull({
+          reviewThreads: threads(
+            cursor ? [false] : [],
+            cursor ? undefined : "threads-next",
+          ),
+        }),
+      ),
+    );
+    await run.read();
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "blocked",
+      unresolvedThreadCount: 1,
+      reason: expect.stringContaining("review threads to be resolved"),
+    });
+  },
+);
+
+test.skipIf(!postgresAddress)(
+  "a thread page that cannot be read leaves readiness unknown",
+  async () => {
+    await using run = await setup();
+    run.setReply(({ threads: cursor }) =>
+      answer(
+        pull({
+          reviewThreads: threads(cursor ? [false] : [], "threads-next"),
+        }),
+      ),
+    );
+    await run.read();
+    expect(run.row()).toMatchObject({
+      mergeReadiness: "checking",
+      reason: expect.stringContaining("fresh facts from GitHub"),
     });
   },
 );

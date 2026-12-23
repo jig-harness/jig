@@ -32,13 +32,13 @@ export const PULL_QUERY = pullQuery(
  * delivery of their own. Its alias keeps them out of the shared fingerprint. */
 const BASE_CHECKS = `baseChecksRef: baseRef { target { ... on Commit {
       statusCheckRollup {
-        contexts(first: 100) {
+        contexts(first: 100, after: $baseChecks) {
           nodes {
             __typename
             ... on CheckRun { name status conclusion startedAt completedAt checkSuite { app { slug } } }
             ... on StatusContext { context state createdAt }
           }
-          pageInfo { hasNextPage }
+          pageInfo { hasNextPage endCursor }
         }
       }
     } } }
@@ -46,6 +46,7 @@ const BASE_CHECKS = `baseChecksRef: baseRef { target { ... on Commit {
 export const PULL_READINESS_QUERY = pullReadinessQuery(
   THREAD_COMMENT,
   `${BASE_CHECKS}${MERGE_COMPARISON_FIELDS.replace("baseRefOid ", "")} ${ASSIGNEES} `,
+  ", $checks: String, $baseChecks: String",
 );
 
 export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $name: String!, $number: Int!) {
