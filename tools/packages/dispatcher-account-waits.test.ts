@@ -12,7 +12,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { accountWaits } from "../../packages/dispatcher/src/host/account-waits.ts";
-import type { Runner } from "../../packages/dispatcher/src/host/config.ts";
+import {
+  parseHostConfig,
+  type Runner,
+} from "../../packages/dispatcher/src/host/config.ts";
 import { holdAlone } from "../../packages/dispatcher/src/host/process.ts";
 import {
   accountWaitKey,
@@ -70,6 +73,68 @@ function harness(said: string) {
 }
 
 describe("dispatcher account waits", () => {
+  test("clears a combined OpenCode wait for addresses with and without a trailing slash", async () => {
+    const state = mkdtempSync(join(scratch, "opencode-address-"));
+    const signIn = join(state, "key");
+    const baseUrl = "https://provider.example/zen/go";
+    const first = {
+      ...codex,
+      name: "opencode",
+      kind: "opencode",
+      model: "example-provider/model-1",
+      signIn,
+      baseUrl,
+    } as const;
+    const second = { ...first, name: "opencode-peer", baseUrl: `${baseUrl}/` };
+    const resetsAtMs = nowMs + 86_400_000;
+    const readAtMs = nowMs + 30 * 60_000;
+    const reading = {
+      schema: "jig-runner-limits/v1",
+      state: "ok",
+      reason: "Available",
+      readAtMs,
+      resetsAtMs: null,
+      windows: ["short", "weekly", "monthly"].map((name) => ({
+        name,
+        usedPercent: 0,
+        resetsAtMs,
+      })),
+    };
+    const config = parseHostConfig({
+      ...BASE_CONFIG,
+      harness: {
+        ...BASE_CONFIG.harness,
+        program: harness(`echo '${JSON.stringify(reading)}'`).program,
+      },
+      state,
+      runners: [first, second],
+    });
+    let time = nowMs;
+    const runners = openRunners({
+      config,
+      unitSignIn: {},
+      clock: { ...clock, now: () => time },
+      elapsed: () => time - nowMs,
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    for (const runner of config.runners)
+      expect(runners.start(runner, runner.name)).toBe(true);
+    for (const runner of config.runners) {
+      runners.learn(runner, {
+        kind: "refused",
+        code: "budget-exhausted",
+        reason: "Spent",
+        retryAtMs: resetsAtMs,
+      });
+      runners.ended(runner, runner.name);
+      expect(runners.canLaunch(runner)).toBe(false);
+    }
+    time = readAtMs;
+    expect(await runners.refreshBudgets(signal)).toBe(true);
+    expect(runners.skippedRunners()).toEqual([]);
+  });
+
   test("a cleared but unsettled refusal does not revive", async () => {
     const state = mkdtempSync(join(scratch, "independent-"));
     let time = nowMs;
