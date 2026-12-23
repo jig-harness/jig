@@ -1,3 +1,4 @@
+import { chmodSync, lstatSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import type { HubAddress, HubListener } from "../server/types.ts";
 import { Refusal } from "./failure.ts";
@@ -39,10 +40,25 @@ export async function reserveListeners(
       try {
         await new Promise<void>((resolve, reject) => {
           server.once("error", reject);
-          server.listen(
-            { host: address.hostname, port: address.port },
-            resolve,
-          );
+          if ("path" in address) {
+            const left = lstatSync(address.path, { throwIfNoEntry: false });
+            if (left !== undefined) {
+              if (!left.isSocket()) {
+                reject(new Error(`${address.path} is not a socket`));
+                return;
+              }
+              rmSync(address.path, { force: true });
+            }
+            server.listen(address.path, () => {
+              chmodSync(address.path, 0o600);
+              resolve();
+            });
+          } else {
+            server.listen(
+              { host: address.hostname, port: address.port },
+              resolve,
+            );
+          }
         });
       } catch (cause) {
         throw new Refusal(

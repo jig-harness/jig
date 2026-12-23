@@ -29,10 +29,13 @@ const OWN_NAME = [
 
 /** The client ID of the Hub's GitHub App, for the dashboard's sign-in. */
 const OPTIONAL = "githubAppClientId";
+/** The Hub's private Unix feed socket, instead of a loopback port. */
+const HUB_SOCKET = "hubSocketPath";
+const EXTRA = new Set([OPTIONAL, HUB_SOCKET]);
 
 function readFields(file: string): Record<string, string> {
   const value = JSON.parse(readFileSync(file, "utf8")) ?? {};
-  const named = Object.keys(value).filter((key) => key !== OPTIONAL);
+  const named = Object.keys(value).filter((key) => !EXTRA.has(key));
   const has = (fields: string[]) =>
     named.length === fields.length &&
     fields.every((field) => typeof value[field] === "string");
@@ -42,9 +45,12 @@ function readFields(file: string): Record<string, string> {
     (typeof clientId !== "string" || !/^[A-Za-z0-9.]{1,64}$/.test(clientId))
   )
     throw new FrontError(`${OPTIONAL} must be the App's client ID`);
+  const hubSocketPath = value[HUB_SOCKET];
+  if (hubSocketPath !== undefined && typeof hubSocketPath !== "string")
+    throw new FrontError(`${HUB_SOCKET} must be an absolute path`);
   if (!has(SERVE) && !has(OWN_NAME))
     throw new FrontError(
-      `${file} must have exactly: ${SERVE.join(", ")}; or, for a name of your own: ${OWN_NAME.join(", ")}; and may have ${OPTIONAL}`,
+      `${file} must have exactly: ${SERVE.join(", ")}; or, for a name of your own: ${OWN_NAME.join(", ")}; and may have ${OPTIONAL} or ${HUB_SOCKET}`,
     );
   return value;
 }
@@ -82,6 +88,9 @@ export function readConfig(file: string): ServeConfig | OwnNameConfig {
     ...(fields[OPTIONAL] === undefined
       ? {}
       : { githubAppClientId: fields[OPTIONAL] }),
+    ...(fields[HUB_SOCKET] === undefined
+      ? {}
+      : { hubSocketPath: fields[HUB_SOCKET] }),
     dashboardOrigin: origin("dashboardOrigin", dashboardOrigin, false),
     hubUrl: origin("hubUrl", hubUrl, true),
     secret: readSecret(frontSecretFile),

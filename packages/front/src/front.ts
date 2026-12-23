@@ -20,6 +20,8 @@ import {
 export interface FrontOptions extends SignInOptions {
   /** The Hub's `feed` listener. */
   readonly hubUrl: string;
+  /** The Hub's private Unix `feed` socket, when it has one. */
+  readonly hubSocketPath?: string;
   /** The address people open, which is also the Hub's `dashboardOrigin`. */
   readonly dashboardOrigin: string;
   readonly secret: string;
@@ -193,6 +195,9 @@ function passOn(
     {
       path,
       method: incoming.method ?? "GET",
+      ...(options.hubSocketPath === undefined
+        ? {}
+        : { socketPath: options.hubSocketPath }),
       headers: {
         ...Object.fromEntries(
           passed.flatMap((name) =>

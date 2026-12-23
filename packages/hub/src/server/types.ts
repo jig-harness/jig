@@ -33,10 +33,15 @@ export interface HubDefect {
   readonly cause: unknown;
 }
 
-export interface HubAddress {
-  readonly hostname: string;
-  readonly port: number;
-}
+export type HubAddress =
+  | {
+      readonly hostname: string;
+      readonly port: number;
+    }
+  | {
+      /** A Unix socket in a directory only the Hub's account can enter. */
+      readonly path: string;
+    };
 
 export interface HubStartupEvidence {
   /** Digest of the verified release manifest for the tested package set. */

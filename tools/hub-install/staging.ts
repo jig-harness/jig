@@ -1,5 +1,12 @@
-import { closeSync, constants, openSync, readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import {
+  closeSync,
+  constants,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 
 export class HubInstallError extends Error {
   override name = "HubInstallError";
@@ -45,4 +52,29 @@ export function removeStages(
       /^[A-Za-z0-9]{6}$/.test(entry.name.slice(prefix.length))
     )
       rmSync(join(dir, entry.name), { recursive: true, force: true });
+}
+
+/** Hold one root-owned lock file for the whole privileged step. */
+export async function lockedFile<T>(
+  path: string,
+  run: (fd: number) => T | Promise<T>,
+  what = "Another hub installer is running",
+): Promise<T> {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o755 });
+  const fd = openSync(path, constants.O_CREAT | constants.O_RDWR, 0o644);
+  try {
+    const lock = Bun.spawnSync(["flock", "--nonblock", "0"], {
+      stdin: fd,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 5000,
+    });
+    if (lock.exitCode !== 0) {
+      const problem = lock.stderr.toString().trim();
+      throw new HubInstallError(problem || what);
+    }
+    return await run(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
