@@ -8,7 +8,7 @@ import { rosterFollowups } from "./followup.ts";
 import { parseStoredJson } from "./records.ts";
 import {
   repoHoldLabels,
-  SOURCE_INELIGIBLE_COOLDOWN_MS,
+  sourceIneligibleDeadlinesAfter,
 } from "./repo-hold-labels.ts";
 import { within, workFromRefs } from "./work-groups.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
@@ -138,8 +138,7 @@ export function dashboardDeadline(db: Queries, nowMs: number): number {
       UNION ALL SELECT min(readiness_expires) FROM source_item WHERE p>='repo:' AND p<'repo;' AND readiness_expires>${nowMs}
       UNION ALL SELECT min(${holdUntil}) FROM control_request WHERE p='work' AND action='hold'
         AND disposition IS NULL AND ${holdUntil}>${nowMs}
-      UNION ALL SELECT min(occurred_ms+${SOURCE_INELIGIBLE_COOLDOWN_MS}) FROM event_record
-        WHERE p='work' AND family='source-ineligible' AND occurred_ms>${nowMs - SOURCE_INELIGIBLE_COOLDOWN_MS}
+      UNION ALL SELECT min(at) FROM (${sourceIneligibleDeadlinesAfter(nowMs)})
       UNION ALL SELECT min(${wishUntil}) FROM merge_wish WHERE p='work'
         AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending') AND ${wishUntil}>${nowMs}
     )

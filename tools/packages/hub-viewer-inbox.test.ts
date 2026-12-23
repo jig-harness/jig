@@ -10,6 +10,7 @@ import type {
   ViewerSnapshotReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
+import { SOURCE_INELIGIBLE_COOLDOWN_MS } from "../../packages/hub/src/storage/repo-hold-labels.ts";
 import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
 import { PATCH } from "./hub-effects-fixture.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
@@ -17,6 +18,7 @@ import {
   claimItem,
   enrollHost,
   escalatePush,
+  publishSeededWork,
 } from "./hub-viewer-inbox-fixture.ts";
 import {
   ALICE,
@@ -1061,6 +1063,23 @@ test.each(["taken over", "published"])(
     expect(await detail()).toContain("Its follow-up is next");
     await watchPull(true);
     await watchIssue(false);
+
+    scratch.advance(1_000);
+    storeWork(hub, (db) => {
+      db.run(
+        `INSERT INTO event_record VALUES
+        ('work','source-ineligible',?,1,?,?, '{"attempt":1,"leaseId":"old","version":1}')`,
+        [PULL, PULL, scratch.clock.now()],
+      );
+    });
+    await publishSeededWork(hub, 1);
+    expect(await detail()).toContain(
+      "Its follow-up waits until the hold or stop is released",
+    );
+    const cooldown = await watchOutsideAttention(hub, PULL, true);
+    scratch.advance(SOURCE_INELIGIBLE_COOLDOWN_MS);
+    expect(await detail()).toContain("Its follow-up is next");
+    await cooldown(true);
 
     storeWork(hub, (db) => {
       db.run("INSERT INTO work_order VALUES ('work',?, ?,1,1,NULL,1,'{}')", [

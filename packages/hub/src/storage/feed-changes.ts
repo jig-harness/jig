@@ -25,6 +25,8 @@ export interface FeedChange {
   /** Only existing issue observations changed. The Inbox may reuse its read
    * if none of its subjects changed. */
   readonly onlyIssueReads?: true;
+  /** The issue reads also preserved the facts Work grouping uses. */
+  readonly sameWorkGroups?: true;
   /** The repository some work belonged to before and does not any more. */
   readonly left: Readonly<Record<string, string>>;
   /** The items some work linked to before and does not any more. */
@@ -156,6 +158,35 @@ function isOrdinaryIssueRead({ table, before, after }: RowWrite) {
     default:
       return false;
   }
+}
+
+const GROUP_INPUTS = [
+  "source_state",
+  "closed_ms",
+  "workflow",
+  "assignee",
+  "assignee_id",
+];
+
+/** A legacy external assignment can still come from an observation rather
+ * than the item row. Recheck those assignments when their issue is read. */
+function preservesWorkGroups(write: RowWrite) {
+  if (write.table !== "source_item") return true;
+  const item = write.after;
+  return (
+    !!item &&
+    !moved(write, GROUP_INPUTS) &&
+    (item.p === "tracker:github.com" ||
+      item.assignee === null ||
+      item.assignee_id !== null)
+  );
+}
+
+function issueReadFlags(writes: readonly RowWrite[]) {
+  if (!writes.every(isOrdinaryIssueRead)) return {};
+  return writes.every(preservesWorkGroups)
+    ? { onlyIssueReads: true as const, sameWorkGroups: true as const }
+    : { onlyIssueReads: true as const };
 }
 
 function optionalFeedItems(
@@ -307,10 +338,9 @@ export function feedChangeOf(
         targets.add(String(row.target));
     }
   }
-  const onlyIssueReads = writes.every(isOrdinaryIssueRead);
   if (!writes.length) return undefined;
   return {
-    ...(onlyIssueReads ? { onlyIssueReads: true } : {}),
+    ...issueReadFlags(writes),
     items: [...items],
     ...optionalFeedItems(waiting, rounds),
     work: [...work],

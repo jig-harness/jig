@@ -141,7 +141,7 @@ test("same grant and query share a pinned Inbox and roster while each cursor get
   });
   const unrelated = await delta(b.cursor);
   expect(unrelated.updates).toEqual([]);
-  expect(groups).toBe(4);
+  expect(groups).toBe(3);
   expect(inbox).toBe(3);
 });
 

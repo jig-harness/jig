@@ -18,13 +18,14 @@ interface DashboardState {
   readonly position: FeedPosition;
   readonly deadline: number;
   readonly members: ReadonlySet<string>;
+  readonly workGroupMembers: ReadonlySet<string>;
   readonly inbox: InboxSnapshot;
   readonly size: number;
   readonly changes: Map<string, FeedChanges | undefined>;
   readonly projectedRows: Map<string, ViewerRowUpdate | null>;
 }
 
-function precedingInbox(
+function precedingRead(
   storage: Storage,
   position: FeedPosition,
   previous?: DashboardState,
@@ -38,10 +39,17 @@ function precedingInbox(
   const changed = storage.dashboardIssueReads(previous.position.serial);
   if (!changed) return {};
   const { inbox } = previous;
+  const workGroupMembers = changed.sameWorkGroups
+    ? previous.workGroupMembers
+    : undefined;
   const subjects = inbox.reusableSubjects;
-  if (subjects && !changed.some((id) => subjects.has(id))) return { inbox };
+  if (subjects && !changed.items.some((id) => subjects.has(id)))
+    return { inbox, workGroupMembers, deadline: previous.deadline };
   const followups = inbox.followups;
-  return { followups: followups?.needsFreshSource ? undefined : followups };
+  return {
+    workGroupMembers,
+    followups: followups?.needsFreshSource ? undefined : followups,
+  };
 }
 
 /** The viewer read queue pins one SQLite position at a time. Readers of the
@@ -62,27 +70,14 @@ export function dashboardState(
     saved.delete(key);
   }
 
-  async function read(
+  async function groupedMembers(
     storage: Storage,
     turn: ReadTurn,
     access: ViewerAccess,
     scoped: readonly string[],
     visible: readonly string[],
     query: FeedQuery,
-    position: FeedPosition,
-    previous?: DashboardState,
-  ): Promise<DashboardState> {
-    const preceding = precedingInbox(storage, position, previous);
-    const inbox =
-      preceding.inbox ??
-      (await createInboxItems({ storage, repositories }).itemsInSlices(
-        turn,
-        access,
-        scoped,
-        position.atMs,
-        true,
-        preceding.followups,
-      ));
+  ) {
     await turn(true);
     const { names } = workRows({ storage, repositories });
     const reading = storage.dashboardGroups(scoped, visible, {
@@ -99,14 +94,41 @@ export function dashboardState(
       next = reading.next();
     }
     const { active, pulls, queue, mergePulls } = next.value;
-    const members = new Set([
+    return new Set([
       ...active.keys(),
       ...pulls.keys(),
       ...queue.keys(),
-      ...(inbox.attention ?? []),
       ...(query.views.includes("merge") ? mergePulls : []),
     ]);
-    let deadline = storage.dashboardDeadline(position.atMs);
+  }
+
+  async function read(
+    storage: Storage,
+    turn: ReadTurn,
+    access: ViewerAccess,
+    scoped: readonly string[],
+    visible: readonly string[],
+    query: FeedQuery,
+    position: FeedPosition,
+    previous?: DashboardState,
+  ): Promise<DashboardState> {
+    const preceding = precedingRead(storage, position, previous);
+    const inbox =
+      preceding.inbox ??
+      (await createInboxItems({ storage, repositories }).itemsInSlices(
+        turn,
+        access,
+        scoped,
+        position.atMs,
+        true,
+        preceding.followups,
+      ));
+    const workGroupMembers =
+      preceding.workGroupMembers ??
+      (await groupedMembers(storage, turn, access, scoped, visible, query));
+    const members = new Set([...workGroupMembers, ...(inbox.attention ?? [])]);
+    let deadline =
+      preceding.deadline ?? storage.dashboardDeadline(position.atMs);
     for (const work of inbox.candidates?.values() ?? [])
       deadline = Math.min(
         deadline,
@@ -115,12 +137,14 @@ export function dashboardState(
     return {
       position,
       members,
+      workGroupMembers,
       inbox,
       changes: new Map<string, FeedChanges | undefined>(),
       projectedRows: new Map<string, ViewerRowUpdate | null>(),
       deadline,
       size:
         members.size +
+        workGroupMembers.size +
         (inbox.candidates?.size ?? 0) +
         inbox.items.length +
         (inbox.reusableSubjects?.size ?? 0) +

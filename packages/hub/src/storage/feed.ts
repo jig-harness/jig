@@ -27,6 +27,7 @@ import {
 import { managedPulls } from "./publication.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recover.ts";
+import { sourceIneligibleDeadlinesAfter } from "./repo-hold-labels.ts";
 import type { SourceItemView } from "./source-model.ts";
 import { controlInForce } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
@@ -139,6 +140,7 @@ function lapsed(db: Queries, fromMs: number, toMs: number) {
   const work = db.all<{ id: string }>(
     sql`SELECT work_id AS id FROM attempt WHERE p='work' AND terminal IS NULL AND ${ended}
       UNION SELECT work_id FROM offer WHERE p='work' AND status='pending' AND ${ended}
+      UNION SELECT id FROM (${sourceIneligibleDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
       UNION SELECT pull_id FROM merge_wish WHERE p='work'
         AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending')
         AND json_extract(body,'$.wish.endsAtMs')>${fromMs}
@@ -567,13 +569,16 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
 
     /** Reuse stored decisions only across reads of existing issues. A missing
      * journal window or any decision forces a read. */
-    dashboardIssueReads: (serial: number): readonly string[] | undefined =>
+    dashboardIssueReads: (serial: number) =>
       readQuery(() => {
         if (!reaches(serial, serialNow())) return undefined;
         const entries = entriesSince(serial);
         if (!entries.every(({ onlyIssueReads }) => onlyIssueReads))
           return undefined;
-        return entries.flatMap(({ items }) => items);
+        return {
+          items: entries.flatMap(({ items }) => items),
+          sameWorkGroups: entries.every(({ sameWorkGroups }) => sameWorkGroups),
+        };
       }),
 
     dashboardDeadline: (nowMs: number) =>
