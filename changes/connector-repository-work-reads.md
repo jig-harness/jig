@@ -10,3 +10,7 @@
   native repositories sharing a case-insensitive name) are omitted from viewer
   reads, and connector-only `github.com` repositories honor the viewer's
   configured GitHub login in `Mine`.
+- Measurement rows check the forge of the work's offered inputs. Measurement
+  totals exclude unauthorized forge partitions and withhold figures whose
+  stored repository IDs could refer to an unauthorized forge. Fleet-wide
+  usage and priorities require unambiguous native repository names.

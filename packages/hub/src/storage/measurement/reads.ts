@@ -17,6 +17,7 @@ import {
   maySee,
   type MeasurementReader,
   ofRepository,
+  repositoryPartitions,
   type Sight,
   sightOf,
   TOTALS_CAPABILITIES,
@@ -253,27 +254,34 @@ export function readTotals(
   const { dailyMs, monthlyMs } = horizons(nowMs);
   const keptFromMs = isDay ? dailyMs : monthlyMs;
   const kind = MEASURES[measure];
+  // Totals can outlive their evidence. A bare ID shared with an unauthorized
+  // partition cannot tell us which forge contributed to the total.
+  const ambiguous = new Set(
+    repositoryPartitions(tx)
+      .filter((partition) => !sight.seesPartition(partition))
+      .flatMap(ofRepository)
+      .filter((id) => sight.of([id]) === "visible"),
+  );
+  const totalSight: Sight = {
+    ...sight,
+    of: (boundary) =>
+      boundary.some((id) => ambiguous.has(id)) ? "mixed" : sight.of(boundary),
+  };
   const totals = partitionsOf(tx, kind)
-    .flatMap((partition) => {
-      const hiddenRepo =
-        partition.startsWith("repo:") && !sight.seesPartition(partition)
-          ? ofRepository(partition)[0]
-          : undefined;
-      return (
-        isDay
-          ? ofDay(tx, partition, startMs, kind)
-          : ofMonth(tx, partition, startMs, nowMs, kind)
-      ).filter((total) => {
-        if (hiddenRepo === undefined) return true;
-        const boundary = boundaryOf(total.boundary);
-        return !(
-          boundary.length > 0 && boundary.every((id) => id === hiddenRepo)
-        );
-      });
-    })
-    .filter((total) => total.measure === measure && saysSomething(sight, total))
+    .filter(
+      (partition) =>
+        !partition.startsWith("repo:") || sight.seesPartition(partition),
+    )
+    .flatMap((partition) =>
+      isDay
+        ? ofDay(tx, partition, startMs, kind)
+        : ofMonth(tx, partition, startMs, nowMs, kind),
+    )
+    .filter(
+      (total) => total.measure === measure && saysSomething(totalSight, total),
+    )
     .map((total) => withPurges(tx, total, startMs));
-  const shown = shownTo(sight, measure, totals);
+  const shown = shownTo(totalSight, measure, totals);
   const nothing = nothingStored(measure, startMs >= keptFromMs);
   const answer: PeriodAnswer = {
     ok: true,

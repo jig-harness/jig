@@ -475,14 +475,18 @@ function hiddenRunTimes(
   const times: number[] = [];
   let allHidden = false;
   for (const wid of workIds) {
-    const wb = workBoundary(tx, wid);
-    if (wb.length > 0 && sight.of(wb) === "mixed") allHidden = true;
+    const wb = boundaries.qualifiedInputs(wid);
+    const inputSight = sight.of(wb);
+    if (inputSight === "mixed") allHidden = true;
     const runs = readEvidence(
       tx,
       sql`o.p='work' AND o.work_id=${wid} AND ${newestSql}`,
     );
     for (const run of runs)
-      if (sight.of(boundaries.of(run)) !== "visible")
+      if (
+        inputSight !== "visible" ||
+        sight.of(boundaries.of(run)) !== "visible"
+      )
         times.push(countedAt(run));
   }
   return { allHidden, times };

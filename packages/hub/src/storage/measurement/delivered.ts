@@ -286,14 +286,16 @@ function deliveryOf(
   if (!pullId || !opening) return "none";
   const attempts = deliveringAttempts(tx, pullId, opening, openedBy);
   const works = [...new Set(attempts.map(([workId]) => workId))];
-  const boundary: Boundary = union([
-    boundaries.of(merge),
-    ...works.map((workId) => boundaries.ofInputs(workId)),
+  const own = boundaries.of(merge);
+  const scoped: Boundary = union([
+    own,
+    ...works.map((workId) => boundaries.qualifiedInputs(workId)),
   ]);
-  const seen = sight.of(boundary);
+  const seen = sight.of(scoped);
   if (seen === "hidden") return "none";
   if (seen !== "visible") return "withheld";
   const mergedAtMs = merge.occurredAtMs as number;
+  const boundary = union([own, ...works.map(boundaries.ofInputs)]);
   if (isPurged(tx, boundary, mergedAtMs)) return "none";
   if (startedBefore(tx, attempts, keptFromMs)) return "beyond-kept";
   return {

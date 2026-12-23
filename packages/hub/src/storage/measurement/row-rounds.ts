@@ -245,7 +245,9 @@ function hiddenWork(tx: Queries, sight: Sight, workIds: readonly string[]) {
     .filter(
       ({ work_id, source, event_id, boundary }) =>
         kindOf(source, event_id) !== undefined &&
-        sight.of(storedBoundaryOr(boundary, inputs.get(work_id))) !== "visible",
+        (sight.of(inputs.get(work_id) ?? []) !== "visible" ||
+          sight.of(storedBoundaryOr(boundary, inputs.get(work_id))) !==
+            "visible"),
     )
     .map(({ work_id, at_ms }) => ({ workId: work_id, atMs: Number(at_ms) }));
   const byWork = grouped(times, ({ workId }) => workId);
