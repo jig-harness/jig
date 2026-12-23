@@ -3,6 +3,7 @@
 // Everything here is host-specific; packages/hub and packages/front only know
 // the paths this file writes into their configuration.
 import { join } from "node:path";
+import { CODEX_NAME } from "../../plugin/shared/agent-harness/codex.ts";
 
 export const HUB_USER = "jig-hub";
 export const AGENTS_USER = "jig-agents";
@@ -64,9 +65,42 @@ export interface HubInstallPaths {
   readonly hubUnit: string;
   readonly frontUnit: string;
   readonly tmpfiles: string;
+  readonly hubReadToken: string;
+  readonly dispatcherDir: string;
+  readonly dispatcherReadToken: string;
+  readonly publishToken: string;
+  readonly hostConfig: string;
+  readonly publisherConfig: string;
+  readonly agentEnv: string;
+  readonly codexHome: string;
+  readonly harnessHome: string;
+  readonly harnessInstallation: string;
+  readonly clonesDir: string;
+  readonly hubToken: string;
+  readonly sourceToken: string;
+  readonly dispatcherToken: string;
+  readonly readToken: string;
+  readonly publisherToken: string;
+  readonly agentsHostConfig: string;
+  readonly publishConfig: string;
+  readonly publisherFile: string;
+  readonly agentEnvFile: string;
+  readonly environmentFile: string;
+  readonly codexHomeDir: string;
+  readonly cloneRoot: string;
+  readonly stateDir: string;
 }
 
 export function pathsOf(layout: HubInstallLayout): HubInstallPaths {
+  const hubReadToken = join(layout.hubHome, "github-token");
+  const dispatcherDir = join(layout.agentsHome, ".jig", "dispatcher");
+  const dispatcherReadToken = join(dispatcherDir, "github-read-token");
+  const publishToken = join(dispatcherDir, "publish-token");
+  const hostConfig = join(layout.agentsHome, "host.json");
+  const publisherConfig = join(dispatcherDir, "publisher.json");
+  const agentEnv = join(dispatcherDir, "agent.env");
+  const codexHome = join(dispatcherDir, CODEX_NAME);
+  const clonesDir = join(layout.agentsHome, "clones");
   return {
     hubConfig: join(layout.etcDir, "hub.json"),
     frontConfig: join(layout.etcDir, "front.json"),
@@ -80,5 +114,45 @@ export function pathsOf(layout: HubInstallLayout): HubInstallPaths {
     hubUnit: join(layout.systemdDir, "jig-hub.service"),
     frontUnit: join(layout.systemdDir, "jig-front.service"),
     tmpfiles: join(layout.tmpfilesDir, "jig-hub.conf"),
+    hubReadToken,
+    dispatcherDir,
+    dispatcherReadToken,
+    publishToken,
+    hostConfig,
+    publisherConfig,
+    agentEnv,
+    codexHome,
+    harnessHome: join(layout.agentsHome, ".jig"),
+    harnessInstallation: join(
+      layout.agentsHome,
+      ".jig",
+      "harness",
+      "installation.json",
+    ),
+    clonesDir,
+    hubToken: hubReadToken,
+    sourceToken: hubReadToken,
+    dispatcherToken: dispatcherReadToken,
+    readToken: dispatcherReadToken,
+    publisherToken: publishToken,
+    agentsHostConfig: hostConfig,
+    publishConfig: publisherConfig,
+    publisherFile: publisherConfig,
+    agentEnvFile: agentEnv,
+    environmentFile: agentEnv,
+    codexHomeDir: codexHome,
+    cloneRoot: clonesDir,
+    stateDir: dispatcherDir,
   };
 }
+
+/** The clone of one repository that only the agents' account works in. */
+export function clonePathOf(
+  layout: HubInstallLayout,
+  repository: { readonly name: string },
+): string {
+  return join(layout.agentsHome, "clones", repository.name);
+}
+
+export const clonePathFor = clonePathOf;
+export const cloneDirectoryOf = clonePathOf;
