@@ -21,7 +21,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPrivateKey } from "node:crypto";
-import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { createFront } from "../../packages/front/src/front.ts";
 import { readConfig as readFrontConfig } from "../../packages/front/src/config.ts";
 import { readConfig as readHubConfig } from "../../packages/hub/src/program/config.ts";
@@ -67,6 +66,7 @@ import { skipsIsolation } from "./harness/isolated-host.ts";
 import { startAgentSandbox } from "./hub-install-agent-sandbox.ts";
 import {
   assertDirectDenied,
+  assertIsolatedLifecycleReport,
   assertOtherAccountReachesParent,
   assertOwnerCanReach,
   assertSandboxDenied,
@@ -76,6 +76,7 @@ import {
   exerciseLifecycleIsolation,
   type IsolationTargets,
   startIsolatedHubFront,
+  systemdLifecycleControls,
   traversableScratchDir,
 } from "./hub-install-isolation-probe.ts";
 
@@ -815,7 +816,7 @@ test("hub and front recover readiness across stop, start and restart with non-va
     try {
       // Positive control: the probe itself can read secrets and connect as owner.
       assertOwnerCanReach(fx.targets);
-      await exerciseLifecycleIsolation({
+      const report = await exerciseLifecycleIsolation({
         feedSocket: fx.paths.feedSocket,
         frontSocket: fx.paths.frontSocket,
         dashboardOrigin: fx.dashboardOrigin,
@@ -825,6 +826,7 @@ test("hub and front recover readiness across stop, start and restart with non-va
         restartHub: fx.restartHub,
         probe: () => undefined,
       });
+      assertIsolatedLifecycleReport(report);
     } finally {
       await fx.closeAll();
     }
@@ -848,7 +850,7 @@ test.skipIf(skipsIsolation("hub-install-hub"))(
       const fx = await startIsolatedHubFront(dir);
       try {
         assertOwnerCanReach(fx.targets);
-        await exerciseLifecycleIsolation({
+        const report = await exerciseLifecycleIsolation({
           feedSocket: fx.paths.feedSocket,
           frontSocket: fx.paths.frontSocket,
           dashboardOrigin: fx.dashboardOrigin,
@@ -862,6 +864,7 @@ test.skipIf(skipsIsolation("hub-install-hub"))(
               await assertSandboxWouldReach(fx.targets, sandbox, phase);
           },
         });
+        assertIsolatedLifecycleReport(report);
       } finally {
         await fx.closeAll();
       }
@@ -886,7 +889,7 @@ test.skipIf(!canRunAsOtherAccount())(
       const fx = await startIsolatedHubFront(dir);
       try {
         assertOwnerCanReach(fx.targets);
-        await exerciseLifecycleIsolation({
+        const report = await exerciseLifecycleIsolation({
           feedSocket: fx.paths.feedSocket,
           frontSocket: fx.paths.frontSocket,
           dashboardOrigin: fx.dashboardOrigin,
@@ -897,6 +900,7 @@ test.skipIf(!canRunAsOtherAccount())(
           probe: (phase) =>
             assertDirectDenied(fx.targets, { kind: "sudo-nobody" }, phase),
         });
+        assertIsolatedLifecycleReport(report);
       } finally {
         await fx.closeAll();
       }
@@ -935,34 +939,29 @@ test.skipIf(!runMachineTest)(
       feedSocket: result.paths.feedSocket,
       frontSocket: result.paths.frontSocket,
     };
-    const runSystemctl = async (action: "stop" | "start" | "restart") => {
-      const child = Bun.spawn(["systemctl", action, "jig-hub.service"], {
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [stdout, stderr, exitCode] = await Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-        child.exited,
-      ]);
-      expectSpawnExit({ exitCode, stdout, stderr }, 0, `systemctl ${action}`);
-    };
     const sandbox = await startAgentSandbox();
     try {
-      await exerciseLifecycleIsolation({
+      const controls = systemdLifecycleControls({
+        unit: "jig-hub.service",
+        feedSocket: result.paths.feedSocket,
+        targets,
+        actor,
+        sandbox,
+        waitMs: 30_000,
+      });
+      const report = await exerciseLifecycleIsolation({
         feedSocket: result.paths.feedSocket,
         frontSocket: result.paths.frontSocket,
         dashboardOrigin: result.dashboardOrigin,
         login: "installer",
-        stopHub: () => runSystemctl("stop"),
-        startHub: () => runSystemctl("start"),
-        restartHub: () => runSystemctl("restart"),
-        probe: async (phase) => {
-          assertDirectDenied(targets, actor, `systemd-${phase}`);
-          await assertSandboxDenied(targets, sandbox, `systemd-${phase}`);
-        },
+        stopHub: controls.stopHub,
+        startHub: controls.startHub,
+        restartHub: controls.restartHub,
+        probe: controls.probe,
         waitMs: 30_000,
       });
+      expect(report.confirmedTransitions.starting).toBeGreaterThanOrEqual(1);
+      expect(report.confirmedTransitions.restarting).toBeGreaterThanOrEqual(1);
     } finally {
       sandbox.stop();
     }

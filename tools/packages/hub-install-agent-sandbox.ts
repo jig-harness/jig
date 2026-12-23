@@ -1,6 +1,7 @@
 // Scope: the sandbox a managed agent really runs in, for the hub install's
 // isolation proof. The harness builds it from its own mount list and verifies
 // it inside before the program starts, so a mount added there is seen here.
+import type { FileSink } from "bun";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
@@ -16,9 +17,20 @@ import {
   startSuite,
 } from "./harness/suite.ts";
 
+export interface SpawnedSandboxProgram {
+  readonly stdin: FileSink;
+  readonly stdout: ReadableStream<Uint8Array>;
+  readonly stderr: ReadableStream<Uint8Array>;
+  readonly exited: Promise<number>;
+  kill(): void;
+}
+
 export interface AgentSandbox {
   /** Runs a program as the harness starts its agent. */
   run(program: string, args: readonly string[]): Promise<Ran>;
+  /** Spawns a program inside the same sandbox with piped stdio so a caller can
+   * coordinate an access attempt with an external transition. */
+  spawn(program: string, args: readonly string[]): SpawnedSandboxProgram;
   /** Runs it with the same arguments of bubblewrap and `shown` mounted besides.
    * The harness's check inside refuses such a sandbox, so it is left out. */
   runShowing(
@@ -97,11 +109,45 @@ export async function startAgentSandbox(): Promise<AgentSandbox> {
         ],
         { cwd: "/", env: {} },
       );
+    const spawn = (
+      program: string,
+      args: readonly string[],
+    ): SpawnedSandboxProgram => {
+      const child = Bun.spawn(
+        [
+          "/usr/bin/env",
+          "-i",
+          ...Object.entries(env).map(([name, value]) => `${name}=${value}`),
+          program,
+          ...args,
+        ],
+        {
+          cwd: "/",
+          env: {},
+          stdin: "pipe",
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      return {
+        stdin: child.stdin,
+        stdout: child.stdout,
+        stderr: child.stderr,
+        exited: child.exited,
+        kill: () => {
+          child.kill();
+        },
+      };
+    };
     const { args: built } = enter("/bin/true", []);
     return {
       run: (program, args) => {
         const entered = enter(program, args);
         return start(entered.program, entered.args);
+      },
+      spawn: (program, args) => {
+        const entered = enter(program, args);
+        return spawn(entered.program, entered.args);
       },
       runShowing: (shown, program, args) => {
         const entered = enter(program, args);
