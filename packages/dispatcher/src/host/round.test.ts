@@ -201,12 +201,13 @@ test("a required check that only sums up brings the logs of the jobs that failed
   );
 });
 
-test("a failed job on the next page of the attempt supplies its log", async () => {
+test("the excerpt includes later failed jobs when the first page fills its budget", async () => {
   const pages = [
     {
       jobs: Array.from({ length: 100 }, (_, index) => ({
         id: index + 100,
-        conclusion: "success",
+        name: `shard ${index}`,
+        conclusion: index < 3 ? "failure" : "success",
       })),
     },
     { jobs: [{ id: 201, name: "matrix shard", conclusion: "failure" }] },
@@ -215,8 +216,20 @@ test("a failed job on the next page of the attempt supplies its log", async () =
     await excerptOf(`*/jobs/12/logs) echo "gates failed"; exit;;
 */jobs/12) echo '{"run_id":5,"run_attempt":2}'; exit;;
 *--paginate*--slurp*/runs/5/attempts/2/jobs*) echo '${JSON.stringify(pages)}'; exit;;
+*/jobs/10?/logs) echo "Tests failed"; exit;;
 */jobs/201/logs) echo "Runner lost"; exit;;`),
   ).toContain("[Failed job: matrix shard]\nRunner lost");
+});
+
+test("a failed paginated listing still supplies the first page's logs", async () => {
+  const firstPage = { jobs: [{ id: 13, name: "test", conclusion: "failure" }] };
+  expect(
+    await excerptOf(`*/jobs/12/logs) echo "gates failed"; exit;;
+*/jobs/12) echo '{"run_id":5,"run_attempt":2}'; exit;;
+*--paginate*--slurp*/runs/5/attempts/2/jobs*) exit 1;;
+*/runs/5/attempts/2/jobs*) echo '${JSON.stringify(firstPage)}'; exit;;
+*/jobs/13/logs) echo "Runner lost"; exit;;`),
+  ).toContain("[Failed job: test]\nRunner lost");
 });
 
 test("a long log still names the test that failed early in it", async () => {
