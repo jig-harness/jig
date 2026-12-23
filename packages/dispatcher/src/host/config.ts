@@ -78,6 +78,15 @@ export interface Runner extends RunnerQuota {
   readonly baseUrl?: string;
 }
 
+export interface GuidanceConfig {
+  /** Model family alias to the path of its brief profile. */
+  readonly families: Readonly<Record<string, string>>;
+  /** Stage to a path, or to the path of each model family's profile. */
+  readonly stages: Readonly<
+    Record<string, string | Readonly<Record<string, string>>>
+  >;
+}
+
 export interface HostConfig {
   readonly instance: string;
   readonly state: string;
@@ -92,6 +101,8 @@ export interface HostConfig {
   readonly registries: Readonly<Record<string, readonly string[]>>;
   /** PostgreSQL versions the operator enables for isolated pickup tests. */
   readonly testPostgresMajors?: readonly number[];
+  /** Extra guidance a Hub worker gets, by its model family and stage. */
+  readonly guidance?: GuidanceConfig;
   /** In the order in which a new attempt takes the first free slot. */
   readonly runners: readonly Runner[];
   /** The most attempts this host holds at once, with those whose agent has
@@ -140,6 +151,50 @@ function path(from: Fields, name: string): string {
   if (typeof value !== "string" || !isAbsolute(value))
     throw invalid(`"${name}" is an absolute path`);
   return value;
+}
+
+const FAMILY = /^[a-z][a-z0-9_-]{0,63}$/;
+const GUIDANCE_STAGES = ["pickup", "repair", "followup", "review"] as const;
+
+function readGuidanceProfiles(
+  value: unknown,
+  where: string,
+): Record<string, string> {
+  if (value === undefined || value === null) return {};
+  const entries = fields(value, where);
+  return Object.fromEntries(
+    Object.entries(entries).map(([family, raw]) => {
+      if (!FAMILY.test(family))
+        throw invalid(`"${where}.${family}" is a model family name`);
+      if (typeof raw !== "string" || !isAbsolute(raw))
+        throw invalid(`"${where}.${family}" is an absolute path`);
+      return [family, raw];
+    }),
+  );
+}
+
+function readGuidance(value: unknown): GuidanceConfig {
+  const guidance = fields(value, "guidance", ["families", "stages"]);
+  const families = readGuidanceProfiles(guidance.families, "guidance.families");
+  const rawStages =
+    guidance.stages === undefined || guidance.stages === null
+      ? {}
+      : fields(guidance.stages, "guidance.stages");
+  const stages: Record<string, string | Readonly<Record<string, string>>> = {};
+  for (const [stage, entry] of Object.entries(rawStages)) {
+    if (!(GUIDANCE_STAGES as readonly string[]).includes(stage))
+      throw invalid(
+        `"guidance.stages.${stage}" is not a stage (${GUIDANCE_STAGES.join(", ")})`,
+      );
+    if (typeof entry === "string") {
+      if (!isAbsolute(entry))
+        throw invalid(`"guidance.stages.${stage}" is an absolute path`);
+      stages[stage] = entry;
+    } else {
+      stages[stage] = readGuidanceProfiles(entry, `guidance.stages.${stage}`);
+    }
+  }
+  return { families, stages };
 }
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
@@ -595,6 +650,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     "repositories",
     "registries",
     "testPostgresMajors",
+    "guidance",
     "execution",
     "runners",
     "limit",
@@ -633,6 +689,9 @@ export function parseHostConfig(value: unknown): HostConfig {
     repositories,
     registries: readRegistries(config.registries ?? {}, repositories),
     ...(testPostgresMajors === undefined ? {} : { testPostgresMajors }),
+    ...(config.guidance === undefined
+      ? {}
+      : { guidance: readGuidance(config.guidance) }),
     ...readRunners(config, Object.keys(repositories)),
     ...(config.memory === undefined
       ? {}

@@ -438,8 +438,11 @@ again to see it confirmed.
 ## Compare models by kind of work
 
 Run `bun main.js model-performance hub.json` on the Hub. Its administration
-socket returns one row per model and kind of work for launches in the past
-28 days. The report counts each attempt once. `sample` is `too few` below 30
+socket returns one row per model, kind of work and brief guidance digest for
+launches in the past 28 days. A run whose host gave its worker extra brief
+guidance records the text's digest in the launch route, so trials of two texts
+on the same stage and model family are compared apart. The report counts each
+attempt once. `sample` is `too few` below 30
 known outcomes, and a share or median of fewer than 30 values is `null`. It
 uses a model reported in token evidence when available and counts
 configured-model fallbacks separately. A run with several reported models counts
@@ -451,7 +454,7 @@ have an unknown outcome, and so has a repair that was cut short.
 `medianRounds` uses settled pulls opened by the Hub, including pulls with zero
 repair launches. `medianMinutes` uses recorded agent start and exit times.
 The report has no per-attempt identifiers, runner names, credentials or prompt
-text.
+text; a brief guidance digest names a text without showing it.
 
 A runner that uses a custom endpoint may set `supplier` to the provider's
 public name in lower case, such as `sample-provider`. The dispatcher records

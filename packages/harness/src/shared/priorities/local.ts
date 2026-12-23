@@ -21,7 +21,10 @@
  */
 import { join } from "node:path";
 import { jigHome } from "../../../../../plugin/shared/config-layers.ts";
-import { type HostFileOptions, readHostLocalFile } from "../host-local-file.ts";
+import {
+  type HostFileOptions,
+  readHostLocalFile,
+} from "../../../../../plugin/shared/host-local-file.ts";
 import { load } from "../../../../../plugin/shared/yaml.ts";
 import {
   type EpicSelector,

@@ -153,6 +153,7 @@ function launch(
       ? brief
       : correctionPrompt(brief, order, correction);
   const remainingSec = Math.max(1, Math.ceil((deadlineAtMs - now()) / 1_000));
+  const guidance = spec.guidance ? process.env.JIG_BRIEF_GUIDANCE : undefined;
   const args = spec.order({
     model,
     effort,
@@ -160,6 +161,7 @@ function launch(
     outputDir,
     pluginRoot: tool.pluginRoot,
     prompt: spec.promptOnStdin === false ? prompt : undefined,
+    ...(guidance === undefined || guidance.trim() === "" ? {} : { guidance }),
     settingsFile: isolation?.settingsFile,
     timeoutSeconds: remainingSec,
   });

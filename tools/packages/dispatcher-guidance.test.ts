@@ -1,0 +1,141 @@
+import { afterEach, expect, test } from "bun:test";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { parseHostConfig } from "../../packages/dispatcher/src/host/config.ts";
+import {
+  digestOf,
+  guidancePath,
+  readGuidance,
+} from "../../packages/dispatcher/src/host/guidance.ts";
+
+const digest = `sha256:${"a".repeat(64)}`;
+const config = {
+  instance: "hub",
+  state: "/srv/jig",
+  harness: {
+    program: "/opt/jig",
+    manifestDigest: digest,
+    packageDigest: digest,
+  },
+  repositories: { "acme/app": "/srv/app" },
+  execution: { model: "claude-sonnet-5-5", procedure: "do-item", minutes: 60 },
+  git: "/usr/bin/git",
+  gh: "/usr/bin/gh",
+};
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
+function profile(name: string, text: string): string {
+  const dir = mkdtempSync(join(homedir(), ".jig-guidance-test-"));
+  chmodSync(dir, 0o700);
+  dirs.push(dir);
+  const file = join(dir, name);
+  writeFileSync(file, text, { mode: 0o600 });
+  return file;
+}
+
+const runner = (
+  kind: "claude" | "codex" | "opencode" | "antigravity",
+  model: string,
+) => ({ kind, model });
+
+test("reads guidance profiles by model family and stage", () => {
+  const { guidance } = parseHostConfig({
+    ...config,
+    guidance: {
+      families: { sonnet: "/srv/guidance/sonnet.md" },
+      stages: {
+        repair: "/srv/guidance/repair.md",
+        review: { sonnet: "/srv/guidance/review-sonnet.md" },
+      },
+    },
+  });
+  const claude = runner("claude", "claude-sonnet-5-5");
+  expect(guidancePath(guidance, claude, "pickup")).toBe(
+    "/srv/guidance/sonnet.md",
+  );
+  expect(guidancePath(guidance, claude, "repair")).toBe(
+    "/srv/guidance/repair.md",
+  );
+  expect(guidancePath(guidance, claude, "review")).toBe(
+    "/srv/guidance/review-sonnet.md",
+  );
+  expect(
+    guidancePath(guidance, runner("codex", "gpt-6.1-terra"), "pickup"),
+  ).toBeUndefined();
+  expect(guidancePath(guidance, claude, "followup")).toBe(
+    "/srv/guidance/sonnet.md",
+  );
+});
+
+test("does not read guidance for a harness that cannot add it", () => {
+  const { guidance } = parseHostConfig({
+    ...config,
+    guidance: {
+      families: { sonnet: "/srv/guidance/sonnet.md" },
+    },
+  });
+  expect(
+    guidancePath(guidance, runner("opencode", "openrouter/sonnet"), "pickup"),
+  ).toBeUndefined();
+  expect(
+    guidancePath(guidance, runner("antigravity", "gemini-3-pro"), "pickup"),
+  ).toBeUndefined();
+});
+
+test("records the digest of the text the run gets", () => {
+  const file = profile("guidance.md", "Prefer small changes.\n");
+  const read = readGuidance(
+    { families: { sonnet: file }, stages: {} },
+    runner("claude", "claude-sonnet-5-5"),
+    "pickup",
+  );
+  expect(read).toEqual({
+    ok: true,
+    value: {
+      text: "Prefer small changes.",
+      digest: digestOf("Prefer small changes."),
+    },
+  });
+  if (read.ok) expect(read.value?.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+});
+
+test("refuses guidance that cannot be read", () => {
+  const empty = profile("empty.md", "  \n");
+  const nul = profile("nul.md", "before\0after\n");
+  const shared = profile("shared.md", "guidance\n");
+  chmodSync(shared, 0o664);
+  for (const file of [
+    join(homedir(), ".jig-no-such-guidance-file.md"),
+    empty,
+    nul,
+    shared,
+  ]) {
+    const read = readGuidance(
+      { families: { sonnet: file }, stages: {} },
+      runner("claude", "claude-sonnet-5-5"),
+      "pickup",
+    );
+    expect(read.ok).toBe(false);
+  }
+});
+
+test("refuses an unknown guidance stage or a relative profile", () => {
+  expect(() =>
+    parseHostConfig({
+      ...config,
+      guidance: { families: {}, stages: { steward: "/srv/guidance.md" } },
+    }),
+  ).toThrow();
+  expect(() =>
+    parseHostConfig({
+      ...config,
+      guidance: { families: { sonnet: "guidance.md" }, stages: {} },
+    }),
+  ).toThrow();
+});

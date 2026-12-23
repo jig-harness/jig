@@ -13,6 +13,7 @@ const DEFAULT_SUPPLIERS = {
 export function launchSelection(
   seat: Seat,
   signIn: Readonly<Record<string, string>>,
+  briefProfile?: string,
 ): Pick<LaunchTarget, "model" | "route" | "runnerChoice"> {
   const { name, kind, model, effort, supplier, account } = seat.runner();
   const { tier } = seat.route;
@@ -27,6 +28,7 @@ export function launchSelection(
       ...(effort === undefined ? {} : { effort }),
       ...(tier === undefined ? {} : { tier }),
       supplier: supplier ?? (custom ? "custom" : DEFAULT_SUPPLIERS[kind]),
+      ...(briefProfile === undefined ? {} : { briefProfile }),
     },
   };
 }
