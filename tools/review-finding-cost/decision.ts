@@ -59,7 +59,9 @@ function checkPositiveControl(
     (o) => o.classification === "confirmed-retained-actionable",
   ).length;
   const confirmedLost = outcomes.filter(
-    (o) => o.classification === "confirmed-demoted-valid-lost",
+    (o) =>
+      o.classification === "confirmed-demoted-valid-lost" ||
+      o.classification === "confirmed-harmful-patch-avoided",
   ).length;
   const passed = confirmedKept >= 1 && confirmedLost === 0;
   return {

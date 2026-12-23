@@ -350,6 +350,7 @@ export class ViewerProtocol {
       "x-jig-webhook-refusals": "1",
       "x-jig-work-ran-on": "1",
       "x-jig-work-rounds": "1",
+      "x-jig-work-identity": "1",
       "x-jig-shown-occurrence": "1",
       "x-jig-hub-questions": "1",
       "x-jig-inbox-replaced": "1",

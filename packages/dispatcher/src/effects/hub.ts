@@ -63,6 +63,7 @@ export function hubEffects(
       signer(),
       (value): value is Reply | EffectRefusedReply =>
         isReply(value) || isEffectRefusedReply(value),
+      { refusal: isEffectRefusedReply },
     );
     if (isEffectRefusedReply(answer))
       throw new HubRefusal(

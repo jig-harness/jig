@@ -546,6 +546,7 @@ const EDITABLE = [
   "priority",
   "assignee",
   "assigneeId",
+  "assignees",
   "parentIssueId",
   "epicId",
 ] as const;

@@ -1,7 +1,8 @@
 // Scope: what the webhook listener reports as refused. A connection that ends
 // without a request is no refusal; a refusal names its sender, the kind its
 // event header names and the check it failed, never its contents.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import { ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
 import type { WebhookStorage } from "../../packages/hub/src/intake/index.ts";
 import {
@@ -17,7 +18,9 @@ import {
   pullEvent,
   replied,
   repository,
+  written,
 } from "./hub-intake-fixture.ts";
+import { sendRequest } from "./hub-server-wire.ts";
 
 async function opened(target: URL): Promise<Socket> {
   const socket = connect(Number(target.port), target.hostname);
@@ -83,6 +86,20 @@ test("a connection reset without a request in flight is no refused delivery", as
   ]);
 });
 
+function deliveryBytes(
+  target: URL,
+  delivery: ReturnType<typeof githubDelivery>,
+) {
+  return [
+    "POST /webhooks/github HTTP/1.1",
+    `Host: ${target.host}`,
+    `Content-Length: ${Buffer.byteLength(delivery.body)}`,
+    ...delivery.headers.map(([name, value]) => `${name}: ${value}`),
+    "",
+    delivery.body,
+  ].join("\r\n");
+}
+
 test("a sender that leaves before the answer is reported as gone, not as a bad request", async () => {
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -98,16 +115,7 @@ test("a sender that leaves before the answer is reported as gone, not as a bad r
   });
   const delivery = githubDelivery(pullEvent(), { event: "check_suite" });
   const socket = await opened(hub.webhooks);
-  socket.write(
-    [
-      "POST /webhooks/github HTTP/1.1",
-      `Host: ${hub.webhooks.host}`,
-      `Content-Length: ${Buffer.byteLength(delivery.body)}`,
-      ...delivery.headers.map(([name, value]) => `${name}: ${value}`),
-      "",
-      delivery.body,
-    ].join("\r\n"),
-  );
+  socket.write(deliveryBytes(hub.webhooks, delivery));
   await entered.promise;
   socket.destroy();
   try {
@@ -123,6 +131,70 @@ test("a sender that leaves before the answer is reported as gone, not as a bad r
   } finally {
     release.resolve();
   }
+});
+
+test("a stored delivery whose answer was lost is applied once on retry", async () => {
+  const stored = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await using hub = await openIntake({
+    storage: (storage): WebhookStorage => ({
+      ...storage,
+      async recordWebhookDelivery(delivery) {
+        const result = await storage.recordWebhookDelivery(delivery);
+        if (result.ok && result.changed) {
+          stored.resolve();
+          await release.promise;
+        }
+        return result;
+      },
+    }),
+  });
+  const delivery = githubDelivery(pullEvent());
+  const socket = await opened(hub.webhooks);
+  socket.write(deliveryBytes(hub.webhooks, delivery));
+  try {
+    await stored.promise;
+    socket.resetAndDestroy();
+    await eventually("the refusal after the write", () => hub.refusals[0]);
+    expect(hub.refusals).toMatchObject([{ check: "sender-left" }]);
+  } finally {
+    release.resolve();
+  }
+  expect(replied(await hub.send("github", delivery))).toEqual({
+    status: 200,
+    result: "duplicate",
+  });
+  const { deliveries, obligations, work } = written(hub.db);
+  expect(deliveries).toHaveLength(1);
+  expect(obligations).toMatchObject([{ watermark: 1, applied: 1 }]);
+  expect(work).toMatchObject([{ applied: 1 }]);
+});
+
+test("a connection that closes as the hub writes the acknowledgement is reported", async () => {
+  await using hub = await openIntake();
+  const deliveryId = "disconnect-on-acknowledgement";
+  const delivery = githubDelivery(pullEvent(), { deliveryId });
+  const end = ServerResponse.prototype.end;
+  const disconnect = spyOn(ServerResponse.prototype, "end").mockImplementation(
+    function (this: ServerResponse, ...args: unknown[]) {
+      if (
+        this.statusCode === 202 &&
+        this.req.headers["x-github-delivery"] === deliveryId
+      )
+        return this.destroy();
+      return Reflect.apply(end, this, args);
+    },
+  );
+  try {
+    await expect(hub.send("github", delivery)).rejects.toThrow();
+  } finally {
+    disconnect.mockRestore();
+  }
+  await eventually("the failed acknowledgement", () => hub.refusals[0], 500);
+  expect(hub.refusals).toMatchObject([
+    { source: "github", check: "sender-left" },
+  ]);
+  expect(written(hub.db).deliveries).toHaveLength(1);
 });
 
 test("each refusal names its sender, event kind and failed check, and a malformed body stays 400", async () => {
@@ -183,24 +255,38 @@ test("an event header is reported only as a known kind, never as what a caller w
 
 test("a sender that leaves before its whole body came is reported as gone", async () => {
   await using hub = await openIntake();
+  const delivery = githubDelivery(pullEvent(), { event: "issues" });
   const socket = await opened(hub.webhooks);
-  socket.write(
-    [
-      "POST /webhooks/github HTTP/1.1",
-      `Host: ${hub.webhooks.host}`,
-      "Content-Length: 1000",
-      "X-GitHub-Event: issues",
-      "",
-      '{"partial":',
-    ].join("\r\n"),
-  );
-  socket.end();
+  socket.end(deliveryBytes(hub.webhooks, delivery).slice(0, -1));
   const refusal = await eventually(
     "the sender-left report",
     () => hub.refusals[0],
   );
   // Before the request is whole, which sender and kind it was is not known.
   expect(refusal).toMatchObject({ check: "sender-left", status: 400 });
+  expect(written(hub.db).deliveries).toEqual([]);
+});
+
+test("an unknown sender and an oversized request have named refusals", async () => {
+  await using hub = await openIntake();
+  const delivery = githubDelivery(pullEvent());
+  const unknown = await sendRequest(hub.webhooks, {
+    ...delivery,
+    path: "/webhooks/unknown",
+  });
+  const oversized = await sendRequest(hub.webhooks, {
+    path: "/webhooks/github",
+    headers: [
+      ...delivery.headers,
+      ["Content-Length", String(25 * 1024 * 1024 + 1)],
+    ],
+  });
+  expect([unknown.status, oversized.status]).toEqual([404, 413]);
+  expect(hub.refusals).toMatchObject([
+    { source: "unknown", event: "unknown", check: "route" },
+    { source: "github", event: "pull_request", check: "size" },
+  ]);
+  expect(hub.handled).toEqual([]);
 });
 
 test("a request the HTTP parser refuses stays a reported 400", async () => {
@@ -307,6 +393,30 @@ test("Health shows the largest groups and the exact total of a flood", () => {
   expect(hour?.total).toBe(20_040);
   expect(hour?.groups).toHaveLength(32);
   expect(hour?.groups[0]).toMatchObject({ status: 400, count: 20_001 });
+});
+
+test("repeated refusals cannot crowd the log, and each counts in Health", () => {
+  let nowMs = 5_000_000;
+  const logged: unknown[] = [];
+  const ledger = createWebhookLedger({
+    nowMs: () => nowMs,
+    log: (input) => logged.push(input),
+  });
+  const invalid = refusal({
+    code: "unauthorized",
+    status: 401,
+    check: "signature",
+  });
+  for (let n = 0; n < 100; n += 1) ledger.refused(invalid);
+  ledger.refused(refusal());
+  nowMs += 60_000;
+  ledger.refused(invalid);
+  expect(logged).toMatchObject([
+    { fields: { check: "signature", count: 1 } },
+    { fields: { check: "sender-left", count: 101 } },
+    { fields: { check: "signature", count: 102 } },
+  ]);
+  expect(ledger.lastHour()?.total).toBe(102);
 });
 
 test("Health shows the refusals only to a viewer who sees every repository", () => {

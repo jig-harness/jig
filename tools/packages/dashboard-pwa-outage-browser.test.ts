@@ -344,9 +344,8 @@ async function runWorkerOffOutage(
       );
     }
     let loads = 0;
-    page.on("framenavigated", (frame) => {
-      if (frame === page.mainFrame() && frame.url() === `${proxy.origin}/`)
-        loads += 1;
+    page.on("domcontentloaded", () => {
+      if (new URL(page.url()).origin === proxy.origin) loads += 1;
     });
     const cached = await page.goto(`${proxy.origin}/`, {
       waitUntil: "domcontentloaded",
@@ -362,6 +361,11 @@ async function runWorkerOffOutage(
 
     await waitForWorkerRemoved(page, 25_000, hasDraft);
     if (keepFeedDown) {
+      if (!hasDraft) {
+        await page
+          .locator('script[src="./relay.js"]')
+          .waitFor({ state: "attached" });
+      }
       await page.waitForLoadState("domcontentloaded");
       expect(delayedOff).toBeGreaterThan(0);
       expect(await page.getByText("Live", { exact: true }).count()).toBe(0);

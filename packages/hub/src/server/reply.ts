@@ -77,12 +77,23 @@ export function viewerRowFields(
     workRunFacts,
     workAttemptContact,
     reviewOpenComments,
+    workIdentity,
   }: Pick<
     HubRequest,
-    "workTiming" | "workRunFacts" | "workAttemptContact" | "reviewOpenComments"
+    | "workTiming"
+    | "workRunFacts"
+    | "workAttemptContact"
+    | "reviewOpenComments"
+    | "workIdentity"
   >,
 ): HubReply {
-  if (workTiming && workRunFacts && workAttemptContact && reviewOpenComments)
+  if (
+    workTiming &&
+    workRunFacts &&
+    workAttemptContact &&
+    reviewOpenComments &&
+    workIdentity
+  )
     return reply;
   const message = object(reply.message);
   const field =
@@ -93,6 +104,10 @@ export function viewerRowFields(
     const row = object(value);
     if (!row) return value;
     const fields = { ...row };
+    if (!workIdentity) {
+      delete fields.assigneeId;
+      delete fields.assignees;
+    }
     if (!workTiming) {
       delete fields.agentStartedAtMs;
       delete fields.agentEndedAtMs;
@@ -438,6 +453,29 @@ function signFrame(
   return frame;
 }
 
+export function reportWebhookRefusal(
+  context: ReplyContext,
+  correlation: ReplyCorrelation,
+  refused: RequestFailure,
+): void {
+  try {
+    context.onWebhookRefusal?.({
+      code: refused.code,
+      status: refused.status,
+      source: correlation.webhook?.source ?? "unknown",
+      event: correlation.webhook?.event ?? "unknown",
+      check: checkOf(refused),
+    });
+  } catch (cause) {
+    reportDefect(context.onDefect, {
+      phase: "request",
+      listener: "webhooks",
+      traceId: replyTraceId(correlation),
+      cause,
+    });
+  }
+}
+
 export function frameRefusal(
   context: ReplyContext,
   listener: HubListener,
@@ -446,24 +484,8 @@ export function frameRefusal(
   permitSigning = true,
 ): ReplyFrame {
   const traceId = replyTraceId(correlation);
-  if (listener === "webhooks") {
-    try {
-      context.onWebhookRefusal?.({
-        code: refused.code,
-        status: refused.status,
-        source: correlation.webhook?.source ?? "unknown",
-        event: correlation.webhook?.event ?? "unknown",
-        check: checkOf(refused),
-      });
-    } catch (cause) {
-      reportDefect(context.onDefect, {
-        phase: "request",
-        listener,
-        traceId,
-        cause,
-      });
-    }
-  }
+  if (listener === "webhooks")
+    reportWebhookRefusal(context, correlation, refused);
   if (refused.cause !== undefined) {
     reportDefect(context.onDefect, {
       phase: "request",

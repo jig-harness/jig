@@ -1,8 +1,7 @@
 // Scope: what the webhook listener refused or passed over, for the operator.
-// Each refusal is logged with its sender, the kind its event header names and
-// the check it failed, never its contents; the last hour of them is kept for
-// Health. Deliveries of kinds the Hub does not use are answered 2xx and
-// counted in their own log line.
+// Refusals are logged by sender, event kind and failed check, with repeated
+// refusals in a minute counted in Health. Deliveries of kinds the Hub does
+// not use are answered 2xx and counted in their own log line.
 import type { ViewerHealthSummary } from "@jig/protocol/contract";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { LogEventRegistry, LogInput } from "../core/log-record.ts";
@@ -88,7 +87,8 @@ export function createWebhookLedger(options: {
       const nowMs = options.nowMs();
       const { source, event, check, code, status } = refusal;
       const key = JSON.stringify([source, event, check, code, status]);
-      const group = groups.get(key) ?? {
+      const previous = groups.get(key);
+      const group = previous ?? {
         refusal: { source, event, check, code, status },
         seconds: new Map<number, number>(),
         lastAtMs: nowMs,
@@ -96,6 +96,8 @@ export function createWebhookLedger(options: {
       const second = Math.floor(nowMs / SECOND_MS);
       group.seconds.set(second, (group.seconds.get(second) ?? 0) + 1);
       const minute = Math.floor(nowMs / MINUTE_MS);
+      const firstInMinute =
+        !previous || minute > Math.floor(previous.lastAtMs / MINUTE_MS);
       group.lastAtMs = nowMs;
       groups.set(key, group);
       // Memory stays bounded whether or not anyone reads Health.
@@ -103,11 +105,14 @@ export function createWebhookLedger(options: {
         sweptMinute = minute;
         counted(nowMs);
       }
-      options.log({
-        level: "warn",
-        event: "hub.webhook.refused",
-        fields: { ...refusal, count: ++refusals },
-      });
+      refusals += 1;
+      if (firstInMinute) {
+        options.log({
+          level: "warn",
+          event: "hub.webhook.refused",
+          fields: { ...group.refusal, count: refusals },
+        });
+      }
     },
     ignored(source, event) {
       options.log({

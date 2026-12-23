@@ -74,6 +74,7 @@ export type OfferedWork = WorkOfferedEvent["payload"];
 /** What the last evaluation left for the next one, kept as
  * `work_order.eligibility`. An open offer or attempt has a row of its own. */
 export interface PickupRecord {
+  readonly pickupPosition?: number;
   readonly wait?: OverlapWait;
   readonly baseRefusal?: string;
   readonly dispatchBaseRefusal?: string;
@@ -111,6 +112,7 @@ export interface OfferTerms
    * be the newest one, and what it keeps for its next evaluation. */
   readonly evaluated?: {
     readonly generation: number;
+    readonly pickupPosition?: number;
     readonly wait?: OverlapWait;
   };
 }
@@ -343,7 +345,12 @@ function recordOffer(
   if (!stored.ok) return stored;
   if (terms.evaluated) {
     const { wait } = terms.evaluated;
-    const record: PickupRecord = { ...(wait ? { wait } : {}), offerId };
+    const { pickupPosition } = terms.evaluated;
+    const record: PickupRecord = {
+      ...(wait ? { wait } : {}),
+      ...(pickupPosition === undefined ? {} : { pickupPosition }),
+      offerId,
+    };
     tx.run(sql`UPDATE work_order SET eligibility=${canonicalJson(record)}
       WHERE p='work' AND work_id=${workId}`);
   } else clearBaseRefusal(tx, workId);

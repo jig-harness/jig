@@ -10,6 +10,8 @@ import {
   makeFacets,
   mergeQuery,
 } from "./facets.ts";
+import { eligibleWorkPage } from "./kept-work.ts";
+import { deviceNow } from "./wall-time.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { type MergeStatus, mergeStatus } from "./merge-evidence.ts";
 import { candidate, Suggestions } from "./merge-order.ts";
@@ -31,6 +33,17 @@ import {
   sortWorkPage,
   workOrderDiffers,
 } from "./work-page-changes.ts";
+import {
+  type WorkGroup,
+  hasWorkSearch,
+  makeWorkGroups,
+  rememberWorkGroup,
+  rememberWorkScope,
+  savedWorkScope,
+  type WorkScope,
+  workGroupAtAddress,
+  workGroups,
+} from "./work-groups.ts";
 import { paintWorkTable, tableHead, tableRow } from "./work-table.ts";
 import { tick } from "./work-time.ts";
 
@@ -44,6 +57,35 @@ type OnPick = (first: string | undefined, label: string | undefined) => void;
 /** Something open over or beside the list that a re-sort would move under. */
 const OPEN_LAYER =
   'dialog[open], .filter-toggle[aria-expanded="true"], [role="combobox"][aria-expanded="true"]';
+
+const emptyGroup: Record<WorkGroup, string> = {
+  active: "No work in progress.",
+  pulls: "No open pull requests.",
+  queue: "Nothing in the queue.",
+  outside: "No matches outside your work.",
+};
+
+function pageSummary(
+  section: "work" | "merge",
+  page: number,
+  single: boolean,
+  updating: boolean,
+  estimate: number | null | undefined,
+  count: number,
+): string {
+  if (section === "merge" && !single) {
+    const suffix = updating
+      ? " · Updating"
+      : estimate == null
+        ? ""
+        : ` · About ${estimate} matches`;
+    return `Page ${page}${suffix}`;
+  }
+  if (updating) return "Updating…";
+  const total = estimate ?? count;
+  const items = `${total.toLocaleString()} ${total === 1 ? "item" : "items"}`;
+  return single ? items : `${items} · Page ${page}`;
+}
 
 export class WorkList {
   readonly root: HTMLElement;
@@ -60,6 +102,13 @@ export class WorkList {
   readonly #suggestions = new Suggestions();
   readonly #start: ListQuery;
   #query: ListQuery;
+  readonly #groups: ReturnType<typeof makeWorkGroups> | undefined;
+  readonly #onGroup: (() => void) | undefined;
+  #group: WorkGroup = "active";
+  #scope: WorkScope = savedWorkScope();
+  readonly #outside = button("More outside your work");
+  #groupSupported: boolean | undefined;
+  #groupCounts: ListPage["groupCounts"];
   #page: ListPage | undefined;
   #pageQuery: ListQuery | undefined;
   #boundary: ViewerRowUpdate | undefined;
@@ -78,16 +127,40 @@ export class WorkList {
    * the list does not jump while a person types. */
   #outdated = false;
 
-  constructor(viewer: LiveViewer, section: "work" | "merge", onPick: OnPick) {
+  constructor(
+    viewer: LiveViewer,
+    section: "work" | "merge",
+    onPick: OnPick,
+    onGroup?: () => void,
+  ) {
     this.#viewer = viewer;
     this.#section = section;
     this.#start = section === "merge" ? mergeQuery : initialQuery;
     this.#query = this.#start;
     this.#state = viewer.state;
     this.#onPick = onPick;
+    this.#onGroup = onGroup;
+    if (section === "work") {
+      this.#group = workGroupAtAddress();
+      rememberWorkGroup(this.#group, false);
+      this.#groups = makeWorkGroups(
+        (group) => this.#pickGroup(group),
+        (scope) => {
+          this.#scope = scope;
+          rememberWorkScope(scope);
+          this.#groupCounts = undefined;
+          this.#resetGroup(workGroupAtAddress());
+          this.#request();
+        },
+      );
+      this.#outside.addEventListener("click", () => this.#pickGroup("outside"));
+    }
     this.#facets = makeFacets((query) => {
       this.keepCurrentOrder();
       this.#query = query;
+      if (this.#group === "outside" && !hasWorkSearch(query.filter)) {
+        this.#resetGroup(workGroupAtAddress());
+      }
       this.#outdated = true;
       this.#needsRefresh = true;
       this.#pages.reset();
@@ -109,7 +182,9 @@ export class WorkList {
       "section",
       "list-column",
       this.#facets.form,
+      this.#groups?.root,
       this.#list,
+      section === "work" && h("div", "work-outside", this.#outside),
       this.#navigation,
     );
     this.#back.addEventListener("click", () => {
@@ -139,6 +214,8 @@ export class WorkList {
       this.#page = undefined;
       this.#pages.reset();
       this.#message = undefined;
+      this.#groupCounts = undefined;
+      this.#groupSupported = undefined;
       this.#needsRefresh = true;
       this.#workOrder = [];
       this.keepCurrentOrder();
@@ -155,6 +232,35 @@ export class WorkList {
     this.#render();
   };
 
+  restoreGroupFromAddress(): void {
+    if (!this.#groups) return;
+    const group = workGroupAtAddress();
+    rememberWorkGroup(group, false);
+    if (group === this.#group) return;
+    this.#resetGroup(group);
+  }
+
+  #pickGroup(group: WorkGroup): void {
+    if (group === this.#group) return;
+    if (group !== "outside") rememberWorkGroup(group, true);
+    this.#selection = undefined;
+    this.#resetGroup(group);
+    this.#request();
+    this.#onGroup?.();
+    if (group === "outside") this.#list.focus();
+    else this.#groups?.focus(group);
+  }
+
+  #resetGroup(group: WorkGroup): void {
+    this.#group = group;
+    this.#page = undefined;
+    this.#pages.reset();
+    this.#workOrder = [];
+    this.#outdated = true;
+    this.#needsRefresh = true;
+    this.keepCurrentOrder();
+  }
+
   /** A return gives the page one chance to take the chosen order. */
   restoreOnReturn(): void {
     this.#restoreWhenSettled = true;
@@ -168,6 +274,7 @@ export class WorkList {
   #orderDiffers(): boolean {
     return (
       this.#section === "work" &&
+      this.#group !== "queue" &&
       !this.#outdated &&
       !!this.#page &&
       !!this.#pageQuery &&
@@ -234,7 +341,10 @@ export class WorkList {
 
   #request(preserve = false): void {
     this.dispose();
-    if (this.#state.phase !== "live") return;
+    if (this.#state.phase !== "live") {
+      this.#render();
+      return;
+    }
     this.#needsRefresh = false;
     if (this.#listed) {
       this.#page = undefined;
@@ -247,13 +357,17 @@ export class WorkList {
     const baseFilter: WorkListFilter = hasFleetAccess(this.#state)
       ? this.#query.filter
       : (({ hostIds: _hostIds, ...rest }) => rest)(this.#query.filter);
+    const group =
+      this.#groups && this.#groupSupported !== false ? this.#group : undefined;
     const filter: WorkListFilter =
       this.#section === "merge" && !baseFilter.mergeReadiness
         ? {
             ...baseFilter,
             mergeReadiness: [...queueReadiness],
           }
-        : baseFilter;
+        : group === undefined
+          ? baseFilter
+          : { ...baseFilter, group, workScope: this.#scope };
     const cursor = this.#pages.cursor;
     if (!preserve) {
       this.#page = undefined;
@@ -274,6 +388,10 @@ export class WorkList {
       .then((page) => {
         if (controller.signal.aborted) return;
         this.#signal = undefined;
+        if (group !== undefined) {
+          this.#groupSupported = page.groupCounts !== undefined;
+          this.#groupCounts = page.groupCounts;
+        }
         // The rows of a later page may be gone by now.
         if (!page.items.length && this.#pages.index > 1) {
           this.#pages.back();
@@ -285,12 +403,27 @@ export class WorkList {
           this.#suggestions.forget();
           this.#workOrder = [];
         }
-        this.#pageQuery = query;
+        this.#pageQuery =
+          this.#groupSupported === false
+            ? { ...query, filter: baseFilter }
+            : query;
         this.#boundary = page.page.hasMore ? page.items.at(-1) : undefined;
         this.#page =
-          this.#section === "work"
+          this.#section === "work" && query.filter.group !== "queue"
             ? keepWorkOrder(page, this.#workOrder)
             : page;
+        if (
+          group &&
+          group !== "outside" &&
+          page.groupCounts &&
+          this.#defaultPage()
+        ) {
+          this.#viewer.keepWork({
+            group,
+            scope: this.#scope,
+            page: this.#page,
+          });
+        }
         this.#workOrder =
           this.#section === "work"
             ? this.#page.items.map(({ workId }) => workId)
@@ -301,6 +434,17 @@ export class WorkList {
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         this.#signal = undefined;
+        if (
+          group !== undefined &&
+          this.#groupSupported === undefined &&
+          error instanceof ViewerError &&
+          error.code === "invalid-request"
+        ) {
+          this.#groupSupported = false;
+          this.#pages.reset();
+          this.#request(preserve);
+          return;
+        }
         if (
           this.#pages.index > 1 &&
           error instanceof ViewerError &&
@@ -355,11 +499,45 @@ export class WorkList {
     }
   }
 
+  get #offlineWork(): boolean {
+    return (
+      !!this.#groups && (!!this.#state.kept || this.#state.phase === "offline")
+    );
+  }
+
+  get #identified(): boolean {
+    const { authority, keptWork } = this.#state;
+    return authority
+      ? !!authority.workIdentities?.length
+      : !!keptWork?.identified;
+  }
+
+  get #savedPage() {
+    if (!this.#offlineWork || !this.#defaultPage()) return undefined;
+    const scope = this.#identified ? this.#scope : "everyone";
+    const now = deviceNow();
+    return this.#state.keptWork?.pages.find(
+      (entry) =>
+        entry.scope === scope &&
+        entry.group === this.#group &&
+        eligibleWorkPage(entry, now),
+    );
+  }
+
+  get #shownPage() {
+    if (!this.#offlineWork) return this.#page;
+    return (this.#outdated ? undefined : this.#page) ?? this.#savedPage?.page;
+  }
+
   #listedRows(): ListedRow[] {
     const roster = this.#state.view?.rows;
     if (!roster) return [];
-    const fallback = !this.#page && this.#defaultPage();
-    const results = this.#page?.items ?? (fallback ? roster.values() : []);
+    const fallback =
+      !this.#offlineWork &&
+      !this.#page &&
+      this.#defaultPage() &&
+      (!this.#groups || this.#listed || this.#groupSupported === false);
+    const results = this.#shownPage?.items ?? (fallback ? roster.values() : []);
     const rows: ListedRow[] = [];
     for (const result of results) {
       const listed = this.#listedRow(result, roster);
@@ -374,21 +552,24 @@ export class WorkList {
 
   #renderPager(live: boolean, count: number): void {
     const index = this.#pages.index;
+    const page = this.#shownPage;
     const estimating = !!this.#signal;
     this.#back.disabled = !live || index <= 1 || estimating;
-    this.#next.disabled = !live || !this.#page?.page.hasMore || estimating;
-    const single = index === 1 && !this.#page?.page.hasMore;
+    this.#next.disabled = !live || !page?.page.hasMore || estimating;
+    const single = index === 1 && !page?.page.hasMore;
     this.#back.hidden = single;
     this.#next.hidden = single;
-    const estimate = this.#page?.page.totalEstimate;
-    let summary = single
-      ? `${count} ${count === 1 ? "item" : "items"}`
-      : `Page ${index}`;
-    if (estimating) summary += " · Updating";
-    else if (!single && estimate != null)
-      summary += ` · About ${estimate} matches`;
-    if (this.#section === "work")
-      summary += " · Sorting does not affect scheduling.";
+    const saved = this.#savedPage;
+    const summary = saved
+      ? `Work saved ${age(saved.readAtMs, deviceNow())} ago`
+      : pageSummary(
+          this.#section,
+          index,
+          single,
+          estimating,
+          page?.page.totalEstimate,
+          count,
+        );
     if (this.#summary.textContent !== summary)
       this.#summary.textContent = summary;
   }
@@ -397,10 +578,18 @@ export class WorkList {
     return this.#selection ?? (this.#opensFirst ? this.#default : undefined);
   }
 
+  #offlineMessage(): string | undefined {
+    if (!this.#offlineWork || !this.#state.view) return undefined;
+    return this.#shownPage
+      ? emptyGroup[this.#group]
+      : "This Work choice can’t be shown offline.";
+  }
+
   #emptyMessage(): string {
     if (this.#message) return this.#message;
     if (this.#signal) return "Loading work…";
     const plain = this.#section === "work" && this.#page && this.#defaultPage();
+    if (this.#groupSupported && plain) return emptyGroup[this.#group];
     if (this.#listed || plain) return "No open work in your repositories.";
     if (this.#page) {
       if (this.#section === "work") return "No matching work.";
@@ -453,12 +642,24 @@ export class WorkList {
   ): void {
     this.#list.setAttribute("aria-busy", String(!!this.#signal));
     if (rows.length === 0) {
-      const empty = notice(this.#emptyMessage());
+      const empty = notice(this.#offlineMessage() ?? this.#emptyMessage());
       if (this.#page && this.#query !== this.#start) {
         const reset = button("Reset filters");
         reset.dataset.focus = "reset-filters";
         reset.addEventListener("click", this.#facets.clear);
         empty.append(" ", reset);
+      }
+      const counts = this.#page?.groupCounts;
+      if (counts && this.#pageQuery && hasWorkSearch(this.#pageQuery.filter)) {
+        const links = workGroups
+          .filter(([group]) => group !== this.#group)
+          .map(([group, label]) => {
+            const go = button(`${label} (${counts[group].toLocaleString()})`);
+            go.disabled = counts[group] === 0;
+            go.addEventListener("click", () => this.#pickGroup(group));
+            return go;
+          });
+        empty.append(h("span", "work-group-matches", ...links));
       }
       replaceWithFocus(this.#list, empty);
       return;
@@ -509,12 +710,26 @@ export class WorkList {
     const live = state.phase === "live";
     const availableHosts = visibleHosts(state);
     this.#facets.form.hidden = this.#listed;
+    this.#groups?.update(
+      this.#group,
+      this.#offlineWork ? this.#savedPage?.page.groupCounts : this.#groupCounts,
+      this.#listed || this.#groupSupported === false,
+      this.#scope,
+      this.#identified,
+      (live && this.#groupSupported === true) || !!state.keptWork,
+    );
     this.#navigation.hidden = this.#listed;
     this.#facets.update(availableHosts, visibleRepositories(state), live);
     const rows = this.#listedRows();
     this.#default = rows[0]?.row.workId;
     const merging = this.#section === "merge" ? this.#merging(rows) : undefined;
     this.#onPick(this.#default, merging && pickLabel(merging));
+    const outside = this.#page?.groupCounts?.outside ?? 0;
+    this.#outside.hidden =
+      outside === 0 || this.#group === "outside" || !!this.#signal;
+    const outsideText = `${outside.toLocaleString()} more outside your work`;
+    if (this.#outside.textContent !== outsideText)
+      this.#outside.textContent = outsideText;
     this.#renderPager(live, rows.length);
     const orderDiffers = this.#orderDiffers();
     const key = JSON.stringify([
@@ -522,7 +737,9 @@ export class WorkList {
       state.dataVersion,
       this.#selected,
       this.#pages.index,
-      this.#page?.page,
+      this.#shownPage?.page,
+      this.#shownPage?.groupCounts,
+      this.#savedPage?.readAtMs,
       this.#message,
       orderDiffers,
       this.#canSort(),

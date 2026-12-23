@@ -5,6 +5,7 @@ import type {
   ViewerHelloReply,
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
+import type { KeptWork } from "./kept-work.ts";
 import { ViewerError } from "./protocol.ts";
 import type { CommittedView } from "./viewer-state.ts";
 
@@ -22,6 +23,7 @@ export interface LiveState {
   /** The rows are the ones this device kept, and the Hub has not yet said
    * what changed since. */
   readonly kept?: boolean;
+  readonly keptWork?: KeptWork | undefined;
   /** Rows of a new snapshot read so far, while it is read. */
   readonly progress?:
     | { readonly received: number; readonly total: number | undefined }

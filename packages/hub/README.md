@@ -2970,13 +2970,13 @@ The log's `hub.source` event names the step that failed. The fault
 `outbound-record-damaged` names a source whose stored hold or budget cannot be
 read, and `outbound-storage-failed` one the database failed for, such as on a
 full disk. The Hub sends that source nothing. Each is logged once for each
-source. The `hub.webhook.refused` event records, for each refused webhook
-request, the status, the closed refusal code, the sender (`github`, `linear` or
+source. The `hub.webhook.refused` event records the status, the closed
+refusal code, the sender (`github`, `linear` or
 `unknown`), the event kind the sender's unsigned event header names (a kind
 from a closed list, else `other`, or `unknown` without the header), the check
-it failed and the process-wide
-refusal count, never request content. The checks are `http` (the HTTP parser
-refused it), `route`, `size`, `signature`, `body` (not a JSON object),
+it failed and the process-wide refusal count. The first refusal in each group
+per minute emits a line. Health counts every refusal. The checks are `http`
+(the HTTP parser refused it), `route`, `size`, `signature`, `body` (not a JSON object),
 `shape` (a signed body without the IDs its event needs), `scope` (a source
 this Hub does not serve), `busy`, `deadline`, `sender-left` (the sender hung
 up before the answer or before its whole body came, so it saw a timeout and

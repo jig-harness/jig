@@ -26,6 +26,7 @@ import {
   type ReplyCorrelation,
   type ReplyFrame,
   replyTraceId,
+  reportWebhookRefusal,
 } from "./server/reply.ts";
 import {
   createHubReplySigner,
@@ -112,6 +113,23 @@ function writeRawFrame(socket: Duplex, frame: ReplyFrame): void {
     "",
   ].join("\r\n");
   socket.end(Buffer.concat([Buffer.from(headers), frame.bytes]));
+}
+
+function watchWebhookReply(
+  context: DispatchContext,
+  response: ServerResponse,
+  correlation: ReplyCorrelation,
+): void {
+  const closed = () => {
+    if (!response.writableFinished) {
+      reportWebhookRefusal(context, correlation, {
+        ...requestFailure("invalid-request"),
+        check: "sender-left",
+      });
+    }
+  };
+  if (response.destroyed) closed();
+  else response.once("close", closed);
 }
 
 /** Transport errors: the peer went away, it sent nothing the parser refused. */
@@ -266,6 +284,10 @@ function listenerServer(
             correlation,
             relayBuild,
           ));
+        // Refusal frames are already counted. A successful frame may still
+        // lose its connection before the response is written.
+        if (listener === "webhooks" && frame.status < 400)
+          watchWebhookReply(context, response, correlation);
         writeFrame(
           response,
           unframed(listener, relay, frame),
