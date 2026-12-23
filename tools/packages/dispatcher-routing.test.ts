@@ -466,6 +466,56 @@ test("weekly reset preference keeps provider order when another provider sits be
   expect(seat?.reason()).toContain("weekly limit resets first");
 });
 
+test("weekly reset preference preserves provider selection for the runners currently available when a slot is occupied", () => {
+  const runners = [
+    runner("later", { slots: 1 }),
+    runner("other", { kind: "codex", model: "gpt-6.2-sol", slots: 1 }),
+    runner("sooner", { slots: 1 }),
+  ];
+  const resets = ({ name }: Runner) =>
+    name === "sooner" ? 1_000 : name === "other" ? 5_000 : 9_000;
+  const open = (weeklyReset?: (runner: Runner) => number | undefined) =>
+    openSeats(
+      { runners, limit: 3 },
+      () => true,
+      () => undefined,
+      undefined,
+      () => false,
+      undefined,
+      weeklyReset,
+    );
+
+  // Occupying the first choice leaves different free runners with and without reset data.
+  const baseline = open();
+  expect([
+    baseline.take(undefined, { stage: "pickup" })?.runner().name,
+    baseline.take(undefined, { stage: "pickup" })?.runner().name,
+  ]).toEqual(["later", "other"]);
+
+  const preferred = open(resets);
+  expect([
+    preferred.take(undefined, { stage: "pickup" })?.runner().name,
+    preferred.take(undefined, { stage: "pickup" })?.runner().name,
+  ]).toEqual(["sooner", "later"]);
+
+  // Control: with `sooner` occupied in both runs, the same available runners pick the same provider and runner.
+  const baselineControl = open();
+  expect(
+    baselineControl.take("sooner", { stage: "pickup" })?.runner().name,
+  ).toBe("sooner");
+  expect(
+    baselineControl.take(undefined, { stage: "pickup" })?.runner().name,
+  ).toBe("later");
+
+  const preferredControl = open(resets);
+  expect(
+    preferredControl.take("sooner", { stage: "pickup" })?.runner().name,
+  ).toBe("sooner");
+  expect(
+    preferredControl.take(undefined, { stage: "pickup" })?.runner().name,
+  ).toBe("later");
+});
+
 test("weekly reset preference preserves the weighted provider sequence across completed starts", () => {
   const runners = [
     runner("claude-later", { weight: 3, slots: 2 }),
