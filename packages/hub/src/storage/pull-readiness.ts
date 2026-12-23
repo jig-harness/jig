@@ -142,6 +142,32 @@ export function recordPullReadiness(
   settlePull(db, ref, pull.state, pullReadiness, observedAtMs);
 }
 
+/** The latest governed read of a pull in an alias named i. */
+export const storedReadinessBody = sql`(SELECT body FROM event_record
+  WHERE p=i.p AND entity=i.item AND family=${FAMILY}
+  ORDER BY revision DESC LIMIT 1)`;
+
+/** An admitted review comment can expire before its containing pull read.
+ * Only open pulls with potentially current readiness can change for this. */
+export const expiredReviewPermissions = (
+  fromMs: number,
+  toMs: number,
+  repositoryIds?: readonly string[],
+) =>
+  sql`SELECT i.p AS partition,i.item FROM partition_head AS h
+    CROSS JOIN source_item AS i ON i.p=h.p AND i.closed_ms IS NULL
+    CROSS JOIN json_each(${storedReadinessBody},'$.facts.reviewPermissionPoints') AS point
+    WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_kind='pull'
+      AND ${
+        repositoryIds
+          ? sql`json_extract(substr(h.p,6),'$[1]') IN
+        (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))`
+          : sql`1`
+      }
+      AND i.readiness_expires>${fromMs}
+      AND json_extract(point.value,'$.expiresAtMs')>${fromMs}
+      AND json_extract(point.value,'$.expiresAtMs')<=${toMs}`;
+
 /** The last governed read of a pull, and whether its facts are still what the
  * item says now. */
 function lastRead(db: Queries, item: SourceItemView, nowMs: number) {
@@ -360,7 +386,8 @@ export function pullReadinessOperations(db: Queries) {
           UNION ${authoredNumbers(partition, authors)}
         )
         SELECT o.number FROM opened AS o
-        LEFT JOIN source_item AS i ON i.p=${partition} AND i.pr_number=CAST(o.number AS INTEGER)
+        LEFT JOIN source_item AS i ON i.p=${partition}
+          AND i.item=json_array('pull',CAST(o.number AS INTEGER))
         LEFT JOIN event_record AS readiness ON readiness.p=i.p AND readiness.entity=i.item
           AND readiness.family=${FAMILY} AND readiness.revision=(SELECT MAX(r.revision)
             FROM event_record AS r WHERE r.p=i.p AND r.entity=i.item AND r.family=${FAMILY})

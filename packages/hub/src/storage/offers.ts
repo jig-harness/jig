@@ -413,7 +413,7 @@ type Reoffer = Omit<CheckedHost, "nowMs"> & {
 
 // A decline starts a retry of the explicit dispatch. Its last offer can then
 // expire on a dispatcher that never declines. A claim ends this retry.
-const waitingDispatch = sql`o.evaluation=w.evaluation
+export const waitingDispatch = sql`o.evaluation=w.evaluation
   AND o.status IN ('declined','pending','invalidated')
   AND json_type(o.payload,'$.automatic') IS NULL
   AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL

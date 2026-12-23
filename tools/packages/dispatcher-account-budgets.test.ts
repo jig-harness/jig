@@ -21,26 +21,19 @@ import {
   runHost,
 } from "../../packages/dispatcher/src/host/loop.ts";
 import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
-import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { statusReport } from "../../packages/dispatcher/src/host/status.ts";
+import {
+  makeLoopConfig as makeConfig,
+  makeLoopHarness,
+  type StatusPayload,
+  writeLimitsHarness,
+} from "./dispatcher-loop-fixture.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "jig-account-budgets-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-type StatusPayload = Parameters<LoopPorts["hub"]["status"]>[0];
-
-/** `body` runs for a reading of the limits, and not when the host greets. */
-function writeHarness(name: string, body: string): HostConfig["harness"] {
-  const program = join(scratch, `${name}.sh`);
-  writeFileSync(program, `#!/bin/sh\n[ "$1" != stdio ] || exit 1\n${body}\n`, {
-    mode: 0o700,
-  });
-  return {
-    program,
-    manifestDigest: `sha256:${"a".repeat(64)}`,
-    packageDigest: `sha256:${"b".repeat(64)}`,
-  };
-}
+const writeHarness = (name: string, body: string) =>
+  writeLimitsHarness(scratch, name, body);
 
 function baseRunner(overrides: Partial<Runner>): Runner {
   return {
@@ -54,31 +47,6 @@ function baseRunner(overrides: Partial<Runner>): Runner {
   };
 }
 
-function makeConfig(
-  dir: string,
-  instance: string,
-  harness: HostConfig["harness"],
-  runners: readonly Runner[],
-): HostConfig {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return {
-    instance,
-    state: dir,
-    harness,
-    repositories: {},
-    registries: {},
-    runners,
-    limit: 2,
-    git: "/usr/bin/git",
-    gh: "/usr/bin/gh",
-    attempts: join(dir, "attempts"),
-    unpublished: join(dir, "unpublished"),
-    publisherFile: join(dir, "publisher.json"),
-    pauseFile: join(dir, "paused"),
-    isPaused: () => false,
-  };
-}
-
 async function waitFor(label: string, check: () => boolean): Promise<void> {
   const deadline = performance.now() + 5_000;
   while (performance.now() < deadline) {
@@ -86,54 +54,6 @@ async function waitFor(label: string, check: () => boolean): Promise<void> {
     await Bun.sleep(10);
   }
   throw new Error(`timed out waiting for: ${label}`);
-}
-
-function makeLoopHarness(
-  config: HostConfig,
-  clock: {
-    now(): number;
-    sleep(ms: number, signal?: AbortSignal): Promise<void>;
-  },
-) {
-  const statuses: StatusPayload[] = [];
-  let wakeFeed: (() => void) | undefined;
-  const ports: LoopPorts = {
-    config,
-    clock,
-    log: () => undefined,
-    slots: openSlots(
-      join(config.state, `${config.instance}.slots`),
-      join(config.state, `${config.instance}.slot.json`),
-    ),
-    finish: async () => undefined,
-    takeOver: async () => undefined,
-    hub: {
-      feed: async (_cursor: string | null, signal: AbortSignal) => {
-        await new Promise<void>((resolve) => {
-          if (signal.aborted) {
-            resolve();
-            return;
-          }
-          const done = () => {
-            wakeFeed = undefined;
-            resolve();
-          };
-          wakeFeed = done;
-          signal.addEventListener("abort", done, { once: true });
-        });
-        return { cursor: "c1", events: [] };
-      },
-      status: async (payload: StatusPayload) => {
-        statuses.push(payload);
-      },
-      decline: async () => true,
-    } as unknown as LoopPorts["hub"],
-  };
-  return {
-    ports,
-    statuses,
-    tickFeed: () => wakeFeed?.(),
-  };
 }
 
 test("remembers a learned limit across restart and sign-in renewal until its reset", () => {

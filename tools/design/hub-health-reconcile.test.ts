@@ -284,5 +284,6 @@ test("reconciling cycle times reads the openings once and no checks, however man
   const reading = (words: string) =>
     queries.filter((query) => query.includes(words)).length;
   expect(reading("'pr-open'")).toBe(1);
+  expect(reading("o.source='forge-landed'")).toBe(1);
   expect(reading("o.source='ci'")).toBe(0);
 });

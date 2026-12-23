@@ -17,6 +17,7 @@ import {
 import { epicOfRow } from "./epic-progress.ts";
 import { MergeActions } from "./merge-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { onDemandReadDue } from "./viewer-rules.ts";
 import {
   currentApproval,
   type MergeStatus,
@@ -300,6 +301,7 @@ export class WorkDetail {
   #leftFeed = false;
   /** When the last details were asked for. */
   #asked = Number.NEGATIVE_INFINITY;
+  #askedAt = 0;
   #key = "";
 
   constructor(viewer: LiveViewer, actions: WorkActions) {
@@ -336,14 +338,19 @@ export class WorkDetail {
     this.#route = route;
     this.#pick = pick;
     this.#id = id;
-    this.#updateReads(id, changed, connected);
+    this.#updateReads(id, changed, connected || this.#outsideReadDue(id));
     this.#render();
     const committed = id ? state.view?.rows.get(id) : undefined;
-    this.#actions.update(
-      state,
-      route.section !== "merge" ? committed : undefined,
-    );
     this.#publication.update(state, route, committed?.workId);
+  }
+
+  #outsideReadDue(id: string | undefined): boolean {
+    return (
+      id !== undefined &&
+      !this.#showSignal &&
+      !this.#state.view?.rows.has(id) &&
+      onDemandReadDue(this.#state, this.#askedAt)
+    );
   }
 
   /** Drops what a change makes stale, and says whether anything changed. */
@@ -361,12 +368,18 @@ export class WorkDetail {
     // disappears, wait for that row to return before asking again.
     // Merge follows its pull request after a merge takes it out of the feed.
     this.#leftFeed =
+      !state.view?.activeWork &&
       !follow &&
       !moved &&
       !row &&
       (this.#leftFeed || previous !== undefined || withdrawn === true);
     const shown = this.#show?.row;
-    if (moved || this.#leftFeed || detailsChanged(row, previous, shown))
+    if (
+      moved ||
+      this.#leftFeed ||
+      withdrawn ||
+      detailsChanged(row, previous, shown)
+    )
       this.#show = undefined;
     if (changed) {
       this.#extra = undefined;
@@ -405,6 +418,7 @@ export class WorkDetail {
   }
 
   #request(id: string): void {
+    this.#askedAt = this.#state.now;
     const controller = new AbortController();
     this.#showSignal = controller;
     const asked = performance.now();
@@ -666,9 +680,19 @@ export class WorkDetail {
     );
   }
 
+  #paintActions(): void {
+    const { view, current } = this.#state;
+    const fromFeed = this.#id ? view?.rows.get(this.#id) : undefined;
+    const onDemand = current && view?.activeWork ? this.#show?.row : undefined;
+    const shown =
+      this.#route.section !== "merge" ? (fromFeed ?? onDemand) : undefined;
+    this.#actions.update(this.#state, shown);
+  }
+
   #render(): void {
     const id = this.#id;
     this.root.hidden = !id;
+    this.#paintActions();
     if (!id) {
       this.#syncPanels(this.#state, undefined);
       this.#body.replaceChildren();

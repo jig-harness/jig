@@ -54,11 +54,8 @@ transcripts apart, its stage, account, harness, model, duration and how it
 ended. A subscription pass's row carries no cost and takes no reservation,
 so a report can price its tokens from a rate card; usage that could not be
 read is kept as unavailable or partial, never as zero.
-The rest is not built yet: the allow list's reach over the measurement's replays,
-redirect refusal for Codex's built-in `openai` WebSocket route and for a
-built-in Claude Code account whose `settings.json` overrides `ANTHROPIC_BASE_URL`
-(see [the routing environment](#the-routing-environment)), and a
-minimum length beyond 8 characters are not enforced; the
+The rest is not built yet: the allow list's reach over the measurement's replays
+and a minimum length beyond 8 characters are not enforced; the
 per-run ceiling is not handed to the harness as its own limit, and a pass
 over it raises no need; Codex's provider refusals inside a drive's pass are
 not read by the drive; the low-quota forecast of a cap is not raised; and
@@ -206,8 +203,10 @@ for neither kind of account, and `process.env_keep` cannot keep one.
 **Provider accounts without a base URL.** Before admitting a Claude Code
 account for Anthropic or a Codex account for OpenAI with no `base_url`, Jig
 reads the harness settings in that account's configuration directory.
-Claude Code's `settings.json` can set `ANTHROPIC_BASE_URL` in its `env`
-block. Selecting a different provider through a cloud switch holds the account.
+For Claude Code, an `env.ANTHROPIC_BASE_URL` entry in `settings.json` holds
+the account, even when the URL names an allowed host. The settings-selected
+route has no cross-host redirect guard. Selecting a different provider
+through a cloud switch also holds the account.
 For Codex, Jig checks the `config.toml` endpoint overrides and the selected
 provider's inference and model catalog URLs. A custom provider needs an
 explicit endpoint and a legacy `profile` selector holds the account. An
@@ -221,6 +220,11 @@ or malformed file or an endpoint that fails the machine file's URL and host
 rules holds the account. The same provider host list and `provider_hosts`
 entries apply as for an explicit `base_url`. The held reason names the
 setting without showing its value.
+
+**Built-in Codex OpenAI with a base URL.** An explicit account `base_url`
+holds this account at admission. The built-in route uses WebSocket upgrades
+and has no cross-host redirect guard. The hold reason names the route and
+setting without showing the URL.
 
 | Harness | Provider | Credential | Emptied | Base URL |
 | --- | --- | --- | --- | --- |

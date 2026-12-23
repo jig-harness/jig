@@ -604,10 +604,14 @@ A host can stop in the middle of an attempt. Every 30 seconds the Hub ends each
 attempt whose lease ran out more than a minute ago and that has no result
 waiting for its owner, as `released:lease-lapsed`, and logs
 `hub.attempt-lapsed` with the host. It first looks six minutes after its own
-start, so a host can still hand in what it finished while the Hub was away. The
-issue's spent attempt is given back the first time this happens to it, so
-another host takes it; after a second lapse it waits for `jig hub work retry`.
-The attempt's agent launch stays for its host to settle when it returns, and
+start, so a host can still hand in what it finished while the Hub was away.
+The Hub gives an issue one retry across lease lapses and clean host shutdowns.
+A host that releases its lease on shutdown returns the try immediately if the
+attempt has no proposal and no unsettled write. Once the issue has used this
+retry, a later lapse or shutdown waits for `jig hub work retry`.
+After an explicit release, an unsettled launch still holds its targets until
+the host settles it.
+After a lapse, the agent launch stays for its host to settle when it returns, and
 keeps back no other round, follow-up or retry: an isolated agent reaches no
 forge, and the ended attempt can reserve no push, pull request or tracker
 write. A host that returns finds the attempt closed. An attempt whose result

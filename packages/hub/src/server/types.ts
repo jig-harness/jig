@@ -213,6 +213,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly partialHostMetrics?: boolean;
   readonly workRounds?: boolean;
   readonly workIdentity?: boolean;
+  readonly activeWork?: boolean;
   /** The client takes a whole Inbox in place of the one it has. */
   readonly inboxReplaced?: boolean;
   readonly repoIcons?: boolean;
@@ -244,6 +245,7 @@ export interface HubRequest extends HubRateLimitRequest {
 export interface HubReply {
   readonly status: number;
   readonly message: unknown;
+  readonly activeWork?: "1" | "current";
   /** The grant a host's reply rests on. The reply is signed only while it
    * holds. */
   readonly grant?: {
