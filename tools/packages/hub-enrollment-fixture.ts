@@ -242,6 +242,7 @@ export async function openHub(
     databasePath: join(scratch.directory, `${instanceId}.sqlite`),
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
     pickupLabels: options.pickupLabels ?? [],
+    repositories: options.repositories ?? [],
   };
   provision(config);
   if (!options.quarantine) endFirstStartHold(config.databasePath);
