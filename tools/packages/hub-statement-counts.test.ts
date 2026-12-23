@@ -33,13 +33,7 @@ function countStatements() {
       // `query` keeps a statement and hands the same one out again.
       if (seen.has(statement)) return statement;
       seen.add(statement);
-      for (const method of [
-        "all",
-        "get",
-        "run",
-        "values",
-        "iterate",
-      ] as const)
+      for (const method of ["all", "get", "run", "values", "iterate"] as const)
         statement[method] = counted(statement[method].bind(statement));
       return statement;
     };
@@ -116,6 +110,6 @@ test("a list of 1,000 open pull requests stays near the statements counted for A
   // About 31 for each pull request: this one is to stop growing with the list.
   const first = await page();
   expect(first).toBeGreaterThan(0);
-expect(first).toBeLessThan(32_000);
+  expect(first).toBeLessThan(32_000);
   expect(await page()).toBeLessThan(10);
 }, 60_000);
