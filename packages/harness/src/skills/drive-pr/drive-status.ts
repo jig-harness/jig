@@ -301,7 +301,10 @@ import {
 } from "./lib/status/evaluate.ts";
 import { takeInheritedHead } from "./lib/status/inherited-head.ts";
 import { runChurnBrake } from "./lib/status/churn-brake.ts";
-import { recordRoundPathsFor } from "./lib/status/round-blobs.ts";
+import {
+  bumpReadyRound,
+  persistRoundPaths,
+} from "./lib/status/record-round.ts";
 import { readDriveStateSnapshot, runDriveState } from "./lib/state/client.ts";
 import { setProbeFailure } from "./lib/status/probe-stop.ts";
 import { inheritedBotsOnly } from "./lib/thread-scope.ts";
@@ -726,7 +729,7 @@ async function main(
    * `structuralEscalationDue` plus the invariant text the last
    * acknowledgment recorded — both read from the same durable state through
    * one `drive-state.ts get` call, bounded and best-effort like `reflectDue`.
-   * Read AFTER `recordRoundPaths` files this round's anchors (case 0 calls
+   * Read AFTER `persistRoundPaths` files this round's anchors (case 0 calls
    * `emit` after it), so the field describes this pass, not the one before.
    * ADVISORY: it never reaches `report.state` or changes an exit code.
    */
@@ -761,62 +764,6 @@ async function main(
       return { due: false, invariant: null };
     }
   }
-
-  /**
-   * File this round's finding anchors into durable state, so the recurrence
-   * check has something to compare the NEXT round against.
-   *
-   * Called from case 0 ONLY, immediately after `bump-round` has succeeded —
-   * never from `emit`, which every exit path reaches. `record-paths` keys
-   * itself to the state's CURRENT round, so on any exit where the bump did not
-   * run, `rounds` still names the PREVIOUS round and this call would overwrite
-   * that round's anchors with this gate's snapshot. Two rounds' findings
-   * collapsed into one entry is not a missed signal, it is a fabricated one:
-   * the pair it was going to be compared against disappears.
-   *
-   * Its remaining guards are load-bearing on the same terms:
-   *
-   *   `!noCount` — `--no-count` is this skill's statement that an invocation
-   *   is a re-read, not a pass entry, and case 0 skips the bump under it for
-   *   exactly that reason. The same stale-round overwrite follows, so the
-   *   guard is restated here rather than inherited from the caller.
-   *
-   *   A MEASURED path list. `openThreadPaths` is `null` on every gate that
-   *   returned before enumerating, and recording `[]` there would file the
-   *   positive claim "no file drew a finding this round" — breaking the
-   *   consecutive-round chain on evidence nobody gathered, which silences the
-   *   signal rather than merely failing to arm it.
-   *
-   *   REPORTED, NOT THROWN. It returns whether the write landed (`true` when
-   *   none was owed). For `structuralEscalationDue` a failed write only
-   *   defers an advisory signal: the report reads whatever durable state
-   *   already had, stale by exactly this round's missing entry, and the
-   *   failure is said on stderr. The structural-churn brake cannot judge on
-   *   that window, since the missing round could be the one that trips it,
-   *   so with the brake on case 0 ends the gate `INDETERMINATE` instead
-   *   (`lib/status/churn-brake.ts`). `bump-round` hard-stopping on the same
-   *   class of fault does not prove THIS write succeeded: it is a separate
-   *   call, with its own lease and timeout window.
-   *
-   *   `record-paths`'s OWN stderr is PASSED THROUGH, not discarded — the same
-   *   convention `parked-keys` above uses, and for the same reason: a
-   *   non-zero exit is not the only case `record-paths` has something to say.
-   *   It also warns, on stdout-success, when the 200-path-per-round cap
-   *   truncates real anchor evidence (`ROUND_PATHS_MAX_PER_ROUND` in
-   *   `lib/state/schema.ts`) — a case the exit-code branch below cannot see,
-   *   since the write still succeeds. Discarding that warning here made a
-   *   repeated file sorted outside the retained 200 paths silently vanish
-   *   from the recurrence signal with nothing anywhere saying so.
-   */
-  const recordRoundPaths = (): Promise<boolean> =>
-    recordRoundPathsFor({
-      pr,
-      noCount,
-      sweepReconciled,
-      report,
-      driveStateScript: ctx.driveStateScript,
-      helperTimeoutSec: ctx.helperTimeoutSec,
-    });
 
   /**
    * Base drift, measured ONCE per invocation at the moment the round is
@@ -1266,6 +1213,22 @@ async function main(
     return code;
   }
 
+  async function waitOnNotSettled(): Promise<number | null> {
+    queryErrors = 0;
+    if (pollPacing === undefined) {
+      await emit(4);
+      return 4;
+    }
+    const fits = intervalFits();
+    if (fits) printCliErr(`${report.state}: ${report.reason}; waiting`);
+    if (!fits || !(await waitBeforePoll(pollPacing, report, deadline))) {
+      report.reason = `${report.reason} (gave up after ${timeout}s)`;
+      await emit(4, false);
+      return 4;
+    }
+    return null;
+  }
+
   async function stopForPollBudget(reason: string): Promise<number> {
     setProbeFailure(report);
     const code = terminal(
@@ -1700,18 +1663,8 @@ async function main(
         continue;
       }
       case 4: {
-        queryErrors = 0;
-        if (pollPacing === undefined) {
-          await emit(4);
-          return 4;
-        }
-        const fits = intervalFits();
-        if (fits) printCliErr(`${report.state}: ${report.reason}; waiting`);
-        if (!fits || !(await waitBeforePoll(pollPacing, report, deadline))) {
-          report.reason = `${report.reason} (gave up after ${timeout}s)`;
-          await emit(4, false);
-          return 4;
-        }
+        const stop = await waitOnNotSettled();
+        if (stop !== null) return stop;
         continue;
       }
       case 0: {
@@ -1728,25 +1681,9 @@ async function main(
         // another full `--max-rounds` on a counter that never advanced — a
         // bounded loop that is bounded only within one process. An unwritable
         // state dir is a real fault; say so and stop.
+        let braked: Awaited<ReturnType<typeof runChurnBrake>> = null;
         if (!noCount && backlogVerification === null) {
-          const bump = await runDriveState(
-            ["bump-round", pr, "--head", report.apiHead],
-            {
-              // CAPTURED, not discarded: the lease refusal below is only
-              // actionable if the child's own diagnostic reaches the caller.
-              stderr: "pipe",
-              timeoutSec: ctx.helperTimeoutSec,
-              scriptPath: ctx.driveStateScript,
-            },
-          );
-          // Exit 11 is not a persistence fault, and flattening it into one
-          // costs exactly what the session lease exists to provide. This is
-          // the DOCUMENTED entry point for a pass (SKILL.md § 1), so a second
-          // interactive session in one tree meets the lease HERE first — and
-          // a generic INDETERMINATE tells it to go looking for an unwritable
-          // state dir instead of naming the live holder's pid, its liveness check, and
-          // `clear-lease`. Propagate the code and the child's own diagnostic
-          // verbatim: the refusal has to reach the human who can act on it.
+          const bump = await bumpReadyRound(ctx, report.apiHead);
           if (bump.code === SESSION_LEASE_HELD_EXIT) {
             const code = outOfBand(
               report,
@@ -1757,10 +1694,6 @@ async function main(
             await emit(code);
             return code;
           }
-          // The cross-TREE refusal, kept distinct from 11 all the
-          // way out to the caller for the reason the code exists: a driver
-          // reading `SESSION_LEASE_HELD` goes looking in its own tree for a
-          // session that is not there.
           if (bump.code === DRIVE_HELD_ELSEWHERE_EXIT) {
             const code = outOfBand(
               report,
@@ -1771,33 +1704,45 @@ async function main(
             await emit(code);
             return code;
           }
-          if (bump.code !== 0) {
+          if (bump.round === undefined) {
             report.state = "INDETERMINATE";
-            report.reason = `could not record the round for ${report.apiHead} — the durable round budget would not survive a restart`;
-            if (bump.stderr) writeCliStderr(bump.stderr);
+            report.reason =
+              bump.code === 0
+                ? `bump-round for ${report.apiHead} printed no counted round`
+                : `could not record the round for ${report.apiHead} — the durable round budget would not survive a restart`;
+            if (bump.code !== 0 && bump.stderr) writeCliStderr(bump.stderr);
             await emit(1);
             return 1;
           }
+          const recorded = await persistRoundPaths(
+            ctx,
+            report,
+            bump.round,
+            sweepReconciled,
+          );
+          braked = await runChurnBrake(
+            { ...ctx, countedRound: bump.round },
+            report,
+            recorded,
+            sweepReconciled,
+          );
         }
-        // This round's finding anchors, filed against the round the bump above
-        // just counted; see the function for what a failed write costs.
-        const recorded =
-          backlogVerification === null ? await recordRoundPaths() : true;
-        // The structural-churn brake: park before the pass when the recorded
-        // rounds churn, and stop when this round's evidence did not land
-        // (`lib/status/churn-brake.ts`); never on a re-read.
-        const braked =
-          noCount || backlogVerification !== null
-            ? null
-            : await runChurnBrake(ctx, report, recorded, sweepReconciled);
+        if (braked === 1) {
+          const stop = await degrade(report.reason);
+          if (stop !== null) return stop;
+          continue;
+        }
+        if (braked === 4) {
+          const stop = await waitOnNotSettled();
+          if (stop !== null) return stop;
+          continue;
+        }
         if (braked !== null) {
-          await emit(braked);
-          return braked;
+          const exit = braked === "inspection-required" ? 1 : braked;
+          await emit(exit);
+          return exit;
         }
-        // `--bump-attempt`: record this PASS before `emit` computes
-        // `reflectDue`, so the field it reports is never one pass stale. This
-        // is what the flag exists for — see its own doc comment above for the
-        // failure it closes.
+        // `--bump-attempt`: record this PASS before `emit` computes `reflectDue`.
         //
         // Skipped when `$DRIVE_PR_TARGET` is set: that env var is only ever
         // present when `drive.ts` spawned this process as one round's pass, and
