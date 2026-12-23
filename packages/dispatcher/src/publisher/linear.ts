@@ -8,7 +8,6 @@ import {
 } from "@jig/protocol/publication-preview";
 import { MAX_SNAPSHOT_COMMENTS } from "@jig/protocol/snapshot-comments";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
-import { createHash } from "node:crypto";
 import { clip, CUT, IssueIneligible } from "../host/issue.ts";
 import { ProgramFailed } from "../host/process.ts";
 import type {
@@ -17,13 +16,23 @@ import type {
   LinearTeamSettings,
 } from "./linear-settings.ts";
 import { LinearRateLimited, person, Unanswered } from "./problem.ts";
+import { linearFollowupOperations } from "./linear-followup.ts";
+import {
+  type LinearJson as Json,
+  linearEpochMs as epochMs,
+  linearNodes as nodesOf,
+  linearObj as obj,
+  linearRecordId,
+  linearStr as str,
+  sendLinearMutation,
+  verifyLinearTeam,
+} from "./linear-graphql.ts";
 import type { Written } from "./tracker.ts";
 
 type SnapshotTracker = NonNullable<WorkerSnapshotFile["tracker"]>;
 type SnapshotComment = NonNullable<SnapshotTracker["comments"]>[number];
 type SnapshotLink = NonNullable<SnapshotTracker["links"]>[number];
 type SnapshotAttachment = NonNullable<SnapshotTracker["attachments"]>[number];
-type Json = Readonly<Record<string, unknown>>;
 
 const DEADLINE_MS = 20_000;
 const UNDO_READ_MS = 5_000;
@@ -114,10 +123,7 @@ export function claimRefusal(
 /** The ID a marked comment is created under. Linear takes the ID from its
  * caller and makes one comment for it, so the comment is found, and never made
  * twice, also when Linear does not keep the hidden mark in the text. */
-function commentIdOf(mark: string): string {
-  const hex = createHash("sha256").update(mark).digest("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
+const commentIdOf = (mark: string): string => linearRecordId(mark);
 
 export interface LinearRoute {
   readonly work: LinearWorkId;
@@ -293,23 +299,6 @@ const COMMENT_MUTATION = `mutation JigLinearComment($id: String!, $issueId: Stri
     comment { id updatedAt }
   }
 }`;
-
-const obj = (value: unknown): Json =>
-  typeof value === "object" && value !== null ? (value as Json) : {};
-const nodesOf = (value: unknown): readonly Json[] => {
-  const nodes = obj(value).nodes;
-  return Array.isArray(nodes) ? nodes.map(obj) : [];
-};
-const str = (value: unknown): string =>
-  typeof value === "string" ? value : "";
-
-function epochMs(value: unknown): number {
-  try {
-    return Temporal.Instant.from(str(value)).epochMilliseconds;
-  } catch {
-    throw new Unanswered("Linear did not report a valid timestamp");
-  }
-}
 
 function parseStates(value: unknown): LinearWorkflowState[] {
   return nodesOf(value).flatMap((node) => {
@@ -527,25 +516,18 @@ export function linearClient(
     teamId: string,
     itemId: string,
   ) {
-    if (answer.status !== 200 || answer.hasErrors || !answer.data)
-      throw new ProgramFailed(
-        `Linear refused to read issue ${itemId} (status ${answer.status})`,
-      );
-    if (str(obj(answer.data.organization).id) !== organizationId)
-      throw new ProgramFailed(
-        "The Linear token belongs to another organization",
-      );
-    const team = obj(answer.data.team);
-    if (str(team.id) !== teamId)
-      throw new ProgramFailed(
-        `Linear team ${teamId} is not visible in organization ${organizationId}`,
-      );
+    const { team, viewer } = verifyLinearTeam(
+      answer,
+      organizationId,
+      teamId,
+      `issue ${itemId}`,
+    );
     const node = nodesOf(team.issues)[0];
     if (!node || str(node.id) !== itemId)
       throw new ProgramFailed(
         `Linear issue ${itemId} does not belong to team ${teamId}`,
       );
-    return { team, node, viewer: obj(answer.data.viewer) };
+    return { team, node, viewer };
   }
 
   function buildSnapshotIssue(
@@ -706,27 +688,30 @@ export function linearClient(
     nested: "issue" | "comment",
     signal?: AbortSignal,
   ): Promise<Written> {
-    if (signal?.aborted)
-      throw new ProgramFailed("Stopped before the Linear write");
-    // A stop waits for the answer: a write cut off under way may have happened,
-    // and only a person could settle it.
-    const answer = await graphql(query, variables);
-    if (answer.status >= 400 && answer.status < 500 && answer.status !== 408)
-      return { refused: answer.status };
-    if (answer.status !== 200 || answer.hasErrors || !answer.data)
-      throw new Unanswered(
-        `Linear mutation answer was ambiguous (status ${answer.status})`,
-      );
-    const result = obj(answer.data[field]);
-    if (result.success === false) return { refused: 400 };
-    if (result.success !== true)
-      throw new Unanswered("Linear mutation did not confirm success");
-    const record = obj(result[nested]);
+    const sent = await sendLinearMutation(
+      graphql,
+      query,
+      variables,
+      field,
+      signal,
+    );
+    if ("refused" in sent) return sent;
+    const record = obj(sent.result[nested]);
     return { revision: epochMs(record.updatedAt) };
   }
 
+  const followup = linearFollowupOperations({
+    organizationId,
+    graphql,
+    readIssue,
+  });
+
   return {
     readIssue,
+    filed: followup.filed,
+    incompleteFiling: followup.incompleteFiling,
+    createFollowup: followup.createFollowup,
+    relateFollowup: followup.relateFollowup,
 
     async canPark(teamId: string, itemId: string, state: string) {
       const read = await readIssue(teamId, itemId, { openOnly: false });

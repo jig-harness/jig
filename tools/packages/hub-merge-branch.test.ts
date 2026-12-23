@@ -1,8 +1,11 @@
 // Scope: one merge at a time per base branch, and what frees a branch.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import { failure } from "../../packages/hub/src/recovery-log/integrity.ts";
+import { ask, frame } from "./hub-viewer-requests.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { openWork } from "./hub-work-fixture.ts";
+import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import {
   BASE,
   EVIDENCE,
@@ -115,24 +118,6 @@ test("an uncertain merge blocks only its base and the next press needs the new c
   ).toMatchObject({ status: 200 });
   // The PR snapshot can still look ready immediately after GitHub settles.
   expect((await reserve(next)).status).not.toBe(200);
-  // Even a new press after settlement cannot use the old cached comparison.
-  scratch.advance(1);
-  await keep(hub, scratch.clock.now(), { prNumber: 11, paths: ["widget.ts"] });
-  const oldWorkId = "pull:github.com:1001:11";
-  const [old] = (await show(hub, headers, [oldWorkId])).items;
-  assert(old);
-  const stalePress = await browserPost(
-    hub,
-    headers,
-    "wish",
-    wish(old.evidenceRevision, {
-      workId: oldWorkId,
-      prNumber: 11,
-      idempotencyKey: "after-settlement-old-base",
-    }),
-  );
-  expect(stalePress.status).toBe(409);
-  expect(old.button).toBe("none");
   scratch.advance(1);
   await keep(hub, scratch.clock.now(), {
     prNumber: 9,
@@ -161,21 +146,215 @@ test("an uncertain merge blocks only its base and the next press needs the new c
   expect(await reserve(next)).toMatchObject({ status: 200 });
   expect((await reserve(standing)).status).not.toBe(200);
 
-  // A base reset to the commit that a merge here replaced stays blocked. Any
-  // new commit on the branch frees it.
+  // An independently confirmed return can be merged, even after a hub merge
+  // replaced that commit earlier.
   const twelfth = "pull:github.com:1001:12";
-  const buttonAt = async (base: string) => {
-    scratch.advance(1);
-    await keep(hub, scratch.clock.now(), {
-      prNumber: 12,
-      base,
-      paths: ["widget.ts"],
-    });
-    return (await show(hub, headers, [twelfth])).items[0];
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), {
+    prNumber: 12,
+    base: BASE,
+    paths: ["widget.ts"],
+  });
+  expect((await show(hub, headers, [twelfth])).items[0]?.button).toBe("merge");
+});
+
+test("a base push withdraws old merge evidence before the next read", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { headers } = await configuredPublisher(scratch, hub);
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), { paths: ["widget.ts"] });
+  await keep(hub, scratch.clock.now(), {
+    prNumber: 8,
+    ref: "release",
+    paths: ["widget.ts"],
+  });
+  const control = await firstControl(hub, headers);
+  expect(control.button).toBe("merge");
+  const partition = repoPartition("github.com", "1001");
+  const row = async () => {
+    const snapshot = await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      headers,
+      frame("viewer.snapshot", { views: ["work"] }),
+    );
+    expect(snapshot.status).toBe(200);
+    const { rows } = snapshot.payload as unknown as {
+      rows: { workId: string }[];
+    };
+    return rows.find(({ workId }) => workId === "pull:github.com:1001:7");
   };
-  expect(await buttonAt(BASE)).toMatchObject({
+  expect(await row()).toMatchObject({
+    mergeableState: "clean",
+    mergeReadiness: "ready",
+  });
+  const [before] = hub.hub.captureMergeability(partition, "");
+  assert(before);
+  const delivery = {
+    partition,
+    target: '["base","main"]',
+    authenticatedIdentity: "base-push",
+    bodyDigest: `sha256:${"f".repeat(64)}`,
+    receivedAtMs: scratch.clock.now(),
+    baseMove: { ref: "main" },
+    baseOnly: true,
+  };
+  expect(await hub.hub.recordWebhookDelivery(delivery)).toMatchObject({
+    ok: true,
+  });
+  expect(await row()).toMatchObject({
+    mergeableState: "unknown",
+    mergeReadiness: "checking",
+  });
+  const answer = {
+    number: 7,
+    base: BASE,
+    head: "a".repeat(40),
+    ref: "main",
+    state: "clean",
+  };
+  expect(
+    await hub.hub.recordMergeability(partition, [{ ...before, answer }]),
+  ).toMatchObject({ ok: true, changed: false });
+  expect(await row()).toMatchObject({
+    mergeableState: "unknown",
+    mergeReadiness: "checking",
+  });
+  const after = await firstControl(hub, headers);
+  expect(after.button).toBe("none");
+  const press = await browserPost(
+    hub,
+    headers,
+    "wish",
+    wish(control.evidenceRevision),
+  );
+  expect(press).toMatchObject({
+    status: 409,
+    payload: { code: "stale-revision" },
+  });
+  expect(
+    (await show(hub, headers, ["pull:github.com:1001:8"])).items[0]?.button,
+  ).toBe("merge");
+
+  const newest = "d".repeat(40);
+  expect(
+    await hub.hub.recordWebhookDelivery({
+      ...delivery,
+      authenticatedIdentity: "next-push",
+      baseMove: { ref: "main" },
+    }),
+  ).toMatchObject({ ok: true, changed: true });
+  const [fresh] = hub.hub.captureMergeability(partition, "");
+  assert(fresh);
+  expect(
+    await hub.hub.recordMergeability(partition, [
+      {
+        ...fresh,
+        answer: { ...answer, base: newest, state: "dirty" },
+      },
+    ]),
+  ).toMatchObject({ ok: true, changed: true });
+  expect(await row()).toMatchObject({
+    mergeableState: "dirty",
+    mergeReadiness: "blocked",
+  });
+
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), {
+    base: newest,
+    paths: ["widget.ts"],
+  });
+  expect((await firstControl(hub, headers)).button).toBe("merge");
+  expect(await hub.hub.recordWebhookDelivery(delivery)).toMatchObject({
+    ok: true,
+    changed: false,
+  });
+  expect((await firstControl(hub, headers)).button).toBe("merge");
+});
+
+test("a publisher settlement survives a restart before repository invalidation", async () => {
+  using scratch = enrollmentScratch();
+  const partition = repoPartition("github.com", "1001");
+  let interrupt = false;
+  await using hub = await openWork(scratch, {
+    wrapLog: (log) => ({
+      ...log,
+      async append(entry) {
+        if (interrupt && entry.partition === partition)
+          return failure("unavailable");
+        return log.append(entry);
+      },
+    }),
+  });
+  const { headers, signed } = await configuredPublisher(scratch, hub);
+  scratch.advance(1);
+  await keep(hub, scratch.clock.now(), { paths: ["widget.ts"] });
+  await keep(hub, scratch.clock.now(), { prNumber: 8, paths: ["widget.ts"] });
+  const peer = "pull:github.com:1001:8";
+  const [before] = (await show(hub, headers, [peer])).items;
+  assert(before?.button === "merge");
+  const stalePress = (idempotencyKey: string) =>
+    browserPost(
+      hub,
+      headers,
+      "wish",
+      wish(before.evidenceRevision, {
+        workId: peer,
+        prNumber: 8,
+        idempotencyKey,
+      }),
+    );
+  const requestId = await newWish(hub, headers, "durable-base-move", "merge");
+  expect(await signed(publisherPoll)).toMatchObject({
+    payload: { step: "prepare", target: { requestId } },
+  });
+  const held = await signed({ step: "reserve", requestId, evidence: EVIDENCE });
+  expect(held).toMatchObject({ status: 200, payload: { step: "reserved" } });
+  const { reservation } = held.payload as { reservation: string };
+  expect(
+    await signed({
+      step: "consume",
+      requestId,
+      reservation,
+      evidence: EVIDENCE,
+    }),
+  ).toMatchObject({ status: 200, payload: { step: "admitted" } });
+  const sha = "d".repeat(40);
+  interrupt = true;
+  expect(
+    await signed({
+      step: "settle",
+      requestId,
+      reservation,
+      outcome: { kind: "merged", mergeCommitSha: sha },
+    }),
+  ).toMatchObject({ status: 503 });
+  interrupt = false;
+  await hub.restart();
+  expect(hub.hub.baseMoveRevision(partition)).toBe(0);
+  expect((await show(hub, headers, [peer])).items[0]).toMatchObject({
     button: "none",
     waitsFor: ["evidence"],
   });
-  expect((await buttonAt("e".repeat(40)))?.button).toBe("merge");
+  expect((await stalePress("press-before-reconciliation")).status).toBe(409);
+  expect(await hub.hub.reconcilePublishedBaseMoves(partition)).toMatchObject({
+    ok: true,
+    changed: true,
+  });
+  expect(await stalePress("press-after-reconciliation")).toMatchObject({
+    status: 409,
+    payload: { code: "stale-revision" },
+  });
+  expect(
+    hub.hub
+      .captureMergeability(partition, "")
+      .find(({ number }) => number === 8),
+  ).toMatchObject({ number: 8 });
+  expect(hub.hub.baseMoveRevision(partition)).toBe(1);
+  expect(await hub.hub.reconcilePublishedBaseMoves(partition)).toMatchObject({
+    ok: true,
+    changed: false,
+  });
 });

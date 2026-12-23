@@ -64,9 +64,25 @@ export function viewerRowFields(
     workTiming,
     workRunFacts,
     workAttemptContact,
-  }: Pick<HubRequest, "workTiming" | "workRunFacts" | "workAttemptContact">,
+    reviewOpenComments,
+    workIdentity,
+  }: Pick<
+    HubRequest,
+    | "workTiming"
+    | "workRunFacts"
+    | "workAttemptContact"
+    | "reviewOpenComments"
+    | "workIdentity"
+  >,
 ): HubReply {
-  if (workTiming && workRunFacts && workAttemptContact) return reply;
+  if (
+    workTiming &&
+    workRunFacts &&
+    workAttemptContact &&
+    reviewOpenComments &&
+    workIdentity
+  )
+    return reply;
   const message = object(reply.message);
   const field =
     typeof message?.kind === "string" && viewerRows.get(message.kind);
@@ -76,6 +92,10 @@ export function viewerRowFields(
     const row = object(value);
     if (!row) return value;
     const fields = { ...row };
+    if (!workIdentity) {
+      delete fields.assigneeId;
+      delete fields.assignees;
+    }
     if (!workTiming) {
       delete fields.agentStartedAtMs;
       delete fields.agentEndedAtMs;
@@ -88,6 +108,11 @@ export function viewerRowFields(
     if (!workAttemptContact) {
       delete fields.agentAccount;
       delete fields.lastContactAtMs;
+    }
+    const rounds = !reviewOpenComments && object(fields.reviewRounds);
+    if (rounds && "openComments" in rounds) {
+      const { openComments: _openComments, ...known } = rounds;
+      fields.reviewRounds = known;
     }
     return fields;
   };
@@ -105,7 +130,14 @@ const hostCapacityRows = new Map([
 ]);
 
 /** Older viewers use a closed schema for hosts in pages and Health. */
-export function withoutHostCapacityReason(reply: HubReply): HubReply {
+export function hostCapacityFields(
+  reply: HubReply,
+  {
+    hostCapacityReason,
+    partialHostMetrics,
+  }: Pick<HubRequest, "hostCapacityReason" | "partialHostMetrics">,
+): HubReply {
+  if (hostCapacityReason && partialHostMetrics) return reply;
   const message = object(reply.message);
   const payload = object(message?.payload);
   if (!message || !payload || typeof message.kind !== "string") return reply;
@@ -119,7 +151,15 @@ export function withoutHostCapacityReason(reply: HubReply): HubReply {
   const stripped = rows.map((value: unknown) => {
     const row = object(value);
     if (!row) return value;
-    const { limitedBy: _limitedBy, ...rest } = row;
+    const rest = { ...row };
+    if (!hostCapacityReason) delete rest.limitedBy;
+    const metrics = !partialHostMetrics && object(rest.metrics24h);
+    if (
+      metrics &&
+      (metrics.medianAttemptDurationMs === null ||
+        metrics.slotUtilizationPct === null)
+    )
+      delete rest.metrics24h;
     return rest;
   });
   const result = { ...container, [field]: stripped };
@@ -251,6 +291,28 @@ const inboxSections = new Map([
   ["viewer.snapshot", "inbox"],
   ["viewer.batch", "inboxUpdates"],
 ]);
+
+/** Older viewers use closed schemas for Work rows and Inbox items. */
+export function attemptDeclineFields(
+  reply: HubReply,
+  withDeclines: boolean | undefined,
+): HubReply {
+  if (withDeclines) return reply;
+  const message = object(reply.message);
+  if (typeof message?.kind !== "string") return reply;
+  const row = viewerRows.get(message.kind);
+  const inbox = inboxSections.get(message.kind);
+  const payload = object(message.payload);
+  if (!payload || (!row && !inbox)) return reply;
+  const strip = without("attemptDecline");
+  const fields = { ...payload };
+  for (const field of [row, inbox]) {
+    if (!field || !(field in fields)) continue;
+    const value = fields[field];
+    fields[field] = Array.isArray(value) ? value.map(strip) : strip(value);
+  }
+  return { ...reply, message: { ...message, payload: fields } };
+}
 
 /** An older dashboard would send the answer to the forge, where nobody reads
  * it, so it sees nothing of a question that an agent asks through the Hub. */

@@ -197,8 +197,12 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly workTiming?: boolean;
   readonly workRunFacts?: boolean;
   readonly workAttemptContact?: boolean;
+  readonly attemptDecline?: boolean;
   readonly roundReads?: boolean;
+  readonly reviewOpenComments?: boolean;
+  readonly partialHostMetrics?: boolean;
   readonly workRounds?: boolean;
+  readonly workIdentity?: boolean;
   /** The client takes a whole Inbox in place of the one it has. */
   readonly inboxReplaced?: boolean;
   readonly repoIcons?: boolean;
@@ -209,6 +213,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly hubQuestions?: boolean;
   readonly tokenRenewals?: boolean;
   readonly mergeWaitReason?: boolean;
+  readonly askMergeAgain?: boolean;
   /** Asks for the names that a press brings back, so that it acts on what was
    * shown. */
   readonly shownOccurrence?: boolean;

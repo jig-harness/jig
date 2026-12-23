@@ -27,6 +27,8 @@ export interface WorkAttempt {
   readonly executionPlace?: string;
   readonly runnerChoice?: string;
   readonly refusal?: string;
+  /** The decline the host reported for a failed attempt. */
+  readonly attemptDecline?: string | null;
   /** Safe catalog refusal message from a Hub refusal hold (visible to any repository viewer). */
   readonly publicationRefusal?: string;
   readonly followupSummary?: string;
@@ -69,6 +71,7 @@ export function newestAttempt(
     refusal_hold_id: string | null;
     refusal: string | null;
     host_refusal: string | null;
+    attempt_decline: string | null;
     followup_summary: string | null;
   }>(
     db,
@@ -94,6 +97,7 @@ export function newestAttempt(
             AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS runner_choice,
         coalesce(json_extract(a.proposal,'$.checkoutRefusal'),json_extract(a.proposal,'$.roundRefusal'),
           json_extract(a.proposal,'$.questionRefusal'),json_extract(a.proposal,'$.workerRefusal')) AS host_refusal,
+        json_extract(a.proposal,'$.attemptDecline') AS attempt_decline,
         json_extract(a.proposal,'$.followupSummary') AS followup_summary,
         (SELECT c.request_id FROM control_request AS c
           WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
@@ -149,6 +153,7 @@ export function newestAttempt(
       ...(executionPlace ? { executionPlace } : {}),
       ...(row.runner_choice == null ? {} : { runnerChoice: row.runner_choice }),
       ...(refusal ? { refusal } : {}),
+      attemptDecline: row.attempt_decline,
       ...refusalHold,
       ...(row.followup_summary
         ? { followupSummary: row.followup_summary }

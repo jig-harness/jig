@@ -13,7 +13,7 @@ import {
   executionDetails,
   type FinishPorts,
   finishExecution,
-  keepAnswer,
+  workerEnd,
   questionsOf,
   type UndoClaim,
 } from "./finished.ts";
@@ -65,7 +65,7 @@ import {
   offerRefusals,
 } from "./attempt-refusal.ts";
 import { outsideRoute, type Route, stageOf } from "./runner-choice.ts";
-import type { Runners } from "./runners.ts";
+import type { AttemptRunners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
 import { launchedHeld, type Offer, type Slot, type Slots } from "./slot.ts";
 import type { Measured } from "./usage.ts";
@@ -218,7 +218,7 @@ const isLinear = (workId: string) =>
 export function hostAttempts(
   ports: HostPorts,
   seats: Seats,
-  runners: Runners,
+  runners: AttemptRunners,
   shutdown: AbortSignal,
   /** Tells the Hub why no runner takes a work, or that one does. False when it
    * knew that. */
@@ -230,6 +230,7 @@ export function hostAttempts(
   ) => boolean = () => true,
 ) {
   const { config, hub, slots, clock, log } = ports;
+  const end = workerEnd(ports, runners);
   const { refuse, unfit, unroutable, unavailableRunner } = offerRefusals(
     ports,
     seats,
@@ -678,6 +679,8 @@ export function hostAttempts(
         async () => {
           // The ledger may have been busy with another attempt meanwhile.
           if (signal.aborted) return notLaunched("The attempt ended first");
+          if (!runners.start(seat.runner(), leaseId))
+            return notLaunched("The account is waiting for its trial");
           slot.write(launchedHeld(offer, grant, claim));
           let group: Group | undefined;
           try {
@@ -870,11 +873,8 @@ export function hostAttempts(
       mismatch || signal.aborted
         ? { kind: "ended" }
         : await answerOrHalt(session, order, refresh, halt, clock.now);
-    const saved = runners.savedRefusal(runner);
-    keepAnswer(ports, slot, { offer, grant }, answer, assignment.claim, saved);
-    const exitCode = await session.end();
+    const exitCode = await end(claimed, session, answer, assignment.claim);
     const elapsedMs = clock.now() - beganAtMs;
-    runners.learn(runner, answer);
     seat.agentEnded();
     log("ended", { workId, attempt, answer: answer.kind, exitCode });
     lease.workerEnded();
@@ -928,6 +928,7 @@ export function hostAttempts(
             reason = signal.reason === "work-stopped" ? "stopped" : free;
           log("not-started", { workId: grant.workId, reason: error.message });
         } finally {
+          runners.ended(seat.runner(), grant.leaseId);
           shutdown.removeEventListener("abort", onShutdown);
         }
       }

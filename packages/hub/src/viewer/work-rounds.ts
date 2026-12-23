@@ -65,7 +65,14 @@ export function withReviewRounds(
   return rows.map((row) => {
     const rounds = found.get(row.workId);
     if (!rounds) return row;
-    const { repositoryId, prNumber, newComments, isPartial, ...facts } = rounds;
+    const {
+      repositoryId,
+      prNumber,
+      newComments,
+      openComments,
+      isPartial,
+      ...facts
+    } = rounds;
     const isNamed =
       row.workId.startsWith("pull:") ||
       row.linkedPulls?.some(
@@ -78,6 +85,7 @@ export function withReviewRounds(
           reviewRounds: {
             ...facts,
             newComments: [...newComments],
+            openComments: [...openComments],
             ...(isPartial ? { partial: true } : {}),
           },
         }
@@ -126,10 +134,15 @@ export function workRoundsHandler({
             totalRounds: answer.totalRounds,
             truncated: answer.truncated,
             keptFromMs: answer.keptFromMs,
-            rounds: answer.rounds.map(({ readLater, ...round }) => ({
-              ...round,
-              ...(readLater && request.roundReads ? { readLater } : {}),
-            })),
+            rounds: answer.rounds.map(
+              ({ readLater, openComments, ...round }) => ({
+                ...round,
+                ...(readLater && request.roundReads ? { readLater } : {}),
+                ...(openComments && request.reviewOpenComments
+                  ? { openComments }
+                  : {}),
+              }),
+            ),
           },
         },
       };

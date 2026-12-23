@@ -142,7 +142,11 @@ test("a marked issue is offered once, and the offer and a wait outlive a restart
     tier3SinceMs: null,
     promotedMs: null,
   };
-  expect(record).toEqual({ offerId: offer?.offerId ?? "", wait });
+  expect(record).toEqual({
+    offerId: offer?.offerId ?? "",
+    pickupPosition: 0,
+    wait,
+  });
   expect(pickups.stored(14).record).toEqual({
     waiting: {
       status: "blocked",

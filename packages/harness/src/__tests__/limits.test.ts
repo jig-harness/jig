@@ -163,6 +163,7 @@ test.each([
       );
       expect(JSON.parse(line)).toMatchObject({
         state,
+        idleWindows: [{ name: "short", usedPercent: 0 }],
         windows: [
           { name: "weekly", usedPercent: utilization, resetsAtMs: weekly },
         ],

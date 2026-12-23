@@ -16,6 +16,10 @@ import {
   SWITCH_PATH,
 } from "@jig/protocol/rolling-upgrade-host";
 import { HEALTH_DELIVERIES_ROUTE } from "@jig/protocol/delivered-usage";
+import {
+  HEALTH_STALL_PATH,
+  HEALTH_STALL_ROUTE,
+} from "@jig/protocol/health-stall";
 import { HEALTH_TOTALS_ROUTE } from "@jig/protocol/health-totals";
 import { HEALTH_USE_ROUTE } from "@jig/protocol/health-use";
 import { PRIORITIES_STATUS_ROUTE } from "@jig/protocol/priorities-status";
@@ -156,6 +160,10 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
     name: "rollout",
     routes: { [ROLLOUT_STATUS_ROUTE.name]: ROLLOUT_STATUS_ROUTE },
   });
+  mountBinding(tables, "browser", {
+    name: "health-stall",
+    routes: { [HEALTH_STALL_ROUTE.name]: HEALTH_STALL_ROUTE },
+  });
   for (const audience of ["browser", "cli"] as const) {
     mountBinding(tables, audience, {
       name: "health-totals",
@@ -254,6 +262,7 @@ export function bodyLimit(listener: HubListener, path: string): number {
     case "/feed/push/subscribe":
     case "/feed/push/unsubscribe":
       return 8 * 1024;
+    case HEALTH_STALL_PATH:
     case "/feed/merge/withdraw":
     case "/feed/work/dispatch":
     case "/v1/epoch":

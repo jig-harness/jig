@@ -12,17 +12,18 @@
 // A lock has SLOTS. Slot 0 is the lock's own name (`jig-lock.<name>`), so an
 // earlier version of this script, which knows only that name, still excludes
 // and queues with it; slots 1 and up are `<name>-slot-<n>`. A free slot 0 is
-// taken at once. Any other slot is taken only when the machine has room for
-// one more run (`host-load.ts`: the predicted load under the cores times a
-// target, the available memory above a floor; the first run always fits), and
-// only while no exclusive holder is announced. A waiter sweeps the slots
-// without blocking, with a jittered pause between sweeps; a slot whose pid
+// taken whatever the load. Any other slot is taken only when the machine has
+// room for one more run (`host-load.ts`: the predicted load at most the cores
+// times a target, the available memory at least a floor; the first run always
+// fits), and only while no exclusive holder is announced. A waiter sweeps the
+// slots without blocking, with a jittered pause between sweeps; a slot whose pid
 // answers is skipped cheaply, and every tenth sweep judges each holder fully.
-// The check and the sweep run under a short admission lock
-// (`jig-lock.<name>.admission`), so each new holder is counted before the
-// next waiter decides. Only the check's explicit denial keeps a waiter
+// The check and the sweep, slot 0 included, run under a short admission lock
+// (`jig-lock.<name>.admission`), so each new holder is counted at its own cost
+// before the next waiter decides. Only the check's explicit denial keeps a waiter
 // waiting: a reading that fails admits, and the slot ceiling decides. With a
-// ceiling of one slot the lock is the single mutex it has always been.
+// ceiling of one slot the lock is the single mutex it has always been, taken
+// under the same admission lock because runs with more slots may share its name.
 //
 // An EXCLUSIVE holder (--exclusive; `jig gc --collect` is one) announces
 // itself (`jig-lock.<name>.exclusive`), which stops new runs from taking any
@@ -54,8 +55,9 @@
 // no symbolic-link privileges and preserving the same owner-before-acquire rule.
 //
 // The holder's process identity (`liveness.ts`: host, boot, pid and start
-// time) stands beside the lock in `<lock>.holder`, written once the lock is
-// taken and removed before it is released or reclaimed. The lock itself
+// time), working directory and declared `LOCK_RUN_COST` stand beside the lock
+// in `<lock>.holder`, written once the lock is taken and removed before it is
+// released or reclaimed. The lock itself
 // still names only the pid, so an earlier version of this script excludes
 // this one and judges its lock as it always has. A recorded identity is
 // trusted only when it names the lock's pid and was written no earlier than
@@ -85,7 +87,7 @@
 //     LOCK_SLOTS         the most runs that may hold the lock at once, 1 to 64
 //                        (default 64, so load decides; 8 with LOCK_STATIC_SLOTS)
 //     LOCK_STATIC_SLOTS  1 admits up to LOCK_SLOTS runs whatever the load
-//     LOCK_TARGET_UTIL   the share of the cores predicted load stays under (0.85)
+//     LOCK_TARGET_UTIL   the share of the cores predicted load may reach (0.85)
 //     LOCK_RUN_COST      the load one run adds (default 4)
 //     LOCK_MIN_MEM_GB    the available memory, in GiB, that must remain (8)
 //
@@ -105,8 +107,6 @@ import {
   linkSync,
   readFileSync,
   readdirSync,
-  renameSync,
-  statSync,
   writeFileSync,
   mkdirSync,
   readlinkSync,
@@ -116,29 +116,29 @@ import {
 import { basename, join } from "node:path";
 import { swallow } from "./errors.ts";
 import {
+  DEFAULT_RUN_COST,
   readHostLoad,
   roomForOneMore,
   type Admission,
   type AdmissionPolicy,
   type HostLoad,
 } from "./host-load.ts";
-import {
-  describeIdentity,
-  isAliveSync,
-  legacyIdentity,
-  ownIdentity,
-  type ProcessIdentity,
-} from "./liveness.ts";
+import { describeIdentity, isAliveSync } from "./liveness.ts";
 import { currentIso, currentMs } from "./time.ts";
 import {
   recordResourceLockSample,
   type ResourceLockSample,
 } from "./resource-lock-samples.ts";
 import {
+  MAX_RUN_COST,
   MAX_SLOTS,
+  discardFile,
   encodeLockWait,
+  holderFile,
   lockPlace,
   readLockMetadata,
+  recordHolder,
+  recordedHolder,
   resourceLockPath,
 } from "./resource-lock-waits.ts";
 /** The longest `LOCK_TIMEOUT` the lock accepts, in seconds. */
@@ -175,27 +175,6 @@ function holder(path: string, fileOwners = false): string | undefined {
     return errorCode(error) === "EINVAL" ? "" : undefined;
   }
 }
-const holderFile = (path: string) => `${path}.holder`;
-
-// The identity recorded beside `path` when it names `pid` and is no older than
-// `path` itself; otherwise the pid alone, as an earlier holder wrote it.
-function recordedHolder(
-  path: string,
-  pid: string,
-): ProcessIdentity & { workspace: string | null } {
-  try {
-    const data = readLockMetadata(holderFile(path));
-    if (
-      data !== null &&
-      String(data.identity.pid) === pid &&
-      statSync(holderFile(path)).mtimeMs >= lstatSync(path).mtimeMs
-    )
-      return { ...data.identity, workspace: data.workspace };
-  } catch (error) {
-    swallow(error, "no holder recorded beside the lock; its pid decides");
-  }
-  return { ...legacyIdentity(Number(pid)), workspace: null };
-}
 // Whether the owner `seen` at `path` keeps it, and who that owner is: only an
 // owner judged dead, or an entry naming no owner, gives it up.
 function judgeOwner(
@@ -221,23 +200,6 @@ function heldBy(lock: string, fileOwners: boolean): string {
   return /^[1-9][0-9]*$/.test(seen)
     ? describeIdentity(recordedHolder(lock, seen))
     : "an entry that names no owner";
-}
-// Record this holder's identity beside the lock it has just taken.
-function recordHolder(lock: string): void {
-  const staged = `${lock}.holder.${process.pid}.${crypto.randomUUID()}`;
-  try {
-    writeFileSync(
-      staged,
-      JSON.stringify({ ...ownIdentity(), workspace: process.cwd() }),
-      {
-        flag: "wx",
-      },
-    );
-    renameSync(staged, holderFile(lock));
-  } catch (error) {
-    swallow(error, "the holder's identity is not recorded; its pid decides");
-    rmSync(staged, { force: true });
-  }
 }
 // A wait announcement is named for its process id. If that id was reused
 // after a crash, only its recorded identity can prove the old announcement is
@@ -343,7 +305,10 @@ function slotSettings(env: NodeJS.ProcessEnv): SlotSettings {
     adaptive,
     policy: {
       targetUtilization: decimal(env, "LOCK_TARGET_UTIL", 0.85, [0, 4]),
-      runCost: decimal(env, "LOCK_RUN_COST", 4, [0, 4096]),
+      runCost: decimal(env, "LOCK_RUN_COST", DEFAULT_RUN_COST, [
+        0,
+        MAX_RUN_COST,
+      ]),
       minAvailableBytes:
         decimal(env, "LOCK_MIN_MEM_GB", 8, [0, 65536], false) * GIB,
     },
@@ -602,13 +567,14 @@ function publisher(
     try {
       linkSync(source, path);
     } finally {
-      rmSync(source, { force: true });
+      discardFile(source);
     }
   };
   const release = (path: string) => {
     if (holder(path, fileOwners) === owner) {
+      // A record that outlives its lock is older than the next one, so ignored.
+      discardFile(holderFile(path));
       try {
-        rmSync(holderFile(path), { force: true });
         rmSync(path);
       } catch {}
     }
@@ -687,11 +653,11 @@ interface Acquisition {
   /** What the wait was last on, for the message of a wait that runs out. */
   waitingOn: string;
 }
-// Keep `path`: released with the rest, and its holder's identity recorded
-// beside it at once, so a reused pid never keeps a partial hold alive.
+// Keep `path`: released with the rest, and its holder's identity and run cost
+// recorded beside it at once, so a reused pid never keeps a partial hold alive.
 function hold(a: Acquisition, path: string): void {
   a.taken.push(path);
-  recordHolder(path);
+  recordHolder(path, a.settings.policy.runCost);
 }
 const keyOf = (kind: string, holders: readonly SlotHolder[]) =>
   `${kind} ${holders.map((h) => h.pid).join(",")}`;
@@ -701,33 +667,61 @@ async function pause(a: Acquisition, ms: number): Promise<boolean> {
   await Bun.sleep(Math.min(ms, a.remaining()));
   return true;
 }
-// One mutex, as the lock has always been: poll the one name.
-async function takeSingle(a: Acquisition): Promise<void> {
+// Run `step` under the admission lock, or "busy" while another run holds it.
+// A slot taken in `step` is published and its cost recorded as one step to
+// every other admission decision.
+function underAdmission<T>(
+  a: Acquisition,
+  full: boolean,
+  step: () => T,
+): T | "busy" {
+  const admission = `${a.slot(0)}.admission`;
+  if (!a.locks.attempt(admission, full)) return "busy";
+  try {
+    recordHolder(admission);
+    return step();
+  } finally {
+    a.locks.release(admission);
+  }
+}
+// One attempt at the only slot: whether it was taken; if not, says what holds it.
+function trySingle(a: Acquisition): boolean {
   const lock = a.slot(0);
   const announcement = `${lock}.exclusive`;
-  for (;;) {
-    // An announcement whose holder died, or whose pid was reused, is not a wait.
-    a.locks.reclaim(announcement);
-    const announced = a.locks.holders([announcement]);
-    if (announced.length > 0) {
-      a.blocker = announcement;
-      a.say(
-        keyOf("exclusive", announced),
-        `an exclusive holder takes every slot: ${describeHolders(announced)}`,
-      );
-      if (!(await pause(a, a.pollMs))) return;
-      continue;
-    }
-    a.blocker = lock;
-    if (a.locks.take(lock)) {
-      hold(a, lock);
-      return;
-    }
-    a.locks.reclaim(lock);
-    const holders = a.locks.holders([lock]);
-    a.say(keyOf("held", holders), `held by ${describeHolders(holders)}`);
-    if (!(await pause(a, a.pollMs))) return;
+  // An announcement whose holder died, or whose pid was reused, is not a wait.
+  a.locks.reclaim(announcement);
+  const announced = a.locks.holders([announcement]);
+  if (announced.length > 0) {
+    a.blocker = announcement;
+    a.say(
+      keyOf("exclusive", announced),
+      `an exclusive holder takes every slot: ${describeHolders(announced)}`,
+    );
+    return false;
   }
+  a.blocker = lock;
+  // A lock seen held is not worth the admission lock other runs contend on.
+  if (a.locks.holders([lock]).length === 0) {
+    const got = underAdmission(a, true, () => {
+      if (!a.locks.take(lock)) return false;
+      hold(a, lock);
+      return true;
+    });
+    if (got === true) return true;
+    if (got === "busy") {
+      a.blocker = `${lock}.admission`;
+      a.say("admission", "another run is being admitted");
+      return false;
+    }
+  }
+  a.locks.reclaim(lock);
+  const holders = a.locks.holders([lock]);
+  a.say(keyOf("held", holders), `held by ${describeHolders(holders)}`);
+  return false;
+}
+// One mutex, as the lock has always been: poll the one name.
+async function takeSingle(a: Acquisition): Promise<void> {
+  while (!trySingle(a)) if (!(await pause(a, a.pollMs))) return;
 }
 // Every slot the lock can have, in order, after announcing the hold.
 async function takeEvery(a: Acquisition): Promise<void> {
@@ -759,12 +753,17 @@ function admitOneMore(
   if (!a.settings.adaptive)
     return { admit: true, reason: "the slot count is static" };
   try {
+    const host = a.probe();
+    // With no load average the costs decide nothing, so none is read.
+    const freshCosts =
+      host.load1 === null
+        ? []
+        : holders
+            .filter((h) => h.ageSeconds < FRESH_SECONDS)
+            .map((h) => recordedHolder(h.path, String(h.pid)).runCost);
     return roomForOneMore(
-      a.probe(),
-      {
-        count: holders.length,
-        fresh: holders.filter((h) => h.ageSeconds < FRESH_SECONDS).length,
-      },
+      host,
+      { count: holders.length, freshCosts },
       a.settings.policy,
     );
   } catch (error) {
@@ -774,11 +773,16 @@ function admitOneMore(
 }
 // Under the admission lock: a slot beyond the first, if one more run fits.
 function admittedSlot(a: Acquisition, full: boolean): string | undefined {
-  const ceiling = Array.from({ length: a.settings.slots }, (_, n) => a.slot(n));
+  // A larger caller can hold higher slots that still contribute to host load.
+  const slots = a.settings.slots;
+  const paths = Array.from(
+    { length: a.settings.adaptive ? MAX_SLOTS : slots },
+    (_, n) => a.slot(n),
+  );
   // A full sweep judges identities first, so a slot whose pid was reused
   // after its holder died neither counts as running nor blocks admission.
-  if (full) for (const path of ceiling) a.locks.reclaim(path);
-  const holders = a.locks.holders(ceiling);
+  if (full) for (const path of paths) a.locks.reclaim(path);
+  const holders = a.locks.holders(paths);
   const decision = admitOneMore(a, holders);
   if (!decision.admit) {
     a.say(
@@ -787,12 +791,17 @@ function admittedSlot(a: Acquisition, full: boolean): string | undefined {
     );
     return undefined;
   }
-  const free = ceiling.slice(1).find((path) => a.locks.attempt(path, full));
+  const free = paths
+    .slice(1, slots)
+    .find((path) => a.locks.attempt(path, full));
   if (free === undefined)
     a.say(
       keyOf("full", holders),
       `all ${a.settings.slots} slots held: ${describeHolders(holders)}`,
     );
+  // Record the holder before releasing the admission lock so the next waiter
+  // reads this slot's declared cost.
+  else hold(a, free);
   return free;
 }
 // One sweep: the slot it took, "busy" when the admission lock was, or nothing.
@@ -807,27 +816,20 @@ function sweepOnce(a: Acquisition, full: boolean): string | "busy" | undefined {
     );
     return undefined;
   }
-  if (a.locks.attempt(a.slot(0), full)) return a.slot(0);
-  const admission = `${a.slot(0)}.admission`;
-  if (!a.locks.attempt(admission, full)) return "busy";
-  recordHolder(admission);
-  try {
-    return admittedSlot(a, full);
-  } finally {
-    a.locks.release(admission);
-  }
+  return underAdmission(a, full, () => {
+    if (!a.locks.attempt(a.slot(0), full)) return admittedSlot(a, full);
+    hold(a, a.slot(0));
+    return a.slot(0);
+  });
 }
-// Sweep the slots: a free slot 0 at once, any other one when admitted.
+// Sweep the slots: a free slot 0 whatever the load, any other one when admitted.
 async function takeSlot(a: Acquisition): Promise<void> {
   // Every retry counts, busy ones too: the identity check on the admission
   // lock must come round even while a crashed holder keeps it busy.
   let sweeps = 0;
   for (;;) {
     const got = sweepOnce(a, sweeps % FULL_CHECK_EVERY === 0);
-    if (got !== undefined && got !== "busy") {
-      hold(a, got);
-      return;
-    }
+    if (got !== undefined && got !== "busy") return;
     sweeps++;
     const jitter = a.pollGiven
       ? a.pollMs * (1 + 1.5 * Math.random())

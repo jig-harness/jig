@@ -118,6 +118,7 @@ function comment(id: number, text: string, association = "MEMBER") {
     body: text,
     user: { login: association === "NONE" ? "drive-by" : "maintainer" },
     author_association: association,
+    created_at: new Date().toISOString(),
     updated_at: "2026-10-01T11:00:00Z",
   };
 }

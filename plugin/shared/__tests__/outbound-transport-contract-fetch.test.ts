@@ -102,6 +102,36 @@ transportContract("the fetch transport", (serve): TransportUnderTest => {
 });
 
 describe("the fetch transport, beyond the shared contract", () => {
+  test("a quota owner given as a function is asked before each attempt, which is admitted and recorded under it", async () => {
+    const owners = ["github:owner-a", "github:owner-b"];
+    const asked: number[] = [];
+    const read = build(
+      () => ({
+        status: 500,
+        body: "{}",
+        headers: {
+          "x-ratelimit-resource": "core",
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "4000",
+          "x-ratelimit-reset": String(Math.floor(currentMs() / 1000) + 600),
+        },
+      }),
+      {
+        quotaOwner: async ({ deadlineAt }) => {
+          asked.push(deadlineAt);
+          return owners[asked.length - 1] ?? "github:unexpected";
+        },
+      },
+    );
+    const request = { ...call(), path: "repos/o/r" };
+    await read.transport.rest(request);
+    expect(asked).toEqual([request.deadlineAt, request.deadlineAt]);
+    expect(read.records.map(({ owner }) => owner)).toEqual(owners);
+    for (const owner of owners)
+      expect(read.store.read(owner)?.requests.remaining).toBe(4000);
+    expect(read.store.read(CREDENTIAL)).toBeNull();
+  });
+
   test("a read the system answered at fault is sent once more; a write never", async () => {
     const read = build(() => ({ status: 500, body: "{}" }));
     const got = await read.transport.rest({ ...call(), path: "repos/o/r" });
@@ -117,6 +147,38 @@ describe("the fetch transport, beyond the shared contract", () => {
     expect(posted.ok ? null : posted.failure.code).toBe("server-fault");
     expect(write.records).toHaveLength(1);
   });
+
+  test.each(["deadline", "cancellation"])(
+    "does not send if owner lookup hangs past the %s",
+    async (stop) => {
+      const controller = new AbortController();
+      let sends = 0;
+      const read = build(
+        () => {
+          sends += 1;
+          return { status: 200, body: "{}" };
+        },
+        {
+          quotaOwner: () => {
+            if (stop === "cancellation") controller.abort();
+            return Promise.withResolvers<string>().promise;
+          },
+        },
+      );
+      const result = await read.transport.rest({
+        path: "repos/o/r",
+        signal: controller.signal,
+        deadlineAt: currentMs() + (stop === "deadline" ? 100 : 10_000),
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        failure: { code: "unreachable" },
+      });
+      expect(sends).toBe(0);
+      expect(read.records).toHaveLength(1);
+    },
+    1_000,
+  );
 
   test("a deadline that passes with no answer is unreachable, and a lost write says it may have landed", async () => {
     const hanging = (_url: string, init: RequestInit) =>

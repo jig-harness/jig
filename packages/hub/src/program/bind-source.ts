@@ -16,7 +16,10 @@ import {
   createSourceBindings,
   type SourceBindings,
 } from "../core/source-bindings/service.ts";
-import type { SourceSubject } from "../core/source-bindings/subjects.ts";
+import type {
+  SourceSubject,
+  TrackerSubject,
+} from "../core/source-bindings/subjects.ts";
 import { administer, askHub } from "./administration-cli.ts";
 import { type ProvisionConfig, readConfig } from "./config.ts";
 import { Refusal } from "./failure.ts";
@@ -323,7 +326,7 @@ function requireLinearConfig(sources: SourcesConfig) {
 const trackerSubjectOf = (
   organizationId: string,
   teamId: string,
-): SourceSubject => ({
+): TrackerSubject => ({
   kind: "tracker",
   trackerInstanceId: organizationId,
   trackerNamespace: teamId,
@@ -337,11 +340,11 @@ const repoSubjectOf = (ownerId: string, repoId: string): SourceSubject => ({
 });
 
 function ensureOwnedOrFree(
-  before: VerifiedBinding,
+  before: VerifiedBinding | null,
   instanceId: string,
   team: LinearTeamInfo,
 ): void {
-  if (before.mode === "managed" && before.pinnedInstanceId !== instanceId)
+  if (before?.mode === "managed" && before.pinnedInstanceId !== instanceId)
     throw new BindSourceError(
       "instanceId",
       `Linear team ${team.key} (${team.id}) is held by another Hub ("${before.pinnedInstanceId}"), not "${instanceId}".`,
@@ -363,6 +366,20 @@ async function verifyOrThrow(
 ): Promise<VerifiedBinding> {
   const answer = await service.verify(subject);
   if (isRefusal(answer))
+    throw new BindSourceError(
+      setting,
+      `Could not verify source binding (${answer.code}); check ${setting} and sources.registries.`,
+    );
+  return answer;
+}
+
+async function inspectTrackerEnrollment(
+  service: SourceBindings,
+  subject: TrackerSubject,
+  setting: string,
+): Promise<VerifiedBinding | null> {
+  const answer = await service.inspectTrackerEnrollment(subject);
+  if (answer !== null && isRefusal(answer))
     throw new BindSourceError(
       setting,
       `Could not verify source binding (${answer.code}); check ${setting} and sources.registries.`,
@@ -444,7 +461,7 @@ async function handleBind(
     repoSubject,
     nowMs,
   );
-  const before = await verifyOrThrow(
+  const before = await inspectTrackerEnrollment(
     trackerRegistry,
     trackerSubject,
     tokenSetting,
@@ -465,9 +482,12 @@ async function handleBind(
     publisherFile: cli.publisherFile,
     registryTokenFile: cli.registryTokenFile,
   });
+  const previous = bindingSummary(before, instanceId);
 
   const action =
-    before.mode === "managed" ? ("unchanged" as const) : ("activate" as const);
+    previous.mode === "managed"
+      ? ("unchanged" as const)
+      : ("activate" as const);
   if (!cli.json)
     printBindPlan({
       dryRun: cli.dryRun,
@@ -486,13 +506,12 @@ async function handleBind(
       `${setup.repository.owner}/${setup.repository.name}`,
     );
 
-  let after: VerifiedBinding | undefined =
-    action === "unchanged" ? before : undefined;
+  let after = action === "unchanged" ? before : null;
   if (!cli.dryRun && action === "activate") {
     requireDrained(cli, "write");
     const activated = await trackerRegistry.activate(trackerSubject, {
       instanceId,
-      authorityGeneration: before.authorityGeneration + 1,
+      authorityGeneration: previous.authorityGeneration + 1,
       unresolvedSends: 0,
       trackerBinding: expectedTrackerBinding(setup),
     });
@@ -522,7 +541,7 @@ async function handleBind(
       },
       publisherChecked: setup.publisherChecked,
       states: formatStates(setup),
-      before: bindingSummary(before, instanceId),
+      before: previous,
       after: after ? bindingSummary(after, instanceId) : null,
     }),
   );

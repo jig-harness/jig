@@ -442,6 +442,7 @@ export interface WaitingItem {
 /** Pure output of `evaluateEligibility`. */
 export interface EligibilityResult {
   readonly evaluatedAtMs: number;
+  readonly pickupOrder: readonly string[];
   readonly offers: readonly EligibleOffer[];
   readonly duties: readonly EligibleDutyOffer[];
   readonly waiting: readonly WaitingItem[];

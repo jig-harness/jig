@@ -11,6 +11,9 @@ import { deferToTracker } from "../../../../packages/harness/src/skills/resolve-
 import { fileDeferred } from "../../../../packages/harness/src/skills/resolve-review-comments/file-deferred.ts";
 import { withDeferredEntry } from "../../../../packages/harness/src/shared/review-threads/deferred-section.ts";
 import { fileDriveDeferral } from "../../../../packages/harness/src/skills/resolve-review-comments/lib/drive-deferral.ts";
+import { reviewConfig } from "../../../../plugin/shared/consumer.ts";
+import { parseCatalog } from "../../../../plugin/shared/change-areas/change-areas-catalog.ts";
+import type { Taxonomy } from "../../../../plugin/shared/taxonomy/taxonomy.ts";
 import { fakeForge, PR_URL } from "./deferred-forge.ts";
 import {
   conn,
@@ -491,5 +494,220 @@ describe("tracker-independent deferral batches", () => {
         labels: ["pr-followup"],
       }),
     ).rejects.toThrow("did not retain");
+  });
+
+  test("fileDeferred refuses adding a label that exceeds a category max on an existing batch", async () => {
+    const f = fixture("github");
+    const taxonomy: Taxonomy = {
+      types: ["bug"],
+      statuses: [],
+      groups: [
+        {
+          id: "repo",
+          required: false,
+          notRequiredOn: [],
+          labels: ["repo:web", "repo:api"],
+        },
+      ],
+      categories: [
+        {
+          id: "program",
+          prefix: "program:",
+          labels: ["program:alpha", "program:beta"],
+          open: null,
+          max: 1,
+          recommended: false,
+          required: true,
+          notRequiredOn: [],
+          fieldOnly: false,
+          requires: [],
+          requiresOneOf: [],
+        },
+      ],
+      flags: [
+        {
+          id: "pr-followup",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+      ],
+    };
+    const thread = `${PR_URL}#discussion_r2`;
+    const first = await deferToTracker(f.tracker, {
+      repo: reviewConfig().repo_label ?? "example/project",
+      pr: "42",
+      type: "bug",
+      identity: `Deferred finding: ${PR_URL}#discussion_r1`,
+      text: "existing finding",
+      category: "correctness",
+      priority: 3,
+      labels: ["pr-followup", "program:alpha"],
+    });
+    const forge = fakeForge(
+      withDeferredEntry("", {
+        source: thread,
+        type: "bug",
+        severity: "medium",
+        category: "correctness",
+        finding: "conflicting finding",
+        reason: "later",
+      }).body,
+    );
+    forge.threadPaths = async () => new Map([[thread, "beta/file.ts"]]);
+    const catalog = parseCatalog({
+      areas: {
+        beta: { paths: ["beta/**"], tracker: { labels: ["program:beta"] } },
+      },
+    });
+    const result = await fileDeferred(forge, f.tracker, "42", {
+      label: "pr-followup",
+      facets: null,
+      taxonomy,
+      catalog: () => ({ catalog }),
+    });
+    expect(result.why).toContain(
+      "2 labels of category 'program', more than its max 1",
+    );
+    expect(must(f.issues.get(first.identifier)).labels).toEqual([
+      "pr-followup",
+      "program:alpha",
+    ]);
+  });
+
+  test("fileDeferred allows adding a finding that repeats the existing batch's max-1 category label", async () => {
+    const f = fixture("github");
+    const taxonomy: Taxonomy = {
+      types: ["bug"],
+      statuses: [],
+      groups: [],
+      categories: [
+        {
+          id: "program",
+          prefix: "program:",
+          labels: ["program:alpha", "program:beta"],
+          open: null,
+          max: 1,
+          recommended: false,
+          required: true,
+          notRequiredOn: [],
+          fieldOnly: false,
+          requires: [],
+          requiresOneOf: [],
+        },
+      ],
+      flags: [
+        {
+          id: "pr-followup",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+      ],
+    };
+    const thread = `${PR_URL}#discussion_r2`;
+    const first = await deferToTracker(f.tracker, {
+      repo: reviewConfig().repo_label ?? "example/project",
+      pr: "42",
+      type: "bug",
+      identity: `Deferred finding: ${PR_URL}#discussion_r1`,
+      text: "existing finding",
+      category: "correctness",
+      priority: 3,
+      labels: ["pr-followup", "program:alpha"],
+    });
+    const forge = fakeForge(
+      withDeferredEntry("", {
+        source: thread,
+        type: "bug",
+        severity: "medium",
+        category: "correctness",
+        finding: "matching finding",
+        reason: "later",
+      }).body,
+    );
+    forge.threadPaths = async () => new Map([[thread, "alpha/file.ts"]]);
+    const catalog = parseCatalog({
+      areas: {
+        alpha: { paths: ["alpha/**"], tracker: { labels: ["program:alpha"] } },
+      },
+    });
+    const result = await fileDeferred(forge, f.tracker, "42", {
+      label: "pr-followup",
+      facets: null,
+      taxonomy,
+      catalog: () => ({ catalog }),
+    });
+    expect(result.forPerson).toEqual([]);
+    expect(result.why).toBeNull();
+    expect(must(f.issues.get(first.identifier)).labels).toEqual([
+      "pr-followup",
+      "program:alpha",
+    ]);
+  });
+
+  test("fileDeferred still refuses adding a conflicting group label on an existing batch", async () => {
+    const f = fixture("github");
+    const taxonomy: Taxonomy = {
+      types: ["bug"],
+      statuses: [],
+      groups: [
+        {
+          id: "repo",
+          required: true,
+          notRequiredOn: [],
+          labels: ["repo:web", "repo:api"],
+        },
+      ],
+      categories: [],
+      flags: [
+        {
+          id: "pr-followup",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+      ],
+    };
+    const thread = `${PR_URL}#discussion_r2`;
+    const first = await deferToTracker(f.tracker, {
+      repo: reviewConfig().repo_label ?? "example/project",
+      pr: "42",
+      type: "bug",
+      identity: `Deferred finding: ${PR_URL}#discussion_r1`,
+      text: "existing finding",
+      category: "correctness",
+      priority: 3,
+      labels: ["pr-followup", "repo:web"],
+    });
+    const forge = fakeForge(
+      withDeferredEntry("", {
+        source: thread,
+        type: "bug",
+        severity: "medium",
+        category: "correctness",
+        finding: "conflicting group finding",
+        reason: "later",
+      }).body,
+    );
+    forge.threadPaths = async () => new Map([[thread, "api/file.ts"]]);
+    const catalog = parseCatalog({
+      areas: {
+        api: { paths: ["api/**"], tracker: { labels: ["repo:api"] } },
+      },
+    });
+    const result = await fileDeferred(forge, f.tracker, "42", {
+      label: "pr-followup",
+      facets: null,
+      taxonomy,
+      catalog: () => ({ catalog }),
+    });
+    expect(result.why).toContain(
+      "more than one label of group 'repo': repo:web, repo:api (pick one)",
+    );
+    expect(must(f.issues.get(first.identifier)).labels).toEqual([
+      "pr-followup",
+      "repo:web",
+    ]);
   });
 });

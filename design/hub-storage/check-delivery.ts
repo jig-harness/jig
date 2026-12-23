@@ -15,6 +15,7 @@ import type { ChargeKey } from "./fold-delivery.ts";
 import { byCodeUnit, type Projection, project } from "./project-delivery.ts";
 import {
   type Arrival,
+  canonical,
   type Ledger,
   type Message,
   openHub,
@@ -221,17 +222,19 @@ function replay(
     worked.epic,
     verified,
   );
-  for (const arrival of arrivals) hub.apply(arrival);
-  const result = project(hub, {
-    ...worked,
-    requiredChecks: worked.ledger.requiredChecks,
-    verified,
-  });
-  hub.db.close();
-  return result;
+  try {
+    for (const arrival of arrivals) hub.apply(arrival);
+    return project(hub, {
+      ...worked,
+      requiredChecks: worked.ledger.requiredChecks,
+      verified,
+    });
+  } finally {
+    hub.db.close();
+  }
 }
 
-interface Expectation {
+export interface Expectation {
   name: string;
   arrivals: readonly Arrival[];
   verified: readonly Verified[];
@@ -258,6 +261,54 @@ function ordersOf(
   ];
 }
 
+/** Which labels a replay refuses in this order: a later payload under the
+ * same caller, kind and idempotency key has a different digest. */
+function refusalOf(arrivals: readonly Arrival[]): string[] {
+  const known = new Set([
+    "tracker.observed",
+    "forge.observed",
+    "ci.observed",
+    "work.result",
+  ]);
+  const seen = new Map<string, string>();
+  const refused: string[] = [];
+  for (const { label, caller, message } of arrivals) {
+    if (!known.has(message.kind)) {
+      refused.push(label);
+      continue;
+    }
+    const key = JSON.stringify([
+      caller,
+      message.kind,
+      String(message.payload.idempotencyKey),
+    ]);
+    const digest = canonical(message.payload);
+    if (!seen.has(key)) {
+      seen.set(key, digest);
+    } else if (seen.get(key) !== digest) {
+      refused.push(label);
+    }
+  }
+  return [...new Set(refused)].sort(byCodeUnit);
+}
+
+/**
+ * An order-dependent refusal is one of the outcomes the variation declares,
+ * and it refuses at least what this order's divergent or unknown arrivals
+ * demand; a declared refusal with another cause, such as an unleased
+ * attempt, may come on top.
+ */
+function refusedAsDeclared(
+  refused: readonly string[],
+  declared: readonly (readonly string[])[],
+  arrivals: readonly Arrival[],
+): boolean {
+  return (
+    declared.some((one) => isDeepStrictEqual(refused, one)) &&
+    refusalOf(arrivals).every((label) => refused.includes(label))
+  );
+}
+
 /** Replay in every order and compare; returns the number of replays. */
 function expectAll(worked: WorkedDelivery, e: Expectation): number {
   const orders = ordersOf(e.arrivals, e.ordered);
@@ -269,15 +320,10 @@ function expectAll(worked: WorkedDelivery, e: Expectation): number {
     );
     // Name the variation, order and each differing measure.
     const differ = (Object.keys(e.expected) as (keyof Projection)[])
-      .filter(
-        (key) =>
-          !isDeepStrictEqual(actual[key], e.expected[key]) &&
-          !(
-            key === "refused" &&
-            e.refusedAnyOf?.some((one) =>
-              isDeepStrictEqual(actual.refused, one),
-            )
-          ),
+      .filter((key) =>
+        key === "refused" && e.refusedAnyOf !== undefined
+          ? !refusedAsDeclared(actual.refused, e.refusedAnyOf, list)
+          : !isDeepStrictEqual(actual[key], e.expected[key]),
       )
       .map(
         (key) =>
@@ -323,6 +369,19 @@ function variationOf(
   };
 }
 
+/**
+ * A variation delivered twice changes nothing, like the whole stream: the
+ * second copy follows the complete first one, and an unordered variation is
+ * still replayed in every order.
+ */
+export function deliveredTwice(one: Expectation): Expectation {
+  return {
+    ...one,
+    name: `${one.name}, delivered twice`,
+    arrivals: [...one.arrivals, ...one.arrivals],
+  };
+}
+
 export function checkDelivery(
   worked = workedDelivery,
   root = resolvePath(import.meta.dir, "..", ".."),
@@ -362,12 +421,7 @@ export function checkDelivery(
   for (const variation of worked.cases) {
     const one = variationOf(worked, stream, variation, check, protocol);
     replays += expectAll(worked, one);
-    // A variation delivered twice, in every arrival order, changes nothing.
-    replays += expectAll(worked, {
-      ...one,
-      name: `${one.name}, delivered twice`,
-      arrivals: [...one.arrivals, ...one.arrivals].sort((a, b) => a.at - b.at),
-    });
+    replays += expectAll(worked, deliveredTwice(one));
   }
   return { variations: worked.cases.length, replays };
 }

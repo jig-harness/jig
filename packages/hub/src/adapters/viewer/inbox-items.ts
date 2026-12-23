@@ -17,7 +17,12 @@ import {
   publicationOccurrence,
   retryInboxId,
 } from "../../storage/work-id.ts";
-import { awaitsApproval, isFollowup, isPublished } from "./attempt-facts.ts";
+import {
+  attemptDeclineOf,
+  awaitsApproval,
+  isFollowup,
+  isPublished,
+} from "./attempt-facts.ts";
 import {
   inConflict,
   isLiveAttempt,
@@ -406,6 +411,7 @@ function exhaustedEntry(
       occurrenceId: inboxId,
       category: "budget-exhausted",
       summary: clipSummary(`No attempts remain: ${itemName(work)}`),
+      ...attemptDeclineOf(work, hostVisible),
       createdAtMs: Math.max(0, work.changedAtMs),
     },
   };

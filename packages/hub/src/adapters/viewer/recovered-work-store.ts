@@ -223,6 +223,9 @@ export function createRecoveredViewerWorkStore(
               ),
               reason: reason ?? null,
               outcome: { receipt, repoId },
+              ...(decision.attribution === undefined
+                ? {}
+                : { attribution: decision.attribution }),
             });
             if (refusal === undefined) return succeed(undefined);
             return refusal.code === "person-required"

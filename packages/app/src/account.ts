@@ -211,6 +211,7 @@ export class AccountCard {
       authority?.grantExpiresAtMs,
       authority?.capabilities,
       authority?.fleetScope,
+      authority?.workIdentities,
     ]);
     if (key === this.#key) return;
     this.#key = key;
@@ -251,6 +252,14 @@ export class AccountCard {
           ["work", "Machines", hosts[authority.fleetScope]],
           ["clock", "Access ends", until],
         ),
+        !!authority.workIdentities?.length &&
+          facts([
+            "account",
+            "You are",
+            authority.workIdentities
+              .map(({ source, id }) => `${id} (${source})`)
+              .join(", "),
+          ]),
         h("p", "", "You can’t change permissions here."),
       ),
     );

@@ -1,27 +1,31 @@
 // Scope: the source-binding registry port over a local bare Git repository,
 // through the `git` command (an argument list, never a shell). `git
-// update-ref <ref> <new> <old>` is the compare-and-swap, and the
-// repository's `receive.denyNonFastForwards` and `receive.denyDeletes` are
-// its protection. Every call runs with an explicit environment: no system or
-// global configuration, a fixed identity, literal pathspecs, and no
-// replacement objects or grafts, so only the objects the protected branch
-// names are read; a shallow repository is refused.
+// update-ref <ref> <new> <old>` is the compare-and-swap. Every call runs
+// with an explicit environment: no system or global configuration, a fixed
+// identity, literal pathspecs, and no replacement objects or grafts, so only
+// the objects the branch names are read; a shallow repository is refused.
 //
-// For development and tests only. The `receive.*` settings govern what `git
-// push` may do; they do not stop a program that writes the repository's refs
-// directly, as this adapter does, from rewriting or deleting the branch.
+// For development and tests only. A local repository has no protection that
+// governs every writer: the `receive.*` settings govern what `git push` may
+// do, and a program that writes the repository's refs directly, as this
+// adapter does, still rewrites or deletes the branch. So this adapter
+// reports no protection and refuses nothing as a protected registry.
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type BranchProtection,
+  type CallBounds,
   type CommitInput,
   type GitRefStore,
   RegistryOperationError,
   TransientRegistryError,
 } from "../../core/source-bindings/git-ref-store.ts";
-import { isRegistryPath } from "../../core/source-bindings/subjects.ts";
+import {
+  isRegistryPath,
+  type RepositorySubject,
+} from "../../core/source-bindings/subjects.ts";
 
 interface Run {
   exitCode: number;
@@ -73,6 +77,13 @@ function nothingFound(run: Run): boolean {
 /** Far above what any one command takes, so only one that hangs reaches it. */
 const DEFAULT_TIMEOUT_MS = 30_000;
 
+/** One call's deadline: what is left of the caller's bound or the adapter's own default. */
+interface Timer {
+  signal?: AbortSignal;
+  remaining(): number;
+  limit: number;
+}
+
 export class LocalGitRefStore implements GitRefStore {
   readonly #gitDir: string;
   readonly #timeoutMs: number;
@@ -86,28 +97,32 @@ export class LocalGitRefStore implements GitRefStore {
     this.#timeoutMs = timeoutMs;
   }
 
-  async protection(_branch: string): Promise<BranchProtection> {
-    return {
-      nonFastForwardBlocked: await this.#flag("receive.denyNonFastForwards"),
-      deletionBlocked: await this.#flag("receive.denyDeletes"),
-    };
+  /** Nothing in a local repository governs every writer, so it never claims protection. */
+  async protection(
+    _branch: string,
+    _bounds?: CallBounds,
+  ): Promise<BranchProtection> {
+    return { nonFastForwardBlocked: false, deletionBlocked: false };
   }
 
-  async readRef(branch: string): Promise<string | null> {
-    const run = await this.#git([
-      "rev-parse",
-      "--verify",
-      "--quiet",
-      `refs/heads/${branch}^{commit}`,
-    ]);
+  async readRef(branch: string, bounds?: CallBounds): Promise<string | null> {
+    const timer = this.#timer(bounds);
+    const run = await this.#git(
+      ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`],
+      timer,
+    );
     if (nothingFound(run)) return null;
     return this.#output(run, "rev-parse").trim();
   }
 
-  async readCommit(oid: string): Promise<{ parents: string[] }> {
+  async readCommit(
+    oid: string,
+    bounds?: CallBounds,
+  ): Promise<{ parents: string[] }> {
     requireOid(oid);
+    const timer = this.#timer(bounds);
     const text = this.#output(
-      await this.#git(["cat-file", "commit", oid]),
+      await this.#git(["cat-file", "commit", oid], timer),
       "cat-file commit",
     );
     const header = text.slice(0, text.indexOf("\n\n"));
@@ -119,17 +134,18 @@ export class LocalGitRefStore implements GitRefStore {
     };
   }
 
-  async readFile(commitOid: string, path: string): Promise<string | null> {
+  async readFile(
+    commitOid: string,
+    path: string,
+    bounds?: CallBounds,
+  ): Promise<string | null> {
     requireOid(commitOid);
+    const timer = this.#timer(bounds);
     const listing = this.#output(
-      await this.#git([
-        "ls-tree",
-        "-z",
-        "--full-tree",
-        `${commitOid}^{commit}`,
-        "--",
-        path,
-      ]),
+      await this.#git(
+        ["ls-tree", "-z", "--full-tree", `${commitOid}^{commit}`, "--", path],
+        timer,
+      ),
       "ls-tree",
     );
     if (listing === "") return null;
@@ -137,21 +153,19 @@ export class LocalGitRefStore implements GitRefStore {
     if (match === null || match[2] !== path)
       throw new RegistryOperationError(`${path} is not a regular file`);
     return this.#output(
-      await this.#git(["cat-file", "blob", match[1] as string]),
+      await this.#git(["cat-file", "blob", match[1] as string], timer),
       "cat-file blob",
     );
   }
 
-  async listFiles(commitOid: string): Promise<string[]> {
+  async listFiles(commitOid: string, bounds?: CallBounds): Promise<string[]> {
     requireOid(commitOid);
+    const timer = this.#timer(bounds);
     const listing = this.#output(
-      await this.#git([
-        "ls-tree",
-        "-r",
-        "-z",
-        "--full-tree",
-        `${commitOid}^{commit}`,
-      ]),
+      await this.#git(
+        ["ls-tree", "-r", "-z", "--full-tree", `${commitOid}^{commit}`],
+        timer,
+      ),
       "ls-tree",
     );
     if (listing === "") return [];
@@ -180,44 +194,45 @@ export class LocalGitRefStore implements GitRefStore {
   async isAncestor(
     ancestorOid: string,
     descendantOid: string,
+    bounds?: CallBounds,
   ): Promise<boolean> {
     requireOid(ancestorOid);
     requireOid(descendantOid);
+    const timer = this.#timer(bounds);
     const descType = this.#output(
-      await this.#git(["cat-file", "-t", descendantOid]),
+      await this.#git(["cat-file", "-t", descendantOid], timer),
       "cat-file -t",
     ).trim();
     if (descType !== "commit")
       throw new RegistryOperationError(`${descendantOid} is not a commit`);
     if (ancestorOid === descendantOid) return true;
-    const anc = await this.#git([
-      "rev-parse",
-      "--verify",
-      "--quiet",
-      `${ancestorOid}^{commit}`,
-    ]);
+    const anc = await this.#git(
+      ["rev-parse", "--verify", "--quiet", `${ancestorOid}^{commit}`],
+      timer,
+    );
     if (nothingFound(anc)) return false;
     this.#output(anc, "rev-parse");
-    const check = await this.#git([
-      "merge-base",
-      "--is-ancestor",
-      ancestorOid,
-      descendantOid,
-    ]);
+    const check = await this.#git(
+      ["merge-base", "--is-ancestor", ancestorOid, descendantOid],
+      timer,
+    );
     if (check.exitCode === 1 && check.stderr === "") return false;
     if (check.exitCode !== 0)
       throw new RegistryOperationError(
         `git merge-base exited ${check.exitCode}: ${tail(check.stderr)}`,
       );
     const walk = this.#output(
-      await this.#git([
-        "rev-list",
-        "--first-parent",
-        "--topo-order",
-        "--parents",
-        descendantOid,
-        `^${ancestorOid}`,
-      ]),
+      await this.#git(
+        [
+          "rev-list",
+          "--first-parent",
+          "--topo-order",
+          "--parents",
+          descendantOid,
+          `^${ancestorOid}`,
+        ],
+        timer,
+      ),
       "rev-list",
     ).trim();
     if (walk === "") return false;
@@ -230,8 +245,9 @@ export class LocalGitRefStore implements GitRefStore {
     return expected === ancestorOid;
   }
 
-  async writeCommit(input: CommitInput): Promise<string> {
+  async writeCommit(input: CommitInput, bounds?: CallBounds): Promise<string> {
     if (input.parent !== null) requireOid(input.parent);
+    const timer = this.#timer(bounds);
     const index = join(tmpdir(), `jig-registry-index-${randomUUID()}`);
     const env = { GIT_INDEX_FILE: index };
     try {
@@ -240,6 +256,7 @@ export class LocalGitRefStore implements GitRefStore {
           input.parent === null
             ? ["read-tree", "--empty"]
             : ["read-tree", input.parent],
+          timer,
           { env },
         ),
         "read-tree",
@@ -247,20 +264,23 @@ export class LocalGitRefStore implements GitRefStore {
       const entries: string[] = [];
       for (const [path, text] of Object.entries(input.files)) {
         const blob = this.#output(
-          await this.#git(["hash-object", "-w", "--stdin"], { stdin: text }),
+          await this.#git(["hash-object", "-w", "--stdin"], timer, {
+            stdin: text,
+          }),
           "hash-object",
         ).trim();
         entries.push(`100644 ${blob}\t${path}\0`);
       }
       this.#output(
-        await this.#git(["update-index", "-z", "--add", "--index-info"], {
-          env,
-          stdin: entries.join(""),
-        }),
+        await this.#git(
+          ["update-index", "-z", "--add", "--index-info"],
+          timer,
+          { env, stdin: entries.join("") },
+        ),
         "update-index",
       );
       const tree = this.#output(
-        await this.#git(["write-tree"], { env }),
+        await this.#git(["write-tree"], timer, { env }),
         "write-tree",
       ).trim();
       const date = `${Math.floor(input.timeMs / 1000)} +0000`;
@@ -268,9 +288,8 @@ export class LocalGitRefStore implements GitRefStore {
       return this.#output(
         await this.#git(
           ["commit-tree", tree, ...parents, "-m", input.message],
-          {
-            env: { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
-          },
+          timer,
+          { env: { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } },
         ),
         "commit-tree",
       ).trim();
@@ -283,30 +302,37 @@ export class LocalGitRefStore implements GitRefStore {
     branch: string,
     newOid: string,
     expectedOldOid: string | null,
+    bounds?: CallBounds,
   ): Promise<"updated" | "conflict"> {
     requireOid(newOid);
     if (expectedOldOid !== null) requireOid(expectedOldOid);
-    const run = await this.#git([
-      "update-ref",
-      `refs/heads/${branch}`,
-      newOid,
-      expectedOldOid ?? "0".repeat(newOid.length),
-    ]);
+    const timer = this.#timer(bounds);
+    const run = await this.#git(
+      [
+        "update-ref",
+        `refs/heads/${branch}`,
+        newOid,
+        expectedOldOid ?? "0".repeat(newOid.length),
+      ],
+      timer,
+    );
     if (run.exitCode === 0) return "updated";
     // A refused update whose branch moved lost the race; one whose branch
     // still holds the expected commit failed for another reason (a lock
     // held a moment), which the core settles by reading back.
-    if ((await this.readRef(branch)) !== expectedOldOid) return "conflict";
+    if ((await this.readRef(branch, bounds)) !== expectedOldOid)
+      return "conflict";
     throw new TransientRegistryError(
       `git update-ref failed while the branch held the expected commit: ${tail(run.stderr)}`,
     );
   }
 
-  /** A boolean repository setting; unset reads as false. */
-  async #flag(key: string): Promise<boolean> {
-    const run = await this.#git(["config", "--type=bool", "--get", key]);
-    if (nothingFound(run)) return false;
-    return this.#output(run, "config").trim() === "true";
+  /** A local repository has no forge transfer history: the development stand-in reports none. */
+  async repositoryTransferred(
+    _subject: RepositorySubject,
+    _bounds?: CallBounds,
+  ): Promise<boolean> {
+    return false;
   }
 
   #output(run: Run, what: string): string {
@@ -317,8 +343,22 @@ export class LocalGitRefStore implements GitRefStore {
     return run.stdout;
   }
 
+  #timer(bounds?: CallBounds): Timer {
+    const limit = Math.min(
+      this.#timeoutMs,
+      Math.max(1, bounds?.timeoutMs ?? this.#timeoutMs),
+    );
+    const deadline = performance.now() + limit;
+    return {
+      ...(bounds?.signal === undefined ? {} : { signal: bounds.signal }),
+      limit,
+      remaining: () => Math.max(1, Math.ceil(deadline - performance.now())),
+    };
+  }
+
   async #git(
     args: string[],
+    timer: Timer,
     options: { env?: CallEnv; stdin?: string } = {},
   ): Promise<Run> {
     // A shallow repository's history ends early on purpose: it cannot prove absence.
@@ -326,6 +366,8 @@ export class LocalGitRefStore implements GitRefStore {
       throw new RegistryOperationError(
         "the registry repository is shallow, so its history is incomplete",
       );
+    if (timer.signal?.aborted)
+      throw new TransientRegistryError(`git ${args[0]} was stopped`);
     const child = Bun.spawn(
       [
         "git",
@@ -345,18 +387,32 @@ export class LocalGitRefStore implements GitRefStore {
           options.stdin === undefined ? "ignore" : new Blob([options.stdin]),
         stdout: "pipe",
         stderr: "pipe",
-        timeout: this.#timeoutMs,
+        timeout: timer.remaining(),
         killSignal: "SIGKILL",
       },
     );
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
+    const stop = () => {
+      child.kill("SIGKILL");
+    };
+    timer.signal?.addEventListener("abort", stop, { once: true });
+    if (timer.signal?.aborted) stop();
+    let stdout: string;
+    let stderr: string;
+    let exitCode: number;
+    try {
+      [stdout, stderr, exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+    } finally {
+      timer.signal?.removeEventListener("abort", stop);
+    }
+    if (timer.signal?.aborted)
+      throw new TransientRegistryError(`git ${args[0]} was stopped`);
     if (child.signalCode === "SIGKILL")
       throw new TransientRegistryError(
-        `git ${args[0]} was stopped, at the latest after ${this.#timeoutMs} ms`,
+        `git ${args[0]} was stopped, at the latest after ${timer.limit} ms`,
       );
     return { exitCode, stdout, stderr };
   }

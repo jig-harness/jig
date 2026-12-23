@@ -507,6 +507,11 @@
           "minLength": 1,
           "maxLength": 256
         },
+        "attemptDecline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
         "checking": {
           "type": "boolean"
         },
@@ -551,6 +556,18 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "assignees": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "maxItems": 64
+        },
+        "assigneeId": {
+          "$ref": "common.schema.json#/$defs/nullableString"
         },
         "approval": {
           "$ref": "#/$defs/viewerApproval"
@@ -705,6 +722,11 @@
           "minLength": 1,
           "maxLength": 256
         },
+        "attemptDecline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
         "createdAtMs": {
           "$ref": "common.schema.json#/$defs/epochMs"
         },
@@ -770,12 +792,26 @@
           "$ref": "common.schema.json#/$defs/nonNegSeq"
         },
         "medianAttemptDurationMs": {
-          "$ref": "common.schema.json#/$defs/durationMs"
+          "oneOf": [
+            {
+              "$ref": "common.schema.json#/$defs/durationMs"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "slotUtilizationPct": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "tokenSummary": {
           "type": "object",
@@ -1681,6 +1717,24 @@
       },
       "additionalProperties": false
     },
+    "workIdentities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "id"],
+        "properties": {
+          "source": {
+            "$ref": "common.schema.json#/$defs/subjectId"
+          },
+          "id": {
+            "$ref": "common.schema.json#/$defs/subjectId"
+          }
+        },
+        "additionalProperties": false
+      },
+      "maxItems": 32,
+      "uniqueItems": true
+    },
     "viewerHelloReply": {
       "type": "object",
       "required": ["kind", "v", "id", "replyTo", "payload"],
@@ -1755,6 +1809,9 @@
             },
             "csrfToken": {
               "$ref": "common.schema.json#/$defs/base64UrlToken"
+            },
+            "workIdentities": {
+              "$ref": "#/$defs/workIdentities"
             },
             "githubPickupLabel": {
               "type": "string",
@@ -2074,9 +2131,20 @@
       },
       "additionalProperties": false
     },
+    "workGroup": {
+      "enum": ["active", "pulls", "queue", "outside"],
+      "type": "string"
+    },
     "workListFilter": {
       "type": "object",
       "properties": {
+        "group": {
+          "$ref": "#/$defs/workGroup"
+        },
+        "workScope": {
+          "enum": ["mine", "everyone"],
+          "type": "string"
+        },
         "repoIds": {
           "type": "array",
           "items": {
@@ -2252,6 +2320,14 @@
           "minItems": 1,
           "maxItems": 20
         },
+        "openComments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/roundCount"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
         "comments": {
           "$ref": "#/$defs/roundCount"
         },
@@ -2411,6 +2487,25 @@
             },
             "page": {
               "$ref": "common.schema.json#/$defs/pageInfo"
+            },
+            "groupCounts": {
+              "type": "object",
+              "required": ["active", "pulls", "queue"],
+              "properties": {
+                "active": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "pulls": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "queue": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                },
+                "outside": {
+                  "$ref": "common.schema.json#/$defs/nonNegSeq"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false
