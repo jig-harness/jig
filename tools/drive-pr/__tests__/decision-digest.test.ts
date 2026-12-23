@@ -280,6 +280,7 @@ test("published-ledger diagnostics distinguish absent, damaged, and unsupported 
       malformed: [],
       untrusted: [],
       unreadable: [],
+      unreadableClaims: [],
       claims: [],
       maxGeneration: 0,
       ...overrides,
