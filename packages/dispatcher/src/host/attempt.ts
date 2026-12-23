@@ -75,6 +75,7 @@ import {
   type Evidence,
   holdLabelReads,
   issueReads,
+  type PreparationTurns,
   type Workspace,
   workspaceDigest,
 } from "./workspace.ts";
@@ -150,6 +151,9 @@ export interface HostPorts extends FinishPorts {
   readonly config: HostConfig;
   readonly hub: HostHub;
   readonly slots: Slots;
+  /** The turns that the host's workspace preparations share. The host keeps
+   * them across a reload of its runners, while earlier attempts go on. */
+  readonly preparing?: PreparationTurns;
   /** Without one nothing can be started, so nothing is claimed. */
   readonly ledger?: LaunchLedger;
   /** Tell the hub what an attempt used that ended without a report. */
@@ -232,7 +236,7 @@ export function hostAttempts(
     timeoutMs: READ_MS,
   });
   const rootOf = ({ leaseId }: Grant) => join(config.attempts, leaseId);
-  const preparing = atMost(config.preparations ?? 1);
+  const preparing = ports.preparing ?? atMost(config.preparations ?? 1);
   const workspaceOf = (offer: Offer, grant: Grant) =>
     attemptWorkspace(
       config.git,

@@ -7,6 +7,7 @@ import {
   HubRefusal,
 } from "@jig/protocol/enrollment-failure";
 import { SettingsProblem } from "../publisher/settings.ts";
+import { atMost } from "../turns.ts";
 import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
@@ -149,10 +150,12 @@ export async function runHost(
     blockedUntil,
     toolHolds: runners.toolHolds,
   });
+  const preparing = ports.preparing ?? atMost(config.preparations ?? 1);
   const openAttempts = () =>
     hostAttempts(
       {
         ...ports,
+        preparing,
         config: { ...config },
         testPostgresReady: status.providesTestPostgres,
       },
