@@ -136,7 +136,12 @@ function storedHeader(body: string): {
 
 /** Work whose lease, offer or readiness ended in this time, and the targets of
  * the holds that did. */
-function lapsed(db: Queries, fromMs: number, toMs: number) {
+function lapsed(
+  db: Queries,
+  fromMs: number,
+  toMs: number,
+  repositoryIds?: readonly string[],
+) {
   const ended = sql`expires_ms>${fromMs} AND expires_ms<=${toMs}`;
   const work = db.all<{ id: string }>(
     sql`SELECT work_id AS id FROM attempt WHERE p='work' AND terminal IS NULL AND ${ended}
@@ -151,7 +156,7 @@ function lapsed(db: Queries, fromMs: number, toMs: number) {
     sql`SELECT p AS partition,item FROM source_item
       WHERE p>='repo:' AND p<'repo;' AND source_kind='pull'
         AND readiness_expires>${fromMs} AND readiness_expires<=${toMs}
-      UNION ${expiredReviewPermissions(fromMs, toMs)}`,
+      UNION ${expiredReviewPermissions(fromMs, toMs, repositoryIds)}`,
   );
   const targets = db.all<{ id: string }>(
     sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'
@@ -275,7 +280,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     includeRounds: boolean,
   ) {
     const entries = entriesSince(since.serial);
-    const ended = lapsed(db, since.atMs, nowMs);
+    const ended = lapsed(db, since.atMs, nowMs, repositoryIds);
     const targets = new Set([
       ...entries.flatMap((entry) => entry.targets),
       ...ended.targets,

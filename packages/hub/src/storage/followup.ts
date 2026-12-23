@@ -14,9 +14,8 @@ import { blockingControls } from "./controls-in-force.ts";
 import { holdsWork } from "./lapse.ts";
 import {
   madeEffect,
+  managedNumbers,
   managedPulls,
-  managedPullsOf,
-  type ManagedPull,
   type OpenedPull,
 } from "./publication.ts";
 import { readinessFacts, storedReadinessBody } from "./pull-readiness.ts";
@@ -25,7 +24,7 @@ import {
   settlementOf,
   storedSettlementBody,
 } from "./pull-settlement.ts";
-import { takeoverOf } from "./pull-takeover.ts";
+import { takenNumbers, takeoverOf } from "./pull-takeover.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import {
   pullRepositoryId,
@@ -206,11 +205,33 @@ interface MergeProof extends SourceItemRef {
   readonly settlement: string | null;
   readonly readiness: string | null;
   readonly attempted: bigint;
+  readonly taken: bigint;
 }
 
-/** Managed pulls remain unfinished until closed without a merge or their
- * merged follow-up is proved complete. An open one can owe work before its
- * first attempt, even if the viewer would not normally list it in Merge. */
+function managedProofs(tx: Queries, repositoryIds: readonly string[]) {
+  const scopes = tx.all<{ p: string; forge: string; repo: string }>(sql`
+    SELECT p,json_extract(substr(p,6),'$[0]') AS forge,
+      json_extract(substr(p,6),'$[1]') AS repo FROM partition_head
+    WHERE p>='repo:' AND p<'repo;' AND json_extract(substr(p,6),'$[1]') IN
+      (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))
+  `);
+  return scopes.flatMap(({ p, forge, repo }) =>
+    tx.all<MergeProof>(sql`
+      SELECT i.p AS partition,i.item,${storedSettlementBody} AS settlement,
+        ${storedReadinessBody} AS readiness,
+        CAST(i.pr_number AS TEXT) IN (${takenNumbers(p)}) AS taken,
+        EXISTS (SELECT 1 FROM attempt a WHERE a.p='work'
+          AND a.work_id='pull:' || ${forge} || ':' || ${repo} || ':' || i.pr_number) AS attempted
+      FROM (${managedNumbers(forge, repo)}) AS managed
+      CROSS JOIN source_item AS i ON i.p=${p} AND i.repo=${repo}
+        AND i.pr_number=CAST(managed.number AS INTEGER)
+      WHERE i.source_state IS NOT 'closed' OR json_extract(${storedSettlementBody},'$.outcome')='merged'
+    `),
+  );
+}
+
+/** Read the proofs for managed pulls directly from their openings. The hub
+ * keeps a pull until it closes without a merge or completes its follow-up. */
 export function managedPullRoster(
   tx: Queries,
   repositoryIds: readonly string[],
@@ -219,30 +240,10 @@ export function managedPullRoster(
   const members: string[] = [];
   const inbox: string[] = [];
   let needsFreshSource = false;
-  const proofs = new Map(
-    tx
-      .all<MergeProof>(sql`
-      SELECT i.p AS partition,i.item,${storedSettlementBody} AS settlement,
-        ${storedReadinessBody} AS readiness,
-        EXISTS (SELECT 1 FROM attempt a WHERE a.p='work'
-          AND a.work_id='pull:' || json_extract(substr(i.p,6),'$[0]') ||
-             ':' || i.repo || ':' || i.pr_number) AS attempted
-      FROM partition_head AS h CROSS JOIN source_item AS i USING(p)
-      WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_kind='pull'
-        AND (i.source_state IS NOT 'closed' OR json_extract(${storedSettlementBody},'$.outcome')='merged')
-        AND i.repo IN
-          (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))
-    `)
-      .flatMap((proof) => {
-        const id = workIdOf(proof);
-        return id ? [[id, proof] as const] : [];
-      }),
-  );
-  if (!proofs.size) return { members, inbox, needsFreshSource };
-  for (const [id, managed] of managedPullsOf(tx, [...proofs.keys()])) {
-    const proof = proofs.get(id);
-    if (!proof || !managed.length) continue;
-    const state = rosterFollowup(tx, id, proof, managed, nowMs);
+  for (const proof of managedProofs(tx, repositoryIds)) {
+    const id = workIdOf(proof);
+    if (!id) continue;
+    const state = rosterFollowup(tx, id, proof, nowMs);
     if (state !== "done") {
       members.push(id);
       needsFreshSource ||= proof.attempted !== 0n && state !== undefined;
@@ -256,7 +257,6 @@ function rosterFollowup(
   tx: Queries,
   id: string,
   proof: MergeProof,
-  managed: readonly ManagedPull[],
   nowMs: number,
 ) {
   // Any attempt can change precedence or exhaust the retry budget. Ask the
@@ -265,8 +265,7 @@ function rosterFollowup(
   const settled = settlementIn(
     proof.settlement ? eventBody(proof.settlement) : undefined,
   );
-  const taken = managed.some(({ attempt }) => attempt === undefined);
-  if (!taken || settled?.outcome !== "merged") return undefined;
+  if (!proof.taken || settled?.outcome !== "merged") return undefined;
   const facts =
     proof.readiness &&
     (eventBody(proof.readiness).facts as PullReadinessFacts | undefined);
