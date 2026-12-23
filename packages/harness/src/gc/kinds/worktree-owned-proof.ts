@@ -8,16 +8,46 @@ import { errnoCode, swallow } from "../../../../../plugin/shared/errors.ts";
 import { processWorktreeIdle } from "../process-worktrees.ts";
 import type { Proof, Resource } from "../types.ts";
 import { goneProof } from "../vanished.ts";
+import { localWorktreeVeto } from "./worktree-evidence.ts";
 import { onDisk } from "./worktree-guard.ts";
 import {
+  ignoredContentOf,
   orcaLiveness,
   runtimeWorktreeProof,
+  trackedState,
   unchangedSinceProof,
   worktreeIdentity,
   worktreeProof,
   type WorktreeIdentity,
   type WorktreePolicy,
 } from "./worktree-proof.ts";
+
+/** Report local work during launch grace without running verifiers or granting collection. */
+async function startingCheckoutReason(
+  path: string,
+  identity: WorktreeIdentity,
+  policy: WorktreePolicy,
+  reason: string,
+): Promise<string> {
+  const tracked = await trackedState(path, identity.admin);
+  const ignored = await ignoredContentOf(
+    path,
+    { regenerablePaths: policy.regenerablePaths },
+    true,
+  );
+  // Only observations that succeeded can add to the existing launch hold.
+  const veto = localWorktreeVeto({
+    dirty: tracked.ok && tracked.value.dirty,
+    hiddenIndexChanges: tracked.ok && tracked.value.hiddenIndexChanges,
+    operation: tracked.ok ? tracked.value.operation : null,
+    ignoredContent: ignored.ok
+      ? ignored.value
+      : { rebuildable: [], setAside: [], other: [] },
+  });
+  return veto === null
+    ? reason
+    : `${reason}. Local evidence shows ${veto.reason}`;
+}
 
 export async function ownedCheckoutProof(
   path: string,
@@ -40,6 +70,16 @@ export async function ownedCheckoutProof(
         "the process owner has no checkout identity",
       );
     const idle = await processWorktreeIdle(repository, seen.value);
+    if (!idle.ok && idle.failure.code === "owner-starting")
+      return failed(
+        idle.failure.code,
+        await startingCheckoutReason(
+          path,
+          seen.value,
+          policy,
+          idle.failure.reason,
+        ),
+      );
     if (!idle.ok) return idle;
   }
   const result = await worktreeProof(
