@@ -44,7 +44,7 @@ async function openLinear(scratch: Scratch) {
   return hub;
 }
 
-/** A complete trusted read of an issue in progress that states these facts. */
+/** A complete trusted read of a queued issue that states these facts. */
 async function read(hub: TestHub, workId: string, atMs: number, facts: Facts) {
   const { partition, item } = itemOf(workId);
   const [, sourceInstanceId = "", namespace = "", itemId = ""] =
@@ -65,7 +65,7 @@ async function read(hub: TestHub, workId: string, atMs: number, facts: Facts) {
             observedAtMs: atMs,
             state: "open",
             title: `Issue ${itemId}`,
-            workflowState: "in-progress",
+            workflowState: "queued",
             ...facts,
           },
         },
@@ -124,7 +124,7 @@ async function mine(hub: TestHub, id: string) {
     "feed",
     "/feed/work/list",
     asAlice,
-    frame("work.list", { filter: { group: "active", workScope: "mine" } }),
+    frame("work.list", { filter: { group: "queue", workScope: "mine" } }),
   );
   expect(status).toBe(200);
   const { items } = payload as unknown as {
