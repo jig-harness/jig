@@ -59,6 +59,11 @@ import {
 } from "../../../../plugin/shared/drive/overlay.ts";
 import { DEFAULT_REVIEWER_POLL_MAX_SECONDS } from "../../../../plugin/shared/drive/status/reviewer-poll.ts";
 import {
+  DEFAULT_GROWTH_FLOOR_LINES,
+  DEFAULT_GROWTH_RATIO,
+  DEFAULT_GROWTH_ROUNDS,
+} from "../../../../packages/harness/src/skills/drive-pr/lib/status/growth.ts";
+import {
   DEFAULT_MAX_TOTAL_ROUNDS,
   MAX_TOTAL_ROUNDS_BOUND,
   MIN_WALL_CLOCK_HOURS,
@@ -618,6 +623,9 @@ describe("the reading skills", () => {
       "drive.status_poll.max_interval_seconds":
         statusPolling.maxIntervalSeconds,
       "drive.churn_rounds": DEFAULT_CHURN_ROUNDS,
+      "drive.growth_rounds": DEFAULT_GROWTH_ROUNDS,
+      "drive.growth_ratio": DEFAULT_GROWTH_RATIO,
+      "drive.growth_floor_lines": DEFAULT_GROWTH_FLOOR_LINES,
       "drive.pass_deadline_retries": DEFAULT_PASS_DEADLINE_RETRIES,
       "drive.pass_transport_retries": DEFAULT_PASS_TRANSPORT_RETRIES,
       "drive.ci_repair_rounds": CI_REPAIR_ROUNDS_DEFAULT,

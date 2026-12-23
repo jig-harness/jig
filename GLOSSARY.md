@@ -2036,6 +2036,18 @@ make, use the entry's term instead.
   as is, narrow the change or keep driving; a round with a `high` or
   `blocker` finding never counts toward the same-file streak
   ([drive-pr](plugin/skills/drive-pr/README.md#the-structural-churn-park)).
+- **Change growth and the growth advisory** — how much a *PR drive loop*'s
+  change at a round's head has grown since the head at which the pull
+  request became ready for review, by the *size budget*'s counting rule,
+  with test lines reported apart. The gate report's **growth advisory**
+  (`growthEscalationDue`) raises, changing no state and no exit code, when
+  grown non-test lines cross the declared ratio and floor after the
+  declared rounds. The *size budget* is rechecked each round; a head that
+  crossed it after opening is brought back under, or parked under the
+  `scope` *decision class* with the structural-churn park's framed choice.
+  The **growth replay** measures the distribution of growth over merged
+  pull requests, with cohort metadata, denominators and coverage
+  ([drive-pr](plugin/skills/drive-pr/README.md#change-growth-and-the-size-budget-recheck)).
 - **Session-framed decision, dispatcher-framed decision** — the *framed
   decision* a need on the dispatcher's line carries when it is not a
   *park*. A **session-framed decision** is the one a dispatched follow-up's
