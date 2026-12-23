@@ -885,10 +885,12 @@ export function createPublisher(options: PublisherOptions) {
     ) {
       const { claim, signal } = request;
       const check = () =>
-        checkConflictOffer(
-          claim,
-          places(claim.repo),
-          AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        inTurn(claim.repo, () =>
+          checkConflictOffer(
+            claim,
+            places(claim.repo),
+            AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+          ),
         );
       try {
         if (afterAdmission) await check();

@@ -119,6 +119,9 @@ async function comparisonTip(
   const exact = exactBase ? expected.merges : undefined;
   if (exact && (await git.head(expected.baseBranch, signal)) !== exact)
     throw new PublicationProblem("failed", BASE_MOVED);
+  // Fetch the exact base too: the policy read below needs its commit in the
+  // publisher's copy, which an earlier attempt may not have fetched.
+  if (exact) await git.prepare(expected.baseBranch, exact, BASE_MOVED);
   const tip =
     exact ??
     (await git.roundBaseTip(

@@ -250,6 +250,18 @@ test("an approved merge is pushed when the base only advanced", async () => {
   expect(host.effects.handOvers).toEqual(["git.push"]);
 });
 
+test("a conflict check reads the exact base from a fresh publisher copy", async () => {
+  await using host = publisherScratch();
+  const { claim } = host.conflict();
+  const publisher = host.start();
+  expect(
+    await publisher.conflictRefusal(
+      { claim: { ...host.claim, ...claim }, signal: host.stop.signal },
+      true,
+    ),
+  ).toBeUndefined();
+});
+
 test.each([
   [
     "the base is rewritten",
