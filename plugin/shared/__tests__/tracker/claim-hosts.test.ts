@@ -53,13 +53,18 @@ const CLOCK: Clock = { now: () => Date.now(), sleep: () => Promise.resolve() };
 const FACTS = { session: "s", branch: "b", claimant: "factory" };
 
 /** A marker another claim posted, `ago` milliseconds before now. */
-function theirs(id: string, ago: number, trusted = true): CommentFact {
+function theirs(
+  id: string,
+  ago: number,
+  trusted = true,
+  attempt = `other-${id}`,
+): CommentFact {
   return {
     id,
     trusted,
     createdAt: new Date(Date.now() - ago).toISOString(),
     body: claimMarkerBody({
-      attempt: `other-${id}`,
+      attempt,
       ...FACTS,
       at: new Date().toISOString(),
     }),
@@ -67,13 +72,17 @@ function theirs(id: string, ago: number, trusted = true): CommentFact {
 }
 
 /** The outcome record another claim's attempt `other-<id>` posted. */
-function outcomeOf(id: string, outcome: ClaimOutcome): CommentFact {
+function outcomeOf(
+  id: string,
+  outcome: ClaimOutcome,
+  attempt = `other-${id}`,
+): CommentFact {
   return {
     id: `${id}-outcome`,
     trusted: true,
     createdAt: new Date().toISOString(),
     body: claimOutcomeBody({
-      attempt: `other-${id}`,
+      attempt,
       outcome,
       at: new Date().toISOString(),
     }),
@@ -147,7 +156,7 @@ describe("the claim marker as the claim's token", () => {
     expect(lost).toMatchObject({ why: "marker" });
     expect(claims).toBe(1);
     // Only the winner's marker is left, beside both outcomes.
-    expect(markerIds(s.comments)).toEqual(["c1"]);
+    expect(markerIds(s.comments)).toHaveLength(1);
     expect(outcomesIn(s.comments).sort()).toEqual(["claimed", "released"]);
   });
 
@@ -532,7 +541,7 @@ describe("the claim marker as the claim's token", () => {
           reads++;
           const own = s.comments.find((c) => readClaimMarker(c.body) !== null);
           rival ??= {
-            ...theirs("x", 0),
+            ...theirs("x", 0, true, "0"),
             createdAt: (own as CommentFact).createdAt,
           };
           if (reads === 1) return { uuid: "u", comments: [...s.comments] };
@@ -542,7 +551,7 @@ describe("the claim marker as the claim's token", () => {
             comments: [
               rival,
               ...s.comments.filter((c) => readClaimMarker(c.body) === null),
-              outcomeOf("x", "claimed"),
+              outcomeOf("x", "claimed", "0"),
             ],
           };
         },
@@ -553,6 +562,82 @@ describe("the claim marker as the claim's token", () => {
       CLOCK,
     );
     expect(out).toMatchObject({ outcome: "stood_down", recovery: "held" });
+  });
+
+  it("settles two attempts with same-time markers, each missing its own marker, one reclaiming and the other holding", async () => {
+    const sameAt = new Date().toISOString();
+    const comments: CommentFact[] = [];
+    let n = 0;
+    // Each claim's tracker lists only its own marker on the read-back, hides
+    // it from the read after the write, then lists both in reverse attempt
+    // order, so only the shared order settles a same-time tie.
+    const tracker = () => {
+      let mine: string | undefined;
+      let reads = 0;
+      const t: TokenTracker = {
+        issueComments: async () => {
+          reads++;
+          const markers = comments.filter(
+            (c) => readClaimMarker(c.body) !== null,
+          );
+          const outcomes = comments.filter(
+            (c) => readClaimOutcome(c.body) !== null,
+          );
+          const own = markers.filter(
+            (c) => readClaimMarker(c.body)?.attempt === mine,
+          );
+          const others = markers.filter(
+            (c) => readClaimMarker(c.body)?.attempt !== mine,
+          );
+          if (reads === 1) return { uuid: "u", comments: own };
+          if (reads === 2)
+            return { uuid: "u", comments: [...others, ...outcomes] };
+          const ordered = [...own, ...others].sort((a, b) => {
+            const aa = readClaimMarker(a.body)?.attempt ?? "";
+            const bb = readClaimMarker(b.body)?.attempt ?? "";
+            return aa < bb ? 1 : aa > bb ? -1 : 0;
+          });
+          return { uuid: "u", comments: [...ordered, ...outcomes] };
+        },
+        postComment: async (_key, body) => {
+          const marker = readClaimMarker(body);
+          if (marker?.attempt !== undefined) mine = marker.attempt;
+          n++;
+          comments.push({
+            id: `c${n}`,
+            body,
+            createdAt: sameAt,
+            trusted: true,
+          });
+        },
+        deleteComment: async (_key, id) => {
+          const at = comments.findIndex((c) => c.id === id);
+          if (at >= 0) comments.splice(at, 1);
+        },
+      };
+      return t;
+    };
+    let atClaim = 0;
+    let release: (() => void) | undefined;
+    const bothClaimed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const claimIt = () =>
+      claimWithMarker(
+        tracker(),
+        "#5",
+        FACTS,
+        async () => {
+          atClaim++;
+          if (atClaim === 2) release?.();
+          else await bothClaimed;
+          return claimed();
+        },
+        CLOCK,
+      );
+    const [a, b] = await Promise.all([claimIt(), claimIt()]);
+    expect([a.recovery, b.recovery].sort()).toEqual(["held", "reclaimed"]);
+    expect([a.outcome, b.outcome].sort()).toEqual(["claimed", "stood_down"]);
   });
 
   it("counts an earlier attempt that stood down unresolved as holding nothing", async () => {
