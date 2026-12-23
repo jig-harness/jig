@@ -3149,6 +3149,8 @@ the Hub has to know. The whole part and each of its fields are optional:
   connector reads. Reports about one the Hub does not know are refused. Those
   under `sources.github` are known already as `github.com` and are not repeated.
   A report may still use one of the `formerNames`. A grant may not.
+  Current repository names must be unique across the Hub, ignoring case.
+  Repository IDs must also be unique across the configured sources.
 - **`snapshotKeys`** pins the key of a provider that signs whole inventories. It
   is a public key, so it stands in the file itself.
 

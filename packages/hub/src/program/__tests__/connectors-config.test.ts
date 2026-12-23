@@ -84,6 +84,10 @@ describe("the connectors of a configuration", () => {
       "another ID for a repository the Hub reads",
       { repositories: [{ ...known[0], repositoryId: "9" }] },
     ],
+    [
+      "the same repository ID as a native repository on another forge",
+      { repositories: [{ ...gadgets, repositoryId: "1" }] },
+    ],
     ["two keys of one provider", { snapshotKeys: [snapshotKey, snapshotKey] }],
     [
       "a key of another form",
@@ -92,6 +96,22 @@ describe("the connectors of a configuration", () => {
   ])("are refused with %s", (_, value) => {
     expect(() => readConnectors(value, known)).toThrow();
   });
+
+  test.each([
+    { sourceInstanceId: "forge", repositoryId: "3", name: "sample/widgets" },
+    {
+      sourceInstanceId: "github.com",
+      repositoryId: "3",
+      name: "Sample/Widgets",
+    },
+  ])(
+    "rejects a repository whose current name matches a viewer grant for another repository",
+    (repository) => {
+      expect(() =>
+        readConnectors({ repositories: [repository] }, known),
+      ).toThrow("A repository name matches multiple viewer bindings");
+    },
+  );
 });
 
 describe("the grant of a connector", () => {

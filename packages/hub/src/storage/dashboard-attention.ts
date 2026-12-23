@@ -11,7 +11,8 @@ import {
   repoHoldLabels,
   sourceIneligibleDeadlinesAfter,
 } from "./repo-hold-labels.ts";
-import { within, workFromRefs } from "./work-groups.ts";
+import { workFromRefs } from "./work-groups.ts";
+import { within } from "./work-repositories.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 /** These are proofs of rest. Everything else, including a new stored value,

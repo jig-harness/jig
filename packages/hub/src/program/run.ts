@@ -217,7 +217,7 @@ async function serve(
   });
   const { sources, sourceSecrets } = config;
   const repositories = mergeRepositories(sources);
-  const workRepositories = viewerRepositories(config.connectors);
+  const workRepositories = viewerRepositories(config.connectors, repositories);
   const { repositoryOf } = createRecoveredWorkProjection({
     storage: authority,
     repositories,
@@ -321,6 +321,7 @@ async function serve(
     ...workReadHandlers({
       ...views,
       repositories: workRepositories,
+      roundRepositories: repositories,
       pickupLabels,
     }),
     ...rolloutStatusHandler({ ...views, rollout }),
@@ -328,7 +329,7 @@ async function serve(
     ...healthStallHandler({ ...views, worst: loopStalls.worst }),
     ...deliveredUsageHandler(views),
     ...healthUseHandler(views),
-    ...workRoundsHandler({ ...views, repositories: workRepositories }),
+    ...workRoundsHandler(views),
     ...prioritiesStatusHandler({ ...views, overview: priorities.overview }),
     ...optionalPushHandlers({
       ...views,

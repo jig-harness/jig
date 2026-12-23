@@ -21,6 +21,7 @@ export interface WorkReadOptions {
   readonly hub: RecoveredHubStorage;
   readonly viewers: Pick<ViewerSessions, "verifyAccess" | "feedKey">;
   readonly repositories: readonly BoundRepository[];
+  readonly roundRepositories?: readonly BoundRepository[];
   readonly pickupLabels?: readonly string[];
   readonly now: () => number;
 }
@@ -33,6 +34,7 @@ export function workReadHandlers({
   repositories,
   now,
   pickupLabels = [],
+  roundRepositories = repositories,
 }: WorkReadOptions): Readonly<Record<Route, HubHandler>> {
   const projection = createRecoveredWorkProjection({
     storage: hub,
@@ -94,7 +96,9 @@ export function workReadHandlers({
     access: ViewerAccess,
     rows: readonly ViewerRowUpdate[],
   ) =>
-    workRounds ? withReviewRounds(hub, repositories, access, rows) : [...rows];
+    workRounds
+      ? withReviewRounds(hub, roundRepositories, access, rows)
+      : [...rows];
 
   return {
     async "work.list"(request) {

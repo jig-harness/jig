@@ -4,6 +4,7 @@
 import { createPublicKey, type KeyObject } from "node:crypto";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { ConnectorRepository } from "../identity/connector-grant.ts";
+import { repoPartition } from "../storage/records.ts";
 import { contractId, exact, fail, forgeName, list } from "./fields.ts";
 
 const MAX_REPOSITORIES = 500;
@@ -94,7 +95,10 @@ export function readConnectors(
   value: unknown,
   known: readonly ConnectorRepository[],
 ): ConnectorsConfig {
-  if (value === undefined) return { repositories: known, snapshotKeys: [] };
+  if (value === undefined) {
+    checkViewerIdentities(known);
+    return { repositories: known, snapshotKeys: [] };
+  }
   if (!value || typeof value !== "object" || Array.isArray(value))
     return fail("Invalid connectors");
   const { repositories, snapshotKeys, ...rest } = value as Record<
@@ -116,6 +120,7 @@ export function readConnectors(
         )),
   ];
   checkIdentities(all);
+  checkViewerIdentities(all);
   return {
     repositories: all,
     snapshotKeys:
@@ -132,14 +137,31 @@ export function readConnectors(
   };
 }
 
-/** The repositories of the connectors, by their stable ID and grant name. */
-export const viewerRepositories = ({
-  repositories,
-}: ConnectorsConfig): readonly BoundRepository[] =>
-  repositories.map(({ repositoryId, name }) => ({
+function checkViewerIdentities(repositories: readonly ConnectorRepository[]) {
+  // Grants name repositories across the Hub. Feed and measurement records also
+  // use the unqualified IDs, so configuration must keep those IDs unambiguous.
+  const ids = new Set(repositories.map(({ repositoryId }) => repositoryId));
+  if (ids.size !== repositories.length)
+    fail("A repository ID is shared by multiple sources");
+  const names = new Set(repositories.map(({ name }) => name.toLowerCase()));
+  if (names.size !== repositories.length)
+    fail("A repository name matches multiple viewer bindings");
+}
+
+/** Pulls use their forge partition. Only native sources assign tracker work to
+ * these repository IDs. */
+export function viewerRepositories(
+  { repositories }: ConnectorsConfig,
+  native: readonly BoundRepository[],
+): readonly BoundRepository[] {
+  const trackerIds = new Set(native.map(({ repositoryId }) => repositoryId));
+  return repositories.map(({ sourceInstanceId, repositoryId, name }) => ({
     repositoryId,
     repoId: name.toLowerCase(),
+    workPartition: repoPartition(sourceInstanceId, repositoryId),
+    trackerWork: trackerIds.has(repositoryId),
   }));
+}
 
 /** The pinned key of one provider for one source. */
 export const snapshotKeyOf =
