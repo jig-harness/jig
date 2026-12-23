@@ -1202,6 +1202,10 @@
       ],
       "type": "string"
     },
+    "weightedLane": {
+      "enum": ["core", "tactical", "peripheral", "bug-other"],
+      "type": "string"
+    },
     "mergeReadiness": {
       "enum": ["ready", "checking", "blocked"],
       "type": "string"

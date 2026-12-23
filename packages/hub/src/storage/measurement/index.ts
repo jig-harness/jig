@@ -1,6 +1,7 @@
 // Scope: the measurement operations of a recovered Hub: recording what was
 // measured, keeping its totals, and reading both under a current grant.
 import { sql } from "drizzle-orm/sql";
+import { approvalReceiptUpkeep } from "../approval-receipt.ts";
 import {
   changed,
   type Decision,
@@ -31,8 +32,9 @@ import {
   readHostMetrics,
 } from "./host-metrics.ts";
 import { withdrawUnlinked } from "./lineage.ts";
-import { reconcileCycleTimes } from "./cycle-upkeep.ts";
+import { cycleUpkeep } from "./cycle-upkeep.ts";
 import { wrote } from "./model.ts";
+import { horizons } from "./periods.ts";
 import { publishNextDay, publishNextMonth } from "./publish.ts";
 import { erasePurged } from "./purge.ts";
 import {
@@ -123,15 +125,21 @@ function upkeep(
   read: Queries,
   purge: RecoveryPurge,
   clock: () => number,
+  cycles: ReturnType<typeof cycleUpkeep>,
 ) {
-  const publishAndPurge = [publishNextDay, publishNextMonth, erasePurged];
-  const scanCharges = chargeUpkeep();
-  const expire = [
+  const compactApprovals = approvalReceiptUpkeep();
+  const steps = [
+    publishNextDay,
+    publishNextMonth,
+    erasePurged,
+    chargeUpkeep(),
     withdrawUnlinked,
     trimEvidence,
+    (tx: Queries, partition: string, nowMs: number) =>
+      compactApprovals(tx, partition, horizons(nowMs).evidenceMs),
     expireTotals,
-    reconcileCycleTimes,
-  ];
+    cycles.advance,
+  ] as const;
   return {
     /** The partitions that hold measurements. */
     measuredPartitions: (): string[] =>
@@ -148,19 +156,17 @@ function upkeep(
     maintainMeasurements: (partition: string) =>
       mutate(partition, [], (tx) => {
         const nowMs = clock();
-        const changedRows = (
-          step: (tx: Queries, partition: string, nowMs: number) => void,
-        ) => wrote(tx, () => step(tx, partition, nowMs));
-        if (publishAndPurge.some(changedRows)) return changed;
-        let more = false;
-        if (
-          changedRows(() => {
-            more = scanCharges(tx, partition, nowMs);
-          })
-        )
-          return changed;
-        if (more) return { ...unchanged, more: true } as const;
-        return expire.some(changedRows) ? changed : unchanged;
+        for (const step of steps) {
+          let more = false;
+          if (
+            wrote(tx, () => {
+              more = step(tx, partition, nowMs) === true;
+            })
+          )
+            return changed;
+          if (more) return { ...unchanged, more: true } as const;
+        }
+        return unchanged;
       }),
 
     /** End every measurement of a repository up to now. From this answer on
@@ -219,11 +225,12 @@ export function measurementOperations(
   read: Queries,
   purge: RecoveryPurge,
   now: () => number,
+  cycles = cycleUpkeep(),
 ) {
   const clock = () => safeInteger(now(), "Hub clock");
   return Object.assign(
     recording(mutate, clock),
-    upkeep(mutate, read, purge, clock),
+    upkeep(mutate, read, purge, clock, cycles),
     reading(read, clock),
   );
 }

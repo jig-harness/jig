@@ -26,6 +26,7 @@ export const LOG_FAULT_CODES = [
   "log-replaced",
   "log-insecure",
   "log-on-network",
+  "log-behind-copy",
   "log-busy",
   "log-full",
   "log-unavailable",
@@ -82,6 +83,14 @@ const networkFileSystems: ReadonlySet<number> = new Set([
 ]);
 
 export const onNetwork = (type: number) => networkFileSystems.has(type >>> 0);
+
+/** Whether two paths hold files on one local file system. A copy there shares
+ * the disk that a snapshot or a loss takes. */
+export function sameFileSystem(path: string, other: string): boolean {
+  const left = look(path);
+  const right = look(other);
+  return Boolean(left && right && left.dev === right.dev);
+}
 
 function look(path: string) {
   return statSync(path, { bigint: true, throwIfNoEntry: false });

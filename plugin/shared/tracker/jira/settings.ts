@@ -42,8 +42,6 @@ import {
 } from "../settings-fields.ts";
 import { PRIORITY_NAMES, type PriorityName } from "../github/settings.ts";
 
-export { PRIORITY_NAMES, type PriorityName };
-
 /** The closed states, which a resolution tells apart. */
 export const RESOLVED_STATES = ["done", "canceled", "duplicate"] as const;
 export type ResolvedState = (typeof RESOLVED_STATES)[number];

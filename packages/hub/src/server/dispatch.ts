@@ -7,6 +7,7 @@ import { computerBrowser } from "./computer-browser.ts";
 import { randomUUID } from "node:crypto";
 import {
   ACTIVE_WORK_HEADER,
+  PAUSED_LANE_HEADER,
   VIEWER_ICONS_ACCEPT,
   WORK_PARENT_REF_HEADER,
   WORK_TIMING_ACCEPT,
@@ -504,6 +505,7 @@ async function authenticateRequest(
     workRunFacts: headers.get("x-jig-work-run-facts") === "1",
     workAttemptContact: headers.get("x-jig-work-attempt-contact") === "1",
     attemptDecline: headers.get("x-jig-attempt-decline") === "1",
+    pausedLane: headers.get(PAUSED_LANE_HEADER) === "1",
     roundReads: headers.get(ROUND_READS_HEADER) === "1",
     reviewOpenComments: headers.get(OPEN_COMMENTS_HEADER) === "1",
     partialHostMetrics: headers.get("x-jig-partial-machine-metrics") === "1",

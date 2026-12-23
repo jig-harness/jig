@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { facetInputs, parseTrackerConfig } from "../../tracker/config.ts";
 import { resolveFacets } from "../../tracker/facets/config.ts";
+import { PRIORITIES } from "../../tracker/facets/facet-values.ts";
 import {
   type LinearTransport,
   linearTracker,
@@ -25,12 +26,15 @@ interface Estimates {
 const FIBONACCI: Estimates = { type: "fibonacci" };
 
 /** A pool node with its estimate (left out where `estimate` is undefined). */
-function poolNode(estimate?: number | null): Record<string, unknown> {
+function poolNode(
+  estimate?: number | null,
+  priority = 3,
+): Record<string, unknown> {
   return {
     identifier: "ENG-1",
     title: "t",
     url: null,
-    priority: 3,
+    priority,
     ...(estimate === undefined ? {} : { estimate }),
     createdAt: "2026-01-01T00:00:00Z",
     state: { id: "s", name: "Todo", type: "unstarted" },
@@ -76,7 +80,7 @@ const LABELS = ["bug", "small"].map((name) => ({
 function linear(
   section: Record<string, unknown>,
   estimates: Estimates = FIBONACCI,
-  read: { estimate?: number | null } = {},
+  read: { estimate?: number | null; priority?: number } = {},
   sizes: string[] = JIG_TAXONOMY.sizes,
 ) {
   const calls: Call[] = [];
@@ -97,6 +101,20 @@ function linear(
     if (has("TrackerTeam"))
       return { teams: page([{ id: "team-1", key: "ENG" }]) };
     if (has("TrackerLabels")) return { issueLabels: page(LABELS) };
+    if (has("TrackerLedgerResources"))
+      return { issueLabels: page([{ id: "l-bug", name: "bug" }]) };
+    if (has("TrackerLedger"))
+      return {
+        issues: page([
+          {
+            ...poolNode(undefined, read.priority),
+            completedAt: null,
+            canceledAt: null,
+            parent: null,
+            project: null,
+          },
+        ]),
+      };
     if (has("TrackerCreate"))
       return {
         issueCreate: {
@@ -105,9 +123,13 @@ function linear(
         },
       };
     const estimate = query.includes("estimate") ? read.estimate : undefined;
-    if (has("TrackerPoolIssue")) return { issue: poolNode(estimate) };
+    if (has("TrackerPoolIssue"))
+      return { issue: poolNode(estimate, read.priority) };
     if (has("TrackerPool")) return { issues: page([poolNode(estimate)]) };
-    if (has("TrackerIssue")) return { issue: issueNode(estimate) };
+    if (has("TrackerIssue")) {
+      const issue = issueNode(estimate);
+      return { issue: { ...issue, priority: read.priority ?? issue.priority } };
+    }
     if (has("TrackerIssueId"))
       return { issue: { id: "uuid-1", team: { id: "team-1", key: "ENG" } } };
     if (has("TrackerUpdate")) return { issueUpdate: { success: true } };
@@ -136,6 +158,51 @@ const updated = (calls: Call[]) =>
   calls
     .filter((c) => c.query.includes("TrackerUpdate("))
     .map((c) => c.variables.input);
+
+it("translates native Linear priority when its Jig number differs", async () => {
+  const high = PRIORITIES.high;
+  const original = high.number;
+  const jigHigh = 7;
+  Object.defineProperty(high, "number", { value: jigHigh });
+  try {
+    const { t, calls, facets } = linear({}, FIBONACCI, { priority: 2 });
+    expect(facets.priority.map?.toTracker("high")).toBe("2");
+    expect((await t.getIssue("ENG-1"))?.priority).toBe(jigHigh);
+    expect((await t.poolIssue("ENG-1"))?.priority).toBe(jigHigh);
+    expect(
+      (await t.ledger({ label: "bug" })).map((issue) => issue.priority),
+    ).toEqual([jigHigh]);
+    const unranked = linear({}, FIBONACCI, { priority: 0 }).t;
+    expect((await unranked.getIssue("ENG-1"))?.priority).toBe(0);
+    const invalid = linear({}, FIBONACCI, { priority: jigHigh }).t;
+    await expect(invalid.getIssue("ENG-1")).rejects.toThrow(
+      "expected an integer 0 to 4",
+    );
+    await t.createIssue({
+      title: "x",
+      description: "",
+      labels: [],
+      priority: jigHigh,
+    });
+    expect(created(calls)).toMatchObject({ priority: 2 });
+    await t.updateIssue("ENG-1", { priority: jigHigh });
+    await t.updateIssue("ENG-1", { priority: 0 });
+    expect(updated(calls)).toEqual([{ priority: 2 }, { priority: 0 }]);
+    const before = calls.length;
+    await expect(t.updateIssue("ENG-1", { priority: 2 })).rejects.toThrow(
+      "priority must be an integer",
+    );
+    expect(calls).toHaveLength(before);
+    const labeled = linear({
+      facets: { priority: { store: "label", prefix: "priority: " } },
+    }).t;
+    await expect(
+      labeled.updateIssue("ENG-1", { addLabels: ["priority: high"] }),
+    ).rejects.toThrow("priority: 7 (high)");
+  } finally {
+    Object.defineProperty(high, "number", { value: original });
+  }
+});
 
 describe("Linear: size in the estimate", () => {
   it("files and changes a size as the estimate, mapped in order onto the team's scale", async () => {
