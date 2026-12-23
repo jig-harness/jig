@@ -28,6 +28,7 @@ import {
 } from "../../../../packages/harness/src/skills/audit/lib/record.ts";
 import { loadProfiles } from "../../../../packages/harness/src/skills/audit/lib/profiles.ts";
 import { matchGlob } from "../../../../packages/harness/src/skills/audit/lib/repo.ts";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { commitFiles, git, runScript, scratchRepo } from "./helpers.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "jig-score-"));
@@ -355,22 +356,21 @@ describe("the checklist and the draft record", () => {
     );
   });
 
-  test("a backslash before a pipe in the evidence neither splits the row nor disappears", () => {
+  test("backslashes before a pipe in the evidence are escaped with it, in either column", () => {
     const criteria = join(scratch, "escaped-pipe");
     mkdirSync(criteria, { recursive: true });
+    const criterion = (id: string, probe: string) =>
+      `  - { id: ${id}, level: lite, requires: mechanical, statement: S., observe: [a], probe: ${probe} }`;
+    const grep = String.raw`{ grep: { files: [AGENTS.md], pattern: 'a\|b\\\|c|d\d' } }`;
     writeFileSync(
       join(criteria, "M0-sample.yaml"),
       [
         "module: M0",
         "name: sample",
-        "purpose: A pattern that holds an escaped pipe.",
+        "purpose: Patterns that hold escaped pipes.",
         "criteria:",
-        "  - id: escaped-pipe",
-        "    level: lite",
-        "    requires: convention",
-        "    statement: A file names both.",
-        "    observe: [both]",
-        "    probe: { grep: { files: [AGENTS.md], pattern: 'a\\|b|c\\d' } }",
+        criterion("decided", grep),
+        criterion("held-back", `{ mechanical: ${grep} }`),
         "",
       ].join("\n"),
     );
@@ -379,14 +379,17 @@ describe("the checklist and the draft record", () => {
       ["--criteria", criteria],
       repo({ "AGENTS.md": "# Agents\n" }),
     );
+    expectSpawnExit(
+      { exitCode: run.code, stdout: run.out, stderr: run.err },
+      0,
+    );
     expect(run.err).toBe("");
-    expect(run.code).toBe(0);
-    const row = run.out
-      .split("\n")
-      .find((l) => l.startsWith("| escaped-pipe "));
-    // Both characters of `\|` are escaped, so the pipe cannot end the cell; a
-    // backslash anywhere else stays as the criterion wrote it.
-    expect(row).toContain(String.raw`/a\\\|b\|c\d/`);
+    // A backslash that stands before no pipe stays as the criterion wrote it.
+    const shown = String.raw`no tracked AGENTS.md contains /a\\\|b\\\\\\\|c\|d\d/`;
+    expect(run.out.split("\n").filter((l) => /^\| (d|h)/.test(l))).toEqual([
+      `| decided | lite | mechanical | not met | absent | probe: ${shown} |`,
+      `| held-back | lite | mechanical | capped: ${shown}; at most advisory |  |  |`,
+    ]);
   });
 
   test("the draft carries decided scores, prior answers and declines, and checks once filled", () => {
