@@ -18,7 +18,15 @@ import {
   enrollHost,
   escalatePush,
 } from "./hub-viewer-inbox-fixture.ts";
-import { ALICE, asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
+import {
+  ALICE,
+  asAlice,
+  ask,
+  browser,
+  frame,
+  holdNamed,
+  terms,
+} from "./hub-viewer-requests.ts";
 import {
   FORGE,
   HIDDEN,
@@ -491,6 +499,93 @@ test("follow-up handed to a person on a merged PR appears even though PR is clos
   const removed = await changes(hub, snap.cursor);
   expect(removed.inboxRemovals).toContain(followupInboxId);
   expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
+});
+
+test("a stopped follow-up remains in the compact roster until release", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  await enrollHost(hub, scratch);
+  await hub.admin.allowViewer({ ...terms, ...mine });
+  assignOutsideMine(hub);
+  await keepManagedPull(
+    hub,
+    scratch.clock.now(),
+    7,
+    "Follow-up work",
+    "feat/followup",
+    "open",
+    {},
+    [ISSUE],
+  );
+  await takeOver(hub, 7);
+  scratch.advance(1_000);
+  await keepManagedPull(
+    hub,
+    scratch.clock.now(),
+    7,
+    "Follow-up work",
+    "feat/followup",
+    "merged",
+    { mergeSha: MERGE_SHA },
+  );
+  const detail = async () => {
+    const response = await ask(
+      hub,
+      "feed",
+      "/feed/work/show",
+      asAlice,
+      frame("work.show", { workId: PULL }),
+    );
+    expect(response.status).toBe(200);
+    return (
+      response.payload as unknown as {
+        row: { reason: string; evidenceRevision: number };
+      }
+    ).row;
+  };
+  storeWork(hub, (db) => {
+    db.run("INSERT INTO work_order VALUES ('work',?, ?,4,1,NULL,1,'{}')", [
+      PULL,
+      PULL,
+    ]);
+  });
+  expect((await detail()).reason).toContain("Its follow-up is next");
+  const compact = await watchOutsideAttention(hub, PULL);
+  scratch.advance(1);
+  const stop = await ask(
+    hub,
+    "feed",
+    "/feed/requests/stop",
+    await browser(hub),
+    frame("work.stop", {
+      workId: PULL,
+      scope: "stage",
+      stage: "followup",
+      idempotencyKey: "stop-followup",
+      reason: "Wait for an operator",
+    }),
+  );
+  expect(stop.status).toBe(200);
+  const row = await detail();
+  expect(row.reason).toContain("Stopped until a person releases it");
+  await compact(true);
+  const { requestId } = stop.payload as unknown as { requestId: string };
+  scratch.advance(1);
+  const release = await ask(
+    hub,
+    "feed",
+    "/feed/requests/release",
+    await browser(hub),
+    frame("work.release", {
+      workId: PULL,
+      expectedEvidenceRevision: row.evidenceRevision,
+      holdId: holdNamed(requestId),
+      idempotencyKey: "release-followup",
+      reason: "Resume the follow-up",
+    }),
+  );
+  expect(release.status).toBe(200);
+  await compact(false);
 });
 
 test("inbox items are ordered by priority: escalated write, waiting publication, handed-off round/followup, merge-ready, exhausted issue", async () => {

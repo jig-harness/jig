@@ -32,14 +32,15 @@ export function dashboardAttentionWorkIds(
     ...controls.flatMap(({ target }) => sourceItemOf(target) ?? []),
   ];
   const targetRefs = JSON.stringify(controls.map(({ target }) => target));
+  const canWait = sql`(${isOpen} OR (i.source_kind='pull' AND i.source_state='merged'))`;
   const held = db.all<{ partition: string; item: string }>(sql`
     SELECT i.p AS partition,i.item FROM ${workFromRefs(refs)}
-    WHERE ${within(repositoryIds)} AND ${isOpen}
+    WHERE ${within(repositoryIds)} AND ${canWait}
     UNION SELECT i.p,i.item FROM json_each(${targetRefs}) AS t
       CROSS JOIN source_item AS i
         ON i.p=json_extract(CASE WHEN json_valid(t.value) THEN t.value END,'$[0]')
         AND i.item=json_extract(CASE WHEN json_valid(t.value) THEN t.value END,'$[1]')
-    WHERE ${within(repositoryIds)} AND ${isOpen}
+    WHERE ${within(repositoryIds)} AND ${canWait}
   `);
   const byRepo = JSON.stringify(
     repositoryIds.map((id) => [id, repoHoldLabels(db, id) ?? []]),

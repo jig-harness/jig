@@ -437,6 +437,8 @@ function waitsForPerson(
   labelled: boolean,
   nowMs: number,
 ): boolean {
+  if (work.settled?.followup === "held" && work.controls.length > 0)
+    return true;
   return (
     work.open &&
     (work.controls.length > 0 ||
