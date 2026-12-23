@@ -157,6 +157,10 @@ test("a figure lists its closed items, and opening one keeps the figure", async 
     ].map((title) => title.getAttribute("href"));
     expect(hrefs).toContain(endedHref(failed, closed.workId));
     expect(hrefs.every((href) => href?.includes("?ended="))).toBe(true);
+    // The way back from the work outside Jig stands aside with the rest.
+    expect(
+      list.root.querySelector<HTMLElement>(".work-outside button")?.hidden,
+    ).toBe(true);
   } finally {
     list.dispose();
     list.root.remove();

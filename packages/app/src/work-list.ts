@@ -148,7 +148,10 @@ export class WorkList {
   #askedAt = 0;
   #signal: AbortController | undefined;
   readonly #slide = slideAgain(() => {
-    if (this.#ended && !this.#signal) this.#request(true);
+    if (!this.#ended) return;
+    // A read in flight, or one that fails, leaves the next slide armed.
+    this.#slide(true);
+    if (!this.#signal) this.#request(true);
   });
   #message: string | undefined;
   #selection: string | undefined;
@@ -916,7 +919,7 @@ export class WorkList {
     const outsideText = `In progress outside Jig (${outside?.toLocaleString() ?? "0"})`;
     if (this.#outside.textContent !== outsideText)
       this.#outside.textContent = outsideText;
-    this.#outsideBack.hidden = this.#group !== "outside";
+    this.#outsideBack.hidden = !!this.#ended || this.#group !== "outside";
   }
 
   /** Which figure the list shows, its counts once read, and the way back. */
