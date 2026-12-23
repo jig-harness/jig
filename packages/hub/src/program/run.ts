@@ -190,6 +190,8 @@ async function serve(
     // A stop between a revocation and its last partition left work to finish.
     const resumed = await authority.resumeGrants();
     if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
+    const repaired = await authority.repairTrackerAssignees();
+    if (!repaired.ok) throw new Refusal("recovery-unavailable", repaired);
   });
   const { sources, sourceSecrets } = config;
   const repositories = mergeRepositories(sources);
