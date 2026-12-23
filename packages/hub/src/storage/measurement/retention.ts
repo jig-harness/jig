@@ -153,9 +153,11 @@ const LATER =
 
 /** A whole report goes when a later one replaced it. It has no totals. */
 function trimReports(tx: Queries, { partition }: Cut, evidenceMs: number) {
+  // The revision key can reject the latest report without fetching its row.
+  // CASE makes that check precede a read of the unindexed observation date.
   tx.run(sql`DELETE FROM observation WHERE rowid IN (
     SELECT o.rowid FROM observation AS o WHERE o.p=${partition} AND o.source IN ('tracker','forge')
-      AND o.observed_ms<${evidenceMs} AND ${LATER} LIMIT ${BATCH})`);
+      AND CASE WHEN ${LATER} THEN o.observed_ms<${evidenceMs} ELSE 0 END LIMIT ${BATCH})`);
 }
 
 /** A check goes when a later report replaced it, or when its commit is not the
