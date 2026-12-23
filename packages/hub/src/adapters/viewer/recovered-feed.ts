@@ -51,10 +51,10 @@ import {
   MAX_REPO_ICONS_BYTES,
 } from "./icon-budget.ts";
 import {
-  outputRow,
   pageIcons,
   resolvePageInbox,
   snapshotKey,
+  snapshotPageRows,
 } from "./feed-page-parts.ts";
 import {
   createInboxItems,
@@ -109,6 +109,7 @@ export interface RecoveredFeedOptions {
     | "enrollments"
     | "evaluatedCapacityWaits"
     | "rowRounds"
+    | "rowRoundsVisibility"
   > &
     FleetOptions["storage"] &
     InboxStorage;
@@ -316,7 +317,7 @@ export function createRecoveredFeed({
     return { position, ...inboxMeta };
   }
 
-  function build(access: ViewerAccess, query: Query, includeRounds = false) {
+  function build(access: ViewerAccess, query: Query) {
     const nowMs = now();
     const context = snapshotContext(access, query, nowMs);
     // Health and the Inbox have no rows, and Health is asked for often.
@@ -333,14 +334,9 @@ export function createRecoveredFeed({
       },
     );
     if (found.total > MAX_ROWS) return undefined;
-    const rows = snapshotRows(found, access, query, nowMs, rowOf);
     return {
       ...context,
-      rows: storedRows(
-        includeRounds
-          ? withReviewRounds(storage, repositories, access, rows)
-          : rows,
-      ),
+      rows: snapshotRows(found, access, query, nowMs, rowOf),
     };
   }
 
@@ -363,11 +359,18 @@ export function createRecoveredFeed({
     initialHealth?: ViewerHealthSummary,
     includeRounds = false,
   ): ViewerResult<Snapshot> {
+    const rows = found.rows.slice(0, limit);
+    const pageRows = snapshotPageRows(
+      storage,
+      repositories,
+      access,
+      rows,
+      includeRounds,
+    );
     const resolved = resolvePageInbox(seenInbox, query, found, includeIcons);
-    if (!resolved)
+    if (!resolved || !pageRows)
       return refuse("cursor-invalid", "No such page of this snapshot is kept.");
     const owner = ownerOf(access);
-    const rows = found.rows.slice(0, limit);
     const last = rows.at(-1);
     const hasMore = found.rows.length > limit;
     const summary =
@@ -390,7 +393,7 @@ export function createRecoveredFeed({
         totalEstimate: found.total,
       },
       streamSeq: watermark,
-      rows: rows.map(({ body }) => outputRow(body, includeRounds)),
+      rows: pageRows,
       inbox: [...resolved.inbox],
       health: summary,
     };
@@ -436,6 +439,15 @@ export function createRecoveredFeed({
       limit + 1,
       now(),
     );
+    if (
+      includeRounds &&
+      found &&
+      storage.feedPurgeChanged(found.position, visible(access))
+    )
+      return refuse(
+        "cursor-invalid",
+        "The snapshot’s review measurements were purged.",
+      );
     return (
       found &&
       page(
@@ -516,21 +528,23 @@ export function createRecoveredFeed({
       if (total > MAX_ROWS) return tooMany();
       if (total > limit) return undefined;
     }
-    const built = build(access, query, includeRounds);
+    const built = build(access, query);
     if (!built) return tooMany();
-    return built.rows.length > limit
-      ? undefined
-      : page(
-          access,
-          query,
-          limit,
-          built.position.atMs,
-          { ...built, total: built.rows.length },
-          true,
-          allowIcons,
-          undefined,
-          includeRounds,
-        );
+    if (built.rows.length > limit) return undefined;
+    const rows = includeRounds
+      ? withReviewRounds(storage, repositories, access, built.rows, true)
+      : built.rows;
+    return page(
+      access,
+      query,
+      limit,
+      built.position.atMs,
+      { ...built, rows: storedRows(rows), total: rows.length },
+      true,
+      allowIcons,
+      undefined,
+      includeRounds,
+    );
   }
 
   async function snapshotInSlices(
@@ -904,8 +918,6 @@ export function createRecoveredFeed({
               nowMs,
               rowOf,
             ),
-          roundsOf: (read, rows) =>
-            withReviewRounds(read, repositories, access, rows),
         });
       });
     },

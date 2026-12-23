@@ -2,12 +2,20 @@
 // repository icons, row fields and the key of a snapshot for one query.
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
-import type { SnapshotKey } from "../../storage/index.ts";
+import type {
+  RecoveredHubStorage,
+  SnapshotKey,
+  SnapshotRow,
+} from "../../storage/index.ts";
+import {
+  type SnapshotRoundRow,
+  snapshotRoundsStillVisible,
+} from "../../viewer/work-rounds.ts";
 import type { FeedQuery as Query } from "./feed-read-slices.ts";
 import { boundRepoIcons, iconHeadroom } from "./icon-budget.ts";
 import { inboxStampOf } from "./inbox-items.ts";
 import type { createSeenInbox } from "./seen-inbox.ts";
-import { storedRow } from "./work-rows.ts";
+import { type BoundRepository, storedRow } from "./work-rows.ts";
 
 const watchesInbox = (views: readonly string[]) => views.includes("inbox");
 
@@ -63,14 +71,29 @@ export function pageIcons(
 
 /** A stored row as this client may read it, with review rounds only when
  * it asked for them. */
-export function outputRow(
-  body: string,
+function outputRow(
+  { roundsVisibility: _visibility, ...row }: SnapshotRoundRow,
   includeRounds: boolean,
 ): ViewerRowUpdate {
-  const row = storedRow(body);
   if (includeRounds || !("reviewRounds" in row)) return row;
   const { reviewRounds: _rounds, ...rest } = row;
   return rest;
+}
+
+export function snapshotPageRows(
+  storage: Pick<RecoveredHubStorage, "rowRoundsVisibility">,
+  repositories: readonly BoundRepository[],
+  access: ViewerAccess,
+  stored: readonly SnapshotRow[],
+  includeRounds: boolean,
+): ViewerRowUpdate[] | undefined {
+  const rows = stored.map(({ body }) => storedRow(body));
+  if (
+    includeRounds &&
+    !snapshotRoundsStillVisible(storage, repositories, access, rows)
+  )
+    return undefined;
+  return rows.map((row) => outputRow(row, includeRounds));
 }
 
 export const snapshotKey = (

@@ -13,7 +13,7 @@ import type {
   WorkItems,
 } from "../../storage/index.ts";
 import type { SnapshotContent } from "../../storage/feed.ts";
-import { scanWork } from "../../storage/viewer-read.ts";
+import { type ReadTurn, scanWork } from "../../storage/viewer-read.ts";
 import { createInboxItems, inboxStampOf } from "./inbox-items.ts";
 import { dashboardRows } from "./dashboard-roster.ts";
 import type { DashboardReader } from "./dashboard-state.ts";
@@ -86,7 +86,6 @@ export async function keepWorkSnapshot({
   maxRows,
   now,
   rowsOf,
-  roundsOf,
 }: {
   readonly storage: Storage;
   readonly key: SnapshotKey;
@@ -98,23 +97,15 @@ export async function keepWorkSnapshot({
     items: readonly WorkItem[],
     links: ReadonlyMap<string, LinkedItems> | undefined,
   ) => readonly ViewerRowUpdate[];
-  /** Review rounds read in the same SQLite snapshot as the copied rows. */
-  readonly roundsOf?: (
-    hub: Pick<RecoveredHubStorage, "rowRounds">,
-    rows: readonly ViewerRowUpdate[],
-  ) => ViewerRowUpdate[];
 }) {
   const { position, repositoryIds } = content;
-  let rows: ViewerRowUpdate[] = [];
+  const rows: ViewerRowUpdate[] = [];
   const complete = await storage.snapshotWork(
     within,
     repositoryIds,
     position.atMs,
     maxRows,
     (items, links) => rows.push(...rowsOf(items, links)),
-    (read) => {
-      if (roundsOf) rows = [...roundsOf(read, rows)];
-    },
   );
   if (!complete) return refuse("hub-busy", "The snapshot has too many rows.");
   return persistWorkSnapshot(
@@ -165,6 +156,24 @@ export function confirmActiveSnapshot<T extends object>(
   return active && current() && snapshot.ok
     ? succeed({ ...snapshot.value, currentActiveWork: true as const })
     : snapshot;
+}
+
+/** Bound the number of rows between checkpoints in the pinned read. */
+async function snapshotRoundsInSlices(
+  read: Pick<RecoveredHubStorage, "rowRounds">,
+  turn: ReadTurn,
+  repositories: readonly BoundRepository[],
+  access: ViewerAccess,
+  rows: readonly ViewerRowUpdate[],
+): Promise<ViewerRowUpdate[]> {
+  const size = 4;
+  const measured: ViewerRowUpdate[] = [];
+  for (let start = 0; start < rows.length; start += size) {
+    await turn();
+    const slice = rows.slice(start, start + size);
+    measured.push(...withReviewRounds(read, repositories, access, slice, true));
+  }
+  return measured;
 }
 
 type SnapshotRead = SnapshotContent & {
@@ -264,7 +273,13 @@ export function readWorkSnapshot(
         if (total > maxRows) return undefined;
       }
       if (includeRounds)
-        rows = withReviewRounds(read, repositories, access, rows);
+        rows = await snapshotRoundsInSlices(
+          read,
+          turn,
+          repositories,
+          access,
+          rows,
+        );
       return {
         position,
         repositoryIds,
