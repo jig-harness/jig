@@ -507,7 +507,7 @@ test("phone Work filters share a row with full-size touch targets", async () => 
       page,
       screenshots,
       webkitPath ? "webkit" : "chromium",
-      "320-unlinked-200",
+      "390-unlinked",
     );
   expect(breakpointFaults).toEqual([]);
 }, 75_000);
