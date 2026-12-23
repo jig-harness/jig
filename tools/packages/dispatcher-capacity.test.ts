@@ -462,17 +462,14 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
       expect(called(world, "handed-over")).toHaveLength(3);
       // These issues are still open. Recovery settles every lease while
       // retaining each directory for a later, advised cleanup pass.
-      const cleanup = world.slots();
-      expect(cleanup).toHaveLength(3);
-      for (const workId of works) {
-        expect(cleanup).toContainEqual(
-          expect.objectContaining({
-            phase: "cleanup",
-            grant: expect.objectContaining({ workId }),
-            cleanup: expect.objectContaining({ exitObserved: true }),
-          }),
+      const cleanup = world
+        .slots()
+        .map((held) =>
+          held.phase === "cleanup" && held.cleanup.exitObserved
+            ? held.grant.workId
+            : undefined,
         );
-      }
+      expect(cleanup.sort()).toEqual(works);
       expect(world.leftovers().sort()).toEqual(directories);
     },
     SLOW,
