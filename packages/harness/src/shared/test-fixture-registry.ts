@@ -10,15 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import {
   exclusiveFixtureGcLock,
   retryFixtureGcAdmission,
@@ -52,6 +44,7 @@ import {
   parseMs,
 } from "../../../../plugin/shared/time.ts";
 import {
+  type FixtureScope,
   fixtureRegistryLimit,
   type FixtureNameIndex,
   recordFixtureNameChange,
@@ -63,8 +56,10 @@ import {
 } from "./fixture-registry-index.ts";
 
 export {
+  type FixtureScope,
   retireFixtureScope,
   testFixtureRegistryRoot,
+  withinFixtureRoot,
 } from "./fixture-registry-index.ts";
 
 export const FIXTURE_REGISTRY_ENV = "JIG_TEST_FIXTURE_REGISTRY";
@@ -72,20 +67,6 @@ export const FIXTURE_NODE_ENV = "JIG_TEST_FIXTURE_NODE";
 export interface FixtureMembership {
   registry: string;
   node: string;
-}
-export interface FixtureScope {
-  root: string;
-  registry: string;
-  createdAt: string;
-  registeredBy: ProcessIdentity;
-}
-/** Whether `scope` is `root` itself or a scope nested inside it. */
-export function withinFixtureRoot(root: string, scope: FixtureScope): boolean {
-  const path = relative(root, scope.root);
-  return (
-    path === "" ||
-    (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path))
-  );
 }
 type NodeRecord = {
   version: 1;

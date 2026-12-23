@@ -18,8 +18,17 @@ import {
   rmSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { errnoCode, swallow } from "../../../../plugin/shared/errors.ts";
+import type { ProcessIdentity } from "../../../../plugin/shared/liveness.ts";
 import {
   attempt,
   failed,
@@ -396,6 +405,22 @@ function removeIsolatedRegistration(path: string): void {
 
 export function scopeName(root: string): string {
   return `scope-${createHash("sha256").update(resolve(root)).digest("hex")}.json`;
+}
+
+export interface FixtureScope {
+  root: string;
+  registry: string;
+  createdAt: string;
+  registeredBy: ProcessIdentity;
+}
+
+/** Whether `scope` is `root` itself or a scope nested inside it. */
+export function withinFixtureRoot(root: string, scope: FixtureScope): boolean {
+  const path = relative(root, scope.root);
+  return (
+    path === "" ||
+    (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path))
+  );
 }
 
 /** After detaching scratch under exclusive admission, retire its scope record.
