@@ -18,7 +18,8 @@
  *   end was never recorded: neither is counted as free.
  * - **The day's spend** is everything the account's rows count on its date in
  *   the cap's time zone, and every reservation still running, whichever day
- *   it was taken on; a week of days is kept.
+ *   it was taken on. A reservation from the retired local dispatcher ages
+ *   out with settled rows after the retention window.
  *
  * Each pass's own row carries its stage, item, repository, model and tokens:
  * the hourly cost ledger (`ledger.ts`) sums passes by account and stage, and
@@ -38,8 +39,11 @@ import { currentLedgerPath } from "../../../../../plugin/shared/outbound/ledger.
 import { capDay } from "./provider-money.ts";
 import { BUDGET_MIGRATIONS } from "../../../../../plugin/shared/outbound/schema.ts";
 
-/** How long a pass's row is kept. */
+/** How long settled passes and reservations from the retired dispatcher are kept. */
 const RETENTION_MS = 8 * 24 * 3_600_000;
+
+/** The report and admission count the same account rows on a cap day. */
+const ACCOUNT_DAY = "account = ? AND (day = ? OR source = 'reserved')";
 
 /** How many of an account's latest passes with a known cost its reservation is the mean of. */
 const MEAN_OF_PASSES = 20;
@@ -217,10 +221,12 @@ export function reservePass(
 ): boolean {
   let refused = false;
   const written = writing(path, "reserve a launch", (db) => {
-    // A reservation still holds room against the cap until its pass is settled
-    // or given back, so only settled rows age out.
+    // Current procedure attempts have their own recovery record. Only open
+    // rows from the retired dispatcher age out without that kind of recovery.
     db.query(
-      "DELETE FROM provider_pass WHERE source <> 'reserved' AND COALESCE(ended_at, started_at) < ?",
+      `DELETE FROM provider_pass
+       WHERE COALESCE(ended_at, started_at) < ?
+         AND (source <> 'reserved' OR stage IN ('Pickup', 'Rearm', 'Followup', 'Steward'))`,
     ).run(input.at - RETENTION_MS);
     if (input.capMicros !== undefined) {
       const day = capDay(input.at, input.zone);
@@ -467,14 +473,14 @@ function daySpendOf(db: Database, account: string, day: string): DaySpend {
   const row = db
     .query(
       `SELECT
-       COALESCE(SUM(CASE WHEN day = ? AND source <> 'reserved' THEN COALESCE(cost, 0) END), 0) AS spent,
+       COALESCE(SUM(CASE WHEN source <> 'reserved' THEN cost END), 0) AS spent,
        COALESCE(SUM(CASE WHEN source = 'reserved' THEN reserved END), 0) AS running,
-       COALESCE(SUM(CASE WHEN day = ? AND source = 'unknown' THEN reserved END), 0) AS retained,
-       COALESCE(SUM(CASE WHEN day = ? AND source <> 'reserved' THEN 1 END), 0) AS passes,
-       COALESCE(SUM(CASE WHEN day = ? AND source = 'unknown' THEN 1 END), 0) AS unknown
-     FROM provider_pass WHERE account = ? AND (day = ? OR source = 'reserved')`,
+       COALESCE(SUM(CASE WHEN source = 'unknown' THEN reserved END), 0) AS retained,
+       COUNT(CASE WHEN source <> 'reserved' THEN 1 END) AS passes,
+       COUNT(CASE WHEN source = 'unknown' THEN 1 END) AS unknown
+     FROM provider_pass WHERE ${ACCOUNT_DAY}`,
     )
-    .get(day, day, day, day, account, day) as {
+    .get(account, day) as {
     spent: number;
     running: number;
     retained: number;
@@ -521,7 +527,7 @@ export function dayPasses(
     (
       db
         .query(
-          "SELECT * FROM provider_pass WHERE account = ? AND day = ? ORDER BY started_at DESC",
+          `SELECT * FROM provider_pass WHERE ${ACCOUNT_DAY} ORDER BY started_at DESC`,
         )
         .all(account, day) as RawPass[]
     ).map(passOf),

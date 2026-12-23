@@ -16,7 +16,11 @@ import {
   settlePass,
 } from "../../../../packages/harness/src/shared/outbound/provider-budget.ts";
 import { keepUsageReading } from "../../../../packages/harness/src/shared/machine-file/usage-windows.ts";
-import { currentMs, isoFromMs } from "../../../../plugin/shared/time.ts";
+import {
+  currentMs,
+  isoFromMs,
+  parseMs,
+} from "../../../../plugin/shared/time.ts";
 import { dump } from "../../../../plugin/shared/yaml.ts";
 
 const roots: string[] = [];
@@ -124,6 +128,53 @@ test("each provider account's day totals against its cap, an unknown cost counte
   expect(providerLine(row as NonNullable<typeof row>)).toContain(
     "$7.30 of its $20.00 daily cap (3 passes, 2 priced from configuration, 1 cost unknown, counted at its reservation, 1 past the per-run ceiling); costliest stages Rearm $4.80, Pickup $2.50",
   );
+});
+
+test("the budget includes an overnight reservation in used spend and its stage", () => {
+  const path = join(temp(), "budget.sqlite");
+  paths.push(path);
+  const started = parseMs("2026-11-29T23:50:00Z");
+  const now = parseMs("2026-11-30T00:10:00Z");
+  const row = {
+    launch: "overnight",
+    account: IDENTITY,
+    provider: "openrouter",
+    stage: "Rearm",
+    item: null,
+    repository: null,
+    reservedMicros: 2_500_000,
+  };
+  expect(reservePass({ ...row, zone: "UTC", at: started }, path)).toBe(true);
+  expect(providerAccountSpend([ROUTER], now, path)[0]).toMatchObject({
+    usedMicros: 2_500_000,
+    spentMicros: 0,
+    passes: 0,
+    running: 1,
+    stages: [{ stage: "Rearm", passes: 1, micros: 2_500_000 }],
+  });
+
+  expect(
+    settlePass(
+      {
+        launch: row.launch,
+        costMicros: 1_000_000,
+        source: "reported",
+        model: null,
+        inputTokens: null,
+        outputTokens: null,
+        zone: "UTC",
+        at: now,
+      },
+      row,
+      path,
+    ),
+  ).toBe(true);
+  expect(providerAccountSpend([ROUTER], started, path)[0]).toMatchObject({
+    usedMicros: 0,
+    passes: 0,
+    running: 0,
+    stages: [],
+  });
 });
 
 test("a partly priced pass of unknown cost counts what it reported beside its reservation", () => {
