@@ -50,11 +50,13 @@ import {
   type TrustedAbsence,
   type TrustedRead,
   type TrustedReadCommit,
+  UNSENT_READ_REASONS,
 } from "./source-model.ts";
 import {
   recordPullReadiness,
   withholdPullReadiness,
 } from "./pull-readiness.ts";
+import { noteReadinessAttempt } from "./readiness-attempt.ts";
 import { projectChecks, projectObservation } from "./source-projection.ts";
 import { readRow } from "./source-row.ts";
 import {
@@ -404,6 +406,20 @@ function isGapReason(value: unknown): value is CoverageGapReason {
   return COVERAGE_GAP_REASONS.some((reason) => reason === value);
 }
 
+function requestedAtForGap(
+  input: CoverageGapWrite,
+  observedAtMs: number,
+): number | null | false {
+  if (input.sent !== undefined && typeof input.sent !== "boolean")
+    invalid("invalid coverage gap send flag");
+  const requested = input.readinessRequestAtMs;
+  if (requested === null || requested === false) return requested;
+  if (requested !== undefined)
+    return safeInteger(requested, "readiness request time");
+  const sent = input.sent ?? !UNSENT_READ_REASONS.has(input.reason);
+  return sent ? observedAtMs : null;
+}
+
 interface GapBody {
   readonly open: boolean;
   readonly reason: CoverageGapReason;
@@ -655,6 +671,8 @@ export function sourceReadOperations<Result>(
     recordTrustedRead(input: TrustedReadCommit): Result {
       const read = { ...input, captured: checkedCapture(input.captured) };
       safeInteger(read.sourceUpdatedAtMs, "source update time");
+      if (read.readinessRequestAtMs != null)
+        safeInteger(read.readinessRequestAtMs, "readiness request time");
       if (read.evidenceExpiresAtMs !== undefined)
         safeInteger(read.evidenceExpiresAtMs, "evidence expiry");
       const entities = checkAnswers(read);
@@ -802,6 +820,7 @@ export function sourceReadOperations<Result>(
       if (!isGapReason(reason)) invalid("unknown coverage gap reason");
       if (holdUntilAtMs !== null) safeInteger(holdUntilAtMs, "retry time");
       const observedAtMs = safeInteger(input.observedAtMs, "gap time");
+      const askedAtMs = requestedAtForGap(input, observedAtMs);
       const { watermark } = input;
       if (watermark !== undefined) safeInteger(watermark, "gap watermark");
       return mutate(target.partition, [], (tx) => {
@@ -821,7 +840,15 @@ export function sourceReadOperations<Result>(
           prior?.observedAtMs ?? 0,
           confirmedAt(tx, target),
         );
-        if (repeated || known > observedAtMs) return unchanged;
+        if (known > observedAtMs) return unchanged;
+        const recorded =
+          askedAtMs !== false &&
+          noteReadinessAttempt(tx, target, {
+            atMs: observedAtMs,
+            askedAtMs,
+            failed: true,
+          });
+        if (repeated) return recorded ? changed : unchanged;
         withholdPullReadiness(tx, target);
         appendGap(
           tx,
@@ -830,6 +857,34 @@ export function sourceReadOperations<Result>(
           observedAtMs,
         );
         return changed;
+      });
+    },
+
+    /** Record one full readiness read of a pull that did not confirm it,
+     * without writing a coverage gap: a background budget refusal holds no
+     * pending refresh. */
+    recordReadinessAttempt(
+      input: CapturedTarget & {
+        readonly atMs: number;
+        readonly sent: boolean;
+        readonly askedAtMs?: number;
+      },
+    ): Result {
+      const captured = checkedCapture(input);
+      const atMs = safeInteger(input.atMs, "readiness attempt time");
+      if (typeof input.sent !== "boolean") invalid("invalid readiness attempt");
+      if (input.askedAtMs !== undefined)
+        safeInteger(input.askedAtMs, "readiness request time");
+      return mutate(captured.partition, [], (tx) => {
+        if (latestWatermark(tx, captured) !== captured.watermark)
+          return refuse("stale-evidence");
+        return noteReadinessAttempt(tx, captured, {
+          atMs,
+          askedAtMs: input.askedAtMs ?? (input.sent ? atMs : null),
+          failed: true,
+        })
+          ? changed
+          : unchanged;
       });
     },
 

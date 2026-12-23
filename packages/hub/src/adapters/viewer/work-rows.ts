@@ -217,8 +217,9 @@ function rowReason(
   fleetVisible: boolean,
   lastSentence: string,
 ) {
-  const at = work.pullJudgment?.unansweredAtMs;
-  if (at !== undefined) {
+  if (work.pullJudgment?.unansweredSinceMs !== undefined) {
+    const at = work.pullJudgment.unansweredAtMs;
+    if (at === undefined) return "The forge gave no answer.";
     const lastAsked = time(at).slice(0, 16).replace("T", " ");
     return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
   }

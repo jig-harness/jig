@@ -60,7 +60,9 @@ export async function keep(
   at: number,
   options: {
     whenReady?: boolean;
+    coverage?: "complete" | "partial";
     failed?: boolean;
+    missingChecks?: boolean;
     conflict?: boolean;
     headBranch?: string;
     reviewer?: "human" | "bot";
@@ -79,7 +81,9 @@ export async function keep(
 ) {
   const {
     whenReady = true,
+    coverage,
     failed,
+    missingChecks,
     conflict,
     headBranch,
     reviewer,
@@ -127,7 +131,9 @@ export async function keep(
             reviewSkipped: false,
           },
         ]
-      : [],
+      : missingChecks
+        ? null
+        : [],
     mergeable: conflict ? "CONFLICTING" : "MERGEABLE",
     mergeState: behind ? "BEHIND" : "CLEAN",
     threadsComplete: true,
@@ -142,6 +148,7 @@ export async function keep(
     {
       closes: repository === WIDGETS ? [ISSUE] : [],
       repository,
+      ...(coverage === undefined ? {} : { coverage }),
       readiness,
       facts: {
         prNumber,
