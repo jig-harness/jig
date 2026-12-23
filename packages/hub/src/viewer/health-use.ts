@@ -18,6 +18,7 @@ import type { HubHandler } from "../server/types.ts";
 import type { AccountUse } from "../storage/account-use.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { checkAuthority } from "./recovery-authority.ts";
+import { coversAllRepositories } from "./repository-scope.ts";
 
 const FRESH_MS = 60_000;
 
@@ -95,8 +96,9 @@ export function healthUseHandler({
           throw new RequestRefusal("outside-scope");
       };
       await allowed();
-      const withheld = !repositories.every(({ repoId }) =>
-        access.repositories.includes(repoId),
+      const withheld = !coversAllRepositories(
+        repositories,
+        access.repositories,
       );
       const nowMs = now();
       const { atMs, use } = withheld

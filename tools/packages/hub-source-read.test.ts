@@ -52,6 +52,77 @@ const MINUTE_MS = 60_000;
 const gaps = ({ storage }: Reads) =>
   storage.openCoverageGaps(REPO_PARTITION, 10);
 
+test.each(["changes", "spans two pages"])(
+  "a base check %s while threads are read",
+  async (scenario) => {
+    using reads = await openReads();
+    const check = {
+      __typename: "CheckRun",
+      databaseId: 1,
+      name: "gates",
+      isRequired: true,
+      status: "COMPLETED",
+      conclusion: "FAILURE",
+    };
+    const rollup = (oid: string, nodes: readonly object[], next?: string) => ({
+      target: { oid, statusCheckRollup: { contexts: list(nodes, next) } },
+    });
+    const headRef = rollup(HEAD, [check]);
+    const paged = scenario === "spans two pages";
+    const first = paged ? rollup(BASE, [], "base-next") : rollup(BASE, [check]);
+    const last = rollup(BASE, [
+      paged ? check : { ...check, conclusion: "SUCCESS" },
+    ]);
+    const core = {
+      baseRef: { target: { oid: BASE, file: null } },
+      mergeable: "MERGEABLE",
+      headRef,
+    };
+    reads.answer("JigPullReadiness", ({ variables }) =>
+      pullAnswer({
+        ...core,
+        baseChecksRef: variables.threads ? last : first,
+        reviewThreads: {
+          totalCount: 1,
+          ...(variables.threads
+            ? list([{ id: "resolved", isResolved: true }])
+            : list([], "thread-next")),
+        },
+      }),
+    );
+    reads.answer("JigPullCheckReplay", () =>
+      pullAnswer({
+        ...core,
+        checkPage0: headRef,
+        checkPage1: first,
+        checkPage2: last,
+      }),
+    );
+    const [result] = await reads.github.readPulls(String(REPO_ID), [PULL]);
+    expect(result).toMatchObject(
+      paged
+        ? {
+            ok: true,
+            value: {
+              pullReadiness: {
+                baseChecks: [{ name: "gates", status: "failed" }],
+              },
+            },
+          }
+        : {
+            ok: false,
+            failure: { code: "source-moved", retireReadiness: true },
+          },
+    );
+    expect(reads.requests).toHaveLength(paged ? 3 : 2);
+    if (paged)
+      expect(reads.requests[1]?.variables).toMatchObject({
+        baseChecks: "base-next",
+        threads: "thread-next",
+      });
+  },
+);
+
 describe("a read that gives no facts", () => {
   /** A pull whose facts are known, then a delivery that makes them stale. */
   async function stalePull(options: Parameters<typeof openReads>[0] = {}) {

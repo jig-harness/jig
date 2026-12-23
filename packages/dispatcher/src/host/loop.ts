@@ -10,9 +10,10 @@ import { SettingsProblem } from "../publisher/settings.ts";
 import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
-import { isBudgetRefusal } from "./finished.ts";
+import { pickupRefusalRelease } from "./finished.ts";
 import { type CancelReason, CLEANUP_MS, harnessTakes } from "./harness.ts";
 import {
+  hubUnreachable,
   isDisowned,
   mayAnswerLater,
   type ReleaseReason,
@@ -20,6 +21,7 @@ import {
   signatureRetries,
 } from "./hub.ts";
 import { keepLease, pause, untilAnswered } from "./lease.ts";
+import { keepOwnerLeases } from "./owner-chores.ts";
 import { endLeftover } from "./process.ts";
 import type { ResumePublication } from "./publication.ts";
 import { type MemoryReading, memoryRoom, readMemory } from "./memory.ts";
@@ -27,8 +29,9 @@ import { reloadedRunners } from "./runner-reload.ts";
 import { openRunners } from "./runners.ts";
 import { quotaPrivatePaths } from "./quotas.ts";
 import { openSeats } from "./seats.ts";
-import type { Held, Offer, Slot } from "./slot.ts";
+import type { Held, Offer, Refused, Slot } from "./slot.ts";
 import { statusReport } from "./status.ts";
+import { hostPreparations } from "./workspace.ts";
 
 const RETRY_MS = 5_000;
 const RECOVER_MS = 60_000;
@@ -73,13 +76,19 @@ export interface LoopPorts extends HostPorts {
 const reasonOf = (held: Exclude<Held, { phase: "claiming" }>) => {
   if (held.phase === "ending") return held.reason;
   if (held.phase === "launched")
-    return held.refused && isBudgetRefusal(held.refused)
-      ? "runner-budget-exhausted"
-      : "host-shutdown";
+    return (
+      (held.refused && releaseRefusal(held.offer, held.refused)) ??
+      "host-shutdown"
+    );
   return held.grant.workId.startsWith("issue:")
     ? "source-ineligible"
     : "refused-before-launch";
 };
+
+const releaseRefusal = (offer: Offer, refusal: Refused) =>
+  offer.target.targetKind === "pickup"
+    ? pickupRefusalRelease(refusal)
+    : undefined;
 
 /** Follow the hub until `shutdown`, or until the hub takes another process
  * for this host, which returns false. */
@@ -140,11 +149,14 @@ export async function runHost(
   const status = statusReport({ hub, clock, log, config }, seats, ending, {
     accounts: runners.accountBudgets,
     blockedUntil,
+    toolHolds: runners.toolHolds,
   });
+  const preparing = ports.preparing ?? hostPreparations(config);
   const openAttempts = () =>
     hostAttempts(
       {
         ...ports,
+        preparing,
         config: { ...config },
         testPostgresReady: status.providesTestPostgres,
       },
@@ -240,12 +252,13 @@ export async function runHost(
     if (held.phase !== "ending") await giveBack(held);
     if (!refused) return reasonOf(held);
     const isTold =
-      !isBudgetRefusal(refused) &&
+      !releaseRefusal(held.offer, refused) &&
       (await ports.refused?.(held, refused, ending));
     if (ending.aborted) return undefined;
     return isTold ? "completed" : reasonOf(held);
   }
 
+  let owning: Promise<void> | undefined;
   /** End the attempts an earlier process held, except those whose saved result
    * can still be published: they go on. */
   async function recover() {
@@ -279,6 +292,11 @@ export async function runHost(
           await attempts.release(slot, held.offer, held.grant, reason);
       }
     }
+    // Beside everything else: the chores are optional, so neither a refusal
+    // nor a Hub that does not answer may keep ordinary work waiting. Only once
+    // the earlier process's attempts are settled: a fetch of the opt-in that
+    // ran beside that settling left a killed process's launch running.
+    owning = keepOwnerLeases(config, hub, clock, log, ending);
   }
 
   /** Carry on with a saved publication. Its agent has ended, so it counts
@@ -376,7 +394,12 @@ export async function runHost(
       if (!sent || !status.hasCurrentReport()) return "refused-for-now";
     }
     try {
-      return (await hub.decline(offer, refusal.reason, ending))
+      return (await hub.decline(
+        offer,
+        refusal.reason,
+        ending,
+        refusal.toolRetryAtMs,
+      ))
         ? "refused"
         : refusal.legacy;
     } catch (error) {
@@ -575,6 +598,10 @@ export async function runHost(
     refreshBudgets();
   }
 
+  function reportFeedFailure(error: unknown) {
+    if (!hubUnreachable(error)) log("feed-failed", { reason: String(error) });
+  }
+
   async function follow() {
     let cursor: string | null = null;
     const signatures = signatureRetries();
@@ -606,7 +633,7 @@ export async function runHost(
           cursor = null;
         else if (!mayAnswerLater(error) && !signatures.allows(error))
           throw error;
-        log("feed-failed", { reason: String(error) });
+        reportFeedFailure(error);
         await pause(RETRY_MS, signal);
       }
     }
@@ -634,6 +661,7 @@ export async function runHost(
     await Promise.allSettled([...open].map(({ ended }) => ended));
     await recovering;
     await reading;
+    await owning;
     await status.ended();
     await merging;
     await probing;

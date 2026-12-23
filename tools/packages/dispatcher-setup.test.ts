@@ -24,9 +24,11 @@ import {
 } from "../../packages/dispatcher/src/host/setup.ts";
 import {
   attemptWorkspace,
+  type PreparationTurns,
   WORKSPACE,
 } from "../../packages/dispatcher/src/host/workspace.ts";
 import { unshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
+import { atMost } from "../../packages/dispatcher/src/turns.ts";
 import { git } from "../plugin/artifact.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
 
@@ -105,7 +107,11 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
     return { clone, commit };
   }
 
-  function attempt(clone: string, registries: readonly string[] = []) {
+  function attempt(
+    clone: string,
+    registries: readonly string[] = [],
+    preparing?: PreparationTurns,
+  ) {
     const root = mkdtempSync(join(scratch, "attempt-"));
     const at = join(root, WORKSPACE);
     const workspace = attemptWorkspace(
@@ -113,6 +119,7 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
       clone,
       root,
       registries,
+      preparing,
     );
     return {
       ...workspace,
@@ -417,6 +424,71 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
       expect(existsSync(join(made.at, "mod/a/b/c"))).toBe(true);
       await made.remove();
       expect(existsSync(made.root)).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    "waits for its turn while another one is prepared",
+    async () => {
+      const { clone, commit } = repository();
+      const sha = commit(
+        configured(["date +%s%N > begun; sleep 0.5; date +%s%N > done"]),
+      );
+      const turns = atMost(1);
+      const both = [attempt(clone, [], turns), attempt(clone, [], turns)];
+      await Promise.all(
+        both.map((made) => made.create({ sha, base: sha }, never)),
+      );
+      const [earlier, later] = both
+        .map((made) => ({
+          begun: BigInt(made.read("begun").trim()),
+          done: BigInt(made.read("done").trim()),
+        }))
+        .sort((a, b) => (a.begun < b.begun ? -1 : 1));
+      expect(later?.begun ?? 0n).toBeGreaterThanOrEqual(earlier?.done ?? 1n);
+      // Stopped while it waits, it leaves the line and prepares nothing.
+      const held = await turns(never);
+      const stop = new AbortController();
+      const inLine = Promise.withResolvers<void>();
+      const waiting = attempt(clone, [], (signal) => {
+        inLine.resolve();
+        return turns(signal);
+      });
+      const stopped = waiting.create({ sha, base: sha }, stop.signal);
+      await inLine.promise;
+      stop.abort();
+      await expect(stopped).rejects.toThrow("stopped before its turn");
+      expect(existsSync(waiting.at)).toBe(false);
+      held[Symbol.dispose]();
+    },
+    SLOW,
+  );
+
+  test(
+    "gives its turn back when its preparation fails or is stopped",
+    async () => {
+      const { clone, commit } = repository();
+      const turns = atMost(1);
+      const failing = commit(configured(["exit 3"]));
+      await expect(
+        attempt(clone, [], turns).create(
+          { sha: failing, base: failing },
+          never,
+        ),
+      ).rejects.toThrow("exit code 3");
+      const hanging = commit(configured(["touch begun; sleep 30"]));
+      const stop = new AbortController();
+      const busy = attempt(clone, [], turns);
+      const stopped = busy.create({ sha: hanging, base: hanging }, stop.signal);
+      while (!existsSync(join(busy.at, "begun"))) await Bun.sleep(20);
+      stop.abort();
+      await expect(stopped).rejects.toThrow("was stopped");
+      // Neither keeps the host's turn: the next one is prepared at once.
+      const fine = commit(configured(["touch done"]));
+      const next = attempt(clone, [], turns);
+      await next.create({ sha: fine, base: fine }, AbortSignal.timeout(20_000));
+      expect(next.read("done")).toBe("");
     },
     SLOW,
   );

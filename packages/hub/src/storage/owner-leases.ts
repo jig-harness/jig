@@ -1,0 +1,337 @@
+// Scope: the single writer's owner lease of a repository (OP-HOST-09): who may
+// take it, the former owner's drain, the next generation, the replay of a
+// request whose answer was lost, and its renewal (OP-HOST-05).
+import { sql } from "drizzle-orm/sql";
+import {
+  changed,
+  first,
+  HubStorageError,
+  identifier,
+  type Queries,
+  refuse,
+  safeInteger,
+  storedInteger,
+  unchanged,
+} from "./connection.ts";
+import { readEnrollment } from "./enrollment-records.ts";
+import type { RecoveryMutation } from "./recovered.ts";
+import {
+  type CheckedHost,
+  decidedNow,
+  hostGrantMatches,
+  quarantined,
+} from "./records.ts";
+import {
+  checkReplay,
+  conflict,
+  grantStale,
+  instanceGenerationMatches,
+  type KeyedRequest,
+  replayIdentity,
+  saveReplay,
+} from "./replay.ts";
+
+/** How long an ended owner lease still keeps another owner out. */
+export const OWNER_DRAIN_MS = 60_000;
+
+export interface OwnerLease extends CheckedHost {
+  readonly repository: string;
+  readonly leaseId: string;
+  readonly expiresAtMs: number;
+}
+
+export interface KeyedOwnerLease extends OwnerLease, KeyedRequest {
+  readonly authorityGeneration: number;
+}
+
+export interface HeldOwnerLease {
+  readonly ownerLeaseId: string;
+  readonly repo: string;
+  readonly ownerGeneration: number;
+}
+
+export interface OwnerLeaseRenewal extends CheckedHost {
+  readonly authorityGeneration: number;
+  readonly ownerLeases: readonly HeldOwnerLease[];
+}
+
+interface OwnerLeaseReceipt {
+  readonly ownerLeaseId: string;
+  readonly ownerGeneration: number;
+  readonly leaseExpiresAtMs: number;
+}
+
+type OwnerLeaseOutcome = { readonly ownerLeaseId: string } & (
+  | { readonly status: "renewed"; readonly leaseExpiresAtMs: number }
+  | {
+      readonly status:
+        | "lease-lost"
+        | "lease-expired"
+        | "owner-ineligible"
+        | "grant-stale"
+        | "incarnation-fenced"
+        | "quarantine-active";
+    }
+);
+
+interface StoredOwnerLease {
+  readonly generation: bigint;
+  readonly lease_id: string;
+  readonly host_id: string;
+  readonly boot: string;
+  readonly grant_rev: bigint;
+  readonly expires_ms: bigint;
+  readonly released_ms: bigint | null;
+}
+
+const storedOwnerLease = (tx: Queries, repository: string) =>
+  first<StoredOwnerLease>(
+    tx,
+    sql`SELECT generation,lease_id,host_id,boot,grant_rev,expires_ms,released_ms
+      FROM owner_lease WHERE p='work' AND repo=${repository}`,
+  );
+
+export function checkOwnerLease(request: OwnerLease) {
+  identifier(request.repository);
+  identifier(request.leaseId);
+  safeInteger(request.nowMs, "owner lease time");
+  safeInteger(request.expiresAtMs, "owner lease expiry");
+}
+
+/** Why this host may not own the repository at all, whoever holds it now. */
+export function ownerLeaseRefusal(tx: Queries, input: OwnerLease) {
+  const { nowMs, hostId, boot, grantRevision } = input;
+  if (input.expiresAtMs <= nowMs) return refuse("lease-unavailable");
+  if (quarantined(tx, nowMs) || !hostGrantMatches(tx, "work", input))
+    return refuse("grant-unavailable");
+  const enrollment = readEnrollment(tx, hostId);
+  if (
+    enrollment?.role !== "dispatcher" ||
+    enrollment.boot !== boot ||
+    enrollment.grantRevision !== grantRevision ||
+    !enrollment.ownerEligible
+  )
+    return refuse("owner-ineligible");
+  if (!enrollment.scope.repositories.includes(input.repository))
+    return refuse("outside-scope");
+  return undefined;
+}
+
+/** Whether the former owner may still act: its lease has not drained, or an
+ * attempt of it in this repository, or in one that cannot be read, is open. */
+function formerOwnerHolds(
+  tx: Queries,
+  repository: string,
+  prior: StoredOwnerLease,
+  nowMs: number,
+) {
+  const endedAtMs = storedInteger(
+    prior.released_ms ?? prior.expires_ms,
+    "owner lease drain start",
+  );
+  if (nowMs - endedAtMs < OWNER_DRAIN_MS) return true;
+  return !!first(
+    tx,
+    sql`SELECT 1 FROM attempt AS a
+      LEFT JOIN attempt_recovery AS r USING (p,work_id,attempt_no)
+      LEFT JOIN stream_delta AS s ON s.p=r.p AND s.audience='dispatcher'
+        AND s.binding=a.host_id AND json_extract(s.delta,'$.offerId')=r.offer_id
+      WHERE a.p='work' AND a.host_id=${prior.host_id} AND a.boot=${prior.boot}
+        AND a.terminal IS NULL
+        AND COALESCE(json_extract(s.delta,'$.repo'),${repository})=${repository}
+      LIMIT 1`,
+  );
+}
+
+/** Give the lease to a host that may own the repository, under the next
+ * generation, once the former owner is gone. */
+export function takeOwnerLease(tx: Queries, input: OwnerLease) {
+  const { repository, leaseId, hostId, boot, grantRevision, expiresAtMs } =
+    input;
+  const prior = storedOwnerLease(tx, repository);
+  if (prior && formerOwnerHolds(tx, repository, prior, input.nowMs))
+    return refuse("lease-unavailable");
+  if (
+    first(
+      tx,
+      sql`SELECT 1 FROM owner_lease WHERE p='work' AND lease_id=${leaseId}`,
+    )
+  )
+    return refuse("lease-unavailable");
+  const generation = storedInteger(
+    (prior ? storedInteger(prior.generation, "owner_lease.generation", 1) : 0) +
+      1,
+    "next owner generation",
+    1,
+  );
+  tx.run(sql`INSERT INTO owner_lease(p,repo,generation,lease_id,host_id,boot,grant_rev,expires_ms)
+    VALUES ('work',${repository},${generation},${leaseId},${hostId},${boot},${grantRevision},${expiresAtMs})
+    ON CONFLICT(p,repo) DO UPDATE SET generation=excluded.generation,lease_id=excluded.lease_id,
+      host_id=excluded.host_id,boot=excluded.boot,grant_rev=excluded.grant_rev,expires_ms=excluded.expires_ms,released_ms=NULL`);
+  return { ...changed, generation };
+}
+
+function decodeReceipt(value: unknown): OwnerLeaseReceipt {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("ownerLeaseId" in value) ||
+    typeof value.ownerLeaseId !== "string" ||
+    !("ownerGeneration" in value) ||
+    !("leaseExpiresAtMs" in value)
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid owner lease replay receipt",
+    );
+  return {
+    ownerLeaseId: value.ownerLeaseId,
+    ownerGeneration: storedInteger(
+      value.ownerGeneration,
+      "replayed owner generation",
+      1,
+    ),
+    leaseExpiresAtMs: storedInteger(
+      value.leaseExpiresAtMs,
+      "replayed owner lease expiry",
+    ),
+  };
+}
+
+/** Answer a repeated request with the lease it was granted, as long as that
+ * lease stands. */
+function replayOwnerLease(
+  tx: Queries,
+  input: KeyedOwnerLease,
+  outcome: unknown,
+) {
+  const value = decodeReceipt(outcome);
+  const lease = storedOwnerLease(tx, input.repository);
+  if (
+    lease?.lease_id !== value.ownerLeaseId ||
+    lease.boot !== input.boot ||
+    lease.released_ms !== null
+  )
+    return conflict("lease-expired");
+  const leaseExpiresAtMs = storedInteger(
+    lease.expires_ms,
+    "stored owner lease expiry",
+  );
+  return leaseExpiresAtMs > input.nowMs
+    ? { ...unchanged, value: { ...value, leaseExpiresAtMs } }
+    : conflict("lease-expired");
+}
+
+/** Extend one owner lease, or say why it must end. */
+function renewed(
+  tx: Queries,
+  input: OwnerLeaseRenewal,
+  held: HeldOwnerLease,
+  leaseMs: number,
+): OwnerLeaseOutcome {
+  const { ownerLeaseId, repo } = held;
+  const { hostId, nowMs } = input;
+  const lease = storedOwnerLease(tx, repo);
+  if (
+    lease?.lease_id !== ownerLeaseId ||
+    lease.host_id !== hostId ||
+    lease.generation !== BigInt(held.ownerGeneration)
+  )
+    return { ownerLeaseId, status: "lease-lost" };
+  if (lease.boot !== input.boot)
+    return { ownerLeaseId, status: "incarnation-fenced" };
+  if (quarantined(tx, nowMs))
+    return { ownerLeaseId, status: "quarantine-active" };
+  const enrollment = readEnrollment(tx, hostId);
+  if (!enrollment?.ownerEligible)
+    return { ownerLeaseId, status: "owner-ineligible" };
+  if (
+    !instanceGenerationMatches(tx, input.authorityGeneration) ||
+    !hostGrantMatches(tx, "work", input) ||
+    lease.grant_rev !== BigInt(input.grantRevision) ||
+    !enrollment.scope.repositories.includes(repo)
+  )
+    return { ownerLeaseId, status: "grant-stale" };
+  if (lease.released_ms !== null) return { ownerLeaseId, status: "lease-lost" };
+  if (storedInteger(lease.expires_ms, "owner lease expiry") <= nowMs)
+    return { ownerLeaseId, status: "lease-expired" };
+  const leaseExpiresAtMs = safeInteger(
+    nowMs + leaseMs,
+    "renewed owner lease expiry",
+  );
+  tx.run(sql`UPDATE owner_lease SET expires_ms=${leaseExpiresAtMs}
+    WHERE p='work' AND repo=${repo} AND lease_id=${ownerLeaseId}`);
+  return { ownerLeaseId, status: "renewed", leaseExpiresAtMs };
+}
+
+/** `leaseMs` is how long a renewed lease lasts. */
+export function ownerLeaseOperations(
+  mutate: RecoveryMutation,
+  now: () => number,
+  leaseMs: number,
+) {
+  return {
+    /** Take the lease under the request's key: asked again with the same key,
+     * the host learns which lease it was given. */
+    grantOwnerLease(request: KeyedOwnerLease) {
+      checkOwnerLease(request);
+      const { hostId, repository, grantRevision, leaseId, expiresAtMs } =
+        request;
+      const identity = replayIdentity(
+        hostId,
+        "OP-HOST-09",
+        request,
+        { repo: repository, grantRevision },
+        request.nowMs,
+      );
+      return mutate(
+        "work",
+        ["directory"],
+        (tx, opId) => {
+          const input = decidedNow(request, now);
+          if (!instanceGenerationMatches(tx, input.authorityGeneration))
+            return grantStale;
+          if (quarantined(tx, input.nowMs)) return refuse("quarantine-active");
+          const refusal = ownerLeaseRefusal(tx, input);
+          if (refusal) return refusal;
+          const replay = checkReplay(tx, identity, "work");
+          if (replay.kind === "conflict") return conflict("key-reused");
+          if (replay.kind === "prior")
+            return replayOwnerLease(tx, input, replay.outcome);
+          const taken = takeOwnerLease(tx, input);
+          if (!taken.ok) return taken;
+          const value: OwnerLeaseReceipt = {
+            ownerLeaseId: leaseId,
+            ownerGeneration: taken.generation,
+            leaseExpiresAtMs: expiresAtMs,
+          };
+          saveReplay(tx, identity, "work", opId, value);
+          return { ...changed, value };
+        },
+        { retryKey: identity.key },
+      );
+    },
+
+    /** Extend each owner lease that may go on. One that may not never affects
+     * another. */
+    renewOwnerLeases(request: OwnerLeaseRenewal) {
+      for (const {
+        ownerLeaseId,
+        repo,
+        ownerGeneration,
+      } of request.ownerLeases) {
+        identifier(ownerLeaseId);
+        identifier(repo);
+        safeInteger(ownerGeneration, "renewed owner generation", 1);
+      }
+      return mutate("work", ["directory"], (tx) => {
+        const input = decidedNow(request, now);
+        const value = input.ownerLeases.map((held) =>
+          renewed(tx, input, held, leaseMs),
+        );
+        const extended = value.some(({ status }) => status === "renewed");
+        return { ...(extended ? changed : unchanged), value };
+      });
+    },
+  };
+}

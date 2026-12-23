@@ -29,6 +29,11 @@
 .act-day { position: relative; }
 .act-pop { position: absolute; z-index: 30; width: max-content; max-width: min(18rem, calc(100vw - 16px)); padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 20px rgb(0 0 0 / 22%); color: var(--text); font-size: 13px; line-height: 1.4; pointer-events: none; }
 .act-pop[hidden] { display: none; }
+.act-pop:not([hidden]):has(.act-pop-link:not([hidden])) { display: flex; flex-direction: column; }
+.act-pop-link { display: flex; align-items: center; order: -1; min-height: 24px; margin-block-end: 2px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; pointer-events: auto; }
+.act-pop-above .act-pop-link { order: 1; margin-block: 2px 0; }
+.act-pop-link[hidden] { display: none; }
+@media (pointer: coarse) { .act-pop-link { min-height: 44px; } }
 .act-key { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; margin-block-start: 8px; }
 .act-key span { display: flex; align-items: center; gap: 5px; }
 .act-key i { width: 8px; height: 8px; border-radius: 2px; }

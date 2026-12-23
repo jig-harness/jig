@@ -25,7 +25,12 @@ import {
 } from "./charges.ts";
 import { readDeliveredUsage } from "./delivered.ts";
 import { purgeObject } from "./erased.ts";
-import { readHostMetrics } from "./host-metrics.ts";
+import {
+  type EndedOutcome,
+  readEndedWork,
+  readHostMetrics,
+} from "./host-metrics.ts";
+import { withdrawUnlinked } from "./lineage.ts";
 import { reconcileCycleTimes } from "./cycle-upkeep.ts";
 import { wrote } from "./model.ts";
 import { publishNextDay, publishNextMonth } from "./publish.ts";
@@ -38,7 +43,7 @@ import {
   readTotals,
 } from "./reads.ts";
 import { readWorkRounds } from "./rounds.ts";
-import { readRowRounds } from "./row-rounds.ts";
+import { readRowRounds, rowRoundsVisibility } from "./row-rounds.ts";
 import { expireTotals, trimEvidence } from "./retention.ts";
 import {
   foldReviewPage,
@@ -121,7 +126,12 @@ function upkeep(
 ) {
   const publishAndPurge = [publishNextDay, publishNextMonth, erasePurged];
   const scanCharges = chargeUpkeep();
-  const expire = [trimEvidence, expireTotals, reconcileCycleTimes];
+  const expire = [
+    withdrawUnlinked,
+    trimEvidence,
+    expireTotals,
+    reconcileCycleTimes,
+  ];
   return {
     /** The partitions that hold measurements. */
     measuredPartitions: (): string[] =>
@@ -185,10 +195,20 @@ function reading(read: Queries, clock: () => number) {
       readQuery(() => readFirstMerge(read, reader, clock())),
     hostMetrics24h: (reader: MeasurementReader, hostId: string) =>
       readQuery(() => readHostMetrics(read, reader, hostId, clock())),
+    /** The items whose attempts of one outcome ended on a host lately. */
+    endedWork24h: (
+      reader: MeasurementReader,
+      hostId: string,
+      outcome: EndedOutcome,
+    ) => readQuery(() => readEndedWork(read, reader, hostId, outcome, clock())),
     workRounds: (reader: MeasurementReader, workId: string) =>
       readQuery(() => readWorkRounds(read, reader, workId, clock())),
     rowRounds: (reader: MeasurementReader, workIds: readonly string[]) =>
       readQuery(() => readRowRounds(read, reader, workIds, clock())),
+    rowRoundsVisibility: (
+      reader: MeasurementReader,
+      workIds: readonly string[],
+    ) => readQuery(() => rowRoundsVisibility(read, reader, workIds, clock())),
     deliveredUsage: (reader: MeasurementReader, days: 7 | 14) =>
       readQuery(() => readDeliveredUsage(read, reader, days, clock())),
   };

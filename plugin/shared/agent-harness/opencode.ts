@@ -619,6 +619,11 @@ export const opencode: AgentHarness = {
   label: "OpenCode",
   program: "opencode",
   runtime: "opencode",
+  runningSession: (env) => {
+    if (env.OPENCODE !== "1") return null;
+    const pid = env.OPENCODE_PID;
+    return { session: pid && /^[1-9]\d*$/.test(pid) ? `pid:${pid}` : null };
+  },
   identify: () => ({
     name: NAME,
     label: "OpenCode",

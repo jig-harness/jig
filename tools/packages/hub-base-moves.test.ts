@@ -438,9 +438,11 @@ test("a background refusal cannot start a readiness wait after a concurrent full
   await recordPush(hub, earlierTip, scratch.clock.now());
   scratch.advance(1);
   const record = hub.hub.recordReadinessAttempt;
+  // The stand-in write below decides alone, so the full answer lands first.
+  const { recordReadsTogether: _together, ...alone } = hub.hub;
   const refresher = createSourceRefresher({
     storage: {
-      ...hub.hub,
+      ...alone,
       async recordReadinessAttempt(attempt) {
         await keep(hub, scratch.clock.now(), { paths: ["widget.ts"] });
         return record(attempt);

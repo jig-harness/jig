@@ -435,11 +435,44 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+### Owner's chores on an installed single-machine host
+
+A fresh single-machine install joins without `--owner-eligible`, the grant to
+hold the single writer's owner lease of a repository. The Hub currently
+supports acquiring and renewing that lease. Running the owner's chores
+(notices, pull-request state labels and board updates) still requires the Hub
+to offer those duties and the host to claim and execute them.
+
+The installing person enables lease eligibility with the
+[owner-chores command](../../tools/hub-install/README.md#owners-chores-on-an-installed-single-machine-host),
+which also repeats it during the 90-day grant renewal and lists the credential
+that each chore needs. Each repository opts in on its default branch:
+
+- Pull-request state labels: `dispatch.labels.enabled: true`.
+- Notices: `dispatch.notices_branch`.
+- Board updates: `issue_tracker.states`, or a GitHub Projects board with
+  `issue_tracker.github.states_from: project` and
+  `issue_tracker.github.project`.
+
+The host then keeps the owner lease of each such repository.
+
+## See releases waiting for a tag
+
+Run `bun main.js releases hub.json OWNER/REPOSITORY` on the Hub. The
+administration socket returns the managed base commit, changelog versions
+missing a tag on GitHub, and the configured release pull request when one is
+open. Its blockers name required checks, open review threads, conflicts or
+approval requirements when the forge reports them. Open the linked pull
+request to address its blockers.
+
 ## Compare models by kind of work
 
 Run `bun main.js model-performance hub.json` on the Hub. Its administration
-socket returns one row per model and kind of work for launches in the past
-28 days. The report counts each attempt once. `sample` is `too few` below 30
+socket returns one row per model, kind of work and brief guidance digest for
+launches in the past 28 days. A run whose host gave its worker extra brief
+guidance records the text's digest in the launch route, so trials of two texts
+on the same stage and model family are compared apart. The report counts each
+attempt once. `sample` is `too few` below 30
 known outcomes, and a share or median of fewer than 30 values is `null`. It
 uses a model reported in token evidence when available and counts
 configured-model fallbacks separately. A run with several reported models counts
@@ -451,7 +484,7 @@ have an unknown outcome, and so has a repair that was cut short.
 `medianRounds` uses settled pulls opened by the Hub, including pulls with zero
 repair launches. `medianMinutes` uses recorded agent start and exit times.
 The report has no per-attempt identifiers, runner names, credentials or prompt
-text.
+text; a brief guidance digest names a text without showing it.
 
 A runner that uses a custom endpoint may set `supplier` to the provider's
 public name in lower case, such as `sample-provider`. The dispatcher records
@@ -600,7 +633,19 @@ pull request's last attempt, or of the attempt that opened it, and otherwise
 the host with the most free room for that stage. It chooses in the same turn as it records
 the offer, so two offers never take one slot.
 
-A host can stop in the middle of an attempt. Every 30 seconds the Hub ends each
+A host renews its five-minute lease every minute. If it cannot renew, it stops a
+running agent 30 seconds before the lease ends to allow time for cleanup. The
+host logs `hub-disconnected` when it loses contact and `hub-reconnected` when
+the Hub answers again.
+
+A finished proposal is saved under `unpublished/` in the host's state
+directory before it reports the agent's exit. The same dispatcher process can
+hand in the proposal when the Hub comes back if the attempt is still open.
+After a dispatcher restart, resuming a pickup requires the Hub to have already
+recorded its proposal. The saved files remain available in either case if the
+attempt ends before publication.
+
+Every 30 seconds the Hub ends each
 attempt whose lease ran out more than a minute ago and that has no result
 waiting for its owner, as `released:lease-lapsed`, and logs
 `hub.attempt-lapsed` with the host. It first looks six minutes after its own
@@ -608,7 +653,10 @@ start, so a host can still hand in what it finished while the Hub was away.
 The Hub gives an issue one retry across lease lapses and clean host shutdowns.
 A host that releases its lease on shutdown returns the try immediately if the
 attempt has no proposal and no unsettled write. Once the issue has used this
-retry, a later lapse or shutdown waits for `jig hub work retry`.
+retry, a later lapse or shutdown waits for `jig hub work retry`. If a
+`dispatch` started the attempt, the returned try is offered again by itself,
+even while an unallocated hold applies. A returned Linear issue has to be
+unassigned and in the queue or backlog before the Hub offers it again.
 After an explicit release, an unsettled launch still holds its targets until
 the host settles it.
 After a lapse, the agent launch stays for its host to settle when it returns, and
@@ -918,12 +966,13 @@ agent, with a number of slots:
 | `quotaSource` | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. Refused with `baseUrl`. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`. Include `repair` explicitly to route CI and conflict repairs to Antigravity. |
-| `tiers` | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`. |
+| `tiers` | Complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. For pickups, the host checks out the offered base commit and reads the do-item route with user and environment configuration overlays disabled. An unreadable pickup route uses `complex`. Repositories can enable [tiering for reviews and repairs](../../plugin/CONFIGURATION.md#review-and-repair-size). |
 | `weight` | Relative share of eligible launches. When any runner names a weight, omitted weights count as 1. A weight of 0 holds the runner out, and at least one runner needs more. |
 | `stageCaps` | Maximum occupied slots for each named stage, for example `{"repair": 2}`. Other stages can use the runner's remaining slots. |
 | `repositories` | Repositories this runner serves, each one of the host's `repositories`. Leave out to serve every one. It takes no pickup, repair round, review response or follow-up of another repository, even when it is the only free runner. |
 | `repositoryStages` | Kinds of work this runner serves in a repository, in place of `stages` there, for example `{"owner/name": ["repair"]}`. Each repository is one of the host's and of the runner's `repositories`. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
+| `preparations` | How many workspaces the host [prepares](#the-workspace-of-an-attempt) at once. Without it, one. |
 
 A new attempt takes the next eligible runner by weight, or in list order when
 no runner names a weight. The host keeps the weighted turn across restarts.
@@ -1112,6 +1161,42 @@ The server uses the same process, memory and processor limits as the agent. Its
 data lives on the isolation's temporary filesystem, which disappears with the
 isolation, including on a forced stop.
 
+### Brief guidance by model family and stage
+
+A host may give its Claude Code and Codex workers a short extra text as system
+instructions, chosen by the runner's model family and the attempt's stage. Add
+`guidance` to the dispatcher's `host.json` and restart it:
+
+```json
+"guidance": {
+  "families": { "sonnet": "/home/jig/guidance/sonnet.md" },
+  "stages": {
+    "repair": "/home/jig/guidance/repair.md",
+    "review": { "terra": "/home/jig/guidance/review-terra.md" }
+  }
+}
+```
+
+- **Keys.** `families` takes the family aliases Jig knows for Claude Code
+  (`haiku`, `sonnet`, `opus`, `fable`) and Codex (`luna`, `terra`, `sol`,
+  `astra`). `stages` takes `pickup`, `repair`, `followup` and `review`; each
+  names one file for every family, or a file per family alias. The dispatcher
+  refuses to start with any other key.
+- **Which file applies.** A stage's single file comes first, then the stage's
+  file for the model's family, then the family's file in `families`. A model
+  outside the known families gets none, and so does an OpenCode or Antigravity
+  runner.
+- **The files.** Each value is an absolute path to a file on the host, read the
+  way the host reads its other local files: owned by the dispatcher's user or
+  `root`, writable by no one else along its path, and not tracked by Git. It
+  holds at most 64 KiB once JSON-escaped, is not blank and has no NUL byte. A
+  launch whose file fails these checks is refused rather than started without
+  it.
+
+The launch route records the digest of the text, and `model-performance`
+compares runs by it ([Compare models by kind of work](#compare-models-by-kind-of-work)).
+Use a dispatcher, harness and Hub that all support this setting.
+
 ### Reload runner settings
 
 On a running dispatcher, save the changes to the host configuration file that
@@ -1182,6 +1267,14 @@ can read the worktree and send it to one of those registries. For private code,
 list only commands whose scripts you trust. Nothing is kept for the next
 attempt, because another repository's files could have put it there.
 
+A host prepares one workspace at a time. The checkout and an install that copies
+every package write gigabytes within seconds, and while the disk catches up,
+everything else on the same file system waits for it, the Hub's own writes too.
+So an attempt that the host claimed while another one is prepared waits for its
+turn, with its lease kept, and its agent starts that much later. On a host
+whose disk keeps up, allow more at once with `"preparations": 2` in the host's
+configuration (at most 200).
+
 When a command fails, the agent is not started and the attempt is spent. The
 journal says `not-started` with the command, its exit code and the last lines it
 printed. The usual causes are a program that this host lacks (`pnpm: not found
@@ -1251,12 +1344,16 @@ repository, or one `tokenFile` for several owners are refused, and the dispatche
 
 Dashboard merges are disabled by default. Give the dashboard owner the
 `work.merge` capability with their GitHub login. The repository and branch
-rules must allow a merge commit or a squash. Use a dispatcher with dashboard
-squash support for squash merges. A squash-only repository can keep that policy.
-In `.config/jig.yaml` on the base branch, leave `pull_requests.merge.method`
-unset or set it to `squash` for a squash-only repository. When both methods are
-allowed, the dispatcher defaults to a merge commit. Set
-`pull_requests.merge.method: squash` in that file to select squash.
+rules must allow a merge commit or a squash; a repository that allows only
+rebase merges cannot send dashboard merges. Keep the method the repository
+allows: a squash-only repository needs no policy change, and uses a dispatcher
+with dashboard squash support. In `.config/jig.yaml` on the base branch, leave
+`pull_requests.merge.method` unset or set it to `squash` for a squash-only
+repository; an explicit method that GitHub disallows sends nothing. When both
+methods are allowed, the dispatcher defaults to a merge commit. To select
+squash there, first upgrade every dispatcher to one with dashboard squash
+support, because an older dispatcher ignores the setting and sends a merge
+commit, then set `pull_requests.merge.method: squash` in that file.
 
 For installations without a Jig merge-check runner, set
 `pull_requests.merge.check: none` in `.config/jig.yaml` on the branch that the
@@ -1611,8 +1708,9 @@ one of the labels and at least that priority. The Hub reads no issue types, so
 it refuses `types`. `hold_bug_other: true` does the same for bugs outside every
 objective that are not urgent nor an assigned High bug. A held issue waits with
 `unallocated-held` or `lane-paused`, which says so. A `dispatch` of the issue
-still starts it. The answer lists under `unused` what the Hub has no use for,
-such as `accounts`.
+still starts it. The returned try of a dispatched attempt that a host stop ended
+also starts past `unallocated-held`, while `lane-paused` still holds it. The
+answer lists under `unused` what the Hub has no use for, such as `accounts`.
 
 ## Take over a pull request
 
@@ -2056,7 +2154,10 @@ jig hub work show issue:github.com:1001:12
 `work.list` gives one page of the open work and of everything with an open
 attempt, newest change first: 50 rows, or `--limit` up to 200. `totalEstimate`
 counts every match, and `nextCursor` asks for the page after this one. A cursor
-serves only the same question by the same viewer under the same grant.
+serves only the same question by the same viewer under the same grant. The
+list and `work.show` include work from repositories that only a
+[private connector](#private-connectors) reports, as the viewer's grant names
+them.
 
 A dashboard, a script or an MCP client can also send each `filter` field and up
 to four `sort` terms of the contract. The values of one field are alternatives,
@@ -2332,6 +2433,20 @@ the Hub reads only the other.
   when configured. These shares round down, with at least one call for
   each when the allowance has room. Polling and delivery reads can also
   use spare background capacity. An allowance of one or two calls is shared.
+- **Issue relationships.** Every five minutes, the GitHub open-issue listing
+  reads each page's parents and up to 16 blockers per issue. A changed parent
+  or complete blocker set makes an issue due for a direct read in the existing
+  limit of 100 issue reads per pass. The listing adds one blocker connection per
+  issue to the existing GraphQL request for each page.
+  Linear's marked, changed and open-issue pages already include relationships.
+  An unmarked Linear issue whose timestamp stays the same is checked when the
+  open-issue listing reaches it. A complete Linear page answer is used without
+  a separate request. If the blocker set is truncated, either source can use
+  its existing direct-read allowance to recheck it once an hour. Other changes
+  can still prompt a read sooner.
+  Both sources can take several passes to cover a large repository or team.
+  Rate limits and failed reads can delay discovery. A partial set never proves
+  a blocker was removed. The hosted reader supports GitHub and Linear.
 - **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
   for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
   allowance to reads needed for publication, pickup and repairs. A pass over
@@ -2401,14 +2516,24 @@ the Hub reads only the other.
   description or comment does not, and the agent gets it. A claim that ends
   before an agent starts—whether it was deferred, cut short by a rate limit,
   or left by a killed host—gives the issue its earlier state and assignee
-  back, unless it was changed since. The host logs `claim-undone`, or
-  `claim-left` with the state it left. Such an end costs no attempt, but the
-  third in a row does, and the issue then waits for a person. A host that is
-  killed during a claim keeps what the claim wrote on disk, so the next host
-  puts it back too while the claim's lease is still live; the attempt is not
-  spent either, and the next offer claims the issue again. An agent that
-  refuses the work has the claim taken back in the same way. The attempt then
-  ends as `refused`, and the Hub keeps
+  back when the claim is shown to have written them and the issue has not
+  changed since. Linear's answer to a write shows that. When the answer was
+  lost, the issue's history decides: before each write the host saves the
+  value it asks for, the Linear user its token acts as and the issue's update
+  time, and an entry by that user since then that set the value counts as the
+  claim's. A field that anybody else changed since stays as it is. When the
+  history shows no proof, for example because its first page does not reach
+  back to the write, the claim stays. When it cannot be read, Linear's answers
+  alone decide. A token that people use too makes their
+  edits look like the claim's. The host logs `claim-undone` or `claim-left`
+  with the reason, and saves the answers and what each write asked for on
+  disk, so the next host can undo the claim while its lease is still live.
+  The next offer can claim the issue again. A claim deferred by Linear's rate
+  limit is released as `tracker-rate-limited` and costs no attempt. One that
+  ends because of the issue is released as `source-ineligible`: the first two
+  such ends in a row cost no attempt, the third spends it, and the issue
+  waits for a person. An agent that refuses the work has the claim taken back
+  in the same way. The attempt then ends as `refused`, and the Hub keeps
   the reason and holds the issue until a person releases it, also when its team
   has no `claim`. A refusal because the runner's budget is used up holds nothing
   and costs no attempt. The host keeps a refusal on disk until the Hub has it,
@@ -2880,6 +3005,22 @@ all-clear notice is sent. New Web Push subscriptions include token renewal
 alarms by default; devices enrolled before this release enable "A GitHub token
 renewal fails or recovers" on the Account page.
 
+### Reviewer health
+
+Health and `jig hub reviewer-health <configuration>` show when GitHub last
+reported a review or reviewer check and how many commits are waiting. The hub
+counts pull requests it opens or takes over, including those from configured
+authors. It holds new pickups and affected repair rounds when fresh reads show
+at least `review.reviewer_silent_pulls` overdue heads (3 by default) and no
+reviewer report for 30 minutes. A report, the end of demand or a policy change
+can release the hold. Work resumes in its usual order, and Health shows when
+the reviewer reported again.
+
+Devices subscribed to reviewer notices with Work and Health access to the
+repository get one Web Push notification per active incident. Jig drops the notice
+if the hold ends before delivery. Health shows up to 64 reviewers, with active holds first. The server CLI lists every observed reviewer.
+
+
 To update an existing renewal timer after upgrading the Hub, replace
 `/usr/local/lib/jig-renew-tokens` with the new Hub build owned by `root`, run
 `systemctl start jig-renew-tokens.service` once, and confirm `<file>.status.json`
@@ -3069,12 +3210,18 @@ error and the leading codes of a refusal.
 - Without `sources.github.app`, scheduled reads reconcile managed pull requests
   and hourly scans read open pull requests, but an unmanaged pull request
   closed or merged without a delivery stays open until a later read.
-- A listing holds the 1,000 open issues that changed last. In a repository or
-  Linear team with more, an older issue stays unknown until it changes, and one
-  that was closed without a delivery stays open in the Hub.
-- More than 100 checks on a commit, or one check of an unknown state, hide the
-  commit's whole CI state. The Hub records no part of such a set and reads it
-  again every hour.
+- A repository or team can take several listing passes to cover. An issue
+  farther down the list waits for its page. An issue closed without a delivery
+  can stay open in the Hub until a complete listing finds it missing and a
+  direct read confirms the closure.
+- Managed pull readiness reads checks and review threads past their first 100
+  in at most 20 page reads, including a recheck when checks span multiple
+  pages. Transport retries also count against the source request budget. If
+  the check results disagree across reads or a required page cannot be read,
+  readiness stays unknown.
+  Standalone commit reads still take the first 100 checks. If there are more,
+  or a check has an unknown state, the Hub leaves the commit's CI state
+  unknown and reads it again every hour.
 - An issue that moves to another visible team leaves a `stale-unverified` row
   in the old team. The Hub reads it again every hour, and only a scan that finds
   the issue in no visible team removes it.
@@ -3176,7 +3323,14 @@ the Hub has to know. The whole part and each of its fields are optional:
 - **`repositories`** gives the stable ID of each repository that only a
   connector reads. Reports about one the Hub does not know are refused. Those
   under `sources.github` are known already as `github.com` and are not repeated.
-  A report may still use one of the `formerNames`. A grant may not.
+  A report may still use one of the `formerNames`. A grant may not. Names that
+  differ only in case within one source are refused at startup. Configurations
+  with matching IDs across forges, or with grant names that match across forges,
+  stay accepted for startup and connector intake; viewer `work.list`,
+  `work.show`, native-only feeds and `work.rounds` scope pull requests by forge
+  and omit bindings whose current name collides (ignoring case) with another
+  binding, while keeping a single unambiguous native binding visible when only
+  connectors collide with it.
 - **`snapshotKeys`** pins the key of a provider that signs whole inventories. It
   is a public key, so it stands in the file itself.
 

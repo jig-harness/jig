@@ -43,6 +43,7 @@ import { pause } from "./lease.ts";
 import { askOpsCheck } from "./ops-check.ts";
 import {
   claimLinearIssue,
+  claimToUndo,
   observeLinearClaim,
   undoLinearClaim,
   workerMayHaveStarted,
@@ -301,15 +302,17 @@ export function hostEffects(
           const { workId, attempt } = grant;
           const tries = ledger.history(workId, attempt);
           const written = writtenClaim(record, tries);
-          if (
-            written.revision === undefined ||
-            (!refusedHolds && workerMayHaveStarted(tries))
-          )
+          if (!written || (!refusedHolds && workerMayHaveStarted(tries)))
             return;
+          const traced = await claimToUndo(settings, grant, record, tries);
+          if ("reason" in traced) {
+            log("claim-left", { workId, attempt, reason: traced.reason });
+            return;
+          }
           const left = await undoLinearClaim(
             settings,
             grant,
-            written,
+            traced,
             ended,
             refusedHolds,
             liveHolds,

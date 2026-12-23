@@ -1,7 +1,5 @@
-import { Database } from "bun:sqlite";
-import { setImmediate } from "node:timers/promises";
-import { drizzle } from "drizzle-orm/bun-sqlite";
-import { measureLoopWork } from "../adapters/loop-stalls.ts";
+import { reviewerHealthOperations } from "./reviewer-health.ts";
+import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 import { baseMergeabilityOperations } from "./base-mergeability.ts";
 import { mergePublisherOperations } from "./merge-publisher.ts";
 import { mergeWishOperations } from "./merge-wishes.ts";
@@ -47,13 +45,15 @@ import { evidenceOperations } from "./evidence.ts";
 import { grantStale } from "./replay.ts";
 import { requestReasonOperations } from "./request-reason.ts";
 import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
-import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
-import { feedOperations } from "./feed.ts";
+import {
+  type FeedChange,
+  feedChangeOf,
+  recordFeedChange,
+} from "./feed-changes.ts";
+import { type FeedPosition, feedOperations } from "./feed.ts";
 import { accountBudgetOperations } from "./account-budgets.ts";
-import { type AccountUse, accountUseOperations } from "./account-use.ts";
+import { recoveredReaders } from "./account-use-reader.ts";
 import { hostOperations } from "./host.ts";
-import { observedQueries } from "./observed-queries.ts";
-import { keepStatements } from "./statements.ts";
 import { connectorWriter } from "./connector-write.ts";
 import { connectorScanOperations, inventoryOperations } from "./inventory.ts";
 import {
@@ -65,10 +65,24 @@ import { joinOperations } from "./joins.ts";
 import { measurementOperations } from "./measurement/index.ts";
 import { modelPerformanceOperations } from "./measurement/model-performance.ts";
 import { purgedThrough } from "./purged.ts";
+import {
+  collectPushTransitions,
+  pushReadOperations,
+  recordPushTransitions,
+} from "./push-reads.ts";
+import {
+  type PushSeedCapture,
+  type PushTransitionKeys,
+  pushTransitionReads,
+  readPushSeedCapture,
+  writePushSeedCapture,
+  clearPushSeedCapture,
+} from "./push-seed.ts";
 import { hostCapacityStorage } from "./host-capacity.ts";
 import { hostLoadOperations } from "./host-load.ts";
 import { lapseOperations } from "./lapse.ts";
-import { leaseOperations } from "./lease.ts";
+import { leaseOperations, WORK_LEASE_MS } from "./lease.ts";
+import { ownerLeaseOperations } from "./owner-leases.ts";
 import {
   hostGrantMatches,
   type CheckedHost,
@@ -84,9 +98,9 @@ import {
   insertPartition,
   type FailureContext,
   type HubRecoveryOptions,
-  readPosition,
   recoverDatabase,
 } from "./recover.ts";
+import { readPosition, recordDecisionTime } from "./recovery-position.ts";
 import { rolloutFileOperations } from "./rollout-files.ts";
 import { rolloutHandoverOperations } from "./rollout-handover.ts";
 import { rolloutHostOperations } from "./rollout-switch.ts";
@@ -119,12 +133,12 @@ import {
 } from "./source-bindings.ts";
 import { giveBackOperations, giveBackReads } from "./source-give-back.ts";
 import { sourceOperations } from "./source.ts";
+import { repairTrackerAssignees } from "./tracker-assignees.ts";
 import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { viewerOperations } from "./viewers.ts";
 import { workOperations } from "./work.ts";
 import { workItemOperations } from "./work-items.ts";
 import { snapshotWork } from "./snapshot-work.ts";
-import { readerQueue, viewerRead } from "./viewer-read.ts";
 
 interface MutationConfig {
   readonly retryKey?: string;
@@ -133,6 +147,18 @@ interface MutationConfig {
 }
 
 type Refused = Extract<Decision, { ok: false }>;
+
+interface GatheredPart {
+  readonly decide: (db: Queries) => Decision;
+  readonly answer: PromiseWithResolvers<Decision>;
+}
+
+/** What `together` gathered for one partition. Filled while `build` runs. */
+interface GatheredGroup {
+  readonly partition: string;
+  readonly locks: string[];
+  readonly parts: GatheredPart[];
+}
 
 export type RecoveryMutation = <Result extends Decision>(
   partition: string,
@@ -157,6 +183,7 @@ function coordinatorWriter(
 ) {
   const { db, sqlite, reader, fence, capture, writes, run: file } = connection;
   const listeners = new Set<() => void>();
+  let keysOf = options.pushTransitionKeys;
   let turn = Promise.resolve();
   let pending = 0;
   let paused = false;
@@ -259,6 +286,27 @@ function coordinatorWriter(
     });
   }
 
+  /** The transition keys to keep with a decision. They are read before the
+   * decision enters the log, so a failure refuses it without recording a
+   * position that a later edit would hide. */
+  async function transitionsAt(
+    inspect: PushTransitionKeys | undefined,
+    change: FeedChange | undefined,
+    atMs: number,
+    context: FailureContext,
+  ): Promise<readonly string[]> {
+    if (!inspect || !change) return [];
+    try {
+      const reads = pushTransitionReads(db, () => atMs);
+      return await collectPushTransitions(db, change, (workId) =>
+        inspect(reads, workId, atMs),
+      );
+    } catch (error) {
+      diagnose(options.onFailure, error, context);
+      throw error;
+    }
+  }
+
   function lockedHead(partition: string, alsoLock: readonly string[]) {
     for (const key of orderedPartitions([partition, ...alsoLock])) {
       if (!readHead(db, key)) return undefined;
@@ -266,7 +314,14 @@ function coordinatorWriter(
     return readHead(db, partition);
   }
 
-  const mutate: RecoveryMutation = (partition, alsoLock, decide, config) =>
+  /** `discarded` counts the row changes that `decide` made and undid. */
+  const decision = <Result extends Decision>(
+    partition: string,
+    alsoLock: readonly string[],
+    decide: (db: Queries, opId: string) => Result,
+    config: MutationConfig | undefined,
+    discarded: () => bigint,
+  ) =>
     write(async (position, beginDurableWrite) => {
       const local = lockedHead(partition, alsoLock);
       if (!local) return refuse("missing-partition");
@@ -281,8 +336,22 @@ function coordinatorWriter(
       const changes = capture(partition);
       const outcome = decide(db, opId);
       if (!outcome.ok || !outcome.changed) return outcome;
-      const payload = changes();
+      const atMs = now();
+      const inspect = keysOf;
+      if (inspect) recordDecisionTime(db, partition, serial, atMs);
+      const payload = changes(discarded());
       const feedChange = feedChangeOf(writes(partition, payload));
+      const entry = { partition, seq };
+      // Read the Push transition keys while the decision's rows are still
+      // uncommitted and before the log holds it. A failure rolls the decision
+      // back, so no later edit can move a transition's first position.
+      // Without Push nothing is read and nothing awaited: the append stays in
+      // the caller's synchronous turn, where the loop-stall monitor counts it.
+      const keys =
+        inspect && feedChange
+          ? await transitionsAt(inspect, feedChange, atMs, entry)
+          : [];
+      if (paused || disposed) return refuse("recovery-paused");
       const evidence = config?.evidence?.();
       const request: AppendRecoveryEntry = {
         ...fence,
@@ -298,9 +367,10 @@ function coordinatorWriter(
         ...(evidence ? { evidence } : {}),
       };
       const expected = entryDigest({ ...request, seq });
-      const entry = { partition, seq };
       beginDurableWrite(entry);
-      const confirmed = await options.log.append(request);
+      const confirmed = await observeLoopPass("storage.recovery-append", () =>
+        options.log.append(request),
+      );
       if (!confirmed.ok) return pause(confirmed.code, entry);
       if (
         confirmed.value.seq !== seq ||
@@ -314,12 +384,103 @@ function coordinatorWriter(
           sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
         );
         recordFeedChange(db, serial, feedChange);
+        recordPushTransitions(db, serial, keys);
         file.commit();
         recorded = entry;
         for (const decided of listeners) decided();
         return outcome;
       });
     });
+
+  const mutate: RecoveryMutation = (partition, alsoLock, decide, config) =>
+    decision(partition, alsoLock, decide, config, () => 0n);
+
+  const totalChanges = sqlite.query<{ count: bigint }, []>(
+    "SELECT total_changes() AS count",
+  );
+
+  /** Make the decisions of one partition that `together` gathers one
+   * decision: one log entry and one commit. It takes its place in the writer's
+   * queue when the first of them is asked for, and runs once `build` returned,
+   * so it decides them all. Each part runs in a savepoint of its own and keeps
+   * its own outcome, so a part that refuses, changes nothing or throws leaves
+   * the rest as they would stand alone. The decision is refused, or fails, for
+   * all of them at once. */
+  async function decideGathered(group: GatheredGroup) {
+    const outcomes = new Map<GatheredPart, Decision | { error: unknown }>();
+    let discarded = 0n;
+    const count = () => totalChanges.get()?.count ?? 0n;
+    try {
+      const decided = await decision(
+        group.partition,
+        group.locks,
+        (db) => {
+          outcomes.clear();
+          discarded = 0n;
+          let kept = false;
+          for (const part of group.parts) {
+            const before = count();
+            sqlite.run("SAVEPOINT gathered");
+            let outcome: Decision | { error: unknown };
+            try {
+              outcome = part.decide(db);
+            } catch (error) {
+              outcome = { error };
+            }
+            if ("ok" in outcome && outcome.ok && outcome.changed) {
+              sqlite.run("RELEASE gathered");
+              kept = true;
+            } else {
+              sqlite.run("ROLLBACK TO gathered");
+              sqlite.run("RELEASE gathered");
+              discarded += count() - before;
+            }
+            outcomes.set(part, outcome);
+          }
+          return kept ? changed : unchanged;
+        },
+        undefined,
+        () => discarded,
+      );
+      for (const part of group.parts) {
+        const outcome = outcomes.get(part);
+        if (!decided.ok || outcome === undefined) part.answer.resolve(decided);
+        else if ("error" in outcome)
+          part.answer.reject(storageFailure(outcome.error));
+        else part.answer.resolve(outcome);
+      }
+    } catch (error) {
+      for (const part of group.parts) part.answer.reject(error);
+    }
+  }
+
+  /** Gather the decisions that `build` asks for, in its synchronous part, and
+   * make those of each partition one decision. A pass that writes many rows
+   * then waits for the disk once instead of once a row. Each partition's
+   * decision keeps the place of its first part among the writer's other
+   * decisions. One asked for after `build` returned is made alone. */
+  function together<T>(build: (gathered: Mutate<Promise<Decision>>) => T): T {
+    const groups = new Map<string, GatheredGroup>();
+    let open = true;
+    try {
+      return build((partition, alsoLock, decide) => {
+        if (!open) return mutate(partition, alsoLock, decide);
+        let group = groups.get(partition);
+        if (!group) {
+          group = { partition, locks: [], parts: [] };
+          groups.set(partition, group);
+          void decideGathered(group);
+        }
+        for (const key of alsoLock)
+          if (!group.locks.includes(key)) group.locks.push(key);
+        const answer = Promise.withResolvers<Decision>();
+        group.parts.push({ decide, answer });
+        return answer.promise;
+      });
+    } finally {
+      open = false;
+    }
+  }
 
   function sign<T>(
     emit: () => T,
@@ -432,6 +593,51 @@ function coordinatorWriter(
     });
   }
 
+  /** Let the Push reader yield while it captures a boundary, then store the
+   * boundary and its baseline entries in this database before releasing the
+   * writer. A later decision waits here, so the capture and its serial agree.
+   * The log proves the fence before the writer is taken, so a log that does
+   * not answer delays no decision. The capture itself needs no such proof: it
+   * reads this database only, and nothing is sent without a new one. */
+  async function withPushSeedBoundary(
+    capture: (at: FeedPosition) => Promise<PushSeedCapture | undefined>,
+  ): Promise<PushSeedCapture | undefined> {
+    if (!(await ready())) return undefined;
+    return exclusively(async () => {
+      if (paused || disposed) return;
+      try {
+        sqlite.run("BEGIN IMMEDIATE");
+        const position = ownsPosition();
+        if (!position) return;
+        const at = {
+          serial: storedInteger(position.serial, "Push seed serial"),
+          atMs: now(),
+        };
+        const captured = await capture(at);
+        if (!captured || paused || disposed) return;
+        measureLoopWork(() => writePushSeedCapture(db, captured));
+        file.commit();
+        return captured;
+      } catch (error) {
+        // A restart can take the same boundary only if no later decision
+        // enters the log after a failed capture. Contention on the begin
+        // counts too: a retry would find a later boundary.
+        pause(error);
+        throw error;
+      }
+    });
+  }
+
+  /** Drop the durable capture after the companion store applied it. */
+  async function clearPushSeedBoundary(): Promise<void> {
+    if (paused || disposed) return;
+    await write(async () => {
+      if (!clearPushSeedCapture(db)) return unchanged;
+      file.commit();
+      return changed;
+    });
+  }
+
   /** Hear of every committed decision until the returned function is called. A
    * listener only notes it: it runs while the decision's caller still waits. */
   function onDecision(decided: () => void): () => void {
@@ -475,76 +681,24 @@ function coordinatorWriter(
 
   return {
     mutate,
+    together,
     sign,
     purge,
     addPartition,
     recordNonce,
     keepDerived,
     foldLog,
+    withPushSeedBoundary,
+    clearPushSeedBoundary,
     onDecision,
+    /** Until the storage closes, keep what this finds after each decision. */
+    keepPushTransitions(inspect: PushTransitionKeys) {
+      keysOf = inspect;
+    },
     serving: () => !paused && !disposed,
     ready,
     stop,
     [Symbol.dispose]: dispose,
-  };
-}
-
-/** Run a Health slot-use read on a short-lived snapshot sharing the viewer
- * reader queue and WAL folding, and abort it cleanly on Hub shutdown. */
-function coordinatedAccountUse(
-  databasePath: string,
-  use: ReturnType<typeof accountUseOperations>,
-  admitted: ReturnType<typeof readerQueue>,
-  foldLog: () => Promise<void>,
-  signal: AbortSignal,
-) {
-  let activeReader: Database | undefined;
-  const activeReads = new Set<Promise<unknown>>();
-  const readSnapshot = async (nowMs: number): Promise<AccountUse> => {
-    const leave = await admitted(signal);
-    try {
-      await foldLog();
-      signal.throwIfAborted();
-      using reader = new Database(databasePath, {
-        readonly: true,
-        strict: true,
-        safeIntegers: true,
-      });
-      activeReader = reader;
-      keepStatements(reader);
-      const pieces = use.accountUsePieces(
-        nowMs,
-        observedQueries(drizzle(reader)),
-      );
-      try {
-        for (;;) {
-          signal.throwIfAborted();
-          const piece = pieces.next();
-          if (piece.done) return piece.value;
-          await setImmediate();
-        }
-      } finally {
-        pieces.return(undefined as never);
-      }
-    } finally {
-      activeReader = undefined;
-      leave();
-    }
-  };
-  return {
-    readAccountUse(nowMs: number): Promise<AccountUse> {
-      const current = readSnapshot(nowMs);
-      activeReads.add(current);
-      return current.finally(() => {
-        activeReads.delete(current);
-      });
-    },
-    closeActive() {
-      activeReader?.close();
-    },
-    async waitForIdle() {
-      await Promise.allSettled(activeReads);
-    },
   };
 }
 
@@ -556,35 +710,26 @@ export async function recoverHubStorage(
   const recovered = await recoverDatabase(config, options);
   if (!recovered.ok) return recovered;
   const connection = recovered.value;
-  const stopReaders = new AbortController();
   let activeWriter: ReturnType<typeof coordinatorWriter> | undefined;
-  let accountUseReader: ReturnType<typeof coordinatedAccountUse> | undefined;
+  let activeReaders: ReturnType<typeof recoveredReaders> | undefined;
   try {
     const { read, fence, anchorHeads } = connection;
     const now = options.now ?? Date.now;
     const writer = coordinatorWriter(connection, options, now);
     activeWriter = writer;
-    const admitted = readerQueue();
-    const readViewer = viewerRead(
-      config.databasePath,
-      writer.mutate,
-      writer.keepDerived,
-      writer.foldLog,
-      admitted,
-    );
-    const use = accountUseOperations(read);
-    const useCoordinator = coordinatedAccountUse(
-      config.databasePath,
-      use,
-      admitted,
-      writer.foldLog,
-      stopReaders.signal,
-    );
-    accountUseReader = useCoordinator;
+    const readers = recoveredReaders(config.databasePath, read, writer);
+    activeReaders = readers;
+    const { readViewer } = readers;
+    const feed = feedOperations(read, writer.keepDerived);
     const held = heldSources(fence.recoveryEpoch, config.registrySources);
     const mutate: Mutate<Promise<Decision>> = writer.mutate;
     // A recovered Hub claims by request key, so the unkeyed claim is left out.
-    const { claimWork: _unkeyed, ...work } = workOperations(read, mutate, now);
+    const { claimWork: _unkeyed, ...work } = workOperations(
+      read,
+      mutate,
+      now,
+      config.repositories,
+    );
     // Object.assign keeps its types up to three sources, so combine in groups.
     const directory = directoryOperations(read, mutate, now);
     const intake = Object.assign(
@@ -603,10 +748,7 @@ export async function recoverHubStorage(
       Object.assign(
         hostOperations(mutate, now, fence.recoveryEpoch),
         accountBudgetOperations(read),
-        {
-          accountUse: use.accountUse,
-          readAccountUse: useCoordinator.readAccountUse,
-        },
+        readers.accountUse,
       ),
     );
     const sources = Object.assign(
@@ -618,7 +760,11 @@ export async function recoverHubStorage(
           sourceListingOperations(read),
           linearListingOperations(read, mutate),
         ),
-        Object.assign(sourceGapOperations(read), pullReadinessOperations(read)),
+        Object.assign(
+          sourceGapOperations(read),
+          pullReadinessOperations(read),
+          reviewerHealthOperations(read, writer.mutate, now),
+        ),
       ),
       Object.assign(
         inventoryOperations(read, mutate),
@@ -634,7 +780,7 @@ export async function recoverHubStorage(
     const decisions = Object.assign(
       work,
       Object.assign(
-        claimOperations(writer.mutate, now, held),
+        claimOperations(writer.mutate, now, held, config.repositories),
         offerOperations(writer.mutate, read, now, held),
         resultOperations(writer.mutate, now),
         Object.assign(
@@ -648,6 +794,7 @@ export async function recoverHubStorage(
           ),
           Object.assign(
             leaseOperations(writer.mutate, now),
+            ownerLeaseOperations(writer.mutate, now, WORK_LEASE_MS),
             lapseOperations(writer.mutate, now),
           ),
         ),
@@ -674,7 +821,7 @@ export async function recoverHubStorage(
       ),
       Object.assign(
         workItemOperations(read, now),
-        feedOperations(read, writer.keepDerived),
+        Object.assign(feed, pushReadOperations(read)),
         Object.assign(
           load,
           rollouts,
@@ -683,12 +830,31 @@ export async function recoverHubStorage(
       ),
       {
         onDecision: writer.onDecision,
+        withPushSeedBoundary: (
+          capture: (
+            reads: ReturnType<typeof pushTransitionReads>,
+            at: FeedPosition,
+          ) => Promise<PushSeedCapture | undefined>,
+        ) =>
+          writer.withPushSeedBoundary((at) =>
+            capture(
+              pushTransitionReads(read, () => at.atMs),
+              at,
+            ),
+          ),
+        pushSeedBoundary: () => readQuery(() => readPushSeedCapture(read)),
+        clearPushSeedBoundary: writer.clearPushSeedBoundary,
+        /** Keep, with every later decision, the transition keys that `keysOf`
+         * finds on the work it changed. This goes on after the Push worker stops,
+         * because its next start replays the decisions made in between. */
+        keepPushTransitions: writer.keepPushTransitions,
         snapshotWork: snapshotWork(readViewer),
         readViewer,
         recordNonce: writer.recordNonce,
         propagateGrant: (subject: string) =>
           propagateGrant(directory, subject, now),
         resumeGrants: () => resumeGrants(directory, now),
+        repairTrackerAssignees: () => repairTrackerAssignees(read, mutate),
       },
     );
     const effects = Object.assign(
@@ -757,6 +923,19 @@ export async function recoverHubStorage(
             mergePublisherOperations(writer.mutate, fence.recoveryEpoch, now),
           ),
           {
+            /** Record the source reads that `build` asks for as one decision
+             * for each partition, each read with its own outcome. */
+            recordReadsTogether<T>(
+              build: (
+                reads: ReturnType<
+                  typeof sourceReadOperations<Promise<Decision>>
+                >,
+              ) => T,
+            ): T {
+              return writer.together((gathered) =>
+                build(sourceReadOperations(read, gathered, now)),
+              );
+            },
             addPartition: writer.addPartition,
             serving: writer.serving,
             partitionHead: (partition: string) => readHead(read, partition),
@@ -765,25 +944,15 @@ export async function recoverHubStorage(
             fence,
             sign: writer.sign,
             ready: writer.ready,
-            stop: async () => {
-              stopReaders.abort();
-              await writer.stop();
-              useCoordinator.closeActive();
-              await useCoordinator.waitForIdle();
-            },
+            stop: readers.stop,
             anchorHeads,
-            [Symbol.dispose]: () => {
-              stopReaders.abort();
-              useCoordinator.closeActive();
-              writer[Symbol.dispose]();
-            },
+            [Symbol.dispose]: readers[Symbol.dispose],
           },
         ),
       ),
     );
   } catch (error) {
-    stopReaders.abort();
-    accountUseReader?.closeActive();
+    activeReaders?.abort();
     if (activeWriter) activeWriter[Symbol.dispose]();
     else {
       connection.reader.close();

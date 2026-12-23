@@ -29,6 +29,16 @@ export interface PullOfferOptions {
   readonly onDefect: () => void;
 }
 
+/** Which host a round or follow-up of a pull request prefers, and which one
+ * comes last because it gave the newest attempt back before its agent started. */
+export const hostPreference = (
+  storage: Pick<RecoveredHubStorage, "lastHostOf" | "unstartedHostOf">,
+  workId: string,
+) => ({
+  prefer: storage.lastHostOf(workId),
+  avoid: storage.unstartedHostOf(workId),
+});
+
 interface PullWork {
   readonly pass: "rounds" | "followups";
   due: RecoveredHubStorage["roundsToOffer"];
@@ -50,7 +60,7 @@ async function offerPull(
       repo,
       workId,
       allowedProviders,
-      prefer: storage.lastHostOf(workId),
+      ...hostPreference(storage, workId),
       takenOver: storage.isTakenOver(workId),
       stage: stage(workId),
     },

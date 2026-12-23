@@ -218,6 +218,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly partialHostMetrics?: boolean;
   readonly workRounds?: boolean;
   readonly workIdentity?: boolean;
+  readonly workParentRef?: boolean;
   readonly workOutside?: boolean;
   readonly activeWork?: boolean;
   /** The client takes a whole Inbox in place of the one it has. */
@@ -231,6 +232,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly tokenRenewals?: boolean;
   /** Asks for the refused webhooks of the last hour in Health. */
   readonly webhookRefusals?: boolean;
+  readonly reviewerHealth?: boolean;
   readonly mergeWaitReason?: boolean;
   readonly askMergeAgain?: boolean;
   /** Asks for the names that a press brings back, so that it acts on what was

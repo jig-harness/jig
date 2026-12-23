@@ -13,7 +13,7 @@ import {
   refuseKeeping,
 } from "./device-keep.ts";
 import { isPhone, PHONE_QUERY } from "./device.ts";
-import { h, link } from "./dom.ts";
+import { h, link, notice } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
 import { isSilent } from "./health-model.ts";
@@ -30,6 +30,7 @@ import { endDevicePush, PushVisits } from "./push-device.ts";
 import { PushSettings } from "./push-settings.ts";
 import { QueueView } from "./queue-view.ts";
 import { ReadyBadge } from "./ready-badge.ts";
+import { endedAtAddress } from "./ended-filter.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
 import { SentAnswers } from "./sent-answers.ts";
 import { ViewStore } from "./view-store.ts";
@@ -198,12 +199,14 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const credentials = new CredentialsView(vault, isPhone);
   const badge = new ReadyBadge();
   const grid = h("div", "view-grid");
+  const cover = notice("");
   const main = h(
     "main",
     "app-main",
     allWork,
     h("div", "page-heading", h("div", "", title, guidance), quick.root, action),
     condition,
+    cover,
     grid,
     epics,
   );
@@ -220,12 +223,18 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   let route = relayRoute(location.hash);
   let state = viewer.state;
   const word = new ConnectionWord(() => paint());
-  let content: { root?: HTMLElement; dispose(): void } | undefined;
+  let content:
+    | { root?: HTMLElement; suspend?(): void; dispose(): void }
+    | undefined;
   let workList: WorkList | undefined;
   let refresh: () => void;
   let pickEpic = () => false;
   let defaultSelection: string | undefined;
   let pickLabel: string | undefined;
+  /** The page's content was painted with rows. */
+  let filled = false;
+  /** Where the person was in the content when it was covered. */
+  let focusBelow: HTMLElement | undefined;
   /** Signed out in another tab, and nobody has come back to this one yet. */
   let left = false;
 
@@ -295,6 +304,10 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       list.update(state, route.workId, opensFirst(), listVisible());
     };
     content = {
+      suspend: () => {
+        activity.dispose();
+        list.suspend();
+      },
       dispose: () => {
         activity.dispose();
         list.dispose();
@@ -304,6 +317,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   }
 
   function rebuild() {
+    filled = false;
+    focusBelow = undefined;
     workList = undefined;
     content?.dispose();
     pickEpic = () => false;
@@ -448,7 +463,9 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   function paintHeading(section: Section, ready: number, pulls: number) {
     const { view } = state;
     const merge = section === "merge" && view !== undefined;
-    const [name, summary] = headings[section];
+    const [all, summary] = headings[section];
+    // A figure of Last 24 hours shows some work, which its chip names.
+    const name = section === "work" && endedAtAddress() ? "Work" : all;
     const counted = merge && pulls ? String(ready) : "";
     setText(heading, name);
     setText(count, counted);
@@ -484,6 +501,22 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     setText(condition, message);
   }
 
+  /** Hides content whose reader the Hub has still to confirm. It stays as it
+   * was underneath, so a reconnect loses neither place nor typed text. */
+  function coverContent(covered: boolean, quiet: boolean, shown: boolean) {
+    const active = document.activeElement;
+    if (covered && active instanceof HTMLElement && grid.contains(active))
+      focusBelow = active;
+    setText(cover, covered && !quiet ? "Waiting for Jig." : "");
+    cover.hidden = !cover.textContent;
+    grid.hidden = !shown;
+    grid.toggleAttribute("data-covered", covered);
+    if (covered) return;
+    if (focusBelow?.isConnected && document.activeElement === document.body)
+      focusBelow.focus({ preventScroll: true });
+    focusBelow = undefined;
+  }
+
   function paint() {
     const { view, phase, confirmedAtMs } = state;
     const at = phase === "catching-up" ? openViewAt() : undefined;
@@ -504,15 +537,18 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       view?.listed === undefined ||
       route.section === "work" ||
       route.section === "account";
-    grid.hidden = !shown;
+    const covered = filled && !!state.withheld;
     paintCondition(
       !["live", "quiet"].includes(connection.mark),
       shown,
       at !== undefined,
     );
-    if (!shown) return;
-    refresh();
-    detailUpdate();
+    if (shown && !covered) {
+      refresh();
+      detailUpdate();
+      filled ||= view !== undefined;
+    }
+    coverContent(covered, connection.mark === "quiet", shown);
   }
 
   /** Beside its list an item scrolls on its own, and the next starts at its top. */
@@ -640,7 +676,10 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     const returned = visible && !looking;
     if (returned) word.looked();
     looking = visible;
-    viewer.setActive(!left && navigator.onLine && visible);
+    const offline = navigator.onLine === false;
+    viewer.setActive(!left && !offline && visible, {
+      offline: !left && offline,
+    });
     if (returned && !left && pointers.size === 0) workList?.restoreOnReturn();
   };
   const returned = () => {
@@ -650,7 +689,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   // A page kept for the back button, or frozen, must hold no plaintext.
   const leave = () => {
     credentials.clear();
-    content?.dispose();
+    if (content?.suspend) content.suspend();
+    else content?.dispose();
     vault.close();
     looking = false;
     viewer.setActive(false);

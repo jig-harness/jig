@@ -12,6 +12,7 @@ import {
 import type { RepoIcons } from "./repo.ts";
 import { roundsCell } from "./round-spark.ts";
 import { relayHref } from "./routes.ts";
+import { type EndedOn, endedHref } from "./ended-filter.ts";
 import { outsideWorkHref } from "./work-groups.ts";
 import { clock, elapsed, readableTime, waitingTime } from "./work-time.ts";
 
@@ -92,6 +93,8 @@ function report(
 
 export interface RowContext {
   readonly outside?: boolean;
+  /** The figure of Last 24 hours the list shows, kept by each item's link. */
+  readonly ended?: EndedOn | undefined;
   readonly now: number;
   readonly listed: boolean;
   readonly hosts: ReadonlyMap<string, string>;
@@ -101,12 +104,16 @@ export interface RowContext {
 
 export function tableRow(
   row: ViewerRowUpdate,
-  { now, listed, hosts, selected, repoIcons, outside }: RowContext,
+  { now, listed, hosts, selected, repoIcons, outside, ended }: RowContext,
 ): HTMLLIElement {
   const active = selected === row.workId;
   const title = recordTitle(
     row,
-    outside ? outsideWorkHref(row.workId) : relayHref("work", row.workId),
+    ended
+      ? endedHref(ended, row.workId)
+      : outside
+        ? outsideWorkHref(row.workId)
+        : relayHref("work", row.workId),
   );
   if (active) title.setAttribute("aria-current", "true");
   const state = statusBadges(row, now, listed);

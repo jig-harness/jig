@@ -1,4 +1,4 @@
-// The runner's kind of work, pickup tier and share are independent of its sign-in.
+// The runner's kind of work, tier and share are independent of its sign-in.
 import type { AllowedProviders } from "@jig/protocol/contract";
 import { dispatchProvider } from "./dispatch-provider.ts";
 import { readPrivate, writePrivate } from "../private-file.ts";
@@ -28,7 +28,7 @@ export function choiceReason(
   decision: string,
   passed: readonly string[],
 ): string {
-  const work = route.tier ? `${route.tier} pickup` : route.stage;
+  const work = route.tier ? `${route.tier} ${route.stage}` : route.stage;
   if (!runner)
     return clip(
       `No agent is available for ${work}${passed.length ? ` because ${passed.join(", ")}` : ""}.`,
@@ -79,7 +79,7 @@ export function outsideRoute(
   if (stage === "pickup" && runnerModelTier(runner) === "scout")
     return scoutPickupRefusal(runner);
   if (tier && runner.tiers && !runner.tiers.includes(tier))
-    return `${runner.name} does not serve ${tier} pickups`;
+    return `${runner.name} does not serve ${tier} ${stage}s`;
   if (runner.weight === 0) return `${runner.name} has weight 0`;
   return undefined;
 }

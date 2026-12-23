@@ -300,7 +300,12 @@ describe("Hub Web Push end-to-end", () => {
       )
       .all()
       .map((r) => r.name);
-    expect(tables.some((name) => name.includes("push"))).toBe(false);
+    // Only the Hub's own seed boundary stays; device subscriptions and
+    // delivery receipts remain in the companion store outside the backup.
+    expect(tables.filter((name) => name.includes("push")).sort()).toEqual([
+      "push_seed_boundary",
+      "push_seed_capture",
+    ]);
   });
 
   test("delivers once per transition across repeated webhooks and Hub restarts, suppresses old backlog, and keeps lock screen private", async () => {
@@ -381,7 +386,8 @@ describe("Hub Web Push end-to-end", () => {
     expect(sent).toHaveLength(1);
 
     await hub.restart();
-    // Startup seeding finds existing open ready pulls under `repo:*` partitions.
+    // The first drain rebuilds the badge from existing open pulls.
+    await pushOf(hub).flush();
     expect(
       pushOf(hub).store.countReadyPulls([WIDGETS.repoId], scratch.clock.now()),
     ).toBe(2);

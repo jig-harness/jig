@@ -3,6 +3,8 @@
 // here: a write is refused before anything is sent, whatever the token may do.
 // Only the operator's command that carries bindings over may write, and none of
 // its writes is sent twice.
+import { WORK_DIFF_BYTES } from "@jig/protocol/work-diff";
+import { parsePullDiff, type PullDiffTarget } from "./pull-diff.ts";
 import { type Deadline, startDeadline } from "../../core/clock.ts";
 import {
   type GovernedDependencies,
@@ -76,11 +78,15 @@ export function nextPage(headers: Headers): string | null | undefined {
 
 export function createRegistryApi(options: RegistryApiOptions): {
   readonly api: GitHubApi;
+  readonly pullDiff: (
+    target: PullDiffTarget,
+    bounds: Pick<Bounds, "signal" | "deadlineAt">,
+  ) => Promise<ReturnType<typeof parsePullDiff>>;
   readonly probe: (input: { deadline: Deadline }) => Promise<ProbeSend>;
 } {
   const { governed, key, token, requestId } = options;
 
-  type Sent = Pick<HttpRequest, "graphql" | "write">;
+  type Sent = Pick<HttpRequest, "graphql" | "write" | "rawBytes">;
 
   /** What a request may send: nothing for a read, and a Git object for a
    * caller that writes. Any other request may not be sent. */
@@ -108,7 +114,10 @@ export function createRegistryApi(options: RegistryApiOptions): {
       url,
       authorization: bearer && `Bearer ${bearer}`,
       headers: {
-        Accept: "application/vnd.github+json",
+        Accept:
+          sent.rawBytes === undefined
+            ? "application/vnd.github+json"
+            : "application/vnd.github.diff",
         "X-GitHub-Api-Version": "2022-11-28",
       },
       ...sent,
@@ -209,6 +218,28 @@ export function createRegistryApi(options: RegistryApiOptions): {
 
   return {
     api,
+    async pullDiff({ repositoryId, prNumber }, bounds) {
+      // The numeric route keeps a renamed or transferred slug from selecting
+      // another repository. The transport refuses redirects.
+      if (
+        !/^[1-9]\d{0,127}$/.test(repositoryId) ||
+        !Number.isSafeInteger(prNumber) ||
+        prNumber < 1
+      )
+        return undefined;
+      const answer = await call(
+        `${ORIGIN}/repositories/${repositoryId}/pulls/${prNumber}`,
+        bounds,
+        { rawBytes: WORK_DIFF_BYTES },
+        sendOnce,
+      );
+      return answer.ok && typeof answer.value.body === "string"
+        ? parsePullDiff({
+            text: answer.value.body,
+            truncated: answer.value.truncated === true,
+          })
+        : undefined;
+    },
     probe: async ({ deadline }) =>
       probeResult(
         await sendOnce(options, request(`${ORIGIN}/rate_limit`, deadline)),

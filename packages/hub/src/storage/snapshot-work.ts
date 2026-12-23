@@ -1,10 +1,11 @@
 import { scanWork, type viewerRead } from "./viewer-read.ts";
+import type { WorkRepository } from "./work-repositories.ts";
 
 /** Fully project a kept snapshot from one SQLite read transaction. */
 export function snapshotWork(read: ReturnType<typeof viewerRead>) {
   return async (
-    repositoryIds: readonly string[],
-    linkedRepositories: readonly string[],
+    repositoryIds: readonly WorkRepository[],
+    linkedRepositories: readonly WorkRepository[],
     nowMs: number,
     maxRows: number,
     project: Parameters<typeof scanWork>[3],
