@@ -167,6 +167,57 @@ describe("a Linear application's token", () => {
     expect(forms).toHaveLength(2);
   });
 
+  it("fails the renewal without requesting again if OAuth reissues the refused token", async () => {
+    const refused = "token-refused";
+    const { forms, fetchImpl } = tokenEndpoint((request) =>
+      request > 2
+        ? new Response("unexpected further renewal", { status: 503 })
+        : Response.json({
+            access_token: refused,
+            expires_in: THIRTY_DAYS_S,
+          }),
+    );
+    const source = appTokenSource({
+      settings: SETTINGS,
+      dir: scratch(),
+      resolve,
+      fetchImpl,
+      record: () => undefined,
+    });
+    expect(await source.token()).toMatchObject({
+      ok: true,
+      value: { token: refused },
+    });
+    const renewed = await source.token(refused);
+    expect(forms).toHaveLength(2);
+    expect(renewed).toMatchObject({
+      ok: false,
+      failure: { code: "unauthorized" },
+    });
+  });
+
+  it("renews for a waiter if a shared request obtains the token that waiter refused", async () => {
+    const release = Promise.withResolvers<void>();
+    const { forms, fetchImpl } = tokenEndpoint();
+    const source = appTokenSource({
+      settings: SETTINGS,
+      dir: scratch(),
+      resolve: async (reference) => {
+        await release.promise;
+        return resolve(reference);
+      },
+      fetchImpl,
+      record: () => undefined,
+    });
+    const first = source.token();
+    const other = source.token("token-1-abcdefgh");
+    release.resolve();
+    const [initial, renewed] = await Promise.all([first, other]);
+    expect(initial.ok && initial.value.token).toBe("token-1-abcdefgh");
+    expect(renewed.ok && renewed.value.token).toBe("token-2-abcdefgh");
+    expect(forms).toHaveLength(2);
+  });
+
   it("is obtained once when processes ask at the same time: each reads the cache again under the lock", async () => {
     const dir = scratch();
     const { forms, fetchImpl } = tokenEndpoint();

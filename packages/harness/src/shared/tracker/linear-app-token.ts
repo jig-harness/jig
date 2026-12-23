@@ -543,6 +543,11 @@ export function appTokenSource(options: AppTokenOptions): AppTokenSource {
           const previous: AppToken | null = cache.token;
           if (usable(cache.token, refused)) return ok(cache.token);
           const got = await obtainOutsideLock(options, signal);
+          if (got.ok && got.value.token === refused)
+            return tokenFailure(
+              "unauthorized",
+              "OAuth reissued the refused token",
+            );
           if (got.ok && !cancelled(signal)) {
             // Team records belong to the application that was asked.
             const sameApp =
