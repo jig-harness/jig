@@ -2485,8 +2485,9 @@ the Hub reads only the other.
   value it asks for, the Linear user its token acts as and the issue's update
   time, and an entry by that user since then that set the value counts as the
   claim's. A field that anybody else changed since stays as it is. When the
-  history cannot tell, for example because its first page does not reach
-  back to the write, the claim stays. A token that people use too makes their
+  history shows no proof, for example because its first page does not reach
+  back to the write, the claim stays. When it cannot be read, Linear's answers
+  alone decide. A token that people use too makes their
   edits look like the claim's. The host logs `claim-undone` or `claim-left`
   with the reason, and saves the answers and what each write asked for on
   disk, so the next host can undo the claim while its lease is still live.
