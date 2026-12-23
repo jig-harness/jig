@@ -70,6 +70,18 @@ function showCount(
     count.replaceChildren(label, h("span", "sr-only", description));
 }
 
+/** Reveal the newly selected tab without scrolling the page or moving focus. */
+function revealTab(tab: HTMLAnchorElement): void {
+  const nav = tab.parentElement;
+  if (!nav || nav.scrollWidth <= nav.clientWidth) return;
+  const link = tab.getBoundingClientRect();
+  const bar = nav.getBoundingClientRect();
+  nav.scrollBy(
+    Math.min(0, link.left - bar.left) || Math.max(0, link.right - bar.right),
+    0,
+  );
+}
+
 export class Frame {
   readonly root: HTMLElement;
   readonly find = h("button", "app-tool search-button", icon("search", 19));
@@ -91,7 +103,7 @@ export class Frame {
       const count = h("b", `count ${section}`);
       if (section === "health") count.hidden = true;
       const node = link("", relayHref(section));
-      node.append(icon(section, 19), label, count);
+      node.append(icon(section, 19), h("span", "tab-label", label), count);
       nav.append(node);
       this.#tabs.set(section, { node, count });
     }
@@ -126,8 +138,16 @@ export class Frame {
         state.decisions === 1 ? " item waiting" : " items waiting",
       ],
     };
+    let reveal: HTMLAnchorElement | undefined;
     for (const [name, { node, count }] of this.#tabs) {
-      node.hidden = listed && name !== "work";
+      const hidden = listed && name !== "work";
+      if (
+        name === shown &&
+        !hidden &&
+        (node.hidden || !node.hasAttribute("aria-current"))
+      )
+        reveal = node;
+      node.hidden = hidden;
       setCurrent(node, name === shown);
       if (name === "health") {
         showHealthSign(count, healthSays(state));
@@ -141,6 +161,7 @@ export class Frame {
         name === "inbox" && state.decisionsPartial,
       );
     }
+    if (reveal) revealTab(reveal);
     this.#linkLists(shown, workId);
     this.find.hidden = listed;
     this.#say(connection);
@@ -198,9 +219,14 @@ export class QuickLinks {
     this.root.append(merge, this.#decide);
   }
 
-  update(ready: number, decisions: number, decideAt: string): void {
+  update(
+    ready: number,
+    decisions: number,
+    decideAt: string,
+    partial = false,
+  ): void {
     this.#ready.textContent = String(ready);
-    this.#decisions.textContent = String(decisions);
+    this.#decisions.textContent = partial ? `${decisions}+` : String(decisions);
     this.#decide.href = decideAt;
   }
 }

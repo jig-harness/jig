@@ -74,6 +74,7 @@ export const workerPart1 = {
           protocolVersion: Type.Ref("common.schema.json#/$defs/posSeq"),
           managedMode: Type.Boolean(),
           questions: Type.Optional(Type.Literal(true)),
+          testPostgres: Type.Optional(Type.Literal(true)),
         },
         { additionalProperties: false },
       ),
@@ -107,6 +108,7 @@ export const workerPart1 = {
           ),
           ready: Type.Boolean(),
           questions: Type.Optional(Type.Literal(true)),
+          testPostgres: Type.Optional(Type.Literal(true)),
         },
         { additionalProperties: false },
       ),
@@ -134,6 +136,9 @@ export const workerPart1 = {
           baseSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
           snapshot: Type.Ref("#/$defs/snapshotDelivery"),
           execution: Type.Ref("#/$defs/executionSpec"),
+          testPostgres: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/testPostgres"),
+          ),
           publicationMode: Type.Literal("proposal-only"),
           contextBundles: Type.Optional(
             Type.Array(Type.Ref("common.schema.json#/$defs/contextBundleRef"), {

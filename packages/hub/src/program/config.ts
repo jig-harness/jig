@@ -12,7 +12,7 @@ import {
   isNonNegativeInteger,
   isOrigin,
 } from "../server/startup.ts";
-import type { HubListener } from "../server/types.ts";
+import type { HubAddress, HubListener } from "../server/types.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
 import { readConnectors } from "./connectors-config.ts";
 import { readSecretFile } from "./secret-file.ts";
@@ -38,9 +38,28 @@ function digests(value: unknown): readonly string[] {
     throw new ConfigurationError("Invalid package digests");
   return value.map(digest);
 }
-function address(value: unknown, listener: HubListener) {
+function address(value: unknown, listener: HubListener): HubAddress {
+  if (
+    listener === "feed" &&
+    typeof value === "object" &&
+    value !== null &&
+    "path" in value
+  ) {
+    exact(value, ["path"]);
+    const { path: socketPath } = value as { path: unknown };
+    if (
+      typeof socketPath !== "string" ||
+      !socketPath.startsWith("/") ||
+      socketPath.length > 4096
+    )
+      throw new ConfigurationError("Invalid listener address");
+    return bindAddress({ path: socketPath }, listener);
+  }
   exact(value, ["hostname", "port"]);
-  const { hostname, port } = value;
+  const { hostname, port } = value as {
+    hostname?: unknown;
+    port?: unknown;
+  };
   if (typeof hostname !== "string" || typeof port !== "number")
     throw new ConfigurationError("Invalid listener address");
   return bindAddress({ hostname, port }, listener);

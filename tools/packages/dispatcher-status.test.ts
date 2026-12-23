@@ -401,6 +401,50 @@ test.each([false, true])(
   },
 );
 
+test("a Hub before runner settings revisions still receives provider routes and room by stage", async () => {
+  using scratch = enrollmentScratch();
+  const tried: object[] = [];
+  await using hub = await openHub(scratch, "old-settings-rev", {
+    status: (handle) => (input) => {
+      if (!isHostStatusRequest(input.message))
+        throw new Error("invalid sample");
+      const { payload } = input.message;
+      tried.push(payload);
+      if ("runnerSettingsRevision" in payload)
+        throw new RequestRefusal("invalid-request");
+      return handle(input);
+    },
+  });
+  const host = openHost(scratch, hub);
+  await host.join();
+  const client = hostHub(host.state, scratch.clock);
+  await client.status({
+    hostSampleSeq: 1,
+    sampledAtMs: scratch.clock.now(),
+    availableSlots: 1,
+    activeAttempts: 0,
+    degraded: false,
+    usableSlots: 1,
+    stageSlots: { pickup: 1, repair: 0, followup: 0, review: 0 },
+    runnerSettingsRevision: 2,
+    runnerProviderRoutes: [
+      {
+        repo: "sample/widgets",
+        pickup: ["openai"],
+        repair: [],
+        review: [],
+        followup: [],
+      },
+    ],
+  });
+  expect(tried).toHaveLength(2);
+  expect(tried[0]).toHaveProperty("runnerSettingsRevision", 2);
+  expect(tried[1]).not.toHaveProperty("runnerSettingsRevision");
+  expect(tried[1]).toHaveProperty("runnerProviderRoutes");
+  expect(tried[1]).toHaveProperty("stageSlots");
+  expect(client.acceptsExecutionPlace()).toBe(true);
+});
+
 test.each(["refused", "held already"])(
   "an older Hub gets the proposal without the run's details (%s)",
   async (state) => {

@@ -351,6 +351,7 @@ async function run(args: string[]) {
     [process.execPath, runner, "--engine", "sqlite", "--seconds", "2", ...args],
     {
       cwd: root,
+      env: { ...process.env, JIG_BENCHMARK_TEST_CLOCK: "1" },
       stdout: "pipe",
       stderr: "pipe",
     },

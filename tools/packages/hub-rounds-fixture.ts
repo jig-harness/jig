@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
+import type { Effect } from "../../packages/dispatcher/src/effects/ledger.ts";
 import type { PublishEffect } from "../../packages/dispatcher/src/publisher/effects.ts";
 import {
   attemptOnHub,
@@ -165,7 +166,8 @@ export async function pullOnHub(workId = ISSUE, isOpeningKnown = true) {
     /** Ask the Hub for an effect as a host without a ledger would. */
     reserve(
       { workId, attempt, leaseId, evidenceRevision }: Lease,
-      effect: PublishEffect,
+      effect: PublishEffect | Effect,
+      id = "reserve-again",
     ) {
       const nowMs = scratch.clock.now();
       return store.reserveEffect({
@@ -176,7 +178,7 @@ export async function pullOnHub(workId = ISSUE, isOpeningKnown = true) {
         leaseId,
         authorityGeneration: 1,
         expectedEvidenceRevision: evidenceRevision,
-        id: "reserve-again",
+        id,
         reservationId: randomBytes(16).toString("hex"),
         effectDigest: effectDigest({ ...effect, workId, attempt }),
         evidenceDeadlineAtMs: nowMs + 60_000,

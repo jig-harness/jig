@@ -1,8 +1,12 @@
 /** `tracker.ts claim`'s options, and where a person's `--override-blockers` is refused. */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "bun:test";
 import {
   claimOptions,
   normalizeClaimOptions,
+  resolveClaimOptions,
 } from "../../../../packages/harness/src/shared/pickup/claim-options.ts";
 
 const NO_LAUNCH = {};
@@ -58,4 +62,26 @@ describe("claimOptions", () => {
       "--override-blockers requires a reason",
     );
   });
+});
+
+it("rejects non-regular and oversized reason files", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-claim-options-"));
+  try {
+    const file = join(dir, "reason.txt");
+    writeFileSync(file, "x".repeat(8193));
+    await expect(
+      resolveClaimOptions(
+        new Set([`--override-blockers-file=${dir}`]),
+        NO_LAUNCH,
+      ),
+    ).rejects.toThrow("regular file");
+    await expect(
+      resolveClaimOptions(
+        new Set([`--override-blockers-file=${file}`]),
+        NO_LAUNCH,
+      ),
+    ).rejects.toThrow("8192 bytes");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

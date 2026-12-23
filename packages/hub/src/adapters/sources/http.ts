@@ -38,6 +38,7 @@ export interface HttpOptions {
 }
 
 export interface HttpRequest {
+  readonly onSend?: ((atMs: number) => void) | undefined;
   readonly key: string;
   readonly budgetKey?: string | undefined;
   readonly priority?: boolean | undefined;
@@ -350,6 +351,7 @@ async function sendAs(
   );
   const finish = githubBudget?.begin(resource, cost);
   try {
+    request.onSend?.(clock.wallMs());
     const response = await fetch(url, {
       method,
       headers: {

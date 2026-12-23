@@ -26,6 +26,7 @@ import {
 } from "./merge-wish-rows.ts";
 import { managedPulls } from "./publication.ts";
 import { expiredReviewPermissions } from "./pull-readiness.ts";
+import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recover.ts";
 import { sourceIneligibleDeadlinesAfter } from "./repo-hold-labels.ts";
@@ -33,7 +34,7 @@ import type { SourceItemView } from "./source-model.ts";
 import { controlInForce } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
-const SNAPSHOT_LIFETIME_MS = 5 * 60_000;
+export const SNAPSHOT_LIFETIME_MS = 5 * 60_000;
 /** Snapshots kept for one viewer. A new one drops the oldest. */
 const SNAPSHOTS_PER_VIEWER = 4;
 
@@ -156,7 +157,8 @@ function lapsed(
     sql`SELECT p AS partition,item FROM source_item
       WHERE p>='repo:' AND p<'repo;' AND source_kind='pull'
         AND readiness_expires>${fromMs} AND readiness_expires<=${toMs}
-      UNION ${expiredReviewPermissions(fromMs, toMs, repositoryIds)}`,
+      UNION ${expiredReviewPermissions(fromMs, toMs, repositoryIds)}
+      UNION SELECT partition,item FROM (${readinessDeadlinesAfter(fromMs)}) WHERE at<=${toMs}`,
   );
   const targets = db.all<{ id: string }>(
     sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'

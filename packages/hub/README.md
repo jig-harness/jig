@@ -1081,6 +1081,56 @@ Before rolling back, remove `cpuCores` from `agentLimits` and remove the entire
 `agentLimits` object if it becomes empty. Older dispatchers reject the new field.
 Then restart with the older dispatcher.
 
+### PostgreSQL for pickup tests
+
+In the managed base branch's `.config/jig.yaml`, declare the PostgreSQL major
+and the variables your tests use to read its connection URL.
+
+```yaml
+dispatch:
+  test_postgres:
+    major: 16
+    url_env: [TEST_DATABASE_URL]
+```
+
+On an enrolled Linux dispatcher running as a non-root user, install the
+PostgreSQL server and client programs under `/usr/lib/postgresql/<major>/bin`,
+add the majors it can serve to its `host.json` (for example
+`"testPostgresMajors": [16]`) and restart the dispatcher. The dispatcher reports
+no major while it runs as root. Use a dispatcher and harness that both support
+this setting.
+Shortly after connecting, the dispatcher asks the pinned harness whether it
+supports this setting. Once the harness confirms, the dispatcher reports the
+enabled majors with executable server programs in a fresh status and in every
+later one. Its first status after connecting may come before that answer.
+Work shows a reason when every eligible host lacks the required major.
+
+The harness initializes an empty database inside the pickup agent's isolation.
+Each listed variable contains `postgresql://jig@127.0.0.1:5432/postgres` there.
+That address belongs to the attempt's private network and needs no password.
+The server uses the same process, memory and processor limits as the agent. Its
+data lives on the isolation's temporary filesystem, which disappears with the
+isolation, including on a forced stop.
+
+### Reload runner settings
+
+On a running dispatcher, save the changes to the host configuration file that
+the unit starts with. The dispatcher can reload `stages`, `tiers`,
+`stageCaps`, `reserve` and `weight`. Keep the runners in their existing
+order and leave the other settings as they are for a reload.
+
+```sh
+systemctl --user kill --kill-whom=main --signal=HUP jig-dispatcher.service
+journalctl --user -u jig-dispatcher
+```
+
+The dispatcher finishes checking any offer it is already taking, then uses the
+new settings for the next offer. Work it has already claimed continues with
+its original runner settings. The dispatcher reports the new slots and
+provider routes to the Hub. The journal records `runner-settings-reloaded`
+on success or `runner-settings-refused` with the reason. A refused reload
+keeps the previous settings in force.
+
 ### The workspace of an attempt
 
 Each attempt works in a new worktree, and its agent has no network. So the
@@ -2630,9 +2680,12 @@ registry's records when a named registry holds every configured source, and
 otherwise asks the running Hub.
 
 `check` lists current Linear matches, exclusions, and possible dispatcher
-claim refusals. The running Hub also checks stops, holds, running work, limits,
-and host readiness, so it may offer fewer issues. With `--json`, see
-`linearMatches`, `linearExclusions`, and `hubOfferLimitations`.
+claim refusals. When a Hub has provisioned its store, the read-only preview
+also applies recorded stops, holds, pending offers, running attempts, and
+pull-request takeovers without writing; before that it checks the Linear
+workspace alone. The running Hub also checks host readiness and offer limits,
+so it may offer fewer issues. With `--json`, see `linearMatches`,
+`linearExclusions`, and `hubOfferLimitations`.
 
 `bind` pins the target repository by stable ID and records the Linear team's key
 and name. The Hub refuses a binding whose repository mapping changed, and
@@ -3265,9 +3318,12 @@ enabled grant is applied and that host settles or escalates it. When the host
 never returns, revoke it, also if it is revoked already. Its open effects are
 then escalated, and those that the Hub had let it begin go on holding
 admissions until you [decide them](#decide-an-effect-that-nothing-settles).
-Until admissions reopen, the Hub also refuses every other host operation that does not settle, release
-or report, including credential refresh and a leave. Do not edit the
-database to release an effect.
+Source intake, credential refresh and a host's leave stay open through a
+long hold. Intake records or reconciles observations. Refresh stages a
+replacement under the same enrollment, grant revision and scope. First use
+advances the grant revision for the same scope. Leaving revokes the
+enrollment and releases its leases. All three leave admissions closed.
+Use the effect decisions above to release a restored effect.
 
 `epoch.current` reports the same state. It gives no end time once only a
 restored effect holds admissions. During the quarantine the Hub answers
@@ -3867,6 +3923,21 @@ Hub's request path through `governedCall` with
 [DNS pinning](../../GLOSSARY.md#dns-pinning), HTTPS-only port-443 checks,
 private/loopback/link-local/metadata IP blocking, no redirects, and live
 grant/repository/host re-verification immediately before encryption.
+
+On a clean shutdown the Hub stops new sends and lets dispatched requests
+settle within their existing deadlines, but for no longer than half of the
+listeners' share of `shutdownMs`. A request still running then is aborted and
+handled as a timeout after dispatch. The Hub records confirmed acceptances
+before closing the delivery store. Retryable failures keep their backoff.
+If the Hub observes a timeout after dispatch, it treats the send as possibly
+accepted and records it to suppress a retry.
+
+If the process exits before it can record an outcome, the restarted Hub
+rechecks pending notices and retries those that are still due and relevant.
+An earlier attempt may already have reached the device. When a replay
+contains the same event or the same batch of events, the dashboard passes the
+same notification tag to the browser so it can replace a matching
+notification that is still displayed.
 
 A trusted front does not tell the Hub when it ends a person's access. A device
 subscribed through one therefore gets notices only for 7 days after the person

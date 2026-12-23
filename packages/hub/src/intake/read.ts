@@ -11,14 +11,15 @@ import { bounded } from "../core/bounded-wait.ts";
 import { type Deadline, startDeadline } from "../core/clock.ts";
 import { type Outcome, failed, ok } from "../core/outcome.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
-import type {
-  CoverageGapReason,
-  InventoryScope,
-  LinkAssertion,
-  SourceCoverage,
-  SourceTarget,
-  TrustedRead,
-  TrustedReadCommit,
+import {
+  type CoverageGapReason,
+  type InventoryScope,
+  type LinkAssertion,
+  type SourceCoverage,
+  type SourceTarget,
+  type TrustedRead,
+  type TrustedReadCommit,
+  UNSENT_READ_REASONS,
 } from "../storage/source-model.ts";
 import { faultKind } from "./defect.ts";
 import type { SourceScope } from "./scope.ts";
@@ -33,6 +34,8 @@ export interface SourceRequest {
   readonly deadline: Deadline;
   readonly budgetKey?: string | undefined;
   readonly priority?: boolean | undefined;
+  /** A transport that tracks sends first reports null, then timestamps each send. */
+  readonly onSend?: ((atMs: number | null) => void) | undefined;
 }
 
 /** The decoded answer, as the source sent it. */
@@ -83,8 +86,39 @@ export interface ReadHold {
   readonly cause?: string;
   /** A moved comparison has a published readiness that may need withdrawing. */
   readonly retireReadiness?: true;
+  /** Whether a request actually left the Hub. Absent means it did; false is a
+   * refusal before sending, such as a spent budget. */
+  readonly sent?: boolean;
 }
-export type ReadOutcome<Value> = Outcome<Value, CoverageGapReason, ReadHold>;
+
+/** Whether a failed read actually sent its request. */
+export function readSent(failure: {
+  readonly code: CoverageGapReason;
+  readonly sent?: boolean;
+}): boolean {
+  return failure.sent ?? !UNSENT_READ_REASONS.has(failure.code);
+}
+export type ReadOutcome<Value> = Outcome<Value, CoverageGapReason, ReadHold> & {
+  /** Full pull reads report their last send, or null if refused before sending.
+   * An ordinary pull read reports false. */
+  readonly readinessRequestAtMs?: number | null | false;
+};
+
+/** Attach the latest send, which may have come from the shared batch page. */
+export function withPullSendEvidence<T>(
+  answer: ReadOutcome<T>,
+  lastSentAtMs: number | null,
+  managed: boolean,
+): ReadOutcome<T> {
+  const readinessRequestAtMs = managed ? lastSentAtMs : false;
+  return answer.ok
+    ? { ...answer, readinessRequestAtMs }
+    : {
+        ...answer,
+        readinessRequestAtMs,
+        failure: { ...answer.failure, sent: lastSentAtMs !== null },
+      };
+}
 
 /** What a trusted read of one target found. */
 export type TargetAnswer =
@@ -145,10 +179,12 @@ export function unread(
   reason: CoverageGapReason,
   holdUntilAtMs: number | null = null,
   cause?: string,
+  sent?: boolean,
 ): { ok: false; failure: { code: CoverageGapReason } & ReadHold } {
   return failed(reason, {
     holdUntilAtMs,
     ...(cause === undefined ? {} : { cause }),
+    ...(sent === undefined ? {} : { sent }),
   });
 }
 
@@ -169,8 +205,9 @@ export interface PageReader {
 }
 
 interface ReadOrigin {
-  readonly startedAtMs: number;
-  readonly authorityGeneration: number;
+  readonly startedAtMs?: number;
+  readonly authorityGeneration?: number;
+  readonly lastSentAtMs?: number | null;
 }
 
 /**
@@ -184,13 +221,14 @@ export function startRead(
   subject: SourceSubject,
   signal: AbortSignal | undefined,
   origin?: ReadOrigin,
-): PageReader {
+): PageReader & { readonly lastSentAtMs: number | null } {
   const { clock } = source.governed;
   const deadline = startDeadline(clock, {
     allowancesMs: [source.timeoutMs ?? READ_TIMEOUT_MS],
     ...(signal === undefined ? {} : { signal }),
   });
   let generation = origin?.authorityGeneration;
+  let lastSentAtMs = origin?.lastSentAtMs ?? null;
   let additionalGenerations: readonly number[] | undefined;
 
   /** The generation the source is served at, which no page may change. */
@@ -222,25 +260,72 @@ export function startRead(
         throw error;
       }
     });
-    if (deadline.aborted()) return unread("cancelled");
-    if (checked.kind === "threw") return unread("defect", null, thrown);
+    if (deadline.aborted()) return unread("cancelled", null, undefined, false);
+    if (checked.kind === "threw") return unread("defect", null, thrown, false);
     if (checked.kind !== "done")
       return unread(
         checked.kind === "deadline" ? "deadline-passed" : "cancelled",
+        null,
+        undefined,
+        false,
       );
     const answer = checked.value;
     if (answer.kind === "unavailable")
-      return unread("scope-unverified", null, answer.cause);
-    if (answer.kind === "outside") return unread("outside-scope");
+      return unread("scope-unverified", null, answer.cause, false);
+    if (answer.kind === "outside")
+      return unread("outside-scope", null, undefined, false);
     generation ??= answer.authorityGeneration;
     additionalGenerations ??= answer.generations;
     return generation === answer.authorityGeneration
       ? ok(generation)
-      : unread("outside-scope");
+      : unread("outside-scope", null, undefined, false);
+  }
+
+  async function sendPage(
+    request: PageRequest,
+    budgetKey: string | undefined,
+    priority: boolean | undefined,
+  ) {
+    let thrown: string | undefined;
+    let sentAtMs: number | null = null;
+    const call: CallRequest<SourceAnswer> = {
+      key: source.key,
+      budgetKey,
+      cost: source.pageCost ?? 1,
+      deadline,
+      requestId: source.requestId(),
+      async send({ destination, deadline }) {
+        // A transport without its own clock evidence starts here.
+        sentAtMs = clock.wallMs();
+        try {
+          return await source.transport({
+            ...request,
+            destination,
+            budgetKey,
+            priority,
+            deadline,
+            onSend: (atMs) => {
+              sentAtMs = atMs;
+            },
+          });
+        } catch (error) {
+          // The governed call answers only that something was thrown.
+          thrown = faultKind(error);
+          throw error;
+        }
+      },
+    };
+    const outcome = await governedCall(source.governed, call);
+    if (sentAtMs !== null && (outcome.ok || outcome.failure.requests > 0))
+      lastSentAtMs = Math.max(lastSentAtMs ?? sentAtMs, sentAtMs);
+    return { outcome, thrown, sentAtMs };
   }
 
   return {
     startedAtMs: origin?.startedAtMs ?? clock.wallMs(),
+    get lastSentAtMs() {
+      return lastSentAtMs;
+    },
     get authorityGeneration() {
       return generation;
     },
@@ -251,45 +336,34 @@ export function startRead(
       const served = await verified(priority);
       if (!served.ok) return served;
       const reset = source.quotaResetAtMs?.();
-      if (reset !== undefined) return unread("quota-wait", reset);
-      let thrown: string | undefined;
-      const call: CallRequest<SourceAnswer> = {
-        key: source.key,
+      if (reset !== undefined)
+        return unread("quota-wait", reset, undefined, false);
+      const { outcome, thrown, sentAtMs } = await sendPage(
+        request,
         budgetKey,
-        cost: source.pageCost ?? 1,
-        deadline,
-        requestId: source.requestId(),
-        async send({ destination, deadline }) {
-          try {
-            return await source.transport({
-              ...request,
-              destination,
-              budgetKey,
-              priority,
-              deadline,
-            });
-          } catch (error) {
-            // The governed call answers only that something was thrown.
-            thrown = faultKind(error);
-            throw error;
-          }
-        },
-      };
-      const outcome = await governedCall(source.governed, call);
+        priority,
+      );
       if (outcome.ok) {
         // Keep the answer only if the source is still served at the same
         // authority generation now that it has arrived, on any page.
         const still = await verified(priority);
-        if (!still.ok) return still;
-        if (deadline.aborted()) return unread("cancelled");
-        if (deadline.expired()) return unread("deadline-passed");
+        if (!still.ok)
+          return {
+            ...still,
+            failure: { ...still.failure, sent: true },
+          };
+        if (deadline.aborted())
+          return unread("cancelled", null, undefined, true);
+        if (deadline.expired())
+          return unread("deadline-passed", null, undefined, true);
         return ok({ ...outcome.value, authorityGeneration: served.value });
       }
-      const { code, held, waitMs } = outcome.failure;
+      const { code, held, waitMs, requests } = outcome.failure;
       return unread(
         held ? "breaker-open" : code,
         waitMs === null ? null : clock.wallMs() + waitMs,
         thrown,
+        sentAtMs !== null && requests === 1,
       );
     },
   };

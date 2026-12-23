@@ -26,6 +26,7 @@ import {
   type HostChoices,
   hostChoice,
   NO_ALLOWED_RUNNER,
+  noTestPostgres,
   offerToHost,
 } from "./host-choice.ts";
 import {
@@ -90,12 +91,16 @@ function keptOf(
   const refusal =
     hostRefusal === "provider-not-allowed"
       ? NO_ALLOWED_RUNNER
-      : typeof base === "string"
-        ? base
-        : undefined;
+      : hostRefusal === "test-postgres-unavailable" &&
+          typeof base === "object" &&
+          base.testPostgres
+        ? noTestPostgres(base.testPostgres.major)
+        : typeof base === "string"
+          ? base
+          : undefined;
   const kept = keptPickup(candidate.issue, item, wait, refusal);
   return [
-    hostRefusal && hostRefusal !== "provider-not-allowed"
+    hostRefusal && !refusal
       ? {
           ...kept,
           record: {
@@ -325,7 +330,12 @@ export function createPickups(options: PickupOptions) {
     const repo = repoName(repository);
     return offerToHost(
       options,
-      { repo, workId: issue.workId, allowedProviders: base.allowedProviders },
+      {
+        repo,
+        workId: issue.workId,
+        allowedProviders: base.allowedProviders,
+        testPostgres: base.testPostgres,
+      },
       (host, lifetimeMs) =>
         storage.offerWork({
           ...pickupTerms(own, host, {

@@ -70,8 +70,10 @@ export function workReadHandlers({
     { id }: { readonly id: string },
     value: object,
     { scopeDigest, grantRevision, grantExpiresAtMs }: ViewerAccess,
+    position: { readonly serial: number; readonly atMs: number },
   ): HubReply => ({
     status: 200,
+    viewPosition: `${position.serial}:${position.atMs}`,
     message: {
       kind,
       v: 1,
@@ -106,6 +108,7 @@ export function workReadHandlers({
           access,
           hub.readViewer,
           request.signal,
+          request.workOutside,
         ),
       );
       await checkAuthority(hub, request.signal);
@@ -119,20 +122,28 @@ export function workReadHandlers({
         );
       const page = viewerValue(read.page);
       const items = rounds(request, access, page.items);
-      return answer("work.list", message, { ...page, items }, access);
+      return answer(
+        "work.list",
+        message,
+        { ...page, items },
+        access,
+        read.position,
+      );
     },
     async "work.show"(request) {
       const { access } = sessionOf(request);
       const message = request.message as WorkShowRequest;
       await checkAuthority(hub, request.signal);
+      const position = hub.feedPosition(now());
       const detail = viewerValue(
-        await projection["work.show"](
+        projection["work.show"](
           message.payload,
           context(request, access, "grant-stale"),
+          position.atMs,
         ),
       );
       const [row = detail.row] = rounds(request, access, [detail.row]);
-      return answer("work.show", message, { ...detail, row }, access);
+      return answer("work.show", message, { ...detail, row }, access, position);
     },
   };
 }

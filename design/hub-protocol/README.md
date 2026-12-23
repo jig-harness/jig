@@ -216,9 +216,10 @@ clamped delay. They ignore unsigned HTTP `Retry-After` headers.
 - **`webhooks`:** External senders deliver native payloads and signature
   headers (`X-Hub-Signature-256` and `X-GitHub-Delivery` for GitHub;
   `Linear-Signature`, `Linear-Delivery` and `Linear-Timestamp` for Linear). The
-  webhook adapter authenticates the raw bytes first, persists intake and a
-  resumable work-partition invalidation obligation atomically, and translates
-  into internal source observations.
+  webhook adapter authenticates the raw bytes first, persists intake and the
+  work its acknowledgement covers atomically — a resumable work-partition
+  invalidation obligation, or the base-move decision for a tracked branch push
+  — and translates into internal source observations.
 - **Local plugin ↔ harness ↔ worker:** Runs over standard input and standard
   output (`stdin`/`stdout`) of an explicitly pinned standalone binary invoked
   directly without a shell or `PATH` search. Messages travel as bounded

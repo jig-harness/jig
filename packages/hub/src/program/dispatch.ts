@@ -26,6 +26,7 @@ import {
   hostChoice,
   type NoHost,
   NO_ALLOWED_RUNNER,
+  noTestPostgres,
   offerToHost,
 } from "./host-choice.ts";
 import {
@@ -39,7 +40,7 @@ import {
   trackerIssueWork,
   trackerSubject,
 } from "./issue-offers.ts";
-import { readProviderPolicy } from "./provider-policy.ts";
+import { readProviderPolicy, sameTestPostgres } from "./provider-policy.ts";
 import {
   bindHint,
   confirmHint,
@@ -48,6 +49,7 @@ import {
 } from "./source-binding-commands.ts";
 import {
   boundTarget,
+  DISPATCH_HELD_REASON,
   dispatchTarget,
   ensureFresh,
   labelLinear,
@@ -89,7 +91,7 @@ const REASONS = {
   "quarantine-active": "nothing new is offered during the recovery quarantine",
   "grant-unavailable":
     "the host has not connected with its current grant; start it, then try again",
-  "work-held": "the issue is held or stopped",
+  "work-held": DISPATCH_HELD_REASON,
   "already-offered": "the issue is already offered to a host",
   "already-claimed": "a host already works on the issue",
   "work-completed": "an attempt has completed this issue",
@@ -135,6 +137,8 @@ export const NO_HOST: Record<NoHost, string> = {
   "hosts-outdated": "every host that serves this repository needs an update",
   "hosts-busy": "no host can take a pickup now",
   "provider-not-allowed": NO_ALLOWED_RUNNER,
+  "test-postgres-unavailable":
+    "No eligible host provides the PostgreSQL major required by this pickup.",
 };
 
 function requireHost(chosen: HostChoice) {
@@ -208,7 +212,11 @@ function startable(
       "the repository's .config/jig.yaml hold labels are invalid",
     );
   const held = matchedHoldLabel(item.labels, holdLabels);
-  if (held) throw new RefusedCommand("held", `the issue has the label ${held}`);
+  if (held)
+    throw new RefusedCommand(
+      "held",
+      `The issue has the label ${held}. Remove that label in the tracker, then dispatch again.`,
+    );
   return { title: item.title, watermark };
 }
 
@@ -298,7 +306,8 @@ export function createDispatch(options: DispatchOptions) {
           reason,
         );
       }
-      const { baseBranch, baseSha, allowedProviders } = base.value;
+      const { baseBranch, baseSha, allowedProviders, testPostgres } =
+        base.value;
       const host = requireHost(
         await choosePickupHost(
           storage,
@@ -307,6 +316,7 @@ export function createDispatch(options: DispatchOptions) {
           watermark,
           clock.wallMs(),
           allowedProviders,
+          testPostgres,
         ),
       );
       const offerId = random(16).toString("hex");
@@ -319,6 +329,7 @@ export function createDispatch(options: DispatchOptions) {
           baseBranch,
           baseSha,
           allowedProviders,
+          testPostgres,
         }),
       );
       if (offered.ok)
@@ -395,7 +406,7 @@ export function createDispatch(options: DispatchOptions) {
         base.holdLabels,
         base.holdLabelsObservedAtMs ?? clock.wallMs(),
       );
-    const { baseBranch, baseSha, allowedProviders } = base;
+    const { baseBranch, baseSha, allowedProviders, testPostgres } = base;
     const host = requireDispatchHost(
       await choosePickupHost(
         storage,
@@ -404,6 +415,7 @@ export function createDispatch(options: DispatchOptions) {
         watermark,
         clock.wallMs(),
         allowedProviders,
+        testPostgres,
       ),
     );
     const offerId = random(16).toString("hex");
@@ -416,6 +428,7 @@ export function createDispatch(options: DispatchOptions) {
         baseBranch,
         baseSha,
         allowedProviders,
+        testPostgres,
       }),
       checkTrackerQueue: true as const,
       ...(label ? { addedLabel: label } : {}),
@@ -470,11 +483,21 @@ export async function reofferDispatches(
     const policy = await readProviderPolicy(source, repository, signal);
     if (policy.reason)
       return keepWorkProviderRefusal(storage, workId, policy.reason);
-    const allowedProviders = policy.providers;
+    const { providers: allowedProviders, testPostgres } = policy;
+    if (!sameTestPostgres(testPostgres, target.testPostgres))
+      return renewDispatch(
+        options,
+        source,
+        repository,
+        repo,
+        workId,
+        target.itemId,
+        signal,
+      );
     let stale = false;
     const result = await offerToHost(
       options,
-      { repo, workId, allowedProviders },
+      { repo, workId, allowedProviders, testPostgres },
       async (host, lifetimeMs) => {
         const result = await storage.reofferDispatch({
           ...host,
@@ -489,6 +512,12 @@ export async function reofferDispatches(
     );
     if (result === "provider-not-allowed")
       return keepWorkProviderRefusal(storage, workId, NO_ALLOWED_RUNNER);
+    if (result === "test-postgres-unavailable" && testPostgres)
+      return keepWorkProviderRefusal(
+        storage,
+        workId,
+        noTestPostgres(testPostgres.major),
+      );
     if (stale)
       await renewDispatch(
         options,
@@ -568,10 +597,10 @@ async function renewDispatch(
     )
       return;
     if (!base.ok) return;
-    const { baseBranch, baseSha, allowedProviders } = base.value;
-    await offerToHost(
+    const { baseBranch, baseSha, allowedProviders, testPostgres } = base.value;
+    const result = await offerToHost(
       options,
-      { repo, workId, allowedProviders },
+      { repo, workId, allowedProviders, testPostgres },
       (host, lifetimeMs) =>
         storage.offerWork({
           ...pickupTerms(issue, host, {
@@ -582,11 +611,18 @@ async function renewDispatch(
             baseBranch,
             baseSha,
             allowedProviders,
+            testPostgres,
           }),
           lifetimeMs,
           ...(linear ? { checkTrackerQueue: true } : {}),
         }),
     );
+    if (result === "test-postgres-unavailable" && testPostgres)
+      await keepWorkProviderRefusal(
+        storage,
+        workId,
+        noTestPostgres(testPostgres.major),
+      );
   } catch (error) {
     if (!(error instanceof RefusedCommand)) throw error;
   }

@@ -138,6 +138,20 @@ criteria:
       - "a `per release` row's last-audited cell names the release its audit followed, and that release is the latest one or the one before it (an audit after release A is what permits cutting B, so the row still names A once B ships); before the repository's first release, any finished audit date counts"
       - "a row whose last-audited cell is `never` (an area listed but not yet audited) is due at once and names the open issue for its first audit; `never` is not a missing date"
 
+  - id: repair-origin-stated
+    level: standard
+    requires: convention
+    since: next
+    statement: >-
+      Every repair change states which change introduced the defect it fixes
+      in one `Repair-Origin` commit trailer (a change with how it was
+      established, `none`, or `unknown`), accepting `unknown` rather than a
+      guess.
+    observe:
+      - "instructions or contributing docs state the one-trailer `Repair-Origin` convention with its three values (a change with evidence, `none`, `unknown`) and accept `unknown` over a guess (convention)"
+      - "with Jig's plugin: `do-item` warns during pull request planning when bug-type work lacks a valid trailer, and `fix-ci` and `resolve-conflicts` (reverts) carry the instruction (advisory)"
+      - "a CI check or required gate rejects repair changes with a missing, malformed, or repeated `Repair-Origin` trailer, including repeats across commits (mechanical)"
+
   - id: validate-then-gate-enforced
     level: strict
     requires: mechanical

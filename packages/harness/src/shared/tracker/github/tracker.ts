@@ -657,10 +657,11 @@ export function gitHubTracker(client: Client): Tracker {
       await client.repositoryId(signal);
     },
 
-    async getIssue(key) {
+    async getIssue(key, signal) {
       const found = await client.issue(
         client.ref(key),
         `${ISSUE_TYPE} subIssues(first: ${PAGE}) { pageInfo { hasNextPage } nodes { ${fields} } }`,
+        signal,
       );
       if (found === null) return null;
       const { issue, raw } = found;
@@ -681,7 +682,7 @@ export function gitHubTracker(client: Client): Tracker {
           ? { conflictingWorkflowLabels: true }
           : {}),
         labels: model.visibleLabels(issue.labels),
-        ...(await client.facets.read(issue, raw, labels)),
+        ...(await client.facets.read(issue, raw, labels, signal)),
         nativeType: nativeTypeOf(raw.issueType, `issue ${key}`),
         parent:
           issue.parent === null

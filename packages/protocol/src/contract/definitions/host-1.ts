@@ -6,6 +6,13 @@ import { providerRouting } from "./provider-routing.ts";
 
 export const hostPart1 = {
   ...providerRouting,
+  testPostgresMajors: Type.Array(
+    Type.Ref("common.schema.json#/$defs/postgresMajor"),
+    {
+      maxItems: 90,
+      uniqueItems: true,
+    },
+  ),
   workOfferTarget: OneOf([
     Type.Object(
       {
@@ -18,6 +25,9 @@ export const hostPart1 = {
           }),
         ),
         baseSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
+        testPostgres: Type.Optional(
+          Type.Ref("common.schema.json#/$defs/testPostgres"),
+        ),
         // Offers recorded by earlier Hubs have only the commit.
         baseBranch: Type.Optional(
           Type.Ref("common.schema.json#/$defs/branchName"),
@@ -915,6 +925,12 @@ export const hostPart1 = {
           runnerProviderRoutes: Type.Optional(
             Type.Ref("#/$defs/runnerProviderRoutes"),
           ),
+          testPostgresMajors: Type.Optional(
+            Type.Ref("#/$defs/testPostgresMajors"),
+          ),
+          runnerSettingsRevision: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/posSeq"),
+          ),
           accountBudgets: Type.Optional(
             Type.Array(Type.Ref("common.schema.json#/$defs/accountBudget"), {
               maxItems: 200,
@@ -973,24 +989,6 @@ export const hostPart1 = {
         {
           acceptedSampleSeq: Type.Ref("common.schema.json#/$defs/posSeq"),
           serverTimeMs: Type.Ref("common.schema.json#/$defs/epochMs"),
-        },
-        { additionalProperties: false },
-      ),
-    },
-    { additionalProperties: false },
-  ),
-  hostHeldStateRequest: Type.Object(
-    {
-      kind: Type.Literal("host.held-state"),
-      v: Type.Literal(1),
-      id: Type.Ref("common.schema.json#/$defs/idToken"),
-      payload: Type.Object(
-        {
-          includePriorIncarnations: Type.Optional(Type.Boolean()),
-          pageCursor: Type.Optional(
-            Type.Ref("common.schema.json#/$defs/cursorToken"),
-          ),
-          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
         },
         { additionalProperties: false },
       ),

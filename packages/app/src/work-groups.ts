@@ -1,5 +1,6 @@
 import type { WorkListFilter, WorkListReply } from "@jig/protocol/contract";
 import { h } from "./dom.ts";
+import { relayHref } from "./routes.ts";
 
 export type WorkGroup = NonNullable<WorkListFilter["group"]>;
 type Counts = NonNullable<WorkListReply["payload"]["groupCounts"]>;
@@ -53,7 +54,11 @@ function addressParts(hash: string) {
 
 export function workGroupAtAddress(): WorkGroup {
   const value = addressParts(location.hash).params.get("work");
-  return valid(value) ? value : fromDevice();
+  return value === "outside" || valid(value) ? value : fromDevice();
+}
+
+export function outsideWorkHref(workId?: string): string {
+  return `${relayHref("work", workId)}?work=outside`;
 }
 
 export function rememberWorkGroup(group: WorkGroup, push: boolean): void {
@@ -73,7 +78,7 @@ export function rememberWorkGroup(group: WorkGroup, push: boolean): void {
     // The device preference still works when address changes are disabled.
   }
   try {
-    window.localStorage.setItem(storageKey, group);
+    if (group !== "outside") window.localStorage.setItem(storageKey, group);
   } catch {
     // The address still works when storage is disabled.
   }
@@ -96,7 +101,7 @@ export function makeWorkGroups(
   const note = h(
     "p",
     "work-scope-note",
-    "No accounts are linked. Showing everyone’s work.",
+    "No accounts are linked. Showing everyone's work.",
   );
 
   const root = h(
@@ -116,14 +121,10 @@ export function makeWorkGroups(
     root.append(h("label", "work-group", radio, h("span", "", label), count));
     return { group, radio, count };
   });
-  const panel = h(
-    "div",
-    "work-choices",
-    h("div", "work-owner-choice", note, selector),
-    root,
-  );
+  const panel = h("div", "work-choices", root);
   return {
     root: panel,
+    scope: { control: selector, note },
     update(
       group: WorkGroup,
       counts: Counts | undefined,
@@ -134,12 +135,14 @@ export function makeWorkGroups(
     ) {
       panel.hidden = hidden;
       root.hidden = hidden;
-      note.hidden = !live || identified;
+      note.hidden = hidden || !live || identified;
       selector.value =
         !identified || scope === "everyone" ? "Everyone" : "Mine";
       selector.disabled = !identified;
+      selector.hidden = hidden;
       for (const control of controls) {
-        control.radio.checked = control.group === group;
+        control.radio.checked =
+          control.group === (group === "outside" ? "queue" : group);
         const text = counts?.[control.group].toLocaleString() ?? "";
         if (control.count.textContent !== text)
           control.count.textContent = text;

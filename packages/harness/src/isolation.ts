@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
+import type { TestPostgres } from "@jig/protocol/contract";
 import type { AgentEnd } from "./agent.ts";
 import { AGENT_HOME, type Environment, isolatedEnv } from "./agent-env.ts";
 import {
@@ -209,7 +210,9 @@ const helpersOf = ({ id, program }: InstalledTool): string[] =>
   (isolatedTool(id)?.helpers ?? []).map((name) => join(dirname(program), name));
 
 /** Where everything of the attempt is found inside, each at the path it has outside. */
-type IsolationInputs = Pick<Prepared, "tool" | "workspace" | "outputDir">;
+type IsolationInputs = Pick<Prepared, "tool" | "workspace" | "outputDir"> & {
+  readonly testPostgres?: TestPostgres;
+};
 
 function shownFor(
   prepared: IsolationInputs,
@@ -377,7 +380,7 @@ function entered(
   scratch: string,
   way: Way,
 ): Outcome<Isolation> {
-  const { tool, workspace } = prepared;
+  const { tool, workspace, testPostgres } = prepared;
   const { links, shown: tops } = systemTops();
   const shown = [
     ...tops,
@@ -413,7 +416,7 @@ function entered(
       args: [
         ...bubblewrapArgs(links, shown, workspace),
         ...["--", HARNESS, ISOLATED_COMMAND],
-        JSON.stringify({ expected, program, args, merge }),
+        JSON.stringify({ expected, program, args, merge, testPostgres }),
       ],
     }),
     refusal: () => way.refusal?.(),

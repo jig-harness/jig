@@ -126,6 +126,8 @@ export type ViewerAnswer<N extends ViewerSessionRoute> = Exclude<
   { kind: "error" }
 >["payload"];
 
+import { readPosition, type ReadPosition } from "./view-position.ts";
+
 type Route =
   | "viewer.hello"
   | "viewer.snapshot"
@@ -403,7 +405,7 @@ export class ViewerProtocol {
     csrfToken?: string,
     onHeaders?: (headers: Headers) => void,
     askMergeAgain = false,
-  ): Promise<Reply<N>> {
+  ): Promise<Reply<N> & { viewPosition?: ReadPosition }> {
     const [timeoutMs, responseBytes] = limits[kind];
     const id = `r-${randomHex(16)}`;
     const headers = new Headers({
@@ -417,6 +419,7 @@ export class ViewerProtocol {
       "x-jig-work-ran-on": "1",
       "x-jig-work-rounds": "1",
       "x-jig-work-identity": "1",
+      "x-jig-work-outside": "1",
       "x-jig-shown-occurrence": "1",
       "x-jig-hub-questions": "1",
       "x-jig-inbox-replaced": "1",
@@ -467,8 +470,20 @@ export class ViewerProtocol {
       this.#receiveProfile(kind, answerHeaders);
       onHeaders?.(answerHeaders);
     }
-    return answer as Reply<N>;
+    return replyPosition<N>(answer as Reply<N>, answerHeaders);
   }
+}
+
+function replyPosition<N extends Route>(
+  answer: Reply<N>,
+  headers: Headers | undefined,
+): Reply<N> & { viewPosition?: ReadPosition } {
+  const position = headers && readPosition(headers);
+  return (
+    position ? { ...answer, viewPosition: position } : answer
+  ) as Reply<N> & {
+    viewPosition?: ReadPosition;
+  };
 }
 
 function refusalReason(cause: unknown): string | undefined {

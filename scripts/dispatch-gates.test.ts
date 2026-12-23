@@ -8,9 +8,13 @@
 //   share of the host's test lock.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
+  closeSync,
+  constants,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -21,10 +25,18 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
+import { identityOf, reapOwnedIdentities } from "../lib/test-reap-children.ts";
+import { readBounded } from "../lib/tree-root.ts";
+import { processTable } from "../plugin/shared/process-table.ts";
 import { git as runGit } from "../tools/plugin/artifact.ts";
+import {
+  CLEANUP_BUDGET_MS,
+  endWithDescendantGroups,
+} from "../tools/packages/child.ts";
 import {
   commitAll,
   copyWorkspace,
+  scratchWorkspace,
 } from "../tools/packages/scratch-workspace.ts";
 import {
   affectsPackages,
@@ -32,6 +44,11 @@ import {
   dispatchTestPaths,
   dispatchWorkers,
 } from "./dispatch-gates.ts";
+import {
+  boundOutputHolders,
+  checkOutputHolderProbe,
+  outputHolders,
+} from "./dispatch-output-holders.ts";
 import { dispatchPlan, gateRun, omittedDispatchChecks } from "./gates.ts";
 
 const repoRoot = join(import.meta.dirname, "..");
@@ -49,6 +66,20 @@ const UNDER_5S_MS = 5_000;
 // carries other jobs' load, so its bound is looser and only checks that a
 // stage completes rather than waiting on something.
 const STAGE_BUDGET_MS = process.env.CI ? 30_000 : UNDER_5S_MS;
+// The scratch build is a full package build, not the incremental work the
+// stage budgets measure: it outlives Bun's five-second hook deadline under
+// CPU contention. The warm-up gets what the workspace preparation leaves of
+// the hook's deadline, less a reserve for ending it and reporting.
+const SCRATCH_HOOK_TIMEOUT_MS = 480_000;
+const SCRATCH_REPORT_RESERVE_MS = 30_000;
+// How long the package runner may take to end its trees once terminated:
+// larger than `CLEANUP_BUDGET_MS` so the runner finishes its own bounded
+// cleanup before the watchdog steps in to end the whole tree.
+const WARM_KILL_GRACE_MS = CLEANUP_BUDGET_MS + 5_000;
+// How long ending what an exited runner left in the workspace may take. With
+// the kill grace, the watchdog's cleanup and the drain grace it fits in
+// `SCRATCH_REPORT_RESERVE_MS`.
+const ORPHAN_BUDGET_MS = 10_000;
 
 const scratchDirs: string[] = [];
 afterAll(() => {
@@ -59,6 +90,219 @@ function writeFixture(root: string, path: string, text: string): void {
   const file = join(root, path);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, text);
+}
+
+/** Open the writer without blocking, then switch to a blocking reader. */
+function openOutputPipe(path: string): { read: number; write: number } {
+  const opening = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const write = openSync(path, constants.O_WRONLY);
+    try {
+      return { read: openSync(path, constants.O_RDONLY), write };
+    } catch (error) {
+      closeSync(write);
+      throw error;
+    }
+  } finally {
+    closeSync(opening);
+  }
+}
+
+/**
+ * Reap holders after the runner has exited, even if they detached and
+ * changed directory before the runner could observe them. Each holder
+ * observation is bracketed by creation-identity snapshots. Take a fresh
+ * observation after each reap for a pipe passed on during cleanup.
+ */
+async function endOrphans(
+  paths: readonly string[],
+): Promise<string | undefined> {
+  const deadline = performance.now() + ORPHAN_BUDGET_MS;
+  const left = (): number => Math.max(0, deadline - performance.now());
+  const table = (seconds = left() / 1000) => {
+    const timeout = Math.min(seconds, left() / 1000);
+    return timeout > 0
+      ? processTable(timeout, "UTC", true)
+      : Promise.resolve(null);
+  };
+  try {
+    while (left() >= 1) {
+      const snapshotStartedAt = Date.now();
+      const before = await table();
+      if (before === null) return "the process table could not be read";
+      if (left() < 1) break;
+      const pids = outputHolders(paths, Math.ceil(left()));
+      if (pids.length === 0) return undefined;
+      const after = await table();
+      if (after === null) return "the process table could not be read";
+      const targets = boundOutputHolders(
+        before,
+        pids,
+        after,
+        snapshotStartedAt,
+      );
+      if (targets.length > 0)
+        await reapOwnedIdentities(targets, { table, timeoutMs: left() });
+    }
+    return `output pipe holders could not be cleared within ${ORPHAN_BUDGET_MS} ms`;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/**
+ * Build every package of the workspace copy `ws` within `budgetMs`. The
+ * package runner's own deadline is the primary one: it ends Turborepo with
+ * its tasks and prints what they wrote. The runner starts Turborepo twice (the
+ * plan, then the run), so each start gets two fifths of the budget and the
+ * runner's own work the rest. A runner that still outlives the budget is
+ * terminated, which also ends its trees within `CLEANUP_BUDGET_MS`; if it
+ * still has not exited after `killGraceMs`, the watchdog ends the runner's
+ * whole descendant tree (including any groups already stopped during cleanup)
+ * and `readBounded` caps how long stray descendants may hold stdout or stderr.
+ * A stream still held then fails the warm-up whatever the runner's exit code,
+ * after `endOrphans` has ended the remaining output pipe holders.
+ */
+async function warmPackages(
+  ws: string,
+  budgetMs: number,
+  {
+    commandMs = budgetMs * 0.4,
+    killGraceMs = WARM_KILL_GRACE_MS,
+    env = process.env,
+  }: {
+    commandMs?: number;
+    killGraceMs?: number;
+    env?: Record<string, string | undefined>;
+  } = {},
+): Promise<void> {
+  if (budgetMs <= 0)
+    throw new Error("the scratch preparation left no time to warm packages");
+  checkOutputHolderProbe();
+  const output = mkdtempSync(join(tmpdir(), "jig-dispatch-output-"));
+  const paths = [join(output, "stdout"), join(output, "stderr")];
+  const pipes: ReturnType<typeof openOutputPipe>[] = [];
+  try {
+    expectSpawnExit(
+      Bun.spawnSync(["mkfifo", ...paths], { timeout: 1_000 }),
+      0,
+      "create warm-up pipes",
+    );
+    for (const path of paths) pipes.push(openOutputPipe(path));
+    const [stdout, stderr] = pipes;
+    if (!stdout || !stderr) throw new Error("warm-up pipes were not opened");
+    await runWarmPackages(
+      ws,
+      budgetMs,
+      commandMs,
+      killGraceMs,
+      env,
+      paths,
+      stdout,
+      stderr,
+    );
+  } finally {
+    for (const pipe of pipes) {
+      closeSync(pipe.read);
+      if (pipe.write !== -1) closeSync(pipe.write);
+    }
+    rmSync(output, { recursive: true, force: true });
+  }
+}
+
+async function runWarmPackages(
+  ws: string,
+  budgetMs: number,
+  commandMs: number,
+  killGraceMs: number,
+  env: Record<string, string | undefined>,
+  paths: readonly string[],
+  out: ReturnType<typeof openOutputPipe>,
+  err: ReturnType<typeof openOutputPipe>,
+): Promise<void> {
+  // The script itself, not `bun run packages`: the signal must reach it.
+  // Detached so `warm.pid` leads its own process group and the
+  // watchdog can end the whole descendant tree if `warm` outlives its grace.
+  const warm = Bun.spawn(
+    [process.execPath, "tools/packages/check.ts", "--all"],
+    {
+      cwd: ws,
+      env: {
+        ...env,
+        JIG_COMMAND_TIMEOUT_SEC: String(commandMs / 1000),
+        // Under GitHub Actions Turborepo holds a task's output until the task
+        // ends, so a stalled task's output would be lost.
+        GITHUB_ACTIONS: undefined,
+      },
+      detached: true,
+      stdout: out.write,
+      stderr: err.write,
+    },
+  );
+  for (const pipe of [out, err]) {
+    closeSync(pipe.write);
+    pipe.write = -1;
+  }
+  let label = "warm scratch packages";
+  let kill: ReturnType<typeof setTimeout> | undefined;
+  const endWarmTree = (): void => {
+    if (warm.exitCode !== null || warm.signalCode !== null) return;
+    const cleanupError = endWithDescendantGroups(warm.pid, "SIGKILL");
+    if (cleanupError !== undefined)
+      label += ` (cleanup error: ${cleanupError})`;
+  };
+  const terminate = setTimeout(() => {
+    label += ` (stopped at the outer deadline of ${budgetMs} ms)`;
+    warm.kill("SIGTERM");
+    kill = setTimeout(() => {
+      if (warm.exitCode !== null || warm.signalCode !== null) return;
+      label += ` (killed after ${killGraceMs} ms grace)`;
+      endWarmTree();
+    }, killGraceMs);
+  }, budgetMs);
+  const exited = warm.exited.finally(() => {
+    clearTimeout(terminate);
+    clearTimeout(kill);
+  });
+  try {
+    const [stdout, stderr] = await Promise.all([
+      readBounded(Bun.file(out.read).stream(), exited),
+      readBounded(Bun.file(err.read).stream(), exited),
+      exited,
+    ]);
+    const complete = stdout.complete && stderr.complete;
+    if (!complete) {
+      label += " (output streams stayed open past drain grace)";
+      const cleanupError = await endOrphans(paths);
+      if (cleanupError !== undefined)
+        label += ` (cleanup error: ${cleanupError})`;
+    }
+    expectSpawnExit(
+      { exitCode: warm.exitCode, stdout: stdout.text, stderr: stderr.text },
+      0,
+      label,
+    );
+    if (!complete)
+      throw new Error(
+        `${label}: exit 0 with incomplete output\n${stdout.text}\n${stderr.text}`,
+      );
+  } finally {
+    clearTimeout(terminate);
+    clearTimeout(kill);
+    endWarmTree();
+  }
+}
+
+const STALL_MARK = "stalled task started";
+
+/** A package task that records its pid and its child's, then never ends in time. */
+function stalledTask(pids: string): string {
+  return `import { appendFileSync } from "node:fs";
+const child = Bun.spawn(["sleep", "120"]);
+appendFileSync(${JSON.stringify(pids)}, \`\${process.pid} \${child.pid}\\n\`);
+console.log(${JSON.stringify(STALL_MARK)});
+await child.exited;
+`;
 }
 
 test("affectsPackages triggers on packages/, tools/packages/, and shared package toolchain files", () => {
@@ -295,6 +539,124 @@ test("targeted run respects the host heavy lock and runs files in parallel when 
   expectSpawnExit(ran, 0, "targeted parallel run under free lock");
 });
 
+test.skipIf(
+  skipsOnWindows("process-lifecycle", "needs sleep and POSIX process groups"),
+)(
+  "warmPackages watchdog ends already-stopped descendant groups when the runner outlives its grace",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-dispatch-warm-stopped-"));
+    scratchDirs.push(root);
+    const pidFile = join(root, "child.pid");
+    const stoppedFile = join(root, "stopped");
+    writeFixture(
+      root,
+      "tools/packages/check.ts",
+      `import { writeFileSync } from "node:fs";
+const child = Bun.spawn(["sleep", "60"], {
+  detached: true,
+  stdio: ["ignore", "ignore", "ignore"],
+});
+writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+process.on("SIGTERM", () => {
+  process.kill(-child.pid, "SIGSTOP");
+  writeFileSync(${JSON.stringify(stoppedFile)}, "1");
+});
+setInterval(() => undefined, 60_000);
+`,
+    );
+    let childPid: number | undefined;
+    try {
+      const failure = await warmPackages(root, 1_500, {
+        killGraceMs: 1_000,
+      }).then(
+        () => "the warm-up passed",
+        (error: unknown) => String(error),
+      );
+      expect(failure).toContain("stopped at the outer deadline of 1500 ms");
+      expect(failure).toContain("killed after 1000 ms grace");
+      expect(existsSync(stoppedFile)).toBe(true);
+      childPid = Number(readFileSync(pidFile, "utf8").trim());
+      expect(childPid).toBeGreaterThan(0);
+      const deadline = performance.now() + 5_000;
+      while (
+        (await identityOf(childPid)) !== null &&
+        performance.now() < deadline
+      )
+        await Bun.sleep(50);
+      expect(await identityOf(childPid)).toBeNull();
+    } finally {
+      if (childPid && childPid > 0) {
+        try {
+          process.kill(-childPid, "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+    }
+  },
+  30_000,
+);
+
+test
+  .skipIf(
+    skipsOnWindows("process-lifecycle", "needs sleep and detached descendants"),
+  )
+  .each([0, 1])(
+  "warmPackages ends a detached descendant outside the workspace holding one output pipe after exit %i",
+  async (exitCode) => {
+    const root = mkdtempSync(join(tmpdir(), "jig-dispatch-warm-stdio-"));
+    scratchDirs.push(root);
+    const pidFile = join(root, "child.pid");
+    writeFixture(
+      root,
+      "tools/packages/check.ts",
+      `import { writeFileSync } from "node:fs";
+const child = Bun.spawn(["sleep", "60"], {
+  detached: true,
+  cwd: "..",
+  stdout: ${JSON.stringify(exitCode === 0 ? "inherit" : "ignore")},
+  stderr: ${JSON.stringify(exitCode === 1 ? "inherit" : "ignore")},
+});
+writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+child.unref();
+process.exit(${exitCode});
+`,
+    );
+    let childPid: number | undefined;
+    let guard: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const outcome = await Promise.race([
+        warmPackages(root, 5_000).then(
+          () => "the warm-up passed",
+          (error: unknown) => String(error),
+        ),
+        new Promise<string>((resolve) => {
+          guard = setTimeout(
+            () => resolve("warmPackages hung on stdio"),
+            20_000,
+          );
+        }),
+      ]);
+      childPid = Number(readFileSync(pidFile, "utf8").trim());
+      expect(outcome).not.toBe("warmPackages hung on stdio");
+      expect(outcome).toContain("output streams stayed open past drain grace");
+      expect(outcome).not.toContain("cleanup error");
+      expect(childPid).toBeGreaterThan(0);
+      expect(await identityOf(childPid)).toBeNull();
+    } finally {
+      clearTimeout(guard);
+      if (childPid && childPid > 0) {
+        try {
+          process.kill(-childPid, "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+    }
+  },
+  30_000,
+);
+
 describe.skipIf(
   skipsOnWindows(
     "file-system",
@@ -351,40 +713,91 @@ describe.skipIf(
     return runStageCaptured(ratchetStage, stageEnv);
   }
 
-  beforeAll(() => {
-    const scratch = realpathSync.native(
-      mkdtempSync(join(tmpdir(), "jig-dispatch-ws-")),
-    );
-    scratchDirs.push(scratch);
-    ws = join(scratch, "ws");
-    mkdirSync(ws);
-    copyWorkspace(repoRoot, ws);
-    // Add the configuration and ratchet wiring a dispatched run reads.
-    cpSync(join(repoRoot, ".config/jig.yaml"), join(ws, ".config/jig.yaml"));
-    cpSync(join(repoRoot, ".fallowrc.jsonc"), join(ws, ".fallowrc.jsonc"));
-    mkdirSync(join(ws, "tools/quality"), { recursive: true });
-    cpSync(
-      join(repoRoot, "tools/quality/ratchet.jsonc"),
-      join(ws, "tools/quality/ratchet.jsonc"),
-    );
-    mkdirSync(join(ws, "scripts"), { recursive: true });
-    cpSync(join(repoRoot, "scripts/audit.ts"), join(ws, "scripts/audit.ts"));
-    symlinkSync(join(repoRoot, "modules"), join(ws, "modules"), "dir");
-    writeFileSync(
-      join(ws, ".git/info/exclude"),
-      `${readFileSync(join(ws, ".git/info/exclude"), "utf8")}/modules\n`,
-    );
-    commitAll(ws, "add dispatched gate config");
-    runGit(ws, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    // Warm the package build once so subsequent single-package runs measure
-    // the real incremental developer loop.
-    const warm = Bun.spawnSync([process.execPath, "run", "packages", "--all"], {
-      cwd: ws,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expectSpawnExit(warm, 0, "warm scratch packages");
-  });
+  beforeAll(
+    async () => {
+      const startedAt = performance.now();
+      const scratch = realpathSync.native(
+        mkdtempSync(join(tmpdir(), "jig-dispatch-ws-")),
+      );
+      scratchDirs.push(scratch);
+      ws = join(scratch, "ws");
+      mkdirSync(ws);
+      copyWorkspace(repoRoot, ws);
+      // Add the configuration and ratchet wiring a dispatched run reads.
+      cpSync(join(repoRoot, ".config/jig.yaml"), join(ws, ".config/jig.yaml"));
+      cpSync(join(repoRoot, ".fallowrc.jsonc"), join(ws, ".fallowrc.jsonc"));
+      mkdirSync(join(ws, "tools/quality"), { recursive: true });
+      cpSync(
+        join(repoRoot, "tools/quality/ratchet.jsonc"),
+        join(ws, "tools/quality/ratchet.jsonc"),
+      );
+      mkdirSync(join(ws, "scripts"), { recursive: true });
+      cpSync(join(repoRoot, "scripts/audit.ts"), join(ws, "scripts/audit.ts"));
+      symlinkSync(join(repoRoot, "modules"), join(ws, "modules"), "dir");
+      writeFileSync(
+        join(ws, ".git/info/exclude"),
+        `${readFileSync(join(ws, ".git/info/exclude"), "utf8")}/modules\n`,
+      );
+      commitAll(ws, "add dispatched gate config");
+      runGit(ws, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+      // Warm the package build once so subsequent single-package runs measure
+      // the real incremental developer loop.
+      await warmPackages(
+        ws,
+        SCRATCH_HOOK_TIMEOUT_MS -
+          SCRATCH_REPORT_RESERVE_MS -
+          (performance.now() - startedAt),
+      );
+    },
+    { timeout: SCRATCH_HOOK_TIMEOUT_MS },
+  );
+
+  test.concurrent.each([
+    {
+      deadline: "package runner's",
+      budgetMs: 60_000,
+      commandMs: 8_000,
+      reports: ["turbo did not finish within its time limit", STALL_MARK],
+    },
+    {
+      deadline: "outer",
+      budgetMs: 10_000,
+      commandMs: 60_000,
+      reports: ["stopped at the outer deadline of 10000 ms"],
+    },
+  ])(
+    "a stalled warm-up ends at the $deadline deadline, says so and leaves no task running",
+    async ({ budgetMs, commandMs, reports }) => {
+      const copy = scratchWorkspace(repoRoot, "jig-dispatch-stall-");
+      scratchDirs.push(copy.scratch);
+      const pids = join(copy.scratch, "pids");
+      writeFixture(copy.ws, "tools/packages/task.ts", stalledTask(pids));
+      commitAll(copy.ws, "stall every package task");
+
+      const failure = await warmPackages(copy.ws, budgetMs, {
+        commandMs,
+        env: { ...process.env, GITHUB_ACTIONS: "true" },
+      }).then(
+        () => "the warm-up passed",
+        (error: unknown) => String(error),
+      );
+      for (const report of reports) expect(failure).toContain(report);
+
+      const started = readFileSync(pids, "utf8").trim().split(/\s+/);
+      expect(started.length).toBeGreaterThanOrEqual(2);
+      const deadline = performance.now() + 5_000;
+      let running = started;
+      while (running.length > 0 && performance.now() < deadline) {
+        const live = await Promise.all(
+          running.map(async (pid) => (await identityOf(Number(pid))) !== null),
+        );
+        running = running.filter((_, i) => live[i]);
+        if (running.length > 0) await Bun.sleep(50);
+      }
+      expect(running).toEqual([]);
+    },
+    60_000,
+  );
 
   test("dispatched run on a package change runs the package gate and fails on a dropped replay obligation in under 5 s", async () => {
     resetToMain("dropped-obligation");
