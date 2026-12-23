@@ -4,6 +4,7 @@
  * of the values, so a threshold edited after a result shows.
  */
 import { createHash } from "node:crypto";
+import { isRecord } from "../../lib/record.ts";
 
 export interface Protocol {
   /** The primary follow-up window, in days (the reference study uses 28). */
@@ -18,7 +19,7 @@ export interface Protocol {
     /** The most days after the base change merged a candidate may arrive. */
     withinDays: number;
   };
-  /** Conventional Commit types that make a later change a repair. */
+  /** Declared repair classification signals (e.g. Conventional Commit types). */
   repairTypes: string[];
   /** Declared fallback when a later change has no declared commit type. */
   repairTitlePatterns: string[];
@@ -87,80 +88,110 @@ const WHOLE = new Set([
   "looselyFlagged",
   "unflagged",
 ]);
-const PATTERNS = new Set(["repairTitlePatterns"]);
+const ZERO_ALLOWED = new Set([
+  "smallMaxLines",
+  "seed",
+  "flagged",
+  "looselyFlagged",
+  "unflagged",
+]);
+const PATTERN_FIELDS = new Set(["repairTitlePatterns", "titlePatterns"]);
 
-function checkNumber(key: string, value: number, where: string): string[] {
+function validateNumeric(key: string, value: number, path: string): string[] {
   if (!Number.isFinite(value) || value < 0)
-    return [`${where}${key}: must be 0 or more`];
+    return [`${path}${key}: must be 0 or more`];
   if (SHARES.has(key) && value > 1)
-    return [`${where}${key}: must be a share, 0 to 1`];
-  if (WHOLE.has(key) && !Number.isInteger(value))
-    return [`${where}${key}: must be a whole number`];
-  const mayBeZero = new Set([
-    "smallMaxLines",
-    "seed",
-    "flagged",
-    "looselyFlagged",
-    "unflagged",
-  ]);
-  if (WHOLE.has(key) && !mayBeZero.has(key) && value < 1)
-    return [`${where}${key}: must be 1 or more`];
+    return [`${path}${key}: must be a share, 0 to 1`];
+  if (!WHOLE.has(key)) return [];
+  if (!Number.isInteger(value))
+    return [`${path}${key}: must be a whole number`];
+  if (!ZERO_ALLOWED.has(key) && value < 1)
+    return [`${path}${key}: must be 1 or more`];
   return [];
 }
 
-function checkStrings(key: string, value: unknown, where: string): string[] {
-  if (!Array.isArray(value)) return [`${where}${key}: must be a list`];
-  const errors: string[] = [];
-  value.forEach((x, i) => {
-    if (typeof x !== "string" || x === "")
-      errors.push(`${where}${key}[${i}]: must be a non-empty string`);
-    else if (PATTERNS.has(key)) {
-      try {
-        new RegExp(x, "i");
-      } catch {
-        errors.push(`${where}${key}[${i}]: is not a valid pattern`);
-      }
-    }
-  });
-  return errors;
+function validatePattern(pattern: string, label: string): string | null {
+  try {
+    new RegExp(pattern, "i");
+    return null;
+  } catch {
+    return `${label}: is not a valid pattern`;
+  }
 }
 
-function checkField(
+function validateStringList(
+  key: string,
+  value: unknown,
+  path: string,
+): { items: string[]; errors: string[] } {
+  if (!Array.isArray(value))
+    return { items: [], errors: [`${path}${key}: must be a list`] };
+  const errors: string[] = [];
+  const items: string[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const item = value[i];
+    if (typeof item !== "string" || item.trim() === "") {
+      errors.push(`${path}${key}[${i}]: must be a non-empty string`);
+      continue;
+    }
+    if (PATTERN_FIELDS.has(key)) {
+      const bad = validatePattern(item, `${path}${key}[${i}]`);
+      if (bad !== null) {
+        errors.push(bad);
+        continue;
+      }
+    }
+    items.push(item);
+  }
+  return { items, errors };
+}
+
+function validateSection(
+  template: Record<string, unknown>,
+  raw: unknown,
+  path: string,
+  errors: string[],
+): Record<string, unknown> {
+  if (!isRecord(raw)) {
+    errors.push(`${path || "protocol"}: must be an object`);
+    return {};
+  }
+  for (const key of Object.keys(raw)) {
+    if (!Object.hasOwn(template, key))
+      errors.push(`${path}${key}: not a protocol field`);
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [key, fallback] of Object.entries(template)) {
+    const value = Object.hasOwn(raw, key) ? raw[key] : undefined;
+    clean[key] = validateEntry(key, fallback, value, path, errors);
+  }
+  return clean;
+}
+
+function validateEntry(
   key: string,
   fallback: unknown,
   value: unknown,
-  where: string,
+  path: string,
   errors: string[],
-): void {
+): unknown {
   if (Array.isArray(fallback)) {
-    errors.push(...checkStrings(key, value, where));
-  } else if (typeof fallback === "object" && fallback !== null) {
-    check(fallback, value, `${where}${key}.`, errors);
-  } else if (typeof value !== typeof fallback) {
-    errors.push(`${where}${key}: must be a ${typeof fallback}`);
-  } else if (typeof value === "number") {
-    errors.push(...checkNumber(key, value, where));
+    const list = validateStringList(key, value, path);
+    errors.push(...list.errors);
+    return list.items;
   }
+  if (isRecord(fallback))
+    return validateSection(fallback, value, `${path}${key}.`, errors);
+  if (typeof value !== typeof fallback) {
+    errors.push(`${path}${key}: must be a ${typeof fallback}`);
+    return fallback;
+  }
+  if (typeof value === "number")
+    errors.push(...validateNumeric(key, value, path));
+  return value;
 }
 
-function check(
-  def: object,
-  raw: unknown,
-  where: string,
-  errors: string[],
-): void {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    errors.push(`${where || "protocol"}: must be an object`);
-    return;
-  }
-  const given = raw as Record<string, unknown>;
-  for (const key of Object.keys(given))
-    if (!(key in def)) errors.push(`${where}${key}: not a protocol field`);
-  for (const [key, fallback] of Object.entries(def))
-    checkField(key, fallback, given[key], where, errors);
-}
-
-function checkRelations(p: Protocol): string[] {
+function validateRelations(p: Protocol): string[] {
   const errors: string[] = [];
   if (p.secondWindowDays > p.windowDays)
     errors.push("secondWindowDays: must not exceed windowDays");
@@ -181,25 +212,35 @@ export function parseProtocol(raw: unknown): {
   errors: string[];
 } {
   const errors: string[] = [];
-  check(DEFAULT_PROTOCOL, raw, "", errors);
-  if (errors.length === 0) errors.push(...checkRelations(raw as Protocol));
-  return errors.length > 0 ? { errors } : { protocol: raw as Protocol, errors };
+  const clean = validateSection(
+    DEFAULT_PROTOCOL as unknown as Record<string, unknown>,
+    raw,
+    "",
+    errors,
+  );
+  if (errors.length === 0)
+    errors.push(...validateRelations(clean as unknown as Protocol));
+  return errors.length > 0
+    ? { errors }
+    : { protocol: clean as unknown as Protocol, errors };
 }
 
-function canonical(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
+function stableJson(value: unknown): string {
   if (Array.isArray(value))
-    return `[${value.map((v) => canonical(v)).join(",")}]`;
-  return `{${Object.entries(value)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`)
-    .join(",")}}`;
+    return `[${value.map((item) => stableJson(item)).join(",")}]`;
+  if (isRecord(value)) {
+    const pairs = Object.keys(value)
+      .sort((a, b) => a.localeCompare(b))
+      .map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`);
+    return `{${pairs.join(",")}}`;
+  }
+  return JSON.stringify(value);
 }
 
 /** The first 12 hex digits of the SHA-256 of the protocol's canonical form. */
 export function digest(protocol: Protocol): string {
   return createHash("sha256")
-    .update(canonical(protocol))
+    .update(stableJson(protocol))
     .digest("hex")
     .slice(0, 12);
 }

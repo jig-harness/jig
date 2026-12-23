@@ -46,10 +46,28 @@ export function lineKey(line: string): bigint | null {
   return text === "" ? null : Bun.hash(text);
 }
 
+/** One unified-0 hunk in a file diff, preserving 1-based line coordinates. */
+export interface HunkEdit {
+  oldStart: number;
+  oldCount: number;
+  newStart: number;
+  newCount: number;
+  /** Removed lines in file order (`null` for blank lines). */
+  removed: (bigint | null)[];
+  /** Added lines in file order (`null` for blank lines). */
+  added: (bigint | null)[];
+}
+
 export interface ChangeEdit {
   path: string;
+  /** Previous path when this change renamed the file. */
+  oldPath?: string;
+  /** True when the file was deleted in this change. */
+  deleted?: boolean;
   added: bigint[];
   removed: bigint[];
+  /** Positioned hunks from unified diffs; absent for synthetic edits. */
+  hunks?: HunkEdit[];
 }
 
 /** A synthetic edit a scenario writes in readable text. */
@@ -57,14 +75,22 @@ export function edit(
   path: string,
   removed: readonly string[],
   added: readonly string[],
+  oldPath?: string,
 ): ChangeEdit {
   const keys = (lines: readonly string[]) =>
     lines.flatMap((line) => {
       const key = lineKey(line);
       return key === null ? [] : [key];
     });
-  return { path, added: keys(added), removed: keys(removed) };
+  return {
+    path,
+    ...(oldPath !== undefined ? { oldPath } : {}),
+    added: keys(added),
+    removed: keys(removed),
+  };
 }
+
+export type MergeMapping = "squash" | "merge" | "rebase" | "direct";
 
 export interface Change {
   id: string;
@@ -73,7 +99,7 @@ export interface Change {
   commits?: string[];
   mergedAt: number;
   author: string;
-  mapping: "squash" | "merge" | "rebase";
+  mapping: MergeMapping;
   subject: string;
   /**
    * Collected edits, hashed by non-whitespace line text. Missing means the
@@ -97,8 +123,10 @@ export interface History {
   branch: string;
   cut: number;
   changes: Change[];
-  /** Patterns the repository's own files declare (e.g. `.gitattributes`). */
+  /** Glob patterns declared as left-out paths. */
   declaredLeftOutPaths?: string[];
+  /** Exact paths resolved as derived/vendored from the snapshot's `.gitattributes`. */
+  declaredLeftOutExactPaths?: string[];
 }
 
 /** `#42`, `42` and `pr#42` name the same pull request identity. */

@@ -38,6 +38,52 @@ describe("the protocol", () => {
     );
   });
 
+  it("rejects inherited prototype property names as protocol fields", () => {
+    const withCtor = parseProtocol({
+      ...DEFAULT_PROTOCOL,
+      constructor: "bad",
+      candidate: { ...DEFAULT_PROTOCOL.candidate, toString: "bad" },
+    });
+    expect(withCtor.protocol).toBeUndefined();
+    expect(withCtor.errors).toContain("constructor: not a protocol field");
+    expect(withCtor.errors).toContain(
+      "candidate.toString: not a protocol field",
+    );
+  });
+
+  it("validates regex syntax for both repair and mechanical title patterns", () => {
+    const badRepair = parseProtocol({
+      ...DEFAULT_PROTOCOL,
+      repairTitlePatterns: ["[unclosed"],
+    });
+    expect(badRepair.protocol).toBeUndefined();
+    expect(badRepair.errors).toContain(
+      "repairTitlePatterns[0]: is not a valid pattern",
+    );
+    const badMechanical = parseProtocol({
+      ...DEFAULT_PROTOCOL,
+      mechanical: {
+        ...DEFAULT_PROTOCOL.mechanical,
+        titlePatterns: ["(unclosed"],
+      },
+    });
+    expect(badMechanical.protocol).toBeUndefined();
+    expect(badMechanical.errors).toContain(
+      "mechanical.titlePatterns[0]: is not a valid pattern",
+    );
+  });
+
+  it("rejects whitespace-only entries in string lists", () => {
+    const blank = parseProtocol({
+      ...DEFAULT_PROTOCOL,
+      repairTypes: ["   "],
+    });
+    expect(blank.protocol).toBeUndefined();
+    expect(blank.errors).toContain(
+      "repairTypes[0]: must be a non-empty string",
+    );
+  });
+
   it("checks relations between the declared values", () => {
     const second = parseProtocol({
       ...DEFAULT_PROTOCOL,

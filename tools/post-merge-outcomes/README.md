@@ -1,16 +1,18 @@
 # Post-merge outcomes study
 
 A change can pass every check, merge, and then be reverted or repaired in the
-weeks after. Figures taken before the merge only see what a reviewer or a
-collector noticed; a defect no reviewer raised is invisible to them. This
-study measures how often a merged change is reverted or repaired afterwards,
-in a declared follow-up window, and compares candidate rates within one
-repository and one size band.
+weeks after. Other delivery signals watch whether a known review finding came
+back, how rework repeats across delivery runs, or whether a declared product
+goal landed. This study measures the code-level question: how often a merged
+change is reverted or repaired afterwards, in a declared follow-up window, and
+compares candidate rates within one repository and one size band.
 
 It is **experimental and read-only**. It reads local files and the local git
-history only: it writes nothing, calls nothing, starts nothing and changes no
-policy. It ships with no release and is no maturity requirement. The practice
-it serves is [M11's section on what happens after the merge](../../modules/M11-process-observability/README.md#what-happens-after-the-merge).
+history only (offline, `GIT_NO_LAZY_FETCH=1`, `--no-textconv`, `--no-ext-diff`,
+requiring Git 2.45 or newer and a non-shallow checkout): it writes nothing,
+calls nothing, starts nothing and changes no policy. It ships with no release
+and is no maturity requirement. The practice it serves is
+[M11's section on what happens after the merge](../../modules/M11-process-observability/README.md#what-happens-after-the-merge).
 
 ## Usage
 
@@ -19,8 +21,8 @@ it serves is [M11's section on what happens after the merge](../../modules/M11-p
 bun tools/post-merge-outcomes/study.ts --repo . --until 2026-12-01T00:00:00Z
 
 # The same, with optional attributes and a declared protocol.
-bun tools/post-merge-outcomes/study.ts --repo . --attributes evidence.json \
-  --protocol protocol.json --json
+bun tools/post-merge-outcomes/study.ts --repo . --until 2026-12-01T00:00:00Z \
+  --attributes evidence.json --protocol protocol.json --json
 
 # The same, over one branch and a range of instants.
 bun tools/post-merge-outcomes/study.ts --repo . --branch main \
@@ -29,8 +31,9 @@ bun tools/post-merge-outcomes/study.ts --repo . --branch main \
 # A demonstration on synthetic history.
 bun tools/post-merge-outcomes/study.ts --scenario candidate-repair
 
-# State precision after a person grades the audit sheet.
-bun tools/post-merge-outcomes/study.ts --repo . --grades grades.json
+# State precision after a person grades the audit sheet (pin the same cut).
+bun tools/post-merge-outcomes/study.ts --repo . --until 2026-12-01T00:00:00Z \
+  --grades grades.json
 ```
 
 Scenarios: `stated-revert`, `stated-repair`, `candidate-repair`,
@@ -40,58 +43,73 @@ Scenarios: `stated-revert`, `stated-repair`, `candidate-repair`,
 
 | Option | Default | What it sets |
 | --- | --- | --- |
-| `--repo <dir>` | | Read this local git repository's history |
+| `--repo <dir>` | | Read this local git repository's history (any directory inside the checkout or bare repo) |
 | `--scenario <name>` | | A demonstration on synthetic history |
-| `--branch <name>` | `main`, else `master`, else `HEAD` | The default or declared integration branch |
+| `--branch <name>` | `main`, else `master`, else `HEAD` | Verified integration branch or commit |
 | `--until <instant>` | now | The cut where evidence ends |
-| `--since <instant>` | | Leave out changes merged before this instant |
-| `--attributes <file>` | | `post-merge-outcomes-evidence/v1` JSON |
-| `--grades <file>` | | JSON object, row id to `true` (real defect) or `false` |
+| `--since <instant>` | | Leave out units whose merge completed before this instant |
+| `--attributes <file>` | | `post-merge-outcomes-evidence/v1` JSON (optional attributes) |
+| `--grades <file>` | | `post-merge-outcomes-grades/v1` JSON bound to the audit sheet's `sheetId` and `pairId`s |
 | `--protocol <file>` | `DEFAULT_PROTOCOL` | Replace the default protocol as a whole |
-| `--repository <name>` | the repository directory's name | The label the report prints |
+| `--repository <name>` | the repository root's name | The label the report prints |
 | `--json` | | Print the study as JSON |
 
 It exits 0 with the report and 2 for a usage error, a file it cannot read,
-or evidence, grades, a protocol or a repository it cannot use.
+a shallow or unreadable repository, a mismatched grade sheet, or invalid
+protocol, evidence or grades input.
 
 ## The protocol
 
 Every threshold is declared before anything is scored. `DEFAULT_PROTOCOL` in
 [protocol.ts](protocol.ts) holds them; `--protocol` replaces it as a whole
-(every field, no other). The report prints the values and a short SHA-256
+(every own field, no other, validating regex syntax for both repair and
+mechanical title patterns). The report prints the values and a short SHA-256
 digest of them, so a threshold edited after a result shows.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| follow-up window, second reading | 28, 14 days | A change whose window has not closed at the cut is open, not clean; the second reading judges the same changes over the shorter window |
+| follow-up window, second reading | 28, 14 days | A change whose window has not closed at the cut stays open, not clean; the second reading judges the same changes over the shorter window |
 | candidate repair | 3 lines, 50% of the later change, within 28 days | A later repair-type change must touch at least this many of the base change's lines, at least this share of its own changed lines, and merge within this many days of the base |
-| repair types | `fix` | The Conventional Commit type that makes a later change a repair; a title or label fallback (`^fix\b`, `\brepair\b`, labels `bug`, `fix`) is declared too and reported apart, never mixed into the same count |
-| mechanical | types `release`, `deps`; titles matching regeneration, `chore(release)`, `chore(deps)` or a dependency update | A later mechanical change is left out of tracing and repairs |
-| left-out paths | lock files, `dist/**`, `vendor/**` | Paths the repository declares derived, generated, vendored or lock files; `.gitattributes` entries marked `linguist-generated` or `linguist-vendored` are added to these |
-| size bands | small up to 10 lines, medium up to 100, large above | Added and removed non-whitespace lines of the change, after left-out paths and whitespace-only edits |
-| audit sheet | seed 1, 5 flagged, 5 loosely flagged, 5 unflagged controls | The seeded sample printed from the three hidden groups |
+| repair types | `fix` | The repository's declared repair classification signal (Conventional Commit type here); a title or label fallback (`^fix\b`, `\brepair\b`, labels `bug`, `fix`) is declared too and reported apart, never mixed into the same count |
+| mechanical | types `release`, `deps`; titles matching regeneration, `chore(release)`, `chore(deps)` or a dependency update | A later mechanical change consumes lines it deletes from tracing state without counting as a revision or repair |
+| left-out paths | lock files, `dist/**`, `vendor/**` | Paths the repository declares derived, generated, vendored or lock files; snapshot `.gitattributes` entries (`linguist-generated` or `linguist-vendored`, including nested files and overrides) are resolved with `git check-attr --source` |
+| size bands | small up to 10 lines, medium up to 100, large above | Substantive added and removed non-whitespace lines of the change, after left-out paths and hunk-aligned whitespace-only edits |
+| audit sheet | seed 1, 5 flagged, 5 loosely flagged, 5 unflagged controls | The seeded blind sample printed from the three hidden groups |
 
 Editing any value changes the printed digest.
 
 ## What it reads
 
-**Local git history.** One branch is read along its first-parent history.
-Each merged unit is mapped to its pull request from the branch history alone:
+**Local git history.** One verified branch or commit is read along its complete
+first-parent history (shallow repositories are rejected). Contiguous commits
+are grouped into units before applying `--since` and `--until`, so rebase units
+are never split across date boundaries:
 
 - **squash merge**: one commit carrying a trailing `(#N)`;
 - **merge commit**: a commit with two or more parents, named by
-  `Merge pull request #N` when it says so;
-- **rebase merge**: consecutive single-parent commits sharing one `(#N)`.
+  `Merge pull request #N` when it says so; when its wrapper subject carries no
+  Conventional Commit type, it inherits the unanimous type of its merged
+  side-branch commits (mixed types stay unobserved);
+- **rebase merge**: consecutive single-parent commits sharing one `(#N)`, using
+  the unanimous Conventional Commit type across its commits (mixed types stay
+  unobserved) and the exact net diff across the unit;
+- **direct commit**: a single-parent (or root) commit with no pull request
+  number, keyed by its commit prefix and reported apart in `mappings.direct`.
 
-A direct commit with no pull request number is its own unit keyed by its
-commit prefix. A merge unit's edits are its diff against its first parent; a
-rebase unit's edits are its commits composed into one net change. A pure
-rename has no line changes and is no revision. A stated revert is read from
-`This reverts commit <sha>` in the message; a stated repair trailer, when a
-repository adopts one, is read from `Repairs: <change>`.
+Rates cover all first-parent branch units (merged pull requests plus any direct
+commits on the branch). Commit metadata is read separately from patch bytes
+with NUL framing; lossless path identities and renames come from `--raw -z`.
+A pure rename moves tracked line provenance to the new path without recording a
+revision; an edited rename matches deleted lines against the old path before
+moving surviving lines to the new path. Causal successors along first-parent
+history stay in-window even under committer clock skew (`elapsedDays` clamped
+at 0). A stated revert is read from `This reverts commit <sha>` or
+`Reverts: #N` in the commit message; a stated repair trailer is read from
+`Repairs: <change>` or `Repair-For: <change>`.
 
-**Optional evidence file.** `post-merge-outcomes-evidence/v1` supplies what
-git history does not carry, keyed by change id:
+**Optional evidence file.** `post-merge-outcomes-evidence/v1` supplies optional
+attributes and statements keyed by change id or full commit SHA. Each change
+entry may declare at most one of `reverts`, `repairs` and `plannedFollowUp`:
 
 ```json
 {
@@ -108,66 +126,98 @@ git history does not carry, keyed by change id:
       "commitType": "fix",
       "labels": ["bug"],
       "repairs": "pr#12",
-      "plannedFollowUp": "pr#31",
-      "reverts": "pr#7",
       "mechanical": false
+    },
+    "pr#43": {
+      "plannedFollowUp": "pr#31"
+    },
+    "pr#44": {
+      "reverts": "pr#7"
     }
   }
 }
 ```
 
-Every field is optional; a field left out is **unknown**. `reviewRounds: 0`
-and `reviewConverged: false` are collected values and are never unknown.
+Every field is optional; a field left out is **unknown** (distinct from a
+literal observed string `"unknown"`). `reviewRounds: 0` and
+`reviewConverged: false` are collected values and are never unknown.
+
+**Bound audit grades file.** `post-merge-outcomes-grades/v1` binds grades to a
+specific sheet's `sheetId` and stable commit-pair keys (`pairId` =
+`<baseCommit>:<laterCommit>`):
+
+```json
+{
+  "schema": "post-merge-outcomes-grades/v1",
+  "sheetId": "0123456789abcdef",
+  "grades": {
+    "<baseCommit>:<laterCommit>": true
+  }
+}
+```
+
+A mismatched `sheetId` or an unknown pair key (including bare ordinal keys such
+as `row-01`) exits 2 instead of silently attaching grades to another pair.
 
 ## What it reports
 
 - **Outcomes, kept apart**: *stated revert*, *stated repair*,
   *candidate repair* from the declared commit type, *candidate repair* from
   the title or label fallback, *planned follow-up* (expected work, never a
-  repair) and *any later revision* (the share of a change's lines another
-  change touched). Mechanical later changes and derived, generated, vendored
-  or lock paths are left out, as are whitespace-only changes and renames.
+  repair) and *any later revision* (the share of a change's added lines another
+  change touched, with median and coverage reported across eligible closed
+  changes in each band and overall). Mechanical later changes and derived,
+  generated, vendored or lock paths are left out of revisions and repairs, as
+  are whitespace-only hunks and pure renames.
 - **Rates with denominators, bounds and coverage.** Each rate is a count
-  over its denominator across one repository and one size band. Open and
-  unknown work sits in both bounds; coverage is the share of changes whose
-  outcome was known (a closed window with collected lines for line-based
-  outcomes). A missing attribute is unknown, never zero.
+  over its denominator across one repository and one size band, with exact
+  known/total counts. A window still open at the cut stays open: an observed
+  positive raises the lower bound while the open window remains outside
+  coverage. Open and unknown work sits in both bounds. A missing attribute is
+  unknown, never zero.
 - **Candidate rates are unadjudicated.** A candidate repair is a lead to
   check, not a verdict; the report labels candidate rates unadjudicated.
 - **Like-for-like attributes.** When the evidence file supplies them,
   kind of work, review rounds, review convergence, required checks, model,
-  account and merger are compared within one size band, with missing values
-  in an `unknown` group.
-- **A seeded audit sheet.** A deterministic sample of flagged, loosely
-  flagged and unflagged control rows, with the group each row belongs to
-  hidden, so a person can grade rows without knowing whether the thresholds
-  flagged them. With `--grades`, the report states the flagged group's
-  precision and how many flagged rows are ungraded.
+  account and merger are compared within one size band, rendering both declared
+  commit-type and fallback cells (including zeros) with full bounds and
+  coverage.
+- **A seeded blind audit sheet.** A deterministic sample of flagged, loosely
+  flagged and unflagged control rows (from traceable, complete bases). Published
+  rows carry only `row`, `pairId`, `baseId`, `baseCommit`, `laterId` and
+  `laterCommit` — hiding both group membership and threshold features (`lines`,
+  `share`, `days`, `commitType`). With `--grades`, the report verifies the
+  sheet identity and states the flagged group's precision.
 
 ## What it cannot see
 
 - **History only.** A pull request is mapped from commit shape and message;
   a forge's own metadata, a moved branch or a rewritten commit is not read.
-- **A renamed file is a new path.** A pure rename is no revision; a rename
-  with line changes counts at its new path, and a pure rename is not traced
-  back to the old path.
-- **Commit messages and optional evidence only.** A stated repair, a planned
-  follow-up or a missing attribute is only known when the evidence file
-  supplies it, and an unmatched statement is counted as ordinary work.
-- **It judges with what is known at the cut.** Open windows are kept open,
-  never read as clean.
+- **Renames below Git's similarity threshold.** Pure and edited renames
+  detected by `git diff-tree -M` carry line provenance across paths; a file
+  rewritten beyond Git's rename threshold appears as a deletion and addition.
+- **Commit messages and optional evidence.** Stated reverts (`This reverts
+  commit <sha>`, `Reverts: #N`) and stated repair trailers (`Repairs: <change>`,
+  `Repair-For: <change>`) are read from commit messages and may also be
+  supplied in the evidence file; optional attributes and `plannedFollowUp` are
+  known only when the evidence file supplies them. Unmatched or ambiguous
+  statements are reported and counted as ordinary work.
+- **It judges with what is known at the cut.** Open windows stay open, never
+  read as clean.
 
 ## Layout
 
 | File | Role |
 | --- | --- |
-| `model.ts`, `paths.ts` | The change, its history, line identity and path patterns |
-| `protocol.ts` | The declared thresholds and their digest |
+| `model.ts`, `paths.ts` | The change, its history, line identity and path matchers |
+| `protocol.ts` | The declared thresholds, validation and digest |
 | `evidence.ts` | The optional evidence file and its boundary check |
-| `git-history.ts` | Local first-parent history, merge mappings and line diffs |
-| `analysis.ts` | Outcomes, line tracing, size bands, bounds and attributes |
-| `audit.ts` | The seeded audit sheet and precision once rows are graded |
-| `report.ts`, `study.ts` | The text report and the command |
+| `patch-parser.ts` | Lossless Git path unquoting, hunk parsing and `--raw -z` pairing |
+| `git-history.ts` | Offline first-parent history, merge mappings, snapshot attributes and unit diffs |
+| `provenance.ts` | Branch-level line provenance, hunk alignment and rename transitions |
+| `analysis.ts` | Outcomes, size bands, bounds, medians and attribute comparisons |
+| `audit.ts` | The blind seeded audit sheet, bound grades and precision |
+| `report.ts`, `study.ts` | The sanitized text report and the command |
 | `scenarios.ts` | The demonstrations and the small builder the tests reuse |
 
 The tests sit beside the files and run from the repository root with
@@ -176,10 +226,9 @@ repositories only.
 
 ## Why the audit criteria stay as they are
 
-The audit scores observable facts about a repository: a file exists, a job
-runs, a hook is configured. This study is an experiment with no collector
-and no result from a real line yet, so there is nothing a repository could
-show. The practice text asks for nothing new that an adopter's repository
-would hold: the existing M11 criteria already cover the measured process
-events and their validation, and no criterion waits until a real line has
-been studied and a collector writes the evidence.
+The audit scores observable repository facts on the enforcement ladder.
+Although M11 describes declaring a scoring protocol and pairing cost or speed
+claims with a post-merge figure or `unmeasured`, maturity scoring remains
+unchanged while this practice and study are experimental: no collector writes
+the evidence in production yet, and no validated, graded results exist to
+justify gating maturity on it.

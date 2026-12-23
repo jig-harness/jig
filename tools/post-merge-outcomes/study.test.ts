@@ -17,6 +17,8 @@ import {
 } from "../../plugin/shared/guarded-git-spawn.ts";
 import { isoFromMs, parseMs } from "../../plugin/shared/time.ts";
 import { analyze } from "./analysis.ts";
+import { GRADES_SCHEMA } from "./audit.ts";
+import { SCHEMA as EVIDENCE_SCHEMA } from "./evidence.ts";
 import { DEFAULT_PROTOCOL, digest } from "./protocol.ts";
 import { SCENARIOS, SCENARIO_NAMES } from "./scenarios.ts";
 
@@ -64,18 +66,19 @@ const EXPECTED: Record<string, string[]> = {
   "missing-attribute": [
     "small / feature: 0 of 1 over",
     "small / unknown: 1 of 2 over",
+    "fallback:",
     "unknown, never zero",
   ],
   "mapping-squash": [
-    "merge mappings: squash 2, merge commit 0, rebase 0",
+    "merge mappings: squash 2, merge commit 0, rebase 0, direct 0",
     "candidate repair (declared commit type) [unadjudicated]: 1 of 2 over",
   ],
   "mapping-merge": [
-    "merge mappings: squash 1, merge commit 1, rebase 0",
+    "merge mappings: squash 1, merge commit 1, rebase 0, direct 0",
     "candidate repair (declared commit type) [unadjudicated]: 1 of 2 over",
   ],
   "mapping-rebase": [
-    "merge mappings: squash 1, merge commit 0, rebase 1",
+    "merge mappings: squash 1, merge commit 0, rebase 1, direct 0",
     "candidate repair (declared commit type) [unadjudicated]: 1 of 2 over",
   ],
   audit: [
@@ -117,6 +120,10 @@ describe("demonstration scenarios", () => {
           expect(row).not.toContain("flagged");
           expect(row).not.toContain("unflagged");
           expect(row).not.toContain("loosely");
+          expect(row).not.toContain("lines ");
+          expect(row).not.toContain("share ");
+          expect(row).not.toContain("days ");
+          expect(row).not.toContain("commit type ");
           expect(row).toContain("grade: __");
         }
       }
@@ -134,12 +141,16 @@ describe("the command boundary", () => {
     rmSync(scratch, { recursive: true, force: true });
   });
 
-  it("prints a new digest when a threshold is edited", () => {
+  it("prints a new digest and fractional share when a threshold is edited", () => {
     const first = run("--scenario", "candidate-repair").stdout;
     const firstDigest = /Protocol ([0-9a-f]{12})/.exec(first)?.[1];
     const protocol = {
       ...DEFAULT_PROTOCOL,
-      candidate: { ...DEFAULT_PROTOCOL.candidate, minLines: 11 },
+      candidate: {
+        ...DEFAULT_PROTOCOL.candidate,
+        minLines: 11,
+        minShare: 0.504,
+      },
     };
     const file = join(scratch, "protocol.json");
     writeFileSync(file, JSON.stringify(protocol));
@@ -151,6 +162,7 @@ describe("the command boundary", () => {
     const secondDigest = /Protocol ([0-9a-f]{12})/.exec(second.stdout)?.[1];
     expect(secondDigest).toBe(digest(protocol));
     expect(secondDigest).not.toBe(firstDigest);
+    expect(second.stdout).toContain("50.4% of the later change");
     expect(second.stdout).toContain(
       "candidate repair (declared commit type) [unadjudicated]: 0 of 2 over",
     );
@@ -199,7 +211,7 @@ describe("the command boundary", () => {
     expect(evidence.stderr).toContain("schema: must be");
   });
 
-  it("runs over a local repository and labels candidate rates unadjudicated", () => {
+  it("runs over a local repository, sanitizes control characters, and labels candidate rates unadjudicated", () => {
     const repo = join(scratch, "repo");
     const env = withoutLeakyGitEnv();
     const git = (args: string[], date?: string) => {
@@ -235,13 +247,25 @@ describe("the command boundary", () => {
     );
     git(["add", "-A"]);
     git(["commit", "-q", "-m", "fix: repair base (#2)"], t1);
+    const evidenceFile = join(scratch, "evidence.json");
+    writeFileSync(
+      evidenceFile,
+      JSON.stringify({
+        schema: EVIDENCE_SCHEMA,
+        changes: {
+          "pr#1": { model: "alpha\nforged-line\x1b[31m" },
+        },
+      }),
+    );
     const result = run(
       "--repo",
       repo,
       "--until",
       "2026-03-01T00:00:00Z",
       "--repository",
-      "example/app",
+      "example/app\nInjected",
+      "--attributes",
+      evidenceFile,
     );
     expectSpawnExit(
       { exitCode: result.status, stdout: result.stdout, stderr: result.stderr },
@@ -249,18 +273,20 @@ describe("the command boundary", () => {
     );
     const text = result.stdout;
     expect(text.split("\n")[0]).toContain(
-      "an observation of example/app on main to 2026-03-01",
+      "an observation of example/app\\nInjected on main to 2026-03-01",
     );
+    expect(text).toContain("alpha\\nforged-line\\x1b[31m");
+    expect(text).not.toContain("\x1b[31m");
     expect(text).toContain("Candidate rates are unadjudicated");
     expect(text).toContain(`Protocol ${digest(DEFAULT_PROTOCOL)}`);
     expect(text).toContain(
       "candidate repair (declared commit type) [unadjudicated]: 1 of 1 over",
     );
     expect(text).toContain("bounds 100% to 100%");
-    expect(text).toContain("coverage 100%");
+    expect(text).toContain("coverage 100% (1/1 known)");
   });
 
-  it("states flagged precision once the audit rows are graded", () => {
+  it("states flagged precision for bound grades and rejects mismatched sheets or ordinal keys", () => {
     const first = run("--scenario", "audit", "--json");
     expectSpawnExit(
       { exitCode: first.status, stdout: first.stdout, stderr: first.stderr },
@@ -268,17 +294,30 @@ describe("the command boundary", () => {
     );
     const parsed = JSON.parse(first.stdout) as {
       audit: {
-        sheet: { rows: { row: string; baseId: string; laterId: string }[] };
+        sheet: {
+          sheetId: string;
+          rows: {
+            row: string;
+            pairId: string;
+            baseId: string;
+            laterId: string;
+          }[];
+        };
       };
     };
     const flagged = parsed.audit.sheet.rows.find(
       (row) => row.baseId === "pr#1" && row.laterId === "pr#2",
     );
     expect(flagged).toBeDefined();
+    const pairId = (flagged as { pairId: string }).pairId;
     const gradeFile = join(scratch, "grades.json");
     writeFileSync(
       gradeFile,
-      JSON.stringify({ [(flagged as { row: string }).row]: true }),
+      JSON.stringify({
+        schema: GRADES_SCHEMA,
+        sheetId: parsed.audit.sheet.sheetId,
+        grades: { [pairId]: true },
+      }),
     );
     const graded = run("--scenario", "audit", "--grades", gradeFile);
     expectSpawnExit(
@@ -288,6 +327,50 @@ describe("the command boundary", () => {
     expect(graded.stdout).toContain(
       "Flagged precision: 1 of 1 graded rows were real defects (100%)",
     );
+
+    // Mismatched protocol changes sheetId and refuses stale grades:
+    const otherProtocol = join(scratch, "other-protocol.json");
+    writeFileSync(
+      otherProtocol,
+      JSON.stringify({
+        ...DEFAULT_PROTOCOL,
+        audit: { ...DEFAULT_PROTOCOL.audit, seed: 9 },
+      }),
+    );
+    const stale = run(
+      "--scenario",
+      "audit",
+      "--protocol",
+      otherProtocol,
+      "--grades",
+      gradeFile,
+    );
+    expectSpawnExit(
+      { exitCode: stale.status, stdout: stale.stdout, stderr: stale.stderr },
+      2,
+    );
+    expect(stale.stderr).toContain("does not match audit sheet");
+
+    // Bare ordinal key is rejected:
+    const ordinalFile = join(scratch, "ordinal-grades.json");
+    writeFileSync(
+      ordinalFile,
+      JSON.stringify({
+        schema: GRADES_SCHEMA,
+        sheetId: parsed.audit.sheet.sheetId,
+        grades: { "row-01": true },
+      }),
+    );
+    const rejected = run("--scenario", "audit", "--grades", ordinalFile);
+    expectSpawnExit(
+      {
+        exitCode: rejected.status,
+        stdout: rejected.stdout,
+        stderr: rejected.stderr,
+      },
+      2,
+    );
+    expect(rejected.stderr).toContain("unknown or mismatched pair ids");
   });
 
   it("writes nothing in the working directory", () => {

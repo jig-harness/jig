@@ -352,3 +352,19 @@ The metric's query name in the registry is a wiring example; register it
 only after the adapter actually runs. A local file is not a cross-clone
 collection service. See the [metric definition](README.md#merge-conflicts-share-and-coverage)
 for the denominator and verdict rule.
+
+## Post-merge repair signals
+
+The [post-merge outcomes practice](README.md#what-happens-after-the-merge)
+requires a repository-owned repair classification signal, with any fallback
+declared and reported apart. Concrete repositories map that signal to whatever
+commit or forge metadata they already enforce.
+
+| Implementation | Declared repair signal | Fallback and statements | Line history and exclusions |
+| --- | --- | --- | --- |
+| Local Git history (`tools/post-merge-outcomes/`, experimental) | Conventional Commit types (`fix` by default), inferred unanimously across merged side-branch or rebase commits when a merge wrapper carries no type | Title regex patterns (`^fix\b`, `\brepair\b`) and labels (`bug`, `fix`) reported apart; `This reverts commit <sha>`, `Reverts: #N`, `Repairs: <change>` and `Repair-For: <change>` parsed from commit messages; optional `post-merge-outcomes-evidence/v1` JSON for attributes and `plannedFollowUp` | Offline first-parent Git history (`GIT_NO_LAZY_FETCH=1`, `--no-textconv`, `--no-ext-diff`, Git 2.45+), snapshot `.gitattributes` (`linguist-generated`, `linguist-vendored`) via `git check-attr --source`, plus declared path globs |
+| Forge or tracker adapter (consumer-owned, future) | Pull request labels, merge-queue metadata, or linked issue types (e.g. GitHub `bug` label, GitLab label, Jira Bug type) exported into the evidence file | Explicit link trailers or tracker relations for stated reverts, stated repairs and deferred follow-up issues | Joined to the same repository history and protocol digest; keep declared signals and fallbacks separate |
+
+Keep the protocol values (repair signals, fallback rules, mechanical patterns,
+path exclusions and thresholds) in the repository's own protocol file rather
+than hard-coding one team's conventions across repositories.

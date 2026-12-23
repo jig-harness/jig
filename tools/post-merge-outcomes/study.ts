@@ -14,14 +14,14 @@ import { cli, strictOptions } from "../../lib/cli.ts";
 import { ExitError, USAGE_EXIT } from "../../plugin/shared/cli.ts";
 import { currentMs, isoFromMs, parseMs } from "../../plugin/shared/time.ts";
 import { type Analysis, analyze } from "./analysis.ts";
-import { type Grades, buildAudit, parseGrades } from "./audit.ts";
+import { buildAudit, type GradesFile, parseGrades } from "./audit.ts";
 import {
   applyEvidence,
   type EvidenceFile,
   parseEvidenceFile,
 } from "./evidence.ts";
 import { readGitHistory } from "./git-history.ts";
-import type { History } from "./model.ts";
+import type { History, MergeMapping } from "./model.ts";
 import {
   DEFAULT_PROTOCOL,
   digest,
@@ -38,7 +38,7 @@ const USAGE = `usage: bun tools/post-merge-outcomes/study.ts (--repo <dir> | --s
   --until <instant>   the cut where evidence ends (default now)
   --since <instant>   leave out changes merged before this instant
   --attributes <file> post-merge-outcomes-evidence/v1 JSON (optional attributes)
-  --grades <file>     audit grades, row id to true (real defect) or false
+  --grades <file>     post-merge-outcomes-grades/v1 JSON bound to the audit sheet
   --protocol <file>   replace the default protocol as a whole (every field)
   --repository <name> the repository label printed in the report
   --json              print the study as JSON`;
@@ -58,63 +58,126 @@ const CONFIG = {
   },
 } as const;
 
-function usage(message: string): never {
+type CliValues = Record<string, string | boolean | undefined>;
+
+function failUsage(message: string): never {
   throw new ExitError(USAGE_EXIT, `${message}\n${USAGE}`);
 }
 
-function readJson(file: string): unknown {
+function loadValidatedJson<T>(
+  file: string,
+  parser: (raw: unknown) => { errors: string[]; value?: T | undefined },
+): T {
+  let raw: unknown;
   try {
-    return JSON.parse(readFileSync(file, "utf8"));
+    raw = JSON.parse(readFileSync(file, "utf8"));
   } catch (error) {
-    return usage(
+    failUsage(
       `cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+  const parsed = parser(raw);
+  if (parsed.errors.length > 0 || parsed.value === undefined) {
+    const detail = parsed.errors.map((e) => `  ${e}`).join("\n");
+    failUsage(`${file} is invalid:\n${detail}`);
+  }
+  return parsed.value;
 }
 
-function protocolOf(file: string | undefined): Protocol {
+function loadProtocol(file: string | undefined): Protocol {
   if (file === undefined) return DEFAULT_PROTOCOL;
-  const parsed = parseProtocol(readJson(file));
-  return (
-    parsed.protocol ??
-    usage(
-      `${file} is invalid:\n${parsed.errors.map((e) => `  ${e}`).join("\n")}`,
-    )
-  );
+  return loadValidatedJson(file, (raw) => {
+    const res = parseProtocol(raw);
+    return { errors: res.errors, value: res.protocol };
+  });
 }
 
-function evidenceOf(file: string | undefined): {
-  evidence?: EvidenceFile;
-  errors: string[];
-} {
-  if (file === undefined) return { errors: [] };
-  const parsed = parseEvidenceFile(readJson(file));
-  if (parsed.errors.length > 0)
-    usage(
-      `${file} is invalid:\n${parsed.errors.map((e) => `  ${e}`).join("\n")}`,
-    );
-  return parsed;
-}
-
-function gradesOf(file: string | undefined): Grades | undefined {
+function loadEvidence(file: string | undefined): EvidenceFile | undefined {
   if (file === undefined) return undefined;
-  const parsed = parseGrades(readJson(file));
-  if (parsed.errors.length > 0)
-    usage(
-      `${file} is invalid:\n${parsed.errors.map((e) => `  ${e}`).join("\n")}`,
-    );
-  return parsed.grades;
+  return loadValidatedJson(file, (raw) => {
+    const res = parseEvidenceFile(raw);
+    return { errors: res.errors, value: res.evidence };
+  });
 }
 
-function instantOf(
+function loadGrades(file: string | undefined): GradesFile | undefined {
+  if (file === undefined) return undefined;
+  return loadValidatedJson(file, (raw) => {
+    const res = parseGrades(raw);
+    return { errors: res.errors, value: res.grades };
+  });
+}
+
+function parseInstant(
   value: string | undefined,
   fallback: number,
   flag: string,
 ): number {
   if (value === undefined) return fallback;
   const ms = parseMs(value);
-  if (Number.isNaN(ms)) usage(`${flag}: is not an ISO 8601 instant`);
+  if (Number.isNaN(ms)) failUsage(`${flag}: is not an ISO 8601 instant`);
   return ms;
+}
+
+function loadScenario(
+  scenarioName: string,
+  values: CliValues,
+): { history: History; source: Source } {
+  const repoOnly = ["branch", "until", "since", "repository", "attributes"];
+  if (repoOnly.some((flag) => values[flag] !== undefined))
+    failUsage(
+      "--branch, --until, --since, --repository and --attributes apply to --repo",
+    );
+  const scenario = SCENARIOS[scenarioName];
+  if (!scenario) failUsage(`unknown scenario ${scenarioName}`);
+  return {
+    history: scenario.build().history(),
+    source: {
+      kind: "demonstration",
+      label: `scenario ${scenarioName}: ${scenario.about}`,
+    },
+  };
+}
+
+async function loadRepository(
+  repo: string,
+  values: CliValues,
+): Promise<{ history: History; source: Source }> {
+  const until = parseInstant(
+    values.until as string | undefined,
+    currentMs(),
+    "--until",
+  );
+  const since =
+    values.since === undefined
+      ? undefined
+      : parseInstant(values.since as string, Number.NaN, "--since");
+  if (since !== undefined && since > until)
+    failUsage("--since must not be after --until");
+  const history = await readGitHistory({
+    repo,
+    ...(values.branch !== undefined ? { branch: values.branch as string } : {}),
+    until,
+    ...(since !== undefined ? { since } : {}),
+    ...(values.repository !== undefined
+      ? { repository: values.repository as string }
+      : {}),
+  });
+  return {
+    history,
+    source: { kind: "observation", label: history.repository },
+  };
+}
+
+function countMappings(history: History): Record<MergeMapping, number> {
+  const counts: Record<MergeMapping, number> = {
+    squash: 0,
+    merge: 0,
+    rebase: 0,
+    direct: 0,
+  };
+  for (const change of history.changes) counts[change.mapping]++;
+  return counts;
 }
 
 function summarize(
@@ -122,13 +185,14 @@ function summarize(
   protocol: Protocol,
   analysis: Analysis,
   source: Source,
-  grades: Grades | undefined,
-  evidenceUnmatched: string[],
+  grades: GradesFile | undefined,
+  evidenceResult: {
+    unmatched: string[];
+    ambiguous: { id: string; count: number }[];
+  },
 ): StudyResult {
   const primary = analysis.readings[0];
   const audit = buildAudit(primary?.pairs ?? [], protocol, grades);
-  const mappings = { squash: 0, merge: 0, rebase: 0 };
-  for (const change of history.changes) mappings[change.mapping]++;
   return {
     source,
     repository: history.repository,
@@ -138,10 +202,11 @@ function summarize(
     digest: digest(protocol),
     changes: analysis.changes,
     adjudication: "unadjudicated",
-    mappings,
+    mappings: countMappings(history),
     readings: analysis.readings.map(({ pairs: _pairs, ...reading }) => reading),
     unmatched: analysis.unmatched,
-    evidenceUnmatched,
+    evidenceUnmatched: evidenceResult.unmatched,
+    evidenceAmbiguous: evidenceResult.ambiguous,
     audit,
   };
 }
@@ -151,58 +216,17 @@ async function main(): Promise<number> {
   const repo = values.repo as string | undefined;
   const scenarioName = values.scenario as string | undefined;
   if ((repo === undefined) === (scenarioName === undefined))
-    usage("give exactly one of --repo and --scenario");
-  const protocol = protocolOf(values.protocol as string | undefined);
-  const attributes = evidenceOf(values.attributes as string | undefined);
-  const grades = gradesOf(values.grades as string | undefined);
-  let history: History;
-  let source: Source;
-  if (scenarioName !== undefined) {
-    if (
-      values.branch !== undefined ||
-      values.until !== undefined ||
-      values.since !== undefined ||
-      values.repository !== undefined ||
-      values.attributes !== undefined
-    )
-      usage(
-        "--branch, --until, --since, --repository and --attributes apply to --repo",
-      );
-    const scenario = SCENARIOS[scenarioName];
-    if (!scenario) usage(`unknown scenario ${scenarioName}`);
-    history = scenario.build().history();
-    source = {
-      kind: "demonstration",
-      label: `scenario ${scenarioName}: ${scenario.about}`,
-    };
-  } else {
-    const until = instantOf(
-      values.until as string | undefined,
-      currentMs(),
-      "--until",
-    );
-    const since =
-      values.since === undefined
-        ? undefined
-        : instantOf(values.since as string, NaN, "--since");
-    if (since !== undefined && since > until)
-      usage("--since must not be after --until");
-    history = await readGitHistory({
-      repo: repo as string,
-      ...(values.branch !== undefined
-        ? { branch: values.branch as string }
-        : {}),
-      until,
-      ...(since !== undefined ? { since } : {}),
-      ...(values.repository !== undefined
-        ? { repository: values.repository as string }
-        : {}),
-    });
-    source = { kind: "observation", label: history.repository };
-  }
-  const evidenceUnmatched = attributes.evidence
-    ? applyEvidence(history, attributes.evidence).unmatched
-    : [];
+    failUsage("give exactly one of --repo and --scenario");
+  const protocol = loadProtocol(values.protocol as string | undefined);
+  const evidence = loadEvidence(values.attributes as string | undefined);
+  const grades = loadGrades(values.grades as string | undefined);
+  const { history, source } =
+    scenarioName !== undefined
+      ? loadScenario(scenarioName, values)
+      : await loadRepository(repo as string, values);
+  const evidenceResult = evidence
+    ? applyEvidence(history, evidence)
+    : { unmatched: [], ambiguous: [] };
   const analysis = analyze(history, protocol);
   const result = summarize(
     history,
@@ -210,7 +234,7 @@ async function main(): Promise<number> {
     analysis,
     source,
     grades,
-    evidenceUnmatched,
+    evidenceResult,
   );
   if (values.json === true) console.log(JSON.stringify(result, null, 2));
   else console.log(report(result));

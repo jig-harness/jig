@@ -11,9 +11,11 @@ import type {
   OutcomeId,
   Reading,
   Unmatched,
+  UnmatchedStatement,
 } from "./analysis.ts";
 import { OUTCOMES } from "./analysis.ts";
 import type { Audit, Precision } from "./audit.ts";
+import { ATTRIBUTE_KEYS, type MergeMapping } from "./model.ts";
 import type { Protocol } from "./protocol.ts";
 
 export type Source =
@@ -29,34 +31,79 @@ export interface StudyResult {
   digest: string;
   changes: number;
   adjudication: "unadjudicated";
-  mappings: Record<"squash" | "merge" | "rebase", number>;
+  mappings: Record<MergeMapping, number>;
   readings: Omit<Reading, "pairs">[];
   unmatched: Unmatched;
   evidenceUnmatched: string[];
+  evidenceAmbiguous: { id: string; count: number }[];
   audit: Audit;
 }
 
-const pct = (x: number) => `${Math.round(x * 100)}%`;
+/** Escape control and formatting characters at the text output boundary. */
+export function sanitizeText(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code === 0x0a) out += "\\n";
+    else if (code === 0x0d) out += "\\r";
+    else if (code === 0x09) out += "\\t";
+    else if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f))
+      out += `\\x${code.toString(16).padStart(2, "0")}`;
+    else if (
+      code === 0x2028 ||
+      code === 0x2029 ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069)
+    )
+      out += `\\u${code.toString(16).padStart(4, "0")}`;
+    else out += value[i] as string;
+  }
+  return out;
+}
+
+/**
+ * Format a proportion as a percentage, preserving exact endpoints (`0%` and
+ * `100%` only when exact) and retaining up to two decimal places.
+ */
+export function pct(x: number): string {
+  if (x === 0) return "0%";
+  if (x === 1) return "100%";
+  if (x > 0 && x < 0.0001) return "<0.01%";
+  if (x < 1 && x > 0.9999) return ">99.99%";
+  const rounded = Math.round(x * 10_000) / 100;
+  return `${rounded}%`;
+}
+
+function thresholdPct(x: number): string {
+  if (x === 0) return "0%";
+  if (x === 1) return "100%";
+  const scaled = Number((x * 100).toPrecision(12));
+  return `${scaled}%`;
+}
+
 const day = (ms: number) => isoFromMs(ms).slice(0, 10);
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const safeJoin = (items: readonly string[], sep: string) =>
+  items.map(sanitizeText).join(sep);
 
 function protocolLines(p: Protocol, digestValue: string): string[] {
   return [
-    `Protocol ${digestValue}, declared before scoring (the digest changes if any value does):`,
+    `Protocol ${sanitizeText(digestValue)}, declared before scoring (the digest changes if any value does):`,
     `  follow-up window ${p.windowDays} days, second reading ${p.secondWindowDays} days; size bands: small up to ${p.sizeBands.smallMaxLines} lines, medium up to ${p.sizeBands.mediumMaxLines}, large above`,
-    `  candidate repair: at least ${p.candidate.minLines} lines and ${pct(p.candidate.minShare)} of the later change, within ${p.candidate.withinDays} days`,
-    `  repair types (declared commit type): ${p.repairTypes.join(", ")}; fallback when no commit type: titles /${p.repairTitlePatterns.join("/")}/, labels ${p.repairLabels.join(", ")}`,
-    `  mechanical (left out of tracing and repairs): types ${p.mechanical.commitTypes.join(", ")}; titles /${p.mechanical.titlePatterns.join("/")}/`,
-    `  left out paths: ${p.leftOutPaths.join(", ")}`,
+    `  candidate repair: at least ${p.candidate.minLines} lines and ${thresholdPct(p.candidate.minShare)} of the later change, within ${p.candidate.withinDays} days`,
+    `  repair types (declared commit type): ${safeJoin(p.repairTypes, ", ")}; fallback when no commit type: titles /${safeJoin(p.repairTitlePatterns, "/")}/, labels ${safeJoin(p.repairLabels, ", ")}`,
+    `  mechanical (left out of tracing and repairs): types ${safeJoin(p.mechanical.commitTypes, ", ")}; titles /${safeJoin(p.mechanical.titlePatterns, "/")}/`,
+    `  left out paths: ${safeJoin(p.leftOutPaths, ", ")}`,
     `  audit seed ${p.audit.seed}: flagged ${p.audit.flagged}, loosely flagged ${p.audit.looselyFlagged}, unflagged ${p.audit.unflagged}`,
   ];
 }
 
-const rateText = (rates: BandRates["rates"], id: OutcomeId): string => {
+function rateText(rates: BandRates["rates"], id: OutcomeId): string {
   const r = rates[id];
   if (r.den === 0) return "0 of 0 over (no changes)";
-  return `${r.over} of ${r.den} over; bounds ${pct(r.low)} to ${pct(r.high)} (open ${r.open}, unknown ${r.unknown}); coverage ${pct(r.coverage)}`;
-};
+  const known = r.den - r.open - r.unknown;
+  return `${r.over} of ${r.den} over; bounds ${pct(r.low)} to ${pct(r.high)} (open ${r.open}, unknown ${r.unknown}); coverage ${pct(r.coverage)} (${known}/${r.den} known)`;
+}
 
 function bandLines(band: BandRates): string[] {
   const name = band.band === "all" ? "all bands" : band.band;
@@ -68,48 +115,42 @@ function bandLines(band: BandRates): string[] {
       `    ${outcome.label}${tag}: ${rateText(band.rates, outcome.id)}`,
     );
   }
-  if (band.revisionSharesCollected > 0)
+  if (band.revisionSharesEligible > 0) {
+    const med =
+      band.revisionMedianShare === null ? "-" : pct(band.revisionMedianShare);
     lines.push(
-      `    share of a change's lines touched by any later revision: median ${band.revisionMedianShare === null ? "-" : pct(band.revisionMedianShare)} over ${band.revisionSharesCollected} closed changes with lines collected`,
+      `    share of a change's lines touched by any later revision: median ${med} over ${band.revisionSharesCollected} of ${band.revisionSharesEligible} eligible closed changes with added lines (coverage ${pct(band.revisionShareCoverage)})`,
     );
+  }
   return lines;
+}
+
+function attributeRowLabel(row: AttributeComparison): string {
+  if (row.missing) return "unknown";
+  if (row.value === "unknown") return '"unknown" (observed)';
+  return sanitizeText(row.value);
 }
 
 function attributeLines(rows: readonly AttributeComparison[]): string[] {
   const knownAttrs = new Set(
-    rows.filter((row) => row.value !== "unknown").map((row) => row.attribute),
+    rows.filter((row) => !row.missing).map((row) => row.attribute),
   );
   if (knownAttrs.size === 0)
     return [
       "Attribute comparisons: no attribute evidence supplied; every attribute is unknown, never zero.",
     ];
   const lines = [
-    "Attribute comparisons (within one size band; candidate repair by declared commit type, unadjudicated):",
+    "Attribute comparisons (within one size band; candidate repairs unadjudicated):",
   ];
-  const attrs = [...knownAttrs] as AttributeComparison["attribute"][];
-  for (const attr of attrs) {
+  for (const attr of knownAttrs) {
     lines.push(`  ${attr}:`);
     for (const row of rows.filter((r) => r.attribute === attr)) {
-      const rate = row.rates["candidate-type"];
-      const fallback = row.rates["candidate-fallback"];
-      const fb =
-        fallback.over > 0
-          ? `; fallback ${fallback.over} of ${fallback.den} over`
-          : "";
       lines.push(
-        `    ${row.band} / ${row.value}: ${rate.over} of ${row.den} over; bounds ${pct(rate.low)} to ${pct(rate.high)} (open ${rate.open}, unknown ${rate.unknown}); coverage ${pct(rate.coverage)}${fb}`,
+        `    ${row.band} / ${attributeRowLabel(row)}: ${rateText(row.rates, "candidate-type")}; fallback: ${rateText(row.rates, "candidate-fallback")}`,
       );
     }
   }
-  const omitted = [
-    "kindOfWork",
-    "reviewRounds",
-    "reviewConverged",
-    "checksState",
-    "model",
-    "account",
-    "mergedBy",
-  ].filter((key) => !knownAttrs.has(key as AttributeComparison["attribute"]));
+  const omitted = ATTRIBUTE_KEYS.filter((key) => !knownAttrs.has(key));
   if (omitted.length > 0)
     lines.push(
       `  Attributes not supplied by evidence are unknown for every change: ${omitted.join(", ")}.`,
@@ -117,25 +158,32 @@ function attributeLines(rows: readonly AttributeComparison[]): string[] {
   return lines;
 }
 
+function formatStatementIssue(kind: string, item: UnmatchedStatement): string {
+  const who = sanitizeText(item.change);
+  const target = sanitizeText(item.target);
+  if (item.reason === "ambiguous")
+    return `  Ambiguous ${kind} ${who} names ${target} (matches multiple changes): counted as ordinary work.`;
+  return `  Unmatched ${kind} ${who} names ${target}: counted as ordinary work.`;
+}
+
 function unmatchedLines(
   unmatched: Unmatched,
   evidenceUnmatched: readonly string[],
+  evidenceAmbiguous: readonly { id: string; count: number }[],
 ): string[] {
   return [
-    ...unmatched.reverts.map(
-      (x) =>
-        `  Unmatched stated revert ${x.change} names ${x.target}: counted as ordinary work.`,
-    ),
-    ...unmatched.repairs.map(
-      (x) =>
-        `  Unmatched stated repair ${x.change} names ${x.target}: counted as ordinary work.`,
-    ),
-    ...unmatched.plannedFollowUps.map(
-      (x) =>
-        `  Unmatched planned follow-up ${x.change} names ${x.target}: counted as ordinary work.`,
+    ...unmatched.reverts.map((x) => formatStatementIssue("stated revert", x)),
+    ...unmatched.repairs.map((x) => formatStatementIssue("stated repair", x)),
+    ...unmatched.plannedFollowUps.map((x) =>
+      formatStatementIssue("planned follow-up", x),
     ),
     ...evidenceUnmatched.map(
-      (id) => `  Evidence for ${id} matches no change in this history.`,
+      (id) =>
+        `  Evidence for ${sanitizeText(id)} matches no change in this history.`,
+    ),
+    ...evidenceAmbiguous.map(
+      (entry) =>
+        `  Evidence for ${sanitizeText(entry.id)} matches ${entry.count} changes (ambiguous; key by commit sha).`,
     ),
   ];
 }
@@ -143,12 +191,12 @@ function unmatchedLines(
 function auditLines(audit: Audit): string[] {
   const { sheet, precision } = audit;
   const lines = [
-    `Audit sheet (seeded with ${sheet.seed}; the group each row belongs to is hidden):`,
+    `Audit sheet ${sanitizeText(sheet.sheetId)} (seeded with ${sheet.seed}; the group each row belongs to is hidden):`,
     `  selected: flagged ${sheet.samples.flagged.selected} of ${sheet.samples.flagged.available} available, loosely flagged ${sheet.samples["loosely-flagged"].selected} of ${sheet.samples["loosely-flagged"].available}, unflagged controls ${sheet.samples.unflagged.selected} of ${sheet.samples.unflagged.available}`,
   ];
   for (const row of sheet.rows)
     lines.push(
-      `  ${row.row}  base ${row.baseId}  later ${row.laterId}  lines ${row.linesTouched}  share ${pct(row.shareOfLaterChange)}  days ${Math.round(row.daysAfterMerge * 10) / 10}  commit type ${row.laterCommitType ?? "unknown"}  grade: __`,
+      `  ${sanitizeText(row.row)}  pair ${sanitizeText(row.pairId)}  base ${sanitizeText(row.baseId)} (${sanitizeText(row.baseCommit.slice(0, 12))})  later ${sanitizeText(row.laterId)} (${sanitizeText(row.laterCommit.slice(0, 12))})  grade: __`,
     );
   if (sheet.rows.length === 0) lines.push("  no rows selected");
   lines.push(precisionLine(precision));
@@ -163,17 +211,18 @@ function precisionLine(p: Precision): string {
   return `  Flagged precision: ${p.flaggedRealDefects} of ${p.flaggedGraded} graded rows were real defects (${share}); ${plural(left, "flagged row")} still ungraded.`;
 }
 
+function reportHeader(result: StudyResult): string {
+  if (result.source.kind === "demonstration")
+    return `Post-merge outcomes study: a demonstration on synthetic history (${sanitizeText(result.source.label)}), not an observation of any repository.`;
+  return `Post-merge outcomes study: an observation of ${sanitizeText(result.repository)} on ${sanitizeText(result.branch)} to ${day(parseMs(result.cut))}.`;
+}
+
 export function report(result: StudyResult): string {
-  const { source, protocol, digest: digestValue } = result;
-  const mappings = result.mappings;
-  const header =
-    source.kind === "demonstration"
-      ? `Post-merge outcomes study: a demonstration on synthetic history (${source.label}), not an observation of any repository.`
-      : `Post-merge outcomes study: an observation of ${result.repository} on ${result.branch} to ${day(parseMs(result.cut))}.`;
+  const { source, protocol, digest: digestValue, mappings } = result;
   const lines = [
-    header,
-    `Candidate rates are unadjudicated: a candidate repair is a lead to check, not a verdict.`,
-    `Changes: ${result.changes}; merge mappings: squash ${mappings.squash}, merge commit ${mappings.merge}, rebase ${mappings.rebase}.`,
+    reportHeader(result),
+    "Candidate rates are unadjudicated: a candidate repair is a lead to check, not a verdict.",
+    `Changes: ${result.changes} (all first-parent branch units); merge mappings: squash ${mappings.squash}, merge commit ${mappings.merge}, rebase ${mappings.rebase}, direct ${mappings.direct}.`,
   ];
   for (const reading of result.readings) {
     lines.push(
@@ -184,7 +233,11 @@ export function report(result: StudyResult): string {
       ...attributeLines(reading.attributes),
     );
   }
-  const extra = unmatchedLines(result.unmatched, result.evidenceUnmatched);
+  const extra = unmatchedLines(
+    result.unmatched,
+    result.evidenceUnmatched,
+    result.evidenceAmbiguous,
+  );
   if (extra.length > 0) lines.push("", "Unmatched statements:", ...extra);
   lines.push("", ...auditLines(result.audit));
   lines.push("", ...protocolLines(protocol, digestValue));
@@ -194,7 +247,7 @@ export function report(result: StudyResult): string {
     "  - A candidate is a lead, not a verdict; candidate rates are unadjudicated until the audit sheet is graded.",
     "  - A window still open at the cut is open, not clean; open and unknown work sits in both bounds and outside coverage.",
     "  - A missing attribute or uncollected line field is unknown, never zero.",
-    "  - Paths declared derived, generated, vendored or lock files, whitespace-only changes, renames and mechanical later changes are left out.",
+    "  - Paths declared derived, generated, vendored or lock files, whitespace-only edits, pure renames and mechanical later changes are left out of revisions and repairs.",
     "  - The study reads local files and the local git history only; it writes nothing, calls nothing and changes no policy; a person decides.",
     ...(source.kind === "demonstration"
       ? [
