@@ -178,7 +178,7 @@ const { id, label, steps } = Astro.props;
 
   /* A narrow page shows the current step alone. All steps share one cell, so
      the figure below keeps its place whichever is shown. */
-  @media (width < 1000px) {
+  @media screen and (width < 1000px) {
     .stepped:global(.live) .steps li {
       grid-area: 1 / 1;
     }
@@ -186,11 +186,14 @@ const { id, label, steps } = Astro.props;
       visibility: hidden;
     }
   }
-  @media (width >= 1000px) {
-    /* Beside the figure every step keeps its title, the current one its text. */
+  /* Beside the figure every step keeps its title, the current one its text.
+     On paper, where nobody can step, all of them stand. */
+  @media screen and (width >= 1000px) {
     .stepped:global(.live) .steps li:not([aria-current]) p {
       display: none;
     }
+  }
+  @media (width >= 1000px) {
     .stepped {
       grid-template-columns: minmax(0, 1fr) clamp(320px, 31%, 390px);
       gap: clamp(20px, 2.4vw, 36px);

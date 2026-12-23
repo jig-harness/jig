@@ -8,7 +8,7 @@ import Stop from "./Stop.astro";
 import Wire from "./Wire.astro";
 
 const label =
-  "A sequence between machine A, the hub and machine B, with time running down. Both claim one piece of work. A gets the lease and B is refused. A falls silent, its lease runs out, and B takes over. A's late result changes nothing, and B's result counts.";
+  "A sequence between machine A, the hub and machine B, with time running down. The offer to B runs out, and A gets the next one. Both claim the work. A gets the lease and B is refused. A falls silent, its lease runs out, and B takes over. A's late result changes nothing, and B's result counts.";
 
 /** One drawing's measures. Everything else follows from them. */
 const LAYOUTS = [
@@ -16,6 +16,7 @@ const LAYOUTS = [
     ...{ name: "wide", width: 764, a: 90, hub: 382, b: 674, size: 15, r: 13, bar: 14, step: 62, top: 100 },
     ...{ chip: 172, silentW: 112, refusedX: 22, refusedW: 254, countsX: 132, countsW: 226 },
     says: {
+      first: "first offer, runs out",
       lease: "lease for five minutes",
       ends: "the lease runs out",
       again: "offer, claim, new lease",
@@ -28,6 +29,7 @@ const LAYOUTS = [
     ...{ name: "slim", width: 288, a: 24, hub: 144, b: 264, size: 13, r: 12, bar: 10, step: 66, top: 92 },
     ...{ chip: 116, silentW: 78, refusedX: 15, refusedW: 92, countsX: 34, countsW: 90 },
     says: {
+      first: "old offer",
       lease: "lease",
       ends: "lease ends",
       again: "new lease",
@@ -79,7 +81,7 @@ const LAYOUTS = [
           <g data-from="4"><g><rect class="bar" x={l.b - l.bar / 2} y={y(5)} width={l.bar} height={end - y(5) - 6} rx="5" /></g></g>
 
           <Wire {...toA(0)} label="offer" at={midA(0)} size={s} from={1} ghost />
-          <Wire {...toB(0)} label="offer" at={midB(0)} size={s} from={1} ghost />
+          <Wire {...toB(0)} dashed label={l.says.first} at={midB(0)} size={s} from={1} ghost />
           <Wire {...fromA(1)} label="claim" at={midA(1)} size={s} from={2} ghost />
           <Wire {...fromB(1)} label="claim" at={midB(1)} size={s} from={2} ghost />
           <Wire {...toA(2)} label={l.says.lease} at={midA(2)} size={s} from={3} ghost />

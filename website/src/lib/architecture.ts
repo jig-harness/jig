@@ -8,7 +8,8 @@ export interface Evidence {
   /** What it shows, for the reader. */
   says: string;
   file: string;
-  /** A test's title, a theorem's name or a sentence that must stand in it. */
+  /** A test's whole title (after its last placeholder), a theorem's name, or
+      a sentence that must stand in it. */
   holds: string;
 }
 
@@ -63,15 +64,15 @@ export const FIGURES = {
       },
       {
         title: "A machine claims it",
-        text: "The machine checks its free capacity and claims the offer. It gets a lease: the sole right to work on this issue for five minutes, renewed while it works.",
+        text: "The machine checks its free capacity and claims the offer. It gets a lease: the sole right to work on this issue for five minutes, renewed while it works. In the tracker, the issue is now in progress and assigned.",
       },
       {
         title: "A worker builds",
-        text: "An agent works on a frozen copy of the issue, in an isolated checkout without a GitHub sign-in. It returns a proposed patch and the text for a pull request.",
+        text: "An agent works on a frozen copy of the issue, in an isolated checkout without a GitHub sign-in. It returns a proposed patch and the text for a pull request. The patch stays on the machine, and the hub records its fingerprint.",
       },
       {
         title: "The publisher opens a draft",
-        text: "The publisher asks the hub before each write. It pushes the branch and opens a draft pull request.",
+        text: "The publisher asks the hub before each write, and the hub records each permission. It pushes the branch and opens a draft pull request.",
       },
       {
         title: "Review finds something",
@@ -83,19 +84,21 @@ export const FIGURES = {
       },
       {
         title: "Jig follows up",
-        text: "The hub sees the merge and offers the follow-up. The publisher comments on the issue with a link to the pull request and moves it to done.",
+        text: "The hub sees the merge and offers the follow-up. The publisher comments on the issue with a link to the pull request and moves it to done. The hub records the result.",
       },
     ],
     evidence: [
       {
         says: "The whole journey of an issue, against stand-ins for the tracker and GitHub",
         file: "tools/packages/hub-linear-e2e.test.ts",
-        holds: "works a Linear issue end to end",
+        holds:
+          "works a Linear issue end to end: pickup brief, claim, Hub re-poll, draft PR with key in title & commit, merge, settlement with PR link, and cross-org/team/repo refusal",
       },
       {
         says: "The worker's frozen copy, without the write key",
         file: "tools/packages/hub-linear-e2e-attempt.test.ts",
-        holds: "claim -> frozen snapshot -> stub harness -> worker prompt",
+        holds:
+          "drives real hostAttempts -> claim -> frozen snapshot -> stub harness -> worker prompt, and invalidates on human reassignment",
       },
       {
         says: "A launch, a push and a pull request, each with its own permission",
@@ -114,15 +117,15 @@ export const FIGURES = {
     steps: [
       {
         title: "Both machines hear of the work",
-        text: "The hub offers the work to one machine. That machine lets the offer run out, so the hub offers it to the other.",
+        text: "The hub offers the work to machine B first. B lets the offer run out, so the hub offers the work to machine A.",
       },
       {
         title: "Both claim it",
-        text: "The two claims reach the hub at the same moment.",
+        text: "B answers its old offer after all, and both claims reach the hub at the same moment.",
       },
       {
         title: "One wins",
-        text: "The hub gives machine A the lease and refuses machine B, which starts nothing.",
+        text: "Machine A holds the offer that is still open, so the hub gives A the lease. It refuses machine B, which starts nothing.",
       },
       {
         title: "The winner falls silent",
