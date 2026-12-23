@@ -101,7 +101,7 @@ export function makeWorkGroups(
   const note = h(
     "p",
     "work-scope-note",
-    "No accounts are linked. Showing work Jig started or queued, and pull requests.",
+    "No accounts are linked. Showing everyone's work.",
   );
 
   const root = h(
@@ -121,11 +121,10 @@ export function makeWorkGroups(
     root.append(h("label", "work-group", radio, h("span", "", label), count));
     return { group, radio, count };
   });
-  const ownerChoice = h("div", "work-owner-choice", note, selector);
-  const panel = h("div", "work-choices", ownerChoice, root);
+  const panel = h("div", "work-choices", root);
   return {
     root: panel,
-    scope: { control: selector, home: ownerChoice },
+    scope: { control: selector, note },
     update(
       group: WorkGroup,
       counts: Counts | undefined,
@@ -136,7 +135,7 @@ export function makeWorkGroups(
     ) {
       panel.hidden = hidden;
       root.hidden = hidden;
-      note.hidden = !live || identified;
+      note.hidden = hidden || !live || identified;
       selector.value =
         !identified || scope === "everyone" ? "Everyone" : "Mine";
       selector.disabled = !identified;
