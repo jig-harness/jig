@@ -118,6 +118,15 @@ export async function readSetup(
   return { ...said, lockfiles: files.filter((path) => path !== CONFIG) };
 }
 
+/** Read the regular configuration file at the base commit, if present. */
+async function readBaseConfig(git: Git, base: string, signal: AbortSignal) {
+  const entry = await git(["ls-tree", "-z", base, "--", CONFIG], signal);
+  if (!entry) return undefined;
+  if (!/^100(644|755) blob /.test(entry))
+    throw invalid("it is not a regular file");
+  return await git(["cat-file", "blob", `${base}:${CONFIG}`], signal);
+}
+
 /** Hold labels configured by `.config/jig.yaml` at `base`, or the defaults
  * when the file is absent. Fails closed on a non-regular file or invalid config. */
 export async function readHoldLabels(
@@ -125,13 +134,42 @@ export async function readHoldLabels(
   base: string,
   signal: AbortSignal,
 ): Promise<readonly string[]> {
-  const entry = await git(["ls-tree", "-z", base, "--", CONFIG], signal);
-  if (!entry) return DEFAULT_HOLD_LABELS;
-  if (!/^100(644|755) blob /.test(entry))
-    throw invalid("it is not a regular file");
-  const holds = parseHoldLabels(
-    await git(["cat-file", "blob", `${base}:${CONFIG}`], signal),
-  );
+  const text = await readBaseConfig(git, base, signal);
+  if (text === undefined) return DEFAULT_HOLD_LABELS;
+  const holds = parseHoldLabels(text);
   if (!holds) throw invalid("hold labels are invalid");
   return holds;
+}
+
+export type ReviewSizeBounds = { maxLines: number; maxFiles: number };
+
+const positiveInteger = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+export async function readReviewSizeBounds(
+  git: Git,
+  base: string,
+  signal: AbortSignal,
+): Promise<ReviewSizeBounds | undefined> {
+  const text = await readBaseConfig(git, base, signal);
+  if (text === undefined) return undefined;
+  let config: unknown;
+  try {
+    config = Bun.YAML.parse(text);
+  } catch {
+    throw invalid("it is not YAML");
+  }
+  if (!isMapping(config) || !isMapping(config.dispatch)) return undefined;
+  const bounds = config.dispatch.review_size;
+  if (bounds === undefined || bounds === null) return undefined;
+  if (
+    !isMapping(bounds) ||
+    Object.keys(bounds).length !== 2 ||
+    !positiveInteger(bounds.max_lines) ||
+    !positiveInteger(bounds.max_files)
+  )
+    throw invalid(
+      '"dispatch.review_size" must give positive integers for max_lines and max_files',
+    );
+  return { maxLines: bounds.max_lines, maxFiles: bounds.max_files };
 }

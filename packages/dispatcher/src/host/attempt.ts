@@ -42,8 +42,13 @@ import {
   type FollowupTarget,
   readFollowupEvidence,
 } from "./followup.ts";
-import { type Issue, IssueIneligible, readIssueFields } from "./issue.ts";
-import { type ClaimRecord, freeEnd, retryLinearClaim } from "./linear-claim.ts";
+import { type Issue, IssueIneligible } from "./issue.ts";
+import {
+  type ClaimRecord,
+  freeEnd,
+  isLinear,
+  retryLinearClaim,
+} from "./linear-claim.ts";
 import {
   keepLease,
   type KeptLease,
@@ -59,14 +64,8 @@ import { type Group, openGroup, ProgramFailed } from "./process.ts";
 import { LinearRateLimited } from "../publisher/problem.ts";
 import { workflowPushMissingFromFile } from "../publisher/workflow-right.ts";
 import { PROCEDURES, readRoundEvidence, roundOf } from "./round.ts";
-import { tierOf } from "./pickup-tier.ts";
-import { launchSelection, routedLaunch } from "./attempt-route.ts";
-import {
-  type Decline,
-  OfferMismatch,
-  offerRefusals,
-} from "./attempt-refusal.ts";
-import { outsideRoute, type Route, stageOf } from "./runner-choice.ts";
+import { launchSelection, offerRoutes, routedLaunch } from "./attempt-route.ts";
+import { type Decline, offerRefusals } from "./attempt-refusal.ts";
 import type { AttemptRunners } from "./runners.ts";
 import type { Seat, Seats } from "./seats.ts";
 import { launchedHeld, type Offer, type Slot, type Slots } from "./slot.ts";
@@ -85,8 +84,6 @@ const READ_MS = 20_000;
 /** The harness waits five seconds for its answer. */
 const REFRESH_MS = 4_000;
 const RETRY_MS = 5_000;
-/** A label of an issue that names the runner of its attempts. */
-const NAMES_RUNNER = "runner:";
 const READ_TRIES = 3;
 
 class RunnerLimited extends Error {}
@@ -212,10 +209,6 @@ export interface Taken {
   readonly ended: Promise<void>;
 }
 
-/** Whether the work is an issue of Linear and not of GitHub. */
-const isLinear = (workId: string) =>
-  workId.startsWith("issue:") && !workId.startsWith("issue:github.com:");
-
 export function hostAttempts(
   ports: HostPorts,
   seats: Seats,
@@ -239,8 +232,10 @@ export function hostAttempts(
   );
   const withHolds = holdLabelReads(config);
   const readGithubIssue = issueReads(config, withHolds);
-  /** The runner each offered issue names. A changed issue is a new offer. */
-  const wishes = new Map<string, { wish: string | undefined; route: Route }>();
+  const wishOf = offerRoutes(ports, readGithubIssue, {
+    signal: shutdown,
+    timeoutMs: READ_MS,
+  });
   const rootOf = ({ leaseId }: Grant) => join(config.attempts, leaseId);
   const workspaceOf = (offer: Offer, grant: Grant) =>
     attemptWorkspace(
@@ -263,66 +258,6 @@ export function hostAttempts(
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
-  }
-
-  /** Select from the issue's pin and the same route facts used by do-item. */
-  async function wishOf({
-    offerId,
-    workId,
-    repo,
-    target,
-    actionKind,
-    allowedProviders,
-  }: Offer): Promise<{ wish: string | undefined; route: Route }> {
-    const route = {
-      stage: stageOf(target.targetKind, actionKind),
-      repo,
-      ...(allowedProviders ? { allowedProviders } : {}),
-    };
-    if (target.targetKind !== "pickup") return { wish: undefined, route };
-    const previous = wishes.get(offerId);
-    if (previous) return previous;
-    const limits = { signal: shutdown, timeoutMs: READ_MS };
-    const linear = isLinear(workId) ? ports.linear : undefined;
-    const source = linear
-      ? await linear
-          .readIssue(workId, repo, limits, { openOnly: true })
-          .then((issue) => ({ issue, labels: issue.labels, nativeType: null }))
-      : await readGithubIssue(repo, target, limits);
-    const { issue, labels, nativeType } = source;
-    const named = labels
-      .filter((label) => label.startsWith(NAMES_RUNNER))
-      .map((label) => label.slice(NAMES_RUNNER.length));
-    const [wish] = named;
-    if (named.length > 1)
-      throw new ProgramFailed("The issue names more than one runner");
-    const tier = config.runners.some(({ tiers }) => tiers !== undefined)
-      ? await tierOf(
-          config,
-          repo,
-          target.baseSha,
-          { ...issue, labels: [...labels], nativeType },
-          () =>
-            linear
-              ? Promise.resolve({})
-              : readIssueFields(config.gh, repo, target.itemId, limits),
-          shutdown,
-        )
-      : undefined;
-    const pickup = tier ? { ...route, tier } : route;
-    if (wish !== undefined) {
-      const runner = config.runners.find(
-        (candidate) => candidate.name === wish,
-      );
-      if (!runner)
-        throw new OfferMismatch(`This host has no runner named ${wish}`);
-      const reason = outsideRoute(runner, pickup);
-      if (reason)
-        throw new ProgramFailed(`The issue pins ${wish}, but ${reason}`);
-    }
-    const result = { wish, route: pickup };
-    wishes.set(offerId, result);
-    return result;
   }
 
   /** The sign-in of the seat's runner, after a move to another one if it

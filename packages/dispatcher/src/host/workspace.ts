@@ -9,12 +9,17 @@ import {
   isWorkerSnapshotFile,
   type WorkerSnapshotFile,
 } from "@jig/protocol/worker-files";
-import type { HostConfig } from "./config.ts";
+import type { HostConfig, RunnerTier } from "./config.ts";
 import { prepareWorkspace, removeTree } from "./dependencies.ts";
 import type { Grant } from "./hub.ts";
 import { readOpenIssueWithLabels } from "./issue.ts";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
-import { readHoldLabels, readSetup } from "./setup.ts";
+import {
+  readHoldLabels,
+  readReviewSizeBounds,
+  type ReviewSizeBounds,
+  readSetup,
+} from "./setup.ts";
 import type { Offer } from "./slot.ts";
 import { takeTurns } from "../turns.ts";
 
@@ -67,14 +72,18 @@ function cloneAccess(git: string, clone: string, timeoutMs = GIT_MS) {
   // A hook of the repository would run as this host, outside every boundary.
   // Several attempts share the clone, and git may not prune the worktrees of
   // one while it adds another's.
-  const inClone = (args: readonly string[], signal: AbortSignal) =>
+  const inClone = (
+    args: readonly string[],
+    signal: AbortSignal,
+    env?: Readonly<Record<string, string>>,
+  ) =>
     raceAbort(
       inTurn(clone, () => {
         if (signal.aborted) throw new ToolFailed("The read timed out");
         return runTool(
           git,
           ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args],
-          { signal, timeoutMs },
+          { signal, timeoutMs, ...(env === undefined ? {} : { env }) },
         );
       }),
       signal,
@@ -104,6 +113,75 @@ export async function readBaseHoldLabels(
   const { inClone, have } = cloneAccess(git, clone, timeoutMs);
   await have(base, signal);
   return await readHoldLabels(inClone, base, signal);
+}
+
+/** Size reviews and repairs from the immutable comparison named by the offer. */
+export function reviewTierReads(
+  config: Pick<HostConfig, "git" | "repositories">,
+) {
+  const known = new Map<string, { base: string; bounds?: ReviewSizeBounds }>();
+  return async (
+    repo: string,
+    { baseSha, headSha }: { baseSha: string; headSha: string },
+    limits: { signal: AbortSignal; timeoutMs: number },
+  ): Promise<RunnerTier | undefined> => {
+    const signal = AbortSignal.any([
+      limits.signal,
+      AbortSignal.timeout(limits.timeoutMs),
+    ]);
+    const { inClone, have } = cloneAccess(
+      config.git,
+      config.repositories[repo] ?? "",
+      limits.timeoutMs,
+    );
+    let entry = known.get(repo);
+    if (entry?.base !== baseSha) {
+      await have(baseSha, signal);
+      const bounds = await readReviewSizeBounds(inClone, baseSha, signal);
+      entry = { base: baseSha, ...(bounds ? { bounds } : {}) };
+      known.set(repo, entry);
+    }
+    if (!entry.bounds) return undefined;
+    try {
+      await have(headSha, signal);
+      const stat = await inClone(
+        [
+          "diff",
+          "--shortstat",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--no-renames",
+          "--ignore-submodules=none",
+          `${baseSha}...${headSha}`,
+          "--",
+        ],
+        signal,
+        { LC_ALL: "C" },
+      );
+      return withinReviewBounds(stat, entry.bounds) ? "simple" : "standard";
+    } catch (error) {
+      if (!(error instanceof ProgramFailed) || limits.signal.aborted)
+        throw error;
+      return "standard";
+    }
+  };
+}
+
+function withinReviewBounds(
+  stat: string,
+  { maxLines, maxFiles }: ReviewSizeBounds,
+) {
+  if (!stat.trim()) return true;
+  const match =
+    /^(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?$/.exec(
+      stat.trim(),
+    );
+  if (!match) return false;
+  const [, files, added = "0", removed = "0"] = match;
+  return (
+    Number(files) <= maxFiles && Number(added) + Number(removed) <= maxLines
+  );
 }
 
 /** Reads `.config/jig.yaml` hold labels at `baseSha` once per repository and

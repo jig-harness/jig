@@ -188,9 +188,10 @@ implementer ran ([the record](#where-it-is-read)):
    nothing here; a second way to pick the agent would disagree with the
    first ([work-types.md § Left out](work-types.md#left-out)).
 2. **The base**: the tier from the [complexity table](#complexity-tiers),
-   replaced by an explicit `routing.types.<type>.tier` when present,
-   with complex flags still forcing complex,
-   and the effort from the work type's row of `routing.types` (defaults
+   replaced by an explicit `routing.types.<type>.tier` when present. A
+   matching `routing.pickup_tiers_by_size` entry sets the pickup tier for
+   a known type. Complex flags still force complex. The effort comes from
+   the work type's row of `routing.types` (defaults
    below). `unknown` takes the strictest row: the complex tier and the
    highest effort any row names. An unattended run
    stops on an `unknown` item anyway ([work-types.md](work-types.md#the-depth-table)),
@@ -592,6 +593,7 @@ person, not by themselves.
 | `routing` | mapping; `{}` accepts every default | absent: routes derived and recorded, none applied | `determine_route.ts`, do-item, work-batch |
 | `routing.complex_flags` | list of labels | `[has-migration, api-change, dpa-relevant]`: an item carrying one is complex at any size | `determine_route.ts` |
 | `routing.types.<type>.effort` | `low`, `medium`, `high`, `max` | the table above | `determine_route.ts` |
+| `routing.pickup_tiers_by_size` | optional map from size steps to complexity tiers | absent: derive from type and size | `determine_route.ts`, hosted pickups |
 | `routing.types.<type>.tier` | optional complexity tier; legacy `execution` and `strategic` mean `standard` and `complex` | absent: derive from type and size | `determine_route.ts` |
 | `routing.raise.flags` | list of labels, or `catalog` | `catalog`: every flag the catalog's areas declare | `determine_route.ts` |
 | `routing.raise.sizes` | list of labels | the known sizes (`work_batch.sizes`, else the batchable sizes, always with `review.taxonomy.sizes`) outside `batch_sizes`; `[large]` where that leaves none | `determine_route.ts` |

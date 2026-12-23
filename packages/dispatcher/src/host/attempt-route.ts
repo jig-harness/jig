@@ -1,6 +1,95 @@
 import type { LaunchTarget } from "@jig/protocol/contract";
-import type { LaunchLedger } from "./attempt.ts";
+import type { HostPorts, LaunchLedger } from "./attempt.ts";
+import { OfferMismatch } from "./attempt-refusal.ts";
+import type { Runner } from "./config.ts";
+import { readIssueFields } from "./issue.ts";
+import { isLinear } from "./linear-claim.ts";
+import { tierOf } from "./pickup-tier.ts";
+import { ProgramFailed } from "./process.ts";
+import { outsideRoute, type Route, stageOf } from "./runner-choice.ts";
 import type { Seat } from "./seats.ts";
+import type { Offer } from "./slot.ts";
+import { type issueReads, reviewTierReads } from "./workspace.ts";
+
+/** A label of an issue that names the runner of its attempts. */
+const NAMES_RUNNER = "runner:";
+
+function checkPinnedRunner(
+  runners: readonly Runner[],
+  wish: string,
+  route: Route,
+) {
+  const runner = runners.find((candidate) => candidate.name === wish);
+  if (!runner) throw new OfferMismatch(`This host has no runner named ${wish}`);
+  const reason = outsideRoute(runner, route);
+  if (reason) throw new ProgramFailed(`The issue pins ${wish}, but ${reason}`);
+}
+
+/** Calculate the runner constraints for an offer before reserving a seat. */
+export function offerRoutes(
+  { config, linear }: Pick<HostPorts, "config" | "linear">,
+  readGithubIssue: ReturnType<typeof issueReads>,
+  limits: { signal: AbortSignal; timeoutMs: number },
+) {
+  const readReviewTier = reviewTierReads(config);
+  /** A changed issue is a new offer, with its own pickup route. */
+  const wishes = new Map<string, { wish: string | undefined; route: Route }>();
+
+  /** Select from the issue's pickup facts or the size of the offered PR diff. */
+  return async function wishOf({
+    offerId,
+    workId,
+    repo,
+    target,
+    actionKind,
+    allowedProviders,
+  }: Offer): Promise<{ wish: string | undefined; route: Route }> {
+    const route = {
+      stage: stageOf(target.targetKind, actionKind),
+      repo,
+      ...(allowedProviders ? { allowedProviders } : {}),
+    };
+    const usesTiers = config.runners.some(({ tiers }) => tiers !== undefined);
+    if (target.targetKind === "pr-branch" && usesTiers) {
+      const tier = await readReviewTier(repo, target, limits);
+      return { wish: undefined, route: tier ? { ...route, tier } : route };
+    }
+    if (target.targetKind !== "pickup") return { wish: undefined, route };
+    const previous = wishes.get(offerId);
+    if (previous) return previous;
+    const tracker = isLinear(workId) ? linear : undefined;
+    const source = tracker
+      ? await tracker
+          .readIssue(workId, repo, limits, { openOnly: true })
+          .then((issue) => ({ issue, labels: issue.labels, nativeType: null }))
+      : await readGithubIssue(repo, target, limits);
+    const { issue, labels, nativeType } = source;
+    const named = labels
+      .filter((label) => label.startsWith(NAMES_RUNNER))
+      .map((label) => label.slice(NAMES_RUNNER.length));
+    const [wish] = named;
+    if (named.length > 1)
+      throw new ProgramFailed("The issue names more than one runner");
+    const tier = usesTiers
+      ? await tierOf(
+          config,
+          repo,
+          target.baseSha,
+          { ...issue, labels: [...labels], nativeType },
+          () =>
+            tracker
+              ? Promise.resolve({})
+              : readIssueFields(config.gh, repo, target.itemId, limits),
+          limits.signal,
+        )
+      : undefined;
+    const pickup = tier ? { ...route, tier } : route;
+    if (wish !== undefined) checkPinnedRunner(config.runners, wish, pickup);
+    const result = { wish, route: pickup };
+    wishes.set(offerId, result);
+    return result;
+  };
+}
 
 const DEFAULT_SUPPLIERS = {
   claude: "anthropic",
