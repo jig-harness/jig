@@ -324,10 +324,14 @@ export async function resolveCredential(
   });
   // A cancelled caller never receives a value, whatever the command printed
   // or exited with after the signal; what it did print is still learned, so
-  // a later record masks it.
+  // a later record masks it. Output over the learning limit is still the
+  // refusal it is on any other exit: it is reported rather than replaced by
+  // the cancellation.
   if (signal?.aborted === true) {
-    learnCommandOutput(done.stdout, done.stderrTail);
-    return failed("credential-command", "the credential command was cancelled");
+    return (
+      learnCommandOutput(done.stdout, done.stderrTail) ??
+      failed("credential-command", "the credential command was cancelled")
+    );
   }
   const failure = commandFailure(done, timeoutSec);
   if (failure !== null) return failure;

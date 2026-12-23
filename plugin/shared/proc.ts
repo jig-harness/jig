@@ -279,8 +279,9 @@ export interface RunOptions {
    * When the child exits, kill whatever is still alive in its process group
    * and report it as `groupSurvived`: for a command whose work must be over
    * when it returns, so a background job it left cannot write afterwards.
-   * On POSIX this requires `timeoutSec`, which gives the child its own
-   * group; a descendant that left the group (`setsid`) is not reached.
+   * On POSIX this requires `timeoutSec` or `signal`, either of which gives
+   * the child its own group; a descendant that left the group (`setsid`) is
+   * not reached.
    * On Windows this reaps the registered foreground runners.
    */
   reapGroup?: boolean;
@@ -628,23 +629,26 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
       });
       return;
     }
-    // A DEADLINED child gets its own process group, so the deadline can kill
-    // the whole tree rather than one process. `kill(pid)` reaches the child
-    // only; anything it spawned — `gh`'s credential helpers, a wrapper shell —
-    // survives, and goes on holding resources and running side effects after
-    // this script reports the operation killed.
+    // A DEADLINED or CANCELLABLE child gets its own process group, so the
+    // deadline or the cancellation can kill the whole tree rather than one
+    // process. `kill(pid)` reaches the child only; anything it spawned —
+    // `gh`'s credential helpers, a wrapper shell — survives, and goes on
+    // holding resources and running side effects after this script reports
+    // the operation killed.
     //
-    // ONLY when a deadline is set, and that condition is load-bearing rather
-    // than incidental. Detaching costs terminal signal delivery: a Ctrl-C at
-    // the tty goes to the foreground process group, so a detached child stops
-    // receiving it. For converge.ts's pass command — undeadlined, inherited
-    // stdio, the one child a human actually interrupts — that would mean
-    // Ctrl-C killing the driver and orphaning the agent. Undeadlined children
-    // therefore stay in our group and keep the interrupt; deadlined ones trade
-    // it for a kill that actually reaches the tree, and their deadline is the
-    // thing that ends them anyway.
+    // ONLY when a deadline or a cancellation signal is set, and that
+    // condition is load-bearing rather than incidental. Detaching costs
+    // terminal signal delivery: a Ctrl-C at the tty goes to the foreground
+    // process group, so a detached child stops receiving it. For converge.ts's
+    // pass command — undeadlined and uncancelled, inherited stdio, the one
+    // child a human actually interrupts — that would mean Ctrl-C killing the
+    // driver and orphaning the agent. Plain children therefore stay in our
+    // group and keep the interrupt; deadlined or cancellable ones trade it for
+    // a kill that actually reaches the tree, and their deadline or signal is
+    // the thing that ends them anyway.
     const detached =
-      opts.timeoutSec !== undefined && process.platform !== "win32";
+      (opts.timeoutSec !== undefined || opts.signal !== undefined) &&
+      process.platform !== "win32";
     const windows = windowsProcessLifecycle(opts.env);
     const spawnOpts: SpawnOptions = {
       cwd: opts.cwd,
