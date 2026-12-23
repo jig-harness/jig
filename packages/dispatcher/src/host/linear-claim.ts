@@ -303,7 +303,7 @@ export function writtenClaim(
 
 /** The fields that the journal shows written with no mutation answer to prove
  * that the claim wrote them. */
-export function unansweredFields(
+function unansweredFields(
   record: ClaimRecord,
   tries: readonly EffectTry[],
 ): (keyof ClaimedFields)[] {
@@ -317,54 +317,66 @@ export function unansweredFields(
   return [...open].filter((field) => !answered.has(field));
 }
 
-/** Settle `fields`, which no answer proves, by the issue's history: what the
- * claim may take back, together with what receipts prove (`confirmed`), or why
- * it stays. */
-export async function tracedClaim(
-  settings: PublisherSettings,
-  { workId }: Pick<Grant, "workId">,
-  record: ClaimRecord,
-  fields: readonly (keyof ClaimedFields)[],
-  confirmed?: ClaimRecord,
-): Promise<(ClaimRecord & { revision: number }) | { readonly reason: string }> {
-  const intents: Partial<Record<keyof ClaimedFields, ClaimIntent>> = {};
-  for (const field of fields) {
-    const intent = record.intents?.[field];
-    if (!intent) return { reason: "The Linear claim has no mutation receipt" };
-    intents[field] = intent;
-  }
+const NO_RECEIPT = "The Linear claim has no mutation receipt";
+
+/** Read the issue's history for the claim's verdicts. */
+async function claimHistory(settings: PublisherSettings, workId: string) {
   const work = parseLinearWorkId(workId);
   const org = work && settings.linear?.[work.organizationId];
   if (!work || !org)
-    return { reason: "The Linear organization is not configured" };
+    throw new ProgramFailed("The Linear organization is not configured");
+  const client = linearClient(
+    work.organizationId,
+    org.endpoint,
+    tokenUse.of(org.tokenFile),
+  );
+  return await client.claimHistory(work.teamId, work.itemId);
+}
+
+/** What recovery may take back of a claim that wrote something, or why it
+ * stays. Mutation answers prove a field written; the issue's history proves one
+ * without an answer, and keeps any field that somebody else changed since. */
+export async function claimToUndo(
+  settings: PublisherSettings,
+  { workId }: Pick<Grant, "workId">,
+  record: ClaimRecord,
+  tries: readonly EffectTry[],
+): Promise<(ClaimRecord & { revision: number }) | { readonly reason: string }> {
+  const written = writtenClaim(record, tries);
+  const confirmed = typeof written === "object" ? written : undefined;
+  const unanswered = unansweredFields(record, tries);
+  const fields = [
+    ...new Set([
+      ...(Object.keys(confirmed?.claimed ?? {}) as (keyof ClaimedFields)[]),
+      ...unanswered,
+    ]),
+  ];
+  const settled = unanswered.length === 0 && confirmed;
+  if (!record.intents || fields.length === 0)
+    return settled || { reason: NO_RECEIPT };
+  let history: Awaited<ReturnType<typeof claimHistory>>;
   try {
-    const client = linearClient(
-      work.organizationId,
-      org.endpoint,
-      tokenUse.of(org.tokenFile),
-    );
-    const history = await client.claimHistory(work.teamId, work.itemId);
-    const verdict = claimVerdict(history, intents);
-    if (verdict === "person")
-      return { reason: "Somebody else changed the issue since the claim" };
-    if (verdict === "unknown")
-      return {
-        reason: "The issue's history does not show who made the change",
-      };
-    const { stateId, assigneeId } = record.claimed ?? {};
-    return {
-      ...record,
-      claimed: {
-        ...confirmed?.claimed,
-        ...(fields.includes("stateId") && stateId !== undefined && { stateId }),
-        ...(fields.includes("assigneeId") &&
-          assigneeId !== undefined && { assigneeId }),
-      },
-      revision: history.updatedAtMs,
-    };
+    history = await claimHistory(settings, workId);
   } catch (error) {
+    if (settled) return settled;
     return { reason: error instanceof Error ? error.message : String(error) };
   }
+  const verdicts = claimVerdict(history, record.intents, fields, unanswered);
+  if (fields.some((field) => verdicts[field] === "unknown"))
+    return { reason: "The issue's history does not show who made the change" };
+  const mine = fields.filter((field) => verdicts[field] === "mine");
+  if (mine.length === 0)
+    return { reason: "Somebody else changed the issue since the claim" };
+  const { stateId, assigneeId } = record.claimed ?? {};
+  return {
+    ...record,
+    claimed: {
+      ...(mine.includes("stateId") && stateId !== undefined && { stateId }),
+      ...(mine.includes("assigneeId") &&
+        assigneeId !== undefined && { assigneeId }),
+    },
+    revision: settled ? settled.revision : history.updatedAtMs,
+  };
 }
 
 /** Journal steps that prove a launch has handed over no live worker. */
@@ -526,10 +538,11 @@ const intend =
   ) =>
   (shown: ClaimedFields & { viewerId: string | null; updatedAtMs: number }) => {
     if (shown[field] === toId || !shown.viewerId) return;
-    const { viewerId, updatedAtMs: sinceMs } = shown;
+    const { viewerId, updatedAtMs: sinceMs, stateId, assigneeId } = shown;
+    const seen = { stateId, assigneeId };
     record.intents = {
       ...record.intents,
-      [field]: { toId, viewerId, sinceMs },
+      [field]: { toId, viewerId, sinceMs, seen },
     };
     save();
   };
@@ -579,8 +592,9 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
         isMoved,
       });
       // The last read before the first write shows what there is to give back.
+      // A write is handed over once its intent is saved.
       const { stateId, assigneeId } = shown;
-      if (!reason && !record.receipts) {
+      if (!reason && !record.receipts && !record.intents) {
         record.before = { stateId, assigneeId };
         save();
       }

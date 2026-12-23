@@ -16,12 +16,16 @@ import {
 export type ClaimField = "stateId" | "assigneeId";
 
 /** What a claim saved before it sent a write: the value it asked for, the
- * Linear user its token acts as, and the issue's update time in the read right
- * before the write, by Linear's clock. */
+ * Linear user its token acts as, and the issue's update time and claimed
+ * fields in the read right before the write, by Linear's clock. */
 export interface ClaimIntent {
   readonly toId: string;
   readonly viewerId: string;
   readonly sinceMs: number;
+  readonly seen: {
+    readonly stateId: string;
+    readonly assigneeId: string | null;
+  };
 }
 
 interface ClaimHistoryEntry {
@@ -99,46 +103,69 @@ export async function readClaimHistory(
   };
 }
 
-/** Whose change the claimed fields show since the claim's intents:
- * - `mine` when an entry by the intent's user after its read set each field to
- *   the value the claim asked for, and nobody else changed a claimed field
- *   since;
- * - `person` when anybody else changed the state or the assignee since;
- * - `unknown` otherwise, also when the page may not reach back to the intent.
- * A token that people also use reads their edits as `mine`. */
+type Verdict = "mine" | "person" | "unknown";
+
+const touches = (entry: ClaimHistoryEntry, field: ClaimField) =>
+  field === "stateId" ? entry.touchesState : entry.touchesAssignee;
+const setTo = (entry: ClaimHistoryEntry, field: ClaimField) =>
+  field === "stateId" ? entry.toStateId : entry.toAssigneeId;
+
+/** Whose change each `written` field shows since the claim's first intent:
+ * - `person` when anybody but the intents' user changed that field after the
+ *   first intent's read (in the same millisecond only to a value the read did
+ *   not show);
+ * - else `mine` for a field with a mutation answer, and for one of
+ *   `unanswered` only when an entry by that user after its own intent's read
+ *   set the value the claim asked for;
+ * - else `unknown`, also when the page may not reach back to the first intent.
+ * A token that people also use reads their edits as the claim's. */
 export function claimVerdict(
   history: ClaimHistory,
   intents: Partial<Record<ClaimField, ClaimIntent>>,
-): "mine" | "person" | "unknown" {
-  const all = Object.values(intents);
-  const first = all[0];
-  if (!first || all.some(({ viewerId }) => viewerId !== first.viewerId))
-    return "unknown";
-  const sinceMs = Math.min(...all.map((intent) => intent.sinceMs));
-  const since = history.entries.filter(
-    ({ createdAtMs }) => createdAtMs > sinceMs,
+  written: readonly ClaimField[],
+  unanswered: readonly ClaimField[],
+): Partial<Record<ClaimField, Verdict>> {
+  const all = Object.values(intents).filter((intent) => intent !== undefined);
+  const first = all.reduce<ClaimIntent | undefined>(
+    (earliest, intent) =>
+      earliest && earliest.sinceMs <= intent.sinceMs ? earliest : intent,
+    undefined,
   );
-  if (
-    since.some(
-      (entry) =>
-        (entry.touchesState || entry.touchesAssignee) &&
-        entry.actorId !== first.viewerId,
-    )
-  )
-    return "person";
-  if (since.length === history.entries.length && history.hasNextPage)
-    return "unknown";
-  const set = (field: ClaimField, intent: ClaimIntent) =>
-    since.some(
-      (entry) =>
-        entry.actorId === intent.viewerId &&
-        entry.createdAtMs > intent.sinceMs &&
-        (field === "stateId" ? entry.toStateId : entry.toAssigneeId) ===
-          intent.toId,
+  const verdicts: Partial<Record<ClaimField, Verdict>> = {};
+  const sameUser = first && all.every((i) => i.viewerId === first.viewerId);
+  for (const field of written) {
+    const answered = !unanswered.includes(field);
+    if (!first || !sameUser) {
+      verdicts[field] = answered ? "mine" : "unknown";
+      continue;
+    }
+    const sinceRead = (entry: ClaimHistoryEntry) =>
+      entry.createdAtMs > first.sinceMs ||
+      (entry.createdAtMs === first.sinceMs &&
+        setTo(entry, field) !== first.seen[field]);
+    const intent = intents[field];
+    const complete = !(
+      history.hasNextPage &&
+      history.entries.every(({ createdAtMs }) => createdAtMs >= first.sinceMs)
     );
-  return Object.entries(intents).every(
-    ([field, intent]) => intent && set(field as ClaimField, intent),
-  )
-    ? "mine"
-    : "unknown";
+    verdicts[field] = history.entries.some(
+      (entry) =>
+        touches(entry, field) &&
+        entry.actorId !== first.viewerId &&
+        sinceRead(entry),
+    )
+      ? "person"
+      : answered ||
+          (complete &&
+            intent !== undefined &&
+            history.entries.some(
+              (entry) =>
+                entry.actorId === intent.viewerId &&
+                entry.createdAtMs > intent.sinceMs &&
+                setTo(entry, field) === intent.toId,
+            ))
+        ? "mine"
+        : "unknown";
+  }
+  return verdicts;
 }

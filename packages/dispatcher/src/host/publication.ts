@@ -43,9 +43,8 @@ import { pause } from "./lease.ts";
 import { askOpsCheck } from "./ops-check.ts";
 import {
   claimLinearIssue,
+  claimToUndo,
   observeLinearClaim,
-  tracedClaim,
-  unansweredFields,
   undoLinearClaim,
   workerMayHaveStarted,
   writtenClaim,
@@ -305,13 +304,7 @@ export function hostEffects(
           const written = writtenClaim(record, tries);
           if (!written || (!refusedHolds && workerMayHaveStarted(tries)))
             return;
-          const unanswered = unansweredFields(record, tries);
-          const confirmed = written === "unconfirmed" ? undefined : written;
-          const traced = unanswered.length
-            ? await tracedClaim(settings, grant, record, unanswered, confirmed)
-            : (confirmed ?? {
-                reason: "The Linear claim has no mutation receipt",
-              });
+          const traced = await claimToUndo(settings, grant, record, tries);
           if ("reason" in traced) {
             log("claim-left", { workId, attempt, reason: traced.reason });
             return;
