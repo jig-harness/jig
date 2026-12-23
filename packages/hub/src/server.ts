@@ -7,7 +7,11 @@ import { reportDefect } from "./server/defect.ts";
 import { type DispatchContext, dispatch } from "./server/dispatch.ts";
 import { quarantineSource } from "./server/quarantine.ts";
 import { takeOver } from "./server/takeover.ts";
-import { relayFrame } from "./server/relay.ts";
+import {
+  RELAY_BUILD_HEADER,
+  relayFrame,
+  servedRelayBuild,
+} from "./server/relay.ts";
 import { createChallengeQuota, createLanes } from "./server/lanes.ts";
 import { type Failure, failed, type Outcome } from "./server/outcome.ts";
 import { requestFailure, RequestRefusal } from "./server/refusal.ts";
@@ -33,6 +37,7 @@ import type {
   HubHandlers,
   HubListener,
   HubOptions,
+  HubReply,
   HubStartupFailureCode,
   HubStartupOutcome,
   HubStopOutcome,
@@ -141,11 +146,32 @@ async function refusedProtocol(
   );
 }
 
+function withRelayBuild(
+  relayBuild: string | undefined,
+  reply: HubReply,
+  frame: ReplyFrame,
+): ReplyFrame {
+  if (
+    !relayBuild ||
+    reply.status !== 200 ||
+    typeof reply.message !== "object" ||
+    reply.message === null ||
+    !("kind" in reply.message) ||
+    reply.message.kind !== "viewer.hello"
+  ) {
+    return frame;
+  }
+  const headers = new Headers(frame.headers);
+  headers.set(RELAY_BUILD_HEADER, relayBuild);
+  return { ...frame, headers };
+}
+
 async function requestFrame(
   context: DispatchContext,
   listener: HubListener,
   request: IncomingMessage,
   correlation: ReplyCorrelation,
+  relayBuild?: string,
 ): Promise<ReplyFrame> {
   const outcome = await dispatch(context, listener, request, correlation);
   if (!outcome.ok)
@@ -153,7 +179,7 @@ async function requestFrame(
       frameRefusal(context, listener, correlation, outcome.failure, sign),
     );
   try {
-    return await guardHostFrame(
+    const frame = await guardHostFrame(
       context,
       listener,
       correlation,
@@ -163,6 +189,7 @@ async function requestFrame(
         ),
       outcome.value,
     );
+    return withRelayBuild(relayBuild, outcome.value, frame);
   } catch (cause) {
     return guardHostFrame(context, listener, correlation, (sign) =>
       frameRefusal(
@@ -195,6 +222,10 @@ function listenerServer(
   listener: HubListener,
   relay: HubOptions["relay"],
 ): Server {
+  const relayBuild =
+    listener === "feed" || listener === "auth"
+      ? servedRelayBuild(relay, context.serviceWorker)
+      : undefined;
   // Bun's Fetch request normalizes the target and coalesces duplicate Host fields.
   // IncomingMessage retains both the wire target and the list of header fields.
   const server = createServer(
@@ -211,7 +242,13 @@ function listenerServer(
       try {
         const frame =
           (relay && (await relayFrame(context, listener, request, relay))) ??
-          (await requestFrame(context, listener, request, correlation));
+          (await requestFrame(
+            context,
+            listener,
+            request,
+            correlation,
+            relayBuild,
+          ));
         writeFrame(
           response,
           unframed(listener, relay, frame),
