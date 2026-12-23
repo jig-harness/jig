@@ -469,6 +469,19 @@ test("phone Work filters share a row with full-size touch targets", async () => 
         `${width}-long-200`,
       );
   }
+  // Whose work breaks only between words, even at 320 px with 200% text.
+  await page.setViewportSize({ width: 320, height: 900 });
+  const scopeValue = page.locator(".work-filter-scope .work-filter-value");
+  for (const choice of ["Everyone", "Mine"]) {
+    await scope.selectOption(choice);
+    expect(await scopeValue.textContent()).toBe(choice);
+    expect(await scopeValue.evaluate(lineCount)).toBe(1);
+    const mine = await scope.boundingBox();
+    const repository = await repo.boundingBox();
+    if (!mine || !repository) throw new Error("Missing enlarged Work filters");
+    expect(mine.x + mine.width).toBeLessThanOrEqual(repository.x);
+    expect(repository.x + repository.width).toBeLessThanOrEqual(320);
+  }
   const breakpointFaults = await filterFocusAcrossBreakpoint(page);
   await hub.admin.allowViewer(terms);
   await page.reload();
@@ -488,6 +501,14 @@ test("phone Work filters share a row with full-size touch targets", async () => 
   expect((await note.boundingBox())?.y).toBeGreaterThanOrEqual(
     disabledMenu.y + disabledMenu.height,
   );
+  expect(await scopeValue.textContent()).toBe("Everyone");
+  if (screenshots)
+    await filterPictures(
+      page,
+      screenshots,
+      webkitPath ? "webkit" : "chromium",
+      "320-unlinked-200",
+    );
   expect(breakpointFaults).toEqual([]);
 }, 75_000);
 
@@ -531,4 +552,14 @@ async function filterPictures(
       path: join(folder, `${engine}-${name}-${theme}.png`),
     });
   }
+}
+
+/** The lines a wrapped label takes, counted by their distinct tops. */
+function lineCount(element: Element): number {
+  const { document } = globalThis as unknown as Window;
+  const range = document.createRange();
+  range.selectNodeContents(element as never);
+  return new Set(
+    Array.from(range.getClientRects(), ({ top }) => Math.round(top)),
+  ).size;
 }
