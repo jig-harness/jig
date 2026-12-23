@@ -713,7 +713,13 @@ test("slot refusals in a parallel batch and serial checks keep output ordered an
         });
       `,
       ],
-      { cwd: dir, stdout: "pipe", stderr: "pipe", timeout: 10_000 },
+      {
+        cwd: dir,
+        env: { ...process.env, GITHUB_ACTIONS: "false" },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 10_000,
+      },
     );
     expectSpawnExit(result, 2);
     expect(result.stdout.toString().trim().split(/\r?\n/)).toEqual([
