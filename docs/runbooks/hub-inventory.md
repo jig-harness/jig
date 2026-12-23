@@ -54,6 +54,11 @@ a rename or a second clone keeps that ID:
      `authorityGeneration`. Leave out one with a `drift` or an `archivedAt`
      and repair it first.
 
+   For a tracker, also run `bind-source hub.json check` with the team and the
+   repository. It reads and writes nothing, and says when the binding is for
+   another repository or the team was renamed or archived. Leave such a binding
+   out and repair it first.
+
    Write the holder as `hub`, also when it isn't yours: the comparison then
    holds the repository. `verifiedAt` is the time you read it, in UTC. Take the
    publisher from the
@@ -62,7 +67,8 @@ a rename or a second clone keeps that ID:
 4. **Repositories you want served.** Write each under `repositories`, also one
    that no host has yet. Take this list from what the team works on, not from
    the clones. Give the tracker its own instance and namespace, because one
-   project can span several repositories. Name the publisher, the hosts that
+   project can span several repositories. For issues in the repository itself,
+   the instance is the forge and the namespace is the repository's ID. Name the publisher, the hosts that
    may run its work, the account that runs it and who pays. Name one
    `initialWriter`, a small `trialScope` for the first run and the
    `rollbackOwner` who can take it back. For one that isn't decided, give the

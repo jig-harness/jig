@@ -183,6 +183,15 @@ test.each<[string, string, (draft: Changed) => void]>([
   expect(row(result, "1001").state).toBe("ready");
 });
 
+test("the issues of another repository on the same forge need a binding of their own", () => {
+  const result = inventory((draft) => {
+    for (const r of draft.repositories)
+      if (r.repositoryId === "1001")
+        r.tracker = { instance: "github.com", namespace: "1002" };
+  });
+  expect(row(result, "1001").holds).toContain("binding-missing:tracker");
+});
+
 test("an approval ends with a changed fact and outlives a fresh read of the same binding", () => {
   const moved = inventory((draft) => {
     binding(draft, "1001").generation = 2;

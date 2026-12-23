@@ -246,8 +246,10 @@ function bindingHolds(
   const repository = own.filter(({ source }) => source === "repository");
   const trackers = own.filter(({ source }) => source !== "repository");
   // A repository's own issues belong to its own source.
-  const { forge, tracker } = row;
-  const elsewhere = tracker !== undefined && tracker.instance !== forge;
+  const { forge, repositoryId, tracker } = row;
+  const elsewhere =
+    tracker !== undefined &&
+    !sameTracker(tracker, { instance: forge, namespace: repositoryId });
   const wrong =
     repository.length > 1 ||
     trackers.length > (elsewhere ? 1 : 0) ||
