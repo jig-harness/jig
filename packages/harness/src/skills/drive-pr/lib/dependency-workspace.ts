@@ -1,5 +1,5 @@
-import { lstatSync, readFileSync, statSync } from "node:fs";
-import { join, posix } from "node:path";
+import { lstatSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { isAbsolute, join, posix, relative } from "node:path";
 import { isMapping } from "../../../../../../plugin/shared/config-layers.ts";
 import { JigError } from "../../../../../../plugin/shared/errors.ts";
 import { load } from "../../../../../../plugin/shared/yaml.ts";
@@ -163,14 +163,131 @@ function pathMatches(relative: string, pattern: string): boolean {
   return match(0, 0);
 }
 
+const MAX_SYMLINK_DEPTH = 40;
+
+function normalizeTail(
+  resolved: readonly string[],
+  rest: readonly string[],
+): string | null {
+  const path = [...resolved];
+  for (const part of rest) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (path.length === 0) return null;
+      path.pop();
+      continue;
+    }
+    path.push(part);
+  }
+  return path.join("/");
+}
+
+function resolveSymlinkTargets(
+  root: string,
+  start: string,
+  maxDepth = MAX_SYMLINK_DEPTH,
+): string[] {
+  let initial: ReturnType<typeof lstatSync>;
+  try {
+    initial = lstatSync(join(root, start));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw unreadable(start, error);
+  }
+  if (!initial.isSymbolicLink()) return [];
+
+  const targets = new Set<string>();
+  const seen = new Set<string>();
+  const dir = posix.dirname(start);
+  let resolved = dir === "." ? [] : dir.split("/");
+  const rest = [posix.basename(start)];
+  let links = 0;
+
+  while (rest.length > 0) {
+    const part = rest.shift() as string;
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (resolved.length === 0) return [...targets];
+      resolved.pop();
+      continue;
+    }
+    resolved.push(part);
+    const current = resolved.join("/");
+    let stat: ReturnType<typeof lstatSync>;
+    try {
+      stat = lstatSync(join(root, current));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        // Keep the unresolved tail when a target or parent directory was deleted.
+        const finalPath = normalizeTail(resolved, rest);
+        if (finalPath !== null && finalPath !== "" && finalPath !== start)
+          targets.add(finalPath);
+        return [...targets];
+      }
+      throw unreadable(current, error);
+    }
+    if (!stat.isSymbolicLink()) {
+      if (rest.length === 0 && current !== start) targets.add(current);
+      continue;
+    }
+    if (current !== start) targets.add(current);
+    const state = `${current}\0${rest.join("/")}`;
+    if (seen.has(state) || links >= maxDepth) return [...targets];
+    seen.add(state);
+    links += 1;
+    let target: string;
+    try {
+      target = readlinkSync(join(root, current));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+        return [...targets];
+      throw unreadable(current, error);
+    }
+    resolved.pop();
+    if (isAbsolute(target)) {
+      const inside = relative(root, target).replaceAll("\\", "/");
+      if (
+        inside === "" ||
+        inside === ".." ||
+        inside.startsWith("../") ||
+        isAbsolute(inside)
+      )
+        return [...targets];
+      resolved = [];
+      rest.unshift(...inside.split("/"));
+    } else {
+      rest.unshift(...target.replaceAll("\\", "/").split("/"));
+    }
+  }
+  return [...targets];
+}
+
+export function workspaceDeclarationTargets(
+  root: string,
+  tracked: readonly string[],
+  declarations: readonly string[],
+): Map<string, string[]> {
+  const targets = new Map<string, string[]>();
+  for (const path of tracked) {
+    if (!declarations.includes(posix.basename(path))) continue;
+    for (const target of resolveSymlinkTargets(root, path)) {
+      const owners = targets.get(target) ?? [];
+      owners.push(path);
+      targets.set(target, owners);
+    }
+  }
+  return targets;
+}
+
 function matchesMember(
+  dir: string,
   relative: string,
   pattern: string,
   held: ReadonlySet<string>,
 ): boolean {
   const normalized = posix.normalize(pattern).replace(/\/$/, "");
   if (!pathMatches(relative, normalized)) return false;
-  return held.has(posix.join(relative, "package.json"));
+  return held.has(posix.join(dir, relative, "package.json"));
 }
 
 export function workspaceOwner(
@@ -187,7 +304,7 @@ export function workspaceOwner(
       const relative = posix.relative(dir, member);
       const entries = patterns(root, dir, tracked, lockfile);
       const matches = (pattern: string) =>
-        matchesMember(relative, pattern, held);
+        matchesMember(dir, relative, pattern, held);
       if (
         entries.some((p) => !p.startsWith("!") && matches(p)) &&
         !entries.some((p) => p.startsWith("!") && matches(p.slice(1)))

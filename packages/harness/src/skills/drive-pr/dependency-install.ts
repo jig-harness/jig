@@ -26,7 +26,10 @@ import { DEPENDENCY_INSTALL_TIMEOUT_SECONDS } from "../../../../../plugin/shared
 import { LOCKFILES } from "../../shared/conflicts/lockfiles.ts";
 import { shellArgv } from "../../../../../plugin/shared/drive/overlay.ts";
 import { runMain } from "../../../../../plugin/shared/drive/cli.ts";
-import { workspaceOwner } from "./lib/dependency-workspace.ts";
+import {
+  workspaceDeclarationTargets,
+  workspaceOwner,
+} from "./lib/dependency-workspace.ts";
 import {
   git,
   gitCallTimeoutSeconds,
@@ -298,14 +301,29 @@ function cachedManagers(
 async function installCandidates(
   root: string,
   changed: string[],
-): Promise<Map<string, Candidate[]>> {
-  const changedInputs = changed.filter((path) =>
-    dependenciesName(posix.basename(path)),
-  );
+): Promise<{
+  candidates: Map<string, Candidate[]>;
+  declarationTargets: Map<string, string[]>;
+}> {
   const installs = new Map<string, Candidate[]>();
-  if (changedInputs.length === 0) return installs;
+  if (changed.length === 0)
+    return { candidates: installs, declarationTargets: new Map() };
 
   const tracked = pathList(await gitOutput(root, ["ls-files", "-z", "--"]));
+  const declarationTargets = workspaceDeclarationTargets(
+    root,
+    tracked,
+    JS_MANIFESTS,
+  );
+  const changedInputs = new Set<string>();
+  for (const path of changed) {
+    if (dependenciesName(posix.basename(path))) changedInputs.add(path);
+    for (const declaration of declarationTargets.get(path) ?? [])
+      changedInputs.add(declaration);
+  }
+  if (changedInputs.size === 0)
+    return { candidates: installs, declarationTargets };
+
   const locks = trackedLockfiles(tracked);
   const trackedSet = new Set(tracked);
   // A member's manifest may have been deleted by the merge; the paths the
@@ -330,10 +348,13 @@ async function installCandidates(
     const selected = installs.get(match.dir) ?? [];
     installs.set(match.dir, [...new Set([...selected, ...match.candidates])]);
   }
-  return installs;
+  return { candidates: installs, declarationTargets };
 }
 
-async function modifiedDependencyInputs(root: string): Promise<string[]> {
+async function modifiedDependencyInputs(
+  root: string,
+  declarationTargets: ReadonlyMap<string, readonly string[]>,
+): Promise<string[]> {
   const result = await gitOutput(root, [
     "diff",
     "--name-only",
@@ -341,8 +362,9 @@ async function modifiedDependencyInputs(root: string): Promise<string[]> {
     "-z",
     "--",
   ]);
-  return pathList(result).filter((path) =>
-    dependenciesName(posix.basename(path)),
+  return pathList(result).filter(
+    (path) =>
+      dependenciesName(posix.basename(path)) || declarationTargets.has(path),
   );
 }
 
@@ -521,8 +543,9 @@ async function installAll(
   root: string,
   jobs: InstallJob[],
   installs: Install[],
+  declarationTargets: ReadonlyMap<string, readonly string[]>,
 ): Promise<DependencyInstallReport> {
-  const dirty = await modifiedDependencyInputs(root);
+  const dirty = await modifiedDependencyInputs(root, declarationTargets);
   if (dirty.length !== 0)
     throw new JigError(
       "git-failed",
@@ -562,7 +585,7 @@ async function installMergedDependencies(
   const installs: Install[] = [];
   try {
     const realRoot = realpathSync(root);
-    const candidates = await installCandidates(
+    const { candidates, declarationTargets } = await installCandidates(
       realRoot,
       await changePaths(realRoot, before),
     );
@@ -571,6 +594,7 @@ async function installMergedDependencies(
       realRoot,
       installJobs(candidates, overrideCommands(realRoot)),
       installs,
+      declarationTargets,
     );
   } catch (error) {
     return {

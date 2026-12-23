@@ -1,3 +1,3 @@
 ### Fixed
 
-- `drive-pr` dependency refresh reports malformed workspace declarations, follows a tracked workspace declaration symlink to its target, and decides workspace membership from the tracked tree instead of a working-tree manifest.
+- `drive-pr` dependency refresh reports malformed workspace declarations, follows a tracked workspace declaration symlink and tracks its target chain as dependency inputs, and decides workspace membership from repository-relative tracked paths instead of a working-tree manifest.

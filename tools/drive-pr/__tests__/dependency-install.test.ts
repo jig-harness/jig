@@ -343,6 +343,237 @@ it.skipIf(
   });
 });
 
+for (const [
+  description,
+  workspace,
+  manifest,
+  member,
+  changedFile,
+  expected,
+] of [
+  [
+    "routes a nested pnpm workspace member manifest to its owning workspace",
+    "packages:\n  - 'packages/*'\n",
+    "{}",
+    "repo/packages/a",
+    "repo/packages/a/package.json",
+    "pnpm",
+  ],
+  [
+    "routes a nested pnpm workspace member lockfile to its owning workspace",
+    "packages:\n  - 'packages/*'\n",
+    "{}",
+    "repo/packages/a",
+    "repo/packages/a/bun.lock",
+    "pnpm",
+  ],
+  [
+    "routes a nested package.json workspace member to its owning workspace",
+    "",
+    '{"workspaces":["packages/*"]}',
+    "repo/packages/a",
+    "repo/packages/a/package.json",
+    "yarn",
+  ],
+] as const)
+  it(description, () => {
+    const cwd = fixture();
+    rmSync(join(cwd, "bun.lock"));
+    writeFileSync(
+      join(cwd, ".config/jig.yaml"),
+      "drive:\n  dependency_install:\n    pnpm-lock.yaml: 'bun -e 0 -- pnpm'\n    yarn.lock: 'bun -e 0 -- yarn'\n    bun.lock: 'bun -e 0 -- bun'\n",
+    );
+    mkdirSync(join(cwd, member), { recursive: true });
+    writeFileSync(
+      join(cwd, "repo", workspace ? "pnpm-lock.yaml" : "yarn.lock"),
+      "lock",
+    );
+    writeFileSync(join(cwd, "repo/package.json"), manifest);
+    if (workspace)
+      writeFileSync(join(cwd, "repo/pnpm-workspace.yaml"), workspace);
+    writeFileSync(join(cwd, member, "bun.lock"), "lock");
+    writeFileSync(join(cwd, member, "package.json"), "{}");
+    git(cwd, ["add", "-A"]);
+    git(cwd, ["commit", "-qm", "nested workspace"]);
+    const before = baseChange(cwd, changedFile, '{"name":"changed"}');
+    expectInstalls(cwd, before, [
+      { command: `bun -e 0 -- ${expected}`, cwd: "repo", exitCode: 0 },
+    ]);
+  });
+
+it("keeps a nested workspace member independent when negated or without a manifest", () => {
+  const cwd = fixture();
+  rmSync(join(cwd, "bun.lock"));
+  writeFileSync(
+    join(cwd, ".config/jig.yaml"),
+    "drive:\n  dependency_install:\n    pnpm-lock.yaml: 'bun -e 0 -- pnpm'\n    bun.lock: 'bun -e 0 -- bun'\n",
+  );
+  mkdirSync(join(cwd, "repo/packages/excluded"), { recursive: true });
+  mkdirSync(join(cwd, "repo/packages/no-manifest"), { recursive: true });
+  writeFileSync(join(cwd, "repo/pnpm-lock.yaml"), "lock");
+  writeFileSync(join(cwd, "repo/package.json"), "{}");
+  writeFileSync(
+    join(cwd, "repo/pnpm-workspace.yaml"),
+    "packages:\n  - 'packages/*'\n  - '!packages/excluded'\n",
+  );
+  writeFileSync(join(cwd, "repo/packages/excluded/bun.lock"), "lock");
+  writeFileSync(join(cwd, "repo/packages/excluded/package.json"), "{}");
+  writeFileSync(join(cwd, "repo/packages/no-manifest/bun.lock"), "lock");
+  git(cwd, ["add", "-A"]);
+  git(cwd, ["commit", "-qm", "nested workspace exclusion"]);
+  const before = baseChange(
+    cwd,
+    "repo/packages/excluded/package.json",
+    '{"name":"changed"}',
+  );
+  git(cwd, ["switch", "-q", "base"]);
+  writeFileSync(join(cwd, "repo/packages/no-manifest/bun.lock"), "new lock");
+  git(cwd, ["commit", "-qam", "change lockfile without manifest"]);
+  git(cwd, ["switch", "-q", "topic"]);
+  expectInstalls(cwd, before, [
+    { command: "bun -e 0 -- bun", cwd: "repo/packages/excluded", exitCode: 0 },
+    {
+      command: "bun -e 0 -- bun",
+      cwd: "repo/packages/no-manifest",
+      exitCode: 0,
+    },
+  ]);
+});
+
+for (const [declaration, target, contents, command] of [
+  [
+    "pnpm-workspace.yaml",
+    "workspace.yaml",
+    "packages:\n  - 'tools/*'\n",
+    "pnpm",
+  ],
+  ["package.json", "workspace.json", '{"workspaces":["tools/*"]}', "yarn"],
+] as const)
+  it.skipIf(
+    skipsOnWindows(
+      "file-system",
+      "git tracks symlinks only where the file system supports them",
+    ),
+  )(
+    `refreshes the workspace when only the target of a symlinked ${declaration} changes`,
+    () => {
+      const cwd =
+        declaration === "package.json"
+          ? workspaceFixture("", contents)
+          : workspaceFixture(contents);
+      rmSync(join(cwd, declaration));
+      writeFileSync(join(cwd, target), contents);
+      symlinkSync(target, join(cwd, declaration));
+      git(cwd, ["add", "-A"]);
+      git(cwd, ["commit", "-qm", `symlink ${declaration}`]);
+      const updated =
+        declaration === "package.json"
+          ? '{"workspaces":["tools/*","other/*"]}'
+          : "packages:\n  - 'tools/*'\n  - 'other/*'\n";
+      const before = baseChange(cwd, target, updated);
+      expectInstalls(cwd, before, [
+        { command: `bun -e 0 -- ${command}`, cwd: ".", exitCode: 0 },
+      ]);
+    },
+  );
+
+it.skipIf(
+  skipsOnWindows(
+    "file-system",
+    "git tracks symlinks only where the file system supports them",
+  ),
+)(
+  "refreshes a nested workspace when a chained declaration symlink target changes through a parent directory",
+  () => {
+    const cwd = fixture();
+    rmSync(join(cwd, "bun.lock"));
+    writeFileSync(
+      join(cwd, ".config/jig.yaml"),
+      "drive:\n  dependency_install:\n    pnpm-lock.yaml: 'bun -e 0 -- pnpm'\n    bun.lock: 'bun -e 0 -- bun'\n",
+    );
+    mkdirSync(join(cwd, "repo"), { recursive: true });
+    mkdirSync(join(cwd, "real-config"), { recursive: true });
+    writeFileSync(join(cwd, "repo/pnpm-lock.yaml"), "lock");
+    writeFileSync(join(cwd, "repo/package.json"), "{}");
+    writeFileSync(
+      join(cwd, "real-config/workspace.yaml"),
+      "packages:\n  - 'packages/*'\n",
+    );
+    symlinkSync("real-config", join(cwd, "shared"));
+    symlinkSync("../shared/workspace.yaml", join(cwd, "repo/link.yaml"));
+    symlinkSync("link.yaml", join(cwd, "repo/pnpm-workspace.yaml"));
+    git(cwd, ["add", "-A"]);
+    git(cwd, ["commit", "-qm", "chained symlink declaration"]);
+    const before = baseChange(
+      cwd,
+      "real-config/workspace.yaml",
+      "packages:\n  - 'packages/*'\n  - 'apps/*'\n",
+    );
+    expectInstalls(cwd, before, [
+      { command: "bun -e 0 -- pnpm", cwd: "repo", exitCode: 0 },
+    ]);
+  },
+);
+
+it.skipIf(
+  skipsOnWindows(
+    "file-system",
+    "git tracks symlinks only where the file system supports them",
+  ),
+)("refuses an unstaged edit to a declaration symlink target", () => {
+  const cwd = workspaceFixture("packages:\n  - 'tools/*'\n");
+  rmSync(join(cwd, "pnpm-workspace.yaml"));
+  writeFileSync(join(cwd, "workspace.yaml"), "packages:\n  - 'tools/*'\n");
+  symlinkSync("workspace.yaml", join(cwd, "pnpm-workspace.yaml"));
+  git(cwd, ["add", "-A"]);
+  git(cwd, ["commit", "-qm", "symlink pnpm-workspace.yaml"]);
+  const before = baseChange(cwd, "pnpm-lock.yaml", "new lock");
+  git(cwd, ["merge", "-q", "--no-ff", "base"]);
+  writeFileSync(join(cwd, "workspace.yaml"), "packages:\n  - 'other/*'\n");
+  expect(refresh(cwd, ["--before", before], 2)).toMatchObject({
+    outcome: "error",
+    reason: expect.stringContaining("unstaged edits: workspace.yaml"),
+  });
+});
+
+it.skipIf(
+  skipsOnWindows(
+    "file-system",
+    "git tracks symlinks only where the file system supports them",
+  ),
+)(
+  "handles a deleted target and ignores unrelated changes beside a symlink loop",
+  () => {
+    const cwd = workspaceFixture("packages:\n  - 'tools/*'\n");
+    rmSync(join(cwd, "pnpm-workspace.yaml"));
+    writeFileSync(join(cwd, "workspace.yaml"), "packages:\n  - 'tools/*'\n");
+    symlinkSync("workspace.yaml", join(cwd, "pnpm-workspace.yaml"));
+    mkdirSync(join(cwd, "loop"), { recursive: true });
+    symlinkSync("b.json", join(cwd, "loop/package.json"));
+    symlinkSync("package.json", join(cwd, "loop/b.json"));
+    git(cwd, ["add", "-A"]);
+    git(cwd, ["commit", "-qm", "symlink target and unrelated loop"]);
+
+    const beforeUnrelated = baseChange(cwd, "example.txt", "unrelated");
+    git(cwd, ["merge", "-q", "--no-ff", "base"]);
+    expect(refresh(cwd, ["--before", beforeUnrelated])).toEqual({
+      outcome: "skipped",
+      installs: [],
+    });
+
+    const beforeDelete = git(cwd, ["rev-parse", "HEAD"]);
+    git(cwd, ["switch", "-qc", "delete-target"]);
+    rmSync(join(cwd, "workspace.yaml"));
+    git(cwd, ["add", "-A"]);
+    git(cwd, ["commit", "-qm", "delete declaration target"]);
+    git(cwd, ["switch", "-q", "topic"]);
+    git(cwd, ["merge", "-q", "--no-ff", "delete-target"]);
+    expect(refresh(cwd, ["--before", beforeDelete]).installs).toEqual([
+      { command: "bun -e 0 -- pnpm", cwd: ".", exitCode: 0 },
+    ]);
+  },
+);
+
 it("uses pnpm workspace declarations in preference to package.json", () => {
   const cwd = workspaceFixture(
     "packages:\n  - 'other/*'\n",
