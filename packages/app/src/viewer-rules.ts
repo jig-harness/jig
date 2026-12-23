@@ -20,6 +20,9 @@ export type Phase =
 export interface LiveState {
   readonly authority: Authority | undefined;
   readonly view: CommittedView | undefined;
+  /** Rows are here and not shown: the Hub has not yet confirmed that they are
+   * for whoever is signed in now. */
+  readonly withheld?: boolean;
   /** The rows are the ones this device kept, and the Hub has not yet said
    * what changed since. */
   readonly kept?: boolean;

@@ -87,7 +87,8 @@ export class LiveViewer {
   #sessionUntilLocal = 0;
   #phase: Phase = "connecting";
   #offline = false;
-  #checkedKeptScope = false;
+  /** The last hello named the person and grant the rows here are for. */
+  #scopeConfirmed = false;
   #problem: string | undefined;
   #diagnostic: string | undefined;
   #scopeEpoch = 0;
@@ -120,18 +121,18 @@ export class LiveViewer {
   get state(): LiveState {
     const now = this.#clock.now() || this.#start.now();
     const expired = this.#authority !== undefined && now >= this.#grantUntil;
-    // Keep the cursor for hello without exposing any saved list while the
-    // gateway sign-in is still unknown on a connected page.
-    const kept = this.#start.kept;
-    const waiting = kept && !this.#checkedKeptScope && !this.#offline;
-    const visible = !expired && !waiting;
+    // Keep the rows and cursor for hello without exposing any of them while
+    // the gateway sign-in is still unknown on a connected page.
+    const withheld = !!this.#view && !this.#scopeConfirmed && !this.#offline;
+    const visible = !expired && !withheld;
     return {
       authority: expired ? undefined : this.#authority,
       view: visible ? this.#view : undefined,
-      kept: kept && !waiting,
+      withheld,
+      kept: this.#start.kept && !withheld,
       keptWork: visible ? this.#start.work : undefined,
       progress: this.#progress,
-      confirmedAtMs: waiting ? undefined : this.#confirmedAtMs,
+      confirmedAtMs: withheld ? undefined : this.#confirmedAtMs,
       current: !expired && this.#current,
       phase: expired ? "connecting" : this.#phase,
       problem: this.#problem,
@@ -614,7 +615,7 @@ export class LiveViewer {
     this.#loop?.abort();
     const connection = new AbortController();
     this.#loop = connection;
-    this.#checkedKeptScope = false;
+    this.#scopeConfirmed = false;
     this.#phase = "connecting";
     this.#current = false;
     this.#problem = problem;
@@ -816,6 +817,11 @@ export class LiveViewer {
   async #session(signal: AbortSignal, reuseGrant: boolean): Promise<Authority> {
     if (reuseGrant && this.#authority) return this.#authority;
     this.#assertRetryReady();
+    // The gateway may sign in someone else between two sessions of one loop.
+    if (this.#scopeConfirmed) {
+      this.#scopeConfirmed = false;
+      this.#emit();
+    }
     const asked = this.#age.ask();
     let relayBuild: string | undefined;
     const reply = await this.#protocol.read(
@@ -841,7 +847,7 @@ export class LiveViewer {
     this.#age.restart(next, asked);
     if (!next.capabilities.includes("work.read"))
       throw new ViewerError("outside-scope");
-    this.#checkedKeptScope = true;
+    this.#scopeConfirmed = true;
     this.#phase = "catching-up";
     this.#problem = undefined;
     this.#diagnostic = undefined;

@@ -282,6 +282,34 @@ test("going online again hides the saved list until the new hello", async () => 
   }
 });
 
+test("a feed that fails hides the saved list again until the next hello", async () => {
+  let hellos = 0;
+  const { viewer } = viewerWith(keptList(), (message, signal) => {
+    if (message.kind !== "viewer.hello")
+      return Promise.reject(new TypeError("Feed cut off"));
+    hellos += 1;
+    return hellos === 1
+      ? respond(message, "viewer.hello", hello)
+      : pending(signal);
+  });
+  try {
+    viewer.setActive(true);
+    const failed = await until(viewer, (state) => state.phase === "offline");
+    expect(failed.view?.rows.size).toBe(2);
+    expect(failed.keptWork?.pages.length).toBe(2);
+
+    const asking = await until(viewer, (state) => state.withheld === true);
+    expect(asking.phase).toBe("offline");
+    expect(asking.view).toBeUndefined();
+    expect(asking.keptWork).toBeUndefined();
+    expect(asking.kept).toBe(false);
+    expect(asking.confirmedAtMs).toBeUndefined();
+    expect(hellos).toBe(2);
+  } finally {
+    viewer.dispose();
+  }
+});
+
 test("another person's kept list is dropped before anything is read", async () => {
   const { viewer, calls } = viewerWith(
     keptList("someone-else"),

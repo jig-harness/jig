@@ -383,6 +383,13 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await page.goto("about:blank");
       await page.setViewportSize({ width: 390, height: 844 });
       await context.setOffline(true);
+      // A page opened under the emulation may still read itself as online.
+      const readsOffline = await page.addInitScript(() => {
+        Object.defineProperty(navigator, "onLine", {
+          configurable: true,
+          value: false,
+        });
+      });
       const connectionWakes = Bun.sleep(4_000);
       const saved = await page.goto(`${proxy.origin}/`, {
         waitUntil: "domcontentloaded",
@@ -428,6 +435,11 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       ).toBeNull();
       await connectionWakes;
       await context.setOffline(false);
+      await readsOffline.dispose();
+      await page.evaluate(() => {
+        Reflect.deleteProperty(navigator, "onLine");
+        window.dispatchEvent(new window.Event("online"));
+      });
       await page.getByText("Live", { exact: true }).waitFor();
       expect(
         await page.locator("body").getAttribute("data-offline-start"),
@@ -643,6 +655,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         });
         await keepIssue(stack.hub, HIDDEN, now + 2, {
           title: "Bob’s work",
+          assignee: "person-2",
           workflowState: "in-progress",
         });
 
@@ -667,14 +680,22 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
 
         gatewayViewer = "bob@example.com";
         await page.addInitScript((titles) => {
-          new window.MutationObserver(() => {
-            const text = document.body?.textContent ?? "";
-            if (titles.some((title) => text.includes(title)))
+          // The records also hold what came and went before this callback.
+          new window.MutationObserver((records) => {
+            const texts = records.flatMap((record) => [
+              record.oldValue,
+              record.target.nodeValue,
+              ...[...record.addedNodes, ...record.removedNodes].map(
+                (node) => node.textContent,
+              ),
+            ]);
+            if (titles.some((title) => texts.some((t) => t?.includes(title))))
               document.documentElement.dataset.priorWorkShown = "yes";
           }).observe(document, {
             subtree: true,
             childList: true,
             characterData: true,
+            characterDataOldValue: true,
           });
         }, priorTitles);
         const hello = page.waitForRequest(

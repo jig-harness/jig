@@ -335,6 +335,8 @@ small { font-size: 11.5px; font-weight: 500; }
 .tag.blocked { background: var(--error-panel); color: var(--error); }
 .tag.execution { color: var(--blue); }
 .view-grid { transition: opacity 0.15s; }
+/* Keeps the page's height, and so the reader's place, while nothing shows. */
+.view-grid[data-covered] { visibility: hidden; }
 /* A reconnect that takes a moment does not make the page blink. */
 .view-grid[data-stale] { opacity: 0.55; transition-delay: 0.4s; }
 .reason code {
