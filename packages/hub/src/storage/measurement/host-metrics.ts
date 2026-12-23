@@ -3,14 +3,16 @@
 // the machine's totals because the reader cannot see the whole day's work.
 import type { HostMetrics24h } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
-import { first, type Queries } from "../connection.ts";
+import { first, type Queries, storedInteger } from "../connection.ts";
 import { canonicalJson, hostPartition, parseStoredJson } from "../records.ts";
 import {
+  type Boundary,
   boundaryReader,
   maySee,
   type MeasurementReader,
   type Sight,
   sightOf,
+  union,
 } from "./boundary.ts";
 import { purgedSince } from "./erased.ts";
 import {
@@ -19,6 +21,7 @@ import {
   fields,
   newestSql,
   readEvidence,
+  storedBoundary,
 } from "./model.ts";
 import { DAY_MS } from "./periods.ts";
 import { type TokenLine, tokenLines } from "./run-parts.ts";
@@ -222,4 +225,96 @@ export function readHostMetrics(
   const sight = sightOf(tx, reader, nowMs);
   if ("ok" in sight) return sight;
   return { ok: true, metrics: metricsOf(tx, hostId, sight, nowMs) } as const;
+}
+
+export type EndedOutcome = "completed" | "failed" | "aborted";
+
+/** Which items the attempts of one outcome that ended on a host in the last
+ * 24 hours belong to, with how many attempts each, as the day's counts read
+ * them. Only attempts the reader may see are named. Whether any other attempt
+ * of the window stays unnamed says `partial`; no count of those is given. */
+/** The repositories that the inputs of a work order's offers belong to now, as
+ * `workBoundary` reads them, or unknown. */
+function inputBoundary(stored: string | null): Boundary {
+  const names = stored === null ? [] : parseStoredJson(stored);
+  return Array.isArray(names) &&
+    names.every((name) => typeof name === "string" && name !== "")
+    ? union([names as string[]])
+    : [];
+}
+
+function endedWorkOf(
+  tx: Queries,
+  hostId: string,
+  outcome: EndedOutcome,
+  sight: Sight,
+  nowMs: number,
+) {
+  // `finished` and `workBoundary` in one read, a row per work order and
+  // recorded boundary. An input without a repository reads as ''.
+  const ended = tx.all<{
+    work_id: string | null;
+    boundary: string | null;
+    attempts: bigint;
+    disputed: bigint;
+    inputs: string | null;
+  }>(
+    sql`WITH ended AS (SELECT o.work_id,o.boundary,
+        SUM(json_type(o.details,'$.disputedBy') IS NULL) AS attempts,
+        SUM(json_type(o.details,'$.disputedBy') IS NOT NULL) AS disputed
+      FROM observation AS o WHERE o.p='work' AND ${countedSql}>${nowMs - DAY_MS}
+        AND ${countedSql}<=${nowMs} AND o.source=${canonicalJson(["host", hostId])}
+        AND substr(o.event_id,1,10)='["result",'
+        AND json_extract(o.details,'$.resultKind')='terminal'
+        AND json_extract(o.details,'$.outcome')=${outcome} AND ${newestSql}
+      GROUP BY o.work_id,o.boundary),
+    inputs AS (SELECT DISTINCT f.work_id,json_extract(i.value,'$.partition') AS part,
+        json_extract(i.value,'$.target') AS target
+      FROM offer AS f,json_each(f.payload,'$.inputs') AS i
+      WHERE f.p='work' AND f.work_id IN (SELECT work_id FROM ended)),
+    repos AS (SELECT n.work_id,CASE WHEN n.part LIKE 'repo:%'
+        THEN json_extract(substr(n.part,6),'$[1]')
+        ELSE (SELECT s.repo FROM source_item AS s WHERE s.p=n.part AND s.item=n.target)
+      END AS repo FROM inputs AS n)
+    SELECT e.work_id,e.boundary,e.attempts,e.disputed,
+      (SELECT json_group_array(DISTINCT coalesce(r.repo,'')) FROM repos AS r
+        WHERE r.work_id=e.work_id) AS inputs
+    FROM ended AS e`,
+  );
+  let partial = purgedSince(tx, nowMs - DAY_MS);
+  const attempts = new Map<string, number>();
+  for (const { work_id: workId, disputed, ...row } of ended) {
+    if (disputed > 0n) partial = true;
+    if (row.attempts === 0n) continue;
+    const inputs = inputBoundary(row.inputs);
+    if (
+      workId === null ||
+      sight.of(storedBoundary(row.boundary) ?? inputs) !== "visible" ||
+      sight.of(inputs) !== "visible"
+    ) {
+      partial = true;
+      continue;
+    }
+    attempts.set(
+      workId,
+      (attempts.get(workId) ?? 0) +
+        storedInteger(row.attempts, "observation count"),
+    );
+  }
+  return { attempts, partial };
+}
+
+export function readEndedWork(
+  tx: Queries,
+  reader: MeasurementReader,
+  hostId: string,
+  outcome: EndedOutcome,
+  nowMs: number,
+) {
+  const sight = sightOf(tx, reader, nowMs);
+  if ("ok" in sight) return sight;
+  return {
+    ok: true,
+    ...endedWorkOf(tx, hostId, outcome, sight, nowMs),
+  } as const;
 }

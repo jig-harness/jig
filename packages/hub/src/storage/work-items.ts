@@ -179,6 +179,8 @@ interface WorkListRead {
   readonly updatedTimes?: boolean;
   /** A query restricted to terminal workflow states cannot match source-open rows. */
   readonly endedOnly?: boolean;
+  /** Read only these items, open or closed, by their keys. */
+  readonly refs?: readonly SourceItemRef[];
   /** Select the page from fields whose viewer projection is already known. */
   readonly select?: (candidates: readonly WorkCandidate[]) => {
     readonly page: readonly WorkCandidate[];
@@ -219,6 +221,8 @@ function candidateWindow(
   selection: WorkListRead | undefined,
   groups: WorkGroups | undefined,
 ) {
+  if (selection?.refs)
+    return { source: workFromRefs(selection.refs), allowed: sql`1` };
   const scope = selection?.groups;
   const groupRefs = groupCandidates(scope, groups);
   const open = selection?.endedOnly

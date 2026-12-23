@@ -14,8 +14,11 @@ import {
   type ViewerResult,
 } from "../../core/viewer/ports.ts";
 import type { RecoveredHubStorage, WorkItems } from "../../storage/index.ts";
+import { viewerSubject } from "../../storage/viewers.ts";
 import { scanWork } from "../../storage/viewer-read.ts";
+import { sourceItemOf } from "../../storage/work-id.ts";
 import type { WorkCandidate, WorkItem } from "../../storage/work-items.ts";
+import type { SourceItemRef } from "../../storage/source-model.ts";
 import {
   type CursorOwner,
   ownerOf,
@@ -32,16 +35,18 @@ import {
   type WorkOrderTerm,
   sortKey,
 } from "./work-query.ts";
+import { readsFleet } from "./host-capacity.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 
 type Query = WorkListRequest["payload"];
 export type WorkPage = Pick<
   WorkListReply["payload"],
-  "items" | "page" | "groupCounts"
+  "items" | "page" | "groupCounts" | "endedAttempts"
 >;
 
 export interface RecoveredWorkListOptions {
-  readonly storage: Pick<RecoveredHubStorage, "openWorkItems" | "linkedItems">;
+  readonly storage: Pick<RecoveredHubStorage, "openWorkItems" | "linkedItems"> &
+    Partial<Pick<RecoveredHubStorage, "endedWork24h">>;
   readonly repositories: readonly BoundRepository[];
   readonly pickupLabels?: readonly string[];
   /** A secret of this Hub instance for nothing but cursors. */
@@ -49,6 +54,13 @@ export interface RecoveredWorkListOptions {
   /** A restore raises it, which ends every cursor made before. */
   readonly recoveryEpoch: number;
   readonly now: () => number;
+}
+
+interface EndedWork {
+  /** Attempts of each item, as the day's figures count them. */
+  readonly attempts: ReadonlyMap<string, number>;
+  readonly partial: boolean;
+  readonly refs: readonly SourceItemRef[];
 }
 
 interface ListCursor {
@@ -90,6 +102,31 @@ function trackerState(item: WorkItem["item"]): string | undefined {
   if (labels.includes("state:in-review")) return "In Review";
   if (labels.includes("state:in-progress")) return "In Progress";
   return undefined;
+}
+
+/** The attempts of a machine's day on the items listed, and on nothing else:
+ * on every candidate when storage selects the page, else on each row kept. */
+function endedTally(ended: EndedWork | undefined, onCandidates: boolean) {
+  const counted = { attempts: 0, items: 0 };
+  const count = ({ workId }: { readonly workId: string }) => {
+    counted.items++;
+    counted.attempts += ended?.attempts.get(workId) ?? 0;
+  };
+  const none = () => {};
+  return {
+    read: ended ? { refs: ended.refs } : {},
+    candidate: ended && onCandidates ? count : none,
+    listed: ended && !onCandidates ? count : none,
+    reply: () =>
+      ended && {
+        endedAttempts: {
+          ...counted,
+          ...(ended.partial || counted.items < ended.attempts.size
+            ? { partial: true as const }
+            : {}),
+        },
+      },
+  };
 }
 
 function selectPage(
@@ -140,6 +177,36 @@ export function createRecoveredWorkList({
       : refuse("grant-changed", "The grant changed between the pages.");
   }
 
+  /** The items of one machine's ended attempts, before any item is read. A
+   * reader without the fleet's figures gets none of them. */
+  function endedWork(
+    endedOn: NonNullable<NonNullable<Query["filter"]>["endedOn"]>,
+    access: ViewerAccess,
+  ): ViewerResult<EndedWork> {
+    if (!storage.endedWork24h)
+      return refuse("invalid-request", "This Hub reads no machine's day.");
+    if (!readsFleet(access) || access.fleetScope !== "all")
+      return refuse("outside-scope", "This grant shows no machine's day.");
+    const read = storage.endedWork24h(
+      {
+        subject: viewerSubject(access.principalId),
+        grantRevision: access.grantRevision,
+        repositories,
+      },
+      endedOn.hostId,
+      endedOn.outcome,
+    );
+    if (!read.ok)
+      return read.code === "grant-stale"
+        ? refuse("grant-changed", "The grant changed during the read.")
+        : refuse("outside-scope", "This grant shows no machine's day.");
+    return succeed({
+      attempts: read.attempts,
+      partial: read.partial,
+      refs: [...read.attempts.keys()].flatMap((id) => sourceItemOf(id) ?? []),
+    });
+  }
+
   function planRows(
     { filter = {}, sort, pageCursor, limit = PAGE }: Query,
     order: readonly WorkOrderTerm[],
@@ -147,6 +214,7 @@ export function createRecoveredWorkList({
     nowMs: number,
     outsideProgress: boolean,
     after?: SortKey,
+    ended?: EndedWork,
   ) {
     const { repoIds, group, workScope, ...others } = filter;
     const whole = sort || pageCursor || group || Object.keys(others).length;
@@ -156,10 +224,14 @@ export function createRecoveredWorkList({
     const canSelect =
       whole &&
       !searchAll &&
-      Object.keys(others).every((field) => field === "includeRecentlyDone") &&
+      Object.keys(others).every(
+        (field) => field === "includeRecentlyDone" || field === "endedOn",
+      ) &&
       order.every(
         ({ field }) => field !== "driveState" && field !== "pickupPosition",
       );
+    const tally = endedTally(ended, Boolean(canSelect));
+    const page = selectPage(order, limit, after);
     const args: Parameters<RecoveredHubStorage["openWorkItems"]> = [
       visible(access, repoIds),
       whole ? MAX_ITEMS : limit,
@@ -178,6 +250,7 @@ export function createRecoveredWorkList({
       {
         linkedRepositories: visible(access),
         rejectOverflow: !!whole,
+        ...tally.read,
         ...(others.workflowStates?.every(
           (state) => state === "done" || state === "cancelled",
         )
@@ -200,7 +273,10 @@ export function createRecoveredWorkList({
             }),
         ...(canSelect
           ? {
-              select: selectPage(order, limit, after),
+              select: (candidates: readonly WorkCandidate[]) => {
+                candidates.forEach(tally.candidate);
+                return page(candidates);
+              },
               updatedTimes: order.some(({ field }) => field === "updatedAtMs"),
             }
           : {}),
@@ -214,6 +290,7 @@ export function createRecoveredWorkList({
       args,
       rows,
       searchCounts,
+      tally,
       whole: Boolean(whole),
       visit(items: WorkItems["items"], links: WorkItems["links"]) {
         for (const work of items) {
@@ -222,6 +299,7 @@ export function createRecoveredWorkList({
             continue;
           if (searchCounts && work.group) searchCounts[work.group]++;
           if (group !== undefined && !matches({ group }, row, work)) continue;
+          tally.listed(work);
           rows.push({
             row:
               group === undefined
@@ -255,8 +333,18 @@ export function createRecoveredWorkList({
       pageCursor === undefined ? undefined : opened(pageCursor, digest, access);
     if (cursor && !cursor.ok) return cursor;
     const after = cursor?.value.after;
+    const ended = filter.endedOn && endedWork(filter.endedOn, access);
+    if (ended && !ended.ok) return ended;
     return succeed({
-      work: planRows(query, order, access, nowMs, outsideProgress, after),
+      work: planRows(
+        query,
+        order,
+        access,
+        nowMs,
+        outsideProgress,
+        after,
+        ended?.value,
+      ),
       order,
       after,
       limit,
@@ -308,6 +396,7 @@ export function createRecoveredWorkList({
         : (work.searchCounts ?? groupCounts);
     return succeed({
       ...(counts ? { groupCounts: counts } : {}),
+      ...work.tally.reply(),
       items: shown.map(({ row }): ViewerRowUpdate => row),
       page: {
         limit,
