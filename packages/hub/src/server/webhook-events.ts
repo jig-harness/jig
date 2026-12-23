@@ -34,8 +34,15 @@ const KNOWN = new Set([
   "Reaction",
 ]);
 
-export function webhookEventOf(headers: Headers): string {
-  const event = headers.get("x-github-event") ?? headers.get("linear-event");
+const HEADER = { github: "x-github-event", linear: "linear-event" } as const;
+
+/** The kind the route's own sender names; another sender's header is not
+ * read. */
+export function webhookEventOf(
+  headers: Headers,
+  source: keyof typeof HEADER | "unknown",
+): string {
+  const event = source === "unknown" ? null : headers.get(HEADER[source]);
   if (event === null) return "unknown";
   return KNOWN.has(event) ? event : "other";
 }

@@ -52,7 +52,8 @@ interface Group {
 }
 
 /** Counts by group and minute: the sender, kind and check come from closed
- * sets, so the groups are few and a flood costs no more memory than one. */
+ * sets, so the groups are few, and each keeps at most the minutes of one
+ * hour, whether or not anyone reads Health. */
 export function createWebhookLedger(options: {
   readonly nowMs: () => number;
   readonly log: (input: LogInput) => void;
@@ -60,15 +61,25 @@ export function createWebhookLedger(options: {
   const groups = new Map<string, Group>();
   let refusals = 0;
   let ignored = 0;
-  /** The groups' counts within the last hour, the expired minutes dropped. */
+  let sweptMinute = Number.NEGATIVE_INFINITY;
+  /** A minute counts while any of it lies within the last hour, so no refusal
+   * of the hour is dropped; the hour so reaches up to a minute further back. */
+  const firstKept = (nowMs: number) =>
+    Math.floor((nowMs - HOUR_MS) / MINUTE_MS);
+  /** Drop a group's minutes before the hour and return what remains. */
+  const prune = (group: Group, nowMs: number) => {
+    const first = firstKept(nowMs);
+    let count = 0;
+    for (const [minute, n] of group.minutes)
+      if (minute < first) group.minutes.delete(minute);
+      else count += n;
+    return count;
+  };
+  /** The groups' counts within the last hour, the expired ones dropped. */
   const counted = (nowMs: number) => {
-    const since = Math.floor((nowMs - HOUR_MS) / MINUTE_MS);
     const rows: WebhookRefusals["groups"][number][] = [];
     for (const [key, group] of groups) {
-      let count = 0;
-      for (const [minute, n] of group.minutes)
-        if (minute <= since) group.minutes.delete(minute);
-        else count += n;
+      const count = prune(group, nowMs);
       if (count === 0) groups.delete(key);
       else rows.push({ ...group.refusal, count, lastAtMs: group.lastAtMs });
     }
@@ -88,6 +99,11 @@ export function createWebhookLedger(options: {
       group.minutes.set(minute, (group.minutes.get(minute) ?? 0) + 1);
       group.lastAtMs = nowMs;
       groups.set(key, group);
+      // Memory stays bounded whether or not anyone reads Health.
+      if (minute > sweptMinute) {
+        sweptMinute = minute;
+        counted(nowMs);
+      }
       options.log({
         level: "warn",
         event: "hub.webhook.refused",

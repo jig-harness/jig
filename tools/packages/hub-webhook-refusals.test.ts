@@ -164,10 +164,19 @@ test("an event header is reported only as a known kind, never as what a caller w
     body: "{}",
     headers: [["X-Hub-Signature-256", `sha256=${"0".repeat(64)}`]],
   });
-  await eventually("three refusals", () => hub.refusals.length === 3);
+  // Another sender's header is not read.
+  await hub.send("github", {
+    body: "{}",
+    headers: [
+      ["X-Hub-Signature-256", `sha256=${"0".repeat(64)}`],
+      ["Linear-Event", "Issue"],
+    ],
+  });
+  await eventually("four refusals", () => hub.refusals.length === 4);
   expect(hub.refusals.map(({ event }) => event)).toEqual([
     "other",
     "other",
+    "unknown",
     "unknown",
   ]);
 });
@@ -276,9 +285,12 @@ test("the ledger logs each refusal and counts the last hour exactly for Health",
       { ...signature, count: 1, lastAtMs: 1_060_000 },
     ],
   });
+  // A minute counts while any of it is within the hour: none is dropped early.
   nowMs = 1_000_000 + 3_600_000;
+  expect(ledger.lastHour()?.total).toBe(3);
+  nowMs = 1_020_000 + 3_600_000;
   expect(ledger.lastHour()?.total).toBe(2);
-  nowMs = 1_060_000 + 3_600_000;
+  nowMs = 1_080_000 + 3_600_000;
   expect(ledger.lastHour()).toBeUndefined();
 });
 

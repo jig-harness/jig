@@ -189,6 +189,7 @@ function webhookSourceOf(path: string): WebhookSource | "unknown" {
 function deliveryHint(
   listener: HubListener,
   headers: Headers,
+  path: string,
 ): Pick<HubRequest, "deliveryHint" | "webhookEvent"> {
   if (listener !== "webhooks") return {};
   const hint =
@@ -197,7 +198,7 @@ function deliveryHint(
     ...(hint !== null && /^[A-Za-z0-9._-]{1,128}$/.test(hint)
       ? { deliveryHint: hint }
       : {}),
-    webhookEvent: webhookEventOf(headers),
+    webhookEvent: webhookEventOf(headers, webhookSourceOf(path)),
   };
 }
 
@@ -497,7 +498,7 @@ async function authenticateRequest(
     accountDetails: headers.get("x-jig-account-details") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
     shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
-    ...deliveryHint(listener, headers),
+    ...deliveryHint(listener, headers, target.path),
     message: undefined,
     rawBody,
   };
@@ -621,11 +622,10 @@ export async function dispatch(
   let route: RoutedRequest | undefined;
   try {
     headers = readHeaders(raw);
-    if (listener === "webhooks")
-      correlation.webhook = {
-        source: webhookSourceOf(raw.url ?? ""),
-        event: webhookEventOf(headers),
-      };
+    if (listener === "webhooks") {
+      const source = webhookSourceOf(raw.url ?? "");
+      correlation.webhook = { source, event: webhookEventOf(headers, source) };
+    }
     route = routeRequest(listener, raw, headers, correlation);
     if (!context.accepting()) throw new RequestRefusal("recovery-paused");
     const reply = await runRequest(
