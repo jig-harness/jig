@@ -32,6 +32,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { chatOperations } from "./chat.ts";
 import { claimOperations } from "./claim.ts";
 import { controlOperations, storedViewerRequest } from "./control.ts";
 import { directoryOperations } from "./directory.ts";
@@ -655,6 +656,14 @@ export async function recoverHubStorage(
           Object.assign(
             publicationDecisionOperations(writer.mutate, read, now),
             questionOperations(writer.mutate, read, now),
+            chatOperations(
+              writer.mutate,
+              read,
+              writer.purge,
+              writer.serving,
+              options.log,
+              fence,
+            ),
           ),
           mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),
           mergePublisherOperations(writer.mutate, fence.recoveryEpoch, now),

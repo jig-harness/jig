@@ -155,7 +155,7 @@ describe("Linear production hostAttempts integration", () => {
         () => true,
         () => undefined,
       ),
-      stubRunners() as never,
+      stubRunners(),
       signal,
     );
     let refusedAt: number | undefined;
@@ -539,7 +539,7 @@ describe("Linear production hostAttempts integration", () => {
           () => true,
           () => undefined,
         ),
-        stubRunners() as never,
+        stubRunners(),
         new AbortController().signal,
       );
       const taken = await attempts.take(offer);
