@@ -861,7 +861,7 @@ export function hostAttempts(
       return interruptedLaunch(
         ports,
         runners,
-        claimed,
+        { ...claimed, claim: assignment.claim },
         session,
         runId,
         ledger,

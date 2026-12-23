@@ -182,6 +182,9 @@ export async function interruptedLaunch(
   claimed: Pick<Finished, "offer" | "grant"> & {
     readonly slot: Slot;
     readonly seat: Pick<Seat, "runner" | "agentEnded">;
+    /** What a pickup's claim wrote, so recovery can take it back after a
+     * refusal that this process did not finish. */
+    readonly claim?: ClaimRecord | undefined;
   },
   session: HarnessSession,
   runId: string,
@@ -190,12 +193,13 @@ export async function interruptedLaunch(
   undoClaim: UndoClaim | undefined,
   signal: AbortSignal,
 ): Promise<"runner-budget-exhausted"> {
-  const { offer, grant, slot, seat } = claimed;
+  const { offer, grant, slot, seat, claim } = claimed;
   const { workId, attempt } = grant;
   const held = slot.read();
   if (held?.phase === "launched")
     slot.write({
       ...held,
+      ...(claim ? { claim } : {}),
       refused: {
         code: "budget-exhausted",
         reason: "The account is waiting for its next trial",
