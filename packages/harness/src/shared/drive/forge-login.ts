@@ -61,11 +61,35 @@ export async function readLogin(
           login.failure.code === "invalid" ? "malformed" : "unreadable",
           login.failure.reason,
         );
-  directLogin ??= readDirectLogin(timeoutSec, signal);
+  // The shared read keeps no caller's deadline or signal: a later caller
+  // bounds its own wait, and a caller that stops waiting does not end it.
+  directLogin ??= readDirectLogin();
   const attempt = directLogin;
-  const read = await attempt;
-  if (!read.ok && directLogin === attempt) directLogin = undefined;
-  return read;
+  void attempt.then(
+    (result) => {
+      if (!result.ok && directLogin === attempt) directLogin = undefined;
+    },
+    () => {
+      if (directLogin === attempt) directLogin = undefined;
+    },
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<DirectLoginRead>((resolve) => {
+    if (timeoutSec === undefined) return;
+    timer = setTimeout(
+      () =>
+        resolve(
+          failed("unreadable", "the GitHub login lookup exceeded its deadline"),
+        ),
+      Math.min(2_147_483_647, Math.max(0, timeoutSec * 1000)),
+    );
+  });
+  const read = await whileActive(
+    Promise.race([attempt, deadline]),
+    signal,
+    () => undefined,
+  ).finally(() => clearTimeout(timer));
+  return read ?? failed("unreadable", "the collector deadline passed");
 }
 
 /** Quota discovery is inactive for some credentials and when the budget is off. */

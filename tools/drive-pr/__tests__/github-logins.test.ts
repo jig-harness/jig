@@ -167,6 +167,14 @@ describe("the ledger reader that asks the forge client", () => {
     import.meta.dir,
     "../../../packages/harness/src/skills/drive-pr/lib/state/ledger-forge.ts",
   );
+  const LEDGER = join(
+    import.meta.dir,
+    "../../../plugin/shared/outbound/ledger.ts",
+  );
+  const GITHUB_BUDGET = join(
+    import.meta.dir,
+    "../../../plugin/shared/outbound/github-budget.ts",
+  );
 
   /** What `gh api user` answers, `-i` (headers first) or `--jq .login`. */
   const gh = (login: string) => `#!/usr/bin/env bun
@@ -176,17 +184,30 @@ if (args.includes("--jq")) console.log(login);
 else process.stdout.write("HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + JSON.stringify({ login, id: 1 }));
 `;
 
-  async function read(login: string): Promise<unknown> {
+  async function read(
+    login: string,
+    opts: { budget?: "on" | "off"; reuse?: boolean } = {},
+  ): Promise<unknown> {
     const dir = mkdtempSync(join(tmpdir(), "jig-github-login-"));
     try {
       const result = await runWithFakeGh({
         dir,
-        unset: ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_REPO"],
+        unset: [
+          "GH_TOKEN",
+          "GITHUB_TOKEN",
+          "GH_HOST",
+          "GH_REPO",
+          "JIG_FORGE_BUDGET",
+          "JIG_GITHUB_INSTALLATION_ID",
+        ],
         gh: gh(login),
         code: `process.env.JIG_GH_CACHE = "off";
-process.env.JIG_FORGE_BUDGET = "off";
+process.env.JIG_FORGE_BUDGET = ${JSON.stringify(opts.budget ?? "off")};
+const { setDefaultLedgerPath } = await import(${JSON.stringify(LEDGER)});
+setDefaultLedgerPath(${JSON.stringify(join(dir, "budget.sqlite"))});
+${opts.reuse === true ? `const { reuseForgeIdentity } = await import(${JSON.stringify(GITHUB_BUDGET)});\nreuseForgeIdentity();` : ""}
 const ledger = await import(${JSON.stringify(LEDGER_FORGE)});
-console.log(JSON.stringify({ resolved: await ledger.resolveLogin() }));`,
+console.log(JSON.stringify({ read: await ledger.readLogin(), resolved: await ledger.resolveLogin() }));`,
       });
       expectSpawnExit(result, 0);
       return JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "");
@@ -197,11 +218,138 @@ console.log(JSON.stringify({ resolved: await ledger.resolveLogin() }));`,
 
   test("resolveLogin takes an Enterprise Managed User and a bot", async () => {
     for (const login of ["mona_acme", "example-bot[bot]"])
-      expect(await read(login)).toEqual({ resolved: login });
+      expect(await read(login)).toEqual({
+        read: { ok: true, value: login },
+        resolved: login,
+      });
   });
 
   test("resolveLogin refuses a login that is malformed", async () => {
     for (const login of ["_mona", "mona/acme"])
-      expect(await read(login)).toEqual({ resolved: null });
+      expect(await read(login)).toEqual({
+        read: {
+          ok: false,
+          failure: { code: "malformed", reason: "the answer names no login" },
+        },
+        resolved: null,
+      });
+  });
+
+  test("the governed reader takes an Enterprise Managed User", async () => {
+    expect(await read("mona_acme", { budget: "on", reuse: true })).toEqual({
+      read: { ok: true, value: "mona_acme" },
+      resolved: "mona_acme",
+    });
+  });
+
+  test("the governed reader maps an invalid login to malformed", async () => {
+    expect(await read("_mona", { budget: "on", reuse: true })).toEqual({
+      read: {
+        ok: false,
+        failure: {
+          code: "malformed",
+          reason: "GET /user answered with no user",
+        },
+      },
+      resolved: null,
+    });
+  });
+});
+
+describe("callers of the shared direct login read", () => {
+  const LEDGER_FORGE = join(
+    import.meta.dir,
+    "../../../packages/harness/src/skills/drive-pr/lib/state/ledger-forge.ts",
+  );
+  const GITHUB_BUDGET = join(
+    import.meta.dir,
+    "../../../plugin/shared/outbound/github-budget.ts",
+  );
+
+  /** A `gh api user` that marks it started, waits, then answers with `login`. */
+  const slowGh = (login: string, delayMs: number, marker: string) =>
+    `#!/usr/bin/env bun
+const { writeFileSync } = require("node:fs");
+writeFileSync(${JSON.stringify(marker)}, "");
+await Bun.sleep(${delayMs});
+console.log(${JSON.stringify(login)});
+`;
+
+  async function run(
+    delayMs: number,
+    code: (marker: string) => string,
+  ): Promise<unknown> {
+    const dir = mkdtempSync(join(tmpdir(), "jig-github-login-"));
+    try {
+      const marker = join(dir, "started");
+      const result = await runWithFakeGh({
+        dir,
+        unset: [
+          "GH_TOKEN",
+          "GITHUB_TOKEN",
+          "GH_HOST",
+          "GH_REPO",
+          "JIG_FORGE_BUDGET",
+          "JIG_GITHUB_INSTALLATION_ID",
+        ],
+        gh: slowGh("mona_acme", delayMs, marker),
+        code: `process.env.JIG_GH_CACHE = "off";
+process.env.JIG_FORGE_BUDGET = "off";
+const { existsSync } = require("node:fs");
+const { reuseForgeIdentity } = await import(${JSON.stringify(GITHUB_BUDGET)});
+reuseForgeIdentity();
+const ledger = await import(${JSON.stringify(LEDGER_FORGE)});
+const wait = async (path) => {
+  const until = Date.now() + 5000;
+  while (!existsSync(path) && Date.now() < until) await Bun.sleep(10);
+  if (!existsSync(path)) throw new Error("the slow gh never started");
+};
+${code(JSON.stringify(marker))}`,
+      });
+      expectSpawnExit(result, 0);
+      return JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("a later caller's deadline bounds its wait", async () => {
+    const out = (await run(
+      1200,
+      (marker) => `const first = ledger.readLogin(5);
+await wait(${marker});
+const began = Date.now();
+const second = await ledger.readLogin(0.2);
+const waited = Date.now() - began;
+console.log(JSON.stringify({ second, waited, first: await first }));`,
+    )) as {
+      second: { ok: boolean };
+      waited: number;
+      first: unknown;
+    };
+    expect(out.second).toMatchObject({
+      ok: false,
+      failure: { code: "unreadable" },
+    });
+    expect(out.waited).toBeLessThan(800);
+    expect(out.first).toEqual({ ok: true, value: "mona_acme" });
+  });
+
+  test("one caller's abort does not fail the shared read for another", async () => {
+    const out = await run(
+      400,
+      (marker) => `const controller = new AbortController();
+const first = ledger.readLogin(5, controller.signal);
+const second = ledger.readLogin(5);
+await wait(${marker});
+controller.abort();
+console.log(
+  JSON.stringify({ first: await first, second: await second }),
+);`,
+    );
+    expect(out).toMatchObject({
+      first: { ok: false, failure: { code: "unreadable" } },
+      second: { ok: true, value: "mona_acme" },
+    });
   });
 });
