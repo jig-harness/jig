@@ -1,5 +1,5 @@
-import { lstatSync, readFileSync, readlinkSync, statSync } from "node:fs";
-import { isAbsolute, join, posix, relative } from "node:path";
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { isMapping } from "../../../../../../plugin/shared/config-layers.ts";
 import { JigError } from "../../../../../../plugin/shared/errors.ts";
 import { load } from "../../../../../../plugin/shared/yaml.ts";
@@ -22,12 +22,18 @@ function trackedFile(
   if (!tracked.has(path)) return null;
   const absolute = join(root, path);
   try {
-    if (!statSync(absolute).isFile())
+    const resolved = realpathSync(absolute);
+    if (!tracked.has(relative(root, resolved).split(sep).join("/")))
+      throw new JigError(
+        "git-failed",
+        `workspace input ${path} must resolve to a tracked repository file`,
+      );
+    if (!lstatSync(resolved).isFile())
       throw new JigError(
         "git-failed",
         `workspace input ${path} is not a regular file`,
       );
-    return readFileSync(absolute, "utf8");
+    return readFileSync(resolved, "utf8");
   } catch (error) {
     if (error instanceof JigError) throw error;
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
@@ -114,7 +120,7 @@ function packagePatterns(
   return stringPatterns(workspaces, path, "workspaces");
 }
 
-function patterns(
+export function workspacePatterns(
   root: string,
   dir: string,
   tracked: ReadonlySet<string>,
@@ -130,7 +136,7 @@ function segmentMatches(pattern: string, part: string): boolean {
   return new Bun.Glob(pattern).match(part);
 }
 
-function pathMatches(relative: string, pattern: string): boolean {
+function matchesExplicitHiddenPath(relative: string, pattern: string): boolean {
   const patternParts = pattern
     .split("/")
     .filter((part) => part !== "" && part !== ".");
@@ -322,10 +328,15 @@ function matchesMember(
   relative: string,
   pattern: string,
   held: ReadonlySet<string>,
+  pnpm: boolean,
 ): boolean {
   const normalized = posix.normalize(pattern).replace(/\/$/, "");
-  if (!pathMatches(relative, normalized)) return false;
-  return held.has(posix.join(dir, relative, "package.json"));
+  const manifest = posix.join(relative, "package.json");
+  if (!held.has(posix.join(dir, manifest))) return false;
+  if (!new Bun.Glob(`${normalized}/package.json`).match(manifest)) return false;
+  if (pnpm && relative.split("/").some((part) => part.startsWith(".")))
+    return matchesExplicitHiddenPath(relative, normalized);
+  return true;
 }
 
 export function workspaceOwner(
@@ -340,9 +351,15 @@ export function workspaceOwner(
     const lockfile = lockfileIn(dir);
     if (lockfile !== undefined) {
       const relative = posix.relative(dir, member);
-      const entries = patterns(root, dir, tracked, lockfile);
+      const entries = workspacePatterns(root, dir, tracked, lockfile);
       const matches = (pattern: string) =>
-        matchesMember(dir, relative, pattern, held);
+        matchesMember(
+          dir,
+          relative,
+          pattern,
+          held,
+          lockfile === "pnpm-lock.yaml",
+        );
       if (
         entries.some((p) => !p.startsWith("!") && matches(p)) &&
         !entries.some((p) => p.startsWith("!") && matches(p.slice(1)))

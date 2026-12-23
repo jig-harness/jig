@@ -145,9 +145,10 @@ for (const rootLockChanges of [true, false])
 for (const [workspace, manifest, expected] of [
   ["packages:\n  - 'tools/*'\n  - '!tools/subpkg'\n", "{}", "tools/subpkg"],
   ["", '{"workspaces":{"packages":["tools/*"]}}', "."],
+  ["", '{"workspaces":["{other/sub,tools}/*"]}', "."],
   ["packages:\n  - 'other/*'\n", "{}", "tools/subpkg"],
 ] as const)
-  it(`respects workspace membership for ${workspace || "package.json"}`, () => {
+  it(`respects workspace membership for ${workspace || manifest}`, () => {
     const cwd = workspaceFixture(workspace, manifest);
     const before = baseChange(
       cwd,
@@ -520,7 +521,7 @@ it.skipIf(
     "file-system",
     "git tracks symlinks only where the file system supports them",
   ),
-)("refuses an unstaged edit to a declaration symlink target", () => {
+)("refuses unstaged or untracked declaration symlink targets", () => {
   const cwd = workspaceFixture("packages:\n  - 'tools/*'\n");
   rmSync(join(cwd, "pnpm-workspace.yaml"));
   writeFileSync(join(cwd, "workspace.yaml"), "packages:\n  - 'tools/*'\n");
@@ -533,6 +534,12 @@ it.skipIf(
   expect(refresh(cwd, ["--before", before], 2)).toMatchObject({
     outcome: "error",
     reason: expect.stringContaining("unstaged edits: workspace.yaml"),
+  });
+  git(cwd, ["rm", "--cached", "-f", "workspace.yaml"]);
+  git(cwd, ["commit", "--amend", "--no-edit"]);
+  expect(refresh(cwd, ["--before", before], 2)).toMatchObject({
+    outcome: "error",
+    reason: expect.stringContaining("tracked repository file"),
   });
 });
 
@@ -568,9 +575,13 @@ it.skipIf(
     git(cwd, ["commit", "-qm", "delete declaration target"]);
     git(cwd, ["switch", "-q", "topic"]);
     git(cwd, ["merge", "-q", "--no-ff", "delete-target"]);
-    expect(refresh(cwd, ["--before", beforeDelete]).installs).toEqual([
-      { command: "bun -e 0 -- pnpm", cwd: ".", exitCode: 0 },
-    ]);
+    expect(refresh(cwd, ["--before", beforeDelete], 2)).toMatchObject({
+      outcome: "error",
+      installs: [],
+      reason: expect.stringContaining(
+        "cannot read workspace input pnpm-workspace.yaml",
+      ),
+    });
   },
 );
 
@@ -622,6 +633,17 @@ for (const [description, manifest] of [
       reason: expect.stringContaining("workspaces"),
     });
   });
+
+it("rejects a malformed workspace declaration changed without a member", () => {
+  const cwd = workspaceFixture("", '{"workspaces":["tools/*"]}');
+  const before = baseChange(cwd, "package.json", '{"workspaces":{}}');
+  git(cwd, ["merge", "-q", "--no-ff", "base"]);
+  expect(refresh(cwd, ["--before", before], 2)).toMatchObject({
+    outcome: "error",
+    installs: [],
+    reason: expect.stringContaining("workspaces"),
+  });
+});
 
 it("reports JSON parser diagnostics for malformed workspace manifests", () => {
   const cwd = workspaceFixture("", "{");

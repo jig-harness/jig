@@ -29,6 +29,7 @@ import { runMain } from "../../../../../plugin/shared/drive/cli.ts";
 import {
   workspaceDeclarationTargets,
   workspaceOwner,
+  workspacePatterns,
 } from "./lib/dependency-workspace.ts";
 import {
   git,
@@ -367,6 +368,14 @@ async function installCandidates(
       lockfileIn,
     );
     if (match !== null) addCandidates(installs, match.dir, match.candidates);
+  }
+  // A direct declaration or lockfile change can select the root without
+  // consulting its workspace patterns during member lookup.
+  for (const [dir, selected] of installs) {
+    const js = selected.find(
+      (candidate) => candidate.manifests === JS_MANIFESTS,
+    );
+    if (js !== undefined) workspacePatterns(root, dir, trackedSet, js.lockfile);
   }
   return { candidates: installs, declarationTargets };
 }
