@@ -64,8 +64,10 @@ export function rememberWorkGroup(group: WorkGroup, push: boolean): void {
   // list choice inside the Work route, which already lives in the fragment.
   url.hash = `${push ? "work" : path || "work"}?${params}`;
   try {
-    if (push) window.history.pushState(window.history.state, "", url);
-    else if (!path || path === "work")
+    // An address that already says this is left alone: a reload adds no step.
+    const same = url.href === location.href;
+    if (push && !same) window.history.pushState(window.history.state, "", url);
+    else if (!same && (!path || path === "work"))
       window.history.replaceState(window.history.state, "", url);
   } catch {
     // The device preference still works when address changes are disabled.
