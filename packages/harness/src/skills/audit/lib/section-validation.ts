@@ -163,19 +163,41 @@ function checkReadyPoolTypes(
 }
 
 /**
- * The top-level keys of the `dispatch` section the schema gives to the
- * dispatcher: its declared fields, read by the dispatcher and not retired.
+ * The top-level keys of the declared `dispatch` section that set a dispatcher
+ * setting: a key counts when some path under it is a schema field the
+ * dispatcher reads, not retired, and given a value other than null. An unknown
+ * key, an empty mapping or an unset value sets nothing.
  */
-function dispatcherSectionKeys(schema: Schema): string[] {
-  const keys = new Set<string>();
-  for (const field of schema.fields)
-    if (
-      field.path.startsWith("dispatch.") &&
-      field.read_by.includes("dispatch") &&
-      field.deprecated === undefined
+function configuredDispatcherKeys(
+  declared: Record<string, unknown>,
+  schema: Schema,
+): string[] {
+  const fields = new Set(
+    schema.fields
+      .filter(
+        (field) =>
+          field.path.startsWith("dispatch.") &&
+          field.read_by.includes("dispatch") &&
+          field.deprecated === undefined,
+      )
+      .map((field) => field.path),
+  );
+  const sets = (value: unknown, path: string): boolean => {
+    if (value === null || value === undefined) return false;
+    if (fields.has(path)) return true;
+    return (
+      isRecord(value) &&
+      Object.entries(value).some(([key, child]) =>
+        sets(child, `${path}.${key}`),
+      )
+    );
+  };
+  return Object.entries(declared)
+    .filter(
+      ([key, value]) =>
+        !LOCAL_SECTION_KEYS.includes(key) && sets(value, `dispatch.${key}`),
     )
-      keys.add(field.path.split(".")[1] ?? "");
-  return [...keys];
+    .map(([key]) => key);
 }
 
 /**
@@ -195,10 +217,7 @@ function dispatchFindings(
     return findings;
   }
   const declared = isRecord(config.dispatch) ? config.dispatch : {};
-  const dispatcherKeys = dispatcherSectionKeys(schema);
-  const dispatcherOnly = Object.keys(declared).filter(
-    (key) => dispatcherKeys.includes(key) && !LOCAL_SECTION_KEYS.includes(key),
-  );
+  const dispatcherOnly = configuredDispatcherKeys(declared, schema);
   // The dispatcher's own settings (waits, overlap, pool, redrive and the
   // rest) are read by `jig dispatch`, which refuses a value it cannot parse;
   // say so beside the score rather than let silence read as checked.
