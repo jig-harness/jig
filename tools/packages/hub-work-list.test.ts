@@ -594,3 +594,43 @@ test("an issue stays in Work when its linked pull request is outside the chosen 
     ).ids,
   ).toEqual([teammateIssue, crossRepositoryIssue]);
 });
+
+test("Mine drops a GitHub issue once a complete read gives it to several other people", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const now = scratch.clock.now();
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [{ source: FORGE, id: "alice" }],
+  });
+  const cases = [
+    [50, "active", "in-progress"],
+    [51, "queue", "queued"],
+  ] as const;
+  const listedIn = async (group: string, workScope: string) =>
+    (await listed(hub, { filter: { group, workScope } })).ids;
+  for (const [number, group, workflowState] of cases) {
+    await keepIssue(hub, at(number), now, {
+      title: `Shared later ${number}`,
+      assignee: "alice",
+      assignees: ["alice"],
+      workflowState,
+    });
+    expect(await listedIn(group, "mine")).toContain(at(number));
+    // The GitHub reader states no single assignee when several share an
+    // issue, and calls that read partial.
+    await keepIssue(
+      hub,
+      at(number),
+      now + 1_000,
+      {
+        title: `Shared later ${number}`,
+        assignees: ["bob", "carol"],
+        workflowState,
+      },
+      "partial",
+    );
+    expect(await listedIn(group, "mine")).not.toContain(at(number));
+    expect(await listedIn(group, "everyone")).toContain(at(number));
+  }
+});
