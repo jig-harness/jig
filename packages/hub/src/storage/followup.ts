@@ -12,7 +12,10 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { holdsWork } from "./lapse.ts";
-import { idleFillAssignmentRevision } from "./idle-assignment.ts";
+import {
+  currentIdleAssignmentRevision,
+  idleFillAssignmentRevision,
+} from "./idle-assignment.ts";
 import {
   madeEffect,
   managedNumbers,
@@ -445,11 +448,9 @@ function idleFillMayLaunch(tx: Queries, workId: string, attempt: number) {
       Number(fill.revision) ===
       idleFillAssignmentRevision(tx, workId, fill.assignee, attempt)
     );
-  return !!first(
-    tx,
-    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
-      AND effect_kind='tracker.write' AND json_extract(target_body,'$.action')='assign'
-      AND json_extract(evidence,'$.appliedProof.kind')='tracker-write-applied' AND ${madeEffect}`,
+  return (
+    currentIdleAssignmentRevision(tx, workId, fill.assignee, attempt) !==
+    undefined
   );
 }
 

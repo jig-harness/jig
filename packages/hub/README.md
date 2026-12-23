@@ -936,7 +936,7 @@ agent, with a number of slots:
 | `quotaSource` | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. Refused with `baseUrl`. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
 | `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`. Include `repair` explicitly to route CI and conflict repairs to Antigravity. |
-| `tiers` | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`. |
+| `tiers` | Complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. For pickups, the host checks out the offered base commit and reads the do-item route with user and environment configuration overlays disabled. An unreadable pickup route uses `complex`. Repositories can enable [tiering for reviews and repairs](../../plugin/CONFIGURATION.md#review-and-repair-size). |
 | `weight` | Relative share of eligible launches. When any runner names a weight, omitted weights count as 1. A weight of 0 holds the runner out, and at least one runner needs more. |
 | `stageCaps` | Maximum occupied slots for each named stage, for example `{"repair": 2}`. Other stages can use the runner's remaining slots. |
 | `repositories` | Repositories this runner serves, each one of the host's `repositories`. Leave out to serve every one. It takes no pickup, repair round, review response or follow-up of another repository, even when it is the only free runner. |
@@ -2443,9 +2443,11 @@ the Hub reads only the other.
   to assign the issue to the repository's `dispatch.identity` on the managed
   branch. Queue identifies these offers as idle fill. If a pickup ends
   before launch, the Hub can offer it again with the same factory assignment
-  after verifying the acknowledged write and the current GitHub history.
-  It leaves the assignment for a person to resolve if the history cannot
-  prove it still belongs to that pickup.
+  after verifying the confirmed write and current GitHub history. After a
+  lost response, the dispatcher can confirm the write when GitHub's history
+  ties the assignment to the authenticated publisher and its recorded
+  handoff. An ambiguous history or a token that GitHub cannot identify as
+  a user needs manual reconciliation.
 - **`teamRepositories`** is optional in `linear` (required when `linear.pickupLabel`
   is set). It maps each Linear team ID in `teamIds` to the stable `repositoryId`
   of a configured GitHub repository so that team's issues appear in Work and

@@ -369,6 +369,15 @@ export function openEffectJournal(
   return {
     move,
     links,
+    handoffAt({ invocationId }: EffectTry): number | undefined {
+      if (!invocationId) return undefined;
+      const row = db
+        .query<{ body: string }, [string]>(
+          "SELECT body FROM entry WHERE invocation=? AND kind='handoff-started'",
+        )
+        .get(invocationId);
+      return row ? link(row.body).recordedAtMs : undefined;
+    },
     tip,
     tries(workId: string, attempt: number, slot?: string): EffectTry[] {
       return db

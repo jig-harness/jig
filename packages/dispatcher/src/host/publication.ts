@@ -196,14 +196,19 @@ export function hostEffects(
       (config.runners ?? []).map((runner) => runner.model),
     ),
     /** Of a launch the ledger knows itself whether it can still run. */
-    async observe(effect) {
+    async observe(effect, handoffAtMs) {
       const { request } = effect;
       if (
         request.effectKind === "tracker.write" &&
         request.workId.startsWith("issue:")
       )
         return request.workId.startsWith("issue:github.com:")
-          ? await observeGithubFillClaim(settings, request as ClaimRequest, now)
+          ? await observeGithubFillClaim(
+              settings,
+              request as ClaimRequest,
+              now,
+              handoffAtMs,
+            )
           : await observeLinearClaim(settings, request as ClaimRequest, now);
       return request.effectKind === "git.push" ||
         request.effectKind === "forge.write" ||

@@ -2,7 +2,10 @@ import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { claimGithubFill } from "../../packages/dispatcher/src/host/github-fill-claim.ts";
+import {
+  claimGithubFill,
+  observeGithubFillClaim,
+} from "../../packages/dispatcher/src/host/github-fill-claim.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { IssueIneligible } from "../../packages/dispatcher/src/host/issue.ts";
 import type { Offer } from "../../packages/dispatcher/src/host/slot.ts";
@@ -25,13 +28,7 @@ import { INSTANCE_ID } from "./hub-server-data.ts";
 const forgeId = "github.com";
 const readyLabel = "ready for fill";
 const pickupLabel = "pickup";
-const updatedAt = "2026-12-16T10:01:00Z";
 const writer = { __typename: "User", login: "writer", databaseId: 514 };
-const appliedAssignment = {
-  __typename: "AssignedEvent",
-  createdAt: updatedAt,
-  assignee: { login: "factory" },
-};
 const workId = (number: number) => `issue:${forgeId}:${REPO_ID}:${number}`;
 const { signal } = new AbortController();
 const label = (name: string) => ({ name });
@@ -46,6 +43,7 @@ async function openIdleQueue() {
   await offers.join();
   const items = new Map<number, readonly string[]>();
   const assigned = new Map<number, string[]>();
+  const revisions = new Map<number, string>();
   const assignmentEvents = new Map<number, readonly object[]>();
   reads.answer("JigIssue", ({ variables }) => {
     const number = Number(variables.number);
@@ -59,7 +57,7 @@ async function openIdleQueue() {
           databaseId: 514,
         })),
       ),
-      ...(assigned.has(number) ? { updatedAt } : {}),
+      ...(revisions.has(number) ? { updatedAt: revisions.get(number) } : {}),
       issueFieldValues: list([{ name: "High", field: { name: "Priority" } }]),
     });
     if (reply.kind !== "success") return reply;
@@ -96,7 +94,7 @@ async function openIdleQueue() {
         issue: {
           number,
           state: "OPEN",
-          updatedAt,
+          updatedAt: revisions.get(number),
           issueType: { name: "Bug" },
           assignees: {
             totalCount: assignees.length,
@@ -153,6 +151,7 @@ async function openIdleQueue() {
     ...offers,
     configured,
     assigned,
+    revisions,
     assignmentEvents,
     setLabels: (number: number, labels: readonly string[]) =>
       items.set(number, labels),
@@ -320,6 +319,10 @@ test("adding the ordinary pickup label at the source withdraws an idle pickup", 
 
 test.each([
   "unchanged",
+  "lost acknowledgement",
+  "unrelated assignment during lost acknowledgement",
+  "reassigned during lost acknowledgement",
+  "changed before first launch",
   "changed before claim",
   "changed before launch",
 ] as const)(
@@ -343,7 +346,23 @@ test.each([
       });
     const grant = await take(event.payload);
     let assignments = 0;
+    const wrongActor =
+      change === "unrelated assignment during lost acknowledgement";
+    const changedDuringRecovery =
+      change === "reassigned during lost acknowledgement";
+    const lostAcknowledgement =
+      change === "lost acknowledgement" || wrongActor || changedDuringRecovery;
+    const firstLaunch = change === "changed before first launch";
+    let unavailable = false;
     let failNextRead = false;
+    const updatedAtMs = Math.floor(queue.scratch.clock.now() / 1000) * 1000;
+    const updatedAt =
+      Temporal.Instant.fromEpochMilliseconds(updatedAtMs).toString();
+    const appliedAssignment = {
+      __typename: "AssignedEvent",
+      createdAt: updatedAt,
+      assignee: { login: "factory" },
+    };
     let assignees: { login: string }[] = [];
     const { repo } = ISSUE;
     using forge = Bun.serve({
@@ -361,6 +380,26 @@ test.each([
           updated_at: updatedAt,
           repository_url: server.url.origin + repository,
         });
+        if (url.pathname === "/user") return Response.json({ id: 815 });
+        if (url.pathname === `${issuePath}/events`) {
+          const assignment = {
+            event: "assigned",
+            created_at: updatedAt,
+            actor: { id: wrongActor ? 816 : 815 },
+            assignee: { login: "factory" },
+          };
+          if (url.searchParams.get("page") === "1")
+            return Response.json([assignment], {
+              headers: {
+                Link: `<${server.url.origin}${issuePath}/events?per_page=100&page=2>; rel="next"`,
+              },
+            });
+          return Response.json(
+            changedDuringRecovery
+              ? [{ ...assignment, event: "unassigned" }, assignment]
+              : [],
+          );
+        }
         if (url.pathname === repository)
           return Response.json({ id: Number(REPO_ID), full_name: repo });
         if (url.pathname === `${issuePath}/dependencies/blocked_by`)
@@ -372,10 +411,15 @@ test.each([
           expect(await request.json()).toEqual({ assignees: ["factory"] });
           assignments++;
           assignees = [{ login: "factory" }];
-          failNextRead = true;
+          if (lostAcknowledgement) {
+            unavailable = true;
+            return new Response(null, { status: 503 });
+          }
+          failNextRead = !firstLaunch;
           return Response.json(fields(), { status: 201 });
         }
         if (url.pathname === issuePath) {
+          if (unavailable) return new Response(null, { status: 503 });
           if (failNextRead) {
             failNextRead = false;
             return new Response(null, { status: 503 });
@@ -395,24 +439,71 @@ test.each([
       resolveThreads: [],
       forge: { api: forge.url.origin, git: forge.url.origin },
     };
+    const reassign = () =>
+      queue.assignmentEvents.set(14, [
+        { __typename: "UnassignedEvent", createdAt: updatedAt },
+        appliedAssignment,
+      ]);
     {
       using ledger = openLedger(
         join(queue.scratch.directory, "host"),
         INSTANCE_ID,
         queue.scratch.clock.now,
       );
-      await expect(
-        claimGithubFill(
-          settings,
-          ledger,
-          event.payload,
-          grant,
-          signal,
-          queue.scratch.clock.now,
-        ),
-      ).rejects.toBeInstanceOf(IssueIneligible);
+      const claimed = claimGithubFill(
+        settings,
+        ledger,
+        event.payload,
+        grant,
+        signal,
+        queue.scratch.clock.now,
+      );
+      if (firstLaunch) {
+        await claimed;
+        queue.assigned.set(14, ["factory"]);
+        queue.revisions.set(14, updatedAt);
+        reassign();
+        expect(
+          await ledger.perform(grant, launch, async () => {
+            throw new Error("The changed assignment reached launch");
+          }),
+        ).toMatchObject({ state: "not-started" });
+        await dispatcher.release(grant, "source-ineligible");
+        return;
+      }
+      await expect(claimed).rejects.toBeInstanceOf(IssueIneligible);
       expect(assignments).toBe(1);
       expect(assignees).toEqual([{ login: "factory" }]);
+    }
+    if (lostAcknowledgement) {
+      unavailable = false;
+      using recovered = openLedger(
+        join(queue.scratch.directory, "host"),
+        INSTANCE_ID,
+        queue.scratch.clock.now,
+        {
+          observe: ({ request }, handoffAtMs) =>
+            request.effectKind === "tracker.write"
+              ? observeGithubFillClaim(
+                  settings,
+                  { workId: request.workId, target: request.target },
+                  queue.scratch.clock.now,
+                  handoffAtMs,
+                )
+              : undefined,
+        },
+      );
+      await recovered.recover();
+      if (wrongActor || changedDuringRecovery) {
+        expect(recovered.journal.unsettled()).toMatchObject([
+          { step: "uncertain" },
+        ]);
+        expect(
+          queue.hub.hub.idleFillAssignmentRevision(workId(14), "factory"),
+        ).toBeUndefined();
+        expect(assignments).toBe(1);
+        return;
+      }
     }
     await dispatcher.release(grant, "source-ineligible");
     await queue.hub.restart(Number(new URL(queue.hub.pin.hubUrl).port));
@@ -420,6 +511,7 @@ test.each([
       14,
       assignees.map(({ login }) => login),
     );
+    queue.revisions.set(14, updatedAt);
     queue.assignmentEvents.set(14, [appliedAssignment]);
     queue.scratch.advance(1000);
     await queue.read(14, [readyLabel]);
@@ -435,15 +527,10 @@ test.each([
     expect(retry).toMatchObject({
       payload: {
         workId: workId(14),
-        target: { idleFill: { assignmentRevision: Date.parse(updatedAt) } },
+        target: { idleFill: { assignmentRevision: updatedAtMs } },
       },
     });
     if (retry?.kind !== "work.offered") throw new Error("Missing retry offer");
-    const reassign = () =>
-      queue.assignmentEvents.set(14, [
-        { __typename: "UnassignedEvent", createdAt: updatedAt },
-        appliedAssignment,
-      ]);
     if (change === "changed before claim") {
       reassign();
       await expect(take(retry.payload)).rejects.toMatchObject({

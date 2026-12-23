@@ -1,6 +1,10 @@
 // Scope: the one guarded GitHub assignment made before an idle pickup starts.
 import type { Effect, EffectLedger } from "../effects/ledger.ts";
-import { githubApi, object } from "../publisher/forge.ts";
+import {
+  GITHUB_REQUEST_DEADLINE_MS,
+  githubApi,
+  object,
+} from "../publisher/forge.ts";
 import { Unanswered } from "../publisher/problem.ts";
 import {
   type PublisherSettings,
@@ -30,7 +34,7 @@ function sourceIssue(
     throw new IssueIneligible(
       "The idle pickup is outside the publisher's repositories",
     );
-  const { ask, readable } = githubApi(
+  const { ask, readable, viewer } = githubApi(
     settings.forge.api,
     repo,
     tokenUse.for(settings, repo),
@@ -76,6 +80,33 @@ function sourceIssue(
   }
   return {
     checkRepository,
+    async actor(signal: AbortSignal) {
+      const { id } = object(readable(await viewer(signal)));
+      return typeof id === "number" && Number.isSafeInteger(id) && id > 0
+        ? id
+        : undefined;
+    },
+    async assignmentEvents() {
+      const deadline = AbortSignal.timeout(GITHUB_REQUEST_DEADLINE_MS);
+      const changes: ReturnType<typeof object>[] = [];
+      for (let page = 1; page <= 10; page++) {
+        const answer = await ask(
+          `${path}/events?per_page=100&page=${page}`,
+          undefined,
+          "GET",
+          deadline,
+        );
+        const events = readable(answer);
+        if (!Array.isArray(events)) return undefined;
+        for (const value of events) {
+          const entry = object(value);
+          if (entry.event === "assigned" || entry.event === "unassigned")
+            changes.push(entry);
+        }
+        if (!answer.hasNextPage) return changes;
+      }
+      return undefined;
+    },
     read: async (signal?: AbortSignal) =>
       readAnswer(readable(await ask(path, undefined, "GET", signal))),
     async blocked(signal: AbortSignal) {
@@ -123,8 +154,44 @@ const proof = (trackerRevision: number, observedAtMs: number) => ({
     kind: "tracker-write-applied" as const,
     trackerRevision,
     observedAtMs,
+    githubAssignmentAcknowledged: true as const,
   },
 });
+
+function assignmentDigest(assignee: string, actor: number | undefined) {
+  return digestOf(
+    actor === undefined ? assignee : JSON.stringify([assignee, actor]),
+  );
+}
+
+/** GitHub's timestamps are in whole seconds. A second assignment change
+ * inside the write window makes the history ambiguous. */
+function originalAssignment(
+  events: readonly ReturnType<typeof object>[] | undefined,
+  target: TrackerEffect["target"],
+  revision: number,
+  handoffAtMs: number,
+) {
+  if (target.action !== "assign" || !target.assignee || !events) return false;
+  const start = Math.floor(handoffAtMs / 1000) * 1000;
+  if (revision < start || revision > handoffAtMs + GITHUB_REQUEST_DEADLINE_MS)
+    return false;
+  const changes = events.filter((event) => momentOf(event.created_at) >= start);
+  const event = changes[0];
+  const actor = object(event?.actor).id;
+  const login = object(event?.assignee).login;
+  return (
+    changes.length === 1 &&
+    event?.event === "assigned" &&
+    momentOf(event.created_at) === revision &&
+    typeof login === "string" &&
+    login.toLowerCase() === target.assignee &&
+    typeof actor === "number" &&
+    Number.isSafeInteger(actor) &&
+    actor > 0 &&
+    assignmentDigest(target.assignee, actor) === target.bodyDigest
+  );
+}
 
 type TrackerEffect = Extract<Effect, { effectKind: "tracker.write" }>;
 
@@ -136,8 +203,10 @@ export async function observeGithubFillClaim(
     target,
   }: { readonly workId: string; readonly target: TrackerEffect["target"] },
   now: () => number,
+  handoffAtMs?: number,
 ) {
   if (
+    handoffAtMs === undefined ||
     target.action !== "assign" ||
     !target.assignee ||
     target.sourceInstanceId !== "github.com"
@@ -156,7 +225,13 @@ export async function observeGithubFillClaim(
       throw error;
     }
     const shown = await github.read();
-    return sole(shown.assignees, target.assignee)
+    if (!sole(shown.assignees, target.assignee)) return undefined;
+    return originalAssignment(
+      await github.assignmentEvents(),
+      target,
+      shown.revision,
+      handoffAtMs,
+    )
       ? proof(shown.revision, now())
       : undefined;
   }
@@ -219,6 +294,12 @@ async function assignForPickup(
   signal: AbortSignal,
   now: () => number,
 ) {
+  // Installation tokens may not identify a user. An HTTP acknowledgement
+  // still settles the write for them; a lost reply needs manual reconciliation.
+  const actor = await github.actor(signal).catch((error: unknown) => {
+    if (error instanceof Unanswered) return undefined;
+    throw error;
+  });
   const result = await ledger.perform(
     grant,
     {
@@ -228,9 +309,17 @@ async function assignForPickup(
         sourceInstanceId: "github.com",
         itemId,
         assignee,
-        bodyDigest: digestOf(assignee),
+        bodyDigest: assignmentDigest(assignee, actor),
         bindingAuthorityGeneration: grant.authorityGeneration,
       },
+    },
+    async () => {
+      const assigned = await github.assign(assignee, signal);
+      if (!sole(assigned.assignees, assignee))
+        throw new Unanswered(
+          "GitHub did not confirm the sole factory assignment",
+        );
+      return proof(assigned.revision, now());
     },
     async () => {
       const shown = await github.read(signal);
@@ -240,21 +329,9 @@ async function assignForPickup(
         !shown.labels.includes(readyLabel.toLowerCase()) ||
         (await github.blocked(signal))
       )
-        return {
-          refused: {
-            kind: "tracker-http-rejected",
-            httpStatus: 409,
-            refusedAtMs: now(),
-            reason: "The idle pickup is no longer ready and unassigned",
-          },
-        };
-      const assigned = await github.assign(assignee, signal);
-      if (!sole(assigned.assignees, assignee))
-        throw new Unanswered(
-          "GitHub did not confirm the sole factory assignment",
+        throw new IssueIneligible(
+          "The idle pickup is no longer ready and unassigned",
         );
-      const { applied } = proof(assigned.revision, now());
-      return { applied: { ...applied, githubAssignmentAcknowledged: true } };
     },
   );
   if (result.state !== "applied" || !result.reported)

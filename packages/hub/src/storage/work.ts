@@ -1,3 +1,4 @@
+import { type IdleFillOffer, validIdleFill } from "./idle-assignment.ts";
 import { endHeldWishes } from "./merge-wish-rows.ts";
 import { sql } from "drizzle-orm/sql";
 import {
@@ -158,12 +159,6 @@ export function targetKey(target: ExclusiveTarget): TargetKey {
 }
 
 /** The stored body of an offer: its exclusive targets and source evidence. */
-export interface IdleFillOffer {
-  readonly assignee: string;
-  readonly readyLabel: string;
-  readonly assignmentRevision?: number;
-}
-
 export function offerBody(
   input: Pick<WorkOffer, "targets" | "inputs"> & {
     readonly automatic?: true;
@@ -256,25 +251,6 @@ function validOfferFields(body: object): boolean {
       (typeof body.round === "object" && body.round !== null)) &&
     (!("followup" in body) ||
       (typeof body.followup === "object" && body.followup !== null))
-  );
-}
-
-function validIdleFill(value: unknown): value is IdleFillOffer {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    Object.keys(value).length === 2 + Number("assignmentRevision" in value) &&
-    (!("assignmentRevision" in value) ||
-      (typeof value.assignmentRevision === "number" &&
-        Number.isSafeInteger(value.assignmentRevision) &&
-        value.assignmentRevision > 0)) &&
-    "assignee" in value &&
-    typeof value.assignee === "string" &&
-    /^[a-z0-9][a-z0-9_-]{0,38}$/.test(value.assignee) &&
-    "readyLabel" in value &&
-    typeof value.readyLabel === "string" &&
-    value.readyLabel.length > 0 &&
-    value.readyLabel.length <= 64
   );
 }
 

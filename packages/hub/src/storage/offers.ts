@@ -3,7 +3,10 @@
 import type { HostStage } from "./host-stages.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
 import { madeEffect } from "./publication.ts";
-import { idleFillAssignmentRevision } from "./idle-assignment.ts";
+import {
+  currentIdleAssignmentRevision,
+  idleFillAssignmentRevision,
+} from "./idle-assignment.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
@@ -752,7 +755,30 @@ export function offerOperations(
         if (!launch) return undefined;
         if (launch.offer_id === null) return null;
         const event = offeredEventRow(read, launch.offer_id);
-        return event ? decodeEvent(event.delta, event.stream_seq) : null;
+        if (!event) return null;
+        const offered = decodeEvent(event.delta, event.stream_seq);
+        const { target } = offered;
+        if (
+          target.targetKind !== "pickup" ||
+          !target.idleFill ||
+          target.idleFill.assignmentRevision !== undefined
+        )
+          return offered;
+        const assignmentRevision = currentIdleAssignmentRevision(
+          read,
+          workId,
+          target.idleFill.assignee,
+          attempt,
+        );
+        return assignmentRevision === undefined
+          ? null
+          : {
+              ...offered,
+              target: {
+                ...target,
+                idleFill: { ...target.idleFill, assignmentRevision },
+              },
+            };
       });
     },
 

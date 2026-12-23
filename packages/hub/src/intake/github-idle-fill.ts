@@ -6,6 +6,7 @@ import type { GithubRepository } from "./github-reader-types.ts";
 import { answerErrors } from "./graphql.ts";
 import type { PageReader } from "./read.ts";
 import type { ReviewPermission } from "./github-review-permission.ts";
+import { instantMs } from "./values.ts";
 
 const QUERY = `query JigIdleFill($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -38,11 +39,8 @@ const labelName = (event: unknown) => object(object(event)?.label)?.name;
 
 export interface IdleAssignment {
   readonly assignee: string;
-  readonly revision?: number;
+  readonly revision: number;
 }
-
-const time = (value: unknown) =>
-  typeof value === "string" ? Date.parse(value) : NaN;
 
 /** An assignment made again in the same second must not look like the
  * acknowledged write. Verify the newest event and its predecessor. */
@@ -50,9 +48,8 @@ function originalAssignment(
   issue: Record<string, unknown>,
   { assignee, revision }: IdleAssignment,
 ): boolean {
-  if (revision === undefined) return true;
   const events = object(issue.assignmentEvents)?.nodes;
-  if (!Array.isArray(events) || time(issue.updatedAt) !== revision)
+  if (!Array.isArray(events) || instantMs(issue.updatedAt) !== revision)
     return false;
   const latest = object(events.at(-1));
   const login = object(latest?.assignee)?.login;
@@ -60,10 +57,12 @@ function originalAssignment(
     latest?.__typename === "AssignedEvent" &&
     typeof login === "string" &&
     login.toLowerCase() === assignee &&
-    time(latest.createdAt) === revision &&
+    instantMs(latest.createdAt) === revision &&
     events
       .slice(0, -1)
-      .every((event) => time(object(event)?.createdAt) < revision)
+      .every(
+        (event) => (instantMs(object(event)?.createdAt) ?? Infinity) < revision,
+      )
   );
 }
 

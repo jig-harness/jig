@@ -47,15 +47,14 @@ async function idleFillRefusal(
   const fill = target.idleFill;
   if (
     repository.idleFill?.readyLabel !== fill.readyLabel ||
-    policy.factoryIdentity !== fill.assignee
+    policy.factoryIdentity !== fill.assignee ||
+    (launching && fill.assignmentRevision === undefined)
   )
     return "The repository changed its idle pickup policy. This pickup needs a fresh offer.";
   const assignment =
     fill.assignmentRevision !== undefined
       ? { assignee: fill.assignee, revision: fill.assignmentRevision }
-      : launching
-        ? { assignee: fill.assignee }
-        : undefined;
+      : undefined;
   const evidence = await source.reader.idleFillEvidence?.(
     repository,
     Number(target.itemId),

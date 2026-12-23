@@ -98,7 +98,10 @@ export interface LedgerOptions {
   readonly now: () => number;
   /** Look at the destination of an effect this host may have handed over. If
    * it throws, it has seen nothing. */
-  readonly observe: (effect: EffectTry) => Promise<Observation>;
+  readonly observe: (
+    effect: EffectTry,
+    handoffAtMs?: number,
+  ) => Promise<Observation>;
   /** What the machine knows of its own restarts and the service's. A launch
    * must start its worker as a child of this process, or they prove nothing. */
   readonly runtime?: Runtime;
@@ -441,7 +444,9 @@ export function effectLedger(options: LedgerOptions) {
 
   /** What proves the outcome of an effect that may have happened. */
   async function look(effect: EffectTry): Promise<Observation> {
-    const seen = await options.observe(effect).catch(() => undefined);
+    const seen = await options
+      .observe(effect, journal.handoffAt(effect))
+      .catch(() => undefined);
     const usable =
       seen &&
       "applied" in seen &&

@@ -192,7 +192,10 @@ export function machine(directory: string) {
 
 export interface LedgerParts {
   readonly wrap?: (hub: EffectHub) => EffectHub;
-  readonly observe?: (effect: EffectTry) => Observation;
+  readonly observe?: (
+    effect: EffectTry,
+    handoffAtMs?: number,
+  ) => Observation | Promise<Observation>;
   /** The machine itself, instead of its stand-in. */
   readonly runtime?: Runtime;
   readonly isolatedModels?: ReadonlySet<string>;
@@ -230,7 +233,7 @@ export function openLedger(
       key: signer.key,
     }),
     now,
-    observe: async (effect) => observe(effect),
+    observe: async (effect, handoffAtMs) => observe(effect, handoffAtMs),
     runtime,
     ...(isolatedModels ? { isolatedModels } : {}),
   });
