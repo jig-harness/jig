@@ -49,10 +49,7 @@ export function reloadedRunners(
         `Only stages, tiers, stageCaps, reserve and weight can be reloaded for runner ${prior?.name ?? runner.name}`,
       );
     if (isDeepStrictEqual(prior, runner)) return prior;
-    // A changed route still uses the same reserve hold if its reserve is equal.
-    return prior.reserve && isDeepStrictEqual(prior.reserve, runner.reserve)
-      ? { ...runner, reserve: prior.reserve }
-      : runner;
+    return runner;
   });
   return changed.every((runner, index) => runner === current.runners[index])
     ? current.runners

@@ -363,7 +363,11 @@ export async function runHost(
   async function decline(offer: Offer, refusal: Decline) {
     status.checkPause();
     // These declines rely on the sample that describes the constraint.
-    if (["no-capacity", "draining", "account-wall"].includes(refusal.reason)) {
+    if (
+      ["no-capacity", "draining", "account-wall", "policy-refused"].includes(
+        refusal.reason,
+      )
+    ) {
       const sent = await Promise.race([
         Promise.resolve(status.ended()).then(() => true),
         pause(2_000, ending).then(() => false),

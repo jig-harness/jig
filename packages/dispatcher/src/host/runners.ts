@@ -256,22 +256,37 @@ export function openRunners(options: RunnersOptions) {
     log,
   });
   const skips = new Map<string, Skip & { readonly stamp?: string }>();
-  const noReserve = {};
-  // An old offer can still reach its reserve after a reload. Its hold applies
-  // only to attempts using that reserve.
-  const reserveSkips = new WeakMap<
-    NonNullable<Runner["reserve"]>,
-    Map<string, Skip>
-  >();
-  const reservesFor = (runner: Runner) =>
-    reserveSkips.getOrInsertComputed(
-      runner.reserve ?? noReserve,
-      () => new Map(),
+  // An old offer can still reach its reserve after a reload. Holds are keyed
+  // by reserve value so reloading away and back keeps an unexpired hold.
+  const reserveSkips = new Map<string, Map<string, Skip>>();
+  const reserveKey = (reserve: Runner["reserve"]) =>
+    JSON.stringify(
+      Object.entries(reserve ?? {})
+        .filter(([, value]) => value !== undefined)
+        .toSorted(([left], [right]) => left.localeCompare(right)),
     );
+  const reserveMapFor = (runner: Runner) => {
+    const key = reserveKey(runner.reserve);
+    let records = reserveSkips.get(key);
+    if (!records) {
+      records = new Map();
+      reserveSkips.set(key, records);
+    }
+    return records;
+  };
+  const reserveSkipFor = (runner: Runner) =>
+    reserveSkips.get(reserveKey(runner.reserve))?.get(runner.name);
+  function pruneExpiredReserves(now: number) {
+    for (const [key, records] of reserveSkips) {
+      for (const [name, entry] of records)
+        if (now >= entry.untilMs) records.delete(name);
+      if (records.size === 0) reserveSkips.delete(key);
+    }
+  }
   const reported = new Map<string, number>();
   function localSkip(runner: Runner): Skip | undefined {
     const local = skips.get(runner.name);
-    const reserve = reservesFor(runner).get(runner.name);
+    const reserve = reserveSkipFor(runner);
     return local && (!reserve || local.untilMs >= reserve.untilMs)
       ? local
       : reserve;
@@ -369,11 +384,14 @@ export function openRunners(options: RunnersOptions) {
   function isLocallyUsable(runner: Runner): boolean {
     const { name } = runner;
     const now = clock.now();
-    const reserves = reservesFor(runner);
-    const until = reserves.get(name)?.untilMs ?? Infinity;
+    const key = reserveKey(runner.reserve);
+    const reserves = reserveSkips.get(key);
+    const until = reserves?.get(name)?.untilMs ?? Infinity;
     const ended = expireSkip(runner, now);
-    const reserveEnded = now >= until && reserves.delete(name);
-    const usable = !skips.has(name) && !reserves.has(name);
+    const reserveEnded =
+      now >= until && reserves !== undefined && reserves.delete(name);
+    if (reserves?.size === 0) reserveSkips.delete(key);
+    const usable = !skips.has(name) && !(reserves?.has(name) ?? false);
     if (ended || reserveEnded) {
       if (usable) log("runner-back", { runner: name });
       tell();
@@ -673,7 +691,7 @@ export function openRunners(options: RunnersOptions) {
   function limitedUntil(runner: Runner): number | null {
     const account = accountSkip(runner)?.untilMs ?? 0;
     const local = skips.get(runner.name);
-    const reserve = reservesFor(runner).get(runner.name);
+    const reserve = reserveSkipFor(runner);
     const until = Math.max(
       account,
       local?.why === "limit" ? local.untilMs : 0,
@@ -792,7 +810,7 @@ export function openRunners(options: RunnersOptions) {
     needsSkipCheck: () =>
       reported.size > 0 ||
       skips.size > 0 ||
-      config.runners.some((runner) => reservesFor(runner).has(runner.name)),
+      config.runners.some((runner) => reserveSkipFor(runner) !== undefined),
 
     /** Say of each runner whose time has come that it is back. The Hub offers
      * nothing to a host without one, so no offer would make it look. */
@@ -812,7 +830,8 @@ export function openRunners(options: RunnersOptions) {
       const reserve = seen && windowLimit(seen, runner, clock.now());
       if (reserve) {
         const { reason, resetsAtMs } = reserve;
-        skip(runner, "limit", reason, resetsAtMs, 0, reservesFor(runner));
+        pruneExpiredReserves(clock.now());
+        skip(runner, "limit", reason, resetsAtMs, 0, reserveMapFor(runner));
         return undefined;
       }
       const why = seen && WHY[seen.state];

@@ -332,8 +332,9 @@ export function hostHub(
           "invalid-arguments",
           "The host status report is invalid",
         );
-      const { runnerProviderRoutes, ...known } = sample;
-      const plain = withoutReasons(runnerProviderRoutes ? known : sample);
+      const { runnerSettingsRevision, ...withRoutes } = sample;
+      const { runnerProviderRoutes, ...known } = withRoutes;
+      const plain = withoutReasons(runnerProviderRoutes ? known : withRoutes);
       const { usableSlots, limitedBy, stageSlots, ...prior } = plain;
       const { accountBudgets, quotaWaits, quotaBlockedUntilMs, ...legacy } =
         prior;
@@ -364,12 +365,16 @@ export function hostHub(
         }
       }
 
-      if (runnerProviderRoutes && (await send(sample, true))) {
+      if (runnerSettingsRevision !== undefined && (await send(sample, true))) {
+        capacityReports = hadCapacity;
+        return;
+      }
+      if (runnerProviderRoutes && (await send(withRoutes, true))) {
         capacityReports = hadCapacity;
         return;
       }
       for (const form of statusForms(
-        runnerProviderRoutes ? known : sample,
+        runnerProviderRoutes ? known : withRoutes,
         plain,
       ))
         if (await send(form.payload, hadCapacity || hadBudgets)) {
