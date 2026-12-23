@@ -28,12 +28,14 @@ export const LEGACY_GITHUB_LOGIN_SOURCE =
  * address, `owner/name` settings and slugs, an issue key, a remote or web
  * address), as a pattern source without anchors: an organization or a user,
  * an Enterprise Managed User included, who can own repositories in their own
- * namespace on GitHub.com (`mona_acme/tools`). It takes the legacy grammar,
- * since an older account's name can keep hyphens today's grammar refuses; an
- * organization's name holds no underscore, so only a managed user's login
- * matches with a short code.
+ * namespace on GitHub.com (`mona_acme/tools`). At most 39 characters in all,
+ * the short code included; it keeps the legacy hyphens (doubled or
+ * trailing), since an older account's name can hold them; an organization's
+ * name holds no underscore, so only a managed user's login matches with a
+ * short code. The audit's configuration schema spells the same source out.
  */
-export const GITHUB_OWNER_SOURCE = LEGACY_GITHUB_LOGIN_SOURCE;
+export const GITHUB_OWNER_SOURCE =
+  "(?=[A-Za-z0-9_-]{1,39}(?![A-Za-z0-9_-]))[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9]{3,8})?";
 
 /** A repository's name after its owner, as Jig reads it in `owner/name`. */
 const REPOSITORY_NAME_SOURCE = "[A-Za-z0-9._-]+";

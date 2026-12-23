@@ -6,15 +6,24 @@
  * without one, and what no owner is stays refused.
  */
 import { describe, expect, it } from "bun:test";
-import { parseAddress } from "../address.ts";
-import { isGithubRepositorySlug } from "../forge-logins.ts";
-import { parseTrackerConfig } from "../tracker/config.ts";
-import { parseRef, repoFromRemote } from "../tracker/github/refs.ts";
+import { parseAddress } from "../../../plugin/shared/address.ts";
+import {
+  GITHUB_OWNER_SOURCE,
+  isGithubRepositorySlug,
+} from "../../../plugin/shared/forge-logins.ts";
+import { parseTrackerConfig } from "../../../plugin/shared/tracker/config.ts";
+import {
+  parseRef,
+  repoFromRemote,
+} from "../../../plugin/shared/tracker/github/refs.ts";
 import { parseReflection } from "../../../packages/harness/src/shared/reflection/settings.ts";
+import { loadSchema } from "../../../packages/harness/src/skills/audit/lib/schema.ts";
 
 const HOME = { owner: "acme", name: "app" };
-const MANAGED = ["mona_acme", "Mona_ACME", "mona-lisa_acme", "a_bcd"];
-/** Never an owner: a doubled or leading underscore, a short code too short or too long, two short codes, a leading hyphen. */
+/** The longest owner GitHub.com allows, short code included: 39 characters. */
+const LONGEST = `${"m".repeat(34)}_acme`;
+const MANAGED = ["mona_acme", "Mona_ACME", "mona-lisa_acme", "a_bcd", LONGEST];
+/** Never an owner: a doubled or leading underscore, a short code too short or too long, two short codes, a leading hyphen, 40 characters with or without a short code. */
 const NOT_OWNERS = [
   "mona__acme",
   "_acme",
@@ -23,6 +32,9 @@ const NOT_OWNERS = [
   "mona_abcdefghi",
   "mona_acme_corp",
   "-mona",
+  `${"m".repeat(35)}_acme`,
+  `${"m".repeat(39)}_acme`,
+  "m".repeat(40),
 ];
 
 describe("an Enterprise Managed User in a repository-owner position", () => {
@@ -124,5 +136,39 @@ describe("an Enterprise Managed User in a repository-owner position", () => {
           "/repo",
         ),
       ).toThrow("reflection.github.repository");
+  });
+
+  it("fits the audit schema's repository and board patterns", () => {
+    const pattern = (path: string) =>
+      new RegExp(
+        loadSchema().fields.find((f) => f.path === path)?.pattern ?? "$^",
+      );
+    for (const path of [
+      "issue_tracker.github.repository",
+      "reflection.github.repository",
+      "issue_tracker.github.project",
+    ])
+      expect(pattern(path).source).toContain(GITHUB_OWNER_SOURCE);
+    for (const path of [
+      "issue_tracker.github.repository",
+      "reflection.github.repository",
+    ]) {
+      const slug = pattern(path);
+      for (const owner of MANAGED)
+        expect(slug.test(`${owner}/tools`)).toBe(true);
+      for (const owner of NOT_OWNERS)
+        expect(slug.test(`${owner}/tools`)).toBe(false);
+    }
+    const board = pattern("issue_tracker.github.project");
+    for (const owner of MANAGED)
+      expect(board.test(`https://github.com/users/${owner}/projects/3`)).toBe(
+        true,
+      );
+    expect(board.test("https://github.com/orgs/acme/projects/3")).toBe(true);
+    for (const url of [
+      "https://github.com/orgs/mona_acme/projects/3",
+      "https://github.com/users/mona__acme/projects/3",
+    ])
+      expect(board.test(url)).toBe(false);
   });
 });
