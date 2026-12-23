@@ -275,6 +275,31 @@ function refusalOf(work: WorkItem, hostVisible: boolean): string | undefined {
   );
 }
 
+/** Why a host gave an attempt back before its agent started, by the code of
+ * its release. */
+const NOT_STARTED: Readonly<Record<string, string>> = {
+  "released:runner-budget-exhausted": "its agent's account had no budget left",
+  "released:runner-tool-unavailable": "the tool its agent needs was missing",
+  "released:refused-before-launch": "its machine refused to start it",
+  "released:tracker-rate-limited": "the tracker's request limit was reached",
+  "released:source-ineligible":
+    "its machine found it held or closed at its source",
+  "released:host-shutdown": "its machine shut down",
+  "released:lease-lapsed": "its lease ended",
+  "released:stopped": "it was stopped",
+};
+
+/** An attempt given back before its agent started did no work, so it is
+ * told apart from one that ended. Why is a detail of its host. */
+function notStartedText(
+  work: WorkItem,
+  terminal: string,
+  hostVisible: boolean,
+): string {
+  const why = hostVisible ? NOT_STARTED[terminal] : undefined;
+  return `${capital(nameOf(work))} did not start${why ? `: ${why}` : ""}.`;
+}
+
 const askedText = (work: WorkItem) =>
   `${capital(nameOf(work))}${agentOf(work)} asked a person${work.attempt?.question ? " and waits for the answer" : ""}.`;
 
@@ -289,6 +314,8 @@ function endText(
   if (terminal === "failed" && isFollowup(work))
     return [`${capital(nameOf(work))} failed.`, ...(refusal ? [refusal] : [])];
   if (refusal) return [refusal];
+  if (work.attempt?.releasedBeforeStart)
+    return [notStartedText(work, terminal, hostVisible)];
   if (hostVisible && isPublished(work)) return resultText(work);
   if (hostVisible && terminal === "asked") return [askedText(work)];
   return [

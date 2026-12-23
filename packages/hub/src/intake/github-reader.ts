@@ -1,6 +1,11 @@
 // Scope: the trusted GitHub reader (OP-SRC-03): pull requests, issues and the
 // checks of a commit, each bound to the repository's stable ID.
 import {
+  MAX_PULL_READ_REQUESTS,
+  PULL_CHECK_REPLAY_OPERATION,
+  pullCheckReplay,
+} from "@jig/protocol/merge-readiness";
+import {
   type ChangedFiles,
   changedFiles,
   COMPARE_OPERATION,
@@ -30,7 +35,6 @@ import {
   commitFacts,
   type GithubContext,
   issueFacts,
-  pullFacts,
 } from "./github-facts.ts";
 import {
   baseAt,
@@ -72,11 +76,13 @@ import {
 import {
   againstBaseTip,
   comparisonMoved,
-  readReadiness,
   reviewEvidence,
-  reviewPoints,
-  sameAcrossPages,
 } from "./github-readiness.ts";
+import {
+  type PageCursors,
+  PullRead,
+  pullComparison,
+} from "./github-pull-pages.ts";
 import { createReviewPermissionCache } from "./github-review-permission.ts";
 import type {
   GithubReader,
@@ -88,7 +94,6 @@ import type {
 import {
   answerErrors,
   below,
-  Gathered,
   nodesOf,
   missing,
   nextCursor,
@@ -110,7 +115,6 @@ import {
   targetNamespace,
 } from "./targets.ts";
 import { commitSha, itemNumber, type Json } from "./values.ts";
-import { reviewerFacts } from "./github-review-witness.ts";
 
 export type {
   GithubReader,
@@ -119,9 +123,6 @@ export type {
   ListedIssues,
   ManagedBase,
 } from "./github-reader-types.ts";
-
-/** The most pages one item may take before its read counts as incomplete. */
-const MAX_PAGES = 20;
 
 type Found = {
   readonly kind: "item";
@@ -194,19 +195,6 @@ function locate(
     : unread("not-visible");
 }
 
-/** What every page of one pull must agree on: both compared commits, the base
- * branch, and that nothing else about the pull changed. */
-function comparison(pull: Json): string {
-  return JSON.stringify([
-    pull.headRefOid,
-    pull.headRefName,
-    object(pull.headRepository)?.databaseId,
-    pull.baseRefOid,
-    pull.baseRefName,
-    pull.updatedAt,
-  ]);
-}
-
 /** One read in progress: its pages, and the repository it asks about. */
 interface Session {
   readonly forgeId: string;
@@ -253,94 +241,6 @@ function factContext(
     partial,
     observedAtMs: pages.startedAtMs,
   };
-}
-
-/** The pages of one pull, which must all describe one comparison. */
-class PullRead {
-  readonly threads = new Gathered();
-  readonly timeline = new Gathered();
-  #compared: string | undefined;
-  #partial = false;
-  #multiplePages = false;
-  #readiness: ReturnType<typeof readReadiness> | undefined;
-  #readinessSnapshot: string | undefined;
-
-  readonly #managed: boolean;
-
-  constructor(managed: boolean) {
-    this.#managed = managed;
-  }
-
-  #compareReadiness(pull: Json, policy: unknown): boolean {
-    if (comparisonMoved(pull)) return false;
-    const readiness = readReadiness(pull, policy);
-    const snapshot = JSON.stringify([
-      sameAcrossPages(readiness),
-      pull.isDraft,
-      pull.state,
-      pull.reviewDecision,
-    ]);
-    this.#readinessSnapshot ??= snapshot;
-    this.#readiness = readiness;
-    return snapshot === this.#readinessSnapshot;
-  }
-
-  /** The page as this read compares it. */
-  compared(found: Found): Found {
-    return this.#managed || "baseRef" in found.item
-      ? { ...found, item: againstBaseTip(found.item) }
-      : { ...found, item: { ...found.item, mergeable: "UNKNOWN" } };
-  }
-
-  /** Take one page. Answers why the pages are not whole, if they are not. */
-  take({ item: pull, partial, policy }: Found): CoverageGapReason | undefined {
-    const compared = comparison(pull);
-    this.#multiplePages = this.#compared !== undefined;
-    this.#compared ??= compared;
-    if (compared !== this.#compared) return "source-moved";
-    if (this.#managed && !this.#compareReadiness(pull, policy))
-      return "source-moved";
-    this.#partial ||= partial;
-    return this.threads.add(pull.reviewThreads) &&
-      this.timeline.add(pull.timelineItems)
-      ? undefined
-      : "incomplete-read";
-  }
-
-  finish(session: Session, found: Found): ReadOutcome<TargetAnswer> {
-    const facts = pullFacts(
-      {
-        pull: found.item,
-        threads: this.threads.nodes,
-        timeline: this.timeline.nodes,
-      },
-      factContext(session, { ...found, partial: this.#partial }),
-    );
-    if (!facts) return unread("invalid-reply");
-    return ok(
-      this.#readiness
-        ? {
-            ...facts,
-            pullReadiness: {
-              ...this.#readiness,
-              ...reviewerFacts(
-                found.item,
-                this.timeline.nodes,
-                this.#readiness.policy?.reviewWitness,
-                found.managedBase,
-              ),
-              points: reviewPoints(found.item, this.threads.nodes),
-              threadsComplete:
-                !this.#multiplePages && this.#readiness.threadsComplete,
-            },
-          }
-        : facts,
-    );
-  }
-
-  get done(): boolean {
-    return this.threads.done && this.timeline.done;
-  }
 }
 
 function pullReadFailure(reason: CoverageGapReason, managed: boolean) {
@@ -405,7 +305,7 @@ function stillCompares(current: ReadOutcome<Located>, found: Found): boolean {
   return (
     now.state === "OPEN" &&
     !comparisonMoved(now) &&
-    comparison(now) === comparison(found.item)
+    pullComparison(now) === pullComparison(found.item)
   );
 }
 
@@ -482,7 +382,7 @@ async function finishPull(
   session: Session,
   number: number,
   found: Found,
-  read: PullRead,
+  read: PullRead<Found>,
 ) {
   await session.markOf(found.item);
   let answer = read.finish(session, found);
@@ -518,46 +418,104 @@ async function finishPull(
   return ok({ ...answer.value, pullReadiness: { ...readiness, ...evidence } });
 }
 
+async function gatherPullContinuations(
+  read: PullRead<Found>,
+  seekPage: (cursors: PageCursors) => Promise<ReadOutcome<Located>>,
+  managed: boolean,
+): Promise<ReadOutcome<number>> {
+  let next = read.nextRequest();
+  let requests = 1;
+  for (; requests < MAX_PULL_READ_REQUESTS && next; requests += 1) {
+    const located = await seekPage(next);
+    if (!located.ok) return located;
+    // A pull that disappears between two pages settles nothing.
+    if (located.value.kind === "absent")
+      return pullReadFailure("source-moved", managed);
+    const broken = read.take(located.value, next);
+    if (broken) return pullReadFailure(broken, managed);
+    next = read.nextRequest();
+  }
+  return next ? unread("incomplete-read") : ok(requests);
+}
+
+async function verifyPullChecks(
+  session: Session,
+  number: number,
+  found: Found,
+  read: PullRead<Found>,
+  requests: number,
+): Promise<ReadOutcome<void>> {
+  const pages = read.checkPages();
+  if (!pages.length) return ok(undefined);
+  if (requests >= MAX_PULL_READ_REQUESTS) return unread("incomplete-read");
+  const replay = pullCheckReplay(found.item, pages);
+  const answer = await session.pages.page({
+    operation: PULL_CHECK_REPLAY_OPERATION,
+    query: replay.query,
+    variables: { ...address(session.repository), number, ...replay.variables },
+  });
+  if (!answer.ok) return answer;
+  const queryFailure = pullQueryFailure(answer.value, "pullRequest");
+  if (queryFailure) return queryFailure;
+  const repository = visibleRepository(answer.value, session.repository);
+  if (answerErrors(answer.value).length > 0) return unread("incomplete-read");
+  switch (replay.compare(repository?.pullRequest)) {
+    case "same":
+      return ok(undefined);
+    case "changed":
+      return pullReadFailure("source-moved", true);
+    case "incomplete":
+      return unread("incomplete-read");
+  }
+}
+
+async function gatherPull(
+  session: Session,
+  number: number,
+  managed: boolean,
+  firstPage?: ReadOutcome<Located>,
+): Promise<ReadOutcome<TargetAnswer>> {
+  const operation = managed ? "JigPullReadiness" : "JigPull";
+  const query = managed ? PULL_READINESS_QUERY : PULL_QUERY;
+  const sought = { field: "pullRequest", id: "number", value: number } as const;
+  const read = new PullRead<Found>(managed);
+  const seekPage = (cursors: PageCursors) =>
+    seek(
+      session,
+      { operation, query, variables: { number, ...cursors } },
+      sought,
+    );
+  const start = read.firstRequest();
+  const first = firstPage ?? (await seekPage(start));
+  if (!first.ok) return first;
+  if (first.value.kind === "absent") return ok(first.value);
+  const firstProblem = read.take(first.value, start);
+  if (firstProblem) return pullReadFailure(firstProblem, managed);
+
+  const complete = await gatherPullContinuations(read, seekPage, managed);
+  if (!complete.ok) return complete;
+  const found = read.first;
+  if (!found) return unread("incomplete-read");
+  const verified = await verifyPullChecks(
+    session,
+    number,
+    found,
+    read,
+    complete.value,
+  );
+  return verified.ok
+    ? await finishPull(session, number, found, read)
+    : verified;
+}
+
 async function readPull(
   session: Session,
   number: number,
   managed: boolean,
   firstPage?: ReadOutcome<Located>,
 ): Promise<ReadOutcome<TargetAnswer>> {
-  const answered = (answer: ReadOutcome<TargetAnswer>) =>
-    withPullSendEvidence(answer, session.pages.lastSentAtMs, managed);
-  const operation = managed ? "JigPullReadiness" : "JigPull";
-  const query = managed ? PULL_READINESS_QUERY : PULL_QUERY;
-  const read = new PullRead(managed);
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const variables = {
-      number,
-      threads: read.threads.cursor,
-      history: read.timeline.cursor,
-    };
-    const located =
-      firstPage ??
-      (await seek(
-        session,
-        { operation, query, variables },
-        { field: "pullRequest", id: "number", value: number },
-      ));
-    firstPage = undefined;
-    if (!located.ok) return answered(located);
-    // A pull that disappears between two pages settles nothing.
-    if (located.value.kind === "absent")
-      return answered(
-        page === 0
-          ? ok(located.value)
-          : pullReadFailure("source-moved", managed),
-      );
-    const found = read.compared(located.value);
-    const broken = read.take(found);
-    if (broken) return answered(pullReadFailure(broken, managed));
-    if (read.done)
-      return answered(await finishPull(session, number, found, read));
-  }
-  return answered(unread("incomplete-read"));
+  const answer = await gatherPull(session, number, managed, firstPage);
+  return withPullSendEvidence(answer, session.pages.lastSentAtMs, managed);
 }
 
 async function readPullBatch(

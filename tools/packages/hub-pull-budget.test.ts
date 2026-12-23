@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { createGraphqlTransport } from "../../packages/hub/src/adapters/sources/graphql-transport.ts";
 import { memoryScratchRoot } from "../design/memory-scratch.ts";
 import { startDeadline } from "../../packages/hub/src/core/clock.ts";
+import { judgePull } from "../../packages/hub/src/core/pull-readiness.ts";
 import { governedCall } from "../../packages/hub/src/core/governed-call.ts";
 import {
   createHarness,
@@ -29,6 +30,7 @@ import {
   deliver,
   list,
   PULL,
+  pullAnswer,
   pullData,
   refused,
   REPOSITORY,
@@ -224,6 +226,112 @@ test("40 open pulls stay inside the hourly budget with fresh evidence", async ()
   }
   expect(counts()).toEqual({ comparisons: 40, requests: 280 });
 }, 90_000);
+
+test.each([
+  { pageCount: 11, replay: "unchanged" },
+  { pageCount: 11, replay: "changed first page" },
+  { pageCount: 11, replay: "missing last page" },
+  { pageCount: 20, replay: "out of request budget" },
+])(
+  "$pageCount pages of checks and resolved threads with replay $replay",
+  async ({ pageCount, replay }) => {
+    const governed = createHarness();
+    const pageSize = 100;
+    let requests = 0;
+    const pageOf = <T>(cursor: unknown, node: (index: number) => T) => {
+      const page = Number(cursor ?? 0);
+      return list(
+        Array.from({ length: pageSize }, (_, index) =>
+          node(page * pageSize + index),
+        ),
+        page + 1 < pageCount ? String(page + 1) : undefined,
+      );
+    };
+    const headPage = (cursor: unknown, changed = false) => ({
+      target: {
+        oid: HEAD,
+        statusCheckRollup: {
+          contexts: pageOf(cursor, (index) => ({
+            __typename: "CheckRun",
+            databaseId: index + 1,
+            name: "gates",
+            isRequired: true,
+            status: "COMPLETED",
+            conclusion: changed && index === 0 ? "FAILURE" : "SUCCESS",
+          })),
+        },
+      },
+    });
+    const reader = createGithubReader({
+      forgeId: FORGE,
+      repositories: [REPOSITORY],
+      scope: {
+        check: async () => ({ kind: "served", authorityGeneration: 1 }),
+      },
+      governed,
+      key: TRACKER,
+      requestId: () => uniqueRequestId("paged-checks"),
+      tracksReadiness: () => true,
+      async transport({ operation, variables }) {
+        requests++;
+        if (operation === "JigPullCheckReplay") {
+          const pages: Record<string, unknown> = {};
+          for (let index = 0; index < pageCount; index++) {
+            const cursor = index === 0 ? null : String(index);
+            expect(variables[`check${index}`]).toBe(cursor);
+            if (replay === "missing last page" && index === pageCount - 1)
+              continue;
+            pages[`checkPage${index}`] = headPage(
+              cursor,
+              replay === "changed first page",
+            );
+          }
+          return pullAnswer({ baseRef: { target: { oid: BASE } }, ...pages });
+        }
+        const { checks, threads } = variables;
+        return pullAnswer({
+          baseRef: { target: { oid: BASE, file: null } },
+          mergeable: "MERGEABLE",
+          reviewDecision: null,
+          reviewThreads: {
+            ...pageOf(threads, (index) => ({
+              id: `thread-${index}`,
+              isResolved: true,
+            })),
+            totalCount: pageCount * pageSize,
+          },
+          headRef: headPage(checks),
+        });
+      },
+    });
+    const answer = await reader.read(PULL);
+    if (replay === "unchanged") {
+      assert(answer.ok && answer.value.kind === "found");
+      const { coverage, pullReadiness, reads } = answer.value;
+      const observation = reads.find(
+        (read) => read.kind === "forge",
+      )?.observation;
+      assert(observation && pullReadiness);
+      expect(pullReadiness.checks).toHaveLength(pageCount * pageSize);
+      expect(
+        judgePull(observation, pullReadiness, coverage === "complete"),
+      ).toMatchObject({
+        checks: "passed",
+        reasons: [],
+      });
+    } else {
+      const problem =
+        replay === "changed first page"
+          ? { code: "source-moved", retireReadiness: true }
+          : { code: "incomplete-read" };
+      assert(!answer.ok);
+      expect(answer.failure).toMatchObject(problem);
+    }
+    expect(requests).toBe(
+      replay === "out of request budget" ? 20 : pageCount + 1,
+    );
+  },
+);
 
 test.each([
   { name: "a standalone read", count: 1, mode: undefined },

@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { connectorGrants } from "../../identity/connector-grant.ts";
 import type { StoredEnrollment } from "../../storage/enrollment-records.ts";
-import { readConnectors, snapshotKeyOf } from "../connectors-config.ts";
+import {
+  nativeViewerRepositories,
+  readConnectors,
+  snapshotKeyOf,
+  viewerRepositories,
+} from "../connectors-config.ts";
 
 const known = [
   {
@@ -154,6 +159,144 @@ describe("the connectors of a configuration", () => {
     ],
   ])("are refused with %s", (_, value) => {
     expect(() => readConnectors(value, known)).toThrow();
+  });
+
+  test("keep coinciding numeric IDs across forges while scoping viewer tracker work to native bindings", () => {
+    const colliding = { ...gadgets, repositoryId: "1" };
+    const config = readConnectors({ repositories: [colliding] }, known);
+    expect(config.repositories).toEqual([...known, colliding]);
+    expect(
+      viewerRepositories(config, [
+        { repositoryId: "1", repoId: "sample/widgets" },
+      ]),
+    ).toEqual([
+      {
+        repositoryId: "1",
+        repoId: "sample/widgets",
+        workPartition: 'repo:["github.com","1"]',
+        trackerWork: true,
+      },
+      {
+        repositoryId: "1",
+        repoId: "sample/gadgets",
+        workPartition: 'repo:["forge","1"]',
+        trackerWork: false,
+      },
+    ]);
+  });
+
+  test("accept ambiguous viewer grant names for intake and exclude colliding connectors from viewer reads", () => {
+    const sameAsNative = {
+      sourceInstanceId: "forge",
+      repositoryId: "3",
+      name: "sample/widgets",
+    };
+    const caseOfNative = {
+      sourceInstanceId: "github.com",
+      repositoryId: "4",
+      name: "Sample/Widgets",
+    };
+    const sharedA = {
+      sourceInstanceId: "forge-a",
+      repositoryId: "5",
+      name: "sample/shared",
+    };
+    const sharedB = {
+      sourceInstanceId: "forge-b",
+      repositoryId: "6",
+      name: "Sample/Shared",
+    };
+    const config = readConnectors(
+      { repositories: [gadgets, sameAsNative, sharedA, sharedB] },
+      known,
+    );
+    expect(config.repositories).toHaveLength(5);
+    // One source refuses names that differ only in case at startup; viewer
+    // reads still omit such a binding when handed one.
+    expect(() =>
+      readConnectors({ repositories: [caseOfNative] }, known),
+    ).toThrow();
+    const withCaseOfNative = {
+      ...config,
+      repositories: [
+        ...config.repositories,
+        { ...caseOfNative, formerNames: [] },
+      ],
+    };
+    expect(
+      viewerRepositories(withCaseOfNative, [
+        { repositoryId: "1", repoId: "sample/widgets" },
+      ]),
+    ).toEqual([
+      {
+        repositoryId: "1",
+        repoId: "sample/widgets",
+        workPartition: 'repo:["github.com","1"]',
+        trackerWork: true,
+      },
+      {
+        repositoryId: "2",
+        repoId: "sample/gadgets",
+        workPartition: 'repo:["forge","2"]',
+        trackerWork: false,
+      },
+    ]);
+  });
+
+  test("omits native repositories whose case-insensitive grant names collide with each other", () => {
+    const nativeKnown = [
+      {
+        sourceInstanceId: "github.com",
+        repositoryId: "1",
+        name: "Sample/Widgets",
+        formerNames: [],
+      },
+      {
+        sourceInstanceId: "github.com",
+        repositoryId: "2",
+        name: "sample/widgets",
+        formerNames: [],
+      },
+      {
+        sourceInstanceId: "github.com",
+        repositoryId: "3",
+        name: "sample/other",
+        formerNames: [],
+      },
+    ];
+    // Startup refuses these names; viewer reads still omit them when handed.
+    expect(() => readConnectors(undefined, nativeKnown)).toThrow();
+    const config = {
+      repositories: [...nativeKnown, gadgets],
+      snapshotKeys: [],
+    };
+    const native = [
+      { repositoryId: "1", repoId: "sample/widgets" },
+      { repositoryId: "2", repoId: "sample/widgets" },
+      { repositoryId: "3", repoId: "sample/other" },
+    ];
+    expect(viewerRepositories(config, native)).toEqual([
+      {
+        repositoryId: "3",
+        repoId: "sample/other",
+        workPartition: 'repo:["github.com","3"]',
+        trackerWork: true,
+      },
+      {
+        repositoryId: "2",
+        repoId: "sample/gadgets",
+        workPartition: 'repo:["forge","2"]',
+        trackerWork: false,
+      },
+    ]);
+    expect(nativeViewerRepositories(native)).toEqual([
+      {
+        repositoryId: "3",
+        repoId: "sample/other",
+        workPartition: 'repo:["github.com","3"]',
+        trackerWork: true,
+      },
+    ]);
   });
 });
 

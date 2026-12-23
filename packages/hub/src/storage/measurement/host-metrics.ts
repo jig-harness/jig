@@ -234,7 +234,8 @@ export type EndedOutcome = "completed" | "failed" | "aborted";
  * them. Only attempts the reader may see are named. Whether any other attempt
  * of the window stays unnamed says `partial`; no count of those is given. */
 /** The repositories that the inputs of a work order's offers belong to now, as
- * `workBoundary` reads them, or unknown. */
+ * `workBoundary` reads them (or qualified by their forge partitions), or
+ * unknown. */
 function inputBoundary(stored: string | null): Boundary {
   const names = stored === null ? [] : parseStoredJson(stored);
   return Array.isArray(names) &&
@@ -250,14 +251,15 @@ function endedWorkOf(
   sight: Sight,
   nowMs: number,
 ) {
-  // `finished` and `workBoundary` in one read, a row per work order and
-  // recorded boundary. An input without a repository reads as ''.
+  // `finished` and both of `maySee`'s input boundaries in one read, a row per
+  // work order and recorded boundary. An input without a repository reads as ''.
   const ended = tx.all<{
     work_id: string | null;
     boundary: string | null;
     attempts: bigint;
     disputed: bigint;
     inputs: string | null;
+    qualified: string | null;
   }>(
     sql`WITH ended AS (SELECT o.work_id,o.boundary,
         SUM(json_type(o.details,'$.disputedBy') IS NULL) AS attempts,
@@ -272,14 +274,20 @@ function endedWorkOf(
         json_extract(i.value,'$.target') AS target
       FROM offer AS f,json_each(f.payload,'$.inputs') AS i
       WHERE f.p='work' AND f.work_id IN (SELECT work_id FROM ended)),
-    repos AS (SELECT n.work_id,CASE WHEN n.part LIKE 'repo:%'
-        THEN json_extract(substr(n.part,6),'$[1]')
-        ELSE (SELECT s.repo FROM source_item AS s WHERE s.p=n.part AND s.item=n.target)
-      END AS repo FROM inputs AS n)
-    SELECT e.work_id,e.boundary,e.attempts,e.disputed,
-      (SELECT json_group_array(DISTINCT coalesce(r.repo,'')) FROM repos AS r
-        WHERE r.work_id=e.work_id) AS inputs
-    FROM ended AS e`,
+    repos AS (SELECT n.work_id,
+        CASE WHEN n.part NOT LIKE 'repo:%' THEN
+          (SELECT s.repo FROM source_item AS s WHERE s.p=n.part AND s.item=n.target)
+        WHEN json_type(substr(n.part,6),'$[1]')='text'
+          THEN json_extract(substr(n.part,6),'$[1]') END AS repo,
+        CASE WHEN n.part NOT LIKE 'repo:%' THEN
+          (SELECT s.repo FROM source_item AS s WHERE s.p=n.part AND s.item=n.target)
+        WHEN json_type(substr(n.part,6),'$[1]')='text' THEN n.part END AS qualified
+      FROM inputs AS n),
+    offered AS (SELECT work_id,json_group_array(DISTINCT coalesce(repo,'')) AS inputs,
+        json_group_array(DISTINCT coalesce(qualified,'')) AS qualified
+      FROM repos GROUP BY work_id)
+    SELECT e.work_id,e.boundary,e.attempts,e.disputed,f.inputs,f.qualified
+    FROM ended AS e LEFT JOIN offered AS f ON f.work_id=e.work_id`,
   );
   let partial = purgedSince(tx, nowMs - DAY_MS);
   const attempts = new Map<string, number>();
@@ -290,7 +298,7 @@ function endedWorkOf(
     if (
       workId === null ||
       sight.of(storedBoundary(row.boundary) ?? inputs) !== "visible" ||
-      sight.of(inputs) !== "visible"
+      sight.of(inputBoundary(row.qualified)) !== "visible"
     ) {
       partial = true;
       continue;
