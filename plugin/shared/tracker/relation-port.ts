@@ -42,6 +42,22 @@ export interface RelationMigration {
   dryRun: boolean;
   /** Issues whose comments were read. */
   scanned: number;
+  /** With `dryRun`: the content-creating writes a real run would send. */
+  writes?: number;
+  /** With `dryRun`: how long the pacing between those writes takes, in milliseconds. */
+  expectedDurationMs?: number;
+  /**
+   * Set when GitHub refused a call for a rate limit; the run stopped instead
+   * of sending more, and a later run resumes from where it stopped.
+   */
+  stopped?: {
+    issue: string;
+    related: string[];
+    comment?: string;
+    reason: string;
+    /** When GitHub lets the credential send again, ISO 8601, or `null` when it named none. */
+    retryAt: string | null;
+  };
   /** Native links written, one per pair of issues. */
   links: Array<{ issue: string; related: string }>;
   /** Comments whose link is native and which are now marked superseded. */

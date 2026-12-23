@@ -105,8 +105,13 @@
  * `migrate-relations` converts the relations an adapter once kept as text
  * into the tracker's own (GitHub: the `related` comments become related
  * links and are marked superseded), and reports what it converted; with
- * `--dry-run` it writes nothing. Run it again after a failure: it only does
- * what is left.
+ * `--dry-run` it writes nothing and reports in `writes` how many writes a
+ * real run would send and in `expectedDurationMs` how long their pacing
+ * takes. A real run spaces its content-creating writes at least a second
+ * apart to stay under GitHub's secondary rate limit. A rate-limit refusal
+ * stops the run and reports `stopped` (the issue, related keys, comment,
+ * reason and `retryAt`); run it again at that time: it only does what is
+ * left.
  *
  * `attach` attaches a file in the form the tracker offers (`form`: Linear
  * and Jira `upload`; GitHub Issues a `comment` carrying a text file that
