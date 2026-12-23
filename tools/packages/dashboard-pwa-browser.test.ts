@@ -2,20 +2,24 @@
 // safe-area layout at 390 px portrait and landscape, cache-safe service
 // worker, offline fallback and server kill switch through Hub and front.
 import { expect, test } from "bun:test";
-import { strict as assert } from "node:assert";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
-import { createServer, request as httpRequest } from "node:http";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserWindow, HTMLElement } from "happy-dom";
 import { chromium, type Page } from "playwright-core";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
-import { createFront } from "../../packages/front/src/front.ts";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { buildPackage } from "./build-package.ts";
-import { enrollmentScratch, FRONT_SECRET } from "./hub-enrollment-fixture.ts";
+import {
+  browserLaunchOptions,
+  type BrowserNavigator,
+  changedRelay,
+  openRelayStack,
+  openServeProxy,
+} from "./dashboard-pwa-fixture.ts";
+import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
-import { ISSUE, keepIssue, openWork } from "./hub-work-fixture.ts";
+import { terms } from "./hub-viewer-requests.ts";
+import { FORGE, ISSUE, keepIssue } from "./hub-work-fixture.ts";
 
 // Callbacks passed to `page.evaluate` run in Chromium, not Bun.
 declare const document: BrowserWindow["document"];
@@ -46,35 +50,8 @@ declare const caches: {
     match(url: string): Promise<{ text(): Promise<string> } | undefined>;
   }>;
 };
-interface BrowserServiceWorker {
-  readonly scriptURL: string;
-  readonly state: string;
-  addEventListener(type: "statechange", listener: () => void): void;
-  removeEventListener(type: "statechange", listener: () => void): void;
-}
-interface BrowserNavigator {
-  readonly serviceWorker: {
-    readonly ready: Promise<{
-      readonly active: BrowserServiceWorker | null;
-    }>;
-    getRegistrations(): Promise<readonly unknown[]>;
-  };
-}
 
 const ROOT = join(import.meta.dirname, "../..");
-
-function browserLaunchOptions() {
-  const configured =
-    process.env.JIG_TEST_CHROMIUM ??
-    process.env.JIG_CHROMIUM ??
-    Bun.which("google-chrome") ??
-    Bun.which("chromium");
-  if (configured && existsSync(configured))
-    return { executablePath: configured };
-  return existsSync("/opt/google/chrome/chrome")
-    ? { channel: "chrome" as const }
-    : { executablePath: chromium.executablePath() };
-}
 
 function storedViewExists(): Promise<boolean> {
   return new Promise((resolve) => {
@@ -102,139 +79,6 @@ async function phonePictures(page: Page) {
   }
 }
 
-async function openServeProxy(
-  assetsSocket: () => string,
-  feedSocket: () => string,
-  mayUpdateWorker: () => boolean,
-) {
-  const server = createServer((incoming, reply) => {
-    if (incoming.headers["service-worker"] === "script" && !mayUpdateWorker()) {
-      reply.writeHead(503);
-      reply.end();
-      return;
-    }
-    const headers: Record<string, string> = {};
-    for (let i = 0; i < incoming.rawHeaders.length; i += 2) {
-      const k = incoming.rawHeaders[i]?.toLowerCase() ?? "";
-      const v = incoming.rawHeaders[i + 1] ?? "";
-      if (k && k !== "host" && k !== "connection") headers[k] = v;
-    }
-    headers["x-forwarded-host"] = incoming.headers.host ?? "";
-    headers["tailscale-user-login"] = "alice@example.com";
-    const path = incoming.url ?? "/";
-    const out = httpRequest(
-      {
-        socketPath: path.startsWith("/feed/") ? feedSocket() : assetsSocket(),
-        path,
-        method: incoming.method ?? "GET",
-        headers,
-      },
-      (res) => {
-        reply.writeHead(res.statusCode ?? 502, res.headers);
-        res.pipe(reply);
-      },
-    );
-    out.on("error", () => {
-      if (!reply.headersSent) {
-        reply.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
-        reply.end("The Hub does not answer.\n");
-      }
-    });
-    incoming.pipe(out);
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const addr = server.address();
-  assert(addr && typeof addr !== "string");
-  return {
-    origin: `http://127.0.0.1:${addr.port}`,
-    close() {
-      server.closeAllConnections();
-      server.close();
-    },
-  };
-}
-
-async function openFrontSocket(
-  socketPath: string,
-  hubUrl: string,
-  origin: string,
-) {
-  const server = createFront({
-    hubUrl,
-    dashboardOrigin: origin,
-    secret: FRONT_SECRET,
-  });
-  await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-  return {
-    socketPath,
-    close() {
-      server.closeAllConnections();
-      server.close();
-    },
-  };
-}
-
-function changedRelay(
-  relay: ReturnType<typeof loadRelay>,
-  script: string,
-): ReturnType<typeof loadRelay> {
-  const file = (path: string) => Buffer.from(relay.get(path) ?? []).toString();
-  const integrity = (text: string) =>
-    `sha256-${createHash("sha256").update(text).digest("base64")}`;
-  const oldApp = file("/relay.js");
-  const oldPage = file("/relay.html");
-  const app = `${oldApp}\n${script}\n`;
-  const page = oldPage.replace(integrity(oldApp), integrity(app));
-  const digest = createHash("sha256").update(app).digest("hex").slice(0, 24);
-  const worker = file("/sw.js")
-    .replaceAll(integrity(oldApp), integrity(app))
-    .replaceAll(integrity(oldPage), integrity(page))
-    .replace(/jig-relay-[a-f0-9]{24}/, `jig-relay-${digest}`);
-  return new Map(relay)
-    .set("/relay.js", Buffer.from(app))
-    .set("/relay.html", Buffer.from(page))
-    .set("/sw.js", Buffer.from(worker));
-}
-
-async function openRelayStack(
-  scratch: Parameters<typeof openWork>[0],
-  origin: string,
-  relay: ReturnType<typeof loadRelay>,
-  serviceWorker = true,
-) {
-  const hub = await openWork(scratch, {
-    relay,
-    dashboardOrigin: origin,
-    serviceWorker,
-  });
-  await keepIssue(hub, ISSUE, scratch.clock.now(), {
-    title: "Fix the widget",
-    issueLabels: ["bug"],
-    assignee: "person-1",
-    workflowState: "in-progress",
-  });
-  assert(hub.listeners.auth);
-  const assets = await openFrontSocket(
-    join(scratch.directory, "assets.sock"),
-    hub.listeners.auth.origin,
-    origin,
-  );
-  const feed = await openFrontSocket(
-    join(scratch.directory, "feed.sock"),
-    hub.listeners.feed.origin,
-    origin,
-  );
-  return {
-    assets,
-    feed,
-    stopHub: () => hub[Symbol.asyncDispose](),
-    close() {
-      assets.close();
-      feed.close();
-    },
-  };
-}
-
 test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
   "Chromium installs Relay, respects safe areas at 390 px, serves offline fallback, and obeys server worker kill switch",
   async () => {
@@ -251,10 +95,25 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
     let assetsSocket = "";
     let feedSocket = "";
     let mayUpdateWorker = true;
+    let delayInstall = false;
+    const slowShellFiles = new Set<string>();
     const proxy = await openServeProxy(
       () => assetsSocket,
       () => feedSocket,
       () => mayUpdateWorker,
+      undefined,
+      {
+        responseDelay(path, headers) {
+          if (
+            !delayInstall ||
+            headers["x-jig-relay-shell"] !== "1" ||
+            (path !== "/relay.html" && path !== "/relay.js")
+          )
+            return 0;
+          slowShellFiles.add(path);
+          return 6_400;
+        },
+      },
     );
     const serve = async (
       target: typeof scratch,
@@ -267,6 +126,21 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       return stack;
     };
     let stack = await serve(scratch, relay);
+    await stack.hub.admin.allowViewer({
+      ...terms,
+      workIdentities: [{ source: FORGE, id: "person-1" }],
+    });
+    const now = scratch.clock.now();
+    await keepIssue(stack.hub, ISSUE, now, {
+      title: "Fix the widget",
+      assignee: "person-1",
+      workflowState: "in-progress",
+    });
+    await keepIssue(stack.hub, `issue:${FORGE}:1001:99`, now + 1, {
+      title: "Teammate newest task",
+      assignee: "other",
+      workflowState: "in-progress",
+    });
     const replace = async (target: typeof scratch, build: typeof relay) => {
       await stack.stopHub();
       stack.close();
@@ -456,6 +330,12 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       expect(await page.evaluate(storedViewExists)).toBe(true);
       await page.goto(`${proxy.origin}/#work`);
       await page.getByText("Fix the widget", { exact: true }).waitFor();
+      const whose = page.getByRole("combobox", { name: "Whose work" });
+      await whose.selectOption("Everyone");
+      await page.getByText("Teammate newest task", { exact: true }).waitFor();
+      await whose.selectOption("Mine");
+      await page.getByRole("radio", { name: "Being worked on 1" }).waitFor();
+      expect(await page.getByText("Teammate newest task", { exact: true }).count()).toBe(0);
       await page.goto("about:blank");
       await page.setViewportSize({ width: 390, height: 844 });
       await context.setOffline(true);
@@ -467,6 +347,15 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await page
         .getByText("Fix the widget", { exact: true })
         .waitFor({ timeout: 5_000 });
+      expect(await page.getByText("Teammate newest task", { exact: true }).count()).toBe(0);
+      await page.getByText(/Work saved .+ ago/).waitFor();
+      await whose.selectOption("Everyone");
+      await page.getByText("Teammate newest task", { exact: true }).waitFor();
+      await whose.selectOption("Mine");
+      await page.getByRole("radio", { name: /^Queue/ }).check();
+      await page.getByText("This Work choice can’t be shown offline.").waitFor();
+      await page.getByRole("radio", { name: /^Being worked on/ }).check();
+      await page.getByText("Fix the widget", { exact: true }).waitFor();
       await page.getByText(/as of \d\d:\d\d/).waitFor();
       await page.getByText(/Can’t reach Jig/).waitFor();
       expect(
@@ -522,16 +411,24 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await context.setOffline(false);
 
       await page.goto("about:blank");
+      delayInstall = true;
       await replace(
         upgrade,
         changedRelay(relay, 'document.body.dataset.relayVersion = "updated";'),
       );
+      const openedAt = Date.now();
       await page.goto(`${proxy.origin}/`, { waitUntil: "domcontentloaded" });
+      expect(
+        await page.locator("body").getAttribute("data-relay-version"),
+      ).toBeNull();
       await page.waitForFunction(
         () => document.body.getAttribute("data-relay-version") === "updated",
         undefined,
-        { timeout: 10_000 },
+        { timeout: 28_000 },
       );
+      expect(Date.now() - openedAt).toBeGreaterThanOrEqual(12_800);
+      delayInstall = false;
+      expect([...slowShellFiles].sort()).toEqual(["/relay.html", "/relay.js"]);
       const scriptSrc = await page.locator("script[src]").getAttribute("src");
       const styleHref = await page
         .locator('link[rel="stylesheet"]')
@@ -637,5 +534,5 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       proxy.close();
     }
   },
-  60_000,
+  90_000,
 );

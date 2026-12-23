@@ -586,6 +586,54 @@ async function branchConfig(
 }
 
 /**
+ * The repository file `path` as `commit` holds it in the clone at `root`,
+ * `null` when the commit has no such file; a failure when the commit or the
+ * file cannot be read. The read refuses replacement refs, hooks and
+ * file-system monitors, as every read of the clone here does.
+ */
+export async function readFileAtCommit(
+  root: string,
+  commit: string,
+  path: string,
+): Promise<Outcome<string | null, "unreadable">> {
+  if (!COMMIT_ID.test(commit))
+    return failed(
+      "unreadable",
+      `${oneLine(commit, 80)} is not a full commit id`,
+    );
+  const listed = await git(
+    [
+      "-C",
+      root,
+      ...GIT_READ_FLAGS,
+      "ls-tree",
+      "--full-tree",
+      "--name-only",
+      commit,
+      "--",
+      path,
+    ],
+    readOptions(),
+  );
+  if (listed.code !== 0)
+    return failed(
+      "unreadable",
+      `${path} at ${commit.slice(0, 12)} could not be listed: ${oneLine(listed.stderrTail || listed.stderr)}`,
+    );
+  if (listed.stdout.trim() === "") return ok(null);
+  const read = await git(
+    ["-C", root, ...GIT_READ_FLAGS, "cat-file", "blob", `${commit}:${path}`],
+    readOptions(),
+  );
+  if (read.code !== 0)
+    return failed(
+      "unreadable",
+      `${path} at ${commit.slice(0, 12)} could not be read: ${oneLine(read.stderrTail || read.stderr)}`,
+    );
+  return ok(read.stdout);
+}
+
+/**
  * Fields of a snapshot's `.config/jig.yaml` (`section.field`), each `null`
  * when it does not set it, with the ref and the commit it holds them at. A
  * snapshot that was not read, or whose file or

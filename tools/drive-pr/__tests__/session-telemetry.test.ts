@@ -245,8 +245,10 @@ describe("Codex's totals across a session_meta record", () => {
   };
 
   it("counts a new counter whole, a continuing one by its difference, and says when it cannot tell", () => {
-    expect(after({ input_tokens: 80 })).toEqual([130, false]);
-    expect(after({ input_tokens: 30 })).toEqual([80, false]);
+    expect(after({ input_tokens: 80, output_tokens: 0 })).toEqual([130, false]);
+    expect(after({ input_tokens: 30, output_tokens: 0 })).toEqual([80, false]);
+    expect(after({ input_tokens: 30 })).toEqual([80, true]);
+    expect(after({})).toEqual([80, true]);
     expect(after(null)).toEqual([80, true]);
   });
 });

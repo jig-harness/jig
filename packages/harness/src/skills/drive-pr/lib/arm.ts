@@ -59,6 +59,7 @@ import { driveTs, drives } from "./driver/paths.ts";
 import type { HarnessName } from "../../../../../../plugin/shared/agent-harness/index.ts";
 import type { ArmDriveMode } from "../../../../../../plugin/shared/drive/overlay.ts";
 import { codexPermission, type PassArgs, permissionMode } from "./pass-args.ts";
+import { launchProofWords } from "../../../local/launch-proof.ts";
 import { runTabEnv } from "../../../shared/orca-tabs.ts";
 import {
   DISPATCHED_FROM_VARIABLE,
@@ -737,6 +738,7 @@ export async function arm(
     commandLine([
       ...sessionOverrides(env),
       ...runTabEnv(env),
+      ...launchProofWords(env),
       ...dispatchedFromEnv(env),
       ...base.argv,
     ]),

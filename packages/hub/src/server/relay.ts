@@ -6,6 +6,25 @@ import type { ReplyFrame } from "./reply.ts";
 import type { HubListener, HubOptions } from "./types.ts";
 import { readHeaders, readTarget } from "./wire.ts";
 
+/** Response header on `viewer.hello` naming the dashboard build or `"off"`. */
+export const RELAY_BUILD_HEADER = "X-Jig-Dashboard-Build";
+
+/** The dashboard build this Hub serves (`jig-relay-<24hex>`), or `"off"` when
+ * the Hub serves no service worker (disabled or pre-PWA bundle). */
+export function servedRelayBuild(
+  relay: HubOptions["relay"],
+  serviceWorker: boolean,
+): string | undefined {
+  if (!relay) return undefined;
+  if (!serviceWorker) return "off";
+  const sw = relay.get("/sw.js");
+  if (!sw) return "off";
+  const text = Buffer.from(sw.buffer, sw.byteOffset, sw.byteLength).toString(
+    "utf8",
+  );
+  return /\bjig-relay-[a-f0-9]{24}\b/.exec(text)?.[0] ?? "off";
+}
+
 interface AssetSpec {
   readonly type: string;
   readonly cacheControl: string;
@@ -52,15 +71,7 @@ const KILL_SWITCH_WORKER = Buffer.from(
     '      .then((names) => Promise.all(names.filter((name) => name.startsWith("jig-relay-")).map((name) => self.caches.delete(name))))',
     "      .catch(() => undefined)",
     "      .then(() => self.clients.claim())",
-    "      .then(async () => {",
-    '        const pages = await self.clients.matchAll({ type: "window" });',
-    "        await self.registration.unregister();",
-    "        await Promise.allSettled(pages.map((page) => {",
-    "          const url = new URL(page.url);",
-    '          if (!url.search && (url.pathname === "/" || url.pathname === "/relay.html"))',
-    "            return page.navigate(page.url);",
-    "        }));",
-    "      })",
+    "      .then(() => self.registration.unregister())",
     "  );",
     "});",
     "",

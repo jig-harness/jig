@@ -13,10 +13,10 @@ import {
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
-  LAUNCH_PROOF,
   provenTargets,
   writtenProof,
 } from "../../../packages/harness/src/local/admission.ts";
+import { LAUNCH_PROOF } from "../../../packages/harness/src/local/launch-proof.ts";
 import { APP } from "./github-estate.ts";
 import {
   CAPTURED,
