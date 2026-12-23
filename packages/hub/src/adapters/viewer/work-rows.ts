@@ -18,6 +18,8 @@ import {
   controlText,
   failedReadText,
   isPublished,
+  pausedLaneOf,
+  pausedLaneText,
   repairText,
   settledText,
   stateOf,
@@ -256,28 +258,27 @@ function rowReason(
   const unanswered = unansweredText(work);
   if (unanswered && !timedOut) return unanswered;
   const repair = repairText(work);
-  const context = reasonOf(
-    work,
-    nowMs,
-    visibleHosts,
-    hostVisible,
-    fleetVisible,
-    timedOut ? [] : repair,
-  );
+  const context = [
+    ...pausedLaneText(work),
+    ...epicWork,
+    ...reasonOf(
+      work,
+      nowMs,
+      visibleHosts,
+      hostVisible,
+      fleetVisible,
+      timedOut ? [] : repair,
+    ),
+  ];
   const failed = failedReadText(work, nowMs);
   if (timedOut) {
     const read = failed.length ? failed : [unanswered];
     return fitted(
-      [...repair, ...read, ...epicWork, ...context, lastSentence].filter(
-        Boolean,
-      ),
+      [...repair, ...read, ...context, lastSentence].filter(Boolean),
       "",
     );
   }
-  return fitted(
-    [...epicWork, ...context],
-    [...failed, lastSentence].filter(Boolean).join(" "),
-  );
+  return fitted(context, [...failed, lastSentence].filter(Boolean).join(" "));
 }
 
 /** A completion claim also reveals something about every child repository. */
@@ -524,6 +525,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         work.pullJudgment?.checkedAtMs ?? 0,
       ),
       ...(reason ? { reason } : {}),
+      ...pausedLaneOf(work),
       ...attemptDeclineOf(work, hostVisible),
       ...(item.verification === "stale-unverified" ? { checking: true } : {}),
       ...(blockerKinds.length ? { blockerKinds } : {}),

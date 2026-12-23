@@ -3,7 +3,6 @@
 // of it is enough to know it again. Some evidence stays longer, because later
 // reads are compared with it or later facts rest on it.
 import { type SQL, sql } from "drizzle-orm/sql";
-import { trimApprovalReceipts } from "../approval-receipt.ts";
 import type { Queries } from "../connection.ts";
 
 import {
@@ -158,11 +157,12 @@ const LATER =
 
 /** A whole report goes when a later one replaced it. It has no totals. */
 function trimReports(tx: Queries, { partition }: Cut, evidenceMs: number) {
-  // The revision key can reject the latest report without fetching its row.
-  // CASE makes that check precede a read of the unindexed observation date.
+  // Source snapshots have no occurrence time, so observation_counted can seek
+  // straight to the old reports. Check supersession before taking any away.
   tx.run(sql`DELETE FROM observation WHERE rowid IN (
-    SELECT o.rowid FROM observation AS o WHERE o.p=${partition} AND o.source IN ('tracker','forge')
-      AND CASE WHEN ${LATER} THEN o.observed_ms<${evidenceMs} ELSE 0 END LIMIT ${BATCH})`);
+    SELECT o.rowid FROM observation AS o INDEXED BY observation_counted
+      WHERE o.p=${partition} AND o.source IN ('tracker','forge')
+      AND ${countedSql}<${evidenceMs} AND ${LATER} LIMIT ${BATCH})`);
 }
 
 /** A check goes when a later report replaced it, or when its commit is not the
@@ -254,8 +254,6 @@ export function trimEvidence(tx: Queries, partition: string, nowMs: number) {
   trimFacts(tx, cut, boundaries);
   trimChecks(tx, cut, boundaries);
   trimReports(tx, cut, evidenceMs);
-  if (partition.startsWith("repo:"))
-    trimApprovalReceipts(tx, partition, evidenceMs, BATCH);
   if (partition === "work") trimCharges(tx, cut, boundaries);
 }
 

@@ -2190,7 +2190,10 @@ more than 10,000 open items, the Hub answers a filter or an order with
 | `stopped` | Was stopped, and no attempt has a live lease. |
 | `merged`, `closed` | Ended at its source. |
 
-`reason` says why in a sentence or two. Where a result waits for approval, it
+`reason` says why in a sentence or two. A pickup that a paused weighted
+priority lane holds carries `pausedLane`, the lane's name, and `reason` says
+the lane is paused. Clients with the updated row schema request it with
+`X-Jig-Paused-Lane: 1`. Where a result waits for approval, it
 gives the command that publishes it. `url` opens the item on GitHub, and once an
 attempt has opened a pull request, the issue and the pull request link to each
 other with `linkSource` `dispatcher`. The host of an attempt, when its lease

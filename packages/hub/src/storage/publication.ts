@@ -449,6 +449,17 @@ export function managedPullsOf(
 export const allOpenedPulls = (db: Queries): readonly OpenedPull[] =>
   readOpenedPulls(db);
 
+/** Pulls opened by these work orders, including orders whose own item is a pull. */
+export const openedByWork = (
+  db: Queries,
+  workIds: readonly string[],
+): readonly OpenedPull[] =>
+  readOpenedPulls(
+    db,
+    undefined,
+    sql`e.work_id IN (SELECT value FROM json_each(${JSON.stringify(workIds)}))`,
+  );
+
 interface OpeningRow {
   readonly work_id: string;
   readonly attempt_no: bigint;

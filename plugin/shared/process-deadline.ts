@@ -2,6 +2,24 @@
 import type { ChildProcess } from "node:child_process";
 import type { ProcessTimers } from "./process-output.ts";
 
+/** Whether a run is deadlined, by a length or an absolute instant; on POSIX its child then leads its own group, so the deadline reaches every descendant. */
+export function isDeadlined(opts: {
+  timeoutSec?: number;
+  deadlineAt?: number;
+}): boolean {
+  return opts.timeoutSec !== undefined || opts.deadlineAt !== undefined;
+}
+
+/** Call `stop` once `signal` aborts, at once when it already has; the answer unsubscribes. */
+export function onAbort(
+  signal: AbortSignal | undefined,
+  stop: () => void,
+): () => void {
+  if (signal?.aborted) stop();
+  else signal?.addEventListener("abort", stop, { once: true });
+  return () => signal?.removeEventListener("abort", stop);
+}
+
 export function armProcessDeadline(
   child: ChildProcess,
   timers: ProcessTimers,
