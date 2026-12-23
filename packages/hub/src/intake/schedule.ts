@@ -1,3 +1,4 @@
+import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: what keeps the intake of a running Hub moving. One loop binds the
 // sources and lets held dependencies recover. Each partition has a loop of its
 // own that finishes notices and reads what deliveries left stale, and each scan
@@ -152,7 +153,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
 
   async function bindLoop(): Promise<void> {
     while (!signal.aborted) {
-      await bind();
+      await observeLoopPass("source-bind", bind);
       await bindAlarm.wait(IDLE_MS, signal);
     }
     // A stop can come before the first check of a source.
@@ -161,7 +162,9 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
 
   async function recoverLoop(): Promise<void> {
     while (!signal.aborted) {
-      await step("work", () => options.recover(signal));
+      await observeLoopPass("source-circuit-recovery", () =>
+        step("work", () => options.recover(signal)),
+      );
       await clock.sleep(IDLE_MS, signal);
     }
   }
@@ -180,7 +183,9 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   async function refreshLoop(partition: string, alarm: Alarm): Promise<void> {
     while (!signal.aborted) {
       const startedAtMs = clock.monotonicMs();
-      await step(partition, () => refreshOnce(partition));
+      await observeLoopPass("source-refresh", () =>
+        step(partition, () => refreshOnce(partition)),
+      );
       await alarm.wait(IDLE_MS, signal);
       const early = COLLAPSE_MS - (clock.monotonicMs() - startedAtMs);
       if (early > 0) await clock.sleep(early, signal);
@@ -221,7 +226,9 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
   ): Promise<void> {
     while (!signal.aborted) {
       // A source without its partitions has nothing to scan into.
-      const wait = unbound.has(source) ? IDLE_MS : await scanOnce(target);
+      const wait = unbound.has(source)
+        ? IDLE_MS
+        : await observeLoopPass("source-scan", () => scanOnce(target));
       await clock.sleep(wait, signal);
     }
   }
@@ -250,6 +257,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     source: ConfiguredSource,
     lister: IssueLister | undefined,
     interval: number,
+    pass: "source-issues" | "source-pulls" | "source-icons" | "source-tracker",
   ): Promise<void> {
     const { subject } = source;
     if (!lister) return;
@@ -266,7 +274,9 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     while (!signal.aborted) {
       const wait = unbound.has(source)
         ? IDLE_MS
-        : await listOnce(source, lister, listed, interval);
+        : await observeLoopPass(pass, () =>
+            listOnce(source, lister, listed, interval),
+          );
       await clock.sleep(wait, signal);
     }
   }
@@ -278,11 +288,11 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     await Promise.all([
       ...(subject.kind === "repository"
         ? [
-            listLoop(source, options.lister, LIST_MS),
-            listLoop(source, options.pulls, PULL_MS),
-            listLoop(source, options.icons, LIST_MS),
+            listLoop(source, options.lister, LIST_MS, "source-issues"),
+            listLoop(source, options.pulls, PULL_MS, "source-pulls"),
+            listLoop(source, options.icons, LIST_MS, "source-icons"),
           ]
-        : [listLoop(source, options.linearLister, LIST_MS)]),
+        : [listLoop(source, options.linearLister, LIST_MS, "source-tracker")]),
       ...source.scans.flatMap((target) => {
         const { partition } = target;
         // Sources on one tracker share a partition, which one loop serves.
@@ -311,8 +321,8 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     for (const [scope, scan] of listed) {
       if (signal.aborted) return;
       listed.delete(scope);
-      await step(scan.partition, () =>
-        scanner.confirmMissing({ ...scan, signal }),
+      await observeLoopPass("source-confirm-missing", () =>
+        step(scan.partition, () => scanner.confirmMissing({ ...scan, signal })),
       );
     }
     confirming = undefined;

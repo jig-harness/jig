@@ -4,6 +4,7 @@ import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { addedPartitionKind } from "../recovery-log/integrity.ts";
 import { openAlone } from "./alone.ts";
 import { requireHubSchema } from "./schema.ts";
@@ -350,7 +351,7 @@ export function storageFailure(error: unknown): HubStorageError {
 
 export function readQuery<T>(read: () => T): T {
   try {
-    return read();
+    return measureLoopWork(read);
   } catch (error) {
     throw storageFailure(error);
   }
