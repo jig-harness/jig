@@ -558,11 +558,10 @@ function onlyMatch(
 }
 
 function plainFields(patch: IssuePatch): Record<string, unknown> {
-  const { title, description, priority } = patch;
   const input: Record<string, unknown> = {};
-  if (title !== undefined) input.title = title;
-  if (description !== undefined) input.description = description;
-  if (priority !== undefined) input.priority = priorityToLinear(priority);
+  for (const f of ["title", "description", "priority"] as const)
+    if (patch[f] !== undefined)
+      input[f] = f === "priority" ? priorityToLinear(patch[f]) : patch[f];
   return input;
 }
 
@@ -1069,15 +1068,17 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       poolIssue: (key, signal) => tracker.poolIssue(key, signal),
     }),
 
-    async createIssue(issue) {
+    async createIssue({ priority, ...issue }) {
       requireTitle(issue.title);
-      checkPriority(issue.priority);
+      checkPriority(priority);
       const input: Record<string, unknown> = {
         teamId: await teamId(),
-        ...plainFields(issue),
+        title: issue.title,
+        description: issue.description,
       };
       const ids = await labelIds(issue.labels);
       if (ids.size > 0) input.labelIds = [...new Set(ids.values())];
+      if (priority !== undefined) input.priority = priorityToLinear(priority);
       Object.assign(input, await estimates.input(issue.size));
       if (issue.parent !== undefined)
         input.parentId = (await issueIdAndTeam(issue.parent)).id;

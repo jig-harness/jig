@@ -26,12 +26,15 @@ interface Estimates {
 const FIBONACCI: Estimates = { type: "fibonacci" };
 
 /** A pool node with its estimate (left out where `estimate` is undefined). */
-function poolNode(estimate?: number | null): Record<string, unknown> {
+function poolNode(
+  estimate?: number | null,
+  priority = 3,
+): Record<string, unknown> {
   return {
     identifier: "ENG-1",
     title: "t",
     url: null,
-    priority: 2,
+    priority,
     ...(estimate === undefined ? {} : { estimate }),
     createdAt: "2026-01-01T00:00:00Z",
     state: { id: "s", name: "Todo", type: "unstarted" },
@@ -104,7 +107,7 @@ function linear(
       return {
         issues: page([
           {
-            ...poolNode(),
+            ...poolNode(undefined, read.priority),
             completedAt: null,
             canceledAt: null,
             parent: null,
@@ -120,7 +123,8 @@ function linear(
         },
       };
     const estimate = query.includes("estimate") ? read.estimate : undefined;
-    if (has("TrackerPoolIssue")) return { issue: poolNode(estimate) };
+    if (has("TrackerPoolIssue"))
+      return { issue: poolNode(estimate, read.priority) };
     if (has("TrackerPool")) return { issues: page([poolNode(estimate)]) };
     if (has("TrackerIssue")) {
       const issue = issueNode(estimate);
@@ -161,7 +165,7 @@ it("translates native Linear priority when its Jig number differs", async () => 
   const jigHigh = 7;
   Object.defineProperty(high, "number", { value: jigHigh });
   try {
-    const { t, calls, facets } = linear({});
+    const { t, calls, facets } = linear({}, FIBONACCI, { priority: 2 });
     expect(facets.priority.map?.toTracker("high")).toBe("2");
     expect((await t.getIssue("ENG-1"))?.priority).toBe(jigHigh);
     expect((await t.poolIssue("ENG-1"))?.priority).toBe(jigHigh);
@@ -189,6 +193,12 @@ it("translates native Linear priority when its Jig number differs", async () => 
       "priority must be an integer",
     );
     expect(calls).toHaveLength(before);
+    const labeled = linear({
+      facets: { priority: { store: "label", prefix: "priority: " } },
+    }).t;
+    await expect(
+      labeled.updateIssue("ENG-1", { addLabels: ["priority: high"] }),
+    ).rejects.toThrow("priority: 7 (high)");
   } finally {
     Object.defineProperty(high, "number", { value: original });
   }
