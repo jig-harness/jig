@@ -216,6 +216,124 @@ test("pages asking at once share one read, done in pieces with the loop free bet
   expect(started).toBe(1);
 });
 
+test("a page that leaves stops waiting while another page keeps the one shared read", async () => {
+  let started = 0;
+  let aborted = 0;
+  const reading = Promise.withResolvers<AccountUse>();
+  const access = {
+    fleetScope: "all",
+    repositories: [],
+    visibleHostIds: [],
+    grantRevision: 1,
+    grantExpiresAtMs: 2 * DAY,
+    scopeDigest: "digest",
+  };
+  const { "health.use": ask } = healthUseHandler({
+    hub: {
+      ready: async () => true,
+      readAccountUse(
+        _nowMs: number,
+        signal?: AbortSignal,
+      ): Promise<AccountUse> {
+        started += 1;
+        return new Promise((resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => {
+              aborted += 1;
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+          reading.promise.then(resolve, reject);
+        });
+      },
+    },
+    viewers: { verifyAccess: () => ({ ok: true, value: access }) },
+    repositories: [],
+    now: () => DAY,
+  } as unknown as Parameters<typeof healthUseHandler>[0]);
+  const request = (id: string, signal: AbortSignal) =>
+    ask({
+      principal: { session: { access } },
+      message: { id },
+      signal,
+    } as unknown as Parameters<typeof ask>[0]);
+  const gone = new AbortController();
+  const kept = new AbortController();
+  const first = request("one", gone.signal);
+  const second = request("two", kept.signal);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  gone.abort(new Error("gone"));
+  await expect(first).rejects.toThrow("gone");
+  expect(started).toBe(1);
+  expect(aborted).toBe(0);
+  reading.resolve({ hosts: [], waitingForHost: 0, waitingForApproval: 0 });
+  expect((await second).status).toBe(200);
+  expect(aborted).toBe(0);
+});
+
+test("the shared read ends when its last page leaves, so the next page starts another", async () => {
+  let started = 0;
+  let aborted = 0;
+  const access = {
+    fleetScope: "all",
+    repositories: [],
+    visibleHostIds: [],
+    grantRevision: 1,
+    grantExpiresAtMs: 2 * DAY,
+    scopeDigest: "digest",
+  };
+  const { "health.use": ask } = healthUseHandler({
+    hub: {
+      ready: async () => true,
+      readAccountUse(
+        _nowMs: number,
+        signal?: AbortSignal,
+      ): Promise<AccountUse> {
+        started += 1;
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => {
+              aborted += 1;
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        });
+      },
+    },
+    viewers: { verifyAccess: () => ({ ok: true, value: access }) },
+    repositories: [],
+    now: () => DAY,
+  } as unknown as Parameters<typeof healthUseHandler>[0]);
+  const request = (id: string, signal: AbortSignal) =>
+    ask({
+      principal: { session: { access } },
+      message: { id },
+      signal,
+    } as unknown as Parameters<typeof ask>[0]);
+  const one = new AbortController();
+  const two = new AbortController();
+  const first = request("one", one.signal);
+  const second = request("two", two.signal);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  one.abort(new Error("one"));
+  await expect(first).rejects.toThrow("one");
+  expect(aborted).toBe(0);
+  two.abort(new Error("two"));
+  await expect(second).rejects.toThrow("two");
+  expect(aborted).toBe(1);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const next = new AbortController();
+  const third = request("three", next.signal);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(started).toBe(2);
+  next.abort(new Error("three"));
+  await expect(third).rejects.toThrow("three");
+});
+
 test("launches are read a bounded run of effect records at a time, matching or not", async () => {
   await using setup = await attemptOnHub();
   const { hub, lease, scratch } = setup;

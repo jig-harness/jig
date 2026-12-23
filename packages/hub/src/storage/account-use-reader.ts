@@ -8,27 +8,34 @@ import { keepStatements } from "./statements.ts";
 import { readerQueue, viewerRead } from "./viewer-read.ts";
 
 /** Run a Health slot-use read on a short-lived snapshot sharing the viewer
- * reader queue and WAL folding, and abort it cleanly on Hub shutdown. */
+ * reader queue and WAL folding, abort it when its caller or the Hub stops, and
+ * release its snapshot handle without waiting for the next piece. */
 function coordinatedAccountUse(
   databasePath: string,
   use: ReturnType<typeof accountUseOperations>,
   admitted: ReturnType<typeof readerQueue>,
   foldLog: () => Promise<void>,
-  signal: AbortSignal,
+  stopped: AbortSignal,
 ) {
-  let activeReader: Database | undefined;
+  const readers = new Set<Database>();
   const activeReads = new Set<Promise<unknown>>();
-  const readSnapshot = async (nowMs: number): Promise<AccountUse> => {
-    const leave = await admitted(signal);
+  const readSnapshot = async (
+    nowMs: number,
+    signal?: AbortSignal,
+  ): Promise<AccountUse> => {
+    const ended = signal ? AbortSignal.any([stopped, signal]) : stopped;
+    const leave = await admitted(ended);
     try {
       await foldLog();
-      signal.throwIfAborted();
+      ended.throwIfAborted();
       using reader = new Database(databasePath, {
         readonly: true,
         strict: true,
         safeIntegers: true,
       });
-      activeReader = reader;
+      readers.add(reader);
+      const release = () => reader.close();
+      ended.addEventListener("abort", release, { once: true });
       keepStatements(reader);
       const pieces = use.accountUsePieces(
         nowMs,
@@ -36,29 +43,30 @@ function coordinatedAccountUse(
       );
       try {
         for (;;) {
-          signal.throwIfAborted();
+          ended.throwIfAborted();
           const piece = pieces.next();
           if (piece.done) return piece.value;
           await setImmediate();
         }
       } finally {
+        ended.removeEventListener("abort", release);
+        readers.delete(reader);
         pieces.return(undefined as never);
       }
     } finally {
-      activeReader = undefined;
       leave();
     }
   };
   return {
-    readAccountUse(nowMs: number): Promise<AccountUse> {
-      const current = readSnapshot(nowMs);
+    readAccountUse(nowMs: number, signal?: AbortSignal): Promise<AccountUse> {
+      const current = readSnapshot(nowMs, signal);
       activeReads.add(current);
       return current.finally(() => {
         activeReads.delete(current);
       });
     },
     closeActive() {
-      activeReader?.close();
+      for (const reader of readers) reader.close();
     },
     async waitForIdle() {
       await Promise.allSettled(activeReads);

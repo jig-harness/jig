@@ -347,6 +347,50 @@ test("stop aborts an in-flight readAccountUse and releases its snapshot handle",
   }
 });
 
+test("a caller's signal takes a waiting readAccountUse out of the viewer queue", async () => {
+  const fx = await openFixture();
+  try {
+    const nowMs = 1_700_000_000_000;
+    const hub = fx.hub();
+    const started = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    const viewer = hub.readViewer(nowMs, async () => {
+      started.resolve();
+      await held.promise;
+    });
+    await started.promise;
+    const abort = new AbortController();
+    const pending = hub.readAccountUse(nowMs, abort.signal);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    abort.abort(new Error("request ended"));
+    await expect(pending).rejects.toThrow("request ended");
+    held.resolve();
+    await viewer;
+  } finally {
+    fx.close();
+  }
+});
+
+test("a caller's signal aborts a running readAccountUse and releases its snapshot", async () => {
+  const fx = await openFixture();
+  try {
+    const nowMs = 1_700_000_000_000;
+    await fx.reopen();
+    const hub = fx.hub();
+    const abort = new AbortController();
+    const pending = hub.readAccountUse(nowMs, abort.signal);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    abort.abort(new Error("request ended"));
+    await expect(pending).rejects.toThrow("request ended");
+    const [busy] = fx.db
+      .query("PRAGMA wal_checkpoint(TRUNCATE)")
+      .values()[0] ?? [1];
+    expect(Number(busy)).toBe(0);
+  } finally {
+    fx.close();
+  }
+});
+
 test("recoverHubStorage disposes the recovered connection if initialization fails after recoverDatabase", async () => {
   const fx = await openFixture();
   try {

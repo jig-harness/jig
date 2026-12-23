@@ -69,21 +69,71 @@ export function healthUseHandler({
   now,
 }: HealthUseOptions): Readonly<Record<"health.use", HubHandler>> {
   type Kept = { readonly atMs: number; readonly use: AccountUse };
+  type Reading = {
+    readonly promise: Promise<Kept>;
+    readonly stop: AbortController;
+    callers: number;
+  };
   let kept: Kept | undefined;
-  let reading: Promise<Kept> | undefined;
-  const read = async (nowMs: number): Promise<Kept> => {
-    if (kept && nowMs - kept.atMs < FRESH_MS && nowMs >= kept.atMs) return kept;
-    reading ??= hub
-      .readAccountUse(nowMs)
-      .then((use) => {
-        const fresh = { atMs: nowMs, use };
-        kept = fresh;
-        return fresh;
-      })
-      .finally(() => {
-        reading = undefined;
-      });
-    return reading;
+  let reading: Reading | undefined;
+  const fresh = (nowMs: number) =>
+    kept !== undefined && nowMs - kept.atMs < FRESH_MS && nowMs >= kept.atMs;
+  const start = (nowMs: number): Reading => {
+    const stop = new AbortController();
+    const current: Reading = {
+      stop,
+      callers: 0,
+      promise: hub
+        .readAccountUse(nowMs, stop.signal)
+        .then((use) => {
+          const result = { atMs: nowMs, use };
+          kept = result;
+          return result;
+        })
+        .finally(() => {
+          if (reading === current) reading = undefined;
+        }),
+    };
+    return current;
+  };
+  /** One read serves every caller who waits for it: a caller that leaves stops
+   * waiting alone, and the read itself stops once no caller needs it. */
+  const read = (nowMs: number, signal?: AbortSignal): Promise<Kept> => {
+    if (fresh(nowMs))
+      return signal?.aborted
+        ? Promise.reject(signal.reason)
+        : Promise.resolve(kept as Kept);
+    reading ??= start(nowMs);
+    const current = reading;
+    current.callers += 1;
+    return new Promise<Kept>((resolve, reject) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return false;
+        settled = true;
+        signal?.removeEventListener("abort", leave);
+        current.callers -= 1;
+        return true;
+      };
+      const leave = () => {
+        if (!finish()) return;
+        if (!current.callers) {
+          if (reading === current) reading = undefined;
+          current.stop.abort(signal?.reason);
+        }
+        reject(signal?.reason);
+      };
+      current.promise.then(
+        (result) => {
+          if (finish()) resolve(result);
+        },
+        (error) => {
+          if (finish()) reject(error);
+        },
+      );
+      if (signal?.aborted) leave();
+      else signal?.addEventListener("abort", leave, { once: true });
+    });
   };
   return {
     async "health.use"(request) {
@@ -106,7 +156,7 @@ export function healthUseHandler({
             atMs: nowMs,
             use: { hosts: [], waitingForHost: 0, waitingForApproval: 0 },
           }
-        : await read(nowMs);
+        : await read(nowMs, request.signal);
       // The read lets other work run: the grant or the hub's authority may
       // have ended meanwhile.
       await allowed();
