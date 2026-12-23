@@ -787,7 +787,7 @@ export async function recoverHubStorage(
     const decisions = Object.assign(
       work,
       Object.assign(
-        claimOperations(writer.mutate, now, held, config.repositories),
+        claimOperations(writer.mutate, read, now, held, config.repositories),
         offerOperations(writer.mutate, read, now, held),
         resultOperations(writer.mutate, now),
         Object.assign(
