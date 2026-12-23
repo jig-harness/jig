@@ -174,11 +174,51 @@ async function performGithubFill(
   if (offer.target.targetKind !== "pickup" || !offer.target.idleFill)
     throw new IssueIneligible("The offer does not authorize an idle pickup");
   const {
-    idleFill: { assignee, readyLabel },
+    idleFill: { assignee, readyLabel, assignmentRevision },
     itemId,
   } = offer.target;
   const github = sourceIssue(settings, offer.repo, grant.workId);
   await github.checkRepository(signal);
+  if (assignmentRevision === undefined) {
+    await assignForPickup(
+      github,
+      ledger,
+      grant,
+      { itemId, assignee, readyLabel },
+      signal,
+      now,
+    );
+  }
+  const current = await github.read(signal);
+  if (
+    !sole(current.assignees, assignee) ||
+    !current.labels.includes(readyLabel.toLowerCase()) ||
+    current.state !== "open" ||
+    (assignmentRevision !== undefined &&
+      current.revision !== assignmentRevision) ||
+    (await github.blocked(signal))
+  )
+    throw new IssueIneligible(
+      "The idle pickup changed while the factory took it",
+    );
+}
+
+async function assignForPickup(
+  github: ReturnType<typeof sourceIssue>,
+  ledger: EffectLedger,
+  grant: Grant,
+  {
+    itemId,
+    assignee,
+    readyLabel,
+  }: {
+    readonly itemId: string;
+    readonly assignee: string;
+    readonly readyLabel: string;
+  },
+  signal: AbortSignal,
+  now: () => number,
+) {
   const result = await ledger.perform(
     grant,
     {
@@ -209,24 +249,17 @@ async function performGithubFill(
           },
         };
       const assigned = await github.assign(assignee, signal);
-      if (!assigned.assignees.includes(assignee))
-        throw new Unanswered("GitHub did not confirm the requested assignment");
-      return proof(assigned.revision, now());
+      if (!sole(assigned.assignees, assignee))
+        throw new Unanswered(
+          "GitHub did not confirm the sole factory assignment",
+        );
+      const { applied } = proof(assigned.revision, now());
+      return { applied: { ...applied, githubAssignmentAcknowledged: true } };
     },
   );
   if (result.state !== "applied" || !result.reported)
     throw new IssueIneligible(
       "The idle pickup's factory assignment is unconfirmed",
-    );
-  const current = await github.read(signal);
-  if (
-    !sole(current.assignees, assignee) ||
-    !current.labels.includes(readyLabel.toLowerCase()) ||
-    current.state !== "open" ||
-    (await github.blocked(signal))
-  )
-    throw new IssueIneligible(
-      "The idle pickup changed while the factory took it",
     );
 }
 

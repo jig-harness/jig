@@ -23,8 +23,8 @@ function mayFill(
     !issue.offer &&
     !issue.attempt &&
     issue.remaining !== 0 &&
-    item.presence.assignee === "null" &&
-    item.assignees.length === 0 &&
+    item.assignees.length <= 1 &&
+    (item.assignees.length !== 0 || item.presence.assignee === "null") &&
     !item.labels.includes(normalLabel ?? "") &&
     item.families.blockedBy?.coverage === "complete" &&
     issue.blockers.every(
@@ -142,28 +142,6 @@ export function createIdleFill(
     });
   }
 
-  async function hasFillEvidence(
-    repository: GithubRepository,
-    number: string,
-    policy: NonNullable<GithubRepository["idleFill"]>,
-    priority: number | null,
-    inCoreObjective: boolean,
-    excludedByLabel: (labels: readonly string[]) => boolean,
-    signal: AbortSignal,
-  ) {
-    const evidence = await source.reader.idleFillEvidence?.(
-      repository,
-      Number(number),
-      policy.readyLabel.toLowerCase(),
-      signal,
-    );
-    return (
-      evidence !== undefined &&
-      !excludedByLabel(evidence.labels) &&
-      matchesIdleFill(policy, { ...evidence, priority, inCoreObjective })
-    );
-  }
-
   function recordOffer(
     candidate: PickupIssue,
     base: import("../intake/index.ts").ManagedBase,
@@ -208,7 +186,7 @@ export function createIdleFill(
   }
 
   async function candidatePin(
-    { item }: PickupIssue,
+    { item, workId }: PickupIssue,
     {
       repository,
       excludedByLabel,
@@ -231,21 +209,38 @@ export function createIdleFill(
       order?.placeOf(item, repoName(repository)).lane === "core";
     if (item.priority !== 1 && item.priority !== 2 && !inCoreObjective)
       return undefined;
+    const [assignedTo] = item.assignees;
+    const assignmentRevision =
+      assignedTo === factoryIdentity
+        ? storage.idleFillAssignmentRevision(workId, factoryIdentity)
+        : undefined;
+    if (assignedTo !== undefined && assignmentRevision === undefined)
+      return undefined;
+    const assignment =
+      assignmentRevision === undefined
+        ? undefined
+        : { assignee: factoryIdentity, revision: assignmentRevision };
+    const evidence = await source.reader.idleFillEvidence?.(
+      repository,
+      Number(number),
+      policy.readyLabel.toLowerCase(),
+      signal,
+      assignment,
+    );
     if (
-      !(await hasFillEvidence(
-        repository,
-        number,
-        policy,
-        item.priority,
+      !evidence ||
+      excludedByLabel(evidence.labels) ||
+      !matchesIdleFill(policy, {
+        ...evidence,
+        priority: item.priority,
         inCoreObjective,
-        excludedByLabel,
-        signal,
-      ))
+      })
     )
       return undefined;
     return {
       assignee: factoryIdentity,
       readyLabel: policy.readyLabel,
+      ...(assignment ? { assignmentRevision: assignment.revision } : {}),
       ...(item.priority === 2 && !inCoreObjective
         ? { bugOnly: true as const }
         : {}),

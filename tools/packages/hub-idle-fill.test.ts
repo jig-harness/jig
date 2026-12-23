@@ -1,9 +1,15 @@
 import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { claimGithubFill } from "../../packages/dispatcher/src/host/github-fill-claim.ts";
+import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { IssueIneligible } from "../../packages/dispatcher/src/host/issue.ts";
+import type { Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
 import type { Effect } from "../../packages/dispatcher/src/effects/ledger.ts";
 import { digestOf } from "../../packages/dispatcher/src/publisher/proposal.ts";
-import { launch } from "./hub-effects-fixture.ts";
+import { launch, openLedger } from "./hub-effects-fixture.ts";
 import { providerRefusalFor } from "../../packages/hub/src/program/provider-policy.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { issueTarget } from "../../packages/hub/src/intake/index.ts";
@@ -11,27 +17,49 @@ import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
 import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
 import { signedBy } from "./hub-enrollment-fixture.ts";
-import { REPO_ID } from "./hub-intake-fixture.ts";
+import { OWNER_ID, REPO_ID } from "./hub-intake-fixture.ts";
 import { claim, ISSUE, openOffers } from "./hub-offers-fixture.ts";
 import { baseAnswer, issueAnswer, list, success } from "./hub-read-fixture.ts";
+import { INSTANCE_ID } from "./hub-server-data.ts";
 
 const forgeId = "github.com";
 const readyLabel = "ready for fill";
 const pickupLabel = "pickup";
+const updatedAt = "2026-12-16T10:01:00Z";
+const writer = { __typename: "User", login: "writer", databaseId: 514 };
+const appliedAssignment = {
+  __typename: "AssignedEvent",
+  createdAt: updatedAt,
+  assignee: { login: "factory" },
+};
 const workId = (number: number) => `issue:${forgeId}:${REPO_ID}:${number}`;
 const { signal } = new AbortController();
 const label = (name: string) => ({ name });
 
 async function openIdleQueue() {
-  const offers = await openOffers({ forgeId });
+  const offers = await openOffers({
+    forgeId,
+    pickupLabel,
+    checkProviderPolicy: true,
+  });
   const { hub, host, scratch, source, reads, inTurn } = offers;
   await offers.join();
   const items = new Map<number, readonly string[]>();
+  const assigned = new Map<number, string[]>();
+  const assignmentEvents = new Map<number, readonly object[]>();
   reads.answer("JigIssue", ({ variables }) => {
     const number = Number(variables.number);
     const reply = issueAnswer({
       number,
       labels: list((items.get(number) ?? []).map(label)),
+      assignees: list(
+        (assigned.get(number) ?? []).map((login) => ({
+          __typename: "User",
+          login,
+          databaseId: 514,
+        })),
+      ),
+      ...(assigned.has(number) ? { updatedAt } : {}),
       issueFieldValues: list([{ name: "High", field: { name: "Priority" } }]),
     });
     if (reply.kind !== "success") return reply;
@@ -52,20 +80,51 @@ async function openIdleQueue() {
       text: "dispatch: {identity: factory}",
     }),
   );
-  const configured = {
-    ...source,
+  reads.answer("JigReviewPermission", () =>
+    success({
+      permission: "write",
+      user: { type: "User", login: writer.login, id: writer.databaseId },
+    }),
+  );
+  reads.answer("JigIdleFill", ({ variables }) => {
+    const number = Number(variables.number);
+    const assignees = assigned.get(number) ?? [];
+    return success({
+      repository: {
+        databaseId: REPO_ID,
+        owner: { databaseId: OWNER_ID },
+        issue: {
+          number,
+          state: "OPEN",
+          updatedAt,
+          issueType: { name: "Bug" },
+          assignees: {
+            totalCount: assignees.length,
+            nodes: assignees.map((login) => ({ login })),
+          },
+          subIssues: { totalCount: 0 },
+          blockedBy: list([]),
+          labels: list((items.get(number) ?? []).map(label)),
+          timelineItems: {
+            nodes: [
+              {
+                __typename: "LabeledEvent",
+                label: label(readyLabel),
+                actor: number === 13 ? null : writer,
+              },
+            ],
+          },
+          assignmentEvents: { nodes: assignmentEvents.get(number) ?? [] },
+        },
+      },
+    });
+  });
+  const configured = Object.assign(source, {
     repositories: source.repositories.map((repo) => ({
       ...repo,
       idleFill: { readyLabel, limit: 1 },
     })),
-    reader: {
-      ...source.reader,
-      idleFillEvidence: async (_r: unknown, number: number) =>
-        number === 13
-          ? undefined
-          : { labels: items.get(number) ?? [], type: "Bug" },
-    },
-  };
+  });
   const pickups = createPickups({
     storage: hub.hub,
     source: configured,
@@ -93,6 +152,8 @@ async function openIdleQueue() {
   return {
     ...offers,
     configured,
+    assigned,
+    assignmentEvents,
     setLabels: (number: number, labels: readonly string[]) =>
       items.set(number, labels),
     evaluate: () => pickups.evaluate(signal),
@@ -256,3 +317,193 @@ test("adding the ordinary pickup label at the source withdraws an idle pickup", 
   queue.setLabels(14, [readyLabel, pickupLabel]);
   expect(await refusal(fill.payload, signal)).toBeString();
 });
+
+test.each([
+  "unchanged",
+  "changed before claim",
+  "changed before launch",
+] as const)(
+  "settled factory assignment after pre-launch refusal and restart (%s)",
+  async (change) => {
+    await using queue = await openIdleQueue();
+    await queue.read(14, [readyLabel]);
+    await queue.evaluate();
+    const served = await queue.feed.poll(null);
+    const event = served.events[0];
+    if (event?.kind !== "work.offered") throw new Error("Missing first offer");
+    const dispatcher = hostHub(queue.host.state, queue.scratch.clock);
+    const take = (offer: Offer) =>
+      dispatcher.claim({
+        idempotencyKey: offer.offerId,
+        offerId: offer.offerId,
+        workId: offer.workId,
+        expectedEvidenceRevision: offer.evidenceRevision,
+        evaluationGeneration: offer.evaluationGeneration,
+        grantRevision: offer.grantRevision,
+      });
+    const grant = await take(event.payload);
+    let assignments = 0;
+    let failNextRead = false;
+    let assignees: { login: string }[] = [];
+    const { repo } = ISSUE;
+    using forge = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request, server) {
+        const url = new URL(request.url);
+        const repository = `/repos/${repo}`;
+        const issuePath = `${repository}/issues/14`;
+        const fields = () => ({
+          number: 14,
+          state: "open",
+          assignees,
+          labels: [label(readyLabel)],
+          updated_at: updatedAt,
+          repository_url: server.url.origin + repository,
+        });
+        if (url.pathname === repository)
+          return Response.json({ id: Number(REPO_ID), full_name: repo });
+        if (url.pathname === `${issuePath}/dependencies/blocked_by`)
+          return Response.json([]);
+        if (
+          url.pathname === `${issuePath}/assignees` &&
+          request.method === "POST"
+        ) {
+          expect(await request.json()).toEqual({ assignees: ["factory"] });
+          assignments++;
+          assignees = [{ login: "factory" }];
+          failNextRead = true;
+          return Response.json(fields(), { status: 201 });
+        }
+        if (url.pathname === issuePath) {
+          if (failNextRead) {
+            failNextRead = false;
+            return new Response(null, { status: 503 });
+          }
+          return Response.json(fields());
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+    const tokenPath = join(queue.scratch.directory, "fake-forge-token");
+    writeFileSync(tokenPath, "test-fixture-only", { mode: 0o600 });
+    const settings = {
+      repositories: [repo],
+      tokenFiles: { "example-owner": tokenPath },
+      committer: { name: "Fixture", email: "fixture@example.com" },
+      approval: false,
+      resolveThreads: [],
+      forge: { api: forge.url.origin, git: forge.url.origin },
+    };
+    {
+      using ledger = openLedger(
+        join(queue.scratch.directory, "host"),
+        INSTANCE_ID,
+        queue.scratch.clock.now,
+      );
+      await expect(
+        claimGithubFill(
+          settings,
+          ledger,
+          event.payload,
+          grant,
+          signal,
+          queue.scratch.clock.now,
+        ),
+      ).rejects.toBeInstanceOf(IssueIneligible);
+      expect(assignments).toBe(1);
+      expect(assignees).toEqual([{ login: "factory" }]);
+    }
+    await dispatcher.release(grant, "source-ineligible");
+    await queue.hub.restart(Number(new URL(queue.hub.pin.hubUrl).port));
+    queue.assigned.set(
+      14,
+      assignees.map(({ login }) => login),
+    );
+    queue.assignmentEvents.set(14, [appliedAssignment]);
+    queue.scratch.advance(1000);
+    await queue.read(14, [readyLabel]);
+    await createPickups({
+      storage: queue.hub.hub,
+      source: queue.configured,
+      inTurn: queue.inTurn,
+      label: pickupLabel,
+      random: randomBytes,
+      clock: { wallMs: queue.scratch.clock.now, sleep: async () => "elapsed" },
+    }).evaluate(signal);
+    const [retry] = (await queue.feed.poll(null)).events;
+    expect(retry).toMatchObject({
+      payload: {
+        workId: workId(14),
+        target: { idleFill: { assignmentRevision: Date.parse(updatedAt) } },
+      },
+    });
+    if (retry?.kind !== "work.offered") throw new Error("Missing retry offer");
+    const reassign = () =>
+      queue.assignmentEvents.set(14, [
+        { __typename: "UnassignedEvent", createdAt: updatedAt },
+        appliedAssignment,
+      ]);
+    if (change === "changed before claim") {
+      reassign();
+      await expect(take(retry.payload)).rejects.toMatchObject({
+        code: "offer-expired",
+      });
+      expect(assignments).toBe(1);
+      return;
+    }
+    const renewed = await take(retry.payload);
+    expect(renewed.attempt).toBe(grant.attempt + 1);
+    expect(renewed.leaseId).not.toBe(grant.leaseId);
+    using ledger = openLedger(
+      join(queue.scratch.directory, "host"),
+      INSTANCE_ID,
+      queue.scratch.clock.now,
+    );
+    await claimGithubFill(
+      settings,
+      ledger,
+      retry.payload,
+      renewed,
+      signal,
+      queue.scratch.clock.now,
+    );
+    expect(assignments).toBe(1);
+
+    let starts = 0;
+    const start = async () => {
+      starts++;
+      return {
+        applied: {
+          kind: "launch-started" as const,
+          workerRunId: "retry-run",
+          startedAtMs: queue.scratch.clock.now(),
+        },
+      };
+    };
+    if (change === "changed before launch") {
+      reassign();
+      expect(await ledger.perform(renewed, launch, start)).toMatchObject({
+        state: "not-started",
+      });
+      expect(starts).toBe(0);
+      return;
+    }
+    expect(await ledger.perform(renewed, launch, start)).toMatchObject({
+      state: "running",
+      reported: true,
+    });
+    expect(starts).toBe(1);
+    await ledger.exited(workId(14), renewed.attempt, {
+      kind: "launch-exited",
+      workerRunId: "retry-run",
+      exitCode: 0,
+      zeroLiveProcesses: true,
+      exitedAtMs: queue.scratch.clock.now(),
+    });
+    await dispatcher.release(renewed, "host-shutdown");
+    expect(
+      queue.hub.hub.idleFillAssignmentRevision(workId(14), "factory"),
+    ).toBeUndefined();
+  },
+);

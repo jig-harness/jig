@@ -43,33 +43,36 @@ async function idleFillRefusal(
   signal: AbortSignal,
   launching: boolean,
 ) {
-  if (target.targetKind === "pickup" && target.idleFill) {
-    const fill = target.idleFill;
-    if (
-      repository.idleFill?.readyLabel !== fill.readyLabel ||
-      policy.factoryIdentity !== fill.assignee
-    )
-      return "The repository changed its idle pickup policy. This pickup needs a fresh offer.";
-    const evidence = await source.reader.idleFillEvidence?.(
-      repository,
-      Number(target.itemId),
-      fill.readyLabel.toLowerCase(),
-      signal,
-      launching ? fill.assignee : undefined,
-    );
-    const holds = new Set(
-      policy.holdLabels?.map((label) => label.toLowerCase()),
-    );
-    if (source.pickupLabel) holds.add(source.pickupLabel.toLowerCase());
-    if (
-      !evidence ||
-      !policy.holdLabels ||
-      evidence.labels.some((label) => holds.has(label.toLowerCase())) ||
-      !matchesIdleFillSelection(repository.idleFill, evidence) ||
-      (fill.bugOnly && evidence.type?.toLowerCase() !== "bug")
-    )
-      return "The issue is no longer marked ready for an idle pickup by a repository writer.";
-  }
+  if (target.targetKind !== "pickup" || !target.idleFill) return undefined;
+  const fill = target.idleFill;
+  if (
+    repository.idleFill?.readyLabel !== fill.readyLabel ||
+    policy.factoryIdentity !== fill.assignee
+  )
+    return "The repository changed its idle pickup policy. This pickup needs a fresh offer.";
+  const assignment =
+    fill.assignmentRevision !== undefined
+      ? { assignee: fill.assignee, revision: fill.assignmentRevision }
+      : launching
+        ? { assignee: fill.assignee }
+        : undefined;
+  const evidence = await source.reader.idleFillEvidence?.(
+    repository,
+    Number(target.itemId),
+    fill.readyLabel.toLowerCase(),
+    signal,
+    assignment,
+  );
+  const holds = new Set(policy.holdLabels?.map((label) => label.toLowerCase()));
+  if (source.pickupLabel) holds.add(source.pickupLabel.toLowerCase());
+  if (
+    !evidence ||
+    !policy.holdLabels ||
+    evidence.labels.some((label) => holds.has(label.toLowerCase())) ||
+    !matchesIdleFillSelection(repository.idleFill, evidence) ||
+    (fill.bugOnly && evidence.type?.toLowerCase() !== "bug")
+  )
+    return "The issue is no longer marked ready for an idle pickup by a repository writer.";
   return undefined;
 }
 

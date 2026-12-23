@@ -2441,7 +2441,11 @@ the Hub reads only the other.
   issue opens or reopens. The dispatcher has to report free pickup capacity
   and support idle pickups. Its publisher must have Issues write permission
   to assign the issue to the repository's `dispatch.identity` on the managed
-  branch. Queue identifies these offers as idle fill.
+  branch. Queue identifies these offers as idle fill. If a pickup ends
+  before launch, the Hub can offer it again with the same factory assignment
+  after verifying the acknowledged write and the current GitHub history.
+  It leaves the assignment for a person to resolve if the history cannot
+  prove it still belongs to that pickup.
 - **`teamRepositories`** is optional in `linear` (required when `linear.pickupLabel`
   is set). It maps each Linear team ID in `teamIds` to the stable `repositoryId`
   of a configured GitHub repository so that team's issues appear in Work and

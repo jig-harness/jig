@@ -3,6 +3,7 @@
 import type { HostStage } from "./host-stages.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
 import { madeEffect } from "./publication.ts";
+import { idleFillAssignmentRevision } from "./idle-assignment.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
@@ -338,7 +339,15 @@ function automaticOffer({ offered, evaluated }: OfferTerms) {
   return {
     ...(evaluated ? { automatic: true as const } : {}),
     ...(idle
-      ? { idleFill: { assignee: idle.assignee, readyLabel: idle.readyLabel } }
+      ? {
+          idleFill: {
+            assignee: idle.assignee,
+            readyLabel: idle.readyLabel,
+            ...(idle.assignmentRevision === undefined
+              ? {}
+              : { assignmentRevision: idle.assignmentRevision }),
+          },
+        }
       : {}),
   };
 }
@@ -585,6 +594,8 @@ export function offerOperations(
     recordOffer,
   });
   return Object.assign(viewerDispatch, {
+    idleFillAssignmentRevision: (workId: string, assignee: string) =>
+      readQuery(() => idleFillAssignmentRevision(read, workId, assignee)),
     idleFillInFlight: (repositoryId: string) =>
       readQuery(() => fillInFlight(read, identifier(repositoryId), now())),
     declineOffer(input: DeclineInput) {

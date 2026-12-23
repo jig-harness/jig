@@ -8,7 +8,7 @@ import type { GitHubParking } from "../../../../plugin/shared/tracker/github/par
 import type { ListedIssue } from "../storage/source-listing.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
 import type { IdleFillPolicy } from "../program/idle-fill-policy.ts";
-import type { readIdleFill } from "./github-idle-fill.ts";
+import type { IdleAssignment, readIdleFill } from "./github-idle-fill.ts";
 import type { FollowupThreads } from "./github-followup-threads.ts";
 import type { PrioritiesFile } from "./github-priorities-record.ts";
 import type { HubMark } from "./github-hub-mark.ts";
@@ -81,7 +81,7 @@ export interface GithubReader extends SourceReader {
     number: number,
     readyLabel: string,
     signal: AbortSignal,
-    expectedAssignee?: string,
+    assignment?: IdleAssignment,
   ): ReturnType<typeof readIdleFill>;
   followupThreads(
     repositoryId: string,

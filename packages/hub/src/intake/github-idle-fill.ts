@@ -12,7 +12,14 @@ const QUERY = `query JigIdleFill($owner: String!, $name: String!, $number: Int!)
     databaseId
     owner { ... on User { databaseId } ... on Organization { databaseId } }
     issue(number: $number) {
-      number state issueType { name } subIssues(first: 1) { totalCount }
+      number state updatedAt issueType { name } subIssues(first: 1) { totalCount }
+      assignmentEvents: timelineItems(itemTypes: [ASSIGNED_EVENT, UNASSIGNED_EVENT], last: 2) {
+        nodes {
+          __typename
+          ... on AssignedEvent { createdAt assignee { ... on User { login } } }
+          ... on UnassignedEvent { createdAt }
+        }
+      }
       assignees(first: 1) { totalCount nodes { login } }
       blockedBy(first: 64) { nodes { state repository { databaseId } } pageInfo { hasNextPage } }
       labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
@@ -29,16 +36,53 @@ const QUERY = `query JigIdleFill($owner: String!, $name: String!, $number: Int!)
 
 const labelName = (event: unknown) => object(object(event)?.label)?.name;
 
-function expectedAssignment(value: unknown, login: string | undefined) {
-  const assignees = object(value);
-  if (login === undefined) return assignees?.totalCount === 0;
+export interface IdleAssignment {
+  readonly assignee: string;
+  readonly revision?: number;
+}
+
+const time = (value: unknown) =>
+  typeof value === "string" ? Date.parse(value) : NaN;
+
+/** An assignment made again in the same second must not look like the
+ * acknowledged write. Verify the newest event and its predecessor. */
+function originalAssignment(
+  issue: Record<string, unknown>,
+  { assignee, revision }: IdleAssignment,
+): boolean {
+  if (revision === undefined) return true;
+  const events = object(issue.assignmentEvents)?.nodes;
+  if (!Array.isArray(events) || time(issue.updatedAt) !== revision)
+    return false;
+  const latest = object(events.at(-1));
+  const login = object(latest?.assignee)?.login;
+  return (
+    latest?.__typename === "AssignedEvent" &&
+    typeof login === "string" &&
+    login.toLowerCase() === assignee &&
+    time(latest.createdAt) === revision &&
+    events
+      .slice(0, -1)
+      .every((event) => time(object(event)?.createdAt) < revision)
+  );
+}
+
+function expectedAssignment(
+  issue: Record<string, unknown>,
+  assignment: IdleAssignment | undefined,
+) {
+  const assignees = object(issue.assignees);
+  if (!assignment) return assignees?.totalCount === 0;
   const nodes = assignees?.nodes;
+  const login =
+    Array.isArray(nodes) && nodes.length === 1
+      ? object(nodes[0])?.login
+      : undefined;
   return (
     assignees?.totalCount === 1 &&
-    Array.isArray(nodes) &&
-    nodes.length === 1 &&
-    typeof object(nodes[0])?.login === "string" &&
-    String(object(nodes[0])?.login).toLowerCase() === login
+    typeof login === "string" &&
+    login.toLowerCase() === assignment.assignee &&
+    originalAssignment(issue, assignment)
   );
 }
 
@@ -87,7 +131,7 @@ export async function readIdleFill(
   repository: GithubRepository,
   number: number,
   readyLabel: string,
-  expectedAssignee?: string,
+  assignment?: IdleAssignment,
 ) {
   const answer = await pages.page({
     operation: "JigIdleFill",
@@ -99,7 +143,7 @@ export async function readIdleFill(
   if (
     issue?.number !== number ||
     issue.state !== "OPEN" ||
-    !expectedAssignment(issue.assignees, expectedAssignee) ||
+    !expectedAssignment(issue, assignment) ||
     object(issue.subIssues)?.totalCount !== 0
   )
     return undefined;

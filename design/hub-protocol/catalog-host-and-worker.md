@@ -633,7 +633,11 @@ An idle pickup offer pins `idleFill.assignee` and `idleFill.readyLabel`.
 The Hub sends these offers only to dispatchers advertising `idleFill: true`
 in `host.status`. The dispatcher may assign the offered GitHub issue to the
 pinned factory identity using the attempt's `tracker.write` effect. The Hub
-requires the settled assignment before admitting launch.
+requires the settled assignment before admitting launch. After an attempt
+ends before launch, a new idle offer may pin `idleFill.assignmentRevision`
+from the acknowledged write. The Hub checks the assignment and its history
+again at claim and launch. The replacement attempt receives its own launch
+admission and sends no second assignment.
 
 The dispatcher copies `mayAsk` and `answers` from the offer (`OP-HOST-01`) and
 adds nothing of its own. Only an order with `mayAsk: true` can end with

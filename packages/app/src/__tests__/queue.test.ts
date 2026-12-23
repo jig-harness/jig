@@ -349,3 +349,20 @@ test("a long queue says how much of it is shown", () => {
   expect(keys(view)).toHaveLength(205);
   expect(said(view, ".rq-more")).toEqual([]);
 });
+
+test("Queue visibly names an idle fill offer", () => {
+  const view = new QueueView(
+    stateOf([
+      issue(14, {
+        state: "queued",
+        issueLabels: [],
+        reason: "Idle fill pickup.",
+      }),
+      issue(15, { state: "queued" }),
+    ]),
+  );
+  const rows = [...view.root.querySelectorAll(".work-row")];
+  expect(rows).toHaveLength(2);
+  expect(rows[0]?.textContent).toContain("Idle fill");
+  expect(rows[1]?.textContent).not.toContain("Idle fill");
+});

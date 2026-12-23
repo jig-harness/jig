@@ -23,6 +23,9 @@ export const workOfferTarget = OneOf([
             assignee: Type.String({ pattern: "^[a-z0-9][a-z0-9_-]{0,38}$" }),
             readyLabel: Type.String({ minLength: 1, maxLength: 64 }),
             bugOnly: Type.Optional(Type.Literal(true)),
+            assignmentRevision: Type.Optional(
+              Type.Ref("common.schema.json#/$defs/posSeq"),
+            ),
           },
           { additionalProperties: false },
         ),

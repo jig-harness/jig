@@ -858,7 +858,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const priorities = createPrioritiesCache();
 
   return {
-    idleFillEvidence(repository, number, readyLabel, signal, expectedAssignee) {
+    idleFillEvidence(repository, number, readyLabel, signal, assignment) {
       const { pages } = open(repository, signal);
       return readIdleFill(
         pages,
@@ -866,7 +866,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         repository,
         number,
         readyLabel,
-        expectedAssignee,
+        assignment,
       );
     },
     async followupThreads(repositoryId, number, mergeSha, signal) {

@@ -234,6 +234,7 @@ export function pickupTerms(
           readonly assignee: string;
           readonly readyLabel: string;
           readonly bugOnly?: true;
+          readonly assignmentRevision?: number;
         }
       | undefined;
   },

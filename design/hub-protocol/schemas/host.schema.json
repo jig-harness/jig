@@ -103,6 +103,9 @@
                 "bugOnly": {
                   "type": "boolean",
                   "const": true
+                },
+                "assignmentRevision": {
+                  "$ref": "common.schema.json#/$defs/posSeq"
                 }
               },
               "additionalProperties": false

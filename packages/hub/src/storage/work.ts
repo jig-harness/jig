@@ -161,6 +161,7 @@ export function targetKey(target: ExclusiveTarget): TargetKey {
 export interface IdleFillOffer {
   readonly assignee: string;
   readonly readyLabel: string;
+  readonly assignmentRevision?: number;
 }
 
 export function offerBody(
@@ -262,7 +263,11 @@ function validIdleFill(value: unknown): value is IdleFillOffer {
   return (
     value !== null &&
     typeof value === "object" &&
-    Object.keys(value).length === 2 &&
+    Object.keys(value).length === 2 + Number("assignmentRevision" in value) &&
+    (!("assignmentRevision" in value) ||
+      (typeof value.assignmentRevision === "number" &&
+        Number.isSafeInteger(value.assignmentRevision) &&
+        value.assignmentRevision > 0)) &&
     "assignee" in value &&
     typeof value.assignee === "string" &&
     /^[a-z0-9][a-z0-9_-]{0,38}$/.test(value.assignee) &&
