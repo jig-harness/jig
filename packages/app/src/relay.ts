@@ -220,7 +220,9 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   let route = relayRoute(location.hash);
   let state = viewer.state;
   const word = new ConnectionWord(() => paint());
-  let content: { root?: HTMLElement; dispose(): void } | undefined;
+  let content:
+    | { root?: HTMLElement; suspend?(): void; dispose(): void }
+    | undefined;
   let workList: WorkList | undefined;
   let refresh: () => void;
   let pickEpic = () => false;
@@ -295,6 +297,10 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       list.update(state, route.workId, opensFirst(), listVisible());
     };
     content = {
+      suspend: () => {
+        activity.dispose();
+        list.suspend();
+      },
       dispose: () => {
         activity.dispose();
         list.dispose();
@@ -650,7 +656,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   // A page kept for the back button, or frozen, must hold no plaintext.
   const leave = () => {
     credentials.clear();
-    content?.dispose();
+    if (content?.suspend) content.suspend();
+    else content?.dispose();
     vault.close();
     looking = false;
     viewer.setActive(false);
