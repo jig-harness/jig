@@ -121,7 +121,10 @@ comment or issue property. So Jira cannot be the lock.
    change of assignee, from nobody to ours, made by the service account.
    For an assignment pickup: no change of assignee since the intent, and
    the newest change before it made by a person (the start rule above).
-   This is the proof the Linear claim already uses.
+   This is the proof the Linear claim already uses. A change of assignee,
+   status or marker made by any other account than the service account or
+   a person stops the project until the operator confirms again that
+   nothing else serves it.
 5. **A failed claim takes back only what is still its own.** Each write
    (assignee, status, marker) is an entry in the effect ledger. When the
    proof fails or Jira refuses the transition, the dispatcher undoes each
@@ -202,8 +205,9 @@ small fake Jira server whose requests and answers are checked against
 Atlassian's published OpenAPI description of the version 3 API, test every
 step. Before the first team, a Jira Cloud site of Jig's own on the Free
 plan, with one service account, proves what fakes cannot: the claim race,
-transitions, how soon history shows a write, how far search lags, and
-whether a service account can be assigned issues. Atlassian's pages do not
+transitions, how soon history shows a write, how far search lags,
+whether a service account can be assigned issues, and whether each kind of
+credential reports its scopes. Atlassian's pages do not
 say whether the Free plan offers service accounts or whether one can be an
 assignee; that site settles both first.
 
