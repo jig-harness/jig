@@ -79,8 +79,8 @@ when that reader needs the exact field.
 The local pages are the editable design reference. Production should
 render the same station data and copy into static pages and their Markdown
 counterparts. Layer controls and motion over those readings. The
-[review results](../relay-website.scorecard.md) name the check that is left
-to the page work.
+[review results](../relay-website.scorecard.md) name the checks left to the
+page work.
 
 ## Check the handoff
 

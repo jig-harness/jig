@@ -168,9 +168,12 @@ process measurement, stays in the module catalog.
 A maintainer accepted the [Relay design](prototypes/relay-website/README.md)
 on 2026-12-23, recorded on
 [#1066](https://github.com/jig-harness/jig/issues/1066). There is no further
-prototype round. The [scorecard](prototypes/relay-website.scorecard.md) left
-one check open, contrast over moving parts; it is an acceptance criterion of
-[#1067](https://github.com/jig-harness/jig/issues/1067). Where the prototype
+prototype round. The [scorecard](prototypes/relay-website.scorecard.md)
+leaves two checks to the page work. Contrast over moving parts is an
+acceptance criterion of
+[#1067](https://github.com/jig-harness/jig/issues/1067). External links are
+opened and checked in the pull request of each page that carries them, since
+the build checks only links within the site. Where the prototype
 and this document differ, this document decides. A diagram or screenshot
 does not establish that a capability ships.
 
