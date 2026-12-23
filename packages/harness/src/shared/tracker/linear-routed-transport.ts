@@ -60,6 +60,7 @@ import {
 } from "./linear-credential-routes.ts";
 import type { LinearAppSettings } from "../../../../../plugin/shared/tracker/linear-settings.ts";
 import {
+  abortedError,
   defaultTransport,
   dispatchCredential,
   dispatchPersistent,
@@ -69,6 +70,7 @@ import {
   type LinearTransport,
   resolveLinearToken,
 } from "./linear-transport.ts";
+import { sharedRead } from "./shared-read.ts";
 
 /** Whether the application token can see a team: any node is a yes. */
 const TEAM_VISIBLE_QUERY = `
@@ -99,13 +101,19 @@ const refusedToken = (err: unknown): err is LinearApiError =>
   (err.status === 401 || err.authentication);
 
 /** The application may not read what was asked (absent to it, or `FORBIDDEN`), while its token stands. */
-const unseen = (err: unknown): boolean =>
+const unseen = (err: unknown): LinearApiError | null =>
   err instanceof LinearApiError &&
-  (err.notFound || (err.code === "unauthorized" && !refusedToken(err)));
+  (err.notFound || (err.code === "unauthorized" && !refusedToken(err)))
+    ? err
+    : null;
 
 /** An error that is not Linear's answer (nor a spent allowance, which stays the application's own). */
 const localFault = (err: unknown): boolean =>
   !(err instanceof LinearApiError) && !(err instanceof TrackerRateLimited);
+
+function checkCancellation(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) throw abortedError(signal);
+}
 
 const message = (err: unknown): string =>
   err instanceof Error ? err.message : String(err);
@@ -149,11 +157,8 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
     let refusal = "";
     for (let attempt = 0; attempt < 2; attempt++) {
       const token = await source.token(refused, signal);
-      if (!token.ok) {
-        if (signal?.aborted === true)
-          throw signal.reason ?? new Error("aborted");
-        return tokenFallback(token.failure.reason);
-      }
+      checkCancellation(signal);
+      if (!token.ok) return tokenFallback(token.failure.reason);
       try {
         return {
           data: await appTransport(token.value)(query, variables, signal),
@@ -171,18 +176,18 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
     };
   }
 
-  let visibility: { at: number; visible: Promise<boolean | null> } | null =
-    null;
+  let visibility: {
+    at: number;
+    read: (signal?: AbortSignal) => Promise<boolean | null>;
+  } | null = null;
 
   /** Whether the configured team is visible to the application; `null` when that could not be learned this time. */
   async function checkTeam(
     key: string,
-    signal: AbortSignal | undefined,
+    signal: AbortSignal,
   ): Promise<boolean | null> {
-    const known = source.team(key);
-    if (known !== null && clock() - known.checkedAt < TEAM_RECHECK_MS)
-      return known.visible;
     const answer = await sendApp(TEAM_VISIBLE_QUERY, { key }, signal);
+    signal.throwIfAborted();
     if (!("data" in answer)) {
       say(answer.key, answer.fallback);
       return null;
@@ -198,6 +203,7 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
     }
     const visible = count > 0;
     const { change, written } = await source.recordTeam(key, visible, signal);
+    signal.throwIfAborted();
     const finding = visible
       ? `Linear: team ${key} is visible to the application; its reads go on the application token`
       : `Linear: team ${key} is not visible to the application (an application sees public teams only); its reads go on the personal key`;
@@ -211,31 +217,30 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
   }
 
   function teamVisible(signal: AbortSignal | undefined) {
-    if (team === null) return Promise.resolve(false);
+    const key = team;
+    if (key === null) return Promise.resolve(false);
     const now = clock();
     if (visibility === null || now - visibility.at >= TEAM_RECHECK_MS) {
-      // A record read from the cache expires when it did, not a full interval later.
-      const known = source.team(team);
-      const at =
-        known !== null && now - known.checkedAt < TEAM_RECHECK_MS
-          ? known.checkedAt
-          : now;
-      const visible = checkTeam(team, signal);
-      visibility = { at, visible };
-      // An unlearned answer is asked again after `FAILURE_HOLD_MS`, not on every call;
-      // a thrown one (an abort) is asked again on the next call.
-      const held = visibility;
-      visible.then(
-        (v) => {
-          if (v === null && visibility === held)
+      const held = {
+        at: now,
+        read: sharedRead(async (own) => {
+          const known = source.team(key);
+          const started = clock();
+          // A cached record keeps its original expiry.
+          if (known !== null && started - known.checkedAt < TEAM_RECHECK_MS) {
+            held.at = known.checkedAt;
+            return known.visible;
+          }
+          held.at = started;
+          const visible = await checkTeam(key, own);
+          if (visible === null)
             held.at = clock() - TEAM_RECHECK_MS + FAILURE_HOLD_MS;
-        },
-        () => {
-          if (visibility === held) visibility = null;
-        },
-      );
+          return visible;
+        }, abortedError),
+      };
+      visibility = held;
     }
-    return visibility.visible;
+    return visibility.read(signal);
   }
 
   /** The application path's answer; Linear's own failures thrown, a local fault a fallback. */
@@ -245,17 +250,18 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
     signal: AbortSignal | undefined,
   ): Promise<AppAnswer> {
     try {
-      if ((await teamVisible(signal)) !== true)
-        return { fallback: null, key: "team" };
+      const visible = await teamVisible(signal);
+      checkCancellation(signal);
+      if (visible !== true) return { fallback: null, key: "team" };
       return await sendApp(query, variables, signal);
     } catch (err) {
       if (signal?.aborted === true) throw err;
-      if (unseen(err)) {
+      const entityError = unseen(err);
+      if (entityError !== null) {
         // An absent entity is ordinary; a refusal is said once, so an application that is
         // refused on every read does not double the personal key's traffic unseen.
-        const forbidden = err instanceof LinearApiError && !err.notFound;
         return {
-          fallback: forbidden
+          fallback: !entityError.notFound
             ? "Linear: the application is not allowed to read an entity it asked for (FORBIDDEN); such reads go on the personal key, and if every read is refused its access may have been revoked"
             : null,
           key: "unseen",
@@ -267,9 +273,11 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
   }
 
   const routed: LinearTransport = async (query, variables, signal) => {
+    checkCancellation(signal);
     if (credentialRoute(query) !== "application" || clock() < refusedUntil)
       return personal(query, variables, signal);
     const answer = await sendRouted(query, variables, signal);
+    checkCancellation(signal);
     if ("data" in answer) return answer.data;
     say(answer.key, answer.fallback);
     return personal(query, variables, signal);

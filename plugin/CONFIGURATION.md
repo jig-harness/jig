@@ -1049,18 +1049,14 @@ everything that acts for a person on the personal key:
 
 | Operation | Credential |
 |-----------|------------|
-| Queue and pool reads, the assigned lane, issues and their children, parents and relations, assignment and state history (with the standing in the configured team of the person who made each change), comments and attachments read, labels, states, projects and fields | the application token |
-| The user the key acts as (`viewer`), a claim's read-back of its own assignment, a person looked up for an assignment, a person's standing in the team asked on its own | the personal key |
+| Queue and pool reads, the assigned lane, issues and their children, parents and relations, comments and attachments read, labels, states, projects and fields | the application token |
+| The user the key acts as (`viewer`), a claim's read-back of its own assignment, a person looked up for an assignment, team membership, assignment and state history | the personal key |
 | Every write: claims, starts and assignment changes, comments, issues created or updated, relations, attachments | the personal key |
 
-Every operation the adapter sends is named in one map
-(`shared/tracker/linear-credential-routes.ts`), which a
-test holds to the adapter's documents, so a new operation must choose its
-credential; one it does not name goes on the personal key. The history
-reads judge whether the person who assigned an issue or moved its state is a
-member or a guest of the configured team on the application token. That
-answer is the same on either credential, since the configured team is read
-on the application only when the application can see it.
+Every operation the adapter sends has a credential in its routing table.
+An operation outside the table uses the personal key. Assignment and state
+history use the personal key to read the team membership of the person who
+made the change.
 
 - **The token.** It is asked for with scope `read`, lasts about 30 days and
   comes with no refresh token. It is kept for the host in
@@ -1072,19 +1068,19 @@ on the application only when the application can see it.
   see; never the client id or secret. A new token is obtained once less
   than a day of its lifetime is left (a tenth of the lifetime when that is
   shorter), under a machine-local lock, so processes that need one at once
-  ask Linear once.
-- **When the token cannot be used.** A token Linear refuses (HTTP 401, or
-  an authentication error) is replaced once and the read sent once more. A
-  token request that fails, a reference the credential command cannot
-  resolve, a `$JIG_HOME/linear-app/` that cannot be locked or written, or a
-  second refusal sends that read on the personal key, and the process says
-  so on standard error once per reason, never naming the secret, and sends
-  its application reads on the personal key for five minutes before it
-  asks again. A process that waits for another to obtain the token, past
-  its wait, sends that one read on the personal key and asks again on its
-  next. A cache that cannot be written never fails a read. A spent application limit
-  fails the read as a spent personal key does; its reads never move onto
-  the person's limit.
+  ask Linear once. Callers in a process share an in-flight renewal. Cancelling
+  a caller ends its wait, and any remaining callers still get the answer.
+- **When the token cannot be used.** A token Linear refuses (HTTP 401 or
+  an authentication error) is replaced once, and the read is tried again.
+  If Linear refuses the replacement, the token request fails, a credential
+  reference cannot be resolved, or the cache lock cannot be created, the
+  process logs the reason once and uses the personal key for application
+  reads for five minutes. The OAuth endpoint has its own outage hold, so the
+  fallback can still reach the GraphQL API. If another process holds the
+  cache lock past its wait, the one read uses the personal key and the next
+  can try again. A token fetched successfully stays usable in the process
+  even if it cannot be saved to disk. A spent application allowance fails
+  the read on that credential.
 - **A changed application.** The cache is keyed by the reference to the
   client id, so pointing that reference at another application's id leaves
   the old token in use until it expires; the team records are dropped when
@@ -1093,7 +1089,8 @@ on the application only when the application can see it.
 - **Private teams.** An application sees public teams only. Before its
   first read, the adapter asks on the application token whether it can see
   `issue_tracker.team`, keeps the answer in the cache and asks again after a
-  day. A team it cannot see is read through the personal key, said once
+  day. Concurrent reads share the probe while their callers are still waiting.
+  A team it cannot see is read through the personal key, said once
   when the answer is new or changes, not on every tick: a private team
   needs the personal key. A read of one issue of a team the application
   cannot see, reached from the configured one, answers it "not found" (or

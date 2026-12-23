@@ -9,8 +9,8 @@ import {
 
 const PLUGIN = join(import.meta.dir, "..", "..", "..");
 const REPO = join(PLUGIN, "..");
-const HARNESS = join(REPO, "packages/harness/src");
-const TRACKER = join(HARNESS, "shared", "tracker");
+const PACKAGES = join(REPO, "packages");
+const TRACKER = join(PACKAGES, "harness", "src", "shared", "tracker");
 
 /** Every TypeScript source file under `dir`, tests and other trackers' adapters aside. */
 function sources(dir: string): string[] {
@@ -19,25 +19,39 @@ function sources(dir: string): string[] {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (
-        ["__tests__", "node_modules", "github", "jira", "hub"].includes(
-          entry.name,
-        )
+        [
+          "__tests__",
+          "fixtures",
+          "node_modules",
+          "dist",
+          "generated",
+          "github",
+          "jira",
+        ].includes(entry.name)
       )
         continue;
       out.push(...sources(path));
-    } else if (entry.name.endsWith(".ts")) out.push(path);
+    } else if (entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts")) {
+      out.push(path);
+    }
   }
   return out;
 }
 
-/** The files that send Linear documents: the adapter's own, and any other that takes a Linear transport. */
-const linearFiles = [...sources(PLUGIN), ...sources(HARNESS)].filter((file) => {
-  const text = readFileSync(file, "utf8");
-  return (
-    (file.startsWith(TRACKER) && /[/\\]linear[^/\\]*\.ts$/.test(file)) ||
-    text.includes("LinearTransport")
-  );
-});
+/**
+ * Include Linear's modules and consumers, as well as modules that just export
+ * a Tracker document without importing the transport that sends it.
+ */
+const linearFiles = [...sources(PLUGIN), ...sources(PACKAGES)].filter(
+  (file) => {
+    const text = readFileSync(file, "utf8");
+    return (
+      (file.startsWith(TRACKER) && /[/\\]linear[^/\\]*\.ts$/.test(file)) ||
+      text.includes("LinearTransport") ||
+      operationsIn(text).some((name) => name.startsWith("Tracker"))
+    );
+  },
+);
 
 /** The operation names a file's documents carry, literally or through the queue's name builder. */
 function operationsIn(text: string): string[] {
@@ -125,6 +139,17 @@ describe("the Linear credential map", () => {
         "personal",
       ]);
   });
+
+  it.each(["TrackerAssignmentHistory", "TrackerStateHistory"])(
+    "reads actor membership in %s with the personal key",
+    (operation) => {
+      expect(
+        credentialRoute(
+          `query ${operation} { issue { history { nodes { actor { guest } } } } }`,
+        ),
+      ).toBe("personal");
+    },
+  );
 
   it("routes by the document: a listed read on the application, anything else on the personal key", () => {
     expect(

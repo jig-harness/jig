@@ -12,7 +12,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withFileLock } from "../../file-lock.ts";
-import { outboundFailure } from "../../outbound/failure.ts";
 import { guarded, holdUnanswered, stopHolding } from "../../outbound/hold.ts";
 import type { CallRecord } from "../../outbound/ledger.ts";
 import { failed, ok } from "../../outcome.ts";
@@ -188,6 +187,55 @@ describe("a Linear application's token", () => {
     expect(forms).toHaveLength(1);
   });
 
+  it.each(["first", "second"] as const)(
+    "cancelling the %s waiter leaves one token request for the other",
+    async (which) => {
+      const entered = Promise.withResolvers<AbortSignal | null | undefined>();
+      const reply = Promise.withResolvers<Response>();
+      let requests = 0;
+      const source = appTokenSource({
+        settings: SETTINGS,
+        dir: scratch(),
+        resolve,
+        fetchImpl: (async (_url, init) => {
+          requests++;
+          entered.resolve(init?.signal);
+          return reply.promise;
+        }) as typeof fetch,
+        record: () => undefined,
+      });
+      const caller = new AbortController();
+      const first = source.token(
+        undefined,
+        which === "first" ? caller.signal : undefined,
+      );
+      const sentSignal = await entered.promise;
+      const second = source.token(
+        undefined,
+        which === "second" ? caller.signal : undefined,
+      );
+      const [stopped, active] =
+        which === "first" ? [first, second] : [second, first];
+      caller.abort(new Error("reader stopped"));
+      try {
+        expect(sentSignal?.aborted).toBe(false);
+        const result = await stopped;
+        expect(result.ok ? "" : result.failure.reason).toContain("cancelled");
+      } finally {
+        reply.resolve(
+          Response.json({
+            access_token: "shared-token",
+            expires_in: THIRTY_DAYS_S,
+          }),
+        );
+        await Promise.all([stopped, active]);
+      }
+      const result = await active;
+      expect(result.ok && result.value.token).toBe("shared-token");
+      expect(requests).toBe(1);
+    },
+  );
+
   it("fails as a closed failure class when the request fails, recorded under the application", async () => {
     const cases: Array<[() => Response | Promise<Response>, string]> = [
       [
@@ -306,6 +354,24 @@ describe("a Linear application's token", () => {
     },
   );
 
+  it("does not enter a lock freed after its waiter cancels", async () => {
+    const dir = scratch();
+    const key = join(dir, "cache");
+    const lock = { root: dir, name: "test" };
+    const release = Promise.withResolvers<void>();
+    const holder = withFileLock(key, () => release.promise, lock);
+    const caller = new AbortController();
+    const waiting = withFileLock(key, async () => "entered", {
+      ...lock,
+      signal: caller.signal,
+    });
+    caller.abort();
+    release.resolve();
+    await holder;
+    expect(await waiting).toBeNull();
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
   it("stops waiting for another process's lock when the caller cancels, without holding the application off", async () => {
     const dir = scratch();
     const { forms, fetchImpl } = tokenEndpoint();
@@ -339,29 +405,36 @@ describe("a Linear application's token", () => {
     expect(forms).toHaveLength(1);
   });
 
-  it("is not requested while the run holds Linear, which did not answer", async () => {
+  it("is not requested again while the run holds the OAuth endpoint, which did not answer", async () => {
     const holds = join(scratch(), "..", "holds.json");
     holdUnanswered(holds);
     try {
-      await guarded(
-        "linear",
-        async () => "no answer",
-        () => outboundFailure("unreachable", "Linear did not answer"),
-        () => "refused",
+      const { forms, fetchImpl } = tokenEndpoint(
+        () => new Response("down", { status: 503 }),
       );
-      const { forms, fetchImpl } = tokenEndpoint();
-      const got = await appTokenSource({
-        settings: SETTINGS,
-        dir: scratch(),
-        resolve,
-        fetchImpl,
-        record: () => undefined,
-      }).token();
-      expect(got.ok ? null : got.failure.code).toBe("unreachable");
+      const open = () =>
+        appTokenSource({
+          settings: SETTINGS,
+          dir: scratch(),
+          resolve,
+          fetchImpl,
+          record: () => undefined,
+        });
+      expect((await open().token()).ok).toBe(false);
+      expect(
+        await guarded(
+          "linear",
+          async () => "sent",
+          () => null,
+          () => "held",
+        ),
+      ).toBe("sent");
+      const got = await open().token();
+      expect(got.ok ? null : got.failure.code).toBe("server-fault");
       expect(got.ok ? "" : got.failure.reason).toContain(
         "not asked again before the next",
       );
-      expect(forms).toHaveLength(0);
+      expect(forms).toHaveLength(1);
     } finally {
       stopHolding();
     }
