@@ -6,6 +6,13 @@ import { providerRouting } from "./provider-routing.ts";
 
 export const hostPart1 = {
   ...providerRouting,
+  testPostgresMajors: Type.Array(
+    Type.Ref("common.schema.json#/$defs/postgresMajor"),
+    {
+      maxItems: 90,
+      uniqueItems: true,
+    },
+  ),
   workOfferTarget: OneOf([
     Type.Object(
       {
@@ -18,6 +25,9 @@ export const hostPart1 = {
           }),
         ),
         baseSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
+        testPostgres: Type.Optional(
+          Type.Ref("common.schema.json#/$defs/testPostgres"),
+        ),
         // Offers recorded by earlier Hubs have only the commit.
         baseBranch: Type.Optional(
           Type.Ref("common.schema.json#/$defs/branchName"),
@@ -912,8 +922,26 @@ export const hostPart1 = {
           accountWalls: Type.Optional(
             Type.Array(Type.Ref("#/$defs/accountWallSample"), { maxItems: 32 }),
           ),
+          runnerToolHolds: Type.Optional(
+            Type.Array(
+              Type.Object(
+                {
+                  scope: Type.Enum(["selected", "installation"], {
+                    type: "string",
+                  }),
+                  name: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+                  retryAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+                },
+                { additionalProperties: false },
+              ),
+              { maxItems: 32 },
+            ),
+          ),
           runnerProviderRoutes: Type.Optional(
             Type.Ref("#/$defs/runnerProviderRoutes"),
+          ),
+          testPostgresMajors: Type.Optional(
+            Type.Ref("#/$defs/testPostgresMajors"),
           ),
           runnerSettingsRevision: Type.Optional(
             Type.Ref("common.schema.json#/$defs/posSeq"),
@@ -959,23 +987,6 @@ export const hostPart1 = {
               pattern: "^[a-z][a-z0-9-]{1,63}$",
             }),
           ),
-        },
-        { additionalProperties: false },
-      ),
-    },
-    { additionalProperties: false },
-  ),
-  hostStatusReply: Type.Object(
-    {
-      kind: Type.Literal("host.status.recorded"),
-      v: Type.Literal(1),
-      id: Type.Ref("common.schema.json#/$defs/idToken"),
-      replyTo: Type.Ref("common.schema.json#/$defs/idToken"),
-      meta: Type.Optional(Type.Ref("common.schema.json#/$defs/replyMeta")),
-      payload: Type.Object(
-        {
-          acceptedSampleSeq: Type.Ref("common.schema.json#/$defs/posSeq"),
-          serverTimeMs: Type.Ref("common.schema.json#/$defs/epochMs"),
         },
         { additionalProperties: false },
       ),

@@ -96,13 +96,32 @@ export type Answer =
       readonly reason: string;
       /** When to try again, if the harness said so. */
       readonly retryAtMs?: number;
+      readonly toolUnavailable?: true;
+      readonly installationTool?: string;
     }
   /** The agent ended with a question for a person. */
   | { readonly kind: "asked"; readonly question: Question }
   /** The session ended without a word. */
   | { readonly kind: "ended" };
 
-function refusalOf({ payload, meta }: WorkerRefusedReply | ErrorEnvelope) {
+const installationToolName = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+function toolFailure(frame: WorkerRefusedReply | ErrorEnvelope) {
+  const fields = frame.kind === "error" ? frame.payload.details : frame.payload;
+  if (fields?.toolUnavailable !== true) return {};
+  const tool = fields.installationTool;
+  return {
+    toolUnavailable: true as const,
+    ...(typeof tool === "string" && installationToolName.test(tool)
+      ? { installationTool: tool }
+      : {}),
+  };
+}
+
+function refusalOf(
+  frame: WorkerRefusedReply | ErrorEnvelope,
+): Extract<Answer, { kind: "refused" }> {
+  const { payload, meta } = frame;
   const { code, reason } = payload;
   const { serverTimeMs = 0, retryMs = null } = meta ?? {};
   const retryAtMs =
@@ -112,6 +131,7 @@ function refusalOf({ payload, meta }: WorkerRefusedReply | ErrorEnvelope) {
     kind: "refused" as const,
     code,
     reason,
+    ...toolFailure(frame),
     ...(retryAtMs === undefined ? {} : { retryAtMs }),
   };
 }
@@ -176,13 +196,18 @@ function frameReader(output: NodeJS.ReadableStream) {
 async function within<T>(
   promise: Promise<T>,
   ms: number,
+  ending?: AbortSignal,
 ): Promise<T | undefined> {
+  if (ending?.aborted) return undefined;
   const { promise: late, resolve } = Promise.withResolvers<undefined>();
   const timer = setTimeout(() => resolve(undefined), ms);
+  const stop = () => resolve(undefined);
+  ending?.addEventListener("abort", stop, { once: true });
   try {
     return await Promise.race([promise, late]);
   } finally {
     clearTimeout(timer);
+    ending?.removeEventListener("abort", stop);
   }
 }
 
@@ -313,10 +338,14 @@ export async function startHarness(
     }
   }
 
+  type OptionalFeature = "questions" | "testPostgres";
   async function greet(
-    more: { readonly managedMode: boolean; readonly questions?: true } = {
+    more: { readonly managedMode: boolean } & Partial<
+      Record<OptionalFeature, true>
+    > = {
       managedMode: true,
     },
+    ending?: AbortSignal,
   ) {
     send("harness.handshake", {
       expectedManifestDigest: release.manifestDigest,
@@ -324,7 +353,7 @@ export async function startHarness(
       protocolVersion: 1,
       ...more,
     });
-    return await within(next(), HANDSHAKE_MS);
+    return await within(next(), HANDSHAKE_MS, ending);
   }
 
   return {
@@ -332,26 +361,44 @@ export async function startHarness(
     name,
 
     /** Why this harness may not run the host's orders, or undefined. */
-    async handshake(workflow: Workflow): Promise<string | undefined> {
+    async handshake(
+      workflow: Workflow,
+    ): Promise<Extract<Answer, { kind: "refused" }> | undefined> {
       const reply = await greet();
-      if (isErrorEnvelope(reply))
-        return `${reply.payload.code}: ${reply.payload.reason}`;
+      if (isErrorEnvelope(reply)) {
+        const refusal = refusalOf(reply);
+        return refusal.toolUnavailable
+          ? refusal
+          : { ...refusal, reason: `${refusal.code}: ${refusal.reason}` };
+      }
+      const incompatible = (reason: string) => ({
+        kind: "refused" as const,
+        code: "version-incompatible",
+        reason,
+      });
       if (!isHarnessHandshakeReply(reply))
-        return "The harness did not answer the handshake";
+        return incompatible("The harness did not answer the handshake");
       const { harnessDigest, supportedWorkflows, ready } = reply.payload;
       if (harnessDigest !== release.packageDigest)
-        return `The harness is ${harnessDigest}, not the expected build`;
+        return incompatible(
+          `The harness is ${harnessDigest}, not the expected build`,
+        );
       return ready && supportedWorkflows.includes(workflow)
         ? undefined
-        : `The harness does not take ${workflow} orders`;
+        : incompatible(`The harness does not take ${workflow} orders`);
     },
 
-    /** Whether this harness lets an agent ask a person. An older one refuses
-     * the word. Undefined when it says neither. */
-    async takesQuestions(): Promise<boolean | undefined> {
-      const reply = await greet({ managedMode: false, questions: true });
+    /** An older harness refuses a feature it does not know. */
+    async takes(
+      feature: OptionalFeature,
+      ending?: AbortSignal,
+    ): Promise<boolean | undefined> {
+      const reply = await greet(
+        { managedMode: false, [feature]: true },
+        ending,
+      );
       if (isHarnessHandshakeReply(reply))
-        return reply.payload.questions === true;
+        return reply.payload[feature] === true;
       return isErrorEnvelope(reply) && reply.payload.code === "invalid-request"
         ? false
         : undefined;
@@ -380,18 +427,25 @@ export async function startHarness(
     /** Wait for the session's end, by force if it must be, and return its exit
      * code. The harness exits only after it ended what it started. One that was
      * killed did not, and then only its group can say that nothing still runs. */
-    async end(): Promise<number> {
+    async end(ending?: AbortSignal): Promise<number> {
       child.stdin.end();
-      let code = await within(exited, CLEANUP_MS + 1_000);
+      let code =
+        ending?.aborted === true
+          ? undefined
+          : await within(exited, CLEANUP_MS + 1_000);
       if (code === undefined) {
         child.kill("SIGTERM");
-        code = await within(exited, SIGNAL_MS);
+        code = await within(exited, SIGNAL_MS, ending);
       }
       if (code === undefined) {
         child.kill("SIGKILL");
-        code = await exited;
+        code = await within(exited, SIGNAL_MS);
       }
       await apart?.group.clear(apart.clock);
+      if (code === undefined)
+        throw new StillRunning(
+          "The harness did not exit after SIGKILL, so its agent may still run",
+        );
       if (code === null && apart) return KILLED;
       if (code === null)
         throw new StillRunning(
@@ -404,16 +458,17 @@ export async function startHarness(
 
 export type HarnessSession = Awaited<ReturnType<typeof startHarness>>;
 
-/** Whether the installed harness lets an agent ask a person. Undefined when it
- * could not be asked, so that it is asked again. */
-export async function harnessTakesQuestions(
+/** Whether the pinned harness supports a feature. Undefined if it could not be checked. */
+export async function harnessTakes(
   release: HarnessRelease,
+  feature: Parameters<HarnessSession["takes"]>[0],
+  ending?: AbortSignal,
 ): Promise<boolean | undefined> {
   const scratch = mkdtempSync(join(tmpdir(), "jig-probe-"));
   try {
     const session = await startHarness(release, scratch);
-    const takes = await session.takesQuestions();
-    await session.end();
+    const takes = await session.takes(feature, ending);
+    await session.end(ending);
     return takes;
   } catch (error) {
     if (error instanceof ProgramFailed || error instanceof StillRunning)
@@ -430,15 +485,22 @@ export async function incompatibility(
   cwd: string,
   workflow: Workflow,
   signIn?: Readonly<Record<string, string>>,
-): Promise<string | undefined> {
+): Promise<Extract<Answer, { kind: "refused" }> | undefined> {
   try {
     const session = await startHarness(release, cwd, signIn);
-    const reason = await session.handshake(workflow);
+    const refusal = await session.handshake(workflow);
     await session.end();
-    return reason;
+    return refusal;
   } catch (error) {
-    if (error instanceof ProgramFailed) return error.message;
-    if (error instanceof StillRunning) return "The harness did not end";
+    if (error instanceof ProgramFailed || error instanceof StillRunning)
+      return {
+        kind: "refused",
+        code: "dependency-unavailable",
+        reason:
+          error instanceof ProgramFailed
+            ? error.message
+            : "The harness did not end",
+      };
     throw error;
   }
 }

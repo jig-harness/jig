@@ -47,6 +47,7 @@ import { hostHref, relayHref, type Route } from "./routes.ts";
 import { outsideWorkHref, workGroupAtAddress } from "./work-groups.ts";
 import type { WorkActions } from "./work-actions.ts";
 import { type TimeFact, tick, timeFacts } from "./work-time.ts";
+import { WorkDiffSection } from "./work-diff.ts";
 import { WorkRoundsSection } from "./work-rounds-section.ts";
 
 import {
@@ -311,10 +312,13 @@ function feedMove(
 export class WorkDetail {
   readonly root = h("aside", "work-detail");
   readonly #body = h("div", "detail-body");
+  /** What stands below the review rounds: approval history and the rest. */
+  readonly #later = h("div", "detail-body detail-later");
   readonly #viewer: LiveViewer;
   readonly #actions: WorkActions;
   readonly #merge: MergeActions;
   readonly #rounds: WorkRoundsSection;
+  readonly #diff: WorkDiffSection;
   readonly #publication: PublicationReview;
   #show: Detail | undefined;
   #extra: { key: string; item?: Extra; message?: string } | undefined;
@@ -343,12 +347,15 @@ export class WorkDetail {
     this.#actions = actions;
     this.#merge = new MergeActions(viewer);
     this.#rounds = new WorkRoundsSection(viewer);
+    this.#diff = new WorkDiffSection(viewer);
     this.#publication = new PublicationReview(viewer);
     this.#body.tabIndex = -1;
     this.root.append(
       this.#body,
-      this.#rounds.root,
+      this.#diff.root,
       this.#publication.root,
+      this.#rounds.root,
+      this.#later,
       actions.root,
       this.#merge.dialog,
     );
@@ -471,6 +478,7 @@ export class WorkDetail {
     this.#actions.dispose();
     this.#merge.dispose();
     this.#rounds.dispose();
+    this.#diff.dispose();
     this.#publication.dispose();
   }
 
@@ -731,6 +739,7 @@ export class WorkDetail {
     const heading = this.#heading();
     if (this.#route.section === "merge") {
       this.#renderPull(row, status, committed);
+      this.#later.replaceChildren();
       return;
     }
     const detail = this.#show;
@@ -742,11 +751,13 @@ export class WorkDetail {
       ...timeFacts(row, this.#state.now).map((fact) => this.#fold(fact)),
       linkedRecords(row, this.#state.view?.repoIcons),
     ];
+    const later: HTMLElement[] = [];
     if (detail?.approvalHistory)
-      content.push(approvalTimeline(row, detail.approvalHistory));
-    if (detail) content.push(this.#more(row.workId, detail));
-    if (this.#message) content.push(notice(this.#message));
+      later.push(approvalTimeline(row, detail.approvalHistory));
+    if (detail) later.push(this.#more(row.workId, detail));
+    if (this.#message) later.push(notice(this.#message));
     replaceWithFocus(this.#body, ...content);
+    replaceWithFocus(this.#later, ...later);
   }
 
   /** What merging this would touch, which changes as others' evidence ages. */
@@ -771,9 +782,11 @@ export class WorkDetail {
           }
         : undefined,
     );
+    this.#diff.update(state, this.#route.section === "work" ? row : undefined);
     this.#rounds.update(
       state,
       row?.prNumber !== undefined ? row.workId : undefined,
+      row?.reviewRounds,
     );
   }
 
@@ -839,6 +852,7 @@ export class WorkDetail {
       markWorkConfirmed(this.root, undefined, this.#state);
       this.#syncPanels(this.#state, undefined);
       this.#body.replaceChildren();
+      this.#later.replaceChildren();
       this.#key = "";
       return;
     }
@@ -869,6 +883,7 @@ export class WorkDetail {
     ]);
     if (key === this.#key) {
       tick(this.#body, state.now);
+      tick(this.#later, state.now);
       return;
     }
     this.#key = key;
@@ -880,6 +895,7 @@ export class WorkDetail {
           ? "Loading work details…"
           : "Work details unavailable.");
       replaceWithFocus(this.#body, this.#heading(), notice(message));
+      this.#later.replaceChildren();
     }
   }
 }

@@ -165,7 +165,7 @@ is still reconciled by step 4, and the deferred findings still apply. Record
 (`links` is empty) too.
 
 **Only a closing link moves an item.** An item the pull request names
-without closing it is never planned, moved or closed here. `references`
+without closing it is never planned, moved or closed here; a hosted Hub work order instead verifies the acceptance criteria of its snapshot's `tracker` issue, the pickup's bound issue, against the merged work and requests its settlement even when the pull request only says `Refs` (a `Refs` link or checked box alone is no delivery), leaving it open with why when unmet or unproven. `references`
 lists each such item, with the comment to post on it:
 
 ```bash

@@ -559,6 +559,21 @@ fields:
     read_by: [dispatch]
     repository_only: true
     since: 0.326.0
+  dispatch.test_postgres.major:
+    type: integer
+    min: 10
+    max: 99
+    read_by: [dispatch]
+    repository_only: true
+    since: next
+  dispatch.test_postgres.url_env:
+    type: list
+    nonempty: true
+    distinct: true
+    items: { type: string, pattern: "^(?=.{1,64}$)(?:[A-Z][A-Z0-9_]*_)?(?:DATABASE_URL|DB_URL)$" }
+    read_by: [dispatch]
+    repository_only: true
+    since: next
   dispatch.labels.enabled:
     type: boolean
     default: false

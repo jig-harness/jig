@@ -11,6 +11,7 @@ import type {
   StorageRefusal,
 } from "../storage/index.ts";
 import { inventoryTarget } from "../storage/index.ts";
+import { reportReadFailure } from "./defect.ts";
 import { notifyWork, type WorkNotice } from "./drain.ts";
 import { ENDS_PASS } from "./issue-listing.ts";
 import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
@@ -180,6 +181,19 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     return undefined;
   }
 
+  async function failedPage(
+    request: ScanRequest,
+    failure: Extract<ReadOutcome<unknown>, { ok: false }>["failure"],
+  ) {
+    reportReadFailure(
+      options.onDefect,
+      request.partition,
+      request.scope,
+      failure,
+    );
+    return await interrupted(request, failure.code, failure.holdUntilAtMs);
+  }
+
   /** Read every open item. One whose delivery was lost has no row yet, so no
    * other read would ask about it. */
   async function readOpenItems(
@@ -191,12 +205,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
     let cursor: string | null = null;
     for (let seq = 1; seq <= MAX_PAGES; seq += 1) {
       const page = await reader.list(partition, scope, cursor, signal, true);
-      if (!page.ok)
-        return await interrupted(
-          request,
-          page.failure.code,
-          page.failure.holdUntilAtMs,
-        );
+      if (!page.ok) return await failedPage(request, page.failure);
       const { presentIds, next } = page.value;
       const open = { ...request, refreshOpen };
       const stopped = await refreshPresent(open, presentIds);
@@ -223,12 +232,7 @@ export function createInventoryScanner(options: InventoryScanOptions) {
         signal,
         refreshOpen !== undefined,
       );
-      if (!page.ok) {
-        const { code, holdUntilAtMs, cause } = page.failure;
-        if (cause !== undefined)
-          options.onDefect?.({ stage: "read", partition, cause });
-        return await interrupted(request, code, holdUntilAtMs);
-      }
+      if (!page.ok) return await failedPage(request, page.failure);
       const { authorityGeneration, presentIds, next } = page.value;
       const stopped = await refreshPresent(request, presentIds);
       if (stopped) return stopped;

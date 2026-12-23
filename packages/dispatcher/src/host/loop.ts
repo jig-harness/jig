@@ -10,12 +10,8 @@ import { SettingsProblem } from "../publisher/settings.ts";
 import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
-import { isBudgetRefusal } from "./finished.ts";
-import {
-  type CancelReason,
-  CLEANUP_MS,
-  harnessTakesQuestions,
-} from "./harness.ts";
+import { pickupRefusalRelease } from "./finished.ts";
+import { type CancelReason, CLEANUP_MS, harnessTakes } from "./harness.ts";
 import {
   isDisowned,
   mayAnswerLater,
@@ -31,7 +27,7 @@ import { reloadedRunners } from "./runner-reload.ts";
 import { openRunners } from "./runners.ts";
 import { quotaPrivatePaths } from "./quotas.ts";
 import { openSeats } from "./seats.ts";
-import type { Held, Offer, Slot } from "./slot.ts";
+import type { Held, Offer, Refused, Slot } from "./slot.ts";
 import { statusReport } from "./status.ts";
 
 const RETRY_MS = 5_000;
@@ -77,13 +73,19 @@ export interface LoopPorts extends HostPorts {
 const reasonOf = (held: Exclude<Held, { phase: "claiming" }>) => {
   if (held.phase === "ending") return held.reason;
   if (held.phase === "launched")
-    return held.refused && isBudgetRefusal(held.refused)
-      ? "runner-budget-exhausted"
-      : "host-shutdown";
+    return (
+      (held.refused && releaseRefusal(held.offer, held.refused)) ??
+      "host-shutdown"
+    );
   return held.grant.workId.startsWith("issue:")
     ? "source-ineligible"
     : "refused-before-launch";
 };
+
+const releaseRefusal = (offer: Offer, refusal: Refused) =>
+  offer.target.targetKind === "pickup"
+    ? pickupRefusalRelease(refusal)
+    : undefined;
 
 /** Follow the hub until `shutdown`, or until the hub takes another process
  * for this host, which returns false. */
@@ -133,6 +135,7 @@ export async function runHost(
         log,
         () => status.say(runners.skippedRunners()),
       ),
+    runners.weeklyReset,
   );
   const blockedUntil = () =>
     config.isPaused()
@@ -143,10 +146,15 @@ export async function runHost(
   const status = statusReport({ hub, clock, log, config }, seats, ending, {
     accounts: runners.accountBudgets,
     blockedUntil,
+    toolHolds: runners.toolHolds,
   });
   const openAttempts = () =>
     hostAttempts(
-      { ...ports, config: { ...config } },
+      {
+        ...ports,
+        config: { ...config },
+        testPostgresReady: status.providesTestPostgres,
+      },
       seats,
       runners,
       ending,
@@ -239,7 +247,7 @@ export async function runHost(
     if (held.phase !== "ending") await giveBack(held);
     if (!refused) return reasonOf(held);
     const isTold =
-      !isBudgetRefusal(refused) &&
+      !releaseRefusal(held.offer, refused) &&
       (await ports.refused?.(held, refused, ending));
     if (ending.aborted) return undefined;
     return isTold ? "completed" : reasonOf(held);
@@ -375,7 +383,12 @@ export async function runHost(
       if (!sent || !status.hasCurrentReport()) return "refused-for-now";
     }
     try {
-      return (await hub.decline(offer, refusal.reason, ending))
+      return (await hub.decline(
+        offer,
+        refusal.reason,
+        ending,
+        refusal.toolRetryAtMs,
+      ))
         ? "refused"
         : refusal.legacy;
     } catch (error) {
@@ -470,7 +483,7 @@ export async function runHost(
    * It is the same one for as long as this process runs. */
   function learnQuestions() {
     if (probing || clock.now() < nextProbe) return;
-    probing = harnessTakesQuestions(config.harness)
+    probing = harnessTakes(config.harness, "questions", ending)
       .then((takes) => {
         nextProbe =
           takes === undefined
@@ -480,6 +493,38 @@ export async function runHost(
       }, fail)
       .finally(() => {
         probing = undefined;
+      });
+  }
+
+  let nextPostgresProbe = 0;
+  let probingPostgres: Promise<void> | undefined;
+  let saidPostgres = false;
+  /** Advertise the configured PostgreSQL majors once the pinned harness takes
+   * managed pickups with a private database. A probe that could not answer is
+   * asked again, as the questions probe is. */
+  function learnTestPostgres() {
+    if (
+      !config.testPostgresMajors?.length ||
+      probingPostgres ||
+      clock.now() < nextPostgresProbe
+    )
+      return;
+    probingPostgres = harnessTakes(config.harness, "testPostgres", ending)
+      .then((takes) => {
+        nextPostgresProbe =
+          takes === undefined
+            ? clock.now() + PROBE_MS
+            : Number.POSITIVE_INFINITY;
+        if (takes) status.enableTestPostgres();
+        else if (takes === false && !saidPostgres) {
+          saidPostgres = true;
+          log("test-postgres-unavailable", {
+            reason: "The pinned harness did not confirm PostgreSQL support",
+          });
+        }
+      }, fail)
+      .finally(() => {
+        probingPostgres = undefined;
       });
   }
 
@@ -535,6 +580,7 @@ export async function runHost(
     recoverNowAndThen();
     mergeNowAndThen();
     learnQuestions();
+    learnTestPostgres();
     runners.lookAgain();
     seats.recount();
     status.refresh();

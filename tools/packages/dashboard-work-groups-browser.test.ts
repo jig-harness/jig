@@ -325,6 +325,63 @@ for (const [source, initial, changed] of [
   }, 60_000);
 }
 
+test("Work filters follow the viewport when the page returns", async () => {
+  using scratch = enrollmentScratch({ realTime: true });
+  const dir = join(scratch.directory, "relay");
+  const { digest } = await buildPackage(
+    join(import.meta.dirname, "../.."),
+    "packages/app",
+    dir,
+  );
+  await using hub = await openWork(scratch, { relay: loadRelay(dir, digest) });
+  await using browser = await chromium.launch(launchOptions());
+  const page = await browser.newPage({
+    viewport: { width: 900, height: 800 },
+    serviceWorkers: "block",
+  });
+  await routeAsAlice(page, hub);
+  await page.goto(`${ORIGIN}/#work`);
+  await page.getByText("Live", { exact: true }).waitFor({ timeout });
+  const sortOrder = 'select[aria-label="Sort order"]';
+  const desktopOrder = page.locator(`.work-query-bar ${sortOrder}`);
+  const phoneOrder = page.locator(`.work-query-form .facets ${sortOrder}`);
+  const original = await desktopOrder.elementHandle({ timeout });
+
+  for (const events of [
+    ["pagehide", "pageshow"],
+    ["freeze", "resume"],
+  ] as const) {
+    await page.evaluate(([leave, back]) => {
+      const window = globalThis as unknown as Window;
+      const target = leave === "pagehide" ? window : window.document;
+      target.dispatchEvent(new window.Event(leave));
+      target.dispatchEvent(new window.Event(back));
+    }, events);
+    await page.setViewportSize({ width: 760, height: 800 });
+    await phoneOrder.waitFor({ state: "attached", timeout });
+    expect(await original.evaluate((el) => !!el.closest(".facets"))).toBe(true);
+    await page.setViewportSize({ width: 761, height: 800 });
+    await desktopOrder.waitFor({ timeout });
+  }
+
+  await page
+    .getByRole("link", { name: "Merge", exact: true })
+    .click({ timeout });
+  await desktopOrder.waitFor({ state: "detached", timeout });
+  await page
+    .getByRole("link", { name: "Work", exact: true })
+    .click({ timeout });
+  await desktopOrder.waitFor({ timeout });
+  await page.setViewportSize({ width: 760, height: 800 });
+  await phoneOrder.waitFor({ state: "attached", timeout });
+  expect(
+    await original.evaluate((el) => [
+      el.isConnected,
+      !!el.closest(".work-query-bar"),
+    ]),
+  ).toEqual([false, true]);
+}, 60_000);
+
 test("phone Work filters share a row with full-size touch targets", async () => {
   using scratch = enrollmentScratch({ realTime: true });
   const dir = join(scratch.directory, "relay");
@@ -368,6 +425,12 @@ test("phone Work filters share a row with full-size touch targets", async () => 
   const repo = page.getByRole("combobox", { name: "Repository", exact: true });
   const screenshots = process.env.JIG_MOBILE_FILTER_EVIDENCE;
   if (screenshots) await mkdir(screenshots, { recursive: true });
+  const desktopFaults = await checkDesktopSearch(
+    page,
+    screenshots,
+    webkitPath ? "webkit" : "chromium",
+  );
+  await page.setViewportSize({ width: 360, height: 800 });
   const faults: string[] = [];
   for (const width of [320, 360, 390, 430]) {
     await page.setViewportSize({ width, height: 850 });
@@ -376,14 +439,21 @@ test("phone Work filters share a row with full-size touch targets", async () => 
     if (!mine || !repository) throw new Error("Missing Work filters");
     if (Math.abs(mine.y - repository.y) > 1)
       faults.push(`${width} px: scope and repository are on separate rows`);
-    if (mine.height < 44 || repository.height < 44)
+    if (
+      mine.width < 44 ||
+      mine.height < 44 ||
+      repository.width < 44 ||
+      repository.height < 44
+    )
       faults.push(
-        `${width} px: scope ${mine.height}px, repository ${repository.height}px`,
+        `${width} px: scope ${mine.width}×${mine.height}px, repository ${repository.width}×${repository.height}px`,
       );
-    if (width === 390)
+    if (width === 390) {
+      await checkFirstRowPosition(page, 174);
       console.log(
         `390 px first Work row top: ${(await first.boundingBox())?.y}`,
       );
+    }
     if (screenshots)
       await filterPictures(
         page,
@@ -407,7 +477,7 @@ test("phone Work filters share a row with full-size touch targets", async () => 
   const fallback = await scope.boundingBox();
   if (!fallback || fallback.height < 44)
     faults.push(`Native fallback scope height: ${fallback?.height}px`);
-  expect(faults).toEqual([]);
+  expect([...desktopFaults, ...faults]).toEqual([]);
 
   const search = page.getByRole("searchbox", { name: "Find work" });
   const filters = page.getByRole("button", { name: "Filters" });
@@ -439,6 +509,7 @@ test("phone Work filters share a row with full-size touch targets", async () => 
     undefined,
     { timeout },
   );
+  await checkPhoneSearch(page, screenshots, webkitPath ? "webkit" : "chromium");
   await repo.selectOption(longRepo);
   await page.evaluate(() => {
     const { document } = globalThis as unknown as Window;
@@ -459,7 +530,9 @@ test("phone Work filters share a row with full-size touch targets", async () => 
     if (!mine || !repository) throw new Error("Missing enlarged Work filters");
     expect(Math.abs(mine.y - repository.y)).toBeLessThan(1);
     expect(repository.x + repository.width).toBeLessThanOrEqual(width);
+    expect(mine.width).toBeGreaterThanOrEqual(44);
     expect(mine.height).toBeGreaterThanOrEqual(44);
+    expect(repository.width).toBeGreaterThanOrEqual(44);
     expect(repository.height).toBeGreaterThanOrEqual(44);
     if (screenshots)
       await filterPictures(
@@ -481,6 +554,29 @@ test("phone Work filters share a row with full-size touch targets", async () => 
     if (!mine || !repository) throw new Error("Missing enlarged Work filters");
     expect(mine.x + mine.width).toBeLessThanOrEqual(repository.x);
     expect(repository.x + repository.width).toBeLessThanOrEqual(320);
+  }
+  // The desktop row still fits beside a long repository at 200% text.
+  for (const width of [761, 800, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    const fit = await page.evaluate((right) => {
+      const { document } = globalThis as unknown as Window;
+      const controls = [
+        ...document.querySelectorAll(
+          ".work-query-bar :is(.work-search, select, .filter-toggle)",
+        ),
+      ].map((element) => element.getBoundingClientRect());
+      return {
+        scrolls: document.documentElement.scrollWidth > right,
+        cut: controls.filter((box) => box.right > right + 0.5).length,
+        rows: new Set(controls.map((box) => Math.round(box.top))).size,
+      };
+    }, width);
+    expect({ width, ...fit }).toEqual({
+      width,
+      scrolls: false,
+      cut: 0,
+      rows: 1,
+    });
   }
   const breakpointFaults = await filterFocusAcrossBreakpoint(page);
   await hub.admin.allowViewer(terms);
@@ -512,12 +608,150 @@ test("phone Work filters share a row with full-size touch targets", async () => 
   expect(breakpointFaults).toEqual([]);
 }, 75_000);
 
+async function checkDesktopSearch(
+  page: Page,
+  screenshots: string | undefined,
+  engine: string,
+) {
+  const search = page.getByRole("searchbox", { name: "Find work" });
+  const neighbors = [
+    page.getByRole("combobox", { name: "Whose work" }),
+    page.getByRole("combobox", { name: "Repository", exact: true }),
+    page.getByRole("combobox", { name: "Sort order" }),
+    page.getByRole("button", { name: "Filters" }),
+  ];
+  const faults: string[] = [];
+  for (const width of [768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await neighbors[2]?.waitFor({ timeout });
+    const closed = await search.boundingBox();
+    const before = await Promise.all(
+      neighbors.map((item) => item.boundingBox()),
+    );
+    if (!closed || before.some((box) => !box || Math.abs(box.y - closed.y) > 2))
+      faults.push(`${width} px: the filters are on separate rows`);
+    if (width === 1024) {
+      await checkFirstRowPosition(page, 156);
+      console.log(
+        `1024 px first Work row top: ${(await page.locator(".work-row").first().boundingBox())?.y}`,
+      );
+      if (screenshots)
+        await filterPictures(page, screenshots, engine, "1024-closed");
+    }
+    await search.focus();
+    const opened = await search.boundingBox();
+    if (!closed || !opened || opened.width < closed.width + 40)
+      faults.push(`${width} px: search does not expand over the row`);
+    const after = await Promise.all(
+      neighbors.map((item) => item.boundingBox()),
+    );
+    expect(after).toEqual(before);
+    if (opened && closed && opened.width > closed.width + 40 && before[0]) {
+      const { x, y } = before[0];
+      expect(
+        await search.evaluate(
+          (input, point) => {
+            return input
+              .closest(".query-find")
+              ?.contains(
+                input.ownerDocument.elementFromPoint(point.x + 5, point.y + 10),
+              );
+          },
+          { x, y },
+        ),
+      ).toBe(true);
+    }
+    if (width === 1024 && screenshots)
+      await filterPictures(page, screenshots, engine, "1024-open");
+    await search.press("Escape");
+    expect(
+      await Promise.all(neighbors.map((item) => item.boundingBox())),
+    ).toEqual(before);
+    for (const neighbor of neighbors) {
+      await page.keyboard.press("Tab");
+      if (!(await neighbor.evaluate((element) => element.matches(":focus"))))
+        faults.push(
+          `${width} px: keyboard focus differs from the filter order`,
+        );
+    }
+  }
+  await search.fill("Work to review");
+  await search.press("Tab");
+  await neighbors[0]?.focus();
+  const clear = page.getByRole("button", { name: "Clear search" });
+  if (
+    !(await clear.isVisible()) ||
+    !(await page.locator(".work-search-value").isVisible())
+  )
+    faults.push("The closed search does not show its text and clear action");
+  if (screenshots)
+    await filterPictures(page, screenshots, engine, "1440-active");
+  if (await clear.isVisible()) {
+    expect(await page.locator(".work-search-value").textContent()).toBe(
+      "Work to review",
+    );
+    expect((await clear.boundingBox())?.width).toBeGreaterThanOrEqual(44);
+    await clear.click();
+    expect(await search.inputValue()).toBe("");
+  } else {
+    await search.fill("");
+  }
+  await search.press("Escape");
+  return faults;
+}
+
+async function checkFirstRowPosition(page: Page, maxOffset: number) {
+  const bar = await page.locator(".query-bar").boundingBox();
+  const row = await page.locator(".work-row").first().boundingBox();
+  if (!bar || !row) throw new Error("Missing the Work bar or first row");
+  // Allow font metric differences without allowing another filter row.
+  expect(row.y - bar.y).toBeLessThanOrEqual(maxOffset);
+}
+
+async function checkPhoneSearch(
+  page: Page,
+  screenshots: string | undefined,
+  engine: string,
+) {
+  const search = page.getByRole("searchbox", { name: "Find work" });
+  const field = page.locator(".work-search-field");
+  const filters = page.getByRole("button", { name: "Filters" });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const button = await filters.boundingBox();
+  const closed = await field.boundingBox();
+  await search.focus();
+  const open = await field.boundingBox();
+  expect(open?.width).toBeGreaterThan(closed?.width ?? 0);
+  expect(open?.height).toBeGreaterThanOrEqual(44);
+  expect(await filters.boundingBox()).toEqual(button);
+  if (screenshots) await filterPictures(page, screenshots, engine, "390-open");
+  await search.fill("Work to review");
+  await search.press("Escape");
+  expect(await search.inputValue()).toBe("Work to review");
+  expect(await field.boundingBox()).toEqual(closed);
+  expect(await filters.boundingBox()).toEqual(button);
+  expect(
+    await search.evaluate((el) => {
+      const style = (globalThis as unknown as Window).getComputedStyle(el);
+      return el.matches(":focus") && style.caretColor !== "rgba(0, 0, 0, 0)";
+    }),
+  ).toBe(true);
+  await filters.focus();
+  expect(await page.locator(".work-search-value").isVisible()).toBe(true);
+  if (screenshots)
+    await filterPictures(page, screenshots, engine, "390-active");
+  const clear = page.getByRole("button", { name: "Clear search" });
+  expect((await clear.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await clear.click();
+  await search.press("Escape");
+}
+
 async function filterFocusAcrossBreakpoint(page: Page) {
   const faults: string[] = [];
-  const phoneScope = page.locator(".query-bar .work-filter-scope");
+  const panelOrder = page.locator(".facets select[aria-label='Sort order']");
   const resize = async (width: 390 | 1440) => {
     await page.setViewportSize({ width, height: 900 });
-    await phoneScope.waitFor({
+    await panelOrder.waitFor({
       state: width === 390 ? "attached" : "detached",
       timeout,
     });
@@ -548,8 +782,10 @@ async function filterPictures(
       const { document } = globalThis as unknown as Window;
       document.documentElement.dataset.theme = color;
     }, theme);
+    // The menus fade to the new theme; take the picture at the fade's end.
     await page.screenshot({
       path: join(folder, `${engine}-${name}-${theme}.png`),
+      animations: "disabled",
     });
   }
 }

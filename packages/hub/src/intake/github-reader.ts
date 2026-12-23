@@ -26,7 +26,12 @@ import type {
   CoverageGapReason,
   InventoryScope,
 } from "../storage/source-model.ts";
-import { commitFacts, type GithubContext, issueFacts } from "./github-facts.ts";
+import {
+  checksOf,
+  commitFacts,
+  type GithubContext,
+  issueFacts,
+} from "./github-facts.ts";
 import {
   baseAt,
   createHoldLabelCache,
@@ -89,7 +94,6 @@ import {
   answerErrors,
   below,
   nodesOf,
-  members,
   missing,
   nextCursor,
   withoutFailed,
@@ -562,18 +566,6 @@ async function readCommit(
   return facts ? ok(facts) : unread("incomplete-read");
 }
 
-/** Every check of a commit, or undefined when one answer does not hold them
- * all. GitHub answers null for a commit that has none. */
-function checksOf(commit: Json): readonly unknown[] | undefined {
-  if (commit.statusCheckRollup === null) return [];
-  const contexts = members(
-    object(commit.statusCheckRollup)?.contexts,
-    (check) => check,
-    100,
-  );
-  return contexts.complete ? contexts.values : undefined;
-}
-
 async function readTarget(
   session: Session,
   parsed: ParsedTarget,
@@ -859,13 +851,14 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         open(repository, signal, origin),
       );
     },
-    readMergeability: (requests, signal) =>
+    readMergeability: (requests, signal, onInvalid) =>
       readRepositoryMergeability(
         requests,
         byId,
         (first, others) =>
           open(first, signal, undefined, false, false, others.map(subject))
             .pages,
+        onInvalid,
       ),
     async openIssues(repositoryId, cursor, signal) {
       const repository = byId.get(repositoryId);

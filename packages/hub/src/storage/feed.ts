@@ -34,7 +34,7 @@ import type { SourceItemView } from "./source-model.ts";
 import { controlInForce } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
-const SNAPSHOT_LIFETIME_MS = 5 * 60_000;
+export const SNAPSHOT_LIFETIME_MS = 5 * 60_000;
 /** Snapshots kept for one viewer. A new one drops the oldest. */
 const SNAPSHOTS_PER_VIEWER = 4;
 
@@ -747,21 +747,6 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             ...takenPending,
           ]),
         ];
-      }),
-
-    /** Open pull request work IDs across `repositoryIds`, used only for
-     * startup/gap seeding of the Web Push ready-count index (never per send). */
-    openPullIds: (repositoryIds: readonly string[]): readonly string[] =>
-      readQuery(() => {
-        if (repositoryIds.length === 0) return [];
-        return db
-          .all<{ partition: string; item: string }>(
-            sql`SELECT p AS partition, item FROM source_item
-                WHERE p LIKE 'repo:%' AND source_kind='pull' AND closed_ms IS NULL
-                  AND repo IN (SELECT value FROM json_each(${list(repositoryIds)}))`,
-          )
-          .map(workIdOf)
-          .filter((id): id is string => id !== undefined);
       }),
 
     /** Incrementally changed work IDs from `stream_delta` after `afterSerial`
