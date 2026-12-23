@@ -21,10 +21,10 @@
  * The list is read from the repository's configuration on its default
  * branch, never from the pull request's own copy: every caller passes the
  * default branch's values. The commits and files are read from the pull
- * request's own listings, and each changed manifest's base and head
- * documents from the forge at the verified base and head commits, pinned to
- * those commits (`trusted-automation-read.ts`), only for a pull request
- * whose author is listed.
+ * request's own listings, and, where `update_types` is set, each changed
+ * manifest's base and head documents from the forge at the verified base and
+ * head commits, pinned to those commits (`trusted-automation-read.ts`), only
+ * for a pull request whose author is listed.
  */
 import {
   isRecord,
@@ -256,9 +256,9 @@ export interface AutomationFile {
   path: string;
   /** A renamed file's old path. */
   previous: string | null;
-  /** A manifest's document at the base commit; `null` for other files and before the read fills it. */
+  /** A manifest's document at the base commit; `null` for other files and where the read did not fetch it. */
   before: string | null;
-  /** A manifest's document at the head commit; `null` for other files and before the read fills it. */
+  /** A manifest's document at the head commit; `null` for other files and where the read did not fetch it. */
   after: string | null;
 }
 

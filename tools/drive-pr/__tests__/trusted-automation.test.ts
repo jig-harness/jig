@@ -436,6 +436,22 @@ describe("the update type a manifest document change shows", () => {
       ],
       "not a JSON object",
     ],
+    [
+      "a null dependency section beside an allowed update",
+      [
+        manifestFile(
+          doc({
+            dependencies: { "left-pad": "^1.0.0" },
+            peerDependencies: null,
+          }),
+          doc({
+            dependencies: { "left-pad": "^1.0.1" },
+            peerDependencies: null,
+          }),
+        ),
+      ],
+      "peerDependencies is not a JSON object",
+    ],
   ])("does not read %s", (_what, files, why) => {
     const read = updateTypeOf(files as AutomationFile[]);
     expect(read.ok).toBe(false);
@@ -849,6 +865,55 @@ ${padding}
       after,
     };
     expect(read([file])).toEqual(ok("patch"));
+  });
+
+  const withValue = (before: string, after: string): AutomationFile => ({
+    path: "package.json",
+    previous: null,
+    before: `{"config":{"value":${before}},"dependencies":{"left-pad":"^1.0.0"}}`,
+    after: `{"config":{"value":${after}},"dependencies":{"left-pad":"^1.0.1"}}`,
+  });
+
+  it.each([
+    ["9007199254740992", "9007199254740993"],
+    ["0.1", "0.10000000000000000001"],
+    ["0", "1e-400"],
+    ["1e400", "1e401"],
+    ["1", "-1"],
+    ["1", "10"],
+    ["1", '"1e0"'],
+  ])(
+    "refuses a number outside the sections changed from %s to %s",
+    (before, after) => {
+      const result = read([withValue(before, after)]);
+      expect(result.ok).toBe(false);
+      if (!result.ok)
+        expect(result.failure.reason).toContain(
+          "config is outside the dependency sections and changed",
+        );
+    },
+  );
+
+  it.each([
+    ["1", "1.0"],
+    ["100", "1E+2"],
+    ["0.5", "50e-2"],
+    ["0", "0.0e5"],
+  ])("reads the number %s respelled as %s as unchanged", (before, after) => {
+    expect(read([withValue(before, after)])).toEqual(ok("patch"));
+  });
+
+  it("refuses a number whose exponent cannot be held exactly", () => {
+    const huge = "1e-9007199254740993";
+    const result = read([withValue(huge, huge)]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.failure.reason).toContain("exponent");
+  });
+
+  it("refuses a version whose numbers cannot be compared exactly", () => {
+    expect(
+      read([bump("^9007199254740992.0.0", "9007199254740993.0.0")]).ok,
+    ).toBe(false);
   });
 
   it("refuses a manifest document with duplicate keys", () => {

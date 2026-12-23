@@ -40,14 +40,46 @@ const DEPENDENCY_SECTIONS: ReadonlySet<string> = /* @__PURE__ */ new Set([
 /** The most nested objects or arrays a manifest may hold. */
 const MAX_JSON_DEPTH = 64;
 
+/**
+ * A JSON number by its exact decimal value, in one spelling per value: a
+ * JavaScript number rounds, so two different values could compare equal.
+ */
+class JsonNumber {
+  readonly exact: string;
+
+  constructor(exact: string) {
+    this.exact = exact;
+  }
+}
+
 /** A parsed JSON value: objects keep their keys in a map, so `__proto__` is an ordinary key. */
-type Json = Map<string, Json> | Json[] | string | number | boolean | null;
+type Json = Map<string, Json> | Json[] | string | JsonNumber | boolean | null;
 
 /** A manifest's root object, as strictly parsed JSON holds it. */
 export type ManifestDocument = Map<string, Json>;
 
 /** A JSON number token, anchored at the parser's position. */
-const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/;
+const NUMBER = /^(-?)(0|[1-9]\d*)(?:\.(\d+))?(?:[eE]([+-]?\d+))?/;
+
+/**
+ * The exact value of a matched number token as `<sign><digits>e<exponent>`,
+ * without leading or trailing zeros, so `1`, `1.0` and `10e-1` read alike;
+ * `null` where the exponent is too large to hold exactly.
+ */
+function exactNumber(match: RegExpExecArray): JsonNumber | null {
+  const fraction = match[3] ?? "";
+  const digits = `${match[2] ?? ""}${fraction}`;
+  let start = 0;
+  while (digits[start] === "0") start++;
+  if (start === digits.length) return new JsonNumber("0");
+  let end = digits.length;
+  while (digits[end - 1] === "0") end--;
+  const written = Number(match[4] ?? 0);
+  const exponent = written - fraction.length + (digits.length - end);
+  return Number.isSafeInteger(written) && Number.isSafeInteger(exponent)
+    ? new JsonNumber(`${match[1] ?? ""}${digits.slice(start, end)}e${exponent}`)
+    : null;
+}
 
 /** A strict JSON reader that refuses duplicate keys, trailing text and deep nesting. */
 class StrictJson {
@@ -99,67 +131,79 @@ class StrictJson {
 
   private object(depth: number): Json | undefined {
     if (depth > MAX_JSON_DEPTH) return this.fail("is nested too deeply");
-    this.at++;
     const map: ManifestDocument = new Map();
-    this.space();
-    if (this.text[this.at] === "}") {
-      this.at++;
-      return map;
-    }
-    for (;;) {
-      this.space();
-      if (this.text[this.at] !== '"')
-        return this.fail("has an object key that is not a string");
-      const key = this.string();
-      if (key === undefined) return undefined;
-      if (map.has(key))
-        return this.fail(`repeats the key ${JSON.stringify(key)}`);
-      this.space();
-      if (this.text[this.at] !== ":")
-        return this.fail("has an object key without a value");
-      this.at++;
-      const value = this.value(depth);
-      if (value === undefined) return undefined;
-      map.set(key, value);
-      this.space();
-      const ch = this.text[this.at];
-      if (ch === ",") {
-        this.at++;
-        continue;
-      }
-      if (ch === "}") {
-        this.at++;
-        return map;
-      }
-      return this.fail("has an object without a comma or a closing brace");
-    }
+    const whole = this.members(
+      "}",
+      "has an object without a comma or a closing brace",
+      () => this.entry(map, depth),
+    );
+    return whole ? map : undefined;
   }
 
   private array(depth: number): Json | undefined {
     if (depth > MAX_JSON_DEPTH) return this.fail("is nested too deeply");
-    this.at++;
     const list: Json[] = [];
+    const whole = this.members(
+      "]",
+      "has an array without a comma or a closing bracket",
+      () => {
+        const value = this.value(depth);
+        if (value === undefined) return false;
+        list.push(value);
+        return true;
+      },
+    );
+    return whole ? list : undefined;
+  }
+
+  /** Read comma-separated members through `close`, each by `member`; whether all of them read. */
+  private members(
+    close: "}" | "]",
+    unclosed: string,
+    member: () => boolean,
+  ): boolean {
+    this.at++;
     this.space();
-    if (this.text[this.at] === "]") {
+    if (this.text[this.at] === close) {
       this.at++;
-      return list;
+      return true;
     }
-    for (;;) {
-      const value = this.value(depth);
-      if (value === undefined) return undefined;
-      list.push(value);
+    while (member()) {
       this.space();
       const ch = this.text[this.at];
-      if (ch === ",") {
-        this.at++;
-        continue;
+      if (ch !== "," && ch !== close) {
+        this.fail(unclosed);
+        return false;
       }
-      if (ch === "]") {
-        this.at++;
-        return list;
-      }
-      return this.fail("has an array without a comma or a closing bracket");
+      this.at++;
+      if (ch === close) return true;
     }
+    return false;
+  }
+
+  /** Read one key and its value into `map`; whether they read. */
+  private entry(map: ManifestDocument, depth: number): boolean {
+    this.space();
+    if (this.text[this.at] !== '"') {
+      this.fail("has an object key that is not a string");
+      return false;
+    }
+    const key = this.string();
+    if (key === undefined) return false;
+    if (map.has(key)) {
+      this.fail(`repeats the key ${JSON.stringify(key)}`);
+      return false;
+    }
+    this.space();
+    if (this.text[this.at] !== ":") {
+      this.fail("has an object key without a value");
+      return false;
+    }
+    this.at++;
+    const value = this.value(depth);
+    if (value === undefined) return false;
+    map.set(key, value);
+    return true;
   }
 
   private string(): string | undefined {
@@ -188,14 +232,14 @@ class StrictJson {
     return this.fail("has an unterminated string");
   }
 
-  private number(): number | undefined {
+  private number(): JsonNumber | undefined {
     const match = NUMBER.exec(this.text.slice(this.at));
     if (match === null) return this.fail("has a malformed number");
     this.at += match[0].length;
-    const value = Number(match[0]);
-    return Number.isFinite(value)
-      ? value
-      : this.fail("has a number outside the representable range");
+    return (
+      exactNumber(match) ??
+      this.fail("has a number whose exponent is too large")
+    );
   }
 
   private literal(word: string, value: Json): Json | undefined {
@@ -219,26 +263,62 @@ export function parseManifestDocument(
     : failed("unread", "is not a JSON object");
 }
 
-/** Whether two parsed JSON values are equal, ignoring object key order and whitespace. */
+/** Whether two parsed JSON values are equal, ignoring object key order, whitespace and number spelling. */
 function sameJson(a: Json, b: Json): boolean {
-  if (a instanceof Map || b instanceof Map) {
-    if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size)
-      return false;
-    for (const [key, value] of a) {
-      const other = b.get(key);
-      if (other === undefined || !sameJson(value, other)) return false;
-    }
-    return true;
+  if (a instanceof Map) return b instanceof Map && sameMap(a, b);
+  if (Array.isArray(a)) return Array.isArray(b) && sameList(a, b);
+  if (a instanceof JsonNumber)
+    return b instanceof JsonNumber && a.exact === b.exact;
+  return a === b;
+}
+
+function sameMap(a: ManifestDocument, b: ManifestDocument): boolean {
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) {
+    const other = b.get(key);
+    if (other === undefined || !sameJson(value, other)) return false;
   }
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)
-      return false;
-    return a.every((value, index) => {
+  return true;
+}
+
+function sameList(a: readonly Json[], b: readonly Json[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((value, index) => {
       const other = b[index];
       return other !== undefined && sameJson(value, other);
-    });
-  }
-  return a === b;
+    })
+  );
+}
+
+/** One root dependency section's entries, none where the document lacks it; `null` where it is not an object. */
+function sectionOf(
+  document: ManifestDocument,
+  section: string,
+): ManifestDocument | null {
+  const value = document.get(section);
+  if (value === undefined) return new Map();
+  return value instanceof Map ? value : null;
+}
+
+/** One dependency's update type, `null` where it did not change, or why it does not read. */
+function compareEntry(
+  key: string,
+  old: Json | undefined,
+  next: Json | undefined,
+): Outcome<UpdateType | null, "unread"> {
+  if (old === undefined || next === undefined)
+    return failed("unread", `${key} is added or removed, not updated`);
+  if (sameJson(old, next)) return ok(null);
+  if (typeof old !== "string" || typeof next !== "string")
+    return failed("unread", `${key} is not a string version range`);
+  const type = typeOfChange(old, next);
+  return type === null
+    ? failed(
+        "unread",
+        `${key} goes from ${old} to ${next}, which is not a version update the policy can classify`,
+      )
+    : ok(type);
 }
 
 /** Compare one root dependency section, collecting its update types or returning why it does not read. */
@@ -248,26 +328,13 @@ function compareSection(
   after: ManifestDocument,
   types: Set<UpdateType>,
 ): string | null {
-  const left = before.get(section);
-  const right = after.get(section);
-  if (left !== undefined && !(left instanceof Map))
-    return `${section} is not a JSON object`;
-  if (right !== undefined && !(right instanceof Map))
-    return `${section} is not a JSON object`;
-  const was = left instanceof Map ? left : new Map<string, Json>();
-  const now = right instanceof Map ? right : new Map<string, Json>();
+  const was = sectionOf(before, section);
+  const now = sectionOf(after, section);
+  if (was === null || now === null) return `${section} is not a JSON object`;
   for (const key of new Set([...was.keys(), ...now.keys()])) {
-    const old = was.get(key);
-    const next = now.get(key);
-    if (old === undefined || next === undefined)
-      return `${key} is added or removed, not updated`;
-    if (sameJson(old, next)) continue;
-    if (typeof old !== "string" || typeof next !== "string")
-      return `${key} is not a string version range`;
-    const type = typeOfChange(old, next);
-    if (type === null)
-      return `${key} goes from ${old} to ${next}, which is not a version update the policy can classify`;
-    types.add(type);
+    const type = compareEntry(key, was.get(key), now.get(key));
+    if (!type.ok) return type.failure.reason;
+    if (type.value !== null) types.add(type.value);
   }
   return null;
 }
@@ -323,11 +390,13 @@ function versionOf(text: string): Version | null {
   // A bare partial version (`1.3`) is a range, not the exact version a bare
   // full one is, so it carries an operator of its own.
   const op = written === "" && !full ? "partial" : written;
-  return {
-    op,
-    full,
-    parts: [Number(m[2]), Number(m[3] ?? 0), Number(m[4] ?? 0)],
-  };
+  const parts: Version["parts"] = [
+    Number(m[2]),
+    Number(m[3] ?? 0),
+    Number(m[4] ?? 0),
+  ];
+  // A larger part rounds, so two different versions could compare equal.
+  return parts.every(Number.isSafeInteger) ? { op, full, parts } : null;
 }
 
 const compareParts = (a: Version, b: Version): number =>
@@ -346,7 +415,7 @@ const pinOf = (a: Version, b: Version): UpdateType | null =>
  * where the change is not one the policy can classify (a range operator that
  * changes with the numbers, a decrease, a pin to a partial version).
  */
-export function typeOfChange(before: string, after: string): UpdateType | null {
+function typeOfChange(before: string, after: string): UpdateType | null {
   const a = versionOf(before);
   const b = versionOf(after);
   if (a === null || b === null) return null;

@@ -11,6 +11,7 @@ import { ok } from "../../../plugin/shared/outcome.ts";
 import {
   DEFAULT_TRUSTED_PATHS,
   type TrustedAuthor,
+  trustVerdict,
 } from "../../../packages/harness/src/shared/drive/trusted-automation.ts";
 import type {
   ForgeFacts,
@@ -31,7 +32,7 @@ const NEXT_BASE = "c".repeat(40);
 const SLUG = "o/r";
 const PR = 7;
 
-const entry: TrustedAuthor = {
+const unrestricted: TrustedAuthor = {
   login: "renovate[bot]",
   paths: DEFAULT_TRUSTED_PATHS,
   defaultPaths: true,
@@ -40,10 +41,15 @@ const entry: TrustedAuthor = {
   committers: ["host-person"],
 };
 
-const rules = {
-  reviewerApp: "reviewer",
-  trustedAutomation: ok([entry]),
-} as unknown as ReadyRules;
+const rulesFor = (entry: TrustedAuthor) =>
+  ({
+    reviewerApp: "reviewer",
+    trustedAutomation: ok([entry]),
+  }) as unknown as ReadyRules;
+
+/** An entry that sets `update_types`, so the manifests are compared. */
+const rules = rulesFor({ ...unrestricted, updateTypes: ["patch"] });
+const unrestrictedRules = rulesFor(unrestricted);
 
 const forgeFacts = (baseOid: string, head = HEAD) =>
   ({
@@ -208,10 +214,15 @@ describe("manifest blob reads", () => {
   });
 
   it("rereads the blobs when the base commit moves", async () => {
-    answer = standardAnswer({ base: NEXT_BASE });
+    answer = standardAnswer({ before: manifest({ "left-pad": "^1.2.2" }) });
     const cache = memoryCache();
-    await automationFor(SLUG, forgeFacts(BASE), rules, 5, cache);
-    answer = standardAnswer({ base: NEXT_BASE });
+    const first = await automationFor(SLUG, forgeFacts(BASE), rules, 5, cache);
+    expect(first?.ok).toBe(true);
+    expect(cache.keys.length).toBe(1);
+    calls = [];
+
+    const moved = manifest({ "left-pad": "^1.2.1" });
+    answer = standardAnswer({ base: NEXT_BASE, before: moved });
     const read = await automationFor(
       SLUG,
       forgeFacts(NEXT_BASE),
@@ -220,9 +231,63 @@ describe("manifest blob reads", () => {
       cache,
     );
     expect(read?.ok).toBe(true);
-    expect(contentsCalls().map((c) => c.path)).toContain(
+    if (read?.ok) expect(read.value.files[0]?.before).toBe(moved);
+    expect(contentsCalls().map((c) => c.path)).toEqual([
       `repos/${SLUG}/contents/package.json?ref=${NEXT_BASE}`,
-    );
+      `repos/${SLUG}/contents/package.json?ref=${HEAD}`,
+    ]);
+  });
+
+  it("reads no manifest blob for an entry without update types", async () => {
+    answer = standardAnswer({
+      files: [{ filename: "package.json", status: "added" }],
+      content: () => failure("gh: Not Found"),
+    });
+    const facts = forgeFacts(BASE);
+    const read = await automationFor(SLUG, facts, unrestrictedRules, 5);
+    expect(read?.ok).toBe(true);
+    if (read?.ok)
+      expect(
+        trustVerdict(
+          {
+            head: HEAD,
+            author: "renovate[bot]",
+            crossRepository: false,
+            automation: read,
+          },
+          unrestricted,
+        ).met,
+      ).toBe(true);
+    expect(contentsCalls()).toEqual([]);
+  });
+
+  it("does not reuse a read kept without manifest blobs once the entry sets update types", async () => {
+    answer = standardAnswer();
+    const cache = memoryCache();
+    const facts = forgeFacts(BASE);
+    await automationFor(SLUG, facts, unrestrictedRules, 5, cache);
+    expect(cache.keys.length).toBe(1);
+    expect(contentsCalls()).toEqual([]);
+
+    const read = await automationFor(SLUG, facts, rules, 5, cache);
+    expect(read?.ok).toBe(true);
+    if (read?.ok) expect(read.value.files[0]?.before).toBe(manifest());
+    const sent = calls.length;
+    await automationFor(SLUG, facts, unrestrictedRules, 5, cache);
+    expect(calls.length).toBe(sent);
+  });
+
+  it("fails closed when a manifest blob is not UTF-8 text", async () => {
+    const bytes = Buffer.from('{"name":"\xff"}', "latin1");
+    answer = standardAnswer({
+      content: () =>
+        success(
+          blob("", { size: bytes.length, content: bytes.toString("base64") }),
+        ),
+    });
+    const read = await automationFor(SLUG, forgeFacts(BASE), rules, 5);
+    expect(read?.ok).toBe(false);
+    if (read && !read.ok) expect(read.failure.reason).toContain("not UTF-8");
   });
 
   it("fails closed when a manifest blob cannot be read", async () => {

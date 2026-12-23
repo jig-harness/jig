@@ -1,13 +1,15 @@
 /**
  * The forge read behind trusted automation (`trusted-automation.ts`): a
- * listed bot's pull request's commits and files, and each changed manifest's
- * base and head documents at the verified base and head commits, pinned to
- * those commits. Every request, including the cold-path manifest blob reads,
- * goes through `ghApiJson` under one shared read deadline (ADR-0021); the
- * blobs are bounded in number and size, fail closed when they cannot be read
- * or parsed, and are kept with the read in `AutomationCache` so subsequent
- * ticks reuse them while the head and base commit are unchanged.
+ * listed bot's pull request's commits and files, and, where the bot's entry
+ * sets `update_types`, each changed manifest's base and head documents at the
+ * verified base and head commits, pinned to those commits. Every request,
+ * including the cold-path manifest blob reads, goes through `ghApiJson` under
+ * one shared read deadline (ADR-0021); the blobs are bounded in number and
+ * size, fail closed when they cannot be read or parsed, and are kept with the
+ * read in `AutomationCache` so subsequent ticks reuse them while the head and
+ * base commit are unchanged.
  */
+import { isUtf8 } from "node:buffer";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import {
   failed,
@@ -25,6 +27,7 @@ import {
   type AutomationFacts,
   type AutomationFile,
   LISTING_PAGE,
+  type TrustedAuthor,
   checkCommitPage,
   checkFilePage,
   parseListings,
@@ -249,6 +252,9 @@ async function readManifestBlob(
       "unreadable",
       `the ${label} blob is ${bytes.length} bytes, not the ${size} it reports`,
     );
+  // Decoding replaces malformed bytes, so two different documents could read alike.
+  if (!isUtf8(bytes))
+    return failed("unreadable", `the ${label} blob is not UTF-8 text`);
   const text = bytes.toString("utf8");
   const parsed = parseManifestDocument(text);
   if (!parsed.ok)
@@ -302,16 +308,18 @@ async function withManifestBlobs(
  * the pull request itself, so they describe the pull request's own diff and
  * commits and not a comparison the forge may compute from another merge
  * base. The commit listing ends at the head, which pins what it read; a
- * listing that fills its page does not read whole. Each changed manifest's
- * base and head documents are read at the verified base and head commits
- * through the same deadline. With `slug` `null` the repository is the one
- * the forge client's own view of the working directory names.
+ * listing that fills its page does not read whole. With `manifests`, each
+ * changed manifest's base and head documents are read at the verified base
+ * and head commits through the same deadline. With `slug` `null` the
+ * repository is the one the forge client's own view of the working directory
+ * names.
  */
 async function readAutomationFacts(
   slug: string | null,
   number: number,
   head: string,
   baseOid: string,
+  manifests: boolean,
   timeoutSec: number,
   ended: () => boolean = () => false,
 ): Promise<Outcome<AutomationFacts, "unreadable">> {
@@ -352,7 +360,7 @@ async function readAutomationFacts(
   );
   if (!matched.ok) return matched;
   const listings = parseListings(commits.value.value, files.value.value, head);
-  if (!listings.ok) return listings;
+  if (!listings.ok || !manifests) return listings;
   const blobs = await withManifestBlobs(
     listings.value.files,
     get,
@@ -372,16 +380,24 @@ export interface AutomationCache {
   set(key: string, value: unknown): void;
 }
 
-/** A kept read: the head and the base commit it was read at, and what it read. */
+/** A kept read: the head and the base commit it was read at, whether it holds the manifests' documents, and what it read. */
 interface Kept {
   head: string;
   baseOid: string;
+  manifests: boolean;
   facts: AutomationFacts;
 }
 
-function keptOf(value: unknown, head: string, baseOid: string): Kept | null {
+/** The kept read for this head and base commit; `null` where `manifests` are needed and it holds none. */
+function keptOf(
+  value: unknown,
+  head: string,
+  baseOid: string,
+  manifests: boolean,
+): Kept | null {
   if (!isRecord(value) || value.head !== head || value.baseOid !== baseOid)
     return null;
+  if (manifests && value.manifests !== true) return null;
   const facts = value.facts;
   if (
     !isRecord(facts) ||
@@ -394,30 +410,35 @@ function keptOf(value: unknown, head: string, baseOid: string): Kept | null {
 }
 
 /**
- * Whether the Ready predicate needs a pull request's commits and files: its
+ * The listed entry whose rules need a pull request's commits and files, or
+ * `null` where the Ready predicate needs none of them. It needs them when its
  * author is a bot the list names, and its head is known to be in the
  * repository (a fork, or a head not known to be in the repository, already
  * fails the rule), and condition 8 does not already hold through an own
  * author association or a qualifying approval.
  */
-function needsAutomation(facts: ForgeFacts, rules: ReadyRules): boolean {
+function entryNeedingRead(
+  facts: ForgeFacts,
+  rules: ReadyRules,
+): TrustedAuthor | null {
   const list = rules.trustedAutomation;
-  return (
-    // With no reviewer app a person's approval is the review witness, so the
-    // exception cannot change the lane and the reads are not made.
-    rules.reviewerApp !== null &&
+  // With no reviewer app a person's approval is the review witness, so the
+  // exception cannot change the lane and the reads are not made.
+  return rules.reviewerApp !== null &&
     list?.ok === true &&
-    trustedEntryFor(facts.author, list.value) !== null &&
     facts.crossRepository === false &&
     !authorSatisfied(facts)
-  );
+    ? trustedEntryFor(facts.author, list.value)
+    : null;
 }
 
 /**
  * The commits and files the Ready predicate needs for a pull request by a
  * listed bot, read at its head; `undefined` when it needs none
- * (`needsAutomation`). A head's commits and files never change, so a read
- * kept in `cache` for the same head and base commit is reused.
+ * (`entryNeedingRead`). The manifests' documents are read only where the
+ * bot's entry sets `update_types`, the one rule that compares them. A head's
+ * commits and files never change, so a read kept in `cache` for the same head
+ * and base commit is reused, unless it lacks documents the entry now needs.
  */
 export async function automationFor(
   slug: string | null,
@@ -427,7 +448,9 @@ export async function automationFor(
   cache?: AutomationCache,
   ended?: () => boolean,
 ): Promise<Outcome<AutomationFacts, "unreadable"> | undefined> {
-  if (!needsAutomation(facts, rules)) return undefined;
+  const entry = entryNeedingRead(facts, rules);
+  if (entry === null) return undefined;
+  const manifests = entry.updateTypes !== null;
   const baseOid = facts.baseOid ?? "";
   if (!/^[0-9a-f]{40}$/.test(baseOid))
     return failed("unreadable", "its base commit was not read");
@@ -436,13 +459,14 @@ export async function automationFor(
   const kept =
     cache === undefined
       ? null
-      : keptOf(cache.get<unknown>(key), facts.head, baseOid);
+      : keptOf(cache.get<unknown>(key), facts.head, baseOid, manifests);
   if (kept !== null) return ok(kept.facts);
   const read = await readAutomationFacts(
     slug,
     facts.number,
     facts.head,
     baseOid,
+    manifests,
     timeoutSec,
     ended,
   );
@@ -451,6 +475,7 @@ export async function automationFor(
     cache.set(key, {
       head: facts.head,
       baseOid,
+      manifests,
       facts: read.value,
     } satisfies Kept);
   return read;

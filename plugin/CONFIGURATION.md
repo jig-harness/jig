@@ -514,8 +514,8 @@ protection) still decide its lane:
    (a bare partial version such as `1.3` is a range of its own and never
    equals an exact one), `lockfile` when only lockfiles changed. Both
    documents must be strict JSON objects, so a document that is not JSON or
-   repeats a key does not read. Any added, removed or modified top-level
-   field outside the four root dependency sections (`dependencies`,
+   repeats a key does not read. Numbers compare by their exact value. Any
+   added, removed or modified top-level field outside the four root dependency sections (`dependencies`,
    `devDependencies`, `peerDependencies`, `optionalDependencies`) does not
    read, whatever its formatting or indentation: `scripts`, `overrides`,
    `exports` or a nested object named like a dependency section withholds
@@ -532,8 +532,9 @@ protection) still decide its lane:
    A changed file other than a lockfile that is not named `package.json`
    does not read.
 
-   The manifest reads are cold-path forge calls through the same transport
-   and shared deadline as the pull request's reads, at most 20 changed
+   Without `update_types` no manifest document is read. The manifest reads
+   are cold-path forge calls through the same transport and shared deadline
+   as the pull request's reads, at most 20 changed
    manifests' base and head pairs and 1 MiB per document. A failed read, an
    oversized answer or a document that does not parse withholds the
    exception, and a completed read is reused while the head and base commit
