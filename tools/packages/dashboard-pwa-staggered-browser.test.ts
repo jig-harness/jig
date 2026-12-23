@@ -139,6 +139,8 @@ async function waitForWorkerRemoved(page: Page): Promise<void> {
 
 interface TestPage {
   advanceReleaseTime(ms: number): number;
+  advanceToNextReleaseLook(): void;
+  readControllerBuild(): Promise<string | undefined>;
   staggeredReleaseNow(): number;
 }
 
@@ -199,6 +201,27 @@ async function observeWorkerLooks(
       }
       reportSchedule();
       return fired;
+    };
+    browser.advanceToNextReleaseLook = () => {
+      const next = pending.values().next().value;
+      if (next) browser.advanceReleaseTime(Math.max(next.at - now, 0));
+    };
+    browser.readControllerBuild = async () => {
+      const worker = (navigator as unknown as BrowserNavigator).serviceWorker;
+      const controller = worker.controller;
+      if (!controller) return undefined;
+      const channel = new MessageChannel();
+      const reply = new Promise<string | undefined>((resolve) => {
+        channel.port1.onmessage = ({ data }) => resolve(data?.build);
+        schedule(() => resolve(undefined), 250);
+      });
+      controller.postMessage({ type: "JIG_SW_BUILD" }, [channel.port2]);
+      try {
+        const build = await reply;
+        return worker.controller === controller ? build : undefined;
+      } finally {
+        channel.port1.close();
+      }
     };
     globalThis.setTimeout = new Proxy(schedule, {
       apply(target, receiver, args) {
@@ -286,6 +309,39 @@ async function waitForScheduledLook(page: Page): Promise<void> {
   await page.locator("html[data-release-timer]").waitFor({ state: "attached" });
 }
 
+async function waitForFrontAdoption(
+  page: Page,
+  expected: string,
+): Promise<void> {
+  await waitForObservation(page, () =>
+    page.evaluate(async (build) => {
+      const root = document.documentElement;
+      if (root.getAttribute("data-device-build") === build) return true;
+      if (!root.hasAttribute("data-release-timer")) return false;
+      const worker = (navigator as unknown as BrowserNavigator).serviceWorker;
+      const [registration] = (await worker.getRegistrations()) as readonly {
+        installing: object | null;
+        waiting: object | null;
+        active: object | null;
+      }[];
+      if (
+        !registration ||
+        registration.installing ||
+        registration.waiting ||
+        registration.active !== worker.controller
+      )
+        return false;
+      // The update settled without replacing the old controller. Exercise the
+      // next retry the adopter scheduled, if any, while the feed stays Live.
+      const browser = globalThis as typeof globalThis & TestPage;
+      const served = await browser.readControllerBuild();
+      if (served && served !== build) browser.advanceToNextReleaseLook();
+      return false;
+    }, expected),
+  );
+  await page.waitForLoadState("domcontentloaded");
+}
+
 async function openCachedPage(
   page: Page,
   origin: string,
@@ -313,13 +369,6 @@ async function cycleFeed(
   await page.getByText("Live", { exact: true }).waitFor();
 }
 
-/**
- * 1. Hub ahead of the front by longer than the first look:
- * Feed announces build B while assets still serve A. After the first `/sw.js`
- * look completes with old build A, assets catch up to B while the feed stays
- * Live. The idle tab looks again on the staggered timer and adopts B once; a
- * busy tab with an open dialog stays on A with its dialog intact.
- */
 async function runHubAheadOfFront(
   browser: Browser,
   intermediate = false,
@@ -415,25 +464,13 @@ async function runHubAheadOfFront(
     // Keep front behind Hub strictly longer than the first look.
     if (intermediate) {
       await waitForObservation(idlePage, () =>
-        idlePage.evaluate(async (build) => {
-          const channel = new MessageChannel();
-          const reply = new Promise((resolve) => {
-            channel.port1.onmessage = ({ data }) => resolve(data);
-            setTimeout(() => resolve(undefined), 250);
-          });
-          (
-            navigator as unknown as BrowserNavigator
-          ).serviceWorker.controller?.postMessage({ type: "JIG_SW_BUILD" }, [
-            channel.port2,
-          ]);
-          try {
-            return (
-              ((await reply) as { build?: string } | undefined)?.build === build
-            );
-          } finally {
-            channel.port1.close();
-          }
-        }, relayBuildName(middleRelay)),
+        idlePage.evaluate(
+          async (build) =>
+            (await (
+              globalThis as typeof globalThis & TestPage
+            ).readControllerBuild()) === build,
+          relayBuildName(middleRelay),
+        ),
       );
     }
     const scriptsBeforeCatchup = swScriptRequests;
@@ -448,7 +485,7 @@ async function runHubAheadOfFront(
     assetsSocket = stackB.assets.socketPath;
     await waitForScheduledLook(idlePage);
     expect(await advanceReleaseTime(idlePage, 15_000)).toBe(1);
-    await waitForBuild(idlePage, nextBuild);
+    await waitForFrontAdoption(idlePage, nextBuild);
     await idlePage.getByText("Live", { exact: true }).waitFor();
     expect(
       await idlePage.locator("body").getAttribute("data-relay-version"),
@@ -488,12 +525,6 @@ async function runHubAheadOfFront(
   }
 }
 
-/**
- * 2. Front ahead of the Hub:
- * Assets switch to build B while the Hub feed still announces A. The page
- * stays quietly on A with zero `/sw.js` requests and zero reloads until the
- * Hub also switches to B, then adopts B in one reload.
- */
 async function runFrontAheadOfHub(browser: Browser): Promise<void> {
   const context: BrowserContext = await browser.newContext(
     devices["iPhone 13"],
