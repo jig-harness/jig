@@ -499,4 +499,18 @@ describe("a message checked by its definition's compiled validator", () => {
       readRequest(browser, wire(JSON.stringify({ ...hold, v: 2 })), peer),
     ).toMatchObject({ ok: false, code: "version-incompatible" });
   });
+
+  test("writing a request without a version takes precedence over peer incompatibility", () => {
+    expect(
+      writeRequest(browser, "work.hold", unversioned, { versions: [2] }),
+    ).toMatchObject({ ok: false, code: "invalid-request" });
+  });
+
+  test("reading a request without a numeric version takes precedence over peer incompatibility", () => {
+    expect(
+      readRequest(browser, wire(JSON.stringify(unversioned)), {
+        versions: [2],
+      }),
+    ).toMatchObject({ ok: false, code: "invalid-request" });
+  });
 });
