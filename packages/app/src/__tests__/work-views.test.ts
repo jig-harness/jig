@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { EpicView } from "../epic-view.ts";
+import { readKeptWork } from "../kept-work.ts";
 import { LiveViewer, type LiveState } from "../live-viewer.ts";
 import { WorkList } from "../work-list.ts";
 import { ViewerError, ViewerProtocol } from "../protocol.ts";
@@ -796,7 +797,7 @@ test("Work starts with active work and search can jump to another group", async 
         active: 0,
         pulls: 0,
         queue: 0,
-        outside: filter?.query ? 1 : 0,
+        outsideProgress: filter?.query ? 1 : 0,
       },
     };
   });
@@ -820,11 +821,11 @@ test("Work starts with active work and search can jump to another group", async 
       () =>
         [...list.root.querySelectorAll("button")].some(
           (item) =>
-            item.textContent === "1 more outside your work" && !item.hidden,
+            item.textContent === "In progress outside Jig (1)" && !item.hidden,
         ),
       1500,
     );
-    control(list.root, "1 more outside your work").click();
+    control(list.root, "In progress outside Jig (1)").click();
     await until(() => workTitles(list).includes(second.title));
     expect(calls.at(-1)).toEqual({
       query: "second",
@@ -832,12 +833,42 @@ test("Work starts with active work and search can jump to another group", async 
       workScope: "mine",
     });
     expect(new URLSearchParams(location.hash.split("?")[1]).get("work")).toBe(
-      "active",
+      "outside",
     );
     expect(window.localStorage.getItem("jig-work-group")).toBe("active");
   } finally {
     list.dispose();
   }
+});
+
+test("the device accepts kept groups only from a hub that reports outside progress", () => {
+  const page = {
+    ...scope,
+    items: [first],
+    page: snapshot.page,
+    groupCounts: { active: 1, pulls: 0, queue: 0 },
+  };
+  const grant = {
+    ...scope,
+    instanceId: hello.instanceId,
+    principalId: hello.principalId,
+  };
+  const entry = {
+    group: "active",
+    scope: "mine",
+    readAtMs: NOW,
+    page,
+  } as const;
+  expect(
+    readKeptWork({ identified: true, pages: [entry] }, grant, NOW),
+  ).toBeUndefined();
+  const updated = {
+    ...entry,
+    page: { ...page, groupCounts: { ...page.groupCounts, outsideProgress: 0 } },
+  };
+  expect(
+    readKeptWork({ identified: true, pages: [updated] }, grant, NOW)?.pages,
+  ).toEqual([updated]);
 });
 
 test("Work retries an older hub with the original list filter", async () => {

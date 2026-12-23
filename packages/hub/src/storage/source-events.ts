@@ -19,6 +19,7 @@ import type {
 export type SourceEventFamily =
   | "base-move"
   | "mergeability-attempt"
+  | "readiness-attempt"
   | "publisher-base-move"
   | "connector-hint"
   | "connector-dispute"

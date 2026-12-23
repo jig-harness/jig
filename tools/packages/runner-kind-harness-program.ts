@@ -132,7 +132,7 @@ function propose(
 
 let orderedRefusal = false;
 
-function handleOrder(
+async function handleOrder(
   payload: Record<string, unknown>,
   replyTo: string | undefined,
   say: (said: object) => void,
@@ -146,6 +146,14 @@ function handleOrder(
     model,
     env: observedEnv(),
   });
+  if (typeof plan.orderBusy === "string") {
+    note({
+      call: "order-waiting",
+      workId: payload.workId,
+      attempt: payload.attempt,
+    });
+    while (existsSync(join(directory, plan.orderBusy))) await Bun.sleep(20);
+  }
   const refusals = isRecord(plan.refusals) ? plan.refusals : {};
   const refusal = refusals[model];
   if (!isRecord(refusal)) {
@@ -170,7 +178,7 @@ function handleOrder(
   });
 }
 
-function answer(frame: Record<string, unknown>) {
+async function answer(frame: Record<string, unknown>) {
   const { kind, id } = frame;
   const replyTo = typeof id === "string" ? id : undefined;
   const payload = isRecord(frame.payload) ? frame.payload : {};
@@ -190,13 +198,13 @@ function answer(frame: Record<string, unknown>) {
     });
     return;
   }
-  if (kind === "pickup.execute") handleOrder(payload, replyTo, say);
+  if (kind === "pickup.execute") await handleOrder(payload, replyTo, say);
 }
 
 if (command === "limits") limits();
 else {
   for await (const line of createInterface({ input: process.stdin }))
-    answer(record(line));
+    await answer(record(line));
   const endBusy = plan.endBusy;
   if (orderedRefusal && typeof endBusy === "string") {
     note({ call: "end-waiting" });

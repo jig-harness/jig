@@ -665,6 +665,25 @@ export function createAntigravitySettingsFile(
   }
 }
 
+/** Check the expected sign-in file's metadata without opening it. */
+export function antigravitySignInProblem(file: string): Refusal | undefined {
+  const expected = `${ANTIGRAVITY_PROFILE_ENV}/${ANTIGRAVITY_SIGN_IN}`;
+  try {
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0)
+      return refuse(
+        "credential-revoked",
+        `the sign-in at ${expected} must be a private file of its own`,
+      );
+  } catch (error) {
+    return refuse(
+      "credential-revoked",
+      `could not read the sign-in file at ${expected} (${errorName(error)}); run \`agy login\` with the profile directory as the home`,
+    );
+  }
+  return undefined;
+}
+
 /**
  * Makes `home`, which must not exist yet, the home of one isolated run: the
  * runner's sign-in file moved in whole, so that the native client finds and
@@ -678,19 +697,8 @@ export function antigravityHome(
   profileDir: string,
 ): Outcome<string> {
   const from = join(profileDir, ANTIGRAVITY_SIGN_IN);
-  try {
-    const stat = lstatSync(from);
-    if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0)
-      return refuse(
-        "credential-revoked",
-        `the sign-in in ${ANTIGRAVITY_PROFILE_ENV} must be a private file of its own`,
-      );
-  } catch (error) {
-    return refuse(
-      "credential-revoked",
-      `${ANTIGRAVITY_PROFILE_ENV} holds no sign-in (${errorName(error)}); sign in with \`agy login\` with that directory as the home`,
-    );
-  }
+  const problem = antigravitySignInProblem(from);
+  if (problem !== undefined) return problem;
   try {
     const into = join(home, ANTIGRAVITY_SIGN_IN);
     mkdirSync(dirname(into), { recursive: true, mode: 0o700 });

@@ -2,7 +2,6 @@
 // and Merge are one set of rows, read at one position, so a change reaches both
 // in one batch. Every reply is built within the viewer's repositories, and a
 // cursor serves only the viewer, the grant and the query that it was made for.
-import { createHash } from "node:crypto";
 import type {
   ViewerBatchReply,
   ViewerChangesRequest,
@@ -32,6 +31,13 @@ import type {
 import { dashboardRosters } from "./dashboard-roster.ts";
 import { dashboardState } from "./dashboard-state.ts";
 import { heldFeedBatches, splitBatch } from "./feed-batch.ts";
+import {
+  canSeeHealth,
+  createFirstHealth,
+  healthStampOf,
+  watchesHealth,
+  watchesInbox,
+} from "./feed-health.ts";
 import {
   feedDelta,
   type FeedAccess,
@@ -123,25 +129,16 @@ export interface RecoveredFeedOptions {
     repositoryIds: readonly string[],
   ) => ViewerHealthSummary["sourceBudgetWaits"];
   /** What is held back from the sources of these repositories, and which of
-   * them are short of facts. Only a Hub that reads sources can say, so an empty
-   * list of sources means that none is short only where holds come with it. */
+   * them are short of facts. A Hub that reads no sources may report refusals
+   * alone. */
   readonly sourceHealth?: (
     repositoryIds: readonly string[],
-  ) => Required<
-    Pick<ViewerHealthSummary, "hubCircuitBreakers" | "degradedSources">
-  > &
-    Pick<ViewerHealthSummary, "tokenRenewals" | "webhookRefusals">;
+  ) => Partial<ViewerHealthSummary>;
   readonly pickupLabels?: readonly string[];
   readonly repoIcons?: (
     repositories: readonly BoundRepository[],
   ) => Readonly<Record<string, string>>;
 }
-
-const healthStampOf = (health: ViewerHealthSummary) =>
-  createHash("sha256").update(JSON.stringify(health)).digest("base64url");
-const watchesHealth = (views: readonly View[]) =>
-  views.includes("health") || views.includes("work") || views.includes("inbox");
-const watchesInbox = (views: readonly View[]) => views.includes("inbox");
 
 const PAGE = 50;
 /** Rows one snapshot may have. The Hub refuses more, and never cuts a list. */
@@ -173,6 +170,7 @@ export function createRecoveredFeed({
   const rosters = dashboardRosters();
   const dashboard = dashboardState(repositories, pickupLabels, recoveryEpoch);
   const copySnapshot = queueWorkSnapshots();
+  const firstHealth = createFirstHealth(now);
   const fleet = createHostCapacity({
     storage,
     repositories,
@@ -203,11 +201,6 @@ export function createRecoveredFeed({
 
   const feedCursor = (content: FeedCursor) =>
     cursors.seal("viewer.changes", content);
-
-  const canSeeHealth = (access: ViewerAccess, views: readonly View[]) =>
-    views.includes("health") &&
-    (access.capabilities.includes("health.read") ||
-      access.capabilities.includes("fleet.read"));
 
   const wantsIcons = (
     access: ViewerAccess,
@@ -429,7 +422,6 @@ export function createRecoveredFeed({
     { watermark, sort, workId, roster }: Omit<PageCursor, "owner">,
     includeIcons: boolean,
     allowIcons: boolean,
-    initialHealth?: ViewerHealthSummary,
     includeRounds = false,
   ): ViewerResult<Snapshot> | undefined {
     const found = storage.snapshotPage(
@@ -458,7 +450,7 @@ export function createRecoveredFeed({
         { ...found, roster },
         includeIcons,
         allowIcons,
-        initialHealth,
+        firstHealth.of(watermark),
         includeRounds,
       )
     );
@@ -480,16 +472,7 @@ export function createRecoveredFeed({
     return (
       (own?.owner.epoch === owner.epoch &&
       Boolean(own.roster) === Boolean(query.activeWork)
-        ? keptPage(
-            access,
-            query,
-            limit,
-            own,
-            false,
-            allowIcons,
-            undefined,
-            includeRounds,
-          )
+        ? keptPage(access, query, limit, own, false, allowIcons, includeRounds)
         : undefined) ??
       refuse("cursor-invalid", "No such page of this snapshot is kept.")
     );
@@ -518,7 +501,6 @@ export function createRecoveredFeed({
         },
         true,
         allowIcons,
-        undefined,
         includeRounds,
       );
     // `keep` reads every row itself. Work shows all that is counted here, so
@@ -625,6 +607,7 @@ export function createRecoveredFeed({
       ),
     );
     if (!kept.ok) return kept;
+    firstHealth.remember(kept.value, initialHealth);
     const reader = await renew();
     const shown = keptPage(
       reader,
@@ -633,7 +616,6 @@ export function createRecoveredFeed({
       { watermark: kept.value, roster, sort: "", workId: "" },
       true,
       allowIcons,
-      initialHealth,
       workRounds,
     );
     return (
@@ -873,10 +855,11 @@ export function createRecoveredFeed({
 
   return {
     hostCapacity: fleet.page,
+    positionOf: (cursor: string | null) =>
+      cursor && opened<FeedCursor>("viewer.changes", cursor)?.position,
     snapshotInSlices,
     prepareChanges,
-    /** One page of a snapshot, read without waiting. Undefined asks the caller
-     * to `keep` the rows first and to come back with the watermark. */
+    /** Read a snapshot page. Undefined asks the caller to keep the rows first. */
     snapshot(
       payload: ViewerSnapshotRequest["payload"],
       access: ViewerAccess,
@@ -955,9 +938,7 @@ export function createRecoveredFeed({
       if (found?.deltas.length === 0) return found.position;
       return found?.canWait ? "can-wait" : undefined;
     },
-
-    /** What changed since the cursor, read without waiting. With nothing new
-     * the batch is empty and its cursor is further on. */
+    /** Read changes without waiting. An empty batch can advance the cursor. */
     changes(
       payload: ViewerChangesRequest["payload"],
       access: FeedAccess,

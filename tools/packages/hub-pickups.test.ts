@@ -17,6 +17,7 @@ import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import {
   claim,
   deliver,
+  feedOf,
   ISSUE,
   OFFER_MS,
   openOffers,
@@ -27,7 +28,7 @@ import {
 import { baseAnswer, issueAnswer, list, outage } from "./hub-read-fixture.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
-import { signedBy } from "./hub-enrollment-fixture.ts";
+import { openHost, request, signedBy } from "./hub-enrollment-fixture.ts";
 import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
 import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
 
@@ -835,13 +836,17 @@ test.each(
       ["dispatch: {allowed_providers: null}", null],
       ["dispatch: {}", null],
       [
+        "dispatch: {test_postgres: {major: 16, url_env: [PATH]}}",
+        "dispatch.test_postgres",
+      ],
+      [
         "dispatch: {allowed_providers: [openai], allowed_providers: null}",
         "is invalid",
       ],
     ] as const
   ).map(([yaml, reason, truncated = false]) => ({ yaml, reason, truncated })),
 )(
-  "pickup reads provider policy at the repository base ($yaml)",
+  "pickup reads dispatch policy at the repository base ($yaml)",
   async ({ yaml, reason, truncated }) => {
     await using pickups = await openPickups();
     const { hub, reads, scratch } = pickups;
@@ -873,3 +878,78 @@ test.each(
     }
   },
 );
+
+test("pickup holds for PostgreSQL and offers only to a host with the required major", async () => {
+  await using pickups = await openPickups();
+  const { hub, reads, scratch } = pickups;
+  const second = openHost(scratch, hub, "postgres-host");
+  const other = feedOf(second, hub, scratch);
+  await second.join({
+    ...request,
+    scope: { repositories: [ISSUE.repo], queues: ["default"] },
+  });
+  reads.answer("JigBase", () =>
+    baseAnswer(undefined, {
+      isTruncated: false,
+      text: "dispatch: {test_postgres: {major: 16, url_env: [TEST_DATABASE_URL]}}",
+    }),
+  );
+  await pickups.change(12);
+  await pickups.feed.poll(null);
+  await other.poll(null);
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([]);
+  expect((await other.poll(null)).events).toEqual([]);
+  const projection = createRecoveredWorkProjection({
+    storage: hub.hub,
+    repositories: [{ repositoryId: String(REPO_ID), repoId: ISSUE.repo }],
+    now: scratch.clock.now,
+  });
+  expect(
+    await projection["work.show"]({ workId: WORK_ID }, {
+      access: { repositories: [ISSUE.repo], visibleHostIds: [] },
+      signal,
+    } as unknown as ViewerReadContext),
+  ).toMatchObject({
+    ok: true,
+    value: {
+      row: {
+        state: "blocked",
+        reason: expect.stringContaining(
+          "No eligible host provides PostgreSQL 16 for this pickup.",
+        ),
+      },
+    },
+  });
+
+  const enrollment = second.state.read();
+  if (!enrollment) throw new HubFixtureError("the host is not enrolled");
+  const report = (hostSampleSeq: number, testPostgresMajors: number[]) =>
+    signedBy(enrollment, hub.pin, scratch.clock, "/v1/status", {
+      kind: "host.status",
+      v: 1,
+      id: `postgres-${hostSampleSeq}`,
+      payload: {
+        hostSampleSeq,
+        sampledAtMs: scratch.clock.now(),
+        availableSlots: 1,
+        activeAttempts: 0,
+        degraded: false,
+        testPostgresMajors,
+      },
+    })();
+  expect(await report(1, [17])).toMatchObject({ status: 200 });
+  await pickups.evaluate();
+  expect((await other.poll(null)).events).toEqual([]);
+  expect(await report(2, [16, 17])).toMatchObject({ status: 200 });
+  await pickups.evaluate();
+  expect(await pickups.offered()).toEqual([]);
+  expect((await other.poll(null)).events).toMatchObject([
+    {
+      payload: {
+        workId: WORK_ID,
+        target: { testPostgres: { major: 16, urlEnv: ["TEST_DATABASE_URL"] } },
+      },
+    },
+  ]);
+});

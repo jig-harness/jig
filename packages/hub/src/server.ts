@@ -1,4 +1,5 @@
 import { observeLoopPass } from "./adapters/loop-stalls.ts";
+import { chmodSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server as NetServer } from "node:net";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -7,6 +8,7 @@ import { reportDefect } from "./server/defect.ts";
 import { type DispatchContext, dispatch } from "./server/dispatch.ts";
 import { quarantineSource } from "./server/quarantine.ts";
 import { takeOver } from "./server/takeover.ts";
+import { bindUnixSocket } from "./server/unix-socket.ts";
 import {
   RELAY_BUILD_HEADER,
   relayFrame,
@@ -354,17 +356,25 @@ async function bind(
       // Take over a socket that has been listening since before the fence moved.
       takeOver(server, reservation);
       resolve();
+    } else if ("path" in address) {
+      await bindUnixSocket(address.path, () => {
+        server.listen(address.path, resolve);
+        return promise;
+      });
     } else {
       server.listen({ host: address.hostname, port: address.port }, resolve);
     }
     await promise;
+    if ("path" in address) chmodSync(address.path, 0o600);
     const bound = reservation ? reservation.address() : server.address();
-    if (!bound || typeof bound === "string") {
+    if (!bound) {
       return failed(
         "listener-bind-failed",
         `Could not read the bound ${listener} address`,
       );
     }
+    if (typeof bound === "string")
+      return { ok: true, value: new URL(`unix://${bound}`) };
     const host = bound.family === "IPv6" ? `[${bound.address}]` : bound.address;
     return { ok: true, value: new URL(`http://${host}:${bound.port}`) };
   } catch (cause) {

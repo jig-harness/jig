@@ -144,6 +144,302 @@ describe("only what the planner can vouch for counts", () => {
     expect(parent).not.toBe("ENG-60");
     expect(t.issue(parent as string).labels).toEqual(["epic"]);
   });
+
+  it("does not adopt an epic with only the opening line or only the reference line", async () => {
+    const t = await waiting();
+    // Valid opening, missing exact reference line.
+    t.add(
+      memoryIssue("ENG-60", {
+        title: "Opening only",
+        description: `A follow-up epic for work moved out of ENG-1 (Title ENG-1), mentioning ${TOKEN} in prose.`,
+        labels: ["epic"],
+        isEpic: true,
+      }),
+    );
+    // Exact reference line, wrong opening.
+    t.add(
+      memoryIssue("ENG-61", {
+        title: "Reference only",
+        description: [
+          "A different opening line written for another purpose.",
+          "",
+          `The record of the move is on ENG-1. Move reference: ${TOKEN}`,
+        ].join("\n"),
+        labels: ["epic"],
+        isEpic: true,
+      }),
+    );
+    const p = movePlan();
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    await applyPlan(t, "ENG-1", p, first.digest, withEvidence(), now);
+    const parent = t.issue("ENG-3").parent;
+    expect(parent).not.toBe("ENG-60");
+    expect(parent).not.toBe("ENG-61");
+    expect(followUps(t)).toHaveLength(3);
+    expect(t.issue(parent as string).description).toContain(
+      `Move reference: ${TOKEN}`,
+    );
+  });
+
+  it("reads the epic again after posting the record so a destination recorded meanwhile is seen", async () => {
+    const t = await waiting();
+    t.add(
+      memoryIssue("ENG-90", {
+        title: "Follow-up: outside work",
+        description: [
+          "A follow-up epic for work moved out of ENG-1 (Title ENG-1), whose designed scope does not need it. It is filed without a priority and unassigned: a person sets its priority and decides when it starts.",
+          "",
+          `The record of the move is on ENG-1. Move reference: ${TOKEN}`,
+        ].join("\n"),
+        labels: ["epic"],
+        isEpic: true,
+      }),
+    );
+    // The epic's relations and the search cannot answer: only a fresh read of
+    // its comments can find the recorded destination.
+    const relations = t.listRelations.bind(t);
+    t.listRelations = async (key) => (key === "ENG-1" ? [] : relations(key));
+    t.searchIssues = async () => [];
+    const p = movePlan();
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    let posted = false;
+    t.failOn = (operation, args) => {
+      if (operation === "postComment" && args === "ENG-1" && !posted) {
+        posted = true;
+        t.comments.set("ENG-1", [
+          ...t.commentsOn("ENG-1"),
+          `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-90"} -->`,
+        ]);
+      }
+      return undefined;
+    };
+    await applyPlan(t, "ENG-1", p, first.digest, withEvidence(), now);
+    expect(posted).toBe(true);
+    expect(followUps(t)).toHaveLength(1);
+    expect(t.issue("ENG-3").parent).toBe("ENG-90");
+    expect(t.issue("ENG-90").parent).toBeNull();
+  });
+
+  it("reports the move row unverified when re-reading comments fails after posting the record", async () => {
+    const t = await waiting();
+    const p = movePlan();
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    let posted = false;
+    const origPost = t.postComment.bind(t);
+    t.postComment = async (key, body) => {
+      await origPost(key, body);
+      if (key === "ENG-1") posted = true;
+    };
+    const origList = t.listComments.bind(t);
+    t.listComments = async (key) => {
+      if (posted && key === "ENG-1") throw new Error("read failed");
+      return origList(key);
+    };
+    const error = await applyPlan(
+      t,
+      "ENG-1",
+      p,
+      first.digest,
+      withEvidence(),
+      now,
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PartialApplyError);
+    expect(
+      (error as PartialApplyError).unverified.some((r) =>
+        r.key.startsWith("move:ENG-3:"),
+      ),
+    ).toBe(true);
+    expect(records(t)).toHaveLength(1);
+  });
+
+  it("reuses a trusted recorded destination whose opening was edited while keeping the reference line", async () => {
+    const t = await waiting();
+    t.add(
+      memoryIssue("ENG-90", {
+        title: "Edited follow-up",
+        description: [
+          "Human-edited opening text.",
+          "",
+          `The record of the move is on ENG-1. Move reference: ${TOKEN}`,
+        ].join("\n"),
+        labels: ["epic"],
+        isEpic: true,
+      }),
+    );
+    t.comments.set("ENG-1", [
+      `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-90"} -->`,
+    ]);
+    const p = movePlan();
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    await applyPlan(t, "ENG-1", p, first.digest, withEvidence(), now);
+    expect(followUps(t)).toHaveLength(1);
+    expect(t.issue("ENG-3").parent).toBe("ENG-90");
+  });
+
+  it("refuses instead of duplicating when a trusted recorded destination lost its reference line", async () => {
+    const t = await waiting();
+    t.add(
+      memoryIssue("ENG-90", {
+        title: "Edited follow-up",
+        description: "Rewritten without the move reference.",
+        labels: ["epic"],
+        isEpic: true,
+      }),
+    );
+    t.comments.set("ENG-1", [
+      `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-90"} -->`,
+    ]);
+    const p = movePlan();
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    const error = await applyPlan(
+      t,
+      "ENG-1",
+      p,
+      first.digest,
+      withEvidence(),
+      now,
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PartialApplyError);
+    expect((error as PartialApplyError).cause).toBeInstanceOf(MoveRefusedError);
+    expect(followUps(t)).toHaveLength(1);
+    expect(t.issue("ENG-3").parent).toBe("ENG-1");
+  });
+
+  it("keeps a recorded destination that the read after posting the record no longer lists", async () => {
+    const t = await waiting();
+    t.add(
+      memoryIssue("ENG-90", {
+        title: "Edited follow-up",
+        description: [
+          "Human-edited opening text.",
+          "",
+          `The record of the move is on ENG-1. Move reference: ${TOKEN}`,
+        ].join("\n"),
+        labels: ["epic"],
+        isEpic: true,
+      }),
+    );
+    const destination = `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-90"} -->`;
+    t.comments.set("ENG-1", [destination]);
+    const p = movePlan();
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    let posted = false;
+    const origPost = t.postComment.bind(t);
+    t.postComment = async (key, body) => {
+      await origPost(key, body);
+      if (key === "ENG-1") posted = true;
+    };
+    const origList = t.listComments.bind(t);
+    t.listComments = async (key) => {
+      const comments = await origList(key);
+      return posted && key === "ENG-1"
+        ? comments.filter((c) => c.body !== destination)
+        : comments;
+    };
+    await applyPlan(t, "ENG-1", p, first.digest, withEvidence(), now);
+    expect(followUps(t)).toHaveLength(1);
+    expect(t.issue("ENG-3").parent).toBe("ENG-90");
+  });
+
+  it("keeps the newer of two seen destinations when the read after posting drops it", async () => {
+    const t = await waiting();
+    for (const key of ["ENG-90", "ENG-91"])
+      t.add(
+        memoryIssue(key, {
+          title: `Follow-up ${key}`,
+          description: [
+            "Human-edited opening text.",
+            "",
+            `The record of the move is on ENG-1. Move reference: ${TOKEN}`,
+          ].join("\n"),
+          labels: ["epic"],
+          isEpic: true,
+        }),
+      );
+    const older = `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-90"} -->`;
+    const newer = `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-91"} -->`;
+    t.comments.set("ENG-1", [older, newer]);
+    const p = movePlan();
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    let posted = false;
+    const origPost = t.postComment.bind(t);
+    t.postComment = async (key, body) => {
+      await origPost(key, body);
+      if (key === "ENG-1") posted = true;
+    };
+    const origList = t.listComments.bind(t);
+    t.listComments = async (key) => {
+      const comments = await origList(key);
+      return posted && key === "ENG-1"
+        ? comments.filter((c) => c.body !== newer)
+        : comments;
+    };
+    await applyPlan(t, "ENG-1", p, first.digest, withEvidence(), now);
+    expect(t.issue("ENG-3").parent).toBe("ENG-91");
+  });
+
+  it("refuses to reparent when a newer retraction stands after the record is posted", async () => {
+    const t = await waiting();
+    const p = movePlan();
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    const origPost = t.postComment.bind(t);
+    let retracted = false;
+    t.postComment = async (key, body) => {
+      await origPost(key, body);
+      if (key === "ENG-1" && !retracted && body.includes(`"issue":"ENG-3"`)) {
+        retracted = true;
+        await origPost(
+          key,
+          `<!-- plan-epic:move {"token":"${TOKEN}","retracted":true} -->`,
+        );
+      }
+    };
+    const error = await applyPlan(
+      t,
+      "ENG-1",
+      p,
+      first.digest,
+      withEvidence(),
+      now,
+    ).catch((e: unknown) => e);
+    expect(retracted).toBe(true);
+    expect(error).toBeInstanceOf(PartialApplyError);
+    expect((error as PartialApplyError).cause).toBeInstanceOf(MoveRefusedError);
+    expect(followUps(t)).toHaveLength(0);
+    expect(t.issue("ENG-3").parent).toBe("ENG-1");
+  });
+
+  it("refuses before writing when trusted destination markers tie at the same newest time", async () => {
+    const t = await waiting();
+    t.listComments = async () => [
+      {
+        body: `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-90"} -->`,
+        self: true,
+        createdAt: "2026-12-09T10:00:00.000Z",
+      },
+      {
+        body: `<!-- plan-epic:move {"token":"${TOKEN}","destination":"ENG-91"} -->`,
+        self: true,
+        createdAt: "2026-12-09T10:00:00.000Z",
+      },
+    ];
+    const p = movePlan();
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    t.writes.length = 0;
+    const error = await applyPlan(
+      t,
+      "ENG-1",
+      p,
+      first.digest,
+      withEvidence(),
+      now,
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PartialApplyError);
+    expect((error as PartialApplyError).cause).toBeInstanceOf(MoveRefusedError);
+    expect((error as PartialApplyError).applied).toEqual([]);
+    expect((error as PartialApplyError).unverified).toEqual([]);
+    expect(t.writes).toEqual([]);
+  });
 });
 
 describe("an existing destination epic", () => {

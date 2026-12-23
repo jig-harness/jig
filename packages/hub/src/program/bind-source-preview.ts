@@ -1,13 +1,18 @@
 // Scope: classify current Linear issues with the pickup evaluator and report possible
-// dispatcher claim refusals. The preview has no running Hub state.
+// dispatcher claim refusals. Uses stored Hub state when provisioned, without a running Hub.
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import type { WaitReason } from "../core/eligibility/index.ts";
 import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import type { GithubRepository } from "../intake/github-reader.ts";
 import { LINEAR_WORKFLOW } from "../intake/linear-facts.ts";
 import { issueTarget } from "../intake/targets.ts";
-import { OPEN_PICKUP_WORKFLOWS } from "../storage/pickups.ts";
+import {
+  OPEN_PICKUP_WORKFLOWS,
+  type PickupWorkState,
+  type PickupWorkStates,
+} from "../storage/pickups.ts";
 import { canonicalJson } from "../storage/records.ts";
+import type { RepoHoldLabels } from "../storage/repo-hold-labels.ts";
 import type { SourceItemView } from "../storage/source-model.ts";
 import type {
   LinearCheckIssue,
@@ -239,15 +244,16 @@ function translateWaitReason(
   reason: WaitReason,
   issue: LinearCheckIssue,
   blockerByWorkId: ReadonlyMap<string, string>,
+  holdLabels?: RepoHoldLabels,
 ): IssueExclusionReason[] {
   if (reason.code === "held") {
-    const held = matchedHoldLabel(issue.labels);
-    return [
-      {
-        kind: "label",
-        detail: held ? `carries "${held}"` : "issue is held",
-      },
-    ];
+    const held =
+      holdLabels === null
+        ? undefined
+        : matchedHoldLabel(issue.labels, holdLabels);
+    if (held !== undefined)
+      return [{ kind: "label", detail: `carries "${held}"` }];
+    return [{ kind: "state", detail: "held" }];
   }
   if (reason.code === "blocked-by")
     return reason.blockerIds.map((id) => ({
@@ -291,6 +297,29 @@ const summaryOf = (
   assignee: issue.assignee?.displayName ?? null,
 });
 
+function withStoredHubState(
+  candidate: PickupCandidate,
+  stored: PickupWorkState,
+): PickupCandidate {
+  return {
+    ...candidate,
+    issue: {
+      ...candidate.issue,
+      watermark:
+        stored.watermark > 0 ? stored.watermark : candidate.issue.watermark,
+      stopped: stored.stopped,
+      evaluation: stored.evaluation,
+      record: stored.record,
+      ...(stored.remaining === undefined
+        ? {}
+        : { remaining: stored.remaining }),
+      ...(stored.hold === undefined ? {} : { hold: stored.hold }),
+      ...(stored.offer === undefined ? {} : { offer: stored.offer }),
+      ...(stored.attempt === undefined ? {} : { attempt: stored.attempt }),
+    },
+  };
+}
+
 function dedupeIssues(
   issues: readonly LinearCheckIssue[],
 ): readonly LinearCheckIssue[] {
@@ -299,6 +328,20 @@ function dedupeIssues(
     if (!seen.has(issue.id)) seen.set(issue.id, issue);
   }
   return [...seen.values()];
+}
+
+/** Issue IDs that pass the live intake filter and need stored Hub state. */
+export function liveCandidateIssueIds(
+  issues: readonly LinearCheckIssue[],
+  rules: {
+    readonly checkedTeamIds: ReadonlySet<string>;
+    readonly teamRepositories: Readonly<Record<string, string>> | undefined;
+    readonly pickupLabel: string | undefined;
+  },
+): readonly string[] {
+  return dedupeIssues(issues)
+    .filter((issue) => intakeExclusionReasons(issue, rules).length === 0)
+    .map((issue) => issue.id);
 }
 
 function registerBlockers(
@@ -322,6 +365,11 @@ export function classifyCheckIssues(options: {
   readonly claimState: LinearStateInfo | undefined;
   readonly claimAssignee: ResolvedClaimAssignee | undefined;
   readonly nowMs: number;
+  readonly hubWork?:
+    | (Pick<PickupWorkStates, "quarantine" | "states"> & {
+        readonly holdLabels?: RepoHoldLabels;
+      })
+    | undefined;
 }): {
   readonly linearMatches: readonly LinearMatch[];
   readonly linearExclusions: readonly SkippedIssueSummary[];
@@ -335,6 +383,9 @@ export function classifyCheckIssues(options: {
   });
   const candidates: PickupCandidate[] = [];
   const byWorkId = new Map<string, LinearCheckIssue>();
+  const storedByWorkId = new Map(
+    (options.hubWork?.states ?? []).map((state) => [state.workId, state]),
+  );
   const blockerByWorkId = new Map<string, string>();
   const linearExclusions: SkippedIssueSummary[] = [];
 
@@ -350,7 +401,17 @@ export function classifyCheckIssues(options: {
       issue,
       options.nowMs,
     );
-    candidates.push(candidate);
+    const stored = storedByWorkId.get(candidate.issue.workId);
+    if (stored?.coveredByTakeover) {
+      linearExclusions.push({
+        ...summaryOf(issue),
+        reasons: [{ kind: "state", detail: "covered-by-takeover" }],
+      });
+      continue;
+    }
+    candidates.push(
+      stored === undefined ? candidate : withStoredHubState(candidate, stored),
+    );
     byWorkId.set(candidate.issue.workId, issue);
     registerBlockers(names, issue, blockerByWorkId);
   }
@@ -368,12 +429,22 @@ export function classifyCheckIssues(options: {
         },
       ],
     ]),
+    ...(options.hubWork?.holdLabels === undefined
+      ? {}
+      : {
+          holdLabels: new Map([
+            [options.repository, options.hubWork.holdLabels],
+          ]),
+        }),
   };
   const decision = decidePickups(
     candidates,
     {
       nowMs: options.nowMs,
-      quarantine: { active: false, endsAtMs: null },
+      quarantine: options.hubWork?.quarantine ?? {
+        active: false,
+        endsAtMs: null,
+      },
       hostReady: true,
     },
     answers,
@@ -402,7 +473,12 @@ export function classifyCheckIssues(options: {
     linearExclusions.push({
       ...summaryOf(issue),
       reasons: wait.reasons.flatMap((r) =>
-        translateWaitReason(r, issue, blockerByWorkId),
+        translateWaitReason(
+          r,
+          issue,
+          blockerByWorkId,
+          options.hubWork?.holdLabels,
+        ),
       ),
     });
   }

@@ -352,7 +352,10 @@ When any operation from `OP-SRC-01` through `OP-SRC-08` commits a source update 
 partition, it atomically records a **resumable invalidation obligation**
 (`{ sourcePartition, targetKey, sourceWatermark, appliedToWork: false }`) and
 advances the target's shared `latestSourceWatermark` in the same intake
-transaction before returning `202`/`200`:
+transaction before returning `202`/`200`. A tracked branch push is the
+exception: its base-move decision records the base-move event and one
+invalidation for each open pull on that ref, and leaves neither a watermark nor
+an obligation on the pushed ref itself (see `OP-SRC-01`).
 
 - **Mandatory shared ordering point through durable admission:** A work
   partition must **never** read `latestSourceWatermark` without a fence shared

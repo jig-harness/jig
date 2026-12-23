@@ -136,6 +136,30 @@ describe("service worker push handler", () => {
     expect(sw.badgeCalls).toEqual([4, "clear"]);
   });
 
+  test("passes the same replacement tag to the browser on a replay", async () => {
+    const sw = makePushWorker();
+    const payload = {
+      v: 1,
+      kind: "pr-ready",
+      title: "Ready to merge",
+      body: "Open Jig to review.",
+      tag: "pr-ready:abc123",
+      path: "/#merge/work_1",
+    };
+
+    for (const tag of [payload.tag, payload.tag, "pr-ready:def456"]) {
+      await sw.dispatch("push", {
+        data: { json: () => ({ ...payload, tag }) },
+      });
+    }
+
+    expect(sw.shown.map(({ options }) => options)).toEqual([
+      expect.objectContaining({ tag: payload.tag }),
+      expect.objectContaining({ tag: payload.tag }),
+      expect.objectContaining({ tag: "pr-ready:def456" }),
+    ]);
+  });
+
   test("ignores malformed, non-JSON, or unsafe push payloads without throwing", async () => {
     const sw = makePushWorker();
     await sw.dispatch("push", { data: null });

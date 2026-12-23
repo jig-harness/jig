@@ -227,6 +227,10 @@ const mergeLabels: Record<NonNullable<MergeStatus>, string> = {
   checking: "Checking",
 };
 
+function workflowLabel(row: ViewerRowUpdate): string | undefined {
+  return row.trackerState ?? (row.workflowState && words(row.workflowState));
+}
+
 /** `listed` rows come from a Hub without feeds. It judges no merge, so their
  * own state says where the work is. */
 export function statusBadges(
@@ -240,11 +244,12 @@ export function statusBadges(
   // state more than its tracker's.
   const own =
     listed || (!merge && !row.driveState && row.state !== row.workflowState);
+  const workflow = workflowLabel(row);
   const tags = h(
     "div",
     "badges",
     own && h("span", `tag ${style ?? ""}`.trimEnd(), text),
-    row.workflowState && h("span", "tag", words(row.workflowState)),
+    workflow && h("span", "tag", workflow),
     row.driveState && h("span", "tag execution", words(row.driveState)),
     merge &&
       h(

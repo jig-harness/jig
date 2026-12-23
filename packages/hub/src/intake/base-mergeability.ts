@@ -1,4 +1,4 @@
-import { unread } from "./read.ts";
+import { readSent, unread } from "./read.ts";
 import type { HubClock } from "../core/clock.ts";
 import { MERGEABILITY_PAGE } from "../storage/base-mergeability.ts";
 import { faultKind, type OnDefect } from "./defect.ts";
@@ -101,8 +101,8 @@ async function readOwner(
   const first = batch[0];
   if (!first || signal.aborted) return heldUntil;
   const askedAt = clock.wallMs();
-  const sent = askedAt >= heldUntil;
-  const result = sent
+  const allowed = askedAt >= heldUntil;
+  const result = allowed
     ? await reader.readMergeability(
         batch.map(({ repository, captures }) => ({
           repositoryId: repository.repositoryId,
@@ -110,7 +110,8 @@ async function readOwner(
         })),
         signal,
       )
-    : unread("quota-wait", heldUntil);
+    : unread("quota-wait", heldUntil, undefined, false);
+  const sent = result.ok || readSent(result.failure);
   if (!result.ok && result.failure.cause)
     onDefect({
       stage: "read",

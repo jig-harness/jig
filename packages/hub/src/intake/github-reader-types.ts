@@ -1,6 +1,6 @@
 import type { MergeabilityRequest } from "./github-base-mergeability.ts";
 import type { MergeabilityAnswer } from "../storage/base-mergeability.ts";
-import type { AllowedProviders } from "@jig/protocol/contract";
+import type { AllowedProviders, TestPostgres } from "@jig/protocol/contract";
 import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 import type { ListedIssue } from "../storage/source-listing.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
@@ -55,6 +55,7 @@ export interface ListedIssues {
 
 export interface ManagedBase {
   readonly allowedProviders?: AllowedProviders | null;
+  readonly testPostgres?: TestPostgres;
   /** The managed branch authorizes changing these workflow labels to park an issue. */
   readonly githubParking?: GitHubParking;
   /** The managed branch authorizes removing these workflow labels when closing an issue. */

@@ -236,7 +236,7 @@ export const TRACKER: RecordKind[] = [
     markers: ["plan-epic:move"],
     version: 0,
     meaning:
-      "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none.",
+      "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label and the description the planner writes. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none.",
   },
   plain(
     "tracker",
@@ -272,7 +272,7 @@ export const TRACKER: RecordKind[] = [
     markers: ["jig:blocker-override"],
     version: 0,
     meaning:
-      "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting and never duplicates a comment whose response was lost.",
+      "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting. The check and the write are separate tracker calls, so another host or a lagging listing can still allow a duplicate.",
   },
   {
     name: "followup-reference-comment",

@@ -290,14 +290,15 @@ import { writeFileSync } from 'node:fs';
 import { evaluate, emptyReport } from ${JSON.stringify(resolve(import.meta.dir, "../../../packages/harness/src/skills/drive-pr/lib/status/evaluate.ts"))};
 import { WaitingEvaluationCache } from ${JSON.stringify(resolve(import.meta.dir, "../../../packages/harness/src/skills/drive-pr/lib/status/waiting-cache.ts"))};
 const ctx = {...${JSON.stringify(ctx)}, botsOnly: false, headSync: true,
-  driveStateScript: '', listThreadsScript: '', summaryScript: '', waitingCache: new WaitingEvaluationCache(300000)};
+  driveStateScript: ${JSON.stringify(resolve(import.meta.dir, "../../../packages/harness/src/skills/drive-pr/drive-state.ts"))},
+  listThreadsScript: '', summaryScript: '', waitingCache: new WaitingEvaluationCache(300000)};
 const results = [];
 for (let poll = 0; poll < 4; poll++) {
   if (poll === 2) writeFileSync(process.env.FIXTURE_DIR + '/phase', 'closed');
   const report = emptyReport();
   const code = await evaluate(ctx, report);
-if (report.state === "INDETERMINATE") throw new Error(report.reason);
-results.push([code, report.state]);
+  if (report.state === "INDETERMINATE") throw new Error(report.reason);
+  results.push([code, report.state]);
 }
 console.log(JSON.stringify(results));
 `;
@@ -307,6 +308,7 @@ console.log(JSON.stringify(results));
         ...fixtureEnv,
         PATH: `${dir}${delimiter}${process.env.PATH}`,
         FIXTURE_DIR: dir,
+        DRIVE_PR_STATE_DIR: join(dir, "state"),
         // The drive waits only on a reviewer the repository names.
         DRIVE_PR_REVIEWER_APP: "example-review",
         JIG_GH_CACHE_DIR: join(dir, "cache"),

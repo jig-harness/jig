@@ -16,23 +16,22 @@
  * command tagged `kind: blockers` (`preflight.ts`), nothing else: every other
  * refusal of the claim still stands. Before the claim writes, the open
  * blockers and the consequence statement are printed on stderr; once the
- * claim lands, one comment on the item records the override, the label
- * `do_item.override_label` names is added where the repository sets one
- * (never removed by Jig), and with `do_item.claim_marker` the claim marker
- * carries the same facts (`claim-marker.ts`).
+ * claim lands, Jig tries to post the override comment and add the configured
+ * `do_item.override_label`. With `do_item.claim_marker`, the claim marker
+ * also records the override (`claim-marker.ts`).
  *
  * Persistent records (the override comment and the claim marker) include a
- * blocker's title, state and assignee only when the tracker adapter proves
+ * blocker's metadata only when the tracker adapter proves
  * readers of the claimed item share visibility with the blocker
  * (`Tracker.sharesVisibility`); otherwise they keep only the blocker's key.
  * Each override attempt carries a stable attempt id in its hidden marker
  * (`<!-- jig:blocker-override {"attempt":"..."} -->`), and posting checks
- * existing trusted comments first so a lost response never causes a blind
- * duplicate comment.
+ * existing trusted comments first to avoid a blind retry after a lost response.
  */
 import { randomUUID } from "node:crypto";
 import { OutboundError } from "../../../../../plugin/shared/outbound/failure.ts";
 import { oneLine } from "../../../../../plugin/shared/repo-command.ts";
+import { claimLockKey, withClaimLock } from "./claim-lock.ts";
 import type { ClaimResult } from "./claim.ts";
 import type { MarkerOverride } from "./claim-marker.ts";
 import { UsageError } from "../../../../../plugin/shared/pickup/cli.ts";
@@ -45,8 +44,10 @@ import {
 /** The hidden marker each blocker-override comment carries for idempotency. */
 const OVERRIDE_MARKER = "jig:blocker-override";
 
+const OVERRIDE_MARKER_START =
+  /^<!--[ \t]*jig:blocker-override(?=[ \t:{]|-->|$)/;
 const OVERRIDE_MARKER_LINE =
-  /<!--\s*jig:blocker-override\s+(\{[^\n]*?\})\s*-->/g;
+  /^<!--[ \t]*jig:blocker-override[ \t]+\{[ \t]*"attempt"[ \t]*:[ \t]*"([\w.-]+)"[ \t]*\}[ \t]*-->[ \t]*$/;
 
 /** The state types in which a blocker no longer holds an item back. */
 const FINISHED = ["completed", "canceled", "duplicate"];
@@ -128,44 +129,23 @@ export function overrideMarkerLine(attempt: string): string {
   return `<!-- ${OVERRIDE_MARKER} ${JSON.stringify({ attempt: plain(attempt) })} -->`;
 }
 
-/** Every well-formed attempt id a comment body's override markers name. */
-export function overrideAttemptsIn(body: string): string[] {
-  const out: string[] = [];
-  for (const match of body.matchAll(OVERRIDE_MARKER_LINE)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(match[1] as string);
-    } catch {
-      continue;
-    }
-    if (
-      parsed !== null &&
-      typeof parsed === "object" &&
-      !Array.isArray(parsed) &&
-      "attempt" in parsed &&
-      typeof parsed.attempt === "string" &&
-      plain(parsed.attempt) !== ""
-    )
-      out.push(plain(parsed.attempt));
-  }
-  return out;
-}
-
 /**
- * The single override attempt id a comment body carries, or `null` when the
- * body is not an override comment. A body that mentions `jig:blocker-override`
- * in a malformed or repeated marker is refused as usage so it never falls
- * back to a blind duplicate post.
+ * A marker is a single footer line. Inline mentions, quotations and examples
+ * with following prose are ordinary comment text.
  */
 export function overrideAttemptInBody(body: string): string | null {
-  if (!body.includes(OVERRIDE_MARKER)) return null;
-  const attempts = overrideAttemptsIn(body);
-  const unique = [...new Set(attempts)];
-  if (attempts.length !== 1 || unique.length !== 1)
+  const lines = body.trimEnd().split(/\r?\n/);
+  const footer = lines.at(-1) ?? "";
+  if (!OVERRIDE_MARKER_START.test(footer)) return null;
+  const attempt = OVERRIDE_MARKER_LINE.exec(footer)?.[1];
+  if (
+    attempt === undefined ||
+    lines.filter((line) => OVERRIDE_MARKER_START.test(line)).length !== 1
+  )
     throw new UsageError(
-      `the comment body carries a malformed or repeated ${OVERRIDE_MARKER} marker; include one line of the form ${overrideMarkerLine("<attempt>")}`,
+      `the comment body carries a malformed or repeated ${OVERRIDE_MARKER} footer; end the comment with one line of the form ${overrideMarkerLine("attempt-id")}`,
     );
-  return unique[0] as string;
+  return attempt;
 }
 
 /** The item's open and unreadable blockers, in the order its relations list them. */
@@ -216,18 +196,33 @@ function blockersRefusal(
   };
 }
 
-/** One line describing a blocker, for stderr and same-visibility comments. */
-function blockerLine(b: OpenBlocker): string {
-  if (b.state === null) return `${plain(b.key)}: could not be read`;
-  const title = b.title === null ? "" : ` "${plain(oneLine(b.title))}"`;
-  const who =
-    b.assignee === null ? "unassigned" : `assigned to ${plain(b.assignee)}`;
-  return `${plain(b.key)}${title}: ${plain(b.state)}, ${who}`;
+/** Inline code keeps references, mentions and Markdown punctuation literal. */
+function literal(text: string): string {
+  const line = plain(text);
+  if (line === "") return "";
+  const longest = (line.match(/`+/g) ?? []).reduce(
+    (max, run) => Math.max(max, run.length),
+    0,
+  );
+  const delimiter = "`".repeat(longest + 1);
+  return longest === 0
+    ? `${delimiter}${line}${delimiter}`
+    : `${delimiter} ${line} ${delimiter}`;
 }
 
-/** One blocker bullet in a persistent comment: keep only the key when shared visibility is unverified. */
+/** One line describing a blocker, using the renderer of the destination. */
+function blockerLine(b: OpenBlocker, render = plain): string {
+  const key = render(b.key);
+  if (b.state === null) return `${key}: could not be read`;
+  const title = b.title === null ? "" : ` "${render(oneLine(plain(b.title)))}"`;
+  const who =
+    b.assignee === null ? "unassigned" : `assigned to ${render(b.assignee)}`;
+  return `${key}${title}: ${render(b.state)}, ${who}`;
+}
+
+/** A persistent comment limits metadata to blockers with shared visibility. */
 function persistentBlockerLine(b: OpenBlocker): string {
-  return b.sharedVisibility === true ? blockerLine(b) : plain(b.key);
+  return b.sharedVisibility === true ? blockerLine(b, literal) : literal(b.key);
 }
 
 /** What the claim prints on stderr before an overridden claim writes. */
@@ -254,7 +249,7 @@ export function overrideComment(
   return [
     "## Blocker override",
     "",
-    `${plain(override.person)} started ${plain(key)} ahead of its open blockers: ${plain(override.reason)}`,
+    `${literal(override.person)} started ${literal(key)} ahead of its open blockers: ${literal(override.reason)}`,
     "",
     ...override.blockers.map((b) => `- ${persistentBlockerLine(b)}`),
     ...(override.preflight === undefined
@@ -400,14 +395,23 @@ async function hasTrustedAttempt(
   attempt: string,
 ): Promise<boolean> {
   const { comments } = await tracker.issueComments(key);
-  return comments.some(
-    (c) => c.trusted && overrideAttemptsIn(c.body).includes(attempt),
-  );
+  for (const comment of comments) {
+    if (!comment.trusted) continue;
+    try {
+      if (overrideAttemptInBody(comment.body) === attempt) return true;
+    } catch (error) {
+      if (!(error instanceof UsageError)) throw error;
+      console.error(
+        "Ignoring a malformed blocker override footer in a trusted tracker comment.",
+      );
+    }
+  }
+  return false;
 }
 
 /**
- * Post an override comment idempotently for `attempt`: read trusted comments
- * first so an existing record is never duplicated, refuse to post blindly
+ * Post an override comment for `attempt`: read trusted comments
+ * first to skip an existing record, refuse to post
  * when comments cannot be read (`indeterminate`), and reconcile against
  * trusted comments when a post fails ambiguously after sending.
  */
@@ -430,11 +434,8 @@ export async function ensureOverrideComment(
       reason: `could not inspect existing trusted comments before posting attempt ${attempt}: ${reasonOf(error)}`,
     };
   }
-  const marked = overrideAttemptsIn(body).includes(attempt)
-    ? body
-    : `${body.trimEnd()}\n\n${marker}\n`;
   try {
-    await tracker.postComment(key, marked);
+    await tracker.postComment(key, body);
     return { status: "posted", posted: true, attempt };
   } catch (error) {
     const writeReason = reasonOf(error);
@@ -473,30 +474,34 @@ export async function ensureOverrideComment(
   }
 }
 
-/**
- * Post an issue comment, using the idempotent override check whenever the
- * body carries a `jig:blocker-override` marker. Ordinary comments pass
- * straight through to `postComment`.
- */
-export async function postCommentChecked(
-  tracker: Pick<Tracker, "issueComments" | "postComment">,
+/** Retry an override under the same local issue lock as the initial write. */
+export async function retryOverrideComment(
+  tracker: Pick<Tracker, "adapter" | "team" | "issueComments" | "postComment">,
   key: string,
   body: string,
-): Promise<
-  | { issue: string; commented: true }
-  | ({ issue: string; commented: boolean } & OverrideCommentOutcome)
-> {
-  const attempt = overrideAttemptInBody(body);
-  if (attempt === null) {
-    await tracker.postComment(key, body);
-    return { issue: key, commented: true };
-  }
-  const outcome = await ensureOverrideComment(tracker, key, body, attempt);
-  return { issue: key, commented: outcome.posted, ...outcome };
+  attempt: string,
+): Promise<OverrideCommentOutcome> {
+  const result = await withClaimLock(
+    claimLockKey(tracker, key),
+    key,
+    async () => ({
+      outcome: "checked" as const,
+      comment: await ensureOverrideComment(tracker, key, body, attempt),
+    }),
+  );
+  return result.outcome === "checked"
+    ? result.comment
+    : {
+        status: "indeterminate",
+        posted: false,
+        attempt,
+        marker: overrideMarkerLine(attempt),
+        reason: result.reason,
+      };
 }
 
 /**
- * Record a landed claim's override on the item: one idempotent comment, then
+ * Record a landed claim's override on the item: an attempt-marked comment, then
  * the repository's override label where it sets one. Neither undoes the claim
  * when it fails; the report says what was not recorded.
  */

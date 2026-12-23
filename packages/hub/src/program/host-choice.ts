@@ -5,7 +5,7 @@
 // With several hosts, it also needs free room for the work's stage and a
 // recent feed request. An automatic offer gets a shorter window when another
 // host could serve it.
-import type { AllowedProviders } from "@jig/protocol/contract";
+import type { AllowedProviders, TestPostgres } from "@jig/protocol/contract";
 import type { StoredEnrollment } from "../storage/enrollment-records.ts";
 import type { HostStage } from "../storage/host-stages.ts";
 import type { DeclineReason } from "../storage/offer-declines.ts";
@@ -37,10 +37,14 @@ export type NoHost =
   /** Each host that may serve it has no free slot now, or no runner. */
   | "hosts-busy"
   /** No eligible host reports a runner permitted by the repository. */
-  | "provider-not-allowed";
+  | "provider-not-allowed"
+  | "test-postgres-unavailable";
 
 export const NO_ALLOWED_RUNNER =
   "No runner allowed by dispatch.allowed_providers serves this work.";
+
+export const noTestPostgres = (major: number) =>
+  `No eligible host provides PostgreSQL ${major} for this pickup.`;
 
 export type HostChoice =
   | { readonly host: StoredEnrollment }
@@ -101,6 +105,34 @@ export function hostChoice(storage: Storage, nowMs: number) {
   const present = ({ hostId }: StoredEnrollment) =>
     !several || (storage.feedAskedAt(hostId) ?? -Infinity) > nowMs - PRESENT_MS;
 
+  /** Apply repository requirements before ranking the hosts with free slots. */
+  function capableHosts(
+    ready: readonly StoredEnrollment[],
+    repo: string,
+    stage: HostStage,
+    allowedProviders?: AllowedProviders | null,
+    testPostgres?: TestPostgres,
+  ) {
+    const permitted = allowedProviders
+      ? ready.filter(({ hostId }) =>
+          loadOf(hostId)
+            .runnerProviderRoutes?.find((route) => route.repo === repo)
+            ?.[stage].some((provider) => allowedProviders.includes(provider)),
+        )
+      : ready;
+    if (!permitted.length) return { why: "provider-not-allowed" } as const;
+    const equipped = testPostgres
+      ? permitted.filter(({ hostId }) =>
+          loadOf(hostId).testPostgresMajors?.includes(testPostgres.major),
+        )
+      : permitted;
+    if (!equipped.length) return { why: "test-postgres-unavailable" } as const;
+    return {
+      hosts: equipped,
+      restricted: Boolean(allowedProviders || testPostgres),
+    };
+  }
+
   /** The host for an offer in `repo` for `stage`, the one named by `prefer`
    * when it may take it, else the one with the most free room for that stage.
    * `takenOver` asks for one that carries on a pull request which was handed
@@ -112,6 +144,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
     takenOver = false,
     stage: HostStage = "pickup",
     allowedProviders?: AllowedProviders | null,
+    testPostgres?: TestPostgres,
   ): HostChoice {
     if (!hosts.length) return { why: "no-host" };
     const serving = servingRepo(repo);
@@ -127,19 +160,22 @@ export function hostChoice(storage: Storage, nowMs: number) {
         (!answers || storage.carriesQuestions(hostId)),
     );
     if (!ready.length) return { why: "hosts-outdated" };
-    const permitted = allowedProviders
-      ? ready.filter(({ hostId }) =>
-          loadOf(hostId)
-            .runnerProviderRoutes?.find((route) => route.repo === repo)
-            ?.[stage].some((provider) => allowedProviders.includes(provider)),
-        )
-      : ready;
-    if (!permitted.length) return { why: "provider-not-allowed" };
+    const capability = capableHosts(
+      ready,
+      repo,
+      stage,
+      allowedProviders,
+      testPostgres,
+    );
+    if (capability.why !== undefined) return { why: capability.why };
     const declined =
       workId === undefined
         ? undefined
-        : storage.declinedHosts(workId, allowedProviders ? permitted : serving);
-    const open = permitted.filter(
+        : storage.declinedHosts(
+            workId,
+            capability.restricted ? capability.hosts : serving,
+          );
+    const open = capability.hosts.filter(
       (host) =>
         !declined?.has(host.hostId) &&
         ((!several && !loadOf(host.hostId).capacity) || free(host, stage) > 0),
@@ -180,7 +216,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
   };
 }
 
-/** Keep a provider refusal in Work even when a person requested the pickup. */
+/** Keep a host policy refusal in Work even when a person requested the pickup. */
 export async function choosePickupHost(
   storage: RecoveredHubStorage,
   repo: string,
@@ -188,6 +224,7 @@ export async function choosePickupHost(
   watermark: number,
   nowMs: number,
   allowedProviders: AllowedProviders | null | undefined,
+  testPostgres?: TestPostgres,
 ) {
   const chosen = hostChoice(storage, nowMs).pick(
     repo,
@@ -196,14 +233,17 @@ export async function choosePickupHost(
     false,
     "pickup",
     allowedProviders,
+    testPostgres,
   );
-  if (!chosen.host && chosen.why === "provider-not-allowed")
-    await storage.keepDispatchBaseRefusal(
-      work,
-      source,
-      watermark,
-      NO_ALLOWED_RUNNER,
-    );
+  if (chosen.host) return chosen;
+  const reason =
+    chosen.why === "provider-not-allowed"
+      ? NO_ALLOWED_RUNNER
+      : chosen.why === "test-postgres-unavailable" && testPostgres
+        ? noTestPostgres(testPostgres.major)
+        : undefined;
+  if (reason)
+    await storage.keepDispatchBaseRefusal(work, source, watermark, reason);
   return chosen;
 }
 
@@ -229,6 +269,7 @@ export const offerToHost = (
     takenOver,
     stage = "pickup",
     allowedProviders,
+    testPostgres,
   }: {
     readonly repo: string;
     readonly prefer?: string | undefined;
@@ -236,6 +277,7 @@ export const offerToHost = (
     readonly takenOver?: boolean;
     readonly stage?: HostStage;
     readonly allowedProviders?: AllowedProviders | null | undefined;
+    readonly testPostgres?: TestPostgres | undefined;
   },
   offer: (
     host: StoredEnrollment,
@@ -251,6 +293,7 @@ export const offerToHost = (
       takenOver,
       stage,
       allowedProviders,
+      testPostgres,
     );
     return chosen.host
       ? (await offer(chosen.host, choices.lifetime(repo))).ok

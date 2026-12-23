@@ -13,9 +13,8 @@ import type {
 } from "../server/types.ts";
 import { object } from "../server/wire.ts";
 import type { SourceTarget, StorageRefusal } from "../storage/index.ts";
-import { faultKind } from "./defect.ts";
+import { faultKind, type OnDefect } from "./defect.ts";
 import type { DeliveredItem, DeliveryMapping } from "./delivery.ts";
-import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
 import { mapGithubDelivery } from "./github-delivery.ts";
 import { mapLinearDelivery } from "./linear-delivery.ts";
 import type { SourceScope } from "./scope.ts";
@@ -25,10 +24,11 @@ import type { Json } from "./values.ts";
 
 export type WebhookStorage = StoragePort<
   "recordWebhookDelivery" | "issueNamespaces"
-> &
-  DrainStorage;
+>;
 
-export interface WebhookHandlerOptions extends WorkNotice {
+export interface WebhookHandlerOptions {
+  readonly nowMs: () => number;
+  readonly onDefect?: OnDefect;
   readonly storage: WebhookStorage;
   readonly scope: SourceScope;
   /** The stable ID of the forge whose webhook secret the listener checks. */
@@ -89,9 +89,7 @@ function storageRefusal(code: StorageRefusal): RequestRefusal {
 
 type WebhookDelivery = Parameters<WebhookStorage["recordWebhookDelivery"]>[0];
 
-/** What became of one item of a delivery. `unkept` is final: the Hub has no
- * partition for the source, and sending the event again would not add one. */
-type Kept = "recorded" | "duplicate" | "unkept";
+type Kept = "recorded" | "duplicate";
 
 /** Make one delivery durable. The source learns a closed code at most, so the
  * supervisor is told what stood in the way. */
@@ -106,7 +104,6 @@ async function keep(
     const decision = await storage.recordWebhookDelivery(delivery);
     if (decision.ok) return decision.changed ? "recorded" : "duplicate";
     report(decision.code);
-    if (decision.code === "missing-partition") return "unkept";
     throw storageRefusal(decision.code);
   } catch (error) {
     if (!(error instanceof RequestRefusal)) report(faultKind(error));
@@ -114,12 +111,12 @@ async function keep(
   }
 }
 
-/** Keep one obligation, then tell the work partition. */
+/** Keep one obligation for the source scheduler to carry over. */
 async function record(
   options: WebhookHandlerOptions,
   { target, identity, baseMove, baseOnly }: DeliveredItem,
   bodyDigest: string,
-  { deliveryHint, signal }: HubRequest,
+  { deliveryHint }: HubRequest,
   label: string | undefined,
 ): Promise<Kept> {
   const kept = await keep(options, {
@@ -136,7 +133,6 @@ async function record(
   });
   if (kept === "recorded" && label !== undefined)
     options.onLabel?.(target, label);
-  if (kept !== "unkept") await notifyWork(options, target.partition, signal);
   return kept;
 }
 
@@ -242,7 +238,7 @@ async function intake(
   for (const item of await served(options, items))
     kept.add(await record(options, item, bodyDigest, request, label));
   if (kept.has("recorded")) return recordedFor(source);
-  return kept.has("duplicate") ? REPLY.duplicate : ignored();
+  return REPLY.duplicate;
 }
 
 /** The handlers for `HubHandlers.webhooks`, by the listener's source name. */

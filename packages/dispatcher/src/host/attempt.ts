@@ -13,9 +13,11 @@ import {
   executionDetails,
   type FinishPorts,
   finishExecution,
-  workerEnd,
+  interruptedLaunch,
+  orderExecution,
   questionsOf,
   type UndoClaim,
+  workerEnd,
 } from "./finished.ts";
 import {
   type Answer,
@@ -75,10 +77,8 @@ import {
   type Evidence,
   holdLabelReads,
   issueReads,
-  OUTPUT,
   type Workspace,
   workspaceDigest,
-  WORKSPACE,
 } from "./workspace.ts";
 
 const READ_MS = 20_000;
@@ -160,6 +160,7 @@ export interface HostPorts extends FinishPorts {
   readonly measure?: (grant: Grant, measured: Measured) => Promise<void>;
   /** Why this host could not publish the work of an offer, or undefined. */
   readonly refuses?: (offer: Offer) => string | undefined;
+  readonly testPostgresReady?: () => boolean;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
   /** A refused conflict can be reported once any admitted launch is burned. */
@@ -220,8 +221,7 @@ export function hostAttempts(
   seats: Seats,
   runners: AttemptRunners,
   shutdown: AbortSignal,
-  /** Tells the Hub why no runner takes a work, or that one does. False when it
-   * knew that. */
+  /** Says why no runner takes a work, or that one does, when it knows. */
   place: (
     workId: string,
     reason?: string,
@@ -447,25 +447,13 @@ export function hostAttempts(
     slot.clear();
   }
 
-  const execution = (
-    { model, effort, minutes }: Runner,
-    procedure: string,
-  ) => ({
-    workspaceRef: WORKSPACE,
-    outputDir: OUTPUT,
-    procedure,
-    model,
-    ...(effort ? { effort } : {}),
-    deadlineAtMs: clock.now() + minutes * 60_000,
-  });
-
   function pickup(
     offer: Offer,
     grant: Grant,
     target: Extract<Offer["target"], { targetKind: "pickup" }>,
     slot: Slot,
   ): Assignment {
-    const { itemId, baseSha } = target;
+    const { itemId, baseSha, testPostgres } = target;
     const linear = isLinear(grant.workId) ? ports.linear : undefined;
     const record: ClaimRecord = {};
     const save = () =>
@@ -504,8 +492,9 @@ export function hostAttempts(
           itemId,
           baseSha,
           snapshot: delivery,
-          execution: execution(runner, runner.procedure),
+          execution: orderExecution(clock, runner, runner.procedure),
           publicationMode: "proposal-only",
+          ...(testPostgres ? { testPostgres } : {}),
           ...questionsOf(offer),
         },
       }),
@@ -545,7 +534,7 @@ export function hostAttempts(
           mergeSha,
           owedArms,
           snapshot: delivery,
-          execution: execution(runner, FOLLOWUP_PROCEDURE),
+          execution: orderExecution(clock, runner, FOLLOWUP_PROCEDURE),
           publicationMode: "proposal-only",
         },
       }),
@@ -580,7 +569,7 @@ export function hostAttempts(
             attempt,
             authorityGeneration,
             snapshot: delivery,
-            execution: execution(runner, PROCEDURES[kind]),
+            execution: orderExecution(clock, runner, PROCEDURES[kind]),
           },
           snapshot,
         );
@@ -868,6 +857,18 @@ export function hostAttempts(
       process: session.name?.pid,
     });
     const beganAtMs = clock.now();
+    if (!mismatch && runners.accountWaiting(runner))
+      return interruptedLaunch(
+        ports,
+        runners,
+        { ...claimed, claim: assignment.claim },
+        session,
+        runId,
+        ledger,
+        lease,
+        assignment.undoClaim,
+        signal,
+      );
     const refresh = async () => (await read(REFRESH_MS, true)).delivery;
     const answer: Answer =
       mismatch || signal.aborted
