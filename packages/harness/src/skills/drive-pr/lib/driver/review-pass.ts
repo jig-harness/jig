@@ -97,14 +97,7 @@ export async function runReviewPassPhase(
   const prepareReviewPassResult = await prepareReviewPass(context, round);
   if (typeof prepareReviewPassResult !== "object")
     return prepareReviewPassResult;
-  const {
-    prepared,
-    baseEnv,
-    passDeadlineSec,
-    passStartedAt,
-    preexistingSessions,
-    preexistingSnapshot,
-  } = prepareReviewPassResult;
+  const { prepared, baseEnv, passDeadlineSec } = prepareReviewPassResult;
   // A record from an earlier attempt of this launch and round (a deadline
   // restart on the same head) must not answer for this one.
   clearPassFinish(await resolveStateDir(), context.pr);
@@ -124,6 +117,8 @@ export async function runReviewPassPhase(
     ancestors,
     passCgroup,
     passCgroupNamespace,
+    passStartedAt,
+    preexistingSnapshot,
   } = dispatchReviewPassResult;
   const stateDir = await resolveStateDir();
   const finish = readPassFinish(
@@ -201,7 +196,7 @@ export async function runReviewPassPhase(
       passHandle,
       context,
       passStartedAt,
-      preexistingSessions,
+      preexistingSnapshot.files,
       prepared,
       preexistingSnapshot,
       disposition,

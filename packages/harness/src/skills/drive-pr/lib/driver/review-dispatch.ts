@@ -73,12 +73,8 @@ export async function prepareReviewPass(
       prepared: PreparedSpawn | null;
       baseEnv: NodeJS.ProcessEnv;
       passDeadlineSec: number;
-      passStartedAt: Temporal.Instant;
-      preexistingSessions: ReadonlySet<string>;
-      preexistingSnapshot: QuotaSnapshot;
     }
 > {
-  const passStartedAt = Temporal.Now.instant();
   // Progress, not merely a claim heartbeat. `startHeartbeat`'s
   // timer refreshes the CLAIM on a schedule independent of anything
   // happening in this round, so a driver that hit a quota wall, exhausted
@@ -157,22 +153,10 @@ export async function prepareReviewPass(
       "drive.ts: the account-identity claim rewrite did not land before this spawn — proceeding with a possibly-stale display; the heartbeat retries once this pass exits.",
     );
   }
-  // The other half of binding evidence to THIS pass, and the reason both of
-  // these sit immediately above the spawn rather than at the top of the
-  // round. `cwd` + `since` alone cannot separate this pass from a human's
-  // interactive session sitting in the same worktree — the normal condition
-  // while a drive runs, since the drive locks exclude other DRIVERS, not a
-  // chat — so that session's wall could park this pass and its healthy
-  // telemetry could clear this pass's real wall.
-  //
-  // `snapshotQuotaSessions()` records what already exists, so anything that
-  // appears afterwards is a session started during the pass;
-  // `prepareQuotaSpawn()` goes further where the vendor allows it, giving
-  // the pass an identity chosen HERE so its evidence can be matched
-  // exactly. The window between these two calls and the spawn is the
-  // residual, which is why nothing is interposed between them.
-  const preexistingSnapshot = snapshotQuotaSessions();
-  const preexistingSessions = preexistingSnapshot.files;
+  // Binding evidence to this pass starts by giving the pass an identity
+  // chosen here where the vendor allows it (`prepareQuotaSpawn()`). The
+  // pre-spawn session snapshot and timestamp are taken later in
+  // `dispatchReviewPass()`, immediately before `runRoundPass()`.
   const baseEnv = withPassRound(passEnv(), round);
   // Everything the pass starts inherits it, so a task it leaves running when
   // it exits can be found (`pending-background.ts`).
@@ -217,9 +201,6 @@ export async function prepareReviewPass(
     prepared,
     baseEnv,
     passDeadlineSec,
-    passStartedAt,
-    preexistingSessions,
-    preexistingSnapshot,
   };
 }
 
@@ -301,6 +282,8 @@ export async function dispatchReviewPass(
       ancestors: number[] | undefined;
       passCgroup: string | undefined;
       passCgroupNamespace: string | undefined;
+      passStartedAt: Temporal.Instant;
+      preexistingSnapshot: QuotaSnapshot;
     }
 > {
   // Populated by `onSpawn` below with the fire-and-forget `pass-spawned`
@@ -324,6 +307,8 @@ export async function dispatchReviewPass(
   let ancestors: number[] | undefined;
   let passCgroup: string | undefined;
   let passCgroupNamespace: string | undefined;
+  let preexistingSnapshot: QuotaSnapshot;
+  let passStartedAt: Temporal.Instant;
   try {
     // Several awaited state/account reads separate the earlier round check
     // from this spawn, and a directive sent during one of them must still
@@ -347,6 +332,12 @@ export async function dispatchReviewPass(
     ancestors = passAncestors();
     passCgroup = pendingPassCgroup();
     passCgroupNamespace = currentCgroupNamespace();
+    // Captured immediately before the spawn — after state-directory resolution,
+    // the spawn mailbox checkpoint, and the attempt charge — so records
+    // appended in that interval fall outside this pass's byte boundary and
+    // time cutoff (matching `repair.ts`).
+    preexistingSnapshot = snapshotQuotaSessions();
+    passStartedAt = Temporal.Now.instant();
     passRes = await span("pass", { round }, () =>
       runRoundPass(
         passPrepared,
@@ -452,5 +443,7 @@ export async function dispatchReviewPass(
     ancestors,
     passCgroup,
     passCgroupNamespace,
+    passStartedAt,
+    preexistingSnapshot,
   };
 }
