@@ -113,6 +113,10 @@ export interface HostConfig {
   /** The most attempts this host holds at once, with those whose agent has
    * ended and whose result is not published yet. */
   readonly limit: number;
+  /** The most workspaces this host prepares at once: a preparation checks the
+   * commit out and installs its dependencies, which writes much in a short
+   * time. The next attempt waits for its turn. One when the file says none. */
+  readonly preparations?: number;
   /** Without it the host's memory limits nothing. */
   readonly memory?: MemorySettings;
   /** Without it nothing limits one agent but the unit. */
@@ -664,6 +668,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     "execution",
     "runners",
     "limit",
+    "preparations",
     "memory",
     "agentLimits",
     "git",
@@ -703,6 +708,10 @@ export function parseHostConfig(value: unknown): HostConfig {
       ? {}
       : { guidance: readGuidance(config.guidance) }),
     ...readRunners(config, Object.keys(repositories)),
+    preparations:
+      config.preparations === undefined
+        ? 1
+        : count(config, "preparations", MOST_SLOTS),
     ...(config.memory === undefined
       ? {}
       : { memory: readMemorySettings(config.memory) }),

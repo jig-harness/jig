@@ -18,6 +18,10 @@ import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { connectConnectors } from "./connectors.ts";
+import {
+  nativeViewerRepositories,
+  viewerRepositories,
+} from "./connectors-config.ts";
 import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
@@ -198,9 +202,11 @@ async function serve(
   });
   const { sources, sourceSecrets } = config;
   const repositories = mergeRepositories(sources);
+  const nativeRepositories = nativeViewerRepositories(repositories);
+  const workRepositories = viewerRepositories(config.connectors, repositories);
   const { repositoryOf } = createRecoveredWorkProjection({
     storage: authority,
-    repositories,
+    repositories: nativeRepositories,
     now: clock.wallMs,
   });
   const onDefect = (defect: IntakeDefect) => logger.log(sourceDefect(defect));
@@ -286,7 +292,7 @@ async function serve(
   const views = {
     hub: authority,
     viewers: identity.viewers,
-    repositories,
+    repositories: nativeRepositories,
     now: clock.wallMs,
   };
   const inTurn = takeTurns();
@@ -311,16 +317,22 @@ async function serve(
   const viewReads = {
     ...workReadHandlers({
       ...views,
+      repositories: workRepositories,
+      roundRepositories: nativeRepositories,
       pickupLabels,
     }),
     ...rolloutStatusHandler({ ...views, rollout }),
     ...healthTotalsHandler(views),
     ...healthStallHandler({ ...views, worst: loopStalls.worst }),
     ...deliveredUsageHandler(views),
-    ...healthUseHandler(views),
+    ...healthUseHandler({ ...views, repositories }),
     ...workRoundsHandler(views),
     ...workDiffHandler({ ...views, workDiff }),
-    ...prioritiesStatusHandler({ ...views, overview: priorities.overview }),
+    ...prioritiesStatusHandler({
+      ...views,
+      repositories,
+      overview: priorities.overview,
+    }),
     ...inboxPostHandlers(views),
     ...optionalPushHandlers({
       ...views,
@@ -521,7 +533,7 @@ async function serve(
       dashboardOrigin: server.dashboardOrigin,
       recoveryEpoch: anchor.recovery.recoveryEpoch,
       storage: authority,
-      repositories,
+      repositories: nativeRepositories,
       sources,
       clock,
       config: pushConfig,

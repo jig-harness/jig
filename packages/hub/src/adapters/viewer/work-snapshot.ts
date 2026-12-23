@@ -14,6 +14,7 @@ import type {
 } from "../../storage/index.ts";
 import type { SnapshotContent } from "../../storage/feed.ts";
 import { type ReadTurn, scanWork } from "../../storage/viewer-read.ts";
+import type { WorkRepository } from "../../storage/work-repositories.ts";
 import { createInboxItems, inboxStampOf } from "./inbox-items.ts";
 import { dashboardRows } from "./dashboard-roster.ts";
 import type { DashboardReader } from "./dashboard-state.ts";
@@ -83,6 +84,7 @@ export async function keepWorkSnapshot({
   key,
   content,
   within,
+  linked = content.repositoryIds,
   maxRows,
   now,
   rowsOf,
@@ -90,7 +92,8 @@ export async function keepWorkSnapshot({
   readonly storage: Storage;
   readonly key: SnapshotKey;
   readonly content: Omit<SnapshotContent, "rows">;
-  readonly within: readonly string[];
+  readonly within: readonly WorkRepository[];
+  readonly linked?: readonly WorkRepository[];
   readonly maxRows: number;
   readonly now: () => number;
   readonly rowsOf: (
@@ -98,11 +101,11 @@ export async function keepWorkSnapshot({
     links: ReadonlyMap<string, LinkedItems> | undefined,
   ) => readonly ViewerRowUpdate[];
 }) {
-  const { position, repositoryIds } = content;
+  const { position } = content;
   const rows: ViewerRowUpdate[] = [];
   const complete = await storage.snapshotWork(
     within,
-    repositoryIds,
+    linked,
     position.atMs,
     maxRows,
     (items, links) => rows.push(...rowsOf(items, links)),
@@ -185,13 +188,14 @@ export function readWorkSnapshot(
   repositories: readonly BoundRepository[],
   view: FeedQuery,
   access: ViewerAccess,
-  within: readonly string[],
+  within: readonly WorkRepository[],
   repositoryIds: readonly string[],
   maxRows: number,
   moment: () => number,
   signal: AbortSignal,
   dashboard?: DashboardReader,
   includeRounds = false,
+  linked: readonly WorkRepository[] = repositoryIds,
 ) {
   let nowMs = 0;
   return storage.readViewer(
@@ -203,7 +207,7 @@ export function readWorkSnapshot(
         turn,
         access,
         within,
-        repositoryIds,
+        linked,
         view,
         position,
       );
@@ -245,7 +249,7 @@ export function readWorkSnapshot(
             undefined,
             undefined,
             {
-              linkedRepositories: repositoryIds,
+              linkedRepositories: linked,
               rejectOverflow: true,
               ...(mergeOnly
                 ? {

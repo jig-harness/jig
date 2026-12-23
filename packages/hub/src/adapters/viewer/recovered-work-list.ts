@@ -117,7 +117,10 @@ export function createRecoveredWorkList({
   now,
   pickupLabels = [],
 }: RecoveredWorkListOptions) {
-  const { names, visible, rowOf } = workRows({ storage, repositories });
+  const { names, nameOf, visible, scope, rowOf } = workRows({
+    storage,
+    repositories,
+  });
   const cursors = viewerCursors(cursorKey);
 
   function opened(
@@ -160,23 +163,27 @@ export function createRecoveredWorkList({
       order.every(
         ({ field }) => field !== "driveState" && field !== "pickupPosition",
       );
+    const linkedRepositories = scope(access);
     const args: Parameters<RecoveredHubStorage["openWorkItems"]> = [
-      visible(access, repoIds),
+      scope(access, repoIds),
       whole ? MAX_ITEMS : limit,
       filter.includeRecentlyDone ? nowMs - RECENTLY_DONE_MS : undefined,
       search && {
         linkedIssueRepositories:
           others.issueKeys || others.epicIds || group !== undefined
-            ? visible(access)
+            ? linkedRepositories
             : undefined,
-        matches: ({ repositoryId, ...fields }, mayHaveLinkedIssues) =>
+        matches: (
+          { partition, repositoryId, ...fields },
+          mayHaveLinkedIssues,
+        ) =>
           search(
-            { ...fields, repoId: names.get(repositoryId) ?? "" },
+            { ...fields, repoId: nameOf({ partition, repositoryId }) ?? "" },
             mayHaveLinkedIssues,
           ),
       },
       {
-        linkedRepositories: visible(access),
+        linkedRepositories,
         rejectOverflow: !!whole,
         ...(others.workflowStates?.every(
           (state) => state === "done" || state === "cancelled",
@@ -195,6 +202,7 @@ export function createRecoveredWorkList({
                 forgeLogins: access,
                 everyone: workScope === "everyone",
                 repositoryNames: names,
+                repositoryNameOf: nameOf,
                 pickupLabels,
               },
             }),
@@ -357,6 +365,7 @@ export function createRecoveredWorkList({
           position,
           page: page(wanted.value, found, access),
           repositoryIds: visible(access),
+          scopedRepositories: scope(access),
         });
       },
       signal,
