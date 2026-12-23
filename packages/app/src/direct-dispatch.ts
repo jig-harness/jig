@@ -193,6 +193,9 @@ function hostedWaiting(row: ViewerRowUpdate): boolean {
   );
 }
 
+const dispatchHeld =
+  "A stop or hold is active on this issue. In Work, use Release a hold or stop. If a label holds the issue, remove it in the tracker. Then choose Dispatch again.";
+
 export function activeWork(row: ViewerRowUpdate): string | undefined {
   if (
     row.state === "stopped" ||
@@ -200,7 +203,7 @@ export function activeWork(row: ViewerRowUpdate): string | undefined {
     row.driveState === "held" ||
     row.blockerKinds?.some((kind) => kind === "stopped" || kind === "hold")
   )
-    return "A stop or hold is active on this issue.";
+    return dispatchHeld;
   if (
     row.prNumber !== undefined ||
     row.driveState !== undefined ||
@@ -226,7 +229,7 @@ function hostedDispatchFault(
     return "Jig is recovering and not starting new work yet. Try again in a few minutes.";
   if (!row.issueLabels) return "Issue labels are unknown.";
   if (row.issueLabels.includes("jig:hold"))
-    return "A stop or hold is active on this issue.";
+    return "This issue has the jig:hold label. Remove it in the tracker, then choose Dispatch.";
   return undefined;
 }
 
@@ -258,7 +261,7 @@ export function dispatchFault(
 }
 
 const HUB_DISPATCH_REASONS: Readonly<Record<string, string>> = {
-  "work-stopped": "A stop or hold is active on this issue.",
+  "work-stopped": dispatchHeld,
   "effect-forbidden": "An open dependency blocks this issue.",
   "outside-scope": "Your Jig access does not allow dispatch.",
   "quarantine-active":

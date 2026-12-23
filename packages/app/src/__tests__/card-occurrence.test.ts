@@ -703,7 +703,12 @@ const spent = {
   summary: "No attempts remain: #22 · Export report",
 };
 test.each([
-  ["Retry", spent, "work-stopped", "Lift that first"],
+  [
+    "Retry",
+    spent,
+    "work-stopped",
+    "In Work, use Release a hold or stop. Then choose Evaluate again",
+  ],
   ["Retry", spent, "budget-exhausted", "Look at it again in Work"],
   ["Retry", spent, "stale-revision", "changed since"],
   ["Publish", publication, "work-stopped", "Release it in Work"],

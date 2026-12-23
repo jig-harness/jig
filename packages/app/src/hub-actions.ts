@@ -224,7 +224,7 @@ const refusals: Readonly<Record<string, string>> = {
 /** A retry always names its attempt, so these are about the work itself. */
 const retryRefusals: Readonly<Record<string, string>> = {
   "work-stopped":
-    "Jig refused this: a hold is in force on this work, or its issue has a hold label. Lift that first, then ask again.",
+    "A hold or stop blocks this retry. In Work, use Release a hold or stop. Then choose Evaluate again or retry from Inbox. If the hold is a label on the issue, remove it in the tracker first. Only a person can release a stop.",
   "budget-exhausted":
     "Jig gives no further attempt now: one is open or running already, or the issue or its pull request has moved on. Look at it again in Work.",
 };

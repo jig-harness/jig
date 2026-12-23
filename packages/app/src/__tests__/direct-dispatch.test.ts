@@ -597,7 +597,7 @@ test.each(["confirmed", "unconfirmed"])(
 test.each([
   ["effect-forbidden", "still in Linear’s Triage"],
   ["exclusivity-held", "assigned to it in Linear"],
-  ["work-stopped", "A stop or hold is active"],
+  ["work-stopped", "In Work, use Release a hold or stop"],
   ["attempt-closed", "closed or already completed"],
 ])("a Linear dispatch refused with %s says why", async (code, reason) => {
   const { fixture, actions, confirm } = await openHosted({ row: linearRow });
