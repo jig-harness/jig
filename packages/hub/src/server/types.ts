@@ -213,6 +213,7 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly workRunFacts?: boolean;
   readonly workAttemptContact?: boolean;
   readonly attemptDecline?: boolean;
+  readonly pausedLane?: boolean;
   readonly roundReads?: boolean;
   readonly reviewOpenComments?: boolean;
   readonly partialHostMetrics?: boolean;
@@ -310,6 +311,7 @@ export interface HubOptions {
   /** Fence host reply signing with the recovered authority for this instance. */
   readonly authority?: Pick<
     RecoveredHubStorage,
+    | "claimOwnerLive"
     | "fence"
     | "quarantine"
     | "ready"
