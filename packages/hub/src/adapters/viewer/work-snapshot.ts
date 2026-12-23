@@ -1,4 +1,7 @@
-import type { ViewerSnapshotRequest } from "@jig/protocol/contract";
+import type {
+  ViewerRowUpdate,
+  ViewerSnapshotRequest,
+} from "@jig/protocol/contract";
 import { refuse, succeed } from "../../core/viewer/ports.ts";
 import type { ViewerAccess, ViewerResult } from "../../core/viewer/ports.ts";
 import type {
@@ -10,13 +13,14 @@ import type {
   WorkItems,
 } from "../../storage/index.ts";
 import type { SnapshotContent } from "../../storage/feed.ts";
-import { scanWork } from "../../storage/viewer-read.ts";
+import { type ReadTurn, scanWork } from "../../storage/viewer-read.ts";
 import { createInboxItems, inboxStampOf } from "./inbox-items.ts";
 import { dashboardRows } from "./dashboard-roster.ts";
 import type { DashboardReader } from "./dashboard-state.ts";
 import type { FeedQuery } from "./feed-read-slices.ts";
 import { inConflict, isOpenPull } from "./merge-facts.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
+import { withReviewRounds } from "../../viewer/work-rounds.ts";
 
 type Views = {
   readonly views: readonly ViewerSnapshotRequest["payload"]["views"][number][];
@@ -34,18 +38,25 @@ export function snapshotRows(
   query: Views,
   nowMs: number,
   rowOf: ReturnType<typeof workRows>["rowOf"],
-): SnapshotRow[] {
+): ViewerRowUpdate[] {
   return found.items
     .filter((work) => shownIn(query, work))
     .map((work) =>
       rowOf(work, access, nowMs, "", found.links?.get(work.workId)),
     )
-    .filter((row) => row !== undefined)
-    .map((row) => ({
-      sort: String(Number.MAX_SAFE_INTEGER - row.updatedAtMs).padStart(16, "0"),
-      workId: row.workId,
-      body: JSON.stringify(row),
-    }));
+    .filter((row) => row !== undefined);
+}
+
+const rowSort = (row: ViewerRowUpdate) =>
+  String(Number.MAX_SAFE_INTEGER - row.updatedAtMs).padStart(16, "0");
+
+/** Rows as a snapshot keeps them, in the order its pages read them. */
+export function storedRows(rows: readonly ViewerRowUpdate[]): SnapshotRow[] {
+  return rows.map((row) => ({
+    sort: rowSort(row),
+    workId: row.workId,
+    body: JSON.stringify(row),
+  }));
 }
 
 type Storage = Pick<
@@ -85,10 +96,10 @@ export async function keepWorkSnapshot({
   readonly rowsOf: (
     items: readonly WorkItem[],
     links: ReadonlyMap<string, LinkedItems> | undefined,
-  ) => readonly SnapshotRow[];
+  ) => readonly ViewerRowUpdate[];
 }) {
   const { position, repositoryIds } = content;
-  const rows: SnapshotRow[] = [];
+  const rows: ViewerRowUpdate[] = [];
   const complete = await storage.snapshotWork(
     within,
     repositoryIds,
@@ -97,7 +108,12 @@ export async function keepWorkSnapshot({
     (items, links) => rows.push(...rowsOf(items, links)),
   );
   if (!complete) return refuse("hub-busy", "The snapshot has too many rows.");
-  return persistWorkSnapshot(storage, key, { ...content, rows }, now());
+  return persistWorkSnapshot(
+    storage,
+    key,
+    { ...content, rows: storedRows(rows) },
+    now(),
+  );
 }
 
 export async function persistWorkSnapshot(
@@ -142,6 +158,24 @@ export function confirmActiveSnapshot<T extends object>(
     : snapshot;
 }
 
+/** Bound the number of rows between checkpoints in the pinned read. */
+async function snapshotRoundsInSlices(
+  read: Pick<RecoveredHubStorage, "rowRounds">,
+  turn: ReadTurn,
+  repositories: readonly BoundRepository[],
+  access: ViewerAccess,
+  rows: readonly ViewerRowUpdate[],
+): Promise<ViewerRowUpdate[]> {
+  const size = 4;
+  const measured: ViewerRowUpdate[] = [];
+  for (let start = 0; start < rows.length; start += size) {
+    await turn();
+    const slice = rows.slice(start, start + size);
+    measured.push(...withReviewRounds(read, repositories, access, slice, true));
+  }
+  return measured;
+}
+
 type SnapshotRead = SnapshotContent & {
   readonly activeUntil: number | undefined;
 };
@@ -157,6 +191,7 @@ export function readWorkSnapshot(
   moment: () => number,
   signal: AbortSignal,
   dashboard?: DashboardReader,
+  includeRounds = false,
 ) {
   let nowMs = 0;
   return storage.readViewer(
@@ -179,7 +214,7 @@ export function readWorkSnapshot(
             repositories,
           }).itemsInSlices(turn, access, within, nowMs)))
         : undefined;
-      const rows: SnapshotRow[] = [];
+      let rows: ViewerRowUpdate[] = [];
       if (active) {
         if (active.members.size > maxRows) return undefined;
         const project = dashboardRows(
@@ -191,19 +226,11 @@ export function readWorkSnapshot(
           active.inbox.candidates,
           nowMs,
         );
-        for (const row of await project(active.members)) {
-          rows.push({
-            sort: String(Number.MAX_SAFE_INTEGER - row.updatedAtMs).padStart(
-              16,
-              "0",
-            ),
-            workId: row.workId,
-            body: JSON.stringify(row),
-          });
-        }
+        rows = await project(active.members);
         rows.sort(
           (a, b) =>
-            a.sort.localeCompare(b.sort) || (a.workId < b.workId ? -1 : 1),
+            rowSort(a).localeCompare(rowSort(b)) ||
+            (a.workId < b.workId ? -1 : 1),
         );
       } else if (view.views.includes("work") || view.views.includes("merge")) {
         await turn(true);
@@ -245,10 +272,18 @@ export function readWorkSnapshot(
         );
         if (total > maxRows) return undefined;
       }
+      if (includeRounds)
+        rows = await snapshotRoundsInSlices(
+          read,
+          turn,
+          repositories,
+          access,
+          rows,
+        );
       return {
         position,
         repositoryIds,
-        rows,
+        rows: storedRows(rows),
         activeUntil: active?.deadline,
         ...(inbox
           ? {

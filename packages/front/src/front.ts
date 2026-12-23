@@ -74,6 +74,7 @@ const PASSED = [
   "x-jig-instance-id",
   "x-jig-token-renewals",
   "x-jig-webhook-refusals",
+  "x-jig-reviewer-health",
   "x-jig-merge-wait-reason",
   "x-jig-merge-ask-again",
   "x-jig-shown-occurrence",

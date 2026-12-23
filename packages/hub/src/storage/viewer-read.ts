@@ -5,19 +5,27 @@ import { setImmediate } from "node:timers/promises";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import type { SQL } from "drizzle-orm/sql";
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
-import { storageFailure } from "./connection.ts";
+import { readQuery, storageFailure } from "./connection.ts";
 import { feedOperations } from "./feed.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { KEPT_CHANGES, keptChangeTimes } from "./source-change.ts";
 import { keepStatements } from "./statements.ts";
+import type { MeasurementReader } from "./measurement/boundary.ts";
+import { readRowRounds, type RowRounds } from "./measurement/row-rounds.ts";
 import { workItemOperations, type WorkItems } from "./work-items.ts";
 import { sliceWorkRead, type WorkReadRows } from "./work-read-rows.ts";
 
 type KeepDerived = Parameters<typeof feedOperations>[1];
 type ReadStorage = ReturnType<typeof workItemOperations> &
   Omit<ReturnType<typeof feedOperations>, "keepSnapshot"> &
-  Omit<ReturnType<typeof operatorOperations>, "resolveEffect">;
+  Omit<ReturnType<typeof operatorOperations>, "resolveEffect"> & {
+    /** Review rounds at the same SQLite snapshot as the rows that name them. */
+    readonly rowRounds: (
+      reader: MeasurementReader,
+      workIds: readonly string[],
+    ) => ReadonlyMap<string, RowRounds>;
+  };
 
 const dialect = new SQLiteSyncDialect();
 
@@ -109,6 +117,10 @@ export function viewerRead(
         }
       };
       const now = () => nowMs;
+      const rowRounds = (
+        reader: MeasurementReader,
+        workIds: readonly string[],
+      ) => readQuery(() => readRowRounds(db, reader, workIds, nowMs));
       const { keepSnapshot: _keep, ...feed } = feedOperations(db, keep);
       const { resolveEffect: _resolve, ...operator } = operatorOperations(
         mutate,
@@ -118,7 +130,12 @@ export function viewerRead(
       const turn = readTurn(setImmediate, signal);
       await turn(true);
       return await run(
-        { ...workItemOperations(db, now, readRows), ...feed, ...operator },
+        {
+          ...workItemOperations(db, now, readRows),
+          ...feed,
+          ...operator,
+          rowRounds,
+        },
         turn,
       );
     } catch (error) {

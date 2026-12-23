@@ -19,6 +19,7 @@ import {
 import { purgeReader } from "./erased.ts";
 import {
   countedSql,
+  digestOf,
   type Evidence,
   kindOf,
   newestSql,
@@ -52,6 +53,8 @@ export interface RowRounds {
   /** The pull request that the rounds are of. */
   readonly repositoryId: string;
   readonly prNumber: number;
+  /** The target and the rules that withhold counts, for a kept snapshot. */
+  readonly visibility: string;
   /** Every round, also those that `newComments` leaves out. */
   readonly count: number;
   /** Set when reads of earlier rounds are no longer kept. */
@@ -244,12 +247,56 @@ function hiddenWork(tx: Queries, sight: Sight, workIds: readonly string[]) {
     )
     .map(({ work_id, at_ms }) => ({ workId: work_id, atMs: Number(at_ms) }));
   const byWork = grouped(times, ({ workId }) => workId);
-  return (among: readonly string[]) => {
-    const all = among.some((id) => sight.of(inputs.get(id) ?? []) === "mixed");
-    const hidden = among.flatMap((id) => byWork.get(id) ?? []);
-    return (span: RoundSpan) =>
-      all || hidden.some(({ atMs }) => inSpan(atMs, span));
+  return ({ pull, workIds }: Target) => {
+    const mixed = workIds.some(
+      (id) => sight.of(inputs.get(id) ?? []) === "mixed",
+    );
+    const hidden = [
+      ...new Set(
+        workIds.flatMap((id) => (byWork.get(id) ?? []).map(({ atMs }) => atMs)),
+      ),
+    ].sort((a, b) => a - b);
+    return {
+      visibility: digestOf([pull, mixed, hidden]),
+      isHidden: (span: RoundSpan) =>
+        mixed || hidden.some((atMs) => inSpan(atMs, span)),
+    };
   };
+}
+
+function visibleTargets(
+  tx: Queries,
+  reader: MeasurementReader,
+  workIds: readonly string[],
+  nowMs: number,
+) {
+  const sight = sightOf(tx, reader, nowMs);
+  if ("ok" in sight || workIds.length === 0) return [];
+  const targets = targetsOf(tx, sight, workIds);
+  if (targets.size === 0) return [];
+  const hidden = hiddenWork(tx, sight, [
+    ...new Set([...targets.values()].flatMap((target) => target.workIds)),
+  ]);
+  return [...targets].map(([workId, target]) => ({
+    workId,
+    ...target,
+    ...hidden(target),
+  }));
+}
+
+/** Recheck what may be shown without reading or projecting the review evidence. */
+export function rowRoundsVisibility(
+  tx: Queries,
+  reader: MeasurementReader,
+  workIds: readonly string[],
+  nowMs: number,
+): ReadonlyMap<string, string> {
+  return new Map(
+    visibleTargets(tx, reader, workIds, nowMs).map(({ workId, visibility }) => [
+      workId,
+      visibility,
+    ]),
+  );
 }
 
 function totalOf(counts: readonly RowCount[]): RowCount {
@@ -314,7 +361,7 @@ function countsOf(
 function seriesOf(
   reads: PullReads,
   evidenceMs: number,
-): Omit<RowRounds, "repositoryId" | "prNumber"> | undefined {
+): Omit<RowRounds, "repositoryId" | "prNumber" | "visibility"> | undefined {
   const landed = reads.reviews.filter((row) => row.source === "forge-landed");
   const spans = spansOf([...reads.steps], pullEndOf(landed));
   const [oldest] = spans;
@@ -352,27 +399,25 @@ export function readRowRounds(
   nowMs: number,
 ): ReadonlyMap<string, RowRounds> {
   const found = new Map<string, RowRounds>();
-  const sight = sightOf(tx, reader, nowMs);
-  if ("ok" in sight || workIds.length === 0) return found;
-  const targets = targetsOf(tx, sight, workIds);
-  const pulls = [...targets.values()].map(({ pull }) => pull);
+  const targets = visibleTargets(tx, reader, workIds, nowMs);
+  const pulls = targets.map(({ pull }) => pull);
   if (pulls.length === 0) return found;
   const steps = stepsOf(tx, pulls);
   const reviews = readReviews(tx, pulls);
   const read = firstReads(tx, pulls);
   const failed = failedReads(tx, pulls);
   const purgedAt = purgeReader(tx);
-  const hiddenIn = hiddenWork(tx, sight, [
-    ...new Set([...targets.values()].flatMap((target) => target.workIds)),
-  ]);
   const { evidenceMs } = horizons(nowMs);
 
-  for (const [
+  for (const {
     workId,
-    { pull, repositoryId, prNumber, workIds: behind },
-  ] of targets) {
+    pull,
+    repositoryId,
+    prNumber,
+    visibility,
+    isHidden,
+  } of targets) {
     const key = itemKey(pull.partition, pull.item);
-    const isHidden = hiddenIn(behind);
     const boundary = ofRepository(pull.partition);
     const series = seriesOf(
       {
@@ -388,7 +433,8 @@ export function readRowRounds(
       },
       evidenceMs,
     );
-    if (series) found.set(workId, { repositoryId, prNumber, ...series });
+    if (series)
+      found.set(workId, { repositoryId, prNumber, visibility, ...series });
   }
   return found;
 }
