@@ -247,6 +247,7 @@ export interface HubReply {
   readonly status: number;
   readonly message: unknown;
   readonly activeWork?: "1" | "current";
+  readonly viewPosition?: string;
   /** The grant a host's reply rests on. The reply is signed only while it
    * holds. */
   readonly grant?: {
