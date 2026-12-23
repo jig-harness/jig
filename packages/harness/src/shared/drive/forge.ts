@@ -28,14 +28,16 @@ export async function forge(
     ...(signal === undefined
       ? {}
       : {
+          signal,
           onSpawn: (handle) => {
             stop = () => void handle.stop();
             if (signal.aborted) stop();
             else signal.addEventListener("abort", stop, { once: true });
           },
         }),
+  }).finally(() => {
+    if (stop !== undefined) signal?.removeEventListener("abort", stop);
   });
-  if (stop !== undefined) signal?.removeEventListener("abort", stop);
   if (r.code === 0) return { ok: true, stdout: r.stdout };
   return {
     ok: false,

@@ -11,6 +11,10 @@
  */
 
 import { isRecord } from "../../guards.ts";
+import {
+  GITHUB_OWNER_SOURCE,
+  isGithubRepositorySlug,
+} from "../../forge-logins.ts";
 import { TrackerConfigError } from "../config-error.ts";
 import { PRIORITY_NAMES, type PriorityName } from "../facets/values.ts";
 import {
@@ -59,9 +63,10 @@ const FIELDS = [
   "status_field",
   "priority_labels",
 ];
-const REPOSITORY_PATTERN = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
-const PROJECT_URL =
-  /^https:\/\/github\.com\/(orgs|users)\/([A-Za-z0-9-]+)\/projects\/([1-9]\d*)\/?$/;
+/** A board's web address; an organization's board names no managed user's short code. */
+const PROJECT_URL = new RegExp(
+  String.raw`^https://github\.com/(orgs|users)/(${GITHUB_OWNER_SOURCE})/projects/([1-9]\d*)/?$`,
+);
 
 const field = (name: string) => `issue_tracker.github.${name}`;
 
@@ -76,7 +81,7 @@ function sectionOf(raw: unknown): Record<string, unknown> {
 
 function repositoryOf(v: unknown): string | null {
   if (v === undefined || v === null) return null;
-  if (typeof v !== "string" || !REPOSITORY_PATTERN.test(v))
+  if (typeof v !== "string" || !isGithubRepositorySlug(v))
     throw new TrackerConfigError(
       field("repository"),
       `${field("repository")} must be owner/name (got ${JSON.stringify(v)})`,
@@ -98,7 +103,7 @@ function projectOf(v: unknown): GitHubProject | null {
   if (v === undefined || v === null) return null;
   const url = nonEmpty(v, field("project"));
   const m = PROJECT_URL.exec(url);
-  if (m === null)
+  if (m === null || (m[1] === "orgs" && (m[2] as string).includes("_")))
     throw new TrackerConfigError(
       field("project"),
       `${field("project")} must be a board's web address, https://github.com/orgs/<org>/projects/<n> or https://github.com/users/<user>/projects/<n> (got ${JSON.stringify(url)})`,

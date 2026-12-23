@@ -5,7 +5,7 @@ import { queueItems, queueList } from "../queue.ts";
 import { QueueView } from "../queue-view.ts";
 import { useDocument } from "./dom.ts";
 import { hello, NOW, ready, snapshot } from "./fixtures.ts";
-import { minute } from "./health-case.ts";
+import { minute, shared } from "./health-case.ts";
 
 useDocument();
 
@@ -238,6 +238,37 @@ test("a line tells what an issue waits for and who has it", () => {
   ).toBe(`#work/${encodeURIComponent(idOf(1))}`);
   press(view, "Dependency");
   expect(keys(view)).toEqual([2]);
+});
+
+test("a paused priority lane holds its pickups apart from work that can start", () => {
+  const view = new QueueView(
+    stateOf([issue(1, { pausedLane: "tactical" }), issue(2)]),
+  );
+  expect(said(view, ".rq-host")).toEqual([
+    "HeldTactical priority lane paused",
+    "Waiting",
+  ]);
+  const previous = stateOf([
+    issue(1, { pausedLane: "tactical", hostId: shared.hostId }),
+  ]);
+  if (!previous.view) throw new Error("expected Queue data");
+  expect(
+    said(
+      new QueueView({
+        ...previous,
+        view: {
+          ...previous.view,
+          health: { ...snapshot.health, hosts: [shared] },
+        },
+      }),
+      ".rq-host",
+    ),
+  ).toEqual(["HeldTactical priority lane pausedShared runner"]);
+  // Once the lane resumes, the pickup is offered like any other.
+  view.update(
+    stateOf([issue(1, { state: "queued", evidenceRevision: 2 }), issue(2)]),
+  );
+  expect(said(view, ".rq-host")).toEqual(["Offered", "Waiting"]);
 });
 
 test("search, repository and their counts follow one query", () => {

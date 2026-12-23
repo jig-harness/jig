@@ -41,6 +41,7 @@ import {
   PLAN_EPIC_MOVE_RECORD_SHAPE,
 } from "../../../plugin/shared/records/marker-shapes.ts";
 import { REFLECTION_EVENT_SHAPE } from "../../../plugin/shared/reflection/event-shapes.ts";
+import { PICKUP_HOLDER_PAYLOAD_SHAPE } from "../../../plugin/shared/records/pickup-holder-shape.ts";
 import { FOOTPRINT_SHAPE } from "../../../plugin/shared/footprint.ts";
 import { LEDGER_PAYLOADS } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger-shapes.ts";
 
@@ -60,6 +61,12 @@ export const MARKER_SCHEMAS = {
     {
       name: "tracker-footprint",
       shape: enveloped("tracker-footprint", FOOTPRINT_SHAPE),
+    },
+  ],
+  "tracker-pickup-holder": [
+    {
+      name: "tracker-pickup-holder",
+      shape: enveloped("tracker-pickup-holder", PICKUP_HOLDER_PAYLOAD_SHAPE),
     },
   ],
   "drive-ledger": [

@@ -4,6 +4,7 @@ import {
   workRows,
 } from "../../packages/hub/src/adapters/viewer/work-rows.ts";
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
+import type { WorkItem } from "../../packages/hub/src/storage/index.ts";
 import { repoPartition } from "../../packages/hub/src/storage/records.ts";
 import { issueTarget } from "../../packages/hub/src/intake/targets.ts";
 import type { TrustedReadCommit } from "../../packages/hub/src/storage/source-model.ts";
@@ -84,7 +85,7 @@ function fixture(bindings: readonly BoundRepository[] = repositories) {
   return {
     storage,
     read,
-    reason(viewer: ViewerAccess) {
+    reason(viewer: ViewerAccess, facts: Partial<WorkItem> = {}) {
       const item = storage.sourceItem(partition, parent.target);
       return (
         item &&
@@ -95,6 +96,7 @@ function fixture(bindings: readonly BoundRepository[] = repositories) {
             open: true,
             changedAtMs: WHEN,
             controls: [],
+            ...facts,
           },
           viewer,
           WHEN,
@@ -116,6 +118,31 @@ test("shows completion only to viewers who may see all child repositories", () =
     message,
   );
   expect(world.reason(access("example/work"))).not.toContain(message);
+});
+
+test("the paused-lane reason fits even when another hold explanation is long", () => {
+  using world = fixture();
+  expect(world.storage.recordTrustedRead(world.read)).toMatchObject({
+    ok: true,
+  });
+  const reason = world.reason(access("example/work"), {
+    holdLabel: "x".repeat(240),
+    order: { pausedLane: "tactical", remaining: 1, evidenceRevision: 1 },
+  });
+  expect(reason).toContain("the Tactical priority lane is paused.");
+  expect(reason?.length).toBeLessThanOrEqual(256);
+});
+
+test("an open offer supersedes a stored priority pause", () => {
+  using world = fixture();
+  expect(world.storage.recordTrustedRead(world.read)).toMatchObject({
+    ok: true,
+  });
+  const reason = world.reason(access("example/work"), {
+    offeredUntilMs: WHEN + 60_000,
+    order: { pausedLane: "tactical", remaining: 1, evidenceRevision: 1 },
+  });
+  expect(reason ?? "").not.toContain("priority lane is paused");
 });
 
 test("a connector grant does not reveal completion of a native child with the same repository ID", () => {

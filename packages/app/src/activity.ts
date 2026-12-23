@@ -17,6 +17,7 @@ import {
   type Step,
 } from "./epic-progress.ts";
 import { DayTips } from "./day-tips.ts";
+import { type EndedOn, endedHref } from "./ended-filter.ts";
 import {
   attemptsOf,
   breakdownFigure,
@@ -24,6 +25,7 @@ import {
   machineFacts,
   machineFigure,
   outcomeFigure,
+  type Outcome,
   outcomes,
   slotFigure,
   staleFigure,
@@ -93,13 +95,23 @@ function said<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+const lowerOutcome = (outcome: Outcome) =>
+  outcome.toLowerCase() as EndedOn["outcome"];
+
 function bar(parts: readonly HTMLElement[]) {
   return h("div", "act-track", ...parts);
 }
 
-function segment(figure: DayFigure, kind: string, share: number) {
+function segment(
+  figure: DayFigure,
+  kind: string,
+  share: number,
+  items: string | undefined,
+) {
   const part = said("button", "act-seg", { ...figure, text: "" });
   part.dataset.kind = kind;
+  // Its popover links to the items, where the hub can list them.
+  if (items) part.dataset.items = items;
   part.style.width = `${share}%`;
   return part;
 }
@@ -127,6 +139,7 @@ function hostRow(
   host: HostCapacityEntry,
   peak: number,
   now: number,
+  linked: boolean,
 ): HTMLElement {
   const metrics = host.metrics24h;
   const name = said("button", "act-name", machineFigure(host, now));
@@ -156,6 +169,12 @@ function hostRow(
             outcomeFigure(host, outcome, count),
             outcome.toLowerCase(),
             (count * 100) / peak,
+            linked
+              ? endedHref({
+                  hostId: host.hostId,
+                  outcome: lowerOutcome(outcome),
+                })
+              : undefined,
           ),
         ]
       : [];
@@ -519,7 +538,8 @@ export class Activity {
         return metrics ? sum(attemptsOf(metrics)) : 0;
       }),
     );
-    const rows = hosts.map((host) => hostRow(host, peak, now));
+    const linked = !!this.#state.authority?.workFilters?.includes("endedOn");
+    const rows = hosts.map((host) => hostRow(host, peak, now, linked));
     this.#tips.rove(
       rows.flatMap((row) => [
         ...row.querySelectorAll<HTMLElement>("[data-tip]"),

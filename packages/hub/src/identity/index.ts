@@ -26,6 +26,7 @@ import { viewerAdministration } from "./viewer-administration.ts";
 import { viewerHandlers } from "./viewer-handlers.ts";
 import { viewerSessions } from "./viewer-sessions.ts";
 import { leaseHandlers, type OfferedTarget } from "../work/leases.ts";
+import { ownerLeaseHandlers } from "../work/owner-leases.ts";
 import { worldHandlers } from "../work/world.ts";
 
 export interface HubHandlerOptions extends HubIdentityOptions {
@@ -75,6 +76,7 @@ export async function createHubIdentity({
         ...hostHandlers(context),
         ...rolloutHostHandlers(context, rollout),
         ...leaseHandlers({ ...context, offeredTarget }),
+        ...ownerLeaseHandlers(context),
         ...effectHandlers(context),
         "merge.send": mergePublisherHandler(context, mergeOptions),
         ...resultHandlers(context),

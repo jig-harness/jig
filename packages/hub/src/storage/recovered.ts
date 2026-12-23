@@ -1,5 +1,5 @@
 import { reviewerHealthOperations } from "./reviewer-health.ts";
-import { measureLoopWork } from "../adapters/loop-stalls.ts";
+import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 import { baseMergeabilityOperations } from "./base-mergeability.ts";
 import { mergePublisherOperations } from "./merge-publisher.ts";
 import { mergeWishOperations } from "./merge-wishes.ts";
@@ -62,6 +62,7 @@ import {
   type RequestNonce,
 } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
+import { cycleUpkeep } from "./measurement/cycle-upkeep.ts";
 import { measurementOperations } from "./measurement/index.ts";
 import { modelPerformanceOperations } from "./measurement/model-performance.ts";
 import { purgedThrough } from "./purged.ts";
@@ -70,10 +71,19 @@ import {
   pushReadOperations,
   recordPushTransitions,
 } from "./push-reads.ts";
+import {
+  type PushSeedCapture,
+  type PushTransitionKeys,
+  pushTransitionReads,
+  readPushSeedCapture,
+  writePushSeedCapture,
+  clearPushSeedCapture,
+} from "./push-seed.ts";
 import { hostCapacityStorage } from "./host-capacity.ts";
 import { hostLoadOperations } from "./host-load.ts";
 import { lapseOperations } from "./lapse.ts";
-import { leaseOperations } from "./lease.ts";
+import { leaseOperations, WORK_LEASE_MS } from "./lease.ts";
+import { ownerLeaseOperations } from "./owner-leases.ts";
 import {
   hostGrantMatches,
   type CheckedHost,
@@ -89,9 +99,9 @@ import {
   insertPartition,
   type FailureContext,
   type HubRecoveryOptions,
-  readPosition,
   recoverDatabase,
 } from "./recover.ts";
+import { readPosition, recordDecisionTime } from "./recovery-position.ts";
 import { rolloutFileOperations } from "./rollout-files.ts";
 import { rolloutHandoverOperations } from "./rollout-handover.ts";
 import { rolloutHostOperations } from "./rollout-switch.ts";
@@ -101,6 +111,7 @@ import { offerOperations } from "./offers.ts";
 import { outboundOperations } from "./outbound.ts";
 import { roundOfferOperations } from "./round-offers.ts";
 import { takeOverOperations } from "./take-over-pull.ts";
+import { inboxMessageOperations } from "./inbox-messages.ts";
 import { ownerPrioritiesOperations } from "./owner-priorities.ts";
 import { pickupOperations } from "./pickups.ts";
 import { priorityFactOperations } from "./priority-facts.ts";
@@ -172,12 +183,11 @@ function coordinatorWriter(
   >["value"],
   options: HubRecoveryOptions,
   now: () => number,
+  cycles: ReturnType<typeof cycleUpkeep>,
 ) {
   const { db, sqlite, reader, fence, capture, writes, run: file } = connection;
   const listeners = new Set<() => void>();
-  let transitionsOf:
-    | ((change: FeedChange) => Promise<readonly string[]>)
-    | undefined;
+  let keysOf = options.pushTransitionKeys;
   let turn = Promise.resolve();
   let pending = 0;
   let paused = false;
@@ -280,15 +290,24 @@ function coordinatorWriter(
     });
   }
 
-  /** The transition keys to keep with a decision. The log already holds the
-   * decision, so a failure to read them must not end the run. The Push worker
-   * then takes the last change of the work as their position. */
-  async function transitionsAt(change: FeedChange): Promise<readonly string[]> {
+  /** The transition keys to keep with a decision. They are read before the
+   * decision enters the log, so a failure refuses it without recording a
+   * position that a later edit would hide. */
+  async function transitionsAt(
+    inspect: PushTransitionKeys | undefined,
+    change: FeedChange | undefined,
+    atMs: number,
+    context: FailureContext,
+  ): Promise<readonly string[]> {
+    if (!inspect || !change) return [];
     try {
-      return (await transitionsOf?.(change)) ?? [];
+      const reads = pushTransitionReads(db, () => atMs);
+      return await collectPushTransitions(db, change, (workId) =>
+        inspect(reads, workId, atMs),
+      );
     } catch (error) {
-      diagnose(options.onFailure, error, recorded);
-      return [];
+      diagnose(options.onFailure, error, context);
+      throw error;
     }
   }
 
@@ -321,8 +340,23 @@ function coordinatorWriter(
       const changes = capture(partition);
       const outcome = decide(db, opId);
       if (!outcome.ok || !outcome.changed) return outcome;
+      const atMs = now();
+      const inspect = keysOf;
+      if (inspect) recordDecisionTime(db, partition, serial, atMs);
       const payload = changes(discarded());
-      const feedChange = feedChangeOf(writes(partition, payload));
+      const written = writes(partition, payload);
+      const feedChange = feedChangeOf(written);
+      const entry = { partition, seq };
+      // Read the Push transition keys while the decision's rows are still
+      // uncommitted and before the log holds it. A failure rolls the decision
+      // back, so no later edit can move a transition's first position.
+      // Without Push nothing is read and nothing awaited: the append stays in
+      // the caller's synchronous turn, where the loop-stall monitor counts it.
+      const keys =
+        inspect && feedChange
+          ? await transitionsAt(inspect, feedChange, atMs, entry)
+          : [];
+      if (paused || disposed) return refuse("recovery-paused");
       const evidence = config?.evidence?.();
       const request: AppendRecoveryEntry = {
         ...fence,
@@ -338,9 +372,10 @@ function coordinatorWriter(
         ...(evidence ? { evidence } : {}),
       };
       const expected = entryDigest({ ...request, seq });
-      const entry = { partition, seq };
       beginDurableWrite(entry);
-      const confirmed = await options.log.append(request);
+      const confirmed = await observeLoopPass("storage.recovery-append", () =>
+        options.log.append(request),
+      );
       if (!confirmed.ok) return pause(confirmed.code, entry);
       if (
         confirmed.value.seq !== seq ||
@@ -348,22 +383,15 @@ function coordinatorWriter(
         disposed
       )
         return pause("unverified-append", entry);
-      measureLoopWork(() => {
+      return measureLoopWork(() => {
         advanceHead(db, partition, confirmed.value, opId);
         db.run(
           sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
         );
         recordFeedChange(db, serial, feedChange);
-      });
-      // Keep the transaction and writer turn until the keys are recorded.
-      // Yielding during projection lets other tasks run while the decision's
-      // state stays available to Push at this exact serial.
-      const keys =
-        feedChange && transitionsOf ? await transitionsAt(feedChange) : [];
-      if (paused || disposed) return pause("unverified-append", entry);
-      return measureLoopWork(() => {
         recordPushTransitions(db, serial, keys);
         file.commit();
+        cycles.committed(written);
         recorded = entry;
         for (const decided of listeners) decided();
         return outcome;
@@ -520,6 +548,7 @@ function coordinatorWriter(
       if (disposed) return pause();
       applyPurgeMarkers(db, [marker]);
       file.commit();
+      cycles.reset();
       for (const decided of listeners) decided();
       return changed;
     });
@@ -571,24 +600,48 @@ function coordinatorWriter(
     });
   }
 
-  /** Let the Push reader yield while it captures a boundary. Later decisions
-   * wait here until the companion store seals the captured keys and serial.
+  /** Let the Push reader yield while it captures a boundary, then store the
+   * boundary and its baseline entries in this database before releasing the
+   * writer. A later decision waits here, so the capture and its serial agree.
    * The log proves the fence before the writer is taken, so a log that does
    * not answer delays no decision. The capture itself needs no such proof: it
    * reads this database only, and nothing is sent without a new one. */
   async function withPushSeedBoundary(
-    capture: (at: FeedPosition) => Promise<void>,
-  ): Promise<void> {
-    if (!(await ready())) return;
-    await exclusively(async () => {
+    capture: (at: FeedPosition) => Promise<PushSeedCapture | undefined>,
+  ): Promise<PushSeedCapture | undefined> {
+    if (!(await ready())) return undefined;
+    return exclusively(async () => {
       if (paused || disposed) return;
-      sqlite.run("BEGIN IMMEDIATE");
-      const position = ownsPosition();
-      if (!position) return;
-      await capture({
-        serial: storedInteger(position.serial, "Push seed serial"),
-        atMs: now(),
-      });
+      try {
+        sqlite.run("BEGIN IMMEDIATE");
+        const position = ownsPosition();
+        if (!position) return;
+        const at = {
+          serial: storedInteger(position.serial, "Push seed serial"),
+          atMs: now(),
+        };
+        const captured = await capture(at);
+        if (!captured || paused || disposed) return;
+        measureLoopWork(() => writePushSeedCapture(db, captured));
+        file.commit();
+        return captured;
+      } catch (error) {
+        // A restart can take the same boundary only if no later decision
+        // enters the log after a failed capture. Contention on the begin
+        // counts too: a retry would find a later boundary.
+        pause(error);
+        throw error;
+      }
+    });
+  }
+
+  /** Drop the durable capture after the companion store applied it. */
+  async function clearPushSeedBoundary(): Promise<void> {
+    if (paused || disposed) return;
+    await write(async () => {
+      if (!clearPushSeedCapture(db)) return unchanged;
+      file.commit();
+      return changed;
     });
   }
 
@@ -643,10 +696,11 @@ function coordinatorWriter(
     keepDerived,
     foldLog,
     withPushSeedBoundary,
+    clearPushSeedBoundary,
     onDecision,
     /** Until the storage closes, keep what this finds after each decision. */
-    keepTransitions(find: (change: FeedChange) => Promise<readonly string[]>) {
-      transitionsOf = find;
+    keepPushTransitions(inspect: PushTransitionKeys) {
+      keysOf = inspect;
     },
     serving: () => !paused && !disposed,
     ready,
@@ -665,7 +719,8 @@ export async function recoverHubStorage(
   const connection = recovered.value;
   const { read, fence, anchorHeads } = connection;
   const now = options.now ?? Date.now;
-  const writer = coordinatorWriter(connection, options, now);
+  const cycles = cycleUpkeep();
+  const writer = coordinatorWriter(connection, options, now, cycles);
   const readViewer = viewerRead(
     config.databasePath,
     writer.mutate,
@@ -673,19 +728,6 @@ export async function recoverHubStorage(
     writer.foldLog,
   );
   const feed = feedOperations(read, writer.keepDerived);
-  const pushReads = (db: Queries, atMs: () => number) => {
-    const { escalatedEffectsOf, mergeWishOf } = feedOperations(
-      db,
-      writer.keepDerived,
-    );
-    const { workItem } = workItemOperations(db, atMs);
-    return {
-      ...pushReadOperations(db),
-      escalatedEffectsOf,
-      mergeWishOf,
-      workItem,
-    };
-  };
   const held = heldSources(fence.recoveryEpoch, config.registrySources);
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
   // A recovered Hub claims by request key, so the unkeyed claim is left out.
@@ -745,7 +787,7 @@ export async function recoverHubStorage(
   const decisions = Object.assign(
     work,
     Object.assign(
-      claimOperations(writer.mutate, now, held, config.repositories),
+      claimOperations(writer.mutate, read, now, held, config.repositories),
       offerOperations(writer.mutate, read, now, held),
       resultOperations(writer.mutate, now),
       Object.assign(
@@ -759,6 +801,7 @@ export async function recoverHubStorage(
         ),
         Object.assign(
           leaseOperations(writer.mutate, now),
+          ownerLeaseOperations(writer.mutate, now, WORK_LEASE_MS),
           lapseOperations(writer.mutate, now),
         ),
       ),
@@ -796,34 +839,22 @@ export async function recoverHubStorage(
       onDecision: writer.onDecision,
       withPushSeedBoundary: (
         capture: (
-          reads: ReturnType<typeof pushReads>,
+          reads: ReturnType<typeof pushTransitionReads>,
           at: FeedPosition,
-        ) => Promise<void>,
+        ) => Promise<PushSeedCapture | undefined>,
       ) =>
         writer.withPushSeedBoundary((at) =>
           capture(
-            pushReads(read, () => at.atMs),
+            pushTransitionReads(read, () => at.atMs),
             at,
           ),
         ),
+      pushSeedBoundary: () => readQuery(() => readPushSeedCapture(read)),
+      clearPushSeedBoundary: writer.clearPushSeedBoundary,
       /** Keep, with every later decision, the transition keys that `keysOf`
        * finds on the work it changed. This goes on after the Push worker stops,
        * because its next start replays the decisions made in between. */
-      keepPushTransitions(
-        keysOf: (
-          reads: ReturnType<typeof pushReads>,
-          workId: string,
-          nowMs: number,
-        ) => readonly string[],
-      ) {
-        writer.keepTransitions((change) => {
-          const nowMs = now();
-          const reads = pushReads(connection.db, () => nowMs);
-          return collectPushTransitions(connection.db, change, (workId) =>
-            keysOf(reads, workId, nowMs),
-          );
-        });
-      },
+      keepPushTransitions: writer.keepPushTransitions,
       snapshotWork: snapshotWork(readViewer),
       readViewer,
       recordNonce: writer.recordNonce,
@@ -855,13 +886,24 @@ export async function recoverHubStorage(
       writer.purge,
       writer.serving,
     ),
-    requestReasonOperations(
-      read,
-      options.log,
-      fence,
-      writer.purge,
-      writer.serving,
-      (db, requestId) => storedViewerRequest(db, requestId, now()),
+    Object.assign(
+      requestReasonOperations(
+        read,
+        options.log,
+        fence,
+        writer.purge,
+        writer.serving,
+        (db, requestId) => storedViewerRequest(db, requestId, now()),
+      ),
+      inboxMessageOperations(
+        writer.mutate,
+        read,
+        now,
+        options.log,
+        fence,
+        writer.purge,
+        writer.serving,
+      ),
     ),
   );
   const measured = measurementOperations(
@@ -869,6 +911,7 @@ export async function recoverHubStorage(
     read,
     writer.purge,
     now,
+    cycles,
   );
   return success(
     Object.assign(

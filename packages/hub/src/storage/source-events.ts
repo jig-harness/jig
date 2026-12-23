@@ -30,6 +30,7 @@ export type SourceEventFamily =
   | "pull-settlement"
   | "pull-takeover"
   | "owner-priorities"
+  | "inbox-message"
   | "link"
   | "inventory-scan"
   | "inventory-page"
