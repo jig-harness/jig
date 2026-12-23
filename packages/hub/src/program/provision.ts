@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import {
+  createSqliteRecoveryCopy,
   createSqliteRecoveryLog,
   openSqliteRecoveryCoordinator,
 } from "../recovery-log/sqlite.ts";
@@ -14,12 +15,19 @@ import { openLogFile } from "./recovery-connection.ts";
 export async function provisionHub({
   storage,
   recoveryLogPath,
+  recoveryCopyPath,
 }: ProvisionConfig) {
   // First the database, which refuses a wrong instance.
   checked("storage-unavailable", () => provision(storage));
   if (recoveryLogPath === undefined) return;
   const { databasePath, instance } = storage;
   if (!existsSync(recoveryLogPath)) {
+    if (recoveryCopyPath !== undefined && existsSync(recoveryCopyPath))
+      throw new Refusal(
+        "log-missing",
+        undefined,
+        `${recoveryLogPath}: there is no recovery log, and its synchronous copy remains. Run: main.js rebuild-log <configuration>`,
+      );
     // A new log would forget what this database has decided.
     if (!checked("storage-unavailable", () => isUnused(databasePath)))
       throw Refusal.lostLog(recoveryLogPath);
@@ -27,8 +35,15 @@ export async function provisionHub({
       createSqliteRecoveryLog(recoveryLogPath, instance.instanceId),
     );
   }
+  if (recoveryCopyPath !== undefined && !existsSync(recoveryCopyPath))
+    openLogFile(() =>
+      createSqliteRecoveryCopy(recoveryLogPath, recoveryCopyPath),
+    );
   using coordinator = openLogFile(() =>
-    openSqliteRecoveryCoordinator(recoveryLogPath),
+    openSqliteRecoveryCoordinator(
+      recoveryLogPath,
+      recoveryCopyPath === undefined ? {} : { copyPath: recoveryCopyPath },
+    ),
   );
   const known = await coordinator.readCoordinator(instance.instanceId);
   if (known.ok) return;

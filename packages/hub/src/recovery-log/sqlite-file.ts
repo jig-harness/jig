@@ -188,6 +188,8 @@ interface LastWrite {
   readonly fence: RecoveryFence;
   readonly main: string;
   readonly wal: string;
+  readonly copyMain?: string;
+  readonly copyWal?: string;
 }
 
 export type SqliteLogFile = ReturnType<typeof openLogFile>;
@@ -199,6 +201,9 @@ export interface SqliteLogOptions {
   /** The payload bytes that one recovery may read into memory, 512 MiB unless
    * given. Entries up to the caller's checkpoint do not count. */
   readonly maxTailBytes?: number;
+  /** A synchronous copy on another disk. Every write reaches it before it is
+   * acknowledged. */
+  readonly copyPath?: string;
 }
 
 function connect(path: string) {
@@ -230,15 +235,45 @@ function connect(path: string) {
 /** Open a log that provisioning created, and refuse any other file. */
 export function openLogFile(given: string, options: SqliteLogOptions = {}) {
   let path = given;
-  let connection: ReturnType<typeof connect>;
+  let connection: ReturnType<typeof connect> | undefined;
+  let copy:
+    | { path: string; connection: ReturnType<typeof connect> }
+    | undefined;
   try {
     path = locate(given);
     connection = connect(path);
+    if (options.copyPath !== undefined) {
+      const copyPath = locate(options.copyPath);
+      if (copyPath === path)
+        throw new RecoveryLogFault("log-replaced", copyPath);
+      let copyConnection = connect(copyPath);
+      const primaryChanges = countChanges(connection.db);
+      const copyChanges = countChanges(copyConnection.db);
+      if (copyChanges > primaryChanges) {
+        copyConnection.close();
+        throw new RecoveryLogFault("log-behind-copy", copyPath);
+      }
+      if (copyChanges < primaryChanges) {
+        copyConnection.close();
+        syncSqliteRecoveryCopy(path, copyPath);
+        copyConnection = connect(copyPath);
+      }
+      copy = { path: copyPath, connection: copyConnection };
+    }
   } catch (error) {
+    copy?.connection.close();
+    connection?.close();
     throw faultOf(error, path);
   }
-  const { db, close } = connection;
+  const { close } = connection;
   const opened = identity(path);
+  const copyPath = copy?.path;
+  const copyDb = copy?.connection.db;
+  const copyOpened = copyPath === undefined ? undefined : identity(copyPath);
+  const db =
+    copyDb && copyPath
+      ? mirroredDb(connection.db, copyDb, copyPath)
+      : connection.db;
   let last: LastWrite | undefined;
   /** The write-ahead log still has to be emptied, perhaps of purged evidence. */
   let foldDue = false;
@@ -266,11 +301,25 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     return refusal;
   }
 
+  /** The copy must also be the open file at its path. */
+  function requireCopyInPlace() {
+    if (copyPath === undefined || copyOpened === undefined) return;
+    const found = identity(copyPath);
+    if (found === copyOpened) return;
+    throw new RecoveryLogFault(
+      found === "none" ? "log-missing" : "log-replaced",
+      copyPath,
+    );
+  }
+
   /** The file at the path must still be the open one. Two Hubs could serve
    * otherwise, one on the open file and one on its replacement. */
   function requireInPlace() {
     const found = identity(path);
-    if (found === opened) return;
+    if (found === opened) {
+      requireCopyInPlace();
+      return;
+    }
     throw new RecoveryLogFault(
       found === "none" ? "log-missing" : "log-replaced",
       path,
@@ -289,14 +338,25 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
   function requireNoted() {
     if (!matchesNote(path, settledChanges))
       throw new RecoveryLogFault("log-replaced", path);
+    if (copyPath !== undefined && !matchesNote(copyPath, settledChanges))
+      throw new RecoveryLogFault("log-replaced", copyPath);
   }
 
   /** While a fence is current, only its holder writes. So what else changed a
    * file since the last write replaced it. */
   function requireUntouched(expected: RecoveryFence) {
-    if (!last || !matchesFence(last.fence, expected)) requireNoted();
-    else if (last.main !== stamp(path) || last.wal !== stamp(walFile(path)))
+    if (!last || !matchesFence(last.fence, expected)) {
+      requireNoted();
+      return;
+    }
+    if (last.main !== stamp(path) || last.wal !== stamp(walFile(path)))
       throw new RecoveryLogFault("log-replaced", path);
+    if (
+      copyPath !== undefined &&
+      (last.copyMain !== stamp(copyPath) ||
+        last.copyWal !== stamp(walFile(copyPath)))
+    )
+      throw new RecoveryLogFault("log-replaced", copyPath);
   }
 
   function inTransaction<T>(
@@ -338,6 +398,16 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       if (current.ok) countChange(db);
       return current;
     });
+    if (copyDb && copyPath) {
+      try {
+        requireCopyInPlace();
+        noteChanging(copyPath, settledChanges(copyPath) ?? 0);
+        copyDb.query("PRAGMA wal_checkpoint(PASSIVE)").all();
+        noteChanged(copyPath);
+      } catch (error) {
+        throw faultOf(error, copyPath);
+      }
+    }
     if (emptied.ok && walSalts(path) !== before) foldDue = false;
   }
 
@@ -354,6 +424,12 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
         fence: { ...fence },
         main: stamp(path),
         wal: stamp(walFile(path)),
+        ...(copyPath === undefined
+          ? {}
+          : {
+              copyMain: stamp(copyPath),
+              copyWal: stamp(walFile(copyPath)),
+            }),
       };
     }
   }
@@ -378,6 +454,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       // A copy that arrived during the commit may have destroyed the entry.
       if (result.ok && stamp(path) !== main)
         throw new RecoveryLogFault("log-replaced", path);
+      if (result.ok) requireInPlace();
       return result;
     } catch (error) {
       return stop(error);
@@ -448,10 +525,158 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       } catch (error) {
         refuse(error);
       } finally {
+        copy?.connection.close();
         close();
       }
     },
   };
+}
+
+/** Runs every write on both files. The copy reaches the disk before the primary
+ * transaction is acknowledged. */
+function mirroredDb(
+  primary: Database,
+  copy: Database,
+  copyPath: string,
+): Database {
+  return new Proxy(primary, {
+    get(target, property, receiver) {
+      if (property === "run") {
+        return (sql: string, ...params: unknown[]) => {
+          const result = target.run(sql, ...(params as never[]));
+          try {
+            copy.run(sql, ...(params as never[]));
+          } catch (error) {
+            const begin = /^\s*BEGIN\b/i.test(sql);
+            const commit = /^\s*COMMIT\b/i.test(sql);
+            if (begin) {
+              try {
+                target.run("ROLLBACK");
+              } catch {
+                // The primary transaction is already gone.
+              }
+            } else if (commit) {
+              try {
+                copy.run("ROLLBACK");
+              } catch {
+                // The copy transaction is already gone.
+              }
+            }
+            throw faultOf(error, copyPath);
+          }
+          return result;
+        };
+      }
+      if (property === "inTransaction")
+        return Boolean(target.inTransaction) || Boolean(copy.inTransaction);
+      const value = Reflect.get(target, property, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+/** Bring an existing copy up to the log's state, keeping the copy's path,
+ * identity and note. A copy misses only entries that the log already holds. */
+export function syncSqliteRecoveryCopy(sourceGiven: string, copyGiven: string) {
+  let sourcePath = sourceGiven;
+  let copyPath = copyGiven;
+  let source: ReturnType<typeof connect> | undefined;
+  let copy: ReturnType<typeof connect> | undefined;
+  try {
+    sourcePath = locate(sourceGiven);
+    copyPath = locate(copyGiven);
+    source = connect(sourcePath);
+    copy = connect(copyPath);
+    const copied = copy.db;
+    copied.run("ATTACH DATABASE ? AS source_log", [sourcePath]);
+    try {
+      copied
+        .transaction(() => {
+          copied.run(`UPDATE coordinator SET
+            coordinator_fence_token=(SELECT coordinator_fence_token FROM source_log.coordinator WHERE instance_id=coordinator.instance_id),
+            recovery_epoch=(SELECT recovery_epoch FROM source_log.coordinator WHERE instance_id=coordinator.instance_id)`);
+          copied.run(
+            "INSERT OR IGNORE INTO anchor_head SELECT instance_id,p,seq,digest FROM source_log.anchor_head",
+          );
+          copied.run(`UPDATE anchor_head SET
+            seq=(SELECT seq FROM source_log.anchor_head s WHERE s.instance_id=anchor_head.instance_id AND s.p=anchor_head.p),
+            digest=(SELECT digest FROM source_log.anchor_head s WHERE s.instance_id=anchor_head.instance_id AND s.p=anchor_head.p)
+            WHERE EXISTS (SELECT 1 FROM source_log.anchor_head s WHERE s.instance_id=anchor_head.instance_id AND s.p=anchor_head.p)`);
+          copied.run(
+            "INSERT OR IGNORE INTO recovery_entry SELECT instance_id,p,seq,coordinator_fence_token,prev_seq,prev_digest,entry_digest,version,op_id,retry_key,payload_digest,decided_transition FROM source_log.recovery_entry",
+          );
+          copied.run(
+            "INSERT OR IGNORE INTO recovery_payload SELECT instance_id,digest,bytes FROM source_log.recovery_payload",
+          );
+          copied.run("DELETE FROM recovery_evidence");
+          copied.run(
+            "INSERT INTO recovery_evidence SELECT instance_id,object_id,revision,digest,bytes FROM source_log.recovery_evidence",
+          );
+          copied.run("DELETE FROM purge_marker");
+          copied.run(
+            "INSERT INTO purge_marker SELECT instance_id,object_id,through_rev,recorded_ms FROM source_log.purge_marker",
+          );
+          copied.run("DELETE FROM recovery_run");
+          copied.run(
+            "INSERT INTO recovery_run SELECT instance_id,coordinator_fence_token,stopped_commits FROM source_log.recovery_run",
+          );
+          copied.run(
+            "INSERT OR IGNORE INTO authority_advance SELECT instance_id,authority_generation,coordinator_fence_token,recovery_epoch FROM source_log.authority_advance",
+          );
+          copied.run(
+            "UPDATE log_home SET changes=(SELECT changes FROM source_log.log_home WHERE singleton=1)",
+          );
+        })
+        .immediate();
+      copied.run("DETACH DATABASE source_log");
+      noteChanging(copyPath, settledChanges(copyPath) ?? 0);
+      copied.query("PRAGMA wal_checkpoint(PASSIVE)").all();
+      noteChanged(copyPath);
+    } catch (error) {
+      try {
+        copied.run("DETACH DATABASE source_log");
+      } catch {
+        // The attachment is already gone.
+      }
+      throw error;
+    }
+  } catch (error) {
+    throw faultOf(error, copyPath);
+  } finally {
+    copy?.close();
+    source?.close();
+  }
+}
+
+/** Make a new copy of the log at another path. */
+export function createSqliteRecoveryCopy(
+  sourceGiven: string,
+  copyGiven: string,
+) {
+  let sourcePath = sourceGiven;
+  let source: ReturnType<typeof connect> | undefined;
+  try {
+    sourcePath = locate(sourceGiven);
+    source = connect(sourcePath);
+    const instanceId = source.db
+      .query<{ instance_id: string }, []>(
+        "SELECT instance_id FROM coordinator LIMIT 1",
+      )
+      .get()?.instance_id;
+    if (!instanceId) throw new RecoveryLogFault("log-invalid", sourcePath);
+    const partitions = source.db
+      .query<{ p: string }, [string]>(
+        "SELECT p FROM anchor_head WHERE instance_id=? ORDER BY p COLLATE BINARY",
+      )
+      .all(instanceId)
+      .map(({ p }) => p);
+    createSqliteRecoveryLog(copyGiven, instanceId, partitions);
+  } catch (error) {
+    throw faultOf(error, sourceGiven);
+  } finally {
+    source?.close();
+  }
+  syncSqliteRecoveryCopy(sourceGiven, copyGiven);
 }
 
 export function readFence(

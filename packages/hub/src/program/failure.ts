@@ -31,29 +31,31 @@ const registryHint =
   "the binding of a configured source could not be read from its registry, so nothing was restored and the Hub stays closed. The lines above name each source. Make its registry reachable, replace the token in registryTokenFile, or take the source out of the configuration. That token only has to read: a restore needs no registry-write credential. Then run again: main.js restore <configuration>";
 
 const newHub =
-  'No command repairs or replaces it: set up a new Hub, as the README\'s section "After the recovery log is lost" says';
+  'Without a synchronous copy, no command repairs or replaces it: set up a new Hub, as the README\'s section "After the recovery log is lost" says';
 
 /** What happened to a recovery log in a file, and what to do next. */
 const logHints: Readonly<Record<LogFaultCode, string>> = {
   "log-missing":
-    "there is no recovery log. For a new Hub, run: main.js provision <configuration>. If this Hub had one, correct recoveryLogPath or mount its disk, and start again. A lost log cannot be made again",
+    "there is no recovery log or synchronous copy. For a new Hub, run: main.js provision <configuration>. If this Hub had one, correct recoveryLogPath or recoveryCopyPath or mount its disk, and start again. A lost log cannot be made again",
   "log-exists":
     "another command made this recovery log just now. Run again: main.js provision <configuration>",
   "log-leftovers":
     "this file is left from a recovery log that is gone. If the log was only moved, put its directory back. Otherwise move this file away, and run again: main.js provision <configuration>",
-  "log-invalid": `this is not a recovery log, or it is damaged. Correct recoveryLogPath. If this is the Hub's log, stop. ${newHub}`,
+  "log-invalid": `this is not a recovery log, or it is damaged. Correct recoveryLogPath or recoveryCopyPath. If this is the Hub's log, stop. ${newHub}`,
   "log-moved":
     "this recovery log was made at another path and only works there. Name the original in recoveryLogPath, or move its whole directory back",
   "log-replaced": `the recovery log is not as the Hub left it. It was copied back, moved, given another mode or owner, or changed by another program. ${newHub}`,
-  "log-insecure": `only the account that runs the Hub may own and open the recovery log, and only it or root may write in its directory. Run this as the account that provisioned the log, or correct the directory. If the log's own mode or owner was changed: ${newHub}`,
+  "log-insecure": `only the account that runs the Hub may own and open the recovery log or its synchronous copy, and only it or root may write in its directory. Run this as the account that provisioned the log, or correct the directory. If the log's own mode or owner was changed: ${newHub}`,
   "log-on-network":
-    "the recovery log is on a network or FUSE file system, whose locks cannot be trusted. Name a path on a local disk in recoveryLogPath, and run: main.js provision <configuration>",
+    "the recovery log or its synchronous copy is on a network or FUSE file system, whose locks cannot be trusted. Name a path on a local disk in recoveryLogPath or recoveryCopyPath, and run: main.js provision <configuration>",
+  "log-behind-copy":
+    "the recovery log is behind its synchronous copy, so the database and log may have been rolled back together. Restore the database from a backup that needs this log, or put the newer log back. Never start a Hub from a snapshot of a whole disk or virtual machine",
   "log-busy":
     "another process holds the recovery log. Stop the other Hub or program, and run this again",
   "log-full":
-    "the disk of the recovery log is full. No acknowledged decision is lost. Free more space than the file that ends in -wal takes, and run this again",
+    "the disk of the recovery log or its synchronous copy is full. No acknowledged decision is lost. Free more space than the file that ends in -wal takes, and run this again",
   "log-unavailable":
-    "the recovery log cannot be read or written. Check the disk, the directory and their permissions, and run this again",
+    "the recovery log or its synchronous copy cannot be read or written. Check the disk, the directory and their permissions, and run this again",
 };
 
 // Keep the original error for diagnosis. Only closed codes and the server's
