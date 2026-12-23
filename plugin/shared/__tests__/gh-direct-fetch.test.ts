@@ -699,7 +699,7 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
     const root = mkdtempSync(join(tmpdir(), "gh-direct-slow-origin-"));
     const bin = join(root, "bin");
     mkdirSync(bin, { recursive: true });
-    writeFakeProgram(join(bin, "git"), "#!/usr/bin/env bash\nsleep 20\n");
+    writeFakeProgram(join(bin, "git"), "#!/usr/bin/env bash\nsleep 5\n");
     let cliCalled = false;
     const wrapped = withDirectGhFetch<Run, Opts>(async () => {
       cliCalled = true;
@@ -721,13 +721,11 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
       expect(result.timedOut).toBe(true);
       expect(result.code).toBe(124);
       expect(cliCalled).toBe(false);
-      expect(performance.now() - started).toBeLessThan(
-        process.platform === "win32" ? 15_000 : 1_500,
-      );
+      expect(performance.now() - started).toBeLessThan(1_500);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 20_000);
+  });
 
   it("reaches the CLI without a Git probe when the direct path cannot serve the call", async () => {
     const root = mkdtempSync(join(tmpdir(), "gh-direct-ineligible-"));

@@ -421,7 +421,7 @@ describe("repoScope memoisation and explicit repository scoping", () => {
     const realGitPath = unshimmedGit() ?? "/usr/bin/git";
     writeFakeProgram(
       join(binDir, "git"),
-      `#!/usr/bin/env bash\nsleep 20\nexec ${JSON.stringify(realGitPath)} "$@"\n`,
+      `#!/usr/bin/env bash\nsleep 5\nexec ${JSON.stringify(realGitPath)} "$@"\n`,
     );
     const env = {
       ...CLEAN_GIT_ENV,
@@ -436,10 +436,8 @@ describe("repoScope memoisation and explicit repository scoping", () => {
     await Bun.sleep(20);
     expect(performance.now() - started).toBeGreaterThanOrEqual(20);
     expect(await pending).toBeNull();
-    expect(performance.now() - started).toBeLessThan(
-      process.platform === "win32" ? 15_000 : 1_500,
-    );
-  }, 20_000);
+    expect(performance.now() - started).toBeLessThan(1_500);
+  });
 
   it("kills a fresh origin read's descendant processes when cancelled", async () => {
     const binDir = join(root, "slow-tree-git");
@@ -566,17 +564,31 @@ await child.exited;
       const lifecyclePath = ${JSON.stringify(join(shared, "windows-process.ts"))};
       const original = (await import(lifecyclePath)).windowsProcessLifecycle;
       let lifecycleCalls = 0;
+      const releaseFinish = Promise.withResolvers();
+      const cleanupFinished = Promise.withResolvers();
       mock.module(lifecyclePath, () => ({
         windowsProcessLifecycle(env) {
           lifecycleCalls += 1;
-          if (process.platform === "win32") return original(env);
           const platform = process.platform;
-          try {
-            Object.defineProperty(process, "platform", { value: "win32", configurable: true });
-            return original(env);
-          } finally {
-            Object.defineProperty(process, "platform", { value: platform, configurable: true });
-          }
+          const lifecycle = (() => {
+            if (platform === "win32") return original(env);
+            try {
+              Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+              return original(env);
+            } finally {
+              Object.defineProperty(process, "platform", { value: platform, configurable: true });
+            }
+          })();
+          return {
+            ...lifecycle,
+            finish(done) {
+              lifecycle.finish(async () => {
+                await releaseFinish.promise;
+                done();
+                cleanupFinished.resolve();
+              });
+            },
+          };
         },
       }));
       const { originRepoFresh } = await import(${JSON.stringify(join(shared, "outbound/github-scope.ts"))});
@@ -617,8 +629,12 @@ await child.exited;
           }
         }
         if (mode === "abort") controller.abort();
-        const answer = await pending;
+        const late = Symbol("late");
+        const answer = await Promise.race([pending, Bun.sleep(1_500).then(() => late)]);
+        if (answer === late) throw new Error(mode + ": origin waited for Windows cleanup");
         if (answer !== null) throw new Error(mode + ": expected null, got " + String(answer));
+        releaseFinish.resolve();
+        await cleanupFinished.promise;
         const after = await processTable();
         if (!after) throw new Error(mode + ": processTable unavailable after cancel");
         const survived = after.some(
@@ -626,6 +642,7 @@ await child.exited;
         );
         if (survived) throw new Error(mode + ": descendant survived");
       } finally {
+        releaseFinish.resolve();
         if (descPid !== undefined) {
           const rows = await processTable();
           const survivor = rows?.find(

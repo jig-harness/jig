@@ -287,7 +287,10 @@ function gitReadAsync(
       settled = true;
       if (timer !== undefined) clearTimeout(timer);
       opts.signal?.removeEventListener("abort", onAbort);
-      windows.finish(() => resolve(value));
+      // Tree verification retains its registry until it settles. A slow
+      // process-table read must not extend the caller's deadline.
+      windows.finish(() => undefined);
+      resolve(value);
     };
     const onAbort = (): void => {
       killTree();
