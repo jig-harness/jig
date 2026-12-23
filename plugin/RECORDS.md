@@ -35,10 +35,11 @@ ending in `/`) and `areas` (catalog area keys, without implied areas).
 It accepts up to 1,000 paths and 100 areas; absolute paths, traversal,
 control characters and glob patterns are refused. Paths may contain spaces.
 An optional `pickup` names the claiming session (at most 200 characters).
-The caller supplies that session as active only after verifying its claim
-and running session: its newest trusted `pickup` record stands, otherwise
-the newest trusted record stands. A successful read with no record derives
-areas from catalog labels; with none, it is unknown.
+A pickup prediction also carries a `holder` observation. The caller supplies
+that session as active only after verifying its claim and running session.
+The active pickup's newest trusted record stands, with the newest trusted
+record as the fallback. A successful read with no record derives areas from
+catalog labels, or reports unknown when there are none.
 
 The tracker port's `footprints` and `writeFootprint` use each adapter's
 trusted comments and governed transport. Reads share an operation named
@@ -63,8 +64,8 @@ fresh-read-limit reason. No partial population replaces the last reading.
 
 The upstream writers record through `do-item write-footprint`:
 `do-item`'s pickup after it reads the code and before it delegates
-(`pickup`, with the session the claim marker names), its footprint scout
-(`scout`), and `file-issue` filing from a diff or named paths (`filing`).
+(`pickup`), its footprint scout (`scout`), and `file-issue` filing from a
+diff or named paths (`filing`).
 It takes the paths from a file or the workspace's diff against the base,
 adds the catalog areas their files match directly and the base ref's commit,
 and writes nothing when no path was named.
@@ -72,10 +73,26 @@ and writes nothing when no path was named.
 The shared codec is `shared/footprint.ts`. From a consumer repository,
 `do-item tracker footprint <KEY>` reads an item's prediction;
 `do-item tracker footprint <KEY> --input <file>` appends one. The input file
-holds `source`, `base`, `paths` and `areas`, optionally `pickup` and a
-matching `key`, with a 2,000,000-byte limit. The command supplies the
+holds `source`, `base`, `paths` and `areas`, optionally `pickup`, `holder`
+and a matching `key`, with a 2,000,000-byte limit. The command supplies the
 envelope's writer and time; input cannot impersonate them. The standalone
 read claims no active pickup without evidence of its running session.
+
+A `holder` holds the registered `harness` name, its `session` id (or a
+process id prefixed by `pid:`), and a `workspace` digest. The harness and
+session fields can be `null` when unavailable. The envelope carries the
+digest of the host that wrote the record and the time it was written. A
+holder imported through `--input` is caller-supplied evidence: it can come
+from another host or an earlier time than the envelope's writer and time.
+An interactive claim with claim markers enabled adds the observation to its
+claim marker. With them disabled, a successful claim from a recognized
+harness tries to append a
+[`tracker-pickup-holder` comment](protocol/comment-markers.md#the-kinds-that-carry-markers).
+That comment is best effort: a failed write is reported on standard error
+and the claim still succeeds, so a claim that exits 0 can have no holder
+record.
+These observations describe where the claim was made. Claim authority
+comes from the existing tracker state and claim rules.
 
 The drive state and drive ledger carry optional `ciActions` telemetry beside
 their control fields: the last 10 retries or charged repairs, with time,

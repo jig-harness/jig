@@ -73,7 +73,8 @@ import {
 import { hostCapacityStorage } from "./host-capacity.ts";
 import { hostLoadOperations } from "./host-load.ts";
 import { lapseOperations } from "./lapse.ts";
-import { leaseOperations } from "./lease.ts";
+import { leaseOperations, WORK_LEASE_MS } from "./lease.ts";
+import { ownerLeaseOperations } from "./owner-leases.ts";
 import {
   hostGrantMatches,
   type CheckedHost,
@@ -761,6 +762,7 @@ export async function recoverHubStorage(
         ),
         Object.assign(
           leaseOperations(writer.mutate, now),
+          ownerLeaseOperations(writer.mutate, now, WORK_LEASE_MS),
           lapseOperations(writer.mutate, now),
         ),
       ),
