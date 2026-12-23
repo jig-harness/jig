@@ -110,10 +110,49 @@ const touches = (entry: ClaimHistoryEntry, field: ClaimField) =>
 const setTo = (entry: ClaimHistoryEntry, field: ClaimField) =>
   field === "stateId" ? entry.toStateId : entry.toAssigneeId;
 
+/** Whether anybody but the first intent's user changed `field` after that
+ * intent's read; in the same millisecond only to a value the read did not
+ * show. */
+const changedByOther = (
+  history: ClaimHistory,
+  first: ClaimIntent,
+  field: ClaimField,
+) =>
+  history.entries.some(
+    (entry) =>
+      touches(entry, field) &&
+      entry.actorId !== first.viewerId &&
+      (entry.createdAtMs > first.sinceMs ||
+        (entry.createdAtMs === first.sinceMs &&
+          setTo(entry, field) !== first.seen[field])),
+  );
+
+/** Whether an entry by the intent's user after its read set the value it asked
+ * for, on a page that reaches back to the first intent. */
+const setByIntent = (
+  history: ClaimHistory,
+  first: ClaimIntent,
+  field: ClaimField,
+  intent: ClaimIntent | undefined,
+) => {
+  const reachesBack = !(
+    history.hasNextPage &&
+    history.entries.every(({ createdAtMs }) => createdAtMs >= first.sinceMs)
+  );
+  return (
+    reachesBack &&
+    intent !== undefined &&
+    history.entries.some(
+      (entry) =>
+        entry.actorId === intent.viewerId &&
+        entry.createdAtMs > intent.sinceMs &&
+        setTo(entry, field) === intent.toId,
+    )
+  );
+};
+
 /** Whose change each `written` field shows since the claim's first intent:
- * - `person` when anybody but the intents' user changed that field after the
- *   first intent's read (in the same millisecond only to a value the read did
- *   not show);
+ * - `person` when anybody but the intents' user changed that field since;
  * - else `mine` for a field with a mutation answer, and for one of
  *   `unanswered` only when an entry by that user after its own intent's read
  *   set the value the claim asked for;
@@ -126,46 +165,15 @@ export function claimVerdict(
   unanswered: readonly ClaimField[],
 ): Partial<Record<ClaimField, Verdict>> {
   const all = Object.values(intents).filter((intent) => intent !== undefined);
-  const first = all.reduce<ClaimIntent | undefined>(
-    (earliest, intent) =>
-      earliest && earliest.sinceMs <= intent.sinceMs ? earliest : intent,
-    undefined,
-  );
-  const verdicts: Partial<Record<ClaimField, Verdict>> = {};
-  const sameUser = first && all.every((i) => i.viewerId === first.viewerId);
-  for (const field of written) {
+  const first = all.toSorted((a, b) => a.sinceMs - b.sinceMs)[0];
+  const known = first && all.every((i) => i.viewerId === first.viewerId);
+  const verdict = (field: ClaimField): Verdict => {
     const answered = !unanswered.includes(field);
-    if (!first || !sameUser) {
-      verdicts[field] = answered ? "mine" : "unknown";
-      continue;
-    }
-    const sinceRead = (entry: ClaimHistoryEntry) =>
-      entry.createdAtMs > first.sinceMs ||
-      (entry.createdAtMs === first.sinceMs &&
-        setTo(entry, field) !== first.seen[field]);
-    const intent = intents[field];
-    const complete = !(
-      history.hasNextPage &&
-      history.entries.every(({ createdAtMs }) => createdAtMs >= first.sinceMs)
-    );
-    verdicts[field] = history.entries.some(
-      (entry) =>
-        touches(entry, field) &&
-        entry.actorId !== first.viewerId &&
-        sinceRead(entry),
-    )
-      ? "person"
-      : answered ||
-          (complete &&
-            intent !== undefined &&
-            history.entries.some(
-              (entry) =>
-                entry.actorId === intent.viewerId &&
-                entry.createdAtMs > intent.sinceMs &&
-                setTo(entry, field) === intent.toId,
-            ))
-        ? "mine"
-        : "unknown";
-  }
-  return verdicts;
+    if (!first || !known) return answered ? "mine" : "unknown";
+    if (changedByOther(history, first, field)) return "person";
+    return answered || setByIntent(history, first, field, intents[field])
+      ? "mine"
+      : "unknown";
+  };
+  return Object.fromEntries(written.map((field) => [field, verdict(field)]));
 }

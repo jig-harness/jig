@@ -333,15 +333,8 @@ async function claimHistory(settings: PublisherSettings, workId: string) {
   return await client.claimHistory(work.teamId, work.itemId);
 }
 
-/** What recovery may take back of a claim that wrote something, or why it
- * stays. Mutation answers prove a field written; the issue's history proves one
- * without an answer, and keeps any field that somebody else changed since. */
-export async function claimToUndo(
-  settings: PublisherSettings,
-  { workId }: Pick<Grant, "workId">,
-  record: ClaimRecord,
-  tries: readonly EffectTry[],
-): Promise<(ClaimRecord & { revision: number }) | { readonly reason: string }> {
+/** The fields a claim wrote, and those that mutation answers settle alone. */
+function writtenFields(record: ClaimRecord, tries: readonly EffectTry[]) {
   const written = writtenClaim(record, tries);
   const confirmed = typeof written === "object" ? written : undefined;
   const unanswered = unansweredFields(record, tries);
@@ -351,22 +344,19 @@ export async function claimToUndo(
       ...unanswered,
     ]),
   ];
-  const settled = unanswered.length === 0 && confirmed;
-  if (!record.intents || fields.length === 0)
-    return settled || { reason: NO_RECEIPT };
-  let history: Awaited<ReturnType<typeof claimHistory>>;
-  try {
-    history = await claimHistory(settings, workId);
-  } catch (error) {
-    if (settled) return settled;
-    return { reason: error instanceof Error ? error.message : String(error) };
-  }
-  const verdicts = claimVerdict(history, record.intents, fields, unanswered);
-  if (fields.some((field) => verdicts[field] === "unknown"))
-    return { reason: "The issue's history does not show who made the change" };
-  const mine = fields.filter((field) => verdicts[field] === "mine");
-  if (mine.length === 0)
-    return { reason: "Somebody else changed the issue since the claim" };
+  return {
+    fields,
+    unanswered,
+    settled: unanswered.length === 0 ? confirmed : undefined,
+  };
+}
+
+/** The claim narrowed to `mine`, at `revision`. */
+function narrowed(
+  record: ClaimRecord,
+  mine: readonly (keyof ClaimedFields)[],
+  revision: number,
+) {
   const { stateId, assigneeId } = record.claimed ?? {};
   return {
     ...record,
@@ -375,8 +365,35 @@ export async function claimToUndo(
       ...(mine.includes("assigneeId") &&
         assigneeId !== undefined && { assigneeId }),
     },
-    revision: settled ? settled.revision : history.updatedAtMs,
+    revision,
   };
+}
+
+/** What recovery may take back of a claim that wrote something, or why it
+ * stays. Mutation answers prove a field written; the issue's history proves one
+ * without an answer, and keeps any field that somebody else changed since. */
+export async function claimToUndo(
+  settings: PublisherSettings,
+  { workId }: Pick<Grant, "workId">,
+  record: ClaimRecord,
+  tries: readonly EffectTry[],
+): Promise<(ClaimRecord & { revision: number }) | { readonly reason: string }> {
+  const { fields, unanswered, settled } = writtenFields(record, tries);
+  if (!record.intents || fields.length === 0)
+    return settled ?? { reason: NO_RECEIPT };
+  const history = await claimHistory(settings, workId).catch(
+    (error: unknown) => ({
+      reason: error instanceof Error ? error.message : String(error),
+    }),
+  );
+  if ("reason" in history) return settled ?? history;
+  const verdicts = claimVerdict(history, record.intents, fields, unanswered);
+  if (fields.some((field) => verdicts[field] === "unknown"))
+    return { reason: "The issue's history does not show who made the change" };
+  const mine = fields.filter((field) => verdicts[field] === "mine");
+  if (mine.length === 0)
+    return { reason: "Somebody else changed the issue since the claim" };
+  return narrowed(record, mine, settled?.revision ?? history.updatedAtMs);
 }
 
 /** Journal steps that prove a launch has handed over no live worker. */
