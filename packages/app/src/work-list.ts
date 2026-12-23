@@ -161,14 +161,18 @@ export class WorkList {
         this.#pickGroup("queue"),
       );
     }
-    this.#facets = makeFacets((query) => {
-      this.keepCurrentOrder();
-      this.#query = query;
-      this.#outdated = true;
-      this.#needsRefresh = true;
-      this.#pages.reset();
-      this.#request(true);
-    }, section);
+    this.#facets = makeFacets(
+      (query) => {
+        this.keepCurrentOrder();
+        this.#query = query;
+        this.#outdated = true;
+        this.#needsRefresh = true;
+        this.#pages.reset();
+        this.#request(true);
+      },
+      section,
+      this.#groups?.scope,
+    );
     this.#list = h("div", "results-panel");
     this.#list.tabIndex = -1;
     this.#summary.setAttribute("role", "status");
@@ -229,7 +233,7 @@ export class WorkList {
     this.#selection = selection;
     if (state.phase !== "live") {
       this.#needsRefresh ||= !!this.#signal;
-      this.dispose();
+      this.#cancelRead();
     } else if (this.#needsRefresh || this.#outsideReadDue(state)) {
       this.#request(true);
     }
@@ -347,6 +351,11 @@ export class WorkList {
   }
 
   dispose(): void {
+    this.#facets.dispose();
+    this.#cancelRead();
+  }
+
+  #cancelRead(): void {
     this.#signal?.abort();
     this.#signal = undefined;
   }
@@ -357,7 +366,7 @@ export class WorkList {
   }
 
   #request(preserve = false): void {
-    this.dispose();
+    this.#cancelRead();
     if (this.#state.phase !== "live") {
       this.#render();
       return;

@@ -1,11 +1,16 @@
 import { expect, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import type { Window } from "happy-dom";
 import { chromium, type Browser, type Page, webkit } from "playwright-core";
 import { trackerPartition } from "../../packages/hub/src/storage/records.ts";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { buildPackage } from "./build-package.ts";
-import { forwardAsAlice, launchOptions } from "./dashboard-browser-fixture.ts";
+import {
+  forwardAsAlice,
+  launchOptions,
+  routeAsAlice,
+} from "./dashboard-browser-fixture.ts";
 import { enrollmentScratch, ORIGIN } from "./hub-enrollment-fixture.ts";
 import { terms } from "./hub-viewer-requests.ts";
 import {
@@ -318,4 +323,243 @@ for (const [source, initial, changed] of [
     await keepIssue(hub, workId, now + 100, { ...facts, ...changed });
     await row.waitFor({ state: "hidden", timeout });
   }, 60_000);
+}
+
+test("phone Work filters share a row with full-size touch targets", async () => {
+  using scratch = enrollmentScratch({ realTime: true });
+  const dir = join(scratch.directory, "relay");
+  const { digest } = await buildPackage(
+    join(import.meta.dirname, "../.."),
+    "packages/app",
+    dir,
+  );
+  await using hub = await openWork(scratch, { relay: loadRelay(dir, digest) });
+  const longRepo =
+    "example/aussergewoehnlich-lange-repositorybezeichnung-fuer-die-arbeitsplanung";
+  await hub.admin.allowViewer({
+    ...terms,
+    repositories: [...terms.repositories, longRepo],
+    workIdentities: [{ source: FORGE, id: "alice" }],
+  });
+  const workId = `issue:${FORGE}:1001:90`;
+  await keepIssue(hub, workId, scratch.clock.now(), {
+    title: "Work to review",
+    assignee: "alice",
+  });
+  storeRunningAttempts(hub, [workId], scratch.clock.now());
+  const webkitPath = process.env.JIG_WORK_GROUP_WEBKIT;
+  await using browser = webkitPath
+    ? await webkit.launch({ executablePath: webkitPath })
+    : await chromium.launch({
+        ...launchOptions(),
+        args: ["--renderer-process-limit=1"],
+      });
+  const page = await phone(browser, "light");
+  if (!webkitPath) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  }
+  await routeAsAlice(page, hub);
+  await page.goto(`${ORIGIN}/#work`);
+  await radio(page, "Being worked on 1").waitFor({ timeout });
+  const first = page.locator(".work-row").first();
+  await first.waitFor({ timeout });
+  const scope = page.getByRole("combobox", { name: "Whose work" });
+  const repo = page.getByRole("combobox", { name: "Repository", exact: true });
+  const screenshots = process.env.JIG_MOBILE_FILTER_EVIDENCE;
+  if (screenshots) await mkdir(screenshots, { recursive: true });
+  const faults: string[] = [];
+  for (const width of [320, 360, 390, 430]) {
+    await page.setViewportSize({ width, height: 850 });
+    const mine = await scope.boundingBox();
+    const repository = await repo.boundingBox();
+    if (!mine || !repository) throw new Error("Missing Work filters");
+    if (Math.abs(mine.y - repository.y) > 1)
+      faults.push(`${width} px: scope and repository are on separate rows`);
+    if (mine.height < 44 || repository.height < 44)
+      faults.push(
+        `${width} px: scope ${mine.height}px, repository ${repository.height}px`,
+      );
+    if (width === 390)
+      console.log(
+        `390 px first Work row top: ${(await first.boundingBox())?.y}`,
+      );
+    if (screenshots)
+      await filterPictures(
+        page,
+        screenshots,
+        webkitPath ? "webkit" : "chromium",
+        String(width),
+      );
+  }
+  // Exercise the native-select fallback even in engines with customizable selects.
+  await page.evaluate(() => {
+    const { document } = globalThis as unknown as Window;
+    for (const sheet of document.styleSheets)
+      for (let i = sheet.cssRules.length - 1; i >= 0; i--)
+        if (
+          sheet.cssRules[i]?.cssText.startsWith(
+            "@supports (appearance: base-select)",
+          )
+        )
+          sheet.deleteRule(i);
+  });
+  const fallback = await scope.boundingBox();
+  if (!fallback || fallback.height < 44)
+    faults.push(`Native fallback scope height: ${fallback?.height}px`);
+  expect(faults).toEqual([]);
+
+  const search = page.getByRole("searchbox", { name: "Find work" });
+  const filters = page.getByRole("button", { name: "Filters" });
+  const order = page.getByRole("combobox", { name: "Sort order" });
+  await search.focus();
+  for (const control of [filters, scope, repo]) {
+    await page.keyboard.press("Tab");
+    expect(await control.evaluate((element) => element.matches(":focus"))).toBe(
+      true,
+    );
+  }
+  expect(await order.isVisible()).toBe(false);
+  await filters.click();
+  expect(await order.isVisible()).toBe(true);
+  await order.selectOption("2");
+  await filters.click();
+  // The closed bar shows that the hidden order is not the usual one.
+  const badge = filters.locator(".facet-count");
+  expect(await badge.textContent()).toBe("1");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect(await order.isVisible()).toBe(true);
+  expect(await order.inputValue()).toBe("2");
+  expect(await badge.textContent()).toBe("");
+  await page.setViewportSize({ width: 390, height: 850 });
+  await page.waitForFunction(
+    () =>
+      (globalThis as unknown as Window).document.querySelector(".facet-count")
+        ?.textContent === "1",
+    undefined,
+    { timeout },
+  );
+  await repo.selectOption(longRepo);
+  await page.evaluate(() => {
+    const { document } = globalThis as unknown as Window;
+    document.documentElement.style.fontSize = "200%";
+  });
+  const value = page
+    .getByText(longRepo, { exact: true })
+    .filter({ visible: true });
+  for (const width of [320, 360, 390, 430]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(
+      await value.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth,
+      ),
+    ).toBe(true);
+    const mine = await scope.boundingBox();
+    const repository = await repo.boundingBox();
+    if (!mine || !repository) throw new Error("Missing enlarged Work filters");
+    expect(Math.abs(mine.y - repository.y)).toBeLessThan(1);
+    expect(repository.x + repository.width).toBeLessThanOrEqual(width);
+    expect(mine.height).toBeGreaterThanOrEqual(44);
+    expect(repository.height).toBeGreaterThanOrEqual(44);
+    if (screenshots)
+      await filterPictures(
+        page,
+        screenshots,
+        webkitPath ? "webkit" : "chromium",
+        `${width}-long-200`,
+      );
+  }
+  // Whose work breaks only between words, even at 320 px with 200% text.
+  await page.setViewportSize({ width: 320, height: 900 });
+  const scopeValue = page.locator(".work-filter-scope .work-filter-value");
+  for (const choice of ["Everyone", "Mine"]) {
+    await scope.selectOption(choice);
+    expect(await scopeValue.textContent()).toBe(choice);
+    expect(await scopeValue.evaluate(lineCount)).toBe(1);
+    const mine = await scope.boundingBox();
+    const repository = await repo.boundingBox();
+    if (!mine || !repository) throw new Error("Missing enlarged Work filters");
+    expect(mine.x + mine.width).toBeLessThanOrEqual(repository.x);
+    expect(repository.x + repository.width).toBeLessThanOrEqual(320);
+  }
+  const breakpointFaults = await filterFocusAcrossBreakpoint(page);
+  await hub.admin.allowViewer(terms);
+  await page.reload();
+  const note = page.getByText(/^No accounts are linked/);
+  await note.waitFor({ timeout });
+  expect(await scope.isDisabled()).toBe(true);
+  const opacity = await scope.evaluate(
+    (element) =>
+      (globalThis as unknown as Window).getComputedStyle(element).opacity,
+  );
+  if (opacity !== "0")
+    breakpointFaults.push(
+      "The disabled native menu overlaps its selected label",
+    );
+  const disabledMenu = await scope.boundingBox();
+  if (!disabledMenu) throw new Error("Missing disabled Work scope");
+  expect((await note.boundingBox())?.y).toBeGreaterThanOrEqual(
+    disabledMenu.y + disabledMenu.height,
+  );
+  expect(await scopeValue.textContent()).toBe("Everyone");
+  if (screenshots)
+    await filterPictures(
+      page,
+      screenshots,
+      webkitPath ? "webkit" : "chromium",
+      "390-unlinked",
+    );
+  expect(breakpointFaults).toEqual([]);
+}, 75_000);
+
+async function filterFocusAcrossBreakpoint(page: Page) {
+  const faults: string[] = [];
+  const phoneScope = page.locator(".query-bar .work-filter-scope");
+  const resize = async (width: 390 | 1440) => {
+    await page.setViewportSize({ width, height: 900 });
+    await phoneScope.waitFor({
+      state: width === 390 ? "attached" : "detached",
+      timeout,
+    });
+  };
+  for (const [name, width] of [
+    ["Whose work", 1440],
+    ["Repository", 390],
+    ["Sort order", 390],
+  ] as const) {
+    if (name === "Sort order") await resize(1440);
+    const control = page.getByRole("combobox", { name, exact: true });
+    await control.focus({ timeout });
+    await resize(width);
+    if (!(await control.evaluate((element) => element.matches(":focus"))))
+      faults.push(`${name} lost focus across the phone breakpoint`);
+  }
+  return faults;
+}
+
+async function filterPictures(
+  page: Page,
+  folder: string,
+  engine: string,
+  name: string,
+) {
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((color) => {
+      const { document } = globalThis as unknown as Window;
+      document.documentElement.dataset.theme = color;
+    }, theme);
+    await page.screenshot({
+      path: join(folder, `${engine}-${name}-${theme}.png`),
+    });
+  }
+}
+
+/** The lines a wrapped label takes, counted by their distinct tops. */
+function lineCount(element: unknown): number {
+  const { document } = globalThis as unknown as Window;
+  const range = document.createRange();
+  range.selectNodeContents(element as never);
+  return new Set(
+    Array.from(range.getClientRects(), ({ top }) => Math.round(top)),
+  ).size;
 }
