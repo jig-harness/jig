@@ -32,15 +32,24 @@ class LoopMonitorAlreadyEnabled extends Error {}
 const context = new AsyncLocalStorage<Pass>();
 let active: ReturnType<typeof monitor> | undefined;
 
+type ScheduleFlush = (flush: () => void) => () => void;
+
+const scheduleFlush: ScheduleFlush = (flush) => {
+  const immediate = setImmediate(flush);
+  immediate.unref();
+  return () => clearImmediate(immediate);
+};
+
 function monitor(
   emit: (stall: LoopStall) => void,
   limitMs: number,
   now: () => number,
+  schedule: ScheduleFlush,
 ) {
   let candidates: Sample[] = [];
   let first = 0;
   const pending = new Set<Pass>();
-  let immediate: ReturnType<typeof setImmediate> | undefined;
+  let cancelFlush: (() => void) | undefined;
 
   function expire() {
     const cutoff = now() - HOUR_MS;
@@ -73,7 +82,7 @@ function monitor(
   }
 
   function finish() {
-    immediate = undefined;
+    cancelFlush = undefined;
     const slow: { pass: Pass; turn: Turn }[] = [];
     for (const pass of pending) {
       const turn = pass.turn;
@@ -93,8 +102,7 @@ function monitor(
       if (!pass.turn) {
         pass.turn = { milliseconds: 0, endedAt: 0, rows: 0, bytes: 0 };
         pending.add(pass);
-        immediate ??= setImmediate(finish);
-        immediate.unref();
+        cancelFlush ??= schedule(finish);
       }
       const turn = pass.turn;
       pass.measuring = true;
@@ -113,7 +121,7 @@ function monitor(
       return candidates[first]?.stall ?? null;
     },
     stop() {
-      if (immediate) clearImmediate(immediate);
+      cancelFlush?.();
       finish();
     },
   };
@@ -123,13 +131,15 @@ export function enableLoopStalls({
   emit,
   limitMs = LIMIT_MS,
   now = () => performance.now(),
+  schedule = scheduleFlush,
 }: {
   readonly emit: (stall: LoopStall) => void;
   readonly limitMs?: number;
   readonly now?: () => number;
+  readonly schedule?: ScheduleFlush;
 }) {
   if (active) throw new LoopMonitorAlreadyEnabled();
-  const installed = monitor(emit, limitMs, now);
+  const installed = monitor(emit, limitMs, now, schedule);
   active = installed;
   return {
     worst: installed.worst,

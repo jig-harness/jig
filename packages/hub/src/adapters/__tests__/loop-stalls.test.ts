@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { setImmediate } from "node:timers/promises";
 import {
   countLoopRead,
   enableLoopStalls,
@@ -11,16 +10,34 @@ import {
 function fixture() {
   const emitted: LoopStall[] = [];
   let time = 0;
+  let scheduled: (() => void) | undefined;
   const monitor = enableLoopStalls({
     now: () => time,
     emit: (stall) => emitted.push(stall),
     limitMs: 50,
+    schedule(flush) {
+      expect(scheduled).toBeUndefined();
+      scheduled = flush;
+      return () => {
+        scheduled = undefined;
+      };
+    },
   });
-  return { monitor, emitted, spend: (ms: number) => (time += ms) };
+  return {
+    monitor,
+    emitted,
+    spend: (ms: number) => (time += ms),
+    endTurn() {
+      const flush = scheduled;
+      expect(flush).toBeDefined();
+      scheduled = undefined;
+      flush?.();
+    },
+  };
 }
 
 test("counts synchronous work across awaits without counting time spent waiting", async () => {
-  const { monitor, emitted, spend } = fixture();
+  const { monitor, emitted, spend, endTurn } = fixture();
   using stalls = monitor;
   const gate = Promise.withResolvers<void>();
   const pass = observeLoopPass("rounds", async () => {
@@ -37,12 +54,12 @@ test("counts synchronous work across awaits without counting time spent waiting"
       });
     });
   });
-  await setImmediate();
+  endTurn();
   spend(2_000);
   expect(emitted).toEqual([]);
   gate.resolve();
   await pass;
-  await setImmediate();
+  endTurn();
   expect(emitted).toEqual([
     { name: "rounds", milliseconds: 55, rows: 6, bytes: 10 },
   ]);
@@ -50,7 +67,7 @@ test("counts synchronous work across awaits without counting time spent waiting"
 });
 
 test("groups adjacent measured work and isolates interleaved operations", async () => {
-  const { monitor, emitted, spend } = fixture();
+  const { monitor, emitted, spend, endTurn } = fixture();
   using stalls = monitor;
   await Promise.all([
     observeLoopPass("pickups", async () => {
@@ -64,7 +81,7 @@ test("groups adjacent measured work and isolates interleaved operations", async 
       spend(55);
     }),
   ]);
-  await setImmediate();
+  endTurn();
   expect(emitted).toEqual([
     { name: "request.work", milliseconds: 55, rows: 0, bytes: 99 },
     { name: "pickups", milliseconds: 65, rows: 2, bytes: 0 },
@@ -72,13 +89,13 @@ test("groups adjacent measured work and isolates interleaved operations", async 
   expect(stalls.worst()?.name).toBe("pickups");
 });
 
-test("expires each sample an hour after its measured work finished", async () => {
-  const { monitor, spend } = fixture();
+test("expires each sample an hour after its measured work finished", () => {
+  const { monitor, spend, endTurn } = fixture();
   using stalls = monitor;
   observeLoopPass("upkeep", () => spend(100));
   spend(400);
   observeLoopPass("push", () => spend(60));
-  await setImmediate();
+  endTurn();
   spend(3_599_540);
   expect(stalls.worst()?.name).toBe("push");
   spend(460);
