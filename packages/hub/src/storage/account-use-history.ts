@@ -45,12 +45,16 @@ interface StatusCursor {
 }
 
 /** A host's status reports since `fromMs`, as last read. Reports are only ever
- * added, each with a later rowid, so a later read asks only for newer rows. */
+ * added, each with a later rowid while the top observation stays, so a later
+ * read asks only for newer rows. */
 export interface KeptHistory {
   readonly enrollment: string;
   readonly fromMs: number;
   readonly rows: readonly StatusRow[];
   readonly topSequence: number;
+  /** Which observation had `topSequence`: SQLite gives a removed top rowid to
+   * the next observation, so a different one there ends the kept rows' use. */
+  readonly topMark: string | undefined;
 }
 
 /** Changes the slots a stored report counts for: the host's enrollment records. */
@@ -185,6 +189,13 @@ const observationTop = (read: Queries) =>
     "last observation",
   );
 
+const observationMark = (read: Queries, sequence: number) =>
+  first<{ mark: string }>(
+    read,
+    sql`SELECT json_array(p,source,event_id,revision) AS mark
+      FROM observation WHERE rowid=${sequence}`,
+  )?.mark;
+
 function* readColdHistory(
   read: Queries,
   hostId: string,
@@ -275,11 +286,14 @@ export function* statusHistoryPieces(
   budget: PieceBudget,
 ): Generator<void, KeptHistory> {
   const enrollment = readQuery(() => enrollmentMark(read, hostId));
+  const markOf = (sequence: number) =>
+    readQuery(() => observationMark(read, sequence));
   if (
     kept &&
     kept.enrollment === enrollment &&
     kept.fromMs <= fromMs &&
-    kept.rows.length
+    kept.rows.length &&
+    kept.topMark === markOf(kept.topSequence)
   ) {
     const old = kept.rows;
     const last = old[old.length - 1] as StatusRow;
@@ -292,21 +306,18 @@ export function* statusHistoryPieces(
       budget,
     );
     if (!delta.rebuild) {
+      const { topSequence } = delta;
+      const topMark = markOf(topSequence);
       const firstKept = firstAtOrAfter(old, fromMs);
       if (!delta.added.length && !firstKept)
-        return {
-          enrollment,
-          fromMs,
-          rows: old,
-          topSequence: delta.topSequence,
-        };
+        return { enrollment, fromMs, rows: old, topSequence, topMark };
       const rows: StatusRow[] = [];
       yield* copyRows(rows, old, firstKept, budget);
       yield* copyRows(rows, delta.added, 0, budget);
-      return { enrollment, fromMs, rows, topSequence: delta.topSequence };
+      return { enrollment, fromMs, rows, topSequence, topMark };
     }
     yield* yieldTurn(budget);
   }
   const fresh = yield* readColdHistory(read, hostId, fromMs, budget);
-  return { enrollment, fromMs, ...fresh };
+  return { enrollment, fromMs, ...fresh, topMark: markOf(fresh.topSequence) };
 }

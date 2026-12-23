@@ -26,6 +26,7 @@ import { attemptOnHub } from "./hub-effects-fixture.ts";
 import { openFixture } from "./hub-viewer-fixture.ts";
 import { DAY, HOUR } from "./hub-viewer-requests.ts";
 
+const SECOND = 1_000;
 const MINUTE = 60_000;
 
 function planOf(db: Database, reader: ReturnType<typeof drizzle>, query: SQL) {
@@ -220,6 +221,35 @@ test("a silent host never scans the same unrelated observations twice", async ()
   expect([afterCold, refresh(), refresh()]).toEqual([0, 3, 0]);
 });
 
+test("a report that takes the rowid of a removed observation is still read", async () => {
+  await using setup = await attemptOnHub();
+  const { hub, enrollment, scratch } = setup;
+  // From the host's enrollment on: earlier reports count for no slots.
+  const nowMs = scratch.clock.now();
+  const readMs = nowMs + 10 * SECOND;
+  const { hostId, incarnation } = enrollment;
+  using db = new Database(hub.config.databasePath, { readwrite: true });
+  insertStatusRows(
+    db,
+    hostId,
+    incarnation,
+    3,
+    (index) => nowMs + index * SECOND,
+  );
+  insertStatusRows(db, "other-host", "other-boot", 1, () => nowMs);
+  const top = () => db.query("SELECT max(rowid) FROM observation").values()[0];
+  const before = top();
+  const reader = drizzle(new Database(hub.config.databasePath));
+  const warm = accountUseOperations(reader);
+  const { slotMs } = warm.accountUse(readMs).hosts[0]?.day ?? {};
+  db.run("DELETE FROM observation WHERE p='host:other-host'");
+  insertStatusRows(db, hostId, incarnation, 1, () => nowMs + 3 * SECOND, 4);
+  expect(top()).toEqual(before);
+  const after = warm.accountUse(readMs);
+  expect(after).toEqual(accountUseOperations(reader).accountUse(readMs));
+  expect(after.hosts[0]?.day.slotMs).toBeGreaterThan(Number(slotMs));
+});
+
 test("launch, grouping, and tally loops yield every STATUS_PIECE steps even without capacity spans", async () => {
   await using setup = await attemptOnHub();
   const { hub, lease, scratch } = setup;
@@ -296,9 +326,11 @@ test("readAccountUse shares the viewer reader queue, lets WAL checkpoint finish,
       order.push("use-end");
       return result;
     });
-    await new Promise<void>((resolve) => {
-      setImmediate(resolve);
-    });
+    // More turns than a read of this empty Hub takes when nothing holds it.
+    for (let turn = 0; turn < 100; turn++)
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
     expect(order).toEqual(["viewer-start"]);
     releaseViewer.resolve();
     await Promise.all([viewerTask, useTask]);

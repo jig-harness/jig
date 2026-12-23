@@ -400,11 +400,10 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
     async () => {
       const root = mkdtempSync(join(scratch, "late-"));
       const setup = {
-        // The first command is quick, and the second prints at once and then
-        // sleeps past the rest, so the timeout always lands inside it even on a
-        // loaded host.
-        commands: ["sleep 0.1", "echo begun; sleep 10; touch late"],
-        minutes: 3 / 60,
+        // Each command alone fits the time and only both together exceed it. A
+        // loaded host has seconds to start the second one.
+        commands: ["sleep 3", "echo begun; sleep 3; touch late"],
+        minutes: 5 / 60,
         lockfiles: [],
       };
       await expect(prepareWorkspace(root, root, setup, never)).rejects.toThrow(
