@@ -66,20 +66,22 @@ import { skipsIsolation } from "./harness/isolated-host.ts";
 import { startAgentSandbox } from "./hub-install-agent-sandbox.ts";
 import {
   assertDirectDenied,
-  assertIsolatedLifecycleReport,
   assertOtherAccountReachesParent,
   assertOwnerCanReach,
   assertSandboxDenied,
   assertSandboxShowsNone,
   assertSandboxWouldReach,
   canRunAsOtherAccount,
-  exerciseLifecycleIsolation,
   type IsolationTargets,
+  traversableScratchDir,
+} from "./hub-install-isolation-probe.ts";
+import {
+  assertIsolatedLifecycleReport,
+  exerciseLifecycleIsolation,
   startIsolatedHubFront,
   systemdLifecycleControls,
-  traversableScratchDir,
   writeFixtureSourceToken,
-} from "./hub-install-isolation-probe.ts";
+} from "./hub-install-lifecycle.ts";
 
 function scratchLayout(): {
   dir: string;
@@ -931,41 +933,51 @@ test.skipIf(!runMachineTest)(
       uid: result.accounts.agents.uid,
       gid: result.accounts.agents.gid,
     } as const;
-    const targets: IsolationTargets = {
-      secrets: [
-        result.paths.signingKey,
-        result.paths.frontSecret,
-        result.paths.webhookSecret,
-        writeFixtureSourceToken(result.layout.hubHome, result.accounts.hub),
-      ],
-      feedSocket: result.paths.feedSocket,
-      frontSocket: result.paths.frontSocket,
-    };
-    const sandbox = await startAgentSandbox();
+    const sourceToken = writeFixtureSourceToken(
+      result.layout.hubHome,
+      result.accounts.hub,
+    );
     try {
-      const controls = systemdLifecycleControls({
-        unit: "jig-hub.service",
-        feedSocket: result.paths.feedSocket,
-        targets,
-        actor,
-        sandbox,
-        waitMs: 30_000,
-      });
-      const report = await exerciseLifecycleIsolation({
+      const targets: IsolationTargets = {
+        secrets: [
+          result.paths.signingKey,
+          result.paths.frontSecret,
+          result.paths.webhookSecret,
+          sourceToken.path,
+        ],
         feedSocket: result.paths.feedSocket,
         frontSocket: result.paths.frontSocket,
-        dashboardOrigin: result.dashboardOrigin,
-        login: "installer",
-        stopHub: controls.stopHub,
-        startHub: controls.startHub,
-        restartHub: controls.restartHub,
-        probe: controls.probe,
-        waitMs: 30_000,
-      });
-      expect(report.confirmedTransitions.starting).toBeGreaterThanOrEqual(1);
-      expect(report.confirmedTransitions.restarting).toBeGreaterThanOrEqual(1);
+      };
+      const sandbox = await startAgentSandbox();
+      try {
+        const controls = systemdLifecycleControls({
+          unit: "jig-hub.service",
+          feedSocket: result.paths.feedSocket,
+          targets,
+          actor,
+          sandbox,
+          waitMs: 30_000,
+        });
+        const report = await exerciseLifecycleIsolation({
+          feedSocket: result.paths.feedSocket,
+          frontSocket: result.paths.frontSocket,
+          dashboardOrigin: result.dashboardOrigin,
+          login: "installer",
+          stopHub: controls.stopHub,
+          startHub: controls.startHub,
+          restartHub: controls.restartHub,
+          probe: controls.probe,
+          waitMs: 30_000,
+        });
+        expect(report.confirmedTransitions.starting).toBeGreaterThanOrEqual(1);
+        expect(report.confirmedTransitions.restarting).toBeGreaterThanOrEqual(
+          1,
+        );
+      } finally {
+        sandbox.stop();
+      }
     } finally {
-      sandbox.stop();
+      sourceToken.remove();
     }
   },
   120_000,
