@@ -91,6 +91,26 @@ export function openingsReader(storage: OpeningStore): OpeningsReader {
   };
 }
 
+/** Awaits `work`; once `budgetMs` passes first, calls `expire` and keeps
+ * waiting for `work` to settle. */
+export async function drainWithin(
+  work: Promise<void>,
+  budgetMs: number,
+  expire: () => void,
+): Promise<void> {
+  let budget: ReturnType<typeof setTimeout> | undefined;
+  const ended = new Promise<false>((resolve) => {
+    budget = setTimeout(() => resolve(false), Math.max(0, budgetMs));
+  });
+  try {
+    if (await Promise.race([work.then(() => true), ended])) return;
+  } finally {
+    clearTimeout(budget);
+  }
+  expire();
+  await work;
+}
+
 export class InFlightTracker {
   readonly #bySub = new Map<string, Set<AbortController>>();
   readonly #byViewer = new Map<string, Set<AbortController>>();
@@ -98,7 +118,6 @@ export class InFlightTracker {
   track(
     viewer: string,
     subId: string,
-    parentSignal: AbortSignal,
   ): { readonly signal: AbortSignal; readonly release: () => void } {
     const controller = new AbortController();
     const add = (map: Map<string, Set<AbortController>>, key: string) => {
@@ -112,7 +131,7 @@ export class InFlightTracker {
     add(this.#bySub, subId);
     add(this.#byViewer, viewer);
     return {
-      signal: AbortSignal.any([parentSignal, controller.signal]),
+      signal: controller.signal,
       release: () => {
         this.#bySub.get(subId)?.delete(controller);
         if (this.#bySub.get(subId)?.size === 0) this.#bySub.delete(subId);
@@ -127,6 +146,11 @@ export class InFlightTracker {
     const set = this.#bySub.get(subId);
     if (!set) return;
     for (const controller of set) controller.abort();
+  }
+
+  abortAll(): void {
+    for (const set of this.#bySub.values())
+      for (const controller of set) controller.abort();
   }
 
   abortViewer(viewer: string): void {

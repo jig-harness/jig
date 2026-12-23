@@ -527,7 +527,12 @@ async function serve(
         }),
     }),
   );
-  await using _push = pushDelivery;
+  const delivery = pushDelivery;
+  // Push disposes before the listeners; give it half of their drain share so
+  // a slow send cannot spend the budget the listeners and stores still need.
+  await using _push = delivery && {
+    [Symbol.asyncDispose]: () => delivery.stop(Math.floor(stop.drainMs() / 2)),
+  };
   for (const [listener, url] of Object.entries(hub.listeners)) {
     logger.log({
       level: "info",
