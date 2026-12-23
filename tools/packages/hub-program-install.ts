@@ -426,5 +426,6 @@ async function readLine(output: ReadableStream<Uint8Array>) {
     if (done) break;
     text += decoder.decode(value, { stream: true });
   }
-  return text;
+  // A line cut short by a closed pipe is no readiness line.
+  return text.includes("\n") ? text : undefined;
 }
