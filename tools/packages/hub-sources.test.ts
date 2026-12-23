@@ -212,10 +212,10 @@ async function open(
       const scope = intake.issues?.scope;
       if (!scope) throw new Error("Missing GitHub source for scope checks");
       const check = scope.check.bind(scope);
-      scope.check = async (subject) => {
+      scope.check = async (...asked) => {
         trackStart();
         try {
-          return await check(subject);
+          return await check(...asked);
         } finally {
           trackDone();
         }
@@ -764,6 +764,28 @@ test("Health names a source whose sign-in is missing at the start, though an ear
   );
   expect(shortOf(hub)).toEqual(["example-owner/sample"]);
   expect(shortOf(hub, 9)).toEqual([]);
+});
+
+test("holding the clock for a scope check changes nothing the check is asked", async () => {
+  await using hub = await open();
+  const scope = hub.intake.issues?.scope;
+  if (!scope) throw new Error("Missing GitHub source for scope checks");
+  const seen: Parameters<typeof scope.check>[] = [];
+  scope.check = async (...asked) => {
+    seen.push(asked);
+    return { kind: "outside" };
+  };
+  hub.trackScopeChecks();
+  const { signal } = new AbortController();
+  const subject = {
+    kind: "repository",
+    forgeId: LOCATION.forgeId,
+    ownerId: LOCATION.ownerId,
+    repoId: String(REPO_ID),
+  } as const;
+  expect(await scope.check(subject, true, signal)).toEqual({ kind: "outside" });
+  expect(seen).toEqual([[subject, true, signal]]);
+  expect(seen[0]?.[2]).toBe(signal);
 });
 
 test("Health names a source whose listing is refused, until it is listed again", async () => {
