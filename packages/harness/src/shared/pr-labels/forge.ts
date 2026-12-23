@@ -45,16 +45,33 @@ export function labelForge(slug: string): OwnForge {
       );
     },
     async edit(pr, add, remove) {
-      const r = await forge([
-        "pr",
-        "edit",
-        String(pr),
-        "--repo",
-        slug,
-        ...add.flatMap((l) => ["--add-label", l]),
-        ...remove.flatMap((l) => ["--remove-label", l]),
-      ]);
-      return r.ok ? ok(undefined) : failed("refused", r.why);
+      // `gh pr edit` applies additions and removals in independent goroutines:
+      // a refused addition can leave the removal applied, dropping the state
+      // the pull request carried. Add first, and remove only once the
+      // additions succeeded.
+      if (add.length > 0) {
+        const r = await forge([
+          "pr",
+          "edit",
+          String(pr),
+          "--repo",
+          slug,
+          ...add.flatMap((l) => ["--add-label", l]),
+        ]);
+        if (!r.ok) return failed("refused", r.why);
+      }
+      if (remove.length > 0) {
+        const r = await forge([
+          "pr",
+          "edit",
+          String(pr),
+          "--repo",
+          slug,
+          ...remove.flatMap((l) => ["--remove-label", l]),
+        ]);
+        if (!r.ok) return failed("refused", r.why);
+      }
+      return ok(undefined);
     },
   };
 }

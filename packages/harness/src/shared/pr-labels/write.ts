@@ -10,7 +10,7 @@
  * head against its ledger, a serialized change area), so only its tick
  * writes them. A drive leaves a pull request carrying `hold` or `held` as
  * it is. The write is best effort: it reads the pull request's labels, and
- * writes in one forge call only when they disagree; a failure is returned
+ * writes only when they disagree; a failure is returned
  * for the writer to report, and a dispatcher's next tick corrects the
  * labels where one runs. A throw from the forge calls is a defect, not a
  * refusal: it travels to the writer's boundary (`defectLine`). Nothing here
@@ -40,7 +40,7 @@ const OWNED: Record<OwnWriter, ReadonlySet<StateName>> = {
 export interface OwnForge {
   /** The pull request's label names, with its head commit where the read asks for it. */
   labels(pr: number): Promise<Outcome<{ labels: string[]; head?: string }>>;
-  /** Add and remove labels on the pull request in one call. */
+  /** Add labels, then remove labels, on the pull request; the removal runs only when the additions succeeded. */
   edit(
     pr: number,
     add: readonly string[],

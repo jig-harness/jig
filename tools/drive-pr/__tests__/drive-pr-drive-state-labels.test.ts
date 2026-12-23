@@ -91,10 +91,10 @@ describe("a drive writes its own state label", () => {
       "area:docs",
       "jig:driving",
     ]);
-    expect(run.edits()[0]).toEqual({
-      add: ["jig:driving"],
-      remove: ["jig:drive"],
-    });
+    expect(run.edits().slice(0, 2)).toEqual([
+      { add: ["jig:driving"], remove: [] },
+      { add: [], remove: ["jig:drive"] },
+    ]);
     expect(r.stderr).toContain(
       "labels: PR #999's state label written: +jig:driving -jig:drive",
     );
@@ -118,8 +118,10 @@ describe("a drive writes its own state label", () => {
     // The head's CI, read again after the write, is still green.
     expect(r.stderr).toContain("converged CI: the converged label stands");
     expect(run.edits()).toEqual([
-      { add: ["jig:driving"], remove: ["jig:stale"] },
-      { add: ["jig:converged"], remove: ["jig:driving"] },
+      { add: ["jig:driving"], remove: [] },
+      { add: [], remove: ["jig:stale"] },
+      { add: ["jig:converged"], remove: [] },
+      { add: [], remove: ["jig:driving"] },
     ]);
   });
 
@@ -156,9 +158,12 @@ describe("a drive writes its own state label", () => {
       "converged CI: parking: commit status ci/legacy failed on head",
     );
     expect(run.edits()).toEqual([
-      { add: ["jig:driving"], remove: ["jig:stale"] },
-      { add: ["jig:converged"], remove: ["jig:driving"] },
-      { add: ["jig:parked"], remove: ["jig:converged"] },
+      { add: ["jig:driving"], remove: [] },
+      { add: [], remove: ["jig:stale"] },
+      { add: ["jig:converged"], remove: [] },
+      { add: [], remove: ["jig:driving"] },
+      { add: ["jig:parked"], remove: [] },
+      { add: [], remove: ["jig:converged"] },
     ]);
     const parked = readState(run.stateDir, "999")?.parked as
       | Array<{ key: string }>
@@ -265,6 +270,33 @@ describe("a drive writes its own state label", () => {
     const r = await drive(run, PASS_NOOP);
     expectSpawnExit({ ...r, stdout: null }, 8);
     expect(run.labels()).toEqual(["jig:parked"]);
+  });
+
+  it("keeps the carried state label when adding the replacement is refused", async () => {
+    const run = labelled({ threads: [] }, ["jig:stale"]);
+    writeFileSync(join(run.bin, "refuse-add"), "");
+    const r = await drive(run, PASS_NOOP);
+    expectSpawnExit({ ...r, stdout: null }, DRIVE_EXIT.INDETERMINATE);
+    // The refused addition left the old state label in place: no removal was sent with it.
+    expect(run.labels()).toEqual(["jig:stale"]);
+    expect(run.edits().every((e) => e.remove.length === 0)).toBe(true);
+    expect(run.edits().some((e) => e.add.includes("jig:driving"))).toBe(true);
+  });
+
+  it("keeps the new state label when removing the old one is refused", async () => {
+    const run = labelled({ threads: [] }, ["jig:stale"]);
+    writeFileSync(join(run.bin, "refuse-remove"), "");
+    const r = await drive(run, PASS_NOOP);
+    expectSpawnExit({ ...r, stdout: null }, DRIVE_EXIT.INDETERMINATE);
+    // The addition landed before the removal was refused: the pull request keeps both labels.
+    expect(run.labels()).toContain("jig:stale");
+    expect(run.labels()).toContain("jig:driving");
+    expect(run.labels()).toContain("jig:converged");
+    // Every edit sends one side alone, additions before removals.
+    expect(
+      run.edits().every((e) => e.add.length === 0 || e.remove.length === 0),
+    ).toBe(true);
+    expect(run.edits().some((e) => e.remove.includes("jig:stale"))).toBe(true);
   });
 
   it("returns indeterminate when the converged label write is refused", async () => {
