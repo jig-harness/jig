@@ -22,7 +22,10 @@ import {
 import { git } from "../../plugin/artifact.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
-import { recordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
+import {
+  recordText,
+  unmanagedRecordText,
+} from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { APP, Estate, PERSON, records, UNMANAGED } from "./github-estate.ts";
 import { type PublicGitHub, startPublicGitHub } from "./public-github.ts";
 import { agentEvent, agentLog, isAlive, planAgent } from "./session.ts";
@@ -705,7 +708,14 @@ describe.skipIf(
     test("a drive-pr pull request whose head configuration names an unmanaged repository starts with both start and head targets in the launch proof", async () => {
       estate.repository("start-issues", 1002);
       estate.repository("head-issues", 1003);
-      estate.registry(await records(UNMANAGED));
+      // GitHub cannot show transfer history: each target needs its own record.
+      estate.registry(
+        (await records(UNMANAGED)).map((tree) => ({
+          ...tree,
+          "repos/1002.json": unmanagedRecordText(),
+          "repos/1003.json": unmanagedRecordText(),
+        })),
+      );
       const start = clone("drive-pr-start-config");
       mkdirSync(join(start, ".config"));
       writeFileSync(

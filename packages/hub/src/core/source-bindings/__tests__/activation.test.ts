@@ -15,6 +15,7 @@ import {
   refused,
   START_MS,
   seededStore,
+  seededTrackerStore,
   service,
   TRACKER,
 } from "./fixtures.ts";
@@ -86,6 +87,9 @@ describe("concurrent first activation yields exactly one conditional winner", ()
 
   test("two contenders for one tracker namespace: one wins, the loser observes the winner", async () => {
     const store = await seededStore();
+    expect(await service(store).verify(TRACKER)).toMatchObject(
+      refused("tracker-unproven"),
+    );
     await expectOneWinner(
       await race(store, [TRACKER, TRACKER]),
       TRACKER,
@@ -170,7 +174,7 @@ describe("activation preconditions", () => {
   });
 
   test("a clock behind the registry's last record refuses the write", async () => {
-    const store = await seededStore();
+    const store = await seededTrackerStore();
     await service(store, manualClock(START_MS + 10_000)).activate(TRACKER, {
       instanceId: "hub-a",
       unresolvedSends: 0,

@@ -46,11 +46,12 @@ import {
 } from "./registry-location.ts";
 import { type CheckpointPublicKey, checkpointKeysProblem } from "./signing.ts";
 import {
+  CHECKPOINT_PATH,
   ORG_DEFAULT_PATH,
+  type RepositorySubject,
   registryPath,
   type SourceSubject,
   subjectProblem,
-  CHECKPOINT_PATH,
 } from "./subjects.ts";
 
 /** The registry one service reads, with its clock, deadline, authority keys and memory of the last verified head. */
@@ -84,9 +85,10 @@ export interface LoadedHead {
   checkpoint: LoadedCheckpoint | null;
 }
 
-/** A verified subject: its binding, and what a change to its record builds on. */
+/** Verified registry history and the binding it proves, if any. */
 export interface SubjectState {
-  binding: VerifiedBinding;
+  subject: SourceSubject;
+  binding: VerifiedBinding | null;
   path: string;
   head: string;
   chain: readonly string[];
@@ -536,14 +538,34 @@ export async function baselineForDeclaration(
   };
 }
 
+/** Whether the forge can rule out a transfer. Evidence of a transfer refuses even enrollment reads. */
+async function canProveNoTransfer(
+  pass: Pass,
+  subject: RepositorySubject,
+): Promise<boolean> {
+  const transferred = await read(
+    pass,
+    `checking whether repository ${subject.repoId} transferred between namespaces`,
+    () => pass.store.repositoryTransferred(subject),
+    (value): value is boolean | null => value === null || isBoolean(value),
+    "history-unreadable",
+  );
+  if (transferred)
+    refuse(
+      `transfer-history-unverified: repository ${subject.repoId} moved between namespaces, so its absence in this registry proves nothing`,
+    );
+  return transferred === false;
+}
+
 /** The binding the subject's records and the namespace declaration prove. */
-function bindingOf(
+async function bindingOf(
+  pass: Pass,
   subject: SourceSubject,
   latest: ModeRecord | null,
   everManaged: boolean,
   declared: boolean,
   facts: { head: string; verifiedAtMs: number },
-): VerifiedBinding {
+): Promise<VerifiedBinding | null> {
   if (declared && subject.kind === "repository" && everManaged)
     refuse(
       `namespace-declaration-contradicted: ${ORG_DEFAULT_PATH} declares the namespace never enrolled, yet this repository was managed`,
@@ -569,16 +591,14 @@ function bindingOf(
     ...facts,
   });
   if (latest !== null) return unmanaged("explicit-record");
+  if (subject.kind === "tracker" || !(await canProveNoTransfer(pass, subject)))
+    return null;
   if (!declared) return unmanaged("verified-absence");
-  if (subject.kind === "repository")
-    return unmanaged("namespace-never-enrolled");
-  return refuse(
-    `tracker-unproven: ${ORG_DEFAULT_PATH} covers repositories only, so a tracker namespace needs its own record`,
-  );
+  return unmanaged("namespace-never-enrolled");
 }
 
 /** Verifies `subject` from the latest signed checkpoint (or root) to head, or throws its refusal. */
-export async function readSubject(
+export async function readSubjectState(
   registry: Registry,
   subject: SourceSubject,
   signal?: AbortSignal,
@@ -634,7 +654,8 @@ export async function readSubject(
     }
   }
 
-  const binding = bindingOf(
+  const binding = await bindingOf(
+    pass,
     subject,
     modeHistory.latest,
     modeHistory.everManaged,
@@ -643,6 +664,7 @@ export async function readSubject(
   );
   await continuity.record(pass, loaded.head, loaded.chain, atCommit);
   return {
+    subject,
     binding,
     path,
     head: loaded.head,
@@ -657,4 +679,17 @@ export async function readSubject(
     declarationDigest: declaration.digest,
     neverEnrolled: declaration.latest !== null,
   };
+}
+
+/** An empty history needs further evidence before it proves a binding. */
+export function requireBinding(state: SubjectState): VerifiedBinding {
+  if (state.binding !== null) return state.binding;
+  const { subject } = state;
+  if (subject.kind === "repository")
+    refuse(
+      `transfer-history-unverified: the forge cannot prove whether repository ${subject.repoId} transferred; an explicit record is required`,
+    );
+  return refuse(
+    `tracker-unproven: tracker namespace ${subject.trackerNamespace} needs an explicit record; another registry's silence cannot prove it unmanaged`,
+  );
 }
