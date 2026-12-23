@@ -220,6 +220,9 @@ export const viewerPart1 = {
         OneOf([Type.Integer({ minimum: 0, maximum: 4 }), Type.Null()]),
       ),
       reason: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+      attemptDecline: Type.Optional(
+        Type.String({ minLength: 1, maxLength: 512 }),
+      ),
       checking: Type.Optional(Type.Boolean()),
       readinessExpiresAtMs: Type.Optional(
         Type.Ref("common.schema.json#/$defs/nullableEpochMs"),
@@ -336,6 +339,9 @@ export const viewerPart1 = {
         { type: "string" },
       ),
       summary: Type.String({ minLength: 1, maxLength: 256 }),
+      attemptDecline: Type.Optional(
+        Type.String({ minLength: 1, maxLength: 512 }),
+      ),
       createdAtMs: Type.Ref("common.schema.json#/$defs/epochMs"),
       decision: Type.Optional(Type.Ref("#/$defs/viewerDecision")),
     },

@@ -152,7 +152,7 @@ export function reported(
 ): HTMLElement[] {
   const reason =
     item.category === "budget-exhausted"
-      ? (row?.reason ?? refusalOf(item))
+      ? (item.attemptDecline ?? row?.reason ?? refusalOf(item))
       : undefined;
   return reason ? [h("p", "inbox-reported", revealProse(reason))] : [];
 }

@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import { InboxView } from "../inbox-view.ts";
 import { relayHref } from "../routes.ts";
+import { WorkActions } from "../work-actions.ts";
+import { WorkDetail } from "../work-detail.ts";
 import { until, useDocument } from "./dom.ts";
 import { NOW } from "./fixtures.ts";
 import { question, REPO, writesFixture } from "./personal-fixtures.ts";
@@ -680,4 +682,47 @@ test("an action says why it waits before the evidence, and an unknown summary st
   show(true, "merge-ready:y");
   expect(said(view.detail, "h2")).toEqual(["A later wording"]);
   view.dispose();
+});
+
+test("Inbox and Work show a decline as literal text", async () => {
+  const attemptDecline =
+    "outside-scope: **Needs a decision** <img src=x> [file](https://example.com)";
+  const item = {
+    inboxId: "exhausted:issue:github.com:1:9:1",
+    workId: "issue:github.com:1:9",
+    repoId: REPO,
+    category: "budget-exhausted" as const,
+    summary: "No attempts remain: #9 · Retry loop",
+    createdAtMs: NOW,
+    attemptDecline,
+  };
+  const { view } = await open([item], [], item.inboxId);
+  const fixture = await writesFixture();
+  const row = {
+    workId: item.workId,
+    repoId: item.repoId,
+    state: "blocked" as const,
+    evidenceRevision: 1,
+    updatedAtMs: NOW,
+    reason: "Attempt 1 ended: failed. No attempts remain.",
+    attemptDecline,
+  };
+  fixture.rows(row);
+  const detail = new WorkDetail(
+    fixture.viewer,
+    new WorkActions(fixture.viewer, fixture.writes),
+  );
+  detail.update(fixture.state, { section: "work", workId: row.workId });
+  try {
+    for (const field of [
+      view.detail.querySelector(".inbox-reported"),
+      detail.root.querySelector(".attempt-decline"),
+    ]) {
+      expect(field?.textContent).toBe(attemptDecline);
+      expect(field?.childElementCount).toBe(0);
+    }
+  } finally {
+    view.dispose();
+    detail.dispose();
+  }
 });
