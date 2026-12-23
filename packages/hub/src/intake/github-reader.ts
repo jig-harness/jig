@@ -27,6 +27,7 @@ import type {
   InventoryScope,
 } from "../storage/source-model.ts";
 import {
+  checksOf,
   commitFacts,
   type GithubContext,
   issueFacts,
@@ -93,7 +94,6 @@ import {
   below,
   Gathered,
   nodesOf,
-  members,
   missing,
   nextCursor,
   withoutFailed,
@@ -652,18 +652,6 @@ async function readCommit(
   const facts =
     contexts && commitFacts(contexts, sha, factContext(session, located.value));
   return facts ? ok(facts) : unread("incomplete-read");
-}
-
-/** Every check of a commit, or undefined when one answer does not hold them
- * all. GitHub answers null for a commit that has none. */
-function checksOf(commit: Json): readonly unknown[] | undefined {
-  if (commit.statusCheckRollup === null) return [];
-  const contexts = members(
-    object(commit.statusCheckRollup)?.contexts,
-    (check) => check,
-    100,
-  );
-  return contexts.complete ? contexts.values : undefined;
 }
 
 async function readTarget(
