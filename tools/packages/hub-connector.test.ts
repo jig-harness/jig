@@ -185,6 +185,94 @@ describe("a report", () => {
   });
 });
 
+test("keeps source intake open during a recovery hold", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub", {
+    connectors: {
+      config: {
+        repositories: [
+          {
+            sourceInstanceId: "forge",
+            repositoryId: "repository",
+            name: "owner/repository",
+            formerNames: [],
+          },
+        ],
+        snapshotKeys: [],
+      },
+    },
+  });
+  const connector = await enrollConnector(
+    scratch,
+    hub,
+    "connector",
+    reportingScope([
+      trackerBinding,
+      {
+        sourceInstanceId: "forge",
+        scope: "owner/repository",
+        factFamilies: ["forge", "ci"],
+        ciProviders: ["github-actions"],
+      },
+    ]),
+  );
+  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  expect(hub.hub.quarantine()).toMatchObject({ active: true });
+  expect(await report(connector, ["a"])).toMatchObject({
+    kind: "intake.accepted",
+    payload: { acceptedCount: 1 },
+  });
+  const forge = {
+    sourceInstanceId: "forge",
+    repo: "owner/repository",
+    prNumber: 7,
+    sourceRevision: 1,
+    observedAtMs: scratch.clock.now(),
+    headSha: "a".repeat(40),
+    baseSha: "b".repeat(40),
+    mergeableState: "unknown",
+    unresolvedThreadCount: 0,
+  };
+  expect(
+    await connector.call("forge.observed", { observations: [forge] }),
+  ).toMatchObject({ kind: "intake.accepted", payload: { acceptedCount: 1 } });
+  expect(
+    await connector.call("ci.observed", {
+      observations: [
+        {
+          sourceInstanceId: "forge",
+          repo: "owner/repository",
+          provider: "github-actions",
+          runId: "run",
+          runAttempt: 1,
+          headSha: forge.headSha,
+          checkName: "verify",
+          status: "running",
+          sourceRevision: 1,
+          observedAtMs: scratch.clock.now(),
+        },
+      ],
+    }),
+  ).toMatchObject({ kind: "intake.accepted", payload: { acceptedCount: 1 } });
+  const scan = await connector.scan("scan");
+  expect(
+    await connector.call(
+      "intake.inventory.submit",
+      {
+        scanBoundaryId: scan.scanBoundaryId,
+        grantRevision: scan.grantRevision,
+        pageSeq: 1,
+        presentIds: [],
+        complete: true,
+        totalPages: 1,
+        consistencyMode: "individually-confirmed",
+        snapshotToken: "snapshot",
+      },
+      "submit",
+    ),
+  ).toMatchObject({ kind: "intake.accepted" });
+});
+
 describe("the transport", () => {
   const wire = { path: "/v1/intake/tracker", method: "POST", body: "{}" };
 

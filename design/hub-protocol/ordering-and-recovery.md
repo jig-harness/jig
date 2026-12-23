@@ -768,7 +768,21 @@ manual administrator re-approval:
 | `RFC 9421` signature & nonce | `expires - created <= 60s` (±30s skew); nonce retained until `(expires + 30) * 1000` | Rejects expired proofs and closes trailing-skew replay window completely. |
 | Merge readiness evidence | 10-minute active bound (`readinessExpiresAtMs`) | Browser/CLI computes remaining lifetime against `serverTimeMs` offset (not raw client wall clock) and clears rank/command offline when expired. |
 | Delegated merge admission (`ADR-0030`) | 60 seconds (`evidenceCheckedAtMs`) | Every admission fact read within 60s before send. |
-| Startup / post-restore quarantine | Minimum 6 minutes (`quarantineEndsAtMs`) | Accepts `epoch.fetch`, `host.hello`, `host.status`, `host.held-state`, `host.feed` (read-only status/stops, zero new offers), `host.resync`, `lease.renew` (returns per-lease `quarantine-active` without extending leases), `work.result`, `lease.release`, `effect.status`, `effect.abandon`, `effect.reconcile`, `effect.escalate`; refuses `work.claim`, `owner.lease.acquire`, `effect.reserve`, `effect.consume` with signed `503 quarantine-active`. |
+| Startup / post-restore quarantine | Minimum 6 minutes (`quarantineEndsAtMs`); a long hold after it has no deadline while a restored effect waits for disposition | Accepts `epoch.fetch`, `host.hello`, `host.status`, `host.held-state`, `host.feed` (read-only status/stops, zero new offers), `host.resync`, `lease.renew` (returns per-lease `quarantine-active` without extending leases), `work.result`, `lease.release`, `effect.status`, `effect.abandon`, `effect.reconcile`, `effect.escalate`, source intake (`tracker.observed`, `forge.observed`, `ci.observed`, `intake.inventory.start`, `intake.inventory.submit`), `credential.refresh` and `host.leave`; refuses `work.claim`, `owner.lease.acquire`, `effect.reserve`, `effect.consume` and every other host operation with signed `503 quarantine-active`. |
+
+The same operations stay open through a long recovery hold that has no
+deadline because a restored effect waits for its host or for a person:
+
+- **Source intake** records or reconciles source observations only. It admits
+  no work, grant, lease or effect, and keeps the Hub's source facts current
+  through the hold.
+- **`credential.refresh`** stages a replacement credential under the same
+  enrollment, `grantRevision` and scope. It extends no current credential
+  and admits no work or effect, so a host can replace a credential that
+  would expire during a long hold.
+- **`host.leave`** revokes the host's enrollment and releases its leases.
+  It admits no work or effect, so a host that will not return can still
+  leave during a hold.
 
 **Stop/hold propagation and quarantine/outage handling for running workers:**
 
@@ -845,7 +859,8 @@ closed until **all six conditions** of the restore-open predicate hold:
 5. **Minimum 6-minute quarantine and explicit disposition of every outstanding
    effect:** Hold `quarantineEndsAtMs >= startAtMs + 360000` while reconnecting
    hosts run `host.hello`, `host.held-state`, `effect.status`, `effect.abandon`,
-   `effect.reconcile`, and `effect.escalate`. Before lifting quarantine, every
+   `effect.reconcile`, `effect.escalate`, source intake, `credential.refresh`
+   and `host.leave`. Before lifting quarantine, every
    replayed outstanding effect and affected target must have an explicit durable
    disposition: either **settled** (`confirmed-applied`, `definite-refusal`,
    `confirmed-absent`, `operator-resolved`, or `abandoned`) or **explicitly

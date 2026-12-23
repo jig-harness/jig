@@ -7,7 +7,12 @@ import type { QuarantineState } from "../storage/records.ts";
 import { RequestRefusal } from "./refusal.ts";
 import type { HubListener, HubOptions, HubReply } from "./types.ts";
 
-/** Operations that settle, release or report stay open during a quarantine. */
+/** Operations that settle, release, report or admit nothing new stay open
+ * during a quarantine, including a long recovery hold waiting for a restored
+ * effect: they grant no work, lease or effect. Source intake records or
+ * reconciles observations, credential refresh replaces a credential under the
+ * same enrollment, grant revision and scope, and a host's leave revokes its
+ * enrollment and releases its leases. */
 const QUARANTINE_OPERATIONS = new Set([
   "epoch.fetch",
   "host.hello",
@@ -23,6 +28,13 @@ const QUARANTINE_OPERATIONS = new Set([
   "effect.abandon",
   "effect.reconcile",
   "effect.escalate",
+  "tracker.observed",
+  "forge.observed",
+  "ci.observed",
+  "intake.inventory.start",
+  "intake.inventory.submit",
+  "credential.refresh",
+  "host.leave",
 ]);
 
 export interface QuarantineContext {

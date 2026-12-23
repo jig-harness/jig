@@ -51,7 +51,7 @@ test("a host joins, inspects its status and leaves", async () => {
   expect(hub.admin.hosts()).toMatchObject([{ status: "revoked" }]);
 });
 
-test("a hello reports a restored Hub's quarantine, which refuses a leave until its deadline", async () => {
+test("a hello reports a restored Hub's quarantine, which keeps a leave open through the hold", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");
   const host = openHost(scratch, hub);
@@ -65,15 +65,33 @@ test("a hello reports a restored Hub's quarantine, which refuses a leave until i
   });
   scratch.advance(359_999);
   expect(await host.status()).toMatchObject({ quarantineActive: true });
-  await expect(host.leave("operator-leave")).rejects.toEqual(
-    refused("quarantine-active"),
-  );
-  scratch.advance(1);
-  expect(await other.status()).toMatchObject({ quarantineActive: false });
   expect(await host.leave("operator-leave")).toMatchObject({
     hostId,
     alreadyRevoked: false,
   });
+  expect(hub.admin.hosts()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ hostId, status: "revoked" }),
+    ]),
+  );
+  expect(await other.status()).toMatchObject({ quarantineActive: true });
+  scratch.advance(1);
+  expect(await other.status()).toMatchObject({ quarantineActive: false });
+});
+
+test("a host refreshes its credential during a recovery hold", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  const host = openHost(scratch, hub);
+  const enrollment = await host.join();
+  scratch.advance(77 * DAY);
+  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  expect(await host.status()).toMatchObject({ quarantineActive: true });
+  expect(await host.rotate()).toMatchObject({
+    quarantineActive: true,
+    grantRevision: 2,
+  });
+  expect(host.state.read()?.privateKey).not.toBe(enrollment.privateKey);
 });
 
 test("an approval needs both fingerprints and grants at most what was asked", async () => {
