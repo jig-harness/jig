@@ -222,7 +222,7 @@ const ROUND_HANDOFFS: Record<
   "no-progress": "Two repair rounds made no progress",
   "round-limit": "Repair limit reached — needs a person",
   "refused-at-source":
-    "Hosts find it held or closed, the Hub does not — needs a person",
+    "Machines find it held or closed, Jig does not — needs a person",
 };
 
 function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
