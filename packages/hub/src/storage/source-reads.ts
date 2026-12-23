@@ -395,12 +395,6 @@ function commitRead(
   recordPullReadiness(tx, input, now);
   foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);
-  if (input.pullReadiness)
-    noteReadinessAttempt(tx, captured, {
-      atMs: observedAtMs,
-      sent: true,
-      failed: coverage !== "complete",
-    });
   completeDeliveryRefresh(tx, captured, observedAtMs);
   const confirmed = provenMergeability(input)
     ? canonicalJson({ ...JSON.parse(delta), mergeabilityResolved: true })
@@ -410,6 +404,20 @@ function commitRead(
 
 function isGapReason(value: unknown): value is CoverageGapReason {
   return COVERAGE_GAP_REASONS.some((reason) => reason === value);
+}
+
+function requestedAtForGap(
+  input: CoverageGapWrite,
+  observedAtMs: number,
+): number | null | false {
+  if (input.sent !== undefined && typeof input.sent !== "boolean")
+    invalid("invalid coverage gap send flag");
+  const requested = input.readinessRequestAtMs;
+  if (requested === null || requested === false) return requested;
+  if (requested !== undefined)
+    return safeInteger(requested, "readiness request time");
+  const sent = input.sent ?? !UNSENT_READ_REASONS.has(input.reason);
+  return sent ? observedAtMs : null;
 }
 
 interface GapBody {
@@ -663,6 +671,8 @@ export function sourceReadOperations<Result>(
     recordTrustedRead(input: TrustedReadCommit): Result {
       const read = { ...input, captured: checkedCapture(input.captured) };
       safeInteger(read.sourceUpdatedAtMs, "source update time");
+      if (read.readinessRequestAtMs != null)
+        safeInteger(read.readinessRequestAtMs, "readiness request time");
       if (read.evidenceExpiresAtMs !== undefined)
         safeInteger(read.evidenceExpiresAtMs, "evidence expiry");
       const entities = checkAnswers(read);
@@ -808,11 +818,9 @@ export function sourceReadOperations<Result>(
       const target = checkedTarget(input);
       const { reason, holdUntilAtMs } = input;
       if (!isGapReason(reason)) invalid("unknown coverage gap reason");
-      if (input.sent !== undefined && typeof input.sent !== "boolean")
-        invalid("invalid coverage gap send flag");
-      const sent = input.sent ?? !UNSENT_READ_REASONS.has(reason);
       if (holdUntilAtMs !== null) safeInteger(holdUntilAtMs, "retry time");
       const observedAtMs = safeInteger(input.observedAtMs, "gap time");
+      const askedAtMs = requestedAtForGap(input, observedAtMs);
       const { watermark } = input;
       if (watermark !== undefined) safeInteger(watermark, "gap watermark");
       return mutate(target.partition, [], (tx) => {
@@ -832,13 +840,16 @@ export function sourceReadOperations<Result>(
           prior?.observedAtMs ?? 0,
           confirmedAt(tx, target),
         );
-        if (repeated || known > observedAtMs) return unchanged;
+        if (known > observedAtMs) return unchanged;
+        const recorded =
+          askedAtMs !== false &&
+          noteReadinessAttempt(tx, target, {
+            atMs: observedAtMs,
+            askedAtMs,
+            failed: true,
+          });
+        if (repeated) return recorded ? changed : unchanged;
         withholdPullReadiness(tx, target);
-        noteReadinessAttempt(tx, target, {
-          atMs: observedAtMs,
-          sent,
-          failed: true,
-        });
         appendGap(
           tx,
           target,
@@ -856,17 +867,20 @@ export function sourceReadOperations<Result>(
       input: CapturedTarget & {
         readonly atMs: number;
         readonly sent: boolean;
+        readonly askedAtMs?: number;
       },
     ): Result {
       const captured = checkedCapture(input);
       const atMs = safeInteger(input.atMs, "readiness attempt time");
       if (typeof input.sent !== "boolean") invalid("invalid readiness attempt");
+      if (input.askedAtMs !== undefined)
+        safeInteger(input.askedAtMs, "readiness request time");
       return mutate(captured.partition, [], (tx) => {
         if (latestWatermark(tx, captured) !== captured.watermark)
           return refuse("stale-evidence");
         return noteReadinessAttempt(tx, captured, {
           atMs,
-          sent: input.sent,
+          askedAtMs: input.askedAtMs ?? (input.sent ? atMs : null),
           failed: true,
         })
           ? changed

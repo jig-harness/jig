@@ -44,19 +44,24 @@ export function noteReadinessAttempt(
   { partition, target }: SourceTarget,
   change: {
     readonly atMs: number;
-    readonly sent: boolean;
+    readonly askedAtMs: number | null;
     readonly failed: boolean;
   },
 ): boolean {
   if (!isPull(target)) return false;
   const latest = latestReadinessAttempt(tx, { partition, target });
-  if (change.failed && latest && change.atMs < latest.atMs) return false;
   const prior = latest?.attempt;
+  const overtaken = latest !== undefined && change.atMs < latest.atMs;
   const watermark = latestWatermark(tx, { partition, target });
-  const since = change.failed ? prior?.since || change.atMs : 0;
-  const asked = change.sent
-    ? Math.max(change.atMs, prior?.asked ?? 0)
-    : (prior?.asked ?? null);
+  const since = change.failed
+    ? prior?.since || (overtaken ? 0 : change.atMs)
+    : 0;
+  // A newer failed attempt can have been refused before sending. A delayed
+  // answer may still teach us when the last request actually went out.
+  const asked =
+    change.askedAtMs === null
+      ? (prior?.asked ?? null)
+      : Math.max(change.askedAtMs, prior?.asked ?? 0);
   if (
     prior &&
     prior.watermark === watermark &&
@@ -69,7 +74,7 @@ export function noteReadinessAttempt(
     family: READINESS_ATTEMPT,
     entity: target,
     binding: target,
-    occurredAtMs: change.atMs,
+    occurredAtMs: Math.max(change.atMs, latest?.atMs ?? 0),
     body: { watermark, since, asked },
   });
   return true;

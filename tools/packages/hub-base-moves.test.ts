@@ -379,12 +379,12 @@ test("a Work cursor sees readiness become unanswered at its deadline without wri
   expect(nextDeadline).toBe(started + 600_000);
 });
 
-test.each(["ordinary", "partial"] as const)(
+test.each(["ordinary", "partial", "missing checks"] as const)(
   "%s pull evidence preserves the wait and a stale Merge press is refused",
   async (kind) => {
     using scratch = enrollmentScratch();
     await using hub = await openWork(scratch);
-    const { headers } = await configuredPublisher(scratch, hub);
+    const { headers, signed } = await configuredPublisher(scratch, hub);
     const prior = await firstControl(hub, headers);
     expect(prior.button).toBe("merge");
     scratch.advance(1);
@@ -403,7 +403,8 @@ test.each(["ordinary", "partial"] as const)(
     if (kind === "ordinary") await keepPull(hub, scratch.clock.now());
     else
       await keep(hub, scratch.clock.now(), {
-        coverage: "partial",
+        coverage: kind === "partial" ? "partial" : "complete",
+        missingChecks: kind === "missing checks",
         paths: ["widget.ts"],
       });
     expect((await firstControl(hub, headers)).button).not.toBe("merge");
@@ -418,6 +419,14 @@ test.each(["ordinary", "partial"] as const)(
       reason: expect.stringMatching(/^The forge gave no answer/),
     });
     expect((await firstControl(hub, headers)).button).not.toBe("merge");
+
+    scratch.advance(1);
+    await keep(hub, scratch.clock.now(), { paths: ["widget.ts"] });
+    expect(await snapshotPull(hub, headers, 7)).toMatchObject({
+      mergeReadiness: "ready",
+    });
+    expect(await signed(publisherPoll)).toMatchObject({ status: 200 });
+    expect((await firstControl(hub, headers)).button).toBe("merge");
   },
 );
 
@@ -449,7 +458,7 @@ test("a background refusal cannot start a readiness wait after a concurrent full
   );
 });
 
-test("an earlier full readiness attempt cannot replace the last request time", async () => {
+test("a sent attempt can settle after a newer unsent refusal", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   const { headers } = await configuredPublisher(scratch, hub);
@@ -458,7 +467,6 @@ test("an earlier full readiness attempt cannot replace the last request time", a
     partition,
     target: '["pull",7]',
   });
-  const lastAnswerAt = scratch.clock.now();
   scratch.advance(60_000);
   const earlier = scratch.clock.now();
   scratch.advance(60_000);
@@ -476,16 +484,21 @@ test("an earlier full readiness attempt cannot replace the last request time", a
     }),
   ).toMatchObject({
     ok: true,
-    changed: false,
+    changed: true,
   });
   scratch.advance(600_000);
-  const asked = new Date(lastAnswerAt)
-    .toISOString()
-    .slice(0, 16)
-    .replace("T", " ");
+  const asked = new Date(earlier).toISOString().slice(0, 16).replace("T", " ");
   expect((await snapshotPull(hub, headers, 7))?.reason).toBe(
     `The forge gave no answer. Last asked ${asked} UTC.`,
   );
+  const newer = { ...failure, atMs: scratch.clock.now(), sent: true };
+  expect(await hub.hub.recordReadinessAttempt(newer)).toMatchObject({
+    ok: true,
+    changed: true,
+  });
+  expect(
+    await hub.hub.recordReadinessAttempt({ ...newer, atMs: earlier }),
+  ).toMatchObject({ ok: true, changed: false });
 });
 
 test("an unsent mergeability poll after a base move keeps the previous request time", async () => {

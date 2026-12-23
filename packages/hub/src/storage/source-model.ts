@@ -91,6 +91,7 @@ export interface TrustedReadCommit {
   readonly reads: readonly TrustedRead[];
   readonly links?: readonly LinkAssertion[];
   readonly pullReadiness?: PullReadinessFacts;
+  readonly readinessRequestAtMs?: number | null;
   /** Every review thread of the pull, or null when the read missed a part or
    * a review is still being written. */
   readonly reviewThreads?: readonly ReadThread[] | null;
@@ -166,6 +167,8 @@ export interface CoverageGap extends SourceTarget {
  * moved the target's fence past it. */
 export interface CoverageGapWrite extends CoverageGap {
   readonly watermark?: number;
+  /** The last full readiness send, null if unsent, or false for an ordinary pull read. */
+  readonly readinessRequestAtMs?: number | null | false;
   /** Whether the failed read actually sent a request. False when the budget
    * refused it before sending. */
   readonly sent?: boolean;

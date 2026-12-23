@@ -26,7 +26,10 @@ import {
 } from "./pull-takeover.ts";
 import { appendEvent, decidingRevision, latestEvent } from "./source-events.ts";
 import { pullItem } from "./source-facts.ts";
-import { unansweredReadiness } from "./readiness-attempt.ts";
+import {
+  noteReadinessAttempt,
+  unansweredReadiness,
+} from "./readiness-attempt.ts";
 import type {
   CapturedTarget,
   SourceItemView,
@@ -70,6 +73,17 @@ const generationOf = (db: Queries) =>
     )?.generation ?? 0,
   );
 
+function hasTrustedComparison(row: ReturnType<typeof readRow>): boolean {
+  const history = row?.families[APPROVAL_FAMILY];
+  const comparison = row?.families.comparison;
+  return (
+    history?.coverage === "complete" &&
+    history.trust === "trusted" &&
+    history.revision === comparison?.revision &&
+    comparison.trust === "trusted"
+  );
+}
+
 export function recordPullReadiness(
   db: Queries,
   input: TrustedReadCommit,
@@ -90,18 +104,20 @@ export function recordPullReadiness(
     pull.approvalEvidence?.baseRef,
   );
   const { observedAtMs, headSha, baseSha } = pull;
-  const row = readRow(db, partition, target);
-  const history = row?.families[APPROVAL_FAMILY];
-  const comparison = row?.families.comparison;
   const complete =
     sameBase &&
     coverage === "complete" &&
     Boolean(headSha && baseSha) &&
-    history?.coverage === "complete" &&
-    history.trust === "trusted" &&
-    history.revision === comparison?.revision &&
-    comparison.trust === "trusted";
+    hasTrustedComparison(readRow(db, partition, target));
   const verdict = judgePull(pull, pullReadiness, complete);
+  noteReadinessAttempt(db, input.captured, {
+    atMs: observedAtMs,
+    askedAtMs:
+      input.readinessRequestAtMs === undefined
+        ? observedAtMs
+        : input.readinessRequestAtMs,
+    failed: !complete || verdict.reasons.includes("evidence"),
+  });
   const standing = standingObservation(db, input.captured, {
     pull,
     verdict,

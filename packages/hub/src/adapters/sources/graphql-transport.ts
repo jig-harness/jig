@@ -141,7 +141,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     query: string,
     variables: Fields,
     deadline: Deadline,
-    admission?: Pick<HttpRequest, "budgetKey" | "priority">,
+    admission?: Pick<HttpRequest, "budgetKey" | "priority" | "onSend">,
   ): HttpRequest => {
     const initial =
       source === "github" ? authorization(source, token()) : undefined;
@@ -160,7 +160,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
   };
 
   const githubRest: SourceTransport = async (call) => {
-    const { operation, deadline, budgetKey, priority } = call;
+    const { operation, deadline, budgetKey, priority, onSend } = call;
     const path = restPath(call);
     if (source !== "github" || path === undefined)
       return { kind: "refused", code: "invalid-reply" };
@@ -168,6 +168,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     const request = {
       key,
       budgetKey,
+      onSend,
       priority: permission ? false : priority,
       url: `https://api.github.com${path}`,
       authorization: authorization(source, token()),
@@ -203,7 +204,9 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
     deadline,
     budgetKey,
     priority,
+    onSend,
   }) => {
+    onSend?.(null);
     if (
       operation === COMPARE_OPERATION ||
       operation === TREE_OPERATION ||
@@ -217,6 +220,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
         deadline,
         budgetKey,
         priority,
+        onSend,
         destination: GRAPHQL_URL[source],
       });
     const faults = source === "github" ? PULL_FAULTS.get(operation) : undefined;
@@ -233,6 +237,7 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
       deadline,
       budgetKey,
       priority,
+      onSend,
       destination: GRAPHQL_URL[source],
     });
   };
@@ -245,11 +250,12 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
       deadline,
       budgetKey,
       priority,
+      onSend,
     }: Parameters<SourceTransport>[0],
   ) => {
     const answer = await sendGraphql(
       send,
-      request(query, variables, deadline, { budgetKey, priority }),
+      request(query, variables, deadline, { budgetKey, priority, onSend }),
     );
     if (answer.kind !== "success") return answer;
     const body = fieldsOf(answer.value.body);

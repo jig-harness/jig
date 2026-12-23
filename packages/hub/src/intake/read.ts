@@ -34,6 +34,8 @@ export interface SourceRequest {
   readonly deadline: Deadline;
   readonly budgetKey?: string | undefined;
   readonly priority?: boolean | undefined;
+  /** A transport that tracks sends first reports null, then timestamps each send. */
+  readonly onSend?: ((atMs: number | null) => void) | undefined;
 }
 
 /** The decoded answer, as the source sent it. */
@@ -96,16 +98,26 @@ export function readSent(failure: {
 }): boolean {
   return failure.sent ?? !UNSENT_READ_REASONS.has(failure.code);
 }
-export type ReadOutcome<Value> = Outcome<Value, CoverageGapReason, ReadHold>;
+export type ReadOutcome<Value> = Outcome<Value, CoverageGapReason, ReadHold> & {
+  /** Full pull reads report their last send, or null if refused before sending.
+   * An ordinary pull read reports false. */
+  readonly readinessRequestAtMs?: number | null | false;
+};
 
-/** A refusal of a later page still belongs to a read that sent a request. */
-export function withReadSendEvidence<T>(
+/** Attach the latest send, which may have come from the shared batch page. */
+export function withPullSendEvidence<T>(
   answer: ReadOutcome<T>,
-  sent: boolean,
+  lastSentAtMs: number | null,
+  managed: boolean,
 ): ReadOutcome<T> {
-  return sent && !answer.ok
-    ? { ...answer, failure: { ...answer.failure, sent: true } }
-    : answer;
+  const readinessRequestAtMs = managed ? lastSentAtMs : false;
+  return answer.ok
+    ? { ...answer, readinessRequestAtMs }
+    : {
+        ...answer,
+        readinessRequestAtMs,
+        failure: { ...answer.failure, sent: lastSentAtMs !== null },
+      };
 }
 
 /** What a trusted read of one target found. */
@@ -195,7 +207,7 @@ export interface PageReader {
 interface ReadOrigin {
   readonly startedAtMs?: number;
   readonly authorityGeneration?: number;
-  readonly sent?: boolean;
+  readonly lastSentAtMs?: number | null;
 }
 
 /**
@@ -209,14 +221,14 @@ export function startRead(
   subject: SourceSubject,
   signal: AbortSignal | undefined,
   origin?: ReadOrigin,
-): PageReader & { readonly sent: boolean } {
+): PageReader & { readonly lastSentAtMs: number | null } {
   const { clock } = source.governed;
   const deadline = startDeadline(clock, {
     allowancesMs: [source.timeoutMs ?? READ_TIMEOUT_MS],
     ...(signal === undefined ? {} : { signal }),
   });
   let generation = origin?.authorityGeneration;
-  let sent = origin?.sent ?? false;
+  let lastSentAtMs = origin?.lastSentAtMs ?? null;
   let additionalGenerations: readonly number[] | undefined;
 
   /** The generation the source is served at, which no page may change. */
@@ -269,10 +281,50 @@ export function startRead(
       : unread("outside-scope", null, undefined, false);
   }
 
+  async function sendPage(
+    request: PageRequest,
+    budgetKey: string | undefined,
+    priority: boolean | undefined,
+  ) {
+    let thrown: string | undefined;
+    let sentAtMs: number | null = null;
+    const call: CallRequest<SourceAnswer> = {
+      key: source.key,
+      budgetKey,
+      cost: source.pageCost ?? 1,
+      deadline,
+      requestId: source.requestId(),
+      async send({ destination, deadline }) {
+        // A transport without its own clock evidence starts here.
+        sentAtMs = clock.wallMs();
+        try {
+          return await source.transport({
+            ...request,
+            destination,
+            budgetKey,
+            priority,
+            deadline,
+            onSend: (atMs) => {
+              sentAtMs = atMs;
+            },
+          });
+        } catch (error) {
+          // The governed call answers only that something was thrown.
+          thrown = faultKind(error);
+          throw error;
+        }
+      },
+    };
+    const outcome = await governedCall(source.governed, call);
+    if (sentAtMs !== null && (outcome.ok || outcome.failure.requests > 0))
+      lastSentAtMs = Math.max(lastSentAtMs ?? sentAtMs, sentAtMs);
+    return { outcome, thrown };
+  }
+
   return {
     startedAtMs: origin?.startedAtMs ?? clock.wallMs(),
-    get sent() {
-      return sent;
+    get lastSentAtMs() {
+      return lastSentAtMs;
     },
     get authorityGeneration() {
       return generation;
@@ -286,31 +338,7 @@ export function startRead(
       const reset = source.quotaResetAtMs?.();
       if (reset !== undefined)
         return unread("quota-wait", reset, undefined, false);
-      let thrown: string | undefined;
-      const call: CallRequest<SourceAnswer> = {
-        key: source.key,
-        budgetKey,
-        cost: source.pageCost ?? 1,
-        deadline,
-        requestId: source.requestId(),
-        async send({ destination, deadline }) {
-          try {
-            return await source.transport({
-              ...request,
-              destination,
-              budgetKey,
-              priority,
-              deadline,
-            });
-          } catch (error) {
-            // The governed call answers only that something was thrown.
-            thrown = faultKind(error);
-            throw error;
-          }
-        },
-      };
-      const outcome = await governedCall(source.governed, call);
-      sent ||= outcome.ok || outcome.failure.requests > 0;
+      const { outcome, thrown } = await sendPage(request, budgetKey, priority);
       if (outcome.ok) {
         // Keep the answer only if the source is still served at the same
         // authority generation now that it has arrived, on any page.

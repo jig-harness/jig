@@ -62,6 +62,7 @@ export async function keep(
     whenReady?: boolean;
     coverage?: "complete" | "partial";
     failed?: boolean;
+    missingChecks?: boolean;
     conflict?: boolean;
     headBranch?: string;
     reviewer?: "human" | "bot";
@@ -82,6 +83,7 @@ export async function keep(
     whenReady = true,
     coverage,
     failed,
+    missingChecks,
     conflict,
     headBranch,
     reviewer,
@@ -129,7 +131,9 @@ export async function keep(
             reviewSkipped: false,
           },
         ]
-      : [],
+      : missingChecks
+        ? null
+        : [],
     mergeable: conflict ? "CONFLICTING" : "MERGEABLE",
     mergeState: behind ? "BEHIND" : "CLEAN",
     threadsComplete: true,

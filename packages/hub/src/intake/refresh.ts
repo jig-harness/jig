@@ -188,7 +188,8 @@ export function createSourceRefresher(
     item: SourceTarget | CapturedTarget,
     reason: CoverageGapReason,
     named: number | null,
-    sent = true,
+    sent: boolean,
+    readinessRequestAtMs?: number | null | false,
   ): Promise<RefreshResult> {
     const { partition, target } = item;
     const observedAtMs = nowMs();
@@ -204,6 +205,7 @@ export function createSourceRefresher(
       holdUntilAtMs,
       observedAtMs,
       sent,
+      ...(readinessRequestAtMs === undefined ? {} : { readinessRequestAtMs }),
       ...("watermark" in item ? { watermark: item.watermark } : {}),
     });
     if (!decision.ok) return { kind: "refused", code: decision.code };
@@ -215,6 +217,7 @@ export function createSourceRefresher(
    * remove a row, so absence is a gap where one is kept. */
   async function settleAbsence(
     captured: CapturedTarget,
+    readinessRequestAtMs?: number | null | false,
   ): Promise<RefreshResult | undefined> {
     const decision = await storage.recordTrustedAbsence({
       captured,
@@ -226,7 +229,15 @@ export function createSourceRefresher(
     }
     if (decision.code === "stale-evidence") return undefined;
     return decision.code === "revision-conflict"
-      ? unlessOvertaken(await leaveGap(captured, "not-visible", null))
+      ? unlessOvertaken(
+          await leaveGap(
+            captured,
+            "not-visible",
+            null,
+            true,
+            readinessRequestAtMs,
+          ),
+        )
       : { kind: "refused", code: decision.code };
   }
 
@@ -246,16 +257,24 @@ export function createSourceRefresher(
     captured: CapturedTarget,
     answer: ReadOutcome<TargetAnswer>,
   ): Promise<RefreshResult | undefined> {
+    const { readinessRequestAtMs } = answer;
     if (!answer.ok) {
       const { partition } = captured;
       const { code, holdUntilAtMs, cause } = answer.failure;
       if (cause !== undefined)
         options.onDefect?.({ stage: "read", partition, cause });
       return unlessOvertaken(
-        await leaveGap(captured, code, holdUntilAtMs, readSent(answer.failure)),
+        await leaveGap(
+          captured,
+          code,
+          holdUntilAtMs,
+          readSent(answer.failure),
+          readinessRequestAtMs,
+        ),
       );
     }
-    if (answer.value.kind === "absent") return await settleAbsence(captured);
+    if (answer.value.kind === "absent")
+      return await settleAbsence(captured, readinessRequestAtMs);
     const {
       sourceUpdatedAtMs,
       coverage,
@@ -270,6 +289,9 @@ export function createSourceRefresher(
       coverage,
       reads,
       ...(pullReadiness ? { pullReadiness } : {}),
+      ...(readinessRequestAtMs === undefined || readinessRequestAtMs === false
+        ? {}
+        : { readinessRequestAtMs }),
       ...(reviewThreads === undefined ? {} : { reviewThreads }),
       ...(links.length === 0 ? {} : { links }),
     });
@@ -313,6 +335,7 @@ export function createSourceRefresher(
     }
     let moved: CoverageGapReason = "stale-evidence";
     let readAt: SourceTarget | CapturedTarget = target;
+    let lastRequest: ReadOutcome<TargetAnswer>["readinessRequestAtMs"];
     for (let reads = 0; reads < maxReads; reads += 1) {
       const { partition } = target;
       const captured = await storage.captureSourceTarget({
@@ -321,12 +344,19 @@ export function createSourceRefresher(
       });
       began(captured);
       const answer = await reader.read(target, signal, priority);
+      lastRequest = answer.readinessRequestAtMs;
       if (!answer.ok && answer.failure.code === "source-moved") {
         moved = "source-moved";
         // An older judgment cannot survive a comparison known to have moved,
         // even while another governed read is in flight.
         if (answer.failure.retireReadiness)
-          await leaveGap(captured, moved, null);
+          await leaveGap(
+            captured,
+            moved,
+            null,
+            readSent(answer.failure),
+            lastRequest,
+          );
         readAt = captured;
         continue;
       }
@@ -335,7 +365,11 @@ export function createSourceRefresher(
       moved = "stale-evidence";
       readAt = target;
     }
-    return unlessOvertaken(await leaveGap(readAt, moved, null)) ?? OVERTAKEN;
+    return (
+      unlessOvertaken(
+        await leaveGap(readAt, moved, null, false, lastRequest),
+      ) ?? OVERTAKEN
+    );
   }
 
   /** Read once, for as long as `captured` is the newest evidence. */
@@ -377,7 +411,8 @@ export function createSourceRefresher(
       const cause = faultKind(error);
       options.onDefect?.({ stage: "refresh", partition, cause });
       return (
-        unlessOvertaken(await leaveGap(failing, "defect", null)) ?? OVERTAKEN
+        unlessOvertaken(await leaveGap(failing, "defect", null, false)) ??
+        OVERTAKEN
       );
     }
   }
@@ -410,7 +445,7 @@ export function createSourceRefresher(
   async function settleBackground(
     captured: CapturedTarget,
     answer: ReadOutcome<TargetAnswer>,
-    askedAtMs: number,
+    beganAtMs: number,
   ): Promise<RefreshResult | undefined> {
     if (answer.ok || !waitsForQuota(answer.failure.code))
       return settle(captured, answer);
@@ -419,8 +454,11 @@ export function createSourceRefresher(
     const atMs = nowMs();
     const recorded = await storage.recordReadinessAttempt({
       ...captured,
-      atMs: askedAtMs,
+      atMs: beganAtMs,
       sent: readSent(answer.failure),
+      ...(typeof answer.readinessRequestAtMs === "number"
+        ? { askedAtMs: answer.readinessRequestAtMs }
+        : {}),
     });
     // The refusal still holds the poll when this pull's evidence has moved.
     if (!recorded.ok && recorded.code !== "stale-evidence")

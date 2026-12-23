@@ -253,10 +253,10 @@ export function feedChangeOf(
     if (
       row.family === "pull-takeover" ||
       row.family === "pull-settlement" ||
-      row.family === "mergeability-attempt" ||
-      row.family === READINESS_ATTEMPT
+      row.family === "mergeability-attempt"
     )
       touch(row.p, row.entity);
+    if (row.family === READINESS_ATTEMPT) add(waiting, row.p, row.entity);
     const isPull = String(row.entity).startsWith('["pull",');
     if (row.family === "coverage-gap" && isPull) add(rounds, row.p, row.entity);
   }
