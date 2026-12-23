@@ -58,6 +58,8 @@ function requestRefusal(code: StorageRefusal): RequestRefusal {
     "already-consumed": "already-consumed",
     "key-reused": "key-reused",
     "grant-stale": "grant-stale",
+    "incarnation-fenced": "incarnation-fenced",
+    "owner-ineligible": "owner-ineligible",
     "combination-refused": "version-incompatible",
     "reconciliation-proof-invalid": "reconciliation-proof-invalid",
     "escalation-required": "reconciliation-proof-invalid",
@@ -154,15 +156,9 @@ export function effectHandlers(
     const repository = targetRepository(target);
     if (repository !== undefined && !repositories.includes(repository))
       throw new RequestRefusal("outside-scope");
-    if (
-      payload.ownerLeaseId !== undefined ||
-      payload.ownerGeneration !== undefined ||
-      "reviewAssignment" in target
-    )
-      return false;
+    if ("reviewAssignment" in target) return false;
     switch (payload.effectKind) {
       case "launch":
-        return payload.target.workflow !== "owner.duty";
       case "git.push":
         return true;
       case "forge.write":

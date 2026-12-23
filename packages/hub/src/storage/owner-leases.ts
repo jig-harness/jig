@@ -7,6 +7,7 @@ import {
   first,
   HubStorageError,
   identifier,
+  isIdentifier,
   type Queries,
   refuse,
   safeInteger,
@@ -19,6 +20,7 @@ import {
   type CheckedHost,
   decidedNow,
   hostGrantMatches,
+  parseStoredJson,
   quarantined,
 } from "./records.ts";
 import {
@@ -50,6 +52,35 @@ export interface HeldOwnerLease {
   readonly ownerGeneration: number;
 }
 
+/** The owner lease pinned by the Hub when it records a duty offer. */
+export type OwnerDuty = HeldOwnerLease;
+export type OwnerProof = Partial<Omit<HeldOwnerLease, "repo">>;
+
+export function isOwnerDuty(value: unknown): value is OwnerDuty {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "repo" in value &&
+    isIdentifier(value.repo) &&
+    "ownerLeaseId" in value &&
+    typeof value.ownerLeaseId === "string" &&
+    /^[a-f0-9]{32}$/.test(value.ownerLeaseId) &&
+    "ownerGeneration" in value &&
+    typeof value.ownerGeneration === "number" &&
+    Number.isSafeInteger(value.ownerGeneration) &&
+    value.ownerGeneration > 0 &&
+    Object.keys(value).length === 3
+  );
+}
+
+export function readOwnerDuty(body: string | null | undefined) {
+  if (body === null || body === undefined) return undefined;
+  const duty = parseStoredJson(body);
+  if (!isOwnerDuty(duty))
+    throw new HubStorageError("invalid-database", "invalid stored owner duty");
+  return duty;
+}
+
 export interface OwnerLeaseRenewal extends CheckedHost {
   readonly authorityGeneration: number;
   readonly ownerLeases: readonly HeldOwnerLease[];
@@ -61,17 +92,17 @@ interface OwnerLeaseReceipt {
   readonly leaseExpiresAtMs: number;
 }
 
+type OwnerLeaseFailure =
+  | "lease-lost"
+  | "lease-expired"
+  | "owner-ineligible"
+  | "grant-stale"
+  | "incarnation-fenced"
+  | "quarantine-active";
+
 type OwnerLeaseOutcome = { readonly ownerLeaseId: string } & (
   | { readonly status: "renewed"; readonly leaseExpiresAtMs: number }
-  | {
-      readonly status:
-        | "lease-lost"
-        | "lease-expired"
-        | "owner-ineligible"
-        | "grant-stale"
-        | "incarnation-fenced"
-        | "quarantine-active";
-    }
+  | { readonly status: OwnerLeaseFailure }
 );
 
 interface StoredOwnerLease {
@@ -222,13 +253,12 @@ function replayOwnerLease(
     : conflict("lease-expired");
 }
 
-/** Extend one owner lease, or say why it must end. */
-function renewed(
+/** The strict expiry for new work. The drain only delays a successor. */
+function leaseDeadline(
   tx: Queries,
-  input: OwnerLeaseRenewal,
+  input: CheckedHost & { readonly authorityGeneration?: number },
   held: HeldOwnerLease,
-  leaseMs: number,
-): OwnerLeaseOutcome {
+): number | OwnerLeaseFailure {
   const { ownerLeaseId, repo } = held;
   const { hostId, nowMs } = input;
   const lease = storedOwnerLease(tx, repo);
@@ -237,26 +267,65 @@ function renewed(
     lease.host_id !== hostId ||
     lease.generation !== BigInt(held.ownerGeneration)
   )
-    return { ownerLeaseId, status: "lease-lost" };
-  if (lease.boot !== input.boot)
-    return { ownerLeaseId, status: "incarnation-fenced" };
-  if (quarantined(tx, nowMs))
-    return { ownerLeaseId, status: "quarantine-active" };
+    return "lease-lost";
+  if (lease.boot !== input.boot) return "incarnation-fenced";
+  if (quarantined(tx, nowMs)) return "quarantine-active";
   const enrollment = readEnrollment(tx, hostId);
-  if (!enrollment?.ownerEligible)
-    return { ownerLeaseId, status: "owner-ineligible" };
+  if (!enrollment?.ownerEligible || enrollment.role !== "dispatcher")
+    return "owner-ineligible";
   if (
-    !instanceGenerationMatches(tx, input.authorityGeneration) ||
+    enrollment.status !== "active" ||
+    enrollment.boot !== input.boot ||
+    enrollment.grantRevision !== input.grantRevision ||
+    (input.authorityGeneration !== undefined &&
+      !instanceGenerationMatches(tx, input.authorityGeneration)) ||
     !hostGrantMatches(tx, "work", input) ||
     lease.grant_rev !== BigInt(input.grantRevision) ||
     !enrollment.scope.repositories.includes(repo)
   )
-    return { ownerLeaseId, status: "grant-stale" };
-  if (lease.released_ms !== null) return { ownerLeaseId, status: "lease-lost" };
-  if (storedInteger(lease.expires_ms, "owner lease expiry") <= nowMs)
-    return { ownerLeaseId, status: "lease-expired" };
+    return "grant-stale";
+  if (lease.released_ms !== null) return "lease-lost";
+  const expiresAtMs = storedInteger(lease.expires_ms, "owner lease expiry");
+  return expiresAtMs <= nowMs ? "lease-expired" : expiresAtMs;
+}
+
+/** Match the request to the saved duty before looking up its repository lease.
+ * Ordinary work cannot use owner authority. */
+export function checkDutyLease(
+  tx: Queries,
+  host: CheckedHost & { readonly authorityGeneration?: number },
+  duty: OwnerDuty | undefined,
+  { ownerLeaseId, ownerGeneration }: OwnerProof,
+) {
+  if (!duty)
+    return ownerLeaseId === undefined && ownerGeneration === undefined
+      ? ({ ok: true, expiresAtMs: Infinity } as const)
+      : refuse("outside-scope");
+  if (ownerLeaseId === undefined || ownerGeneration === undefined)
+    return refuse("outside-scope");
+  if (
+    ownerLeaseId !== duty.ownerLeaseId ||
+    ownerGeneration !== duty.ownerGeneration
+  )
+    return refuse("lease-lost");
+  const expiresAtMs = leaseDeadline(tx, host, duty);
+  return typeof expiresAtMs === "number"
+    ? ({ ok: true, expiresAtMs } as const)
+    : refuse(expiresAtMs);
+}
+
+/** Extend one owner lease, or say why it must end. */
+function renewed(
+  tx: Queries,
+  input: OwnerLeaseRenewal,
+  held: HeldOwnerLease,
+  leaseMs: number,
+): OwnerLeaseOutcome {
+  const { ownerLeaseId, repo } = held;
+  const deadline = leaseDeadline(tx, input, held);
+  if (typeof deadline !== "number") return { ownerLeaseId, status: deadline };
   const leaseExpiresAtMs = safeInteger(
-    nowMs + leaseMs,
+    input.nowMs + leaseMs,
     "renewed owner lease expiry",
   );
   tx.run(sql`UPDATE owner_lease SET expires_ms=${leaseExpiresAtMs}

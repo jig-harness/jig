@@ -13,6 +13,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { checkDutyLease } from "./owner-leases.ts";
 import { decidedNow } from "./records.ts";
 import { retrySlotObstacle } from "./retry.ts";
 import {
@@ -28,6 +29,7 @@ import {
   type ClaimEvidence,
   decideWorkClaim,
   offeredScopeRefusal,
+  ownerDutyOfOffer,
   type WorkClaim,
 } from "./work.ts";
 
@@ -100,6 +102,13 @@ function replayClaim(tx: Queries, input: KeyedWorkClaim, outcome: unknown) {
   if (!attempt || attempt.terminal !== null) return conflict("attempt-closed");
   if (attempt.host_id !== input.hostId || attempt.boot !== input.boot)
     return grantStale;
+  const ownership = checkDutyLease(
+    tx,
+    input,
+    ownerDutyOfOffer(tx, input.offerId),
+    input,
+  );
+  if (!ownership.ok) return ownership;
   const expiresAtMs = storedInteger(attempt.expires_ms, "stored lease expiry");
   if (Math.min(value.leaseExpiresAtMs, expiresAtMs) > input.nowMs)
     return { ...unchanged, value };
@@ -159,6 +168,8 @@ export function claimOperations(
         evaluationGeneration,
         leaseId,
         expiresAtMs,
+        ownerLeaseId,
+        ownerGeneration,
       } = request;
       [workId, offerId, leaseId].forEach(identifier);
       safeInteger(authorityGeneration, "claim authority generation", 1);
@@ -176,6 +187,8 @@ export function claimOperations(
           expectedEvidenceRevision,
           evaluationGeneration,
           grantRevision,
+          ...(ownerLeaseId === undefined ? {} : { ownerLeaseId }),
+          ...(ownerGeneration === undefined ? {} : { ownerGeneration }),
         },
         receivedAtMs,
       );
@@ -191,8 +204,16 @@ export function claimOperations(
             return replayClaim(tx, input, checked.replay.outcome);
           const scope = offeredScopeRefusal(tx, input, repositories);
           if (scope) return scope;
-          if (providerRefusal !== undefined)
+          if (providerRefusal !== undefined) {
+            const ownership = checkDutyLease(
+              tx,
+              input,
+              ownerDutyOfOffer(tx, input.offerId),
+              input,
+            );
+            if (!ownership.ok) return ownership;
             return endOfferForProviderPolicy(tx, input, providerRefusal);
+          }
           if (expiresAtMs <= nowMs) return refuse("lease-unavailable");
           if (retrySlotObstacle(tx, workId)) return refuse("work-unavailable");
           const decided = decideWorkClaim(tx, input, held);
