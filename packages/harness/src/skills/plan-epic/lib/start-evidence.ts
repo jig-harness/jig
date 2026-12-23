@@ -52,15 +52,8 @@ function unverifiedComment(c: IssueComment): boolean {
   );
 }
 
-/**
- * Whether the comments hold a claim marker no terminal outcome (`released` or
- * `unresolved`, matching `claim-token.ts`) ended. Both a claim and the outcome
- * that ends it count only from the planner's credential or a trusted author.
- * A verified non-writer's comment is ignored, while an unended claim-shaped
- * comment whose authorship cannot be verified yields `indeterminate` so the
- * planner does not proceed as though no claim exists.
- */
-export function claimStatus(comments: readonly IssueComment[]): ClaimStatus {
+/** The attempts a trusted comment recorded a terminal claim outcome for. */
+function endedAttempts(comments: readonly IssueComment[]): Set<string> {
   const ended = new Set<string>();
   for (const c of comments) {
     // Only the planner's credential or a trusted author can end a claim; a
@@ -70,6 +63,19 @@ export function claimStatus(comments: readonly IssueComment[]): ClaimStatus {
     if (outcome !== null && isTerminalClaimOutcome(outcome.outcome))
       ended.add(outcome.attempt);
   }
+  return ended;
+}
+
+/**
+ * Whether the comments hold a claim marker no terminal outcome (`released` or
+ * `unresolved`, matching `claim-token.ts`) ended. Both a claim and the outcome
+ * that ends it count only from the planner's credential or a trusted author.
+ * A verified non-writer's comment is ignored, while an unended claim-shaped
+ * comment whose authorship cannot be verified yields `indeterminate` so the
+ * planner does not proceed as though no claim exists.
+ */
+export function claimStatus(comments: readonly IssueComment[]): ClaimStatus {
+  const ended = endedAttempts(comments);
   let sawIndeterminate = false;
   for (const c of comments) {
     const marker = readClaimMarker(c.body);
