@@ -18,6 +18,7 @@ import {
 } from "./epic-graph.ts";
 import { initialQuery, type ListQuery, makeFacets } from "./facets.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { onDemandReadDue } from "./viewer-rules.ts";
 import { mergeStatus } from "./merge-evidence.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 import {
@@ -221,6 +222,7 @@ export class EpicView {
   #idsKey = "";
   #needsRefresh = true;
   #requestedPages = 1;
+  #askedAt = 0;
 
   constructor(viewer: LiveViewer, id?: string) {
     this.#viewer = viewer;
@@ -282,7 +284,10 @@ export class EpicView {
     if (state.phase !== "live") {
       this.#needsRefresh ||= !!this.#signal;
       this.dispose();
-    } else if (this.#needsRefresh) {
+    } else if (
+      this.#needsRefresh ||
+      (!this.#signal && onDemandReadDue(state, this.#askedAt))
+    ) {
       this.#request(undefined, this.#requestedPages);
     }
     this.#render();
@@ -351,6 +356,7 @@ export class EpicView {
 
   #request(cursor?: string, count = 1): void {
     if (!this.#id || this.#state.phase !== "live") return;
+    this.#askedAt = this.#state.now;
     this.dispose();
     this.#needsRefresh = false;
     this.#requestedPages = cursor ? this.#cursors.size + 2 : count;

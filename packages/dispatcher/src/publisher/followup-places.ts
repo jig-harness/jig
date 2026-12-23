@@ -2,12 +2,8 @@
 // what the repository's branches say of the merge and of closing its issue.
 import type { OpsCheck } from "../../../../plugin/shared/ops-check.ts";
 import type { OpsQuestion } from "../host/ops-check.ts";
-import {
-  carryFollowup,
-  FollowupChanged,
-  type Places,
-  takenBy,
-} from "./followup.ts";
+import { carryFollowup, FollowupChanged } from "./followup-carry.ts";
+import { type Places, takenBy } from "./followup.ts";
 import type { githubForge } from "./forge.ts";
 import type { gitRepository } from "./git.ts";
 import { followupTrackerFor } from "./linear-tracker.ts";

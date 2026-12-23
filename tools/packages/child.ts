@@ -3,6 +3,7 @@
 import { timeoutSec } from "../../lib/bounded-shell.ts";
 import {
   readBounded,
+  settleRooted,
   spawnRooted,
   type TreeEnder,
 } from "../../lib/tree-root.ts";
@@ -168,33 +169,36 @@ export async function runRooted(
     // Windows ends descendants by parent, whatever their group.
     ...(process.platform === "win32" ? {} : { endTree }),
   });
-  // The tree's root holds the pipes until the tree is ended, so it is ended as
-  // the command reports and the streams are then read to their end.
-  let timedOut = false;
-  const finished = tree.ended.then((end) => {
+  // Observe the report before settleRooted ends the root's group.
+  void tree.ended.then(() => {
     commandEnded = true;
-    timedOut = tree.timedOut();
-    tree.end("SIGKILL");
-    return end;
   });
-  const [stdout, stderr, ended] = await Promise.all([
-    readBounded(tree.child.stdout, finished),
-    readBounded(tree.child.stderr, finished),
-    finished,
-  ]);
+  // The tree's root holds the pipes until bounded cleanup ends it, so keep
+  // reading from spawn and start the drain grace only after cleanup settles.
+  const settled = settleRooted(tree);
+  const [stdout, stderr, { end, rootGone, cleanupError, timedOut }] =
+    await Promise.all([
+      readBounded(tree.child.stdout, settled),
+      readBounded(tree.child.stderr, settled),
+      settled,
+    ]);
   tree.release();
-  const uncleaned = timedOut ? tree.cleanupError() : undefined;
   const errors =
-    uncleaned === undefined
-      ? stderr.text
-      : `${stderr.text}\nprocesses may still be running: ${uncleaned}\n`;
+    timedOut && cleanupError !== undefined
+      ? `${stderr.text}\nprocesses may still be running: ${cleanupError}\n`
+      : stderr.text;
   return {
     stdout: stdout.text,
     stderr: errors,
     output: `${stdout.text}${errors}`,
-    code: ended.code,
-    // Output cut short can hide a file or a task, so it is no result.
-    reported: ended.reported && stdout.complete && stderr.complete,
+    code: end.code,
+    // Output cut short or failed tree cleanup can hide a file or a task, so it is no result.
+    reported:
+      end.reported &&
+      rootGone &&
+      cleanupError === undefined &&
+      stdout.complete &&
+      stderr.complete,
     timedOut,
     timeoutMs: seconds * 1000,
   };

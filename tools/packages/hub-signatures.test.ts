@@ -8,6 +8,18 @@ import {
   parseHostSignature,
   verifyHostSignature,
 } from "../../packages/hub/src/server/signatures.ts";
+import {
+  createHubClient,
+  type SignedOptions,
+} from "../../packages/protocol/src/hub-client.ts";
+import {
+  type EffectRefusedReply,
+  isEffectRefusedReply,
+} from "../../packages/protocol/src/contract/entry.ts";
+import {
+  keyFingerprint,
+  wirePublicKey,
+} from "../../packages/protocol/src/host-proof.ts";
 
 const host = generateKeyPairSync("ed25519");
 const hub = generateKeyPairSync("ed25519");
@@ -202,6 +214,133 @@ test("rejects malformed and missing proof headers without losing unique reply co
     code: "invalid-request",
   });
 });
+
+test("the pinned client requires HTTP 200 for a signed success reply", async () => {
+  const instanceId = "hub-test";
+  const signReply = createHubReplySigner(hub.privateKey);
+  let status = 200;
+  using server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const {
+        id,
+        payload: { challenge },
+      } = (await request.json()) as {
+        id: string;
+        payload: { challenge: string };
+      };
+      const replyBody = Buffer.from(
+        JSON.stringify({
+          kind: "epoch.current",
+          v: 1,
+          id: "reply",
+          replyTo: id,
+          payload: {
+            instanceId,
+            recoveryEpoch: 2,
+            quarantineActive: false,
+            quarantineEndsAtMs: 0,
+            issuedAtMs: 100,
+            challenge,
+          },
+        }),
+      );
+      const headers = new Headers();
+      signReply(headers, {
+        instanceId,
+        recoveryEpoch: 2,
+        nonce: challenge,
+        kind: "epoch.current",
+        version: 1,
+        status,
+        body: replyBody,
+      });
+      return new Response(new Uint8Array(replyBody), { headers, status });
+    },
+  });
+  const client = createHubClient(
+    {
+      hubUrl: server.url.origin,
+      instanceId,
+      hubKeyFingerprint: keyFingerprint(wirePublicKey(hub.publicKey)),
+    },
+    { now: () => 100 },
+  );
+  expect(await client.fetchEpoch()).toMatchObject({ recoveryEpoch: 2 });
+  status = 503;
+  await expect(client.fetchEpoch()).rejects.toMatchObject({
+    code: "unverified-reply",
+  });
+});
+
+test.each([
+  [403, "grant-stale"],
+  [409, "stale-revision"],
+] as const)(
+  "the pinned client delivers a signed HTTP %i effect refusal its caller expects",
+  async (status, code) => {
+    const instanceId = "hub-test";
+    const reply: EffectRefusedReply = {
+      kind: "effect.refused",
+      v: 1,
+      id: "reply",
+      replyTo: "reserve",
+      payload: {
+        workId: "work",
+        attempt: 1,
+        expectedEvidenceRevision: 1,
+        currentEvidenceRevision: 2,
+        code,
+      },
+    };
+    const body = Buffer.from(JSON.stringify(reply));
+    const signReply = createHubReplySigner(hub.privateKey);
+    using server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        const requestNonce = hostSignatureNonce(request.headers);
+        if (!requestNonce) throw new Error("Missing host request nonce");
+        const headers = new Headers();
+        signReply(headers, {
+          instanceId,
+          recoveryEpoch: 2,
+          nonce: requestNonce,
+          kind: reply.kind,
+          version: reply.v,
+          status,
+          body,
+        });
+        return new Response(new Uint8Array(body), { headers, status });
+      },
+    });
+    const client = createHubClient(
+      {
+        hubUrl: server.url.origin,
+        instanceId,
+        hubKeyFingerprint: keyFingerprint(wirePublicKey(hub.publicKey)),
+      },
+      { now: () => 100 },
+    );
+    const signer = {
+      credentialId: "test-key",
+      incarnation: "boot-1",
+      authorityGeneration: 1,
+      key: host.privateKey,
+    };
+    const ask = (options?: SignedOptions) =>
+      client.signed(
+        "/v1/effect/reserve",
+        { id: reply.replyTo },
+        signer,
+        isEffectRefusedReply,
+        options,
+      );
+    expect(await ask({ refusal: isEffectRefusedReply })).toEqual(reply);
+    await expect(ask()).rejects.toMatchObject({ code: "unverified-reply" });
+  },
+);
 
 test("signs a reply over its transmitted bytes, status and correlation fields", () => {
   const replyBody = Buffer.from(

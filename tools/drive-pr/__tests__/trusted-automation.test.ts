@@ -667,9 +667,11 @@ describe("the kept read", () => {
     expect(read?.ok).toBe(false);
   });
 
-  it("does not read at all where an own association already satisfies condition 8", async () => {
-    const own = forgeFacts(BASE, { authorAssociation: "MEMBER" });
-    expect(await automationFor("o/r", own, rules, 5, cache())).toBeUndefined();
+  it("still checks a listed bot when association alone cannot satisfy condition 8", async () => {
+    const associated = forgeFacts(BASE, { authorAssociation: "MEMBER" });
+    expect(await automationFor("o/r", associated, rules, 5, cache())).toEqual(
+      ok(kept.facts),
+    );
   });
 
   it("does not read at all where a qualifying approval already satisfies condition 8", async () => {

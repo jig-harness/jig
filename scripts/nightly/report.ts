@@ -4,8 +4,9 @@
 // run's report to the job summary, and reconciles the one tracking issue
 // (tracking-issue.ts): a failing run opens it or comments on it, a passing
 // run closes it. The report names each job that did not succeed and how it
-// ended, the new failures per job, and the recorded failures that passed,
-// whose baseline entries should go.
+// ended, the new failures per job, the recorded failures that passed, whose
+// baseline entries should go, and the recorded hook failures not seen whose
+// hooks may have been skipped, whose entries a person verifies.
 //
 // Usage: bun scripts/nightly/report.ts --results <dir>
 // Reads GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_SHA and
@@ -17,7 +18,7 @@ import {
   ghProcess,
   type GhTransport,
 } from "../../modules/M10-environments-deploy/reference/external-preconditions/deadline.ts";
-import { NightlyError, type TestId } from "./baseline.ts";
+import { failureCode, NightlyError, type TestId } from "./baseline.ts";
 import type { NightlyResult, StaleEntry } from "./classify.ts";
 import { parseRunJobList, readResults } from "./results.ts";
 import { githubTracking, reconcileTrackingIssue } from "./tracking-issue.ts";
@@ -73,7 +74,7 @@ export function listJobs(
 type Listed = TestId & Partial<StaleEntry> & { platform?: string };
 
 const line = (test: Listed) =>
-  `- ${code(test.file)}: ${code(test.name)}${test.platform ? ` on ${test.platform}` : ""}${test.issue ? ` (${test.issue.replace(/\s+/g, " ")})` : ""}`;
+  `- ${code(test.file)}: ${code(test.name)}${test.failure ? ` with ${failureCode(test.failure)}` : ""}${test.platform ? ` on ${test.platform}` : ""}${test.issue ? ` (${test.issue.replace(/\s+/g, " ")})` : ""}`;
 
 function capped(tests: Listed[]): string[] {
   return capItems(tests, line);
@@ -161,11 +162,11 @@ export function buildReport(input: ReportInput): {
   if (input.downloadFailed)
     out.push(
       "",
-      "The test results could not be downloaded, so the new failures and the stale baseline entries below, if any, are incomplete.",
+      "The test results could not be downloaded, so the new failures and the baseline entries below, if any, are incomplete.",
     );
-  const stale = input.results.flatMap((r) =>
-    r.stale.map((entry) => ({ ...entry, platform: r.platform })),
-  );
+  const onPlatform = (r: NightlyResult, entries: StaleEntry[] = []) =>
+    entries.map((entry) => ({ ...entry, platform: r.platform }));
+  const stale = input.results.flatMap((r) => onPlatform(r, r.stale));
   if (stale.length)
     out.push(
       "",
@@ -174,6 +175,18 @@ export function buildReport(input: ReportInput): {
       "Remove these entries from `.config/nightly-baseline.yaml`:",
       "",
       ...capped(stale),
+    );
+  const unconfirmed = input.results.flatMap((r) =>
+    onPlatform(r, r.unconfirmed),
+  );
+  if (unconfirmed.length)
+    out.push(
+      "",
+      "### Recorded hook failures to verify",
+      "",
+      "These were not seen, but another hook in the same scope failed, so their hooks may have been skipped. Verify that each ran before changing its entry in `.config/nightly-baseline.yaml`:",
+      "",
+      ...capped(unconfirmed),
     );
   if (input.unreadable.length)
     out.push(

@@ -269,6 +269,14 @@ fields:
     read_by: [audit, gc, drive-pr]
     repository_only: true
     since: 0.83.0
+  gc.inactive_worktree_roots:
+    type: list
+    items: path
+    exists: machine
+    distinct: true
+    read_by: [audit, gc, drive-pr]
+    repository_only: true
+    since: next
   gc.scratch_prefixes:
     type: list
     items: path

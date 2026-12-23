@@ -1,4 +1,5 @@
 import {
+  ACTIVE_WORK_HEADER,
   type ErrorEnvelope,
   VIEWER_ICONS_ACCEPT,
   WORK_TIMING_ACCEPT,
@@ -14,6 +15,11 @@ import {
   type HealthDeliveriesReply,
   type HealthDeliveriesRequest,
 } from "@jig/protocol/delivered-usage";
+import {
+  HEALTH_STALL_ROUTE,
+  type HealthStallReply,
+  type HealthStallRequest,
+} from "@jig/protocol/health-stall";
 import {
   HEALTH_TOTALS_ROUTE,
   type HealthTotalsReply,
@@ -32,6 +38,7 @@ import {
 } from "@jig/protocol/priorities-status";
 import {
   WORK_ROUNDS_ROUTE,
+  OPEN_COMMENTS_HEADER,
   ROUND_READS_HEADER,
   type WorkRoundsReply,
   type WorkRoundsRequest,
@@ -65,6 +72,10 @@ export type ViewerCalls = BrowserCalls & {
     request: HealthDeliveriesRequest;
     reply: HealthDeliveriesReply | ErrorEnvelope;
   };
+  "health.stall": {
+    request: HealthStallRequest;
+    reply: HealthStallReply | ErrorEnvelope;
+  };
   "health.use": {
     request: HealthUseRequest;
     reply: HealthUseReply | ErrorEnvelope;
@@ -91,6 +102,30 @@ export type ViewerCalls = BrowserCalls & {
   };
 };
 
+export type ViewerDataRoute =
+  | "work.list"
+  | "work.show"
+  | "merge.show"
+  | "work.publication.show"
+  | "host.capacity"
+  | "receipt.get"
+  | "thread.get";
+export type ViewerStatusRoute = "rollout.status" | "priorities.status";
+export type ViewerSessionRoute =
+  | ViewerDataRoute
+  | "viewer.snapshot"
+  | "request.show"
+  | ViewerStatusRoute
+  | `health.${"totals" | "deliveries" | "stall" | "use"}`
+  | "work.rounds"
+  | "viewer.token.list"
+  | "push.config"
+  | Mutation;
+export type ViewerAnswer<N extends ViewerSessionRoute> = Exclude<
+  ViewerCalls[N]["reply"],
+  { kind: "error" }
+>["payload"];
+
 type Route =
   | "viewer.hello"
   | "viewer.snapshot"
@@ -106,6 +141,7 @@ type Route =
   | "rollout.status"
   | "health.totals"
   | "health.deliveries"
+  | "health.stall"
   | "health.use"
   | "work.rounds"
   | "priorities.status"
@@ -135,7 +171,7 @@ const limits: Record<
   Route,
   readonly [timeoutMs: number, responseBytes: number]
 > = {
-  "viewer.hello": [5_000, 16_384],
+  "viewer.hello": [5_000, 128 * 1024],
   "viewer.snapshot": [5_000, 4_194_304],
   "viewer.changes": [40_000, 4_194_304],
   "work.list": [5_000, 1_048_576],
@@ -154,6 +190,7 @@ const limits: Record<
   "rollout.status": [5_000, 1_048_576],
   "health.totals": [5_000, 1_048_576],
   "health.deliveries": [5_000, 1_048_576],
+  "health.stall": [5_000, 4_096],
   "health.use": [5_000, 1_048_576],
   "work.rounds": [5_000, 1_048_576],
   "priorities.status": [5_000, MAX_PRIORITIES_STATUS_BYTES],
@@ -283,6 +320,7 @@ function withExtensions({
       [ROLLOUT_STATUS_ROUTE.name]: extend(ROLLOUT_STATUS_ROUTE),
       [HEALTH_TOTALS_ROUTE.name]: extend(HEALTH_TOTALS_ROUTE),
       [HEALTH_DELIVERIES_ROUTE.name]: extend(HEALTH_DELIVERIES_ROUTE),
+      [HEALTH_STALL_ROUTE.name]: extend(HEALTH_STALL_ROUTE),
       [HEALTH_USE_ROUTE.name]: extend(HEALTH_USE_ROUTE),
       [WORK_ROUNDS_ROUTE.name]: extend(WORK_ROUNDS_ROUTE),
       [PRIORITIES_STATUS_ROUTE.name]: extend(PRIORITIES_STATUS_ROUTE),
@@ -299,7 +337,14 @@ const acceptOf = (kind: Route) =>
     ? VIEWER_ICONS_ACCEPT
     : WORK_TIMING_ACCEPT;
 
+export interface ViewerReadOptions {
+  readonly csrfToken?: string | undefined;
+  readonly onHeaders?: ((headers: Headers) => void) | undefined;
+  readonly askMergeAgain?: boolean;
+}
+
 export class ViewerProtocol {
+  #activeWork = false;
   readonly #transport: ViewerTransport;
   readonly #binding: AudienceBinding<ViewerCalls>;
 
@@ -311,6 +356,45 @@ export class ViewerProtocol {
     this.#transport = transport;
   }
 
+  get activeWork(): boolean {
+    return this.#activeWork;
+  }
+
+  async snapshot(
+    payload: ViewerCalls["viewer.snapshot"]["request"]["payload"],
+    capabilities: readonly string[],
+    signal: AbortSignal,
+  ) {
+    let current = false;
+    const reply = await this.read(
+      "viewer.snapshot",
+      payload,
+      capabilities,
+      signal,
+      undefined,
+      (headers) => {
+        if (!payload.views.includes("work")) return;
+        const offered = headers.get(ACTIVE_WORK_HEADER);
+        this.#activeWork = offered === "1" || offered === "current";
+        current = offered === "current";
+      },
+    );
+    return { reply, current };
+  }
+
+  #requestProfile(kind: Route): Record<string, string> {
+    return kind === "viewer.hello" ||
+      (this.#activeWork &&
+        (kind === "viewer.snapshot" || kind === "viewer.changes"))
+      ? { [ACTIVE_WORK_HEADER]: "1" }
+      : {};
+  }
+
+  #receiveProfile(kind: Route, headers: Headers): void {
+    if (kind === "viewer.hello")
+      this.#activeWork = headers.get(ACTIVE_WORK_HEADER) === "1";
+  }
+
   async read<N extends Route>(
     kind: N,
     payload: ViewerCalls[N]["request"]["payload"],
@@ -318,27 +402,35 @@ export class ViewerProtocol {
     signal: AbortSignal,
     csrfToken?: string,
     onHeaders?: (headers: Headers) => void,
+    askMergeAgain = false,
   ): Promise<Reply<N>> {
     const [timeoutMs, responseBytes] = limits[kind];
     const id = `r-${randomHex(16)}`;
     const headers = new Headers({
       accept: acceptOf(kind),
+      ...this.#requestProfile(kind),
       "x-jig-account-reasons": "1",
       "x-jig-account-details": "1",
       "x-jig-host-capacity-reason": "1",
       "x-jig-token-renewals": "1",
+      "x-jig-webhook-refusals": "1",
       "x-jig-work-ran-on": "1",
       "x-jig-work-rounds": "1",
+      "x-jig-work-identity": "1",
       "x-jig-shown-occurrence": "1",
       "x-jig-hub-questions": "1",
       "x-jig-inbox-replaced": "1",
       "x-jig-work-run-facts": "1",
       "x-jig-work-attempt-contact": "1",
+      "x-jig-attempt-decline": "1",
       "x-jig-merge-wait-reason": "1",
       [ROUND_READS_HEADER]: "1",
+      [OPEN_COMMENTS_HEADER]: "1",
+      "x-jig-partial-machine-metrics": "1",
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });
+    if (askMergeAgain) headers.set("x-jig-merge-ask-again", "1");
     if (csrfToken !== undefined) headers.set("x-jig-csrf", csrfToken);
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     let status: number | undefined;
@@ -371,7 +463,10 @@ export class ViewerProtocol {
       throw refusalOf(answer, unauthorized && csrfToken === undefined);
     if (status === undefined || status < 200 || status >= 300)
       throw new ViewerError(unauthorized ? "unauthorized" : "invalid-reply");
-    if (answerHeaders) onHeaders?.(answerHeaders);
+    if (answerHeaders) {
+      this.#receiveProfile(kind, answerHeaders);
+      onHeaders?.(answerHeaders);
+    }
     return answer as Reply<N>;
   }
 }

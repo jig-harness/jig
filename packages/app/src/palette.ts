@@ -1,5 +1,5 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { closesOutside, focusTarget, h, link, words } from "./dom.ts";
+import { closesOutside, focusTarget, h, link, paint, words } from "./dom.ts";
 import { icon } from "./icons.ts";
 import type { LetterKeys } from "./keyboard.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
@@ -9,6 +9,7 @@ import { recordId } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 import { type Destination, destinations } from "./shortcuts.ts";
+import { onDemandReadDue } from "./viewer-rules.ts";
 
 export class SearchPalette {
   readonly root: HTMLDialogElement;
@@ -23,6 +24,7 @@ export class SearchPalette {
   #prior: HTMLElement | undefined;
   #signal: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #askedAt = 0;
 
   constructor(
     viewer: LiveViewer,
@@ -87,7 +89,10 @@ export class SearchPalette {
   }
 
   update(state: LiveState, refresh: boolean): void {
-    if (this.root.open && (refresh || state.phase !== "live")) this.#lookup();
+    if (!this.root.open) return;
+    if (refresh || state.phase !== "live") this.#lookup();
+    else if (this.#input.value.trim() && onDemandReadDue(state, this.#askedAt))
+      this.#lookup(true);
   }
 
   clear(): void {
@@ -97,17 +102,21 @@ export class SearchPalette {
     if (this.root.open) this.root.close();
   }
 
-  #lookup(): void {
+  #lookup(preserve = false): void {
     this.#cancel();
     const text = this.#input.value.trim();
-    this.#paint(this.#pageResults(text));
-    const live = this.#viewer.state.phase === "live";
-    this.#status.textContent = !live
-      ? "Search is unavailable until Jig reconnects."
-      : text
-        ? "Searching…"
-        : "";
+    const state = this.#viewer.state;
+    const live = state.phase === "live";
+    if (!preserve) {
+      this.#paint(this.#pageResults(text));
+      this.#status.textContent = !live
+        ? "Search is unavailable until Jig reconnects."
+        : text
+          ? "Searching…"
+          : "";
+    }
     if (!live || !text) return;
+    this.#askedAt = state.now;
     const filter = lookupFilter(text);
     const controller = new AbortController();
     this.#signal = controller;
@@ -169,12 +178,13 @@ export class SearchPalette {
   #paint(results: readonly HTMLLIElement[]): void {
     for (const item of results) {
       const result = item.querySelector("a");
+      if (result) result.dataset.focus = result.hash;
       result?.addEventListener("click", () => {
         if (result.hash !== location.hash) this.#prior = undefined;
         this.root.close();
       });
     }
-    this.#results.replaceChildren(...results);
+    paint(this.#results, [...results]);
   }
 
   #show(

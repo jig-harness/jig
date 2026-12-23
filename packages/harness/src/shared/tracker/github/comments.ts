@@ -30,7 +30,7 @@ import { collaboratorPermission } from "./assigner.ts";
 import type { Client } from "./client.ts";
 import { PAGE, record, str } from "./read.ts";
 import {
-  repoOf,
+  type Repo,
   slug,
 } from "../../../../../../plugin/shared/tracker/github/refs.ts";
 import { GitHubApiError, pageAll } from "./transport.ts";
@@ -81,7 +81,7 @@ function authorOf(v: unknown): TrackerUser | null {
 }
 
 /** The login a comment's author goes by, an app's as `<name>[bot]` so it is never taken for a person of that name. */
-function authorLoginOf(v: unknown): string | null {
+export function authorLoginOf(v: unknown): string | null {
   if (typeof v !== "object" || v === null) return null;
   const { login, __typename: type } = v as Record<string, unknown>;
   return typeof login === "string" && login !== ""
@@ -94,6 +94,24 @@ function permissionStoreFor(client: Client): PermissionStore | null {
   // A direct GraphQL endpoint override must not share the host's default cache.
   if (process.env.JIG_GITHUB_GRAPHQL_URL?.trim()) return null;
   return diskPermissionStore();
+}
+
+/** Verify comment authors against the repository and transport that supplied the comments. */
+export function commentAuthorTrust(
+  client: Client,
+  repo: Repo,
+  signal?: AbortSignal,
+) {
+  return repositoryAuthorTrust(slug(repo), {
+    ...(signal === undefined ? {} : { signal }),
+    permissionStore: permissionStoreFor(client),
+    readPermission: (_repo, login, readOpts) =>
+      collaboratorPermission(
+        { home: repo, transport: client.transport },
+        login,
+        readOpts.signal,
+      ),
+  });
 }
 
 export interface ReadCommentsOptions {
@@ -135,6 +153,12 @@ export async function readComments(
     const createdAt = str(n.createdAt, `comments of ${key}[${i}].createdAt`);
     if (!Number.isFinite(parseMs(createdAt)))
       throw new GitHubApiError(`issue ${key}: an unreadable comment node`);
+    if (
+      n.lastEditedAt !== undefined &&
+      n.lastEditedAt !== null &&
+      typeof n.lastEditedAt !== "string"
+    )
+      throw new GitHubApiError(`issue ${key}: an unreadable comment node`);
     const node: CommentNode = {
       id: str(n.id, `comments of ${key}[${i}].id`),
       body: str(n.body, `comments of ${key}[${i}].body`),
@@ -162,22 +186,8 @@ export async function readComments(
     return { id, comments: parsed.map((p) => p.node) };
   }
 
-  let trust: ReturnType<typeof repositoryAuthorTrust> | undefined;
-  const repoSlug = slug(ref);
-  const store = permissionStoreFor(client);
-  const trustOf = () => {
-    trust ??= repositoryAuthorTrust(repoSlug, {
-      ...(signal === undefined ? {} : { signal }),
-      permissionStore: store,
-      readPermission: (repo, login, readOpts) =>
-        collaboratorPermission(
-          { home: repoOf(repo), transport: client.transport },
-          login,
-          readOpts.signal,
-        ),
-    });
-    return trust;
-  };
+  let trust: ReturnType<typeof commentAuthorTrust> | undefined;
+  const trustOf = () => (trust ??= commentAuthorTrust(client, ref, signal));
 
   const comments = await Promise.all(
     parsed.map(async ({ node, login }): Promise<CommentNode> => {

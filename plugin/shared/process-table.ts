@@ -69,8 +69,10 @@ export function parsePosixProcessTable(output: string): ProcessRow[] | null {
         line,
       );
     if (m === null) return null;
+    const pid = Number(m[1]);
+    if (pid === 0) continue;
     rows.push({
-      pid: Number(m[1]),
+      pid,
       ppid: Number(m[2]),
       pgid: Number(m[3]),
       start: (m[4] as string).replace(/\s+/g, " "),
@@ -210,8 +212,9 @@ export function parseWindowsProcessTable(output: string): ProcessRow[] | null {
     for (const item of source) {
       const row = windowsProcessRow(item);
       if (row === null) return null;
-      rows.push(row);
+      if (row.pid !== 0) rows.push(row);
     }
+    if (rows.length === 0) return null;
     normalizeWindowsParents(rows);
     return rows;
   } catch (err) {

@@ -18,6 +18,7 @@ import { isShipped } from "../../plugin/artifact.ts";
 import {
   readBounded,
   readWithin,
+  settleRooted,
   spawnRooted,
 } from "../../../lib/tree-root.ts";
 import { withoutLeakyGitEnv } from "../../../plugin/shared/guarded-git-spawn.ts";
@@ -73,18 +74,18 @@ export async function spawnOk(
     stderr: "pipe",
     timeoutSec,
   });
+  const settled = settleRooted(tree);
   const output = Promise.all([
-    readBounded(tree.child.stdout, tree.ended),
-    readBounded(tree.child.stderr, tree.ended),
+    readBounded(tree.child.stdout, settled),
+    readBounded(tree.child.stderr, settled),
   ]);
-  const end = await tree.ended;
-  tree.end("SIGKILL");
-  const [stdout, stderr] = await output;
-  const gone = await tree.rootExited();
-  const cleanup = tree.cleanupError();
+  const [
+    { end, rootGone: gone, cleanupError: cleanup, timedOut },
+    [stdout, stderr],
+  ] = await Promise.all([settled, output]);
   tree.release();
   const failed =
-    tree.timedOut() ||
+    timedOut ||
     !end.reported ||
     !gone ||
     cleanup !== undefined ||
@@ -94,7 +95,7 @@ export async function spawnOk(
   if (failed) {
     const reason =
       cleanup ??
-      (tree.timedOut()
+      (timedOut
         ? `timed out after ${timeoutSec}s`
         : end.startError?.message || stderr.text.trim() || `exit ${end.code}`);
     throw new ReplayError(`${what}: ${reason}`);
@@ -261,18 +262,18 @@ export async function runArea(
     stderr: "pipe",
     timeoutSec: timeoutMs / 1000,
   });
+  const settled = settleRooted(tree);
   const output = Promise.all([
-    watch.read(tree.child.stdout, tree.ended),
-    watch.read(tree.child.stderr, tree.ended),
+    watch.read(tree.child.stdout, settled),
+    watch.read(tree.child.stderr, settled),
   ]);
-  const end = await tree.ended;
-  tree.end("SIGKILL");
-  const [stdoutRead, stderrRead] = await output;
-  const gone = await tree.rootExited();
-  const cleanup = tree.cleanupError();
+  const [
+    { end, rootGone: gone, cleanupError: cleanup, timedOut },
+    [stdoutRead, stderrRead],
+  ] = await Promise.all([settled, output]);
   tree.release();
   const failed =
-    tree.timedOut() ||
+    timedOut ||
     !end.reported ||
     !gone ||
     cleanup !== undefined ||

@@ -426,7 +426,6 @@ export function sourceBindingOperations(
     const atMs = Math.max(nowMs, latest?.updatedAtMs ?? 0);
     const record = nextRecord(
       {
-        binding: { authorityGeneration: latest?.authorityGeneration ?? 0 },
         latest,
         recordDigest: latest && recordDigest(latest),
       },

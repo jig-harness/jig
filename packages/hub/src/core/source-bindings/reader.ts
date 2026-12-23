@@ -6,6 +6,7 @@
 // fails.
 import {
   type BranchProtection,
+  type CallBounds,
   type GitRefStore,
   RegistryDeniedError,
   TransientRegistryError,
@@ -61,7 +62,7 @@ export function startPass(
   signal?: AbortSignal,
 ): Pass {
   const startedAtMs = nowMs();
-  return {
+  const pass: Pass = {
     ...(signal === undefined ? {} : { signal }),
     store,
     branch,
@@ -71,9 +72,37 @@ export function startPass(
     deadlineAtMs: startedAtMs + deadlineMs,
     readDeadlineMs: Math.min(readDeadlineMs, deadlineMs),
   };
+  return { ...pass, store: boundedStore(store, pass) };
 }
 
-function checkStopped(signal: AbortSignal | undefined): void {
+/** The bounds one call gets: no more than the read's and the pass's remaining time, and the pass's stop. */
+function boundsFor(pass: Pass, read: boolean): CallBounds {
+  const remaining = Math.max(0, pass.deadlineAtMs - pass.nowMs());
+  return {
+    ...(pass.signal === undefined ? {} : { signal: pass.signal }),
+    timeoutMs: read ? Math.min(pass.readDeadlineMs, remaining) : remaining,
+  };
+}
+
+/** The port with every call bounded by what the pass has left. */
+function boundedStore(store: GitRefStore, pass: Pass): GitRefStore {
+  return {
+    protection: (branch) => store.protection(branch, boundsFor(pass, true)),
+    readRef: (branch) => store.readRef(branch, boundsFor(pass, true)),
+    readCommit: (oid) => store.readCommit(oid, boundsFor(pass, true)),
+    readFile: (oid, path) => store.readFile(oid, path, boundsFor(pass, true)),
+    listFiles: (oid) => store.listFiles(oid, boundsFor(pass, true)),
+    isAncestor: (ancestor, descendant) =>
+      store.isAncestor(ancestor, descendant, boundsFor(pass, true)),
+    repositoryTransferred: (subject) =>
+      store.repositoryTransferred(subject, boundsFor(pass, true)),
+    writeCommit: (input) => store.writeCommit(input, boundsFor(pass, false)),
+    updateRef: (branch, next, expected) =>
+      store.updateRef(branch, next, expected, boundsFor(pass, false)),
+  };
+}
+
+export function checkStopped(signal: AbortSignal | undefined): void {
   if (signal?.aborted)
     throw new Refused(
       authorityUnverified("stopped: the verification was stopped"),
@@ -102,6 +131,7 @@ function checkReadDeadline(pass: Pass, startedAtMs: number): void {
 async function attempt<T>(
   call: () => Promise<T>,
   signal?: AbortSignal,
+  read = true,
 ): Promise<Attempt<T>> {
   try {
     if (signal === undefined) return { ok: true, value: await call() };
@@ -118,7 +148,7 @@ async function attempt<T>(
       signal.removeEventListener("abort", onAbort);
     }
   } catch (error) {
-    checkStopped(signal);
+    if (read) checkStopped(signal);
     return { ok: false, error };
   }
 }
@@ -182,5 +212,5 @@ export async function write<T>(
   call: () => Promise<T>,
 ): Promise<Attempt<T>> {
   checkDeadline(pass);
-  return attempt(call);
+  return attempt(call, pass.signal, false);
 }

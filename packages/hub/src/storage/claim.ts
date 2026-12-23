@@ -23,7 +23,12 @@ import {
   saveReplay,
 } from "./replay.ts";
 import type { HeldSources } from "./source-bindings.ts";
-import { type ClaimEvidence, decideWorkClaim, type WorkClaim } from "./work.ts";
+import {
+  type ClaimEvidence,
+  decideWorkClaim,
+  offeredScopeRefusal,
+  type WorkClaim,
+} from "./work.ts";
 
 export interface KeyedWorkClaim extends WorkClaim, ClaimEvidence, KeyedRequest {
   readonly authorityGeneration: number;
@@ -180,6 +185,8 @@ export function claimOperations(
           const { nowMs } = input;
           const checked = checkWorkReplay(tx, input, identity, "start");
           if (!checked.ok) return checked;
+          const scope = offeredScopeRefusal(tx, input);
+          if (scope) return scope;
           if (checked.replay.kind === "prior")
             return replayClaim(tx, input, checked.replay.outcome);
           if (providerRefusal !== undefined)

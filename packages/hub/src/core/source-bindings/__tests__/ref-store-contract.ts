@@ -11,7 +11,7 @@ import type { RegistryLocation } from "../registry-location.ts";
 import { createSourceBindings } from "../service.ts";
 import { generateCheckpointKeyPair } from "../signing.ts";
 import type { RepositorySubject } from "../subjects.ts";
-import { racing, refused } from "./fixtures.ts";
+import { racing, refused, unmanagedRecordText } from "./fixtures.ts";
 
 /** A registry opened for one case. */
 interface OpenedRegistry {
@@ -70,6 +70,20 @@ async function started(
   const root = await child(registry, null, { "README.md": README });
   expect(await registry.store.updateRef(branch, root, null)).toBe("updated");
   return { ...registry, branch, root };
+}
+
+/** Start an owner-authorized lifecycle with records for the two repositories it uses. */
+async function provisioned(open: OpenRegistry) {
+  const registry = await started(open);
+  const initial = unmanagedRecordText({ updatedAtMs: registry.nowMs() });
+  const head = await child(registry, registry.root, {
+    "repos/1001.json": initial,
+    "repos/2002.json": initial,
+  });
+  expect(
+    await registry.store.updateRef(registry.branch, head, registry.root),
+  ).toBe("updated");
+  return registry;
 }
 
 export function gitRefStoreContract(name: string, open: OpenRegistry): void {
@@ -206,7 +220,7 @@ export function gitRefStoreContract(name: string, open: OpenRegistry): void {
     });
 
     test("a checkpoint is written, verified by a new reader and carries on over later changes", async () => {
-      const registry = await started(open);
+      const registry = await provisioned(open);
       const { signer, publicKey } = await generateCheckpointKeyPair("owner-k1");
       const reader = () =>
         createSourceBindings({
@@ -230,7 +244,7 @@ export function gitRefStoreContract(name: string, open: OpenRegistry): void {
         });
         expect(await reader().verify(first)).toMatchObject(managed);
         expect(await reader().verify(second)).toMatchObject(
-          sequence === 1 ? { proof: "verified-absence" } : managed,
+          sequence === 1 ? { proof: "explicit-record" } : managed,
         );
         if (sequence === 1)
           expect(await reader().activate(second, change)).toMatchObject(
@@ -262,11 +276,11 @@ export function gitRefStoreContract(name: string, open: OpenRegistry): void {
     });
 
     test("an activation, a transfer and a drained removal each read back", async () => {
-      const registry = await started(open);
+      const registry = await provisioned(open);
       const subject = repository(registry, "1001");
       const idle = { unresolvedSends: 0 };
       const verified = () => bindings(registry).verify(subject);
-      expect(await verified()).toMatchObject({ proof: "verified-absence" });
+      expect(await verified()).toMatchObject({ proof: "explicit-record" });
       await bindings(registry).activate(subject, {
         instanceId: "hub-a",
         ...idle,
@@ -304,8 +318,8 @@ export function gitRefStoreContract(name: string, open: OpenRegistry): void {
       });
     });
 
-    test("of two first activations that both verified absence exactly one wins, and the loser observes it", async () => {
-      const registry = await started(open);
+    test("of two first activations from the same record exactly one wins, and the loser observes it", async () => {
+      const registry = await provisioned(open);
       const subject = repository(registry, "1001");
       const gated = racing(registry.store, 2);
       const results = await Promise.all(

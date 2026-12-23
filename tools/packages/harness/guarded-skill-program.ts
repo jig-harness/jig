@@ -11,12 +11,13 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { unmanagedGuard } from "../../../packages/harness/src/local/publication.ts";
-import { Defect } from "../../../plugin/shared/outcome.ts";
-import { guardPublications } from "../../../plugin/shared/outbound/publication.ts";
 import {
   runScript,
   scriptCall,
 } from "../../../packages/harness/src/skills/run.ts";
+import { unmanagedRecordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
+import { guardPublications } from "../../../plugin/shared/outbound/publication.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import { seed } from "../source-bindings/github-registry.ts";
 import { Estate, records, UNMANAGED } from "./github-estate.ts";
 
@@ -29,7 +30,12 @@ estate.nodes = (ids) =>
     __typename: "Issue",
     repository: { nameWithOwner: "acme/app" },
   }));
-const trees = await records(UNMANAGED, { authorityGeneration: 2 });
+const trees = (await records(UNMANAGED, { authorityGeneration: 2 })).map(
+  (tree) => ({
+    ...tree,
+    "repos/1002.json": unmanagedRecordText(),
+  }),
+);
 const registry = estate.registry(trees.slice(0, 2));
 const home = process.env.HOME ?? "";
 const managesWhen = process.env.JIG_TEST_MANAGES_WHEN_FILE ?? "";

@@ -579,10 +579,8 @@ describe("an inventory", () => {
     30_000 + 450 * 300,
   );
 
-  // Setup writes the 64 maximum-sized rows through durable source reads and
-  // took 10-23 s under 4x CPU contention; submission took 1-9 s and the final
-  // sweep 1 ms, so the fixture rather than a Hub stall accounts for the time.
-  // The 60 s budget covers setup and removal on a loaded runner.
+  // The deadline covers the durable source reads and both removal batches
+  // on a loaded runner.
   test("removes many rows in writes that the recovery log has room for", async () => {
     using scratch = enrollmentScratch();
     const logged: number[] = [];
@@ -598,9 +596,9 @@ describe("an inventory", () => {
     });
     const connector = await enrollConnector(scratch, hub);
     using rows = openRows(hub);
-    // These maximum-sized rows need multiple removal batches. Keep the
-    // fixture small enough to exercise the write cap on a loaded runner.
-    const ids = Array.from({ length: 64 }, (_, id) => `i${id}`);
+    // The existing rows nearly fill the byte budget on their own. Writing
+    // the deletion records as well must push one removal to the next batch.
+    const ids = Array.from({ length: 36 }, (_, id) => `i${id}`);
     // As many labels and links as a read may carry. The log escapes each
     // character of these labels twice.
     await knowIssues(
@@ -645,9 +643,7 @@ describe("an inventory", () => {
       }),
     ).toMatchObject({ kind: "intake.accepted" });
     await until(() => Object.keys(rows.known()).length === 0);
-    expect(
-      logged.filter((bytes) => bytes > 1024 * 1024).length,
-    ).toBeGreaterThan(1);
+    expect(logged.filter((bytes) => bytes > 128 * 1024)).toHaveLength(2);
     const largest = Math.max(...logged);
     expect(largest).toBeGreaterThan(7 * 1024 * 1024);
     expect(largest).toBeLessThan(9 * 1024 * 1024);

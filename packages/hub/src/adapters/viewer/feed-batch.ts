@@ -1,8 +1,15 @@
 import type {
+  ViewerChangesRequest,
   ViewerHealthSummary,
   ViewerInboxItem,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
+import {
+  refuse,
+  succeed,
+  type ViewerAccess,
+  type ViewerResult,
+} from "../../core/viewer/ports.ts";
 import { jsonBytes, MAX_FEED_REPLY_BYTES } from "./icon-budget.ts";
 import type { Batch } from "./recovered-feed.ts";
 
@@ -100,4 +107,54 @@ export function splitBatch(
       removals: removalsOf(part),
     };
   });
+}
+
+interface HeldBatch {
+  readonly cursor: string;
+  readonly principalId: string;
+  readonly parts: readonly Batch[];
+  /** The decision its rows were read at. */
+  readonly serial: number;
+  readonly untilMs: number;
+}
+
+const BATCH_LIFETIME_MS = 60_000;
+const BATCHES_PER_VIEWER = 4;
+
+export function heldFeedBatches(
+  now: () => number,
+  left: (serial: number, access: ViewerAccess) => boolean,
+) {
+  const held = new Map<string, HeldBatch>();
+  /** Keep the parts of a batch, so that all of them are of one moment. */
+  function hold(batch: HeldBatch, nowMs: number) {
+    for (const [id, { untilMs }] of held) if (untilMs <= nowMs) held.delete(id);
+    const own = [...held].filter(
+      ([, { principalId }]) => principalId === batch.principalId,
+    );
+    for (const [id] of own.slice(
+      0,
+      Math.max(0, 1 + own.length - BATCHES_PER_VIEWER),
+    ))
+      held.delete(id);
+    held.set(batch.parts[0]?.batchId ?? "", batch);
+  }
+
+  function heldPart(
+    { cursor, batchId = "", partIndex = 0 }: ViewerChangesRequest["payload"],
+    access: ViewerAccess,
+  ): ViewerResult<Batch> {
+    const batch = held.get(batchId);
+    const part = batch?.parts[partIndex - 1];
+    return part &&
+      batch.cursor === cursor &&
+      batch.principalId === access.principalId &&
+      batch.untilMs > now() &&
+      !left(batch.serial, access)
+      ? succeed(part)
+      : // The client starts over from the cursor it saved.
+        refuse("hub-busy", "This update is no longer available.");
+  }
+
+  return { hold, part: heldPart, lifetimeMs: BATCH_LIFETIME_MS };
 }

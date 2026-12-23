@@ -264,8 +264,14 @@ export function writtenClaim(
   };
 }
 
-/** How a launch ends that started no worker. */
-const NO_WORKER = new Set<Step>(["refused", "absent", "not-started"]);
+/** Journal steps that prove a launch has handed over no live worker. */
+const NO_WORKER = new Set<Step>([
+  "reserving",
+  "reserved",
+  "refused",
+  "absent",
+  "not-started",
+]);
 
 /** Whether a worker of the attempt may have started, so that its claim stays:
  * a launch that a killed host left is settled by the ledger's recovery. */

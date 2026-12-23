@@ -263,8 +263,8 @@ function keptOf(value: unknown, head: string, baseOid: string): Kept | null {
  * Whether the Ready predicate needs a pull request's commits and files: its
  * author is a bot the list names, and its head is known to be in the
  * repository (a fork, or a head not known to be in the repository, already
- * fails the rule), and condition 8 does not already hold through an own
- * author association or a qualifying approval.
+ * fails the rule), and condition 8 does not already hold through verified
+ * repository write access or a qualifying approval.
  */
 function needsAutomation(facts: ForgeFacts, rules: ReadyRules): boolean {
   const list = rules.trustedAutomation;

@@ -212,3 +212,66 @@ test("a receipt failure prevents every collection action", async () => {
   ).rejects.toThrow();
   expect(drops).toBe(0);
 });
+
+test("a kept resource is tidied under the lock, including one whose proof changed at the lock, and its intent is persisted first", async () => {
+  for (const proofs of [
+    [{ state: "finding", reason: "kept for content" }] as Proof[],
+    [dead, { state: "finding", reason: "kept at the lock" }] as Proof[],
+  ]) {
+    const root = mkdtempSync(join(tmpdir(), "gc-receipt-"));
+    const seen: unknown[] = [];
+    let locked = false;
+    const kind: CollectionKind = {
+      ...fixture(proofs),
+      exclusive: async (body) => {
+        locked = true;
+        try {
+          return await body();
+        } finally {
+          locked = false;
+        }
+      },
+      tidy: async () => {
+        expect(locked).toBe(true);
+        const [file] = readdirSync(root, { recursive: true }).filter((name) =>
+          String(name).endsWith(".json"),
+        );
+        seen.push(
+          JSON.parse(readFileSync(join(root, String(file)), "utf8"))
+            .resources[0].details,
+        );
+        return { details: { pruned: { outcome: "pruned" } } };
+      },
+      summary: () => ({ worktrees: 1 }),
+    };
+    const { receipt } = await runCollection([kind], {
+      collect: true,
+      receiptRoot: root,
+    });
+    expect(seen).toEqual([{ tidy: "started; completion not yet recorded" }]);
+    expect(receipt.resources[0]).toMatchObject({
+      outcome: "finding",
+      details: { pruned: { outcome: "pruned" } },
+    });
+    expect(receipt.resources[0]?.details).not.toHaveProperty("tidy");
+    expect(receipt.kinds[0]).toMatchObject({ space: { worktrees: 1 } });
+  }
+});
+
+test("a report run never tidies", async () => {
+  let tidied = 0;
+  const root = mkdtempSync(join(tmpdir(), "gc-receipt-"));
+  await runCollection(
+    [
+      {
+        ...fixture([{ state: "finding", reason: "kept" }]),
+        tidy: async () => {
+          tidied++;
+          return null;
+        },
+      },
+    ],
+    { collect: false, receiptRoot: root },
+  );
+  expect(tidied).toBe(0);
+});

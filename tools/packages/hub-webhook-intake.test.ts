@@ -30,6 +30,7 @@ import {
   repositorySubject,
   reviewEvent,
   SECRETS,
+  seedTrackerUnmanaged,
   TEAM,
   TEAM_SUBJECT,
   WORKSPACE,
@@ -575,6 +576,7 @@ describe("scope", () => {
 
   test("an issue that changed teams is read again in both", async () => {
     await using hub = await openIntake();
+    await seedTrackerUnmanaged(hub.registry, WORKSPACE, "team-2");
     await hub.bindings.activate(
       {
         kind: "tracker",
@@ -595,6 +597,7 @@ describe("scope", () => {
 
   test("an issue that left for a team of another Hub is read again here", async () => {
     await using hub = await openIntake();
+    await seedTrackerUnmanaged(hub.registry, WORKSPACE, "team-2");
     expect(replied(await hub.send("linear", movedIssue)).status).toBe(200);
     expect(asked(hub.db)).toEqual([issueTarget(TEAM, "issue-42")]);
   });
@@ -653,6 +656,7 @@ describe("scope", () => {
   test("a tracker event without a team is refused outside the served teams", async () => {
     await using hub = await openIntake();
     know(hub.storage, "team-2");
+    await seedTrackerUnmanaged(hub.registry, WORKSPACE, "team-2");
     expect(replied(await hub.send("linear", attachment))).toEqual({
       status: 401,
       result: "unauthorized",
@@ -797,4 +801,41 @@ test("a storage that breaks is reported without its message", async () => {
       cause: "TypeError ERR_STORAGE",
     },
   ]);
+});
+
+test("a signed branch push is recorded once and does not enqueue a pull read by itself", async () => {
+  await using hub = await openIntake();
+  const push = githubDelivery({
+    repository: repository(),
+    ref: "refs/heads/main",
+    before: BASE,
+    after: HEAD,
+    deleted: false,
+  });
+  expect(replied(await hub.send("github", push))).toMatchObject({
+    status: 202,
+  });
+  expect(replied(await hub.send("github", push))).toMatchObject({
+    status: 200,
+  });
+  const { deliveries, fences } = written(hub.db);
+  expect(deliveries).toHaveLength(1);
+  expect(fences).toEqual([]);
+});
+
+test("a signed deletion revokes the base even when a distinct delivery repeats the branch", async () => {
+  await using hub = await openIntake();
+  const body = {
+    repository: repository(),
+    ref: "refs/heads/main",
+    before: BASE,
+    after: "0".repeat(40),
+    deleted: true,
+  };
+  const send = async (deliveryId: string) =>
+    replied(await hub.send("github", githubDelivery(body, { deliveryId })));
+  expect(await send("delete-one")).toMatchObject({ status: 202 });
+  expect(await send("delete-one")).toMatchObject({ status: 200 });
+  expect(await send("delete-two")).toMatchObject({ status: 202 });
+  expect(hub.storage.baseMoveRevision(REPO_PARTITION)).toBe(2);
 });

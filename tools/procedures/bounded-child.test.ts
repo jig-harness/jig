@@ -63,6 +63,28 @@ describe.skipIf(process.platform === "win32")("runBounded", () => {
     expect(performance.now() - started).toBeLessThan(10_000);
   });
 
+  it("stops a child immediately when its signal aborts, and skips spawning if already aborted", async () => {
+    const already = await shell("echo should-not-run", {
+      signal: AbortSignal.abort(),
+    });
+    expect(already).toMatchObject({
+      ok: false,
+      failure: { code: "child-failed", reason: "sh was cancelled" },
+    });
+    const controller = new AbortController();
+    const started = performance.now();
+    setTimeout(() => controller.abort(), 100);
+    const got = await shell("printf early; exec sleep 30", {
+      deadlineMs: 20_000,
+      signal: controller.signal,
+    });
+    expect(got).toMatchObject({
+      ok: false,
+      failure: { code: "child-failed", reason: "sh was cancelled" },
+    });
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
   it("leaves no rejection unhandled when a stream cannot be cancelled at the deadline", async () => {
     const module = JSON.stringify(join(import.meta.dir, "bounded-child.ts"));
     const script = `

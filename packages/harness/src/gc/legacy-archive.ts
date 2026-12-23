@@ -460,3 +460,28 @@ function dayOf(path: string): number | null {
     : Number.NaN;
   return Number.isFinite(start) ? start + 86_400_000 : null;
 }
+/**
+ * The archive policy with the instant marking began on this host, read once
+ * per run; undefined, so nothing is archived, without a policy or when the
+ * instant cannot be read or recorded.
+ */
+export function legacyPolicy(
+  archive: ArchivePolicy | undefined,
+): () => LegacyPolicy | undefined {
+  let read: { value: LegacyPolicy | undefined } | undefined;
+  return () => {
+    if (read === undefined) {
+      // Stamped even while archiving is off, so enabling it later does not
+      // date the worktrees made meanwhile as older than marking.
+      const since =
+        archive === undefined ? undefined : markingSince(archive.root);
+      read = {
+        value:
+          archive !== undefined && archive.maxBytes > 0 && since?.ok
+            ? { ...archive, since: since.value }
+            : undefined,
+      };
+    }
+    return read.value;
+  };
+}

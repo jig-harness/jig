@@ -6,11 +6,16 @@ import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
 import {
   BRANCH,
   seededStore,
+  START_MS,
+  unmanagedRecordText,
 } from "../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import type { RegistryLocation } from "../../packages/hub/src/core/source-bindings/registry-location.ts";
 import { isRefusal } from "../../packages/hub/src/core/source-bindings/refusals.ts";
 import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
-import type { SourceSubject } from "../../packages/hub/src/core/source-bindings/subjects.ts";
+import {
+  registryPath,
+  type SourceSubject,
+} from "../../packages/hub/src/core/source-bindings/subjects.ts";
 import {
   createBindingScope,
   createWebhookHandlers,
@@ -19,7 +24,10 @@ import {
   type WebhookStorage,
 } from "../../packages/hub/src/intake/index.ts";
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
-import type { HubHandlers } from "../../packages/hub/src/server/types.ts";
+import type {
+  HubHandlers,
+  WebhookRefusal,
+} from "../../packages/hub/src/server/types.ts";
 import { object } from "../../packages/hub/src/server/wire.ts";
 import {
   type HubStorage,
@@ -93,8 +101,46 @@ function addPartitions(db: Database): void {
 
 /** Real bindings over an in-memory registry: one repository and one team are
  * pinned to this Hub, the foreign repository to another. */
+/** Writes an explicit unmanaged record for a tracker namespace before it is activated. */
+export async function seedTrackerUnmanaged(
+  registry: {
+    readRef(branch: string): Promise<string | null>;
+    writeCommit(input: {
+      parent: string | null;
+      files: Record<string, string>;
+      message: string;
+      timeMs: number;
+    }): Promise<string>;
+    updateRef(
+      branch: string,
+      next: string,
+      expected: string | null,
+    ): Promise<"updated" | "conflict">;
+  },
+  trackerInstanceId: string,
+  trackerNamespace: string,
+): Promise<void> {
+  const path = await registryPath({
+    kind: "tracker",
+    trackerInstanceId,
+    trackerNamespace,
+  });
+  const head = await registry.readRef(BRANCH);
+  const commit = await registry.writeCommit({
+    parent: head,
+    files: { [path]: unmanagedRecordText() },
+    message: "owner edit",
+    timeMs: START_MS,
+  });
+  if ((await registry.updateRef(BRANCH, commit, head)) !== "updated")
+    throw new HubFixtureError("seeding a tracker record lost an update");
+}
+
 export async function openBindings(forgeId = FORGE) {
-  const registry = await seededStore();
+  const registry = await seededStore({
+    "README.md": "Source bindings.\n",
+    [await registryPath(TEAM_SUBJECT)]: unmanagedRecordText(),
+  });
   const bindings = createSourceBindings({
     store: registry,
     location: { ...LOCATION, forgeId },
@@ -174,8 +220,11 @@ export async function openIntake(
   const defects: IntakeDefect[] = [];
   const serverDefects: unknown[] = [];
   const handled: string[] = [];
+  const refusals: WebhookRefusal[] = [];
+  const ignored: string[] = [];
   const nowMs = () => CLOCK_MS;
   const intake = createWebhookHandlers({
+    onIgnored: (source, event) => ignored.push(`${source}/${event}`),
     storage: options.storage?.(opened.storage) ?? opened.storage,
     scope,
     forgeId: FORGE,
@@ -226,6 +275,7 @@ export async function openIntake(
     onDefect: ({ cause }) => {
       serverDefects.push(cause);
     },
+    onWebhookRefusal: (refusal) => refusals.push(refusal),
   });
   if (!started.ok) {
     opened[Symbol.dispose]();
@@ -240,6 +290,11 @@ export async function openIntake(
     defects,
     serverDefects,
     handled,
+    /** Each refused webhook request the listener reported. */
+    refusals,
+    /** `source/event` of each signed delivery answered 2xx with nothing to read. */
+    ignored,
+    webhooks: listeners.webhooks,
     /** Send exact bytes and raw header lines to one webhook route. */
     send: (source: "github" | "linear", request: Delivery) =>
       sendRequest(listeners.webhooks, {
@@ -266,7 +321,7 @@ const hmac = (secret: string, body: string) =>
  * headers a source adds. */
 export function githubDelivery(
   payload: object | string,
-  options: { secret?: string; deliveryId?: string } = {},
+  options: { secret?: string; deliveryId?: string; event?: string } = {},
 ): Delivery & { body: string } {
   const body = typeof payload === "string" ? payload : JSON.stringify(payload);
   return {
@@ -276,7 +331,7 @@ export function githubDelivery(
         "X-Hub-Signature-256",
         `sha256=${hmac(options.secret ?? SECRETS.github[0], body)}`,
       ],
-      ["X-GitHub-Event", "pull_request"],
+      ["X-GitHub-Event", options.event ?? "pull_request"],
       ["X-GitHub-Delivery", options.deliveryId ?? "delivery-1"],
     ],
   };

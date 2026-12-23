@@ -1,10 +1,19 @@
+import {
+  countLoopRead,
+  measureLoopWork,
+  observeLoopPass,
+} from "../adapters/loop-stalls.ts";
 import { computerBrowser } from "./computer-browser.ts";
 import { randomUUID } from "node:crypto";
 import {
+  ACTIVE_WORK_HEADER,
   VIEWER_ICONS_ACCEPT,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
-import { ROUND_READS_HEADER } from "@jig/protocol/work-rounds";
+import {
+  OPEN_COMMENTS_HEADER,
+  ROUND_READS_HEADER,
+} from "@jig/protocol/work-rounds";
 import type { IncomingMessage } from "node:http";
 import {
   type AuthContext,
@@ -24,10 +33,12 @@ import {
 } from "./lanes.ts";
 import type { Outcome } from "./outcome.ts";
 import { checkQuarantine, type QuarantineContext } from "./quarantine.ts";
+import { webhookEventOf } from "./webhook-events.ts";
 import {
   type RequestFailure,
   requestFailure,
   RequestRefusal,
+  failedCheck,
 } from "./refusal.ts";
 import {
   checkReply,
@@ -35,10 +46,12 @@ import {
   type ReplyCorrelation,
   replyTraceId,
   accountFields,
-  withoutHostCapacityReason,
+  hostCapacityFields,
   withoutShownOccurrence,
   withoutHubQuestions,
+  attemptDeclineFields,
   withoutTokenRenewals,
+  withoutWebhookRefusals,
   viewerRowFields,
   withoutWorkRanOn,
 } from "./reply.ts";
@@ -114,8 +127,8 @@ async function authenticate(
     const first = candidates[0];
     const source: WebhookSource | undefined =
       first?.audience === "native" ? first.source : undefined;
+    if (!source) throw failedCheck("route", "unauthorized");
     if (
-      !source ||
       (await context.auth.webhook?.(
         {
           source,
@@ -127,7 +140,7 @@ async function authenticate(
         deadline.deadlineAtMs,
       )) !== true
     ) {
-      throw new RequestRefusal("unauthorized");
+      throw failedCheck("signature", "unauthorized");
     }
     return { kind: "webhook", source };
   }
@@ -141,16 +154,59 @@ async function authenticate(
   );
 }
 
+/** Health fields an older viewer's closed schema lacks go only to a viewer
+ * that asks for them. */
+function withHealthOptIns(request: HubRequest, reply: HubReply): HubReply {
+  const renewals = request.tokenRenewals ? reply : withoutTokenRenewals(reply);
+  return request.webhookRefusals ? renewals : withoutWebhookRefusals(renewals);
+}
+
+/** A request body as its listener reads it. A webhook must have one, and a
+ * body that does not decode fails the webhook check `body`. */
+function decodedBody(
+  listener: HubListener,
+  path: string,
+  rawBody: Uint8Array,
+): Record<string, unknown> | undefined {
+  if (listener === "webhooks") {
+    if (!rawBody.byteLength) throw failedCheck("body", "invalid-request");
+    return webhookBody(rawBody);
+  }
+  if (rawBody.byteLength) return decodeBody(rawBody);
+  if (path === "/mcp") throw new RequestRefusal("invalid-request");
+  return undefined;
+}
+
+function webhookBody(rawBody: Uint8Array) {
+  try {
+    return decodeBody(rawBody);
+  } catch (error) {
+    if (error instanceof RequestRefusal)
+      throw failedCheck("body", error.failure.code);
+    throw error;
+  }
+}
+
+function webhookSourceOf(path: string): WebhookSource | "unknown" {
+  if (path === "/webhooks/github") return "github";
+  if (path === "/webhooks/linear") return "linear";
+  return "unknown";
+}
+
 function deliveryHint(
   listener: HubListener,
   headers: Headers,
-): Pick<HubRequest, "deliveryHint"> {
+  path: string,
+): Pick<HubRequest, "deliveryHint" | "webhookEvent"> {
   if (listener !== "webhooks") return {};
   const hint =
     headers.get("x-github-delivery") ?? headers.get("linear-delivery");
-  return hint !== null && /^[A-Za-z0-9._-]{1,128}$/.test(hint)
-    ? { deliveryHint: hint }
-    : {};
+  return {
+    ...(hint !== null && /^[A-Za-z0-9._-]{1,128}$/.test(hint)
+      ? { deliveryHint: hint }
+      : {}),
+    webhookEvent: webhookEventOf(headers, webhookSourceOf(path)),
+  };
 }
 
 function challengeFrom(
@@ -253,10 +309,8 @@ function decodeRequestMessage(
   correlation: ReplyCorrelation,
 ) {
   const { listener, path, principal, rawBody } = request;
-  const body = rawBody.byteLength ? decodeBody(rawBody) : undefined;
-  if (!body && (listener === "webhooks" || path === "/mcp")) {
-    throw new RequestRefusal("invalid-request");
-  }
+  countLoopRead(0, rawBody.byteLength);
+  const body = decodedBody(listener, path, rawBody);
   const tool = path === "/mcp" && body ? parseToolCall(body) : undefined;
   const message = tool?.message ?? body;
   if (isId(message?.id)) correlation.replyTo = message.id;
@@ -328,42 +382,44 @@ async function dispatchMessage(
   if (!context.accepting()) throw new RequestRefusal("recovery-paused");
   const answer =
     local ?? (await replyForRoute(context, request, route.name, correlation));
-  const withFields = viewerRowFields(
-    // A tool caller sends no headers, and reads its replies without a schema.
-    request.shownOccurrence || tool ? answer : withoutShownOccurrence(answer),
-    request,
-  );
-  const withReason = request.hostCapacityReason
-    ? withFields
-    : withoutHostCapacityReason(withFields);
-  const withPlace = request.workRanOn
-    ? withReason
-    : withoutWorkRanOn(withReason);
-  const withAccounts = accountFields(
-    withPlace,
-    request.accountReasons === true,
-    request.accountDetails === true,
-  );
-  const withQuestions = request.hubQuestions
-    ? withAccounts
-    : withoutHubQuestions(withAccounts);
-  const reply = request.tokenRenewals
-    ? withQuestions
-    : withoutTokenRenewals(withQuestions);
-  checkReply(reply, route, correlation.replyTo);
-  return tool
-    ? {
-        status: reply.status,
-        message: {
-          jsonrpc: "2.0",
-          id: tool.id,
-          result: {
-            content: [{ type: "text", text: JSON.stringify(reply.message) }],
-            structuredContent: reply.message,
+  return measureLoopWork(() => {
+    const withFields = viewerRowFields(
+      // A tool caller sends no headers, and reads its replies without a schema.
+      request.shownOccurrence || tool ? answer : withoutShownOccurrence(answer),
+      request,
+    );
+    const withReason = hostCapacityFields(withFields, request);
+    const withPlace = request.workRanOn
+      ? withReason
+      : withoutWorkRanOn(withReason);
+    const withAccounts = accountFields(
+      withPlace,
+      request.accountReasons === true,
+      request.accountDetails === true,
+    );
+    const withQuestions = request.hubQuestions
+      ? withAccounts
+      : withoutHubQuestions(withAccounts);
+    const withDeclines = attemptDeclineFields(
+      withQuestions,
+      request.attemptDecline,
+    );
+    const reply = withHealthOptIns(request, withDeclines);
+    checkReply(reply, route, correlation.replyTo);
+    return tool
+      ? {
+          status: reply.status,
+          message: {
+            jsonrpc: "2.0",
+            id: tool.id,
+            result: {
+              content: [{ type: "text", text: JSON.stringify(reply.message) }],
+              structuredContent: reply.message,
+            },
           },
-        },
-      }
-    : reply;
+        }
+      : reply;
+  });
 }
 
 interface RoutedRequest {
@@ -441,19 +497,26 @@ async function authenticateRequest(
       headers.get("accept") === VIEWER_ICONS_ACCEPT,
     workRunFacts: headers.get("x-jig-work-run-facts") === "1",
     workAttemptContact: headers.get("x-jig-work-attempt-contact") === "1",
+    attemptDecline: headers.get("x-jig-attempt-decline") === "1",
     roundReads: headers.get(ROUND_READS_HEADER) === "1",
+    reviewOpenComments: headers.get(OPEN_COMMENTS_HEADER) === "1",
+    partialHostMetrics: headers.get("x-jig-partial-machine-metrics") === "1",
     workRounds: headers.get("x-jig-work-rounds") === "1",
+    workIdentity: headers.get("x-jig-work-identity") === "1",
+    activeWork: headers.get(ACTIVE_WORK_HEADER) === "1",
     inboxReplaced: headers.get("x-jig-inbox-replaced") === "1",
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
     workRanOn: headers.get("x-jig-work-ran-on") === "1",
     hubQuestions: headers.get("x-jig-hub-questions") === "1",
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
+    webhookRefusals: headers.get("x-jig-webhook-refusals") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
     accountDetails: headers.get("x-jig-account-details") === "1",
+    askMergeAgain: headers.get("x-jig-merge-ask-again") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
     shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
-    ...deliveryHint(listener, headers),
+    ...deliveryHint(listener, headers, target.path),
     message: undefined,
     rawBody,
   };
@@ -525,14 +588,18 @@ async function runRequest(
     timeoutMs,
     async (scope) => {
       correlation.deadlineAtMs = scope.deadline.deadlineAtMs;
-      const { request, prepared } = await authenticateRequest(
-        context,
-        listener,
-        raw,
-        headers,
-        route,
-        correlation,
-        scope,
+      const { request, prepared } = await observeLoopPass(
+        "request.authenticate",
+        () =>
+          authenticateRequest(
+            context,
+            listener,
+            raw,
+            headers,
+            route,
+            correlation,
+            scope,
+          ),
       );
       scope.check();
       const leave = context.lanes.execution(route.lane);
@@ -548,9 +615,13 @@ async function runRequest(
         scope.check();
         const selected =
           prepared ??
-          prepareRequest(context, request, route.candidates, correlation);
+          observeLoopPass("request.decode", () =>
+            prepareRequest(context, request, route.candidates, correlation),
+          );
         scope.check();
-        return await dispatchMessage(context, selected, correlation);
+        return await observeLoopPass(`request.${selected.route.name}`, () =>
+          dispatchMessage(context, selected, correlation),
+        );
       } finally {
         // Reclaim capacity when the cooperative hook or handler settles.
         leave();
@@ -577,6 +648,10 @@ export async function dispatch(
   let route: RoutedRequest | undefined;
   try {
     headers = readHeaders(raw);
+    if (listener === "webhooks") {
+      const source = webhookSourceOf(raw.url ?? "");
+      correlation.webhook = { source, event: webhookEventOf(headers, source) };
+    }
     route = routeRequest(listener, raw, headers, correlation);
     if (!context.accepting()) throw new RequestRefusal("recovery-paused");
     const reply = await runRequest(

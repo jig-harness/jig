@@ -10,46 +10,60 @@ function compositeKey(destination: string, occurrence: string): string {
   return JSON.stringify([destination, occurrence]);
 }
 
+type StoredDelivery = PendingDeliveryRecord & {
+  readonly inFlightSentUntilMs?: number;
+};
+
+function beginExisting(
+  byId: Map<string, StoredDelivery>,
+  existing: StoredDelivery,
+  nowMs: number,
+  inFlightUntilMs: number,
+): BeginDeliveryResult {
+  if (existing.receipt !== null) {
+    return { kind: "already-delivered", receipt: existing.receipt };
+  }
+  if (existing.inFlightSentUntilMs !== undefined) {
+    return existing.inFlightSentUntilMs > nowMs
+      ? {
+          kind: "deferred",
+          deliveryId: existing.deliveryId,
+          dueMs: existing.inFlightSentUntilMs,
+        }
+      : { kind: "uncertain", deliveryId: existing.deliveryId };
+  }
+  if (existing.dueMs === null) {
+    return { kind: "uncertain", deliveryId: existing.deliveryId };
+  }
+  if (existing.dueMs > nowMs) {
+    return {
+      kind: "deferred",
+      deliveryId: existing.deliveryId,
+      dueMs: existing.dueMs,
+    };
+  }
+  byId.set(existing.deliveryId, { ...existing, dueMs: inFlightUntilMs });
+  return {
+    kind: "send",
+    deliveryId: existing.deliveryId,
+    firstSendMs: existing.firstSendMs,
+  };
+}
+
 export function createMemoryDeliveryStore(): NotifyDeliveryStore {
-  const byId = new Map<string, PendingDeliveryRecord>();
+  const byId = new Map<string, StoredDelivery>();
   const byOccurrence = new Map<string, string>();
 
   return {
     begin(input) {
       const key = compositeKey(input.destination, input.occurrence);
       const existingId = byOccurrence.get(key);
-      if (existingId !== undefined) {
-        const existing = byId.get(existingId);
-        if (existing !== undefined) {
-          if (existing.receipt !== null) {
-            return ok<BeginDeliveryResult>({
-              kind: "already-delivered",
-              receipt: existing.receipt,
-            });
-          }
-          if (existing.dueMs === null) {
-            return ok<BeginDeliveryResult>({
-              kind: "uncertain",
-              deliveryId: existing.deliveryId,
-            });
-          }
-          if (existing.dueMs > input.nowMs) {
-            return ok<BeginDeliveryResult>({
-              kind: "deferred",
-              deliveryId: existing.deliveryId,
-              dueMs: existing.dueMs,
-            });
-          }
-          byId.set(existing.deliveryId, {
-            ...existing,
-            dueMs: input.inFlightUntilMs,
-          });
-          return ok<BeginDeliveryResult>({
-            kind: "send",
-            deliveryId: existing.deliveryId,
-            firstSendMs: existing.firstSendMs,
-          });
-        }
+      const existing =
+        existingId === undefined ? undefined : byId.get(existingId);
+      if (existing !== undefined) {
+        return ok(
+          beginExisting(byId, existing, input.nowMs, input.inFlightUntilMs),
+        );
       }
       const record: PendingDeliveryRecord = {
         deliveryId: input.deliveryId,
@@ -71,10 +85,14 @@ export function createMemoryDeliveryStore(): NotifyDeliveryStore {
 
     markSentAttempt(input) {
       const existing = byId.get(input.deliveryId);
-      if (existing !== undefined && existing.firstSendMs === null) {
+      if (existing !== undefined && existing.receipt === null) {
         byId.set(input.deliveryId, {
           ...existing,
-          firstSendMs: input.sentAtMs,
+          firstSendMs: existing.firstSendMs ?? input.sentAtMs,
+          dueMs: null,
+          ...(input.inFlightUntilMs === undefined
+            ? {}
+            : { inFlightSentUntilMs: input.inFlightUntilMs }),
         });
       }
       return ok(undefined);
@@ -83,8 +101,9 @@ export function createMemoryDeliveryStore(): NotifyDeliveryStore {
     recordReceipt(input) {
       const existing = byId.get(input.deliveryId);
       if (existing !== undefined) {
+        const { inFlightSentUntilMs: _cleared, ...rest } = existing;
         byId.set(input.deliveryId, {
-          ...existing,
+          ...rest,
           firstSendMs: existing.firstSendMs ?? input.receipt.deliveredAtMs,
           dueMs: null,
           receipt: input.receipt,
@@ -96,8 +115,9 @@ export function createMemoryDeliveryStore(): NotifyDeliveryStore {
     scheduleRetry(input) {
       const existing = byId.get(input.deliveryId);
       if (existing !== undefined && existing.receipt === null) {
+        const { inFlightSentUntilMs: _cleared, ...rest } = existing;
         byId.set(input.deliveryId, {
-          ...existing,
+          ...rest,
           dueMs: input.dueMs,
         });
       }
@@ -106,21 +126,28 @@ export function createMemoryDeliveryStore(): NotifyDeliveryStore {
 
     getByOccurrence(destination, occurrence) {
       const id = byOccurrence.get(compositeKey(destination, occurrence));
-      return ok(id === undefined ? undefined : byId.get(id));
+      const found = id === undefined ? undefined : byId.get(id);
+      if (found === undefined) return ok(undefined);
+      const { inFlightSentUntilMs: _internal, ...record } = found;
+      return ok(record);
     },
 
     listDue(nowMs, limit) {
       const due = [...byId.values()]
         .filter(
           (row) =>
-            row.receipt === null && row.dueMs !== null && row.dueMs <= nowMs,
+            row.receipt === null &&
+            row.inFlightSentUntilMs === undefined &&
+            row.dueMs !== null &&
+            row.dueMs <= nowMs,
         )
         .sort(
           (a, b) =>
             (a.dueMs ?? 0) - (b.dueMs ?? 0) ||
             (a.deliveryId < b.deliveryId ? -1 : 1),
         )
-        .slice(0, Math.max(0, limit));
+        .slice(0, Math.max(0, limit))
+        .map(({ inFlightSentUntilMs: _internal, ...record }) => record);
       return ok(due);
     },
   };

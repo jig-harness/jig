@@ -14,6 +14,13 @@ import {
   type Outcome,
 } from "../../plugin/shared/outcome.ts";
 
+/** Combine two optional signals into one that aborts when either does. */
+export const combineSignals = (
+  a?: AbortSignal,
+  b?: AbortSignal,
+): AbortSignal | undefined =>
+  a === undefined ? b : b === undefined ? a : AbortSignal.any([a, b]);
+
 export interface BoundedOptions {
   cwd: string;
   /** The child's whole environment. */
@@ -23,6 +30,8 @@ export interface BoundedOptions {
   /** The most output bytes kept. A child that writes more is killed there. */
   mostBytes: number;
   deadlineMs: number;
+  /** Ends the child early when aborted. */
+  signal?: AbortSignal;
 }
 
 export interface Bounded {
@@ -48,17 +57,22 @@ async function collect(
       .catch((error) =>
         swallow(error, "a stopped child's stream may break; nothing reads it"),
       );
-  stop.addEventListener("abort", () => void cancel(), { once: true });
+  const onAbort = () => void cancel();
+  stop.addEventListener("abort", onAbort, { once: true });
   const kept: Uint8Array[] = [];
   let size = 0;
-  for (
-    let part = await reader.read();
-    !part.done && !stop.aborted;
-    part = await reader.read()
-  ) {
-    if (size <= most) kept.push(part.value);
-    if (size <= most && size + part.value.length > most) onMore();
-    size += part.value.length;
+  try {
+    for (
+      let part = await reader.read();
+      !part.done && !stop.aborted;
+      part = await reader.read()
+    ) {
+      if (size <= most) kept.push(part.value);
+      if (size <= most && size + part.value.length > most) onMore();
+      size += part.value.length;
+    }
+  } finally {
+    stop.removeEventListener("abort", onAbort);
   }
   return { bytes: Buffer.concat(kept).subarray(0, most), more: size > most };
 }
@@ -73,8 +87,11 @@ export async function runBounded(
   options: BoundedOptions,
 ): Promise<Outcome<Bounded, "child-failed">> {
   const [program] = argv;
-  const { cwd, env, input, mostBytes, deadlineMs } = options;
+  const { cwd, env, input, mostBytes, deadlineMs, signal } = options;
+  if (signal?.aborted)
+    return failed("child-failed", `${program} was cancelled`);
   const deadline = AbortSignal.timeout(deadlineMs);
+  const stop = combineSignals(deadline, signal) ?? deadline;
   const started = attempt("child-failed", program, () =>
     Bun.spawn(argv, {
       cwd,
@@ -82,7 +99,7 @@ export async function runBounded(
       stdin: input === undefined ? "ignore" : Buffer.from(input),
       stdout: "pipe",
       stderr: "pipe",
-      signal: deadline,
+      signal: stop,
       killSignal: "SIGKILL",
     }),
   );
@@ -94,10 +111,12 @@ export async function runBounded(
     );
   const child = started.value;
   const [output, errors] = await Promise.all([
-    collect(child.stdout, mostBytes, deadline, () => child.kill("SIGKILL")),
-    collect(child.stderr, MOST_DIAGNOSTIC_BYTES, deadline, () => undefined),
+    collect(child.stdout, mostBytes, stop, () => child.kill("SIGKILL")),
+    collect(child.stderr, MOST_DIAGNOSTIC_BYTES, stop, () => undefined),
   ]);
   const code = await child.exited;
+  if (signal?.aborted)
+    return failed("child-failed", `${program} was cancelled`);
   if (output.more) return ok(output);
   if (deadline.aborted)
     return failed("child-failed", `${program} ran past ${deadlineMs} ms`);

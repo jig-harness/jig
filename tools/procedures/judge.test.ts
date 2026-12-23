@@ -221,6 +221,7 @@ function nothingSent(result: Judged, reason: string): void {
   expect(attempted()).toBeNull();
   expect(procedureMicros(store, caseSnapshot().manifest)).toBe(0);
   expect(shared()).toMatchObject({ runningMicros: 0, retainedMicros: 0 });
+  expect(ledgerReport({ path: host.ledger }).rows).toEqual([]);
 }
 
 describe("nothing is sent", () => {
@@ -261,10 +262,7 @@ describe("nothing is sent", () => {
       return preparedAuthority(host.request, host.sources, binding);
     };
     const result = await judge(undefined, undefined, revokedAtTheDoor);
-    expect(code(result)).toBe("denied");
-    expect(result.charge).toEqual({ state: "none" });
-    expect(server.requests).toEqual([]);
-    expect(attempted()).toBeNull();
+    nothingSent(result, "denied");
   });
 
   test("when the price changes after the credential was resolved", async () => {

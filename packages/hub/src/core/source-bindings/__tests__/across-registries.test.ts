@@ -12,6 +12,7 @@ import {
   refused,
   START_MS,
   seededStore,
+  seededTrackerStore,
   service,
   TRACKER,
 } from "./fixtures.ts";
@@ -47,7 +48,7 @@ async function twoRegistries(): Promise<{
 }> {
   const clock = manualClock();
   return {
-    own: service(await seededStore(), clock),
+    own: service(await seededTrackerStore(), clock),
     other: service(await seededStore(), clock, OTHER_LOCATION),
   };
 }
@@ -92,7 +93,7 @@ describe("a publication whose sources live in different owners' registries is ch
     expect(
       await checkPublicationAcross({
         registries: [other, own],
-        input: pullRequest(FOREIGN_FORK, {}, [TRACKER]),
+        input: pullRequest(FOREIGN_FORK),
         nowMs,
       }),
     ).toMatchObject({
@@ -102,7 +103,21 @@ describe("a publication whose sources live in different owners' registries is ch
       bindings: [
         { mode: "unmanaged", proof: "verified-absence" },
         { mode: "unmanaged", proof: "verified-absence" },
+      ],
+    });
+    expect(
+      await checkPublicationAcross({
+        registries: [other, own],
+        input: pullRequest(FOREIGN_FORK, {}, [TRACKER]),
+        nowMs,
+      }),
+    ).toMatchObject({
+      allowed: true,
+      mode: "unmanaged",
+      bindings: [
         { mode: "unmanaged", proof: "verified-absence" },
+        { mode: "unmanaged", proof: "verified-absence" },
+        { mode: "unmanaged", proof: "explicit-record" },
       ],
     });
   });

@@ -54,7 +54,8 @@ test.skipIf(skipsOnWindows("process-lifecycle", "lists processes with ps"))(
   () => {
     const script = `import { runRooted } from ${JSON.stringify(`${import.meta.dirname}/child.ts`)};
 const run = await runRooted([process.execPath, "-e", "await Bun.sleep(20_000)"], { cwd: ".", timeoutSec: 1 });
-console.log(JSON.stringify(run));`;
+const completed = await runRooted([process.execPath, "-e", "console.log('complete')"], { cwd: "." });
+console.log(JSON.stringify({ run, completed }));`;
     const ran = Bun.spawnSync([process.execPath, "-e", script], {
       env: { ...process.env, PATH: "/nonexistent" },
       stdout: "pipe",
@@ -62,11 +63,12 @@ console.log(JSON.stringify(run));`;
       timeout: 15_000,
     });
     expectSpawnExit(ran, 0, "deadline without ps");
-    const run = JSON.parse(ran.stdout.toString()) as {
-      timedOut: boolean;
-      code: number;
-      stderr: string;
+    const { run, completed } = JSON.parse(ran.stdout.toString()) as {
+      run: { timedOut: boolean; code: number; stderr: string };
+      completed: { reported: boolean; stdout: string };
     };
+    expect(completed.reported).toBe(true);
+    expect(completed.stdout.trim()).toBe("complete");
     expect(run.timedOut).toBe(true);
     // The root's own exit by SIGKILL, not the grace for one that stayed alive.
     expect(run.code).toBe(137);

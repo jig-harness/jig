@@ -411,6 +411,17 @@ describe.skipIf(
     expect(installAndRun(dir, root).problems.join("\n")).toMatch(/spawnSync/);
   });
 
+  test("the hub can keep an operation name across awaits in its installed bundle", () => {
+    const program =
+      'import { AsyncLocalStorage } from "node:async_hooks";\nconsole.log(typeof AsyncLocalStorage);\n';
+    const problems = (name: string) =>
+      artifactProblems(
+        artifact(undefined, program, { ...MANIFEST, name }),
+      ).join("\n");
+    expect(problems("@jig/hub")).toBe("");
+    expect(problems("@jig/dispatcher")).toContain("imports node:async_hooks");
+  });
+
   test("the harness and the dispatcher alone may import what starts a program, and nothing else more", () => {
     const problems = (name: unknown, program: string): string =>
       artifactProblems(

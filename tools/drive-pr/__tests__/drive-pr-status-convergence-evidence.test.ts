@@ -345,7 +345,7 @@ describe("drive-status.ts refuses to converge — the measured false-convergence
       const { dir, stateDir } = writeFixture({
         threads: [],
         head,
-        reviewedSha: head.slice(0, 8),
+        reviewedSha: head.slice(0, 16),
         checkRuns: [
           {
             ...REVIEWER_RUN,
@@ -612,7 +612,11 @@ describe("drive-status.ts refuses to converge — the measured false-convergence
     // actually resolve, so it uses `realHead()` rather than the opaque `HEAD`
     // token — same reasoning as mode 5b above.
     const head = await realHead();
-    const r = await probe({ threads: [], head, reviewedSha: head.slice(0, 8) });
+    const r = await probe({
+      threads: [],
+      head,
+      reviewedSha: head.slice(0, 16),
+    });
     expect(r.state).toBe("CONVERGED");
     expect((r.json.reviewer as Record<string, unknown>).reviewedSha).toBe(head);
   });

@@ -328,7 +328,8 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
   }
 
   /** A priority check can proceed while a background check waits on its budget.
-   * The pass stops once everyone who waited on it has been stopped. */
+   * The pass stops once everyone who waited on it has been stopped, and a
+   * stopped pass is never joined: the next check starts a new one. */
   function ask(
     key: string,
     subject: SourceSubject,
@@ -337,14 +338,15 @@ export function createBindingScope(options: BindingScopeOptions): SourceScope {
   ): Asking {
     const lane = `${key} ${priority}`;
     const running = asking.get(lane);
-    if (running !== undefined) return running;
+    if (running !== undefined && !running.stop.signal.aborted) return running;
     nextSeq += 1;
     const seq = nextSeq;
     const stop = new AbortController();
     const done = verify(options, subject, priority, stop.signal)
       .then((answer) => settle(key, answer, startedAtMs, seq))
       .finally(() => {
-        asking.delete(lane);
+        // A stopped pass that settles late leaves its replacement in place.
+        if (asking.get(lane) === started) asking.delete(lane);
         prune(nowMs());
       });
     const started: Asking = { seq, done, stop, waiting: 0 };

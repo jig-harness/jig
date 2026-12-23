@@ -311,3 +311,123 @@ describe("traceDataset (AC-1)", () => {
     ).toBe(true);
   });
 });
+
+describe("unnecessary change detection", () => {
+  test("does not treat an unflagged revert of a confirmed valid finding as an unnecessary change", () => {
+    const ds: EvidenceDataset = {
+      schemaVersion: SCHEMA_VERSION,
+      datasetName: "unflagged-revert",
+      changes: [
+        {
+          id: "PR-411",
+          sample: "ordinary",
+          revisions: [
+            { id: "r1", round: 1, at: "2026-12-01T10:00:00Z" },
+            { id: "r2", round: 2, at: "2026-12-01T11:00:00Z" },
+          ],
+          reviewerRuns: [
+            {
+              id: "rr-1",
+              reviewer: "rev-a",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:05:00Z",
+              spendUsd: 0.4,
+              spendEstimated: false,
+              elapsedWaitMs: 10_000,
+            },
+          ],
+          findings: [
+            finding(
+              "f-1",
+              "r1",
+              1,
+              "2026-12-01T10:06:00Z",
+              "valid-reverted-later",
+              { path: "src/a.ts", line: 10 },
+              "high",
+              "actionable-patch",
+              true,
+              false,
+              "Real defect fixed then reverted for release timing",
+              [evidenceItem("ev-1", "failing-test", "reproduces", false)],
+            ),
+          ],
+          events: [
+            {
+              id: "e-ver",
+              kind: "verification",
+              revision: "r1",
+              round: 1,
+              at: "2026-12-01T10:10:00Z",
+              findingIds: ["f-1"],
+              unnecessaryChange: false,
+              respondingAgentSpendUsd: 0.2,
+              spendEstimated: false,
+              humanEffortMinutes: 2,
+              elapsedWaitMs: 5_000,
+            },
+            {
+              id: "e-fix",
+              kind: "fix",
+              revision: "r2",
+              round: 2,
+              at: "2026-12-01T10:40:00Z",
+              findingIds: ["f-1"],
+              commit: "fix1",
+              unnecessaryChange: false,
+              respondingAgentSpendUsd: 0.5,
+              spendEstimated: false,
+              humanEffortMinutes: 4,
+              elapsedWaitMs: 8_000,
+            },
+            {
+              id: "e-revert",
+              kind: "revert-or-undo",
+              revision: "r2",
+              round: 2,
+              at: "2026-12-01T10:50:00Z",
+              findingIds: ["f-1"],
+              commit: "rev1",
+              unnecessaryChange: false,
+              respondingAgentSpendUsd: 0.3,
+              spendEstimated: false,
+              humanEffortMinutes: 3,
+              elapsedWaitMs: 6_000,
+            },
+            {
+              id: "e-disp",
+              kind: "disposition",
+              revision: "r2",
+              round: 2,
+              at: "2026-12-01T10:55:00Z",
+              findingIds: ["f-1"],
+              disposition: "addressed",
+              unnecessaryChange: false,
+              respondingAgentSpendUsd: 0.1,
+              spendEstimated: false,
+              humanEffortMinutes: 1,
+              elapsedWaitMs: 3_000,
+            },
+          ],
+        },
+      ],
+      verdicts: [
+        {
+          changeId: "PR-411",
+          cause: "valid-reverted-later",
+          diagnosisVerdict: "confirmed",
+          patchVerdict: "valid",
+          evidence: "Independent test confirmed the fix",
+          grader: "g1",
+        },
+      ],
+      missingEvents: [],
+    };
+    const traced = traceDataset(ds);
+    const item = traced.findings[0];
+    expect(item?.independentStatus).toBe("confirmed");
+    expect(item?.patchVerdict).toBe("valid");
+    expect(item?.isUnnecessaryChange).toBe(false);
+  });
+});

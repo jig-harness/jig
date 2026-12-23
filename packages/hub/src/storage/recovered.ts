@@ -1,3 +1,5 @@
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
+import { baseMergeabilityOperations } from "./base-mergeability.ts";
 import { mergePublisherOperations } from "./merge-publisher.ts";
 import { mergeWishOperations } from "./merge-wishes.ts";
 import { randomUUID } from "node:crypto";
@@ -32,6 +34,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { chatOperations } from "./chat.ts";
 import { claimOperations } from "./claim.ts";
 import { controlOperations, storedViewerRequest } from "./control.ts";
 import { directoryOperations } from "./directory.ts";
@@ -181,7 +184,7 @@ function coordinatorWriter(
     pending += 1;
     await previous;
     try {
-      return await run();
+      return await measureLoopWork(run);
     } finally {
       finish();
       next.resolve();
@@ -300,15 +303,17 @@ function coordinatorWriter(
         disposed
       )
         return pause("unverified-append", entry);
-      advanceHead(db, partition, confirmed.value, opId);
-      db.run(
-        sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
-      );
-      recordFeedChange(db, serial, feedChange);
-      file.commit();
-      recorded = entry;
-      for (const decided of listeners) decided();
-      return outcome;
+      return measureLoopWork(() => {
+        advanceHead(db, partition, confirmed.value, opId);
+        db.run(
+          sql`UPDATE recovery_position SET serial=${serial},op_id=${opId} WHERE singleton=1`,
+        );
+        recordFeedChange(db, serial, feedChange);
+        file.commit();
+        recorded = entry;
+        for (const decided of listeners) decided();
+        return outcome;
+      });
     });
 
   function sign<T>(
@@ -331,7 +336,7 @@ function coordinatorWriter(
             })
           )
             return grantStale;
-          return synchronousValue(emit);
+          return measureLoopWork(() => synchronousValue(emit));
         });
         if (!frame.ok) pauseForGood(frame.code);
         return frame.ok ? frame.value : frame;
@@ -506,6 +511,7 @@ export async function recoverHubStorage(
     directory,
     Object.assign(
       sourceOperations(read, mutate),
+      baseMergeabilityOperations(read, mutate),
       deliveryRepairOperations(read, mutate, now),
       Object.assign(
         sourceBindingReads(read),
@@ -515,7 +521,7 @@ export async function recoverHubStorage(
       ),
     ),
     Object.assign(
-      hostOperations(mutate, now),
+      hostOperations(mutate, now, fence.recoveryEpoch),
       accountBudgetOperations(read),
       accountUseOperations(read),
     ),
@@ -655,6 +661,14 @@ export async function recoverHubStorage(
           Object.assign(
             publicationDecisionOperations(writer.mutate, read, now),
             questionOperations(writer.mutate, read, now),
+            chatOperations(
+              writer.mutate,
+              read,
+              writer.purge,
+              writer.serving,
+              options.log,
+              fence,
+            ),
           ),
           mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),
           mergePublisherOperations(writer.mutate, fence.recoveryEpoch, now),

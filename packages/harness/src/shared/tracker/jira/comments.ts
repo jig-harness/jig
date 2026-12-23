@@ -22,7 +22,7 @@ export interface JiraComment {
   author: Record<string, unknown> | null;
 }
 
-/** Comment `c`, the `i`th of `key`'s list; an edit is a `updated` time later than `created`. */
+/** Comment `c`, the `i`th of `key`'s list; any `updated` time differing from `created` is kept (including an inverted time earlier than `created` so downstream readers reject it). */
 export function commentOf(
   c: Record<string, unknown>,
   key: string,
@@ -30,14 +30,14 @@ export function commentOf(
 ): JiraComment {
   const createdAt = iso(c.created, `comments of ${key}[${i}].created`);
   const updated =
-    typeof c.updated === "string"
-      ? iso(c.updated, `comments of ${key}[${i}].updated`)
-      : null;
+    c.updated === undefined || c.updated === null
+      ? null
+      : iso(c.updated, `comments of ${key}[${i}].updated`);
   return {
     id: String(c.id ?? i),
     body: adfToMarkdown(c.body),
     createdAt,
-    editedAt: updated !== null && updated > createdAt ? updated : null,
+    editedAt: updated !== null && updated !== createdAt ? updated : null,
     author: isRecord(c.author) ? c.author : null,
   };
 }

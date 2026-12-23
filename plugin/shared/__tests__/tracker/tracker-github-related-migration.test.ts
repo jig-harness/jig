@@ -4,6 +4,7 @@ import {
   gitHub,
   issueNode,
   oneIssue,
+  READ_FAILURES,
   writes,
 } from "./github-fixtures.ts";
 
@@ -16,6 +17,8 @@ interface Comment {
   id: string;
   body: string;
   authorAssociation: string;
+  author?: { login: string; __typename: string };
+  viewerDidAuthor?: boolean;
 }
 
 type Answer = (variables: Record<string, unknown>) => unknown;
@@ -24,7 +27,11 @@ type Answer = (variables: Record<string, unknown>) => unknown;
 function repository(
   comments: Record<number, Comment[]>,
   links: Record<number, number[]> = {},
-  opts: { uneditable?: Set<string>; refuse?: Set<string> } = {},
+  opts: {
+    uneditable?: Set<string>;
+    refuse?: Set<string>;
+    paginated?: boolean;
+  } = {},
 ) {
   const numbers = [
     ...new Set([
@@ -49,7 +56,9 @@ function repository(
             id: `I_${n}`,
             number: n,
             relatesTo: linksOf(n),
-            comments: conn(comments[n] ?? []),
+            comments: opts.paginated
+              ? conn([], "more")
+              : conn(comments[n] ?? []),
           })),
         ),
       },
@@ -72,6 +81,10 @@ function repository(
         issue: { id: `I_${v.number}`, comments: dated(v.number as number) },
       },
     }),
+    TrackerCollaborator: ({ login }) => {
+      if (login === "unknown") return READ_FAILURES.refusal;
+      return collaborator(String(login), login === "reader" ? "READ" : "WRITE");
+    },
     TrackerAddRelatesTo: (v) => {
       if (opts.refuse?.has(String(v.relatedIssueId)))
         throw new Error("refused");
@@ -92,10 +105,22 @@ function repository(
   return gitHub((c) => answers[c.op]?.(c.variables) ?? {});
 }
 
-const legacy = (id: string, target: number, authorAssociation = "OWNER") => ({
+const collaborator = (login: string, permission: string) => ({
+  repository: {
+    collaborators: { edges: [{ permission, node: { login } }] },
+  },
+});
+
+const legacy = (
+  id: string,
+  target: number,
+  authorAssociation = "OWNER",
+  login = "writer",
+) => ({
   id,
   body: `<!-- jig:related acme/app#${target} -->\nRelated to acme/app#${target}.`,
   authorAssociation,
+  author: { login, __typename: "User" },
 });
 
 describe("GitHub adapter: migrating related comments to native links", () => {
@@ -122,12 +147,18 @@ describe("GitHub adapter: migrating related comments to native links", () => {
       ],
       unresolved: [],
       unmarked: [],
+      skipped: [],
     });
     expect(links).toEqual({ 1: [2, 3], 2: [1], 3: [1] });
     expect(comments[1][0]?.body).toContain("jig:related-superseded");
     const written = writes(calls).length;
     const second = await t.migrateRelations?.();
-    expect(second).toMatchObject({ links: [], converted: [], unmarked: [] });
+    expect(second).toMatchObject({
+      links: [],
+      converted: [],
+      unmarked: [],
+      skipped: [],
+    });
     expect(writes(calls).length).toBe(written);
     expect(await t.listRelations("#1")).toEqual([
       { type: "related", issue: "#2" },
@@ -145,8 +176,84 @@ describe("GitHub adapter: migrating related comments to native links", () => {
     expect(report?.converted).toEqual([
       { issue: "#1", related: "#2", comment: "C1" },
     ]);
+    expect(report?.skipped).toEqual([]);
     expect(writes(calls)).toEqual([]);
   });
+
+  it.each([false, true])(
+    "verifies marker authors' write access (paginated: %s)",
+    async (paginated) => {
+      const own = { ...legacy("C4", 5, "NONE"), viewerDidAuthor: true };
+      const comments = {
+        1: [
+          legacy("C1", 2, "MEMBER", "reader"),
+          legacy("C2", 3, "COLLABORATOR"),
+          legacy("C3", 4, "OWNER", "unknown"),
+          own,
+          legacy("C5", 6, "MEMBER", "WRITER"),
+          {
+            ...legacy("C6", 7),
+            author: { login: "unused", __typename: "User" },
+            body: "No marker",
+          },
+          {
+            ...legacy("C7", 8, "MEMBER", "helper"),
+            author: { login: "helper", __typename: "Bot" },
+            body: `${legacy("x", 8).body}\n${legacy("x", 8).body}\n${legacy("x", 9).body}`,
+          },
+          {
+            id: "C8",
+            body: legacy("x", 10).body,
+            authorAssociation: "MEMBER",
+          },
+        ],
+      };
+      const { t, calls } = repository(comments, {}, { paginated });
+      const report = await t.migrateRelations?.();
+      expect(report?.converted.map((c) => c.comment)).toEqual([
+        "C2",
+        "C4",
+        "C5",
+      ]);
+      expect(report?.skipped).toEqual([
+        {
+          issue: "#1",
+          related: "#2",
+          comment: "C1",
+          reason: "no-write-access",
+        },
+        { issue: "#1", related: "#4", comment: "C3", reason: "unverified" },
+        { issue: "#1", related: "#8", comment: "C7", reason: "unverified" },
+        { issue: "#1", related: "#9", comment: "C7", reason: "unverified" },
+        {
+          issue: "#1",
+          related: "#10",
+          comment: "C8",
+          reason: "no-write-access",
+        },
+      ]);
+      expect(writes(calls)).toEqual([
+        "TrackerAddRelatesTo",
+        "TrackerUpdateComment",
+        "TrackerAddRelatesTo",
+        "TrackerUpdateComment",
+        "TrackerAddRelatesTo",
+        "TrackerUpdateComment",
+      ]);
+      const commentRead = paginated
+        ? "TrackerComments"
+        : "TrackerLegacyRelated";
+      expect(calls.find((c) => c.op === commentRead)?.query).toContain(
+        "author { __typename login }",
+      );
+      const lookups = calls.filter((c) => c.op === "TrackerCollaborator");
+      expect(lookups.map((c) => c.variables)).toEqual([
+        { owner: "acme", name: "app", login: "reader" },
+        { owner: "acme", name: "app", login: "writer" },
+        { owner: "acme", name: "app", login: "unknown" },
+      ]);
+    },
+  );
 
   it("only marks the comment when the link is already native, and resumes after a failed edit", async () => {
     const comments = { 1: [legacy("C1", 2)] };
@@ -164,7 +271,7 @@ describe("GitHub adapter: migrating related comments to native links", () => {
 
   it("reports a comment naming an issue that is gone", async () => {
     const comments = { 1: [legacy("C1", 2)] };
-    // Only the scan answers; every issue lookup finds nothing.
+    // Every target issue lookup finds nothing.
     const gone = gitHub((c) => {
       if (c.op === "TrackerLegacyRelated")
         return {
@@ -179,6 +286,8 @@ describe("GitHub adapter: migrating related comments to native links", () => {
             ]),
           },
         };
+      if (c.op === "TrackerCollaborator")
+        return collaborator("writer", "WRITE");
       return oneIssue(null);
     });
     const report = await gone.t.migrateRelations?.();
@@ -197,9 +306,8 @@ describe("GitHub adapter: migrating related comments to native links", () => {
     const comments = {
       1: [
         {
-          id: "C1",
+          ...legacy("C1", 2),
           body: `${legacy("x", 2).body}\n${legacy("x", 3).body}`,
-          authorAssociation: "OWNER",
         },
       ],
     };

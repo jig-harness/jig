@@ -66,10 +66,16 @@ test("unreadable or incomplete snapshots cannot certify an empty tree", () => {
   expect(parsePosixProcessTable("unexpected output")).toBeNull();
 });
 
-test("Windows system processes allow null command lines but require identity", () => {
+test("Windows ignores the idle PID and retains parent zero and null command lines", () => {
   expect(
     parseWindowsProcessTable(
       JSON.stringify([
+        {
+          ProcessId: 4,
+          ParentProcessId: 0,
+          CreationDate: "2026-10-19",
+          CommandLine: null,
+        },
         {
           ProcessId: 0,
           ParentProcessId: 0,
@@ -79,7 +85,7 @@ test("Windows system processes allow null command lines but require identity", (
       ]),
     ),
   ).toEqual([
-    { pid: 0, ppid: 0, pgid: 0, start: "2026-10-19", stat: "R", args: "" },
+    { pid: 4, ppid: 0, pgid: 0, start: "2026-10-19", stat: "R", args: "" },
   ]);
 });
 

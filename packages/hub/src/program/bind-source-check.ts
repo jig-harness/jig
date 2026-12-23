@@ -253,7 +253,7 @@ export function activeBindingDrift(options: {
 
 /** Refuse an active binding whose repository mapping or team identity has drifted, naming the repair command. */
 export function assertActiveBindingMatches(options: {
-  readonly binding: VerifiedBinding;
+  readonly binding: VerifiedBinding | null;
   readonly instanceId: string;
   readonly setup: VerifiedLinearSetup;
   readonly sources: SourcesConfig;
@@ -261,6 +261,7 @@ export function assertActiveBindingMatches(options: {
   readonly publisherFile?: string | undefined;
   readonly registryTokenFile?: string | undefined;
 }): void {
+  if (options.binding === null) return;
   const drift = activeBindingDrift({
     binding: options.binding,
     instanceId: options.instanceId,
