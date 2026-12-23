@@ -45,6 +45,8 @@ export interface WorktreeEvidence {
    * and the idle guard past stand in for session admission.
    */
   agentTool?: boolean;
+  /** The machine confirmed that the opener cannot start sessions in this root. */
+  inactive?: boolean;
 }
 const unknown = (reason: string): Proof => ({ state: "unverified", reason });
 const live = (reason: string): Proof => ({ state: "live", reason });
@@ -76,7 +78,8 @@ export function localWorktreeVeto(
 function coordination(facts: WorktreeEvidence): Coordination {
   if (facts.processOwned === true) return "process";
   if (facts.coordinated === true) return "runtime";
-  return facts.agentTool === true ? "agent-tool" : null;
+  if (facts.agentTool === true) return "agent-tool";
+  return facts.inactive === true ? "inactive" : null;
 }
 function lifecycle(facts: WorktreeEvidence): Proof {
   const coordinated = coordination(facts);
@@ -104,9 +107,11 @@ function withoutRequest(
     return unknown("base ancestry could not be verified");
   if (aheadOfBase > 0)
     return live("branch without a pull request is ahead of the base");
-  // An agent tool's subagent ends with its session, so a clean tree with no
-  // commit of its own past the idle guard holds nothing the base lacks.
-  if (coordinated === "agent-tool" || coordinated === "process")
+  if (
+    coordinated === "agent-tool" ||
+    coordinated === "process" ||
+    coordinated === "inactive"
+  )
     return candidate(
       "worktree without a pull request holds no commit the base lacks",
       coordinated,
@@ -130,7 +135,7 @@ function mergedCoverage(
     : live("commits are outside remote branches and merged pull request heads");
 }
 /** What stands in for session admission: a runtime's registry, an agent tool's lifetime, or nothing. */
-type Coordination = "runtime" | "agent-tool" | "process" | null;
+type Coordination = "runtime" | "agent-tool" | "process" | "inactive" | null;
 function candidate(reason: string, coordinated: Coordination): Proof {
   if (coordinated === "process")
     return {
@@ -146,6 +151,11 @@ function candidate(reason: string, coordinated: Coordination): Proof {
     return {
       state: "dead",
       reason: `${reason}; an agent tool's worktree with no process in it, idle past the guard`,
+    };
+  if (coordinated === "inactive")
+    return {
+      state: "dead",
+      reason: `${reason}; the worktree root declares its opener inactive`,
     };
   return {
     state: "dead",
@@ -176,6 +186,19 @@ function holderGuard(facts: WorktreeEvidence, guardMs: number): Proof | null {
   if (facts.idleMs < guardMs)
     return live("worktree idle guard has not elapsed");
   return null;
+}
+/**
+ * What keeps a tree whatever its ignored content and idleness: an open pull
+ * request, or history that is live or cannot be read. Null when history
+ * alone would let the tree go.
+ */
+export function historyVeto(facts: WorktreeEvidence): Proof | null {
+  if (facts.requests === null)
+    return unknown("pull request inventory could not be verified");
+  if (facts.requests.some((request) => request.state === "OPEN"))
+    return live("branch has an open pull request");
+  const proof = lifecycle(facts);
+  return proof.state === "live" || proof.state === "unverified" ? proof : null;
 }
 export function classifyWorktree(
   facts: WorktreeEvidence,

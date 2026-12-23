@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { gitEnvironment } from "../../../../packages/harness/src/gc/git.ts";
 import { scratchProof } from "../../../../packages/harness/src/gc/kinds/scratch.ts";
@@ -290,7 +290,7 @@ test("an admission token in its earlier empty form is judged by the pid its name
     `reader-${exited.pid}-earlier`,
   ]);
 });
-test("repository declarations cannot register commands or production kinds", () => {
+test("repository declarations refuse unknown command fields and kinds", () => {
   expect(parseDeclaration({ command: "rm -rf" }, "/repo")).toMatchObject({
     ok: false,
     failure: { code: "configuration", reason: "Unknown gc.command" },
@@ -308,6 +308,25 @@ test("repository declarations cannot register commands or production kinds", () 
       code: "configuration",
       reason: expect.stringContaining("filesystem root"),
     },
+  });
+});
+const declarationRoot = resolve("fixture");
+test.each([
+  ["null", null],
+  ["equivalent paths", ["trees", join(declarationRoot, "trees")]],
+])("inactive roots refuse %s", (_label, inactive_worktree_roots) => {
+  const worktree_roots = ["trees"];
+  expect(parseDeclaration({ worktree_roots }, declarationRoot)).toMatchObject({
+    ok: true,
+  });
+  expect(
+    parseDeclaration(
+      { worktree_roots, inactive_worktree_roots },
+      declarationRoot,
+    ),
+  ).toMatchObject({
+    ok: false,
+    failure: { reason: expect.stringContaining("gc.inactive_worktree_roots") },
   });
 });
 test("a base change can only narrow the confirmed install bounds", () => {
@@ -378,6 +397,13 @@ test("machine guards cannot shorten the kind's default or add authority", () => 
     refusal("Unknown"),
   );
   expect(parseMachine({ hour: 24 })).toMatchObject(refusal("integer"));
+  for (const days of [3, 366, "7", null])
+    expect(parseMachine({ prune_idle_days: days })).toMatchObject(
+      refusal("gc.prune_idle_days must be 0 or an integer from 7 to 365"),
+    );
+  expect(value(parseMachine({ prune_idle_days: 0 })).prune_idle_days).toBe(0);
+  expect(value(parseMachine({ prune_idle_days: 14 })).prune_idle_days).toBe(14);
+  expect(value(parseMachine({}))).not.toHaveProperty("prune_idle_days");
 });
 test("the schedule reports daily and collects weekly or under pressure", () => {
   const policy = { collect_day: 0, min_free_bytes: 100 };

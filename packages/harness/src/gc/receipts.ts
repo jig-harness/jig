@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { GC_KINDS } from "../shared/gc-declaration.ts";
 import type { Receipt } from "./types.ts";
 import { parseMs } from "../../../../plugin/shared/time.ts";
 
@@ -105,11 +106,7 @@ export function receiptPaths(root = stateRoot()): string[] {
     );
 }
 const KIND_NAMES = [
-  "scratch",
-  "worktrees",
-  "tool-state",
-  "receipts",
-  "orca-terminals",
+  ...GC_KINDS,
   // Receipts written by earlier releases name this kind.
   "dispatch-state",
 ];
