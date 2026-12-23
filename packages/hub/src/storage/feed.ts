@@ -30,7 +30,7 @@ import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recover.ts";
 import { sourceIneligibleDeadlinesAfter } from "./repo-hold-labels.ts";
-import type { SourceItemView } from "./source-model.ts";
+import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { controlInForce } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
@@ -749,19 +749,24 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
         ];
       }),
 
-    /** Open pull request work IDs across `repositoryIds`, used only for
-     * startup/gap seeding of the Web Push ready-count index (never per send). */
-    openPullIds: (repositoryIds: readonly string[]): readonly string[] =>
+    /** One page of the open pulls used to seed the Web Push ready count. */
+    openPullIds: (
+      repositoryIds: readonly string[],
+      after: SourceItemRef | undefined,
+      limit: number,
+    ) =>
       readQuery(() => {
-        if (repositoryIds.length === 0) return [];
-        return db
-          .all<{ partition: string; item: string }>(
-            sql`SELECT p AS partition, item FROM source_item
-                WHERE p LIKE 'repo:%' AND source_kind='pull' AND closed_ms IS NULL
-                  AND repo IN (SELECT value FROM json_each(${list(repositoryIds)}))`,
-          )
-          .map(workIdOf)
-          .filter((id): id is string => id !== undefined);
+        const rows = db.all<SourceItemRef>(
+          sql`SELECT p AS partition, item FROM source_item
+              WHERE p>='repo:' AND p<'repo;' AND source_kind='pull' AND closed_ms IS NULL
+                AND repo IN (SELECT value FROM json_each(${list(repositoryIds)}))
+                AND (p,item)>(${after?.partition ?? ""},${after?.item ?? ""})
+              ORDER BY p,item LIMIT ${limit}`,
+        );
+        return {
+          workIds: rows.map(workIdOf).filter((id) => id !== undefined),
+          after: rows.length === limit ? rows.at(-1) : undefined,
+        };
       }),
 
     /** Incrementally changed work IDs from `stream_delta` after `afterSerial`

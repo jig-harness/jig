@@ -45,7 +45,7 @@ import { grantStale } from "./replay.ts";
 import { requestReasonOperations } from "./request-reason.ts";
 import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
 import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
-import { feedOperations } from "./feed.ts";
+import { type FeedPosition, feedOperations } from "./feed.ts";
 import { accountBudgetOperations } from "./account-budgets.ts";
 import { accountUseOperations } from "./account-use.ts";
 import { hostOperations } from "./host.ts";
@@ -427,6 +427,23 @@ function coordinatorWriter(
     });
   }
 
+  /** Let the Push reader yield while it captures a boundary. Later decisions
+   * wait here until the companion store seals the captured keys and serial. */
+  function withPushSeedBoundary(
+    capture: (at: FeedPosition) => Promise<void>,
+  ): Promise<void> {
+    return exclusively(async () => {
+      if (!(await ready())) return;
+      sqlite.run("BEGIN IMMEDIATE");
+      const position = ownsPosition();
+      if (!position) return;
+      await capture({
+        serial: storedInteger(position.serial, "Push seed serial"),
+        atMs: now(),
+      });
+    });
+  }
+
   /** Hear of every committed decision until the returned function is called. A
    * listener only notes it: it runs while the decision's caller still waits. */
   function onDecision(decided: () => void): () => void {
@@ -476,6 +493,7 @@ function coordinatorWriter(
     recordNonce,
     keepDerived,
     foldLog,
+    withPushSeedBoundary,
     onDecision,
     serving: () => !paused && !disposed,
     ready,
@@ -501,6 +519,9 @@ export async function recoverHubStorage(
     writer.keepDerived,
     writer.foldLog,
   );
+  const feed = feedOperations(read, writer.keepDerived);
+  const { openPullIds, escalatedEffectsOf, mergeWishOf } = feed;
+  const seedReads = { openPullIds, escalatedEffectsOf, mergeWishOf };
   const held = heldSources(fence.recoveryEpoch, config.registrySources);
   const mutate: Mutate<Promise<Decision>> = writer.mutate;
   // A recovered Hub claims by request key, so the unkeyed claim is left out.
@@ -591,7 +612,7 @@ export async function recoverHubStorage(
     ),
     Object.assign(
       workItemOperations(read, now),
-      feedOperations(read, writer.keepDerived),
+      feed,
       Object.assign(
         load,
         rollouts,
@@ -600,6 +621,22 @@ export async function recoverHubStorage(
     ),
     {
       onDecision: writer.onDecision,
+      withPushSeedBoundary: (
+        capture: (
+          reads: Pick<ReturnType<typeof workItemOperations>, "workItem"> &
+            typeof seedReads,
+          at: FeedPosition,
+        ) => Promise<void>,
+      ) =>
+        writer.withPushSeedBoundary((at) =>
+          capture(
+            {
+              ...seedReads,
+              workItem: workItemOperations(read, () => at.atMs).workItem,
+            },
+            at,
+          ),
+        ),
       snapshotWork: snapshotWork(readViewer),
       readViewer,
       recordNonce: writer.recordNonce,
