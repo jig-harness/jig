@@ -24,6 +24,7 @@
 // A consumer that needs different names (for example so a host-side sweep can
 // reap by its own prefix) passes them in the options.
 import {
+  type Dirent,
   lstatSync,
   mkdtempSync,
   readdirSync,
@@ -32,12 +33,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { withinFixtureRoot } from "../packages/harness/src/gc/kinds/fixture-scratch-inventory.ts";
 import {
   exclusiveGcLock,
   sharedFixtureGcLock,
 } from "../packages/harness/src/shared/gc-lock.ts";
 import {
   readScratchOwner,
+  SCRATCH_OWNER_FILE,
   writeScratchOwner,
 } from "../packages/harness/src/shared/scratch-owner.ts";
 import {
@@ -286,6 +289,38 @@ function abandonedRoots(systemTmpdir: string): string[] {
   return roots;
 }
 
+/**
+ * Every scratch owner record under `root`, a nested scope's included, must
+ * prove dead: recursive removal deletes a nested scope's directory too, so a
+ * live or unverifiable owner anywhere in the tree keeps the whole tree, and so
+ * does a root whose own record is missing. The walk does not follow links, and
+ * running out of time is no proof.
+ */
+function ownersGone(root: string, deadline: number): boolean {
+  const directories = [root];
+  let rootOwner = false;
+  for (const directory of directories) {
+    if (currentMs() >= deadline) return false;
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(directory, { withFileTypes: true });
+    } catch (error) {
+      // A directory removed during the walk holds nothing left to protect.
+      if (errnoCode(error) === "ENOENT") continue;
+      swallow(error, "an unreadable test scratch scope keeps its tree");
+      return false;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) directories.push(join(directory, entry.name));
+      else if (entry.name === SCRATCH_OWNER_FILE) {
+        if (!ownerGone(directory, deadline)) return false;
+        if (directory === root) rootOwner = true;
+      }
+    }
+  }
+  return rootOwner;
+}
+
 async function fixturesGone(
   scopes: FixtureScope[],
   deadline: number,
@@ -323,7 +358,7 @@ async function detachAbandonedRoot(
   try {
     if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory())
       return false;
-    if (!ownerGone(root, deadline)) return false;
+    if (!ownersGone(root, deadline)) return false;
     if (!(await fixturesGone(scopes, deadline, snapshot))) return false;
     renameSync(root, join(staging, basename(root)));
     return true;
@@ -333,6 +368,11 @@ async function detachAbandonedRoot(
   }
 }
 
+/**
+ * A candidate's tree and every registration inside it are one unit: the
+ * recursive removal deletes an independently registered nested scope too, so
+ * its membership and its owner records are proved alongside the root's own.
+ */
 async function detachAbandonedRoots(
   candidates: string[],
   staging: string,
@@ -347,7 +387,6 @@ async function detachAbandonedRoots(
     });
     return [];
   }
-  const grouped = Map.groupBy(inventory.value, (scope) => resolve(scope.root));
   // Scratch admission prevents new fixture launches and registrations
   // throughout the batch, so one snapshot can judge its closed memberships.
   let rows: ReturnType<typeof processTable> | undefined;
@@ -355,14 +394,17 @@ async function detachAbandonedRoots(
   const reaped: string[] = [];
   for (const root of candidates) {
     if (currentMs() >= deadline) break;
-    const scopes = grouped.get(resolve(root));
+    const absolute = resolve(root);
+    const enclosed = inventory.value.filter((scope) =>
+      withinFixtureRoot(absolute, scope),
+    );
     if (
-      !scopes ||
-      !(await detachAbandonedRoot(root, scopes, staging, deadline, snapshot))
+      !enclosed.some((scope) => resolve(scope.root) === absolute) ||
+      !(await detachAbandonedRoot(root, enclosed, staging, deadline, snapshot))
     )
       continue;
     reaped.push(root);
-    retireDetachedScopes(scopes, retired, deadline);
+    retireDetachedScopes(enclosed, retired, deadline);
   }
   return reaped;
 }

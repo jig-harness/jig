@@ -12,7 +12,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fixtureScopeInventory } from "../packages/harness/src/shared/test-fixture-registry.ts";
+import {
+  fixtureScopeInventory,
+  registerFixtureScope,
+} from "../packages/harness/src/shared/test-fixture-registry.ts";
 import { expectSpawnExit } from "./test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "./test-helpers/windows-skip.ts";
 
@@ -241,6 +244,55 @@ test("missing or inconclusive ownership evidence keeps the root", async () => {
   expect(existsSync(missing)).toBe(true);
   expect(existsSync(inconclusiveRoot)).toBe(true);
   expect(inventory(f.store)).toHaveLength(1);
+}, 30_000);
+
+test("an inconclusive nested scope owner keeps the whole tree", async () => {
+  const f = sandbox();
+  const root = await abandoned(f);
+  const nested = join(root, "jig-test-tmp.nested");
+  mkdirSync(nested);
+  writeFileSync(
+    join(nested, ".jig-scratch-owner.json"),
+    JSON.stringify({
+      version: 1,
+      pid: process.pid,
+      start: null,
+      createdAt: new Date().toISOString(),
+    }),
+  );
+  const reaped = reapInSandbox(f);
+  expect(reaped).toEqual([]);
+  expect(existsSync(root)).toBe(true);
+  expect(existsSync(nested)).toBe(true);
+  expect(inventory(f.store)).toHaveLength(1);
+}, 30_000);
+
+test("a live independently registered nested scope keeps the whole tree", async () => {
+  const f = sandbox();
+  const root = await abandoned(f);
+  const nested = join(root, "jig-test-tmp.nested");
+  mkdirSync(nested);
+  const registered = registerFixtureScope(nested, undefined, f.store);
+  if (!registered.ok) throw new Error(registered.failure.reason);
+  const reaped = reapInSandbox(f);
+  expect(reaped).toEqual([]);
+  expect(existsSync(root)).toBe(true);
+  expect(existsSync(nested)).toBe(true);
+  expect(inventory(f.store)).toHaveLength(2);
+}, 30_000);
+
+test("a registration beside the abandoned root is neither proof nor retired", async () => {
+  const f = sandbox();
+  const root = await abandoned(f);
+  const sibling = join(f.systemTmpdir, "jig-test-tmp.sibling");
+  mkdirSync(sibling);
+  const registered = registerFixtureScope(sibling, undefined, f.store);
+  if (!registered.ok) throw new Error(registered.failure.reason);
+  const reaped = reapInSandbox(f);
+  expect(reaped).toEqual([root]);
+  expect(existsSync(root)).toBe(false);
+  expect(existsSync(sibling)).toBe(true);
+  expect(inventory(f.store).map((scope) => scope.root)).toEqual([sibling]);
 }, 30_000);
 
 test("a root without durable fixture membership remains", async () => {

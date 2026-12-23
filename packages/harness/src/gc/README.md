@@ -304,11 +304,12 @@ can reap its registered children. The directory stays until another proof
 confirms every holder gone. The collector checks again under exclusive
 scratch admission before each action. It does not use age as ownership
 evidence. The test preload gives its sweep a short proof budget under the
-same scratch admission. When the recorded owner and closed fixture membership
-prove every holder gone, it moves abandoned scratch into the new test scope.
-It releases admission before recursively removing the detached tree. If the
-new run is killed during removal, the detached tree stays in its scope for a
-later sweep.
+same scratch admission. It moves abandoned scratch into the new test scope
+only when the recorded owner, every nested scope owner, and the closed
+fixture membership of the tree and of every registration inside it prove
+every holder gone. It releases admission before recursively removing the
+detached tree. If the new run is killed during removal, the detached tree
+stays in its scope for a later sweep.
 
 The fixture registry caps new registrations at the
 [host's configured limit](../../../../plugin/CONFIGURATION.md#the-machines-collection-policy).
