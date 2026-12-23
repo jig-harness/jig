@@ -58,6 +58,7 @@ describe("facet reads within their caller's bounds", () => {
     await expect(
       defaulted.t.incompleteIssues(QUERY, { signal: stopped() }),
     ).rejects.toThrow();
+    await expect(defaulted.t.getIssue("#1", stopped())).rejects.toThrow();
     expect([...calls, ...defaulted.calls]).toEqual([]);
   });
 
