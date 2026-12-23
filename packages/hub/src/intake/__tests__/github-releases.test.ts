@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readReleaseInventory } from "../github-releases.ts";
-import type { PageReader, PageRequest } from "../read.ts";
+import { type PageReader, type PageRequest, unread } from "../read.ts";
 
 const repository = {
   owner: "demo",
@@ -283,3 +283,31 @@ test.each([
     });
   },
 );
+
+test("refuses the inventory if the source binding is lost during the pull read", async () => {
+  const pages = fixture(({ operation }) => {
+    if (operation === "JigReleaseConfig")
+      return {
+        file: blob(
+          "changelog:\n  file: CHANGES.md\n  release:\n    push: pull-request\n    branch: release\n",
+        ),
+      };
+    if (operation === "JigReleaseChangelog") return { file: changelog };
+    if (operation === "JigReleaseTags")
+      return { refs: { nodes: [], pageInfo: { hasNextPage: false } } };
+    return {
+      pullRequests: {
+        nodes: [{ number: 126, headRepository: { databaseId: 10 } }],
+        pageInfo: { hasNextPage: false },
+      },
+    };
+  });
+
+  const result = await readReleaseInventory(pages, repository, base, async () =>
+    unread("outside-scope"),
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    failure: { code: "outside-scope" },
+  });
+});

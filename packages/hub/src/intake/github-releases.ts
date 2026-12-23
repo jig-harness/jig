@@ -276,8 +276,9 @@ async function findReleasePull(
   const number = own[0]?.number;
   if (number === undefined) return ok(null);
   const pulled = await readPull(number);
-  const found =
-    pulled.ok && pulled.value.kind === "found" ? pulled.value : undefined;
+  // The source may have left this Hub after the earlier pages were read.
+  if (!pulled.ok) return pulled;
+  const found = pulled.value.kind === "found" ? pulled.value : undefined;
   const forge = found?.reads.find(isForgeRead)?.observation;
   const current =
     forge?.state === "open" &&
