@@ -10,6 +10,8 @@ import {
   makeFacets,
   mergeQuery,
 } from "./facets.ts";
+import { eligibleWorkPage } from "./kept-work.ts";
+import { deviceNow } from "./wall-time.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { type MergeStatus, mergeStatus } from "./merge-evidence.ts";
 import { candidate, Suggestions } from "./merge-order.ts";
@@ -354,7 +356,10 @@ export class WorkList {
 
   #request(preserve = false): void {
     this.dispose();
-    if (this.#state.phase !== "live") return;
+    if (this.#state.phase !== "live") {
+      this.#render();
+      return;
+    }
     this.#needsRefresh = false;
     if (this.#listed) {
       this.#page = undefined;
@@ -423,6 +428,14 @@ export class WorkList {
           this.#section === "work" && query.filter.group !== "queue"
             ? keepWorkOrder(page, this.#workOrder)
             : page;
+        if (
+          group &&
+          group !== "outside" &&
+          page.groupCounts &&
+          this.#defaultPage()
+        ) {
+          this.#viewer.keepWork(group, this.#scope, this.#page);
+        }
         this.#workOrder =
           this.#section === "work"
             ? this.#page.items.map(({ workId }) => workId)
@@ -498,17 +511,45 @@ export class WorkList {
     }
   }
 
+  get #offlineWork(): boolean {
+    return (
+      !!this.#groups && (!!this.#state.kept || this.#state.phase === "offline")
+    );
+  }
+
+  get #identified(): boolean {
+    const { authority, keptWork } = this.#state;
+    return authority
+      ? !!authority.workIdentities?.length
+      : !!keptWork?.identified;
+  }
+
+  get #savedPage() {
+    if (!this.#offlineWork || !this.#defaultPage()) return undefined;
+    const scope = this.#identified ? this.#scope : "everyone";
+    const now = deviceNow();
+    return this.#state.keptWork?.pages.find(
+      (entry) =>
+        entry.scope === scope &&
+        entry.group === this.#group &&
+        eligibleWorkPage(entry, now),
+    );
+  }
+
+  get #shownPage() {
+    if (!this.#offlineWork) return this.#page;
+    return (this.#outdated ? undefined : this.#page) ?? this.#savedPage?.page;
+  }
+
   #listedRows(): ListedRow[] {
     const roster = this.#state.view?.rows;
     if (!roster) return [];
     const fallback =
+      !this.#offlineWork &&
       !this.#page &&
       this.#defaultPage() &&
-      (!this.#groups ||
-        this.#listed ||
-        this.#state.kept ||
-        this.#groupSupported === false);
-    const results = this.#page?.items ?? (fallback ? roster.values() : []);
+      (!this.#groups || this.#listed || this.#groupSupported === false);
+    const results = this.#shownPage?.items ?? (fallback ? roster.values() : []);
     const rows: ListedRow[] = [];
     for (const result of results) {
       const listed = this.#listedRow(result, roster);
@@ -523,26 +564,37 @@ export class WorkList {
 
   #renderPager(live: boolean, count: number): void {
     const index = this.#pages.index;
+    const page = this.#shownPage;
     const estimating = !!this.#signal;
     this.#back.disabled = !live || index <= 1 || estimating;
-    this.#next.disabled = !live || !this.#page?.page.hasMore || estimating;
-    const single = index === 1 && !this.#page?.page.hasMore;
+    this.#next.disabled = !live || !page?.page.hasMore || estimating;
+    const single = index === 1 && !page?.page.hasMore;
     this.#back.hidden = single;
     this.#next.hidden = single;
-    const summary = pageSummary(
-      this.#section,
-      index,
-      single,
-      estimating,
-      this.#page?.page.totalEstimate,
-      count,
-    );
+    const saved = this.#savedPage;
+    const summary = saved
+      ? `Work saved ${age(saved.readAtMs, deviceNow())} ago`
+      : pageSummary(
+          this.#section,
+          index,
+          single,
+          estimating,
+          page?.page.totalEstimate,
+          count,
+        );
     if (this.#summary.textContent !== summary)
       this.#summary.textContent = summary;
   }
 
   get #selected(): string | undefined {
     return this.#selection ?? (this.#opensFirst ? this.#default : undefined);
+  }
+
+  #offlineMessage(): string | undefined {
+    if (!this.#offlineWork || !this.#state.view) return undefined;
+    return this.#shownPage
+      ? emptyGroup[this.#group]
+      : "This Work choice can’t be shown offline.";
   }
 
   #emptyMessage(): string {
@@ -602,7 +654,7 @@ export class WorkList {
   ): void {
     this.#list.setAttribute("aria-busy", String(!!this.#signal));
     if (rows.length === 0) {
-      const empty = notice(this.#emptyMessage());
+      const empty = notice(this.#offlineMessage() ?? this.#emptyMessage());
       if (this.#page && this.#query !== this.#start) {
         const reset = button("Reset filters");
         reset.dataset.focus = "reset-filters";
@@ -672,11 +724,11 @@ export class WorkList {
     this.#facets.form.hidden = this.#listed;
     this.#groups?.update(
       this.#group,
-      this.#groupCounts,
-      this.#listed || !!state.kept || this.#groupSupported === false,
+      this.#offlineWork ? this.#savedPage?.page.groupCounts : this.#groupCounts,
+      this.#listed || this.#groupSupported === false,
       this.#scope,
-      (state.authority?.workIdentities?.length ?? 0) > 0,
-      live && this.#groupSupported === true,
+      this.#identified,
+      (live && this.#groupSupported === true) || !!state.keptWork,
     );
     this.#navigation.hidden = this.#listed;
     this.#facets.update(availableHosts, visibleRepositories(state), live);
@@ -697,8 +749,9 @@ export class WorkList {
       state.dataVersion,
       this.#selected,
       this.#pages.index,
-      this.#page?.page,
-      this.#page?.groupCounts,
+      this.#shownPage?.page,
+      this.#shownPage?.groupCounts,
+      this.#savedPage?.readAtMs,
       this.#message,
       orderDiffers,
       this.#canSort(),

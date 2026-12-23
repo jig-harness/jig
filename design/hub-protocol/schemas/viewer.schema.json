@@ -561,6 +561,9 @@
           },
           "maxItems": 64
         },
+        "assigneeId": {
+          "$ref": "common.schema.json#/$defs/nullableString"
+        },
         "approval": {
           "$ref": "#/$defs/viewerApproval"
         },

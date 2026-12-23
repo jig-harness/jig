@@ -9,7 +9,7 @@ import { type BrowserContext, chromium, webkit } from "playwright-core";
 import { createFront } from "../../packages/front/src/front.ts";
 import type { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { FRONT_SECRET } from "./hub-enrollment-fixture.ts";
-import { ISSUE, keepIssue, openWork } from "./hub-work-fixture.ts";
+import { openWork } from "./hub-work-fixture.ts";
 
 export interface BrowserServiceWorker {
   readonly scriptURL: string;
@@ -243,12 +243,6 @@ export async function openRelayStack(
     dashboardOrigin: origin,
     serviceWorker,
   });
-  await keepIssue(hub, ISSUE, scratch.clock.now(), {
-    title: "Fix the widget",
-    issueLabels: ["bug"],
-    assignee: "person-1",
-    workflowState: "in-progress",
-  });
   assert(hub.listeners.auth);
   const assets = await openFrontSocket(
     join(scratch.directory, "assets.sock"),
@@ -263,6 +257,7 @@ export async function openRelayStack(
   return {
     assets,
     feed,
+    hub,
     stopHub: () => hub[Symbol.asyncDispose](),
     close() {
       assets.close();

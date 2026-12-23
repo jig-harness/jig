@@ -7,6 +7,7 @@ import type {
   ViewerHelloReply,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
+import type { KeptWork, KeptWorkPage } from "./kept-work.ts";
 import { hostInScope } from "./query.ts";
 import type { KeptView, ViewStore } from "./view-store.ts";
 import type { CommittedView, SnapshotAssembly } from "./viewer-state.ts";
@@ -78,6 +79,7 @@ export class KeptStart {
   #loading: Promise<KeptView | undefined> | undefined;
   /** The kept list shown until the Hub confirms or replaces it. */
   #kept: KeptView | undefined;
+  #work: KeptWork | undefined;
   /** The copies of its rows that are shown. */
   #shown: ReadonlyMap<string, ViewerRowUpdate> | undefined;
   /** The person signed out here: nothing more is kept on the device. */
@@ -93,6 +95,19 @@ export class KeptStart {
   /** Whether the rows shown are the kept ones, not yet confirmed. */
   get kept(): boolean {
     return this.#kept !== undefined;
+  }
+
+  get work(): KeptWork | undefined {
+    return this.#work;
+  }
+
+  rememberWork(entry: KeptWorkPage, identified: boolean): void {
+    if (this.#leaving) return;
+    const pages =
+      this.#work?.pages.filter(
+        ({ group, scope }) => group !== entry.group || scope !== entry.scope,
+      ) ?? [];
+    this.#work = { identified, pages: [...pages, entry] };
   }
 
   /** The Hub's time as the kept list last knew it, for a start before hello. */
@@ -121,6 +136,7 @@ export class KeptStart {
       [...kept.view.rows].map(([id, row]) => [id, unconfirmed(row)]),
     );
     this.#kept = kept;
+    this.#work = kept.work;
     this.#shown = shown;
     const atMs = kept.scope.grantExpiresAtMs;
     this.#expireAt(atMs, performance.now() + atMs - this.now(), expired);
@@ -194,6 +210,7 @@ export class KeptStart {
         grantExpiresAtMs,
       },
       view: { ...view, health: shownHealth(view.health, authority) },
+      work: this.#work,
       confirmedAtMs,
       serverTimeMs,
     });
@@ -219,6 +236,7 @@ export class KeptStart {
 
   #forgotten(): void {
     this.replaced();
+    this.#work = undefined;
     this.#forgets += 1;
     this.#loading = Promise.resolve(undefined);
   }

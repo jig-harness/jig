@@ -12,6 +12,7 @@ import type {
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
 import { isRepoIconDataUrl } from "@jig/protocol/repo-icon";
+import { type KeptWork, readKeptWork } from "./kept-work.ts";
 import type { CommittedView } from "./viewer-state.ts";
 import { deviceNow } from "./wall-time.ts";
 
@@ -29,6 +30,7 @@ export interface KeptView {
   readonly scope: KeptScope;
   readonly view: CommittedView;
   /** When the Hub last confirmed these rows, by this device's clock. */
+  readonly work?: KeptWork | undefined;
   readonly confirmedAtMs: number;
   /** The same moment by the Hub's clock. */
   readonly serverTimeMs: number;
@@ -50,6 +52,7 @@ export interface KeptHead {
   readonly inbox: readonly ViewerInboxItem[];
   readonly health: ViewerHealthSummary;
   readonly repoIcons?: readonly (readonly [string, string])[];
+  readonly work?: KeptWork | undefined;
   readonly confirmedAtMs: number;
   readonly serverTimeMs: number;
 }
@@ -236,6 +239,7 @@ export function keptView(
       health: head.health,
       ...(repoIcons ? { repoIcons } : {}),
     },
+    work: readKeptWork(head.work, head.scope, now),
     confirmedAtMs: head.confirmedAtMs,
     serverTimeMs: head.serverTimeMs,
   };
@@ -267,6 +271,7 @@ function headOf(
     inbox: [...view.inbox.values()],
     health: view.health,
     ...(view.repoIcons ? { repoIcons: [...view.repoIcons] } : {}),
+    ...(kept.work ? { work: kept.work } : {}),
     // The page's clocks are fractional; a head holds whole milliseconds.
     confirmedAtMs: Math.floor(kept.confirmedAtMs),
     serverTimeMs: Math.floor(kept.serverTimeMs),
@@ -287,6 +292,7 @@ function changesSince(
 }
 
 interface Written {
+  readonly work: KeptWork | undefined;
   readonly gen: string;
   readonly scope: KeptScope;
   readonly view: CommittedView;
@@ -364,9 +370,9 @@ export class ViewStore {
     if (!this.#records || this.#broken || this.#signIn() === undefined) return;
     const last = this.#pending ?? this.#written;
     if (
-      last?.view === kept.view ||
-      (last?.view.cursor === kept.view.cursor &&
-        last.view.rows === kept.view.rows)
+      last?.work === kept.work &&
+      last?.view.cursor === kept.view.cursor &&
+      last.view.rows === kept.view.rows
     )
       return;
     this.#pending = kept;
@@ -442,7 +448,12 @@ export class ViewStore {
     const owner = { gen: written.gen, writer: this.#writer };
     const head = headOf(kept, signIn, written.gen, this.#writer);
     if (!(await records.apply(head, put, remove, owner))) return false;
-    this.#written = { gen: written.gen, scope: kept.scope, view: kept.view };
+    this.#written = {
+      gen: written.gen,
+      scope: kept.scope,
+      view: kept.view,
+      work: kept.work,
+    };
     return true;
   }
 
@@ -457,7 +468,12 @@ export class ViewStore {
     for (let at = 0; at < rows.length; at += CHUNK)
       await records.stage(gen, rows.slice(at, at + CHUNK));
     await records.apply(headOf(kept, signIn, gen, this.#writer), [], []);
-    this.#written = { gen, scope: kept.scope, view: kept.view };
+    this.#written = {
+      gen,
+      scope: kept.scope,
+      view: kept.view,
+      work: kept.work,
+    };
     await records.sweep(gen);
   }
 }
