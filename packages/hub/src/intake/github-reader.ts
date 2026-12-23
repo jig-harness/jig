@@ -11,6 +11,8 @@ import {
   rememberComparison,
   TREE_OPERATION,
 } from "./github-changed-files.ts";
+import { listItems } from "./github-inventory.ts";
+import { readReleaseInventory } from "./github-releases.ts";
 import { readRepositoryMergeability } from "./github-base-mergeability.ts";
 import { ok } from "../core/outcome.ts";
 import {
@@ -22,10 +24,7 @@ import {
 } from "./github-pull-batch.ts";
 import { object } from "../server/wire.ts";
 import { repoPartition, trackerPartition } from "../storage/records.ts";
-import type {
-  CoverageGapReason,
-  InventoryScope,
-} from "../storage/source-model.ts";
+import type { CoverageGapReason } from "../storage/source-model.ts";
 import {
   checksOf,
   commitFacts,
@@ -64,14 +63,10 @@ import {
 import {
   COMMIT_QUERY,
   ISSUE_QUERY,
-  ISSUES_QUERY,
   OPEN_ISSUES_QUERY,
-  OPEN_PULLS_QUERY,
   PULL_QUERY,
   PULL_COMPARISON_QUERY,
   PULL_READINESS_QUERY,
-  PULLS_QUERY,
-  REPAIR_ISSUES_QUERY,
 } from "./github-queries.ts";
 import {
   againstBaseTip,
@@ -99,7 +94,6 @@ import {
   withoutFailed,
 } from "./graphql.ts";
 import {
-  type InventoryAnswer,
   type PageRequest,
   type ReadOutcome,
   type SourcePage,
@@ -674,50 +668,6 @@ async function readTarget(
   }
 }
 
-const LISTS = {
-  pulls: { operation: "JigPulls", query: PULLS_QUERY, field: "pullRequests" },
-  issues: { operation: "JigIssues", query: ISSUES_QUERY, field: "issues" },
-} as const;
-
-const OPEN_LISTS = {
-  pulls: {
-    operation: "JigOpenPulls",
-    query: OPEN_PULLS_QUERY,
-    field: "pullRequests",
-  },
-  issues: {
-    operation: "JigRepairIssues",
-    query: REPAIR_ISSUES_QUERY,
-    field: "issues",
-  },
-} as const;
-
-async function listItems(
-  { pages, repository }: Session,
-  kind: InventoryScope["kind"],
-  cursor: string | null,
-  openOnly = false,
-): Promise<ReadOutcome<InventoryAnswer>> {
-  const { operation, query, field } = (openOnly ? OPEN_LISTS : LISTS)[kind];
-  const variables = { ...address(repository), cursor };
-  const answer = await pages.page({ operation, query, variables });
-  if (!answer.ok) return answer;
-  const enclosing = visibleRepository(answer.value, repository);
-  if (!enclosing) return unread("not-visible");
-  const list = enclosing[field];
-  const next = nextCursor(list);
-  const numbers = nodesOf(list)?.map((node) =>
-    itemNumber(object(node)?.number),
-  );
-  // A member this answer hides could be any item, so the page is not whole.
-  const whole =
-    answerErrors(answer.value).length === 0 && !numbers?.includes(undefined);
-  const { authorityGeneration } = answer.value;
-  return whole && numbers && next !== undefined
-    ? ok({ authorityGeneration, presentIds: numbers.map(String), next })
-    : unread("incomplete-read");
-}
-
 async function listOpenIssues(
   { pages, repository, rememberHoldLabels, keepPriorities }: Session,
   cursor: string | null,
@@ -811,12 +761,14 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     priority = false,
     delivery = false,
     additionalSubjects?: readonly ReturnType<typeof subject>[],
+    timeoutMs?: number,
   ) => ({
     forgeId,
     repository,
     pages: startRead(
       {
         ...options,
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
         ...(additionalSubjects ? { additionalSubjects } : {}),
         budgetKey: delivery
           ? options.deliveryBudgetKey
@@ -858,6 +810,34 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   const priorities = createPrioritiesCache();
 
   return {
+    async releaseInventory(repositoryId, signal) {
+      const repository = byId.get(repositoryId);
+      if (!repository) return unread("outside-scope");
+      // Leave time for the administration socket to send its response.
+      const session = open(
+        repository,
+        signal,
+        undefined,
+        false,
+        false,
+        undefined,
+        25_000,
+      );
+      const base = await readBase(session, visibleRepository);
+      if (!base.ok) return base;
+      const observation = {
+        ...session,
+        markOf: async () => undefined,
+        isTakenOver: () => false,
+        comparisonFiles: false,
+      };
+      return await readReleaseInventory(
+        session.pages,
+        repository,
+        base.value,
+        (number) => readPull(observation, number, true),
+      );
+    },
     async followupThreads(repositoryId, number, mergeSha, signal) {
       const repository = byId.get(repositoryId);
       if (!repository) return undefined;

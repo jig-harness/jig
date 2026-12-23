@@ -234,6 +234,7 @@ async function serve(
     sourceHealth,
     followupThreads,
     repoIcons,
+    releases,
   } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
   const pushConfig = pushRuntimeConfig(
@@ -400,6 +401,7 @@ async function serve(
     {
       ...identity.administration,
       modelPerformance: authority.modelPerformance,
+      releases,
       bindings: intake?.bindings,
       rollout: createRolloutCommands(authority, rollout, hubDigest),
       dispatch: createDispatch({

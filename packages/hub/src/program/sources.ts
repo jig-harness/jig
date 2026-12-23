@@ -102,6 +102,7 @@ import {
   ownerKeys,
   readsOf,
   registryApis,
+  releaseInventoryFor,
 } from "./source-owners.ts";
 import {
   configuredSubjects,
@@ -146,6 +147,7 @@ export interface SourceIntake {
   readonly issues?: IssueSource;
   /** Reads a repository, when a GitHub source is configured. */
   readonly forge?: ForgeReader;
+  readonly releases?: ((repo: string) => Promise<unknown>) | undefined;
   readonly followupThreads?: GithubReader["followupThreads"] | undefined;
   /** The operator's commands on the bindings this Hub keeps itself. */
   readonly bindings: SourceBindingCommands;
@@ -842,6 +844,11 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       nowMs,
     }),
     repoIcons,
+    releases: releaseInventoryFor(
+      githubReader,
+      github?.repositories,
+      stopping.signal,
+    ),
     followupThreads: githubReader?.followupThreads,
     ...(github === undefined
       ? {}
