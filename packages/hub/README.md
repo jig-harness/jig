@@ -1293,13 +1293,16 @@ repository, or one `tokenFile` for several owners are refused, and the dispatche
 
 Dashboard merges are disabled by default. Give the dashboard owner the
 `work.merge` capability with their GitHub login. The repository and branch
-rules must allow at least one merge method. Keep the method the repository
+rules must allow a merge commit or a squash; a repository that allows only
+rebase merges cannot send dashboard merges. Keep the method the repository
 allows: a squash-only repository needs no policy change, and uses a dispatcher
 with dashboard squash support. In `.config/jig.yaml` on the base branch, leave
 `pull_requests.merge.method` unset or set it to `squash` for a squash-only
 repository; an explicit method that GitHub disallows sends nothing. When both
-methods are allowed, the dispatcher defaults to a merge commit. Set
-`pull_requests.merge.method: squash` in that file to select squash.
+methods are allowed, the dispatcher defaults to a merge commit. To select
+squash there, first upgrade every dispatcher to one with dashboard squash
+support, because an older dispatcher ignores the setting and sends a merge
+commit, then set `pull_requests.merge.method: squash` in that file.
 
 For installations without a Jig merge-check runner, set
 `pull_requests.merge.check: none` in `.config/jig.yaml` on the branch that the
