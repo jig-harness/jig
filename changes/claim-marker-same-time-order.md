@@ -7,8 +7,8 @@ release: patch
 - Two claims whose markers carry the same time, and which each briefly miss
   their own marker in the tracker's listing, no longer wait on each other
   until both stand down unresolved: once the listing shows both markers, the
-  one listed later stands down unresolved half a recovery deadline after it
-  posted its marker, measured by its own host's clock, so a host clock set
+  one listed later stands down unresolved half a recovery deadline after its
+  marker's post answered, measured by its own host's clock, so a host clock set
   apart from the tracker's does not delay it. The one listed first keeps the
   item. A claim still waits for a claim listed
   after its own that may already have recorded holding the item, and a claim
