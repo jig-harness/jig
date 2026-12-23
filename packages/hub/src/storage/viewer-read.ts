@@ -37,7 +37,7 @@ export type ReadTurn = ReturnType<typeof readTurn>;
 /** Admit one reader at a time, in arrival order. Readers that share the thread
  * would all finish last, and many of them together would all miss their
  * deadline. A caller whose signal ends leaves the queue at once. */
-function readerQueue() {
+export function readerQueue() {
   let last = Promise.resolve();
   return async (signal?: AbortSignal): Promise<() => void> => {
     const previous = last;
@@ -67,8 +67,8 @@ export function viewerRead(
   mutate: RecoveryMutation,
   keep: KeepDerived,
   foldLog: () => Promise<void>,
+  admitted = readerQueue(),
 ) {
-  const admitted = readerQueue();
   return async <T>(
     /** The moment to read at. A function is asked once the reader is admitted,
      * in the same turn that pins what it reads. */

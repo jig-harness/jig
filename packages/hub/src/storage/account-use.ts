@@ -2,6 +2,18 @@
 // attributable to each model from recorded launches in the observed periods.
 import type { HostStatusRequest } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
+import {
+  charge,
+  firstAfter,
+  firstAtOrAfter,
+  type KeptHistory,
+  newBudget,
+  type PieceBudget,
+  STATUS_PIECE,
+  statusHistoryPieces,
+  type StatusRow,
+  yieldTurn,
+} from "./account-use-history.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { readEnrollments } from "./enrollment-records.ts";
 import { publicationOf } from "./publication.ts";
@@ -14,8 +26,7 @@ const KEY = /^[a-z][a-z0-9-]{0,47}$/;
 const FRESH_MS = 5 * 60_000;
 /** The most models one host lists; the rest share one row. */
 export const MAX_MODELS = 24;
-/** The most status reports or capacity spans one piece looks at. */
-export const STATUS_PIECE = 1_000;
+export { STATUS_PIECE };
 
 export interface UsePeriod {
   readonly sinceMs: number;
@@ -88,6 +99,16 @@ const keyOf = (value: string | null | undefined, fallback: string) => {
   return KEY.test(key) ? key : fallback;
 };
 
+function launchResult(
+  terminal: string | null,
+  proposed: boolean,
+  running: boolean,
+) {
+  if (terminal !== null) return keyOf(terminal, "other");
+  if (proposed) return "finished";
+  return running ? "running" : "pending";
+}
+
 function launchOf(row: LaunchRow, nowMs: number): Launch {
   const evidence = parseStoredJson(row.evidence) as {
     startedAtMs?: unknown;
@@ -97,21 +118,15 @@ function launchOf(row: LaunchRow, nowMs: number): Launch {
   const startMs =
     typeof evidence.startedAtMs === "number" ? evidence.startedAtMs : consumed;
   const exited = evidence.appliedProof?.exitedAtMs;
-  const open = row.terminal === null;
   const proposed = Number(row.proposed) > 0;
-  const running = open && !proposed && row.status === "running";
+  const running =
+    row.terminal === null && !proposed && row.status === "running";
   return {
     hostId: row.host_id,
     boot: row.boot,
     model: row.line_model ?? row.run_model ?? row.launch_model,
     kind: keyOf(row.stage, "unknown"),
-    result: open
-      ? proposed
-        ? "finished"
-        : running
-          ? "running"
-          : "pending"
-      : keyOf(row.terminal, "other"),
+    result: launchResult(row.terminal, proposed, running),
     startMs,
     endMs: typeof exited === "number" ? exited : running ? nowMs : undefined,
     tokens: row.tokens === null ? undefined : Number(row.tokens),
@@ -154,11 +169,11 @@ function* observedTimePieces(
   spans: readonly CapacitySpan[],
   fromMs: number,
   toMs: number,
-  field?: "slots" | "busy",
-  boot?: string,
+  field: "slots" | "busy" | undefined,
+  boot: string | undefined,
+  budget: PieceBudget,
 ): Generator<void, number> {
   let time = 0;
-  let looked = 0;
   for (
     let index = firstEndingAfter(spans, fromMs);
     index < spans.length;
@@ -170,10 +185,7 @@ function* observedTimePieces(
       time +=
         Math.max(0, Math.min(toMs, span.end) - Math.max(fromMs, span.start)) *
         (field === undefined ? 1 : span[field]);
-    if (++looked >= STATUS_PIECE) {
-      looked = 0;
-      yield;
-    }
+    yield* charge(budget);
   }
   return time;
 }
@@ -183,11 +195,13 @@ function* periodOfPieces(
   capacity: number | readonly CapacitySpan[],
   fromMs: number,
   nowMs: number,
+  budget: PieceBudget,
 ): Generator<void, UsePeriod> {
   let busyMs = 0;
   let count = 0;
   let unmeasured = 0;
   for (const launch of launches) {
+    yield* charge(budget);
     if (!overlaps(launch, fromMs, nowMs)) continue;
     const { startMs, endMs } = launch;
     count += 1;
@@ -203,13 +217,21 @@ function* periodOfPieces(
           end,
           undefined,
           launch.boot,
+          budget,
         );
     }
   }
   const slotMs =
     typeof capacity === "number"
       ? Math.max(0, capacity * (nowMs - fromMs))
-      : yield* observedTimePieces(capacity, fromMs, nowMs, "slots");
+      : yield* observedTimePieces(
+          capacity,
+          fromMs,
+          nowMs,
+          "slots",
+          undefined,
+          budget,
+        );
   return {
     sinceMs: fromMs,
     busyMs: Math.round(busyMs),
@@ -226,14 +248,8 @@ export function periodOf(
   fromMs: number,
   nowMs: number,
 ): UsePeriod {
-  return drain(periodOfPieces(launches, capacity, fromMs, nowMs));
+  return drain(periodOfPieces(launches, capacity, fromMs, nowMs, newBudget()));
 }
-
-const tally = (values: readonly string[]) => {
-  const out: Record<string, number> = {};
-  for (const value of values) out[value] = (out[value] ?? 0) + 1;
-  return out;
-};
 
 function* modelUsePieces(
   model: string | null,
@@ -241,25 +257,60 @@ function* modelUsePieces(
   capacity: number | readonly CapacitySpan[],
   since: { readonly dayMs: number; readonly weekMs: number },
   nowMs: number,
+  budget: PieceBudget,
 ): Generator<void, ModelUse> {
   let tokens = 0;
   let tokenLaunches = 0;
-  for (const launch of own)
+  const kinds: Record<string, number> = {};
+  const results: Record<string, number> = {};
+  for (const launch of own) {
     if (launch.tokens !== undefined) {
       tokens += launch.tokens;
       tokenLaunches += 1;
     }
-  const day = yield* periodOfPieces(own, capacity, since.dayMs, nowMs);
-  const week = yield* periodOfPieces(own, capacity, since.weekMs, nowMs);
-  return {
-    model,
-    day,
-    week,
-    kinds: tally(own.map((launch) => launch.kind)),
-    results: tally(own.map((launch) => launch.result)),
-    tokens,
-    tokenLaunches,
-  };
+    kinds[launch.kind] = (kinds[launch.kind] ?? 0) + 1;
+    results[launch.result] = (results[launch.result] ?? 0) + 1;
+    yield* charge(budget);
+  }
+  const day = yield* periodOfPieces(own, capacity, since.dayMs, nowMs, budget);
+  const week = yield* periodOfPieces(
+    own,
+    capacity,
+    since.weekMs,
+    nowMs,
+    budget,
+  );
+  return { model, day, week, kinds, results, tokens, tokenLaunches };
+}
+
+function* groupByPieces<K>(
+  items: readonly Launch[],
+  keyOfItem: (launch: Launch) => K,
+  budget: PieceBudget,
+): Generator<void, Map<K, Launch[]>> {
+  const grouped = new Map<K, Launch[]>();
+  for (const item of items) {
+    const key = keyOfItem(item);
+    const list = grouped.get(key);
+    if (list) list.push(item);
+    else grouped.set(key, [item]);
+    yield* charge(budget);
+  }
+  return grouped;
+}
+
+function* collectLaunches(
+  groups: readonly { readonly own: readonly Launch[] }[],
+  budget: PieceBudget,
+): Generator<void, Launch[]> {
+  const all: Launch[] = [];
+  for (const group of groups) {
+    for (const launch of group.own) {
+      all.push(launch);
+      yield* charge(budget);
+    }
+  }
+  return all;
 }
 
 function* modelsOfPieces(
@@ -267,34 +318,40 @@ function* modelsOfPieces(
   capacity: number | readonly CapacitySpan[],
   since: { readonly dayMs: number; readonly weekMs: number },
   nowMs: number,
+  budget: PieceBudget,
 ): Generator<void, ModelUse[]> {
   const byModel = new Map<string | null, Launch[]>();
   for (const launch of launches) {
+    yield* charge(budget);
     if (!overlaps(launch, since.weekMs, nowMs)) continue;
     const own = byModel.get(launch.model);
     if (own) own.push(launch);
     else byModel.set(launch.model, [launch]);
   }
   const groups: { own: Launch[]; use: ModelUse }[] = [];
-  for (const [model, own] of byModel)
+  for (const [model, own] of byModel) {
+    yield* charge(budget);
     groups.push({
       own,
-      use: yield* modelUsePieces(model, own, capacity, since, nowMs),
+      use: yield* modelUsePieces(model, own, capacity, since, nowMs, budget),
     });
+  }
   groups.sort((a, b) => b.use.week.busyMs - a.use.week.busyMs);
   if (groups.length <= MAX_MODELS) return groups.map(({ use }) => use);
   const known = groups.filter(({ use }) => use.model !== null);
   const unknown = groups.find(({ use }) => use.model === null);
   const keep = MAX_MODELS - (unknown ? 2 : 1);
   const rest = known.slice(keep);
+  const restLaunches = yield* collectLaunches(rest, budget);
   return [
     ...known.slice(0, keep).map(({ use }) => use),
     yield* modelUsePieces(
       `${rest.length} other models`,
-      rest.flatMap(({ own }) => own),
+      restLaunches,
       capacity,
       since,
       nowMs,
+      budget,
     ),
     ...(unknown ? [unknown.use] : []),
   ];
@@ -308,7 +365,7 @@ export function modelsOf(
   since: { readonly dayMs: number; readonly weekMs: number },
   nowMs: number,
 ): ModelUse[] {
-  return drain(modelsOfPieces(launches, capacity, since, nowMs));
+  return drain(modelsOfPieces(launches, capacity, since, nowMs, newBudget()));
 }
 
 /** The most effect records one piece looks at, launches or not. */
@@ -376,183 +433,16 @@ function launchPiece(
 
 type Status = HostStatusRequest["payload"];
 
-interface StatusRow {
-  readonly sequence: number;
-  readonly at: number;
-  readonly boot: string;
-  readonly slots: bigint | null;
-  readonly busy: bigint | null;
-}
-
-/** A host's status reports since `fromMs`, as last read. Reports are only ever
- * added, each with a later rowid, so a later read asks only for newer rows. */
-interface KeptHistory {
-  readonly enrollment: string;
-  readonly fromMs: number;
-  readonly rows: readonly StatusRow[];
-  readonly topSequence: number;
-}
-
-/** Changes the slots a stored report counts for: the host's enrollment records. */
-function enrollmentMark(read: Queries, hostId: string): string {
-  const row = first<{ n: bigint; top: bigint | null }>(
-    read,
-    sql`SELECT count(*) AS n, max(revision) AS top FROM event_record
-      WHERE p='directory' AND family='enrollment' AND entity=${hostId}`,
-  );
-  return `${row?.n ?? 0}:${row?.top ?? ""}`;
-}
-
-function statusRows(
-  read: Queries,
-  hostId: string,
-  fromMs: number,
-  afterSequence: number,
-  after?: { readonly at: number; readonly sequence: number },
-): StatusRow[] {
-  const keyset =
-    after === undefined
-      ? sql``
-      : sql`AND (o.observed_ms>${after.at}
-          OR (o.observed_ms=${after.at} AND o.rowid>${after.sequence}))`;
-  return read
-    .all<{
-      sequence: bigint;
-      at: bigint;
-      boot: string;
-      slots: bigint | null;
-      busy: bigint | null;
-    }>(sql`
-    SELECT o.sequence, o.observed_ms AS at, o.event_id AS boot,
-      min(COALESCE(json_extract(o.details,'$.payload.totalSlots'), enrolled), enrolled) AS slots,
-      json_extract(o.details,'$.payload.activeAttempts') AS busy
-    FROM (SELECT o.*, o.rowid AS sequence,
-      (SELECT json_extract(e.body,'$.totalSlots') FROM event_record e
-        WHERE e.p='directory' AND e.family='enrollment' AND e.entity=${hostId}
-          AND e.occurred_ms<=o.observed_ms ORDER BY e.revision DESC LIMIT 1) AS enrolled
-      FROM observation o WHERE o.p=${hostPartition(hostId)} AND o.source='host-status'
-        AND o.rowid>${afterSequence} AND o.observed_ms>=${fromMs}
-        ${keyset}) o
-    ORDER BY o.observed_ms,o.sequence
-    LIMIT ${STATUS_PIECE}`)
-    .map(({ sequence, at, boot, slots, busy }) => ({
-      sequence: Number(sequence),
-      at: Number(at),
-      boot,
-      slots,
-      busy,
-    }));
-}
-
-/** The host's reports since `fromMs`: the kept ones and those added since, or
- * all of them again when the kept ones may no longer hold. */
-function* statusHistoryPieces(
-  read: Queries,
-  hostId: string,
-  fromMs: number,
-  kept: KeptHistory | undefined,
-): Generator<void, KeptHistory> {
-  const enrollment = enrollmentMark(read, hostId);
-  if (
-    kept &&
-    kept.enrollment === enrollment &&
-    kept.fromMs <= fromMs &&
-    kept.rows.length
-  ) {
-    const old = kept.rows;
-    const last = old[old.length - 1] as StatusRow;
-    const lastSequence = kept.topSequence;
-    const added: StatusRow[] = [];
-    let topSequence = kept.topSequence;
-    let after: { readonly at: number; readonly sequence: number } | undefined;
-    let rebuild = false;
-    for (;;) {
-      const page = readQuery(() =>
-        statusRows(read, hostId, fromMs, lastSequence, after),
-      );
-      if (
-        after === undefined &&
-        page.length &&
-        (page[0] as StatusRow).at < last.at
-      ) {
-        rebuild = true;
-        break;
-      }
-      for (const row of page) {
-        added.push(row);
-        if (row.sequence > topSequence) topSequence = row.sequence;
-      }
-      if (page.length < STATUS_PIECE) break;
-      const top = page[page.length - 1] as StatusRow;
-      after = { at: top.at, sequence: top.sequence };
-      yield;
-    }
-    if (!rebuild) {
-      const firstKept = firstAtOrAfter(old, fromMs);
-      if (!added.length && !firstKept)
-        return { enrollment, fromMs, rows: old, topSequence };
-      const rows: StatusRow[] = [];
-      let looked = 0;
-      for (let index = firstKept; index < old.length; index++) {
-        rows.push(old[index] as StatusRow);
-        if (++looked >= STATUS_PIECE) {
-          looked = 0;
-          yield;
-        }
-      }
-      for (const row of added) {
-        rows.push(row);
-        if (++looked >= STATUS_PIECE) {
-          looked = 0;
-          yield;
-        }
-      }
-      return { enrollment, fromMs, rows, topSequence };
-    }
-    yield;
-  }
-  const rows: StatusRow[] = [];
-  let topSequence = 0;
-  let after: { readonly at: number; readonly sequence: number } | undefined;
-  for (;;) {
-    const page = readQuery(() => statusRows(read, hostId, fromMs, 0, after));
-    for (const row of page) {
-      rows.push(row);
-      if (row.sequence > topSequence) topSequence = row.sequence;
-    }
-    if (page.length < STATUS_PIECE) break;
-    const top = page[page.length - 1] as StatusRow;
-    after = { at: top.at, sequence: top.sequence };
-    yield;
-  }
-  return { enrollment, fromMs, rows, topSequence };
-}
-
-function firstWhere(rows: readonly StatusRow[], past: (at: number) => boolean) {
-  let low = 0;
-  let high = rows.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (past((rows[middle] as StatusRow).at)) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
-const firstAtOrAfter = (rows: readonly StatusRow[], ms: number) =>
-  firstWhere(rows, (at) => at < ms);
-const firstAfter = (rows: readonly StatusRow[], ms: number) =>
-  firstWhere(rows, (at) => at <= ms);
-
 /** Only adjacent reports from the same incarnation establish slot time. */
 function* capacitySpansPieces(
   history: KeptHistory,
   nowMs: number,
+  budget: PieceBudget,
 ): Generator<void, CapacitySpan[]> {
   const { rows } = history;
   const startIndex = firstAtOrAfter(rows, history.fromMs);
   const endIndex = firstAfter(rows, nowMs);
   const spans: CapacitySpan[] = [];
-  let looked = 0;
   for (let index = startIndex; index < endIndex; index++) {
     const { at, boot, slots, busy } = rows[index] as StatusRow;
     const next = index + 1 < endIndex ? rows[index + 1] : undefined;
@@ -567,10 +457,7 @@ function* capacitySpansPieces(
           busy: Number(busy),
         });
     }
-    if (++looked >= STATUS_PIECE) {
-      looked = 0;
-      yield;
-    }
+    yield* charge(budget);
   }
   return spans;
 }
@@ -631,45 +518,196 @@ function waitingForApproval(read: Queries, nowMs: number): number {
 
 type Enrollment = ReturnType<typeof readEnrollments>[number];
 
+function currentStatusFields(
+  status: ReturnType<typeof newestStatus>,
+  totalSlots: number,
+  nowMs: number,
+) {
+  const slots = Math.min(status?.totalSlots ?? totalSlots, totalSlots);
+  const reportedAtMs = status?.atMs ?? null;
+  if (!status || nowMs - status.atMs > FRESH_MS)
+    return {
+      slots,
+      busyNow: null,
+      usableSlots: null,
+      availableSlots: null,
+      limitedBy: null,
+      reportedAtMs,
+    };
+  return {
+    slots,
+    busyNow: status.busyNow,
+    usableSlots: status.usableSlots,
+    availableSlots: status.availableSlots,
+    limitedBy: status.limitedBy,
+    reportedAtMs,
+  };
+}
+
 function* hostUsePieces(
   read: Queries,
   enrollment: Enrollment,
   own: readonly Launch[],
   history: KeptHistory,
   nowMs: number,
+  budget: PieceBudget,
 ): Generator<void, HostUse> {
   const { hostId, boot, label, totalSlots } = enrollment;
-  const status = newestStatus(read, hostId, boot, nowMs);
-  const fresh = status && nowMs - status.atMs <= FRESH_MS ? status : undefined;
-  const slots = Math.min(status?.totalSlots ?? totalSlots, totalSlots);
+  const status = readQuery(() => newestStatus(read, hostId, boot, nowMs));
   const since = {
     dayMs: Math.max(0, nowMs - DAY_MS),
     weekMs: Math.max(0, nowMs - WEEK_MS),
   };
-  const spans = yield* capacitySpansPieces(history, nowMs);
-  const day = yield* periodOfPieces(own, spans, since.dayMs, nowMs);
-  const dayBusy = yield* observedTimePieces(spans, since.dayMs, nowMs, "busy");
-  const week = yield* periodOfPieces(own, spans, since.weekMs, nowMs);
+  const spans = yield* capacitySpansPieces(history, nowMs, budget);
+  const day = yield* periodOfPieces(own, spans, since.dayMs, nowMs, budget);
+  const dayBusy = yield* observedTimePieces(
+    spans,
+    since.dayMs,
+    nowMs,
+    "busy",
+    undefined,
+    budget,
+  );
+  const week = yield* periodOfPieces(own, spans, since.weekMs, nowMs, budget);
   const weekBusy = yield* observedTimePieces(
     spans,
     since.weekMs,
     nowMs,
     "busy",
+    undefined,
+    budget,
   );
-  const models = yield* modelsOfPieces(own, spans, since, nowMs);
+  const models = yield* modelsOfPieces(own, spans, since, nowMs, budget);
   return {
     hostId,
     label,
-    slots,
-    busyNow: fresh?.busyNow ?? null,
-    usableSlots: fresh?.usableSlots ?? null,
-    availableSlots: fresh?.availableSlots ?? null,
-    limitedBy: fresh?.limitedBy ?? null,
-    reportedAtMs: status?.atMs ?? null,
+    ...currentStatusFields(status, totalSlots, nowMs),
     day: { ...day, busyMs: dayBusy },
     week: { ...week, busyMs: weekBusy },
     models,
   };
+}
+
+function* readAllLaunches(
+  read: Queries,
+  sinceMs: number,
+  nowMs: number,
+  budget: PieceBudget,
+): Generator<void, Map<string, Launch[]>> {
+  const launched: Launch[] = [];
+  let next: number | undefined = 0;
+  for (let round = 0; next !== undefined; round++) {
+    if (round) yield* yieldTurn(budget);
+    const after: number = next;
+    const piece = readQuery(() => launchPiece(read, sinceMs, after, nowMs));
+    launched.push(...piece.launches);
+    next = piece.next;
+  }
+  return yield* groupByPieces(launched, (launch) => launch.hostId, budget);
+}
+
+function readWaitingSummary(
+  read: Queries,
+  hosts: readonly HostUse[],
+  nowMs: number,
+): AccountUse {
+  return {
+    hosts,
+    waitingForHost: count(
+      read,
+      sql`SELECT count(*) AS n FROM work_order WHERE p='work'
+        AND json_extract(eligibility,'$.waitingForHost')=1`,
+      "work waiting for a host",
+    ),
+    waitingForApproval: waitingForApproval(read, nowMs),
+  };
+}
+
+function activeEnrollments(read: Queries, nowMs: number) {
+  return readEnrollments(read).filter(
+    ({ status, role, grantExpiresAtMs }) =>
+      status === "active" && role === "dispatcher" && grantExpiresAtMs > nowMs,
+  );
+}
+
+function pruneHistories(
+  histories: Map<string, KeptHistory>,
+  enrolled: readonly Enrollment[],
+) {
+  for (const hostId of histories.keys())
+    if (!enrolled.some((host) => host.hostId === hostId))
+      histories.delete(hostId);
+}
+
+function* readHostsPieces(
+  activeRead: Queries,
+  histories: Map<string, KeptHistory>,
+  byHost: Map<string, Launch[]>,
+  weekMs: number,
+  nowMs: number,
+  budget: PieceBudget,
+): Generator<void, HostUse[]> {
+  const enrolled = readQuery(() => activeEnrollments(activeRead, nowMs));
+  pruneHistories(histories, enrolled);
+  const hosts: HostUse[] = [];
+  for (const [index, enrollment] of enrolled.entries()) {
+    if (index) yield* yieldTurn(budget);
+    const history = yield* statusHistoryPieces(
+      activeRead,
+      enrollment.hostId,
+      weekMs - FRESH_MS,
+      histories.get(enrollment.hostId),
+      budget,
+    );
+    histories.set(enrollment.hostId, history);
+    hosts.push(
+      yield* hostUsePieces(
+        activeRead,
+        enrollment,
+        byHost.get(enrollment.hostId) ?? [],
+        history,
+        nowMs,
+        budget,
+      ),
+    );
+  }
+  return hosts;
+}
+
+function* accountUseSnapshotPieces(
+  activeRead: Queries,
+  histories: Map<string, KeptHistory>,
+  nowMs: number,
+): Generator<void, AccountUse> {
+  const budget = newBudget();
+  const weekMs = Math.max(0, nowMs - WEEK_MS);
+  readQuery(() => activeRead.run(sql`BEGIN`));
+  try {
+    const byHost = yield* readAllLaunches(
+      activeRead,
+      nowMs - WEEK_MS,
+      nowMs,
+      budget,
+    );
+    yield* yieldTurn(budget);
+    const hosts = yield* readHostsPieces(
+      activeRead,
+      histories,
+      byHost,
+      weekMs,
+      nowMs,
+      budget,
+    );
+    yield* yieldTurn(budget);
+    return readQuery(() => readWaitingSummary(activeRead, hosts, nowMs));
+  } finally {
+    // A read transaction never commits: rolling back releases its snapshot.
+    try {
+      readQuery(() => activeRead.run(sql`ROLLBACK`));
+    } catch {
+      // The read's own failure stands.
+    }
+  }
 }
 
 export function accountUseOperations(read: Queries) {
@@ -678,86 +716,16 @@ export function accountUseOperations(read: Queries) {
   /** The figures in short pieces from one read transaction, so every piece
    * sees the same records: the launches, then one host at a time, then the
    * waiting work. A caller may let other work run between pieces. */
-  function* accountUsePieces(nowMs: number): Generator<void, AccountUse> {
-    const weekMs = Math.max(0, nowMs - WEEK_MS);
-    const launched: Launch[] = [];
-    let next: number | undefined = 0;
-    readQuery(() => read.run(sql`BEGIN`));
-    let open = true;
-    try {
-      for (let round = 0; next !== undefined; round++) {
-        if (round) yield;
-        const after: number = next;
-        const piece = readQuery(() =>
-          launchPiece(read, nowMs - WEEK_MS, after, nowMs),
-        );
-        launched.push(...piece.launches);
-        next = piece.next;
-      }
-      const byHost = Map.groupBy(launched, (launch) => launch.hostId);
-      yield;
-      const enrolled = readQuery(() =>
-        readEnrollments(read).filter(
-          ({ status, role, grantExpiresAtMs }) =>
-            status === "active" &&
-            role === "dispatcher" &&
-            grantExpiresAtMs > nowMs,
-        ),
-      );
-      for (const hostId of histories.keys())
-        if (!enrolled.some((host) => host.hostId === hostId))
-          histories.delete(hostId);
-      const hosts: HostUse[] = [];
-      for (const [index, enrollment] of enrolled.entries()) {
-        if (index) yield;
-        const history = yield* statusHistoryPieces(
-          read,
-          enrollment.hostId,
-          weekMs - FRESH_MS,
-          histories.get(enrollment.hostId),
-        );
-        histories.set(enrollment.hostId, history);
-        hosts.push(
-          yield* hostUsePieces(
-            read,
-            enrollment,
-            byHost.get(enrollment.hostId) ?? [],
-            history,
-            nowMs,
-          ),
-        );
-      }
-      yield;
-      const waiting = readQuery(() => ({
-        hosts,
-        waitingForHost: count(
-          read,
-          sql`SELECT count(*) AS n FROM work_order WHERE p='work'
-            AND json_extract(eligibility,'$.waitingForHost')=1`,
-          "work waiting for a host",
-        ),
-        waitingForApproval: waitingForApproval(read, nowMs),
-      }));
-      readQuery(() => read.run(sql`COMMIT`));
-      open = false;
-      return waiting;
-    } finally {
-      if (open)
-        try {
-          readQuery(() => read.run(sql`ROLLBACK`));
-        } catch {
-          // The read's own failure stands.
-        }
-    }
+  function accountUsePieces(
+    nowMs: number,
+    activeRead: Queries = read,
+  ): Generator<void, AccountUse> {
+    return accountUseSnapshotPieces(activeRead, histories, nowMs);
   }
   return {
     accountUsePieces,
     accountUse(nowMs: number): AccountUse {
-      const pieces = accountUsePieces(nowMs);
-      for (;;) {
-        const piece = pieces.next();
-        if (piece.done) return piece.value;
-      }
+      return drain(accountUsePieces(nowMs));
     },
   };
 }

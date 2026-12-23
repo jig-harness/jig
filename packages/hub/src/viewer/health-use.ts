@@ -21,17 +21,44 @@ import { checkAuthority } from "./recovery-authority.ts";
 
 const FRESH_MS = 60_000;
 
-/** Lets the timers and requests that are waiting run before the next piece. */
-const nextTurn = () =>
-  new Promise<void>((resolve) => {
-    setImmediate(resolve);
-  });
-
 export interface HealthUseOptions {
-  readonly hub: Pick<RecoveredHubStorage, "ready" | "accountUsePieces">;
+  readonly hub: Pick<RecoveredHubStorage, "ready" | "readAccountUse">;
   readonly viewers: Pick<ViewerSessions, "verifyAccess">;
   readonly repositories: readonly BoundRepository[];
   readonly now: () => number;
+}
+
+function healthUseReply(
+  replyTo: string,
+  access: ReturnType<typeof sessionOf>["access"],
+  atMs: number,
+  use: AccountUse,
+  withheld: boolean,
+) {
+  const visible = use.hosts
+    .filter(({ hostId }) => access.visibleHostIds.includes(hostId))
+    .sort((a, b) => b.slots - a.slots);
+  const hosts = visible.slice(0, HEALTH_USE_MAX_HOSTS);
+  return {
+    status: 200,
+    message: {
+      kind: "health.use" as const,
+      v: 1 as const,
+      id: crypto.randomUUID(),
+      replyTo,
+      payload: {
+        grantRevision: access.grantRevision,
+        grantExpiresAtMs: access.grantExpiresAtMs,
+        scopeDigest: access.scopeDigest,
+        serverTimeMs: atMs,
+        hosts,
+        hostsLeftOut: visible.length - hosts.length,
+        withheld,
+        waitingForHost: use.waitingForHost,
+        waitingForApproval: use.waitingForApproval,
+      },
+    },
+  };
 }
 
 export function healthUseHandler({
@@ -43,18 +70,12 @@ export function healthUseHandler({
   type Kept = { readonly atMs: number; readonly use: AccountUse };
   let kept: Kept | undefined;
   let reading: Promise<Kept> | undefined;
-  const readPieces = async (nowMs: number): Promise<Kept> => {
-    const pieces = hub.accountUsePieces(nowMs);
-    for (;;) {
-      const piece = pieces.next();
-      if (piece.done) return { atMs: nowMs, use: piece.value };
-      await nextTurn();
-    }
-  };
   const read = async (nowMs: number): Promise<Kept> => {
     if (kept && nowMs - kept.atMs < FRESH_MS && nowMs >= kept.atMs) return kept;
-    reading ??= readPieces(nowMs)
-      .then((fresh) => {
+    reading ??= hub
+      .readAccountUse(nowMs)
+      .then((use) => {
+        const fresh = { atMs: nowMs, use };
         kept = fresh;
         return fresh;
       })
@@ -87,30 +108,7 @@ export function healthUseHandler({
       // The read lets other work run: the grant or the hub's authority may
       // have ended meanwhile.
       await allowed();
-      const visible = use.hosts
-        .filter(({ hostId }) => access.visibleHostIds.includes(hostId))
-        .sort((a, b) => b.slots - a.slots);
-      const hosts = visible.slice(0, HEALTH_USE_MAX_HOSTS);
-      return {
-        status: 200,
-        message: {
-          kind: "health.use",
-          v: 1,
-          id: crypto.randomUUID(),
-          replyTo: message.id,
-          payload: {
-            grantRevision: access.grantRevision,
-            grantExpiresAtMs: access.grantExpiresAtMs,
-            scopeDigest: access.scopeDigest,
-            serverTimeMs: atMs,
-            hosts,
-            hostsLeftOut: visible.length - hosts.length,
-            withheld,
-            waitingForHost: use.waitingForHost,
-            waitingForApproval: use.waitingForApproval,
-          },
-        },
-      };
+      return healthUseReply(message.id, access, atMs, use, withheld);
     },
   };
 }

@@ -25,6 +25,9 @@ import rollouts from "./migrations/0008_rollouts.sql" with { type: "text" };
 import workGroups from "./migrations/0009_work_groups.sql" with {
   type: "text",
 };
+import hostStatusIndex from "./migrations/0010_host_status_index.sql" with {
+  type: "text",
+};
 
 import {
   BACKUP_APPLICATION_ID,
@@ -44,6 +47,7 @@ const migrations = [
   mergeWishes,
   rollouts,
   workGroups,
+  hostStatusIndex,
 ];
 
 const ROLLOUT_TABLES = [
@@ -68,6 +72,7 @@ export function withoutRollouts(db: Database): string | undefined {
     db.query(`SELECT 1 FROM ${table} LIMIT 1`).get(),
   );
   if (used) return used;
+  db.exec("DROP INDEX IF EXISTS host_status_observed");
   db.exec("DROP INDEX IF EXISTS open_work_groups");
   db.exec("DROP INDEX IF EXISTS work_tracker_assignee");
   db.exec("DROP INDEX IF EXISTS work_forge_assignee");

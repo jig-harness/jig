@@ -37,7 +37,7 @@ function counted(db: ReturnType<typeof drizzle>) {
         const statement = text(query);
         const key =
           statement.includes("'host-status'") &&
-          statement.includes("o.sequence")
+          statement.includes("AS sequence")
             ? "status"
             : "other";
         rows.set(key, (rows.get(key) ?? 0) + found.length);
@@ -174,11 +174,13 @@ test("pages asking at once share one read, done in pieces with the loop free bet
   };
   const hub = {
     ready: async () => true,
-    *accountUsePieces(): Generator<void, AccountUse> {
+    async readAccountUse(): Promise<AccountUse> {
       started += 1;
       for (let piece = 1; piece <= 3; piece++) {
         order.push(`piece ${piece}`);
-        yield;
+        await new Promise<void>((resolve) => {
+          setImmediate(resolve);
+        });
       }
       return use;
     },
@@ -250,8 +252,8 @@ test("launches are read a bounded run of effect records at a time, matching or n
   let count = 1;
   let piece = pieces.next();
   for (; !piece.done; piece = pieces.next()) count += 1;
-  // Three runs of effect records, one host, then the waiting work.
-  expect(count).toBe(5);
+  // Three runs of effect records, launch grouping, host launch passes, and waiting work.
+  expect(count).toBe(8);
   expect(
     piece.value.hosts.reduce((sum, { week }) => sum + week.launches, 0),
   ).toBe(total - reserved);
@@ -270,8 +272,10 @@ test("a read that let other work run gives nothing to a viewer whose grant ended
   const { "health.use": ask } = healthUseHandler({
     hub: {
       ready: async () => true,
-      *accountUsePieces(): Generator<void, AccountUse> {
-        yield;
+      async readAccountUse(): Promise<AccountUse> {
+        await new Promise<void>((resolve) => {
+          setImmediate(resolve);
+        });
         return { hosts: [], waitingForHost: 0, waitingForApproval: 0 };
       },
     },
@@ -459,7 +463,7 @@ test("one host's reports are read in bounded pieces", async () => {
       const found = raw.read.all<T>(query);
       if (
         text(query).includes("'host-status'") &&
-        text(query).includes("o.sequence")
+        text(query).includes("AS sequence")
       ) {
         statusRows += found.length;
         statusReads += 1;

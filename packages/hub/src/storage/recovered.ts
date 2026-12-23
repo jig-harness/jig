@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { setImmediate } from "node:timers/promises";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { baseMergeabilityOperations } from "./base-mergeability.ts";
@@ -49,7 +50,7 @@ import { propagateGrant, resumeGrants } from "./grant-propagation.ts";
 import { feedChangeOf, recordFeedChange } from "./feed-changes.ts";
 import { feedOperations } from "./feed.ts";
 import { accountBudgetOperations } from "./account-budgets.ts";
-import { accountUseOperations } from "./account-use.ts";
+import { type AccountUse, accountUseOperations } from "./account-use.ts";
 import { hostOperations } from "./host.ts";
 import { observedQueries } from "./observed-queries.ts";
 import { keepStatements } from "./statements.ts";
@@ -123,7 +124,7 @@ import { viewerOperations } from "./viewers.ts";
 import { workOperations } from "./work.ts";
 import { workItemOperations } from "./work-items.ts";
 import { snapshotWork } from "./snapshot-work.ts";
-import { viewerRead } from "./viewer-read.ts";
+import { readerQueue, viewerRead } from "./viewer-read.ts";
 
 interface MutationConfig {
   readonly retryKey?: string;
@@ -488,6 +489,65 @@ function coordinatorWriter(
   };
 }
 
+/** Run a Health slot-use read on a short-lived snapshot sharing the viewer
+ * reader queue and WAL folding, and abort it cleanly on Hub shutdown. */
+function coordinatedAccountUse(
+  databasePath: string,
+  use: ReturnType<typeof accountUseOperations>,
+  admitted: ReturnType<typeof readerQueue>,
+  foldLog: () => Promise<void>,
+  signal: AbortSignal,
+) {
+  let activeReader: Database | undefined;
+  const activeReads = new Set<Promise<unknown>>();
+  const readSnapshot = async (nowMs: number): Promise<AccountUse> => {
+    const leave = await admitted(signal);
+    try {
+      await foldLog();
+      signal.throwIfAborted();
+      using reader = new Database(databasePath, {
+        readonly: true,
+        strict: true,
+        safeIntegers: true,
+      });
+      activeReader = reader;
+      keepStatements(reader);
+      const pieces = use.accountUsePieces(
+        nowMs,
+        observedQueries(drizzle(reader)),
+      );
+      try {
+        for (;;) {
+          signal.throwIfAborted();
+          const piece = pieces.next();
+          if (piece.done) return piece.value;
+          await setImmediate();
+        }
+      } finally {
+        pieces.return(undefined as never);
+      }
+    } finally {
+      activeReader = undefined;
+      leave();
+    }
+  };
+  return {
+    readAccountUse(nowMs: number): Promise<AccountUse> {
+      const current = readSnapshot(nowMs);
+      activeReads.add(current);
+      return current.finally(() => {
+        activeReads.delete(current);
+      });
+    },
+    closeActive() {
+      activeReader?.close();
+    },
+    async waitForIdle() {
+      await Promise.allSettled(activeReads);
+    },
+  };
+}
+
 /** Open authority only after a successful fence advance and complete replay. */
 export async function recoverHubStorage(
   config: ListenerStorageConfig,
@@ -496,213 +556,241 @@ export async function recoverHubStorage(
   const recovered = await recoverDatabase(config, options);
   if (!recovered.ok) return recovered;
   const connection = recovered.value;
-  const { read, fence, anchorHeads } = connection;
-  const useReader = new Database(config.databasePath, {
-    readonly: true,
-    strict: true,
-    safeIntegers: true,
-  });
-  keepStatements(useReader);
-  const useRead = observedQueries(drizzle(useReader));
-  const now = options.now ?? Date.now;
-  const writer = coordinatorWriter(connection, options, now);
-  const readViewer = viewerRead(
-    config.databasePath,
-    writer.mutate,
-    writer.keepDerived,
-    writer.foldLog,
-  );
-  const held = heldSources(fence.recoveryEpoch, config.registrySources);
-  const mutate: Mutate<Promise<Decision>> = writer.mutate;
-  // A recovered Hub claims by request key, so the unkeyed claim is left out.
-  const { claimWork: _unkeyed, ...work } = workOperations(read, mutate, now);
-  // Object.assign keeps its types up to three sources, so combine in groups.
-  const directory = directoryOperations(read, mutate, now);
-  const intake = Object.assign(
-    directory,
-    Object.assign(
-      sourceOperations(read, mutate),
-      baseMergeabilityOperations(read, mutate),
-      deliveryRepairOperations(read, mutate, now),
-      Object.assign(
-        sourceBindingReads(read),
-        sourceBindingOperations(writer.mutate, fence.recoveryEpoch, now),
-        giveBackReads(read),
-        giveBackOperations(writer.mutate),
-      ),
-    ),
-    Object.assign(
-      hostOperations(mutate, now, fence.recoveryEpoch),
-      accountBudgetOperations(read),
-      accountUseOperations(useRead),
-    ),
-  );
-  const sources = Object.assign(
-    intake,
-    sourceReadOperations(read, mutate, now),
-    Object.assign(
-      sourceItemOperations(read),
-      Object.assign(
-        sourceListingOperations(read),
-        linearListingOperations(read, mutate),
-      ),
-      Object.assign(sourceGapOperations(read), pullReadinessOperations(read)),
-    ),
-    Object.assign(
-      inventoryOperations(read, mutate),
-      outboundOperations(read, mutate),
-    ),
-  );
-  const connector = connectorWriter(writer.mutate, now);
-  const connectors = Object.assign(
-    sources,
-    sourceBatchOperations(connector),
-    connectorScanOperations(connector),
-  );
-  const decisions = Object.assign(
-    work,
-    Object.assign(
-      claimOperations(writer.mutate, now, held),
-      offerOperations(writer.mutate, read, now, held),
-      resultOperations(writer.mutate, now),
-      Object.assign(
-        pickupOperations(writer.mutate, read, now),
-        roundOfferOperations(writer.mutate, read, now, held),
-        Object.assign(
-          followupOfferOperations(writer.mutate, read, now, held),
-          takeOverOperations(writer.mutate, read, now, held),
-          ownerPrioritiesOperations(writer.mutate, read, now),
-          priorityFactOperations(read, now),
-        ),
-        Object.assign(
-          leaseOperations(writer.mutate, now),
-          lapseOperations(writer.mutate, now),
-        ),
-      ),
-    ),
-    controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
-      diagnose(options.onFailure, failure, appliedEntry(read, "work")),
-    ),
-  );
-  const load = hostLoadOperations(read, now);
-  const { feedAskedAt } = load;
-  const rollouts = Object.assign(
-    rolloutFileOperations(writer.mutate, now),
-    rolloutOperations(writer.mutate, read, feedAskedAt, now),
-    Object.assign(
-      rolloutHostOperations(writer.mutate, read, feedAskedAt, now),
-      rolloutHandoverOperations(writer.mutate, feedAskedAt, now),
-    ),
-  );
-  const hosts = Object.assign(
-    joinOperations(writer.mutate, read, fence.recoveryEpoch, now),
-    Object.assign(
-      enrolledHostOperations(writer.mutate, read, fence.recoveryEpoch, now),
-      viewerOperations(writer.mutate, read, now),
-    ),
-    Object.assign(
-      workItemOperations(read, now),
-      feedOperations(read, writer.keepDerived),
-      Object.assign(
-        load,
-        rollouts,
-        hostCapacityStorage(read, writer.mutate, fence.recoveryEpoch, now),
-      ),
-    ),
-    {
-      onDecision: writer.onDecision,
-      snapshotWork: snapshotWork(readViewer),
-      readViewer,
-      recordNonce: writer.recordNonce,
-      propagateGrant: (subject: string) =>
-        propagateGrant(directory, subject, now),
-      resumeGrants: () => resumeGrants(directory, now),
-    },
-  );
-  const effects = Object.assign(
-    effectOperations(
+  const stopReaders = new AbortController();
+  let activeWriter: ReturnType<typeof coordinatorWriter> | undefined;
+  let accountUseReader: ReturnType<typeof coordinatedAccountUse> | undefined;
+  try {
+    const { read, fence, anchorHeads } = connection;
+    const now = options.now ?? Date.now;
+    const writer = coordinatorWriter(connection, options, now);
+    activeWriter = writer;
+    const admitted = readerQueue();
+    const readViewer = viewerRead(
+      config.databasePath,
       writer.mutate,
-      read,
-      fence.instanceId,
-      writer.sign,
-      now,
-      config.pickupLabels,
-    ),
-    Object.assign(
-      settlementOperations(writer.mutate, read, fence.instanceId, now),
-      effectOutcomeOperations(writer.mutate, now),
-      operatorOperations(writer.mutate, read, now),
-    ),
-    evidenceOperations(
-      writer.mutate,
-      read,
-      options.log,
-      fence,
-      writer.purge,
-      writer.serving,
-    ),
-    requestReasonOperations(
-      read,
-      options.log,
-      fence,
-      writer.purge,
-      writer.serving,
-      (db, requestId) => storedViewerRequest(db, requestId, now()),
-    ),
-  );
-  const measured = measurementOperations(
-    writer.mutate,
-    read,
-    writer.purge,
-    now,
-  );
-  return success(
-    Object.assign(
-      connectors,
+      writer.keepDerived,
+      writer.foldLog,
+      admitted,
+    );
+    const use = accountUseOperations(read);
+    const useCoordinator = coordinatedAccountUse(
+      config.databasePath,
+      use,
+      admitted,
+      writer.foldLog,
+      stopReaders.signal,
+    );
+    accountUseReader = useCoordinator;
+    const held = heldSources(fence.recoveryEpoch, config.registrySources);
+    const mutate: Mutate<Promise<Decision>> = writer.mutate;
+    // A recovered Hub claims by request key, so the unkeyed claim is left out.
+    const { claimWork: _unkeyed, ...work } = workOperations(read, mutate, now);
+    // Object.assign keeps its types up to three sources, so combine in groups.
+    const directory = directoryOperations(read, mutate, now);
+    const intake = Object.assign(
+      directory,
       Object.assign(
-        decisions,
-        effects,
-        measured,
-        modelPerformanceOperations(read, now),
+        sourceOperations(read, mutate),
+        baseMergeabilityOperations(read, mutate),
+        deliveryRepairOperations(read, mutate, now),
+        Object.assign(
+          sourceBindingReads(read),
+          sourceBindingOperations(writer.mutate, fence.recoveryEpoch, now),
+          giveBackReads(read),
+          giveBackOperations(writer.mutate),
+        ),
       ),
       Object.assign(
-        hosts,
-        repoHoldLabelOperations(writer.mutate, read),
-        Object.assign(
-          Object.assign(
-            publicationDecisionOperations(writer.mutate, read, now),
-            questionOperations(writer.mutate, read, now),
-            chatOperations(
-              writer.mutate,
-              read,
-              writer.purge,
-              writer.serving,
-              options.log,
-              fence,
-            ),
-          ),
-          mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),
-          mergePublisherOperations(writer.mutate, fence.recoveryEpoch, now),
-        ),
+        hostOperations(mutate, now, fence.recoveryEpoch),
+        accountBudgetOperations(read),
         {
-          addPartition: writer.addPartition,
-          serving: writer.serving,
-          partitionHead: (partition: string) => readHead(read, partition),
-          /** The committed quarantine state at the storage clock. */
-          quarantine: () => readQuery(() => quarantineState(read, now())),
-          fence,
-          sign: writer.sign,
-          ready: writer.ready,
-          stop: writer.stop,
-          anchorHeads,
-          [Symbol.dispose]: () => {
-            writer[Symbol.dispose]();
-            useReader.close();
-          },
+          accountUse: use.accountUse,
+          readAccountUse: useCoordinator.readAccountUse,
         },
       ),
-    ),
-  );
+    );
+    const sources = Object.assign(
+      intake,
+      sourceReadOperations(read, mutate, now),
+      Object.assign(
+        sourceItemOperations(read),
+        Object.assign(
+          sourceListingOperations(read),
+          linearListingOperations(read, mutate),
+        ),
+        Object.assign(sourceGapOperations(read), pullReadinessOperations(read)),
+      ),
+      Object.assign(
+        inventoryOperations(read, mutate),
+        outboundOperations(read, mutate),
+      ),
+    );
+    const connector = connectorWriter(writer.mutate, now);
+    const connectors = Object.assign(
+      sources,
+      sourceBatchOperations(connector),
+      connectorScanOperations(connector),
+    );
+    const decisions = Object.assign(
+      work,
+      Object.assign(
+        claimOperations(writer.mutate, now, held),
+        offerOperations(writer.mutate, read, now, held),
+        resultOperations(writer.mutate, now),
+        Object.assign(
+          pickupOperations(writer.mutate, read, now),
+          roundOfferOperations(writer.mutate, read, now, held),
+          Object.assign(
+            followupOfferOperations(writer.mutate, read, now, held),
+            takeOverOperations(writer.mutate, read, now, held),
+            ownerPrioritiesOperations(writer.mutate, read, now),
+            priorityFactOperations(read, now),
+          ),
+          Object.assign(
+            leaseOperations(writer.mutate, now),
+            lapseOperations(writer.mutate, now),
+          ),
+        ),
+      ),
+      controlOperations(writer.mutate, read, writer.serving, now, (failure) =>
+        diagnose(options.onFailure, failure, appliedEntry(read, "work")),
+      ),
+    );
+    const load = hostLoadOperations(read, now);
+    const { feedAskedAt } = load;
+    const rollouts = Object.assign(
+      rolloutFileOperations(writer.mutate, now),
+      rolloutOperations(writer.mutate, read, feedAskedAt, now),
+      Object.assign(
+        rolloutHostOperations(writer.mutate, read, feedAskedAt, now),
+        rolloutHandoverOperations(writer.mutate, feedAskedAt, now),
+      ),
+    );
+    const hosts = Object.assign(
+      joinOperations(writer.mutate, read, fence.recoveryEpoch, now),
+      Object.assign(
+        enrolledHostOperations(writer.mutate, read, fence.recoveryEpoch, now),
+        viewerOperations(writer.mutate, read, now),
+      ),
+      Object.assign(
+        workItemOperations(read, now),
+        feedOperations(read, writer.keepDerived),
+        Object.assign(
+          load,
+          rollouts,
+          hostCapacityStorage(read, writer.mutate, fence.recoveryEpoch, now),
+        ),
+      ),
+      {
+        onDecision: writer.onDecision,
+        snapshotWork: snapshotWork(readViewer),
+        readViewer,
+        recordNonce: writer.recordNonce,
+        propagateGrant: (subject: string) =>
+          propagateGrant(directory, subject, now),
+        resumeGrants: () => resumeGrants(directory, now),
+      },
+    );
+    const effects = Object.assign(
+      effectOperations(
+        writer.mutate,
+        read,
+        fence.instanceId,
+        writer.sign,
+        now,
+        config.pickupLabels,
+      ),
+      Object.assign(
+        settlementOperations(writer.mutate, read, fence.instanceId, now),
+        effectOutcomeOperations(writer.mutate, now),
+        operatorOperations(writer.mutate, read, now),
+      ),
+      evidenceOperations(
+        writer.mutate,
+        read,
+        options.log,
+        fence,
+        writer.purge,
+        writer.serving,
+      ),
+      requestReasonOperations(
+        read,
+        options.log,
+        fence,
+        writer.purge,
+        writer.serving,
+        (db, requestId) => storedViewerRequest(db, requestId, now()),
+      ),
+    );
+    const measured = measurementOperations(
+      writer.mutate,
+      read,
+      writer.purge,
+      now,
+    );
+    return success(
+      Object.assign(
+        connectors,
+        Object.assign(
+          decisions,
+          effects,
+          measured,
+          modelPerformanceOperations(read, now),
+        ),
+        Object.assign(
+          hosts,
+          repoHoldLabelOperations(writer.mutate, read),
+          Object.assign(
+            Object.assign(
+              publicationDecisionOperations(writer.mutate, read, now),
+              questionOperations(writer.mutate, read, now),
+              chatOperations(
+                writer.mutate,
+                read,
+                writer.purge,
+                writer.serving,
+                options.log,
+                fence,
+              ),
+            ),
+            mergeWishOperations(writer.mutate, read, fence.recoveryEpoch, now),
+            mergePublisherOperations(writer.mutate, fence.recoveryEpoch, now),
+          ),
+          {
+            addPartition: writer.addPartition,
+            serving: writer.serving,
+            partitionHead: (partition: string) => readHead(read, partition),
+            /** The committed quarantine state at the storage clock. */
+            quarantine: () => readQuery(() => quarantineState(read, now())),
+            fence,
+            sign: writer.sign,
+            ready: writer.ready,
+            stop: async () => {
+              stopReaders.abort();
+              await writer.stop();
+              useCoordinator.closeActive();
+              await useCoordinator.waitForIdle();
+            },
+            anchorHeads,
+            [Symbol.dispose]: () => {
+              stopReaders.abort();
+              useCoordinator.closeActive();
+              writer[Symbol.dispose]();
+            },
+          },
+        ),
+      ),
+    );
+  } catch (error) {
+    stopReaders.abort();
+    accountUseReader?.closeActive();
+    if (activeWriter) activeWriter[Symbol.dispose]();
+    else {
+      connection.reader.close();
+      connection.sqlite.close();
+    }
+    throw error;
+  }
 }
 
 export type RecoveredHubStorage = Extract<
