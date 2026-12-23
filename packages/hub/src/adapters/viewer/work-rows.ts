@@ -11,6 +11,7 @@ import type {
   WorkItem,
 } from "../../storage/index.ts";
 import {
+  attemptDeclineOf,
   attemptText,
   awaitsApproval,
   controlText,
@@ -398,6 +399,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         work.pullJudgment?.checkedAtMs ?? 0,
       ),
       ...(reason ? { reason } : {}),
+      ...attemptDeclineOf(work, hostVisible),
       ...(item.verification === "stale-unverified" ? { checking: true } : {}),
       ...(blockerKinds.length ? { blockerKinds } : {}),
       ...namesOf(work, blockerKinds),
