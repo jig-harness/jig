@@ -117,11 +117,11 @@ test("a confirmed work detail permits only writes pinned to that item and eviden
 
 useDocument();
 
-function delayedWork(savesWork = false) {
+function delayedWork(savesWork = false, parallelWork = true) {
   let state: LiveState = {
     authority: hello,
-    phase: "catching-up",
-    parallelWork: true,
+    phase: parallelWork ? "catching-up" : "live",
+    parallelWork,
     current: false,
     confirmedAtMs: undefined,
     dataVersion: 0,
@@ -145,7 +145,9 @@ function delayedWork(savesWork = false) {
             ...(savesWork
               ? { groupCounts: { active: 1, pulls: 0, queue: 0 } }
               : {}),
-            readPosition: { serial, atMs: state.now },
+            ...(parallelWork
+              ? { readPosition: { serial, atMs: state.now } }
+              : {}),
           }),
         ),
       ),
@@ -167,7 +169,9 @@ function delayedWork(savesWork = false) {
           cursor,
           rows,
           streamSeq: 1_755_000_000_000 + serial,
-          readPosition: { serial, atMs: state.now },
+          ...(parallelWork
+            ? { readPosition: { serial, atMs: state.now } }
+            : {}),
           health: snapshot.health,
           inbox: new Map(),
           ...(previous
@@ -507,4 +511,23 @@ test("linked text and the recently done window still need the hub's scoped answe
   expect(sameWorkFilter({ includeRecentlyDone: true }, old, amended)).toBe(
     false,
   );
+});
+
+test("an older hub's epic drops and replaces an in-flight page when the feed changes", async () => {
+  const work = delayedWork(false, false);
+  const old = { ...ready, epicId: "epic", title: "Earlier child" };
+  const newer = { ...old, title: "Current child" };
+  const epic = new EpicView(work.viewer, "epic");
+  try {
+    expect(work.calls).toHaveLength(1);
+    epic.updateEpic(work.feed(30, newer));
+    expect(work.calls).toHaveLength(2);
+    work.calls[1]?.(newer, 40);
+    work.calls[0]?.(old, 20);
+    await untilDom(() => epic.root.textContent?.includes(newer.title) === true);
+    expect(epic.root.textContent).not.toContain(old.title);
+  } finally {
+    epic.dispose();
+    work.viewer.dispose();
+  }
 });

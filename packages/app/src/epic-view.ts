@@ -301,7 +301,10 @@ export class EpicView {
       this.#pendingRead?.see(before, after);
       if (this.#page)
         this.#reconcile(this.#entries, this.#confirmed, before, after);
-      if (!state.parallelWork) this.#needsRefresh = true;
+      if (!state.parallelWork) {
+        this.#needsRefresh = true;
+        this.dispose();
+      }
     }
     this.#state = state;
     if (!workReadReady(state)) {
