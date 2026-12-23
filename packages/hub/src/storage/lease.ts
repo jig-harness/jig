@@ -166,7 +166,10 @@ function markLeaseReleased(
   );
   if (reason === "tracker-rate-limited" || reason === "source-ineligible")
     returnPickupBudget(tx, workId, attempt, reason);
-  if (reason === "runner-budget-exhausted")
+  if (
+    reason === "runner-budget-exhausted" ||
+    reason === "runner-tool-unavailable"
+  )
     returnRunnerBudget(tx, workId, attempt, nowMs);
   if (reason === "source-ineligible" && !hasLaunchEffect(tx, workId, attempt))
     recordSourceIneligible(tx, workId, attempt, leaseId, nowMs);
@@ -313,7 +316,7 @@ function hasLaunchEffect(
   );
 }
 
-/** A host reporting an account refusal can return the try of its own pickup
+/** A host reporting an account or startup refusal can return the try of its own pickup
  * once. An unsettled launch still holds its targets until it is reconciled. */
 function returnRunnerBudget(
   tx: Queries,

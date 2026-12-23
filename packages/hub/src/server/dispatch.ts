@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import {
   ACTIVE_WORK_HEADER,
   VIEWER_ICONS_ACCEPT,
+  WORK_PARENT_REF_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
 import {
@@ -52,6 +53,7 @@ import {
   attemptDeclineFields,
   withoutTokenRenewals,
   withoutWebhookRefusals,
+  withoutReviewerHealth,
   viewerRowFields,
   withoutWorkRanOn,
 } from "./reply.ts";
@@ -158,7 +160,10 @@ async function authenticate(
  * that asks for them. */
 function withHealthOptIns(request: HubRequest, reply: HubReply): HubReply {
   const renewals = request.tokenRenewals ? reply : withoutTokenRenewals(reply);
-  return request.webhookRefusals ? renewals : withoutWebhookRefusals(renewals);
+  const webhooks = request.webhookRefusals
+    ? renewals
+    : withoutWebhookRefusals(renewals);
+  return request.reviewerHealth ? webhooks : withoutReviewerHealth(webhooks);
 }
 
 /** A request body as its listener reads it. A webhook must have one, and a
@@ -503,6 +508,7 @@ async function authenticateRequest(
     partialHostMetrics: headers.get("x-jig-partial-machine-metrics") === "1",
     workRounds: headers.get("x-jig-work-rounds") === "1",
     workIdentity: headers.get("x-jig-work-identity") === "1",
+    workParentRef: headers.get(WORK_PARENT_REF_HEADER) === "1",
     workOutside: headers.get("x-jig-work-outside") === "1",
     activeWork: headers.get(ACTIVE_WORK_HEADER) === "1",
     inboxReplaced: headers.get("x-jig-inbox-replaced") === "1",
@@ -512,6 +518,7 @@ async function authenticateRequest(
     hubQuestions: headers.get("x-jig-hub-questions") === "1",
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     webhookRefusals: headers.get("x-jig-webhook-refusals") === "1",
+    reviewerHealth: headers.get("x-jig-reviewer-health") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
     accountDetails: headers.get("x-jig-account-details") === "1",
     askMergeAgain: headers.get("x-jig-merge-ask-again") === "1",

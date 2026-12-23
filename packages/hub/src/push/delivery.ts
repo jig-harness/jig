@@ -1,3 +1,8 @@
+import {
+  activeReviewerAlarm,
+  ingestReviewerAlarms,
+  notificationBatches,
+} from "./reviewer-alarms.ts";
 // Scope: non-blocking background Web Push delivery worker.
 // Wakes on Hub decisions, reads only incrementally changed work IDs from
 // `stream_delta` (never scanning all items per send), persists bounded pending
@@ -12,7 +17,11 @@ import {
   observeLoopPass,
 } from "../adapters/loop-stalls.ts";
 import { visibleHosts } from "../adapters/viewer/recovered-directory.ts";
-import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
+import {
+  type BoundRepository,
+  repositoryNameOf,
+  repositoryScope,
+} from "../adapters/viewer/work-rows.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
 import { FEED_DECISIONS } from "../storage/feed-changes.ts";
@@ -29,11 +38,13 @@ import {
   openingsReader,
   scanChangedWork,
 } from "./delivery-state.ts";
+import { buildPushPayload, type PushCandidateEvent } from "./events.ts";
 import {
-  buildPushPayload,
-  inspectChangedWork,
-  type PushCandidateEvent,
-} from "./events.ts";
+  createPushSeed,
+  inspectPushWork,
+  type PushWorkScope,
+  refreshReadyPulls,
+} from "./seed.ts";
 import {
   type PushStore,
   type StoredPendingPush,
@@ -41,10 +52,9 @@ import {
   subscriptionLapsed,
 } from "./store.ts";
 import {
-  buildTokenAlarmRows,
+  ingestTokenAlarms,
   canSeeTokenAlarm,
   isTokenAlarmCurrent,
-  ownerAlarmStates,
   ownerIdOfTokenWork,
   ownerReposMap,
 } from "./token-alarms.ts";
@@ -59,22 +69,26 @@ const YIELD_EVERY_ITEMS = 32;
 
 export interface PushDeliveryStorage
   extends Pick<
-    RecoveredHubStorage,
-    | "feedPosition"
-    | "changedWorkSince"
-    | "openPullIds"
-    | "workItem"
-    | "openedPullsIn"
-    | "escalatedEffectsOf"
-    | "mergeWishOf"
-    | "findViewer"
-    | "admitsViewer"
-    | "findSession"
-    | "enrollments"
-    | "onDecision"
-    | "serving"
-    | "ready"
-  > {}
+      RecoveredHubStorage,
+      | "feedPosition"
+      | "changedWorkSince"
+      | "openPullIds"
+      | "withPushSeedBoundary"
+      | "keepPushTransitions"
+      | "pushTransitionsSince"
+      | "workItem"
+      | "openedPullsIn"
+      | "escalatedEffectsOf"
+      | "mergeWishOf"
+      | "findViewer"
+      | "admitsViewer"
+      | "findSession"
+      | "enrollments"
+      | "onDecision"
+      | "serving"
+      | "ready"
+    >,
+    Partial<Pick<RecoveredHubStorage, "reviewerHealth">> {}
 
 export interface PushDeliveryOptions {
   readonly instanceId: string;
@@ -174,11 +188,12 @@ async function runBounded<T>(
   );
 }
 
-interface InspectionEnv {
+interface InspectionEnv extends PushWorkScope {
   readonly storage: PushDeliveryStorage;
   readonly store: PushStore;
+  /** Names of the Hub's own repositories by stable ID, for alarms about a
+   * repository rather than a work item. */
   readonly repoNames: ReadonlyMap<string, string>;
-  readonly allRepositoryIds: readonly string[];
   readonly ownerRepos: ReadonlyMap<string, readonly string[]>;
 }
 
@@ -189,38 +204,19 @@ function inspectOneWork(
   nowMs: number,
   sharedOpenings?: SharedPullOpenings,
 ): readonly PushCandidateEvent[] {
-  const { storage, store, repoNames, allRepositoryIds } = env;
-  const work = storage.workItem(
+  const found = inspectPushWork(
+    env.storage,
+    env,
     workId,
-    allRepositoryIds,
-    workId.startsWith("pull:") ? sharedOpenings : undefined,
-  );
-  if (!work) {
-    if (workId.startsWith("pull:")) store.clearReadyPull(workId);
-    return [];
-  }
-  const repoId = repoNames.get(work.item.repositoryId ?? "");
-  if (!repoId) {
-    if (workId.startsWith("pull:")) store.clearReadyPull(workId);
-    return [];
-  }
-  const mergeWish = workId.startsWith("pull:")
-    ? storage.mergeWishOf(workId)
-    : undefined;
-  const inspected = inspectChangedWork({
-    work,
-    repoId,
     serial,
     nowMs,
-    escalatedReservations: storage.escalatedEffectsOf(workId),
-    ...(mergeWish ? { mergeWish } : {}),
-  });
-  if (inspected.readyPull) {
-    const { expiresAtMs } = inspected.readyPull;
-    if (expiresAtMs !== null) store.setReadyPull(workId, repoId, expiresAtMs);
-    else store.clearReadyPull(workId);
-  }
-  return inspected.events;
+    sharedOpenings,
+  );
+  const ready = found?.readyPull;
+  if (ready?.expiresAtMs != null)
+    env.store.setReadyPull(workId, ready.repoId, ready.expiresAtMs);
+  else if (workId.startsWith("pull:")) env.store.clearReadyPull(workId);
+  return found?.events ?? [];
 }
 
 function inspectDeltaWork(
@@ -239,59 +235,6 @@ function inspectDeltaWork(
   return events;
 }
 
-/** One-time startup / delta-gap seeding of ready-PR index and existing
- * transition baselines so pre-existing ready PRs appear in badge counts
- * without firing false notices on later unrelated edits. */
-function seedOpenPullBaselines(
-  env: InspectionEnv,
-  currentSerial: number,
-  nowMs: number,
-  openingsReader?: OpeningsReader,
-): boolean {
-  const { storage, store, repoNames, allRepositoryIds } = env;
-  const pullIds = storage.openPullIds(allRepositoryIds);
-  const openings = openingsReader?.for(pullIds);
-  const readyEntries: {
-    workId: string;
-    repoId: string;
-    expiresAtMs: number;
-  }[] = [];
-  const baselineKeys: { dedupKey: string; serial: number }[] = [];
-  for (const workId of pullIds) {
-    const work = storage.workItem(
-      workId,
-      allRepositoryIds,
-      openings?.get(workId),
-    );
-    if (!work) continue;
-    const repoId = repoNames.get(work.item.repositoryId ?? "");
-    if (!repoId) continue;
-    const mergeWish = storage.mergeWishOf(workId);
-    const inspected = inspectChangedWork({
-      work,
-      repoId,
-      serial: currentSerial,
-      nowMs,
-      escalatedReservations: storage.escalatedEffectsOf(workId),
-      ...(mergeWish ? { mergeWish } : {}),
-    });
-    if (inspected.readyPull?.expiresAtMs) {
-      readyEntries.push({
-        workId,
-        repoId,
-        expiresAtMs: inspected.readyPull.expiresAtMs,
-      });
-    }
-    for (const event of inspected.events) {
-      baselineKeys.push({ dedupKey: event.dedupKey, serial: currentSerial });
-    }
-  }
-  if (storage.feedPosition(nowMs).serial > currentSerial) return false;
-  store.replaceReadyPulls(readyEntries);
-  store.recordTransitionSerials(baselineKeys, nowMs);
-  return true;
-}
-
 function revalidatePendingItem(
   env: InspectionEnv,
   sub: StoredPushSubscription,
@@ -302,6 +245,8 @@ function revalidatePendingItem(
   sharedOpenings?: ReadonlyMap<string, SharedPullOpenings>,
 ): PushCandidateEvent | undefined {
   if (!sub.eventKinds.includes(item.kind)) return undefined;
+  if (item.kind === "reviewer-silent")
+    return activeReviewerAlarm(env, viewer, item) ? item : undefined;
   if (item.kind === "token-renewal") {
     const ownerId = ownerIdOfTokenWork(item.workId);
     if (
@@ -396,6 +341,8 @@ function authorizeEvent(
   event: PushCandidateEvent,
   sharedOpenings?: SharedPullOpenings,
 ): boolean {
+  if (event.kind === "reviewer-silent")
+    return activeReviewerAlarm(env, viewer, event);
   if (event.kind === "token-renewal") {
     const ownerId = ownerIdOfTokenWork(event.workId);
     return (
@@ -406,11 +353,11 @@ function authorizeEvent(
   }
   const currentWork = env.storage.workItem(
     event.workId,
-    env.allRepositoryIds,
+    env.allRepositories,
     event.workId.startsWith("pull:") ? sharedOpenings : undefined,
   );
   const currentRepo = currentWork
-    ? env.repoNames.get(currentWork.item.repositoryId ?? "")
+    ? env.repoNameOf(currentWork.item)
     : undefined;
   return (
     currentRepo !== undefined &&
@@ -592,10 +539,18 @@ export function startPushDelivery(
     repoNames: new Map(
       repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
     ),
-    allRepositoryIds: repositories.map(({ repositoryId }) => repositoryId),
+    repoNameOf: repositoryNameOf(repositories),
+    allRepositories: repositoryScope(repositories),
     ownerRepos: ownerReposMap(options.sources),
   };
 
+  storage.keepPushTransitions(
+    (reads, workId, nowMs) =>
+      inspectPushWork(reads, env, workId, 0, nowMs)?.events.map(
+        ({ dedupKey }) => dedupKey,
+      ) ?? [],
+  );
+  const seedBoundary = createPushSeed(env);
   const stopping = new AbortController();
   const inFlight = new InFlightTracker();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -605,16 +560,7 @@ export function startPushDelivery(
   let lastSweepAtMs = clock.wallMs();
   let pendingScan: DeltaScan | undefined;
 
-  // Initialize watermark and seed ready-PR baselines once on startup so
-  // pre-existing backlog sends NOTHING while ready counts start accurate.
-  const initPos = storage.feedPosition(lastSweepAtMs);
-  store.getOrInitSerial(initPos.serial, lastSweepAtMs);
-  let needsBaselines = !seedOpenPullBaselines(
-    env,
-    initPos.serial,
-    lastSweepAtMs,
-    openingsReader(storage),
-  );
+  let refreshReady = true;
 
   async function buildPendingEntries(
     subs: readonly StoredPushSubscription[],
@@ -640,19 +586,30 @@ export function startPushDelivery(
     return entries;
   }
 
+  async function seed(): Promise<void> {
+    pendingScan = undefined;
+    const atMs = await seedBoundary(stopping.signal);
+    if (atMs === undefined) return;
+    lastSweepAtMs = atMs;
+    refreshReady = false;
+    dirty = true;
+  }
+
   async function ingestDeltaChanges(
+    lastSerial: number,
     nowMs: number,
     openings: OpeningsReader,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const currentSerial = storage.feedPosition(nowMs).serial;
-    const { lastSerial } = store.getOrInitSerial(currentSerial, nowMs);
-    if (
-      !needsBaselines &&
-      !pendingScan &&
-      currentSerial <= lastSerial &&
-      nowMs <= lastSweepAtMs
-    )
-      return;
+    if (refreshReady && currentSerial - lastSerial <= FEED_DECISIONS) {
+      // Rebuild only the badge while the durable cursor can still be replayed.
+      await refreshReadyPulls(env, nowMs, stopping.signal);
+      refreshReady = false;
+      dirty = true;
+      return false;
+    }
+    if (!pendingScan && currentSerial <= lastSerial && nowMs <= lastSweepAtMs)
+      return true;
 
     const scan = pendingScan ?? { cursor: lastSerial, work: new Map() };
     pendingScan = scan;
@@ -660,12 +617,12 @@ export function startPushDelivery(
     for (let attempt = 0; attempt < 3; attempt += 1) {
       // A scan spanning passes still owes the feed from its durable cursor.
       const scanned =
-        !needsBaselines && feedSerial - lastSerial <= FEED_DECISIONS
+        feedSerial - lastSerial <= FEED_DECISIONS
           ? scanChangedWork(storage, scan, lastSweepAtMs, nowMs)
           : "gap";
       if (scanned === "gap") {
-        await recoverDeltaGap(feedSerial, nowMs, openings);
-        return;
+        await seed();
+        return false;
       }
 
       lastSweepAtMs = nowMs;
@@ -673,9 +630,9 @@ export function startPushDelivery(
       const rawEvents = inspectDeltaWork(env, scan, nowMs, openings);
       feedSerial = storage.feedPosition(nowMs).serial;
       if (feedSerial <= scan.cursor) {
-        await commitDeltaChanges(rawEvents, scan.cursor, nowMs);
+        await commitDeltaChanges(rawEvents, lastSerial, scan.cursor, nowMs);
         pendingScan = undefined;
-        return;
+        return !stopping.signal.aborted;
       }
       openings.reset();
     }
@@ -684,32 +641,25 @@ export function startPushDelivery(
     // The durable cursor stays put so a restart can read these deltas again.
     dirty = true;
     await yieldTurn();
-  }
-
-  async function recoverDeltaGap(
-    serial: number,
-    nowMs: number,
-    openings: OpeningsReader,
-  ): Promise<void> {
-    if (!seedOpenPullBaselines(env, serial, nowMs, openings)) {
-      openings.reset();
-      dirty = true;
-      await yieldTurn();
-      return;
-    }
-    store.setLastSerial(serial);
-    lastSweepAtMs = nowMs;
-    pendingScan = undefined;
-    needsBaselines = false;
+    return true;
   }
 
   async function commitDeltaChanges(
     rawEvents: readonly PushCandidateEvent[],
+    lastSerial: number,
     cursor: number,
     nowMs: number,
   ): Promise<void> {
+    // The delta names the last change of the work. The key may be older.
+    const shownSince = storage.pushTransitionsSince(
+      lastSerial,
+      rawEvents.map(({ dedupKey }) => dedupKey),
+    );
     const firstSerials = store.recordTransitionSerials(
-      rawEvents.map(({ dedupKey, serial }) => ({ dedupKey, serial })),
+      rawEvents.map(({ dedupKey, serial }) => ({
+        dedupKey,
+        serial: shownSince.get(dedupKey) ?? serial,
+      })),
       nowMs,
     );
     const stamped = rawEvents.map((event) => ({
@@ -724,7 +674,7 @@ export function startPushDelivery(
       stamped,
       nowMs,
     );
-    if (pendingEntries === undefined) return;
+    if (pendingEntries === undefined || stopping.signal.aborted) return;
     store.commitPendingAndCursor(cursor, pendingEntries, nowMs);
   }
 
@@ -833,10 +783,7 @@ export function startPushDelivery(
       store.deletePendingKeys(sub.subscriptionId, dropKeys);
     if (finalEvents.length === 0) return;
 
-    // Never collapse token-renewal health alerts into mixed work bursts.
-    const tokenEvents = finalEvents.filter((e) => e.kind === "token-renewal");
-    const workEvents = finalEvents.filter((e) => e.kind !== "token-renewal");
-    for (const batch of [tokenEvents, workEvents]) {
+    for (const batch of notificationBatches(finalEvents)) {
       if (batch.length === 0) continue;
       if (!(await sendBatch(sub, eligibility.viewer, batch, openings))) return;
     }
@@ -877,40 +824,43 @@ export function startPushDelivery(
     return dueIds;
   }
 
-  function ingestTokenAlarms(
-    subs: readonly StoredPushSubscription[],
-    nowMs: number,
-  ): void {
-    if (!options.sources) return;
-    const states = ownerAlarmStates(options.sources, nowMs);
-    if (states.length === 0) return;
-    store.commitTokenAlarms(
-      states,
-      (transitions) =>
-        buildTokenAlarmRows({
-          transitions,
-          subs,
-          viewerOf: (viewerId) => activePushViewer(storage, viewerId, nowMs),
-          ownerRepos: env.ownerRepos,
-          nowMs,
-        }),
-      nowMs,
-    );
-  }
-
   async function drain(): Promise<void> {
-    if (stopping.signal.aborted || !(await storage.ready())) return;
+    if (stopping.signal.aborted) return;
     try {
+      const lastSerial = store.lastSerial();
+      if (lastSerial === undefined || store.seed.boundary()) {
+        await seed();
+        return;
+      }
+      if (!(await storage.ready()) || stopping.signal.aborted) return;
       const nowMs = clock.wallMs();
       const openings = openingsReader(storage);
-      await measureLoopWork(() => ingestDeltaChanges(nowMs, openings));
+      if (
+        !(await measureLoopWork(() =>
+          ingestDeltaChanges(lastSerial, nowMs, openings),
+        ))
+      )
+        return;
       const subs = measureLoopWork(() => {
         const found = store.listSubscriptions();
         countLoopRead(found.length);
         return found;
       });
       measureLoopWork(() => {
-        ingestTokenAlarms(subs, nowMs);
+        ingestTokenAlarms({
+          sources: options.sources,
+          commit: (...args) => store.commitTokenAlarms(...args),
+          subs,
+          viewerOf: (id) => activePushViewer(storage, id, nowMs),
+          ownerRepos: env.ownerRepos,
+          nowMs,
+        });
+        ingestReviewerAlarms(
+          env,
+          subs,
+          (id) => activePushViewer(storage, id, nowMs),
+          nowMs,
+        );
         store.pruneExpired(nowMs);
       });
       const dueIds = await collectDueSubscriptions(subs, nowMs);
@@ -953,7 +903,7 @@ export function startPushDelivery(
   const unsubscribeDecision = storage.onDecision(() => schedule());
   // Run initial catch-up after startup and periodic maintenance independently
   // of whether pending deliveries exist.
-  schedule();
+  void runLoop();
   retryTimer = setInterval(() => {
     if (!stopping.signal.aborted) void runLoop();
   }, RETRY_SWEEP_MS);

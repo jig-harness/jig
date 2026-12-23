@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, test, beforeEach, afterEach } from "bun:test";
+import { expect, test, beforeEach, afterEach, spyOn } from "bun:test";
 import {
   copyFileSync,
   existsSync,
@@ -162,6 +162,108 @@ test("a copy that misses the last entry is brought up to date", async () => {
   expect(head.seq).toBe(2);
   using copy = openSqliteRecoveryLog(copyPath);
   expect(await readHead(copy)).toEqual(head);
+});
+
+test.each([
+  "UPDATE recovery_entry SET decided_transition='damaged' WHERE seq=2",
+  "UPDATE recovery_payload SET bytes=X'00' WHERE digest=(SELECT payload_digest FROM recovery_entry WHERE seq=2)",
+  "DELETE FROM recovery_payload WHERE digest=(SELECT payload_digest FROM recovery_entry WHERE seq=2)",
+  "UPDATE anchor_head SET seq=3 WHERE p='work'",
+])(
+  "a damaged primary suffix leaves the lagging copy intact (%s)",
+  async (damage) => {
+    {
+      using log = openSqliteRecoveryLog(path, { copyPath });
+      const first = await log.append(entry("first", EMPTY_RECOVERY_CHECKPOINT));
+      if (!first.ok) throw new Error(first.code);
+    }
+    save("copy-before", copyPath);
+    {
+      using log = openSqliteRecoveryLog(path, { copyPath });
+      const second = await log.append(entry("second", await readHead(log)));
+      if (!second.ok) throw new Error(second.code);
+    }
+    restore("copy-before", copyPath);
+    {
+      using primary = new Database(path);
+      // Simulate damaged storage without passing through the normal write API.
+      primary.exec(`DROP TRIGGER recovery_entry_unchanged;
+      DROP TRIGGER recovery_payload_unchanged;
+      DROP TRIGGER recovery_payload_kept;`);
+      primary.run(damage);
+    }
+    noteChanged(path);
+    const bytesBefore = readFileSync(copyPath);
+    expect(faultOf(() => openSqliteRecoveryLog(path, { copyPath }))).toBe(
+      "log-invalid",
+    );
+    expect(readFileSync(copyPath)).toEqual(bytesBefore);
+    using copy = openSqliteRecoveryLog(copyPath);
+    expect((await readHead(copy)).seq).toBe(1);
+  },
+);
+
+const readChanges = (db: Database) =>
+  Number(db.query("SELECT changes FROM log_home").values()[0]?.[0]);
+
+const support = { countChanges: readChanges, settledChanges: () => undefined };
+
+test("payload pages use the instance and digest index range", () => {
+  using primary = new Database(path);
+  using copy = new Database(copyPath);
+  const query = copy.query.bind(copy);
+  const plans: string[] = [];
+  const watch = spyOn(copy, "query").mockImplementation((sql: string) => {
+    if (
+      sql.includes("FROM recovery_payload") &&
+      sql.includes("ORDER BY digest")
+    ) {
+      const parameters = Array.from(sql.matchAll(/\?/g), () => "");
+      const rows = copy
+        .prepare<{ detail: string }, string[]>(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...parameters);
+      plans.push(...rows.map(({ detail }) => detail));
+    }
+    return query(sql);
+  });
+  try {
+    reconcileCopyOnOpen(primary, copy, path, copyPath, support);
+  } finally {
+    watch.mockRestore();
+  }
+  expect(plans).toEqual([
+    expect.stringMatching(
+      /^SEARCH recovery_payload .*\(instance_id=\? AND digest>\?\)$/,
+    ),
+  ]);
+});
+
+test("checking matched payloads leaves both write locks available", () => {
+  using primary = new Database(path);
+  using copy = new Database(copyPath);
+  using primaryWriter = new Database(path);
+  using copyWriter = new Database(copyPath);
+  const query = copy.query.bind(copy);
+  let checked = false;
+  const watch = spyOn(copy, "query").mockImplementation((sql: string) => {
+    if (
+      sql.includes("FROM recovery_payload") &&
+      sql.includes("ORDER BY digest")
+    ) {
+      primaryWriter.run("BEGIN IMMEDIATE");
+      copyWriter.run("BEGIN IMMEDIATE");
+      copyWriter.run("ROLLBACK");
+      primaryWriter.run("ROLLBACK");
+      checked = true;
+    }
+    return query(sql);
+  });
+  try {
+    reconcileCopyOnOpen(primary, copy, path, copyPath, support);
+  } finally {
+    watch.mockRestore();
+  }
+  expect(checked).toBe(true);
 });
 
 test("a copy that was moved stops the Hub at its next write", async () => {

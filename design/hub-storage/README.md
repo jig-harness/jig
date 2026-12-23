@@ -117,6 +117,7 @@ table leaves out.
 | `readiness-attempt` | Pull, in its repository partition | The pull | The `watermark`, the start `since` of unsuccessful full readiness reads and the last time the forge was `asked` for one | `OP-SRC-03` | The hub and the viewer |
 | `publisher-base-move` | Repository | Repository | The `ref` retired in the work partition, and the repository's `through` cursor after it applies the event | `OP-EFF-10`, `OP-SRC-03` | `OP-SRC-03` |
 | `pull-readiness` | Pull, in its repository partition | The pull | The comparison’s check and policy `facts`, its `verdict`, and the `evidenceRevision` and `expiresAtMs` that bind it | `OP-SRC-03` | The Hub in Work and Merge reads |
+| `reviewer-health` | Managed base, in its repository partition | The managed base | `health` holds reviewer activity, waiting heads and the recovery or start of an incident. `policyObservedAtMs` records when the latest policy read began | `OP-SRC-03` | The Hub when offering, claiming and reporting Health |
 | `pull-settlement` | Pull that an attempt opened or an owner handed over, in its repository partition, with one revision for each change of its end | The pull | The `outcome` (`merged`, `closed` or `reopened`) and, for a merge, the `mergeSha` GitHub names. A merge is final | `OP-SRC-03` | The Hub, to offer the one follow-up of a merge, and Work and Merge reads |
 | `pull-takeover` | Pull that an attempt did not open and an owner handed over, in its repository partition, with one revision for each change of the issue behind it | The work ID of the issue behind it | Its `repo`, `branch` and `baseBranch`, the work ID of the `issue` behind it (its own number when there is none), and the `actor`, `configured-author` when nobody named it | The hub, through the operator's `take-over` command, or by itself for an author that the configuration lists | The hub, wherever it asks whether it looks after the pull: repair rounds, the follow-up, merges, and Work and Merge reads |
 | `owner-priorities` | The one individual setting, in the directory partition, with one revision for each change | The setting itself | The `revision` that the individual priorities record states, the `record` and the `weights` as JSON text, and the operating-system `actor`. A `record` of null says that the setting was removed. No version is removed | The hub, through the operator's `priorities` command | The hub, wherever it orders issues to offer |
@@ -707,9 +708,11 @@ Upkeep takes one kind of step in each decision, in this order:
 
 1. Store the totals of the next finished day, then of the next finished month.
 2. Remove the rows of a purge.
-3. Give the charges of merged work the day of the merge.
-4. Trim evidence that has had its time.
-5. Expire totals that have had their time.
+3. Give the charges of merged work the day of the merge, at most one batch
+   of charges in a decision.
+4. Withdraw the days of trimmed evidence that has no lineage.
+5. Trim evidence that has had its time.
+6. Expire totals that have had their time.
 
 `measurement_progress` says how far days and months are stored, and evidence
 after that point is never trimmed. A total that cannot be stored exactly is
@@ -725,6 +728,17 @@ adds nothing. Any other statement withdraws the totals of that day and its
 month for the boundary it is about, and marks what is left as disputed. A
 charge with an identity that the Hub has never seen corrects nothing, so it is
 added to the stored totals of its day, its merge and their months.
+
+What is left of a run or a claim also keeps its lineage: the run it was
+about, the run above it, and whether its figures held those of the runs below.
+A relative that arrives after it was trimmed cannot be subtracted from a
+stored figure, so the trimmed day is withdrawn and the new evidence counts on
+its own day. That holds for a run below a trimmed parent that held its
+children, for a parent that holds its children when one of them was trimmed,
+for runs further up or down the same line, and for another claim of a charge
+whose claim was trimmed. Nothing counts twice, and nothing is stored as zero.
+Rows trimmed before the Hub kept lineage cannot be told apart, so upkeep
+withdraws the run and claim totals of their days once, months included.
 
 Some evidence outlives the 28 days, because something still needs it:
 

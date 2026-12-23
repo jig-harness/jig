@@ -44,6 +44,7 @@ test("preserved migration steps match the current schema inputs", () => {
     "merge-wishes.sql",
     "rollouts.sql",
     "work-groups.sql",
+    "trimmed-lineage.sql",
   ])
     defined.exec(
       readFileSync(
@@ -135,6 +136,34 @@ test("rows and log entries from before a column was added stay readable", () => 
   expect(() =>
     rows.apply("work", entry("token_line", null, '["work","host"]')),
   ).toThrow("invalid recovery row change");
+});
+
+test("a recorded trimmed row from before its lineage reads as one without it", () => {
+  using fresh = new Database(":memory:");
+  migrateHub(fresh);
+  using db = Database.deserialize(fresh.serialize(), { safeIntegers: true });
+  const old = JSON.stringify([
+    "work",
+    "host",
+    '["result"]',
+    1,
+    "run",
+    "[]",
+    "sha256:digest",
+    1,
+    0,
+  ]);
+  recoveryRows(db).apply(
+    "work",
+    new TextEncoder().encode(
+      JSON.stringify([
+        { after_row: old, before_row: null, table_name: "trimmed_evidence" },
+      ]),
+    ),
+  );
+  expect(db.query("SELECT kind,lineage FROM trimmed_evidence").all()).toEqual([
+    { kind: "run", lineage: null },
+  ]);
 });
 
 test("interruption rolls back inventory and version together before retry", () => {

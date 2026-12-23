@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
+import { observeLoopPass } from "../adapters/loop-stalls.ts";
 import { openAlone, unreadable } from "../storage/alone.ts";
 import anchorSchema from "./anchor.sql" with { type: "text" };
 import {
@@ -372,15 +373,23 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       throw new RecoveryLogFault("log-replaced", copyPath);
   }
 
+  /** A write waits twice on this thread: for another writer's lock at BEGIN
+   * IMMEDIATE, and for the disk at COMMIT. Each wait has its own name, so a
+   * stall says which of the two it was. A read waits for neither. */
   function inTransaction<T>(
     begin: "BEGIN" | "BEGIN IMMEDIATE",
     run: () => RecoveryResult<T>,
   ): RecoveryResult<T> {
     requireInPlace();
-    db.run(begin);
+    const writes = begin === "BEGIN IMMEDIATE";
+    const step = (name: string, statement: string) =>
+      writes
+        ? observeLoopPass(name, () => db.run(statement))
+        : db.run(statement);
+    step("storage.recovery-lock-wait", begin);
     try {
       const result = run();
-      if (result.ok) db.run("COMMIT");
+      if (result.ok) step("storage.recovery-flush", "COMMIT");
       return result;
     } finally {
       if (db.inTransaction) db.run("ROLLBACK");
@@ -390,8 +399,13 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
   /** Move the write-ahead log into the main file and empty it. The write lock
    * is held while the main file changes and is noted, so no process can find
    * one without the other. SQLite starts the write-ahead log again at the next
-   * commit, unless a reader still needs it. */
+   * commit, unless a reader still needs it. Its own lock waits and flushes
+   * keep their names; the rest, the checkpoint above all, is the fold's. */
   function fold(fence: RecoveryFence) {
+    observeLoopPass("storage.recovery-fold", () => foldNow(fence));
+  }
+
+  function foldNow(fence: RecoveryFence) {
     using folder = new Database(path, { readwrite: true, create: false });
     folder.run("PRAGMA synchronous=FULL");
     using copyFolder =

@@ -27,6 +27,7 @@ import {
   type RecoveryFence,
   type RecoveryResult,
 } from "./port.ts";
+import { validCopySuffix } from "./sqlite-entries.ts";
 import fileSchema from "./sqlite.sql" with { type: "text" };
 import {
   faultOf,
@@ -276,8 +277,8 @@ function payloadsArePrefix(
   const olderTotal = countRows(older, "recovery_payload");
   if (exact && countRows(newer, "recovery_payload") !== olderTotal)
     return false;
-  const page = older.query<PayloadTableRow, [string]>(
-    `SELECT instance_id,digest,bytes FROM recovery_payload WHERE digest>? ORDER BY digest COLLATE BINARY LIMIT ${blobPageSize}`,
+  const page = older.query<PayloadTableRow, [string, string]>(
+    `SELECT instance_id,digest,bytes FROM recovery_payload WHERE instance_id=? AND digest>? ORDER BY digest COLLATE BINARY LIMIT ${blobPageSize}`,
   );
   const lookup = newer.query<{ bytes: Uint8Array }, [string, string]>(
     "SELECT bytes FROM recovery_payload WHERE instance_id=? AND digest=?",
@@ -285,10 +286,9 @@ function payloadsArePrefix(
   let seen = 0;
   let cursor = "";
   for (;;) {
-    const rows = page.all(cursor);
+    const rows = page.all(instanceId, cursor);
     if (rows.length === 0) return seen === olderTotal;
     for (const row of rows) {
-      if (row.instance_id !== instanceId) return false;
       const found = lookup.get(instanceId, row.digest);
       if (!found || !sameBytes(row.bytes, found.bytes)) return false;
       seen += 1;
@@ -472,34 +472,33 @@ function fenceIsPrefix(
   );
 }
 
-/** Whether `older` belongs to the same log instance and is an exact prefix
- * (or exact copy when `exact` is true) of `newer`. */
-function isLogPrefix(
+/** The checkpoints and fence of matching histories or a strict prefix. */
+function logPrefix(
   older: Database,
   newer: Database,
   olderPath: string,
   newerPath: string,
   exact: boolean,
-): boolean {
+) {
   const { fence: olderFence } = readSingleCoordinator(older, olderPath);
   const { fence: newerFence } = readSingleCoordinator(newer, newerPath);
-  if (!fenceIsPrefix(olderFence, newerFence, exact)) return false;
+  if (!fenceIsPrefix(olderFence, newerFence, exact)) return undefined;
   const { instanceId } = olderFence;
   const olderHeads = readHeadsMap(older, instanceId);
   const newerHeads = readHeadsMap(newer, instanceId);
   const olderMarkers = readPurgeMap(older, instanceId);
   const newerMarkers = readPurgeMap(newer, instanceId);
   if (!olderHeads || !newerHeads || !olderMarkers || !newerMarkers)
-    return false;
-  return (
+    return undefined;
+  const matches =
     headsArePrefix(olderHeads, newerHeads, exact) &&
     purgesArePrefix(olderMarkers, newerMarkers, exact) &&
     entriesArePrefix(older, newer, instanceId, olderHeads, exact) &&
     payloadsArePrefix(older, newer, instanceId, exact) &&
     authorityAdvancesArePrefix(older, newer, instanceId, exact) &&
     evidenceIsPrefix(older, newer, instanceId, newerMarkers, exact) &&
-    runIsPrefix(older, newer, instanceId, exact)
-  );
+    runIsPrefix(older, newer, instanceId, exact);
+  return matches ? { fence: newerFence, olderHeads, newerHeads } : undefined;
 }
 
 function syncEntries(source: Database, target: Database, instanceId: string) {
@@ -722,58 +721,118 @@ function rollbackQuietly(db: Database) {
   }
 }
 
-/** Verify identity and history prefix under write locks on both primary and
- * copy, bringing a lagging copy up to date without racing an in-flight writer. */
+interface CopyPair {
+  readonly primary: Database;
+  readonly copy: Database;
+  readonly primaryPath: string;
+  readonly copyPath: string;
+}
+
+function begin(
+  db: Database,
+  path: string,
+  command: "BEGIN" | "BEGIN IMMEDIATE",
+) {
+  try {
+    db.run(command);
+  } catch (error) {
+    throw faultOf(error, path);
+  }
+}
+
+function inCopyTransactions<T>(
+  pair: CopyPair,
+  command: "BEGIN" | "BEGIN IMMEDIATE",
+  action: () => T,
+): T {
+  begin(pair.primary, pair.primaryPath, command);
+  try {
+    begin(pair.copy, pair.copyPath, command);
+    return action();
+  } finally {
+    rollbackQuietly(pair.copy);
+    rollbackQuietly(pair.primary);
+  }
+}
+
+function compareCopySnapshots(
+  { primary, copy, primaryPath, copyPath }: CopyPair,
+  primaryChanges: number,
+  copyChanges: number,
+): RecoveryFence | RecoveryLogFault {
+  if (copyChanges > primaryChanges) {
+    const prefix = logPrefix(primary, copy, primaryPath, copyPath, false);
+    return new RecoveryLogFault(
+      prefix ? "log-behind-copy" : "log-replaced",
+      copyPath,
+    );
+  }
+  const exact = copyChanges === primaryChanges;
+  const prefix = logPrefix(copy, primary, copyPath, primaryPath, exact);
+  if (!prefix) return new RecoveryLogFault("log-replaced", copyPath);
+  if (
+    !exact &&
+    !validCopySuffix(
+      primary,
+      prefix.fence,
+      prefix.olderHeads,
+      prefix.newerHeads,
+    )
+  )
+    return new RecoveryLogFault("log-invalid", primaryPath);
+  return prefix.fence;
+}
+
+/** Compare WAL snapshots without holding write locks. When their counters
+ * differ, take the writer's locks in primary-then-copy order and recheck the
+ * counters before acting. A commit between the snapshots can look like lag. */
 export function reconcileCopyOnOpen(
-  primaryDb: Database,
-  copyDb: Database,
+  primary: Database,
+  copy: Database,
   primaryPath: string,
   copyPath: string,
-  support: Pick<CopySupport, "countChanges" | "settledChanges">,
+  {
+    countChanges,
+    settledChanges,
+  }: Pick<CopySupport, "countChanges" | "settledChanges">,
 ): { readonly synced: boolean; readonly needsFold: boolean } {
-  try {
-    primaryDb.run("BEGIN IMMEDIATE");
-  } catch (error) {
-    throw faultOf(error, primaryPath);
-  }
-  try {
-    try {
-      copyDb.run("BEGIN IMMEDIATE");
-    } catch (error) {
-      throw faultOf(error, copyPath);
-    }
-    const primaryChanges = support.countChanges(primaryDb);
-    const copyChanges = support.countChanges(copyDb);
-    if (copyChanges === primaryChanges) {
-      if (!isLogPrefix(copyDb, primaryDb, copyPath, primaryPath, true))
-        throw new RecoveryLogFault("log-replaced", copyPath);
+  const pair = { primary, copy, primaryPath, copyPath };
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const { primaryChanges, copyChanges, result } = inCopyTransactions(
+      pair,
+      "BEGIN",
+      () => {
+        const primaryChanges = countChanges(primary);
+        const copyChanges = countChanges(copy);
+        const result = compareCopySnapshots(pair, primaryChanges, copyChanges);
+        return { primaryChanges, copyChanges, result };
+      },
+    );
+    if (primaryChanges === copyChanges) {
+      if (result instanceof RecoveryLogFault) throw result;
       return { synced: false, needsFold: false };
     }
-    if (copyChanges > primaryChanges) {
-      const code = isLogPrefix(primaryDb, copyDb, primaryPath, copyPath, false)
-        ? "log-behind-copy"
-        : "log-replaced";
-      throw new RecoveryLogFault(code, copyPath);
-    }
-    if (!isLogPrefix(copyDb, primaryDb, copyPath, primaryPath, false))
-      throw new RecoveryLogFault("log-replaced", copyPath);
-    const { fence } = readSingleCoordinator(primaryDb, primaryPath);
-    try {
-      copyStateIntoTarget(primaryDb, copyDb, fence, primaryChanges);
-      copyDb.run("COMMIT");
-      const truncated = checkpointCopyWal(
-        copyDb,
-        copyPath,
-        support.settledChanges,
-      );
-      return { synced: true, needsFold: !truncated };
-    } catch (error) {
-      throw faultOf(error, copyPath);
-    }
-  } finally {
-    rollbackQuietly(copyDb);
-    rollbackQuietly(primaryDb);
+    const reconciled = inCopyTransactions(pair, "BEGIN IMMEDIATE", () => {
+      if (
+        countChanges(primary) !== primaryChanges ||
+        countChanges(copy) !== copyChanges
+      )
+        return undefined;
+      if (result instanceof RecoveryLogFault) throw result;
+      try {
+        copyStateIntoTarget(primary, copy, result, primaryChanges);
+        copy.run("COMMIT");
+        return {
+          synced: true,
+          needsFold: !checkpointCopyWal(copy, copyPath, settledChanges),
+        };
+      } catch (error) {
+        throw faultOf(error, copyPath);
+      }
+    });
+    if (reconciled) return reconciled;
   }
+  throw new RecoveryLogFault("log-busy", primaryPath);
 }
 
 /** Bring an existing copy up to the log's state, keeping the copy's path,

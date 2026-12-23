@@ -24,7 +24,9 @@ definitions. Refuse mismatches without attempting repair or downgrade.
 | 5 | All of the above | Rebuild the `effect` table with its rows, so that a reservation that nobody consumed can be escalated and decided |
 | 6 | The same tables | Add [merge wishes](merge-wishes.sql) to the work partition |
 | 7 | All of the above | Add the [rollout](rollouts.sql) tables to the directory partition. They stay empty until an administrator records a [rolling upgrade](../hub-rolling-upgrades.md) |
-| 8 | All of the above | Validate and reopen |
+| 8 | All of the above | Add the [work group](work-groups.sql) indexes and the assignee column of `source_item` |
+| 9 | All of the above | Add the [lineage](trimmed-lineage.sql) of trimmed evidence, which is null in the rows from before |
+| 10 | All of the above | Validate and reopen |
 
 Apply all missing steps and stamp the current version in one transaction.
 On interruption roll back the definitions, identity and version together.
@@ -33,8 +35,9 @@ upgrade adds a new step and never edits an earlier one, so every supported
 predecessor keeps its baseline. The current schema inputs
 ([authority](authority.sql), [inventory](inventory.sql),
 [recovery state](recovery.sql), [origin](origin.sql),
-[measurement](measurement.sql), [merge wishes](merge-wishes.sql) and
-[rollouts](rollouts.sql)) match the freshly migrated schema.
+[measurement](measurement.sql), [merge wishes](merge-wishes.sql),
+[rollouts](rollouts.sql), [work groups](work-groups.sql) and
+[trimmed lineage](trimmed-lineage.sql)) match the freshly migrated schema.
 
 The [migration tests](../../tools/design/hub-sqlite.test.ts) build the
 version-1 image from the preserved [version-1 schema](fixtures/hub-v1.sql),

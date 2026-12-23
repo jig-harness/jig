@@ -1597,7 +1597,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "dbe143770a99a6252c017fe694fa5dc8db559a84c16738df431f0963e9c274fa",
+      "specSha256": "d12700aa953ec69c893eaf6b1c3ca7afc057b85d2844172cd436480b92b251da",
       "disposition": "modeled",
       "rules": [
         "access",
@@ -1606,7 +1606,7 @@
         "recovery",
         "review-pages"
       ],
-      "unchangedReason": "The route fields, including the configured account alias, carry optional measurements. The model binds the abstract effect to the same attempt, lease and target and uses the same admission and recovery transitions."
+      "unchangedReason": "The route fields, including the configured account alias and the brief guidance digest, carry optional measurements. The added text states which facts the publisher rechecks at their sources before a conflict round's push (head, hold labels, protected paths, base ancestry) and lets that round reserve after a base advance that keeps its merged base commit. The model abstracts source rechecks into the host precondition and binds the effect to the same attempt, lease, target and admission transitions, with the same recovery transitions."
     },
     {
       "id": "OP-EFF-02",
@@ -1614,7 +1614,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "32c0532d8a1384ec5100d46da6c4a959fafffc610356ac459f530c0dc02bf37f",
+      "specSha256": "b59251c88c1f0ccb63c8d77e23ac8a49f7a092be6007082f70390fc9e25171e3",
       "disposition": "modeled",
       "rules": [
         "access",
@@ -1622,7 +1622,8 @@
         "publication",
         "review-pages",
         "source-intake"
-      ]
+      ],
+      "unchangedReason": "The added text lets a conflict round consume its push after a base advance that keeps its merged base commit, once the publisher rechecked the head and gating policy facts at their sources. The model abstracts those source rechecks and keeps the same consume, admission and recovery transitions."
     },
     {
       "id": "OP-EFF-03",
@@ -1954,10 +1955,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "296b2a5a3fa0c62436a1ea449c8e781662e9b8c1f29168789126fcf0b524d2d9",
+      "specSha256": "042cb421b187fa44c436331739cb90542aa40932fc38cae344339b499c5494f6",
       "disposition": "modeled",
       "rules": ["dependency-recovery"],
-      "unchangedReason": "The dependency recovery model checks enrollment and incarnation for status reports. Stage capacity guides offer selection, and account details are display metadata. The hub uses the same rules to authorize, replace and acknowledge status samples."
+      "unchangedReason": "Health displays the remaining coding-tool hold using the time of the status sample. Scheduling still consumes the reported usable capacity."
     },
     {
       "id": "OP-HOST-04",
@@ -1976,10 +1977,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "1bbbfeb1b350bd515c3f3afabb061c4028de51b5dfb7da545a5c45a1ca7c9de6",
+      "specSha256": "9b4c1276a34299daad2461ce295144573d094642b62937e4470e9b118c9aa79c",
       "disposition": "modeled",
       "rules": ["access"],
-      "unchangedReason": "The bounded access model checks the active grant on renewal. It has no publication state or grant history, so a successor that renews an unexpired proposal of an issue or a pull request under unchanged grant terms, and then makes the writes of that result, leaves the grant check unchanged. The model still fences the retired incarnation."
+      "unchangedReason": "A conflict round that keeps its lease after a base advance that keeps its merged base commit takes the existing renewed outcome. The model's renewal outcomes and their transitions stay as they are."
     },
     {
       "id": "OP-HOST-06",
@@ -1987,10 +1988,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "a9502a8a887fc80b40ca5097188756b235691fdcbcfff20d83d49c7e4212b03d",
+      "specSha256": "c3d584b659c038cc3568a7fd8bab273ef6299cef5f4dd4fca22a0dbba20521e2",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "A new release reason only decides whether the pickup gets its try back. The publication model has no count of tries, and the release still closes the lease and frees the targets in the same way."
+      "unchangedReason": "The release returns a pickup try after a known startup refusal. The publication model only tracks the close of the lease and settlement of effects."
     },
     {
       "id": "OP-HOST-07",
@@ -2142,10 +2143,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "2d4c624b48d87d05f6407fd2131f8af789937e38854034eda95e6bf1aa27926e",
+      "specSha256": "88de9fb3e3231bfd41e6255c7ee9abf43f1607603376758fd08000e62e6e3789",
       "disposition": "modeled",
       "rules": ["scheduling"],
-      "unchangedReason": "Stage room refines when a host can receive a stage again. The scheduling model abstracts host eligibility as an input, so its evaluation generation and single-claim transitions are unchanged."
+      "unchangedReason": "The tool retry delay bounds the existing decline. The scheduling model treats the host as ineligible until its decline is lifted."
     },
     {
       "id": "OP-ID-01",
@@ -2661,10 +2662,10 @@
       "version": 1,
       "risk": "C",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "e4716cb5aa5c5fa47a74998a5a1c1ac1c322d56d25db91dbc74a9b448bb11726",
+      "specSha256": "5c796c298aceac669bb653fba86bd3c5d7eeccc1b8ed483a88adf14d4758cab5",
       "disposition": "modeled",
       "rules": ["publication"],
-      "unchangedReason": "A refusal can now name the reset time of the account. The publication model has no account limits, and a refusal still ends the attempt without a proposal. A question ends the attempt without a proposal too, so nothing of it is published, and an answer is data for the agent."
+      "unchangedReason": "The refusal names a runner or installation tool that could not start. The publication model treats it as an attempt ending without a proposal."
     },
     {
       "id": "OP-WORK-03",

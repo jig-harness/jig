@@ -1,3 +1,4 @@
+import { reviewerHoldMessage } from "../storage/reviewer-health.ts";
 import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: offers made without a command. After a decision that could matter, and
 // when a stored deadline passes, the Hub evaluates every open issue with the
@@ -42,6 +43,7 @@ import {
   eligibilityInput,
   type IssueNames,
   issueNames,
+  isReturnedLinearDispatch,
   keptPickup,
   linearIssueNames,
   type PickupCandidate,
@@ -86,10 +88,12 @@ function keptOf(
   wait: Parameters<typeof keptPickup>[2],
   base: ManagedBase | string | undefined,
   hostRefusal: string | undefined,
+  reviewerRefusal?: string,
 ) {
   if (!candidate) return [];
   const refusal =
-    hostRefusal === "provider-not-allowed"
+    reviewerRefusal ??
+    (hostRefusal === "provider-not-allowed"
       ? NO_ALLOWED_RUNNER
       : hostRefusal === "test-postgres-unavailable" &&
           typeof base === "object" &&
@@ -97,7 +101,7 @@ function keptOf(
         ? noTestPostgres(base.testPostgres.major)
         : typeof base === "string"
           ? base
-          : undefined;
+          : undefined);
   const kept = keptPickup(candidate.issue, item, wait, refusal);
   return [
     hostRefusal && !refusal
@@ -191,20 +195,20 @@ export function createPickups(options: PickupOptions) {
     ? linearIssueNames(source.forgeId, linear)
     : undefined;
   const githubQuery =
-    githubLabel === undefined
-      ? undefined
-      : {
+    repositories.length > 0
+      ? {
           partition: githubNames.partition,
           repositoryIds: repositories.map(({ repositoryId }) => repositoryId),
-          label: githubLabel,
+          ...(githubLabel === undefined ? {} : { label: githubLabel }),
           workIdOf: githubNames.workIdOf,
-        };
+        }
+      : undefined;
   const linearQuery =
-    linear && linearNames && linearLabel !== undefined
+    linear && linearNames && linear.teams.length > 0
       ? {
           partition: linearNames.partition,
           repositoryIds: linear.teams.map(({ teamId }) => teamId),
-          label: linearLabel,
+          ...(linearLabel === undefined ? {} : { label: linearLabel }),
           workIdOf: linearNames.workIdOf,
         }
       : undefined;
@@ -321,11 +325,12 @@ export function createPickups(options: PickupOptions) {
 
   /** Offer one eligible issue to a host. */
   function offerIssue(
-    { issue, names }: PickupCandidate,
+    candidate: PickupCandidate,
     base: ManagedBase,
     wait: EligibilityResult["nextWaits"][string] | undefined,
     pickupPosition: number | undefined,
   ) {
+    const { issue, names } = candidate;
     const { repository, number, ...own } = names.resolve(issue.item.item);
     const repo = repoName(repository);
     return offerToHost(
@@ -346,6 +351,9 @@ export function createPickups(options: PickupOptions) {
             ...base,
           }),
           lifetimeMs,
+          ...(isReturnedLinearDispatch(candidate)
+            ? { checkTrackerQueue: true }
+            : {}),
           evaluated: {
             generation: issue.evaluation,
             ...(pickupPosition === undefined ? {} : { pickupPosition }),
@@ -355,6 +363,24 @@ export function createPickups(options: PickupOptions) {
     );
   }
 
+  function reviewerHolds(bases: Answers["bases"]) {
+    const holds = new Map<GithubRepository, string>();
+    for (const [repository, base] of bases) {
+      if (typeof base !== "object") continue;
+      const health = storage.reviewerHealth(
+        source.forgeId,
+        repository.repositoryId,
+      );
+      if (
+        health &&
+        health.base === base.baseBranch &&
+        health.silentSinceMs !== null
+      )
+        holds.set(repository, reviewerHoldMessage(health.reviewer));
+    }
+    return holds;
+  }
+
   /** Look again, evaluate, and record what came of it. Answers when stored
    * time alone can change the outcome, and whether a step failed. */
   async function decide(
@@ -362,10 +388,19 @@ export function createPickups(options: PickupOptions) {
     answers: Answers,
   ): Promise<{ dueAtMs: number | null; failed: boolean }> {
     const looked = look(choice);
-    const decision = decidePickups(looked.candidates, looked.meta, answers, {
-      afterRepo: lastOfferedRepo,
-      order: priorities?.order(),
-    });
+    const holds = reviewerHolds(answers.bases);
+    const decision = decidePickups(
+      looked.candidates,
+      looked.meta,
+      {
+        ...answers,
+        reviewerHolds: holds,
+      },
+      {
+        afterRepo: lastOfferedRepo,
+        order: priorities?.order(),
+      },
+    );
     const { result } = decision;
     const positions = new Map(
       result.pickupOrder.map((id, position) => [id, position]),
@@ -376,14 +411,14 @@ export function createPickups(options: PickupOptions) {
     const offered: string[] = [];
     const waiting = [...decision.waiting];
     const hostRefusals = new Map<string, string>();
-    const baseOf = ({ names, issue }: PickupCandidate) =>
-      answers.bases.get(names.resolve(issue.item.item).repository);
+    const repositoryOf = ({ names, issue }: PickupCandidate) =>
+      names.resolve(issue.item.item).repository;
     let failed = false;
     for (const offer of result.offers) {
       const { workId, target } = offer;
       const candidate = byWorkId.get(workId);
       if (!candidate || target.targetKind !== "pickup") continue;
-      const base = baseOf(candidate);
+      const base = answers.bases.get(repositoryOf(candidate));
       if (typeof base !== "object" || target.baseSha === UNREAD_BASE) {
         waiting.push(withoutBase(offer));
         failed = true;
@@ -405,12 +440,21 @@ export function createPickups(options: PickupOptions) {
     }
     const kept = waiting.flatMap((item) => {
       const candidate = byWorkId.get(item.workId);
+      const repository = candidate && repositoryOf(candidate);
+      const reviewerRefusal =
+        repository &&
+        item.reasons.some(
+          (reason) => reason.code === "held" && reason.source === "repo",
+        )
+          ? holds.get(repository)
+          : undefined;
       const kept = keptOf(
         candidate,
         item,
         result.nextWaits[item.workId],
-        candidate && baseOf(candidate),
+        repository && answers.bases.get(repository),
         hostRefusals.get(item.workId),
+        reviewerRefusal,
       );
       const pickupPosition = positions.get(item.workId);
       return pickupPosition === undefined
@@ -544,10 +588,6 @@ export function startPickups(
 ): AsyncDisposable | undefined {
   const { storage, clock, source, onDefect } = options;
   const githubLabel = source?.pickupLabel;
-  const linearLabel =
-    source?.linear && source.linear.teams.length > 0
-      ? source.linear.pickupLabel
-      : undefined;
   if (!source) return undefined;
   const { evaluate } = createPickups({
     ...options,
@@ -560,10 +600,7 @@ export function startPickups(
   async function evaluateWaiting(from: IssueSource) {
     await storage.endQuestions();
     const retry = await reofferDispatches(options, from, signal);
-    const due =
-      githubLabel === undefined && linearLabel === undefined
-        ? null
-        : await evaluate(signal);
+    const due = await evaluate(signal);
     return earlier(due, retry);
   }
 

@@ -73,6 +73,7 @@ const added: Readonly<Record<string, number>> = {
   observation: 1,
   charge: 1,
   source_item: 1,
+  trimmed_evidence: 1,
 };
 
 type Cell = string | number | null;
@@ -426,7 +427,9 @@ export function recoveryRows(sqlite: Database) {
       return (partition: string) => {
         sqlite.run("DELETE FROM recovery_changes");
         const before = count();
-        return () => {
+        /** `discarded` counts the changes a rolled-back savepoint undid:
+         * total_changes keeps them, the capture table does not. */
+        return (discarded = 0n) => {
           const changes = snapshot.all();
           // Each represented write increments total_changes once for the real
           // row and once for its capture trigger. Refuse an uncaptured write
@@ -434,7 +437,7 @@ export function recoveryRows(sqlite: Database) {
           // would reject.
           if (
             !changes.length ||
-            count() - before !== BigInt(changes.length) * 2n
+            count() - before - discarded !== BigInt(changes.length) * 2n
           )
             invalidChange();
           for (const change of changes) decode(partition, change);

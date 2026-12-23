@@ -29,6 +29,7 @@ import {
   webkitExecutable,
 } from "./dashboard-pwa-fixture.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
+import { within } from "./hub-server-inbox.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
 
 declare const document: BrowserWindow["document"];
@@ -101,10 +102,10 @@ function dashboardLoads(page: Page, origin: string): () => number {
 async function waitForObservation(
   page: Page,
   observe: () => Promise<boolean>,
-): Promise<void> {
+): Promise<true> {
   for (;;) {
     try {
-      if (await observe()) return;
+      if (await observe()) return true;
     } catch (error) {
       // A navigation can replace the execution context while sampling it.
       if (page.isClosed()) throw error;
@@ -313,34 +314,44 @@ async function waitForScheduledLook(page: Page): Promise<void> {
 async function waitForFrontAdoption(
   page: Page,
   expected: string,
+  stage: "intermediate worker" | "dashboard reload",
 ): Promise<void> {
-  await waitForObservation(page, () =>
-    page.evaluate(async (build) => {
-      const root = document.documentElement;
-      if (root.getAttribute("data-device-build") === build) return true;
-      if (!root.hasAttribute("data-release-timer")) return false;
-      const worker = (navigator as unknown as BrowserNavigator).serviceWorker;
-      const [registration] = (await worker.getRegistrations()) as readonly {
-        installing: object | null;
-        waiting: object | null;
-        active: object | null;
-      }[];
-      if (
-        !registration ||
-        registration.installing ||
-        registration.waiting ||
-        registration.active !== worker.controller
-      )
-        return false;
-      // The update settled without replacing the old controller. Exercise the
-      // next retry the adopter scheduled, if any, while the feed stays Live.
-      const browser = globalThis as typeof globalThis & TestPage;
-      const served = await browser.readControllerBuild();
-      if (served && served !== build) browser.advanceToNextReleaseLook();
-      return false;
-    }, expected),
+  const controllerOnly = stage === "intermediate worker";
+  const observation = waitForObservation(page, () =>
+    page.evaluate(
+      async ({ build, controllerOnly }) => {
+        const root = document.documentElement;
+        if (!controllerOnly && root.getAttribute("data-device-build") === build)
+          return true;
+        const hasRetry = root.hasAttribute("data-release-timer");
+        if (!controllerOnly && !hasRetry) return false;
+        const worker = (navigator as unknown as BrowserNavigator).serviceWorker;
+        const [registration] = (await worker.getRegistrations()) as readonly {
+          installing: object | null;
+          waiting: object | null;
+          active: object | null;
+        }[];
+        if (
+          !registration ||
+          registration.installing ||
+          registration.waiting ||
+          registration.active !== worker.controller
+        )
+          return false;
+        const browser = globalThis as typeof globalThis & TestPage;
+        const served = await browser.readControllerBuild();
+        // Once installation settles, run the adopter's next scheduled update.
+        if (served && served !== build) browser.advanceToNextReleaseLook();
+        return controllerOnly && served === build;
+      },
+      { build: expected, controllerOnly },
+    ),
   );
-  await page.waitForLoadState("domcontentloaded");
+  assert(
+    await within(observation, 30_000),
+    `Timed out waiting for ${stage} for build ${expected}`,
+  );
+  if (!controllerOnly) await page.waitForLoadState("domcontentloaded");
 }
 
 async function openCachedPage(
@@ -457,21 +468,17 @@ async function runHubAheadOfFront(
     // Restore feed from Hub B while assets still serve A.
     const loadsBefore = idleLoads();
     swScriptRequests = 0;
-    assetsSocket = middle?.assets.socketPath ?? stackA.assets.socketPath;
+    assetsSocket = stackA.assets.socketPath;
     feedSocket = stackB.feed.socketPath;
     await idlePage.getByText("Live", { exact: true }).waitFor();
     await waitForLooks(idlePage, 1);
     expect(swScriptRequests).toBeGreaterThanOrEqual(1);
-    // Keep front behind Hub strictly longer than the first look.
-    if (intermediate) {
-      await waitForObservation(idlePage, () =>
-        idlePage.evaluate(
-          async (build) =>
-            (await (
-              globalThis as typeof globalThis & TestPage
-            ).readControllerBuild()) === build,
-          relayBuildName(middleRelay),
-        ),
+    if (middle) {
+      assetsSocket = middle.assets.socketPath;
+      await waitForFrontAdoption(
+        idlePage,
+        relayBuildName(middleRelay),
+        "intermediate worker",
       );
     }
     const scriptsBeforeCatchup = swScriptRequests;
@@ -484,9 +491,7 @@ async function runHubAheadOfFront(
 
     // Assets catch up to B while the feed stays Live (no feed interruption).
     assetsSocket = stackB.assets.socketPath;
-    await waitForScheduledLook(idlePage);
-    expect(await advanceReleaseTime(idlePage, 15_000)).toBe(1);
-    await waitForFrontAdoption(idlePage, nextBuild);
+    await waitForFrontAdoption(idlePage, nextBuild, "dashboard reload");
     await idlePage.getByText("Live", { exact: true }).waitFor();
     expect(
       await idlePage.locator("body").getAttribute("data-relay-version"),

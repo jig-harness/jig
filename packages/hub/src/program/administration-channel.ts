@@ -56,6 +56,8 @@ export type Operations = Administration & {
   readonly bindings?: SourceBindingCommands | undefined;
   readonly rollout?: RolloutCommands;
   readonly modelPerformance?: () => unknown;
+  readonly reviewerHealth?: () => unknown;
+  readonly releases?: ((repo: string) => Promise<unknown>) | undefined;
 };
 
 const ISSUE = /^([a-z0-9._-]+\/[a-z0-9._-]+)#([1-9]\d{0,8})$/;
@@ -103,10 +105,18 @@ const commands: Readonly<
   Record<string, (operations: Operations, input: Input) => unknown>
 > = {
   ...viewerCommands,
+  "reviewer-health": (operations) => {
+    if (!operations.reviewerHealth) throw noSource();
+    return operations.reviewerHealth();
+  },
   "model-performance": (operations) => {
     if (!operations.modelPerformance)
       throw new InvalidCommand("unknown command");
     return operations.modelPerformance();
+  },
+  releases: (operations, input) => {
+    if (!operations.releases) throw noSource();
+    return operations.releases(text(input, "repository"));
   },
   dispatch: (operations, input) => {
     if (!operations.dispatch) throw noSource();

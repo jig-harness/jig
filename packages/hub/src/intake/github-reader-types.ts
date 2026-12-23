@@ -1,3 +1,5 @@
+import type { configuredReviewer } from "../core/reviewer-health.ts";
+import type { Json } from "./values.ts";
 import type {
   InvalidMergeability,
   MergeabilityRequest,
@@ -10,6 +12,7 @@ import type { SourceTarget } from "../storage/source-model.ts";
 import type { FollowupThreads } from "./github-followup-threads.ts";
 import type { PrioritiesFile } from "./github-priorities-record.ts";
 import type { HubMark } from "./github-hub-mark.ts";
+import type { ReleaseInventory } from "./github-releases.ts";
 import type { RepoIconResult } from "./github-repo-icon.ts";
 import type {
   GovernedSource,
@@ -30,8 +33,16 @@ export interface GithubRepository {
   readonly takeOverAuthors?: readonly string[];
 }
 
+export type GithubEpicChildren = (
+  repositoryId: string,
+  numbers: readonly number[],
+  signal?: AbortSignal,
+  timeoutMs?: number,
+) => Promise<ReadOutcome<readonly Json[]>>;
+
 export interface GithubReaderOptions extends GovernedSource {
   readonly forgeId: string;
+  readonly readEpicChildFacts?: GithubEpicChildren;
   readonly repositories: readonly GithubRepository[];
   readonly comparisonFiles?: boolean;
   readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
@@ -43,6 +54,11 @@ export interface GithubReaderOptions extends GovernedSource {
   /** Whether a delivery said that this target's pickup or hold label changed. */
   readonly relabelled?: (target: SourceTarget) => boolean;
   /** A pull request that carries the mark of a Hub, this one or another. */
+  readonly onManagedReviewer?: (
+    repositoryId: string,
+    base: ManagedBase,
+    observedAtMs: number,
+  ) => Promise<void>;
   readonly onHubMark?: (mark: HubMark) => Promise<void>;
 }
 
@@ -57,6 +73,9 @@ export interface ListedIssues {
 }
 
 export interface ManagedBase {
+  readonly reviewerPolicy?: NonNullable<
+    ReturnType<typeof configuredReviewer>
+  > | null;
   readonly allowedProviders?: AllowedProviders | null;
   readonly testPostgres?: TestPostgres;
   /** The managed branch authorizes changing these workflow labels to park an issue. */
@@ -72,6 +91,12 @@ export interface ManagedBase {
 }
 
 export interface GithubReader extends SourceReader {
+  readonly readEpicChildFacts: GithubEpicChildren;
+  releaseInventory(
+    repositoryId: string,
+    signal?: AbortSignal,
+  ): Promise<ReadOutcome<ReleaseInventory>>;
+
   followupThreads(
     repositoryId: string,
     number: number,

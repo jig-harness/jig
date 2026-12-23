@@ -13,6 +13,7 @@ import {
   type SourceName,
 } from "../adapters/sources/graphql-transport.ts";
 import { createDeliveryLog } from "../adapters/sources/delivery-log.ts";
+import type { PullDiffReader } from "../adapters/sources/pull-diff.ts";
 import type { Fetch, HttpOptions } from "../adapters/sources/http.ts";
 import { createRegistryApi } from "../adapters/sources/registry-api.ts";
 import {
@@ -96,12 +97,13 @@ import {
 } from "./source-binding-commands.ts";
 import { sourceHealth } from "./source-health.ts";
 import {
-  byOwner,
+  createGithubReadersByOwner,
   forgeByOwner,
   ownerKey,
   ownerKeys,
   readsOf,
   registryApis,
+  releaseInventoryFor,
 } from "./source-owners.ts";
 import {
   configuredSubjects,
@@ -146,7 +148,9 @@ export interface SourceIntake {
   readonly issues?: IssueSource;
   /** Reads a repository, when a GitHub source is configured. */
   readonly forge?: ForgeReader;
+  readonly releases?: ((repo: string) => Promise<unknown>) | undefined;
   readonly followupThreads?: GithubReader["followupThreads"] | undefined;
+  readonly workDiff?: PullDiffReader | undefined;
   /** The operator's commands on the bindings this Hub keeps itself. */
   readonly bindings: SourceBindingCommands;
   readonly budgetHealth: ReturnType<typeof githubSourceBudget>["health"];
@@ -486,6 +490,35 @@ function optionalRepoIconStore(
     : undefined;
 }
 
+function connectWorkDiff(
+  config: SourcesConfig,
+  http: HttpOptions,
+  governed: GovernedDependencies,
+  githubBudget: ReturnType<typeof githubSourceBudget>,
+): PullDiffReader {
+  const repositories = new Map(
+    config.github?.repositories.map(({ repositoryId, ownerId }) => [
+      repositoryId,
+      ownerId,
+    ]),
+  );
+  return async (pull, signal) => {
+    const { repositoryId } = pull;
+    const ownerId = repositories.get(repositoryId);
+    if (!ownerId) return undefined;
+    const key = ownerKey(config, KEYS.github, ownerId);
+    const { pullDiff } = createRegistryApi({
+      ...http,
+      ...githubBudget.http(ownerId),
+      governed,
+      key,
+      budgetKey: repositoryBudgetKey(key, repositoryId),
+      token: readsOf(config, ownerId),
+    });
+    return pullDiff(pull, { signal, deadlineAt: http.clock.wallMs() + 4_000 });
+  };
+}
+
 export function connectSources(options: SourceIntakeOptions): SourceIntake {
   const { config, secrets, instanceId, storage, clock, onDefect } = options;
   const isByListedAuthor = byListedAuthor(config.github, storage);
@@ -630,36 +663,43 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   }
   const githubReader =
     github &&
-    byOwner(
-      new Map(
-        github.owners.map(({ ownerId }) => {
-          const key = ownerKey(config, KEYS.github, ownerId);
-          const delivery = deliveryBudgetKey(key);
-          return [
-            ownerId,
-            createGithubReader({
-              ...source("github", key, readsOf(config, ownerId), ownerId),
-              ...(limits[delivery] ? { deliveryBudgetKey: delivery } : {}),
-              budgetFor: (id, priority) =>
-                priority ? reserveBudgetKey(key) : repositoryBudgetKey(key, id),
-              forgeId: GITHUB_FORGE,
-              repositories: github.repositories.filter(
-                (repository) => repository.ownerId === ownerId,
-              ),
-              comparisonFiles: true,
-              tracksReadiness: (repo, number) =>
-                storage.tracksPullReadiness(repo, number),
-              isTakenOver: (workId) =>
-                storage.isTakenOver(workId) || isByListedAuthor(workId),
-              relabelled: (target) =>
-                (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
-              onHubMark: noteHub,
-            }),
-          ];
-        }),
-      ),
-      github.repositories,
-    );
+    createGithubReadersByOwner(github, (ownerId, readEpicChildFacts) => {
+      const key = ownerKey(config, KEYS.github, ownerId);
+      const delivery = deliveryBudgetKey(key);
+      return createGithubReader({
+        ...source("github", key, readsOf(config, ownerId), ownerId),
+        ...(limits[delivery] ? { deliveryBudgetKey: delivery } : {}),
+        budgetFor: (id, priority) =>
+          priority ? reserveBudgetKey(key) : repositoryBudgetKey(key, id),
+        forgeId: GITHUB_FORGE,
+        repositories: github.repositories.filter(
+          (repository) => repository.ownerId === ownerId,
+        ),
+        comparisonFiles: true,
+        tracksReadiness: (repo, number) =>
+          storage.tracksPullReadiness(repo, number),
+        isTakenOver: (workId) =>
+          storage.isTakenOver(workId) || isByListedAuthor(workId),
+        relabelled: (target) => (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
+        onManagedReviewer: async (id, base, observedAtMs) => {
+          const configured = github.repositories.find(
+            ({ repositoryId }) => repositoryId === id,
+          )?.baseBranch;
+          if (configured !== undefined && configured !== base.baseBranch)
+            return;
+          if (base.reviewerPolicy !== undefined)
+            await storage.recordReviewerBase(
+              GITHUB_FORGE,
+              id,
+              base.baseBranch,
+              base.reviewerPolicy,
+              observedAtMs,
+            );
+        },
+        onHubMark: noteHub,
+        readEpicChildFacts,
+      });
+    });
   const { reader: linearReader, issues: linearIssues } = linear
     ? buildLinearSource(
         source("linear", KEYS.linear, () => {
@@ -842,6 +882,12 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       nowMs,
     }),
     repoIcons,
+    workDiff: connectWorkDiff(config, http, governed, githubBudget),
+    releases: releaseInventoryFor(
+      githubReader,
+      github?.repositories,
+      stopping.signal,
+    ),
     followupThreads: githubReader?.followupThreads,
     ...(github === undefined
       ? {}

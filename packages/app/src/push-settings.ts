@@ -34,6 +34,7 @@ export const PUSH_EVENT_LABELS: readonly (readonly [
   ["followup-failed", "A follow-up failed"],
   ["publication-waiting", "A result waits for approval"],
   ["token-renewal", "A GitHub token renewal fails or recovers"],
+  ["reviewer-silent", "A reviewer stops reporting"],
 ];
 
 type HubPushState = "unknown" | "unsupported" | "disabled" | "enabled";

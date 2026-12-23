@@ -9,7 +9,10 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { diagnosedHeadStop } from "../../../packages/harness/src/skills/drive-pr/lib/driver/ci-diagnosis.ts";
 import { driverRuntime } from "../../../packages/harness/src/skills/drive-pr/lib/driver/runtime.ts";
-import { CI_REPAIR_SPENT_EXIT } from "../../../packages/harness/src/skills/drive-pr/lib/driver/settings.ts";
+import {
+  CI_REPAIR_SPENT_EXIT,
+  MAILBOX_STOPPED_EXIT,
+} from "../../../packages/harness/src/skills/drive-pr/lib/driver/settings.ts";
 import {
   diagnosisPrefix,
   diagnosisSkippedPrefix,
@@ -240,6 +243,10 @@ describe("failed CI diagnosis outcome writes are not retry-safe", () => {
             writeFileSync(channel.diagnosisReport, JSON.stringify({ diagnosis: "root cause", issue: "#42", pushedHead: NEXT_HEAD }));
             return { dispatched: true, code: 0, postPassMailboxExit: null };
           }
+          if (scenario === "mailbox-with-receipt") {
+            writeFileSync(channel.diagnosisReport, JSON.stringify({ diagnosis: "root cause", issue: "#42" }));
+            return { dispatched: true, code: 1, postPassMailboxExit: ${MAILBOX_STOPPED_EXIT}, providerWall: { window: "too-costly" } };
+          }
           throw new Error("unknown scenario " + scenario);
         },
       }));
@@ -256,6 +263,7 @@ describe("failed CI diagnosis outcome writes are not retry-safe", () => {
         "stale-head",
         "no-push",
         "pushed",
+        "mailbox-with-receipt",
       ];
       const results = [];
       for (const name of cases) {
@@ -300,6 +308,16 @@ describe("failed CI diagnosis outcome writes are not retry-safe", () => {
       retrySafe: boolean | null;
     }>;
     for (const result of results) {
+      if (result.name === "mailbox-with-receipt") {
+        expect(result).toEqual({
+          name: result.name,
+          exit: MAILBOX_STOPPED_EXIT,
+          failure: null,
+          retrySafe: null,
+        });
+        expect(stderr).toContain("could not save the completed CI diagnosis");
+        continue;
+      }
       expect(result).toEqual({
         name: result.name,
         exit: DRIVE_EXIT.INDETERMINATE,

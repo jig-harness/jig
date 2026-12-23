@@ -213,11 +213,12 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     },
   );
 
-  test("reports a fixed sign-in diagnostic when the agent left no result", async () => {
+  test("takes a plain-text request to sign in as the account's sign-in, without its words", async () => {
     planAgent(suite, {
       stdout: JSON.stringify({
         type: "result",
         subtype: "success",
+        is_error: true,
         num_turns: 1,
         result: `Invalid sign-in ${SIGN_IN}. Please run /login`,
       }),
@@ -225,9 +226,9 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
     const { answer, ran } = await order("no-result");
     expect(answer).toMatchObject({
       kind: "worker.refused",
-      payload: { code: "proposal-mismatch" },
+      payload: { code: "unauthorized" },
     });
-    expectSpawnExit(ran, 1, "an agent that left no result");
+    expectSpawnExit(ran, 1, "an agent whose sign-in was refused");
     expect(ran.stderr).toContain(
       "jig: claude-code ended with exit code 0 (success, 1 turns); 0 output entries; sign-in required",
     );
@@ -367,6 +368,18 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
       payload: { code: "budget-exhausted" },
     });
     expectSpawnExit(ran, 1, "a limit reached");
+  });
+
+  test("takes a plain-text limit notice as the account's limit, with its reset", async () => {
+    const resetsAtMs = Math.ceil((Date.now() + 3_600_000) / 1_000) * 1_000;
+    const stdout = `${JSON.stringify({ type: "result", is_error: true, result: `Claude AI usage limit reached|${resetsAtMs / 1_000}` })}\n`;
+    planAgent(suite, { stdout, exitCode: 1 });
+    const { answer, ran } = await order("limit-in-text");
+    expect(answer).toMatchObject({
+      kind: "worker.refused",
+      payload: { code: "budget-exhausted", resetsAtMs },
+    });
+    expectSpawnExit(ran, 1, "a limit named in text");
   });
 
   test("claude with a custom baseUrl runs a non-Claude model and reaches only that base host", async () => {
@@ -897,6 +910,29 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
       );
     },
   );
+
+  test("the isolated launcher distinguishes a failed exec from an agent exit", async () => {
+    const { linked } = repository("exec-failure");
+    const { isolation, env } = await built(linked);
+    try {
+      const missing = await run(isolation.enter("/bin/no-jig-agent", []), env);
+      expectSpawnExit(missing, 12, "an agent whose executable is missing");
+      expect(missing.stderr).toContain(
+        "the agent could not be started (ENOENT)",
+      );
+      const exited = await run(
+        isolation.enter("/bin/sh", ["-c", "exit 12"]),
+        env,
+      );
+      expectSpawnExit(
+        exited,
+        11,
+        "an agent that returned the launcher's reserved exit code",
+      );
+    } finally {
+      isolation.end();
+    }
+  });
 
   test("starts the merge that a conflict order asks for, in its own copy only", async () => {
     const { main, linked } = repository("merge");

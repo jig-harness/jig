@@ -1,3 +1,4 @@
+import { epicWorkDelivery } from "./source-epic-work.ts";
 import { addInvalidation } from "./source-fence.ts";
 import {
   type CiObservation,
@@ -596,7 +597,8 @@ function stillAdmits(
   )
     return false;
   const kept = (raw: string, observation: Observed) => {
-    const copy: Observed = { ...observation };
+    const { parentIssueRef, ...copy } = observation;
+    if (parentIssueRef !== undefined) copy.parentIssueId = true;
     for (const fact of EDITABLE) if (fact in copy) copy[fact] = true;
     if (stateMoved !== undefined) {
       delete copy.state;
@@ -909,16 +911,18 @@ export function sourceOperations<Result>(
         }
         tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
           VALUES (${partition},'delivery',${identity},1,${target},${input.receivedAtMs},${body})`);
-        const delta = canonicalJson({
-          version: 1,
-          kind: "delivery",
-          entity: identity,
-        });
         if (input.baseMove)
           invalidateBase(tx, partition, input.baseMove, input.receivedAtMs);
-        if (!input.baseOnly)
+        if (!input.baseOnly) {
+          const delta = canonicalJson({
+            version: 1,
+            kind: "delivery",
+            entity: identity,
+            ...epicWorkDelivery(tx, { partition, target }),
+          });
           for (const due of [target, ...retireJudgments(tx, partition, target)])
             addInvalidation(tx, partition, due, delta);
+        }
         return changed;
       });
     },

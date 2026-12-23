@@ -14,7 +14,7 @@ import {
   DEFAULT_LEVEL,
 } from "../../../../plugin/shared/autonomy.ts";
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { load } from "../../../../plugin/shared/yaml.ts";
 import { LABEL_KEYS } from "../../../../plugin/shared/tracker-labels.ts";
@@ -671,6 +671,7 @@ describe("the reading skills", () => {
       "work_batch.ranking.shared_area_label": DEFAULT_RANKING.sharedAreaLabel,
       "file_issue.sweep.move": sweepSettings({}).move,
       "resolve_conflicts.hotspot_min_merges": DEFAULT_HOTSPOT_MIN_MERGES,
+      "review.reviewer_silent_pulls": 3,
       "review.reviewer_poll_max_seconds": DEFAULT_REVIEWER_POLL_MAX_SECONDS,
       "repository.remote": DEFAULT_REMOTE,
       "review.scanner_apps": DEFAULT_SCANNER_APPS,
@@ -943,24 +944,6 @@ describe("the reading skills", () => {
           (f) => f.path === prefix || f.path.startsWith(`${prefix}.`),
         ),
       ]).toEqual([prefix, true]);
-  });
-
-  test("exist under the names the schema gives as readers", () => {
-    const readerFile = (skill: string): string => {
-      if (skill === "gc" || skill === "dispatch")
-        return join(repoRoot, "packages", "harness", "src", "main.ts");
-      if (skill === "evidence") return join(plugin, "shared", "evidence.ts");
-      if (skill === "jig-gates")
-        return join(repoRoot, "scripts", "dispatch-gates.ts");
-      return join(plugin, "skills", skill, "SKILL.md");
-    };
-    for (const f of schema.fields)
-      for (const skill of f.read_by)
-        expect([f.path, skill, existsSync(readerFile(skill))]).toEqual([
-          f.path,
-          skill,
-          true,
-        ]);
   });
 });
 

@@ -1,3 +1,4 @@
+import { reviewerHealthFor, reviewerHealthSummary } from "./reviewer-health.ts";
 import { enableLoopStalls, observeLoopPass } from "../adapters/loop-stalls.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -17,6 +18,10 @@ import { openAdministration } from "./administration-channel.ts";
 import { loadRelay, measurePackage } from "./artifacts.ts";
 import { readConfig, type Config } from "./config.ts";
 import { connectConnectors } from "./connectors.ts";
+import {
+  nativeViewerRepositories,
+  viewerRepositories,
+} from "./connectors-config.ts";
 import { createDispatch } from "./dispatch.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { FAILURE_EVENT } from "./failure-fields.ts";
@@ -56,6 +61,7 @@ import { healthStallHandler } from "../viewer/health-stall.ts";
 import { healthTotalsHandler } from "../viewer/health-totals.ts";
 import { healthUseHandler } from "../viewer/health-use.ts";
 import { prioritiesStatusHandler } from "../viewer/priorities-status.ts";
+import { workDiffHandler } from "../viewer/work-diff.ts";
 import { workRoundsHandler } from "../viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
@@ -189,12 +195,16 @@ async function serve(
     // A stop between a revocation and its last partition left work to finish.
     const resumed = await authority.resumeGrants();
     if (!resumed.ok) throw new Refusal("recovery-unavailable", resumed);
+    const repaired = await authority.repairTrackerAssignees();
+    if (!repaired.ok) throw new Refusal("recovery-unavailable", repaired);
   });
   const { sources, sourceSecrets } = config;
   const repositories = mergeRepositories(sources);
+  const nativeRepositories = nativeViewerRepositories(repositories);
+  const workRepositories = viewerRepositories(config.connectors, repositories);
   const { repositoryOf } = createRecoveredWorkProjection({
     storage: authority,
-    repositories,
+    repositories: nativeRepositories,
     now: clock.wallMs,
   });
   const onDefect = (defect: IntakeDefect) => logger.log(sourceDefect(defect));
@@ -234,6 +244,8 @@ async function serve(
     sourceHealth,
     followupThreads,
     repoIcons,
+    workDiff,
+    releases,
   } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
   const pushConfig = pushRuntimeConfig(
@@ -278,31 +290,47 @@ async function serve(
   const views = {
     hub: authority,
     viewers: identity.viewers,
-    repositories,
+    repositories: nativeRepositories,
     now: clock.wallMs,
   };
   const inTurn = takeTurns();
   const priorities = connectPriorities(authority, clock, issueSource);
   const pickupLabels = viewerPickupLabels(issueSource);
+  const reviewerHealth = reviewerHealthFor(authority, repositories);
+  const externalHealth = withWebhookRefusals(
+    sourceHealth,
+    repositories,
+    webhooks,
+  );
   const feed = feedReads({
     ...views,
     pickupLabels,
     budgetHealth,
-    sourceHealth: withWebhookRefusals(sourceHealth, repositories, webhooks),
+    sourceHealth: (ids) => ({
+      ...externalHealth(ids),
+      ...reviewerHealthSummary(reviewerHealth(ids)),
+    }),
     repoIcons,
   });
   const viewReads = {
     ...workReadHandlers({
       ...views,
+      repositories: workRepositories,
+      roundRepositories: nativeRepositories,
       pickupLabels,
     }),
     ...rolloutStatusHandler({ ...views, rollout }),
     ...healthTotalsHandler(views),
     ...healthStallHandler({ ...views, worst: loopStalls.worst }),
     ...deliveredUsageHandler(views),
-    ...healthUseHandler(views),
+    ...healthUseHandler({ ...views, repositories }),
     ...workRoundsHandler(views),
-    ...prioritiesStatusHandler({ ...views, overview: priorities.overview }),
+    ...workDiffHandler({ ...views, workDiff }),
+    ...prioritiesStatusHandler({
+      ...views,
+      repositories,
+      overview: priorities.overview,
+    }),
     ...optionalPushHandlers({
       ...views,
       config: pushConfig,
@@ -400,6 +428,8 @@ async function serve(
     {
       ...identity.administration,
       modelPerformance: authority.modelPerformance,
+      reviewerHealth: () => reviewerHealth(),
+      releases,
       bindings: intake?.bindings,
       rollout: createRolloutCommands(authority, rollout, hubDigest),
       dispatch: createDispatch({
@@ -490,7 +520,7 @@ async function serve(
       dashboardOrigin: server.dashboardOrigin,
       recoveryEpoch: anchor.recovery.recoveryEpoch,
       storage: authority,
-      repositories,
+      repositories: nativeRepositories,
       sources,
       clock,
       config: pushConfig,
@@ -606,15 +636,18 @@ export async function run(command: "start" | "provision", args: string[]) {
     });
     using shutdownDeadline = createShutdownDeadline(config.shutdownMs);
     await using _flush = { [Symbol.asyncDispose]: () => logger.idle() };
-    using loopStalls = enableLoopStalls({
-      emit: (fields) =>
-        logger.log({
-          level: "warn",
-          event: "hub.loop-stall",
-          fields: { ...fields },
-        }),
-    });
-    await serve(config, clock, logger, shutdownDeadline.arm, loopStalls);
+    {
+      // Flush the last storage timings before reporting a clean stop.
+      using loopStalls = enableLoopStalls({
+        emit: (fields) =>
+          logger.log({
+            level: "warn",
+            event: "hub.loop-stall",
+            fields: { ...fields },
+          }),
+      });
+      await serve(config, clock, logger, shutdownDeadline.arm, loopStalls);
+    }
     logger.log({ level: "info", event: "hub.stopped" });
   } catch (error) {
     console.error(diagnostic(error));

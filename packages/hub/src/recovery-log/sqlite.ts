@@ -3,7 +3,6 @@ import {
   decodeHead,
   digestBytes,
   entryDigest,
-  type EntryRow,
   failure,
   type HeadRow,
   success,
@@ -29,6 +28,7 @@ import {
   type RecoveryPurgeMarker,
   type RecoveryResult,
 } from "./port.ts";
+import { storedEntries } from "./sqlite-entries.ts";
 import {
   openLogFile,
   readFence,
@@ -48,7 +48,6 @@ export {
   RecoveryLogFault,
 } from "./sqlite-place.ts";
 
-const pageEntries = 256;
 const defaultTailBytes = 512 * 1024 * 1024;
 
 type Statements = SqliteLogFile["db"];
@@ -174,30 +173,6 @@ function storeEntry(
     partition,
   ]);
   return success({ seq, digest });
-}
-
-/** Every entry with its payload, a page at a time. */
-function* storedEntries(
-  db: Statements,
-  instanceId: string,
-  partition: string,
-): Iterable<EntryRow> {
-  const page = db.query<EntryRow, [string, string, number]>(
-    `SELECT entry.*,payload.bytes FROM recovery_entry AS entry
-      LEFT JOIN recovery_payload AS payload
-        ON payload.instance_id=entry.instance_id AND payload.digest=entry.payload_digest
-      WHERE entry.instance_id=? AND entry.p=? AND entry.seq>?
-      ORDER BY entry.seq LIMIT ${pageEntries}`,
-  );
-  // No lower bound at first, so an entry below the first one is found.
-  let cursor = Number.MIN_SAFE_INTEGER;
-  for (;;) {
-    const rows = page.all(instanceId, partition, cursor);
-    const last = rows.at(-1);
-    if (!last) return;
-    yield* rows;
-    cursor = Number(last.seq);
-  }
 }
 
 /** Verify every entry and payload from the first one on. Only those after the

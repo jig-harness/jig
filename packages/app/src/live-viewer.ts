@@ -14,6 +14,7 @@ import {
   diagnosticDetail,
   type Mutation,
   type ViewerAnswer,
+  Unreachable,
   ViewerError,
   type ViewerCalls,
   type ViewerDataRoute,
@@ -39,10 +40,13 @@ import {
   busyText,
   type SnapshotLoad,
   pageFailure,
+  pageSmaller,
+  pageAnswered,
   noInbox,
   noHealth,
   hasHealth,
   snapshotViews,
+  fullPages,
   withActiveWork,
   scopeMatches,
   checkPage,
@@ -51,6 +55,8 @@ import {
   ifServed,
   readable,
   type ScopeStamp,
+  stampedGrantUntil,
+  viewChanged,
   INBOX_PAGES_MAX,
   healthPages,
 } from "./viewer-rules.ts";
@@ -66,10 +72,6 @@ import { deviceNow } from "./wall-time.ts";
 export type { LiveState };
 
 type Authority = ViewerHelloReply["payload"];
-/** The most rows the contract lets one snapshot page carry. The Hub counts
- * requests per person and minute, so small pages would spend that count on a
- * few page loads of a long history. */
-const SNAPSHOT_ROWS = 200;
 /** How often the plain list is read again where the Hub serves no feed. */
 const LIST_MS = 5_000;
 /** A session the Hub refuses again at once is not opened again at once. */
@@ -90,6 +92,8 @@ export class LiveViewer {
   #superseded = false;
   #sessionUntilLocal = 0;
   #phase: Phase = "connecting";
+  /** Whether hello named whose rows these are, or nothing answers to ask. */
+  #scope: "unknown" | "confirmed" | "unreachable" = "unknown";
   #parallelWork = false;
   #problem: string | undefined;
   #diagnostic: string | undefined;
@@ -123,13 +127,17 @@ export class LiveViewer {
   get state(): LiveState {
     const now = this.#clock.now() || this.#start.now();
     const expired = this.#authority !== undefined && now >= this.#grantUntil;
+    // Hello needs the rows and cursor, but nobody sees them until it answers.
+    const withheld = !!this.#view && this.#scope === "unknown";
+    const visible = !expired && !withheld;
     return {
       authority: expired ? undefined : this.#authority,
-      view: expired ? undefined : this.#view,
-      kept: this.#start.kept,
-      keptWork: expired ? undefined : this.#start.work,
+      view: visible ? this.#view : undefined,
+      withheld,
+      kept: this.#start.kept && !withheld,
+      keptWork: visible ? this.#start.work : undefined,
       progress: this.#progress,
-      confirmedAtMs: this.#confirmedAtMs,
+      confirmedAtMs: withheld ? undefined : this.#confirmedAtMs,
       current: !expired && this.#current,
       phase: expired ? "connecting" : this.#phase,
       parallelWork: this.#parallelWork,
@@ -150,14 +158,16 @@ export class LiveViewer {
 
   /** Follows the feed, or stops. Said again of a page that already follows it,
    * it tries at once instead of after the wait that follows a failure. */
-  setActive(active: boolean): void {
-    // The device view can start while the browser is still off the network.
+  setActive(active: boolean, { offline = false } = {}): void {
+    // Read the device view while hello is in flight, or show it offline.
     if (!this.#view && !this.#authority) this.#restoring ??= this.#restore();
     if (active) {
       if (this.#loop && !this.#loop.signal.aborted) this.#nudge.abort();
       else this.#begin();
       return;
     }
+    if (this.#scope !== "confirmed")
+      this.#scope = offline ? "unreachable" : "unknown";
     this.#loop?.abort();
     this.#loop = undefined;
     this.#phase = "offline";
@@ -289,7 +299,7 @@ export class LiveViewer {
       authority,
       signal,
       resumable,
-      size: SNAPSHOT_ROWS,
+      ...fullPages(),
       waits: 0,
     };
     let cursor = resumed?.cursor;
@@ -353,6 +363,7 @@ export class LiveViewer {
       try {
         this.#assertRetryReady();
         const asked = this.#age.ask();
+        const sentAt = this.#clock.mark();
         const { reply, current } = await this.#protocol.snapshot(
           {
             views,
@@ -362,13 +373,15 @@ export class LiveViewer {
           authority.capabilities,
           signal,
         );
+        const tookMs = this.#clock.mark() - sentAt;
         load.waits = 0;
+        pageAnswered(load, tookMs);
         return { reply, asked, current };
       } catch (error) {
         const failure = pageFailure(error, load, cursor);
         if (!failure) throw error;
         if (failure === "smaller") {
-          load.size = Math.floor(load.size / 2);
+          pageSmaller(load, error);
           continue;
         }
         this.#recordRefusal(error);
@@ -493,6 +506,9 @@ export class LiveViewer {
 
   healthDeliveries = (days: 7 | 14, signal: AbortSignal) =>
     this.#call("health.deliveries", { days }, signal);
+
+  readonly workDiff = (workId: string, signal: AbortSignal) =>
+    this.#call("work.diff", { workId }, signal);
 
   workRounds(workId: string, signal: AbortSignal) {
     return this.#call("work.rounds", { workId }, signal);
@@ -619,6 +635,7 @@ export class LiveViewer {
     this.#loop?.abort();
     const connection = new AbortController();
     this.#loop = connection;
+    this.#scope = "unknown";
     this.#phase = "connecting";
     this.#current = false;
     this.#problem = problem;
@@ -671,7 +688,7 @@ export class LiveViewer {
     }
   }
 
-  /** Shows the list this device kept, once, before the Hub is asked. */
+  /** Loads the saved list once, so hello can check its scope before resuming. */
   async #restore(): Promise<void> {
     const kept = await this.#start.load();
     if (!kept || this.#view || this.#authority) return;
@@ -726,7 +743,7 @@ export class LiveViewer {
       );
       signal.throwIfAborted();
       const merged = this.#mergeHealth(next, previous);
-      const dataChanged = this.#changed(merged);
+      const dataChanged = viewChanged(merged, this.#view);
       fresh = this.#show(merged);
       if (!fresh) return;
       // One answer alone does not yet show a Hub that stopped starting over.
@@ -819,6 +836,11 @@ export class LiveViewer {
   async #session(signal: AbortSignal, reuseGrant: boolean): Promise<Authority> {
     if (reuseGrant && this.#authority) return this.#authority;
     this.#assertRetryReady();
+    // The gateway may sign in someone else between two sessions of one loop.
+    if (this.#scope !== "unknown") {
+      this.#scope = "unknown";
+      this.#emit();
+    }
     const asked = this.#age.ask();
     let relayBuild: string | undefined;
     let parallelWork = false;
@@ -847,6 +869,7 @@ export class LiveViewer {
     this.#age.restart(next, asked);
     if (!next.capabilities.includes("work.read"))
       throw new ViewerError("outside-scope");
+    this.#scope = "confirmed";
     this.#phase = "catching-up";
     this.#problem = undefined;
     this.#diagnostic = undefined;
@@ -890,40 +913,12 @@ export class LiveViewer {
     metaTime: number | undefined,
     sent?: number,
   ): void {
-    const authority = this.#authority;
-    // A reply about a token carries no grant of its own.
-    const revision = stamp.grantRevision ?? authority?.grantRevision;
-    if (
-      !authority ||
-      revision === undefined ||
-      revision < authority.grantRevision
-    )
-      throw new ViewerError("superseded");
-    if (
-      revision !== authority.grantRevision ||
-      (stamp.scopeDigest !== undefined &&
-        stamp.scopeDigest !== authority.scopeDigest)
-    ) {
-      throw new ViewerError("grant-changed");
-    }
+    const until = stampedGrantUntil(stamp, this.#authority, this.#grantUntil);
     const serverTime = Math.max(metaTime ?? 0, stamp.serverTimeMs ?? 0);
     if (serverTime > 0) this.#clock.observe(serverTime, sent);
-    this.#grantUntil = Math.min(
-      this.#grantUntil,
-      stamp.grantExpiresAtMs ?? this.#grantUntil,
-    );
+    this.#grantUntil = until;
     if (this.#clock.now() >= this.#grantUntil)
       throw new ViewerError("grant-stale");
-  }
-
-  #changed(view: CommittedView): boolean {
-    return (
-      !this.#view ||
-      view.rows !== this.#view.rows ||
-      view.inbox !== this.#view.inbox ||
-      view.health !== this.#view.health ||
-      view.repoIcons !== this.#view.repoIcons
-    );
   }
 
   /** Keeps a health summary read while this batch was in flight, if newer. */
@@ -937,7 +932,7 @@ export class LiveViewer {
 
   #commit(given: CommittedView, phase: Phase, confirmed = false): void {
     const view = confirmed ? this.#start.trusted(given) : given;
-    if (this.#changed(view)) this.#dataVersion += 1;
+    if (viewChanged(view, this.#view)) this.#dataVersion += 1;
     this.#view = view;
     if (confirmed) {
       const at = deviceNow();
@@ -961,6 +956,8 @@ export class LiveViewer {
       code === "outside-scope" ||
       code === "version-incompatible";
     if (unavailable) this.#forget();
+    if (this.#scope === "unknown" && error instanceof Unreachable)
+      this.#scope = "unreachable";
     const busy = busyText.get(code);
     this.#current = false;
     this.#phase = unavailable ? "unavailable" : busy ? "busy" : "offline";
