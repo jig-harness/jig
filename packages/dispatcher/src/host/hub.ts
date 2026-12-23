@@ -34,6 +34,7 @@ import {
 import { waitsItOut } from "../enrollment/join.ts";
 import { signer } from "../enrollment/lifecycle.ts";
 import type { EnrollmentState } from "../enrollment/state.ts";
+import { TOOL_RETRY_MS } from "./tool-holds.ts";
 
 const FEED_WAIT_MS = 30_000;
 /** The hub answers a held poll within this. */
@@ -342,7 +343,8 @@ export function hostHub(
       onLegacy?: () => void,
     ): Promise<void> {
       sample = checkedSample(sample, () => state.current().scope.repositories);
-      const { testPostgresMajors, ...withSettings } = sample;
+      const { runnerToolHolds, ...withPostgres } = sample;
+      const { testPostgresMajors, ...withSettings } = withPostgres;
       const { runnerSettingsRevision, ...withRoutes } = withSettings;
       const { runnerProviderRoutes, ...known } = withRoutes;
       const plain = withoutReasons(known);
@@ -377,7 +379,8 @@ export function hostHub(
       }
 
       const extended = [
-        { feature: testPostgresMajors, payload: sample },
+        { feature: runnerToolHolds, payload: sample },
+        { feature: testPostgresMajors, payload: withPostgres },
         { feature: runnerSettingsRevision, payload: withSettings },
         { feature: runnerProviderRoutes, payload: withRoutes },
       ];
@@ -406,12 +409,26 @@ export function hostHub(
       }: Pick<WorkDeclineRequest["payload"], "offerId" | "workId">,
       reason: DeclineReason,
       signal: AbortSignal,
+      toolRetryAtMs?: number,
     ): Promise<boolean> {
+      const toolRetryInMs =
+        toolRetryAtMs === undefined
+          ? undefined
+          : Math.min(
+              TOOL_RETRY_MS,
+              Math.max(0, Math.ceil(toolRetryAtMs - clock.now())),
+            );
       try {
         const { payload } = await ask(
           "/v1/work/decline",
           "work.decline",
-          { offerId, workId, reason, idempotencyKey: `decline:${offerId}` },
+          {
+            offerId,
+            workId,
+            reason,
+            idempotencyKey: `decline:${offerId}`,
+            ...(toolRetryInMs === undefined ? {} : { toolRetryInMs }),
+          },
           isWorkDeclineReply,
           { deadlineMs: 2_000, signal },
         );

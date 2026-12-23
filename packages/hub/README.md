@@ -438,8 +438,11 @@ again to see it confirmed.
 ## Compare models by kind of work
 
 Run `bun main.js model-performance hub.json` on the Hub. Its administration
-socket returns one row per model and kind of work for launches in the past
-28 days. The report counts each attempt once. `sample` is `too few` below 30
+socket returns one row per model, kind of work and brief guidance digest for
+launches in the past 28 days. A run whose host gave its worker extra brief
+guidance records the text's digest in the launch route, so trials of two texts
+on the same stage and model family are compared apart. The report counts each
+attempt once. `sample` is `too few` below 30
 known outcomes, and a share or median of fewer than 30 values is `null`. It
 uses a model reported in token evidence when available and counts
 configured-model fallbacks separately. A run with several reported models counts
@@ -451,7 +454,7 @@ have an unknown outcome, and so has a repair that was cut short.
 `medianRounds` uses settled pulls opened by the Hub, including pulls with zero
 repair launches. `medianMinutes` uses recorded agent start and exit times.
 The report has no per-attempt identifiers, runner names, credentials or prompt
-text.
+text; a brief guidance digest names a text without showing it.
 
 A runner that uses a custom endpoint may set `supplier` to the provider's
 public name in lower case, such as `sample-provider`. The dispatcher records
@@ -608,7 +611,10 @@ start, so a host can still hand in what it finished while the Hub was away.
 The Hub gives an issue one retry across lease lapses and clean host shutdowns.
 A host that releases its lease on shutdown returns the try immediately if the
 attempt has no proposal and no unsettled write. Once the issue has used this
-retry, a later lapse or shutdown waits for `jig hub work retry`.
+retry, a later lapse or shutdown waits for `jig hub work retry`. If a
+`dispatch` started the attempt, the returned try is offered again by itself,
+even while an unallocated hold applies. A returned Linear issue has to be
+unassigned and in the queue or backlog before the Hub offers it again.
 After an explicit release, an unsettled launch still holds its targets until
 the host settles it.
 After a lapse, the agent launch stays for its host to settle when it returns, and
@@ -1112,6 +1118,42 @@ The server uses the same process, memory and processor limits as the agent. Its
 data lives on the isolation's temporary filesystem, which disappears with the
 isolation, including on a forced stop.
 
+### Brief guidance by model family and stage
+
+A host may give its Claude Code and Codex workers a short extra text as system
+instructions, chosen by the runner's model family and the attempt's stage. Add
+`guidance` to the dispatcher's `host.json` and restart it:
+
+```json
+"guidance": {
+  "families": { "sonnet": "/home/jig/guidance/sonnet.md" },
+  "stages": {
+    "repair": "/home/jig/guidance/repair.md",
+    "review": { "terra": "/home/jig/guidance/review-terra.md" }
+  }
+}
+```
+
+- **Keys.** `families` takes the family aliases Jig knows for Claude Code
+  (`haiku`, `sonnet`, `opus`, `fable`) and Codex (`luna`, `terra`, `sol`,
+  `astra`). `stages` takes `pickup`, `repair`, `followup` and `review`; each
+  names one file for every family, or a file per family alias. The dispatcher
+  refuses to start with any other key.
+- **Which file applies.** A stage's single file comes first, then the stage's
+  file for the model's family, then the family's file in `families`. A model
+  outside the known families gets none, and so does an OpenCode or Antigravity
+  runner.
+- **The files.** Each value is an absolute path to a file on the host, read the
+  way the host reads its other local files: owned by the dispatcher's user or
+  `root`, writable by no one else along its path, and not tracked by Git. It
+  holds at most 64 KiB once JSON-escaped, is not blank and has no NUL byte. A
+  launch whose file fails these checks is refused rather than started without
+  it.
+
+The launch route records the digest of the text, and `model-performance`
+compares runs by it ([Compare models by kind of work](#compare-models-by-kind-of-work)).
+Use a dispatcher, harness and Hub that all support this setting.
+
 ### Reload runner settings
 
 On a running dispatcher, save the changes to the host configuration file that
@@ -1611,8 +1653,9 @@ one of the labels and at least that priority. The Hub reads no issue types, so
 it refuses `types`. `hold_bug_other: true` does the same for bugs outside every
 objective that are not urgent nor an assigned High bug. A held issue waits with
 `unallocated-held` or `lane-paused`, which says so. A `dispatch` of the issue
-still starts it. The answer lists under `unused` what the Hub has no use for,
-such as `accounts`.
+still starts it. The returned try of a dispatched attempt that a host stop ended
+also starts past `unallocated-held`, while `lane-paused` still holds it. The
+answer lists under `unused` what the Hub has no use for, such as `accounts`.
 
 ## Take over a pull request
 

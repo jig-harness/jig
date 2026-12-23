@@ -2,6 +2,7 @@ import {
   ACTIVE_WORK_HEADER,
   type ErrorEnvelope,
   VIEWER_ICONS_ACCEPT,
+  WORK_PARENT_REF_HEADER,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
 import type { BrowserCalls } from "@jig/protocol/bindings/browser";
@@ -169,12 +170,15 @@ export type Mutation =
 
 type Reply<N extends Route> = Exclude<ViewerCalls[N]["reply"], ErrorEnvelope>;
 
+/** The time a snapshot page has before its read is aborted. */
+export const SNAPSHOT_TIMEOUT_MS = 5_000;
+
 const limits: Record<
   Route,
   readonly [timeoutMs: number, responseBytes: number]
 > = {
   "viewer.hello": [5_000, 128 * 1024],
-  "viewer.snapshot": [5_000, 4_194_304],
+  "viewer.snapshot": [SNAPSHOT_TIMEOUT_MS, 4_194_304],
   "viewer.changes": [40_000, 4_194_304],
   "work.list": [5_000, 1_048_576],
   "work.show": [5_000, 1_048_576],
@@ -419,6 +423,7 @@ export class ViewerProtocol {
       "x-jig-work-ran-on": "1",
       "x-jig-work-rounds": "1",
       "x-jig-work-identity": "1",
+      [WORK_PARENT_REF_HEADER]: "1",
       "x-jig-work-outside": "1",
       "x-jig-shown-occurrence": "1",
       "x-jig-hub-questions": "1",
