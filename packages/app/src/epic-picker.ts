@@ -15,14 +15,15 @@ import { type RepoIcons, repoIcon, repoName } from "./repo.ts";
 /** A small bar of what is done, under way and to do, and how much is done.
  * Work that was cancelled is no part of it. */
 function progress(epic: Epic): HTMLElement | undefined {
-  const { done, started, todo } = epicSteps(epic);
+  const { done, started, waiting, todo } = epicSteps(epic);
   const total = done + started + todo;
   if (!total) return undefined;
   const bar = h("span", "epic-bar");
   for (const [kind, count] of [
     ["done", done],
     ["in-progress", started],
-    ["open", todo],
+    ["blocked", waiting],
+    ["open", todo - waiting],
   ] as const) {
     if (!count) continue;
     const part = h("i");
@@ -31,15 +32,8 @@ function progress(epic: Epic): HTMLElement | undefined {
     bar.append(part);
   }
   bar.setAttribute("aria-hidden", "true");
-  const node = h(
-    "span",
-    "epic-part",
-    bar,
-    // Only all of them are the whole of it.
-    `${Math.floor((done / total) * 100)}%`,
-    h("span", "sr-only", " done"),
-  );
-  node.title = `${done} done · ${started} in progress · ${todo} to do`;
+  const node = h("span", "epic-part", bar, `${done}/${total} done`);
+  node.title = `${done} of ${total} done · ${started} in progress · ${waiting} waiting · ${todo - waiting} other to do`;
   return node;
 }
 

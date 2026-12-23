@@ -75,6 +75,8 @@ const PASSED = [
   "x-jig-work-attempt-contact",
   "x-jig-work-ran-on",
   "x-jig-work-rounds",
+  "x-jig-review-open-comments",
+  "x-jig-partial-machine-metrics",
   "x-jig-work-run-facts",
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
