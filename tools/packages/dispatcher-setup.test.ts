@@ -464,4 +464,32 @@ describe.skipIf(skipsIsolation("setup"))("a workspace", () => {
     },
     SLOW,
   );
+
+  test(
+    "gives its turn back when its preparation fails or is stopped",
+    async () => {
+      const { clone, commit } = repository();
+      const turns = atMost(1);
+      const failing = commit(configured(["exit 3"]));
+      await expect(
+        attempt(clone, [], turns).create(
+          { sha: failing, base: failing },
+          never,
+        ),
+      ).rejects.toThrow("exit code 3");
+      const hanging = commit(configured(["touch begun; sleep 30"]));
+      const stop = new AbortController();
+      const busy = attempt(clone, [], turns);
+      const stopped = busy.create({ sha: hanging, base: hanging }, stop.signal);
+      while (!existsSync(join(busy.at, "begun"))) await Bun.sleep(20);
+      stop.abort();
+      await expect(stopped).rejects.toThrow("was stopped");
+      // Neither keeps the host's turn: the next one is prepared at once.
+      const fine = commit(configured(["touch done"]));
+      const next = attempt(clone, [], turns);
+      await next.create({ sha: fine, base: fine }, AbortSignal.timeout(20_000));
+      expect(next.read("done")).toBe("");
+    },
+    SLOW,
+  );
 });
