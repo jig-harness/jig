@@ -346,7 +346,7 @@ function newestInBody(
   return best;
 }
 
-/** Rate-limit records passed over because another login, or no named login, created their rollout. */
+/** Foreign rollouts and quota records whose creator could not be matched. */
 interface Passed {
   foreign: number;
   unattributed: number;
@@ -382,19 +382,25 @@ function ownRateLimitsBody(
   login: CodexLogin,
   scan: Scan,
 ): string | null | typeof UNREADABLE | typeof UNATTRIBUTED | typeof PARTIAL {
+  const creator = rolloutCreator(path);
+  const named =
+    creator !== undefined &&
+    creator !== null &&
+    !namesTooLittle(creator, login);
+  // A shared sessions tree can contain enough foreign data to spend the body
+  // budget before a single eligible rollout is read.
+  if (named && !createdBy(creator, login)) {
+    scan.passed.foreign++;
+    return null;
+  }
   const body = readRollout(path, scan);
   if (body === null) return UNREADABLE;
   if (body !== PARTIAL && !body.includes('"rate_limits"')) return null;
-  const creator = rolloutCreator(path);
   if (creator === undefined) return UNREADABLE;
-  if (creator === null || namesTooLittle(creator, login)) {
+  if (!named) {
     if (body === PARTIAL) return PARTIAL;
     scan.passed.unattributed++;
     return UNATTRIBUTED;
-  }
-  if (!createdBy(creator, login)) {
-    if (body !== PARTIAL) scan.passed.foreign++;
-    return null;
   }
   return body;
 }
@@ -434,7 +440,7 @@ function incompleteReason(
  * The newest reading `login` created across `files` (newest mtime first).
  * `incomplete` names why a file left unexamined or unreadable, or an
  * unattributable one that could be newer than the best reading, leaves the
- * answer unknown; `passed` counts the records left out as another login's.
+ * answer unknown; `passed` counts files or records left out for attribution.
  */
 function findNewestReading(
   files: readonly CandidateFile[],
@@ -473,7 +479,7 @@ function noOwnReadingReason(sessionsDir: string, passed: Passed): string {
   const left: string[] = [];
   if (passed.foreign > 0)
     left.push(
-      `${passed.foreign} rollout(s) with rate_limits were created by another login, so ${sessionsDir} is shared with another account`,
+      `${passed.foreign} rollout(s) were created by another login, so ${sessionsDir} is shared with another account`,
     );
   if (passed.unattributed > 0)
     left.push(

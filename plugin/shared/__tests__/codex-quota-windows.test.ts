@@ -139,6 +139,28 @@ test("a large rollout known to belong to another account does not hold a reading
   });
 });
 
+test("foreign rollouts leave the body-read budget for the current login", () => {
+  const root = quotaHome();
+  const filler = JSON.stringify({ text: "x".repeat(4 * 1024 * 1024 - 4096) });
+  for (let i = 0; i < 4; i++)
+    rollout(
+      root,
+      `foreign-${i}.jsonl`,
+      BASE_SECONDS + 1,
+      [filler],
+      "other-account",
+    );
+  rollout(root, "own.jsonl", BASE_SECONDS, [
+    rateLimits(BASE_SECONDS, 12),
+    JSON.stringify({ text: "x".repeat(300 * 1024) }),
+  ]);
+
+  expect(readCodexQuotaWindows(root)).toMatchObject({
+    ok: true,
+    windows: [{ name: "short", percent: 12 }],
+  });
+});
+
 test("holds on an oversized rollout with no attributable creator or other reading", () => {
   const root = quotaHome();
   rollout(root, "unattributed.jsonl", BASE_SECONDS, [LONG_EVENT], "");
