@@ -394,6 +394,28 @@ async function establishReady(
 }
 
 test.skipIf(!postgresAddress)(
+  "checks from the wrong commit on the first page retire readiness",
+  async () => {
+    await using run = await setup();
+    await establishReady(run);
+    run.setReply(() =>
+      answer(
+        pull({
+          headRef: {
+            target: {
+              oid: NEXT_HEAD,
+              statusCheckRollup: { contexts: list([check()]) },
+            },
+          },
+        }),
+      ),
+    );
+    await run.read();
+    expect(run.row()?.mergeReadiness).toBe("checking");
+  },
+);
+
+test.skipIf(!postgresAddress)(
   "a head moving between pages retires the earlier readiness",
   async () => {
     await using run = await setup();
@@ -595,7 +617,7 @@ test.skipIf(!postgresAddress)(
       mergeReadiness: "blocked",
       ciStatus: "failed",
       blockerKinds: ["ci-failing"],
-      reason: expect.stringContaining("a failed check to be fixed"),
+      reason: expect.stringContaining("a failed check to be repaired"),
     });
   },
 );
@@ -604,8 +626,11 @@ test.skipIf(!postgresAddress)(
   "a check page that cannot be read leaves readiness unknown",
   async () => {
     await using run = await setup();
-    run.setReply(() =>
-      answer(
+    await establishReady(run);
+    const before = run.requests;
+    run.setReply(({ checks }) => {
+      if (checks === "checks-next") return new Response(null, { status: 403 });
+      return answer(
         pull({
           headRef: {
             target: {
@@ -616,9 +641,10 @@ test.skipIf(!postgresAddress)(
             },
           },
         }),
-      ),
-    );
+      );
+    });
     await run.read();
+    expect(run.requests - before).toBe(2);
     expect(run.row()).toMatchObject({
       mergeReadiness: "checking",
       reason: expect.stringContaining("fresh facts from GitHub"),
@@ -627,19 +653,22 @@ test.skipIf(!postgresAddress)(
 );
 
 test.skipIf(!postgresAddress)(
-  "a late unresolved thread beyond the first page blocks readiness",
+  "readiness follows a thread beyond the first page",
   async () => {
     await using run = await setup();
+    let resolved = true;
     run.setReply(({ threads: cursor }) =>
       answer(
         pull({
           reviewThreads: threads(
-            cursor ? [false] : [],
+            cursor ? [resolved] : [],
             cursor ? undefined : "threads-next",
           ),
         }),
       ),
     );
+    await establishReady(run);
+    resolved = false;
     await run.read();
     expect(run.row()).toMatchObject({
       mergeReadiness: "blocked",
@@ -653,14 +682,15 @@ test.skipIf(!postgresAddress)(
   "a thread page that cannot be read leaves readiness unknown",
   async () => {
     await using run = await setup();
+    await establishReady(run);
+    const before = run.requests;
     run.setReply(({ threads: cursor }) =>
-      answer(
-        pull({
-          reviewThreads: threads(cursor ? [false] : [], "threads-next"),
-        }),
-      ),
+      cursor === "threads-next"
+        ? new Response(null, { status: 403 })
+        : answer(pull({ reviewThreads: threads([], "threads-next") })),
     );
     await run.read();
+    expect(run.requests - before).toBe(2);
     expect(run.row()).toMatchObject({
       mergeReadiness: "checking",
       reason: expect.stringContaining("fresh facts from GitHub"),

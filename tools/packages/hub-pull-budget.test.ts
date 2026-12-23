@@ -29,6 +29,7 @@ import {
   deliver,
   list,
   PULL,
+  pullAnswer,
   pullData,
   refused,
   REPOSITORY,
@@ -224,6 +225,64 @@ test("40 open pulls stay inside the hourly budget with fresh evidence", async ()
   }
   expect(counts()).toEqual({ comparisons: 40, requests: 280 });
 }, 90_000);
+
+test("eleven pages of checks and resolved threads fit in the same read", async () => {
+  const governed = createHarness();
+  const pageCount = 11;
+  const pageSize = 100;
+  let requests = 0;
+  const pageOf = <T>(cursor: unknown, node: (index: number) => T) => {
+    const page = Number(cursor ?? 0);
+    return list(
+      Array.from({ length: pageSize }, (_, index) =>
+        node(page * pageSize + index),
+      ),
+      page + 1 < pageCount ? String(page + 1) : undefined,
+    );
+  };
+  const reader = createGithubReader({
+    forgeId: FORGE,
+    repositories: [REPOSITORY],
+    scope: { check: async () => ({ kind: "served", authorityGeneration: 1 }) },
+    governed,
+    key: TRACKER,
+    requestId: () => uniqueRequestId("paged-checks"),
+    tracksReadiness: () => true,
+    async transport({ variables: { checks, threads } }) {
+      requests++;
+      return pullAnswer({
+        baseRef: { target: { oid: BASE, file: null } },
+        reviewThreads: {
+          ...pageOf(threads, (index) => ({
+            id: `thread-${index}`,
+            isResolved: true,
+          })),
+          totalCount: pageCount * pageSize,
+        },
+        headRef: {
+          target: {
+            oid: HEAD,
+            statusCheckRollup: {
+              contexts: pageOf(checks, (index) => ({
+                __typename: "CheckRun",
+                databaseId: index + 1,
+                name: "gates",
+                isRequired: true,
+                status: "COMPLETED",
+                conclusion: "SUCCESS",
+              })),
+            },
+          },
+        },
+      });
+    },
+  });
+  const answer = await reader.read(PULL);
+  assert(answer.ok && answer.value.kind === "found");
+  expect(answer.value.pullReadiness?.checks).toHaveLength(pageCount * pageSize);
+  expect(answer.value.pullReadiness?.threadsComplete).toBe(true);
+  expect(requests).toBe(pageCount);
+});
 
 test.each([
   { name: "a standalone read", count: 1, mode: undefined },

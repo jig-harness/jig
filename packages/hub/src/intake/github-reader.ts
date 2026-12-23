@@ -78,7 +78,7 @@ import {
   reviewEvidence,
 } from "./github-readiness.ts";
 import {
-  type PagePhase,
+  type PageCursors,
   PullRead,
   pullComparison,
 } from "./github-pull-pages.ts";
@@ -383,7 +383,7 @@ async function finishPull(
   session: Session,
   number: number,
   found: Found,
-  read: PullRead,
+  read: PullRead<Found>,
 ) {
   await session.markOf(found.item);
   let answer = read.finish(session, found);
@@ -419,53 +419,64 @@ async function finishPull(
   return ok({ ...answer.value, pullReadiness: { ...readiness, ...evidence } });
 }
 
+async function gatherPullContinuations(
+  read: PullRead<Found>,
+  seekPage: (cursors: PageCursors) => Promise<ReadOutcome<Located>>,
+  managed: boolean,
+): Promise<ReadOutcome<void>> {
+  let next = read.nextRequest();
+  for (let page = 1; page < MAX_PAGES && next; page += 1) {
+    const located = await seekPage(next);
+    if (!located.ok) return located;
+    // A pull that disappears between two pages settles nothing.
+    if (located.value.kind === "absent")
+      return pullReadFailure("source-moved", managed);
+    const broken = read.take(located.value, next);
+    if (broken) return pullReadFailure(broken, managed);
+    next = read.nextRequest();
+  }
+  return next ? unread("incomplete-read") : ok(undefined);
+}
+
+async function gatherPull(
+  session: Session,
+  number: number,
+  managed: boolean,
+  firstPage?: ReadOutcome<Located>,
+): Promise<ReadOutcome<TargetAnswer>> {
+  const operation = managed ? "JigPullReadiness" : "JigPull";
+  const query = managed ? PULL_READINESS_QUERY : PULL_QUERY;
+  const sought = { field: "pullRequest", id: "number", value: number } as const;
+  const read = new PullRead<Found>(managed);
+  const seekPage = (cursors: PageCursors) =>
+    seek(
+      session,
+      { operation, query, variables: { number, ...cursors } },
+      sought,
+    );
+  const start = read.firstRequest();
+  const first = firstPage ?? (await seekPage(start));
+  if (!first.ok) return first;
+  if (first.value.kind === "absent") return ok(first.value);
+  const firstProblem = read.take(first.value, start);
+  if (firstProblem) return pullReadFailure(firstProblem, managed);
+
+  const complete = await gatherPullContinuations(read, seekPage, managed);
+  if (!complete.ok) return complete;
+  const found = read.first;
+  return found
+    ? await finishPull(session, number, found, read)
+    : unread("incomplete-read");
+}
+
 async function readPull(
   session: Session,
   number: number,
   managed: boolean,
   firstPage?: ReadOutcome<Located>,
 ): Promise<ReadOutcome<TargetAnswer>> {
-  const answered = (answer: ReadOutcome<TargetAnswer>) =>
-    withPullSendEvidence(answer, session.pages.lastSentAtMs, managed);
-  const operation = managed ? "JigPullReadiness" : "JigPull";
-  const query = managed ? PULL_READINESS_QUERY : PULL_QUERY;
-  const read = new PullRead(managed);
-  let pages = 0;
-  let last: Found | undefined;
-  while (pages < MAX_PAGES) {
-    let located: ReadOutcome<Located>;
-    let phase: PagePhase;
-    if (pages === 0 && firstPage) {
-      located = firstPage;
-      firstPage = undefined;
-      phase = "first";
-    } else {
-      const next = read.nextRequest();
-      if (!next) break;
-      phase = next.phase;
-      const variables = { number, ...next.variables };
-      located = await seek(
-        session,
-        { operation, query, variables },
-        { field: "pullRequest", id: "number", value: number },
-      );
-    }
-    pages += 1;
-    if (!located.ok) return answered(located);
-    // A pull that disappears between two pages settles nothing.
-    if (located.value.kind === "absent")
-      return answered(
-        pages === 1
-          ? ok(located.value)
-          : pullReadFailure("source-moved", managed),
-      );
-    const found = read.compared(located.value);
-    const broken = read.take(found, phase);
-    if (broken) return answered(pullReadFailure(broken, managed));
-    last = found;
-  }
-  if (!last || read.nextRequest()) return answered(unread("incomplete-read"));
-  return answered(await finishPull(session, number, last, read));
+  const answer = await gatherPull(session, number, managed, firstPage);
+  return withPullSendEvidence(answer, session.pages.lastSentAtMs, managed);
 }
 
 async function readPullBatch(

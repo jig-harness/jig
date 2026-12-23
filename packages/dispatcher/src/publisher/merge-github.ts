@@ -194,18 +194,62 @@ const asObject = (value: unknown): Json | undefined =>
 
 const MAX_PULL_PAGES = 20;
 
-function connectionPage(
-  value: unknown,
-): { readonly connection: Json; readonly next: string | null } | undefined {
+interface ConnectionPage {
+  readonly connection: Json;
+  readonly nodes: readonly unknown[];
+  readonly next: string | null;
+}
+
+function connectionPage(value: unknown): ConnectionPage | undefined {
   const connection = asObject(value);
   if (!connection || !Array.isArray(connection.nodes)) return undefined;
+  const { nodes } = connection;
   const page = asObject(connection.pageInfo);
   if (!page) return undefined;
-  if (page.hasNextPage === false) return { connection, next: null };
-  return page.hasNextPage === true && typeof page.endCursor === "string"
-    ? { connection, next: page.endCursor }
+  if (page.hasNextPage === false) return { connection, nodes, next: null };
+  return page.hasNextPage === true &&
+    typeof page.endCursor === "string" &&
+    page.endCursor
+    ? { connection, nodes, next: page.endCursor }
     : undefined;
 }
+
+class ConnectionPages {
+  readonly #nodes: unknown[] = [];
+  readonly #seen = new Set<string>();
+  #last: ConnectionPage;
+
+  constructor(first: ConnectionPage) {
+    this.#last = first;
+    this.#keep(first);
+  }
+
+  get next() {
+    return this.#last.next;
+  }
+
+  get combined() {
+    return { ...this.#last.connection, nodes: this.#nodes };
+  }
+
+  #keep(page: ConnectionPage) {
+    this.#last = page;
+    this.#nodes.push(...page.nodes);
+    if (page.next) this.#seen.add(page.next);
+  }
+
+  advance(value: unknown): boolean {
+    if (!this.next) return true;
+    const page = connectionPage(value);
+    if (!page || (page.next && this.#seen.has(page.next))) return false;
+    this.#keep(page);
+    return true;
+  }
+}
+
+const headTarget = (pull: Json) => record(record(pull.headRef).target);
+const headContexts = (pull: Json) =>
+  record(headTarget(pull).statusCheckRollup).contexts;
 
 function pageCore(pull: Json) {
   return JSON.stringify([
@@ -213,6 +257,7 @@ function pageCore(pull: Json) {
     pull.state,
     pull.isDraft,
     pull.headRefOid,
+    headTarget(pull).oid,
     pull.headRefName,
     asObject(pull.headRepository)?.databaseId,
     pull.baseRefOid,
@@ -224,121 +269,104 @@ function pageCore(pull: Json) {
   ]);
 }
 
-/** Read every page of the checks and review threads that hold the comparison.
- * The publisher uses the same combined page shape as the Hub's fingerprint. */
-async function readMergePull(
-  request: ReturnType<typeof githubRequest>,
-  graphql: string,
-  owner: string,
-  name: string,
-  number: number,
-  first: Answer,
-  signal?: AbortSignal,
-): Promise<Answer> {
-  if (first.status !== 200) return first;
-  const envelope = asObject(first.body);
-  if (!envelope || envelope.errors !== undefined) return first;
+function mergePage(body: unknown) {
+  const envelope = asObject(body);
+  if (!envelope || envelope.errors !== undefined) return undefined;
   const data = asObject(envelope.data);
   const repo = asObject(data?.repository);
   const pull = asObject(repo?.pullRequest);
-  if (!data || !repo || !pull) return first;
-  const threads = connectionPage(pull.reviewThreads);
-  if (!threads) return first;
-  const headTarget = asObject(asObject(pull.headRef)?.target);
-  const rollup = headTarget?.statusCheckRollup;
-  const contexts =
-    rollup === null || rollup === undefined
-      ? undefined
-      : connectionPage(asObject(rollup)?.contexts);
-  if (rollup !== null && rollup !== undefined && !contexts) return first;
-  let threadsNext = threads.next;
-  let checksNext = contexts?.next ?? null;
-  if (!threadsNext && !checksNext) return first;
-  const threadNodes = [...(threads.connection.nodes as readonly unknown[])];
-  const checkNodes = contexts
-    ? [...(contexts.connection.nodes as readonly unknown[])]
-    : [];
-  let threadsLast = threads.connection;
-  let checksLast = contexts?.connection;
-  const core = pageCore(pull);
-  for (let page = 1; page < MAX_PULL_PAGES; page += 1) {
-    if (!threadsNext && !checksNext) break;
-    const variables: Record<string, unknown> = { owner, name, number };
-    if (threadsNext) variables.threads = threadsNext;
-    if (checksNext) variables.checks = checksNext;
-    const answer = await request(
-      graphql,
-      "POST",
-      { query: MERGE_SEND_QUERY, variables },
-      signal,
-    );
-    if (answer.status !== 200)
-      return { status: answer.status, body: undefined };
-    const nextEnvelope = asObject(answer.body);
-    if (!nextEnvelope || nextEnvelope.errors !== undefined)
-      return { status: 200, body: undefined };
-    const nextData = asObject(nextEnvelope.data);
-    const nextRepo = asObject(nextData?.repository);
-    const nextPull = asObject(nextRepo?.pullRequest);
-    if (
-      !nextData ||
-      !nextRepo ||
-      !nextPull ||
-      nextRepo.databaseId !== repo.databaseId ||
-      nextRepo.nameWithOwner !== repo.nameWithOwner ||
-      pageCore(nextPull) !== core
-    )
-      return { status: 200, body: undefined };
-    if (threadsNext) {
-      const found = connectionPage(nextPull.reviewThreads);
-      if (!found) return { status: 200, body: undefined };
-      threadNodes.push(...(found.connection.nodes as readonly unknown[]));
-      threadsLast = found.connection;
-      threadsNext = found.next;
-    }
-    if (checksNext) {
-      const nextHead = asObject(asObject(nextPull.headRef)?.target);
-      const nextRollup = asObject(nextHead?.statusCheckRollup);
-      const found = nextRollup
-        ? connectionPage(nextRollup.contexts)
-        : undefined;
-      if (!found) return { status: 200, body: undefined };
-      checkNodes.push(...(found.connection.nodes as readonly unknown[]));
-      checksLast = found.connection;
-      checksNext = found.next;
-    }
-  }
-  if (threadsNext || checksNext) return { status: 200, body: undefined };
-  const combinedPull: Json = {
-    ...pull,
-    reviewThreads: threadsLast
-      ? { ...threadsLast, nodes: threadNodes }
-      : pull.reviewThreads,
-    ...(checksLast && rollup && asObject(rollup)
-      ? {
-          headRef: {
-            ...asObject(pull.headRef),
-            target: {
-              ...headTarget,
-              statusCheckRollup: {
-                ...asObject(rollup),
-                contexts: { ...checksLast, nodes: checkNodes },
-              },
-            },
+  return data && repo && pull ? { envelope, data, repo, pull } : undefined;
+}
+
+type MergePage = NonNullable<ReturnType<typeof mergePage>>;
+interface MergePageCursors {
+  readonly threads?: string;
+  readonly checks?: string;
+}
+
+function withMergePages(
+  { envelope, data, repo, pull }: MergePage,
+  threads: ConnectionPages,
+  checks: ConnectionPages | undefined,
+): Answer {
+  const target = headTarget(pull);
+  const headRef = checks
+    ? {
+        ...record(pull.headRef),
+        target: {
+          ...target,
+          statusCheckRollup: {
+            ...record(target.statusCheckRollup),
+            contexts: checks.combined,
           },
-        }
-      : {}),
-  };
+        },
+      }
+    : pull.headRef;
   return {
     status: 200,
     body: {
       ...envelope,
       data: {
         ...data,
-        repository: { ...repo, pullRequest: combinedPull },
+        repository: {
+          ...repo,
+          pullRequest: { ...pull, headRef, reviewThreads: threads.combined },
+        },
       },
     },
   };
+}
+
+async function gatherMergePages(
+  first: MergePage,
+  threads: ConnectionPages,
+  checks: ConnectionPages | undefined,
+  request: (cursors: MergePageCursors) => Promise<Answer>,
+): Promise<Answer> {
+  const core = pageCore(first.pull);
+  for (let page = 1; page < MAX_PULL_PAGES; page += 1) {
+    if (!threads.next && !checks?.next) break;
+    const answer = await request({
+      ...(threads.next ? { threads: threads.next } : {}),
+      ...(checks?.next ? { checks: checks.next } : {}),
+    });
+    const later = mergePage(answer.body);
+    if (
+      answer.status !== 200 ||
+      !later ||
+      later.repo.databaseId !== first.repo.databaseId ||
+      later.repo.nameWithOwner !== first.repo.nameWithOwner ||
+      pageCore(later.pull) !== core ||
+      !threads.advance(later.pull.reviewThreads) ||
+      checks?.advance(headContexts(later.pull)) === false
+    )
+      return { status: answer.status, body: undefined };
+  }
+  return threads.next || checks?.next
+    ? { status: 200, body: undefined }
+    : withMergePages(first, threads, checks);
+}
+
+/** Read the checks and review threads needed for the same fingerprint the Hub
+ * recorded. Each page must still describe the original comparison. */
+async function readMergePull(
+  first: Answer,
+  request: (cursors: MergePageCursors) => Promise<Answer>,
+): Promise<Answer> {
+  const page = mergePage(first.body);
+  if (!page) return first;
+  const threads = connectionPage(page.pull.reviewThreads);
+  const rollup = headTarget(page.pull).statusCheckRollup;
+  const checks = connectionPage(headContexts(page.pull));
+  if (!threads || (rollup !== null && rollup !== undefined && !checks))
+    return first;
+  if (!threads.next && !checks?.next) return first;
+  return await gatherMergePages(
+    page,
+    new ConnectionPages(threads),
+    checks && new ConnectionPages(checks),
+    request,
+  );
 }
 
 /** Which merge methods one branch rule allows, or undefined when unreadable. */
@@ -762,27 +790,21 @@ export function mergeGithub(options: Github) {
       const graphql = options.api.endsWith("/api/v3")
         ? options.api.replace(/\/v3$/, "/graphql")
         : `${options.api}/graphql`;
-      const answer = await request(
-        graphql,
-        "POST",
-        {
-          query: MERGE_SEND_QUERY,
-          variables: { owner, name, number: target.prNumber },
-        },
-        signal,
-      );
+      const requestPage = (cursors: MergePageCursors = {}) =>
+        request(
+          graphql,
+          "POST",
+          {
+            query: MERGE_SEND_QUERY,
+            variables: { owner, name, number: target.prNumber, ...cursors },
+          },
+          signal,
+        );
+      const answer = await requestPage();
       if (answer.status !== 200) return waiting("github-unread");
       const clean = cleanPull(answer.body, target, options.identity);
       if (typeof clean === "string") return waiting(clean);
-      const page = await readMergePull(
-        request,
-        graphql,
-        owner,
-        name,
-        target.prNumber,
-        answer,
-        signal,
-      );
+      const page = await readMergePull(answer, requestPage);
       const read = readyInspection(
         page.body,
         target,

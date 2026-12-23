@@ -3115,10 +3115,11 @@ error and the leading codes of a refusal.
 - A listing holds the 1,000 open issues that changed last. In a repository or
   Linear team with more, an older issue stays unknown until it changes, and one
   that was closed without a delivery stays open in the Hub.
-- Checks and review threads are read past their first 100 in the pages of one
-  read, within its 20-page budget. A set that needs more, a page that cannot be
-  read, or one check of an unknown state hides the commit's whole CI state. The
-  Hub records no part of such a set and reads it again every hour.
+- Managed pull readiness reads checks and review threads past their first 100
+  within a 20-page budget. If a required page cannot be read, readiness stays
+  unknown. Standalone commit reads still take the first 100 checks. If there
+  are more, or a check has an unknown state, the Hub leaves the commit's CI
+  state unknown and reads it again every hour.
 - An issue that moves to another visible team leaves a `stale-unverified` row
   in the old team. The Hub reads it again every hour, and only a scan that finds
   the issue in no visible team removes it.

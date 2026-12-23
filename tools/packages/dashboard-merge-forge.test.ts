@@ -33,6 +33,40 @@ const fixturePull = () => ({
   ...CLOSES_NOTHING,
 });
 
+test("head check cursors preserve mixed-version merge evidence", () => {
+  const check = {
+    __typename: "CheckRun",
+    databaseId: 1,
+    conclusion: "SUCCESS",
+  };
+  const checked = (nodes: readonly object[], pageInfo: object) => ({
+    ...fixturePull(),
+    headRef: {
+      target: {
+        oid: target.headSha,
+        statusCheckRollup: { contexts: { nodes, pageInfo } },
+      },
+    },
+  });
+  const legacyPage = { hasNextPage: false };
+  const currentPage = { ...legacyPage, endCursor: "opaque-cursor" };
+  const legacyEvidence =
+    "sha256:3bbd99c8938aa95498e56d9c80b746d83ad78b38222e5dc4608de0ed938cb448";
+  expect(mergeReadFingerprint(checked([check], legacyPage))).toBe(
+    legacyEvidence,
+  );
+  expect(mergeReadFingerprint(checked([check], currentPage))).toBe(
+    legacyEvidence,
+  );
+
+  const late = { ...check, databaseId: 101 };
+  expect(mergeReadFingerprint(checked([check, late], currentPage))).not.toBe(
+    mergeReadFingerprint(
+      checked([check, { ...late, conclusion: "FAILURE" }], currentPage),
+    ),
+  );
+});
+
 test("publisher mode requires the exact GitHub CLEAN comparison and requester write access", async () => {
   const pull = fixturePull();
   let permission = "write";
@@ -66,6 +100,10 @@ test("publisher mode requires the exact GitHub CLEAN comparison and requester wr
   for (const [patch, code] of [
     [{ mergeStateStatus: "HAS_HOOKS" }, "rules-blocked"],
     [{ headRefOid: "d".repeat(40) }, "moved"],
+    [
+      { headRef: { target: { oid: appCommit, statusCheckRollup: null } } },
+      "moved",
+    ],
     [{ isDraft: true }, "draft"],
     [{ reviewThreads: { ...empty, totalCount: 1 } }, "github-unread"],
     [{ baseRef: { target: { oid: appCommit } } }, "moved"],
@@ -134,6 +172,7 @@ test("the publisher follows checks and review threads beyond the first page", as
     },
   };
   const variables: Record<string, unknown>[] = [];
+  let nextHead = second.headRef;
   const request = async (url: string, init?: RequestInit) => {
     if (url.endsWith("/permission"))
       return Response.json({ permission: "write" });
@@ -152,7 +191,7 @@ test("the publisher follows checks and review threads beyond the first page", as
           pullRequest:
             body.variables.checks !== undefined ||
             body.variables.threads !== undefined
-              ? second
+              ? { ...second, headRef: nextHead }
               : first,
         },
       },
@@ -172,6 +211,11 @@ test("the publisher follows checks and review threads beyond the first page", as
   expect(variables[1]).toMatchObject({
     checks: "checks-next",
     threads: "threads-next",
+  });
+  nextHead = { target: { ...second.headRef.target, oid: appCommit } };
+  expect(await forge.inspect(target)).toEqual({
+    kind: "waiting",
+    code: "github-unread",
   });
 });
 

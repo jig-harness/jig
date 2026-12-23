@@ -122,8 +122,39 @@ const FIELDS = [
   "headRef",
 ] as const;
 
+function object(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Readonly<Record<string, unknown>>)
+    : undefined;
+}
+
+/** Older publishers asked for hasNextPage but did not ask for a check cursor. */
+function headEvidence(value: unknown): unknown {
+  const head = object(value);
+  const target = object(head?.target);
+  const rollup = object(target?.statusCheckRollup);
+  const contexts = object(rollup?.contexts);
+  const pageInfo = object(contexts?.pageInfo);
+  if (!pageInfo || !("endCursor" in pageInfo)) return value;
+  const { endCursor: _cursor, ...page } = pageInfo;
+  return {
+    ...head,
+    target: {
+      ...target,
+      statusCheckRollup: {
+        ...rollup,
+        contexts: { ...contexts, pageInfo: page },
+      },
+    },
+  };
+}
+
 /** `baseRef` carries the merge policy. `headTreeRef` supplies file modes to
  * the Hub outside the shared fingerprint used by older publishers. */
 export function mergeReadFingerprint(pull: Readonly<Record<string, unknown>>) {
-  return canonicalDigest(FIELDS.map((field) => pull[field] ?? null));
+  const evidence: Readonly<Record<string, unknown>> = {
+    ...pull,
+    headRef: headEvidence(pull.headRef),
+  };
+  return canonicalDigest(FIELDS.map((field) => evidence[field] ?? null));
 }
