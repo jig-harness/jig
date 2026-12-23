@@ -32,21 +32,40 @@ function signalGroup(pgid: number, signal: NodeJS.Signals): string | undefined {
 }
 
 /**
+ * Total time allowed to discover and stop descendant process groups before
+ * delivering the final signal, in ms. Bounded so an outer shutdown grace
+ * cannot expire mid-cleanup and leave already-stopped groups without the final
+ * signal.
+ */
+export const CLEANUP_BUDGET_MS = 5_000;
+
+/**
  * The process groups of `pid` and its descendants now, or why the processes
  * could not be listed. Read here rather than through the plugin's
  * process table, whose imports would all join the packages' cache key.
  */
-function descendantGroups(pid: number): Set<number> | string {
+function descendantGroups(
+  pid: number,
+  timeoutMs: number,
+): Set<number> | string {
   let table: string;
   try {
     const listed = Bun.spawnSync(["ps", "-A", "-o", "pid=,ppid=,pgid="], {
       stdout: "pipe",
       stderr: "pipe",
-      timeout: 5_000,
+      timeout: timeoutMs,
       killSignal: "SIGKILL",
     });
-    if (!listed.success)
-      return `ps exited ${listed.exitCode}: ${listed.stderr.toString().trim()}`;
+    if (!listed.success) {
+      const stderr = listed.stderr.toString().trim();
+      const status =
+        listed.exitCode !== null
+          ? `exited ${listed.exitCode}`
+          : listed.signalCode !== null
+            ? `stopped by ${listed.signalCode}`
+            : "did not finish";
+      return stderr ? `ps ${status}: ${stderr}` : `ps ${status}`;
+    }
     table = listed.stdout.toString();
   } catch (error) {
     // No `ps` to run: the caller still ends the groups it knows, and says so.
@@ -71,9 +90,16 @@ function descendantGroups(pid: number): Set<number> | string {
  * End the POSIX tree rooted at `pid` with every process group its descendants
  * lead: Turborepo starts each task in a group of its own, which a signal to
  * the root's group does not reach. Each group is stopped as it is found, so
- * none starts another process between the listing and the kill.
+ * none starts another process between the listing and the kill. Discovery
+ * shares one total budget (`budgetMs`) so repeated or slow `ps` calls cannot
+ * outlive a caller's shutdown grace and leave stopped groups alive.
  */
-const endWithDescendantGroups: TreeEnder = (pid, signal) => {
+export function endWithDescendantGroups(
+  pid: number,
+  signal: NodeJS.Signals,
+  budgetMs = CLEANUP_BUDGET_MS,
+): string | undefined {
+  const deadline = performance.now() + budgetMs;
   const groups = new Set<number>();
   let found = [pid];
   const failures: string[] = [];
@@ -81,21 +107,32 @@ const endWithDescendantGroups: TreeEnder = (pid, signal) => {
     const failure = signalGroup(pgid, sent);
     if (failure !== undefined) failures.push(failure);
   };
-  while (found.length > 0) {
-    for (const pgid of found) {
-      groups.add(pgid);
-      send(pgid, "SIGSTOP");
+  try {
+    while (found.length > 0) {
+      for (const pgid of found) {
+        groups.add(pgid);
+        send(pgid, "SIGSTOP");
+      }
+      const remainingMs = Math.floor(deadline - performance.now());
+      if (remainingMs <= 0) {
+        failures.push(`descendant discovery timed out after ${budgetMs} ms`);
+        break;
+      }
+      const now = descendantGroups(pid, remainingMs);
+      if (typeof now === "string") {
+        failures.push(`descendants could not be listed: ${now}`);
+        break;
+      }
+      found = [...now].filter((pgid) => !groups.has(pgid));
     }
-    const now = descendantGroups(pid);
-    if (typeof now === "string") {
-      failures.push(`descendants could not be listed: ${now}`);
-      break;
+  } finally {
+    for (const pgid of groups) {
+      send(pgid, signal);
+      if (signal !== "SIGKILL") send(pgid, "SIGCONT");
     }
-    found = [...now].filter((pgid) => !groups.has(pgid));
   }
-  for (const pgid of groups) send(pgid, signal);
   return failures.length > 0 ? failures.join("; ") : undefined;
-};
+}
 
 /** Run `argv` with `JIG_COMMAND_TIMEOUT_SEC`, end its tree, and read its output. */
 export async function runRooted(

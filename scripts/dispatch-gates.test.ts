@@ -9,6 +9,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -22,7 +23,12 @@ import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
 import { identityOf } from "../lib/test-reap-children.ts";
+import { readBounded } from "../lib/tree-root.ts";
 import { git as runGit } from "../tools/plugin/artifact.ts";
+import {
+  CLEANUP_BUDGET_MS,
+  endWithDescendantGroups,
+} from "../tools/packages/child.ts";
 import {
   commitAll,
   copyWorkspace,
@@ -57,8 +63,10 @@ const STAGE_BUDGET_MS = process.env.CI ? 30_000 : UNDER_5S_MS;
 // the hook's deadline, less a reserve for ending it and reporting.
 const SCRATCH_HOOK_TIMEOUT_MS = 480_000;
 const SCRATCH_REPORT_RESERVE_MS = 30_000;
-// How long the package runner may take to end its trees once terminated.
-const WARM_KILL_GRACE_MS = 10_000;
+// How long the package runner may take to end its trees once terminated:
+// larger than `CLEANUP_BUDGET_MS` so the runner finishes its own bounded
+// cleanup before the watchdog steps in to end the whole tree.
+const WARM_KILL_GRACE_MS = CLEANUP_BUDGET_MS + 5_000;
 
 const scratchDirs: string[] = [];
 afterAll(() => {
@@ -77,20 +85,29 @@ function writeFixture(root: string, path: string, text: string): void {
  * its tasks and prints what they wrote. The runner starts Turborepo twice (the
  * plan, then the run), so each start gets two fifths of the budget and the
  * runner's own work the rest. A runner that still outlives the budget is
- * terminated, which also ends its trees, and is killed only when it does not
- * answer: a kill first would leave Turborepo running.
+ * terminated, which also ends its trees within `CLEANUP_BUDGET_MS`; if it
+ * still has not exited after `killGraceMs`, the watchdog ends the runner's
+ * whole descendant tree (including any groups already stopped during cleanup)
+ * and `readBounded` caps how long stray descendants may hold stdout or stderr.
  */
 async function warmPackages(
   ws: string,
   budgetMs: number,
   {
     commandMs = budgetMs * 0.4,
+    killGraceMs = WARM_KILL_GRACE_MS,
     env = process.env,
-  }: { commandMs?: number; env?: Record<string, string | undefined> } = {},
+  }: {
+    commandMs?: number;
+    killGraceMs?: number;
+    env?: Record<string, string | undefined>;
+  } = {},
 ): Promise<void> {
   if (budgetMs <= 0)
     throw new Error("the scratch preparation left no time to warm packages");
   // The script itself, not `bun run packages`: the signal must reach it.
+  // Detached on POSIX so `warm.pid` leads its own process group and the
+  // watchdog can end the whole descendant tree if `warm` outlives its grace.
   const warm = Bun.spawn(
     [process.execPath, "tools/packages/check.ts", "--all"],
     {
@@ -102,27 +119,53 @@ async function warmPackages(
         // ends, so a stalled task's output would be lost.
         GITHUB_ACTIONS: undefined,
       },
+      detached: process.platform !== "win32",
       stdout: "pipe",
       stderr: "pipe",
     },
   );
   let label = "warm scratch packages";
   let kill: ReturnType<typeof setTimeout> | undefined;
+  const endWarmTree = (): void => {
+    if (warm.exitCode !== null || warm.signalCode !== null) return;
+    if (process.platform === "win32") {
+      warm.kill("SIGKILL");
+      return;
+    }
+    const cleanupError = endWithDescendantGroups(warm.pid, "SIGKILL");
+    if (cleanupError !== undefined)
+      label += ` (cleanup error: ${cleanupError})`;
+  };
   const terminate = setTimeout(() => {
     label += ` (stopped at the outer deadline of ${budgetMs} ms)`;
     warm.kill("SIGTERM");
-    kill = setTimeout(() => warm.kill("SIGKILL"), WARM_KILL_GRACE_MS);
+    kill = setTimeout(() => {
+      if (warm.exitCode !== null || warm.signalCode !== null) return;
+      label += ` (killed after ${killGraceMs} ms grace)`;
+      endWarmTree();
+    }, killGraceMs);
   }, budgetMs);
+  const exited = warm.exited.finally(() => {
+    clearTimeout(terminate);
+    clearTimeout(kill);
+  });
   try {
     const [stdout, stderr] = await Promise.all([
-      new Response(warm.stdout).text(),
-      new Response(warm.stderr).text(),
-      warm.exited,
+      readBounded(warm.stdout, exited),
+      readBounded(warm.stderr, exited),
+      exited,
     ]);
-    expectSpawnExit({ exitCode: warm.exitCode, stdout, stderr }, 0, label);
+    if (!stdout.complete || !stderr.complete)
+      label += " (output streams stayed open past drain grace)";
+    expectSpawnExit(
+      { exitCode: warm.exitCode, stdout: stdout.text, stderr: stderr.text },
+      0,
+      label,
+    );
   } finally {
     clearTimeout(terminate);
     clearTimeout(kill);
+    endWarmTree();
   }
 }
 
@@ -371,6 +414,117 @@ test("targeted run respects the host heavy lock and runs files in parallel when 
   );
   expectSpawnExit(ran, 0, "targeted parallel run under free lock");
 });
+
+test.skipIf(
+  skipsOnWindows("process-lifecycle", "needs sleep and POSIX process groups"),
+)(
+  "warmPackages watchdog ends already-stopped descendant groups when the runner outlives its grace",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-dispatch-warm-stopped-"));
+    scratchDirs.push(root);
+    const pidFile = join(root, "child.pid");
+    const stoppedFile = join(root, "stopped");
+    writeFixture(
+      root,
+      "tools/packages/check.ts",
+      `import { writeFileSync } from "node:fs";
+const child = Bun.spawn(["sleep", "60"], {
+  detached: true,
+  stdio: ["ignore", "ignore", "ignore"],
+});
+writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+process.on("SIGTERM", () => {
+  process.kill(-child.pid, "SIGSTOP");
+  writeFileSync(${JSON.stringify(stoppedFile)}, "1");
+});
+setInterval(() => undefined, 60_000);
+`,
+    );
+    let childPid: number | undefined;
+    try {
+      const failure = await warmPackages(root, 1_500, {
+        killGraceMs: 1_000,
+      }).then(
+        () => "the warm-up passed",
+        (error: unknown) => String(error),
+      );
+      expect(failure).toContain("stopped at the outer deadline of 1500 ms");
+      expect(failure).toContain("killed after 1000 ms grace");
+      expect(existsSync(stoppedFile)).toBe(true);
+      childPid = Number(readFileSync(pidFile, "utf8").trim());
+      expect(childPid).toBeGreaterThan(0);
+      const deadline = performance.now() + 5_000;
+      while (
+        (await identityOf(childPid)) !== null &&
+        performance.now() < deadline
+      )
+        await Bun.sleep(50);
+      expect(await identityOf(childPid)).toBeNull();
+    } finally {
+      if (childPid && childPid > 0) {
+        try {
+          process.kill(-childPid, "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+    }
+  },
+  30_000,
+);
+
+test.skipIf(
+  skipsOnWindows("process-lifecycle", "needs sleep and detached descendants"),
+)(
+  "warmPackages settles within the drain grace when a descendant retains stdout and stderr",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-dispatch-warm-stdio-"));
+    scratchDirs.push(root);
+    const pidFile = join(root, "child.pid");
+    writeFixture(
+      root,
+      "tools/packages/check.ts",
+      `import { writeFileSync } from "node:fs";
+const child = Bun.spawn(["sleep", "60"], {
+  detached: true,
+  stdio: ["ignore", "inherit", "inherit"],
+});
+writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+child.unref();
+process.exit(1);
+`,
+    );
+    let childPid: number | undefined;
+    let guard: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const outcome = await Promise.race([
+        warmPackages(root, 5_000).then(
+          () => "the warm-up passed",
+          (error: unknown) => String(error),
+        ),
+        new Promise<string>((resolve) => {
+          guard = setTimeout(
+            () => resolve("warmPackages hung on stdio"),
+            8_000,
+          );
+        }),
+      ]);
+      childPid = Number(readFileSync(pidFile, "utf8").trim());
+      expect(outcome).not.toBe("warmPackages hung on stdio");
+      expect(outcome).toContain("output streams stayed open past drain grace");
+    } finally {
+      clearTimeout(guard);
+      if (childPid && childPid > 0) {
+        try {
+          process.kill(-childPid, "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+    }
+  },
+  30_000,
+);
 
 describe.skipIf(
   skipsOnWindows(
