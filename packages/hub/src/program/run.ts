@@ -66,7 +66,10 @@ import { workRoundsHandler } from "../viewer/work-rounds.ts";
 import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
-import type { PushDeliveryHandle } from "../push/delivery.ts";
+import {
+  type PushDeliveryHandle,
+  pushTransitionKeysFor,
+} from "../push/delivery.ts";
 import {
   createWebhookLedger,
   WEBHOOK_LOG_EVENTS,
@@ -79,6 +82,7 @@ import {
   pushRuntimeConfig,
   startOptionalPushDelivery,
 } from "../push/runtime.ts";
+import { preparePushSeed } from "../push/seed.ts";
 
 function viewerPickupLabels(source: IssueSource | undefined): string[] {
   return [source?.pickupLabel, source?.linear?.pickupLabel].filter(
@@ -161,6 +165,26 @@ function logDeliveryRepair(logger: BoundedLogger, { sources }: Config) {
     });
 }
 
+function recoveryPushTransitions(
+  pushConfig: ReturnType<typeof pushRuntimeConfig>,
+  repositories: Parameters<typeof pushTransitionKeysFor>[0],
+) {
+  return pushConfig ? pushTransitionKeysFor(repositories) : undefined;
+}
+
+async function capturePushAtStartup(
+  ...input: Parameters<typeof preparePushSeed>
+): Promise<void> {
+  const ready = await observeLoopPass("startup.push-seed", async () => {
+    try {
+      return await preparePushSeed(...input);
+    } catch (error) {
+      throw new Refusal("recovery-unavailable", error);
+    }
+  });
+  if (!ready) throw new Refusal("recovery-unavailable");
+}
+
 async function serve(
   config: Config,
   clock: ReturnType<typeof createSystemClock>,
@@ -183,12 +207,35 @@ async function serve(
   );
   // Refuse before the anchor's fence moves, which would stop a running hub.
   await using reserved = await reserveListeners(server.listeners);
+  const pushConfig = pushRuntimeConfig(
+    config.vapidKey,
+    config.pushFrontTermDays,
+  );
+  const repositories = mergeRepositories(config.sources);
+  // Push delivery reads work through the native bindings, so its startup seed
+  // and recovery keys must use the same scope.
+  const nativeRepositories = nativeViewerRepositories(repositories);
   await using anchor = await observeLoopPass("startup.recovery", () =>
     connectRecovery(config.recovery, storage, clock, logger, "reconcile", {
       hubDigest,
+      pushTransitionKeys: recoveryPushTransitions(
+        pushConfig,
+        nativeRepositories,
+      ),
     }),
   );
   const { authority } = anchor;
+  using pushStore = openOptionalPushStore(
+    storage.databasePath,
+    storage.instance.instanceId,
+    pushConfig,
+  );
+  await capturePushAtStartup(
+    authority,
+    pushStore,
+    nativeRepositories,
+    clock.wallMs(),
+  );
   await observeLoopPass("startup.admission", async () => {
     const settled = await authority.settleHubStart(hubDigest);
     if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
@@ -199,8 +246,6 @@ async function serve(
     if (!repaired.ok) throw new Refusal("recovery-unavailable", repaired);
   });
   const { sources, sourceSecrets } = config;
-  const repositories = mergeRepositories(sources);
-  const nativeRepositories = nativeViewerRepositories(repositories);
   const workRepositories = viewerRepositories(config.connectors, repositories);
   const { repositoryOf } = createRecoveredWorkProjection({
     storage: authority,
@@ -248,15 +293,6 @@ async function serve(
     releases,
   } = intake ?? {};
   const rollout = rolloutOptions(config, hubDigest);
-  const pushConfig = pushRuntimeConfig(
-    config.vapidKey,
-    config.pushFrontTermDays,
-  );
-  using pushStore = openOptionalPushStore(
-    storage.databasePath,
-    storage.instance.instanceId,
-    pushConfig,
-  );
   let pushDelivery: PushDeliveryHandle | undefined;
   const getPushDelivery = () => pushDelivery;
   const identityOptions = {
