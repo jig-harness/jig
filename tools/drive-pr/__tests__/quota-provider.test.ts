@@ -79,7 +79,7 @@ function detectWritten(
   env: Record<string, string>,
   resume?: {
     since: string;
-    priorContent: string;
+    priorContent?: string;
   },
 ): unknown {
   const root = mkdtempSync(join(tmpdir(), "quota-provider-"));
@@ -87,9 +87,11 @@ function detectWritten(
   const project = join(root, "projects", "work-tree");
   mkdirSync(project, { recursive: true });
   const file = join(project, "0b6d8f2e-1c3a-4e5f-9a7b-2d4c6e8f0a1b.jsonl");
-  writeFileSync(file, resume?.priorContent ?? content);
   const written = (SEEN + 1_000) / 1_000;
-  utimesSync(file, written, written);
+  if (resume === undefined || resume.priorContent !== undefined) {
+    writeFileSync(file, resume?.priorContent ?? content);
+    utimesSync(file, written, written);
+  }
   const script = `
     import { claudeAdapter } from ${JSON.stringify(CLAUDE)};
     import { snapshotQuotaSessions } from ${JSON.stringify(QUOTA)};
@@ -107,7 +109,7 @@ function detectWritten(
       ${
         resume === undefined
           ? ""
-          : `correlation: { vendor: "claude", sessionId: ${JSON.stringify(SESSION)} },
+          : `correlation: claudeAdapter.prepareSpawn(["claude", "--resume", ${JSON.stringify(SESSION)}], {})?.correlation,
              preexistingSessions: snapshot.files,
              preexistingTranscripts: snapshot.transcripts,`
       }
@@ -266,6 +268,8 @@ describe("on a subscription account", () => {
   test.each([
     // Written before the spawn, precisely stamped.
     "2026-11-29T09:00:00.100Z",
+    // Rounded to the same millisecond as the spawn.
+    "2026-11-29T09:00:00.500Z",
     // Stamped with only the spawn second: either side of the spawn.
     "2026-11-29T09:00:00Z",
   ])(
@@ -287,6 +291,17 @@ describe("on a subscription account", () => {
       ).toBeNull();
     },
   );
+
+  test("a refusal from a resumed transcript first seen after the snapshot must still postdate spawn", () => {
+    const refusal = record("claude-code-transcript-sign-in.jsonl");
+    expect(
+      detectWritten(
+        `${JSON.stringify({ ...refusal, timestamp: "2026-11-29T09:00:00.100Z" })}\n`,
+        {},
+        { since: "2026-11-29T09:00:00.500Z" },
+      ),
+    ).toBeNull();
+  });
 
   test("a resumed session's work earlier in the spawn second leaves startup open", () => {
     const refusal = {

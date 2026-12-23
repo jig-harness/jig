@@ -511,7 +511,11 @@ export const claudeAdapter: QuotaAdapter = {
         return {
           argv: [...argv],
           env,
-          correlation: { vendor: claudeVendor, sessionId: resumeValue },
+          correlation: {
+            vendor: claudeVendor,
+            sessionId: resumeValue,
+            resumed: true,
+          },
         };
       }
       // A bare long-form `--resume` (no readable value — `sawResume` true,
@@ -581,6 +585,9 @@ export const claudeAdapter: QuotaAdapter = {
         ? opts.correlation
         : undefined;
     const ourSessionId = claudeCorrelation?.sessionId ?? null;
+    const mayReuseUnseenTranscript =
+      claudeCorrelation?.resumed === true ||
+      opts.preexistingSessionsTruncated === true;
     // Otherwise-valid walls discarded ONLY because they carry a different
     // session id. Zero is the expected reading; a nonzero one with nothing
     // reported means we are looking at real walls and refusing all of them.
@@ -685,15 +692,13 @@ export const claudeAdapter: QuotaAdapter = {
 
       // The byte boundary excludes records already present at the snapshot.
       // The final checkpoint and the charge run between that snapshot and
-      // the spawn, so an earlier invocation can still append to a file that
-      // may predate the pass. Its walls count only from the exact spawn time:
-      // one stamped with just the spawn second could be from either side, and
-      // is left an ordinary pass failure. A model turn so stamped counts as
-      // this pass's work (`workLineOfThisPass`), which never frees a charge.
-      const recordSinceMs =
-        isPreexisting || opts.preexistingSessionsTruncated === true
-          ? sinceMs
-          : sinceFloorMs;
+      // the spawn, so a resumed transcript can contain new records from an
+      // earlier invocation, even if the walk never saw the file. A wall from
+      // a known or possible older transcript must postdate the spawn
+      // millisecond. An ambiguous model turn still counts as possible work.
+      const needLaterWall = isPreexisting || mayReuseUnseenTranscript;
+      const wallSinceMs = needLaterWall ? sinceMs + 1 : sinceFloorMs;
+      const workSinceMs = needLaterWall ? sinceMs : sinceFloorMs;
       // A model turn in this file makes any startup refusal in it stale.
       // Decide that before ranking walls so a recovered refusal cannot
       // displace an earlier usage wall. A bounded tail may omit a model turn.
@@ -704,7 +709,7 @@ export const claudeAdapter: QuotaAdapter = {
         lines.some(
           (line) =>
             isWorkLine(line) &&
-            workLineOfThisPass(line, recordSinceMs, sinceFloorMs),
+            workLineOfThisPass(line, workSinceMs, sinceFloorMs),
         );
       for (const line of lines) {
         if (!mayHoldWall(line)) continue;
@@ -736,8 +741,7 @@ export const claudeAdapter: QuotaAdapter = {
           typeof record.timestamp === "string"
             ? parseMs(record.timestamp)
             : Number.NaN;
-        if (!Number.isFinite(ts) || ts < recordSinceMs || ts > untilMs)
-          continue;
+        if (!Number.isFinite(ts) || ts < wallSinceMs || ts > untilMs) continue;
         // The exact, authoritative binding when we have one: every record
         // Claude Code writes carries the `sessionId` of the session that
         // wrote it, and `prepareSpawn` above chose that id itself before the

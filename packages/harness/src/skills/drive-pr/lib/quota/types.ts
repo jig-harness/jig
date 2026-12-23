@@ -237,6 +237,8 @@ export interface SpawnCorrelation {
    * value character that merely happens to match one.
    */
   sessionId: string | null;
+  /** An explicit Claude resume can reuse a transcript that the walk never saw. */
+  resumed?: true;
 }
 
 /**

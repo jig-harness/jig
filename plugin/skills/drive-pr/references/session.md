@@ -185,10 +185,11 @@ evidence before the spawn:
   Claude scan's part of that warning is withheld when the by-name lookup read
   the pass's session whole, because the pass's own transcript was then
   checked. The pre-spawn walk runs before the final check of the mailbox and claims.
-  A review pass is charged only after that check. In a transcript that
-  existed before the pass, a wall counts only from the exact spawn time.
-  One stamped with only the spawn second may predate the pass, so it is
-  treated as an ordinary failure. Another adapter's truncated scan (Codex) still raises its own.
+  A review pass is charged only after that check. For a resumed session
+  or a transcript that may predate the pass, a wall counts only if its
+  timestamp is later than the spawn millisecond. An ambiguous wall leaves
+  the pass as an ordinary failure. Another adapter's truncated scan (Codex)
+  still raises its own warning.
   Subagent records carry the parent
   session id and use the same exact-id correlation below. Both vendors
   create a session's file when the session starts, so anything
