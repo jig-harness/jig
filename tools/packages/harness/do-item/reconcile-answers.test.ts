@@ -200,7 +200,12 @@ describe("parent-status reconciliation from the port's answers", () => {
 
 describe("listingFromAnswers", () => {
   it("keeps the existing status rules for explicitly non-epic parents", () => {
-    const parent = { identifier: "ENG-1", labels: [], isEpic: false };
+    const parent = {
+      identifier: "ENG-1",
+      state: { name: "In Progress", type: "started" },
+      labels: [],
+      isEpic: false,
+    };
     const child = (
       state: NonNullable<IssueAnswer["state"]>,
       labels: string[] = [],
@@ -256,6 +261,7 @@ describe("listingFromAnswers", () => {
     });
   });
 
+  const unreadable = { state: { name: "Unknown", type: "unknown" } };
   const gaps: Array<
     [string, (i: AnswersInput) => void, boolean | "truncated"]
   > = [
@@ -273,6 +279,21 @@ describe("listingFromAnswers", () => {
     [
       "a parent without labels",
       (i) => delete (i.parent as { labels?: unknown }).labels,
+      "truncated",
+    ],
+    [
+      "a parent with no state",
+      (i) => delete (i.parent as { state?: unknown }).state,
+      "truncated",
+    ],
+    [
+      "a parent with an unreadable state",
+      (i) => (i.parent = { ...i.parent, ...unreadable }),
+      "truncated",
+    ],
+    [
+      "a parent with a malformed state",
+      (i) => ((i.parent as { state: unknown }).state = "Done"),
       "truncated",
     ],
     [
@@ -351,6 +372,7 @@ describe("answers checked against the parent's own listing", () => {
   const parent = {
     identifier: "ENG-1",
     found: true,
+    state: { name: "In Progress", type: "started" },
     labels: [],
     children: [{ identifier: "ENG-2" }, { identifier: "ENG-3" }],
   };

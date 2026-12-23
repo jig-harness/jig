@@ -8,7 +8,8 @@
  *
  * - no parent, or an answer for another issue: the listing failed;
  * - a child listing not read to its end (`complete` not `true`), a parent
- *   without a labels list (a missing `manual-ops` would read as absent), or a
+ *   without a labels list (a missing `manual-ops` would read as absent) or a
+ *   readable state (a completed one would go unnoticed over open children), or a
  *   child whose answer is missing, is for another key, or has an unreadable
  *   state: the listing is truncated. Where the parent's answer lists its
  *   children, the answers must name exactly those keys.
@@ -218,7 +219,9 @@ export function listingFromAnswers(input: AnswersInput): ReconcileInput {
   )
     return { found: false, parentLabels: [], children: [] };
   const parentLabels = labelsOf(parent.labels);
-  if (!input.complete || parentLabels === null) return TRUNCATED;
+  const parentState = readableState(parent.state);
+  if (!input.complete || parentLabels === null || parentState === null)
+    return TRUNCATED;
   // Answers for exactly the children the parent lists: an omitted child
   // would read as done, and an extra one is another issue's.
   // A listing that is present but not an array is unreadable, not omitted.
@@ -242,11 +245,10 @@ export function listingFromAnswers(input: AnswersInput): ReconcileInput {
     childOf(key, answer),
   );
   if (children.some((c) => c === null)) return TRUNCATED;
-  const parentState = readableState(parent.state);
   return {
     found: true,
     parentLabels,
-    ...(parentState === null ? {} : { parentState }),
+    parentState,
     parentNativeType:
       typeof parent.nativeType === "string" ? parent.nativeType : null,
     ...(typeof parent.isEpic === "boolean"

@@ -238,9 +238,11 @@ sub-issues remain open (through an issue key in the branch name, for
 example) is reverted to `in_progress` with a comment, rather than left
 completed.
 
-A harness-created working branch may be kept only when the issue key it
-names is one of the batch's `Closes` rows; a branch named after another
-issue would close that issue on merge.
+The working branch may name only issues that are rows of the batch's `Closes`
+table; a branch named after another issue would close that issue on merge. The
+skill checks the name before the first commit, after every trim and before it
+opens the pull request
+([the working branch](references/working-branch.md)).
 
 ## Evidence
 

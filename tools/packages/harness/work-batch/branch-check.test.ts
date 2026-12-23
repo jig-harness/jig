@@ -1,6 +1,6 @@
 /**
- * The branch-name check for a harness-created working branch: a batch keeps
- * only a branch that names no issue key or one of its `Closes` rows, because a
+ * The branch-name check for a batch's working branch: a batch keeps only a
+ * branch whose every issue key is one of its `Closes` rows, because a
  * tracker integration closes every issue key in a branch name on merge.
  */
 import { afterAll, describe, expect, it } from "bun:test";
@@ -57,7 +57,7 @@ describe("checkHarnessBranch", () => {
       LINEAR_KEYS,
       "{key_lower}-{slug}",
     );
-    expect(r).toMatchObject({ keep: true, key: "ENG-12" });
+    expect(r).toMatchObject({ keep: true, keys: ["ENG-12"] });
     expect(r.reason).toContain("Closes rows");
   });
 
@@ -68,10 +68,39 @@ describe("checkHarnessBranch", () => {
       LINEAR_KEYS,
       "{key_lower}-{slug}",
     );
-    expect(r).toMatchObject({ keep: false, key: "ENG-324" });
+    expect(r).toMatchObject({ keep: false, outside: ["ENG-324"] });
     expect(r.reason).toContain("ENG-324");
     expect(r.reason).toContain("ENG-12, ENG-13");
     expect(r.reason).toContain("pr-plan branch");
+  });
+
+  it.each([
+    ["eng-12-fix-eng-324", ["ENG-12", "ENG-324"]],
+    ["users/alice/eng-324-fix", ["ENG-324"]],
+    ["fix_ENG-324", ["ENG-324"]],
+  ])("refuses %s for a key outside the pattern's place", (branch, named) => {
+    const r = checkHarnessBranch(
+      branch,
+      ["ENG-12"],
+      LINEAR_KEYS,
+      "{key_lower}-{slug}",
+    );
+    expect(r).toMatchObject({ keep: false, keys: named, outside: ["ENG-324"] });
+  });
+
+  it("keeps a branch whose every key is a row, and reads no key inside a word", () => {
+    const check = (branch: string) =>
+      checkHarnessBranch(
+        branch,
+        ["ENG-12", "ENG-13"],
+        LINEAR_KEYS,
+        "{key_lower}-{slug}",
+      );
+    expect(check("eng-12-and-eng-13")).toMatchObject({
+      keep: true,
+      keys: ["ENG-12", "ENG-13"],
+    });
+    expect(check("strateng-7-notes")).toMatchObject({ keep: true, keys: [] });
   });
 
   it("keeps a branch that names no issue key", () => {
@@ -81,7 +110,7 @@ describe("checkHarnessBranch", () => {
       LINEAR_KEYS,
       "{key_lower}-{slug}",
     );
-    expect(r).toMatchObject({ keep: true, key: null });
+    expect(r).toMatchObject({ keep: true, keys: [] });
   });
 
   it("reads a row written in another case", () => {
@@ -95,13 +124,21 @@ describe("checkHarnessBranch", () => {
   });
 
   it("reads a GitHub number key only where the pattern puts it", () => {
+    expect(
+      checkHarnessBranch(
+        "13-fix-12-columns",
+        ["#13"],
+        GITHUB_KEYS,
+        "{key}-{slug}",
+      ),
+    ).toMatchObject({ keep: true, keys: ["#13"] });
     const r = checkHarnessBranch(
       "12-add-export",
       ["#13"],
       GITHUB_KEYS,
       "{key}-{slug}",
     );
-    expect(r).toMatchObject({ keep: false, key: "#12" });
+    expect(r).toMatchObject({ keep: false, outside: ["#12"] });
   });
 });
 
@@ -140,7 +177,8 @@ describe("work-batch branch-check", () => {
     expect(r.status).toBe(3);
     expect(JSON.parse(r.stdout)).toMatchObject({
       branch: "eng-324-add-export",
-      key: "ENG-324",
+      keys: ["ENG-324"],
+      outside: ["ENG-324"],
       keep: false,
     });
   });

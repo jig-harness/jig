@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
 /**
- * Check a working branch the harness created before a batch keeps it:
- * whether the issue key the branch names is one of the batch's `Closes` rows.
+ * Check a batch's working branch before the batch keeps it: whether every
+ * issue key the branch names is one of the batch's `Closes` rows.
  *
  * A tracker integration closes every issue key in a pull request's branch
  * name when the pull request merges, so keeping a branch named after another
  * issue (the epic the workspace was opened from, for example) closes that
- * issue silently. Refusing it keeps the branch's key out of the merge; the
+ * issue silently. Refusing it keeps that key out of the merge; the
  * skill then switches to the name `do-item pr-plan branch` prints, or stops
  * and says why.
  *
@@ -29,10 +29,10 @@ import { WorkBatchConfigError } from "./lib/errors.ts";
 const USAGE =
   "usage: branch-check.ts --branch <name> --closes K1,K2 [--json]\n" +
   "\n" +
-  "  --branch <name>  the branch the harness created, which the batch would keep\n" +
+  "  --branch <name>  the working branch the batch would keep\n" +
   "  --closes K1,K2   the issue keys of the batch's Closes rows";
 
-/** Print whether the branch may be kept; exit 3 when its key is not a row. */
+/** Print whether the branch may be kept; exit 3 when it names a key that is not a row. */
 export async function main(argv: string[]): Promise<number> {
   const parsed = parseArgs(argv, {
     flags: ["json"],
