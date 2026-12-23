@@ -355,6 +355,40 @@ describe("the checklist and the draft record", () => {
     );
   });
 
+  test("a backslash before a pipe in the evidence neither splits the row nor disappears", () => {
+    const criteria = join(scratch, "escaped-pipe");
+    mkdirSync(criteria, { recursive: true });
+    writeFileSync(
+      join(criteria, "M0-sample.yaml"),
+      [
+        "module: M0",
+        "name: sample",
+        "purpose: A pattern that holds an escaped pipe.",
+        "criteria:",
+        "  - id: escaped-pipe",
+        "    level: lite",
+        "    requires: convention",
+        "    statement: A file names both.",
+        "    observe: [both]",
+        "    probe: { grep: { files: [AGENTS.md], pattern: 'a\\|b|c\\d' } }",
+        "",
+      ].join("\n"),
+    );
+    const run = runScript(
+      "score.ts",
+      ["--criteria", criteria],
+      repo({ "AGENTS.md": "# Agents\n" }),
+    );
+    expect(run.err).toBe("");
+    expect(run.code).toBe(0);
+    const row = run.out
+      .split("\n")
+      .find((l) => l.startsWith("| escaped-pipe "));
+    // Both characters of `\|` are escaped, so the pipe cannot end the cell; a
+    // backslash anywhere else stays as the criterion wrote it.
+    expect(row).toContain(String.raw`/a\\\|b\|c\d/`);
+  });
+
   test("the draft carries decided scores, prior answers and declines, and checks once filled", () => {
     const prior = `version: 1
 plugin_version: 0.12.0
