@@ -39,10 +39,13 @@ import {
   busyText,
   type SnapshotLoad,
   pageFailure,
+  pageSmaller,
+  pageAnswered,
   noInbox,
   noHealth,
   hasHealth,
   snapshotViews,
+  SNAPSHOT_ROWS,
   withActiveWork,
   scopeMatches,
   checkPage,
@@ -66,10 +69,6 @@ import { deviceNow } from "./wall-time.ts";
 export type { LiveState };
 
 type Authority = ViewerHelloReply["payload"];
-/** The most rows the contract lets one snapshot page carry. The Hub counts
- * requests per person and minute, so small pages would spend that count on a
- * few page loads of a long history. */
-const SNAPSHOT_ROWS = 200;
 /** How often the plain list is read again where the Hub serves no feed. */
 const LIST_MS = 5_000;
 /** A session the Hub refuses again at once is not opened again at once. */
@@ -290,6 +289,7 @@ export class LiveViewer {
       signal,
       resumable,
       size: SNAPSHOT_ROWS,
+      cap: SNAPSHOT_ROWS,
       waits: 0,
     };
     let cursor = resumed?.cursor;
@@ -353,6 +353,7 @@ export class LiveViewer {
       try {
         this.#assertRetryReady();
         const asked = this.#age.ask();
+        const sentAt = this.#clock.mark();
         const { reply, current } = await this.#protocol.snapshot(
           {
             views,
@@ -362,13 +363,15 @@ export class LiveViewer {
           authority.capabilities,
           signal,
         );
+        const tookMs = this.#clock.mark() - sentAt;
         load.waits = 0;
+        pageAnswered(load, tookMs);
         return { reply, asked, current };
       } catch (error) {
         const failure = pageFailure(error, load, cursor);
         if (!failure) throw error;
         if (failure === "smaller") {
-          load.size = Math.floor(load.size / 2);
+          pageSmaller(load, error);
           continue;
         }
         this.#recordRefusal(error);

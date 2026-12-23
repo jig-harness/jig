@@ -169,12 +169,15 @@ export type Mutation =
 
 type Reply<N extends Route> = Exclude<ViewerCalls[N]["reply"], ErrorEnvelope>;
 
+/** The time a snapshot page has before its read is aborted. */
+export const SNAPSHOT_TIMEOUT_MS = 5_000;
+
 const limits: Record<
   Route,
   readonly [timeoutMs: number, responseBytes: number]
 > = {
   "viewer.hello": [5_000, 128 * 1024],
-  "viewer.snapshot": [5_000, 4_194_304],
+  "viewer.snapshot": [SNAPSHOT_TIMEOUT_MS, 4_194_304],
   "viewer.changes": [40_000, 4_194_304],
   "work.list": [5_000, 1_048_576],
   "work.show": [5_000, 1_048_576],

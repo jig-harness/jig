@@ -6,7 +6,7 @@ import type {
   ViewerSnapshotRequest,
 } from "@jig/protocol/contract";
 import type { KeptWork } from "./kept-work.ts";
-import { ViewerError } from "./protocol.ts";
+import { SNAPSHOT_TIMEOUT_MS, ViewerError } from "./protocol.ts";
 import type { CommittedView } from "./viewer-state.ts";
 
 type Authority = ViewerHelloReply["payload"];
@@ -130,13 +130,25 @@ export interface SnapshotLoad {
   readonly resumable: boolean;
   /** Rows asked of each page, halved for a link that cannot carry them. */
   size: number;
+  /** The most rows growth asks for: full size, or less below a page that was
+   * too large for the link's byte limit. */
+  cap: number;
   /** Refusals in a row that the load waited out. */
   waits: number;
 }
 
+/** The most rows the contract lets one snapshot page carry. The Hub counts
+ * requests per person and minute, so small pages would spend that count on a
+ * few page loads of a long history. */
+export const SNAPSHOT_ROWS = 200;
+
 /** The fewest rows that a slow first page is asked for with. Every later page
  * is as small, so fewer would turn one slow answer into hundreds of requests. */
 const FIRST_ROWS_MIN = 50;
+
+/** A page that answered within this share of its deadline leaves the link
+ * room for more rows; a slower one is not asked for more. */
+const WELL_WITHIN_SHARE = 4;
 
 /** What a failed snapshot page asks of its load, if anything but its end. */
 export function pageFailure(
@@ -155,6 +167,26 @@ export function pageFailure(
   if (tooMuch) return size > least ? "smaller" : undefined;
   const busy = error instanceof ViewerError && busyText.has(error.code);
   return busy && resumable && cursor !== undefined ? "wait" : undefined;
+}
+
+/** Halves a page that was too large or too slow. A page over the link's byte
+ * limit also lowers the load's cap, so growth does not ask for that size
+ * again at once and swing between one that fits and one that does not. */
+export function pageSmaller(load: SnapshotLoad, error: unknown): void {
+  if (error instanceof ViewerError && error.code === "payload-too-large")
+    load.cap = Math.min(
+      load.cap,
+      load.size - Math.max(1, Math.floor(load.size / 4)),
+    );
+  load.size = Math.floor(load.size / 2);
+}
+
+/** Grows a page that answered well within its deadline. Doubling reaches
+ * full-size pages quickly after a stall, and the cap keeps a page over the
+ * byte limit from being asked for again at once. */
+export function pageAnswered(load: SnapshotLoad, tookMs: number): void {
+  if (tookMs > SNAPSHOT_TIMEOUT_MS / WELL_WITHIN_SHARE) return;
+  load.size = Math.min(load.cap, load.size * 2);
 }
 
 export const noInbox: CommittedView["inbox"] = new Map();
