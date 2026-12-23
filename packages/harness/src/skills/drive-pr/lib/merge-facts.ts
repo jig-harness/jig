@@ -867,7 +867,10 @@ function recordPartials(
   }
 }
 
-/** Read permission in the same repository and within the facts read's deadline. */
+/**
+ * Read permission in the same repository and within the facts read's deadline.
+ * It authorizes a merge, so no answer kept from an earlier read is reused.
+ */
 async function verifyAuthors(
   slug: string | null,
   pulls: Map<number, ForgeFacts>,
@@ -879,6 +882,7 @@ async function verifyAuthors(
     env: ghRepoEnvFor(slug),
     timeoutSec: leftMs / 1000,
     signal: AbortSignal.timeout(leftMs),
+    permissionStore: null,
   });
   await Promise.all(
     [...pulls].map(async ([number, facts]) => {
