@@ -125,7 +125,12 @@ function targetsOf(
       if (!pullId || !pull || prNumber === null) return [];
       const boundary = ofRepository(pull.partition);
       const [repositoryId] = boundary;
-      if (!repositoryId || sight.of(boundary) !== "visible") return [];
+      if (
+        !repositoryId ||
+        !sight.seesPartition(pull.partition) ||
+        sight.of(boundary) !== "visible"
+      )
+        return [];
       const behind = isPull ? own.map((opened) => opened.workId) : [pullId];
       return [
         [
@@ -243,7 +248,9 @@ function hiddenWork(tx: Queries, sight: Sight, workIds: readonly string[]) {
     .filter(
       ({ work_id, source, event_id, boundary }) =>
         kindOf(source, event_id) !== undefined &&
-        sight.of(storedBoundaryOr(boundary, inputs.get(work_id))) !== "visible",
+        (sight.of(inputs.get(work_id) ?? []) !== "visible" ||
+          sight.of(storedBoundaryOr(boundary, inputs.get(work_id))) !==
+            "visible"),
     )
     .map(({ work_id, at_ms }) => ({ workId: work_id, atMs: Number(at_ms) }));
   const byWork = grouped(times, ({ workId }) => workId);
