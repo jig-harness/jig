@@ -18,6 +18,8 @@ import {
   controlText,
   failedReadText,
   isPublished,
+  pausedLaneOf,
+  pausedLaneText,
   repairText,
   settledText,
   stateOf,
@@ -249,6 +251,7 @@ function rowReason(
   }
   return fitted(
     [
+      ...pausedLaneText(work),
       ...epicWork,
       ...reasonOf(work, nowMs, visibleHosts, hostVisible, fleetVisible),
     ],
@@ -500,6 +503,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         work.pullJudgment?.checkedAtMs ?? 0,
       ),
       ...(reason ? { reason } : {}),
+      ...pausedLaneOf(work),
       ...attemptDeclineOf(work, hostVisible),
       ...(item.verification === "stale-unverified" ? { checking: true } : {}),
       ...(blockerKinds.length ? { blockerKinds } : {}),
