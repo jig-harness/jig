@@ -60,7 +60,7 @@ user's own fetches. See
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `tool-state` | Runs drive-pr's state reaper in report mode for each configured clone: the files a clone keeps beside the drive's database that the reaper would retire. Receipts retain its full per-family proof. See [expired drive state](#expired-drive-state) for the collection boundary.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `scratch`    | Inventories only declared directory prefixes. Owner records include captured process creation identities; a live owner anywhere in the subtree keeps the root. Where the identity cannot be captured (no readable process table), the record says so and the root is kept as unverified. Missing ownership is a finding. Registered test scopes can be collected only when their persistent registration proves every holder gone; incomplete registrations and other scratch remain report-only.                                                                                                                                                                                                                                                                                                                  |
-| `worktrees`  | Reports Git changes, hidden index flags, operations, pull request state, remote commit coverage, process holders and idleness. The primary checkout and paths outside declared roots are excluded, except the worktrees an agent tool makes inside the clone ([below](#worktrees-an-agent-tool-makes)) and the process opener's runs root. Ignored local content needs preservation evidence unless a rule accounts for it ([below](#ignored-content)); the receipt lists every path set aside and the rule that set it aside. A worktree [Orca](https://www.onorca.dev) manages is marked `runtime: orca` and collected through Orca ([below](#worktrees-orca-manages)); an agent tool's worktree is marked `runtime: agent-tool` and collected with git; a process opener's worktree is marked `runtime: process` and collected with git under shared session admission; other worktrees can only be collected under [declared inactive roots](#worktrees-from-inactive-openers). |
+| `worktrees`  | Reports Git changes, hidden index flags, operations, pull request state, remote commit coverage, process holders and idleness. The primary checkout and paths outside declared roots are excluded, except the worktrees an agent tool makes inside the clone ([below](#worktrees-an-agent-tool-makes)) and the process opener's runs root. Ignored local content needs preservation evidence unless a rule accounts for it ([below](#ignored-content)); the receipt lists every path set aside and the rule that set it aside. A worktree [Orca](https://www.onorca.dev) manages is marked `runtime: orca` and collected through Orca ([below](#worktrees-orca-manages)); an agent tool's worktree is marked `runtime: agent-tool` and collected with git; a process opener's worktree is marked `runtime: process` and collected with git under shared session admission; other worktrees can only be collected under [declared inactive roots](#worktrees-from-inactive-openers). A worktree the run keeps can lose the content rules prove rebuildable, and the receipt measures the space kept worktrees hold ([below](#pruning-kept-worktrees)). |
 | `receipts`   | Machine kind; removes receipts past retention while preserving the latest completed report for each repository and kind. Unfinished receipts and runs whose inventory failed never take that place. Removes the one-time archives of collected worktrees' ignored content past the same retention.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `orca-terminals` | Machine kind, planned when the machine entry names Orca's command (`orca.command`); closes [run tabs](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) whose run was killed before it closed its own tab, and parked run tabs nobody returned to ([below](#run-tabs)). |
 
@@ -113,9 +113,11 @@ Use `gc.inactive_worktree_roots` for directories whose opener has been retired
 or otherwise cannot start new sessions there. Each entry must name a physical
 directory also listed in `gc.worktree_roots`. The base branch and the confirmed
 machine installation must both name the root before collection can act.
-The drive refuses to create a checkout inside any inactive root. Keep an
-active destination first in `gc.worktree_roots` if the drive should create
-worktrees for this repository. With no opt-in, eligible worktrees from
+The drive refuses to create a checkout inside any inactive root, and to drive
+a checkout it finds there (the tree holding the pull request's branch, the
+tree its record names, or the session's own tree), since the collector may
+remove it without the drive's admission. Keep an active destination first in
+`gc.worktree_roots` if the drive should create worktrees for this repository. With no opt-in, eligible worktrees from
 unsupported managers are report-only.
 
 Before reactivating a root, pause scheduled collections and prevent manual
@@ -130,7 +132,60 @@ root, the collector takes exclusive worktree admission, uses the base branch's
 remove hook, checks that the worktree is still in scope and has no process
 holder or newly registered owner, and removes it with Git without forcing.
 This removes the Git worktree. Records in the retired manager remain with
-that manager.
+that manager. A worktree under an inactive root never gets the one-time
+archive of [worktrees made before marking](#ignored-content): its retired
+opener never marked its files, so ignored content no rule accounts for keeps
+the worktree in place.
+
+### Pruning kept worktrees
+
+Most worktrees a run keeps are kept for ignored content no rule accounts for,
+not for anything in their checkout. Such a worktree can still lose what a rule
+proves rebuildable, and keep its checkout and everything else:
+
+- a dependency directory (rule `dependency`), rebuilt from the root
+  `package.json` and the tracked lockfile;
+- a path in `gc.regenerable_paths` (rule `regenerable-path`), from the base
+  branch within the installed bounds;
+- a directory carrying a cache directory tag (rule `cache-tag`).
+
+Nothing under `.context/` is pruned, tagged or not: Jig's working records,
+such as the drive's mailbox and the intent chain, live there. Nothing a
+`gc.verified_files` rule covers is pruned, nor a path holding one. A
+verified file, a drive handoff, a tracked link and every path no rule
+accounts for stay.
+
+Only a worktree whose proof is a `finding`, or eligible but report-only,
+is pruned; a live or unverified checkout keeps everything. The worktree must
+also have no uncommitted or index-hidden changes and no Git operation, and
+must have been idle for the pruning guard: the machine's `gc.prune_idle_days`
+(7 to 365; 0 turns pruning off), or the `worktrees` idle guard when unset. A
+report run names the paths a collecting run would prune under
+`details.prune.targets`, each with its rule, or the reason they stay under
+`details.prune.protected`; it deletes nothing. A collecting run checks again
+under the `worktrees` lock: the same commit and branch, still idle and
+unchanged, each path still listed as ignored and proved rebuildable by the
+same rule, and no process holding the tree. It then removes each path without
+following links, refusing a path below a link or outside the worktree. One
+run spends at most 20 minutes checking kept worktrees for pruning; the rest
+wait for the next run, which finds nothing left to prune in the worktrees
+already pruned. The
+receipt's `details.pruned` lists what it removed and what it skipped.
+
+Pruning cannot exclude writers either, so a process that starts in the
+worktree during pruning can lose a write. It touches only content the rules
+prove rebuildable, so what such a write loses can be rebuilt as well.
+
+**Space kept worktrees hold.** The receipt measures each kept worktree's
+allocated blocks (`details.space`: its allocated bytes, and those under the
+paths it would prune) and records totals across the run on the kind's entry
+(`space`): the kept worktrees measured, their allocated bytes with each hard-
+linked file counted once, the bytes of files with more than one link
+(`sharedBytes`), and the bytes pruning would free (`reclaimableBytes`). A file
+counts as freed only when every one of its links is inside a path to prune, so
+a package store or another worktree sharing its blocks keeps it out of the
+total. Each walk stops after 30 seconds and the run's after 10 minutes; the
+totals then name how many worktrees were not fully measured.
 
 ### Expired drive state
 
@@ -210,7 +265,7 @@ earlier holds unmarked files of the same kind. The first run of a `jig gc`
 that knows the marks records the time in `~/.local/state/jig/gc/marking-since`;
 a worktree whose creation (the time of its `commondir` file in git's
 administrative directory) is older than that gets a one-time archive instead
-of the veto. Right before removal, after the remove hook, the park and the
+of the veto, except under an [inactive root](#worktrees-from-inactive-openers). Right before removal, after the remove hook, the park and the
 last registry read, gc copies the ignored content no rule accounts for into
 `~/.local/state/jig/gc/archives/<date>/<archive>/`, links as links, checks
 that the copy holds as many entries and bytes as the source, and writes the

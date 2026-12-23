@@ -240,10 +240,25 @@ function physicalPlacementPath(path: string): string {
   return join(physicalPlacementPath(parent), basename(path));
 }
 
+/** The clone's `gc.inactive_worktree_roots`, as its configuration in `env` reads. */
+function inactiveRoots(
+  primary: string,
+  env: Record<string, string | undefined>,
+): unknown {
+  const gc = layeredConfig(primary, env).values.gc;
+  return isMapping(gc) ? gc.inactive_worktree_roots : undefined;
+}
+
+/**
+ * Refuse a tree inside an inactive root: collection may remove a worktree
+ * there without the drive's admission, so the drive neither creates one
+ * there nor drives one it finds there.
+ */
 function requireActiveDestination(
   primary: string,
   path: string,
   inactive: unknown,
+  reused = false,
 ): void {
   if (inactive === undefined) return;
   const roots = list(inactive, "gc.inactive_worktree_roots");
@@ -258,7 +273,9 @@ function requireActiveDestination(
     if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
       refuse(
         2,
-        `cannot create a worktree at ${path}: it is in gc.inactive_worktree_roots (${root}); set an active directory first in gc.worktree_roots`,
+        reused
+          ? `cannot drive the worktree at ${path}: it is in gc.inactive_worktree_roots (${root}), where resource collection may remove it; release its branch there (git switch --detach) and arm again from the primary checkout, so the drive places a worktree under an active root`
+          : `cannot create a worktree at ${path}: it is in gc.inactive_worktree_roots (${root}); set an active directory first in gc.worktree_roots`,
       );
   }
 }
@@ -278,8 +295,8 @@ async function createTree(
 ): Promise<string> {
   // The destination clone's configuration, not the one this session selects.
   const gc = layeredConfig(primary, applyEnv(process.env, env)).values.gc;
-  const { worktree_roots: roots, inactive_worktree_roots: inactive } =
-    isMapping(gc) ? gc : {};
+  const roots = isMapping(gc) ? gc.worktree_roots : undefined;
+  const inactive = inactiveRoots(primary, applyEnv(process.env, env));
   const root = Array.isArray(roots) ? roots[0] : undefined;
   if (typeof root !== "string" || root === "")
     refuse(
@@ -403,15 +420,25 @@ export async function placePr(ref: PrRef, cwd: string): Promise<Placement> {
   });
   const all = await trees(clone);
   const primary = (all[0] as Tree).path;
-  if (clone === cwd && here !== primary) return placed(here, false);
   const primaryEnv = destinationEnv(primary, away, process.env, key);
+  // A tree reused from an inactive root could be collected under the drive.
+  const reuse = (tree: string): Placement => {
+    requireActiveDestination(
+      primary,
+      tree,
+      inactiveRoots(primary, applyEnv(process.env, primaryEnv)),
+      true,
+    );
+    return placed(tree, false);
+  };
+  if (clone === cwd && here !== primary) return reuse(here);
   // The destination clone's remote, read as its configuration is.
   const remote = driveRemote(primary, applyEnv(process.env, primaryEnv));
   const branch = await headBranch(clone, ref.pr, remote);
   const holder = all.find((tree) => tree.branch === branch);
-  if (holder !== undefined) return placed(holder.path, false);
+  if (holder !== undefined) return reuse(holder.path);
   const recorded = await recordedTree(all, ref.pr);
-  if (recorded !== null) return placed(recorded, false);
+  if (recorded !== null) return reuse(recorded);
   // Another clone's drive state is not this process's to read.
   const held = admitted(
     otherClone ? launchedHead(ref.pr) : await pendingHead(ref.pr),

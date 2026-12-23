@@ -91,6 +91,7 @@ export function inactiveWorktree(
   return (
     path.ok &&
     path.value === resource.id &&
-    roots.some((root) => within(path.value, root))
+    // The declared roots are lexical; the checkout's path is physical.
+    roots.some((root) => within(path.value, canonicalRoot(root)))
   );
 }

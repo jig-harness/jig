@@ -397,6 +397,13 @@ test("machine guards cannot shorten the kind's default or add authority", () => 
     refusal("Unknown"),
   );
   expect(parseMachine({ hour: 24 })).toMatchObject(refusal("integer"));
+  for (const days of [3, 366, "7", null])
+    expect(parseMachine({ prune_idle_days: days })).toMatchObject(
+      refusal("gc.prune_idle_days must be 0 or an integer from 7 to 365"),
+    );
+  expect(value(parseMachine({ prune_idle_days: 0 })).prune_idle_days).toBe(0);
+  expect(value(parseMachine({ prune_idle_days: 14 })).prune_idle_days).toBe(14);
+  expect(value(parseMachine({}))).not.toHaveProperty("prune_idle_days");
 });
 test("the schedule reports daily and collects weekly or under pressure", () => {
   const policy = { collect_day: 0, min_free_bytes: 100 };

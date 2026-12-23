@@ -454,7 +454,7 @@ const IGNORED_LIST_ARGS = [
   "-z",
 ] as const;
 /** The worktree's ignored content, as git lists it and the rules account for it. */
-async function ignoredContentOf(
+export async function ignoredContentOf(
   path: string,
   policy: WorktreeContentPolicy,
   processOwned: boolean,
@@ -530,7 +530,7 @@ async function trackedAtHead(path: string): Promise<Outcome<Set<string>>> {
   return ok(tracked);
 }
 /** Uncommitted changes, index flags that hide them, and an operation in progress. */
-async function trackedState(
+export async function trackedState(
   path: string,
   admin: string,
 ): Promise<

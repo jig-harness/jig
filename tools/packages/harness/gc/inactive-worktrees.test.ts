@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { existsSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
@@ -125,6 +132,90 @@ test.skipIf(posixOnly).each(["symlink", "symlink with parent traversal"])(
         reason: expect.stringContaining("an Orca removal claim still stands"),
       });
       expect(existsSync(f.tree)).toBe(true);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+test.skipIf(posixOnly)(
+  "an inactive worktree made before marking keeps its undeclared ignored file instead of archiving it",
+  () => {
+    const f = setup();
+    try {
+      f.writeState({ worktrees: [] });
+      writeFileSync(join(f.tree, ".gitignore"), "notes/\n");
+      f.command(["git", "-C", f.tree, "add", ".gitignore"]);
+      f.command(["git", "-C", f.tree, "commit", "-m", "ignore notes"]);
+      f.command(["git", "-C", f.tree, "push", "origin", "topic"]);
+      f.refreshGh();
+      mkdirSync(join(f.tree, "notes"));
+      writeFileSync(join(f.tree, "notes", "msg.txt"), "a person's note\n");
+      writeFileSync(
+        homeConfig(f),
+        dump({ gc: { ...f.machine, repositories: declareInactive(f) } }),
+      );
+      idle(f);
+      // Marking began after the checkout was made.
+      writeFileSync(
+        join(f.state, "marking-since"),
+        `${new Date().toISOString()}\n`,
+      );
+      expect(line(gc(f, ["--collect", "--json"]))).toMatchObject({
+        resource: f.tree,
+        outcome: "finding",
+        reason: expect.stringContaining("notes/"),
+      });
+      expect(readFileSync(join(f.tree, "notes", "msg.txt"), "utf8")).toBe(
+        "a person's note\n",
+      );
+      expect(existsSync(join(f.state, "archives"))).toBe(false);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+test.skipIf(posixOnly)(
+  "an inactive root declared through a link covers the worktrees beneath its physical directory",
+  () => {
+    const f = setup();
+    try {
+      f.writeState({ worktrees: [] });
+      const alias = join(f.root, "roots-alias");
+      symlinkSync(dirname(f.tree), alias, "junction");
+      const [installed] = f.machine.repositories;
+      if (installed === undefined)
+        throw new Error("Missing fixture installation");
+      const declaration = {
+        ...installed.bounds,
+        worktree_roots: [alias],
+        inactive_worktree_roots: [alias],
+      };
+      writeFileSync(
+        join(f.repo, ".config/jig.yaml"),
+        dump({ gc: declaration }),
+      );
+      f.command(["git", "add", ".config/jig.yaml"]);
+      f.command(["git", "commit", "-m", "Set inactive roots"]);
+      f.command(["git", "push", "origin", "main"]);
+      writeFileSync(
+        homeConfig(f),
+        dump({
+          gc: {
+            ...f.machine,
+            repositories: [{ ...installed, bounds: declaration }],
+          },
+        }),
+      );
+      idle(f);
+      expect(line(gc(f, ["--collect", "--json"]))).toMatchObject({
+        resource: f.tree,
+        outcome: "collected",
+      });
+      expect(existsSync(f.tree)).toBe(false);
     } finally {
       rmSync(f.root, { recursive: true, force: true });
     }
