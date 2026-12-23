@@ -37,7 +37,7 @@ export interface LiveState {
   readonly current: boolean;
   readonly phase: Phase;
   readonly problem: string | undefined;
-  /** Privacy-safe failure detail retained for operators, not the status text. */
+  /** Privacy-safe failure detail shown beside the status for operators. */
   readonly diagnostic: string | undefined;
   readonly now: number;
   readonly scopeEpoch: number;
