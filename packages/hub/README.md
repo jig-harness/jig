@@ -435,6 +435,27 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+### Owner's chores on an installed single-machine host
+
+A fresh single-machine install joins without `--owner-eligible`, the grant to
+hold the single writer's owner lease of a repository. The Hub currently
+supports acquiring and renewing that lease. Running the owner's chores
+(notices, pull-request state labels and board updates) still requires the Hub
+to offer those duties and the host to claim and execute them.
+
+The installing person enables lease eligibility with the
+[owner-chores command](../../tools/hub-install/README.md#owners-chores-on-an-installed-single-machine-host),
+which also repeats it during the 90-day grant renewal and lists the credential
+that each chore needs. Each repository opts in on its default branch:
+
+- Pull-request state labels: `dispatch.labels.enabled: true`.
+- Notices: `dispatch.notices_branch`.
+- Board updates: `issue_tracker.states`, or a GitHub Projects board with
+  `issue_tracker.github.states_from: project` and
+  `issue_tracker.github.project`.
+
+The host then keeps the owner lease of each such repository.
+
 ## See releases waiting for a tag
 
 Run `bun main.js releases hub.json OWNER/REPOSITORY` on the Hub. The

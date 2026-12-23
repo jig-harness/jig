@@ -18,6 +18,41 @@ which actors can read, launch and publish.
    separately. Verify repository scope and capabilities in Relay. A viewer
    who approves publishing or merges needs the capability for that action.
 
+## Turn owner's chores on or off
+
+A fresh single-machine install joins without `--owner-eligible`, so the host
+cannot hold the owner role that the owner's chores need. Keep the host's
+`host.json` and `publisher.json` as described in the
+[installed host procedure](../../packages/hub/README.md#run-work-on-a-host).
+
+The Hub does not hand out the chores themselves yet: it offers no owner duty,
+so no label, notice or board update is written under this lease. Enabling
+prepares the host: it checks the credentials and lets the host hold the owner
+lease of each opted-in repository.
+
+1. Opt repositories in under `.config/jig.yaml` on the default branch:
+   - Pull-request state labels: `dispatch.labels.enabled: true`.
+   - Notices: `dispatch.notices_branch: <branch>`.
+   - Board updates: set the workflow states in `issue_tracker.states`; for a
+     GitHub Projects board set `issue_tracker.github.states_from: project`
+     and `issue_tracker.github.project`.
+2. Give the publisher the
+   [credentials that these chores need](../../tools/hub-install/README.md#owners-chores-on-an-installed-single-machine-host).
+3. Enable the host as root, recording the choice and preserving it across
+   renewals:
+
+```sh
+sudo env HOME=/var/lib/jig-agents "$(bun -p process.execPath)" --no-env-file \
+  tools/hub-install/owner-chores.ts enable \
+  --installed /opt/jig/<commit> \
+  --host-config /var/lib/jig-agents/host.json
+```
+
+During the 90-day grant renewal, run the same command with `renew` in place of
+`enable`, so that `--owner-eligible` is repeated. `renew` also completes a
+change that was cut short. To turn the owner role off, use `disable`; `status`
+prints the Hub grant beside the recorded choice.
+
 ## Choose a recovery log
 
 The workflow database is SQLite. The recovery log records decisions first
