@@ -108,6 +108,13 @@ export function feedReads({
     },
   });
 
+  function positionOf({ cursor }: { cursor: string | null }) {
+    const position = feed.positionOf(cursor);
+    return position
+      ? { viewPosition: `${position.serial}:${position.atMs}` }
+      : {};
+  }
+
   const rounds = (
     { workRounds }: HubRequest,
     reader: ViewerAccess,
@@ -252,6 +259,7 @@ export function feedReads({
           );
           return {
             ...answer("viewer.snapshot", message, { ...page, rows }, reader),
+            ...positionOf(page),
             ...(request.activeWork && payload.views.includes("work")
               ? {
                   activeWork: currentActiveWork
@@ -300,12 +308,15 @@ export function feedReads({
               ),
             );
             const updates = rounds(request, verified, batch.updates);
-            return answer(
-              "viewer.batch",
-              message,
-              { ...batch, updates },
-              verified,
-            );
+            return {
+              ...answer(
+                "viewer.batch",
+                message,
+                { ...batch, updates },
+                verified,
+              ),
+              ...positionOf(batch),
+            };
           });
         } finally {
           leave();

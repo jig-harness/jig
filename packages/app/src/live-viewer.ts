@@ -57,7 +57,10 @@ import {
 import { AnswerAge, isFresh } from "./answer-age.ts";
 import { type ChangeRequest, readViewerBatch } from "./viewer-batch.ts";
 import { expiryDelay } from "./viewer-expiry.ts";
+import { viewPositionHeader } from "./view-position.ts";
+import { OpenWorkActions } from "./open-work-actions.ts";
 import { parseServedRelayBuild, RELAY_BUILD_HEADER } from "./sw-policy.ts";
+import { workReadOptions, type Positioned } from "./open-view.ts";
 import { deviceNow } from "./wall-time.ts";
 
 export type { LiveState };
@@ -73,6 +76,7 @@ const LIST_MS = 5_000;
 const SESSION_MS = 5_000;
 
 export class LiveViewer {
+  readonly openWork = new OpenWorkActions(() => this.state);
   readonly #protocol: ViewerProtocol;
   readonly #clock: ServerClock;
   readonly #age = new AnswerAge();
@@ -86,6 +90,7 @@ export class LiveViewer {
   #superseded = false;
   #sessionUntilLocal = 0;
   #phase: Phase = "connecting";
+  #parallelWork = false;
   #problem: string | undefined;
   #diagnostic: string | undefined;
   #scopeEpoch = 0;
@@ -127,6 +132,7 @@ export class LiveViewer {
       confirmedAtMs: this.#confirmedAtMs,
       current: !expired && this.#current,
       phase: expired ? "connecting" : this.#phase,
+      parallelWork: this.#parallelWork,
       problem: this.#problem,
       diagnostic: this.#diagnostic,
       now,
@@ -293,7 +299,7 @@ export class LiveViewer {
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");
       this.#checkStamp(reply.payload, reply.meta?.serverTimeMs, asked.mark);
       const made = this.#age.date(reply.payload, asked);
-      const result = pages.add(reply.payload, made);
+      const result = pages.add(reply.payload, made, reply.viewPosition);
       if (typeof result !== "string") {
         if (resumable) this.#staged = undefined;
         return withActiveWork(result, {
@@ -458,7 +464,6 @@ export class LiveViewer {
     throw new ViewerError("payload-too-large");
   }
 
-  /** A change the Hub records. Repeat it only with the same idempotency key. */
   change<N extends Mutation>(
     kind: N,
     payload: ViewerCalls[N]["request"]["payload"],
@@ -530,14 +535,17 @@ export class LiveViewer {
     kind: N,
     payload: ViewerCalls[N]["request"]["payload"],
     signal: AbortSignal,
-  ): Promise<ViewerAnswer<N>> {
+  ) {
     const { view } = this.state;
-    const answer = await this.#call(kind, payload, signal);
+    const options = workReadOptions(kind);
+    const answer = await this.#call(kind, payload, signal, options);
+    if (options.position && readable(kind, this.#phase, this.#parallelWork))
+      return { ...answer, readPosition: options.position };
     const rowsMoved =
       kind !== "host.capacity" && view?.rows !== this.#view?.rows;
     if (rowsMoved || !readable(kind, this.#phase))
       throw new ViewerError("superseded");
-    return answer;
+    return answer as Positioned<ViewerAnswer<N>>;
   }
 
   async #call<N extends ViewerSessionRoute>(
@@ -546,9 +554,13 @@ export class LiveViewer {
     signal: AbortSignal,
     { csrfToken, onHeaders, askMergeAgain }: ViewerReadOptions = {},
   ): Promise<ViewerAnswer<N>> {
-    const { authority, phase, scopeEpoch } = this.state;
+    const { authority, scopeEpoch } = this.state;
     const connection = this.#loop;
-    if (!authority || !readable(kind, phase) || !connection)
+    if (
+      !authority ||
+      !connection ||
+      !this.openWork.readable(kind, this.#phase, this.#parallelWork, payload)
+    )
       throw new ViewerRefusal("offline");
     if (csrfToken === undefined) this.#assertRetryReady();
     const sent = this.#clock.mark();
@@ -596,6 +608,7 @@ export class LiveViewer {
     this.#clock.clear();
     this.#grantUntil = 0;
     this.#relayBuild = undefined;
+    this.#parallelWork = false;
     if (hadAuthority) {
       this.#scopeEpoch += 1;
       this.#dataVersion += 1;
@@ -647,6 +660,7 @@ export class LiveViewer {
         // that asks again before it has served anything gets a pause.
         if (this.#restarts(error) && !restarted) {
           restarted = true;
+          reuseGrant = this.#age.canReuseGrant(Number(this.#parallelWork));
           continue;
         }
         failures += 1;
@@ -722,7 +736,6 @@ export class LiveViewer {
     }
   }
 
-  /** Shows an answer: live when it is fresh, else as rows nobody confirms. */
   #show(view: CommittedView): boolean {
     const fresh = isFresh(view.madeAtMs ?? 0);
     this.#current = fresh;
@@ -730,7 +743,6 @@ export class LiveViewer {
     return fresh;
   }
 
-  /** Whether the Hub can say what changed since the rows here. */
   get #resumes(): boolean {
     return (
       !!this.#view &&
@@ -809,6 +821,7 @@ export class LiveViewer {
     this.#assertRetryReady();
     const asked = this.#age.ask();
     let relayBuild: string | undefined;
+    let parallelWork = false;
     const reply = await this.#protocol.read(
       "viewer.hello",
       { clientKind: "browser", protocolVersions: [1] },
@@ -817,6 +830,7 @@ export class LiveViewer {
       undefined,
       (h) => {
         relayBuild = parseServedRelayBuild(h.get(RELAY_BUILD_HEADER));
+        parallelWork = h.get(viewPositionHeader) === "1";
       },
     );
     signal.throwIfAborted();
@@ -827,6 +841,7 @@ export class LiveViewer {
     if (this.#authority && !scopeMatches(this.#authority, next)) this.#forget();
     this.#authority = next;
     this.#relayBuild = relayBuild;
+    this.#parallelWork = parallelWork;
     this.#grantUntil = next.grantExpiresAtMs;
     this.#checkStamp(next, reply.meta?.serverTimeMs, asked.mark);
     this.#age.restart(next, asked);
@@ -865,7 +880,7 @@ export class LiveViewer {
       held ? undefined : asked.mark,
     );
     return {
-      part: reply.payload,
+      part: { ...reply.payload, readPosition: reply.viewPosition },
       made: this.#age.date(reply.payload, asked, held),
     };
   }

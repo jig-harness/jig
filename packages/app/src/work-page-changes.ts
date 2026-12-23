@@ -8,7 +8,9 @@ import type { ListQuery } from "./facets.ts";
 import { driveStates } from "./query.ts";
 import { type CommittedView, rowChangesSince } from "./viewer-state.ts";
 
-type Page = WorkListReply["payload"];
+import { feedAfter, type Positioned } from "./open-view.ts";
+
+type Page = Positioned<WorkListReply["payload"]>;
 type Row = ViewerRowUpdate;
 
 /** Which visible facts can change the Hub's answer to an active filter.
@@ -94,6 +96,36 @@ function remainsOnPage(
   return !boundary || beforeBoundary(after, boundary, sort) === true;
 }
 
+function couldChangeMembership(
+  items: readonly Row[],
+  before: CommittedView | undefined,
+  after: CommittedView | undefined,
+): boolean {
+  if (before) return true;
+  const ids = new Set(items.map(({ workId }) => workId));
+  return [...(after?.rows.keys() ?? [])].some((id) => !ids.has(id));
+}
+
+function reconcileOverlap(
+  page: Page,
+  query: ListQuery,
+  before: CommittedView | undefined,
+  after: CommittedView | undefined,
+  alreadyRead: boolean,
+): { page: Page; refresh: boolean } {
+  const items = page.items.flatMap((item) => {
+    const row = after?.rows.get(item.workId);
+    if (!row) return before?.rows.has(item.workId) ? [] : [item];
+    if (!page.readPosition) return [item];
+    return sameFilter(query.filter, item, row) ? [row] : [];
+  });
+  const refresh =
+    items.length !== page.items.length ||
+    !page.readPosition ||
+    (!alreadyRead && couldChangeMembership(items, before, after));
+  return { page: { ...page, items }, refresh };
+}
+
 export function applyWorkPageChanges(
   page: Page,
   query: ListQuery,
@@ -102,14 +134,38 @@ export function applyWorkPageChanges(
   firstPage: boolean,
   boundary: Row | undefined,
 ): { page: Page; refresh: boolean } {
-  const change = rowChangesSince(before, after);
-  if (!change) {
-    // A replacement snapshot gives no change history for this page.
-    const items = page.items.filter(
-      ({ workId }) => !before?.rows.has(workId) || after?.rows.has(workId),
-    );
-    return { page: { ...page, items }, refresh: true };
-  }
+  if (page.readPosition && !feedAfter(page.readPosition, after))
+    return { page, refresh: false };
+  // A catch-up batch can contain changes the page has already read. At the
+  // same storage position only facts that change with time can move the page.
+  const alreadyRead =
+    !!page.readPosition &&
+    page.readPosition.serial === after?.readPosition?.serial;
+  const change =
+    alreadyRead && before?.readPosition?.serial !== after?.readPosition?.serial
+      ? undefined
+      : rowChangesSince(before, after);
+  if (!change) return reconcileOverlap(page, query, before, after, alreadyRead);
+  return applyWorkPageDelta(
+    page,
+    query,
+    before,
+    after,
+    change,
+    firstPage,
+    boundary,
+  );
+}
+
+function applyWorkPageDelta(
+  page: Page,
+  query: ListQuery,
+  before: CommittedView | undefined,
+  after: CommittedView | undefined,
+  change: NonNullable<ReturnType<typeof rowChangesSince>>,
+  firstPage: boolean,
+  boundary: Row | undefined,
+): { page: Page; refresh: boolean } {
   const visible = new Set(page.items.map(({ workId }) => workId));
   let refresh =
     change.removed.size > 0 ||

@@ -31,11 +31,13 @@ function isDispatchable(row: ViewerRowUpdate, state: LiveState): boolean {
 export class WorkActions {
   readonly root = h("div", "work-actions");
   readonly #writes: PersonalWrites;
+  readonly #viewer: LiveViewer;
   readonly #dispatch: SendPanel;
   readonly #hub: HubActions;
 
   constructor(viewer: LiveViewer, writes: PersonalWrites) {
     this.#writes = writes;
+    this.#viewer = viewer;
     this.#dispatch = new SendPanel(writes);
     this.#hub = new HubActions(viewer);
     this.root.append(this.#dispatch.root, this.#hub.root);
@@ -52,6 +54,10 @@ export class WorkActions {
       row !== undefined &&
       subject !== undefined &&
       state.view?.listed === undefined &&
+      (state.phase === "live" ||
+        (hosted &&
+          state.parallelWork &&
+          this.#viewer.openWork.confirmed(row.workId))) &&
       (isDispatchable(row, state) ||
         this.#writes.outcome(subject) !== undefined);
     this.#dispatch.update(

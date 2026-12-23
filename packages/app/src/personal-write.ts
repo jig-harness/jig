@@ -46,6 +46,7 @@ import {
 } from "./github.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { randomHex } from "./protocol.ts";
+import { confirmedDispatchPlace } from "./dispatch-confirmation.ts";
 import { stable } from "./stable.ts";
 import {
   readScopes,
@@ -529,14 +530,16 @@ export class PersonalWrites {
     return `${this.#identity ?? ""}/${id}`;
   }
 
-  /** Why nothing can be sent from this page now, before any target is read. */
-  sessionFault(): string | undefined {
-    const state = this.#viewer.state;
+  sessionFault(openWorkId?: string): string | undefined {
+    const { phase, authority, parallelWork } = this.#viewer.state;
     const transport = transportFault(this.#page.address(), this.#page.phone());
     if (transport) return transport;
-    if (state.phase !== "live" || !this.#page.present())
+    const connected =
+      phase === "live" ||
+      (parallelWork && this.#viewer.openWork.confirmed(openWorkId));
+    if (!connected || !this.#page.present())
       return "Wait for a live connection to Jig.";
-    return state.authority?.principalKind === "human"
+    return authority?.principalKind === "human"
       ? undefined
       : "Only a person can send from here.";
   }
@@ -719,15 +722,12 @@ export class PersonalWrites {
     signal: AbortSignal,
     idempotencyKey = randomHex(16),
   ): Promise<PreparedDispatch> {
-    const fault = this.sessionFault();
+    const fault = this.sessionFault(row.workId);
     if (fault) refuse(fault);
-    dispatchPlaceFor(row, row, this.#viewer.state, refuse);
-    const { row: fresh } = await this.#viewer.show(row.workId, signal);
-    const place = dispatchPlaceFor(fresh, row, this.#viewer.state, refuse);
-    dispatchPlaceFor(
-      await dispatchEvidence(this.#viewer, row.workId, signal),
+    const place = await confirmedDispatchPlace(
+      this.#viewer,
       row,
-      this.#viewer.state,
+      signal,
       refuse,
     );
     return buildHostedPrepared(

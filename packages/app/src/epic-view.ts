@@ -18,7 +18,18 @@ import {
 } from "./epic-graph.ts";
 import { initialQuery, type ListQuery, makeFacets } from "./facets.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import {
+  completeFeed,
+  feedAfter,
+  markWorkConfirmed,
+  PendingWorkRead,
+  type Positioned,
+  type ReadPosition,
+  viewRow,
+  workReadReady,
+} from "./open-view.ts";
 import { onDemandReadDue } from "./viewer-rules.ts";
+import { type CommittedView, rowChangesSince } from "./viewer-state.ts";
 import { mergeStatus } from "./merge-evidence.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 import {
@@ -214,7 +225,9 @@ export class EpicView {
   #query: ListQuery = initialQuery;
   #state: LiveState;
   #signal: AbortController | undefined;
-  #entries = new Map<string, ViewerRowUpdate>();
+  #entries = new Map<string, Positioned<{ row: ViewerRowUpdate }>>();
+  #confirmed: ReadPosition | undefined;
+  #pendingRead: PendingWorkRead | undefined;
   #cursors = new Set<string>();
   #page: PageInfo | undefined;
   #message: string | undefined;
@@ -268,49 +281,73 @@ export class EpicView {
     this.#load.addEventListener("click", () =>
       this.#request(this.#page?.nextCursor ?? undefined),
     );
-    if (this.#state.phase === "live") this.#request();
+    if (workReadReady(this.#state)) this.#request();
     this.#render();
   }
 
   readonly updateEpic = (state: LiveState): void => {
-    const priorRows = this.#state.view?.rows;
-    const nextRows = state.view?.rows;
+    const before = completeFeed(this.#state);
+    const after = completeFeed(state);
     if (state.scopeEpoch !== this.#state.scopeEpoch) this.#reset();
-    if (priorRows !== nextRows) {
-      this.#needsRefresh = true;
-      this.#removeWithdrawn(priorRows, nextRows);
+    if (after && after.rows !== before?.rows) {
+      this.#pendingRead?.see(before, after);
+      this.#reconcile(this.#entries, before, after);
+      if (!state.parallelWork) this.#needsRefresh = true;
+      const change = rowChangesSince(before, after);
+      if (feedAfter(this.#confirmed, after)) {
+        this.#needsRefresh ||= [...(change?.updated ?? [])].some(
+          (id) =>
+            after.rows.get(id)?.epicId === this.#id && !this.#entries.has(id),
+        );
+      }
     }
     this.#state = state;
-    if (state.phase !== "live") {
-      this.#needsRefresh ||= !!this.#signal;
+    if (!workReadReady(state)) {
+      this.#needsRefresh = true;
+      this.#confirmed = undefined;
       this.dispose();
     } else if (
-      this.#needsRefresh ||
-      (!this.#signal && onDemandReadDue(state, this.#askedAt))
+      !this.#signal &&
+      (this.#needsRefresh || onDemandReadDue(state, this.#askedAt))
     ) {
       this.#request(undefined, this.#requestedPages);
     }
     this.#render();
   };
 
-  #removeWithdrawn(
-    prior: ReadonlyMap<string, ViewerRowUpdate> | undefined,
-    current: ReadonlyMap<string, ViewerRowUpdate> | undefined,
+  #reconcile(
+    entries: Map<string, Positioned<{ row: ViewerRowUpdate }>>,
+    before: CommittedView | undefined,
+    after: CommittedView,
   ): void {
-    if (!prior || !current) return;
-    for (const id of this.#entries.keys()) {
-      if (prior.has(id) && !current.has(id)) this.#entries.delete(id);
+    const change = rowChangesSince(before, after);
+    for (const [id, entry] of entries) {
+      const row = after.rows.get(id);
+      const withdrawn =
+        change?.removed.has(id) || (!!before?.rows.has(id) && !row);
+      const current = viewRow(
+        entry.row,
+        row,
+        entry.readPosition,
+        after,
+        withdrawn,
+      );
+      if (!current) entries.delete(id);
+      else if (current !== entry.row)
+        entries.set(id, { ...entry, row: current });
     }
   }
 
   dispose(): void {
     this.#signal?.abort();
     this.#signal = undefined;
+    this.#pendingRead = undefined;
   }
 
   #reset(): void {
     this.dispose();
     this.#entries.clear();
+    this.#confirmed = undefined;
     this.#cursors.clear();
     this.#page = undefined;
     this.#message = undefined;
@@ -328,6 +365,7 @@ export class EpicView {
     const starts = new Set(start ? this.#cursors : []);
     let cursor = start;
     let page: PageInfo | undefined;
+    let position: ReadPosition | undefined;
     for (let index = 0; index < count; index += 1) {
       const response = await this.#viewer.list(
         {
@@ -346,16 +384,18 @@ export class EpicView {
       if (cursor) starts.add(cursor);
       const next = response.page.nextCursor;
       if (next && starts.has(next)) throw new ViewerError("cursor-invalid");
-      for (const item of response.items) entries.set(item.workId, item);
+      for (const row of response.items)
+        entries.set(row.workId, { row, readPosition: response.readPosition });
+      position ??= response.readPosition;
       page = response.page;
       if (next === null) break;
       cursor = next;
     }
-    return { entries, starts, page };
+    return { entries, starts, page, position };
   }
 
   #request(cursor?: string, count = 1): void {
-    if (!this.#id || this.#state.phase !== "live") return;
+    if (!this.#id || !workReadReady(this.#state)) return;
     this.#askedAt = this.#state.now;
     this.dispose();
     this.#needsRefresh = false;
@@ -364,19 +404,34 @@ export class EpicView {
     this.#signal = controller;
     this.#message = undefined;
     this.#render();
+    const before = completeFeed(this.#state);
+    const pending = new PendingWorkRead();
+    this.#pendingRead = pending;
     void this.#readPages(this.#id, cursor, count, controller.signal)
-      .then(({ entries, starts, page }) => {
+      .then(({ entries, starts, page, position }) => {
         if (controller.signal.aborted) return;
+        if (position && pending.missed(position)) {
+          this.#request(undefined, count);
+          return;
+        }
+        for (const [id, entry] of entries)
+          if (entry.readPosition && pending.withdrew(id, entry.readPosition))
+            entries.delete(id);
+        const after = completeFeed(this.#state);
+        if (after) this.#reconcile(entries, before, after);
         this.#entries = entries;
+        this.#confirmed = cursor ? (this.#confirmed ?? position) : position;
         this.#cursors = starts;
         this.#page = page;
         this.#requestedPages = starts.size + 1;
         this.#signal = undefined;
+        this.#pendingRead = undefined;
         this.#render();
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         this.#signal = undefined;
+        this.#pendingRead = undefined;
         if (
           (cursor || count > 1) &&
           error instanceof ViewerError &&
@@ -410,7 +465,8 @@ export class EpicView {
 
   #render(): void {
     const state = this.#state;
-    const live = state.phase === "live";
+    const live = workReadReady(state);
+    markWorkConfirmed(this.root, this.#confirmed, state);
     this.#facets.update(visibleHosts(state), visibleRepositories(state), live);
     this.#updateEpicOptions();
     this.#load.hidden = !this.#page?.hasMore;
@@ -424,12 +480,7 @@ export class EpicView {
       return;
     }
     this.#status.textContent = this.#listingStatus();
-    const roster = state.view?.rows;
-    const rows = roster
-      ? [...this.#entries.values()].map(
-          (item) => roster.get(item.workId) ?? item,
-        )
-      : [];
+    const rows = [...this.#entries.values()].map(({ row }) => row);
     const key = JSON.stringify([
       rows.map((entry) => [
         entry.workId,
