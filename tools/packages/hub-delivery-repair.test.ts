@@ -29,7 +29,10 @@ interface Entry {
 
 /** Run the repair over a fixed log. Its waits end at once, but time stands
  * still until `pass` moves it. */
-function repairOver(entries: () => readonly Entry[], readAttempt = () => {}) {
+function repairOver(
+  entries: () => readonly Entry[],
+  readAttempt = () => undefined,
+) {
   const system = createSystemClock();
   const startedAtMs = system.wallMs();
   let elapsedMs = 0;
@@ -174,7 +177,7 @@ test("deliveries that stay refused cause one full read an hour", async () => {
 
 test("delivery repair measures synchronous retry selection after the log answers", async () => {
   let time = 0;
-  using monitor = enableLoopStalls({ emit: () => {}, now: () => time });
+  using monitor = enableLoopStalls({ emit: () => undefined, now: () => time });
   await using repair = repairOver(
     () => [{ id: "1", minutesAgo: 20, status: 503 }],
     () => {
