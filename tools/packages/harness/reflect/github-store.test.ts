@@ -223,19 +223,163 @@ describe("the GitHub store", () => {
     ]);
   });
 
-  it("does not write to an issue someone who cannot write opened for a change", async () => {
+  it("trusts effective repository write permission, not author association", async () => {
+    const a = sampleFinding(ID(1), "first");
+    await append([a]);
+    const issue = fake.issues[0] as (typeof fake.issues)[number];
+    // An organization member whose repository permission is read-only is ignored.
+    fake.setPermission("org-member", "READ");
+    const byMember = sampleFinding(ID(2), "by a read-only member");
+    fake.addComment(issue, storeComment([byMember]), "org-member", "MEMBER");
+    // An account that can write is trusted without any association.
+    fake.setPermission("contractor", "WRITE");
+    const byContractor = sampleFinding(ID(3), "by a write-capable contractor");
+    fake.addComment(issue, storeComment([byContractor]), "contractor", "NONE");
+    // An app's bot, whose permission GitHub cannot vouch for, is withheld.
+    const byBot = sampleFinding(ID(4), "by an app's bot");
+    fake.addComment(issue, storeComment([byBot]), "helper[bot]", "NONE");
+    expect(await listed()).toEqual([eventText(a), eventText(byContractor)]);
+    expect(fake.countRequests("TrackerCollaborator")).toBe(2);
+
+    const r = await store("diagnose");
+    expectSpawnExit(spawnResult(r), 0, "diagnose");
+    const notices = r.stdout
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line));
+    expect(notices).toEqual([
+      expect.objectContaining({
+        kind: "untrusted-record",
+        author: "org-member",
+        association: "MEMBER",
+      }),
+      expect.objectContaining({
+        kind: "untrusted-record",
+        author: "helper[bot]",
+        association: "NONE",
+      }),
+    ]);
+  });
+
+  it("fails the read when GitHub refuses a permission lookup or names no definite permission", async () => {
+    const a = sampleFinding(ID(1), "first");
+    await append([a]);
+    const issue = fake.issues[0] as (typeof fake.issues)[number];
+    fake.setPermission("maintainer", null);
+    const b = sampleFinding(ID(2), "by a maintainer");
+    fake.addComment(issue, storeComment([b]), "maintainer", "OWNER");
+    for (const op of ["list", "diagnose"] as const) {
+      const r = await store(op);
+      expectSpawnExit(spawnResult(r), EXIT.failed, op);
+      expect(r.stderr).toContain("maintainer");
+    }
+    const r = await store("append", jsonl([sampleDecision(ID(3), b.id, "no")]));
+    expectSpawnExit(spawnResult(r), EXIT.failed, "append");
+    expect(issue.comments).toHaveLength(2);
+
+    fake.setPermission("maintainer", "SOMETHING-NEW");
+    expectSpawnExit(spawnResult(await store("list")), EXIT.failed, "list");
+  });
+
+  it("trusts the signed-in identity's own records when its permission cannot be read", async () => {
+    fake.setPermission(fake.viewer.login, null);
+    fake.viewer.association = "NONE";
+    const a = sampleFinding(ID(1), "first");
+    await append([a]);
+    expect(await listed()).toEqual([eventText(a)]);
+    expect(fake.countRequests("TrackerCollaborator")).toBe(0);
+  });
+
+  it("does not write to an issue a read-only member opened for a change", async () => {
     const a = sampleFinding(ID(1), "first");
     const key = `${a.change.repository}#branch:${a.change.branch}`;
+    fake.setPermission("org-member", "READ");
     const planted = fake.addIssue(
       "planted",
       `<!-- jig-reflection-change: ${encodeURIComponent(key)} -->`,
-      "NONE",
+      "MEMBER",
+      ["jig-reflection"],
+      "org-member",
     );
     await append([a]);
     expect(planted.comments).toHaveLength(0);
     expect(fake.issues).toHaveLength(2);
     expect(await listed()).toEqual([eventText(a)]);
   });
+
+  it("does not write a decision to an issue a read-only member opened, even where a writer filed its finding", async () => {
+    fake.setPermission("org-member", "READ");
+    const planted = fake.addIssue(
+      "planted",
+      "",
+      "MEMBER",
+      ["jig-reflection"],
+      "org-member",
+    );
+    const a = sampleFinding(ID(1), "first");
+    fake.setPermission("maintainer", "WRITE");
+    fake.addComment(planted, storeComment([a]), "maintainer", "MEMBER");
+    const d = sampleDecision(ID(2), a.id, "not actionable");
+    await append([d]);
+    expect(planted.comments).toHaveLength(1);
+    expect(fake.issues).toHaveLength(2);
+    expect(await listed()).toEqual([eventText(a), eventText(d)]);
+  });
+
+  it("does not rewrite the title or description of an issue a read-only member opened", async () => {
+    fake.setPermission("org-member", "READ");
+    const planted = fake.addIssue(
+      "planted",
+      "their own words",
+      "MEMBER",
+      ["jig-reflection"],
+      "org-member",
+    );
+    const a = sampleFinding(ID(1), "first");
+    fake.setPermission("maintainer", "WRITE");
+    fake.addComment(planted, storeComment([a]), "maintainer", "MEMBER");
+    await append([sampleDecision(ID(2), a.id, "not actionable")]);
+    const r = await run([...command(), "repair"], { env, timeoutSec: 60 });
+    expectSpawnExit(
+      { exitCode: r.code, stdout: r.stdout, stderr: r.stderr },
+      0,
+      "repair",
+    );
+    expect(planted.title).toBe("planted");
+    expect(planted.body).toBe("their own words");
+  });
+
+  it("stops counting an author's records once their write permission is revoked", async () => {
+    const a = sampleFinding(ID(1), "first");
+    await append([a]);
+    const issue = fake.issues[0] as (typeof fake.issues)[number];
+    fake.setPermission("maintainer", "WRITE");
+    const b = sampleFinding(ID(2), "by a maintainer");
+    fake.addComment(issue, storeComment([b]), "maintainer", "MEMBER");
+    expect(await listed()).toEqual([eventText(a), eventText(b)]);
+    fake.setPermission("maintainer", "READ");
+    expect(await listed()).toEqual([eventText(a)]);
+  });
+
+  it("retries a permission lookup GitHub could not answer, and fails the read when it never does", async () => {
+    const a = sampleFinding(ID(1), "first");
+    await append([a]);
+    const issue = fake.issues[0] as (typeof fake.issues)[number];
+    fake.setPermission("maintainer", "WRITE");
+    const b = sampleFinding(ID(2), "by a maintainer");
+    fake.addComment(issue, storeComment([b]), "maintainer", "MEMBER");
+    fake.failNext("TrackerCollaborator", 503, "Service Unavailable");
+    expect(await listed()).toEqual([eventText(a), eventText(b)]);
+
+    for (let i = 0; i < 4; i++)
+      fake.failNext("TrackerCollaborator", 503, "Service Unavailable");
+    expectSpawnExit(spawnResult(await store("list")), EXIT.unavailable, "list");
+    for (let i = 0; i < 4; i++)
+      fake.failNext("TrackerCollaborator", 503, "Service Unavailable");
+    const r = await store("append", jsonl([b]));
+    expectSpawnExit(spawnResult(r), EXIT.unavailable, "append");
+    expect(issue.comments).toHaveLength(2);
+  }, 60_000);
 
   it("reads every page of issues and of each issue's comments", async () => {
     const events = [1, 2, 3, 4, 5].map((n) =>
