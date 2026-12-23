@@ -41,7 +41,9 @@ export interface WebhookHandlerOptions extends WorkNotice {
   readonly onLabel?: (target: SourceTarget, label: string) => void;
   /** Told of a signed delivery answered 2xx with nothing to read: a kind the
    * Hub does not use, or an item it keeps no row of. */
-  readonly onIgnored?: (source: WebhookSource, event: string) => void;
+  readonly onIgnored?:
+    | ((source: WebhookSource, event: string) => void)
+    | undefined;
 }
 
 const RETRY_MS = 2_000;

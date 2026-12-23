@@ -816,9 +816,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     forgeId: GITHUB_FORGE,
     ...(linear ? { linear } : {}),
     onLabel: noteLabel,
-    ...(options.onWebhookIgnored
-      ? { onIgnored: options.onWebhookIgnored }
-      : {}),
+    onIgnored: options.onWebhookIgnored,
   });
   return {
     webhook: createWebhookVerifier({ secrets, nowMs }),

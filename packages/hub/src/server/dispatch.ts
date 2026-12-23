@@ -146,6 +146,29 @@ async function authenticate(
   );
 }
 
+/** Health fields an older viewer's closed schema lacks go only to a viewer
+ * that asks for them. */
+function withHealthOptIns(request: HubRequest, reply: HubReply): HubReply {
+  const renewals = request.tokenRenewals ? reply : withoutTokenRenewals(reply);
+  return request.webhookRefusals ? renewals : withoutWebhookRefusals(renewals);
+}
+
+/** A request body as its listener reads it. A webhook must have one, and a
+ * body that does not decode fails the webhook check `body`. */
+function decodedBody(
+  listener: HubListener,
+  path: string,
+  rawBody: Uint8Array,
+): Record<string, unknown> | undefined {
+  if (listener === "webhooks") {
+    if (!rawBody.byteLength) throw failedCheck("body", "invalid-request");
+    return webhookBody(rawBody);
+  }
+  if (rawBody.byteLength) return decodeBody(rawBody);
+  if (path === "/mcp") throw new RequestRefusal("invalid-request");
+  return undefined;
+}
+
 function webhookBody(rawBody: Uint8Array) {
   try {
     return decodeBody(rawBody);
@@ -287,14 +310,7 @@ function decodeRequestMessage(
   correlation: ReplyCorrelation,
 ) {
   const { listener, path, principal, rawBody } = request;
-  const body = rawBody.byteLength
-    ? listener === "webhooks"
-      ? webhookBody(rawBody)
-      : decodeBody(rawBody)
-    : undefined;
-  if (!body && listener === "webhooks")
-    throw failedCheck("body", "invalid-request");
-  if (!body && path === "/mcp") throw new RequestRefusal("invalid-request");
+  const body = decodedBody(listener, path, rawBody);
   const tool = path === "/mcp" && body ? parseToolCall(body) : undefined;
   const message = tool?.message ?? body;
   if (isId(message?.id)) correlation.replyTo = message.id;
@@ -383,12 +399,7 @@ async function dispatchMessage(
   const withQuestions = request.hubQuestions
     ? withAccounts
     : withoutHubQuestions(withAccounts);
-  const withRenewals = request.tokenRenewals
-    ? withQuestions
-    : withoutTokenRenewals(withQuestions);
-  const reply = request.webhookRefusals
-    ? withRenewals
-    : withoutWebhookRefusals(withRenewals);
+  const reply = withHealthOptIns(request, withQuestions);
   checkReply(reply, route, correlation.replyTo);
   return tool
     ? {

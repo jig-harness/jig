@@ -5,7 +5,8 @@
 // counted the same way.
 import type { ViewerHealthSummary } from "@jig/protocol/contract";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
-import type { LogInput } from "../core/log-record.ts";
+import type { LogEventRegistry, LogInput } from "../core/log-record.ts";
+import { WEBHOOK_CHECKS } from "../server/refusal.ts";
 import type { WebhookRefusal, WebhookSource } from "../server/types.ts";
 import type { SourceHealth } from "./source-health.ts";
 
@@ -14,6 +15,23 @@ const HOUR_MS = 3_600_000;
 const MAX_KEPT = 10_000;
 /** Rows Health shows, the largest groups first. */
 const MAX_HEALTH_ROWS = 32;
+
+/** What the two log events may carry: closed codes and short identifiers. */
+export const WEBHOOK_LOG_EVENTS = {
+  "hub.webhook.refused": {
+    code: "identifier",
+    status: "finite",
+    source: { codes: ["github", "linear", "unknown"] },
+    event: "identifier",
+    check: { codes: WEBHOOK_CHECKS },
+    count: "finite",
+  },
+  "hub.webhook.ignored": {
+    source: { codes: ["github", "linear"] },
+    event: "identifier",
+    count: "finite",
+  },
+} as const satisfies LogEventRegistry;
 
 export type WebhookRefusalRow = NonNullable<
   ViewerHealthSummary["webhookRefusals"]

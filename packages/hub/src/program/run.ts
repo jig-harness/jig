@@ -53,8 +53,11 @@ import { rolloutStatusHandler } from "../viewer/rollout-status.ts";
 import { workDispatchActions } from "../viewer/work-dispatch.ts";
 import { workReadHandlers } from "../viewer/work-reads.ts";
 import type { PushDeliveryHandle } from "../push/delivery.ts";
-import { WEBHOOK_CHECKS } from "../server/refusal.ts";
-import { createWebhookLedger, withWebhookRefusals } from "./webhook-ledger.ts";
+import {
+  createWebhookLedger,
+  WEBHOOK_LOG_EVENTS,
+  withWebhookRefusals,
+} from "./webhook-ledger.ts";
 import {
   openOptionalPushStore,
   optionalPushHandlers,
@@ -551,19 +554,7 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         "hub.delivery-repair": { state: { codes: ["on", "off"] } },
         "hub.stopped": {},
-        "hub.webhook.refused": {
-          code: "identifier",
-          status: "finite",
-          source: { codes: ["github", "linear", "unknown"] },
-          event: "identifier",
-          check: { codes: WEBHOOK_CHECKS },
-          count: "finite",
-        },
-        "hub.webhook.ignored": {
-          source: { codes: ["github", "linear"] },
-          event: "identifier",
-          count: "finite",
-        },
+        ...WEBHOOK_LOG_EVENTS,
         "hub.defect": {
           phase: {
             codes: [
