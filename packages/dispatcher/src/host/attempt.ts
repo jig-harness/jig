@@ -331,6 +331,16 @@ export function hostAttempts(
     }
   }
 
+  async function removeAttempt(offer: Offer, grant: Grant) {
+    ports.over?.(grant);
+    try {
+      await workspaceOf(offer, grant).remove();
+    } catch (error) {
+      // What is left takes up space and nothing else: no attempt reuses it.
+      log("cleanup-failed", { workId: grant.workId, reason: String(error) });
+    }
+  }
+
   /** Give the lease back. Until the hub heard it, the slot stays taken. */
   async function release(
     slot: Slot,
@@ -341,13 +351,7 @@ export function hostAttempts(
     // Read before the attempt's directory goes.
     const measured = unreported(slot.read(), rootOf(grant), grant, reason);
     slot.write({ phase: "ending", offer, grant, reason, measured });
-    ports.over?.(grant);
-    try {
-      await workspaceOf(offer, grant).remove();
-    } catch (error) {
-      // What is left takes up space and nothing else: no attempt reuses it.
-      log("cleanup-failed", { workId: grant.workId, reason: String(error) });
-    }
+    await removeAttempt(offer, grant);
     const { workId, attempt } = grant;
     const refused = (event: string) => (code: string) =>
       log(event, { workId, attempt, code });
@@ -846,7 +850,8 @@ export function hostAttempts(
     const kept = keepLease(hub, clock, grant, stop);
 
     async function run() {
-      let reason: ReleaseReason | undefined = "refused-before-launch";
+      let reason: ReleaseReason | "lease-lapsed" | undefined =
+        "refused-before-launch";
       {
         await using lease = kept;
         try {
@@ -865,8 +870,14 @@ export function hostAttempts(
           shutdown.removeEventListener("abort", onShutdown);
         }
       }
+      if (reason === "lease-lapsed") {
+        // The Hub records the lapse and decides when to offer the work again.
+        // Clear this unstarted slot first so recovery never releases it.
+        slot.clear();
+        await removeAttempt(offer, grant);
+        log("left-to-lapse", { workId: grant.workId, attempt: grant.attempt });
+      } else if (reason) await release(slot, offer, grant, reason);
       // The slot stays on disk, where the next process finds it.
-      if (reason) await release(slot, offer, grant, reason);
       else
         log("left-waiting", { workId: grant.workId, attempt: grant.attempt });
       seat.leave();

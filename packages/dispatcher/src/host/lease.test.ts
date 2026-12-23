@@ -4,7 +4,8 @@ import { ReservationWaitEnded, untilHubRead, untilRead } from "./lease.ts";
 import { ProgramFailed } from "./process.ts";
 
 test.each([
-  ["lease-expired", "stopped"],
+  ["lease-expired", "lease-lapsed"],
+  ["lease-lost", "lease-lapsed"],
   ["work-stopped", "stopped"],
   ["host-shutdown", "host-shutdown"],
 ])(
@@ -31,6 +32,18 @@ test("renewing the lease cannot extend the evidence read deadline", async () => 
   await expect(
     untilHubRead(read, AbortSignal.timeout(100), deadline.signal),
   ).rejects.toThrow(new ProgramFailed("The Hub evidence read timed out"));
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+test("an evidence subprocess cancelled by shutdown reports that shutdown", async () => {
+  const cutoff = new AbortController();
+  const read = mock(async () => {
+    cutoff.abort("host-shutdown");
+    throw new ProgramFailed("The forge process was cancelled");
+  });
+  await expect(untilHubRead(read, cutoff.signal)).rejects.toMatchObject({
+    releaseReason: "host-shutdown",
+  });
   expect(read).toHaveBeenCalledTimes(1);
 });
 

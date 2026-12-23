@@ -74,11 +74,16 @@ export async function untilAnswered<T>(
 }
 
 export class HubReadCancelled extends ProgramFailed {
-  readonly releaseReason: "stopped" | "host-shutdown";
+  readonly releaseReason: "stopped" | "host-shutdown" | "lease-lapsed";
 
-  constructor(releaseReason: HubReadCancelled["releaseReason"]) {
+  constructor(reason: unknown) {
     super("The attempt ended before the Hub evidence arrived");
-    this.releaseReason = releaseReason;
+    this.releaseReason =
+      reason === "host-shutdown"
+        ? "host-shutdown"
+        : reason === "work-stopped"
+          ? "stopped"
+          : "lease-lapsed";
   }
 }
 
@@ -95,14 +100,12 @@ export async function untilHubRead<T>(
       const evidence = await read(signal);
       if (!signal.aborted) return evidence;
     } catch (error) {
+      if (signal.aborted && error instanceof ProgramFailed) break;
       if (!hubUnreachable(error)) throw error;
       await pause(RETRY_MS, signal);
     }
   }
-  if (lease.aborted)
-    throw new HubReadCancelled(
-      lease.reason === "host-shutdown" ? "host-shutdown" : "stopped",
-    );
+  if (lease.aborted) throw new HubReadCancelled(lease.reason);
   throw new ProgramFailed("The Hub evidence read timed out");
 }
 
