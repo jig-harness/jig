@@ -2313,7 +2313,7 @@
       "specSha256": "29d7e18fb3357882b47737273dcf1b38787f205562236d74666b0d6b554114bc",
       "disposition": "modeled",
       "rules": ["decisions", "source-intake"],
-      "unchangedReason": "The clarification separates the base-move decision that the source-intake and mergeability models already describe; no route, state, response or obligation the model checks changes."
+      "unchangedReason": "The section now names two cases the handler already had and the source-intake model leaves out: a duplicate delivery adds no obligation, and a tracked branch push takes the base-move decision. The model's watermark and obligation steps are unchanged."
     },
     {
       "id": "OP-SRC-02",
@@ -2324,7 +2324,7 @@
       "specSha256": "6ca8deee01790c710d6ea6fdc6bd9174e5a71aec99ff6ae5210fc432914bbe68",
       "disposition": "modeled",
       "rules": ["decisions", "source-intake"],
-      "unchangedReason": "The clarification states the duplicate acknowledgement the model already has: one obligation per authenticated event key, and no route, state or response the model checks changes."
+      "unchangedReason": "The section now says that a duplicate delivery adds no obligation and that the source scheduler carries unapplied obligations over, also at startup. The source-intake model has no duplicate step, and its watermark and obligation steps are unchanged."
     },
     {
       "id": "OP-SRC-03",
