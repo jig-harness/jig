@@ -55,10 +55,11 @@ and rate limits) can move as they are once those three are passed in.
   no dispatcher outside the Hub and no skill host. The Hub cannot enforce
   this: its binding is its own record, and nothing outside it excludes
   another server. So setup asks the operator to confirm it for each
-  project, and a claim by any other account, which shows in the issue's
-  history (see [Claiming](#claiming)), stops the project until the operator
-  confirms again. Between such a claim and its discovery, two servers can
-  start the same issue.
+  project, and a claim the issue's history shows came from another server
+  (see [Claiming](#claiming)) stops the project until the operator confirms
+  again. Between such a claim and its discovery two servers can start the
+  same issue, and a server that works with a person's credential and writes
+  no marker is not discovered.
 - **An assignment must be traceable to a person.** Work starts from an
   assignment only when the issue's history shows who made it. An assignee
   set when the issue was created, or by an automation rule, starts nothing.
