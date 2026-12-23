@@ -325,7 +325,7 @@ Preserve the generation floor on release. Check it again before policy
 sync and duty admission.
 
 Key `exclusive_target` on canonical source repository identity and
-full branch ref, or tracker workspace and item identity. Acquire the
+full branch ref, or tracker instance, workspace and item identity. Acquire the
 complete set atomically. An attempt can reserve only its own resources.
 A null reservation holds the target for the attempt. Binding it requires
 a matching effect for the same attempt by composite foreign key. Check

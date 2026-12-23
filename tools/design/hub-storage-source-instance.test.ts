@@ -1,0 +1,72 @@
+// Scope: the lease of a tracker assignment belongs to one source instance, and
+// a lease or an offer stored before its key named the instance still counts.
+import { expect, test } from "bun:test";
+import type { Database } from "bun:sqlite";
+import {
+  type HubStorage,
+  openHubStorage,
+} from "../../packages/hub/src/storage/index.ts";
+import {
+  accepted,
+  assignment,
+  claimInput,
+  fixture,
+  grant,
+  offer,
+  propagate,
+  sourcePosition,
+} from "./hub-storage-fixture.ts";
+
+const EARLIER = JSON.stringify([assignment.workspaceId, assignment.itemId]);
+const NAMED = JSON.stringify([
+  assignment.sourceInstanceId,
+  assignment.workspaceId,
+  assignment.itemId,
+]);
+const conflict = { ok: false, code: "exclusive-target-conflict" } as const;
+
+function ready(store: HubStorage) {
+  expect(store.recordDirectoryGrant(grant)).toEqual(accepted);
+  propagate(store, "work");
+  return sourcePosition(store);
+}
+
+const leases = (db: Database) =>
+  db
+    .query("SELECT resource_id,work_id FROM exclusive_target ORDER BY work_id")
+    .values();
+
+test("two source instances with the same workspace and item get separate leases", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const position = ready(store);
+  const other = { ...assignment, sourceInstanceId: "fake.site" };
+  expect(offer(store, "a", position, assignment)).toEqual(accepted);
+  expect(offer(store, "b", position, other)).toEqual(accepted);
+  expect(offer(store, "c", position, other)).toEqual(accepted);
+  expect(store.claimWork(claimInput("a"))).toEqual(accepted);
+  expect(store.claimWork(claimInput("b"))).toEqual(accepted);
+  // Within one instance the item still has one lease.
+  expect(store.claimWork(claimInput("c"))).toEqual(conflict);
+  expect(leases(f.db)).toEqual([
+    [NAMED, "a"],
+    [JSON.stringify(["fake.site", "workspace", "item"]), "b"],
+  ]);
+});
+
+test("a lease stored under the earlier key blocks a second claim until it ends", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const position = ready(store);
+  expect(offer(store, "a", position, assignment)).toEqual(accepted);
+  expect(offer(store, "b", position, assignment)).toEqual(accepted);
+  expect(store.claimWork(claimInput("a"))).toEqual(accepted);
+  f.db.run("UPDATE exclusive_target SET resource_id=?", [EARLIER]);
+
+  expect(store.claimWork(claimInput("b"))).toEqual(conflict);
+  expect(leases(f.db)).toEqual([[EARLIER, "a"]]);
+
+  f.db.run("DELETE FROM exclusive_target");
+  expect(store.claimWork(claimInput("b"))).toEqual(accepted);
+  expect(leases(f.db)).toEqual([[NAMED, "b"]]);
+});

@@ -1,3 +1,4 @@
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { reviewerHold } from "./reviewer-health.ts";
 import { endHeldWishes } from "./merge-wish-rows.ts";
 import { sql } from "drizzle-orm/sql";
@@ -133,6 +134,8 @@ export interface ClaimEvidence {
   readonly evaluationGeneration: number;
 }
 
+const TRACKER_PARTITION = "tracker:";
+
 interface TargetKey {
   readonly kind: ExclusiveTarget["kind"];
   readonly id: string;
@@ -155,15 +158,49 @@ export function targetKey(target: ExclusiveTarget): TargetKey {
         ]),
       };
     case "tracker-assignment":
-      // Separate source bindings can observe the same tracker assignment.
       return {
         kind: target.kind,
         id: canonicalJson([
+          identifier(target.sourceInstanceId),
           identifier(target.workspaceId),
           identifier(target.itemId),
         ]),
       };
   }
+}
+
+/** A lease or offer stored before the source instance joined the key of a
+ * tracker assignment names the workspace and the item only. Such a lease holds
+ * the item until its attempt ends, whichever source asks. */
+function earlierKey({ kind, id }: TargetKey): string | undefined {
+  const parts = parseStoredJson(id);
+  return kind === "tracker-assignment" &&
+    Array.isArray(parts) &&
+    parts.length === 3
+    ? canonicalJson(parts.slice(1))
+    : undefined;
+}
+
+function heldByEarlierKey(tx: Queries, target: TargetKey): boolean {
+  const earlier = earlierKey(target);
+  return (
+    earlier !== undefined &&
+    !!first(
+      tx,
+      sql`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=${target.kind} AND resource_id=${earlier}`,
+    )
+  );
+}
+
+/** Whether an attempt holds this target, under either form of its key. */
+export function targetHeld(tx: Queries, target: TargetKey): boolean {
+  const { kind, id } = target;
+  return (
+    !!first(
+      tx,
+      sql`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=${kind} AND resource_id=${id}`,
+    ) || heldByEarlierKey(tx, target)
+  );
 }
 
 /** The stored body of an offer: its exclusive targets and source evidence. */
@@ -247,8 +284,34 @@ function storedTargetId(kind: string, id: unknown): id is string {
     if (parts.length !== 3) return false;
     const ref = parts[2];
     if (!ref?.startsWith("refs/heads/") || ref === "refs/heads/") return false;
-  } else if (parts.length !== 2) return false;
+  } else if (parts.length !== 3 && parts.length !== 2) return false;
   return canonicalJson(parts) === id;
+}
+
+/** Give a target stored under the earlier key its source instance, which the
+ * offer names beside it: in the issue it follows up, or in the item it read. */
+function withSourceInstance(
+  { kind, id }: TargetKey,
+  inputs: readonly { readonly partition: string; readonly target: string }[],
+  issue: string | undefined,
+): TargetKey {
+  const parts = parseStoredJson(id) as string[];
+  if (kind !== "tracker-assignment" || parts.length !== 2) return { kind, id };
+  const partition = issue
+    ? sourceItemOf(issue)?.partition
+    : inputs.find(
+        (input) =>
+          input.target === id && input.partition.startsWith(TRACKER_PARTITION),
+      )?.partition;
+  return partition === undefined
+    ? { kind, id }
+    : {
+        kind,
+        id: canonicalJson([
+          partition.slice(TRACKER_PARTITION.length),
+          ...parts,
+        ]),
+      };
 }
 
 function validOfferFields(body: object): boolean {
@@ -365,11 +428,14 @@ export function decodeOffer(body: string): ReturnType<typeof offerBody> {
       "invalid-database",
       "invalid stored Hub work offer",
     );
+  const options = offerOptions(value);
   return {
     version: 1,
-    targets,
+    targets: targets.map((target) =>
+      withSourceInstance(target, inputs, options.followup?.issue),
+    ),
     inputs,
-    ...offerOptions(value),
+    ...options,
   };
 }
 
@@ -512,7 +578,7 @@ function targetsMatchWork(
   const [, source, namespace] = workId.split(":");
   const assignment = followup?.issue ?? (pull ? undefined : workId);
   const assignmentKey = assignment
-    ? canonicalJson(assignment.split(":").slice(2))
+    ? canonicalJson(assignment.split(":").slice(1))
     : undefined;
   const projectedRepo = pull ? undefined : workRepositoryId(tx, workId, ref);
   return targets.every(({ kind, id }) => {
@@ -683,6 +749,8 @@ function claim(
     )
   )
     return refuse("exclusive-target-conflict");
+  if (body.targets.some((target) => heldByEarlierKey(tx, target)))
+    return refuse("exclusive-target-conflict");
   if (
     first(
       tx,
@@ -724,8 +792,7 @@ export function appliedClaimFields(
   workId: string,
   attempt: number,
 ): ClaimedTrackerFields | undefined {
-  if (!workId.startsWith("issue:") || workId.startsWith("issue:github.com:"))
-    return undefined;
+  if (issueSourceKind(workId) !== "linear") return undefined;
   const rows = tx.all<{
     action: string | null;
     targetState: string | null;

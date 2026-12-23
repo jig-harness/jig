@@ -59,6 +59,7 @@ import {
   offerBody,
   offeredEventRow,
   offerStands,
+  targetHeld,
   targetKey,
   type WorkOffer,
 } from "./work.ts";
@@ -217,12 +218,7 @@ function obstacle(
     tx,
     sql`SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND terminal IS NULL`,
   );
-  const held = keys.some(({ kind, id }) =>
-    first(
-      tx,
-      sql`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=${kind} AND resource_id=${id}`,
-    ),
-  );
+  const held = keys.some((key) => targetHeld(tx, key));
   if (open || held) return refuse("already-claimed");
   if (coveredByTakeover(tx, workId)) return refuse("already-published");
   if (hasRetrySlot(tx, workId)) {

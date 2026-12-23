@@ -1,3 +1,4 @@
+import { issueSourceKind, sourceKindOf } from "@jig/protocol/source-kind";
 import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 // Scope: the one follow-up that a merge of a pull request of this Hub is owed:
 // whether it is due, whether an offered or a running one still stands, and what
@@ -369,8 +370,7 @@ export function appliedFollowupWrite(
 type TrackerTarget = Extract<EffectTarget, { sourceInstanceId: string }>;
 
 function withinPickupClaim(workId: string, target: TrackerTarget): boolean {
-  if (!workId.startsWith("issue:") || workId.startsWith("issue:github.com:"))
-    return false;
+  if (issueSourceKind(workId) !== "linear") return false;
   const [, sourceInstanceId, , itemId] = workId.split(":");
   if (target.sourceInstanceId !== sourceInstanceId || target.itemId !== itemId)
     return false;
@@ -408,8 +408,9 @@ export function mayMoveTo(
   removeLabels: readonly string[] = [],
   authorizedRemoveLabels?: readonly string[],
 ): boolean {
-  if (source !== "github.com")
-    return state.length > 0 && removeLabels.length === 0;
+  const kind = sourceKindOf(source);
+  if (kind !== "github")
+    return kind === "linear" && state.length > 0 && removeLabels.length === 0;
   if (state !== "closed") return false;
   if (removeLabels.length === 0) return true;
   return (
@@ -424,8 +425,11 @@ export function mayPark(
   { targetState, removeLabels }: GitHubParking,
   authorized: GitHubParking | undefined,
 ): boolean {
-  if (source !== "github.com")
-    return targetState.length > 0 && removeLabels.length === 0;
+  const kind = sourceKindOf(source);
+  if (kind !== "github")
+    return (
+      kind === "linear" && targetState.length > 0 && removeLabels.length === 0
+    );
   return (
     authorized !== undefined &&
     targetState === authorized.targetState &&
