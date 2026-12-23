@@ -13,6 +13,7 @@ import {
   keepIssue,
   keepPull,
   openWork,
+  storeRunningAttempts,
   storeWork,
 } from "./hub-work-fixture.ts";
 
@@ -82,18 +83,12 @@ test("Work choices fit on a phone, use keyboard navigation, and follow browser h
     state: "In Review",
     assignee: "alice",
   });
+  storeRunningAttempts(
+    hub,
+    [50, 51, 52, 91].map((number) => `issue:${FORGE}:1001:${number}`),
+    scratch.clock.now(),
+  );
   storeWork(hub, (db) => {
-    for (const number of [50, 51, 52, 91]) {
-      const id = `issue:${FORGE}:1001:${number}`;
-      db.run(`INSERT INTO work_order VALUES ('work',?, ?,1,1,NULL,1,'{}')`, [
-        id,
-        id,
-      ]);
-      db.run(
-        `INSERT INTO attempt VALUES ('work',?,1,?,'boot',1,?,?,NULL,NULL,NULL,1)`,
-        [id, "d".repeat(32), `lease-${number}`, scratch.clock.now() + 120_000],
-      );
-    }
     db.run(`WITH RECURSIVE seq(n) AS (VALUES(100) UNION ALL SELECT n+1 FROM seq WHERE n<4579)
       INSERT INTO source_item (p,item,source_kind,source_state,repo,issue_key,
         family_revision,evidence_rev,title,workflow,presence)
@@ -181,12 +176,16 @@ test("Work choices fit on a phone, use keyboard navigation, and follow browser h
         });
         await outside.waitFor({ timeout });
         expect(requests).not.toContain("outside");
+        if (screenshots)
+          await page.screenshot({ path: join(screenshots, "queue.png") });
         await outside.click();
         await page.waitForURL(/work=outside/, { timeout });
         await page
           .getByText("In Review", { exact: true })
           .first()
           .waitFor({ timeout });
+        if (screenshots)
+          await page.screenshot({ path: join(screenshots, "outside.png") });
         await page
           .getByRole("link", { name: "Add a keyboard shortcut" })
           .first()
