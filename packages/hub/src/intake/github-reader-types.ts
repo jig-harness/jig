@@ -1,3 +1,4 @@
+import type { configuredReviewer } from "../core/reviewer-health.ts";
 import type {
   InvalidMergeability,
   MergeabilityRequest,
@@ -44,6 +45,11 @@ export interface GithubReaderOptions extends GovernedSource {
   /** Whether a delivery said that this target's pickup or hold label changed. */
   readonly relabelled?: (target: SourceTarget) => boolean;
   /** A pull request that carries the mark of a Hub, this one or another. */
+  readonly onManagedReviewer?: (
+    repositoryId: string,
+    base: ManagedBase,
+    observedAtMs: number,
+  ) => Promise<void>;
   readonly onHubMark?: (mark: HubMark) => Promise<void>;
 }
 
@@ -58,6 +64,9 @@ export interface ListedIssues {
 }
 
 export interface ManagedBase {
+  readonly reviewerPolicy?: NonNullable<
+    ReturnType<typeof configuredReviewer>
+  > | null;
   readonly allowedProviders?: AllowedProviders | null;
   readonly testPostgres?: TestPostgres;
   /** The managed branch authorizes changing these workflow labels to park an issue. */

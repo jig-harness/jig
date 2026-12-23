@@ -38,6 +38,7 @@ import { sourceItemOperations } from "./source-items.ts";
 import { eventBody } from "./source-events.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
+import type { WorkRepository } from "./work-repositories.ts";
 
 /** Follow-ups of one merge that the Hub offers by itself. A person may ask for
  * another one. */
@@ -214,9 +215,24 @@ interface MergeProof extends SourceItemRef {
 
 /** The managed pulls of every listed repository in one statement. Finding the
  * openings reads every effect, so it is done once for all of them. */
-export function managedProofs(tx: Queries, repositoryIds: readonly string[]) {
-  const scopes = sql`SELECT * FROM (${repoScopes}) WHERE repo IN
-    (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))`;
+export function managedProofs(
+  tx: Queries,
+  repositoryIds: readonly WorkRepository[],
+) {
+  const partitions = repositoryIds.flatMap((binding) =>
+    typeof binding === "string" ? [] : [binding.partition],
+  );
+  const ids = repositoryIds.flatMap((binding) =>
+    typeof binding === "string" ? [binding] : [],
+  );
+  const scopeFilter =
+    partitions.length && ids.length
+      ? sql`(p IN (SELECT value FROM json_each(${JSON.stringify(partitions)}))
+          OR repo IN (SELECT value FROM json_each(${JSON.stringify(ids)})))`
+      : partitions.length
+        ? sql`p IN (SELECT value FROM json_each(${JSON.stringify(partitions)}))`
+        : sql`repo IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+  const scopes = sql`SELECT * FROM (${repoScopes}) WHERE ${scopeFilter}`;
   return tx.all<MergeProof>(sql`
     WITH scopes AS MATERIALIZED (${scopes}),
     managed AS MATERIALIZED (
@@ -244,7 +260,7 @@ export function managedProofs(tx: Queries, repositoryIds: readonly string[]) {
  * keeps a pull until it closes without a merge or completes its follow-up. */
 export function managedPullRoster(
   tx: Queries,
-  repositoryIds: readonly string[],
+  repositoryIds: readonly WorkRepository[],
   nowMs: number,
 ) {
   const members: string[] = [];

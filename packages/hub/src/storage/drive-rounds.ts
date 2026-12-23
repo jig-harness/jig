@@ -1,3 +1,5 @@
+import { configuredReviewer } from "../core/reviewer-health.ts";
+import { reviewerHold } from "./reviewer-health.ts";
 // Scope: what the database knows of the repair rounds of one pull request that
 // the Hub's own work opened or that an owner handed over. A round is an attempt
 // on the pull request itself, so its attempt number is the number of the round.
@@ -49,18 +51,12 @@ import {
 } from "./repo-hold-labels.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
+import { RELEASED_BEFORE_START } from "./unstarted.ts";
 import { sourceItemOf } from "./work-id.ts";
 
 /** An effect that may still act, or whose end only a person can say. */
 const UNSETTLED = sql.raw(
   "status IN ('possibly-started','running','possibly-sent','escalated')",
-);
-
-/** A launch known never to have started: a reservation that its released
- * attempt can no longer use, or one that the runner refused outright. Any
- * other launch may have started until reconciliation says otherwise. */
-const NEVER_STARTED = sql.raw(
-  "e.status NOT IN ('reserved','abandoned','definite-refusal')",
 );
 
 /** How many rounds in a row may be released before their agent started
@@ -154,12 +150,7 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
       sql`SELECT r.attempt_no,a.granted_ms,json_extract(o.payload,'$.round') AS round,
         json_extract(a.proposal,'$.roundComparisonMoved') AS moved,
         json_extract(a.proposal,'$.unrelatedChecks') AS unrelated,
-        (a.terminal LIKE 'released:%' AND a.terminal<>'released:completed'
-          AND NOT EXISTS (
-            SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
-              AND e.attempt_no=a.attempt_no AND e.effect_kind='launch'
-              AND ${NEVER_STARTED}
-          )) AS unstarted,
+        ${RELEASED_BEFORE_START} AS unstarted,
         (a.terminal='released:source-ineligible') AS ineligible
         FROM attempt_recovery AS r
         JOIN attempt AS a ON a.p=r.p AND a.work_id=r.work_id AND a.attempt_no=r.attempt_no
@@ -363,6 +354,36 @@ function reviewPermissionFields(
   };
 }
 
+function decideRound(
+  db: Queries,
+  ref: SourceItemRef,
+  facts: RoundFacts,
+  rounds: readonly EarlierRound[],
+  counted: readonly EarlierRound[],
+): RoundDecision {
+  const next = nextRound(facts);
+  if (next.kind !== "round") return next;
+  const { pull, readiness } = facts;
+  const refused = counted.some(
+    ({ comparisonRefused, round }) =>
+      comparisonRefused &&
+      round.headSha === pull.headSha &&
+      round.baseSha === pull.baseSha &&
+      (round.baseBranch === undefined || round.baseBranch === pull.baseBranch),
+  );
+  if (refused) return { kind: "wait", reason: "comparison-refused" };
+  if (refusedAtSource(db, ref, rounds, pull.headSha))
+    return { kind: "person", reason: "refused-at-source" };
+  const reviewer = configuredReviewer(readiness?.policy);
+  if (
+    next.round.task !== "conflict.resolve" &&
+    reviewer &&
+    reviewerHold(db, ref.partition, pull.baseBranch)?.key === reviewer.key
+  )
+    return { kind: "wait", reason: "reviewer-silent" };
+  return next;
+}
+
 /** Where the rounds of a pull request stand, or undefined when it is not one
  * that this Hub looks after. With `assumed`, as if it had been taken over. */
 export function roundState(
@@ -427,20 +448,7 @@ export function roundState(
     answered: answeredPoints(db, workId),
     rounds: bound,
   };
-  const next = nextRound(facts);
-  const refused = counted.some(
-    ({ comparisonRefused, round }) =>
-      comparisonRefused &&
-      round.headSha === pull.headSha &&
-      round.baseSha === pull.baseSha &&
-      (round.baseBranch === undefined || round.baseBranch === pull.baseBranch),
-  );
-  let decision = next;
-  if (next.kind === "round") {
-    if (refused) decision = { kind: "wait", reason: "comparison-refused" };
-    else if (refusedAtSource(db, ref, rounds, headSha))
-      decision = { kind: "person", reason: "refused-at-source" };
-  }
+  const decision = decideRound(db, ref, facts, rounds, counted);
   const task = counted.at(-1)?.round.task;
   const newest = task && { task, number: roundsLike(task, bound) };
   return {

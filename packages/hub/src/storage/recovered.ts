@@ -1,3 +1,4 @@
+import { reviewerHealthOperations } from "./reviewer-health.ts";
 import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 import { baseMergeabilityOperations } from "./base-mergeability.ts";
 import { mergePublisherOperations } from "./merge-publisher.ts";
@@ -138,6 +139,18 @@ interface MutationConfig {
 }
 
 type Refused = Extract<Decision, { ok: false }>;
+
+interface GatheredPart {
+  readonly decide: (db: Queries) => Decision;
+  readonly answer: PromiseWithResolvers<Decision>;
+}
+
+/** What `together` gathered for one partition. Filled while `build` runs. */
+interface GatheredGroup {
+  readonly partition: string;
+  readonly locks: string[];
+  readonly parts: GatheredPart[];
+}
 
 export type RecoveryMutation = <Result extends Decision>(
   partition: string,
@@ -286,7 +299,14 @@ function coordinatorWriter(
     return readHead(db, partition);
   }
 
-  const mutate: RecoveryMutation = (partition, alsoLock, decide, config) =>
+  /** `discarded` counts the row changes that `decide` made and undid. */
+  const decision = <Result extends Decision>(
+    partition: string,
+    alsoLock: readonly string[],
+    decide: (db: Queries, opId: string) => Result,
+    config: MutationConfig | undefined,
+    discarded: () => bigint,
+  ) =>
     write(async (position, beginDurableWrite) => {
       const local = lockedHead(partition, alsoLock);
       if (!local) return refuse("missing-partition");
@@ -301,7 +321,7 @@ function coordinatorWriter(
       const changes = capture(partition);
       const outcome = decide(db, opId);
       if (!outcome.ok || !outcome.changed) return outcome;
-      const payload = changes();
+      const payload = changes(discarded());
       const feedChange = feedChangeOf(writes(partition, payload));
       const evidence = config?.evidence?.();
       const request: AppendRecoveryEntry = {
@@ -351,6 +371,96 @@ function coordinatorWriter(
         return outcome;
       });
     });
+
+  const mutate: RecoveryMutation = (partition, alsoLock, decide, config) =>
+    decision(partition, alsoLock, decide, config, () => 0n);
+
+  const totalChanges = sqlite.query<{ count: bigint }, []>(
+    "SELECT total_changes() AS count",
+  );
+
+  /** Make the decisions of one partition that `together` gathers one
+   * decision: one log entry and one commit. It takes its place in the writer's
+   * queue when the first of them is asked for, and runs once `build` returned,
+   * so it decides them all. Each part runs in a savepoint of its own and keeps
+   * its own outcome, so a part that refuses, changes nothing or throws leaves
+   * the rest as they would stand alone. The decision is refused, or fails, for
+   * all of them at once. */
+  async function decideGathered(group: GatheredGroup) {
+    const outcomes = new Map<GatheredPart, Decision | { error: unknown }>();
+    let discarded = 0n;
+    const count = () => totalChanges.get()?.count ?? 0n;
+    try {
+      const decided = await decision(
+        group.partition,
+        group.locks,
+        (db) => {
+          outcomes.clear();
+          discarded = 0n;
+          let kept = false;
+          for (const part of group.parts) {
+            const before = count();
+            sqlite.run("SAVEPOINT gathered");
+            let outcome: Decision | { error: unknown };
+            try {
+              outcome = part.decide(db);
+            } catch (error) {
+              outcome = { error };
+            }
+            if ("ok" in outcome && outcome.ok && outcome.changed) {
+              sqlite.run("RELEASE gathered");
+              kept = true;
+            } else {
+              sqlite.run("ROLLBACK TO gathered");
+              sqlite.run("RELEASE gathered");
+              discarded += count() - before;
+            }
+            outcomes.set(part, outcome);
+          }
+          return kept ? changed : unchanged;
+        },
+        undefined,
+        () => discarded,
+      );
+      for (const part of group.parts) {
+        const outcome = outcomes.get(part);
+        if (!decided.ok || outcome === undefined) part.answer.resolve(decided);
+        else if ("error" in outcome)
+          part.answer.reject(storageFailure(outcome.error));
+        else part.answer.resolve(outcome);
+      }
+    } catch (error) {
+      for (const part of group.parts) part.answer.reject(error);
+    }
+  }
+
+  /** Gather the decisions that `build` asks for, in its synchronous part, and
+   * make those of each partition one decision. A pass that writes many rows
+   * then waits for the disk once instead of once a row. Each partition's
+   * decision keeps the place of its first part among the writer's other
+   * decisions. One asked for after `build` returned is made alone. */
+  function together<T>(build: (gathered: Mutate<Promise<Decision>>) => T): T {
+    const groups = new Map<string, GatheredGroup>();
+    let open = true;
+    try {
+      return build((partition, alsoLock, decide) => {
+        if (!open) return mutate(partition, alsoLock, decide);
+        let group = groups.get(partition);
+        if (!group) {
+          group = { partition, locks: [], parts: [] };
+          groups.set(partition, group);
+          void decideGathered(group);
+        }
+        for (const key of alsoLock)
+          if (!group.locks.includes(key)) group.locks.push(key);
+        const answer = Promise.withResolvers<Decision>();
+        group.parts.push({ decide, answer });
+        return answer.promise;
+      });
+    } finally {
+      open = false;
+    }
+  }
 
   function sign<T>(
     emit: () => T,
@@ -527,6 +637,7 @@ function coordinatorWriter(
 
   return {
     mutate,
+    together,
     sign,
     purge,
     addPartition,
@@ -616,7 +727,11 @@ export async function recoverHubStorage(
         sourceListingOperations(read),
         linearListingOperations(read, mutate),
       ),
-      Object.assign(sourceGapOperations(read), pullReadinessOperations(read)),
+      Object.assign(
+        sourceGapOperations(read),
+        pullReadinessOperations(read),
+        reviewerHealthOperations(read, writer.mutate, now),
+      ),
     ),
     Object.assign(
       inventoryOperations(read, mutate),
@@ -786,6 +901,17 @@ export async function recoverHubStorage(
           mergePublisherOperations(writer.mutate, fence.recoveryEpoch, now),
         ),
         {
+          /** Record the source reads that `build` asks for as one decision
+           * for each partition, each read with its own outcome. */
+          recordReadsTogether<T>(
+            build: (
+              reads: ReturnType<typeof sourceReadOperations<Promise<Decision>>>,
+            ) => T,
+          ): T {
+            return writer.together((gathered) =>
+              build(sourceReadOperations(read, gathered, now)),
+            );
+          },
           addPartition: writer.addPartition,
           serving: writer.serving,
           partitionHead: (partition: string) => readHead(read, partition),

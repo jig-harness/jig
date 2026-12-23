@@ -1,3 +1,8 @@
+import {
+  activeReviewerAlarm,
+  ingestReviewerAlarms,
+  notificationBatches,
+} from "./reviewer-alarms.ts";
 // Scope: non-blocking background Web Push delivery worker.
 // Wakes on Hub decisions, reads only incrementally changed work IDs from
 // `stream_delta` (never scanning all items per send), persists bounded pending
@@ -12,7 +17,11 @@ import {
   observeLoopPass,
 } from "../adapters/loop-stalls.ts";
 import { visibleHosts } from "../adapters/viewer/recovered-directory.ts";
-import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
+import {
+  type BoundRepository,
+  repositoryNameOf,
+  repositoryScope,
+} from "../adapters/viewer/work-rows.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { SourcesConfig } from "../program/sources-config.ts";
 import { FEED_DECISIONS } from "../storage/feed-changes.ts";
@@ -43,10 +52,9 @@ import {
   subscriptionLapsed,
 } from "./store.ts";
 import {
-  buildTokenAlarmRows,
+  ingestTokenAlarms,
   canSeeTokenAlarm,
   isTokenAlarmCurrent,
-  ownerAlarmStates,
   ownerIdOfTokenWork,
   ownerReposMap,
 } from "./token-alarms.ts";
@@ -61,25 +69,26 @@ const YIELD_EVERY_ITEMS = 32;
 
 export interface PushDeliveryStorage
   extends Pick<
-    RecoveredHubStorage,
-    | "feedPosition"
-    | "changedWorkSince"
-    | "openPullIds"
-    | "withPushSeedBoundary"
-    | "keepPushTransitions"
-    | "pushTransitionsSince"
-    | "workItem"
-    | "openedPullsIn"
-    | "escalatedEffectsOf"
-    | "mergeWishOf"
-    | "findViewer"
-    | "admitsViewer"
-    | "findSession"
-    | "enrollments"
-    | "onDecision"
-    | "serving"
-    | "ready"
-  > {}
+      RecoveredHubStorage,
+      | "feedPosition"
+      | "changedWorkSince"
+      | "openPullIds"
+      | "withPushSeedBoundary"
+      | "keepPushTransitions"
+      | "pushTransitionsSince"
+      | "workItem"
+      | "openedPullsIn"
+      | "escalatedEffectsOf"
+      | "mergeWishOf"
+      | "findViewer"
+      | "admitsViewer"
+      | "findSession"
+      | "enrollments"
+      | "onDecision"
+      | "serving"
+      | "ready"
+    >,
+    Partial<Pick<RecoveredHubStorage, "reviewerHealth">> {}
 
 export interface PushDeliveryOptions {
   readonly instanceId: string;
@@ -182,6 +191,9 @@ async function runBounded<T>(
 interface InspectionEnv extends PushWorkScope {
   readonly storage: PushDeliveryStorage;
   readonly store: PushStore;
+  /** Names of the Hub's own repositories by stable ID, for alarms about a
+   * repository rather than a work item. */
+  readonly repoNames: ReadonlyMap<string, string>;
   readonly ownerRepos: ReadonlyMap<string, readonly string[]>;
 }
 
@@ -233,6 +245,8 @@ function revalidatePendingItem(
   sharedOpenings?: ReadonlyMap<string, SharedPullOpenings>,
 ): PushCandidateEvent | undefined {
   if (!sub.eventKinds.includes(item.kind)) return undefined;
+  if (item.kind === "reviewer-silent")
+    return activeReviewerAlarm(env, viewer, item) ? item : undefined;
   if (item.kind === "token-renewal") {
     const ownerId = ownerIdOfTokenWork(item.workId);
     if (
@@ -327,6 +341,8 @@ function authorizeEvent(
   event: PushCandidateEvent,
   sharedOpenings?: SharedPullOpenings,
 ): boolean {
+  if (event.kind === "reviewer-silent")
+    return activeReviewerAlarm(env, viewer, event);
   if (event.kind === "token-renewal") {
     const ownerId = ownerIdOfTokenWork(event.workId);
     return (
@@ -337,11 +353,11 @@ function authorizeEvent(
   }
   const currentWork = env.storage.workItem(
     event.workId,
-    env.allRepositoryIds,
+    env.allRepositories,
     event.workId.startsWith("pull:") ? sharedOpenings : undefined,
   );
   const currentRepo = currentWork
-    ? env.repoNames.get(currentWork.item.repositoryId ?? "")
+    ? env.repoNameOf(currentWork.item)
     : undefined;
   return (
     currentRepo !== undefined &&
@@ -523,7 +539,8 @@ export function startPushDelivery(
     repoNames: new Map(
       repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
     ),
-    allRepositoryIds: repositories.map(({ repositoryId }) => repositoryId),
+    repoNameOf: repositoryNameOf(repositories),
+    allRepositories: repositoryScope(repositories),
     ownerRepos: ownerReposMap(options.sources),
   };
 
@@ -766,10 +783,7 @@ export function startPushDelivery(
       store.deletePendingKeys(sub.subscriptionId, dropKeys);
     if (finalEvents.length === 0) return;
 
-    // Never collapse token-renewal health alerts into mixed work bursts.
-    const tokenEvents = finalEvents.filter((e) => e.kind === "token-renewal");
-    const workEvents = finalEvents.filter((e) => e.kind !== "token-renewal");
-    for (const batch of [tokenEvents, workEvents]) {
+    for (const batch of notificationBatches(finalEvents)) {
       if (batch.length === 0) continue;
       if (!(await sendBatch(sub, eligibility.viewer, batch, openings))) return;
     }
@@ -810,27 +824,6 @@ export function startPushDelivery(
     return dueIds;
   }
 
-  function ingestTokenAlarms(
-    subs: readonly StoredPushSubscription[],
-    nowMs: number,
-  ): void {
-    if (!options.sources) return;
-    const states = ownerAlarmStates(options.sources, nowMs);
-    if (states.length === 0) return;
-    store.commitTokenAlarms(
-      states,
-      (transitions) =>
-        buildTokenAlarmRows({
-          transitions,
-          subs,
-          viewerOf: (viewerId) => activePushViewer(storage, viewerId, nowMs),
-          ownerRepos: env.ownerRepos,
-          nowMs,
-        }),
-      nowMs,
-    );
-  }
-
   async function drain(): Promise<void> {
     if (stopping.signal.aborted) return;
     try {
@@ -854,7 +847,20 @@ export function startPushDelivery(
         return found;
       });
       measureLoopWork(() => {
-        ingestTokenAlarms(subs, nowMs);
+        ingestTokenAlarms({
+          sources: options.sources,
+          commit: (...args) => store.commitTokenAlarms(...args),
+          subs,
+          viewerOf: (id) => activePushViewer(storage, id, nowMs),
+          ownerRepos: env.ownerRepos,
+          nowMs,
+        });
+        ingestReviewerAlarms(
+          env,
+          subs,
+          (id) => activePushViewer(storage, id, nowMs),
+          nowMs,
+        );
         store.pruneExpired(nowMs);
       });
       const dueIds = await collectDueSubscriptions(subs, nowMs);

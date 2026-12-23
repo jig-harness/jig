@@ -136,7 +136,8 @@ export function hostChoice(storage: Storage, nowMs: number) {
   /** The host for an offer in `repo` for `stage`, the one named by `prefer`
    * when it may take it, else the one with the most free room for that stage.
    * `takenOver` asks for one that carries on a pull request which was handed
-   * over. */
+   * over. The host named by `avoid` comes last: it gave the work back before
+   * its agent started, so it takes it only when no other host can. */
   function pick(
     repo: string,
     prefer?: string,
@@ -145,6 +146,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
     stage: HostStage = "pickup",
     allowedProviders?: AllowedProviders | null,
     testPostgres?: TestPostgres,
+    avoid?: string,
   ): HostChoice {
     if (!hosts.length) return { why: "no-host" };
     const serving = servingRepo(repo);
@@ -188,6 +190,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
     const [host] = open.toSorted(
       (a, b) =>
         turnOf(a) - turnOf(b) ||
+        Number(a.hostId === avoid) - Number(b.hostId === avoid) ||
         Number(b.hostId === prefer) - Number(a.hostId === prefer) ||
         free(b, stage) - free(a, stage) ||
         loadOf(a.hostId).held - loadOf(b.hostId).held ||
@@ -265,6 +268,7 @@ export const offerToHost = (
   {
     repo,
     prefer,
+    avoid,
     workId,
     takenOver,
     stage = "pickup",
@@ -273,6 +277,7 @@ export const offerToHost = (
   }: {
     readonly repo: string;
     readonly prefer?: string | undefined;
+    readonly avoid?: string | undefined;
     readonly workId: string;
     readonly takenOver?: boolean;
     readonly stage?: HostStage;
@@ -294,6 +299,7 @@ export const offerToHost = (
       stage,
       allowedProviders,
       testPostgres,
+      avoid,
     );
     return chosen.host
       ? (await offer(chosen.host, choices.lifetime(repo))).ok
