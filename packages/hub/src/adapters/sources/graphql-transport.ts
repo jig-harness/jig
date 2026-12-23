@@ -1,3 +1,4 @@
+import { MERGEABILITY_OPERATION } from "../../intake/github-base-mergeability.ts";
 // Scope: how the Hub's trusted readers send a GraphQL query to GitHub or
 // Linear. The credential is read again for each query, so the host can
 // replace its file while the Hub runs.
@@ -219,8 +220,12 @@ export function createGraphqlTransport(options: GraphqlTransportOptions): {
         destination: GRAPHQL_URL[source],
       });
     const faults = source === "github" ? PULL_FAULTS.get(operation) : undefined;
-    const send = (options: HttpOptions, request: HttpRequest) =>
-      sendRead(options, request, faults);
+    // The owner scheduler budgets each retry in a later slot.
+    const send =
+      operation === MERGEABILITY_OPERATION
+        ? sendOnce
+        : (options: HttpOptions, request: HttpRequest) =>
+            sendRead(options, request, faults);
     return sendOperation(send, {
       operation,
       query,

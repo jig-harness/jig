@@ -15,6 +15,7 @@ import {
   type Mutation,
   ViewerError,
   type ViewerCalls,
+  type ViewerReadOptions,
   ViewerRefusal,
   type ViewerProtocol,
 } from "./protocol.ts";
@@ -405,12 +406,9 @@ export class LiveViewer {
   }
 
   publication(workId: string, signal: AbortSignal) {
-    return this.#call(
-      "work.publication.show",
-      { workId },
-      signal,
-      this.#authority?.csrfToken,
-    );
+    return this.#call("work.publication.show", { workId }, signal, {
+      csrfToken: this.#authority?.csrfToken,
+    });
   }
 
   async show(workId: string, signal: AbortSignal) {
@@ -419,8 +417,10 @@ export class LiveViewer {
     return result;
   }
 
-  merge(workId: string, signal: AbortSignal) {
-    return this.#call("merge.show", { workIds: [workId] }, signal);
+  merge(workId: string, signal: AbortSignal, askMergeAgain = false) {
+    return this.#call("merge.show", { workIds: [workId] }, signal, {
+      askMergeAgain,
+    });
   }
 
   async thread(payload: FeedThreadGetRequest["payload"], signal: AbortSignal) {
@@ -481,7 +481,7 @@ export class LiveViewer {
     const csrfToken = this.#authority?.csrfToken;
     if (csrfToken === undefined)
       return Promise.reject(new ViewerRefusal("csrf-failed"));
-    return this.#call(kind, payload, signal, csrfToken, onHeaders);
+    return this.#call(kind, payload, signal, { csrfToken, onHeaders });
   }
 
   request(requestId: string, signal: AbortSignal) {
@@ -514,7 +514,7 @@ export class LiveViewer {
       "viewer.token.list",
       { limit: 50, ...(pageCursor === undefined ? {} : { pageCursor }) },
       signal,
-      this.#authority?.csrfToken,
+      { csrfToken: this.#authority?.csrfToken },
     );
   }
 
@@ -526,7 +526,7 @@ export class LiveViewer {
       "push.config",
       endpoint === undefined ? {} : { endpoint },
       signal,
-      csrfToken,
+      { csrfToken },
     );
   }
 
@@ -559,8 +559,7 @@ export class LiveViewer {
     kind: N,
     payload: ViewerCalls[N]["request"]["payload"],
     signal: AbortSignal,
-    csrfToken?: string,
-    onHeaders?: (headers: Headers) => void,
+    { csrfToken, onHeaders, askMergeAgain }: ViewerReadOptions = {},
   ): Promise<Answer<N>> {
     const { authority, phase, scopeEpoch } = this.state;
     const connection = this.#loop;
@@ -578,6 +577,7 @@ export class LiveViewer {
         csrfToken ??
           (kind === "health.stall" ? authority.csrfToken : undefined),
         onHeaders,
+        askMergeAgain,
       );
       active.throwIfAborted();
       if (scopeEpoch !== this.#scopeEpoch) throw new ViewerError("superseded");

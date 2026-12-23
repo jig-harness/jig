@@ -37,6 +37,7 @@ interface HostInput {
   readonly draftBody?: string;
   readonly snapshotOut?: string;
   readonly followupComment?: string;
+  readonly maxSleepMs?: number;
 }
 
 const clock: HostClock = {
@@ -332,7 +333,23 @@ async function run() {
     join(config.state, `${config.instance}.attempt.json`),
   );
   const slot = slots.held()[0] ?? slots.open();
-  const effects = hostEffects(config, state.current().hostId, hub, clock, log);
+  const publisherSleep =
+    input.maxSleepMs === undefined
+      ? undefined
+      : (ms: number, waitSignal?: AbortSignal) =>
+          sleep(
+            Math.min(ms, input.maxSleepMs ?? ms),
+            undefined,
+            waitSignal ? { signal: waitSignal } : undefined,
+          );
+  const effects = hostEffects(
+    config,
+    state.current().hostId,
+    hub,
+    clock,
+    log,
+    publisherSleep,
+  );
   const { signal } = new AbortController();
 
   if (input.mode === "recover") {

@@ -792,6 +792,11 @@ Complete CLI exit-code table (`jig hub * --json` / `--jsonl`):
 - **Health sources:** `health.degradedSources` names each source with a read that the Hub still owes itself, that it cannot read now, or that it never listed to the end: a repository as `owner/name`, the issues of a separate tracker as `linear:owner/name`, both within the grant. It comes with `health.hubCircuitBreakers` for a viewer with `health.read`. Without that field an empty list says nothing about the sources; with it, an empty list says that none is short of facts.
 - **Allowed effects:** Populates Work, Merge, Inbox and Health atomically; client enforces `hubNow < readinessExpiresAtMs` and `hubNow < grantExpiresAtMs` offline using `meta.serverTimeMs` / `payload.serverTimeMs` clock offset
 - **Transport / Route & Proof:** `POST /feed/snapshot` on `feed`/`auth` · Front/token/cookie auth
+- **Attempt decline.** `attemptDecline` is the recorded code and reason from
+  the newest failed attempt. It is plain text, with control characters
+  removed and a limit of 512 characters. Return it on Work rows and spent
+  attempts in Inbox only to viewers who may see the attempt's host and send
+  `X-Jig-Attempt-Decline: 1`. Omit it when no decline reason was recorded.
 - **Limits, Timeouts & Retries:** Response max 4 MiB; p95 latency target 300 ms; 5s deadline; safe idempotent retry
 - **Coded failure modes:** `invalid-request`, `cursor-invalid`, `unauthorized`, `token-revoked`, `outside-scope`, `grant-stale`, `grant-changed`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
 

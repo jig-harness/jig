@@ -46,6 +46,7 @@ import {
   hostCapacityFields,
   withoutShownOccurrence,
   withoutHubQuestions,
+  attemptDeclineFields,
   withoutTokenRenewals,
   viewerRowFields,
   withoutWorkRanOn,
@@ -355,9 +356,13 @@ async function dispatchMessage(
     const withQuestions = request.hubQuestions
       ? withAccounts
       : withoutHubQuestions(withAccounts);
+    const withDeclines = attemptDeclineFields(
+      withQuestions,
+      request.attemptDecline,
+    );
     const reply = request.tokenRenewals
-      ? withQuestions
-      : withoutTokenRenewals(withQuestions);
+      ? withDeclines
+      : withoutTokenRenewals(withDeclines);
     checkReply(reply, route, correlation.replyTo);
     return tool
       ? {
@@ -450,6 +455,7 @@ async function authenticateRequest(
       headers.get("accept") === VIEWER_ICONS_ACCEPT,
     workRunFacts: headers.get("x-jig-work-run-facts") === "1",
     workAttemptContact: headers.get("x-jig-work-attempt-contact") === "1",
+    attemptDecline: headers.get("x-jig-attempt-decline") === "1",
     roundReads: headers.get(ROUND_READS_HEADER) === "1",
     reviewOpenComments: headers.get(OPEN_COMMENTS_HEADER) === "1",
     partialHostMetrics: headers.get("x-jig-partial-machine-metrics") === "1",
@@ -462,6 +468,7 @@ async function authenticateRequest(
     tokenRenewals: headers.get("x-jig-token-renewals") === "1",
     accountReasons: headers.get("x-jig-account-reasons") === "1",
     accountDetails: headers.get("x-jig-account-details") === "1",
+    askMergeAgain: headers.get("x-jig-merge-ask-again") === "1",
     mergeWaitReason: headers.get("x-jig-merge-wait-reason") === "1",
     shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
     ...deliveryHint(listener, headers),

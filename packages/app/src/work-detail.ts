@@ -21,10 +21,11 @@ import {
   currentApproval,
   type MergeStatus,
   mergeStatus,
+  unansweredMerge,
 } from "./merge-evidence.ts";
 import { mergeIdentity, mergeImpact, mergeProof } from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
-import { prose } from "./prose.ts";
+import { prose, revealProse } from "./prose.ts";
 import { PublicationReview } from "./publication-review.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 import { displayHost, hasFleetAccess, visibleHosts } from "./query.ts";
@@ -158,6 +159,8 @@ function recordIntroduction(
     statusBadges(row, state.now, state.view?.listed !== undefined),
     progress(row),
     row.reason && reasonText(row.reason),
+    row.attemptDecline &&
+      h("p", "muted reason attempt-decline", revealProse(row.attemptDecline)),
     h(
       "p",
       "muted",
@@ -653,6 +656,7 @@ export class WorkDetail {
             repoId: row.repoId,
             prNumber: row.prNumber,
             url: row.url ?? null,
+            unanswered: unansweredMerge(row),
           }
         : undefined,
     );

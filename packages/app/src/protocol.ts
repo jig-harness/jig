@@ -312,6 +312,12 @@ const acceptOf = (kind: Route) =>
     ? VIEWER_ICONS_ACCEPT
     : WORK_TIMING_ACCEPT;
 
+export interface ViewerReadOptions {
+  readonly csrfToken?: string | undefined;
+  readonly onHeaders?: ((headers: Headers) => void) | undefined;
+  readonly askMergeAgain?: boolean;
+}
+
 export class ViewerProtocol {
   readonly #transport: ViewerTransport;
   readonly #binding: AudienceBinding<ViewerCalls>;
@@ -331,6 +337,7 @@ export class ViewerProtocol {
     signal: AbortSignal,
     csrfToken?: string,
     onHeaders?: (headers: Headers) => void,
+    askMergeAgain = false,
   ): Promise<Reply<N>> {
     const [timeoutMs, responseBytes] = limits[kind];
     const id = `r-${randomHex(16)}`;
@@ -347,6 +354,7 @@ export class ViewerProtocol {
       "x-jig-inbox-replaced": "1",
       "x-jig-work-run-facts": "1",
       "x-jig-work-attempt-contact": "1",
+      "x-jig-attempt-decline": "1",
       "x-jig-merge-wait-reason": "1",
       [ROUND_READS_HEADER]: "1",
       [OPEN_COMMENTS_HEADER]: "1",
@@ -354,6 +362,7 @@ export class ViewerProtocol {
       "content-type": "application/json",
       traceparent: `00-${randomHex(16)}-${randomHex(8)}-01`,
     });
+    if (askMergeAgain) headers.set("x-jig-merge-ask-again", "1");
     if (csrfToken !== undefined) headers.set("x-jig-csrf", csrfToken);
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     let status: number | undefined;

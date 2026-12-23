@@ -73,6 +73,7 @@ export interface GovernedSource {
   readonly priority?: boolean | undefined;
   readonly timeoutMs?: number;
   readonly backgroundBudgetKey?: string | undefined;
+  readonly additionalSubjects?: readonly SourceSubject[];
 }
 
 /** Why a read gave no facts, and when it may be tried again, if known. */
@@ -190,6 +191,7 @@ export function startRead(
     ...(signal === undefined ? {} : { signal }),
   });
   let generation = origin?.authorityGeneration;
+  let additionalGenerations: readonly number[] | undefined;
 
   /** The generation the source is served at, which no page may change. */
   async function verified(
@@ -199,7 +201,21 @@ export function startRead(
     // The registry keeps its own limits, and they can outlast this read.
     const checked = await bounded(clock, deadline, async () => {
       try {
-        return await source.scope.check(subject, priority);
+        const checked = await source.scope.check(subject, priority);
+        if (checked.kind !== "served") return checked;
+        const generations: number[] = [];
+        for (const other of source.additionalSubjects ?? []) {
+          const candidate = await source.scope.check(other, priority);
+          if (candidate.kind !== "served") return candidate;
+          const prior = additionalGenerations?.[generations.length];
+          if (
+            candidate.authorityGeneration !==
+            (prior ?? candidate.authorityGeneration)
+          )
+            return { kind: "outside" as const };
+          generations.push(candidate.authorityGeneration);
+        }
+        return { ...checked, generations };
       } catch (error) {
         thrown = faultKind(error);
         throw error;
@@ -215,6 +231,7 @@ export function startRead(
       return unread("scope-unverified", null, answer.cause);
     if (answer.kind === "outside") return unread("outside-scope");
     generation ??= answer.authorityGeneration;
+    additionalGenerations ??= answer.generations;
     return generation === answer.authorityGeneration
       ? ok(generation)
       : unread("outside-scope");

@@ -3,7 +3,7 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { h, sourceLink, words } from "./dom.ts";
 import { icon } from "./icons.ts";
-import type { MergeStatus } from "./merge-evidence.ts";
+import { type MergeStatus, unansweredMerge } from "./merge-evidence.ts";
 import { type Candidate, compare } from "./merge-order.ts";
 import {
   priorityName,
@@ -33,6 +33,8 @@ function mergeState(
   row: ViewerRowUpdate,
   status: MergeStatus,
 ): { label: string; tone: Tone; blockers: string } {
+  if (unansweredMerge(row))
+    return { label: "No answer from the forge", tone: "pending", blockers: "" };
   if (status === "ready")
     return { label: "Ready", tone: "ready", blockers: "" };
   const blockers = otherBlockers(row);
