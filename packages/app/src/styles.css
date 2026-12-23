@@ -8,6 +8,7 @@
 @import "./health-totals.css";
 @import "./delivered-usage.css";
 @import "./work-rounds.css";
+@import "./work-diff.css";
 @import "./work-groups.css";
 @import "./work-search.css";
 @import "./inbox.css";
@@ -995,18 +996,3 @@ a.host-report:hover { color: var(--accent); text-decoration: none; }
 .merge-branch-queue :is(h3, p) { margin: 0; }
 .merge-branch-queue ol { margin: 8px 0 0; padding-inline-start: 22px; }
 .merge-branch-queue li { padding-block: 4px; }
-
-.work-diff { min-inline-size: 0; grid-template-columns: minmax(0, 1fr); }
-.work-diff p { margin-block: 8px; }
-.work-diff details { margin-block-start: 8px; }
-.work-diff summary { cursor: pointer; font-family: var(--mono); white-space: pre-wrap; }
-.work-diff pre {
-  padding: 8px;
-  margin: 4px 0 0;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--raised);
-  font: 0.875rem/1.5 var(--mono);
-  unicode-bidi: isolate;
-}
