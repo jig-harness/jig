@@ -508,7 +508,7 @@ grow. The added time is calculated for a round trip of 0.5 ms:
 | Call                                   | Statements | Added time |
 | -------------------------------------- | ---------: | ---------: |
 | Claim                                  |         63 |      32 ms |
-| First page, 1,000 open pull requests   |     30,755 |       15 s |
+| First page, 1,000 open pull requests   |     30,757 |       15 s |
 | A later page of the same list          |          7 |       4 ms |
 
 **So the first page's reads must stop growing with the list before PostgreSQL
