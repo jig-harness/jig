@@ -43,9 +43,8 @@ import {
   sameTrackerWrite,
   withinFollowup,
 } from "./followup.ts";
-import { grantContinues } from "./enrollment-records.ts";
-import { editedIssueAdmits, startWithdrawn } from "./edited-issue.ts";
 import { madeEffect } from "./publication.ts";
+import { checkDutyLease } from "./owner-leases.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
   canonicalJson,
@@ -56,27 +55,30 @@ import {
 import {
   checkWorkReplay,
   conflict,
-  grantStale,
+  type grantStale,
   type KeyedRequest,
   replayIdentity,
   saveReplay,
   workAdmissionRefusal,
 } from "./replay.ts";
 import { spentEffectReceipt } from "./spent-effect-receipt.ts";
-import {
-  currentAttemptEvidence,
-  type ExclusiveTarget,
-  targetKey,
-} from "./work.ts";
-import { keepsResult } from "./work-id.ts";
+import { type ExclusiveTarget, ownerDutyOfAttempt, targetKey } from "./work.ts";
 
-export interface EffectAttempt extends CheckedHost {
-  readonly workId: string;
-  readonly attempt: number;
-  readonly leaseId: string;
-  readonly authorityGeneration: number;
-  readonly expectedEvidenceRevision: number;
-}
+import {
+  bindPublisherLease,
+  checkEffectDuty,
+  type EffectAttempt,
+  opensPullRequest,
+  pushedHead,
+  readyAttempt,
+  threadWrite,
+} from "./effect-attempt.ts";
+
+export {
+  type EffectAttempt,
+  opensPullRequest,
+  pushedHead,
+} from "./effect-attempt.ts";
 
 export interface EffectReservation extends EffectAttempt, KeyedRequest {
   /** Identifiers and deadlines resolved by the authenticated caller. */
@@ -155,135 +157,6 @@ export function enrollmentEnded(
   );
 }
 
-function readyAttempt(
-  db: Queries,
-  input: EffectAttempt,
-  target: EffectTarget,
-  pickupLabels: readonly string[],
-) {
-  const publishing = publishes(input.workId, target);
-  const attempt = first<{
-    expires_ms: bigint;
-    grant_rev: bigint;
-    patch_digest: string | null;
-    proposal: string | null;
-    boot: string;
-    offer_boot: string;
-  }>(
-    db,
-    sql`
-    SELECT a.expires_ms,a.patch_digest,a.proposal,r.grant_rev,a.boot,o.boot AS offer_boot FROM attempt AS a
-    JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
-    JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
-    WHERE a.p='work' AND a.work_id=${input.workId} AND a.attempt_no=${input.attempt}
-      AND a.lease_id=${input.leaseId} AND a.host_id=${input.hostId}
-      AND a.generation=${input.authorityGeneration} AND a.expires_ms>${input.nowMs} AND a.terminal IS NULL`,
-  );
-  if (
-    !attempt ||
-    (attempt.boot !== input.boot &&
-      (!publishing || !canTakeOver(db, input, target, attempt.proposal)))
-  )
-    return conflict("lease-lost");
-  // A successor holds publication authority only. It cannot run the worker,
-  // even after it takes over the lease for a new reservation.
-  if (!publishing && attempt.offer_boot !== input.boot)
-    return conflict("effect-forbidden");
-  if (
-    attempt.boot === input.boot
-      ? attempt.grant_rev !== BigInt(input.grantRevision)
-      : !grantContinues(db, input, attempt.grant_rev)
-  )
-    return grantStale;
-  const { workId, attempt: number, expectedEvidenceRevision, nowMs } = input;
-  /** An edit of the issue after the agent finished leaves its result standing,
-   * a withdrawn start does not. */
-  const resultEvidence = (found: ReturnType<typeof currentAttemptEvidence>) => {
-    if (found === "unread") return found;
-    if (startWithdrawn(db, workId, number)) return "stale";
-    if (found === "current") return found;
-    return editedIssueAdmits(
-      db,
-      workId,
-      number,
-      expectedEvidenceRevision,
-      nowMs,
-      pickupLabels,
-    )
-      ? "current"
-      : "stale";
-  };
-  const strict = currentAttemptEvidence(
-    db,
-    workId,
-    number,
-    expectedEvidenceRevision,
-    nowMs,
-  );
-  const finished = publishesChange(target) && attempt.proposal !== null;
-  const evidence = finished ? resultEvidence(strict) : strict;
-  if (evidence !== "current")
-    return conflict(
-      evidence === "unread" ? "evidence-unread" : "stale-evidence",
-    );
-  return { ok: true, attempt } as const;
-}
-
-/** The one push of a change, and the draft that shows it. */
-const publishesChange = (target: EffectTarget) =>
-  opensPullRequest(target) || isGitPushTarget(target);
-
-/** What publishes a recorded result: the one push and the draft of an issue, or
- * the push, the answers to the review and the tracker writes of a pull request.
- * The tracker writes of an issue belong to its claim instead. */
-const publishes = (workId: string, target: EffectTarget) =>
-  publishesChange(target) ||
-  (workId.startsWith("pull:") &&
-    (!!threadWrite(target) || isTrackerWrite(target)));
-
-/** Keep the admitting incarnation on each unresolved effect until it
- * settles. A successor can take the lease only to publish the recorded result:
- * for a push while the attempt has made none, for the draft of that push, and
- * for what a pull request's result writes besides. */
-function canTakeOver(
-  db: Queries,
-  { workId, attempt }: EffectAttempt,
-  target: EffectTarget,
-  proposal: string | null,
-) {
-  return (
-    keepsResult(workId) &&
-    proposal !== null &&
-    (!opensPullRequest(target) ||
-      pushedHead(db, workId, target, attempt) !== undefined) &&
-    (!isGitPushTarget(target) || !hasPushed(db, workId, attempt)) &&
-    !first(
-      db,
-      sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
-      AND status IN ('possibly-started','running','possibly-sent','escalated') LIMIT 1`,
-    )
-  );
-}
-
-const hasPushed = (db: Queries, workId: string, attempt: number) =>
-  !!first(
-    db,
-    sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
-      AND effect_kind='git.push' AND ${madeEffect} LIMIT 1`,
-  );
-
-function bindPublisherLease(
-  tx: Queries,
-  { workId, attempt, boot, grantRevision }: EffectAttempt,
-  priorBoot: string,
-) {
-  if (priorBoot === boot) return;
-  tx.run(sql`UPDATE attempt SET boot=${boot}
-    WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
-  tx.run(sql`UPDATE attempt_recovery SET grant_rev=${grantRevision}
-    WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}`);
-}
-
 function validateAttempt(input: EffectAttempt) {
   [input.hostId, input.boot, input.workId, input.leaseId].forEach(identifier);
   safeInteger(input.attempt, "attempt", 1);
@@ -302,7 +175,7 @@ function hexIdentity(value: string) {
 function targetMatchesKind(kind: EffectKind, target: EffectTarget): boolean {
   switch (kind) {
     case "launch":
-      return isLaunchTarget(target) && target.workflow !== "owner.duty";
+      return isLaunchTarget(target);
     case "git.push":
       return isGitPushTarget(target);
     case "forge.write":
@@ -526,12 +399,6 @@ function withinOffer(
   return !("branch" in target) || target.branch !== base;
 }
 
-const threadWrite = (target: EffectTarget) =>
-  "action" in target &&
-  (target.action === "reply-thread" || target.action === "resolve-thread")
-    ? target
-    : undefined;
-
 function publicationMatches(
   tx: Queries,
   proposal: string | null,
@@ -609,11 +476,6 @@ function withinRound(
   );
 }
 
-export const opensPullRequest = (
-  target: EffectTarget,
-): target is Extract<EffectTarget, { action: "pr-open" }> =>
-  "action" in target && target.action === "pr-open";
-
 /** Matches the effects that count as this one, whatever their content. */
 function sameEffect(
   effectKind: EffectReservation["effectKind"],
@@ -681,22 +543,6 @@ function replacesAnother(tx: Queries, request: EffectReservation): boolean {
   );
 }
 
-/** The commit that this work last pushed to a branch, as far as it is proved. */
-export function pushedHead(
-  tx: Queries,
-  workId: string,
-  { repo, headBranch }: { readonly repo: string; readonly headBranch: string },
-  attempt: number,
-): string | undefined {
-  return first<{ head: string }>(
-    tx,
-    sql`SELECT json_extract(target_body,'$.expectedNewHeadSha') AS head FROM effect
-      WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt} AND effect_kind='git.push' AND ${madeEffect}
-      AND json_extract(target_body,'$.repo')=${repo} AND json_extract(target_body,'$.branch')=${headBranch}
-      ORDER BY consumed_ms DESC LIMIT 1`,
-  )?.head;
-}
-
 function hasDraftPush(
   tx: Queries,
   { target, workId, attempt }: EffectReservation,
@@ -739,6 +585,8 @@ export function effectOperations(
         effectDigest,
         target,
         evidenceDeadlineAtMs,
+        ownerLeaseId,
+        ownerGeneration,
       } = request;
       hexIdentity(reservationId);
       safeInteger(evidenceDeadlineAtMs, "effect evidence deadline");
@@ -775,6 +623,8 @@ export function effectOperations(
           effectKind,
           effectDigest,
           target,
+          ...(ownerLeaseId === undefined ? {} : { ownerLeaseId }),
+          ...(ownerGeneration === undefined ? {} : { ownerGeneration }),
         },
         request.nowMs,
       );
@@ -787,8 +637,17 @@ export function effectOperations(
           const { nowMs } = input;
           const checked = checkWorkReplay(tx, input, identity, "continue");
           if (!checked.ok) return checked;
-          if (checked.replay.kind === "prior")
-            return replayReservation(checked.replay.outcome);
+          if (checked.replay.kind === "prior") {
+            const ownership = checkEffectDuty(
+              tx,
+              input,
+              target,
+              ownerDutyOfAttempt(tx, workId, attempt),
+            );
+            return ownership.ok
+              ? replayReservation(checked.replay.outcome)
+              : ownership;
+          }
           const current = ready(tx, input, target);
           if (!current.ok) return current;
           if (
@@ -912,6 +771,7 @@ export function effectOperations(
         );
         const receiptExpiresAtMs = Math.min(
           storedInteger(current.attempt.expires_ms, "lease expiry"),
+          current.ownerExpiresAtMs,
           evidenceDeadlineAtMs,
         );
         if (receiptExpiresAtMs <= nowMs) return conflict("lease-lost");
@@ -977,13 +837,28 @@ export function effectOperations(
       const signed = await sign(
         () => {
           const effect = storedEffect(read, receipt.reservationId);
+          const nowMs = now();
           if (
-            now() >= receipt.receiptExpiresAtMs ||
+            nowMs >= receipt.receiptExpiresAtMs ||
             effect?.invocation !== receipt.invocationId ||
             (effect.status !== "possibly-started" &&
               effect.status !== "possibly-sent")
           )
             return failure("invalid-input");
+          const duty = ownerDutyOfAttempt(
+            read,
+            effect.work_id,
+            storedInteger(effect.attempt_no, "effect attempt", 1),
+          );
+          if (duty) {
+            const ownership = checkDutyLease(
+              read,
+              { ...receipt, boot: receipt.incarnation, nowMs },
+              duty,
+              duty,
+            );
+            if (!ownership.ok) return failure("invalid-input");
+          }
           return synchronousValue(emit.bind(undefined, receipt));
         },
         {
