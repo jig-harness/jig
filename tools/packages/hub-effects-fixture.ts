@@ -44,6 +44,7 @@ import {
   observation,
   trusted,
 } from "../design/hub-storage-fixture.ts";
+import { enrollHostDirect } from "./hub-direct-enrollment-fixture.ts";
 import {
   enrollmentScratch,
   openHost,
@@ -360,7 +361,9 @@ export async function attemptOnHub({
     },
   });
   const host = openHost(scratch, hub);
-  const enrollment = await host.join(
+  const enrollment = await enrollHostDirect(
+    scratch,
+    hub,
     repositories && {
       ...request,
       scope: {

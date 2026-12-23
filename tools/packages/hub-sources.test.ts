@@ -778,17 +778,21 @@ test("Health names a source whose listing is refused, until it is listed again",
   // requests starts past the deadline of the check.
   hub.trackScopeChecks();
   await using _running = hub.intake.start();
-  // The healthy listing comes first, before the refusal and the relist.
-  await hub.pass(() => listings() > 0, 120_000);
-  expect(shortOf(hub)).toEqual([]);
-  writeFileSync(tokenFile, "");
+  // The first listing and the first scans run side by side, and Health needs
+  // them all.
+  await hub.pass(() => listings() > 0 && shortOf(hub).length === 0, 120_000);
+  expect(hub.refused).toEqual([]);
+  writeFileSync(tokenFile, "not-the-token");
   // The next whole scan is an hour away. The next listing is not.
-  await hub.pass(() => shortOf(hub).length > 0, 600_000);
+  await hub.pass(
+    () => hub.refused.includes("JigOpenIssues") && shortOf(hub).length > 0,
+    600_000,
+  );
   expect(shortOf(hub)).toEqual(["example-owner/sample"]);
-  const refused = listings();
+  const before = listings();
   writeFileSync(tokenFile, TOKENS.github);
   await hub.pass(
-    () => shortOf(hub).length === 0 && listings() > refused,
+    () => shortOf(hub).length === 0 && listings() > before,
     1_800_000,
   );
   expect(shortOf(hub)).toEqual([]);
