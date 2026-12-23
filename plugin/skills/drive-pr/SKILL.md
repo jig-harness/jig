@@ -101,9 +101,9 @@ is the contract; this table is its held operational restatement, and
 gives each state in full, with CI between rounds;
 [references/terminal-states.md](references/terminal-states.md) gives the evidence
 behind each verdict. `PASS_DEADLINE`,
-`QUOTA_PARKED`, `MAILBOX_STOPPED`, `MAILBOX_PAUSE_TIMEOUT`, `TAKEN_OVER`,
-`CI_REPAIR_SPENT` and `CI_INFRA_PERSISTED` are `drive.ts`'s own exits, never
-in the status report.
+`QUOTA_PARKED`, `MAILBOX_STOPPED`, `MAILBOX_PAUSE_TIMEOUT`,
+`PUSH_HOLD_TIMEOUT`, `TAKEN_OVER`, `CI_REPAIR_SPENT` and `CI_INFRA_PERSISTED`
+are `drive.ts`'s own exits, never in the status report.
 
 | State | Exit | Meaning |
 |---|---|---|
@@ -118,6 +118,7 @@ in the status report.
 | `QUOTA_PARKED` | 16 | A usage wall beyond the sleep bound, or an account refusal; not a loop failure |
 | `MAILBOX_STOPPED` | 18 | A mailbox `stop` ended the drive at a round boundary |
 | `MAILBOX_PAUSE_TIMEOUT` | 19 | A mailbox `pause` outlived `$DRIVE_PR_PAUSE_MAX_SEC` |
+| `PUSH_HOLD_TIMEOUT` | 27 | A mailbox `hold-push` outlived the same wait after a pass's push was refused |
 | `CI_REPAIR_SPENT` | 21 | CI repair and the diagnosing session pushed no repair on the failing head |
 | `CI_INFRA_PERSISTED` | 23 | Every failing check failed on the infrastructure through the re-runs |
 | `FORGE_RATE_LIMITED` | 24 | The forge's rate limit outlasted `DRIVE_PR_RATE_LIMIT_WAIT` |

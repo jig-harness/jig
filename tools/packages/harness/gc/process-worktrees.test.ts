@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { requireUnshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -30,7 +31,7 @@ test.skipIf(
     const program = `
     import { mkdirSync, writeFileSync, chmodSync, rmSync, existsSync, utimesSync } from "node:fs";
     import { join } from "node:path";
-    import { setupWorktreeFixture, writeHolderProbe } from ${JSON.stringify(join(import.meta.dir, "worktree-fixture.ts"))};
+    import { setupWorktreeFixture } from ${JSON.stringify(join(import.meta.dir, "worktree-fixture.ts"))};
     import { worktreesKind } from ${JSON.stringify(join(harness, "gc/kinds/worktrees.ts"))};
     import { processWorktreeRoot } from ${JSON.stringify(join(harness, "shared/process-worktree-owner.ts"))};
     import { ownIdentity } from ${JSON.stringify(join(plugin, "shared/liveness.ts"))};
@@ -41,7 +42,7 @@ test.skipIf(
     mkdirSync(join(repo, ".config/worktree-hooks"), { recursive: true });
     const hook = join(repo, ".config/worktree-hooks/remove");
     writeFileSync(hook, '#!/bin/sh\\nif [ -f ' + JSON.stringify(flag) + ' ]; then printf malformed > "$(git rev-parse --git-dir)/jig-process-owner.json"; fi\\n'); chmodSync(hook, 0o755);
-    writeFileSync(join(repo, ".gitignore"), ".context/\\n");
+    writeFileSync(join(repo, ".gitignore"), ".context/\\n*.local\\n");
     command(["git", "add", "."]); command(["git", "commit", "-m", "initial"]);
     command(["git", "remote", "add", "origin", "fakeforge:acme/app.git"]); command(["git", "push", "origin", "main"]);
     command(["git", "fetch", "origin"]);
@@ -51,7 +52,6 @@ test.skipIf(
     const admin = command(["git", "-C", tree, "rev-parse", "--git-dir"]);
     writeFileSync(join(f.bin, "gh"), '#!/bin/sh\\necho "[]"\\n'); chmodSync(join(f.bin, "gh"), 0o755);
     writeFileSync(join(f.bin, "lsof"), '#!/bin/sh\\nexit 1\\n'); chmodSync(join(f.bin, "lsof"), 0o755);
-    writeHolderProbe(f.bin);
     const id = "20261114T234948Z-470fe362";
     const identity = ownIdentity();
     const dead = { ...identity, pid: 2147483647, start: "absent" };
@@ -109,6 +109,30 @@ test.skipIf(
     writeWorktreeOwner(admin, { ...owner, pending: [id], processes: [dead] });
     const reattached = await prove("unverified");
     if (!reattached.reason.includes("is not recorded yet")) throw Error("a fresh owner with dead identities was not kept: " + JSON.stringify(reattached));
+    const gitShim = join(f.bin, "git");
+    writeFileSync(gitShim, [
+      "#!/bin/sh",
+      'case " $* " in',
+      '  *" ls-files --others "*) [ "$JIG_TEST_FAIL_LOCAL_GIT" != ignored ] || exit 1 ;;',
+      '  *" ls-files -v "*) [ "$JIG_TEST_FAIL_LOCAL_GIT" != tracked ] || exit 1 ;;',
+      "esac",
+      'exec "$JIG_TEST_REAL_GIT" "$@"',
+      "",
+    ].join("\\n"), { mode: 0o755 });
+    for (const [file, reason, failRead] of [
+      ["uncommitted.txt", "uncommitted or untracked changes", "ignored"],
+      ["notes.local", "ignored local content (notes.local)", "tracked"],
+    ]) {
+      const path = join(tree, file);
+      writeFileSync(path, "local work");
+      for (const unavailable of ["", failRead]) {
+        process.env.JIG_TEST_FAIL_LOCAL_GIT = unavailable;
+        const proof = await prove("unverified");
+        if (!proof.reason.includes("is not recorded yet") || !proof.reason.includes(reason)) throw Error("the pending launch hid local work with failed read " + unavailable + ": " + JSON.stringify(proof));
+      }
+      rmSync(path);
+    }
+    rmSync(gitShim);
     writeWorktreeOwner(admin, { ...owner, pending: [], processes: [dead] });
     await prove("dead");
     writeAged({ ...owner, pending: [id], processes: [dead] }); await prove("dead");
@@ -140,6 +164,7 @@ test.skipIf(
           USERPROFILE: join(root, "home"),
           JIG_HOME: join(root, "home/.jig"),
           JIG_USER_LAYER: "off",
+          JIG_TEST_REAL_GIT: requireUnshimmedGit(),
           JIG_OVERLAY: undefined,
           RESOURCE_LOCK_BYPASS: "1",
           PATH: `${join(root, "bin")}${delimiter}${process.env.PATH ?? ""}`,

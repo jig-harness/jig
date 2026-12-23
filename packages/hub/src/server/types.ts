@@ -311,6 +311,7 @@ export interface HubOptions {
   /** Fence host reply signing with the recovered authority for this instance. */
   readonly authority?: Pick<
     RecoveredHubStorage,
+    | "claimOwnerLive"
     | "fence"
     | "quarantine"
     | "ready"

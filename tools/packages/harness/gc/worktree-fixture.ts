@@ -1,36 +1,11 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import type { ProcessWorktreeOwner } from "../../../../packages/harness/src/shared/process-worktree-owner.ts";
 import { harnessEnv } from "./harness-env.ts";
 import { gitEnvironment } from "../../../../packages/harness/src/gc/git.ts";
 
 export const FIXTURE_REMOTE = "fakeforge:acme/app.git";
-
-/** Give owner-record tests a stable Linux holder scan independent of the test host. */
-export function writeHolderProbe(bin: string, unreadableHolder = false): void {
-  if (process.platform !== "linux") return;
-  const listing =
-    "/proc/1\\t/\\n" + (unreadableHolder ? "hidden /proc/4242\\n" : "");
-  const status =
-    "==self==\\nNStgid:\\t9\\n==rc:0==\\n" +
-    (unreadableHolder ? "==pid:4242==\\nNStgid:\\t4242\\t1\\n==rc:0==\\n" : "");
-  const mounts =
-    "==self==\\n2 1 8:1 / /\\n==rc:0==\\n" +
-    (unreadableHolder ? "==pid:4242==\\n==rc:2==\\n" : "");
-  writeFakeProgram(
-    join(bin, "sh"),
-    `#!/bin/sh
-case "$2" in
-  *"exec find"*) printf '${listing}' ;;
-  *read_proc_status*) printf '${status}' ;;
-  *read_mounts*) printf '${mounts}' ;;
-  *) exec /bin/sh "$@" ;;
-esac
-`,
-  );
-}
 
 /** A checkout's owner record, as `process-worktree-owner.ts` reads it from the Git directory `admin`. */
 function writeWorktreeOwner(admin: string, owner: ProcessWorktreeOwner): void {

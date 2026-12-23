@@ -525,6 +525,10 @@ check exists only where the repository wires it in: its hook manager runs
 command, and the hooks are installed in the clone. The script exits before
 reading the mailbox when `$DRIVE_PR_HOLD_RECHECK_PR` is unset (a push nobody
 wrapped). It is unarmed for a push not made through `guarded-push.ts`.
+After a pass's push is refused, the driver waits for the
+`hold-push` to clear — the same bounded wait a mailbox `pause` gets
+(`$DRIVE_PR_PAUSE_MAX_SEC`) — then re-runs the round instead of stopping;
+past that bound it exits `27` ([`PUSH_HOLD_TIMEOUT`](../../../protocol/drive-exits.md)).
 A hold stays in force until a matching
 `resume --target hold-push` clears it:
 

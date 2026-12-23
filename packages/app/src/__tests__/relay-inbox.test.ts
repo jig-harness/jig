@@ -308,6 +308,34 @@ test("a page that went offline in the middle of a load reads no list", async () 
   expect(text(".connection-detail")).not.toContain("Reading");
 });
 
+test("the connection notice shows the retained failure detail to an operator", async () => {
+  using page = await openPage();
+  const { set, root, text } = page;
+  set({
+    phase: "offline",
+    problem: "Can’t reach Jig. (invalid-reply)",
+    diagnostic: "invalid-reply: viewer.hello: the message is not JSON",
+  });
+  await until(
+    () =>
+      text(".connection-detail").includes("Can’t reach Jig. (invalid-reply)"),
+    3_000,
+  );
+  const detail = root.querySelector<HTMLElement>(".connection-diagnostic");
+  expect(detail?.hidden).toBe(false);
+  expect(detail?.textContent).toBe(
+    "invalid-reply: viewer.hello: the message is not JSON",
+  );
+  set({
+    phase: "connecting",
+    problem: undefined,
+    diagnostic: undefined,
+    dataVersion: 2,
+  });
+  expect(detail?.hidden).toBe(true);
+  expect(text(".connection-detail")).not.toContain("viewer.hello");
+});
+
 test("a page that reconnects covers its content and keeps what was typed", async () => {
   using page = await openPage();
   const { set, root } = page;
