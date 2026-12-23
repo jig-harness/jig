@@ -8,8 +8,12 @@ import { createHubClient } from "../../packages/protocol/src/hub-client.ts";
 import {
   isEffectEscalateReply,
   isWorkResultReply,
+  type ViewerBatchReply,
+  type ViewerSnapshotReply,
   type WorkResultRequest,
 } from "../../packages/protocol/src/contract/entry.ts";
+import type { PullReadinessFacts } from "../../packages/hub/src/core/pull-readiness.ts";
+import { ALICE, asAlice, ask, frame } from "./hub-viewer-requests.ts";
 import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
 import { assignment, branch } from "../design/hub-storage-fixture.ts";
 import { openLedger, PATCH, push } from "./hub-effects-fixture.ts";
@@ -20,7 +24,15 @@ import {
   scope,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
-import { HIDDEN, MINUTE, WIDGETS } from "./hub-work-fixture.ts";
+import {
+  FORGE,
+  HIDDEN,
+  ISSUE,
+  keepPull,
+  MINUTE,
+  storeWork,
+  WIDGETS,
+} from "./hub-work-fixture.ts";
 
 export async function enrollHost(
   hub: TestHub,
@@ -224,4 +236,159 @@ export async function publishSeededWork(hub: TestHub, sequence: number) {
     `Fixture decision ${sequence}`,
   );
   expect(result).toMatchObject({ ok: true, changed: true });
+}
+
+export const HEAD_A = "a".repeat(40);
+export const BASE_B = "b".repeat(40);
+export const MERGE_SHA = "c".repeat(40);
+
+export const askSnapshot = (
+  hub: TestHub,
+  payload: object = {},
+  headers: Record<string, string> = asAlice,
+) =>
+  ask(
+    hub,
+    "feed",
+    "/feed/snapshot",
+    headers,
+    frame("viewer.snapshot", { views: ["work", "merge", "inbox"], ...payload }),
+  );
+
+export const askChanges = (
+  hub: TestHub,
+  payload: object,
+  headers: Record<string, string> = asAlice,
+) =>
+  ask(hub, "feed", "/feed/changes", headers, frame("viewer.changes", payload));
+
+export const compactHeaders = { ...asAlice, "x-jig-active-work": "1" };
+export const mine = { workIdentities: [{ source: FORGE, id: "alice" }] };
+export async function watchOutsideAttention(
+  hub: TestHub,
+  id: string,
+  initiallyPresent = false,
+) {
+  const snapshot = async () => {
+    const answer = await askSnapshot(
+      hub,
+      { views: ["work", "inbox"] },
+      compactHeaders,
+    );
+    expect(answer.status).toBe(200);
+    const { rows, cursor } =
+      answer.payload as unknown as ViewerSnapshotReply["payload"];
+    return { present: rows.some(({ workId }) => workId === id), cursor };
+  };
+  const before = await snapshot();
+  expect(before.present).toBe(initiallyPresent);
+  let cursor = before.cursor;
+  return async (present: boolean) => {
+    const answer = await askChanges(hub, { cursor }, compactHeaders);
+    expect(answer.status).toBe(200);
+    const {
+      updates,
+      removals,
+      cursor: next,
+    } = answer.payload as unknown as ViewerBatchReply["payload"];
+    assert(next);
+    cursor = next;
+    expect(present ? updates.map(({ workId }) => workId) : removals).toContain(
+      id,
+    );
+    expect((await snapshot()).present).toBe(present);
+  };
+}
+export const assignOutsideMine = (hub: TestHub) => {
+  const ref = sourceItemOf(ISSUE);
+  assert(ref);
+  storeWork(hub, (db) => {
+    db.run("UPDATE source_item SET assignee='bob' WHERE p=? AND item=?", [
+      ref.partition,
+      ref.item,
+    ]);
+  });
+};
+
+export const OPEN_POLICY = {
+  revision: null,
+  requiredChecks: [],
+  reviewerApp: null,
+  reviewerPattern: null,
+  reviewWitness: null,
+  holdLabels: [],
+};
+
+export const BASE_READINESS: PullReadinessFacts = {
+  headBranch: { name: "feat/clean-export", repositoryId: WIDGETS.repositoryId },
+  points: [],
+  policy: OPEN_POLICY,
+  checks: [],
+  mergeable: "MERGEABLE",
+  mergeState: "CLEAN",
+  threadsComplete: true,
+  reviewedHead: false,
+};
+
+export function keepManagedPull(
+  hub: TestHub,
+  atMs: number,
+  prNumber: number,
+  title: string,
+  branchName: string,
+  state: "open" | "merged" | "closed",
+  readiness?: Partial<PullReadinessFacts>,
+  closes?: readonly string[],
+) {
+  return keepPull(
+    hub,
+    atMs,
+    { coverage: "complete", events: [] },
+    {
+      ...(closes ? { closes } : {}),
+      facts: {
+        prNumber,
+        state,
+        isDraft: false,
+        headSha: HEAD_A,
+        baseSha: BASE_B,
+        pullLabels: [],
+        unresolvedThreadCount: 0,
+        title,
+        approvalEvidence: {
+          baseRef: "main",
+          forgeDecision: "none",
+          coverage: "complete",
+          events: [],
+        },
+      },
+      ...(readiness
+        ? {
+            readiness: {
+              ...BASE_READINESS,
+              headBranch: {
+                name: branchName,
+                repositoryId: WIDGETS.repositoryId,
+              },
+              earlierLine: {},
+              ...readiness,
+            },
+          }
+        : {}),
+    },
+  );
+}
+
+export async function takeOver(hub: TestHub, number: number) {
+  expect(
+    await hub.hub.takeOverPull({
+      forgeId: FORGE,
+      repositoryId: WIDGETS.repositoryId,
+      number,
+      repo: WIDGETS.repoId,
+      baseBranch: "main",
+      defaultBranch: "main",
+      actor: ALICE,
+    }),
+  ).toMatchObject({ ok: true, value: { taken: expect.any(Object) } });
 }
