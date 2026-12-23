@@ -1,3 +1,4 @@
+import type { PushStore } from "./store.ts";
 // Scope: Web Push state machine and authorization for per-owner GitHub token
 // renewal alarms and all-clear recovery notices. Commits incident transitions
 // and pending notices in one SQLite transaction so restarts never lose or
@@ -214,7 +215,7 @@ export function canSeeTokenAlarm(
 
 /** Current alarm state for every configured GitHub owner, including owners
  * reverted to a static token with no sidecar (`alarmed: false`). */
-export function ownerAlarmStates(
+function ownerAlarmStates(
   sources: SourcesConfig,
   nowMs: number,
 ): readonly { readonly ownerId: string; readonly alarmed: boolean }[] {
@@ -230,7 +231,7 @@ export function ownerAlarmStates(
   }));
 }
 
-export function buildTokenAlarmRows(input: {
+function buildTokenAlarmRows(input: {
   readonly transitions: readonly TokenAlarmTransition[];
   readonly subs: readonly StoredPushSubscription[];
   readonly viewerOf: (viewerId: string) => StoredViewer | undefined;
@@ -262,4 +263,22 @@ export function buildTokenAlarmRows(input: {
     }
   }
   return rows;
+}
+
+export function ingestTokenAlarms({
+  sources,
+  commit,
+  ...input
+}: Omit<Parameters<typeof buildTokenAlarmRows>[0], "transitions"> & {
+  readonly sources: SourcesConfig | undefined;
+  readonly commit: PushStore["commitTokenAlarms"];
+}): void {
+  if (!sources) return;
+  const states = ownerAlarmStates(sources, input.nowMs);
+  if (!states.length) return;
+  commit(
+    states,
+    (transitions) => buildTokenAlarmRows({ ...input, transitions }),
+    input.nowMs,
+  );
 }

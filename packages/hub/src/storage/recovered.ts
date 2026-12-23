@@ -1,3 +1,4 @@
+import { reviewerHealthOperations } from "./reviewer-health.ts";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { baseMergeabilityOperations } from "./base-mergeability.ts";
 import { mergePublisherOperations } from "./merge-publisher.ts";
@@ -640,7 +641,11 @@ export async function recoverHubStorage(
         sourceListingOperations(read),
         linearListingOperations(read, mutate),
       ),
-      Object.assign(sourceGapOperations(read), pullReadinessOperations(read)),
+      Object.assign(
+        sourceGapOperations(read),
+        pullReadinessOperations(read),
+        reviewerHealthOperations(read, writer.mutate, now),
+      ),
     ),
     Object.assign(
       inventoryOperations(read, mutate),

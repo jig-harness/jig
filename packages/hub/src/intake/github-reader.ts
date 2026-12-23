@@ -36,6 +36,7 @@ import {
   baseAt,
   createHoldLabelCache,
   issuePolicyRef,
+  managedBaseOf,
   locateHoldLabels,
   readBase,
   visibleRepository,
@@ -109,6 +110,7 @@ import {
   targetNamespace,
 } from "./targets.ts";
 import { commitSha, itemNumber, type Json } from "./values.ts";
+import { reviewerFacts } from "./github-review-witness.ts";
 
 export type {
   GithubReader,
@@ -126,6 +128,7 @@ type Found = {
   readonly item: Json;
   readonly repo: string;
   readonly partial: boolean;
+  readonly managedBase: string | undefined;
   readonly policy: unknown;
   readonly priority: number | null | undefined;
   readonly holdLabels: readonly string[] | null | undefined;
@@ -174,6 +177,7 @@ function locate(
           item,
           repo,
           partial: errors.length > 0,
+          managedBase: managedBaseOf(repository, enclosing),
           priority:
             field === "issue"
               ? readIssuePriority(enclosing, item, optional)
@@ -319,6 +323,12 @@ class PullRead {
             ...facts,
             pullReadiness: {
               ...this.#readiness,
+              ...reviewerFacts(
+                found.item,
+                this.timeline.nodes,
+                this.#readiness.policy?.reviewWitness,
+                found.managedBase,
+              ),
               points: reviewPoints(found.item, this.threads.nodes),
               threadsComplete:
                 !this.#multiplePages && this.#readiness.threadsComplete,
@@ -947,6 +957,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       const answer = await readBase(
         open(repository, signal, undefined, true),
         visibleRepository,
+        options.onManagedReviewer,
       );
       if (answer.ok) rememberBase(repository, answer.value);
       return answer;
