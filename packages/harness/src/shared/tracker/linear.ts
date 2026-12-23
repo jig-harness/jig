@@ -23,6 +23,7 @@ import {
   labelNames,
   labelPage,
   priorityOf,
+  priorityToLinear,
   stateOf,
   assertMutationOk,
 } from "./linear-shapes.ts";
@@ -350,8 +351,6 @@ function parseLedgerNode(raw: unknown): LedgerIssue {
   for (const key of ["completedAt", "canceledAt", "parent", "project"])
     if (!(key in n))
       throw new ShapeError(`${where}.${key}: missing from response`);
-  if (typeof n.priority !== "number")
-    throw new ShapeError(`${where}.priority: expected a number`);
   const parent =
     n.parent === null
       ? null
@@ -375,7 +374,7 @@ function parseLedgerNode(raw: unknown): LedgerIssue {
       record(n.state, `${where}.state`).type,
       `${where}.state.type`,
     ),
-    priority: n.priority,
+    priority: priorityOf(n.priority, where),
     parent,
     project,
     labels: labels.names,
@@ -559,9 +558,11 @@ function onlyMatch(
 }
 
 function plainFields(patch: IssuePatch): Record<string, unknown> {
+  const { title, description, priority } = patch;
   const input: Record<string, unknown> = {};
-  for (const f of ["title", "description", "priority"] as const)
-    if (patch[f] !== undefined) input[f] = patch[f];
+  if (title !== undefined) input.title = title;
+  if (description !== undefined) input.description = description;
+  if (priority !== undefined) input.priority = priorityToLinear(priority);
   return input;
 }
 
@@ -1073,12 +1074,10 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       checkPriority(issue.priority);
       const input: Record<string, unknown> = {
         teamId: await teamId(),
-        title: issue.title,
-        description: issue.description,
+        ...plainFields(issue),
       };
       const ids = await labelIds(issue.labels);
       if (ids.size > 0) input.labelIds = [...new Set(ids.values())];
-      if (issue.priority !== undefined) input.priority = issue.priority;
       Object.assign(input, await estimates.input(issue.size));
       if (issue.parent !== undefined)
         input.parentId = (await issueIdAndTeam(issue.parent)).id;
