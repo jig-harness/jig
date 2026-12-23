@@ -411,7 +411,7 @@ is policy, not an override, and the reasons name the rule that fired.
   effort across its items, each item's reasons kept. An epic whose issue
   routes to more than two agents keeps its integrator on the session's
   model, and each delegate gets the route.
-- **The dispatcher's pickup admission** (`accounts[].tiers` in the machine
+- **The earlier local dispatcher's pickup admission** (`accounts[].tiers` in the machine
   file `dispatch.yaml` and host-local `dispatch.local.yaml`) narrows which
   complexity tiers (`simple`, `standard`, `complex`) an account may absorb
   during `pickup`. Before reserving a slot, admission derives the

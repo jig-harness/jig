@@ -2281,10 +2281,10 @@ dispatch:
 ```
 
 The hosted dispatcher compares the offered PR head with its merge base
-against the offered base commit. It counts lines added plus lines removed,
-and counts changed paths. A binary change counts toward the path limit.
-A rename counts as a removal and an addition. Git uses the base commit's
-attributes and the Myers algorithm for the comparison. A change at or below
+against the offered base commit. It counts lines added plus lines removed and
+counts changed paths. Git compares raw file contents as newline-delimited
+text with the Myers algorithm. Binary files also count toward the path
+limit. A rename counts as a removal and an addition. A change at or below
 both limits uses the `simple` tier. Once the dispatcher has read the bounds,
 larger changes and comparisons it cannot measure use `standard`. It waits
 for a readable base policy before routing. Review responses, CI repairs and

@@ -309,6 +309,8 @@ export async function openPullWorld(
     options.prFiles,
     options.baseOnlyFiles,
   );
+  const baseConfig =
+    options.baseOnlyFiles?.[".config/jig.yaml"] ?? options.jigYaml ?? JIG_YAML;
   const workDir = mkdtempSync(join(tmpdir(), "jig-hold-rounds-host-"));
   const gh = makeGh(workDir);
   const harness = makeHarness(workDir, options.requestRefresh ?? false);
@@ -352,7 +354,7 @@ export async function openPullWorld(
                   object: {
                     __typename: "Blob",
                     oid: "e".repeat(40),
-                    text: options.jigYaml ?? JIG_YAML,
+                    text: baseConfig,
                     isTruncated: false,
                   },
                 },
@@ -398,7 +400,7 @@ export async function openPullWorld(
     // A real issue read carries the base branch's `.config/jig.yaml` too.
     await store.recordRepoHoldLabels(
       String(REPO_ID),
-      parseHoldLabels(options.jigYaml ?? JIG_YAML) ?? null,
+      parseHoldLabels(baseConfig) ?? null,
       nowMs,
     );
   };

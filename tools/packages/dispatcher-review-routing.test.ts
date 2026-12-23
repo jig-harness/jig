@@ -72,6 +72,14 @@ test.each([
     runner: "general",
   },
   {
+    name: "a review above the line limit even with a binary diff attribute",
+    binaryAttribute: true,
+    text: "one\ntwo\nthree\n",
+    busy: false,
+    tier: "standard",
+    runner: "general",
+  },
+  {
     name: "a review whose PR changes the base's size policy",
     prPolicy: "dispatch:\n  review_size: {max_lines: 20, max_files: 5}\n",
     text: "one\ntwo\nthree\n",
@@ -118,21 +126,33 @@ test.each([
     tier,
     runner,
     advancedBase,
+    binaryAttribute,
     prPolicy,
     unrestricted,
     repair,
   }) => {
+    const bounds = "dispatch:\n  review_size: {max_lines: 2, max_files: 1}\n";
     await using world = await openPullWorld({
-      jigYaml: tier
-        ? "dispatch:\n  review_size: {max_lines: 2, max_files: 1}\n"
-        : "{}\n",
+      jigYaml: advancedBase
+        ? "dispatch:\n  review_size: {max_lines: 1, max_files: 1}\n"
+        : tier
+          ? bounds
+          : "{}\n",
       prFiles: {
         "README.md": text,
         ...(otherFile ? { "empty.txt": "" } : {}),
         ...(prPolicy ? { ".config/jig.yaml": prPolicy } : {}),
       },
       ...(advancedBase
-        ? { baseOnlyFiles: { "base-only.txt": "new on base\n" } }
+        ? {
+            baseOnlyFiles: {
+              "base-only.txt": "new on base\n",
+              ".config/jig.yaml": bounds,
+            },
+          }
+        : {}),
+      ...(binaryAttribute
+        ? { baseOnlyFiles: { ".gitattributes": "README.md -diff\n" } }
         : {}),
       runners: [
         {

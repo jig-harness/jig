@@ -343,6 +343,9 @@ test("a routing declaration with invisible characters reaches the JSON report es
 test("dispatch review size needs both bounds", () => {
   const found = findings("dispatch:\n  review_size: {max_lines: 100}\n");
   expect(found).toContainEqual(
-    expect.objectContaining({ message: expect.stringContaining("max_files") }),
+    expect.objectContaining({
+      id: "type:dispatch.review_size",
+      message: expect.stringContaining("max_files"),
+    }),
   );
 });

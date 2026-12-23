@@ -140,13 +140,14 @@ export function reviewTierReads(
     if (!entry.bounds) return undefined;
     try {
       await have(headSha, signal);
-      const stat = await inClone(
+      const patch = await inClone(
         [
-          "-c",
-          "core.attributesFile=/dev/null",
-          `--attr-source=${baseSha}`,
           "diff",
-          "--shortstat",
+          "--patch",
+          "--text",
+          "--unified=0",
+          "--inter-hunk-context=0",
+          "--submodule=short",
           "--diff-algorithm=myers",
           "--no-indent-heuristic",
           "--no-color",
@@ -158,9 +159,9 @@ export function reviewTierReads(
           "--",
         ],
         signal,
-        { LC_ALL: "C", GIT_ATTR_NOSYSTEM: "1" },
+        { LC_ALL: "C" },
       );
-      return withinReviewBounds(stat, entry.bounds) ? "simple" : "standard";
+      return withinReviewBounds(patch, entry.bounds) ? "simple" : "standard";
     } catch (error) {
       if (!(error instanceof ProgramFailed) || limits.signal.aborted)
         throw error;
@@ -169,20 +170,21 @@ export function reviewTierReads(
   };
 }
 
+/** Count the file and hunk headers. Zero context makes the hunk lengths
+ * the number of deleted and added lines, even for files Git calls binary. */
 function withinReviewBounds(
-  stat: string,
+  patch: string,
   { maxLines, maxFiles }: ReviewSizeBounds,
 ) {
-  if (!stat.trim()) return true;
-  const match =
-    /^(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?$/.exec(
-      stat.trim(),
-    );
-  if (!match) return false;
-  const [, files, added = "0", removed = "0"] = match;
-  return (
-    Number(files) <= maxFiles && Number(added) + Number(removed) <= maxLines
-  );
+  let files = 0;
+  let lines = 0;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("diff --git ")) files += 1;
+    const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+    if (hunk) lines += Number(hunk[1] ?? 1) + Number(hunk[2] ?? 1);
+    if (files > maxFiles || lines > maxLines) return false;
+  }
+  return true;
 }
 
 /** Reads `.config/jig.yaml` hold labels at `baseSha` once per repository and

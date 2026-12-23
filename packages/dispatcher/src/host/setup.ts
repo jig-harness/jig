@@ -10,6 +10,7 @@ import {
   type ReviewSizeBounds,
   reviewSizeBounds,
 } from "../../../../plugin/shared/pickup/review-size.ts";
+import { load } from "../../../../plugin/shared/yaml.ts";
 import { ProgramFailed } from "./process.ts";
 
 const CONFIG = ".config/jig.yaml";
@@ -154,11 +155,11 @@ export async function readReviewSizeBounds(
   if (text === undefined) return undefined;
   let config: unknown;
   try {
-    config = Bun.YAML.parse(text);
+    config = load(text);
   } catch {
     throw invalid("it is not YAML");
   }
-  if (config === null) return undefined;
+  if (config === null || config === undefined) return undefined;
   if (!isMapping(config)) throw invalid("it is not a mapping");
   const dispatch = config.dispatch;
   if (dispatch === undefined || dispatch === null) return undefined;
