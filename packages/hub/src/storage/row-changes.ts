@@ -73,6 +73,7 @@ const added: Readonly<Record<string, number>> = {
   observation: 1,
   charge: 1,
   source_item: 1,
+  trimmed_evidence: 1,
 };
 
 type Cell = string | number | null;

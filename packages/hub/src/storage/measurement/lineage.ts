@@ -7,14 +7,9 @@
 import { type SQL, sql } from "drizzle-orm/sql";
 import { type Queries, storedInteger } from "../connection.ts";
 import { canonicalJson } from "../records.ts";
-import {
-  type Evidence,
-  type Fields,
-  fields,
-  newestSql,
-  readEvidence,
-} from "./model.ts";
-import { evidenceChanged } from "./publish.ts";
+import { type Evidence, type Fields, fields } from "./model.ts";
+import { dayOf, horizons, monthOf } from "./periods.ts";
+import { evidenceChanged, progressOf, settleMonth } from "./publish.ts";
 
 /** How many unlinked rows one decision settles. */
 const BATCH = 100;
@@ -39,66 +34,41 @@ export function lineageOf({
  * withdrawn. */
 const UNKNOWN = canonicalJson({ unknown: true });
 
-interface TrimmedRelative {
-  readonly atMs: number;
-  readonly boundary: string;
-  readonly parent: string | null;
-  readonly includesChildren: boolean;
-}
-
+/** Where a trimmed run or claim was counted: its day and its boundary. */
 function relatives(tx: Queries, where: SQL) {
   return tx
-    .all<{
-      counted_ms: bigint;
-      boundary: string;
-      parent: string | null;
-      holds: bigint | null;
-    }>(
-      sql`SELECT counted_ms,boundary,json_extract(lineage,'$.parent') AS parent,
-          json_extract(lineage,'$.includesChildren') AS holds
-        FROM trimmed_evidence AS t WHERE t.p='work' AND t.kind IN ('run','claim') AND ${where}`,
+    .all<{ counted_ms: bigint; boundary: string }>(
+      sql`SELECT counted_ms,boundary FROM trimmed_evidence AS t
+        WHERE t.p='work' AND t.kind IN ('run','claim') AND ${where}`,
     )
-    .map(
-      (row): TrimmedRelative => ({
-        atMs: storedInteger(row.counted_ms, "trimmed_evidence.counted_ms"),
-        boundary: row.boundary,
-        parent: row.parent,
-        includesChildren: row.holds === 1n,
-      }),
-    );
+    .map((row) => ({
+      atMs: storedInteger(row.counted_ms, "trimmed_evidence.counted_ms"),
+      boundary: row.boundary,
+    }));
 }
 
-const trimmedOfRun = (tx: Queries, runId: string) =>
-  relatives(tx, sql`json_extract(t.lineage,'$.run')=${runId}`);
-
-const place = ({ atMs, boundary }: TrimmedRelative) => ({ atMs, boundary });
-
-/** The trimmed runs above a run whose figures held it, up to the first stored
- * report that holds it: that one counts it, and nothing above it adds more. */
+/** The trimmed evidence of the runs above a run whose report, stored or
+ * trimmed, held the figures of the runs below. The whole line up is read in
+ * one query, through stored and trimmed links alike. */
 function trimmedAbove(tx: Queries, parentRunId: string | null) {
-  const found: TrimmedRelative[] = [];
-  const seen = new Set<string>();
-  for (let above = parentRunId; above !== null && !seen.has(above); ) {
-    seen.add(above);
-    const stored = readEvidence(
-      tx,
-      sql`o.p='work' AND o.run_id=${above} AND substr(o.event_id,1,10)='["result",' AND ${newestSql}`,
-    );
-    if (
-      stored.some(
-        ({ details }) => fields(details.run)?.includesChildren === true,
-      )
-    )
-      break;
-    const trimmed = trimmedOfRun(tx, above);
-    if (trimmed.some(({ includesChildren }) => includesChildren))
-      found.push(...trimmed);
-    above =
-      stored[0]?.parentRunId ??
-      trimmed.find(({ parent }) => parent !== null)?.parent ??
-      null;
-  }
-  return found;
+  if (parentRunId === null) return [];
+  return relatives(
+    tx,
+    sql`json_extract(t.lineage,'$.run') IN (
+      WITH RECURSIVE above(run) AS (
+        VALUES(${parentRunId})
+        UNION SELECT o.parent_id FROM above JOIN observation AS o ON o.p='work' AND o.run_id=above.run
+          WHERE o.parent_id IS NOT NULL
+        UNION SELECT json_extract(n.lineage,'$.parent') FROM above JOIN trimmed_evidence AS n
+          ON n.p='work' AND json_extract(n.lineage,'$.run')=above.run
+          WHERE json_extract(n.lineage,'$.parent') IS NOT NULL)
+      SELECT run FROM above WHERE EXISTS (SELECT 1 FROM observation AS o WHERE o.p='work'
+          AND o.run_id=above.run AND substr(o.event_id,1,10)='["result",'
+          AND json_extract(o.details,'$.run.includesChildren')=1)
+        OR EXISTS (SELECT 1 FROM trimmed_evidence AS h WHERE h.p='work'
+          AND json_extract(h.lineage,'$.run')=above.run
+          AND json_extract(h.lineage,'$.includesChildren')=1))`,
+  );
 }
 
 /** The trimmed evidence of every run below this one, through stored and
@@ -129,7 +99,7 @@ export function trimmedRelativesOf(
   return [
     ...trimmedAbove(tx, parentRunId),
     ...(holds && runId !== null ? trimmedBelow(tx, runId) : []),
-  ].map(place);
+  ];
 }
 
 /** The days of trimmed claims of one charge, whoever reported them. */
@@ -142,7 +112,7 @@ export function trimmedClaimsOf(
   return relatives(
     tx,
     sql`t.kind='claim' AND t.event_id>=${`${stem},`} AND t.event_id<${`${stem}-`}`,
-  ).map(place);
+  );
 }
 
 /** Withdraw the run and claim totals of days whose trimmed evidence lost its
@@ -168,8 +138,20 @@ export function withdrawUnlinked(
       atMs: storedInteger(counted_ms, "trimmed_evidence.counted_ms"),
       boundary,
     }));
+  const kinds = new Set(["run", "claim"] as const);
   if (changes.length > 0)
-    evidenceChanged(tx, partition, ["run", "claim"], changes, nowMs);
+    evidenceChanged(tx, partition, [...kinds], changes, nowMs);
+  // A day past its time leaves no total to withdraw, but its month may still
+  // hold the figure.
+  const { dailyMs, monthlyMs } = horizons(nowMs);
+  const { monthMs } = progressOf(tx, partition);
+  const old = changes.filter(({ atMs }) => dayOf(atMs) < dailyMs);
+  for (const [month, held] of Map.groupBy(old, ({ atMs }) => monthOf(atMs)))
+    if (month >= monthlyMs && month < monthMs)
+      settleMonth(tx, partition, month, nowMs, {
+        kinds,
+        boundaries: new Set(held.map(({ boundary }) => boundary)),
+      });
   tx.run(sql`UPDATE trimmed_evidence SET lineage=${UNKNOWN}
     WHERE rowid IN (SELECT value FROM json_each(${JSON.stringify(rows.map(({ rowid }) => Number(rowid)))}))`);
 }

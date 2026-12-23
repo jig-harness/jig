@@ -230,3 +230,91 @@ test("charge upkeep moves a bounded number of charges in one decision", async ()
   }
   expect(moved()).toBe(130);
 });
+
+test("a grandchild whose middle run was trimmed is counted in its stored grandparent", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(BOTH);
+  await m.report(ALPHA, {
+    usage: usageOf(lineOf()),
+    runEvidence: runOf("middle", { parentRunId: "top" }),
+  });
+  m.clock.ms = DAY_ONE + 34 * DAY;
+  const top = m.clock.ms;
+  await m.report(BETA, {
+    usage: usageOf(lineOf({ inputTokens: 300 })),
+    runEvidence: runOf("top", { includesChildren: true }),
+  });
+  m.clock.ms = DAY_ONE + 40 * DAY;
+  await m.settle();
+  const next = { ...BETA, leaseId: "c".repeat(32) };
+  await m.startAttempt(next, 2);
+  await m.report(next, {
+    attempt: 2,
+    completedAtMs: top + DAY,
+    usage: usageOf(lineOf()),
+    runEvidence: runOf("bottom", { parentRunId: "middle" }),
+  });
+  expect(figures(m, reader, "input-tokens", top)).toEqual([
+    { ...LINE, total: 300, count: 1 },
+  ]);
+  expect(figures(m, reader, "input-tokens", top + DAY)).toEqual([
+    { kind: "absent", missing: 0 },
+  ]);
+});
+
+test("a charge confirmed on merged work moves at most one batch with it", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const claims = Array.from({ length: 130 }, (_, n) => claimOf(`charge-${n}`));
+  const last = claimOf("last");
+  await m.report(ALPHA, {
+    runEvidence: runOf("alpha-run", { charges: [...claims, last] }),
+  });
+  for (const claim of claims)
+    expect(await m.hub.confirmCharge(confirmedOf(ALPHA, claim))).toEqual(
+      accepted,
+    );
+  await m.readPull(ALPHA, {
+    state: "merged",
+    landed: {
+      eventId: "landed",
+      revision: 1,
+      occurredAtMs: m.clock.ms,
+      beforeSha: sha("b"),
+      afterSha: sha("e"),
+    },
+  });
+  expect(await m.hub.confirmCharge(confirmedOf(ALPHA, last))).toEqual(accepted);
+  const moved = f.db
+    .query("SELECT charge_id FROM charge WHERE merge_ms IS NOT NULL")
+    .values()
+    .flat();
+  expect(moved.length).toBeLessThanOrEqual(100);
+  expect(moved).toContain("last");
+});
+
+test("the month of an old day trimmed without its lineage is withdrawn", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const reader = await m.grantReader(BOTH);
+  await m.report(BETA, {
+    usage: usageOf(lineOf({ inputTokens: 150 })),
+    runEvidence: runOf("parent", { includesChildren: true }),
+  });
+  m.clock.ms += 40 * DAY;
+  await m.settle();
+  expect(figures(m, reader, "input-tokens", MONTH_ONE, "month")).toEqual([
+    { ...LINE, total: 150, count: 1 },
+  ]);
+  f.db.run("UPDATE trimmed_evidence SET lineage=NULL");
+  // The day has had its 400 days, and its month is kept for 24 months.
+  m.clock.ms = DAY_ONE + 401 * DAY;
+  await m.settle();
+  expect(figures(m, reader, "input-tokens", MONTH_ONE, "month")).toEqual([
+    { ...LINE, ...withdrawn(m) },
+  ]);
+});

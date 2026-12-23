@@ -135,7 +135,9 @@ export function foldCharge(
     sql`SELECT target FROM work_order WHERE p='work' AND work_id=${charge.workId}`,
   );
   if (!work) return refuse("not-found");
-  transferMerged(tx, nowMs, charge.workId);
+  // Both moves together stay within one batch, and the second one always has
+  // room for the confirmed charge.
+  const early = transferMerged(tx, nowMs, charge.workId, TRANSFER_BATCH - 1);
   const before = heldCharge(tx, charge);
   const boundaries = boundaryReader(tx);
   // What a charge tells about is fixed by its first confirmation.
@@ -153,7 +155,13 @@ export function foldCharge(
     return undefined;
   fold(tx, work.target, boundaryKey(bound), charge);
   if (known?.revision === charge.revision) conflict(tx, charge);
-  transferMerged(tx, nowMs, charge.workId, TRANSFER_BATCH, charge);
+  transferMerged(
+    tx,
+    nowMs,
+    charge.workId,
+    Math.max(1, TRANSFER_BATCH - 1 - early.moved),
+    charge,
+  );
   const after = heldCharge(tx, charge);
   if (canonicalJson(after ?? null) === canonicalJson(before ?? null))
     return undefined;
