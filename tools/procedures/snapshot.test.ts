@@ -929,7 +929,9 @@ describe("evidence", () => {
         deadlineMs,
       );
       try {
-        // Let the real Git setup finish before moving the collection clock.
+        // Charge some of the budget before the real Git setup finishes.
+        const setupMs = 5;
+        jest.advanceTimersByTime(setupMs);
         const { history, signal } = await Promise.race([
           entered.promise,
           snapshot.then((result) => {
@@ -944,7 +946,7 @@ describe("evidence", () => {
           );
           jest.advanceTimersByTime(30);
         }
-        jest.advanceTimersByTime(deadlineMs - reads * 30 - 1);
+        jest.advanceTimersByTime(deadlineMs - setupMs - reads * 30 - 1);
         expect(signal.aborted).toBe(false);
         const pendingRead = reads
           ? history.readFile("head", "kept.txt", 100)
