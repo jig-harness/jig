@@ -288,3 +288,19 @@ test("a backup from before the repair restores through it and the reads after it
   });
   expect(idOf(hub, workId)).toBe("carol-id");
 });
+
+test("a start writes nothing when a newer assignee read agrees with the stored id", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openLinear(scratch);
+  const now = scratch.clock.now();
+  const workId = linearAt(1);
+  await read(hub, workId, now, ALICE);
+  await readByOlderRelease(hub, workId, now + 1, ALICE);
+  const before = stored(hub, workId);
+  const head = decisions(hub);
+
+  await hub.restart();
+
+  expect(decisions(hub)).toBe(head);
+  expect(stored(hub, workId)).toEqual(before);
+});

@@ -22,18 +22,26 @@ const BATCH = 100;
 const decided = (family: string, part: string) =>
   sql`json_extract(CASE WHEN json_valid(i.family_revision) THEN i.family_revision END,
     ${`$.${family}.${part}`})`;
+const nameRevision = decided("assignee", "revision");
 const nameTrust = decided("assignee", "trust");
 const idTrust = decided("assigneeId", "trust");
 
 /** This release decides the id with every assignee name it accepts, and an
- * answer with only an id moves the id ahead. So an id is stale exactly when the
- * name's decision supersedes the id's own. GitHub names people by login and
- * keeps no id, and a NULL id already reads from its observation. */
+ * answer with only an id moves the id ahead. An older id needs repair only if
+ * the deciding answer disagrees or is unavailable. GitHub names people by
+ * login and keeps no id, and a NULL id reads from its observation. */
 const stale = sql`i.p>='tracker:' AND i.p<'tracker;' AND i.p<>'tracker:github.com'
   AND i.source_kind='issue' AND i.assignee_id IS NOT NULL
   AND CASE WHEN ${nameTrust}=${idTrust}
-    THEN ${decided("assignee", "revision")}>${decided("assigneeId", "revision")}
-    ELSE ${nameTrust}='trusted' OR (${nameTrust} IS NOT NULL AND ${idTrust} IS NULL) END`;
+    THEN ${nameRevision}>${decided("assigneeId", "revision")}
+    ELSE ${nameTrust}='trusted' OR (${nameTrust} IS NOT NULL AND ${idTrust} IS NULL) END
+  AND NOT EXISTS (
+    SELECT 1 FROM observation AS o WHERE o.p=i.p AND o.source='tracker'
+      AND o.binding=i.item AND o.event_id=${nameTrust}||':'||i.item
+      AND o.revision=${nameRevision}
+      AND i.assignee_id=CASE WHEN json_valid(o.details)
+        THEN json_extract(o.details,'$.observation.assigneeId') END
+  )`;
 
 /** The id that the answer behind the current name gives. Retention may have
  * removed that answer once a later one left the assignee out. Whose id it was
