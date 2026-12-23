@@ -2,6 +2,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ENV_PREFIX } from "../../../../plugin/shared/config-layers.ts";
 import type { HostConfig, RunnerTier } from "./config.ts";
 import type { Issue } from "./issue.ts";
 import { ProgramFailed, runTool } from "./process.ts";
@@ -24,6 +25,17 @@ export async function tierOf(
   try {
     const checkout = await workspace.checkout(baseSha, signal);
     const input = join(root, "issue.json");
+    // Hosted admission reads the offered repository's configuration alone.
+    const env = {
+      ...Object.fromEntries(
+        Object.keys(process.env)
+          .filter((name) => name.startsWith(ENV_PREFIX))
+          .map((name) => [name, ""]),
+      ),
+      JIG_CONSUMER_ROOT: checkout,
+      JIG_OVERLAY: "",
+      JIG_USER_LAYER: "off",
+    };
     const run = async (issueFields?: Readonly<Record<string, string>>) => {
       writeFileSync(input, JSON.stringify({ ...issue, issueFields }), {
         mode: 0o600,
@@ -31,7 +43,7 @@ export async function tierOf(
       const output = await runTool(
         config.harness.program,
         ["skill", "--cwd", checkout, "do-item", "determine_pickup_tier", input],
-        { signal, timeoutMs: ROUTE_MS, env: { JIG_CONSUMER_ROOT: checkout } },
+        { signal, timeoutMs: ROUTE_MS, env },
       );
       const result: unknown = JSON.parse(output);
       return result && typeof result === "object" ? result : {};

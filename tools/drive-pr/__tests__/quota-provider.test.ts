@@ -77,7 +77,11 @@ function record(name: string): Record<string, unknown> {
 function detectWritten(
   content: string,
   env: Record<string, string>,
-  resume?: { since: string; priorContent: string },
+  resume?: {
+    since: string;
+    priorContent: string;
+    refreshUnavailable?: boolean;
+  },
 ): unknown {
   const root = mkdtempSync(join(tmpdir(), "quota-provider-"));
   roots.push(root);
@@ -90,11 +94,19 @@ function detectWritten(
   const script = `
     import { claudeAdapter } from ${JSON.stringify(CLAUDE)};
     import { snapshotQuotaSessions } from ${JSON.stringify(QUOTA)};
-    import { appendFileSync, utimesSync } from "node:fs";
+    import { appendFileSync, renameSync, utimesSync } from "node:fs";
     const snapshot = ${resume === undefined ? "null" : "snapshotQuotaSessions()"};
+    let transcripts = snapshot?.transcripts;
     if (snapshot !== null) {
       const path = ${JSON.stringify(file)};
       appendFileSync(path, ${JSON.stringify(resume === undefined ? "" : content)});
+      if (${resume?.refreshUnavailable === true}) {
+        if (!snapshot.transcripts.has(path)) throw new Error("Missing initial append position");
+        const unavailable = path + ".unavailable";
+        renameSync(path, unavailable);
+        transcripts = claudeAdapter.resampleSession(snapshot.transcripts, ${JSON.stringify(SESSION)});
+        renameSync(unavailable, path);
+      }
       utimesSync(path, ${written}, ${written});
     }
     const block = claudeAdapter.detect({
@@ -106,7 +118,7 @@ function detectWritten(
           ? ""
           : `correlation: { vendor: "claude", sessionId: ${JSON.stringify(SESSION)} },
              preexistingSessions: snapshot.files,
-             preexistingTranscripts: snapshot.transcripts,`
+             preexistingTranscripts: transcripts,`
       }
     });
     console.log(JSON.stringify(block === null ? null : { ...block, resetAt: block.resetAt?.toString() ?? null, observedAt: block.observedAt.toString() }));
@@ -255,6 +267,41 @@ describe("on a subscription account", () => {
         {
           since: "2026-11-29T09:00:00.500Z",
           priorContent: `${JSON.stringify(refusal)}\n`,
+        },
+      ),
+    ).toBeNull();
+  });
+
+  test("a failed refresh cannot attribute an intervening refusal to the resumed pass", () => {
+    const refusal = {
+      ...record("claude-code-transcript-sign-in.jsonl"),
+      timestamp: "2026-11-29T09:00:00.100Z",
+    };
+    expect(
+      detectWritten(
+        `${JSON.stringify(refusal)}\n`,
+        {},
+        {
+          since: "2026-11-29T09:00:00.500Z",
+          priorContent: "\n",
+          refreshUnavailable: true,
+        },
+      ),
+    ).toBeNull();
+  });
+
+  test("a refusal appended after a refresh but before the exact spawn time is ignored", () => {
+    const refusal = {
+      ...record("claude-code-transcript-sign-in.jsonl"),
+      timestamp: "2026-11-29T09:00:00.100Z",
+    };
+    expect(
+      detectWritten(
+        `${JSON.stringify(refusal)}\n`,
+        {},
+        {
+          since: "2026-11-29T09:00:00.500Z",
+          priorContent: "\n",
         },
       ),
     ).toBeNull();

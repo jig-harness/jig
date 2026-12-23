@@ -47,6 +47,8 @@ test("a person can filter and sort by all that the Hub's list knows", async () =
     repoIds: true,
     hostIds: true,
     unclaimedOnly: true,
+    // Asked from a figure of Last 24 hours, not from the filters.
+    endedOn: false,
     issueKeys: true,
     // A typed number may be an issue as well, so Relay names no pull request.
     pullRefs: false,

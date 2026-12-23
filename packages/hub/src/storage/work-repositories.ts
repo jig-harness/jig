@@ -1,0 +1,76 @@
+// Forge work belongs to a repository partition. Tracker work carries an
+// association to a native repository in the row itself.
+import { type SQL, sql } from "drizzle-orm/sql";
+import { sourceItemOf } from "./work-id.ts";
+
+interface PartitionedRepository {
+  readonly repositoryId: string;
+  readonly partition: string;
+  readonly trackerWork?: boolean;
+}
+
+/** ID-only scopes are used by existing readers of native repositories. */
+export type WorkRepository = string | PartitionedRepository;
+
+const idList = (ids: readonly string[]) =>
+  sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+
+export function within(
+  repositories: readonly WorkRepository[],
+  row: "i" | "peer" | "source_item" = "i",
+) {
+  const repo = sql.raw(`${row}.repo`);
+  const partition = sql.raw(`${row}.p`);
+  const ids: string[] = [];
+  const trackerIds: string[] = [];
+  const forges: [string, string][] = [];
+  for (const binding of repositories) {
+    if (typeof binding === "string") {
+      ids.push(binding);
+    } else {
+      forges.push([binding.partition, binding.repositoryId]);
+      if (binding.trackerWork) trackerIds.push(binding.repositoryId);
+    }
+  }
+  if (!forges.length) return sql`${repo} IN ${idList(ids)}`;
+  const clauses: SQL[] = [
+    sql`(${partition},${repo}) IN (
+      SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
+      FROM json_each(${JSON.stringify(forges)})
+    )`,
+  ];
+  if (ids.length) clauses.push(sql`${repo} IN ${idList(ids)}`);
+  if (trackerIds.length)
+    clauses.push(sql`(${partition}>='tracker:' AND ${partition}<'tracker;'
+      AND ${repo} IN ${idList(trackerIds)})`);
+  return sql`(${sql.join(clauses, sql` OR `)})`;
+}
+
+export function workRepositoryContains(
+  repositories: readonly WorkRepository[],
+  partition: string,
+  repositoryId: string | null,
+) {
+  return repositories.some((binding) =>
+    typeof binding === "string"
+      ? binding === repositoryId
+      : binding.repositoryId === repositoryId &&
+        (binding.partition === partition ||
+          (binding.trackerWork && partition.startsWith("tracker:"))),
+  );
+}
+
+export function workRepositoryMatches(
+  repositories: readonly WorkRepository[],
+  workId: string,
+  repositoryId: string,
+) {
+  const ref = sourceItemOf(workId);
+  return ref
+    ? workRepositoryContains(repositories, ref.partition, repositoryId)
+    : repositories.some((binding) =>
+        typeof binding === "string"
+          ? binding === repositoryId
+          : binding.repositoryId === repositoryId,
+      );
+}

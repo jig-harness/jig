@@ -10,7 +10,8 @@ import { itemLinks } from "./source-links.ts";
 import type { SourceItemRef } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
-const FAMILY = "pull-takeover";
+export const TAKEOVER_FAMILY = "pull-takeover";
+const FAMILY = TAKEOVER_FAMILY;
 
 /** What was handed over, as it was then. */
 export interface Takeover {

@@ -9,14 +9,25 @@ import {
   isWorkerSnapshotFile,
   type WorkerSnapshotFile,
 } from "@jig/protocol/worker-files";
-import type { HostConfig } from "./config.ts";
+import type { ReviewSizeBounds } from "../../../../plugin/shared/pickup/review-size.ts";
+import type { HostConfig, RunnerTier } from "./config.ts";
 import { prepareWorkspace, removeTree } from "./dependencies.ts";
 import type { Grant } from "./hub.ts";
 import { readOpenIssueWithLabels } from "./issue.ts";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
-import { readHoldLabels, readSetup } from "./setup.ts";
+import { readHoldLabels, readReviewSizeBounds, readSetup } from "./setup.ts";
 import type { Offer } from "./slot.ts";
-import { takeTurns } from "../turns.ts";
+import { atMost, takeTurns } from "../turns.ts";
+
+/** Waits for the turn to prepare a workspace, and gives it back when disposed. */
+export type PreparationTurns = (signal: AbortSignal) => Promise<Disposable>;
+const always: PreparationTurns = () =>
+  Promise.resolve({ [Symbol.dispose]: () => undefined });
+
+/** The host's line of preparations, one at a time unless it says how many. */
+export const hostPreparations = ({
+  preparations = 1,
+}: Pick<HostConfig, "preparations">): PreparationTurns => atMost(preparations);
 
 const GIT_MS = 300_000;
 const inTurn = takeTurns();
@@ -67,14 +78,18 @@ function cloneAccess(git: string, clone: string, timeoutMs = GIT_MS) {
   // A hook of the repository would run as this host, outside every boundary.
   // Several attempts share the clone, and git may not prune the worktrees of
   // one while it adds another's.
-  const inClone = (args: readonly string[], signal: AbortSignal) =>
+  const inClone = (
+    args: readonly string[],
+    signal: AbortSignal,
+    env?: Readonly<Record<string, string>>,
+  ) =>
     raceAbort(
       inTurn(clone, () => {
         if (signal.aborted) throw new ToolFailed("The read timed out");
         return runTool(
           git,
           ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args],
-          { signal, timeoutMs },
+          { signal, timeoutMs, ...(env === undefined ? {} : { env }) },
         );
       }),
       signal,
@@ -93,6 +108,23 @@ function cloneAccess(git: string, clone: string, timeoutMs = GIT_MS) {
   return { inClone, have };
 }
 
+/** Git in one clone, in turn with every other command there. */
+export const cloneGit =
+  (git: string, clone: string, signal: AbortSignal, timeoutMs: number) =>
+  (args: readonly string[]) =>
+    cloneAccess(git, clone, timeoutMs).inClone(args, signal);
+
+/** Git in one clone beside its other commands, not in turn with them: only for
+ * a fetch into a ref nothing else uses, so that an origin that is slow to answer
+ * keeps no attempt waiting. */
+export const cloneGitBeside =
+  (git: string, clone: string, signal: AbortSignal, timeoutMs: number) =>
+  (args: readonly string[]) =>
+    runTool(git, ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args], {
+      signal,
+      timeoutMs,
+    });
+
 /** Hold labels configured by `.config/jig.yaml` at `base` in `clone`. */
 export async function readBaseHoldLabels(
   git: string,
@@ -104,6 +136,82 @@ export async function readBaseHoldLabels(
   const { inClone, have } = cloneAccess(git, clone, timeoutMs);
   await have(base, signal);
   return await readHoldLabels(inClone, base, signal);
+}
+
+/** Size reviews and repairs from the immutable comparison named by the offer. */
+export function reviewTierReads(
+  config: Pick<HostConfig, "git" | "repositories">,
+) {
+  const known = new Map<string, { base: string; bounds?: ReviewSizeBounds }>();
+  return async (
+    repo: string,
+    { baseSha, headSha }: { baseSha: string; headSha: string },
+    limits: { signal: AbortSignal; timeoutMs: number },
+  ): Promise<RunnerTier | undefined> => {
+    const signal = AbortSignal.any([
+      limits.signal,
+      AbortSignal.timeout(limits.timeoutMs),
+    ]);
+    const { inClone, have } = cloneAccess(
+      config.git,
+      config.repositories[repo] ?? "",
+      limits.timeoutMs,
+    );
+    let entry = known.get(repo);
+    if (entry?.base !== baseSha) {
+      await have(baseSha, signal);
+      const bounds = await readReviewSizeBounds(inClone, baseSha, signal);
+      entry = { base: baseSha, ...(bounds ? { bounds } : {}) };
+      known.set(repo, entry);
+    }
+    if (!entry.bounds) return undefined;
+    try {
+      await have(headSha, signal);
+      const patch = await inClone(
+        [
+          "diff",
+          "--patch",
+          "--text",
+          "--unified=0",
+          "--inter-hunk-context=0",
+          "--submodule=short",
+          "--diff-algorithm=myers",
+          "--no-indent-heuristic",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--no-renames",
+          "--ignore-submodules=none",
+          `${baseSha}...${headSha}`,
+          "--",
+        ],
+        signal,
+        { LC_ALL: "C" },
+      );
+      return withinReviewBounds(patch, entry.bounds) ? "simple" : "standard";
+    } catch (error) {
+      if (!(error instanceof ProgramFailed) || limits.signal.aborted)
+        throw error;
+      return "standard";
+    }
+  };
+}
+
+/** Count the file and hunk headers. Zero context makes the hunk lengths
+ * the number of deleted and added lines, even for files Git calls binary. */
+function withinReviewBounds(
+  patch: string,
+  { maxLines, maxFiles }: ReviewSizeBounds,
+) {
+  let files = 0;
+  let lines = 0;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("diff --git ")) files += 1;
+    const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+    if (hunk) lines += Number(hunk[1] ?? 1) + Number(hunk[2] ?? 1);
+    if (files > maxFiles || lines > maxLines) return false;
+  }
+  return true;
 }
 
 /** Reads `.config/jig.yaml` hold labels at `baseSha` once per repository and
@@ -171,12 +279,14 @@ export function issueReads(
     );
 }
 
-/** `registries` are those the host's owner added for the repository. */
+/** `registries` are those the host's owner added for the repository.
+ * `preparing` gives the turns that the host's preparations share. */
 export function attemptWorkspace(
   git: string,
   clone: string,
   root: string,
   registries: readonly string[],
+  preparing: PreparationTurns = always,
 ) {
   const { inClone, have } = cloneAccess(git, clone);
 
@@ -206,6 +316,13 @@ export function attemptWorkspace(
       if (base !== sha) await have(base, signal);
       const setup = await readSetup(inClone, base, signal);
       const at = join(root, WORKSPACE);
+      // The checkout and the install write much in a short time, so they wait
+      // for the host's other preparations.
+      using _turn = await preparing(signal).catch(() => {
+        throw new ProgramFailed(
+          "The workspace was stopped before its turn to be prepared",
+        );
+      });
       await checkout(sha, signal);
       await prepareWorkspace(root, at, setup, signal, { registries });
     },

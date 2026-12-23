@@ -314,6 +314,56 @@ test("rows are confirmed as of when the Hub made them, not when they came", asyn
   expect(age).toBeLessThan(10_000);
 });
 
+for (const [who, principalId, title] of [
+  ["the same person", hello.principalId, ready.title],
+  ["another person", "someone-else", "Their work"],
+] as const)
+  test(`a live page that reconnects shows no rows until hello names ${who}`, async () => {
+    const { promise: answered, resolve: answer } =
+      Promise.withResolvers<void>();
+    let hellos = 0;
+    const viewer = new LiveViewer(
+      fixture(async (message, signal) => {
+        if (message.kind === "viewer.hello") {
+          hellos += 1;
+          if (hellos === 1) return respond(message, "viewer.hello", hello);
+          await answered;
+          return respond(message, "viewer.hello", { ...hello, principalId });
+        }
+        if (message.kind === "viewer.snapshot")
+          return respond(message, "viewer.snapshot", {
+            ...snapshot,
+            rows: [hellos === 1 ? ready : { ...ready, title }],
+          });
+        if (message.kind === "viewer.changes" && message.payload.waitMs)
+          return pending(signal);
+        return respond(message, "viewer.batch", heartbeat);
+      }),
+    );
+    try {
+      viewer.setActive(true);
+      const live = await until(viewer, ({ phase }) => phase === "live");
+      expect(live.kept).toBe(false);
+      viewer.setActive(false);
+
+      const titles: (string | undefined)[] = [];
+      viewer.setActive(true);
+      viewer.subscribe(({ view }) => {
+        if (view) titles.push(view.rows.get(ready.workId)?.title);
+      });
+      await settled(() => hellos === 2);
+      expect(titles).toEqual([]);
+      expect(viewer.state.withheld).toBe(true);
+      expect(viewer.state.confirmedAtMs).toBeUndefined();
+
+      answer();
+      await until(viewer, ({ phase }) => phase === "live");
+      expect(new Set(titles)).toEqual(new Set([title]));
+    } finally {
+      viewer.dispose();
+    }
+  });
+
 test("a page the person comes back to does not sit out the wait after a failure", async () => {
   let down = true;
   let hellos = 0;

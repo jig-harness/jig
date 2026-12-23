@@ -1,6 +1,6 @@
 /**
  * The Linear adapter's facets. Linear keeps priority in its own priority
- * field, which the adapter reads and writes as it always has; type and size
+ * field, which the adapter translates to Jig's priority scale. Type and size
  * are labels, priority too where `issue_tracker.facets.priority` names the
  * label store, and size is kept in the issue's estimate where
  * `issue_tracker.facets.size` names the native store. Linear has no issue
@@ -48,6 +48,7 @@ import {
   fold,
   PRIORITY_NAMES,
 } from "../../../../../plugin/shared/tracker/facets/values.ts";
+import { LINEAR_PRIORITIES } from "../../../../../plugin/shared/tracker/facets/linear-priorities.ts";
 import {
   type Facet,
   type Tracker,
@@ -127,12 +128,12 @@ const at = "issue_tracker.facets.size";
  * audit refuses what the adapter refuses without opening a tracker.
  */
 export function checkLinearFacets(facets: Facets): void {
-  // Linear's own priority numbers are written and read as they are, so a map
-  // onto other numbers could not be honoured in either direction.
+  // The adapter uses Linear's fixed scale for native writes and reads.
   if (facets.priority.store === "native")
-    for (const [i, name] of PRIORITY_NAMES.entries())
+    for (const name of PRIORITY_NAMES)
       if (
-        facets.priority.map?.toTracker(name) !== String(i + 1) ||
+        facets.priority.map?.toTracker(name) !==
+          String(LINEAR_PRIORITIES[name]) ||
         everyName(facets.priority.map).filter(([v]) => v === name).length !== 1
       )
         throw new TrackerConfigError(

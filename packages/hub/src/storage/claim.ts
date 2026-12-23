@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm/sql";
 import {
   changed,
+  type ConfiguredRepository,
   first,
   HubStorageError,
   identifier,
@@ -145,6 +146,7 @@ export function claimOperations(
   mutate: RecoveryMutation,
   now: () => number,
   held: HeldSources,
+  repositories: readonly ConfiguredRepository[] = [],
 ) {
   return {
     async claimWork(request: KeyedWorkClaim, providerRefusal?: string) {
@@ -185,10 +187,10 @@ export function claimOperations(
           const { nowMs } = input;
           const checked = checkWorkReplay(tx, input, identity, "start");
           if (!checked.ok) return checked;
-          const scope = offeredScopeRefusal(tx, input);
-          if (scope) return scope;
           if (checked.replay.kind === "prior")
             return replayClaim(tx, input, checked.replay.outcome);
+          const scope = offeredScopeRefusal(tx, input, repositories);
+          if (scope) return scope;
           if (providerRefusal !== undefined)
             return endOfferForProviderPolicy(tx, input, providerRefusal);
           if (expiresAtMs <= nowMs) return refuse("lease-unavailable");

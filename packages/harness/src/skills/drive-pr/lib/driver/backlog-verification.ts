@@ -1,4 +1,5 @@
 /** Dispatch one bounded, existing-head-only carried-backlog verification pass. */
+import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { runRepairPass } from "./repair.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import {
@@ -101,6 +102,35 @@ async function previewVerification(
   return "continue";
 }
 
+/**
+ * Give back the claim of a pass that a provider wall or a tool permission
+ * interrupted, before reporting it or a concurrent stop: a re-arm retries it.
+ */
+async function releaseInterruptedClaim(
+  pr: string,
+  head: string,
+  result: Extract<RepairDispatch, { dispatched: true }>,
+): Promise<boolean> {
+  // runRepairPass reports either only after a witnessed pass end, also when
+  // a mailbox stop sent during the pass takes precedence.
+  if (
+    (result.providerWall == null && result.permissionRequest == null) ||
+    result.code === 5 ||
+    driverRuntime.compromised !== ""
+  )
+    return true;
+  try {
+    await releaseBacklogVerification(pr, head);
+    return true;
+  } catch (error) {
+    console.error(
+      `drive.ts: could not give back the carried-backlog verification claim for ${head}`,
+    );
+    swallow(error, "release the carried-backlog verification claim");
+    return false;
+  }
+}
+
 /** What the drive does after a verification pass that ran. */
 async function afterVerification(
   context: DriveRoundContext,
@@ -116,12 +146,16 @@ async function afterVerification(
     return (await stopAtWallClock(context)) ?? PASS_DEADLINE_EXIT;
   }
   if (result.code === 5) return result.code;
-  if (result.providerWall != null)
+  if (result.providerWall != null) {
+    // A re-arm can verify the head again, without an uncounted retry loop
+    // when the same account reports successive short windows.
     return await handleRepairProviderWall(
       result.providerWall,
       context,
       result.providerIdentity,
+      "carried-backlog verification can be retried on re-arm",
     );
+  }
   if (result.code === 0) return "continue";
   return (await stopAtWallClock(context)) ?? 1;
 }
@@ -169,6 +203,8 @@ export async function verifyCarriedBacklog(
     await releaseBacklogVerification(context.pr, witness.head);
     return result.resumed ? "continue" : result.code;
   }
+  if (!(await releaseInterruptedClaim(context.pr, witness.head, result)))
+    return result.postPassMailboxExit ?? 1;
   context.backlogVerificationHeads.add(witness.head);
   return await afterVerification(context, result);
 }

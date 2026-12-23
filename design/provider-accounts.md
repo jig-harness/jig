@@ -498,9 +498,18 @@ The contract of the command:
      captured output with more than 256 distinct maskable values as
      `credential-command`, and otherwise scans the stderr tail line by
      line—including when the process ended on a signal (or failed to spawn):
-     any line reporting a recognized rate limit without a negation (such as
-     `"not rate-limited"`) returns `credential-rate-limited`, and every other
-     unsuccessful exit returns `credential-command`.
+     any line containing a recognized rate-limit signal whose immediate
+     pre-match context does not negate it returns `credential-rate-limited`,
+     and every other unsuccessful exit returns `credential-command`. Negation
+     is evaluated against each matched signal rather than the whole line (so a
+     negated clause does not suppress an independent rate-limit signal on the
+     same line), and recognizes a `non-` prefix or a negative cue (`not`, `no`,
+     `never`, `neither`, `nor`, `without`, `cannot`, or an `n't` contraction)
+     separated from the signal by up to three modifiers (`-ly` adverbs other
+     than additive focus adverbs such as `only` or `merely`, closed-class
+     temporal/degree adverbs, copular/aspectual auxiliaries), plus an optional
+     direct causal link (`due to`, `caused by`, `because of`, `from`) and
+     article.
   6. After a clean exit 0, a surviving background process in the command's
      process group (`groupSurvived`), more than 256 distinct maskable values in
      captured output, or an empty or otherwise refused value returns

@@ -11,10 +11,16 @@ import { controlInForce } from "./controls-in-force.ts";
 import { linkedWork } from "./linked-work.ts";
 import { askedDispatch, waitingDispatch } from "./offers.ts";
 import { publicationLinks } from "./publication-links.ts";
+import { repoPartition } from "./records.ts";
 import type { LinkedItems } from "./work-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 import type { WorkReadRows } from "./work-read-rows.ts";
+import {
+  type WorkRepository,
+  within,
+  workRepositoryContains,
+} from "./work-repositories.ts";
 
 export type WorkGroup = NonNullable<WorkListFilter["group"]>;
 export type WorkGroupCounts = NonNullable<
@@ -23,9 +29,6 @@ export type WorkGroupCounts = NonNullable<
 
 export const isOpen = sql`(i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND i.source_state IS NOT 'merged'
   AND i.workflow IS NOT 'done' AND i.workflow IS NOT 'cancelled')`;
-
-export const within = (repositoryIds: readonly string[]) =>
-  sql`i.repo IN (SELECT value FROM json_each(${JSON.stringify(repositoryIds)}))`;
 
 const refKeys = (refs: Iterable<SourceItemRef>) =>
   JSON.stringify([...refs].map(({ partition, item }) => [partition, item]));
@@ -47,6 +50,9 @@ export interface WorkGroupScope {
   readonly forgeLogins?: ForgeLogins;
   readonly everyone: boolean;
   readonly repositoryNames: ReadonlyMap<string, string>;
+  readonly repositoryNameOf?: (
+    item: Pick<SourceItemView, "partition" | "repositoryId">,
+  ) => string | undefined;
   readonly outsideProgress?: boolean;
   readonly pickupLabels?: readonly string[];
 }
@@ -159,7 +165,7 @@ const outsideWorkflow = sql`(i.workflow IN ('in-progress','blocked','in-review',
 
 function sourceRefs(
   db: Queries,
-  ids: readonly string[],
+  ids: readonly WorkRepository[],
   condition: SQL,
   from = sql`source_item AS i`,
 ) {
@@ -308,8 +314,8 @@ function* pullIssues(
 function* putPulls(
   pullRefs: readonly Ref[],
   linked: ReadonlyMap<string, LinkedItems>,
-  repositories: readonly string[],
-  names: WorkGroupScope["repositoryNames"],
+  repositories: readonly WorkRepository[],
+  nameOf: (partition: string, repositoryId: string) => string | undefined,
   mine: boolean,
   ownership: ReturnType<typeof workOwnership>,
   pulls: Map<string, Ref>,
@@ -324,12 +330,12 @@ function* putPulls(
     const assignees = readPeople(pull.people);
     const { issues, relatedToViewer } = yield* pullIssues(
       peers,
-      names.get(repo),
+      nameOf(pull.partition, repo),
       assignees.length === 0,
       ownership,
     );
     const selected =
-      repositories.includes(repo) &&
+      workRepositoryContains(repositories, pull.partition, repo) &&
       (!mine ||
         relatedToViewer ||
         ownership.isMine(repo, source, author, true) ||
@@ -391,13 +397,13 @@ function putIssue(
 
 function namedIssues(
   db: Queries,
-  repositories: readonly string[],
+  repositories: readonly WorkRepository[],
   scope: WorkGroupScope,
   forgeSources: ReadonlySet<string>,
   forgeLogins: ReadonlyMap<string, string>,
 ) {
   const forIdentity = (
-    repos: readonly string[],
+    repos: readonly WorkRepository[],
     source: string,
     id: string,
   ) => {
@@ -419,9 +425,11 @@ function namedIssues(
     ...scope.identities.flatMap(({ source, id }) =>
       forIdentity(repositories, source, id),
     ),
-    ...repositories.flatMap((repo) => {
+    ...repositories.flatMap((binding) => {
+      if (typeof binding !== "string" && !binding.trackerWork) return [];
+      const repo = typeof binding === "string" ? binding : binding.repositoryId;
       const login = forgeLogins.get(repo);
-      return login ? forIdentity([repo], "github.com", login) : [];
+      return login ? forIdentity([binding], "github.com", login) : [];
     }),
   ];
 }
@@ -432,15 +440,30 @@ export function* readWorkGroups(
   db: Queries,
   readRows: WorkReadRows,
   nowMs: number,
-  repositories: readonly string[],
-  linkedRepositories: readonly string[],
+  repositories: readonly WorkRepository[],
+  linkedRepositories: readonly WorkRepository[],
   scope: WorkGroupScope,
 ): Generator<void, WorkGroups> {
+  const nameOf = (partition: string, repositoryId: string) =>
+    scope.repositoryNameOf
+      ? scope.repositoryNameOf({ partition, repositoryId })
+      : scope.repositoryNames.get(repositoryId);
   const forgeLogins = new Map(
-    linkedRepositories.flatMap((repo): Array<[string, string]> => {
+    linkedRepositories.flatMap((binding): Array<[string, string]> => {
+      const repo = typeof binding === "string" ? binding : binding.repositoryId;
+      const partition =
+        typeof binding === "string"
+          ? repoPartition("github.com", repo)
+          : binding.partition;
+      if (
+        typeof binding !== "string" &&
+        !binding.trackerWork &&
+        partition !== repoPartition("github.com", repo)
+      )
+        return [];
       const login = forgeLoginFor(
         scope.forgeLogins ?? {},
-        scope.repositoryNames.get(repo) ?? "",
+        nameOf(partition, repo) ?? "",
       );
       return login ? [[repo, login.toLowerCase()]] : [];
     }),
@@ -527,7 +550,7 @@ export function* readWorkGroups(
     pullRefs,
     linked,
     repositories,
-    scope.repositoryNames,
+    nameOf,
     mine,
     ownership,
     pulls,
@@ -548,7 +571,9 @@ export function* readWorkGroups(
   for (const ref of [
     ...recorded,
     ...named,
-    ...legacy.filter(({ repo }) => repositories.includes(repo)),
+    ...legacy.filter(({ partition, repo }) =>
+      workRepositoryContains(repositories, partition, repo),
+    ),
   ]) {
     yield;
     putIssue(
@@ -564,8 +589,9 @@ export function* readWorkGroups(
   return result(
     pullRefs
       .filter(
-        ({ repo, mergeable_state }) =>
-          repositories.includes(repo) && mergeable_state !== "dirty",
+        ({ partition, repo, mergeable_state }) =>
+          workRepositoryContains(repositories, partition, repo) &&
+          mergeable_state !== "dirty",
       )
       .map(({ workId }) => workId),
   );

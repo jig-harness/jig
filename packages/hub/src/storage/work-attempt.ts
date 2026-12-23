@@ -13,6 +13,7 @@ import {
   publicationOf,
 } from "./publication.ts";
 import { ASKED, openQuestion, type StoredQuestion } from "./questions.ts";
+import { RELEASED_BEFORE_START } from "./unstarted.ts";
 
 export interface WorkAttempt {
   readonly number: number;
@@ -27,6 +28,8 @@ export interface WorkAttempt {
   readonly executionPlace?: string;
   readonly runnerChoice?: string;
   readonly refusal?: string;
+  /** Released before its agent started: no work was done. */
+  readonly releasedBeforeStart?: true;
   /** The decline the host reported for a failed attempt. */
   readonly attemptDecline?: string | null;
   /** Safe catalog refusal message from a Hub refusal hold (visible to any repository viewer). */
@@ -51,6 +54,9 @@ export function refusalMessage(code: string | null): string {
   return UNKNOWN_PUBLICATION_REFUSAL;
 }
 
+const unstartedField = (unstarted: bigint) =>
+  unstarted === 1n ? { releasedBeforeStart: true as const } : {};
+
 export function newestAttempt(
   db: Queries,
   workId: string,
@@ -73,6 +79,7 @@ export function newestAttempt(
     host_refusal: string | null;
     attempt_decline: string | null;
     followup_summary: string | null;
+    unstarted: bigint;
   }>(
     db,
     sql`SELECT attempt_no,host_id,expires_ms,granted_ms,terminal,proposal,
@@ -99,6 +106,7 @@ export function newestAttempt(
           json_extract(a.proposal,'$.questionRefusal'),json_extract(a.proposal,'$.workerRefusal')) AS host_refusal,
         json_extract(a.proposal,'$.attemptDecline') AS attempt_decline,
         json_extract(a.proposal,'$.followupSummary') AS followup_summary,
+        ${RELEASED_BEFORE_START} AS unstarted,
         (SELECT c.request_id FROM control_request AS c
           WHERE c.p=a.p AND c.target=a.work_id AND c.action='hold' AND c.actor='hub'
           AND c.request_id LIKE 'refused:%'
@@ -153,6 +161,7 @@ export function newestAttempt(
       ...(executionPlace ? { executionPlace } : {}),
       ...(row.runner_choice == null ? {} : { runnerChoice: row.runner_choice }),
       ...(refusal ? { refusal } : {}),
+      ...unstartedField(row.unstarted),
       attemptDecline: row.attempt_decline,
       ...refusalHold,
       ...(row.followup_summary

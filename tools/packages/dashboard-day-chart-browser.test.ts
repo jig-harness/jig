@@ -1,6 +1,7 @@
 // Scope: Last 24 hours and the review rounds in a real browser. Every figure of
 // the day explains itself by hover, focus and tap, inside a phone's width; a
-// thin part keeps its target; and the review rounds hold their room while read.
+// thin part keeps its target; a part of a bar links to its items in Work by
+// pointer, keyboard and finger; and the review rounds hold their room while read.
 import { expect, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,6 +9,12 @@ import type { HTMLElement, Window } from "happy-dom";
 import { type Browser, chromium, type Page, webkit } from "playwright-core";
 import { launchOptions } from "./dashboard-browser-fixture.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
+
+declare const document: {
+  fonts: Iterable<{ family: string; status: string }> & {
+    status: string;
+  };
+};
 
 const NOW = Date.UTC(2026, 0, 15, 12);
 /** A finger's target, as `TOUCH_AIM_PX` in packages/app/src/day-tips.ts. */
@@ -31,7 +38,7 @@ async function build(directory: string) {
       availableSlots: 6, activeAttemptCount: 2, metrics24h: metrics });
     const state = {
       phase: "live", now: NOW, scopeEpoch: 1, current: true,
-      authority: { fleetScope: "all" },
+      authority: { fleetScope: "all", workFilters: ["endedOn"] },
       view: { rows: new Map(), inbox: new Map(), health: { hosts: [
         host("a", "Cedar", { completedAttempts: 300, failedAttempts: 1,
           abortedAttempts: 40, medianAttemptDurationMs: 1560000,
@@ -76,30 +83,54 @@ async function build(directory: string) {
       openComments: { kind: "measured", count: 1 },
       failures: { kind: "measured", count: failed },
       conflicts: { kind: "measured", count: 0 } });
-    const payload = (rounds) => ({ covers: ["example/app"],
-      workId: "pull:github.com:123:7", prNumber: 7, totalRounds: rounds.length,
-      truncated: false, keptFromMs: null, rounds });
+    const payload = (rounds, workId = "pull:github.com:123:7", prNumber = 7, extra = {}) => ({
+      covers: ["example/app"], workId, prNumber,
+      totalRounds: extra.totalRounds ?? rounds.length,
+      truncated: extra.truncated ?? false,
+      keptFromMs: extra.keptFromMs ?? null,
+      rounds });
     window.answerRounds = () => {
       answers.with(payload([round(1, 1), round(2, 0), round(3, 0)]));
       answers.none(payload([]));
     };
-    const pending = {
-      workId: "pull:github.com:123:7", prNumber: 7, repoId: "example/app",
+    const head = "a".repeat(40);
+    const pendingRow = (workId, prNumber) => ({
+      workId, prNumber, repoId: "example/app",
       title: "Changes ready for approval", state: "waiting",
       hostId: null, updatedAtMs: NOW, evidenceRevision: 1,
-    };
+      mergeTarget: { forgeId: "github.com", repoId: "example/app",
+        pullId: workId, prNumber, headSha: head, baseSha: "b".repeat(40),
+        baseRef: "main", evidenceRevision: 1 },
+    });
+    const pending = pendingRow("pull:github.com:123:7", 7);
+    const pendingEmpty = pendingRow("pull:github.com:123:8", 8);
+    const pendingFull = pendingRow("pull:github.com:123:9", 9);
     state.view.rows.set(pending.workId, pending);
+    state.view.rows.set(pendingEmpty.workId, pendingEmpty);
+    state.view.rows.set(pendingFull.workId, pendingFull);
     state.authority = { ...state.authority, principalKind: "human",
       capabilities: ["work.read", "work.operate"] };
     let publishCount = 0;
     const preview = { commit: "a".repeat(40), title: "Change a file", body: "",
       files: ["README.md"], protectedFiles: [] };
+    const history = {
+      baseRef: "main", forgeDecision: "review-required", coverage: "complete",
+      events: [
+        { eventId: "request-1", revision: 1, occurredAtMs: NOW - 60000,
+          reviewerId: "reviewer", reviewerKind: "human", actorId: "reviewer",
+          actorKind: "human", requestId: "request-1", action: "requested",
+          requestedHeadSha: head },
+        { eventId: "review-1", revision: 2, occurredAtMs: NOW - 30000,
+          reviewerId: "reviewer", reviewerKind: "human", actorId: "reviewer",
+          actorKind: "human", reviewId: "review-1", action: "approved",
+          reviewedHeadSha: head },
+      ],
+    };
     const review = {
       ...viewer,
-      show: async () => ({ row: pending, approvalHistory: {
-        baseRef: "main", forgeDecision: "review-required", coverage: "complete", events: [],
-      } }),
-      workRounds: () => new Promise((done) => (answers.pending = done)),
+      show: async (workId) => ({ row: state.view.rows.get(workId),
+        approvalHistory: history }),
+      workRounds: (workId) => new Promise((done) => (answers[workId] = done)),
       publication: async () => {
         const digest = new Uint8Array(await crypto.subtle.digest(
           "SHA-256", publicationPreviewBytes(preview)));
@@ -112,16 +143,54 @@ async function build(directory: string) {
           publishCount++;
       },
     };
-    const detail = new WorkDetail(review, {
-      root: document.createElement("div"), update() {}, dispose() {},
-    });
-    detail.root.id = "pending";
-    main.append(detail.root);
-    detail.update(state, { section: "work", workId: pending.workId });
-    window.answerPending = () => answers.pending(payload([round(1, 0)]));`,
+    const pendingDetail = (id, row) => {
+      const detail = new WorkDetail(review, {
+        root: document.createElement("div"), update() {}, dispose() {},
+      });
+      detail.root.id = id;
+      main.append(detail.root);
+      detail.update(state, { section: "work", workId: row.workId });
+    };
+    pendingDetail("pending", pending);
+    pendingDetail("pending-empty", pendingEmpty);
+    pendingDetail("pending-full", pendingFull);
+    window.answerPending = () =>
+      answers[pending.workId](payload([round(1, 0)], pending.workId, pending.prNumber, {
+        keptFromMs: NOW - 86_400_000,
+      }));
+    window.answerPendingEmpty = () =>
+      answers[pendingEmpty.workId](payload([], pendingEmpty.workId, pendingEmpty.prNumber));
+    const largestCount = Number.MAX_SAFE_INTEGER;
+    window.answerPendingFull = () =>
+      answers[pendingFull.workId](payload([
+        {
+          ...round(1, 0),
+          round: 499,
+          headSha: "4".repeat(40),
+          newComments: { kind: "absent" },
+          openThreads: { kind: "withheld" },
+          failures: { kind: "withdrawn", atMs: NOW - 10_000 },
+        },
+        {
+          ...round(2, 0),
+          round: 500,
+          headSha: "5".repeat(40),
+          newComments: { kind: "measured", count: largestCount },
+          openComments: undefined,
+          openThreads: { kind: "measured", count: largestCount },
+          failures: { kind: "measured", count: largestCount },
+          conflicts: { kind: "measured", count: 1 },
+          readLater: true,
+        },
+      ], pendingFull.workId, pendingFull.prNumber, {
+        totalRounds: largestCount,
+        truncated: true,
+        keptFromMs: NOW - 86_400_000,
+      }));`,
   );
   const built = await Bun.build({
     entrypoints: [entry, join(source, "styles.css")],
+    loader: { ".ttf": "dataurl" },
   });
   const script = await built.outputs
     .find((file) => file.path.endsWith(".js"))
@@ -150,7 +219,8 @@ const popover = (page: Page) =>
   page.$eval(".act-pop", (node) => {
     if ((node as HTMLElement).hidden) return undefined;
     const { left, right, top, bottom } = node.getBoundingClientRect();
-    return { text: node.textContent, left, right, top, bottom };
+    const text = node.querySelector("span")?.textContent;
+    return { text, left, right, top, bottom };
   });
 
 async function checkBottomEdge(
@@ -215,9 +285,10 @@ async function checkFigures(
       fail(`${key} needs one accessible name`);
   }
   for (const input of ["hover", "focus", "tap"]) {
-    await page.mouse.move(0, 0);
-    await page.keyboard.press("Escape");
     for (const figure of figures) {
+      // An open popover's link may stand over the next figure.
+      await page.mouse.move(0, 0);
+      await page.keyboard.press("Escape");
       const { x, y } = await atFigure(page, figure.key);
       if (input === "tap") await page.touchscreen.tap(x, y);
       else if (input === "hover") await page.mouse.move(x, y);
@@ -319,6 +390,52 @@ async function checkFigures(
   }
 }
 
+/** The rounds stand before the approval history in reading order. */
+const roundsBeforeHistory = (page: Page, id: string) =>
+  page.$eval(`#${id}`, (root) => {
+    const rounds = root.querySelector(".wr-section");
+    const history = root.querySelector(".detail-later h3");
+    // DOCUMENT_POSITION_FOLLOWING: the history comes after the rounds.
+    return (
+      rounds !== null &&
+      history !== null &&
+      (rounds.compareDocumentPosition(history) & 4) !== 0
+    );
+  });
+
+const height = (found: Box) => found.bottom - found.top;
+
+/** The chart and its reading fit inside their section without clipping. */
+async function checkChartReadable(
+  page: Page,
+  id: string,
+  fail: (message: string) => void,
+) {
+  const readable = await page.$eval(`#${id}`, (root) => {
+    const section = root.querySelector(".wr-section");
+    const svg = root.querySelector(".wr-svg");
+    const wrap = svg?.parentElement;
+    const reading = root.querySelector(".wr-reading");
+    if (!section || !wrap || !svg || !reading) return false;
+    const sRect = section.getBoundingClientRect();
+    const wRect = wrap.getBoundingClientRect();
+    const gRect = svg.getBoundingClientRect();
+    const rRect = reading.getBoundingClientRect();
+    const expectedH = (gRect.width * 186) / 390;
+    return (
+      gRect.width > 0 &&
+      Math.abs(gRect.height - expectedH) < 2 &&
+      wRect.height >= gRect.height - 0.5 &&
+      gRect.top >= sRect.top - 0.5 &&
+      gRect.bottom <= sRect.bottom + 0.5 &&
+      rRect.bottom <= sRect.bottom + 0.5 &&
+      wrap.scrollHeight <= wrap.clientHeight + 1 &&
+      section.scrollHeight <= section.clientHeight + 1
+    );
+  });
+  if (!readable) fail(`#${id} clips or shrinks the review rounds chart`);
+}
+
 async function checkPendingApproval(
   page: Page,
   name: string,
@@ -328,21 +445,42 @@ async function checkPendingApproval(
   fail: (message: string) => void,
 ) {
   const phone = width < 600;
-  const publish = page.getByRole("button", { name: "Publish", exact: true });
+  const publish = page.locator("#pending .publication-result button");
   await publish.scrollIntoViewIfNeeded();
   const target = await box(page, "#pending .publication-result button");
+  if (!(await page.$("#pending .wr-hold")))
+    fail("the pending row names no rounds and holds no room for them");
   const scrollY = () =>
     page.evaluate(() => (globalThis as unknown as Window).scrollY);
   const scrollBefore = await scrollY();
+  const historyBefore = await box(page, "#pending .detail-later");
   await page.evaluate(() =>
     (globalThis as unknown as { answerPending(): void }).answerPending(),
   );
   await page.waitForSelector("#pending .wr-bar");
   const after = await box(page, "#pending .publication-result button");
+  const historyAfter = await box(page, "#pending .detail-later");
   const scrollAfter = await scrollY();
   const moved = after.top + scrollAfter - (target.top + scrollBefore);
   if (Math.abs(moved) >= 0.5)
     fail(`Publish moved ${moved}px as unadvertised rounds arrived`);
+  const historyMoved =
+    historyAfter.top + scrollAfter - (historyBefore.top + scrollBefore);
+  if (Math.abs(historyMoved) >= 0.5)
+    fail(
+      `approval history moved ${historyMoved}px as unadvertised rounds arrived`,
+    );
+  const pendingNote = await page.$eval(
+    "#pending .wr-note",
+    (node) => node.textContent ?? "",
+  );
+  if (!pendingNote.includes("are no longer kept."))
+    fail("the retained pending item shows no retention note");
+  if (await page.$("#pending .wr-hold"))
+    fail("the retained pending item keeps the loading hold");
+  await checkChartReadable(page, "pending", fail);
+  if (!(await roundsBeforeHistory(page, "pending")))
+    fail("the pending item puts rounds after approval history");
   if (evidence)
     await page.screenshot({
       path: join(evidence, `${name}-${width}-${theme}-approval.png`),
@@ -360,6 +498,191 @@ async function checkPendingApproval(
     ))
   )
     fail("the original Publish target no longer approves");
+}
+
+async function checkPendingEmpty(page: Page, fail: (message: string) => void) {
+  const held = await page.$("#pending-empty .wr-hold");
+  if (!held) fail("the pending row without a count holds no room");
+  const loading = await box(page, "#pending-empty .wr-section");
+  await page.evaluate(() =>
+    (
+      globalThis as unknown as { answerPendingEmpty(): void }
+    ).answerPendingEmpty(),
+  );
+  await page.waitForFunction(() =>
+    (globalThis as unknown as Window).document
+      .querySelector("#pending-empty .wr-section")
+      ?.textContent?.includes("No review rounds"),
+  );
+  const compact = await box(page, "#pending-empty .wr-section");
+  if (height(compact) >= height(loading) / 2)
+    fail(
+      `an empty answer leaves the item panel ${height(compact)}px tall (held ${height(loading)}px)`,
+    );
+  if (await page.$("#pending-empty .wr-hold"))
+    fail("an empty answer keeps the held room");
+  if (await page.$("#pending-empty .wr-svg"))
+    fail("an empty answer shows a chart");
+  if (!(await roundsBeforeHistory(page, "pending-empty")))
+    fail("the empty pending item puts rounds after approval history");
+}
+
+async function checkPendingFull(page: Page, fail: (message: string) => void) {
+  if (!(await page.$("#pending-full .wr-hold")))
+    fail("the combined pending row without a count holds no room");
+  const scrollY = () =>
+    page.evaluate(() => (globalThis as unknown as Window).scrollY);
+  const scrollBefore = await scrollY();
+  const historyBefore = await box(page, "#pending-full .detail-later");
+  await page.evaluate(() =>
+    (
+      globalThis as unknown as { answerPendingFull(): void }
+    ).answerPendingFull(),
+  );
+  await page.waitForSelector("#pending-full .wr-note");
+  const historyAfter = await box(page, "#pending-full .detail-later");
+  const scrollAfter = await scrollY();
+  const historyMoved =
+    historyAfter.top + scrollAfter - (historyBefore.top + scrollBefore);
+  if (Math.abs(historyMoved) >= 0.5)
+    fail(`approval history moved ${historyMoved}px as combined rounds arrived`);
+  const note = await page.$eval(
+    "#pending-full .wr-note",
+    (node) => node.textContent ?? "",
+  );
+  for (const part of [
+    `Showing latest 2 of ${Number.MAX_SAFE_INTEGER} rounds.`,
+    "are no longer kept.",
+    "withheld",
+    "withdrawn",
+    "read from GitHub after they ended",
+  ]) {
+    if (!note.includes(part)) fail(`combined note omits "${part}"`);
+  }
+  const keys = await page.$$eval(
+    "#pending-full .wr-key > span",
+    (nodes) => nodes.length,
+  );
+  if (keys !== 4) fail(`combined legend has ${keys} items (expected 4)`);
+  if (await page.$("#pending-full .wr-hold"))
+    fail("the combined pending item keeps the loading hold");
+  await checkChartReadable(page, "pending-full", fail);
+  if (!(await roundsBeforeHistory(page, "pending-full")))
+    fail("the combined pending item puts rounds after approval history");
+}
+
+const LINKED = `${"b".repeat(32)}:failed`;
+
+/** The link of a part's popover: where it stands, and whether it has focus. */
+const itemsLink = (page: Page) =>
+  page.$eval(".act-pop-link", (node) => {
+    const { document, window } = globalThis as unknown as Window;
+    const link = node as unknown as HTMLElement;
+    const pop = link.closest(".act-pop") as HTMLElement | null;
+    if (link.hidden || pop?.hidden) return undefined;
+    const { left, right, top, bottom } = link.getBoundingClientRect();
+    return {
+      left,
+      right,
+      top,
+      bottom,
+      href: link.getAttribute("href"),
+      focused: document.activeElement === link,
+      coarse: window.matchMedia("(pointer: coarse)").matches,
+    };
+  });
+
+const address = (page: Page) =>
+  page.evaluate(() => (globalThis as unknown as Window).location.hash);
+
+/** "Show these items" by pointer, keyboard and finger. */
+async function checkItemsLink(
+  page: Page,
+  name: string,
+  width: number,
+  theme: string,
+  evidence: string | undefined,
+  fail: (message: string) => void,
+) {
+  const phone = width < 600;
+  const expected = `#work?ended=${"b".repeat(32)}.failed`;
+  const reset = async () => {
+    await page.mouse.move(0, 0);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => {
+      const { history } = globalThis as unknown as Window;
+      history.replaceState(null, "", "#");
+    });
+  };
+  const fits = async (how: string) => {
+    const link = await itemsLink(page);
+    if (!link) {
+      fail(`${how}: no link in the popover`);
+      return undefined;
+    }
+    if (link.href !== expected) fail(`${how}: the link goes to ${link.href}`);
+    if (link.left < 0 || link.right > width)
+      fail(`${how}: the link is cut off`);
+    const tall = link.bottom - link.top;
+    if (tall < (link.coarse ? TOUCH_AIM_PX : 24) - 0.5)
+      fail(`${how}: the link is ${tall}px tall`);
+    return link;
+  };
+  // A pointer opens it and crosses over to the link without losing it.
+  await reset();
+  const at = await atFigure(page, LINKED);
+  await page.mouse.move(at.x, at.y);
+  const hovered = await fits("hover");
+  if (hovered) {
+    await page.mouse.move(
+      (hovered.left + hovered.right) / 2,
+      (hovered.top + hovered.bottom) / 2,
+      { steps: 8 },
+    );
+    if (!(await itemsLink(page))) fail("the link goes away on the way to it");
+    if (evidence && !phone)
+      await page.screenshot({
+        path: join(evidence, `${name}-${width}-${theme}-items-link.png`),
+        animations: "disabled",
+      });
+    await page.mouse.click(
+      (hovered.left + hovered.right) / 2,
+      (hovered.top + hovered.bottom) / 2,
+    );
+    if ((await address(page)) !== expected) fail("a click on the link stays");
+  }
+  // The keyboard: Tab from the part reaches the link; Escape returns.
+  await reset();
+  await page.locator(`[data-tip="${LINKED}"]`).focus();
+  await page.keyboard.press("Tab");
+  if (!(await fits("keyboard"))?.focused) fail("Tab does not reach the link");
+  await page.keyboard.press("Escape");
+  if (await popover(page)) fail("Escape on the link leaves the popover open");
+  const back = await page
+    .locator(`[data-tip="${LINKED}"]`)
+    .evaluate((node) => node === node.ownerDocument.activeElement);
+  if (!back) fail("Escape on the link leaves focus off the part");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  if ((await address(page)) !== expected) fail("Enter on the link stays");
+  // A finger: a tap opens it and a tap on the link follows it.
+  await reset();
+  await page.touchscreen.tap(at.x, at.y);
+  const tapped = await fits("tap");
+  if (tapped) {
+    if (evidence && phone)
+      await page.screenshot({
+        path: join(evidence, `${name}-${width}-${theme}-items-link.png`),
+        animations: "disabled",
+      });
+    await page.touchscreen.tap(
+      (tapped.left + tapped.right) / 2,
+      (tapped.top + tapped.bottom) / 2,
+    );
+    if ((await address(page)) !== expected) fail("a tap on the link stays");
+  }
+  await reset();
 }
 
 async function check(
@@ -400,9 +723,29 @@ async function check(
     if (phone) await page.click(".act-toggle");
     if (await page.$(".act-day .act-key")) fail("the legend is still there");
 
-    // Rounds: what stands below does not move when they arrive.
-    const below = ["#with .detail-later", "#none .detail-later"];
-    const before = await Promise.all(below.map((at) => box(page, at)));
+    // Rounds: advertised rounds replace their held room without movement and
+    // unadvertised rounds are held while read, then collapsed when empty.
+    // The day chart above the panel can reflow when its font finishes loading.
+    await page
+      .waitForFunction(
+        () =>
+          document.fonts.status === "loaded" &&
+          [...document.fonts].some(
+            ({ family, status }) => family === "Manrope" && status === "loaded",
+          ),
+        undefined,
+        { timeout: 10_000 },
+      )
+      .catch((cause) => {
+        throw new Error(
+          `${name} ${width} ${theme}: waiting for Manrope and dashboard layout before measuring review rounds`,
+          { cause },
+        );
+      });
+    const before = await box(page, "#with .detail-later");
+    const noneHeld = await page.$("#none .wr-hold");
+    if (!noneHeld) fail("the row without a count holds no room");
+    const noneLoading = await box(page, "#none .wr-section");
     await page.evaluate(() =>
       (globalThis as unknown as { answerRounds(): void }).answerRounds(),
     );
@@ -412,15 +755,29 @@ async function check(
         .querySelector("#none .wr-section")
         ?.textContent?.includes("No review rounds"),
     );
-    for (const [index, at] of below.entries()) {
-      const moved = Math.abs(
-        (await box(page, at)).top - (before[index]?.top ?? 0),
+    const moved = Math.abs(
+      (await box(page, "#with .detail-later")).top - before.top,
+    );
+    if (moved >= 0.5)
+      fail(`#with .detail-later moved ${moved}px as rounds arrived`);
+    await checkChartReadable(page, "with", fail);
+    const noneCompact = await box(page, "#none .wr-section");
+    if (height(noneCompact) >= height(noneLoading) / 2)
+      fail(
+        `an empty answer leaves the item panel ${height(noneCompact)}px tall (held ${height(noneLoading)}px)`,
       );
-      if (moved >= 0.5) fail(`${at} moved ${moved}px as rounds arrived`);
+    if ((await page.$("#none .wr-hold")) || (await page.$("#none .wr-svg")))
+      fail("an empty answer keeps a chart or held room");
+    for (const id of ["with", "none"]) {
+      if (!(await roundsBeforeHistory(page, id)))
+        fail(`#${id} puts rounds after approval history`);
     }
 
     await checkFigures(page, name, width, theme, evidence, fail);
+    await checkItemsLink(page, name, width, theme, evidence, fail);
     await checkPendingApproval(page, name, width, theme, evidence, fail);
+    await checkPendingEmpty(page, fail);
+    await checkPendingFull(page, fail);
     await checkBottomEdge(page, width, fail);
   } finally {
     await context.close();

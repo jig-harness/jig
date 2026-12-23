@@ -65,6 +65,24 @@ export const openedPullEffect = sql`e.p='work' AND e.effect_kind='forge.write'
   AND e.status IN ('confirmed-applied','operator-resolved')
   AND json_extract(e.target_body,'$.action')='pr-open' AND ${openedPullNumber} IS NOT NULL`;
 
+/** The points that a reply was made to. A reply is a comment of its own, so a
+ * thread says something new only once it has more than that one. */
+export function answeredPoints(
+  db: Queries,
+  workId: string,
+): ReadonlyMap<string, number> {
+  return new Map(
+    db
+      .all<{ id: string; revision: bigint }>(
+        sql`SELECT json_extract(target_body,'$.threadId') AS id,
+          max(json_extract(target_body,'$.threadRevision')) AS revision
+          FROM effect WHERE p='work' AND work_id=${workId} AND effect_kind='forge.write'
+          AND json_extract(target_body,'$.action')='reply-thread' AND ${madeEffect} GROUP BY 1`,
+      )
+      .map(({ id, revision }) => [id, Number(revision) + 1]),
+  );
+}
+
 /** Matches `pr-open` effects whose offer targets `forge`/`repository`, whether
  * the opening issue lives on that forge or an external tracker such as Linear. */
 export function opensPullInRepo(forge: string | SQL, repository: string | SQL) {
@@ -88,34 +106,70 @@ export const managedNumbers = (forge: string, repository: string) =>
     WHERE ${openedPullEffect} AND ${opensPullInRepo(forge, repository)}
     UNION ${takenNumbers(repoPartition(forge, repository))}`;
 
+/** The repositories the Hub keeps a partition for, as `opensPullInRepo` names
+ * them. */
+export const repoScopes = sql`SELECT p,json_extract(substr(p,6),'$[0]') AS forge,
+  json_extract(substr(p,6),'$[1]') AS repo FROM partition_head
+  WHERE p>='repo:' AND p<'repo;'`;
+
+/** Every effect that opened a pull request in one of `scopes`, read in one
+ * pass over the effects: the effect is the outer loop, so each of its rows is
+ * read once whatever the number of repositories. */
+export const openingsIn = (scopes: SQL) =>
+  sql`SELECT s.p,s.forge,s.repo,e.rowid AS effect,${openedPullNumber} AS number
+    FROM effect AS e CROSS JOIN (${scopes}) AS s
+    WHERE ${openedPullEffect} AND ${opensPullInRepo(sql`s.forge`, sql`s.repo`)}`;
+
+const openingsKey = (forge: string, repository: string) =>
+  JSON.stringify(["pull-openings", forge, repository]);
+
 /** The effects that opened each pull request of one repository, by its number.
  * No index leads to them, so finding one reads every effect. A pinned reader
- * finds them all once. */
+ * finds those of every repository it has a partition for at once. */
 function pinnedOpenings(
   db: Queries,
   pinned: NonNullable<Queries["pinned"]>,
   forge: string,
   repository: string,
 ): ReadonlyMap<string, readonly number[]> {
-  const key = JSON.stringify(["pull-openings", forge, repository]);
+  const key = openingsKey(forge, repository);
   const known = pinned.get(key);
   if (known) return known as ReadonlyMap<string, readonly number[]>;
-  const found = new Map<string, number[]>();
-  for (const { effect, number } of db.all<{
+  const all = !pinned.has("pull-openings");
+  pinned.set("pull-openings", true);
+  const scopes = all ? db.all<{ forge: string; repo: string }>(repoScopes) : [];
+  const found = new Map<string, Map<string, number[]>>(
+    scopes.map(({ forge, repo }) => [openingsKey(forge, repo), new Map()]),
+  );
+  const asked = sql`SELECT NULL AS p,${forge} AS forge,${repository} AS repo`;
+  const listed = found.has(key);
+  if (!listed) found.set(key, new Map());
+  const rows = db.all<{
+    forge: string;
+    repo: string;
     effect: bigint;
     number: ExtractedJson;
   }>(
-    sql`SELECT e.rowid AS effect,${openedPullNumber} AS number FROM effect AS e
-      WHERE ${openedPullEffect} AND ${opensPullInRepo(forge, repository)}`,
-  )) {
+    openingsIn(
+      !scopes.length
+        ? asked
+        : listed
+          ? repoScopes
+          : sql`${repoScopes} UNION ALL ${asked}`,
+    ),
+  );
+  for (const { forge: f, repo, effect, number } of rows) {
     // The predicate for one pull request compares the number as text.
     if (typeof number !== "string") continue;
-    const effects = found.get(number) ?? [];
+    const byNumber = found.get(openingsKey(f, repo));
+    if (!byNumber) continue;
+    const effects = byNumber.get(number) ?? [];
     effects.push(storedInteger(effect, "effect row"));
-    found.set(number, effects);
+    byNumber.set(number, effects);
   }
-  pinned.set(key, found);
-  return found;
+  for (const [each, byNumber] of found)
+    if (!pinned.has(each)) pinned.set(each, byNumber);
+  return pinned.get(key) as ReadonlyMap<string, readonly number[]>;
 }
 
 /** Matches the effect that opened the pull request of this work ID. Ask for
@@ -394,6 +448,17 @@ export function managedPullsOf(
 /** Every pull request that an attempt opened, in one read. */
 export const allOpenedPulls = (db: Queries): readonly OpenedPull[] =>
   readOpenedPulls(db);
+
+/** Pulls opened by these work orders, including orders whose own item is a pull. */
+export const openedByWork = (
+  db: Queries,
+  workIds: readonly string[],
+): readonly OpenedPull[] =>
+  readOpenedPulls(
+    db,
+    undefined,
+    sql`e.work_id IN (SELECT value FROM json_each(${JSON.stringify(workIds)}))`,
+  );
 
 interface OpeningRow {
   readonly work_id: string;

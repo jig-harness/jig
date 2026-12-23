@@ -30,7 +30,7 @@ test.skipIf(
     const program = `
     import { mkdirSync, writeFileSync, chmodSync, rmSync, existsSync, utimesSync } from "node:fs";
     import { join } from "node:path";
-    import { setupWorktreeFixture } from ${JSON.stringify(join(import.meta.dir, "worktree-fixture.ts"))};
+    import { setupWorktreeFixture, writeHolderProbe } from ${JSON.stringify(join(import.meta.dir, "worktree-fixture.ts"))};
     import { worktreesKind } from ${JSON.stringify(join(harness, "gc/kinds/worktrees.ts"))};
     import { processWorktreeRoot } from ${JSON.stringify(join(harness, "shared/process-worktree-owner.ts"))};
     import { ownIdentity } from ${JSON.stringify(join(plugin, "shared/liveness.ts"))};
@@ -51,6 +51,7 @@ test.skipIf(
     const admin = command(["git", "-C", tree, "rev-parse", "--git-dir"]);
     writeFileSync(join(f.bin, "gh"), '#!/bin/sh\\necho "[]"\\n'); chmodSync(join(f.bin, "gh"), 0o755);
     writeFileSync(join(f.bin, "lsof"), '#!/bin/sh\\nexit 1\\n'); chmodSync(join(f.bin, "lsof"), 0o755);
+    writeHolderProbe(f.bin);
     const id = "20261114T234948Z-470fe362";
     const identity = ownIdentity();
     const dead = { ...identity, pid: 2147483647, start: "absent" };

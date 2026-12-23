@@ -416,6 +416,9 @@ export const common: ContractDocument = {
       ],
       { type: "string" },
     ),
+    weightedLane: Type.Enum(["core", "tactical", "peripheral", "bug-other"], {
+      type: "string",
+    }),
     mergeReadiness: Type.Enum(["ready", "checking", "blocked"], {
       type: "string",
     }),

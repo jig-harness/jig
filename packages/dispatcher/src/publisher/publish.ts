@@ -32,6 +32,7 @@ import { pullMark } from "./marks.ts";
 import {
   checkConflictOffer,
   prepareRound,
+  reprepareRound,
   requireRoundComparison,
   RoundProtectionChanged,
 } from "./prepare-round.ts";
@@ -610,20 +611,16 @@ export function createPublisher(options: PublisherOptions) {
         );
       } catch (error) {
         if (!(error instanceof RoundProtectionChanged)) throw error;
-        // The check runs before handover. The same commit can be approved
-        // locally under a new ID, even if the Hub already admitted the old push.
-        const {
-          id: _id,
-          version: _version,
-          preview: _preview,
-          ...content
-        } = prepared;
-        round = { ...round, protectionChanged: true };
-        prepared = work.publication.prepare({
-          ...content,
-          round,
-          protectedFiles: error.paths,
-        });
+        prepared = await work.pause.answered(() =>
+          reprepareRound(
+            work.publication,
+            prepared,
+            round,
+            error.paths,
+            places(prepared.repo).git,
+            settings.dashboardApproval,
+          ),
+        );
       }
     }
   }
@@ -885,10 +882,12 @@ export function createPublisher(options: PublisherOptions) {
     ) {
       const { claim, signal } = request;
       const check = () =>
-        checkConflictOffer(
-          claim,
-          places(claim.repo),
-          AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        inTurn(claim.repo, () =>
+          checkConflictOffer(
+            claim,
+            places(claim.repo),
+            AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+          ),
         );
       try {
         if (afterAdmission) await check();

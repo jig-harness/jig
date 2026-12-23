@@ -1597,7 +1597,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "b16312198168b629305316c8b9de31a5cbe27afd0997715bf1356c4c053dbdaf",
+      "specSha256": "d12700aa953ec69c893eaf6b1c3ca7afc057b85d2844172cd436480b92b251da",
       "disposition": "modeled",
       "rules": [
         "access",
@@ -1606,7 +1606,7 @@
         "recovery",
         "review-pages"
       ],
-      "unchangedReason": "The route fields, including the configured account alias and the brief guidance digest, carry optional measurements. The model binds the abstract effect to the same attempt, lease and target and uses the same admission and recovery transitions."
+      "unchangedReason": "The route fields, including the configured account alias and the brief guidance digest, carry optional measurements. The added text states which facts the publisher rechecks at their sources before a conflict round's push (head, hold labels, protected paths, base ancestry) and lets that round reserve after a base advance that keeps its merged base commit. The model abstracts source rechecks into the host precondition and binds the effect to the same attempt, lease, target and admission transitions, with the same recovery transitions."
     },
     {
       "id": "OP-EFF-02",
@@ -1614,7 +1614,7 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "32c0532d8a1384ec5100d46da6c4a959fafffc610356ac459f530c0dc02bf37f",
+      "specSha256": "b59251c88c1f0ccb63c8d77e23ac8a49f7a092be6007082f70390fc9e25171e3",
       "disposition": "modeled",
       "rules": [
         "access",
@@ -1622,7 +1622,8 @@
         "publication",
         "review-pages",
         "source-intake"
-      ]
+      ],
+      "unchangedReason": "The added text lets a conflict round consume its push after a base advance that keeps its merged base commit, once the publisher rechecked the head and gating policy facts at their sources. The model abstracts those source rechecks and keeps the same consume, admission and recovery transitions."
     },
     {
       "id": "OP-EFF-03",
@@ -1837,10 +1838,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "0a21973007e6c51d8d1db912cd39554e7555708161bc9fee69f4786101028152",
+      "specSha256": "621cd8f9bf2b1ccae0621f7512b80075c3be9d44b643e7ae6139bbc4f4b6b46f",
       "disposition": "not-modeled",
       "rules": [],
-      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+      "reason": "Built on feed and auth as context only: a message answers no decision, authorizes no write and changes no eligibility, so no modeled rule reads it; the host route is not built.",
+      "unchangedReason": "A message stays context only: it answers no decision, authorizes no write and changes no eligibility, so no modeled rule reads it"
     },
     {
       "id": "OP-EXT-13",
@@ -1848,10 +1850,11 @@
       "version": 1,
       "risk": "D",
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
-      "specSha256": "31f8e58544c353ea422d30b89fbadcc6651a9112e8cbf99eea8a1a595d41046c",
+      "specSha256": "b6b429d0ddea1c0c0a5551424d13de341c768e66672bdeab7ae40e462b5f7945",
       "disposition": "not-modeled",
       "rules": [],
-      "reason": "Post-cutover extension: the matrix defers its checks until the extension is built."
+      "reason": "Built on feed and auth as a read of untrusted context within the viewer's grant; no modeled rule reads it; the host route is not built.",
+      "unchangedReason": "A read of untrusted context within the viewer's grant; no modeled rule reads it"
     },
     {
       "id": "OP-EXT-14",
@@ -1976,10 +1979,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "1bbbfeb1b350bd515c3f3afabb061c4028de51b5dfb7da545a5c45a1ca7c9de6",
+      "specSha256": "9b4c1276a34299daad2461ce295144573d094642b62937e4470e9b118c9aa79c",
       "disposition": "modeled",
       "rules": ["access"],
-      "unchangedReason": "The bounded access model checks the active grant on renewal. It has no publication state or grant history, so a successor that renews an unexpired proposal of an issue or a pull request under unchanged grant terms, and then makes the writes of that result, leaves the grant check unchanged. The model still fences the retired incarnation."
+      "unchangedReason": "A conflict round that keeps its lease after a base advance that keeps its merged base commit takes the existing renewed outcome. The model's renewal outcomes and their transitions stay as they are."
     },
     {
       "id": "OP-HOST-06",
@@ -2399,10 +2402,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "7f74b8f2def319e56414188a7d657d665e95b61351fd8d06e2a82be9708104d9",
+      "specSha256": "3541457d059858654beda5d187e8582175784389fc96277ea66b968c531b43b8",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "Only the client's deadline changes. The greeting reads the same grant and adds no transition."
+      "unchangedReason": "The greeting names the optional work.list filters a reader of the whole fleet may ask for. It reads the same grant and adds no transition."
     },
     {
       "id": "OP-VIEW-02",
@@ -2410,10 +2413,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "28e6474e3f842898c6c07b1b1a1dcc8e8f4ae3667165d463e56ba5f804a99426",
+      "specSha256": "d5f0f3e6bebe5ef1e9fa4495c3012abcda01e9f438d32e2f5360eac27f9f6e53",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "Displaying a bounded decline reason within the existing viewer scope adds no permission or state transition."
+      "unchangedReason": "Naming a paused weighted priority lane on a Work row adds no permission or state transition."
     },
     {
       "id": "OP-VIEW-03",
@@ -2432,9 +2435,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "6e752c99fc7ff56274e8f71172da8b8e18a41b064c505cd78e56156d06b4766d",
+      "specSha256": "4dead8c53b7dc4a145e312517235f2379c94f7502bc952e1a296525552de4bc3",
       "disposition": "modeled",
-      "rules": ["instance-boundary"]
+      "rules": ["instance-boundary"],
+      "unchangedReason": "The added filter lists the items of a machine's ended attempts in the last day and counts them only within what the grant shows. It is a read inside the same instance boundary and adds no transition."
     },
     {
       "id": "OP-VIEW-05",

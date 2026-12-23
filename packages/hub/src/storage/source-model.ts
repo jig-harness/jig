@@ -23,6 +23,8 @@ export interface SourceTarget {
 export interface CapturedTarget extends SourceTarget {
   readonly watermark: number;
   readonly baseRevision?: number;
+  /** Source partition position taken before a tracker read. */
+  readonly trackerRevision?: number;
 }
 
 /** One item, as its own partition and item key name it. */
@@ -79,6 +81,17 @@ export interface ReadThread {
   }[];
 }
 
+/** Read-only census from the trusted tracker. An unread list has no children field. */
+export interface EpicWorkEvidence {
+  readonly summary: string;
+  readonly complete: boolean;
+  readonly retryAtMs?: number;
+  readonly children?: readonly {
+    readonly namespace: string;
+    readonly issueId: string;
+  }[];
+}
+
 /** Every answer about one target, committed together. */
 export interface TrustedReadCommit {
   readonly captured: CapturedTarget;
@@ -99,6 +112,7 @@ export interface TrustedReadCommit {
   /** When the first thing this read rests on expires. An approval it confirms
    * lives no longer than that, nor than ten minutes from its observation. */
   readonly evidenceExpiresAtMs?: number;
+  readonly epicWork?: EpicWorkEvidence;
 }
 
 /** A direct read that proved an item absent of which no row is kept. */
@@ -237,6 +251,10 @@ export interface SourceItemView extends SourceItemRef {
   readonly closedAtMs: number | null;
   readonly priority: number | null;
   readonly epicId: string | null;
+  readonly epicWorkSummary?: string;
+  readonly epicWorkRetryAtMs?: number;
+  /** All stable repositories whose child facts prove the epic's work complete. */
+  readonly epicWorkCompleteIn?: readonly string[];
   readonly parentId: string | null;
   readonly parentIssueRef?: IssueDependencyRef;
   readonly assignee: string | null;

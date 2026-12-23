@@ -196,7 +196,7 @@ export interface QuotaSnapshot {
  * The walk is synchronous and can block for seconds, so it must not sit
  * between that checkpoint and the spawn: a directive or takeover landing
  * during it would go unseen. `resampleQuotaSession()` then refreshes the
- * pass's own append positions right before the spawn. The window between this
+ * pass's own append positions before a fresh checkpoint. The window between this
  * call and the spawn is the residual: a session created inside it is neither
  * in the snapshot nor this pass. Keep it to the checkpoint and the charge.
  *
@@ -240,9 +240,8 @@ export function snapshotQuotaSessions(): QuotaSnapshot {
 
 /**
  * `snapshot` with the append positions of the session `prepared` names
- * sampled again. Call it immediately before the spawn, after the final
- * dispatch checkpoint: records appended to a resumed session while the
- * checkpoint ran then stay outside the pass's evidence. It walks no tree.
+ * sampled again. Run a fresh dispatch checkpoint when the returned snapshot
+ * differs, meaning at least one file was probed. It walks no tree.
  */
 export function resampleQuotaSession(
   snapshot: QuotaSnapshot,
@@ -254,10 +253,10 @@ export function resampleQuotaSession(
     ({ vendor }) => vendor === prepared?.correlation.vendor,
   );
   if (adapter?.resampleSession === undefined) return snapshot;
-  return {
-    ...snapshot,
-    transcripts: adapter.resampleSession(snapshot.transcripts, sessionId),
-  };
+  const transcripts = adapter.resampleSession(snapshot.transcripts, sessionId);
+  return transcripts === snapshot.transcripts
+    ? snapshot
+    : { ...snapshot, transcripts };
 }
 
 /**

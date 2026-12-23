@@ -256,10 +256,21 @@ async function chargeReviewPass(
       `cannot record this pass against PR #${context.pr}'s head; stopping rather than driving unbounded`,
     );
   }
-  // The attempt write above is the last await before the spawn; a cap that
-  // ran out during it stops the drive here instead of starting an agent
-  // with a one-second deadline. The write landed, so the local pass counter
-  // is given back to stay in step with what ran.
+  return null;
+}
+
+async function reviewSpawnRefusal(
+  context: DriveRoundContext,
+  round: number,
+  refreshed: boolean,
+): Promise<number | "continue" | null> {
+  if (refreshed) {
+    const mailbox = await context.mailboxCheckpoint({ beforePass: true });
+    if (mailbox !== "clear") {
+      context.passes -= 1;
+      return mailbox === "resumed" ? "continue" : mailbox;
+    }
+  }
   if (context.circuit !== undefined && wallClockReached(context.circuit)) {
     context.passes -= 1;
     return await stopAtCeiling(context.circuit, "wall-clock", round, false);
@@ -298,8 +309,7 @@ export async function dispatchReviewPass(
   // while a probe blocks, the event loop can process no heartbeat, takeover
   // notification or directive, so an install placed after the checkpoint
   // would let a claim revoked or a directive posted during its probes still
-  // spawn a pass. Prepared first, the checkpoint below stays the last await
-  // before the charge and the spawn, exactly as its own comment promises.
+  // spawn a pass.
   const passPrepared = prepareRoundPass(prepared?.argv ?? context.agent, {
     env: prepared?.env ?? baseEnv,
   });
@@ -315,33 +325,31 @@ export async function dispatchReviewPass(
     // above: the walk covers every vendor's session tree synchronously and
     // can block for seconds.
     const walkedSnapshot = snapshotQuotaSessions();
-    // Several awaited state/account reads separate the earlier round check
-    // from this spawn, and a directive sent during one of them must still
-    // prevent a new pass — this checkpoint is the LAST await before the
-    // charge below and the spawn that follows it, and it reads the ledger's
-    // claims too.
-    const mailboxAtSpawn = await context.mailboxCheckpoint({
+    // Observe directives and claims from preparation before charging the pass.
+    const mailboxBeforeCharge = await context.mailboxCheckpoint({
       beforePass: true,
     });
-    if (typeof mailboxAtSpawn === "number") return mailboxAtSpawn;
-    if (mailboxAtSpawn === "resumed") return "continue";
+    if (typeof mailboxBeforeCharge === "number") return mailboxBeforeCharge;
+    if (mailboxBeforeCharge === "resumed") return "continue";
     const charged = await chargeReviewPass(context, apiHead, round);
     if (charged !== null) return charged;
     context.passIdentity = resolveAccountIdentity(context.agent);
-    // Recalculated immediately before the spawn: the preparation, the mailbox
-    // checkpoint and the attempt write all ran after the first calculation.
+    ancestors = passAncestors();
+    passCgroup = pendingPassCgroup();
+    passCgroupNamespace = currentCgroupNamespace();
+    // Capture appends made during the first checkpoint and charge. A refresh
+    // can block in stat, so check the mailbox and claims again after it.
+    preexistingSnapshot = resampleQuotaSession(walkedSnapshot, prepared);
+    const refused = await reviewSpawnRefusal(
+      context,
+      round,
+      preexistingSnapshot !== walkedSnapshot,
+    );
+    if (refused !== null) return refused;
     const spawnDeadlineSec = passDeadlineUnderCap(
       context.circuit,
       passTimeoutSeconds(),
     );
-    ancestors = passAncestors();
-    passCgroup = pendingPassCgroup();
-    passCgroupNamespace = currentCgroupNamespace();
-    // Sampled immediately before the spawn, after the checkpoint and the
-    // attempt charge, so records appended to a resumed session in that
-    // interval fall outside this pass's byte boundary and time cutoff
-    // (matching `repair.ts`). Only that session's files are read here.
-    preexistingSnapshot = resampleQuotaSession(walkedSnapshot, prepared);
     passStartedAt = Temporal.Now.instant();
     passRes = await span("pass", { round }, () =>
       runRoundPass(

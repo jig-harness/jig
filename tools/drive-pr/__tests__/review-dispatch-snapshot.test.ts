@@ -1,10 +1,7 @@
 /**
- * review-dispatch-snapshot.test.ts — a pass's quota evidence is bound around
- * its final dispatch checkpoint. The walk over every vendor's sessions runs
- * before the checkpoint, so a directive landing during it is still seen. The
- * resumed session's append position and the spawn time are sampled after it;
- * otherwise records appended to that session while the checkpoint ran pass
- * both the byte boundary and the time cutoff.
+ * A dispatch honors a stop during either transcript scan. It refreshes the
+ * resumed session's append position after the initial mailbox checkpoint so
+ * evidence appended during that check stays outside the pass's byte boundary.
  */
 
 import { afterEach, expect, test } from "bun:test";
@@ -239,10 +236,13 @@ test("an intervening model turn appended during the spawn mailbox checkpoint doe
 });
 
 /**
- * Dispatch a pass while a stop lands during the session walk, and say what
+ * Dispatch a pass while a stop lands during transcript I/O, and say what
  * the dispatch returned and whether the agent ran.
  */
-function dispatchWithStopDuringWalk(dispatch: string): {
+function dispatchWithStopDuring(
+  phase: "walk" | "refresh",
+  dispatch: string,
+): {
   outcome: unknown;
   ran: boolean;
 } {
@@ -265,13 +265,19 @@ function dispatchWithStopDuringWalk(dispatch: string): {
     import { mock } from "bun:test";
     const lib = ${JSON.stringify(LIB)};
     const quota = { ...(await import(lib + "/quota/index.ts")) };
+    const phase = ${JSON.stringify(phase)};
     let stopped = false;
     mock.module(lib + "/quota/index.ts", () => ({
       ...quota,
       snapshotQuotaSessions: () => {
         const snapshot = quota.snapshotQuotaSessions();
-        stopped = true;
+        if (phase === "walk") stopped = true;
         return snapshot;
+      },
+      resampleQuotaSession: (snapshot, prepared) => {
+        const sampled = quota.resampleQuotaSession(snapshot, prepared);
+        if (phase === "refresh") stopped = true;
+        return { ...sampled };
       },
     }));
     const agent = ${JSON.stringify(agent)};
@@ -304,24 +310,42 @@ function dispatchWithStopDuringWalk(dispatch: string): {
   };
 }
 
-test("a stop landing during the session walk prevents the review pass", () => {
-  expect(
-    dispatchWithStopDuringWalk(`
+const stopPhases = ["walk", "refresh"] as const;
+
+test.each(stopPhases)(
+  "a stop landing during the session %s prevents the review pass",
+  (phase) => {
+    expect(
+      dispatchWithStopDuring(
+        phase,
+        `
       const { dispatchReviewPass } = await import(lib + "/driver/review-dispatch.ts");
       const context = { pr: "42", agent, held: [], passes: 0, mailboxCheckpoint: checkpoint };
       const outcome = await dispatchReviewPass(context, "0".repeat(40), 1, null, process.env);
-    `),
-  ).toEqual({ outcome: MAILBOX_STOPPED_EXIT, ran: false });
-});
+    `,
+      ),
+    ).toEqual({ outcome: MAILBOX_STOPPED_EXIT, ran: false });
+  },
+);
 
-test("a stop landing during the session walk prevents the repair pass", () => {
-  expect(
-    dispatchWithStopDuringWalk(`
+test.each(stopPhases)(
+  "a stop landing during the session %s prevents the repair pass",
+  (phase) => {
+    expect(
+      dispatchWithStopDuring(
+        phase,
+        `
       const { runRepairPass } = await import(lib + "/driver/repair.ts");
       const outcome = await runRepairPass(agent, [], "ci-repair", "gates", checkpoint);
-    `),
-  ).toEqual({
-    outcome: { dispatched: false, resumed: false, code: MAILBOX_STOPPED_EXIT },
-    ran: false,
-  });
-});
+    `,
+      ),
+    ).toEqual({
+      outcome: {
+        dispatched: false,
+        resumed: false,
+        code: MAILBOX_STOPPED_EXIT,
+      },
+      ran: false,
+    });
+  },
+);

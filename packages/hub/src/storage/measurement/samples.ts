@@ -65,8 +65,18 @@ export const reportsOf = (tx: Queries, runId: string) =>
     sql`o.p='work' AND o.run_id=${runId} AND ${RESULTS} AND ${newestSql}`,
   );
 
+/** The run above one whose reports were all trimmed, from what is left of them. */
+const trimmedParentOf = (tx: Queries, runId: string) =>
+  first<{ parent: string }>(
+    tx,
+    sql`SELECT json_extract(lineage,'$.parent') AS parent FROM trimmed_evidence
+      WHERE p='work' AND json_extract(lineage,'$.run')=${runId}
+        AND json_extract(lineage,'$.parent') IS NOT NULL LIMIT 1`,
+  )?.parent ?? null;
+
 /** The report of a run above this one, whose figures include its children, if it
- * states the figure as well. The parent's figure then already holds this one. */
+ * states the figure as well. The parent's figure then already holds this one.
+ * The search goes on past a run whose reports were trimmed. */
 function inParent(
   tx: Queries,
   row: Evidence,
@@ -81,7 +91,7 @@ function inParent(
         fields(parent.details.run)?.includesChildren === true && states(parent),
     );
     if (holds) return holds;
-    above = parents[0]?.parentRunId ?? null;
+    above = parents[0] ? parents[0].parentRunId : trimmedParentOf(tx, above);
   }
   return undefined;
 }

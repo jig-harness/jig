@@ -216,7 +216,7 @@ function program(root: string, scenario: Scenario): string {
   return `
     import { mkdirSync, writeFileSync, chmodSync, existsSync, utimesSync } from "node:fs";
     import { join } from "node:path";
-    import { setupWorktreeFixture } from ${JSON.stringify(join(import.meta.dir, "worktree-fixture.ts"))};
+    import { setupWorktreeFixture, writeHolderProbe } from ${JSON.stringify(join(import.meta.dir, "worktree-fixture.ts"))};
     import { worktreesKind } from ${JSON.stringify(join(harness, "gc/kinds/worktrees.ts"))};
     import { processWorktreeRoot } from ${JSON.stringify(join(harness, "shared/process-worktree-owner.ts"))};
     import { ownIdentity } from ${JSON.stringify(join(plugin, "shared/liveness.ts"))};
@@ -236,13 +236,7 @@ function program(root: string, scenario: Scenario): string {
     for (const [name, body] of [["gh", 'echo "[]"'], ["lsof", "exit 1"]]) {
       writeFileSync(join(f.bin, name), "#!/bin/sh\\n" + body + "\\n"); chmodSync(join(f.bin, name), 0o755);
     }
-    // The holder scan reads the fixture's own process listing and statuses,
-    // never the processes running on this host.
-    const cwdListing = scenario.unreadableHolder ? "/proc/1\\\\t/\\\\nhidden /proc/4242\\\\n" : "/proc/1\\\\t/\\\\n";
-    const status = scenario.unreadableHolder ? "==self==\\\\nNStgid:\\\\t9\\\\n==rc:0==\\\\n==pid:4242==\\\\nNStgid:\\\\t4242\\\\t1\\\\n==rc:0==\\\\n" : "==self==\\\\nNStgid:\\\\t9\\\\n==rc:0==\\\\n";
-    const mounts = scenario.unreadableHolder ? "==self==\\\\n2 1 8:1 / /\\\\n==rc:0==\\\\n==pid:4242==\\\\n==rc:2==\\\\n" : "==self==\\\\n2 1 8:1 / /\\\\n==rc:0==\\\\n";
-    writeFileSync(join(f.bin, "sh"), '#!/bin/sh\\ncase "$2" in\\n  *"exec find"*) printf \\'' + cwdListing + '\\' ;;\\n  *read_proc_status*) printf \\'' + status + '\\' ;;\\n  *read_mounts*) printf \\'' + mounts + '\\' ;;\\n  *) exec /bin/sh "$@" ;;\\nesac\\n');
-    chmodSync(join(f.bin, "sh"), 0o755);
+    writeHolderProbe(f.bin, scenario.unreadableHolder);
     const id = "20261114T234948Z-470fe362";
     const dead = { ...ownIdentity(), pid: 2147483647, start: "absent" };
     const owner = { version: 1, runtime: "process", repository: repo, branch: "topic", launches: [id], processes: [dead] };

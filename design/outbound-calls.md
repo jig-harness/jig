@@ -711,7 +711,9 @@ refused.
 - A system that returned `unreachable` or `server-fault` is held for the
   rest of the tick (`hold`, kept in the dispatcher's state directory for
   the next tick). The next tick sends one probe request, and reads on only
-  when it is answered.
+  when it is answered. Linear's OAuth token endpoint and GraphQL API have
+  separate holds. When token issuance is unavailable, the adapter can
+  still use the personal key to read through GraphQL.
 - A tick exits 0 when every failed read is of a class that clears by
   waiting and under its threshold, or is a parked drive's review thread
   answered `not-found`. The failure ledger counts in a row per cause, and a

@@ -213,31 +213,33 @@ export function candidateFiles(
  * Sample again the append positions of session `sessionId`'s own transcripts
  * among `transcripts`: `<sessionId>.jsonl` and the files under
  * `<sessionId>/subagents/`, the same names `sessionFiles` reads. It stats
- * only those files and lists no directory. A file that cannot be read keeps
- * its earlier position, which detection checks against the file's identity.
+ * only those files and lists no directory. An unreadable file loses its
+ * append position so detection falls back to the exact spawn time.
  */
 export function resampleSessionTranscripts(
   transcripts: ReadonlyMap<string, TranscriptSnapshot>,
   sessionId: string,
 ): ReadonlyMap<string, TranscriptSnapshot> {
-  const sampled = new Map(transcripts);
+  let sampled: Map<string, TranscriptSnapshot> | undefined;
   for (const path of transcripts.keys()) {
     const dir = dirname(path);
     const own =
       basename(path) === `${sessionId}.jsonl` ||
       (basename(dir) === "subagents" && basename(dirname(dir)) === sessionId);
     if (!own) continue;
+    sampled ??= new Map(transcripts);
     try {
       const { size, dev, ino } = statSync(path);
       sampled.set(path, { size, dev, ino });
     } catch (error) {
+      sampled.delete(path);
       swallow(
         error,
         "a resumed transcript's append position was not resampled",
       );
     }
   }
-  return sampled;
+  return sampled ?? transcripts;
 }
 
 /**

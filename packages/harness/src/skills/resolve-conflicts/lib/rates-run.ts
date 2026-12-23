@@ -2,17 +2,23 @@
  * `history.ts --rates`: the merged-pull-request cohort read from the forge
  * (`cohort.ts`), the merges replayed and the live conflict record read, as
  * the report reads them, and the rates (`rates.ts`) built from them and
- * written. A cohort that does not read in full writes nothing, so a rates
- * file already at `--out` stays as it was.
+ * written. A cohort that does not read in full writes no rates, so a rates
+ * file already at `--out` stays as it was; a listing cut at its bound keeps
+ * its partial progress in `--cohort-cache` so the next run continues it.
  */
 import {
+  closeSync,
   mkdirSync,
+  openSync,
+  readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { hostname } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { errnoCode, swallow } from "../../../../../../plugin/shared/errors.ts";
 import { isoFromMs, parseMs } from "../../../../../../plugin/shared/time.ts";
 import {
@@ -39,7 +45,7 @@ const DAY_MS = 86_400_000;
  */
 const REPLAY_LOOKBACK_MS = 30 * DAY_MS;
 
-/** The exit of a cohort that did not read in full: nothing was written. */
+/** The exit of a cohort that did not read in full: no rates were written. */
 const COHORT_UNREAD_EXIT = 3;
 
 const OID = /^[0-9a-f]{40,64}$/;
@@ -110,11 +116,11 @@ export function firstParents(
     "--first-parent",
     "-z",
     ...(since === null ? [] : [`--since-as-filter=${isoFromMs(since * 1000)}`]),
-    "--format=%H%x1f%P%x1f%ct%x1f%at%x1f%s",
+    "--format=%H%x1f%P%x1f%ct%x1f%at%x1f%B",
     ref,
   ]);
   return splitNul(out).flatMap((record) => {
-    const [commit = "", parents = "", ct = "", at = "", subject = ""] =
+    const [commit = "", parents = "", ct = "", at = "", ...message] =
       record.split("\x1f");
     const time = Number(ct);
     if (
@@ -127,7 +133,7 @@ export function firstParents(
       {
         commit,
         parents: parents.split(" ").filter((p) => p !== ""),
-        subject,
+        message: message.join("\x1f").trimEnd(),
         authorTime: Number(at),
       },
     ];
@@ -225,12 +231,40 @@ function replayStart(
   return Math.max(earliest, since - REPLAY_LOOKBACK_MS);
 }
 
-/** Write `text` to `path` through a temporary file renamed into place, so a reader never sees half of it. */
-function writeWhole(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${crypto.randomUUID()}.tmp`;
+const TEMP_OWNER =
+  /^([1-9]\d*)\.[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.tmp$/;
+
+/** A missing owner can be cleaned up. Unknown or recycled owners keep their files. */
+function ownerGone(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid > 0x7fffffff) return false;
   try {
-    writeFileSync(temporary, text);
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return errnoCode(error) === "ESRCH";
+  }
+}
+
+/** Replace a file atomically and remove abandoned writes for this destination on this host. */
+export function writeWhole(path: string, text: string): void {
+  const dir = dirname(path);
+  const marker = `.jig-rates-${encodeURIComponent(hostname())}.`;
+  const prefix = `${basename(path)}${marker}`;
+  mkdirSync(dir, { recursive: true });
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.startsWith(prefix)) continue;
+    const owner = TEMP_OWNER.exec(entry.name.slice(prefix.length));
+    if (owner !== null && ownerGone(Number(owner[1])))
+      rmSync(join(dir, entry.name), { force: true });
+  }
+  const temporary = `${path}${marker}${process.pid}.${crypto.randomUUID()}.tmp`;
+  const fd = openSync(temporary, "wx");
+  try {
+    try {
+      writeFileSync(fd, text);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(temporary, path);
   } finally {
     rmSync(temporary, { force: true });
@@ -280,8 +314,32 @@ export type RatesResult =
 const seconds = (ms: number | null) =>
   ms === null ? null : Math.ceil(ms / 1000);
 
-/** The rates of the window, written to `out` when it names a file; or why nothing was written. */
+/** Resolve aliases even when the destination or some of its directories do not exist yet. */
+function ratesDestination(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    if (errnoCode(error) !== "ENOENT") throw error;
+    const dir = dirname(path);
+    return dir === path
+      ? resolve(path)
+      : join(ratesDestination(dir), basename(path));
+  }
+}
+
+/** The rates of the window, written to `out` when it names a file; or why no rates were written. */
 export async function runRates(run: RatesRun): Promise<RatesResult> {
+  if (
+    run.out !== null &&
+    run.cachePath !== null &&
+    ratesDestination(run.out) === ratesDestination(run.cachePath)
+  ) {
+    return {
+      ok: false,
+      code: 2,
+      reason: "--out and --cohort-cache must name different files",
+    };
+  }
   const cohort = await readCohort({
     since: run.since,
     until: run.until,
@@ -289,12 +347,19 @@ export async function runRates(run: RatesRun): Promise<RatesResult> {
     cache: readJson(run.cachePath),
     ask: run.ask,
   });
-  if (!cohort.ok)
+  if (!cohort.ok) {
+    if (
+      cohort.failure.code === "cut" &&
+      cohort.failure.cache !== undefined &&
+      run.cachePath !== null
+    )
+      writeWhole(run.cachePath, `${JSON.stringify(cohort.failure.cache)}\n`);
     return {
       ok: false,
       code: COHORT_UNREAD_EXIT,
-      reason: `the merged pull requests did not read in full (${cohort.failure.reason}); ${run.out === null ? "nothing was written" : `${run.out} is kept as it was`}`,
+      reason: `the merged pull requests did not read in full (${cohort.failure.reason}); ${run.out === null ? "no rates were written" : `${run.out} is kept as it was`}`,
     };
+  }
   if (run.cachePath !== null)
     writeWhole(run.cachePath, `${JSON.stringify(cohort.value.cache)}\n`);
   const { prs } = cohort.value;

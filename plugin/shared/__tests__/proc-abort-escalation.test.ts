@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { processTable } from "../process-table.ts";
+import { run as driveRun } from "../drive/proc.ts";
 import { run } from "../proc.ts";
+
+const RUNNERS = [
+  ["plugin", run],
+  ["drive", driveRun],
+] as const;
 
 async function waitForPid(path: string, timeoutMs: number): Promise<number> {
   const deadline = Date.now() + timeoutMs;
@@ -74,9 +80,9 @@ test.skipIf(process.platform !== "linux")(
   },
 );
 
-test.skipIf(process.platform === "win32")(
-  "an abort ends a child that ignores SIGTERM, without waiting for its deadline",
-  async () => {
+test.skipIf(process.platform === "win32").each(RUNNERS)(
+  "an abort of the %s runner ends a child that ignores SIGTERM, without waiting for its deadline",
+  async (_, run) => {
     const controller = new AbortController();
     const started = Date.now();
     const pending = run(
@@ -84,7 +90,6 @@ test.skipIf(process.platform === "win32")(
       {
         timeoutSec: 60,
         signal: controller.signal,
-        reapGroup: true,
       },
     );
     setTimeout(() => controller.abort(), 200);
@@ -95,12 +100,24 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-test.skipIf(process.platform === "win32")(
-  "an abort without a deadline ends a descendant of the child too",
-  async () => {
+test
+  .skipIf(process.platform === "win32")
+  .each(
+    RUNNERS.flatMap(([name, run]) =>
+      (["an abort", "an absolute deadline"] as const).map(
+        (end) => [end, name, run] as const,
+      ),
+    ),
+  )(
+  "%s alone on the %s runner ends a descendant of the child too",
+  async (end, _, run) => {
     const dir = mkdtempSync(join(tmpdir(), "jig-proc-abort-group-"));
     const pidFile = join(dir, "descendant.pid");
     const controller = new AbortController();
+    const ownGroup = (await processTable())?.find(
+      (row) => row.pid === process.pid,
+    )?.pgid;
+    expect(ownGroup).toBeDefined();
     let descendant: number | undefined;
     try {
       const pending = run(
@@ -111,12 +128,18 @@ test.skipIf(process.platform === "win32")(
           "sh",
           pidFile,
         ],
-        { signal: controller.signal },
+        end === "an abort"
+          ? { signal: controller.signal }
+          : { deadlineAt: Date.now() + 1_000 },
       );
       descendant = await waitForPid(pidFile, 10_000);
+      const group = (await processTable())?.find(
+        (row) => row.pid === descendant,
+      )?.pgid;
+      expect(group).not.toBe(ownGroup);
       controller.abort();
       const done = await pending;
-      expect(done.timedOut).toBe(false);
+      expect(done.timedOut).toBe(end !== "an abort");
       expect(await goneWithin(descendant, 1500)).toBe(true);
     } finally {
       if (descendant !== undefined) killLeftover(descendant);

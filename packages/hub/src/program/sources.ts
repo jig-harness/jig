@@ -97,12 +97,13 @@ import {
 } from "./source-binding-commands.ts";
 import { sourceHealth } from "./source-health.ts";
 import {
-  byOwner,
+  createGithubReadersByOwner,
   forgeByOwner,
   ownerKey,
   ownerKeys,
   readsOf,
   registryApis,
+  releaseInventoryFor,
 } from "./source-owners.ts";
 import {
   configuredSubjects,
@@ -147,6 +148,7 @@ export interface SourceIntake {
   readonly issues?: IssueSource;
   /** Reads a repository, when a GitHub source is configured. */
   readonly forge?: ForgeReader;
+  readonly releases?: ((repo: string) => Promise<unknown>) | undefined;
   readonly followupThreads?: GithubReader["followupThreads"] | undefined;
   readonly workDiff?: PullDiffReader | undefined;
   /** The operator's commands on the bindings this Hub keeps itself. */
@@ -661,36 +663,43 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
   }
   const githubReader =
     github &&
-    byOwner(
-      new Map(
-        github.owners.map(({ ownerId }) => {
-          const key = ownerKey(config, KEYS.github, ownerId);
-          const delivery = deliveryBudgetKey(key);
-          return [
-            ownerId,
-            createGithubReader({
-              ...source("github", key, readsOf(config, ownerId), ownerId),
-              ...(limits[delivery] ? { deliveryBudgetKey: delivery } : {}),
-              budgetFor: (id, priority) =>
-                priority ? reserveBudgetKey(key) : repositoryBudgetKey(key, id),
-              forgeId: GITHUB_FORGE,
-              repositories: github.repositories.filter(
-                (repository) => repository.ownerId === ownerId,
-              ),
-              comparisonFiles: true,
-              tracksReadiness: (repo, number) =>
-                storage.tracksPullReadiness(repo, number),
-              isTakenOver: (workId) =>
-                storage.isTakenOver(workId) || isByListedAuthor(workId),
-              relabelled: (target) =>
-                (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
-              onHubMark: noteHub,
-            }),
-          ];
-        }),
-      ),
-      github.repositories,
-    );
+    createGithubReadersByOwner(github, (ownerId, readEpicChildFacts) => {
+      const key = ownerKey(config, KEYS.github, ownerId);
+      const delivery = deliveryBudgetKey(key);
+      return createGithubReader({
+        ...source("github", key, readsOf(config, ownerId), ownerId),
+        ...(limits[delivery] ? { deliveryBudgetKey: delivery } : {}),
+        budgetFor: (id, priority) =>
+          priority ? reserveBudgetKey(key) : repositoryBudgetKey(key, id),
+        forgeId: GITHUB_FORGE,
+        repositories: github.repositories.filter(
+          (repository) => repository.ownerId === ownerId,
+        ),
+        comparisonFiles: true,
+        tracksReadiness: (repo, number) =>
+          storage.tracksPullReadiness(repo, number),
+        isTakenOver: (workId) =>
+          storage.isTakenOver(workId) || isByListedAuthor(workId),
+        relabelled: (target) => (relabelled.get(keyOf(target)) ?? 0) > nowMs(),
+        onManagedReviewer: async (id, base, observedAtMs) => {
+          const configured = github.repositories.find(
+            ({ repositoryId }) => repositoryId === id,
+          )?.baseBranch;
+          if (configured !== undefined && configured !== base.baseBranch)
+            return;
+          if (base.reviewerPolicy !== undefined)
+            await storage.recordReviewerBase(
+              GITHUB_FORGE,
+              id,
+              base.baseBranch,
+              base.reviewerPolicy,
+              observedAtMs,
+            );
+        },
+        onHubMark: noteHub,
+        readEpicChildFacts,
+      });
+    });
   const { reader: linearReader, issues: linearIssues } = linear
     ? buildLinearSource(
         source("linear", KEYS.linear, () => {
@@ -874,6 +883,11 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     }),
     repoIcons,
     workDiff: connectWorkDiff(config, http, governed, githubBudget),
+    releases: releaseInventoryFor(
+      githubReader,
+      github?.repositories,
+      stopping.signal,
+    ),
     followupThreads: githubReader?.followupThreads,
     ...(github === undefined
       ? {}
