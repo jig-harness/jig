@@ -54,6 +54,7 @@ import {
   ReservationWaitEnded,
   pause,
   untilAnswered,
+  untilHubRead,
   untilRead,
   fewTimes,
   untilSettled,
@@ -479,7 +480,7 @@ export function hostAttempts(
       read: readRoundEvidence(
         config,
         offer.repo,
-        () => hub.world(workId),
+        (signal) => hub.world(workId, false, { signal }),
         target,
         withHolds,
         READ_TRIES,
@@ -735,7 +736,10 @@ export function hostAttempts(
     const read = async (timeoutMs: number, isRunning = false) => {
       reads += 1;
       const name = String(reads);
-      const said = await assignment.read(signal, timeoutMs, isRunning);
+      const evidence = () => assignment.read(signal, timeoutMs, isRunning);
+      const said = isRunning
+        ? await evidence()
+        : await untilHubRead(evidence, signal);
       return workspace.freeze(name, offer, grant, said, clock.now());
     };
     const prevented = new ProgramFailed("The attempt can no longer launch");

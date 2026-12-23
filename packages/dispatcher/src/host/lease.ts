@@ -9,11 +9,13 @@ import { type CancelReason, CLEANUP_MS } from "./harness.ts";
 import {
   type Grant,
   type HostHub,
+  hubUnreachable,
   isDisowned,
   mayAnswerLater,
   type Renewal,
   signatureRetries,
 } from "./hub.ts";
+import { ProgramFailed } from "./process.ts";
 
 const RENEW_MS = 60_000;
 const RETRY_MS = 5_000;
@@ -67,6 +69,23 @@ export async function untilAnswered<T>(
         throw error;
       await pause(RETRY_MS, signal);
     }
+}
+
+/** Read the evidence for launch again with a fresh request deadline, while
+ * the attempt still holds a lease. An expired lease ends just this attempt. */
+export async function untilHubRead<T>(
+  read: () => Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  while (!signal.aborted) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!hubUnreachable(error)) throw error;
+      await pause(RETRY_MS, signal);
+    }
+  }
+  throw new ProgramFailed("The attempt ended before the Hub evidence arrived");
 }
 
 /** How often a report that nothing waits for may fail in the hub itself. */
