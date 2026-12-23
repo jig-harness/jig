@@ -3,11 +3,11 @@ import type {
   AccountBudgetWindow,
   ViewerHealthSummary,
 } from "@jig/protocol/contract";
+import { currentReading } from "./account-pace.ts";
 import { h, paint } from "./dom.ts";
 import { age } from "./health-model.ts";
 import { utcText } from "./wall-time.ts";
 
-const STALE_MS = 5 * 60_000;
 const MAX_DATE_MS = 8_640_000_000_000_000;
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "always" });
 const dateTime = new Intl.DateTimeFormat(undefined, {
@@ -254,7 +254,7 @@ function budgetRow(
     account.noReading === "sign-in-ended";
   const stale =
     interrupted ||
-    (account.readAtMs !== null && now - account.readAtMs >= STALE_MS);
+    (account.readAtMs !== null && !currentReading(account.readAtMs, now));
   const detail = h("details", "account-budget");
   detail.dataset.account = key;
   detail.open = open;
