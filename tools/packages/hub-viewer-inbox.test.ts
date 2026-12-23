@@ -1139,3 +1139,40 @@ test("an open managed pull outside Mine remains visible until it is given up", a
   await read("closed");
   await compact(false);
 });
+
+test("the feed refreshes an active pull when review permission expires", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  await hub.admin.allowViewer({ ...terms, ...mine });
+  const now = scratch.clock.now();
+  await keepManagedPull(hub, now, 7, "Review task", "feat/review", "open", {
+    reviewPermissionPoints: [
+      { id: "thread", revision: 1, expiresAtMs: now + 10_000 },
+    ],
+  });
+  await takeOver(hub, 7);
+  const read = async () => {
+    const reply = await askSnapshot(
+      hub,
+      { views: ["work", "inbox"] },
+      compactHeaders,
+    );
+    expect(reply.status).toBe(200);
+    return reply.payload as unknown as Snapshot;
+  };
+  const skipped = expect.objectContaining({
+    workId: PULL,
+    reason: expect.stringContaining("write access could not be verified"),
+  });
+  const before = await read();
+  expect(before.rows).not.toContainEqual(skipped);
+  scratch.advance(10_000);
+  expect((await read()).rows).toContainEqual(skipped);
+  const reply = await askChanges(
+    hub,
+    { cursor: before.cursor },
+    compactHeaders,
+  );
+  expect(reply.status).toBe(200);
+  expect((reply.payload as unknown as Batch).updates).toContainEqual(skipped);
+});

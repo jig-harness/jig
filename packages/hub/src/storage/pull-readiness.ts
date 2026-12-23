@@ -147,6 +147,17 @@ export const storedReadinessBody = sql`(SELECT body FROM event_record
   WHERE p=i.p AND entity=i.item AND family=${FAMILY}
   ORDER BY revision DESC LIMIT 1)`;
 
+/** An admitted review comment can expire before its containing pull read.
+ * Only open pulls with potentially current readiness can change for this. */
+export const expiredReviewPermissions = (fromMs: number, toMs: number) =>
+  sql`SELECT i.p AS partition,i.item FROM partition_head AS h
+    CROSS JOIN source_item AS i ON i.p=h.p AND i.closed_ms IS NULL
+    CROSS JOIN json_each(${storedReadinessBody},'$.facts.reviewPermissionPoints') AS point
+    WHERE h.p>='repo:' AND h.p<'repo;' AND i.source_kind='pull'
+      AND i.readiness_expires>${fromMs}
+      AND json_extract(point.value,'$.expiresAtMs')>${fromMs}
+      AND json_extract(point.value,'$.expiresAtMs')<=${toMs}`;
+
 /** The last governed read of a pull, and whether its facts are still what the
  * item says now. */
 function lastRead(db: Queries, item: SourceItemView, nowMs: number) {

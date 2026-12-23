@@ -25,6 +25,7 @@ import {
   type StoredMergeWish,
 } from "./merge-wish-rows.ts";
 import { managedPulls } from "./publication.ts";
+import { expiredReviewPermissions } from "./pull-readiness.ts";
 import { parseStoredJson } from "./records.ts";
 import { readPosition } from "./recover.ts";
 import { sourceIneligibleDeadlinesAfter } from "./repo-hold-labels.ts";
@@ -149,7 +150,8 @@ function lapsed(db: Queries, fromMs: number, toMs: number) {
   const unready = db.all<{ partition: string; item: string }>(
     sql`SELECT p AS partition,item FROM source_item
       WHERE p>='repo:' AND p<'repo;' AND source_kind='pull'
-        AND readiness_expires>${fromMs} AND readiness_expires<=${toMs}`,
+        AND readiness_expires>${fromMs} AND readiness_expires<=${toMs}
+      UNION ${expiredReviewPermissions(fromMs, toMs)}`,
   );
   const targets = db.all<{ id: string }>(
     sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'
