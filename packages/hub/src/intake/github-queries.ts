@@ -22,8 +22,9 @@ const ASSIGNEES =
 /** The branch and the text say which Hub opened the pull request. */
 export const PULL_QUERY = pullQuery(
   "JigPull",
-  `createdAt headRefName headRepository { databaseId } body mergeable ${ASSIGNEES}
-    baseRef { target { oid } } ${MERGE_COMPARISON_FIELDS.replace("baseRefOid ", "")}`,
+  `createdAt headRefName headRepository { databaseId } body mergeable
+    baseRef { target { oid } } ${MERGE_COMPARISON_FIELDS.replace("baseRefOid ", "")}
+    ${ASSIGNEES}`,
   THREAD_COMMENT,
 );
 

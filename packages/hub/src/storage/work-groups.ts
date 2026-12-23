@@ -174,8 +174,11 @@ function workOwnership(
   ) {
     return assigneeId !== null
       ? isMine(repo, source, assigneeId, false)
-      : (forgeSources.has(source) || people.length > 0) &&
-          [assignee, ...people].some((id) => isMine(repo, source, id, true));
+      : // A read naming several people leaves the single field as it was.
+        (forgeSources.has(source) || people.length > 0) &&
+          (people.length > 0 ? people : [assignee]).some((id) =>
+            isMine(repo, source, id, true),
+          );
   }
   const relatedToMe = (
     id: string,
@@ -352,10 +355,12 @@ function namedIssues(
     id: string,
   ) => {
     const identity = forgeSources.has(source)
-      ? sql`(lower(i.assignee)=${id.toLowerCase()} OR EXISTS (
+      ? sql`(EXISTS (
         SELECT 1 FROM item_facet f WHERE f.p=i.p AND f.item=i.item AND f.facet='assignee'
           AND lower(f.value_text)=${id.toLowerCase()}
-      )) AND i.assignee_id IS NULL`
+      ) OR (lower(i.assignee)=${id.toLowerCase()} AND NOT EXISTS (
+        SELECT 1 FROM item_facet f WHERE f.p=i.p AND f.item=i.item AND f.facet='assignee'
+      ))) AND i.assignee_id IS NULL`
       : sql`i.assignee_id=${id}`;
     return sourceRefs(
       db,

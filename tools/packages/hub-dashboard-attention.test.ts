@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type {
   ViewerBatchReply,
   ViewerSnapshotReply,
-} from "@jig/protocol/contract";
+} from "../../packages/protocol/src/contract/entry.ts";
 import { sourceItemOf } from "../../packages/hub/src/storage/index.ts";
 import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";

@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import type {
   ViewerBatchReply,
   ViewerSnapshotReply,
-} from "@jig/protocol/contract";
+} from "../../packages/protocol/src/contract/entry.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { holdIdOf } from "../../packages/hub/src/storage/work-id.ts";
 import { deliver, stop } from "./hub-offers-fixture.ts";

@@ -311,3 +311,38 @@ for (const [source, id, reassigned] of [
     }
   });
 }
+
+test("a GitHub issue leaves the active roster when Alice is replaced by two people", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  await hub.admin.allowViewer({
+    ...terms,
+    workIdentities: [{ source: FORGE, id: "alice" }],
+  });
+  const headers = {
+    ...asAlice,
+    "x-jig-active-work": "1",
+    "x-jig-work-identity": "1",
+  };
+  await keepIssue(hub, ISSUE, scratch.clock.now(), {
+    assignee: "alice",
+    workflowState: "in-progress",
+  });
+  const first = (await askSnapshot(hub, {}, headers))
+    .payload as unknown as Snapshot;
+  expect(ids(first.rows)).toContain(ISSUE);
+  scratch.advance(1);
+  await keepIssue(hub, ISSUE, scratch.clock.now(), {
+    assignees: ["bob", "carol"],
+    workflowState: "in-progress",
+  });
+  const next = (await askChanges(hub, { cursor: first.cursor }, headers))
+    .payload as unknown as Batch;
+  expect(next.removals).toContain(ISSUE);
+  expect(
+    ids(
+      ((await askSnapshot(hub, {}, headers)).payload as unknown as Snapshot)
+        .rows,
+    ),
+  ).not.toContain(ISSUE);
+});
