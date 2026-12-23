@@ -385,6 +385,11 @@ export class WorkList {
 
   dispose(): void {
     this.#facets.dispose();
+    this.suspend();
+  }
+
+  /** Stop the read while the browser keeps this list and its filters. */
+  suspend(): void {
     this.#cancelRead();
   }
 
