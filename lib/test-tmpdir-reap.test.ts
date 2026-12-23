@@ -10,12 +10,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fixtureScopeInventory } from "../packages/harness/src/shared/test-fixture-registry.ts";
 import { expectSpawnExit } from "./test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "./test-helpers/windows-skip.ts";
-import { reapAbandonedTestTmpdirs } from "./test-tmpdir-reap.ts";
 
 const TMPDIR_MODULE = resolve(import.meta.dir, "test-tmpdir.ts");
 const PRELOAD_PATH = resolve(import.meta.dir, "test-tmpdir-bun-preload.ts");
@@ -25,7 +24,7 @@ afterEach(() => {
     rmSync(base, { recursive: true, force: true });
 });
 
-function sandbox() {
+function sandbox(preloadSource?: string) {
   const base = mkdtempSync(join(tmpdir(), "tmpdir-reap-"));
   bases.push(base);
   const systemTmpdir = join(base, "tmp");
@@ -33,14 +32,6 @@ function sandbox() {
   mkdirSync(systemTmpdir);
   const jigState = join(home, ".local/state/jig");
   mkdirSync(jigState, { recursive: true });
-  try {
-    writeFileSync(
-      join(jigState, "host-id"),
-      readFileSync(join(homedir(), ".local/state/jig/host-id"), "utf8"),
-    );
-  } catch {
-    // No user host-id file; the machine id decides in both processes.
-  }
   const store = join(jigState, "test-fixtures-v1");
   const env: Record<string, string | undefined> = {
     ...process.env,
@@ -54,7 +45,33 @@ function sandbox() {
   delete env.JIG_TEST_FIXTURE_NODE;
   delete env.JIG_TEST_TMPDIR;
   delete env.JIG_TEST_TMPDIR_SYSTEM;
-  return { base, systemTmpdir, home, store, env };
+  const bunArgs: string[] = [];
+  if (preloadSource) {
+    const preload = join(base, "probe-preload.ts");
+    writeFileSync(preload, preloadSource);
+    bunArgs.push("--preload", preload);
+  }
+  return { base, systemTmpdir, home, store, env, bunArgs };
+}
+
+// Both the owner and the sweeper use the sandbox home, including on hosts
+// where liveness has to initialize a host ID there.
+function reapInSandbox(f: ReturnType<typeof sandbox>): string[] {
+  const root = mkdtempSync(join(f.systemTmpdir, "sweeper-"));
+  const result = Bun.spawnSync(
+    [
+      process.execPath,
+      ...f.bunArgs,
+      "--eval",
+      `import { reapAbandonedTestTmpdirs } from ${JSON.stringify(TMPDIR_MODULE)};
+       console.log(JSON.stringify(await reapAbandonedTestTmpdirs(
+         ${JSON.stringify({ root, systemTmpdir: f.systemTmpdir })},
+       )));`,
+    ],
+    { env: f.env, timeout: 15_000 },
+  );
+  expectSpawnExit(result, 0, "test scratch sweep");
+  return JSON.parse(result.stdout.toString());
 }
 
 function inventory(store: string) {
@@ -99,7 +116,7 @@ fs.writeFileSync(${JSON.stringify(ready)}, JSON.stringify({ root: scope.root }))
 setInterval(() => {}, 1000);
 `,
   );
-  const proc = Bun.spawn([process.execPath, script], {
+  const proc = Bun.spawn([process.execPath, ...f.bunArgs, script], {
     env: f.env,
     stdout: "pipe",
     stderr: "pipe",
@@ -120,12 +137,74 @@ test("the next run removes an abandoned scope and retires its registration", asy
   const root = await abandoned(f);
   expect(existsSync(root)).toBe(true);
   expect(inventory(f.store)).toHaveLength(1);
-  const reaped = await reapAbandonedTestTmpdirs(f.systemTmpdir, {
-    registryRoot: f.store,
-  });
+  const reaped = reapInSandbox(f);
   expect(reaped).toEqual([root]);
   expect(existsSync(root)).toBe(false);
   expect(inventory(f.store)).toEqual([]);
+}, 30_000);
+
+test("the sweeper shares the owner's fallback host ID", async () => {
+  const f = sandbox(`
+import { mock } from "bun:test";
+import * as fs from "node:fs";
+const { readFileSync } = fs;
+mock.module("node:fs", () => ({
+  ...fs,
+  readFileSync(path, options) {
+    if (path === "/etc/machine-id" || path === "/var/lib/dbus/machine-id")
+      return "";
+    return readFileSync(path, options);
+  },
+}));
+const spawnSync = Bun.spawnSync.bind(Bun);
+Bun.spawnSync = (command, ...args) =>
+  command[0] === "/usr/sbin/ioreg"
+    ? { stdout: Buffer.from(""), exitCode: 1 }
+    : spawnSync(command, ...args);
+`);
+  const root = await abandoned(f);
+  expect(existsSync(join(f.home, ".local/state/jig/host-id"))).toBe(true);
+  expect(reapInSandbox(f)).toEqual([root]);
+}, 30_000);
+
+test("the startup sweep shares a deadline across abandoned scopes", async () => {
+  const clock = resolve(import.meta.dir, "../plugin/shared/time.ts");
+  const table = resolve(import.meta.dir, "../plugin/shared/process-table.ts");
+  const f = sandbox(`
+import { mock } from "bun:test";
+import { appendFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import * as clock from ${JSON.stringify(clock)};
+import * as table from ${JSON.stringify(table)};
+const { currentMs } = clock;
+const { processTable } = table;
+let elapsed = 0;
+mock.module(${JSON.stringify(clock)}, () => ({
+  ...clock,
+  currentMs: () => currentMs() + elapsed,
+}));
+mock.module(${JSON.stringify(table)}, () => ({
+  ...table,
+  async processTable(timeout) {
+    appendFileSync(join(homedir(), "probe-timeouts"), String(timeout) + "\\n");
+    const rows = await processTable(timeout);
+    elapsed += 3000;
+    return rows;
+  },
+}));
+`);
+  const roots = [await abandoned(f), await abandoned(f)];
+  expect(reapInSandbox(f)).toEqual([]);
+  expect(roots.every((root) => existsSync(root))).toBe(true);
+  expect(inventory(f.store)).toHaveLength(2);
+  const timeouts = readFileSync(join(f.home, "probe-timeouts"), "utf8")
+    .trim()
+    .split("\n")
+    .map(Number);
+  expect(timeouts).toHaveLength(1);
+  expect(timeouts[0]).toBeGreaterThan(0);
+  expect(timeouts[0]).toBeLessThanOrEqual(3);
 }, 30_000);
 
 test("a concurrent live scope remains in place", async () => {
@@ -134,9 +213,7 @@ test("a concurrent live scope remains in place", async () => {
   try {
     await waitFor(ready, "scope publication");
     const root = JSON.parse(readFileSync(ready, "utf8")).root as string;
-    const reaped = await reapAbandonedTestTmpdirs(f.systemTmpdir, {
-      registryRoot: f.store,
-    });
+    const reaped = reapInSandbox(f);
     expect(reaped).toEqual([]);
     expect(existsSync(root)).toBe(true);
     expect(inventory(f.store)).toHaveLength(1);
@@ -159,9 +236,7 @@ test("missing or inconclusive ownership evidence keeps the root", async () => {
       createdAt: new Date().toISOString(),
     }),
   );
-  const reaped = await reapAbandonedTestTmpdirs(f.systemTmpdir, {
-    registryRoot: f.store,
-  });
+  const reaped = reapInSandbox(f);
   expect(reaped).toEqual([]);
   expect(existsSync(missing)).toBe(true);
   expect(existsSync(inconclusiveRoot)).toBe(true);
@@ -172,9 +247,7 @@ test("a root without durable fixture membership remains", async () => {
   const f = sandbox();
   const root = await abandoned(f);
   rmSync(f.store, { recursive: true, force: true });
-  const reaped = await reapAbandonedTestTmpdirs(f.systemTmpdir, {
-    registryRoot: f.store,
-  });
+  const reaped = reapInSandbox(f);
   expect(reaped).toEqual([]);
   expect(existsSync(root)).toBe(true);
 }, 30_000);
@@ -188,9 +261,7 @@ test("an unverified fixture child keeps the root", async () => {
   await waitFor(ready, "opaque fixture publication");
   const root = JSON.parse(readFileSync(ready, "utf8")).root as string;
   await kill(proc);
-  const reaped = await reapAbandonedTestTmpdirs(f.systemTmpdir, {
-    registryRoot: f.store,
-  });
+  const reaped = reapInSandbox(f);
   expect(reaped).toEqual([]);
   expect(existsSync(root)).toBe(true);
   expect(inventory(f.store)).toHaveLength(1);
@@ -229,9 +300,7 @@ while (!fs.existsSync(${JSON.stringify(childReady)})) await Bun.sleep(20);
       childPid = Number(readFileSync(childReady, "utf8"));
       const root = JSON.parse(readFileSync(ready, "utf8")).root as string;
       await kill(proc);
-      const reaped = await reapAbandonedTestTmpdirs(f.systemTmpdir, {
-        registryRoot: f.store,
-      });
+      const reaped = reapInSandbox(f);
       expect(reaped).toEqual([]);
       expect(existsSync(root)).toBe(true);
       expect(inventory(f.store)).toHaveLength(1);
@@ -264,10 +333,32 @@ test("the preload removes the scope of a killed run at the next run's start", as
   const fixtureDir = join(f.base, "fixture");
   mkdirSync(fixtureDir);
   const clean = join(fixtureDir, "clean.ts");
+  const admissionAtRemoval = join(f.base, "admission-at-removal");
+  const scratchWriter = join(
+    f.home,
+    ".local/state/jig/gc-locks/scratch/writer",
+  );
   writeFileSync(
     clean,
-    `delete process.env.JIG_TEST_FIXTURE_REGISTRY;
+    `import { mock } from "bun:test";
+import * as fs from "node:fs";
+import { join } from "node:path";
+delete process.env.JIG_TEST_FIXTURE_REGISTRY;
 delete process.env.JIG_TEST_FIXTURE_NODE;
+const { rmSync } = fs;
+mock.module("node:fs", () => ({
+  ...fs,
+  rmSync(path, options) {
+    if (typeof path === "string" && fs.lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) {
+      const hasMarker = (dir) => fs.existsSync(join(dir, "abandoned-marker"));
+      const detached = fs.readdirSync(path, { withFileTypes: true })
+        .some(entry => entry.isDirectory() && hasMarker(join(path, entry.name)));
+      if (hasMarker(path) || detached)
+        fs.writeFileSync(${JSON.stringify(admissionAtRemoval)}, String(fs.existsSync(${JSON.stringify(scratchWriter)})));
+    }
+    return rmSync(path, options);
+  },
+}));
 `,
   );
   writeFileSync(
@@ -306,6 +397,7 @@ test("next run", () => expect(1).toBe(1));
   expect(oldRoot).not.toBe("");
   expect(existsSync(oldRoot)).toBe(true);
   expect(inventory(f.store)).toHaveLength(1);
+  writeFileSync(join(oldRoot, "abandoned-marker"), "");
 
   const second = spawnSync(process.execPath, ["test", "probe2.test.ts"], {
     cwd: fixtureDir,
@@ -318,6 +410,7 @@ test("next run", () => expect(1).toBe(1));
     0,
     "next test run",
   );
+  expect(readFileSync(admissionAtRemoval, "utf8")).toBe("false");
   expect(existsSync(oldRoot)).toBe(false);
   expect(
     readdirSync(f.systemTmpdir).filter((name) =>

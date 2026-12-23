@@ -23,11 +23,35 @@
 //   JIG_TEST_TMPDIR_SYSTEM  the temp dir it would otherwise have used
 // A consumer that needs different names (for example so a host-side sweep can
 // reap by its own prefix) passes them in the options.
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { sharedFixtureGcLock } from "../packages/harness/src/shared/gc-lock.ts";
-import { writeScratchOwner } from "../packages/harness/src/shared/scratch-owner.ts";
+import { basename, dirname, join, resolve } from "node:path";
+import {
+  exclusiveGcLock,
+  sharedFixtureGcLock,
+} from "../packages/harness/src/shared/gc-lock.ts";
+import {
+  readScratchOwner,
+  writeScratchOwner,
+} from "../packages/harness/src/shared/scratch-owner.ts";
+import {
+  fixtureScopeInventory,
+  proveFixtureScope,
+  retireFixtureScope,
+  testFixtureRegistryRoot,
+  type FixtureScope,
+} from "../packages/harness/src/shared/test-fixture-registry.ts";
+import { errnoCode, swallow } from "../plugin/shared/errors.ts";
+import { isAliveSync, ownIdentity } from "../plugin/shared/liveness.ts";
+import { log } from "../plugin/shared/log.ts";
+import { processTable } from "../plugin/shared/process-table.ts";
+import { currentMs } from "../plugin/shared/time.ts";
 import { trackFixtureScope } from "./test-fixture-tracking.ts";
 
 /**
@@ -119,6 +143,19 @@ function validateOptions(
   }
 }
 
+/** Log cleanup faults without replacing a failure that triggered cleanup. */
+function removeScratchTree(root: string): boolean {
+  try {
+    rmSync(root, { recursive: true, force: true });
+    return true;
+  } catch (cleanup) {
+    process.stderr.write(
+      `test-tmpdir: could not remove ${root}: ${cleanup instanceof Error ? cleanup.message : String(cleanup)}\n`,
+    );
+    return false;
+  }
+}
+
 /**
  * Redirects `os.tmpdir()` for this process to a fresh directory under the
  * current one.
@@ -134,17 +171,6 @@ function validateOptions(
  * removal still deletes whatever is under its root, including a still-live
  * inner scope's directory, if released first.
  */
-/** Remove a root a failed creation left; a cleanup fault never replaces the failure being propagated. */
-function removeAfterFailure(root: string): void {
-  try {
-    rmSync(root, { recursive: true, force: true });
-  } catch (cleanup) {
-    process.stderr.write(
-      `test-tmpdir: could not remove ${root} after a failure: ${cleanup instanceof Error ? cleanup.message : String(cleanup)}\n`,
-    );
-  }
-}
-
 export function scopeTestTmpdir(
   options: TestTmpdirOptions = {},
 ): TestTmpdirScope {
@@ -160,7 +186,7 @@ export function scopeTestTmpdir(
     try {
       writeScratchOwner(root);
     } catch (error) {
-      removeAfterFailure(root);
+      removeScratchTree(root);
       throw error;
     }
   } finally {
@@ -172,7 +198,7 @@ export function scopeTestTmpdir(
   try {
     trackFixtureScope(root, options.fixtureStartup);
   } catch (error) {
-    removeAfterFailure(root);
+    removeScratchTree(root);
     throw error;
   }
   const previous = new Map<string, string | undefined>();
@@ -222,20 +248,159 @@ export function scopeTestTmpdir(
           else process.env[name] = value;
         }
       }
-      try {
-        rmSync(root, { recursive: true, force: true });
-        removed = true;
-      } catch (error) {
-        // A run that produced correct results must not fail because its
-        // scratch could not be removed, but the leak has to be visible and
-        // named, or it is exactly the silent accumulation this file exists to
-        // stop. A host-side retention sweep reaps whatever is reported here.
-        console.warn(
-          `[test-tmpdir] could not remove ${root}: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
-      }
+      removed = removeScratchTree(root);
     },
   };
+}
+
+// Leave headroom within a concurrent creator's six-second admission retry.
+// All inventory and membership proofs share this deadline.
+const STARTUP_SWEEP_MS = 3000;
+
+function ownerGone(root: string, deadline: number): boolean {
+  try {
+    const owner = readScratchOwner(root);
+    if (owner.start === null) return false;
+    const verdict = isAliveSync(
+      { ...ownIdentity(), pid: owner.pid, start: owner.start },
+      undefined,
+      performance.now() + deadline - currentMs(),
+    );
+    return verdict.ok && verdict.value.state === "dead";
+  } catch (error) {
+    swallow(error, "an unreadable test scratch owner keeps its scope");
+    return false;
+  }
+}
+
+function abandonedRoots(systemTmpdir: string): string[] {
+  const deadline = currentMs() + STARTUP_SWEEP_MS;
+  const roots: string[] = [];
+  for (const entry of readdirSync(systemTmpdir, { withFileTypes: true })) {
+    if (currentMs() >= deadline) break;
+    if (!entry.name.startsWith(TEST_TMPDIR_PREFIX) || !entry.isDirectory())
+      continue;
+    const root = join(systemTmpdir, entry.name);
+    if (ownerGone(root, deadline)) roots.push(root);
+  }
+  return roots;
+}
+
+async function fixturesGone(
+  scopes: FixtureScope[],
+  deadline: number,
+  snapshot: typeof processTable,
+): Promise<boolean> {
+  for (const { root, registry } of scopes) {
+    if (currentMs() >= deadline) return false;
+    const proof = await proveFixtureScope(root, registry, deadline, snapshot);
+    if (proof.state !== "dead") return false;
+  }
+  return currentMs() < deadline;
+}
+
+function retireDetachedScopes(
+  scopes: FixtureScope[],
+  retired: string[],
+  deadline: number,
+): void {
+  for (const { root, registry } of scopes) {
+    if (currentMs() >= deadline) break;
+    const result = retireFixtureScope(root, registry, (path) =>
+      retired.push(path),
+    );
+    if (!result.ok) log.warn(result.failure.reason, { root, registry });
+  }
+}
+
+async function detachAbandonedRoot(
+  root: string,
+  scopes: FixtureScope[],
+  staging: string,
+  deadline: number,
+  snapshot: typeof processTable,
+): Promise<boolean> {
+  try {
+    if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory())
+      return false;
+    if (!ownerGone(root, deadline)) return false;
+    if (!(await fixturesGone(scopes, deadline, snapshot))) return false;
+    renameSync(root, join(staging, basename(root)));
+    return true;
+  } catch (error) {
+    swallow(error, "an abandoned test scope could not be detached");
+    return false;
+  }
+}
+
+async function detachAbandonedRoots(
+  candidates: string[],
+  staging: string,
+  retired: string[],
+  registryRoot: string,
+  deadline: number,
+): Promise<string[]> {
+  const inventory = fixtureScopeInventory(registryRoot, deadline);
+  if (!inventory.ok) {
+    log.debug("abandoned test scope sweep skipped: fixture inventory", {
+      reason: inventory.failure.reason,
+    });
+    return [];
+  }
+  const grouped = Map.groupBy(inventory.value, (scope) => resolve(scope.root));
+  // Scratch admission prevents new fixture launches and registrations
+  // throughout the batch, so one snapshot can judge its closed memberships.
+  let rows: ReturnType<typeof processTable> | undefined;
+  const snapshot = (timeout?: number) => (rows ??= processTable(timeout));
+  const reaped: string[] = [];
+  for (const root of candidates) {
+    if (currentMs() >= deadline) break;
+    const scopes = grouped.get(resolve(root));
+    if (
+      !scopes ||
+      !(await detachAbandonedRoot(root, scopes, staging, deadline, snapshot))
+    )
+      continue;
+    reaped.push(root);
+    retireDetachedScopes(scopes, retired, deadline);
+  }
+  return reaped;
+}
+
+/**
+ * Detach abandoned roots into the new run's private scope. Recursive cleanup
+ * follows after scratch admission is released. If this run is killed during
+ * cleanup, its own scope still contains the detached roots.
+ */
+export async function reapAbandonedTestTmpdirs(
+  scope: Pick<TestTmpdirScope, "root" | "systemTmpdir">,
+  registryRoot = testFixtureRegistryRoot(),
+): Promise<string[]> {
+  const retired: string[] = [];
+  try {
+    const candidates = abandonedRoots(scope.systemTmpdir);
+    if (candidates.length === 0) return [];
+    const staging = mkdtempSync(join(scope.root, "abandoned."));
+    retired.push(staging);
+    const deadline = currentMs() + STARTUP_SWEEP_MS;
+    return await exclusiveGcLock(
+      "scratch",
+      () =>
+        detachAbandonedRoots(
+          candidates,
+          staging,
+          retired,
+          registryRoot,
+          deadline,
+        ),
+      join(dirname(registryRoot), "gc-locks"),
+      { admissionDeadline: performance.now() + STARTUP_SWEEP_MS },
+    );
+  } catch (error) {
+    if (errnoCode(error) !== "ENOENT")
+      swallow(error, "abandoned test scope sweep could not complete");
+    return [];
+  } finally {
+    for (const path of retired) removeScratchTree(path);
+  }
 }

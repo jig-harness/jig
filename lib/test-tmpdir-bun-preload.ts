@@ -36,10 +36,9 @@
 // real home instead, set before the scope so a run that already chose a cache
 // keeps it.
 import { afterAll } from "bun:test";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { scopeTestTmpdir } from "./test-tmpdir.ts";
-import { reapAbandonedTestTmpdirs } from "./test-tmpdir-reap.ts";
+import { reapAbandonedTestTmpdirs, scopeTestTmpdir } from "./test-tmpdir.ts";
 
 // Shared global names read by `plugin/shared/outbound/ledger.ts` and registered
 // by `plugin/shared/records/db.ts` when loaded, so test startup does not import
@@ -60,10 +59,8 @@ process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH ??= join(
   "cache",
   "@t@",
 );
-// Remove abandoned scopes an earlier killed run left before creating this
-// run's own scope, under the scratch admission the fixture store shares.
-await reapAbandonedTestTmpdirs(tmpdir());
 const scope = scopeTestTmpdir({ fixtureStartup: true });
+await reapAbandonedTestTmpdirs(scope);
 // Fake transport calls still exercise SQLite, within this test cycle's scope.
 const ledgerPath = join(scope.root, "outbound-budget.sqlite");
 const globals = globalThis as PreloadGlobals;

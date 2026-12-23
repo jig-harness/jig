@@ -4,7 +4,7 @@
  * collection a bounded ordered range without sorting the directory each run.
  */
 import { Database } from "bun:sqlite";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   type Dir,
@@ -18,7 +18,7 @@ import {
   rmSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { errnoCode, swallow } from "../../../../plugin/shared/errors.ts";
 import {
   attempt,
@@ -374,7 +374,10 @@ function retiredFixtureDirectory(store: string): string {
 }
 
 /** Isolate the registration under a unique name outside the store, then delete it. */
-export function removeFixtureRegistration(registry: string): void {
+export function removeFixtureRegistration(
+  registry: string,
+  remove = removeIsolatedRegistration,
+): void {
   const retired = retiredFixtureDirectory(dirname(registry));
   mkdirSync(retired, { recursive: true, mode: 0o700 });
   const isolated = join(retired, `${basename(registry)}.${randomUUID()}`);
@@ -384,16 +387,37 @@ export function removeFixtureRegistration(registry: string): void {
     if (errnoCode(error) === "ENOENT") return;
     throw error;
   }
-  rmSync(isolated, { recursive: true, force: true });
+  remove(isolated);
 }
 
-/** Remove one scope's file, or isolate the whole registration when no other scope remains. */
-export function removeFixtureScope(registry: string, scope: string): void {
-  const others = readdirSync(registry).some(
-    (name) => name.startsWith("scope-") && name !== scope,
+function removeIsolatedRegistration(path: string): void {
+  rmSync(path, { recursive: true, force: true });
+}
+
+export function scopeName(root: string): string {
+  return `scope-${createHash("sha256").update(resolve(root)).digest("hex")}.json`;
+}
+
+/** After detaching scratch under exclusive admission, retire its scope record.
+ * The caller may defer recursive removal of an isolated registration.
+ */
+export function retireFixtureScope(
+  root: string,
+  registry: string,
+  remove?: (path: string) => void,
+): Outcome<void> {
+  const scope = scopeName(root);
+  return attempt(
+    "fixture-retirement",
+    "Cannot retire fixture registration",
+    () => {
+      const others = readdirSync(registry).some(
+        (name) => name.startsWith("scope-") && name !== scope,
+      );
+      if (others) rmSync(join(registry, scope), { force: true });
+      else removeFixtureRegistration(registry, remove);
+    },
   );
-  if (others) rmSync(join(registry, scope), { force: true });
-  else removeFixtureRegistration(registry);
 }
 
 /** Up to `limit` remainders an interrupted removal left outside the store. */

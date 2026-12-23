@@ -1,5 +1,5 @@
 /** Durable fixture membership. An opaque launch never becomes a completion witness. */
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   lstatSync,
   type Dirent,
@@ -48,13 +48,16 @@ import {
   type FixtureNameIndex,
   recordFixtureNameChange,
   removeFixtureRegistration,
-  removeFixtureScope,
+  scopeName,
   testFixtureRegistryRoot,
   visitFixtureRegistryNames,
   withFixtureNameIndex,
 } from "./fixture-registry-index.ts";
 
-export { testFixtureRegistryRoot } from "./fixture-registry-index.ts";
+export {
+  retireFixtureScope,
+  testFixtureRegistryRoot,
+} from "./fixture-registry-index.ts";
 
 export const FIXTURE_REGISTRY_ENV = "JIG_TEST_FIXTURE_REGISTRY";
 export const FIXTURE_NODE_ENV = "JIG_TEST_FIXTURE_NODE";
@@ -82,9 +85,6 @@ export type FixtureProof = {
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const MAX_RECORDS = 100_000;
 const MAX_RECORD_BYTES = 64 * 1024;
-function scopeName(root: string): string {
-  return `scope-${createHash("sha256").update(resolve(root)).digest("hex")}.json`;
-}
 function nodePath(membership: FixtureMembership): string {
   return join(membership.registry, "nodes", `${membership.node}.json`);
 }
@@ -358,12 +358,13 @@ function registryScopes(
 /** Inventory is independent of the scratch root, which a child may have removed and recreated. */
 export function fixtureScopeInventory(
   store = testFixtureRegistryRoot(),
+  deadline = currentMs() + 5000,
 ): Outcome<FixtureScope[]> {
   const read = attempt(
     "fixture-inventory",
     "Cannot inventory fixture registrations",
     () => {
-      const budget = { deadline: currentMs() + 5000, count: 0 };
+      const budget = { deadline, count: 0 };
       let entries: Dirent[];
       try {
         entries = readdirSync(store, { withFileTypes: true });
@@ -884,8 +885,11 @@ function registryEntry(registry: string, entry: Dirent): ParsedEntry | null {
   const node = nodeRecord(file);
   return node ? { kind: "node", id, node } : null;
 }
-function registryNodes(registry: string): Map<string, NodeRecord> | null {
-  const budget = { deadline: currentMs() + 5000, count: 0 };
+function registryNodes(
+  registry: string,
+  deadline = currentMs() + 5000,
+): Map<string, NodeRecord> | null {
+  const budget = { deadline, count: 0 };
   if (!registryScopes(registry, budget)) return null;
   const directory = join(registry, "nodes");
   if (!lstatSync(directory).isDirectory()) return null;
@@ -911,6 +915,7 @@ function registryNodes(registry: string): Map<string, NodeRecord> | null {
 export function readClosedFixtureMembership(
   root: string,
   registry: string,
+  deadline?: number,
 ): Outcome<{ owner: ProcessIdentity; children: ProcessIdentity[] }> {
   const loaded = attempt(
     "fixture-proof",
@@ -919,7 +924,7 @@ export function readClosedFixtureMembership(
       if (!lstatSync(registry).isDirectory()) return null;
       const scope = scopeRecord(join(registry, scopeName(root)), registry);
       if (!scope || resolve(scope.root) !== resolve(root)) return null;
-      return registryNodes(registry);
+      return registryNodes(registry, deadline);
     },
   );
   if (!loaded.ok) return loaded;
@@ -929,16 +934,13 @@ export function readClosedFixtureMembership(
       "fixture membership is unreadable or incomplete",
     );
   const nodes = [...loaded.value.values()];
-  if (
-    nodes.some(
-      (node) => node.state === "opaque" && node.opaqueReason === "prior-work",
-    )
-  )
+  const opaque = nodes.filter((node) => node.state === "opaque");
+  if (opaque.some((node) => node.opaqueReason === "prior-work"))
     return failed(
       "fixture-proof",
       "fixture interception started after the program; earlier child membership is unknown",
     );
-  if (nodes.some((node) => node.state === "opaque"))
+  if (opaque.length > 0)
     return failed(
       "fixture-proof",
       "fixture tree contains an opaque native launch or an unverified startup launch; descendant membership is unknown",
@@ -966,8 +968,10 @@ export function readClosedFixtureMembership(
 export async function proveFixtureScope(
   root: string,
   registry: string,
+  deadline?: number,
+  snapshot = processTable,
 ): Promise<FixtureProof> {
-  const membership = readClosedFixtureMembership(root, registry);
+  const membership = readClosedFixtureMembership(root, registry, deadline);
   if (!membership.ok) {
     if (membership.failure.cause !== undefined)
       log.warn("Cannot read fixture membership proof", {
@@ -977,11 +981,17 @@ export async function proveFixtureScope(
       });
     return { state: "unverified", reason: membership.failure.reason };
   }
-  const rows = await processTable();
+  const remaining = deadline === undefined ? 5000 : deadline - currentMs();
+  const rows = remaining > 0 ? await snapshot(remaining / 1000) : null;
   for (const identity of [
     membership.value.owner,
     ...membership.value.children,
   ]) {
+    if (deadline !== undefined && currentMs() >= deadline)
+      return {
+        state: "unverified",
+        reason: "fixture proof exceeded its deadline",
+      };
     const alive = judge(identity, rows);
     if (!alive.ok) return { state: "unverified", reason: alive.failure.reason };
     if (alive.value.state === "alive")
@@ -994,15 +1004,4 @@ export async function proveFixtureScope(
     state: "dead",
     reason: "every process in the closed fixture membership has exited",
   };
-}
-/** Retire only after the caller removed scratch under the same exclusive lock. */
-export function retireFixtureScope(
-  root: string,
-  registry: string,
-): Outcome<void> {
-  return attempt(
-    "fixture-retirement",
-    "Cannot retire fixture registration",
-    () => removeFixtureScope(registry, scopeName(root)),
-  );
 }
