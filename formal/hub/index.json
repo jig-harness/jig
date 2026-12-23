@@ -1305,7 +1305,7 @@
       "model": {
         "path": "formal/quint/hub/publicationRerun.qnt",
         "module": "hubPublicationRerun",
-        "sha256": "b592842bd21c7ff5fdda4e6f80c5ccea956d0ba755e16218ae85747de0c2ee3d"
+        "sha256": "bceba148d67d24ea11c0420d4c5fddf7ab6b6ad35e128b37ba5579a1623e2cba"
       },
       "bounds": {
         "maxSteps": 4,
@@ -1315,7 +1315,7 @@
       "assumptions": [
         {
           "id": "A-run-attempt",
-          "text": "The source shows a run's current attempt; a run's attempt never moves back, including after a cancelled check's retry or the release workflow's automatic retries. Release membership and the failed job sets are fixed per trace.",
+          "text": "The source shows a run's current attempt; a run's attempt never moves back, including after a cancelled check's retry or the release workflow's automatic retries. Release membership is fixed per trace; each new attempt may pass or fail with any subset of jobs.",
           "testedAt": "design/hub-parity/cases/release-rerun.json run events; replay owed (#3560)"
         },
         {
@@ -1334,7 +1334,7 @@
           "action": "init",
           "kind": "init",
           "operations": [],
-          "note": "Each run starts with an observed set of failed jobs and no authorization."
+          "note": "Each run starts at attempt 1 with an observed set of failed jobs (or empty if passed) and no authorization."
         },
         {
           "action": "observeReleaseStatus",
@@ -1354,7 +1354,7 @@
           "action": "authorizeGates",
           "kind": "transition",
           "operations": ["OP-HOST-16"],
-          "note": "A person's gates answer counts the release's authorization and pins only failed runs belonging to that release to their observed attempts."
+          "note": "A person's gates answer counts the release's authorization and pins only failed runs belonging to that release to their observed attempts at write time."
         },
         {
           "action": "authorizeSteward",
@@ -1367,7 +1367,7 @@
           "kind": "environment",
           "operations": [],
           "assumption": "A-run-attempt",
-          "note": "The source shows a run at its next attempt."
+          "note": "The source shows a run at its next attempt, which may pass or fail with any subset of jobs."
         },
         {
           "action": "newOwner",
@@ -1379,7 +1379,7 @@
           "action": "reserveRerun",
           "kind": "transition",
           "operations": ["OP-HOST-16", "OP-EFF-01"],
-          "note": "The owner host rechecks the tag and run attempt. The hub checks holds, pending decisions, authorization, the attempt pin, owner generation and (run, attempt) exclusivity."
+          "note": "The owner host rechecks membership, the tag and run attempt. The hub checks holds, pending decisions, the reserving release's authorization, the attempt pin, owner generation and cross-release (run, attempt) exclusivity."
         },
         {
           "action": "rest",
@@ -1400,6 +1400,12 @@
           "note": "The faulty driver: reserves a re-run with no authorization of its release."
         },
         {
+          "action": "otherReleaseAuthorization",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver: accepts the other release's authorization when reserving a shared run."
+        },
+        {
           "action": "rerunPastAuthorization",
           "kind": "driver",
           "operations": [],
@@ -1409,7 +1415,7 @@
           "action": "rivalReleaseRerun",
           "kind": "driver",
           "operations": [],
-          "note": "The faulty driver: admits a second reservation for the same run and attempt."
+          "note": "The faulty driver: enforces (run, attempt) exclusivity only within a single release so another release reserves the same shared run and attempt."
         },
         {
           "action": "staleOwnerRerun",
@@ -1434,6 +1440,12 @@
           "kind": "driver",
           "operations": [],
           "note": "The faulty driver pins a run that passed."
+        },
+        {
+          "action": "gatesWrongPin",
+          "kind": "driver",
+          "operations": [],
+          "note": "The faulty driver pins each covered run to the observed attempt plus one."
         },
         {
           "action": "rerunAfterTag",
@@ -1474,6 +1486,7 @@
         "stewardWithinScope",
         "onlyOwnRunsAuthorized",
         "onlyFailedRunsAuthorized",
+        "pinMatchesObservedAttempt",
         "rerunOnlyUntagged",
         "rerunOnlyUnheld",
         "rerunWithoutPendingDecision"
@@ -1487,6 +1500,12 @@
           "invariant": "rerunWithinAuthorization"
         },
         {
+          "id": "cross-release-authorization",
+          "fault": "Accept the other release's authorization when reserving a shared run.",
+          "step": "otherReleaseAuthorization",
+          "invariant": "rerunWithinAuthorization"
+        },
+        {
           "id": "rerun-past-authorization",
           "fault": "Admit a re-run past its pinned authorization.",
           "step": "rerunPastAuthorization",
@@ -1494,7 +1513,7 @@
         },
         {
           "id": "cross-release-reservation",
-          "fault": "Admit a second reservation of the same run and attempt by the same or another release.",
+          "fault": "Enforce (run, attempt) exclusivity only within a single release so another release reserves the same shared run and attempt.",
           "step": "rivalReleaseRerun",
           "invariant": "oneReservationPerRunAttempt"
         },
@@ -1521,6 +1540,12 @@
           "fault": "Pin a run that passed.",
           "step": "gatesIgnoreOutcome",
           "invariant": "onlyFailedRunsAuthorized"
+        },
+        {
+          "id": "gates-wrong-pin",
+          "fault": "Pin a covered run to the observed attempt plus one.",
+          "step": "gatesWrongPin",
+          "invariant": "pinMatchesObservedAttempt"
         },
         {
           "id": "rerun-after-tag",
