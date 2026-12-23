@@ -1281,10 +1281,14 @@ under the budget by removing or deferring, or park for a person with
 the framed choice the structural-churn park already offers (ship and defer
 the rest, constrain the scope, or continue). The resulting park blocks even
 live findings until answered, and the answer's receipt persists what was
-authorized so `defer` can converge up to the answered size, `continue` runs
-that head and re-arms on a later head, and `narrow` keeps withholding
-convergence while still over budget. Without a budget a drive behaves as
-before. The settings are `drive.growth_rounds`, `drive.growth_ratio` and
+authorized so `defer` can converge up to the answered size, `continue` runs that head and
+re-arms on a later head, and `narrow` or a free-form answer (`other`) carries
+to a pass on the answered head while withholding convergence until the change
+is back under budget (or authorized otherwise). An over-budget head with
+missing opening evidence (`unresolved`) is recoverable through the same
+`park-budget` authorization. An unreadable base-branch policy leaves the
+budget unmeasured without withholding convergence, and without a budget a
+drive behaves as before. The settings are `drive.growth_rounds`, `drive.growth_ratio` and
 `drive.growth_floor_lines` ([configuration reference](../../CONFIGURATION.md)).
 
 ### Recovering a stranded CI hold

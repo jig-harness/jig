@@ -559,13 +559,16 @@ function activeBudgetAck(
  * prior budget park.
  *
  *   - Under budget or opened over budget: `action: "none"`.
- *   - Over budget with missing opening evidence: `action: "unresolved"` so an
- *     unverified over-budget head never shares the under-budget action.
- *   - Crossed since opening with an active human authorization (`defer` while
- *     the change has not grown further, or `continue`/`narrow`/`other` on the
- *     answered head): `action: "none"` with `authorized` set; fresh evidence
- *     (a new head for `continue`/`narrow`/`other`, or further growth beyond
- *     the answered size for `defer`) re-arms `return-under-or-park`.
+ *   - Over budget with missing opening evidence and no active human
+ *     authorization: `action: "unresolved"` so an unverified over-budget head
+ *     never shares the under-budget action.
+ *   - Crossed since opening or over budget with missing opening evidence, with
+ *     an active human authorization (`defer` while the change has not grown
+ *     further and the budget has not tightened, or `continue`/`narrow`/`other`
+ *     on the answered head): `action: "none"` with `authorized` set; fresh
+ *     evidence (a new head for `continue`/`narrow`/`other`, or further growth
+ *     beyond the answered size for `defer`) re-arms `return-under-or-park` or
+ *     `unresolved`.
  */
 export function sizeBudgetStatus(
   budget: number | null,
@@ -577,25 +580,19 @@ export function sizeBudgetStatus(
   const over = changedLines > budget;
   const crossedSinceOpen =
     openingLines === null ? null : openingLines <= budget && over;
-  if (over && openingLines === null) {
-    return {
-      budget,
-      changedLines,
-      openingLines,
-      over,
-      crossedSinceOpen,
-      action: "unresolved",
-      authorized: null,
-    };
-  }
-  const authorized =
-    crossedSinceOpen === true
-      ? activeBudgetAck(context?.ack, context?.head ?? "", changedLines, budget)
-      : null;
+  const needsAuth =
+    crossedSinceOpen === true || (over && openingLines === null);
+  const authorized = needsAuth
+    ? activeBudgetAck(context?.ack, context?.head ?? "", changedLines, budget)
+    : null;
   const action =
-    crossedSinceOpen === true && authorized === null
-      ? "return-under-or-park"
-      : "none";
+    authorized !== null
+      ? "none"
+      : over && openingLines === null
+        ? "unresolved"
+        : crossedSinceOpen === true
+          ? "return-under-or-park"
+          : "none";
   return {
     budget,
     changedLines,
@@ -609,9 +606,10 @@ export function sizeBudgetStatus(
 
 /**
  * Whether `status` must withhold `CONVERGED`: a crossing awaiting action, an
- * unmeasured over-budget head, or a `narrow` directive whose head is still
- * over budget. A `defer` authorization (within its authorized size) permits
- * convergence.
+ * unmeasured over-budget head without authorization, or a `narrow` or
+ * free-form (`other`) answer whose head is still over budget. A `defer`
+ * authorization (within its authorized size and budget) permits convergence,
+ * as does `continue` on the answered head.
  */
 export function sizeBudgetConvergenceBlock(
   status: SizeBudgetStatus,
@@ -620,8 +618,9 @@ export function sizeBudgetConvergenceBlock(
   if (status.action === "return-under-or-park") return "round-ready";
   if (
     status.over &&
-    status.crossedSinceOpen === true &&
-    status.authorized?.option === "narrow"
+    status.crossedSinceOpen !== false &&
+    (status.authorized?.option === "narrow" ||
+      status.authorized?.option === "other")
   ) {
     return "round-ready";
   }

@@ -329,10 +329,14 @@ exit code. `sizeBudget` carries the each-round recheck of
 or `null` when no budget is set or it is not measured. When
 `pull_requests.size_budget` is configured, `drive-status` also checks
 `sizeBudget` at the `CONVERGED` boundary (including `--no-count` re-reads
-such as Step 2 and merge-readiness checks): an unapproved crossing or an
-unfulfilled `narrow` directive routes to `ROUND_READY` instead of
-converging, and an over-budget head with missing opening evidence or an
-unreadable budget configuration withholds convergence as `INDETERMINATE`.
+such as Step 2 and merge-readiness checks): an unapproved crossing, an
+unfulfilled `narrow` directive, or a free-form `other` answer routes to
+`ROUND_READY` instead of converging; an over-budget head with missing
+opening evidence and no active human authorization (recoverable by reducing
+under the budget or parking with `drive-state park-budget`) or a readable
+policy with an invalid `pull_requests.size_budget` withholds convergence as
+`INDETERMINATE`; an unreadable base-branch policy leaves `sizeBudget`
+unmeasured without withholding convergence.
 What each obliges is in § 3.
 
 `work.summaryHeldUndispatchedKeys` lists unaddressed summary findings whose

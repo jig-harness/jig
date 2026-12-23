@@ -490,7 +490,10 @@ async function growthFieldsFor(
  * Enforce `pull_requests.size_budget` at the convergence boundary: returns the
  * updated exit code (`3` allowed, `0` routed to `ROUND_READY`, `1` withheld as
  * `INDETERMINATE`) and the measured `sizeBudget` (when any), mutating `report`
- * only when convergence is withheld.
+ * only when convergence is withheld. An unreadable base-branch policy leaves the
+ * budget unmeasured without withholding convergence (matching the autonomy
+ * policy), while a readable policy with an invalid `pull_requests.size_budget`
+ * still withholds convergence as `INDETERMINATE`.
  */
 export async function enforceConvergenceBudget(
   code: number,
@@ -504,6 +507,12 @@ export async function enforceConvergenceBudget(
   if (code !== 3) return { code, sizeBudget: null };
   const budgetRead = sizeBudgetSetting();
   if (!budgetRead.ok) {
+    if (budgetRead.failure.code === "policy-unreadable") {
+      process.stderr.write(
+        `drive-status: pull_requests.size_budget on #${pr} is unmeasured: ${budgetRead.failure.reason}\n`,
+      );
+      return { code: 3, sizeBudget: null };
+    }
     report.state = "INDETERMINATE";
     report.reason = `cannot verify pull_requests.size_budget before converging #${pr}: ${budgetRead.failure.reason}`;
     return { code: 1, sizeBudget: null };
@@ -520,14 +529,16 @@ export async function enforceConvergenceBudget(
   const block = sizeBudgetConvergenceBlock(sb);
   if (block === "indeterminate") {
     report.state = "INDETERMINATE";
-    report.reason = `PR #${pr} is over pull_requests.size_budget (${sb.changedLines} > ${sb.budget}), and opening evidence could not be measured to rule out a crossing since opening — withholding convergence`;
+    report.reason = `PR #${pr} is over pull_requests.size_budget (${sb.changedLines} > ${sb.budget}), and opening evidence could not be measured to rule out a crossing since opening — reduce the change under the budget or park with drive-state park-budget for explicit human authorization`;
     return { code: 1, sizeBudget: sb };
   }
   if (block === "round-ready") {
     const why =
       sb.authorized?.option === "narrow"
         ? `a person chose to constrain the scope under pull_requests.size_budget (${sb.budget}), but ${report.apiHead} is still at ${sb.changedLines} changed lines`
-        : `PR #${pr} crossed pull_requests.size_budget (${sb.changedLines} changed lines against ${sb.budget}, opened at ${sb.openingLines})`;
+        : sb.authorized?.option === "other"
+          ? `a person gave a free-form answer to the size-budget decision under pull_requests.size_budget (${sb.budget}) without authorizing convergence, and ${report.apiHead} is still at ${sb.changedLines} changed lines`
+          : `PR #${pr} crossed pull_requests.size_budget (${sb.changedLines} changed lines against ${sb.budget}, opened at ${sb.openingLines})`;
     report.state = "ROUND_READY";
     report.reason = `${why} — return the change under the budget or park the framed scope decision before converging`;
     return { code: 0, sizeBudget: sb };

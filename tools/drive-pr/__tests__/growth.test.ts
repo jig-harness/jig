@@ -19,6 +19,7 @@ import {
   measureTree,
   openingBaselineHead,
   readyBaselineHead,
+  sizeBudgetConvergenceBlock,
   sizeBudgetStatus,
   type GrowthSettings,
 } from "../../../packages/harness/src/skills/drive-pr/lib/status/growth.ts";
@@ -812,6 +813,7 @@ describe("drive-status growth advisory is advisory only", () => {
     expect(status?.over).toBe(true);
     expect(status?.crossedSinceOpen).toBeNull();
     expect(status?.action).toBe("unresolved");
+    expect(status && sizeBudgetConvergenceBlock(status)).toBe("indeterminate");
   });
 
   it("blocks live work when a size-budget park stands", async () => {

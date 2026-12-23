@@ -599,4 +599,240 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
     expect(row?.class).toBe(SIZE_BUDGET_FALLBACK_CLASS);
     expect(SIZE_BUDGET_CLASS).toBe("scope");
   });
+
+  it("recovers an unmeasured over-budget head via park-budget while blocking convergence on free-form answers", async () => {
+    const { repo, base, overlayPath, git } = makeRepo(
+      "pull_requests:\n  size_budget: 200\n",
+    );
+    const probeEnv = { JIG_OVERLAY: overlayPath };
+    writeFileSync(join(repo, "a.ts"), "export const open = 1;\n".repeat(100));
+    git(["add", "."], "2026-01-01T01:00:00Z");
+    git(["commit", "-q", "-m", "open"], "2026-01-01T01:00:00Z");
+    writeFileSync(join(repo, "b.ts"), "export const grow = 1;\n".repeat(150));
+    git(["add", "."], "2026-01-01T03:00:00Z");
+    git(["commit", "-q", "-m", "grow"], "2026-01-01T03:00:00Z");
+    const head = git(["rev-parse", "HEAD"]);
+
+    // Multiple pre-opening commits without a server witness leave opening unmeasurable.
+    const fx = writeFixture(
+      {
+        head,
+        base,
+        createdAt: "2026-01-01T04:00:00Z",
+        threads: [],
+      },
+      repo,
+    );
+    writeFileSync(join(fx.dir, "timeline.json"), JSON.stringify([]));
+
+    const unresolved = await probeIn(
+      fx.dir,
+      fx.stateDir,
+      head,
+      ["--no-count"],
+      {
+        cwd: repo,
+        env: probeEnv,
+      },
+    );
+    expectSpawnExit(
+      {
+        exitCode: unresolved.exitCode,
+        stdout: JSON.stringify(unresolved.json),
+        stderr: unresolved.stderr,
+      },
+      1,
+    );
+    expect(unresolved.json.state).toBe("INDETERMINATE");
+    expect(unresolved.json.sizeBudget).toMatchObject({
+      action: "unresolved",
+      openingLines: null,
+      over: true,
+    });
+    expect(String(unresolved.json.reason)).toContain("park-budget");
+
+    const state = freshState(999);
+    state.rounds = 1;
+    writeState(fx.stateDir, "999", state);
+    const key1 = sizeBudgetKey(1);
+
+    // Park and answer with a free-form note (no choice): routes to ROUND_READY, not CONVERGED.
+    expectSpawnExit(
+      runDriveState(repo, overlayPath, fx.dir, fx.stateDir, [
+        "park-budget",
+        "999",
+        "--round",
+        "1",
+        "--head",
+        head,
+        "--changed-lines",
+        "251",
+        "--budget",
+        "200",
+      ]),
+      0,
+    );
+    const freeFormStdin = JSON.stringify([
+      {
+        key: key1,
+        answers: [
+          {
+            author: "maintainer",
+            at: "2026-01-02T15:00:00Z",
+            url: "https://example.invalid/comment/1",
+            body: `answer ${key1}: please investigate before shipping`,
+          },
+        ],
+      },
+    ]);
+    expectSpawnExit(
+      runDriveState(
+        repo,
+        overlayPath,
+        fx.dir,
+        fx.stateDir,
+        ["unpark", "999", "--key", key1, "--stdin"],
+        freeFormStdin,
+      ),
+      0,
+    );
+    const afterFreeForm = await probeIn(
+      fx.dir,
+      fx.stateDir,
+      head,
+      ["--no-count"],
+      { cwd: repo, env: probeEnv },
+    );
+    expectSpawnExit(
+      {
+        exitCode: afterFreeForm.exitCode,
+        stdout: JSON.stringify(afterFreeForm.json),
+        stderr: afterFreeForm.stderr,
+      },
+      0,
+    );
+    expect(afterFreeForm.json.state).toBe("ROUND_READY");
+    expect(afterFreeForm.json.sizeBudget).toMatchObject({
+      action: "none",
+      authorized: { option: "other" },
+    });
+
+    // Park again and answer `defer`: clears unresolved and allows convergence.
+    expectSpawnExit(
+      runDriveState(repo, overlayPath, fx.dir, fx.stateDir, [
+        "park-budget",
+        "999",
+        "--round",
+        "1",
+        "--head",
+        head,
+        "--changed-lines",
+        "251",
+        "--budget",
+        "200",
+      ]),
+      0,
+    );
+    expectSpawnExit(
+      runDriveState(
+        repo,
+        overlayPath,
+        fx.dir,
+        fx.stateDir,
+        ["unpark", "999", "--key", key1, "--stdin"],
+        answerStdin(key1, "defer"),
+      ),
+      0,
+    );
+    const afterDefer = await probeIn(
+      fx.dir,
+      fx.stateDir,
+      head,
+      ["--no-count"],
+      {
+        cwd: repo,
+        env: probeEnv,
+      },
+    );
+    expectSpawnExit(
+      {
+        exitCode: afterDefer.exitCode,
+        stdout: JSON.stringify(afterDefer.json),
+        stderr: afterDefer.stderr,
+      },
+      3,
+    );
+    expect(afterDefer.json.state).toBe("CONVERGED");
+    expect(afterDefer.json.sizeBudget).toMatchObject({
+      action: "none",
+      openingLines: null,
+      authorized: { option: "defer" },
+    });
+  });
+
+  it("converges with unmeasured sizeBudget when base policy cannot be read, and fails closed when size_budget itself is invalid", async () => {
+    const { repo, base, overlayPath } = makeRepo("");
+    const fx = writeFixture(
+      { head: base, base, createdAt: "2026-01-01T00:00:00Z", threads: [] },
+      repo,
+    );
+    const unreadable = await probeIn(
+      fx.dir,
+      fx.stateDir,
+      base,
+      ["--no-count"],
+      {
+        cwd: repo,
+        env: {
+          JIG_OVERLAY: overlayPath,
+          DRIVE_PR_TARGET: "999",
+          DRIVE_PR_POLICY_BASE: "",
+        },
+      },
+    );
+    expectSpawnExit(
+      {
+        exitCode: unreadable.exitCode,
+        stdout: JSON.stringify(unreadable.json),
+        stderr: unreadable.stderr,
+      },
+      3,
+    );
+    expect(unreadable.json.state).toBe("CONVERGED");
+    expect(unreadable.json.sizeBudget).toBeNull();
+    expect(unreadable.stderr).toContain("is unmeasured");
+
+    const bad = makeRepo("pull_requests:\n  size_budget: 0\n");
+    const badFx = writeFixture(
+      {
+        head: bad.base,
+        base: bad.base,
+        createdAt: "2026-01-01T00:00:00Z",
+        threads: [],
+      },
+      bad.repo,
+    );
+    const invalid = await probeIn(
+      badFx.dir,
+      badFx.stateDir,
+      bad.base,
+      ["--no-count"],
+      {
+        cwd: bad.repo,
+        env: { JIG_OVERLAY: bad.overlayPath },
+      },
+    );
+    expectSpawnExit(
+      {
+        exitCode: invalid.exitCode,
+        stdout: JSON.stringify(invalid.json),
+        stderr: invalid.stderr,
+      },
+      1,
+    );
+    expect(invalid.json.state).toBe("INDETERMINATE");
+    expect(String(invalid.json.reason)).toContain(
+      "cannot verify pull_requests.size_budget",
+    );
+  });
 });

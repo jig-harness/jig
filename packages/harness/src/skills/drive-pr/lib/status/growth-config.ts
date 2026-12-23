@@ -110,15 +110,16 @@ export function growthSettings(
 
 /**
  * `pull_requests.size_budget` from the same policy layer, or `null` when no
- * budget is set (or it cannot be read — reported as `none` with the reason).
+ * budget is set. Distinguishes an unreadable base-branch policy from a
+ * readable policy whose `pull_requests.size_budget` value is invalid.
  */
 export function sizeBudgetSetting(
   env: Record<string, string | undefined> = process.env,
-): Outcome<number | null, "size-budget-invalid"> {
+): Outcome<number | null, "policy-unreadable" | "size-budget-invalid"> {
   const policy = readPolicySnapshot(env);
   if (policy.from === "unreadable")
     return failed(
-      "size-budget-invalid",
+      "policy-unreadable",
       `the base branch's policy cannot be read (${policy.reason})`,
     );
   const values = policy.from === "base" ? policy.values : readOptionalOverlay();

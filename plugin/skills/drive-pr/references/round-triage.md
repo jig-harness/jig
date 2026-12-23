@@ -663,11 +663,19 @@ persists what the answer authorizes:
   head so the pass can narrow the change, continues to withhold `CONVERGED`
   while over budget, and re-arms `return-under-or-park` on any later head
   that remains over budget.
+- **Free-form answer** (`other`): carries the note to a pass on the answered
+  head without immediately re-parking, does not authorize convergence while
+  over budget (routing `CONVERGED` to `ROUND_READY`), and re-arms on any
+  later head that remains over budget.
 
 When the current head is over budget and opening evidence could not be
 measured (`sizeBudget.action: "unresolved"`), the gate withholds `CONVERGED`
-(`INDETERMINATE`) instead of treating the head as under budget. With no
-budget configured, nothing changes.
+(`INDETERMINATE`) instead of treating the head as under budget. Reduce the
+change under the budget or park with `drive-state park-budget` for explicit
+human authorization: `defer` (within the authorized size and budget) and
+`continue` (on the answered head) clear `unresolved`, while `narrow` and
+free-form answers carry to a pass and keep withholding `CONVERGED` while
+over budget. With no budget configured, nothing changes.
 
 #### The structural-churn park
 
