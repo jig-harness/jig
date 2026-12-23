@@ -45,6 +45,8 @@ export interface WorktreeEvidence {
    * and the idle guard past stand in for session admission.
    */
   agentTool?: boolean;
+  /** The machine confirmed that the opener cannot start sessions in this root. */
+  inactive?: boolean;
 }
 const unknown = (reason: string): Proof => ({ state: "unverified", reason });
 const live = (reason: string): Proof => ({ state: "live", reason });
@@ -76,7 +78,8 @@ export function localWorktreeVeto(
 function coordination(facts: WorktreeEvidence): Coordination {
   if (facts.processOwned === true) return "process";
   if (facts.coordinated === true) return "runtime";
-  return facts.agentTool === true ? "agent-tool" : null;
+  if (facts.agentTool === true) return "agent-tool";
+  return facts.inactive === true ? "inactive" : null;
 }
 function lifecycle(facts: WorktreeEvidence): Proof {
   const coordinated = coordination(facts);
@@ -130,7 +133,7 @@ function mergedCoverage(
     : live("commits are outside remote branches and merged pull request heads");
 }
 /** What stands in for session admission: a runtime's registry, an agent tool's lifetime, or nothing. */
-type Coordination = "runtime" | "agent-tool" | "process" | null;
+type Coordination = "runtime" | "agent-tool" | "process" | "inactive" | null;
 function candidate(reason: string, coordinated: Coordination): Proof {
   if (coordinated === "process")
     return {
@@ -146,6 +149,11 @@ function candidate(reason: string, coordinated: Coordination): Proof {
     return {
       state: "dead",
       reason: `${reason}; an agent tool's worktree with no process in it, idle past the guard`,
+    };
+  if (coordinated === "inactive")
+    return {
+      state: "dead",
+      reason: `${reason}; the worktree root declares its opener inactive`,
     };
   return {
     state: "dead",

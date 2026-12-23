@@ -290,7 +290,7 @@ test("an admission token in its earlier empty form is judged by the pid its name
     `reader-${exited.pid}-earlier`,
   ]);
 });
-test("repository declarations cannot register commands or production kinds", () => {
+test("repository declarations refuse unknown command fields and kinds", () => {
   expect(parseDeclaration({ command: "rm -rf" }, "/repo")).toMatchObject({
     ok: false,
     failure: { code: "configuration", reason: "Unknown gc.command" },

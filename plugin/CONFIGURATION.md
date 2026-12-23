@@ -2022,20 +2022,22 @@ See [The Jig command](README.md#the-jig-command) for the upgrade procedure.
 ## `gc`
 
 The resource collector reads repository declarations separately from machine
-policy. The audit uses the same declaration validator as `jig gc`. No shell
-command can be registered as a collection kind.
+policy. The audit uses the same declaration validator as `jig gc`.
 
 | Field | Type | Default / meaning | Read by |
 |-------|------|-------------------|---------|
-| `gc.kinds` | distinct string list | Empty; supported repository kinds: `tool-state`, `scratch`, `worktrees` | audit, gc |
+| `gc.kinds` | distinct string list | Empty; supported repository kinds: `tool-state`, `scratch`, `worktrees`, `prune-command` | audit, gc |
 | `gc.worktree_roots` | distinct path list | Empty; roots containing the tool's worktrees, relative to the repository or absolute. `drive-pr` creates the working tree for a pull request that has none under the first root. A root that does not exist on the machine that runs the audit is not reported: a repository names the roots of every machine it is worked on. The agent tool's directory in the primary checkout (`.claude/worktrees`) is inspected whatever this lists, and needs no entry. The process opener's clone-specific root under `$JIG_HOME/worktrees` is also derived and inspected whenever present, even after switching runtimes | audit, gc, drive-pr |
+| `gc.inactive_worktree_roots` | distinct path list | Empty. A subset of `gc.worktree_roots` whose unsupported openers can no longer start sessions there. The collector can remove eligible worktrees beneath those physical roots after the machine confirms them | audit, gc |
+| `gc.prune_command` | list of strings | Unset. Required by `prune-command`. An absolute machine-installed executable outside checkouts followed by its literal arguments. The collector runs it during collection after the machine confirms the exact list | audit, gc |
 | `gc.scratch_prefixes` | distinct path list | Empty; path prefixes of scratch directory names, relative to the repository or absolute; a filesystem root is refused | audit, gc |
 | `gc.regenerable_paths` | distinct literal relative path list | `[.fallow]`; ignored paths that can be rebuilt, relative to each worktree. A path covers itself and its descendants only, never a similarly named sibling or a symbolic link. Trailing `/` is optional. No absolute paths, traversal, glob characters or `.context/` content outside `.context/scratch/`; Git metadata is refused. An explicit list replaces the default; `[]` disables it. The receipt names each path with rule `regenerable-path` | audit, gc |
 | `gc.verified_files` | map from literal relative file paths to absolute executable paths | Empty. Each entry names an ignored file whose content must be checked, by an executable the machine trusts, before worktree collection. A covered file keeps the worktree: verified content is preserved rather than removed until a removal can exclude writers. File paths follow the literal-path restrictions above, with no trailing `/` or overlapping entries. See the verifier contract. | audit, gc |
 
 A collecting run fetches `.config/jig.yaml` from the remote URL and base branch
 recorded at install. It intersects that declaration with the confirmed kinds,
-roots, prefixes and regenerable paths. Changes in a checkout, environment overrides, a changed
+roots, prefixes, and regenerable paths and compares the full prune command.
+Changes in a checkout, environment overrides, a changed
 remote URL, and newly widened base declarations cannot grant deletion authority.
 A report reads the checkout and names that source. When an installed
 repository declares verified files, the report also fetches the installed
@@ -2097,7 +2099,7 @@ not verify. `jig gc install --uninstall` needs no installation check.
 |----------------------------------------|-------------------|
 | `repositories` | Empty; installer-written entries containing `path`, `remote`, `remote_url`, `base_branch`, and `bounds` (the confirmed declaration) |
 | `disabled` | Empty; kinds the machine will skip, the machine kinds `receipts` and `orca-terminals` included (a retired `dispatch-state` entry is ignored); cannot enable undeclared repository kinds |
-| `idle_days` | Mapping of repository kind to idle guard, default 7 days; allowed range 7–365, so machine policy can only tighten the default |
+| `idle_days` | Mapping of repository kind to idle guard (the prune command uses the collection schedule), default 7 days; allowed range 7–365, so machine policy can only tighten the default |
 | `receipts` | `false`; enable collection of old receipts |
 | `receipts_days` | 30; positive days to retain receipts; each kind's latest receipt is always kept |
 | `hour` | 4; local hour (0–23) for the daily scheduled run |
@@ -2518,8 +2520,10 @@ repository's file refuses them: [`clones`](#clones-user-file-only) and
 
 ```yaml
 gc:
-  kinds: [tool-state]
-  worktree_roots: [../worktrees]
+  kinds: [tool-state, prune-command]
+  worktree_roots: [../worktrees, ../retired-worktrees]
+  inactive_worktree_roots: [../retired-worktrees]
+  prune_command: [/opt/build-tools/prune-cache, /var/cache/example-build]
   scratch_prefixes: [/tmp/example-test.]
   regenerable_paths: [.fallow, dist]
   verified_files:

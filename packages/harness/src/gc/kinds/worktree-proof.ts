@@ -779,6 +779,7 @@ export async function worktreeProof(
   coordinated = false,
   agentTool = false,
   processOwned = false,
+  inactive = false,
 ): Promise<Outcome<Proof>> {
   if (!lstatSync(path).isDirectory())
     return ok({ state: "finding", reason: "worktree root is not a directory" });
@@ -792,7 +793,7 @@ export async function worktreeProof(
     processOwned,
   );
   if (!local.ok) return local;
-  const facts = { ...local.value, agentTool, processOwned };
+  const facts = { ...local.value, agentTool, processOwned, inactive };
   const verification = policy.verifiedFiles?.evidence;
   const receipt = (proof: Proof, source?: string | null) =>
     withSetAside(facts, proof, source, verification?.results);

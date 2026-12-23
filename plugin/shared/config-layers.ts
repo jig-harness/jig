@@ -74,6 +74,8 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "gates.single_file_test_cap",
   "gc.kinds",
   "gc.worktree_roots",
+  "gc.inactive_worktree_roots",
+  "gc.prune_command",
   "gc.scratch_prefixes",
   "gc.regenerable_paths",
   "gc.verified_files",

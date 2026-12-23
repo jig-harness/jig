@@ -51,9 +51,13 @@ function holdsCommand(field: SchemaField): boolean {
 
 /**
  * The settings whose command Jig runs as words without a shell, which the
- * schema types as `any` since the value is a command line or a list of words.
+ * schema types as a list, or as `any` when it also accepts a command line.
  */
-const ARGUMENT_LISTS = ["plan_epic.ops_check_command", "reflection.command"];
+const ARGUMENT_LISTS = [
+  "gc.prune_command",
+  "plan_epic.ops_check_command",
+  "reflection.command",
+];
 
 const commandFields = Object.entries(schema.fields).filter(
   ([path, f]) => holdsCommand(f) || ARGUMENT_LISTS.includes(path),
@@ -97,7 +101,9 @@ test("runs without a shell exactly the commands held as words", () => {
       .map(([path]) => path),
   ).toEqual(ARGUMENT_LISTS);
   for (const path of ARGUMENT_LISTS)
-    expect(schema.fields[path]?.type).toBe("any");
+    expect(schema.fields[path]?.type).toBe(
+      path === "gc.prune_command" ? "list" : "any",
+    );
 });
 
 describe("the chapter on the commands a repository supplies", () => {

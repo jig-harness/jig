@@ -20,6 +20,7 @@ import { canonicalPath, cloneCheckouts, primaryCheckout } from "./checkout.ts";
 import { orcaCommand } from "../../../../plugin/shared/orca.ts";
 import { baseDeclaration } from "./git.ts";
 import { orcaTerminalsKind } from "./kinds/orca-terminals.ts";
+import { pruneCommandKind } from "./kinds/prune-command.ts";
 import { receiptsKind } from "./kinds/receipts.ts";
 import { stateRoot } from "./receipts.ts";
 import { scratchKind } from "./kinds/scratch.ts";
@@ -63,7 +64,7 @@ function repositoryKinds(
 ): CollectionKind[] {
   return declaration.kinds
     .filter((name) => !machine.disabled.includes(name))
-    .map((name) => {
+    .flatMap((name): CollectionKind | CollectionKind[] => {
       const days = machine.idle_days[name] ?? 7;
       if (name === "scratch")
         return scratchKind(
@@ -77,6 +78,10 @@ function repositoryKinds(
           { advance: collecting },
         );
       if (name === "tool-state") return toolStateKind(repository, source, days);
+      if (name === "prune-command")
+        return declaration.prune_command === undefined
+          ? []
+          : pruneCommandKind(repository, source, declaration.prune_command);
       return worktreesKind(
         repository,
         declaration.worktree_roots,
@@ -88,6 +93,7 @@ function repositoryKinds(
         declaration.regenerable_paths,
         verifiedFiles,
         machine.verifier_roots,
+        declaration.inactive_worktree_roots,
       );
     });
 }

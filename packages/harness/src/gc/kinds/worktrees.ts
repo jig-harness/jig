@@ -16,15 +16,7 @@ import {
 } from "../../../../../plugin/shared/outcome.ts";
 import { run } from "../../../../../plugin/shared/proc.ts";
 import { HOOKS_DIR } from "../../shared/worktree-hooks.ts";
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  normalize,
-  relative,
-  sep,
-} from "node:path";
+import { basename, dirname, join, normalize } from "node:path";
 import { gcGit as git } from "../git.ts";
 import {
   localSteps,
@@ -98,6 +90,8 @@ import {
 import {
   checkoutExclusions,
   checkoutRoots,
+  inactiveWorktree,
+  within,
   type CheckoutRoots,
 } from "./worktree-roots.ts";
 import {
@@ -121,15 +115,6 @@ const AGENT_TOOL = "agent-tool";
 /** Seconds `git worktree remove` may take: it deletes the checkout's files, dependency directories included. */
 const GIT_REMOVE_TIMEOUT_SEC = 300;
 
-function within(path: string, root: string): boolean {
-  const rel = relative(root, path);
-  return (
-    rel !== "" &&
-    rel !== ".." &&
-    !rel.startsWith(`..${sep}`) &&
-    !isAbsolute(rel)
-  );
-}
 /** A worktree Orca manages: its id, and its path exactly as Orca reports it. */
 interface OrcaWorktree {
   id: string;
@@ -486,12 +471,11 @@ async function unheld(worktree: string): Promise<Outcome<undefined, string>> {
   );
 }
 /**
- * Collect a worktree an agent tool made: the base branch's remove hook inside
+ * Collect a worktree through Git: the base branch's remove hook inside
  * it, its reflection findings parked, then `git worktree remove` without
- * `--force`, so git itself refuses a checkout that gained changes. No runtime
- * keeps records of it, so there is nothing else to remove.
+ * `--force`, so git itself refuses a checkout that gained changes.
  */
-async function collectAgentWorktree(
+async function collectGitWorktree(
   resource: Resource,
   repository: string,
   declaration: string,
@@ -550,7 +534,7 @@ async function collectAgentWorktree(
               archived = written;
             },
             content,
-            checkOwner !== undefined,
+            isProcessOwned(resource),
           ),
       },
       remove: (worktree) => gitRemove(repository, worktree),
@@ -636,6 +620,10 @@ async function gitRemove(
         `${done.failure.reason}; a removal cut short leaves the tree partly deleted: inspect it, then run git worktree remove --force on it`,
       );
 }
+function isProcessOwned(resource: Resource): boolean {
+  return isMapping(resource.details) && resource.details.runtime === "process";
+}
+
 /** Whether the inventory found the worktree in the agent tool's directory. */
 function isAgentTool(resource: Resource): boolean {
   return isMapping(resource.details) && resource.details.runtime === AGENT_TOOL;
@@ -788,6 +776,7 @@ export function worktreesKind(
   regenerablePaths: readonly string[] = DEFAULT_REGENERABLE_PATHS,
   verifiedFiles?: VerifiedFiles,
   verifierRoots: readonly string[] = [],
+  inactiveRoots: readonly string[] = [],
 ): CollectionKind {
   const legacy = legacyPolicy(archive);
   // What each agent tool or Orca tree's latest proof saw, for its collection.
@@ -798,6 +787,58 @@ export function worktreesKind(
   // Every path this inventory found a checkout in, for verifier exclusion.
   let excludedRoots: string[] = [];
   const early = (resource: Resource) => proveEarly(orca, resource, repository);
+  const inactive = (resource: Resource) =>
+    inactiveWorktree(resource, inactiveRoots);
+  const checkInactive = async (
+    resource: Resource,
+    identity: WorktreeIdentity,
+  ) => {
+    const owner = readWorktreeOwner(identity.admin);
+    if (!inactive(resource) || !owner.ok || owner.value !== null)
+      return failed(
+        "ownership-changed",
+        "kept: inactive root or worktree ownership changed",
+      );
+    // A previous Orca removal may still be in flight after Orca is disabled.
+    if (standingClaims().has(resource.id))
+      return failed(
+        "orca-removal-pending",
+        "kept: an Orca removal claim still stands",
+      );
+    if (orca === undefined) return ok(undefined);
+    const listed = await orcaWorktrees(orca, repository);
+    if (!listed.ok) return listed;
+    return listedIn(listed.value)(resource.id)
+      ? failed("orca-managed", "kept: Orca now lists the worktree")
+      : ok(undefined);
+  };
+  const collectLocal = async (
+    resource: Resource,
+    final: WorktreeIdentity | undefined,
+    content: WorktreeContentPolicy,
+  ): Promise<Collected | null> => {
+    const processOwned = isProcessOwned(resource);
+    const inactiveRoot = final !== undefined && inactive(resource);
+    if (!processOwned && !inactiveRoot && !isAgentTool(resource)) return null;
+    let checkOwner: (() => Promise<Outcome<void>>) | undefined;
+    if (inactiveRoot) {
+      checkOwner = () => checkInactive(resource, final);
+      const ready = await checkOwner();
+      if (!ready.ok)
+        return { outcome: "refused", reason: ready.failure.reason };
+    } else if (processOwned && final !== undefined) {
+      checkOwner = () => checkProcessOwner(resource, repository, final, orca);
+    }
+    return collectGitWorktree(
+      resource,
+      repository,
+      declaration,
+      legacy(),
+      final,
+      content,
+      checkOwner,
+    );
+  };
   return {
     name: "worktrees",
     repository,
@@ -895,8 +936,8 @@ export function worktreesKind(
               proving,
               idleDays,
               isAgentTool(resource),
-              isMapping(resource.details) &&
-                resource.details.runtime === "process",
+              isProcessOwned(resource),
+              inactive(resource),
             );
       if (!result.ok)
         return { state: "unverified", reason: result.failure.reason };
@@ -919,23 +960,10 @@ export function worktreesKind(
       const final = proof?.identity;
       const content = proof?.content ?? { regenerablePaths };
       proved.delete(resource.id);
-      const processOwned =
-        isMapping(resource.details) && resource.details.runtime === "process";
       if (isReviewBase(resource))
         return collectReviewBase(resource, repository, gitRemove);
-      if (isAgentTool(resource) || processOwned) {
-        return collectAgentWorktree(
-          resource,
-          repository,
-          declaration,
-          legacy(),
-          final,
-          content,
-          processOwned && final !== undefined
-            ? () => checkProcessOwner(resource, repository, final, orca)
-            : undefined,
-        );
-      }
+      const local = await collectLocal(resource, final, content);
+      if (local !== null) return local;
       const id = orcaId(resource);
       if (orca !== undefined && id !== null)
         return guardedCollection(

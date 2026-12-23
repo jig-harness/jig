@@ -342,6 +342,20 @@
     },
     {
       "kind": "command",
+      "name": "gc.prune_command",
+      "setting": "gc.prune_command",
+      "exit": null,
+      "runBy": "audit, gc",
+      "shell": false,
+      "given": "The declared arguments, as separate words. It runs from the installed executable's directory with no standard input.",
+      "answers": "Exit 0 when the cache was pruned. The receipt records exit status and output, with a combined 64 KiB limit.",
+      "commandStore": false,
+      "deadlineSec": 60,
+      "deadlineChangedBy": "fixed",
+      "meaning": "Prunes regenerable caches during resource collection under the heavy-run lock. The fetched base and the machine's installed bounds must name the same executable and arguments."
+    },
+    {
+      "kind": "command",
       "name": "plan_epic.ops_check_command",
       "setting": "plan_epic.ops_check_command",
       "exit": null,

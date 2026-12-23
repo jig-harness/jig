@@ -327,9 +327,25 @@ export function boundDeclaration(
   current: Declaration,
   bounds: Declaration,
 ): { declaration: Declaration; widened: boolean } {
-  const kinds = current.kinds.filter((kind) => bounds.kinds.includes(kind));
+  const prune = current.prune_command;
+  const installedPrune = bounds.prune_command;
+  const pruneConfirmed =
+    prune !== undefined &&
+    installedPrune?.length === prune.length &&
+    prune.every((word, index) => installedPrune[index] === word);
+  const kinds = current.kinds.filter(
+    (kind) =>
+      bounds.kinds.includes(kind) &&
+      (kind !== "prune-command" || pruneConfirmed),
+  );
   const worktree_roots = current.worktree_roots.filter((path) =>
     bounds.worktree_roots.includes(path),
+  );
+  const inactiveRoots = current.inactive_worktree_roots ?? [];
+  const inactive_worktree_roots = inactiveRoots.filter(
+    (path) =>
+      worktree_roots.includes(path) &&
+      bounds.inactive_worktree_roots?.includes(path),
   );
   const scratch_prefixes = current.scratch_prefixes.filter((path) =>
     bounds.scratch_prefixes.includes(path),
@@ -340,11 +356,21 @@ export function boundDeclaration(
     boundPaths.some((bound) => path === bound || path.startsWith(`${bound}/`)),
   );
   return {
-    declaration: { kinds, worktree_roots, scratch_prefixes, regenerable_paths },
+    declaration: {
+      kinds,
+      worktree_roots,
+      scratch_prefixes,
+      regenerable_paths,
+      ...(inactive_worktree_roots.length === 0
+        ? {}
+        : { inactive_worktree_roots }),
+      ...(pruneConfirmed ? { prune_command: prune } : {}),
+    },
     widened:
       regenerable_paths.length !== currentPaths.length ||
       kinds.length !== current.kinds.length ||
       worktree_roots.length !== current.worktree_roots.length ||
+      inactive_worktree_roots.length !== inactiveRoots.length ||
       scratch_prefixes.length !== current.scratch_prefixes.length,
   };
 }
