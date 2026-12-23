@@ -160,6 +160,7 @@ export interface HostPorts extends FinishPorts {
   readonly measure?: (grant: Grant, measured: Measured) => Promise<void>;
   /** Why this host could not publish the work of an offer, or undefined. */
   readonly refuses?: (offer: Offer) => string | undefined;
+  readonly testPostgresReady?: () => boolean;
   /** An attempt is over for this host, however it ended. */
   readonly over?: (grant: Grant) => void;
   /** A refused conflict can be reported once any admitted launch is burned. */
@@ -220,8 +221,7 @@ export function hostAttempts(
   seats: Seats,
   runners: AttemptRunners,
   shutdown: AbortSignal,
-  /** Tells the Hub why no runner takes a work, or that one does. False when it
-   * knew that. */
+  /** Says why no runner takes a work, or that one does, when it knows. */
   place: (
     workId: string,
     reason?: string,

@@ -118,6 +118,32 @@
       },
       "additionalProperties": false
     },
+    "testPostgres": {
+      "type": "object",
+      "required": ["major", "urlEnv"],
+      "properties": {
+        "major": {
+          "$ref": "#/$defs/postgresMajor"
+        },
+        "urlEnv": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^(?:[A-Z][A-Z0-9_]*_)?(?:DATABASE_URL|DB_URL)$"
+          },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "postgresMajor": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 99
+    },
     "parkedDecision": {
       "type": "object",
       "required": ["schema", "class", "call", "steps", "alreadyDone"],

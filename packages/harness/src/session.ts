@@ -129,14 +129,21 @@ async function shakeHands(
     ? await settleLeftovers(attemptsDir(place.recordPath), say)
     : undefined;
   if (leftover !== undefined) return { ...leftover, replyTo: id };
+  const workflows = workflowsOf(installed.value);
+  // A database serves managed pickups only: advertise it for a release that
+  // can take them, never merely for one that knows the field.
+  const takesTestPostgres =
+    first.value.payload.testPostgres &&
+    workflows.includes(ORDER_KINDS["pickup.execute"].workflow) &&
+    managedProblem(installed.value) === undefined;
   const body = replyBody(HANDSHAKE, HANDSHAKE, id, {
     harnessDigest: installed.value.record.harness.digest,
     protocolVersion: PROTOCOL,
-    supportedWorkflows: workflowsOf(installed.value),
+    supportedWorkflows: workflows,
     ready: true,
     // Said only to a caller that asks, for an older one refuses the field.
     ...(first.value.payload.questions ? { questions: true } : {}),
-    ...(first.value.payload.testPostgres ? { testPostgres: true } : {}),
+    ...(takesTestPostgres ? { testPostgres: true } : {}),
   });
   if (!body.ok) return body;
   const sent = await write(HANDSHAKE, body.value);

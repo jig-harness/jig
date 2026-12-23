@@ -183,6 +183,9 @@ export function statusReport(
       harnessProvidesPostgres = true;
       say(skipped);
     },
+    /** Whether the pinned harness confirmed the optional feature this host
+     * advertises; an offer is admitted only on the same answer. */
+    providesTestPostgres: () => harnessProvidesPostgres,
     settingsChanged(latest: readonly Skip[]) {
       unplaced.clear();
       waits.clear();

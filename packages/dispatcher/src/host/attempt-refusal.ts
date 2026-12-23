@@ -19,7 +19,7 @@ export type Decline = {
 export class OfferMismatch extends ProgramFailed {}
 
 export function offerRefusals(
-  { config, refuses, log, linear, ledger }: HostPorts,
+  { config, refuses, log, linear, ledger, testPostgresReady }: HostPorts,
   seats: Seats,
   runners: AttemptRunners,
   place: (
@@ -55,7 +55,11 @@ export function offerRefusals(
       );
     const postgres =
       offer.target.targetKind === "pickup" && offer.target.testPostgres;
-    if (postgres && !availableTestPostgres(config).includes(postgres.major))
+    if (
+      postgres &&
+      (!(testPostgresReady?.() ?? false) ||
+        !availableTestPostgres(config).includes(postgres.major))
+    )
       return refuse(
         offer,
         "workspace-unavailable",

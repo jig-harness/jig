@@ -142,7 +142,11 @@ export async function runHost(
   });
   const openAttempts = () =>
     hostAttempts(
-      { ...ports, config: { ...config } },
+      {
+        ...ports,
+        config: { ...config },
+        testPostgresReady: status.providesTestPostgres,
+      },
       seats,
       runners,
       ending,
@@ -466,7 +470,7 @@ export async function runHost(
    * It is the same one for as long as this process runs. */
   function learnQuestions() {
     if (probing || clock.now() < nextProbe) return;
-    probing = harnessTakes(config.harness, "questions")
+    probing = harnessTakes(config.harness, "questions", ending)
       .then((takes) => {
         nextProbe =
           takes === undefined
@@ -476,6 +480,38 @@ export async function runHost(
       }, fail)
       .finally(() => {
         probing = undefined;
+      });
+  }
+
+  let nextPostgresProbe = 0;
+  let probingPostgres: Promise<void> | undefined;
+  let saidPostgres = false;
+  /** Advertise the configured PostgreSQL majors once the pinned harness takes
+   * managed pickups with a private database. A probe that could not answer is
+   * asked again, as the questions probe is. */
+  function learnTestPostgres() {
+    if (
+      !config.testPostgresMajors?.length ||
+      probingPostgres ||
+      clock.now() < nextPostgresProbe
+    )
+      return;
+    probingPostgres = harnessTakes(config.harness, "testPostgres", ending)
+      .then((takes) => {
+        nextPostgresProbe =
+          takes === undefined
+            ? clock.now() + PROBE_MS
+            : Number.POSITIVE_INFINITY;
+        if (takes) status.enableTestPostgres();
+        else if (takes === false && !saidPostgres) {
+          saidPostgres = true;
+          log("test-postgres-unavailable", {
+            reason: "The pinned harness did not confirm PostgreSQL support",
+          });
+        }
+      }, fail)
+      .finally(() => {
+        probingPostgres = undefined;
       });
   }
 
@@ -531,6 +567,7 @@ export async function runHost(
     recoverNowAndThen();
     mergeNowAndThen();
     learnQuestions();
+    learnTestPostgres();
     runners.lookAgain();
     seats.recount();
     status.refresh();
@@ -578,14 +615,6 @@ export async function runHost(
   try {
     await recover();
     runners.recovered();
-    if (config.testPostgresMajors?.length) {
-      if (await harnessTakes(config.harness, "testPostgres"))
-        status.enableTestPostgres();
-      else
-        log("test-postgres-unavailable", {
-          reason: "The pinned harness did not confirm PostgreSQL support",
-        });
-    }
     // It also ends what the last process said of its runners.
     runners.lookAgain();
     status.checkPause();

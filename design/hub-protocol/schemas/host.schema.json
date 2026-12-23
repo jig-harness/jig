@@ -26,6 +26,14 @@
       "maxItems": 10,
       "uniqueItems": true
     },
+    "testPostgresMajors": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/postgresMajor"
+      },
+      "maxItems": 90,
+      "uniqueItems": true
+    },
     "runnerProviderRoutes": {
       "type": "array",
       "items": {
@@ -75,6 +83,9 @@
             },
             "baseSha": {
               "$ref": "common.schema.json#/$defs/gitSha40"
+            },
+            "testPostgres": {
+              "$ref": "common.schema.json#/$defs/testPostgres"
             },
             "baseBranch": {
               "$ref": "common.schema.json#/$defs/branchName"
@@ -2147,6 +2158,9 @@
             },
             "runnerProviderRoutes": {
               "$ref": "#/$defs/runnerProviderRoutes"
+            },
+            "testPostgresMajors": {
+              "$ref": "#/$defs/testPostgresMajors"
             },
             "runnerSettingsRevision": {
               "$ref": "common.schema.json#/$defs/posSeq"

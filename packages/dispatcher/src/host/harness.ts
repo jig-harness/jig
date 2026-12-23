@@ -176,13 +176,18 @@ function frameReader(output: NodeJS.ReadableStream) {
 async function within<T>(
   promise: Promise<T>,
   ms: number,
+  ending?: AbortSignal,
 ): Promise<T | undefined> {
+  if (ending?.aborted) return undefined;
   const { promise: late, resolve } = Promise.withResolvers<undefined>();
   const timer = setTimeout(() => resolve(undefined), ms);
+  const stop = () => resolve(undefined);
+  ending?.addEventListener("abort", stop, { once: true });
   try {
     return await Promise.race([promise, late]);
   } finally {
     clearTimeout(timer);
+    ending?.removeEventListener("abort", stop);
   }
 }
 
@@ -320,6 +325,7 @@ export async function startHarness(
     > = {
       managedMode: true,
     },
+    ending?: AbortSignal,
   ) {
     send("harness.handshake", {
       expectedManifestDigest: release.manifestDigest,
@@ -327,7 +333,7 @@ export async function startHarness(
       protocolVersion: 1,
       ...more,
     });
-    return await within(next(), HANDSHAKE_MS);
+    return await within(next(), HANDSHAKE_MS, ending);
   }
 
   return {
@@ -350,8 +356,14 @@ export async function startHarness(
     },
 
     /** An older harness refuses a feature it does not know. */
-    async takes(feature: OptionalFeature): Promise<boolean | undefined> {
-      const reply = await greet({ managedMode: false, [feature]: true });
+    async takes(
+      feature: OptionalFeature,
+      ending?: AbortSignal,
+    ): Promise<boolean | undefined> {
+      const reply = await greet(
+        { managedMode: false, [feature]: true },
+        ending,
+      );
       if (isHarnessHandshakeReply(reply))
         return reply.payload[feature] === true;
       return isErrorEnvelope(reply) && reply.payload.code === "invalid-request"
@@ -382,18 +394,25 @@ export async function startHarness(
     /** Wait for the session's end, by force if it must be, and return its exit
      * code. The harness exits only after it ended what it started. One that was
      * killed did not, and then only its group can say that nothing still runs. */
-    async end(): Promise<number> {
+    async end(ending?: AbortSignal): Promise<number> {
       child.stdin.end();
-      let code = await within(exited, CLEANUP_MS + 1_000);
+      let code =
+        ending?.aborted === true
+          ? undefined
+          : await within(exited, CLEANUP_MS + 1_000);
       if (code === undefined) {
         child.kill("SIGTERM");
-        code = await within(exited, SIGNAL_MS);
+        code = await within(exited, SIGNAL_MS, ending);
       }
       if (code === undefined) {
         child.kill("SIGKILL");
-        code = await exited;
+        code = await within(exited, SIGNAL_MS);
       }
       await apart?.group.clear(apart.clock);
+      if (code === undefined)
+        throw new StillRunning(
+          "The harness did not exit after SIGKILL, so its agent may still run",
+        );
       if (code === null && apart) return KILLED;
       if (code === null)
         throw new StillRunning(
@@ -410,12 +429,13 @@ export type HarnessSession = Awaited<ReturnType<typeof startHarness>>;
 export async function harnessTakes(
   release: HarnessRelease,
   feature: Parameters<HarnessSession["takes"]>[0],
+  ending?: AbortSignal,
 ): Promise<boolean | undefined> {
   const scratch = mkdtempSync(join(tmpdir(), "jig-probe-"));
   try {
     const session = await startHarness(release, scratch);
-    const takes = await session.takes(feature);
-    await session.end();
+    const takes = await session.takes(feature, ending);
+    await session.end(ending);
     return takes;
   } catch (error) {
     if (error instanceof ProgramFailed || error instanceof StillRunning)

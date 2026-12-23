@@ -3,6 +3,7 @@
 // and PID namespace, and its data lives on the isolation's /tmp mount.
 import { spawn, type SpawnOptions, spawnSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { TestPostgres } from "@jig/protocol/contract";
@@ -16,6 +17,8 @@ const STARTUP_MS = 30_000;
 const WAIT_INTERVAL_MS = 50;
 const PROBE_MS = 2_000;
 const MAX_DIAGNOSTIC = 240;
+/** How long a killed server may take to be reaped before teardown gives up. */
+const CLEANUP_MS = 10_000;
 
 export const TEST_POSTGRES_URL = `postgresql://${USER}@${HOST}:${PORT}/${DATABASE}`;
 
@@ -48,7 +51,8 @@ export async function startTestPostgres({
   } satisfies SpawnOptions;
   let data: string;
   try {
-    data = mkdtempSync("/tmp/jig-postgres-");
+    // A private, randomly named directory inside the isolation's own /tmp mount.
+    data = mkdtempSync(join(tmpdir(), "jig-postgres-"));
   } catch (error) {
     return unavailable(
       major,
@@ -108,7 +112,16 @@ export async function startTestPostgres({
   });
   const end = async () => {
     if (!stopped) server.kill("SIGKILL");
-    await exited;
+    const late = Promise.withResolvers<"timeout">();
+    const timer = setTimeout(() => late.resolve("timeout"), CLEANUP_MS);
+    const ended = await Promise.race([
+      exited.then(() => "exited" as const),
+      late.promise,
+    ]).finally(() => clearTimeout(timer));
+    if (ended === "timeout")
+      process.stderr.write(
+        `jig: PostgreSQL ${major} did not exit within ${CLEANUP_MS} ms of SIGKILL\n`,
+      );
     // A backend could still hold this pipe. The PID namespace takes it down.
     server.stderr?.destroy();
   };

@@ -504,16 +504,39 @@ describe.skipIf(skipsIsolation("isolation"))("an isolated agent", () => {
   };
 
   const postgresRoot = "/usr/lib/postgresql";
-  const [major] = availableTestPostgres({
-    testPostgresMajors: existsSync(postgresRoot)
-      ? readdirSync(postgresRoot)
-          .filter((entry) => /^[1-9][0-9]$/.test(entry))
-          .map(Number)
-      : [],
+  const wantedMajor = process.env.JIG_TEST_POSTGRES_MAJOR;
+  const discovered = existsSync(postgresRoot)
+    ? readdirSync(postgresRoot)
+        .filter((entry) => /^[1-9][0-9]$/.test(entry))
+        .map(Number)
+    : [];
+  const usable = availableTestPostgres({
+    testPostgresMajors: discovered,
   }).filter((version) =>
     existsSync(join(postgresRoot, String(version), "bin/psql")),
   );
-  const postgresTest = major === undefined ? test.skip : test;
+  // An explicitly selected major is required: a job that provisions it must
+  // fail here, not skip, when the host cannot supply it.
+  const major = wantedMajor === undefined ? usable[0] : Number(wantedMajor);
+  const requirementMet = major !== undefined && usable.includes(major);
+  const postgresTest = (
+    name: string,
+    fn: () => Promise<void>,
+    timeout: number,
+  ) => {
+    if (requirementMet) test(name, fn, timeout);
+    else if (wantedMajor !== undefined)
+      test(
+        name,
+        () => {
+          throw new Error(
+            `PostgreSQL ${wantedMajor} was selected but is not usable here; install it on a Linux host running as a non-root user`,
+          );
+        },
+        timeout,
+      );
+    else test.skip(name, fn, timeout);
+  };
 
   /** Find the server started with this precise, randomly named data directory. */
   function serverRuns(data: string): boolean {
