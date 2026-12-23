@@ -1,6 +1,6 @@
 .work-query-form { container-type: inline-size; }
 .query-bar.work-query-bar { align-items: start; gap: 8px; }
-.work-query-bar .work-search { flex: 0 0 9rem; min-block-size: 44px; }
+.work-query-bar .work-search { flex: 0 1 9rem; min-block-size: 44px; }
 .query-bar.work-query-bar :is(select, .filter-toggle) { min-block-size: 44px; }
 
 .work-search-field {

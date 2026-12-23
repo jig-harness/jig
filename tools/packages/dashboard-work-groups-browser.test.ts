@@ -491,6 +491,29 @@ test("phone Work filters share a row with full-size touch targets", async () => 
     expect(mine.x + mine.width).toBeLessThanOrEqual(repository.x);
     expect(repository.x + repository.width).toBeLessThanOrEqual(320);
   }
+  // The desktop row still fits beside a long repository at 200% text.
+  for (const width of [761, 800, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    const fit = await page.evaluate((right) => {
+      const { document } = globalThis as unknown as Window;
+      const controls = [
+        ...document.querySelectorAll(
+          ".work-query-bar :is(.work-search, select, .filter-toggle)",
+        ),
+      ].map((element) => element.getBoundingClientRect());
+      return {
+        scrolls: document.documentElement.scrollWidth > right,
+        cut: controls.filter((box) => box.right > right + 0.5).length,
+        rows: new Set(controls.map((box) => Math.round(box.top))).size,
+      };
+    }, width);
+    expect({ width, ...fit }).toEqual({
+      width,
+      scrolls: false,
+      cut: 0,
+      rows: 1,
+    });
+  }
   const breakpointFaults = await filterFocusAcrossBreakpoint(page);
   await hub.admin.allowViewer(terms);
   await page.reload();
@@ -695,8 +718,10 @@ async function filterPictures(
       const { document } = globalThis as unknown as Window;
       document.documentElement.dataset.theme = color;
     }, theme);
+    // The menus fade to the new theme; take the picture at the fade's end.
     await page.screenshot({
       path: join(folder, `${engine}-${name}-${theme}.png`),
+      animations: "disabled",
     });
   }
 }
