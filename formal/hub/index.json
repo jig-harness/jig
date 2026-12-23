@@ -41,7 +41,10 @@
         {
           "action": "compute",
           "kind": "transition",
-          "operations": ["OP-HOST-08", "OP-VIEW-05"],
+          "operations": [
+            "OP-HOST-08",
+            "OP-VIEW-05"
+          ],
           "note": "An instance computes the answer for the shared local caller and work identifiers and caches it."
         },
         {
@@ -68,13 +71,17 @@
         {
           "action": "effect",
           "kind": "transition",
-          "operations": ["OP-EFF-02"],
+          "operations": [
+            "OP-EFF-02"
+          ],
           "note": "A representative effect lands only in the authenticated instance and only under its current grant."
         },
         {
           "action": "revoke",
           "kind": "transition",
-          "operations": ["OP-ID-09"],
+          "operations": [
+            "OP-ID-09"
+          ],
           "note": "One instance's grant is revoked while the other continues."
         },
         {
@@ -108,7 +115,9 @@
           "note": "The faulty driver: an effect that skips the grant check."
         }
       ],
-      "safety": ["noCrossInstance"],
+      "safety": [
+        "noCrossInstance"
+      ],
       "witness": "notCompleted",
       "faults": [
         {
@@ -180,55 +189,79 @@
         {
           "action": "check",
           "kind": "transition",
-          "operations": ["OP-EFF-01", "OP-HOST-04"],
+          "operations": [
+            "OP-EFF-01",
+            "OP-HOST-04"
+          ],
           "note": "A request checks the revision enabled in the deciding partition before its launch."
         },
         {
           "action": "beginRevoke",
           "kind": "transition",
-          "operations": ["OP-ID-09", "OP-ID-08"],
+          "operations": [
+            "OP-ID-09",
+            "OP-ID-08"
+          ],
           "note": "The directory blocks new admissions."
         },
         {
           "action": "closeDeciding",
           "kind": "transition",
-          "operations": ["OP-EFF-07"],
+          "operations": [
+            "OP-EFF-07"
+          ],
           "note": "The deciding partition disables the revision."
         },
         {
           "action": "closeOther",
           "kind": "transition",
-          "operations": ["OP-EFF-07"],
+          "operations": [
+            "OP-EFF-07"
+          ],
           "note": "The other affected partition disables the revision."
         },
         {
           "action": "confirm",
           "kind": "transition",
-          "operations": ["OP-EFF-07", "OP-ID-09"],
+          "operations": [
+            "OP-EFF-07",
+            "OP-ID-09"
+          ],
           "note": "The operator is told the revocation is complete."
         },
         {
           "action": "regrant",
           "kind": "transition",
-          "operations": ["OP-EFF-07", "OP-ID-07"],
+          "operations": [
+            "OP-EFF-07",
+            "OP-ID-07"
+          ],
           "note": "A new grant revision is enabled for the same host in every partition."
         },
         {
           "action": "refuse",
           "kind": "transition",
-          "operations": ["OP-EFF-02", "OP-HOST-05"],
+          "operations": [
+            "OP-EFF-02",
+            "OP-HOST-05"
+          ],
           "note": "A stale or closed request is refused and leaves no launch."
         },
         {
           "action": "admit",
           "kind": "transition",
-          "operations": ["OP-EFF-02", "OP-HOST-05"],
+          "operations": [
+            "OP-EFF-02",
+            "OP-HOST-05"
+          ],
           "note": "A request is admitted when its checked revision is the enabled one."
         },
         {
           "action": "checkAfterRegrant",
           "kind": "transition",
-          "operations": ["OP-EFF-01"],
+          "operations": [
+            "OP-EFF-01"
+          ],
           "note": "A fresh request checks the new revision."
         },
         {
@@ -256,7 +289,10 @@
           "note": "The faulty driver: confirmation after only the deciding partition closed."
         }
       ],
-      "safety": ["noStaleLaunch", "noEarlyConfirmation"],
+      "safety": [
+        "noStaleLaunch",
+        "noEarlyConfirmation"
+      ],
       "witness": "notCompleted",
       "faults": [
         {
@@ -331,37 +367,49 @@
         {
           "action": "startFirst",
           "kind": "transition",
-          "operations": ["OP-HOST-01"],
+          "operations": [
+            "OP-HOST-01"
+          ],
           "note": "The first evaluator reads the current generation."
         },
         {
           "action": "startSecond",
           "kind": "transition",
-          "operations": ["OP-HOST-01"],
+          "operations": [
+            "OP-HOST-01"
+          ],
           "note": "The second evaluator reads the current generation."
         },
         {
           "action": "publishFirst",
           "kind": "transition",
-          "operations": ["OP-HOST-01"],
+          "operations": [
+            "OP-HOST-01"
+          ],
           "note": "The first evaluator publishes eligibility and clears pending."
         },
         {
           "action": "publishSecond",
           "kind": "transition",
-          "operations": ["OP-HOST-01"],
+          "operations": [
+            "OP-HOST-01"
+          ],
           "note": "The second evaluator publishes eligibility and clears pending."
         },
         {
           "action": "discardFirst",
           "kind": "transition",
-          "operations": ["OP-HOST-01"],
+          "operations": [
+            "OP-HOST-01"
+          ],
           "note": "An evaluator whose generation was superseded discards its result."
         },
         {
           "action": "discardSecond",
           "kind": "transition",
-          "operations": ["OP-HOST-01"],
+          "operations": [
+            "OP-HOST-01"
+          ],
           "note": "An evaluator whose generation was superseded discards its result."
         },
         {
@@ -383,7 +431,10 @@
           "note": "The faulty driver: the generation is checked only when clearing pending."
         }
       ],
-      "safety": ["noStalePublication", "settledMeansCurrent"],
+      "safety": [
+        "noStalePublication",
+        "settledMeansCurrent"
+      ],
       "witness": "notCompleted",
       "faults": [
         {
@@ -447,7 +498,10 @@
         {
           "action": "acquire",
           "kind": "transition",
-          "operations": ["OP-HOST-04", "OP-HOST-09"],
+          "operations": [
+            "OP-HOST-04",
+            "OP-HOST-09"
+          ],
           "note": "An attempt takes the branch lease."
         },
         {
@@ -467,13 +521,17 @@
         {
           "action": "propose",
           "kind": "transition",
-          "operations": ["OP-HOST-07"],
+          "operations": [
+            "OP-HOST-07"
+          ],
           "note": "The holder records a proposal bound to its patch digest."
         },
         {
           "action": "reserve",
           "kind": "transition",
-          "operations": ["OP-EFF-01"],
+          "operations": [
+            "OP-EFF-01"
+          ],
           "note": "The holder reserves a permission for its bound operation."
         },
         {
@@ -508,19 +566,28 @@
         {
           "action": "readAbsent",
           "kind": "transition",
-          "operations": ["OP-EFF-03"],
+          "operations": [
+            "OP-EFF-03"
+          ],
           "note": "A point-in-time read of the destination finds nothing while a send is in flight."
         },
         {
           "action": "fence",
           "kind": "transition",
-          "operations": ["OP-EFF-09"],
+          "operations": [
+            "OP-EFF-09"
+          ],
           "note": "A destination exclusion proof refuses every send still in flight."
         },
         {
           "action": "settle",
           "kind": "transition",
-          "operations": ["OP-EFF-04", "OP-EFF-08", "OP-EFF-09", "OP-HOST-06"],
+          "operations": [
+            "OP-EFF-04",
+            "OP-EFF-08",
+            "OP-EFF-09",
+            "OP-HOST-06"
+          ],
           "note": "Source and sender evidence settles the outcome and releases or keeps the branch."
         },
         {
@@ -654,7 +721,10 @@
         {
           "action": "record",
           "kind": "transition",
-          "operations": ["OP-HOST-07", "OP-EFF-01"],
+          "operations": [
+            "OP-HOST-07",
+            "OP-EFF-01"
+          ],
           "note": "An obligation is appended to the log before the database commit."
         },
         {
@@ -674,13 +744,19 @@
         {
           "action": "replayLog",
           "kind": "transition",
-          "operations": ["OP-EFF-06"],
+          "operations": [
+            "OP-EFF-06"
+          ],
           "note": "The log is replayed from its anchor and brings back one obligation."
         },
         {
           "action": "resume",
           "kind": "transition",
-          "operations": ["OP-EFF-06", "OP-ID-06", "OP-ID-01"],
+          "operations": [
+            "OP-EFF-06",
+            "OP-ID-06",
+            "OP-ID-01"
+          ],
           "note": "Recovery opens and the authority generation advances."
         },
         {
@@ -693,25 +769,34 @@
         {
           "action": "landDelayedAppend",
           "kind": "transition",
-          "operations": ["OP-HOST-07"],
+          "operations": [
+            "OP-HOST-07"
+          ],
           "note": "The delayed append reaches the log anchor: the current coordinator's lands with its commit, a fenced coordinator's is refused."
         },
         {
           "action": "newAttempt",
           "kind": "transition",
-          "operations": ["OP-HOST-04"],
+          "operations": [
+            "OP-HOST-04"
+          ],
           "note": "A later attempt of the same work starts."
         },
         {
           "action": "lateResult",
           "kind": "transition",
-          "operations": ["OP-HOST-07"],
+          "operations": [
+            "OP-HOST-07"
+          ],
           "note": "A result of an earlier attempt arrives and is refused; the faulty form lets it settle the later attempt."
         },
         {
           "action": "settleCurrent",
           "kind": "transition",
-          "operations": ["OP-HOST-07", "OP-EFF-04"],
+          "operations": [
+            "OP-HOST-07",
+            "OP-EFF-04"
+          ],
           "note": "The current attempt settles."
         },
         {
@@ -745,7 +830,11 @@
           "note": "The faulty driver: a late result settles whichever attempt is current."
         }
       ],
-      "safety": ["noResumeWithGap", "noStaleAppend", "noWrongSettlement"],
+      "safety": [
+        "noResumeWithGap",
+        "noStaleAppend",
+        "noWrongSettlement"
+      ],
       "witness": "notCompleted",
       "faults": [
         {
@@ -776,7 +865,9 @@
         "status": "ready",
         "obligation": "Replay restore, replacement-coordinator and late-result cases against SQLite with a separate log process.",
         "adapter": "tools/formal/hub-recovery-replay/recovery.ts",
-        "tests": ["tools/formal/hub-recovery-replay/recovery.test.ts"]
+        "tests": [
+          "tools/formal/hub-recovery-replay/recovery.test.ts"
+        ]
       }
     },
     {
@@ -812,13 +903,19 @@
         {
           "action": "placeHold",
           "kind": "transition",
-          "operations": ["OP-SRC-03", "OP-SRC-04"],
+          "operations": [
+            "OP-SRC-03",
+            "OP-SRC-04"
+          ],
           "note": "A failing dependency read places a hold."
         },
         {
           "action": "grantLease",
           "kind": "transition",
-          "operations": ["OP-ID-12", "OP-HOST-03"],
+          "operations": [
+            "OP-ID-12",
+            "OP-HOST-03"
+          ],
           "note": "A probe lease is granted, replacing any earlier one."
         },
         {
@@ -838,13 +935,19 @@
         {
           "action": "probeSucceeds",
           "kind": "transition",
-          "operations": ["OP-SRC-03", "OP-SRC-04"],
+          "operations": [
+            "OP-SRC-03",
+            "OP-SRC-04"
+          ],
           "note": "The probe sees the dependency healthy under its live lease and epoch and captures both in the success."
         },
         {
           "action": "deliver",
           "kind": "transition",
-          "operations": ["OP-ID-12", "OP-HOST-20"],
+          "operations": [
+            "OP-ID-12",
+            "OP-HOST-20"
+          ],
           "note": "A probe success is delivered and may clear the hold."
         },
         {
@@ -878,7 +981,9 @@
           "note": "The faulty driver: delivery that skips the epoch check, so a success from before a restart or restore clears the hold."
         }
       ],
-      "safety": ["noStaleClear"],
+      "safety": [
+        "noStaleClear"
+      ],
       "witness": "notCompleted",
       "faults": [
         {
@@ -947,13 +1052,20 @@
         {
           "action": "receive",
           "kind": "transition",
-          "operations": ["OP-SRC-01", "OP-SRC-02", "OP-VIEW-14", "OP-EXT-02"],
+          "operations": [
+            "OP-SRC-01",
+            "OP-SRC-02",
+            "OP-VIEW-14",
+            "OP-EXT-02"
+          ],
           "note": "An answer arrives for the occurrence its sender saw."
         },
         {
           "action": "apply",
           "kind": "transition",
-          "operations": ["OP-SRC-06"],
+          "operations": [
+            "OP-SRC-06"
+          ],
           "note": "An answer is applied to the open occurrence."
         },
         {
@@ -966,13 +1078,17 @@
         {
           "action": "lateAnswer",
           "kind": "transition",
-          "operations": ["OP-SRC-01"],
+          "operations": [
+            "OP-SRC-01"
+          ],
           "note": "An answer that raced expiry is processed after the occurrence closed; the safe form refuses it, the faulty form writes a second terminal outcome."
         },
         {
           "action": "ask",
           "kind": "transition",
-          "operations": ["OP-HOST-01"],
+          "operations": [
+            "OP-HOST-01"
+          ],
           "note": "The question is asked again as the next occurrence."
         },
         {
@@ -1000,7 +1116,10 @@
           "note": "The faulty driver: an answer racing expiry records a second terminal outcome."
         }
       ],
-      "safety": ["oneTerminalPerOccurrence", "answerAppliesToOwnOccurrence"],
+      "safety": [
+        "oneTerminalPerOccurrence",
+        "answerAppliesToOwnOccurrence"
+      ],
       "witness": "notCompleted",
       "faults": [
         {
@@ -1087,19 +1206,26 @@
         {
           "action": "replayObligation",
           "kind": "transition",
-          "operations": ["OP-SRC-05"],
+          "operations": [
+            "OP-SRC-05"
+          ],
           "note": "The owed invalidation is replayed and eligibility is re-evaluated at the watermark."
         },
         {
           "action": "claim",
           "kind": "transition",
-          "operations": ["OP-HOST-04", "OP-EFF-02"],
+          "operations": [
+            "OP-HOST-04",
+            "OP-EFF-02"
+          ],
           "note": "A claim admits work on the eligibility the work partition holds."
         },
         {
           "action": "evaluate",
           "kind": "transition",
-          "operations": ["OP-HOST-01"],
+          "operations": [
+            "OP-HOST-01"
+          ],
           "note": "Eligibility is evaluated at the current watermark."
         },
         {
@@ -1127,7 +1253,9 @@
           "note": "The faulty driver: a claim ignores an owed invalidation."
         }
       ],
-      "safety": ["noStaleAdmission"],
+      "safety": [
+        "noStaleAdmission"
+      ],
       "witness": "notCompleted",
       "faults": [
         {
@@ -1187,25 +1315,36 @@
         {
           "action": "reserve",
           "kind": "transition",
-          "operations": ["OP-EFF-01", "OP-WORK-04"],
+          "operations": [
+            "OP-EFF-01",
+            "OP-WORK-04"
+          ],
           "note": "A page reserves its launch against the frozen inventory."
         },
         {
           "action": "consume",
           "kind": "transition",
-          "operations": ["OP-EFF-02", "OP-WORK-04"],
+          "operations": [
+            "OP-EFF-02",
+            "OP-WORK-04"
+          ],
           "note": "A reserved page's launch is consumed."
         },
         {
           "action": "recordResult",
           "kind": "transition",
-          "operations": ["OP-EFF-04", "OP-HOST-07"],
+          "operations": [
+            "OP-EFF-04",
+            "OP-HOST-07"
+          ],
           "note": "A launch exits and records its page result."
         },
         {
           "action": "admitProposal",
           "kind": "transition",
-          "operations": ["OP-HOST-07"],
+          "operations": [
+            "OP-HOST-07"
+          ],
           "note": "The review proposal is admitted."
         },
         {
@@ -1353,13 +1492,17 @@
         {
           "action": "authorizeGates",
           "kind": "transition",
-          "operations": ["OP-HOST-16"],
+          "operations": [
+            "OP-HOST-16"
+          ],
           "note": "A person's gates answer counts the release's authorization and pins only failed runs belonging to that release to their observed attempts at write time."
         },
         {
           "action": "authorizeSteward",
           "kind": "transition",
-          "operations": ["OP-HOST-16"],
+          "operations": [
+            "OP-HOST-16"
+          ],
           "note": "A steward record counts its named failed run at attempt 1, once per repository and run, if either evidence source covers every failed job."
         },
         {
@@ -1372,13 +1515,18 @@
         {
           "action": "newOwner",
           "kind": "transition",
-          "operations": ["OP-HOST-09"],
+          "operations": [
+            "OP-HOST-09"
+          ],
           "note": "A new owner lease moves the target's owner generation."
         },
         {
           "action": "reserveRerun",
           "kind": "transition",
-          "operations": ["OP-HOST-16", "OP-EFF-01"],
+          "operations": [
+            "OP-HOST-16",
+            "OP-EFF-01"
+          ],
           "note": "The owner host rechecks membership, the tag and run attempt. The hub checks holds, pending decisions, the reserving release's authorization, the attempt pin, owner generation and cross-release (run, attempt) exclusivity."
         },
         {
@@ -1633,7 +1781,9 @@
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
       "specSha256": "b006c7be78cfd4e581814e0351900f37fde042c9700e55ecdba181043e07ccb6",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": [
+        "publication"
+      ]
     },
     {
       "id": "OP-EFF-04",
@@ -1643,7 +1793,11 @@
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
       "specSha256": "23648b5ad41ea8c26780c7bcd6bb047e82ea7b440c501d8e1da721f3e19f072f",
       "disposition": "modeled",
-      "rules": ["publication", "recovery", "review-pages"],
+      "rules": [
+        "publication",
+        "recovery",
+        "review-pages"
+      ],
       "unchangedReason": "The bounded models have no escalated state, and they treat a proof as valid or not: which names a valid one compares, and whose word ends the effects of a revoked host, also once it is enrolled again, are below them. The Lean admission model, which has the state, lets an administrator end any launch, so it proves more than the Hub allows."
     },
     {
@@ -1654,7 +1808,9 @@
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
       "specSha256": "27d624081891fbfff1ee4a37b1fbefdad3becab610e96a75bf509d772fa45d98",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": [
+        "publication"
+      ]
     },
     {
       "id": "OP-EFF-06",
@@ -1664,7 +1820,9 @@
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
       "specSha256": "863067802951b4e673273e31a94514a9899d275b2f4564795a7bfc9176537631",
       "disposition": "modeled",
-      "rules": ["recovery"]
+      "rules": [
+        "recovery"
+      ]
     },
     {
       "id": "OP-EFF-07",
@@ -1674,7 +1832,9 @@
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
       "specSha256": "8ffe21de65b1267bd93d0c16fca1f0bbb620b423452f490aa01f6f670a38eebf",
       "disposition": "modeled",
-      "rules": ["access"]
+      "rules": [
+        "access"
+      ]
     },
     {
       "id": "OP-EFF-08",
@@ -1684,7 +1844,9 @@
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
       "specSha256": "fa37eebf8b01225ada16532fdf8ab757f75317348f4bb62c129d75caafd84dbd",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": [
+        "publication"
+      ]
     },
     {
       "id": "OP-EFF-09",
@@ -1694,7 +1856,9 @@
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
       "specSha256": "fbdaecbfb243ca5d9cca5e236723b4655115dff4a3105d45530a9b682542985c",
       "disposition": "modeled",
-      "rules": ["publication"],
+      "rules": [
+        "publication"
+      ],
       "unchangedReason": "The existing escalation is unchanged; its section now ends before the new hosted merge operation."
     },
     {
@@ -1730,7 +1894,9 @@
       "spec": "design/hub-protocol/catalog-effects-and-extensions.md",
       "specSha256": "127fba1708036bde7b5871472cd7641589bd31245ae2bc845fe30b777b1e5aaf",
       "disposition": "modeled",
-      "rules": ["decisions"],
+      "rules": [
+        "decisions"
+      ],
       "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
     },
     {
@@ -1957,7 +2123,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "042cb421b187fa44c436331739cb90542aa40932fc38cae344339b499c5494f6",
       "disposition": "modeled",
-      "rules": ["dependency-recovery"],
+      "rules": [
+        "dependency-recovery"
+      ],
       "unchangedReason": "Health displays the remaining coding-tool hold using the time of the status sample. Scheduling still consumes the reported usable capacity."
     },
     {
@@ -1968,7 +2136,12 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "532ec2c8d7af0358b9eb1edc9bd1e5017bdef3f686281352b7f5a0d468f833cd",
       "disposition": "modeled",
-      "rules": ["access", "publication", "recovery", "source-intake"],
+      "rules": [
+        "access",
+        "publication",
+        "recovery",
+        "source-intake"
+      ],
       "unchangedReason": "The models use an abstract work target. Adding optional issueWorkId on followup targets and optional Linear metadata on the worker snapshot leaves the modeled claim, grant and recovery transitions intact."
     },
     {
@@ -1979,7 +2152,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "9b4c1276a34299daad2461ce295144573d094642b62937e4470e9b118c9aa79c",
       "disposition": "modeled",
-      "rules": ["access"],
+      "rules": [
+        "access"
+      ],
       "unchangedReason": "A conflict round that keeps its lease after a base advance that keeps its merged base commit takes the existing renewed outcome. The model's renewal outcomes and their transitions stay as they are."
     },
     {
@@ -1990,7 +2165,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "c3d584b659c038cc3568a7fd8bab273ef6299cef5f4dd4fca22a0dbba20521e2",
       "disposition": "modeled",
-      "rules": ["publication"],
+      "rules": [
+        "publication"
+      ],
       "unchangedReason": "The release returns a pickup try after a known startup refusal. The publication model only tracks the close of the lease and settlement of effects."
     },
     {
@@ -2001,7 +2178,11 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "39c1679fc90609353cd7b9eecd8cba07fb6057eff05d3f4dc8e5acaae6fa9553",
       "disposition": "modeled",
-      "rules": ["publication", "recovery", "review-pages"],
+      "rules": [
+        "publication",
+        "recovery",
+        "review-pages"
+      ],
       "unchangedReason": "Execution place, calls, turns and long cache writes are optional measurement data, and an older Hub gets the same result without them. A stopped attempt reports its usage after its lease is back, as any late result. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same. A question closes its attempt through the same terminal transition and then adds a hold; the hold and its answer are the deferred obligation of OP-VIEW-22."
     },
     {
@@ -2012,7 +2193,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "2a9673019de24944f14887cd54eff209ae1a4f919bcf64afbdb58126285e5acd",
       "disposition": "modeled",
-      "rules": ["instance-boundary"],
+      "rules": [
+        "instance-boundary"
+      ],
       "unchangedReason": "The section now says how a change request with a text of its own is listed among the threads. The models read the answer as one value under its grant and its key, and have no threads."
     },
     {
@@ -2023,7 +2206,10 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "48608c2089ca626266281d8994caa8b327f5d5d3bfcf12239e49d1e9302ff054",
       "disposition": "modeled",
-      "rules": ["publication", "publication-rerun"]
+      "rules": [
+        "publication",
+        "publication-rerun"
+      ]
     },
     {
       "id": "OP-HOST-10",
@@ -2033,7 +2219,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "ebaa0cc3f1042caee7131447fc1dca98b298b52600317c1ffdad90705b777603",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": [
+        "publication"
+      ]
     },
     {
       "id": "OP-HOST-11",
@@ -2043,7 +2231,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "20b4aef1d1bfe76e69966af30110ae1eac8acca42967ca8a756a8311dcfae2c9",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": [
+        "publication"
+      ]
     },
     {
       "id": "OP-HOST-12",
@@ -2053,7 +2243,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "5990f2e3acfd3c11891a03c9cf3bd48b6463f705348f62bd2a779e83013cc81c",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": [
+        "publication"
+      ]
     },
     {
       "id": "OP-HOST-13",
@@ -2063,7 +2255,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "4983c1ea78b1ee7071f9d94270ff8d2aae4265ef734687d90d64b25c5e8dcd94",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": [
+        "publication"
+      ]
     },
     {
       "id": "OP-HOST-14",
@@ -2073,7 +2267,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "23d9f066a620c74f7e64e4289b290ddb457c4917a036b36bd45c5518adf5bc7b",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": [
+        "publication"
+      ]
     },
     {
       "id": "OP-HOST-15",
@@ -2083,7 +2279,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "b3c11f98ee92a07087304e29f62278d6901ff935ca1b484fc7f84e96c433a4d9",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": [
+        "publication"
+      ]
     },
     {
       "id": "OP-HOST-16",
@@ -2093,7 +2291,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "11d61b8e5175c4cb621d91cf0d3a11cbc34d30ddf0d5255383d6319826cb5c02",
       "disposition": "modeled",
-      "rules": ["publication-rerun"]
+      "rules": [
+        "publication-rerun"
+      ]
     },
     {
       "id": "OP-HOST-17",
@@ -2125,7 +2325,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "7ad6a13f01e68b4049851e3d0ead4cfc8fe646ffb3223c128bedf7906462191c",
       "disposition": "modeled",
-      "rules": ["instance-boundary"]
+      "rules": [
+        "instance-boundary"
+      ]
     },
     {
       "id": "OP-HOST-20",
@@ -2135,7 +2337,10 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "a879b92548560be5fc51b1b8deeca715c6cb01766885936bb1a390f4948e445b",
       "disposition": "modeled",
-      "rules": ["instance-boundary", "dependency-recovery"]
+      "rules": [
+        "instance-boundary",
+        "dependency-recovery"
+      ]
     },
     {
       "id": "OP-HOST-21",
@@ -2145,7 +2350,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "88de9fb3e3231bfd41e6255c7ee9abf43f1607603376758fd08000e62e6e3789",
       "disposition": "modeled",
-      "rules": ["scheduling"],
+      "rules": [
+        "scheduling"
+      ],
       "unchangedReason": "The tool retry delay bounds the existing decline. The scheduling model treats the host as ineligible until its decline is lifted."
     },
     {
@@ -2156,7 +2363,10 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "4a2e9270fb7233e44a1efd79fe255691650fe1feae97f2f3421ca3aff946e7b2",
       "disposition": "modeled",
-      "rules": ["instance-boundary", "recovery"]
+      "rules": [
+        "instance-boundary",
+        "recovery"
+      ]
     },
     {
       "id": "OP-ID-02",
@@ -2214,7 +2424,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "06be7a82f63070dff97cc556f57e2b98762a0474dbec484de297771ff76351af",
       "disposition": "modeled",
-      "rules": ["recovery"]
+      "rules": [
+        "recovery"
+      ]
     },
     {
       "id": "OP-ID-07",
@@ -2224,7 +2436,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "0242fec253a9f31ed85854b39247320d6ad47f01e58b4780f23494edf4d0195e",
       "disposition": "modeled",
-      "rules": ["access"],
+      "rules": [
+        "access"
+      ],
       "unchangedReason": "The access model does not model timed quarantine or staged credentials. Activation still creates and propagates a new grant revision with the same scope."
     },
     {
@@ -2235,7 +2449,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "3918e180f90cee2c1ba1b7229a05cb7823bf9cab665ad0544bfaabe8d461ebf8",
       "disposition": "modeled",
-      "rules": ["access"],
+      "rules": [
+        "access"
+      ],
       "unchangedReason": "The catalog section now states that host.leave stays allowed during quarantine-active and a long recovery hold because it revokes the enrollment and releases leases without admitting work or an effect. The access model covers grant-revision checks at admission and partition closure on revocation, not quarantine or recovery holds."
     },
     {
@@ -2246,7 +2462,10 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "21c3c170d3dc7cdc83bfa517be71d28f0929844f7ed6b010e4be465f52b36e50",
       "disposition": "modeled",
-      "rules": ["instance-boundary", "access"],
+      "rules": [
+        "instance-boundary",
+        "access"
+      ],
       "unchangedReason": "The models end a revoked host's grant as before. The escalation of its open effects is in the Lean revocation model, which the joined replay runs against the Hub."
     },
     {
@@ -2257,7 +2476,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "33deb098e619103d93096e9f03cf10cc25737581e58e5b397612a31d728d68f4",
       "disposition": "modeled",
-      "rules": ["scheduling"]
+      "rules": [
+        "scheduling"
+      ]
     },
     {
       "id": "OP-ID-11",
@@ -2280,7 +2501,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "d9c15992113b5c2df1b860a50b8ff5e75837853b67bb8f7c3d17f358947208c7",
       "disposition": "modeled",
-      "rules": ["dependency-recovery"],
+      "rules": [
+        "dependency-recovery"
+      ],
       "unchangedReason": "Repointed documentation link from blob/main/plugin/hub/README.md to frozen release v0.442.5; protocol behavior unchanged"
     },
     {
@@ -2315,7 +2538,10 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "29d7e18fb3357882b47737273dcf1b38787f205562236d74666b0d6b554114bc",
       "disposition": "modeled",
-      "rules": ["decisions", "source-intake"],
+      "rules": [
+        "decisions",
+        "source-intake"
+      ],
       "unchangedReason": "The section now names two cases the handler already had and the source-intake model leaves out: a duplicate delivery adds no obligation, and a tracked branch push takes the base-move decision. The model's watermark and obligation steps are unchanged."
     },
     {
@@ -2326,7 +2552,10 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "6ca8deee01790c710d6ea6fdc6bd9174e5a71aec99ff6ae5210fc432914bbe68",
       "disposition": "modeled",
-      "rules": ["decisions", "source-intake"],
+      "rules": [
+        "decisions",
+        "source-intake"
+      ],
       "unchangedReason": "The section now says that a duplicate delivery adds no obligation and that the source scheduler carries unapplied obligations over, also at startup. The source-intake model has no duplicate step, and its watermark and obligation steps are unchanged."
     },
     {
@@ -2337,7 +2566,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "570ca209a6be65ae99928c4525a2fc69dd521bebf3ba69cbfd70a64ad4001a22",
       "disposition": "modeled",
-      "rules": ["dependency-recovery"]
+      "rules": [
+        "dependency-recovery"
+      ]
     },
     {
       "id": "OP-SRC-04",
@@ -2347,7 +2578,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "f3ba7be4fbff0d889e33acd3762a53c947751ce1eae3f00e00edadffb2f6c153",
       "disposition": "modeled",
-      "rules": ["dependency-recovery"],
+      "rules": [
+        "dependency-recovery"
+      ],
       "unchangedReason": "Page retention, quota limits, which now also count inventory requests, and how long a connector's dispute row stays open are storage bounds outside the models' state; the decisions the models cover are unchanged."
     },
     {
@@ -2358,7 +2591,10 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "fab3cc1831f27790544f77f098918ce346d285d54d2e6e470262a516351bbb58",
       "disposition": "modeled",
-      "rules": ["scheduling", "source-intake"],
+      "rules": [
+        "scheduling",
+        "source-intake"
+      ],
       "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the digest comparison rule is unmodeled. The catalog section now also states that tracker.observed stays allowed during quarantine-active and a long recovery hold because it records observations only and admits no work, grant, lease or effect. The scheduling and source-intake models do not model quarantine or recovery holds."
     },
     {
@@ -2369,7 +2605,11 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "bd4248967460185185acfad771b65c2281e77ae813593a13fc6220a00558f04d",
       "disposition": "modeled",
-      "rules": ["scheduling", "decisions", "source-intake"],
+      "rules": [
+        "scheduling",
+        "decisions",
+        "source-intake"
+      ],
       "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state; the digest comparison rule is unmodeled. The catalog section now also states that forge.observed stays allowed during quarantine-active and a long recovery hold because it records observations only and admits no work, grant, lease or effect. The scheduling, decisions and source-intake models do not model quarantine or recovery holds."
     },
     {
@@ -2380,7 +2620,10 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "9ffcd31c4f3ac1bcb462504aeb6b685f7dd9e93453b9afc0e7cb697a4f1748a1",
       "disposition": "modeled",
-      "rules": ["scheduling", "source-intake"],
+      "rules": [
+        "scheduling",
+        "source-intake"
+      ],
       "unchangedReason": "Page retention and quota limits are storage bounds outside the models' state. The catalog section now also states that ci.observed stays allowed during quarantine-active and a long recovery hold because it records observations only and admits no work, grant, lease or effect. The scheduling and source-intake models do not model quarantine or recovery holds."
     },
     {
@@ -2391,7 +2634,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "b3be5150c92ab820e49683723b43d1bc93b4266f050e8204d88ed1133bab86ff",
       "disposition": "modeled",
-      "rules": ["source-intake"],
+      "rules": [
+        "source-intake"
+      ],
       "unchangedReason": "Optional viewer fields and HTTP opt-ins leave source-binding models unchanged. The catalog section now also states that intake.inventory stays allowed during quarantine-active and a long recovery hold because it records or reconciles observations only and admits no work, grant, lease or effect. The source-intake model does not model quarantine or recovery holds."
     },
     {
@@ -2400,10 +2645,12 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "7f74b8f2def319e56414188a7d657d665e95b61351fd8d06e2a82be9708104d9",
+      "specSha256": "3541457d059858654beda5d187e8582175784389fc96277ea66b968c531b43b8",
       "disposition": "modeled",
-      "rules": ["instance-boundary"],
-      "unchangedReason": "Only the client's deadline changes. The greeting reads the same grant and adds no transition."
+      "rules": [
+        "instance-boundary"
+      ],
+      "unchangedReason": "The greeting names the optional work.list filters a reader of the whole fleet may ask for. It reads the same grant and adds no transition."
     },
     {
       "id": "OP-VIEW-02",
@@ -2413,7 +2660,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "dcbf0f530a00237a8dbe46e702be0d1d799f99acdf64beb2ecb4b1a13bb3d6b1",
       "disposition": "modeled",
-      "rules": ["instance-boundary"],
+      "rules": [
+        "instance-boundary"
+      ],
       "unchangedReason": "Naming a paused weighted priority lane on a Work row adds no permission or state transition."
     },
     {
@@ -2424,7 +2673,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "354c0ca1b3fdacbc6a427008e1b9ab7755a11108f9fad5d536b1cb9530d927ef",
       "disposition": "modeled",
-      "rules": ["instance-boundary"],
+      "rules": [
+        "instance-boundary"
+      ],
       "unchangedReason": "The section now states that a batch may carry the whole Inbox in place of the one the client has. The instance-boundary model covers only which instance's key and grant a read uses, and models no payload; the whole Inbox is made under the same current grant."
     },
     {
@@ -2433,9 +2684,12 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "6e752c99fc7ff56274e8f71172da8b8e18a41b064c505cd78e56156d06b4766d",
+      "specSha256": "4dead8c53b7dc4a145e312517235f2379c94f7502bc952e1a296525552de4bc3",
       "disposition": "modeled",
-      "rules": ["instance-boundary"]
+      "rules": [
+        "instance-boundary"
+      ],
+      "unchangedReason": "The added filter lists the items of a machine's ended attempts in the last day and counts them only within what the grant shows. It is a read inside the same instance boundary and adds no transition."
     },
     {
       "id": "OP-VIEW-05",
@@ -2445,7 +2699,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "c7e17580e50ec5c234992e4bc692a8ff7a3520742bae7eff0ac43ed47e7236ab",
       "disposition": "modeled",
-      "rules": ["instance-boundary"],
+      "rules": [
+        "instance-boundary"
+      ],
       "unchangedReason": "The instance boundary model checks the grant for the requested work. The opt-in ranOn display field (shared label or null) carries no host ID and leaves the modeled instance-boundary grant check unchanged."
     },
     {
@@ -2456,7 +2712,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "9715562cc001107379894126288190a1bb792832328719455f9d3cf4c1185b31",
       "disposition": "modeled",
-      "rules": ["instance-boundary"]
+      "rules": [
+        "instance-boundary"
+      ]
     },
     {
       "id": "OP-VIEW-07",
@@ -2466,7 +2724,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "844b08816ccc8658169e216fd68205f3ddd1c7e1e4cfa2dc79ba8e597262f0e7",
       "disposition": "modeled",
-      "rules": ["instance-boundary"]
+      "rules": [
+        "instance-boundary"
+      ]
     },
     {
       "id": "OP-VIEW-08",
@@ -2476,7 +2736,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "8977c92c6e554c7323ec5162cc993d43c5dd3be0c57580abe6286a6080c244c7",
       "disposition": "modeled",
-      "rules": ["instance-boundary"]
+      "rules": [
+        "instance-boundary"
+      ]
     },
     {
       "id": "OP-VIEW-09",
@@ -2486,7 +2748,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "b6d8c9a4cb14d2e1727411ea01992d98b0a6ebdee1507cb471c721cc105518d8",
       "disposition": "modeled",
-      "rules": ["scheduling"],
+      "rules": [
+        "scheduling"
+      ],
       "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
     },
     {
@@ -2497,7 +2761,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "ea1392f4608e0d7b2c4670fff8df474915e21c7475eb626642056289bd2dabc4",
       "disposition": "modeled",
-      "rules": ["scheduling"]
+      "rules": [
+        "scheduling"
+      ]
     },
     {
       "id": "OP-VIEW-11",
@@ -2507,7 +2773,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "fef8ed8e6ad489845bd9075a32b1744dc153551d4a6035e0dfcc85787cc5eed7",
       "disposition": "modeled",
-      "rules": ["scheduling"],
+      "rules": [
+        "scheduling"
+      ],
       "unchangedReason": "The request names what its caller was shown and the writer compares the name in the same transaction, so it only refuses more; the modelled transitions and guards stay as they are"
     },
     {
@@ -2531,7 +2799,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "9f57500a10684e6f089c21f0962745633889f0b2a411054d9dd3a6eee0c88bd5",
       "disposition": "modeled",
-      "rules": ["instance-boundary"]
+      "rules": [
+        "instance-boundary"
+      ]
     },
     {
       "id": "OP-VIEW-14",
@@ -2541,7 +2811,9 @@
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
       "specSha256": "228e206e2016a22f4a3359d7792c5ba44e0f9ec115e2e3098d95ff8644063792",
       "disposition": "modeled",
-      "rules": ["decisions"]
+      "rules": [
+        "decisions"
+      ]
     },
     {
       "id": "OP-VIEW-15",
@@ -2664,7 +2936,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "5c796c298aceac669bb653fba86bd3c5d7eeccc1b8ed483a88adf14d4758cab5",
       "disposition": "modeled",
-      "rules": ["publication"],
+      "rules": [
+        "publication"
+      ],
       "unchangedReason": "The refusal names a runner or installation tool that could not start. The publication model treats it as an attempt ending without a proposal."
     },
     {
@@ -2675,7 +2949,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "3e9bd6631e34fdae393ef307e6aae28340274f966ae12426994cabc2ef05aaea",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": [
+        "publication"
+      ]
     },
     {
       "id": "OP-WORK-04",
@@ -2685,7 +2961,10 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "6871b429e370ba881116c7755cf9bc873229ecebd702accd33c9696705218470",
       "disposition": "modeled",
-      "rules": ["publication", "review-pages"]
+      "rules": [
+        "publication",
+        "review-pages"
+      ]
     },
     {
       "id": "OP-WORK-05",
@@ -2695,7 +2974,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "60a14ecdbbff804e6e85f0f03948b044ab1b4299ffcf80873c1a75b495a59fa9",
       "disposition": "modeled",
-      "rules": ["publication"],
+      "rules": [
+        "publication"
+      ],
       "unchangedReason": "The publication model covers admission and serialization of effects. A repair proposal that reports only unrelated checks uses the existing consumed launch and reports its result without entering the reserve, consume or transport transitions for a forge write. A proposal with a patch is still bound to that patch before those transitions."
     },
     {
@@ -2706,7 +2987,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "7ddd8579ebfa55a9f0d1529306aac1451d723ca2a6a57acfebd6d16ad9ec2a08",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": [
+        "publication"
+      ]
     },
     {
       "id": "OP-WORK-07",
@@ -2716,7 +2999,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "136b58ecbe629cd09c25cad668b36760fcc74c1566be03d0ebca351a60b658e5",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": [
+        "publication"
+      ]
     },
     {
       "id": "OP-WORK-08",
@@ -2737,7 +3022,9 @@
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
       "specSha256": "ed2bbff4e38aa398ee1694b8be225a1a4bc5d30f18caa97efd4c159e19d76680",
       "disposition": "modeled",
-      "rules": ["publication"]
+      "rules": [
+        "publication"
+      ]
     },
     {
       "id": "OP-WORK-10",

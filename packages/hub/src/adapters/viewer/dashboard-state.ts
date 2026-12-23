@@ -6,6 +6,7 @@ import type {
   RecoveredHubStorage,
 } from "../../storage/index.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
+import type { WorkRepository } from "../../storage/work-repositories.ts";
 import { type CursorOwner, ownerOf } from "./cursor.ts";
 import type { FeedQuery } from "./feed-read-slices.ts";
 import { createInboxItems, type InboxSnapshot } from "./inbox-items.ts";
@@ -74,18 +75,19 @@ export function dashboardState(
     storage: Storage,
     turn: ReadTurn,
     access: ViewerAccess,
-    scoped: readonly string[],
-    visible: readonly string[],
+    scoped: readonly WorkRepository[],
+    visible: readonly WorkRepository[],
     query: FeedQuery,
   ) {
     await turn(true);
-    const { names } = workRows({ storage, repositories });
+    const { names, nameOf } = workRows({ storage, repositories });
     const reading = storage.dashboardGroups(scoped, visible, {
       principalId: access.principalId,
       identities: access.workIdentities ?? [],
       forgeLogins: access,
       everyone: false,
       repositoryNames: names,
+      repositoryNameOf: nameOf,
       pickupLabels,
     });
     let next = reading.next();
@@ -106,8 +108,8 @@ export function dashboardState(
     storage: Storage,
     turn: ReadTurn,
     access: ViewerAccess,
-    scoped: readonly string[],
-    visible: readonly string[],
+    scoped: readonly WorkRepository[],
+    visible: readonly WorkRepository[],
     query: FeedQuery,
     position: FeedPosition,
     previous?: DashboardState,
@@ -157,8 +159,8 @@ export function dashboardState(
     storage: Storage,
     turn: ReadTurn,
     access: ViewerAccess,
-    scoped: readonly string[],
-    visible: readonly string[],
+    scoped: readonly WorkRepository[],
+    visible: readonly WorkRepository[],
     query: FeedQuery,
     position: FeedPosition,
   ): Promise<DashboardState> => {
@@ -207,7 +209,7 @@ export async function dashboardChangesSince(
   storage: Storage,
   turn: ReadTurn,
   since: FeedPosition,
-  repositories: readonly string[],
+  repositories: readonly WorkRepository[],
   workRounds: boolean | undefined,
 ) {
   const key = JSON.stringify([since.serial, since.atMs, workRounds === true]);

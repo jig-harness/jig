@@ -40,7 +40,7 @@ export function createRecoveredWorkProjection({
   repositories,
   now,
 }: RecoveredWorkProjectionOptions) {
-  const { names, nameOf, visible, rowOf } = workRows({ storage, repositories });
+  const { nameOf, scope, rowOf } = workRows({ storage, repositories });
 
   function approvalHistory(item: SourceItemView): ApprovalHistory {
     const { approval } = item;
@@ -80,7 +80,7 @@ export function createRecoveredWorkProjection({
       { access }: Parameters<WorkReads["work.show"]>[1],
       atMs = now(),
     ) {
-      const work = storage.workItem(workId, visible(access));
+      const work = storage.workItem(workId, scope(access));
       const history = work && approvalHistory(work.item);
       const row =
         work &&
@@ -108,7 +108,7 @@ export function createRecoveredWorkProjection({
     ...reads,
     /** The repository some work belongs to, or undefined when none is bound. */
     repositoryOf(workId: string): string | undefined {
-      const work = storage.workItem(workId, [...names.keys()]);
+      const work = storage.workItem(workId, scope());
       return work && nameOf(work.item);
     },
   };

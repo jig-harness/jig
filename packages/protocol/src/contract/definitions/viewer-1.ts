@@ -3,6 +3,7 @@
 import { Type } from "typebox";
 import { AssigneeNames, OneOf, OpaqueMap } from "../portable.ts";
 import { capacityEntry } from "./viewer-capacity.ts";
+import { endedOn, workFilters } from "./viewer-ended.ts";
 import { viewerRowParts } from "./viewer-holds.ts";
 import { webhookRefusals } from "./viewer-webhooks.ts";
 
@@ -737,6 +738,7 @@ export const viewerPart1 = {
           githubPickupLabel: Type.Optional(
             Type.String({ minLength: 1, maxLength: 64 }),
           ),
+          workFilters,
         },
         { additionalProperties: false },
       ),
@@ -902,6 +904,7 @@ export const viewerPart1 = {
         }),
       ),
       unclaimedOnly: Type.Optional(Type.Boolean()),
+      endedOn,
       issueKeys: Type.Optional(
         Type.Array(Type.Ref("common.schema.json#/$defs/subjectId"), {
           minItems: 1,

@@ -51,18 +51,12 @@ import {
 } from "./repo-hold-labels.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
+import { RELEASED_BEFORE_START } from "./unstarted.ts";
 import { sourceItemOf } from "./work-id.ts";
 
 /** An effect that may still act, or whose end only a person can say. */
 const UNSETTLED = sql.raw(
   "status IN ('possibly-started','running','possibly-sent','escalated')",
-);
-
-/** A launch known never to have started: a reservation that its released
- * attempt can no longer use, or one that the runner refused outright. Any
- * other launch may have started until reconciliation says otherwise. */
-const NEVER_STARTED = sql.raw(
-  "e.status NOT IN ('reserved','abandoned','definite-refusal')",
 );
 
 /** How many rounds in a row may be released before their agent started
@@ -156,12 +150,7 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
       sql`SELECT r.attempt_no,a.granted_ms,json_extract(o.payload,'$.round') AS round,
         json_extract(a.proposal,'$.roundComparisonMoved') AS moved,
         json_extract(a.proposal,'$.unrelatedChecks') AS unrelated,
-        (a.terminal LIKE 'released:%' AND a.terminal<>'released:completed'
-          AND NOT EXISTS (
-            SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
-              AND e.attempt_no=a.attempt_no AND e.effect_kind='launch'
-              AND ${NEVER_STARTED}
-          )) AS unstarted,
+        ${RELEASED_BEFORE_START} AS unstarted,
         (a.terminal='released:source-ineligible') AS ineligible
         FROM attempt_recovery AS r
         JOIN attempt AS a ON a.p=r.p AND a.work_id=r.work_id AND a.attempt_no=r.attempt_no
