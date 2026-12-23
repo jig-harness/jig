@@ -489,6 +489,7 @@ function signInRefusal(
       since,
       now,
       preexistingSessions: snapshot.files,
+      preexistingTranscripts: snapshot.transcripts,
       ...(prepared !== null ? { correlation: prepared.correlation } : {}),
     },
     snapshot.truncatedByVendor,
