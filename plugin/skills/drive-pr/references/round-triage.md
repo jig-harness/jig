@@ -68,10 +68,19 @@ declines the finding.
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
 ```bash
-bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments triage-ladder --severity <blocker|high|medium|low|unknown> --tier <tier> --category <token|unknown> --self-inflicted <true|false|unknown> --pr <PR> --key <threadId|fingerprint> [--obligatory]
+bun "<skill-dir>/../../runtime/standalone-harness.ts" -- skill resolve-review-comments triage-ladder --severity <blocker|high|medium|low|unknown> --tier <tier> --category <token|unknown> --self-inflicted <true|false|unknown> --pr <PR> --key <threadId|fingerprint> [--obligatory] [--grounds <present|absent|unreadable>] [--finding-text <file>]
 ```
 
-The command records its verdict in the drive state. The `hold` operation of
+For a `high` or `blocker` finding, pass `--grounds` with the triaging pass's
+reading of the four [finding grounds](../../resolve-review-comments/references/triage-rubric.md#finding-grounds)
+from prose, or `--finding-text <file>` for a text the reader can read; a
+missing reading records `unreadable`. The verdict stores that reading beside
+the severity it read. It is an observation only and changes no outcome,
+verdict, ladder stance, park or exit code.
+
+The command records its verdict in the drive state, with the severity it read
+and, for a `high` or `blocker` finding, its grounds reading beside it. The
+`hold` operation of
 `drive-state.ts` refuses an accepted hold without that key's accepting verdict for the current
 round (exit 2). A `--round` calculation records nothing. Crash recovery may
 record an existing reply with `--unconfirmed` at round -1; it cannot be

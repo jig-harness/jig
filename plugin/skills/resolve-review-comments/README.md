@@ -105,7 +105,11 @@ are data that these readers can use:
   precision is the share of its scored findings that were real (`accepted`,
   `wont-fix` and `deferred` against `rejected`; `moot` counts neither way).
   A high `wont-fix` share says it raises real but minor points, so its
-  severity needs tuning; a high `rejected` share in one category says which of
+  severity needs tuning. For every `high` or `blocker` finding the triaging
+  pass records whether its four finding grounds (where, what, when and so what)
+  are present, absent or unreadable beside the severity it read — a recorded
+  observation only that changes no outcome, ladder verdict, park or exit code;
+  a high `rejected` share in one category says which of
   its checks to fix. That precision is what an automated reviewer must reach,
   its [precision bar](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
   before it may block a merge

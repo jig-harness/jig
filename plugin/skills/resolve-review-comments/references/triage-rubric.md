@@ -4,6 +4,7 @@
 
 - [Priorities](#priorities)
 - [Evaluation order](#evaluation-order)
+  - [Finding grounds](#finding-grounds)
   - [The decline ladder](#the-decline-ladder)
   - [The late-round minimal-diff rule](#the-late-round-minimal-diff-rule)
   - [Calibrating the ladder](#calibrating-the-ladder)
@@ -103,6 +104,31 @@ Two signals sharpen materiality calls on multi-round PRs:
   reply. `rejected` discards a real defect; a silent `accepted` launders a
   false failure scenario into the reviewer-scoring sample.
 
+### Finding grounds
+
+A finding is treated as blocking only when it shows its four
+[finding grounds](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#finding-grounds):
+**where** (a concrete location), **what** (the code or text quoted), **when**
+(the input, state or sequence that triggers it) and **so what** (the
+consequence a user or operator would see). A finding that cannot say what
+breaks and how is a question, not a blocking disposition; ask for the missing
+fact. A design or maintainability concern is advisory unless the choice is a
+[one-way door](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#one-way-door)
+(such as a published interface, a stored format or a migration).
+
+For every finding claimed `high` or `blocker`, the triaging pass records
+whether the four grounds are present, absent or unreadable, beside the
+severity it read (`--grounds present|absent|unreadable`, or
+`--finding-text <file>` for a text the reader can read). A text that cannot
+be read records `unreadable`, never `absent` or `present`. This is a recorded
+observation only: in this issue it changes no outcome, no ladder verdict and
+no brake, park or exit code. Recall comes first: an unreadable or missing
+ground never lowers a severity silently, and any later change that lets grounds
+affect the ladder or the brake is a separate decision on the replay's result.
+The round record holds the reading, and `drive-pr`'s loop-economy report
+prints the grounded share per reviewer with denominators and the simulated
+replay on the ladder and the brake.
+
 ### The decline ladder
 
 The `accepted` rows buy fixes only while rounds are cheap — every accepted fix
@@ -162,6 +188,11 @@ The inputs it cannot compute for itself:
 - **severity** — the reviewer's own `**blocker**`/`**high**`/`**medium**`/
   `**low**` token, as `severityOf` (`harness:skills/drive-pr/summary-findings.ts`)
   reports it. Pass `unknown` explicitly when there is none.
+- **grounds** — for a `high` or `blocker` finding, the recorded reading of
+  the four [finding grounds](#finding-grounds), passed with `--grounds
+  present|absent|unreadable` or read from `--finding-text <file>`. A missing
+  reading records `unreadable`; it is stored beside the severity and changes no
+  verdict, outcome, park or exit code.
 - **tier** — the [Priorities](#priorities) rank the finding sits in. Always
   answerable, since it is this rubric's own first question. It is what a band's
   tier clause reads, and for a reviewer that emits no categories that

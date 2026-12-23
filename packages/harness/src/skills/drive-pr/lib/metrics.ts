@@ -66,6 +66,12 @@ import type { Outcome } from "../../../shared/drive/outcome.ts";
 import { OUTCOMES } from "../../../shared/drive/outcome.ts";
 import type { CommitSample, PrSample, ReviewSample } from "./sample.ts";
 import {
+  computeGroundsMetrics,
+  type GroundsMetrics,
+  type GroundsReplayInput,
+  renderGroundsMetrics,
+} from "./grounds-metrics.ts";
+import {
   type AutonomyMetrics,
   autonomyMetrics,
   type DurableAutonomy,
@@ -272,6 +278,8 @@ export interface LoopMetrics {
    * Churn over churn, so the ratio is coherent; `null` when nothing was added.
    */
   postReviewShare: number | null;
+  /** Grounds share per reviewer and the simulated ladder/brake replay (`grounds-metrics.ts`). */
+  grounds: GroundsMetrics;
   /** What the drive decided and recovered from without a person (`metrics-autonomy.ts`). */
   autonomy: AutonomyMetrics;
 }
@@ -442,6 +450,8 @@ export function computeLoopMetrics(
   siblingCommitOids: ReadonlySet<string>,
   /** The drive state this clone holds for the pull request, `null` for none. */
   durable: DurableAutonomy | null = null,
+  /** The ladder config and durable round evidence the grounds simulation reads, best-effort. */
+  groundsInput: GroundsReplayInput = {},
 ): LoopMetrics {
   // Only INITIATING bot reviews mark a round. A thread reply is recorded as a
   // review, for bots exactly as for humans — the driver's own outcome replies
@@ -610,6 +620,7 @@ export function computeLoopMetrics(
       changedFiles: sample.changedFiles,
     },
     postReviewShare: authored === 0 ? null : inducedSize.additions / authored,
+    grounds: computeGroundsMetrics(sample, groundsInput),
     autonomy: autonomyMetrics(
       sample.threads.map((t) => ({
         autonomy: t.autonomy ?? {
@@ -864,6 +875,7 @@ export function renderLoopMetrics(m: LoopMetrics): string {
   lines.push(
     `  merged     net diff ${m.merged.additions}+/${m.merged.deletions}- across ${plural(m.merged.changedFiles, "file")} (net, not churn — not comparable to the churn figures above)`,
   );
+  lines.push(...renderGroundsMetrics(m.grounds));
   lines.push(...renderAutonomyMetrics(m.autonomy));
   return `${lines.join("\n")}\n`;
 }

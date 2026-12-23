@@ -89,6 +89,12 @@ import { reversalInConversation } from "./lib/provisional.ts";
 import { readLedgerSnapshot, resolveLogin } from "./lib/state/ledger-forge.ts";
 import type { Ledger } from "./lib/state/ledger.ts";
 import { isUsableState } from "./lib/state/schema.ts";
+import type { GroundsReplayInput } from "./lib/grounds-metrics.ts";
+import {
+  defaultConfigPath,
+  loadLadder,
+} from "../../shared/review-threads/ladder.ts";
+import { churnRoundsSetting } from "./lib/status/churn-brake.ts";
 import { type PrSample, resolveRepo, samplePr } from "./lib/sample.ts";
 
 /**
@@ -376,9 +382,51 @@ export interface ReportDeps {
   durableRounds: (pr: string) => Promise<number | null>;
   /** This clone's drive state's autonomy record; absent reads as none held. */
   durableAutonomy?: (pr: string) => Promise<DurableAutonomy | null>;
+  /** The ladder config and durable round evidence the grounds simulation reads; best-effort. */
+  resolveGroundsReplay?: (pr: string) => Promise<GroundsReplayInput>;
   resolveSiblingCommitOids: (sample: PrSample) => Promise<ReadonlySet<string>>;
   resolveEscapeBaseline: typeof resolveEscapeBaseline;
   write: (s: string) => void;
+}
+
+/**
+ * The grounds simulation's inputs, best-effort: the local decline-ladder
+ * config, this clone's durable round paths/records and churn setting. Each
+ * unreadable input leaves its replay unavailable with a reason, never
+ * failing the economy report.
+ */
+export async function resolveGroundsReplay(
+  pr: string,
+): Promise<GroundsReplayInput> {
+  const setting = churnRoundsSetting();
+  const input: GroundsReplayInput = {};
+  try {
+    input.ladder = await loadLadder(defaultConfigPath());
+  } catch (error) {
+    swallow(error, "the decline-ladder config could not be read");
+    input.ladder = null;
+  }
+  if (setting.ok) input.churnRounds = setting.value;
+  const r = await runDriveState(["get", pr], { stderr: "pipe" });
+  if (r.code === 0) {
+    try {
+      const parsed: unknown = JSON.parse(r.stdout);
+      if (isUsableState(parsed, Number.parseInt(pr, 10))) {
+        const s = parsed as {
+          roundPaths?: GroundsReplayInput["roundPaths"];
+          roundRecords?: GroundsReplayInput["roundRecords"];
+          churnAckRound?: number;
+        };
+        if (s.roundPaths !== undefined) input.roundPaths = s.roundPaths;
+        if (s.roundRecords !== undefined) input.roundRecords = s.roundRecords;
+        if (typeof s.churnAckRound === "number")
+          input.churnAckRound = s.churnAckRound;
+      }
+    } catch (error) {
+      swallow(error, "drive-state.ts get printed no JSON");
+    }
+  }
+  return input;
 }
 
 const defaultDeps: ReportDeps = {
@@ -386,6 +434,7 @@ const defaultDeps: ReportDeps = {
   samplePr,
   durableRounds,
   durableAutonomy,
+  resolveGroundsReplay,
   resolveSiblingCommitOids: (sample) =>
     resolveSiblingCommitOids(sample, remoteName()),
   resolveEscapeBaseline,
@@ -418,6 +467,7 @@ export async function runReport(
     await deps.durableRounds(pr),
     await deps.resolveSiblingCommitOids(sample),
     (await deps.durableAutonomy?.(pr)) ?? null,
+    (await deps.resolveGroundsReplay?.(pr)) ?? {},
   );
   const escapeBaseline = await deps.resolveEscapeBaseline();
   deps.write(renderReport(metrics, escapeBaseline, json));

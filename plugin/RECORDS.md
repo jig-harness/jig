@@ -99,6 +99,16 @@ person, so it can be `null` and `gaps` never explains that: the round's
 comments were not all read, or the mark was already unknown and the round read
 no comment.
 
+An entry may also carry optional `grounds`, the reading for every severe
+finding (`high` or `blocker`) the round enumerated: beside its `severity`,
+`status` is `present`, `absent` or `unreadable`, and the four `grounds`
+(`where`, `what`, `when`, `soWhat`) each read the same. A text that cannot be
+read is `unreadable`, never `absent` or `present`. It is a recorded
+observation only: no outcome, ladder verdict, brake, park or exit code reads
+it, and an old record without the field still loads. The triaging pass stores
+its reading beside the severity in the drive's ladder verdicts
+(`ladderVerdicts`), which also carries optional `severity` and `grounds`.
+
 No gate, brake or re-arm reads these records, and they cost nothing else its
 place. A ledger too large for its comment first keeps the newest three entries
 and then none, before any other field is cut. `cut` names either, unless the

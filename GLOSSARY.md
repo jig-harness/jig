@@ -1875,6 +1875,25 @@ make, use the entry's term instead.
   an acceptance into a decline, never the reverse, and the bar lives only in the
   repository's `.config/review-triage.yaml`
   ([triage rubric](plugin/skills/resolve-review-comments/references/triage-rubric.md#the-decline-ladder)).
+<a id="finding-grounds"></a>
+- **Finding grounds** — the four things a finding must show to be treated as
+  blocking: **where** (a concrete location), **what** (the code or text
+  quoted), **when** (the input, state or sequence that triggers it) and **so
+  what** (the consequence a user or operator would see). A finding that cannot
+  say what breaks and how is a question, not a blocking disposition. The
+  triaging pass records whether the four grounds are present, absent or
+  unreadable for every `high` or `blocker` finding, beside the severity it
+  read; the round record holds the reading, and the loop-economy report prints
+  the grounded share per reviewer with denominators and the simulated effect
+  on the ladder and the churn brake. Recording changes no triage outcome,
+  ladder verdict, park or exit code, and an unreadable or missing ground never
+  lowers a severity silently
+  ([M7](modules/M7-pr-lifecycle-review/README.md#core-pieces)).
+<a id="one-way-door"></a>
+- **One-way door** — a choice that is hard or impossible to reverse once
+  shipped: a published interface, a stored format or a migration. A design or
+  maintainability concern is advisory unless it concerns a one-way door
+  ([finding grounds](#finding-grounds)).
 - **Severity format** — how one automated reviewer writes a finding's
   severity: its login, the shape of the field (a bold word, a priority badge,
   one field of a pipe-delimited header) and how its words map onto Jig's

@@ -502,14 +502,30 @@ customization that posts and updates the marked, stamped comment, or the drive
 waits for evidence that never arrives. A profile waits until a consumer has
 validated one.
 
-| Reviewer | Takes | Check run | Summary comment naming the reviewed commit | Review objects | drive-pr profile |
-|----------|-------|-----------|--------------------------------------------|----------------|------------------|
-| [PR-Agent](https://github.com/the-pr-agent/pr-agent) as a GitHub Action | A model key as a secret | The workflow job | Posts one review comment as `github-actions[bot]` and updates it in place; it does not stamp the reviewed commit | No | None |
-| [openai/codex-action](https://github.com/openai/codex-action) | An OpenAI-compatible key as a secret | The workflow job | None of its own: the workflow posts the action's final message, and adds the stamp if it wants one | No | None |
-| [anthropics/claude-code-action](https://github.com/anthropics/claude-code-action) with an API key | An Anthropic key as a secret | The workflow job | One sticky comment with `use_sticky_comment`, plus inline comments; no commit stamp by default | No | None |
-| [opencode GitHub Action](https://opencode.ai/docs/github/) | A model key as a secret, any provider | The workflow job | Replies and comments only as its prompt directs; no commit stamp by default | No | None |
-| [CodeRabbit](https://www.coderabbit.ai/) for public repositories | None: a hosted service, free for open-source repositories on its own terms | Its own check run, `CodeRabbit` | None | Yes: each review names its commit | Built in: `review.reviewer_app: coderabbitai`; default bot login `coderabbitai[bot]` |
-| Reference reviewer, `jig-harness/ai-review` (planned, not yet published) | A model key as a secret, an OpenAI-compatible or Anthropic endpoint the team chooses | Yes | One summary comment updated in place, naming the reviewed commit and any skip, plus inline comments | No | None until published and validated |
+| Reviewer | Takes | Check run | Summary comment naming the reviewed commit | Review objects | drive-pr profile | Finding grounds |
+|----------|-------|-----------|--------------------------------------------|----------------|------------------|-----------------|
+| [PR-Agent](https://github.com/the-pr-agent/pr-agent) as a GitHub Action | A model key as a secret | The workflow job | Posts one review comment as `github-actions[bot]` and updates it in place; it does not stamp the reviewed commit | No | None | Prose — the triaging pass judges them |
+| [openai/codex-action](https://github.com/openai/codex-action) | An OpenAI-compatible key as a secret | The workflow job | None of its own: the workflow posts the action's final message, and adds the stamp if it wants one | No | None | Prose — the triaging pass judges them |
+| [anthropics/claude-code-action](https://github.com/anthropics/claude-code-action) with an API key | An Anthropic key as a secret | The workflow job | One sticky comment with `use_sticky_comment`, plus inline comments; no commit stamp by default | No | None | Prose — the triaging pass judges them |
+| [opencode GitHub Action](https://opencode.ai/docs/github/) | A model key as a secret, any provider | The workflow job | Replies and comments only as its prompt directs; no commit stamp by default | No | None | Prose — the triaging pass judges them |
+| [CodeRabbit](https://www.coderabbit.ai/) for public repositories | None: a hosted service, free for open-source repositories on its own terms | Its own check run, `CodeRabbit` | None | Yes: each review names its commit | Built in: `review.reviewer_app: coderabbitai`; default bot login `coderabbitai[bot]` | Prose — the triaging pass judges them |
+| Reference reviewer, `jig-harness/ai-review` (planned, not yet published) | A model key as a secret, an OpenAI-compatible or Anthropic endpoint the team chooses | Yes | One summary comment updated in place, naming the reviewed commit and any skip, plus inline comments | No | None until published and validated | Prose until its companion issue emits the grounds as fields the drive can read (planned) |
+
+**Finding grounds.** A finding is treated as blocking only when it shows
+[where, what, when and so what](../../GLOSSARY.md#finding-grounds); a
+design or maintainability concern is advisory unless the choice is a
+[one-way door](../../GLOSSARY.md#one-way-door). The table's **Finding
+grounds** column says what each reviewer supplies: a reviewer that emits the
+four grounds as labelled fields (`Where:`, `What:`, `When:`, `So what:`)
+lets the drive read them directly (the reader is
+`plugin/shared/drive/finding-grounds.ts`), while a reviewer that posts
+prose requires the triaging pass to judge them and record the reading
+(`--grounds present|absent|unreadable` or `--finding-text`). Recording
+changes no outcome, ladder verdict, park or exit code; the round record
+holds each severe finding's reading and the loop-economy report prints the
+grounded share per reviewer and the simulated ladder/brake replay. No
+reviewer in the table emits the grounds as fields today; the reference
+reviewer's companion issue covers adding them.
 
 A row names a reviewer a team can add; it does not rank them. An adopter
 chooses on what each posts, what it costs per pull request and who holds the

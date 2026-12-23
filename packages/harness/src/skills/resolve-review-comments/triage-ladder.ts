@@ -70,6 +70,14 @@
  *                     rather than `wont-fix`. The obligation boundary is the
  *                     rubric's and is unchanged by the ladder.
  *   --config          override the config path (tests; a checked-out variant).
+ *   --finding-text    a file holding the finding's own text; for a `high` or
+ *                     `blocker` finding the four grounds (where, what, when,
+ *                     so what) are read from it and recorded beside the
+ *                     severity. Recorded only: it changes no outcome, verdict,
+ *                     park or exit code.
+ *   --grounds         the pass's own reading of the four grounds from prose:
+ *                     `present`, `absent` or `unreadable`. Recorded beside
+ *                     the severity exactly as `--finding-text` is.
  *
  * Prints ONE JSON object on stdout. The fields a caller acts on:
  *
@@ -98,7 +106,16 @@
  * shebang only carries the POSIX direct-execution path.
  */
 
+import { readFileSync } from "node:fs";
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
+import {
+  type FindingGrounds,
+  groundsForStatus,
+  isGroundStatus,
+  isSevereSeverity,
+  readFindingGrounds,
+  unreadableGrounds,
+} from "../../../../../plugin/shared/drive/finding-grounds.ts";
 import {
   fail,
   isDigits,
@@ -286,6 +303,8 @@ export async function main(): Promise<number> {
   let obligatory = false;
   let local = false;
   let configPath = "";
+  let findingText = "";
+  let groundsRaw = "";
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -320,6 +339,14 @@ export async function main(): Promise<number> {
         break;
       case "--config":
         configPath = takeValue(argv, i, a);
+        i += 1;
+        break;
+      case "--finding-text":
+        findingText = takeValue(argv, i, a);
+        i += 1;
+        break;
+      case "--grounds":
+        groundsRaw = takeValue(argv, i, a);
         i += 1;
         break;
       case "--obligatory":
@@ -428,6 +455,13 @@ export async function main(): Promise<number> {
       2,
       "triage-ladder.ts: --key requires --pr and a single-line finding key",
     );
+  if (findingText !== "" && groundsRaw !== "")
+    fail(2, "triage-ladder.ts: pass only one of --finding-text and --grounds");
+  if (groundsRaw !== "" && !isGroundStatus(groundsRaw))
+    fail(
+      2,
+      `triage-ladder.ts: --grounds must be present, absent or unreadable (got '${groundsRaw}')`,
+    );
 
   if (local) requireLocalContext(pr, key);
 
@@ -482,6 +516,11 @@ export async function main(): Promise<number> {
   const verdict = resolveStance(loaded, input, obligatory);
   verdict.anomalies = [...anomalies, ...verdict.anomalies];
   for (const line of verdict.anomalies) console.error(`triage-ladder: ${line}`);
+  const recordedGrounds = severeGroundsReading(
+    severity,
+    findingText,
+    groundsRaw,
+  );
   if (key !== "") {
     const saved = await run(
       skillArgv("drive-pr", "drive-state", ["record-ladder", pr]),
@@ -490,6 +529,10 @@ export async function main(): Promise<number> {
           key,
           stance: verdict.stance,
           round: verdict.round,
+          severity,
+          ...(recordedGrounds === undefined
+            ? {}
+            : { grounds: recordedGrounds }),
         }),
         timeoutSec: 60,
       },
@@ -507,4 +550,27 @@ export async function main(): Promise<number> {
 
 if (import.meta.main) runMain("triage-ladder", main);
 
-export { interpretRoundResult };
+/**
+ * The grounds reading recorded beside the severity for a `high` or `blocker`
+ * finding. A missing text or reading records `unreadable`, never absent or
+ * present, so recall comes first; no verdict, park or exit reads it.
+ */
+function severeGroundsReading(
+  severity: string,
+  findingText: string,
+  groundsRaw: string,
+): FindingGrounds | undefined {
+  if (!isSevereSeverity(severity)) return undefined;
+  if (findingText !== "") {
+    try {
+      return readFindingGrounds(readFileSync(findingText, "utf8"));
+    } catch {
+      return unreadableGrounds();
+    }
+  }
+  if (groundsRaw !== "")
+    return groundsForStatus(groundsRaw as "present" | "absent" | "unreadable");
+  return unreadableGrounds();
+}
+
+export { interpretRoundResult, severeGroundsReading };

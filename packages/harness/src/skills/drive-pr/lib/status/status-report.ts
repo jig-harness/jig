@@ -3,6 +3,7 @@
  * `drive-status.ts --json` prints: its fields, and the empty report an
  * evaluation starts from, in which every measurement reads as not measured.
  */
+import type { SevereFindingGrounds } from "../../../../../../../plugin/shared/drive/finding-grounds.ts";
 import type { RecordedRoundEvidence } from "../state/churn-facts.ts";
 import type { RoundGap } from "../state/round-records.ts";
 import type { CiReport } from "./evidence.ts";
@@ -131,6 +132,8 @@ export interface StatusReport extends CiReport {
    * `null` when nothing enumerated them (`round-evidence.ts`).
    */
   roundSevere: boolean | null;
+  /** The grounds reading of each severe finding the round enumerated; `null` when not measured. */
+  roundGrounds: SevereFindingGrounds[] | null;
 }
 
 /** On `CHECK_RUNS_UNREADABLE`: what the driver records on its stop. */
@@ -242,6 +245,7 @@ export function emptyReport(): StatusReport {
     churnParkKeys: null,
     openThreadPaths: null,
     roundSevere: null,
+    roundGrounds: null,
     ci: "",
     failingCheckNames: null,
     failingCheckRunNames: null,

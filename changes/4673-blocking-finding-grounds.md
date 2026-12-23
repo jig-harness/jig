@@ -1,0 +1,25 @@
+---
+release: minor
+---
+
+Triage now records the four grounds a blocking finding must show, beside
+the severity it read, without changing any outcome or verdict.
+
+### Added
+
+- M7 states the four finding grounds (where, what, when, so what), the
+  question and one-way-door rules, and the glossary terms
+  ([M7](../modules/M7-pr-lifecycle-review/README.md),
+  [glossary](../GLOSSARY.md)).
+- The round record holds the grounds reading for every severe (`high` or
+  `blocker`) finding, and the triaging pass records its reading beside the
+  severity in the drive's ladder verdicts
+  ([triage rubric](../plugin/skills/resolve-review-comments/references/triage-rubric.md#finding-grounds)).
+- The loop-economy report prints the grounded share per reviewer with
+  denominators, unreadable counted apart, and a declared simulation of the
+  ladder and churn-brake effect of reading ungrounded severe claims one
+  severity lower
+  ([loop cost](../plugin/skills/drive-pr/references/loop-cost.md)).
+- The reviewer mapping table carries a finding-grounds column saying whether
+  each reviewer emits the grounds as fields or the pass judges them from
+  prose ([M7 mappings](../modules/M7-pr-lifecycle-review/mappings.md#review-bots--harness-the-tool-registry)).

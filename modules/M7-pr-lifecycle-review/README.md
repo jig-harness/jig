@@ -42,6 +42,19 @@ automation, and the human checkpoints kept explicit.
 > never grants untrusted code access to secrets. The reviewer runtime, prompts,
 > and active policy come from a pinned external source, a separately hosted
 > service, or the target base branch — never from the PR head being reviewed.
+> **A finding is treated as blocking only when it shows its four
+> [finding grounds](../../GLOSSARY.md#finding-grounds)**: where (a concrete
+> location), what (the code or text quoted), when (the input, state or
+> sequence that triggers it) and so what (the consequence a user or operator
+> would see). A finding that cannot say what breaks and how is a question; a
+> design or maintainability concern is advisory unless the choice is a
+> [one-way door](../../GLOSSARY.md#one-way-door). Triage records, for every
+> `high` or `blocker` finding, whether the four grounds are present, absent
+> or unreadable beside the severity it read; the round record holds that
+> reading, and the loop-economy report prints the grounded share per
+> reviewer and the replayed effect on the ladder and the brake as a declared
+> simulation. Recording changes no outcome, verdict, park or exit code;
+> an unreadable or missing ground never lowers a severity silently.
 
 Everything below is one tool-independent statement made mechanical; concrete
 per-forge, per-bot wiring lives in [mappings.md](mappings.md).
@@ -245,6 +258,28 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
    [`PR-LIFECYCLE.md`](templates/PR-LIFECYCLE.md) is the copyable form, and
    [mappings.md](mappings.md#the-post-merge-stage) says how each class is
    checked per forge and tracker.
+13. **Blocking findings state their grounds** — a finding is treated as
+   blocking only when it shows four things: **where** (a concrete location),
+   **what** (the code or text quoted), **when** (the input, state or
+   sequence that triggers it) and **so what** (the consequence a user or
+   operator would see). A finding that cannot say what breaks and how is a
+   question, not a blocking disposition. A design or maintainability concern
+   is advisory unless the choice is a [one-way door](../../GLOSSARY.md#one-way-door)
+   (such as a published interface, a stored format or a migration). The
+   triaging pass records whether the four grounds are present, absent or
+   unreadable for every `high` or `blocker` finding, beside the severity it
+   read; the round record holds the reading, and the loop-economy report
+   prints the grounded share per reviewer with denominators and what the
+   churn brake and the ladder would have done had ungrounded claims been
+   read one severity lower, labelled as a simulation with its thresholds
+   declared before the replay is read. This is a recorded observation only:
+   it changes no triage outcome, ladder verdict, brake, park or exit code.
+   Recall comes first: an unreadable or missing ground never lowers a
+   severity silently, and any later change that lets grounds affect the
+   ladder or the brake is a separate decision on the replay's result. The
+   reviewer table in [mappings.md](mappings.md#review-bots--harness-the-tool-registry)
+   says whether each reviewer emits the grounds as fields the drive can
+   read, or the pass must judge them from prose.
 
 ## Help the next person take responsibility for the change
 
@@ -354,7 +389,12 @@ justify a larger trial ([Future](#future)).
   runtime, prompts, or active policy from the PR head it is reviewing; and
   a post-merge stage settles each class of residual obligation as owed (filed
   or done) or not owed (with evidence), including that every deferred reply
-  produced a tracked item.
+  produced a tracked item; and a finding claimed blocking states its four
+  [finding grounds](../../GLOSSARY.md#finding-grounds), the triage pass
+  records their reading for every `high` or `blocker` finding, the round
+  record holds it, and the loop-economy report prints the grounded share
+  per reviewer and the simulated ladder/brake replay, without any outcome,
+  verdict, park or exit code reading it.
 - **Strict** — the unresolved-threads gate and the PR-target safety lint run in
   CI (the authority); the declared verdict is validated by whatever *posts* the
   reply, at write time, with an opt-out for replies that are not verdicts; the
@@ -488,7 +528,11 @@ not make the reviewer's findings readable. The drive reads findings from
 unresolved review threads, and from summary-only bodies only in a format it has
 a profile for. Teams that drive with drive-pr need a reviewer that produces that evidence, and
 [mappings.md](mappings.md#review-bots--harness-the-tool-registry) says what
-each reviewer Jig knows of meets.
+each reviewer Jig knows of meets. The same table's **Finding grounds**
+column says whether a reviewer emits the four grounds as labelled fields the
+drive can read, or the triaging pass must judge them from prose; a reviewer
+that posts prose is recorded from the pass's reading, never guessed by the
+drive.
 
 Jig's **reference reviewer** implements the contract
 ([ADR-0027](../../docs/adr/ADR-0027-jig-ships-a-reference-reviewer.md)). It

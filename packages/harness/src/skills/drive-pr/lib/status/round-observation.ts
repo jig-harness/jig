@@ -124,6 +124,9 @@ export function roundObservation(report: StatusReport): RoundObservation {
     unresolved: observed(facts.unresolved),
     buildFailed: observed(facts.buildFailed),
     conflict: observed(facts.conflict),
+    ...(report.roundGrounds === null || report.roundGrounds.length === 0
+      ? {}
+      : { grounds: report.roundGrounds }),
     gaps: Object.fromEntries(
       Object.entries(facts).flatMap(([fact, reading]) =>
         "gap" in reading ? [[fact, reading.gap]] : [],

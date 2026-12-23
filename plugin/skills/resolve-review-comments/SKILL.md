@@ -277,14 +277,14 @@ accept bar, and one that does not becomes `wont-fix` (or `deferred`, when the
 work is obligatory) with the ladder's own reply. The bar is read mechanically —
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments triage-ladder --severity <sev> --tier <tier> --category <cat|unknown> --self-inflicted <true|false|unknown> --pr N --key <threadId|fingerprint> [--obligatory]
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-review-comments triage-ladder --severity <sev> --tier <tier> --category <cat|unknown> --self-inflicted <true|false|unknown> --pr N --key <threadId|fingerprint> [--obligatory] [--grounds <present|absent|unreadable>] [--finding-text <file>]
 ```
 
 — run from the repository root with Bun available. The finding key records
 its verdict for this review round; an accepted hold without a matching
 accepting verdict is refused (exit 2). In a standalone installation without
 `drive-pr`, omit `--key`: the ladder still computes its answer, and no drive
-hold exists to record or release.
+hold exists to record or release. For a `high` or `blocker` finding, pass `--grounds` (the pass's prose reading) or `--finding-text` (a text the reader can read) to record whether its four [finding grounds](references/triage-rubric.md#finding-grounds) are present, absent or unreadable beside the severity; it is an observation only, changes no outcome, verdict, park or exit code, and a missing reading records `unreadable`, never lowering a severity silently.
 `--tier` is the finding's rank in the rubric's
 [Priorities](references/triage-rubric.md#priorities): 1 CI pipelines and
 quality gates, 2 production code, 3 docs, 4 tests (a vacuous test ranks 1).

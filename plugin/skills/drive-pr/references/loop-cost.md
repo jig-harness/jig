@@ -56,6 +56,13 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
              post-review 3273+/553- over 22 commits after review started
              post-review share of authored additions: 99.5% (temporal, not causal)
   merged     net diff 2777+/45- across 2 files (net, not churn — not comparable to the churn figures above)
+  grounds    2/3 severe bot findings grounded (66.7%) · 1 unreadable · 0 absent
+             (severe = high or blocker; grounds = where, what, when and so what; inline threads only)
+             bot-app — 2/3 severe claims grounded (66.7%) · 1 unreadable · 0 absent
+             thresholds declared before the replay is read: act on a reviewer with 1+ severe claim(s) whose grounded share is below 50.0%, or when the simulated ladder or churn-brake outcome changes
+  simulation (NOT applied — what the ladder and the churn brake would have done had ungrounded severe claims been read one severity lower):
+    ladder   no change over 1 ungrounded severe claim(s) (simulated)
+    brake    would park: same-file on a.ts in rounds 1, 2, 3, 4 (simulated)
   defect-escape anchor: N/M declined findings escaped (≈X.X%), measured YYYY-MM-DD → YYYY-MM-DD — <baseline document> (policy: drive-pr references/loop-cost.md)
 ```
 
@@ -132,6 +139,23 @@ What is load-bearing about the numbers:
   is invisible here and can read as a flattering 0% while that reviewer's
   summary-only ladder entries go silently `unknown` — the printed block says
   so on every run rather than leaving the gap to a source comment.
+
+**The `grounds` block is the severe-finding grounds reading, made visible.**
+For every reviewer, it prints the grounded share of its `high` and `blocker`
+findings with denominator (`grounded/severe`), with `unreadable` counted apart
+from `absent`; a finding whose text could not be read is `unreadable`, never
+`absent` or grounded. The threshold declaration comes **before** the replay
+is read, so a reader cannot choose a threshold after seeing the result. The
+`simulation` lines are explicitly NOT applied: they print what the decline
+ladder and the structural-churn brake would have done had ungrounded severe
+claims been read one severity lower (one step: `blocker` → `high`, `high` →
+`medium`), using the local `.config/review-triage.yaml`, this clone's durable
+round records/paths and the churn setting, each best-effort; an unavailable
+input says why. Recording grounds changes no triage outcome, ladder verdict,
+brake, park or exit code, and an unreadable or missing ground never lowers a
+severity silently
+([triage rubric](../../resolve-review-comments/references/triage-rubric.md#finding-grounds),
+[M7](https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/README.md#core-pieces)).
 
 It is a report and nothing acts on it: no gate consumes it, no round changes
 because of it, and `drive.ts` calls it best-effort — a converged drive still
