@@ -124,11 +124,11 @@ async function waitForWorkerRemoved(page: Page): Promise<void> {
 }
 
 interface TestPage {
-  advanceReleaseTime(ms: number): void;
+  advanceReleaseTime(ms: number): number;
 }
 
-async function advanceReleaseTime(page: Page, ms: number): Promise<void> {
-  await page.evaluate(
+async function advanceReleaseTime(page: Page, ms: number): Promise<number> {
+  return await page.evaluate(
     (elapsed) =>
       (globalThis as typeof globalThis & TestPage).advanceReleaseTime(elapsed),
     ms,
@@ -159,16 +159,26 @@ async function observeWorkerLooks(
       ReturnType<typeof setTimeout>,
       { at: number; fire: () => void }
     >();
+    const reportSchedule = () => {
+      document.documentElement?.toggleAttribute(
+        "data-release-timer",
+        pending.size > 0,
+      );
+    };
     let elapsed = 0;
     Date.now = () => realNow() + elapsed;
     browser.advanceReleaseTime = (ms) => {
       elapsed += ms;
+      let fired = 0;
       for (const [id, timer] of pending) {
         if (timer.at > Date.now()) continue;
         pending.delete(id);
         cancel(id);
+        fired += 1;
         timer.fire();
       }
+      reportSchedule();
+      return fired;
     };
     globalThis.setTimeout = new Proxy(schedule, {
       apply(target, receiver, args) {
@@ -186,16 +196,30 @@ async function observeWorkerLooks(
           at: Date.now() + delay,
           fire: () => callback(...rest),
         });
+        reportSchedule();
         return id;
       },
     });
     globalThis.clearTimeout = new Proxy(cancel, {
       apply(target, receiver, args) {
-        pending.delete(args[0]);
+        if (pending.delete(args[0])) reportSchedule();
         return Reflect.apply(target, receiver, args);
       },
     });
     if (!browser.ServiceWorkerRegistration) return;
+    const worker = (
+      navigator as unknown as {
+        serviceWorker: { getRegistration(scope?: string): Promise<unknown> };
+      }
+    ).serviceWorker;
+    const getRegistration = worker.getRegistration.bind(worker);
+    worker.getRegistration = (scope) => {
+      const root = document.documentElement;
+      root.dataset.workerLookups = String(
+        Number(root.dataset.workerLookups ?? 0) + 1,
+      );
+      return getRegistration(scope);
+    };
     const markFinished = () => {
       const root = document.documentElement;
       root.dataset.workerLooks = String(
@@ -229,6 +253,10 @@ async function waitForLooks(page: Page, count: number): Promise<void> {
       Number(document.documentElement.dataset.workerLooks ?? 0) >= expected,
     count,
   );
+}
+
+async function waitForScheduledLook(page: Page): Promise<void> {
+  await page.locator("html[data-release-timer]").waitFor({ state: "attached" });
 }
 
 async function openCachedPage(
@@ -391,7 +419,8 @@ async function runHubAheadOfFront(
 
     // Assets catch up to B while the feed stays Live (no feed interruption).
     assetsSocket = stackB.assets.socketPath;
-    await advanceReleaseTime(idlePage, 15_000);
+    await waitForScheduledLook(idlePage);
+    expect(await advanceReleaseTime(idlePage, 15_000)).toBe(1);
     await waitForBuild(idlePage, nextBuild);
     await idlePage.getByText("Live", { exact: true }).waitFor();
     expect(
@@ -497,6 +526,10 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
     await page.waitForLoadState("load");
 
     // Assets move ahead to B while feed still announces A.
+    await advanceReleaseTime(page, 10_500);
+    const lookupsBefore = await page
+      .locator("html")
+      .getAttribute("data-worker-lookups");
     const loadsBefore = loads();
     swRequests = 0;
     swScriptRequests = 0;
@@ -509,12 +542,15 @@ async function runFrontAheadOfHub(browser: Browser): Promise<void> {
       },
       stackA.feed.socketPath,
     );
-    await advanceReleaseTime(page, 1_500);
+    expect(await advanceReleaseTime(page, 1_500)).toBe(0);
     expect(
       await page.evaluate(() =>
         document.documentElement.getAttribute("data-device-build"),
       ),
     ).toBe(startBuild);
+    expect(await page.locator("html").getAttribute("data-worker-lookups")).toBe(
+      lookupsBefore,
+    );
     expect(swRequests).toBe(0);
     expect(loads()).toBe(loadsBefore);
 
@@ -638,9 +674,10 @@ async function runFrontCatchesUpAfterExhaustion(
     const look1At = await page.evaluate(() => Date.now());
 
     // Look 2 on the first growing staggered timer (~15 s) while staying Live.
-    await advanceReleaseTime(page, 12_000);
+    await waitForScheduledLook(page);
+    expect(await advanceReleaseTime(page, 12_000)).toBe(0);
     expect(swScriptRequests).toBe(1);
-    await advanceReleaseTime(page, 3_000);
+    expect(await advanceReleaseTime(page, 3_000)).toBe(1);
     await waitForLooks(page, preReleaseLooks + 2);
     expect(swScriptRequests).toBe(2);
     expect(
@@ -649,7 +686,8 @@ async function runFrontCatchesUpAfterExhaustion(
 
     // Wait past the 10 s cooldown: next timer is 1 min, so zero extra timed
     // looks occur in the meantime.
-    await advanceReleaseTime(page, 10_500);
+    await waitForScheduledLook(page);
+    expect(await advanceReleaseTime(page, 10_500)).toBe(0);
     expect(swScriptRequests).toBe(2);
 
     // Look 3 pulled forward by a later return to Live.
@@ -665,7 +703,8 @@ async function runFrontCatchesUpAfterExhaustion(
     expect(swScriptRequests).toBe(3);
 
     // Look 4 pulled forward by another return to Live past cooldown.
-    await advanceReleaseTime(page, 10_500);
+    await waitForScheduledLook(page);
+    expect(await advanceReleaseTime(page, 10_500)).toBe(0);
     await cycleFeed(
       page,
       proxy,
@@ -678,9 +717,9 @@ async function runFrontCatchesUpAfterExhaustion(
     expect(swScriptRequests).toBe(4);
 
     // The series ends while Live. A front that catches up afterward needs a fresh Live transition.
-    await advanceReleaseTime(page, 10_500);
+    expect(await advanceReleaseTime(page, 10_500)).toBe(0);
     assetsSocket = stackB.assets.socketPath;
-    await advanceReleaseTime(page, 1_500);
+    expect(await advanceReleaseTime(page, 1_500)).toBe(0);
     expect(swScriptRequests).toBe(4);
     expect(loads()).toBe(loadsBefore);
     expect(
@@ -795,7 +834,8 @@ async function runWorkerOffTwoSteps(browser: Browser): Promise<void> {
 
     // Step 2: assets switch to `off` while feed stays Live (no reconnect).
     assetsSocket = stackOff.assets.socketPath;
-    await advanceReleaseTime(idlePage, 15_000);
+    await waitForScheduledLook(idlePage);
+    expect(await advanceReleaseTime(idlePage, 15_000)).toBe(1);
     await waitForWorkerRemoved(idlePage);
     await idlePage.getByText("Live", { exact: true }).waitFor();
     expect(await idlePage.locator("script[src]").getAttribute("src")).toBe(
