@@ -75,38 +75,37 @@ export type ReviewerPosition = "behind" | "at" | "past" | "unknown";
 const GIT = Bun.which("git");
 
 /**
- * Commit ids by repository and revision, shared by every position asked in this
- * process; only a resolved id is kept, since a revision git cannot resolve now
- * may resolve after a fetch.
+ * Verified full commit ids by repository, shared by every position asked in
+ * this process. Abbreviations are never cached because a later fetch or commit
+ * can make a once-unique prefix ambiguous; unresolvable ids are never cached
+ * because a later fetch can supply them.
  */
-const commitIds = new Map<string, string>();
+const knownCommits = new Set<string>();
 
-// Resolve only a commit object id: no ref names and no tag peeling. An
-// abbreviation lists object ids (never `rev-parse <name>`, which would prefer
-// a ref spelled like the hex), and only commits compete for it.
-function commitId(git: string, rev: string, cwd?: string): string | null {
-  const root = cwd ?? process.cwd();
-  const key = `${root}\0${rev}`;
-  const known = commitIds.get(key);
-  if (known !== undefined) return known;
-  let candidates: string[];
-  if (rev.length === 40) {
-    if (!/^[0-9a-f]{40}$/i.test(rev)) return null;
-    candidates = [rev.toLowerCase()];
-  } else {
-    if (!/^[0-9a-f]{4,39}$/i.test(rev)) return null;
-    const listed = spawnSync(
-      git,
-      ["rev-parse", `--disambiguate=${rev.toLowerCase()}`],
-      {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        ...(cwd === undefined ? {} : { cwd }),
-      },
-    );
-    if (listed.status !== 0 || !listed.stdout.trim()) return null;
-    candidates = listed.stdout.trim().split(/\r?\n/);
-  }
+function gitOpts(cwd?: string): { cwd?: string } {
+  return cwd === undefined ? {} : { cwd };
+}
+
+function candidateIds(
+  git: string,
+  lower: string,
+  cwd?: string,
+): string[] | null {
+  if (lower.length === 40) return [lower];
+  const listed = spawnSync(git, ["rev-parse", `--disambiguate=${lower}`], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    ...gitOpts(cwd),
+  });
+  const out = listed.status === 0 ? listed.stdout.trim() : "";
+  return out === "" ? null : out.split(/\r?\n/);
+}
+
+function uniqueCommitId(
+  git: string,
+  candidates: string[],
+  cwd?: string,
+): string | null {
   const typed = spawnSync(
     git,
     ["--no-replace-objects", "cat-file", "--batch-check=%(objecttype)"],
@@ -114,19 +113,32 @@ function commitId(git: string, rev: string, cwd?: string): string | null {
       encoding: "utf8",
       input: `${candidates.join("\n")}\n`,
       stdio: ["pipe", "pipe", "pipe"],
-      ...(cwd === undefined ? {} : { cwd }),
+      ...gitOpts(cwd),
     },
   );
   if (typed.status !== 0) return null;
   const types = typed.stdout.trim().split(/\r?\n/);
-  if (
-    types.length !== candidates.length ||
-    types.some((type) => !/^(blob|tree|tag|commit)$/.test(type))
-  )
-    return null;
+  const valid =
+    types.length === candidates.length &&
+    types.every((type) => /^(blob|tree|tag|commit)$/.test(type));
+  if (!valid) return null;
   const commits = candidates.filter((_, index) => types[index] === "commit");
-  const id = commits.length === 1 ? (commits[0] ?? null) : null;
-  if (id !== null) commitIds.set(key, id);
+  return commits.length === 1 ? (commits[0] ?? null) : null;
+}
+
+// Resolve only a commit object id: no ref names and no tag peeling. An
+// abbreviation lists object ids (never `rev-parse <name>`, which would prefer
+// a ref spelled like the hex), and only commits compete for it.
+function commitId(git: string, rev: string, cwd?: string): string | null {
+  if (!/^[0-9a-f]{4,40}$/i.test(rev)) return null;
+  const lower = rev.toLowerCase();
+  const isFull = lower.length === 40;
+  const key = `${cwd ?? process.cwd()}\0${lower}`;
+  if (isFull && knownCommits.has(key)) return lower;
+  const candidates = candidateIds(git, lower, cwd);
+  if (candidates === null) return null;
+  const id = uniqueCommitId(git, candidates, cwd);
+  if (isFull && id !== null) knownCommits.add(key);
   return id;
 }
 
