@@ -26,6 +26,7 @@ import {
   WORKFLOW_CONVENTION_LINT,
 } from "./skipped-required-run.ts";
 import { clearParkedFinding, parkFinding } from "./state/park-finding.ts";
+import type { StateWriteFence } from "./state/store.ts";
 
 /**
  * What the check found: `none` with only skips, `wait` for a run that may
@@ -37,12 +38,12 @@ export type SkippedRunAnswer = "none" | "wait" | "parked" | "workflow-change";
 
 /**
  * What stops a park its caller no longer owns: `signal` ends the check, and
- * one ended parks nothing and waits; `fence` runs inside the drive state's
- * lock as the park is written, and throws to stop it.
+ * one ended parks nothing and waits. The fence runs in the transaction that
+ * writes or clears the park, and throws to stop that change.
  */
 export interface ParkGuard {
   signal?: AbortSignal;
-  fence?: () => Promise<void>;
+  fence?: StateWriteFence;
 }
 
 interface SkippedRunInput {
@@ -115,7 +116,7 @@ export async function stopOnSkippedRequiredRun(
       : await confirmSkipped(head, input);
   if (named === "wait" || signal?.aborted) return "wait";
   if (named.length === 0) {
-    await clearParkedFinding(pr, SKIPPED_RUN_PARK_KEY);
+    await clearParkedFinding(pr, SKIPPED_RUN_PARK_KEY, guard.fence);
     return "none";
   }
   if (beforePush) {
@@ -144,7 +145,7 @@ export async function stopOnSkippedRequiredRun(
     pr,
     SKIPPED_RUN_PARK_KEY,
     skippedRunDecision(head, named),
-    guard.fence,
+    guard,
   );
   return "parked";
 }

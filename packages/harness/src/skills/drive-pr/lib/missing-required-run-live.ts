@@ -85,7 +85,7 @@ async function workflowFiles(
  * (`skipped-required-run`) when a required check's runs since the hold's
  * release on it are all skips. `guard.signal` ends the read of the base
  * branch's labels setting, and an ended check parks nothing; `guard.fence`
- * runs inside the drive state's lock as either park is written, and throws
+ * runs in the transaction that writes either park, and throws
  * to stop it.
  */
 export async function parkZeroWorkflowRuns(
@@ -128,7 +128,7 @@ export async function parkZeroWorkflowRuns(
     return "none";
 
   const decision = zeroRunDecision(head, missing);
-  await parkFinding(pr, MISSING_RUN_PARK_KEY, decision, guard.fence);
+  await parkFinding(pr, MISSING_RUN_PARK_KEY, decision, guard);
   console.error(decision.call.question);
   return "parked";
 }

@@ -8,6 +8,6 @@ release: patch
   after waiting for identity discovery, pacing, or budget admission.
 - Cancelling a drive's GitHub read ends a request already under way. A drive
   that loses its lock while it checks for missing workflow runs stops reading
-  the base branch's label settings at once, and parks nothing for missing or
-  skipped required runs, even when the lock is lost while the park is being
-  written.
+  the base branch's label settings at once. The drive changes the parked
+  decision for missing or skipped required runs only when it can confirm
+  ownership in the same transaction as the change.

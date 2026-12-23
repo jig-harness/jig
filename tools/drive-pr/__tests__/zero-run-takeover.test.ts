@@ -143,3 +143,104 @@ process.exit(0);`,
     rmSync(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test.each([
+  "renewal error",
+  "successor already holds",
+  "takeover at write",
+  "takeover before clearing a skipped-run park",
+])(
+  "the zero-run park checks lock ownership at commit: %s",
+  async (scenario) => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-zero-run-takeover-"));
+    try {
+      copyEmptyRepo(dir, gitIdentityEnv());
+      const result = await runWithFakeGh({
+        dir,
+        unset: ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_REPO"],
+        gh: gh("no read hangs"),
+        code: `import { Database } from "bun:sqlite";
+Object.assign(process.env, {
+  JIG_GH_CACHE: "off",
+  JIG_FORGE_BUDGET: "off",
+  JIG_GITHUB_TRANSPORT: "gh",
+  JIG__ci__required_checks: '["tests"]',
+  DRIVE_PR_STATE_DIR: process.cwd() + "/state",
+  DRIVE_PR_MISSING_RUN_GRACE_MS: "0",
+});
+const { zeroRunWitness } = await import(${JSON.stringify(join(DRIVER, "zero-run-witness.ts"))});
+const { acquire, prLockName } = await import(${JSON.stringify(join(DRIVER, "locks.ts"))});
+const { driveDb } = await import(${JSON.stringify(join(DRIVER, "../state/db.ts"))});
+const { openStore } = await import(${JSON.stringify(join(DRIVER, "../state/store.ts"))});
+const { parkFinding } = await import(${JSON.stringify(join(DRIVER, "../state/park-finding.ts"))});
+const { SKIPPED_RUN_PARK_KEY, skippedRunDecision } = await import(${JSON.stringify(join(DRIVER, "../skipped-required-run.ts"))});
+const store = await openStore("7");
+const lock = { stateDir: store.stateDir, name: prLockName("7"), what: "PR" };
+acquire(lock, "7");
+const { db, path, clone } = driveDb(store.stateDir);
+using rival = new Database(path);
+rival.run("PRAGMA busy_timeout = 0");
+const takeOver = () => rival.run(
+  "UPDATE locks SET token = 'successor' WHERE clone = ? AND name = ? AND token = ?",
+  [clone, lock.name, lock.nonce],
+).changes === 1;
+const scenario = ${JSON.stringify(scenario)};
+const existingPark = scenario === "takeover before clearing a skipped-run park";
+if (existingPark) {
+  await parkFinding("7", SKIPPED_RUN_PARK_KEY, skippedRunDecision("${HEAD}", ["tests"]));
+  await store.update((state) => ({
+    ...state,
+    ciHold: {
+      phase: "released", source: "drive", head: "${HEAD}", actor: "octo",
+      eventId: "released", createdAt: "2026-09-10T09:59:00Z", checkRunWatermark: 1,
+    },
+  }));
+}
+let takeover = "not attempted";
+if (scenario === "renewal error") {
+  db.run(\`CREATE TRIGGER reject_renewal BEFORE UPDATE OF renewed_at ON locks
+    WHEN OLD.name = 'pr-drive-7' BEGIN SELECT RAISE(ABORT, 'renewal failed'); END\`);
+} else if (scenario === "successor already holds" || existingPark) {
+  takeover = takeOver() ? "replaced" : "missing";
+} else {
+  const run = db.run.bind(db);
+  db.run = (sql, ...args) => {
+    if (sql.startsWith("INSERT INTO drive_state")) {
+      try {
+        takeover = takeOver() ? "replaced" : "missing";
+      } catch (error) {
+        if (error.code !== "SQLITE_BUSY") throw error;
+        takeover = "busy";
+      }
+    }
+    return run(sql, ...args);
+  };
+}
+const answer = await zeroRunWitness("7", "${HEAD}", 0, [lock]);
+const parked = store.read().state.parked.map((park) => park.key);
+console.log(JSON.stringify({ answer, takeover, parked }));`,
+      });
+      expectSpawnExit(result, 0);
+      expect(JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "")).toEqual(
+        scenario === "takeover at write"
+          ? {
+              answer: "parked",
+              takeover: "busy",
+              parked: ["missing-required-run"],
+            }
+          : {
+              answer: "none",
+              takeover:
+                scenario === "renewal error" ? "not attempted" : "replaced",
+              parked:
+                scenario === "takeover before clearing a skipped-run park"
+                  ? ["skipped-required-run"]
+                  : [],
+            },
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
