@@ -77,6 +77,7 @@ export interface SlackActionBridgeOptions {
 
 import {
   acknowledgeJournalPhase,
+  refuseUnconfirmedAck,
   type BridgeDiagnostic,
   reportBridgeDiagnostic as reportDiagnostic,
   safeBridgeErrorCode as safeErrorCode,
@@ -699,6 +700,17 @@ export function createSlackActionBridge(options: SlackActionBridgeOptions) {
   ): Promise<void> {
     for (const record of batch) {
       if (parentSignal?.aborted) break;
+      if (record.ackState === "acking") {
+        const outcome = await refuseUnconfirmedAck(
+          journal,
+          config.teamId,
+          record.interactionId,
+          listSignal,
+          options.onDiagnostic,
+        );
+        results.push({ interactionId: record.interactionId, outcome });
+        continue;
+      }
       if (record.ackState !== "acked") continue;
       const outcome = await recoverOnePending(record, responder, parentSignal);
       await deferTransientFailure(record, outcome, listSignal);

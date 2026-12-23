@@ -110,7 +110,9 @@ const REDACTED_RECEIPT_PREFIX = "legacy-inline:";
 function legacyReceiptImage(receipt: string | null): string | null {
   if (receipt === null) return null;
   const metadata = parseSettledMetadata(receipt);
-  return metadata !== undefined && metadata.evidenceRev === undefined
+  // Only an evidence pointer stays; an unparseable receipt keeps no content.
+  if (metadata === undefined) return `${REDACTED_RECEIPT_PREFIX}unreadable`;
+  return metadata.evidenceRev === undefined
     ? `${REDACTED_RECEIPT_PREFIX}${metadata.status}`
     : receipt;
 }

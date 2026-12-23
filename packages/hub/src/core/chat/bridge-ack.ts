@@ -5,6 +5,7 @@
 import type { HubClock, startDeadline } from "../clock.ts";
 import { type Outcome, failed, ok } from "../outcome.ts";
 import type {
+  BridgeActionOutcome,
   BridgeFailureCode,
   BridgeFailureEvidence,
   ChatInteractionJournal,
@@ -169,4 +170,31 @@ export async function sendAckWithIntent(input: {
     );
   }
   return ok(undefined);
+}
+
+/** ADR-0022: an interaction a crash interrupted is finished or refused. Its
+ * ack send was never recorded and Slack did not redeliver it in time. */
+export async function refuseUnconfirmedAck(
+  journal: ChatInteractionJournal,
+  workspaceId: string,
+  interactionId: string,
+  signal: AbortSignal,
+  onDiagnostic: BridgeDiagnostic | undefined,
+): Promise<BridgeActionOutcome> {
+  const reason =
+    "Jig could not confirm this interaction's acknowledgement before a restart and did not run it. Try again.";
+  const settled = await journal.settle(
+    {
+      workspaceId,
+      interactionId,
+      status: "refused",
+      refusalCode: "confirmation-required",
+      refusalReason: reason,
+    },
+    signal,
+  );
+  if (!settled.ok) {
+    reportBridgeDiagnostic(onDiagnostic, "journal", settled.failure.code);
+  }
+  return failed("confirmation-required", { reason, acknowledged: true });
 }

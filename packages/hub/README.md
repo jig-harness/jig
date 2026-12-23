@@ -3860,8 +3860,9 @@ Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
   `ChatActorDirectory` port. Admits each interaction durably before acknowledging
   within Slack's 3-second budget, and records the successful acknowledgement
   send before crash recovery (`recoverPending`) may execute an admission. If
-  the send's outcome was never durably recorded, the pending action waits for
-  a successful Slack redelivery. The journal stores personal and
+  the send's outcome was never durably recorded, the pending action waits ten
+  minutes for a Slack redelivery, and recovery then refuses it without running
+  it. The journal stores personal and
   free-text fields in erasable recovery-log evidence. Settlement purges input,
   while retention pruning and subject erasure purge settled evidence. The
   bridge turns each verified interaction, including redeliveries, into one

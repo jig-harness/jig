@@ -286,11 +286,13 @@ replies with the new framing's options.
 The bridge holds these guarantees; the mechanism behind them is designed
 with the bridge itself, in step 4 of the build order:
 
-- **An interaction with a recorded acknowledgement resumes after a crash.**
-  The bridge records the interaction before sending the acknowledgement, then
-  records the successful send. Socket Mode provides no receipt for the
-  acknowledgement frame. If the bridge crashes before recording a successful
-  send, the pending interaction waits for a successful Slack redelivery.
+- **An interrupted interaction is finished or refused, never lost.** The
+  bridge records the interaction before sending the acknowledgement, then
+  records the successful send, and an interaction with a recorded send resumes
+  after a crash. Socket Mode provides no receipt for the acknowledgement frame.
+  If the bridge crashes before recording a successful send, the pending
+  interaction waits ten minutes for a Slack redelivery; recovery then refuses
+  it without running it.
 - **Duplicate deliveries are suppressed when recovery can prove an effect
   already happened.** A repeated delivery, or a recovery after a crash,
   makes only the effects not yet made when the interaction's request id is

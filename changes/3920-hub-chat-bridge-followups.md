@@ -12,7 +12,8 @@
   images, refuses to write new evidence after erasure or retention purges a
   row's current evidence revision, and lets `recoverPending` resume only
   interactions whose successful acknowledgement send was durably recorded.
-  An uncertain send remains pending for redelivery. The Hub can replay and
+  An uncertain send waits ten minutes for a redelivery; recovery then refuses
+  it without running it. The Hub can replay and
   erase legacy settled rows and plaintext links while keeping their private
   fields out of new replay entries. Revocation checks both link formats so a
   concurrent reassignment remains active. The journal schedules transient

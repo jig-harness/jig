@@ -62,6 +62,11 @@ import type { RecoveryMutation, RecoveryPurge } from "./recovered.ts";
 
 const MAX_CONCURRENCY_RETRIES = 3;
 
+/** How long a pre-send acknowledgement intent waits for a Slack redelivery
+ * before recovery refuses it. Socket Mode gives no receipt for the ack frame,
+ * so an intent whose send was never recorded is refused, never run or lost. */
+export const UNCONFIRMED_ACK_REFUSAL_MS = 10 * 60_000;
+
 export type ChatJournalResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly code: string };
@@ -658,7 +663,7 @@ export function chatJournalOperations(
             if (args.ackState !== "unacked") return undefined;
             return {
               args: { ...args, ackState: "acking", attempts: 0 },
-              dueMs: null,
+              dueMs: input.acknowledgedAtMs + UNCONFIRMED_ACK_REFUSAL_MS,
             };
           }
           if (phase === "cancel") {
@@ -870,15 +875,12 @@ export function chatJournalOperations(
         input.after === undefined
           ? sql``
           : sql`AND (due_ms>${input.after.dueMs} OR (due_ms=${input.after.dueMs} AND occurrence>${input.after.interactionId}))`;
-      // A stored pre-send intent can have a due time. Skip it before LIMIT
-      // so it cannot hide confirmed work in later pages.
+      // A pre-send intent becomes due once its redelivery window passes, and
+      // recovery refuses it.
       const rows = readQuery(() =>
         read.all<RawJournalRow>(
           sql`SELECT delivery_id,destination,occurrence,due_ms,arguments,receipt FROM pending_delivery
             WHERE p=${WORK_PARTITION} AND destination=${destination} AND receipt IS NULL
-              AND CASE WHEN json_valid(arguments)
-                THEN json_extract(arguments, '$.ackState') IS NOT 'acking'
-                ELSE 1 END
               ${dueFilter} ${cursorFilter}
             ORDER BY due_ms ASC,occurrence ASC LIMIT ${bounded}`,
         ),
@@ -887,7 +889,8 @@ export function chatJournalOperations(
       for (const row of rows) {
         const hydrated = await hydrateRow(input.workspaceId, row);
         if (!hydrated.ok) return hydrated;
-        if (!isRecoverableAckState(hydrated.value.ackState)) continue;
+        const state = hydrated.value.ackState;
+        if (!isRecoverableAckState(state) && state !== "acking") continue;
         pending.push(hydrated.value);
       }
       return { ok: true, value: pending };

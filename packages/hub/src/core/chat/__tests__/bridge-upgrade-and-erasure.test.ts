@@ -8,6 +8,7 @@ import {
 import { refuse } from "../../viewer/ports.ts";
 import { failed, ok } from "../../outcome.ts";
 import { sha256 } from "../../viewer/authority.ts";
+import { UNCONFIRMED_ACK_REFUSAL_MS } from "../../../storage/chat-journal.ts";
 import { createSlackActionBridge } from "../bridge.ts";
 import type { ChatInteractionJournal } from "../bridge-types.ts";
 import { chatLinkEntity } from "../links.ts";
@@ -257,6 +258,46 @@ describe("OP-EXT-02 upgrade compatibility, ack recovery window, and chat-link er
     }
   });
 
+  test("retention never copies a malformed legacy receipt into the replay log", async () => {
+    const h = await setupHarness();
+    try {
+      const destination = `slack-action:${CONFIG.teamId}`;
+      h.db.run(
+        "INSERT INTO pending_delivery (p, delivery_id, occurrence, destination, first_send, due_ms, arguments, receipt) VALUES ('work', ?, ?, ?, ?, NULL, ?, ?)",
+        [
+          `${destination}:trig-legacy-malformed`,
+          "trig-legacy-malformed",
+          destination,
+          h.clock.wallMs(),
+          JSON.stringify({
+            payloadDigest: "legacy-malformed",
+            admittedAtMs: h.clock.wallMs(),
+          }),
+          JSON.stringify({
+            status: "refused",
+            refusalReason: "Malformed legacy private text.",
+            evidenceRev: "not-a-revision",
+          }),
+        ],
+      );
+      const reopened = await h.fx.reopen();
+      const pruned = await createSqliteInteractionJournal(
+        reopened,
+      ).pruneSettled(
+        { workspaceId: CONFIG.teamId, settledBeforeMs: h.clock.wallMs() },
+        new AbortController().signal,
+      );
+      expect(pruned.ok).toBe(true);
+      expect(
+        allPayloadsText(join(h.fx.dir, "anchor.sqlite")).includes(
+          "Malformed legacy private text.",
+        ),
+      ).toBe(false);
+    } finally {
+      h.close();
+    }
+  });
+
   test("recovery leaves an action pending while its acknowledgement is blocked before send", async () => {
     const h = await setupHarness();
     const enteredAck = Promise.withResolvers<void>();
@@ -389,6 +430,76 @@ describe("OP-EXT-02 upgrade compatibility, ack recovery window, and chat-link er
     }
   });
 
+  test("refuses an interaction whose acknowledgement send was never recorded once the redelivery window passes", async () => {
+    const h = await setupHarness();
+    try {
+      await h.linkStore.upsertLink(
+        {
+          workspaceId: CONFIG.teamId,
+          enterpriseId: CONFIG.enterpriseId,
+          chatUserId: "U_ALICE",
+          forgeLogin: "alice",
+          principalId: "principal-alice",
+          linkedAtMs: h.clock.wallMs(),
+        },
+        new AbortController().signal,
+      );
+      // The ack frame reaches Slack, then the confirm update is lost.
+      const interruptedJournal: ChatInteractionJournal = {
+        ...h.journal,
+        acknowledge: (input, signal) =>
+          input.phase === "begin"
+            ? h.journal.acknowledge(input, signal)
+            : Promise.resolve(failed("store-unavailable")),
+      };
+      const bridge = createSlackActionBridge({
+        membershipVerifier: FULL_MEMBER,
+        config: CONFIG,
+        clock: h.clock,
+        linkStore: h.linkStore,
+        directory: {
+          resolveGrant: () => refuse("hub-busy", "process interrupted"),
+        },
+        workRequests: h.workRequests,
+        journal: interruptedJournal,
+      });
+      const env = baseEnvelope({ interactionId: "trig-ack-unrecorded" });
+      await bridge.handleInteraction(env, { ack: () => true });
+
+      const reopened = await h.fx.reopen();
+      const freshBridge = createSlackActionBridge({
+        membershipVerifier: FULL_MEMBER,
+        config: CONFIG,
+        clock: h.clock,
+        linkStore: createSqliteChatLinkStore(reopened),
+        directory: h.directory,
+        workRequests: h.workRequests,
+        journal: createSqliteInteractionJournal(reopened),
+      });
+      // Within the redelivery window the row waits for Slack.
+      expect(await freshBridge.recoverPending()).toEqual(ok([]));
+      // ADR-0022: an interrupted interaction is finished or refused, never lost.
+      h.clock.stepWall(UNCONFIRMED_ACK_REFUSAL_MS + 1);
+      expect(await freshBridge.recoverPending()).toMatchObject({
+        ok: true,
+        value: [
+          {
+            interactionId: env.interactionId,
+            outcome: { ok: false, failure: { code: "confirmation-required" } },
+          },
+        ],
+      });
+      expect(await freshBridge.recoverPending()).toEqual(ok([]));
+      // A late redelivery replays the refusal instead of running the action.
+      expect(
+        (await freshBridge.handleInteraction(env, { ack: () => true })).ok,
+      ).toBe(false);
+      expect(h.entries).toHaveLength(0);
+    } finally {
+      h.close();
+    }
+  });
+
   test("recovers a sent acknowledgement when the log append succeeds before the local commit is interrupted", async () => {
     let interruptNextAppend = false;
     let confirmationAppended = false;
@@ -403,7 +514,7 @@ describe("OP-EXT-02 upgrade compatibility, ack recovery window, and chat-link er
       },
     }));
     try {
-      // Put a pre-send intent with an old due time before the confirmation.
+      // Put an overdue pre-send intent before the confirmation.
       const destination = `slack-action:${CONFIG.teamId}`;
       const beforeAck = h.clock.wallMs() - 1;
       h.db.run(
@@ -461,10 +572,16 @@ describe("OP-EXT-02 upgrade compatibility, ack recovery window, and chat-link er
         workRequests: h.workRequests,
         journal: createSqliteInteractionJournal(reopened),
       });
-      const recovered = await freshBridge.recoverPending({ limit: 1 });
+      const recovered = await freshBridge.recoverPending({ limit: 2 });
       expect(recovered).toMatchObject({
         ok: true,
-        value: [{ interactionId: env.interactionId, outcome: { ok: true } }],
+        value: [
+          {
+            interactionId: "old-intent",
+            outcome: { ok: false, failure: { code: "confirmation-required" } },
+          },
+          { interactionId: env.interactionId, outcome: { ok: true } },
+        ],
       });
       expect(await freshBridge.recoverPending()).toEqual(ok([]));
       expect(h.entries).toHaveLength(1);
