@@ -147,53 +147,40 @@ function defaultBranch(
   }
 }
 
-/** Run `tracker.ts claim #5` (or `comment #5`) against a GraphQL endpoint answering as `world` does. */
-export async function cli(
-  labels: string[],
-  logins: string[],
-  race?: string,
-  extra: WorldOptions & {
-    overlay?: string;
-    /** The working tree's whole `.config/jig.yaml`, instead of `overlay`'s additions. */
-    workingConfig?: string;
-    /** A caller-owned checkout, kept after the command exits. */
-    cwd?: string;
-    env?: Record<string, string>;
-    /**
-     * The default branch's `.config/jig.yaml` additions, none when absent;
-     * `null`: the directory is no clone, so no default branch can be read.
-     */
-    committed?: string | null;
-    /** The default branch's whole `.config/jig.yaml`, instead of `committed`'s additions. */
-    committedConfig?: string;
-    /** The clone's own `url.*.insteadOf` rule sends the remote's fetches off GitHub. */
-    rewritten?: boolean;
-    /** Branches on the remote beside the default branch, each with its `.config/jig.yaml` additions. */
-    bases?: Record<string, string>;
-    /** A second remote whose default branch omits the canonical claim policy. */
-    fork?: { pinned: boolean };
-    /** Alternate spelling of the issue key passed to the tracker command. */
-    issueKey?: string;
-    /** Arguments after `claim #5` (or command args when `command` is set). */
-    args?: string[];
-    /** Command to run instead of `claim`: e.g. `comment`. */
-    command?: "claim" | "comment" | "start" | "write-footprint";
-    /** Start with a kept default branch ref and no fetchable remote. */
-    unfetchable?: boolean;
-    /** Stdin text for `comment`. */
-    stdin?: string;
-  } = {},
-) {
-  const world = trackerWorld(labels, logins, race, extra);
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch: async (request) =>
-      world.answer(
-        (await request.json()) as Parameters<typeof world.answer>[0],
-      ),
-  });
-  const dir = extra.cwd ?? mkdtempSync(join(tmpdir(), "jig-claim-"));
+type CliOptions = WorldOptions & {
+  overlay?: string;
+  /** The working tree's whole `.config/jig.yaml`, instead of `overlay`'s additions. */
+  workingConfig?: string;
+  /** A caller-owned checkout, kept after the command exits. */
+  cwd?: string;
+  env?: Record<string, string>;
+  /**
+   * The default branch's `.config/jig.yaml` additions, none when absent;
+   * `null`: the directory is no clone, so no default branch can be read.
+   */
+  committed?: string | null;
+  /** The default branch's whole `.config/jig.yaml`, instead of `committed`'s additions. */
+  committedConfig?: string;
+  /** The clone's own `url.*.insteadOf` rule sends the remote's fetches off GitHub. */
+  rewritten?: boolean;
+  /** Branches on the remote beside the default branch, each with its `.config/jig.yaml` additions. */
+  bases?: Record<string, string>;
+  /** A second remote whose default branch omits the canonical claim policy. */
+  fork?: { pinned: boolean };
+  /** Alternate spelling of the issue key passed to the tracker command. */
+  issueKey?: string;
+  /** Arguments after `claim #5` (or command args when `command` is set). */
+  args?: string[];
+  /** Command to run instead of `claim`: e.g. `comment`. */
+  command?: "claim" | "comment" | "start" | "write-footprint";
+  /** Start with a kept default branch ref and no fetchable remote. */
+  unfetchable?: boolean;
+  /** Stdin text for `comment`. */
+  stdin?: string;
+};
+
+/** Install the working overlay and any policy snapshot the command will read. */
+function writeCheckout(dir: string, extra: CliOptions): string {
   const overlay = join(dir, "overlay.yaml");
   // All facets named, so no detection read precedes the claim's.
   const base =
@@ -201,7 +188,12 @@ export async function cli(
   writeFileSync(overlay, extra.workingConfig ?? base + (extra.overlay ?? ""));
   writeFileSync(join(dir, "label-taxonomy.yaml"), TAXONOMY);
   const claims = (extra.command ?? "claim") === "claim";
-  if (extra.committed !== null && (claims || extra.committed !== undefined))
+  if (
+    extra.committed !== null &&
+    (claims ||
+      extra.committed !== undefined ||
+      extra.committedConfig !== undefined)
+  )
     defaultBranch(
       dir,
       extra.committedConfig ?? base + (extra.committed ?? ""),
@@ -215,7 +207,28 @@ export async function cli(
       extra.fork === undefined ? undefined : { ...extra.fork, config: base },
       extra.rewritten,
     );
+  return overlay;
+}
+
+/** Run `tracker.ts claim #5` (or `comment #5`) against a GraphQL endpoint answering as `world` does. */
+export async function cli(
+  labels: string[],
+  logins: string[],
+  race?: string,
+  extra: CliOptions = {},
+) {
+  const world = trackerWorld(labels, logins, race, extra);
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (request) =>
+      world.answer(
+        (await request.json()) as Parameters<typeof world.answer>[0],
+      ),
+  });
+  const dir = extra.cwd ?? mkdtempSync(join(tmpdir(), "jig-claim-"));
   try {
+    const overlay = writeCheckout(dir, extra);
     const {
       stdout,
       stderr,

@@ -33,7 +33,6 @@ test("start reads a batch on stdin and keeps going after refusing a closed issue
 
 test("start takes dispatch policy and GitHub issue routing from the pinned remote", async () => {
   const result = await cli([], [], undefined, {
-    committed,
     committedConfig:
       "issue_tracker:\n  adapter: github\n  facets:\n    type: { store: label }\n    priority: { store: label }\n    size: { store: label }\n" +
       committed,
