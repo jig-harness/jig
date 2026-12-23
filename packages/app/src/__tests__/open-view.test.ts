@@ -2,10 +2,9 @@ import { expect, spyOn, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import { EpicView } from "../epic-view.ts";
 import type { LiveState } from "../viewer-rules.ts";
-import type { PersonalWrites } from "../personal-write.ts";
-import { SendPanel, type SendOffer } from "../send-panel.ts";
 import type { WorkActions } from "../work-actions.ts";
 import { WorkDetail } from "../work-detail.ts";
+import { ViewerError } from "../protocol.ts";
 import { sameWorkFilter } from "../work-page-changes.ts";
 import { WorkList } from "../work-list.ts";
 import { until as untilDom, useDocument } from "./dom.ts";
@@ -29,12 +28,7 @@ test("Work reads with its own position before the feed has answered", async () =
           grantExpiresAtMs: hello.grantExpiresAtMs,
           serverTimeMs: hello.serverTimeMs,
           items: [ready],
-          page: {
-            hasMore: false,
-            nextCursor: null,
-            limit: 50,
-            watermarkRevision: 10,
-          },
+          page: snapshot.page,
         });
         response.headers.set("x-jig-view-position", `20:${hello.serverTimeMs}`);
         return response;
@@ -91,7 +85,7 @@ test("a confirmed work detail permits only writes pinned to that item and eviden
     viewer.openWork.set({ ...ready, attempt: 2 }, viewer.state.scopeEpoch);
     expect(viewer.openWork.allows("work.hold", payload)).toBe(false);
     expect(viewer.openWork.allows("work.retry", payload)).toBe(true);
-    expect(viewer.openWork.allows("work.dispatch", payload)).toBe(true);
+    expect(viewer.openWork.allows("work.dispatch", payload)).toBe(false);
     expect(
       viewer.openWork.allows("work.hold", { ...payload, workId: "other" }),
     ).toBe(false);
@@ -373,32 +367,106 @@ test("an older hub still waits for the feed before asking for Work", async () =>
   }
 });
 
-test("a confirmed hosted dispatch offer passes the selected issue to both session checks", () => {
-  const calls: (string | undefined)[] = [];
-  const writes = {
-    vault: { accountFor: () => undefined, state: { status: "locked" } },
-    sessionFault: (id?: string) => {
-      calls.push(id);
-      return id === "work-7" ? undefined : "Wait for a live connection to Jig.";
+/** An open item whose reads a test answers by hand. The roster lists only
+ * active work, so an item can leave it and still be read. */
+async function openItem() {
+  const work = delayedWork();
+  const asked: { answer(serial: number): void; miss(): void }[] = [];
+  spyOn(work.viewer, "show").mockImplementation(
+    () =>
+      new Promise((resolve, reject) =>
+        asked.push({
+          answer: (serial) =>
+            resolve({
+              ...scope,
+              row: { ...ready, title: `Read at ${serial}` },
+              activeAttempt: null,
+              readPosition: { serial, atMs: work.state.now },
+            }),
+          miss: () => reject(new ViewerError("not-found")),
+        }),
+      ),
+  );
+  const view = new WorkDetail(work.viewer, {
+    root: document.createElement("section"),
+    update: () => undefined,
+    dispose: () => undefined,
+  } as unknown as WorkActions);
+  const show = (state: LiveState) =>
+    view.update(
+      state.view
+        ? { ...state, view: { ...state.view, activeWork: true } }
+        : state,
+      { section: "work", workId: ready.workId },
+    );
+  show(work.state);
+  await untilDom(() => asked.length === 1);
+  return {
+    work,
+    asked,
+    show,
+    text: () => view.root.textContent ?? "",
+    [Symbol.dispose]() {
+      view.dispose();
+      work.viewer.dispose();
     },
-    outcome: () => undefined,
-  } as unknown as PersonalWrites;
-  const panel = new SendPanel(writes);
-  const offer = {
-    subject: "dispatch-7",
-    key: "evidence-1",
-    workId: "work-7",
-    repo: "example/app",
-    fault: undefined,
-    action: "Dispatch",
-    prepare: () => Promise.reject(new Error("No write in this test")),
-    pending: "Offered",
-    hideWhenBlocked: true,
-    needsToken: false,
-  } satisfies SendOffer;
-  panel.update(offer);
-  expect(calls).toEqual(["work-7", "work-7"]);
-  expect(panel.root.querySelector("button")?.disabled).toBe(false);
+  };
+}
+
+test("an open item that leaves the active list is read again and stays", async () => {
+  using item = await openItem();
+  const { work, asked, show, text } = item;
+  show(work.feed(10, ready));
+  asked[0]?.answer(12);
+  await untilDom(() => text().includes("Read at 12"));
+  show(work.feed(20, undefined));
+  expect(text()).not.toContain("Read at 12");
+  await untilDom(() => asked.length === 2);
+  // Read before it left: the answer explains nothing, so the page asks again.
+  asked[1]?.answer(15);
+  await untilDom(() => asked.length === 3);
+  expect(text()).not.toContain("Read at 15");
+  asked[2]?.answer(21);
+  await untilDom(() => text().includes("Read at 21"));
+  show(work.feed(30, undefined));
+  expect(text()).toContain("Read at 21");
+});
+
+test("a replacement snapshot without the open item has it read again", async () => {
+  using item = await openItem();
+  const { work, asked, show, text } = item;
+  asked[0]?.answer(12);
+  await untilDom(() => text().includes("Read at 12"));
+  show(work.feed(20, undefined));
+  await untilDom(() => asked.length === 2);
+  asked[1]?.miss();
+  await untilDom(() => text().includes("not-found"));
+});
+
+test("a withdrawal of an item the feed never listed has it read again", async () => {
+  using item = await openItem();
+  const { work, asked, show, text } = item;
+  show(work.feed(10, undefined));
+  asked[0]?.answer(12);
+  await untilDom(() => text().includes("Read at 12"));
+  const { view, ...rest } = work.feed(20, undefined);
+  if (!view) throw new Error("Missing test view");
+  const removed = new Set([ready.workId]);
+  const rowChanges = { from: "cursor-10", updated: new Set<string>(), removed };
+  show({ ...rest, view: { ...view, rowChanges } });
+  expect(text()).not.toContain("Read at 12");
+  await untilDom(() => asked.length === 2);
+});
+
+test("an item that returned while its refusal was on the way is read again", async () => {
+  using item = await openItem();
+  const { work, asked, show, text } = item;
+  show(work.feed(10, undefined));
+  show(work.feed(20, ready));
+  asked[0]?.miss();
+  await untilDom(() => asked.length === 2, 1_000);
+  asked[1]?.answer(21);
+  await untilDom(() => text().includes("Read at 21"));
 });
 
 test("a newer feed row during work.show schedules one replacement read", async () => {

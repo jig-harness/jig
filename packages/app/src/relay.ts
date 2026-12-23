@@ -411,15 +411,12 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     const { section, workId } = route;
     const { view, phase } = state;
     const listed = view?.listed !== undefined;
-    const catchingUp = phase === "catching-up" && state.parallelWork;
-    const waiting = catchingUp
-      ? { open: 0, total: 0, at: relayHref("inbox") }
-      : decisions();
-    const pulls = [...(listed || catchingUp ? [] : (view?.rows.values() ?? []))]
+    const waiting = decisions();
+    const pulls = [...(listed ? [] : (view?.rows.values() ?? []))]
       .map((row) => mergeStatus(row, state.now))
       .filter((status) => status !== undefined);
     const ready = pulls.filter((status) => status === "ready").length;
-    if (!catchingUp) syncReadyBadge(listed, ready);
+    syncReadyBadge(listed, ready);
     frame.update({
       section,
       workId,

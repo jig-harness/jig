@@ -1,4 +1,4 @@
-import { rowChangesSince } from "./viewer-state.ts";
+import { type CommittedView, rowChangesSince } from "./viewer-state.ts";
 import type {
   FeedReceiptGetReply,
   FeedThreadGetReply,
@@ -289,6 +289,24 @@ function detailsChanged(
   );
 }
 
+/** What a feed answer says of the open item. A replacement snapshot cannot say
+ * why it leaves the item out, so that needs another read too. */
+function feedMove(
+  id: string,
+  before: CommittedView | undefined,
+  feed: CommittedView,
+  show: Detail | undefined,
+) {
+  const row = feed.rows.get(id);
+  const previous = before?.rows.get(id);
+  const change = rowChangesSince(before, feed);
+  const withdrew = change?.removed.has(id) === true || (!!previous && !row);
+  const unexplained =
+    !change && !row && show?.readPosition?.serial !== feed.readPosition?.serial;
+  const reread = withdrew || previous !== row || unexplained;
+  return { row, previous, withdrew, reread };
+}
+
 export class WorkDetail {
   readonly root = h("aside", "work-detail");
   readonly #body = h("div", "detail-body");
@@ -412,16 +430,18 @@ export class WorkDetail {
       !feedAfter(this.#show?.readPosition, feed)
     )
       return false;
-    const row = feed.rows.get(id);
-    const previous = before?.rows.get(id);
-    const withdrew =
-      rowChangesSince(before, feed)?.removed.has(id) === true ||
-      (!!previous && !row);
+    const { row, previous, withdrew, reread } = feedMove(
+      id,
+      before,
+      feed,
+      this.#show,
+    );
     this.#withdrawn = withdrew || (this.#withdrawn && !row);
-    this.#leftFeed = this.#withdrawn && !follow;
+    // A finished item leaves the active roster and can still be read.
+    this.#leftFeed = this.#withdrawn && !follow && !feed.activeWork;
     if (withdrew || detailsChanged(row, previous, this.#show?.row))
       this.#dropDetails();
-    return previous !== row;
+    return reread;
   }
 
   #updateReads(id: string | undefined, changed: boolean, connected: boolean) {
@@ -498,8 +518,10 @@ export class WorkDetail {
         if (shown === show.row || (shown && sameVersion(shown, show.row))) {
           this.#show = show;
           this.#confirmed = true;
+          this.#withdrawn = false;
           this.#retries = 0;
-        } else if (shown) this.#askLater(id, new ViewerError("superseded"));
+        } else if (shown || feed?.activeWork)
+          this.#askLater(id, new ViewerError("superseded"));
         this.#render();
         if (this.#openConfirmed(id))
           this.#publication.update(this.#state, this.#route, id);
@@ -513,7 +535,10 @@ export class WorkDetail {
           this.#withdrawn = true;
         }
         this.#message = diagnostic(error, "Work details unavailable.");
-        this.#askLater(id, error);
+        // The feed lists it still, or again: one of the two answers is older.
+        const listed =
+          this.#withdrawn && completeFeed(this.#state)?.rows.has(id);
+        this.#askLater(id, listed ? new ViewerError("superseded") : error);
         this.#render();
       });
   }

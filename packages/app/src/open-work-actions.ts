@@ -3,7 +3,9 @@ import { type LiveState, readable } from "./viewer-rules.ts";
 import { workReadReady } from "./open-view.ts";
 
 /** Early requests come only from the displayed item and its confirmed revision.
- * The Hub still checks the current grant and action precondition in its write. */
+ * The Hub still checks the current grant and action precondition in its write.
+ * A dispatch names no attempt, so the Hub cannot tell a press from before the
+ * last attempt: like Hold, it waits for the feed. */
 export class OpenWorkActions {
   #row: ViewerRowUpdate | undefined;
   #epoch = -1;
@@ -72,8 +74,6 @@ export class OpenWorkActions {
           typeof args.attempt === "number" &&
           args.attempt === this.#row.attempt
         );
-      case "work.dispatch":
-        return args.expectedEvidenceRevision === this.#row.evidenceRevision;
       default:
         return false;
     }

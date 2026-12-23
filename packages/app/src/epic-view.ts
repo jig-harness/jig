@@ -349,7 +349,12 @@ export class EpicView {
         after,
         withdrawn,
       );
-      if (current === entry.row) continue;
+      if (current === entry.row) {
+        // A replacement snapshot cannot say why it leaves a row out.
+        this.#needsRefresh ||=
+          !change && !row && this.#positionPassed(entry.readPosition, after);
+        continue;
+      }
       if (!current || !sameWorkFilter(filter, entry.row, current)) {
         entries.delete(id);
         this.#needsRefresh = true;
@@ -373,17 +378,23 @@ export class EpicView {
     );
   }
 
+  #positionPassed(
+    position: ReadPosition | undefined,
+    after: CommittedView,
+  ): boolean {
+    return (
+      feedAfter(position, after) &&
+      position?.serial !== after.readPosition?.serial
+    );
+  }
+
   #newChild(
     entries: EpicEntries,
     ids: Iterable<string>,
     position: ReadPosition | undefined,
     after: CommittedView,
   ): boolean {
-    if (
-      !feedAfter(position, after) ||
-      position?.serial === after.readPosition?.serial
-    )
-      return false;
+    if (!this.#positionPassed(position, after)) return false;
     return Array.from(ids).some((id) => {
       if (entries.has(id)) return false;
       const row = after.rows.get(id);

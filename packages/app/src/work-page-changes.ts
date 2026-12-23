@@ -107,7 +107,11 @@ function couldChangeMembership(
 ): boolean {
   if (before) return true;
   const ids = new Set(items.map(({ workId }) => workId));
-  return [...(after?.rows.keys() ?? [])].some((id) => !ids.has(id));
+  const rows = after?.rows ?? new Map<string, Row>();
+  return (
+    [...rows.keys()].some((id) => !ids.has(id)) ||
+    [...ids].some((id) => !rows.has(id))
+  );
 }
 
 function reconcileOverlap(

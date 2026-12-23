@@ -76,6 +76,7 @@ function mockViewer(initial: LiveState) {
       listeners.clear();
     },
     forgetDevice: async () => undefined,
+    openWork: { confirmed: () => false, set: () => undefined },
     show: async () => ({
       row: {
         ...exhaustedRow,
@@ -153,6 +154,10 @@ test("Relay hides Inbox tab count and card actions for kept unconfirmed items, t
     // Once the Hub confirms the view, tab shows 2 and direct Publish control mounts inside Inbox.
     set({ kept: false, current: true, phase: "live", dataVersion: 2 });
     expect(inboxTab()?.textContent).toContain("3");
+    // What waits on a person stays counted while a later feed catches up.
+    set({ phase: "catching-up", parallelWork: true, current: false });
+    expect(inboxTab()?.textContent).toContain("3");
+    set({ phase: "live", current: true });
     expect(root.querySelector(".work-detail .inbox-stage")?.textContent).toBe(
       "Waiting",
     );
