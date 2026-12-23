@@ -12,7 +12,9 @@ import {
   FORGE,
   ISSUE,
   PULL,
+  SECRETS,
   WIDGETS,
+  keepIssue,
   keepPull,
   openWork,
 } from "./hub-work-fixture.ts";
@@ -508,4 +510,78 @@ test("native-only feed, projection and standalone rounds exclude foreign pulls s
     foreign,
   );
   expect(activeDelta.value.removals).not.toContain(foreign);
+});
+
+test("a parent issue ref needs the native parent grant, not a connector sharing its ID", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const otherName = "sample/other";
+  const child = `issue:${FORGE}:${SECRETS.repositoryId}:12`;
+  const parentIssueRef = {
+    trackerInstanceId: FORGE,
+    namespace: WIDGETS.repositoryId,
+    issueId: "3",
+    issueKey: "3",
+  };
+  const now = scratch.clock.now;
+  await keepIssue(hub, child, now(), { issueKey: "12", parentIssueRef });
+  const { signal } = new AbortController();
+  const readViewer = async (identity: string, granted: readonly string[]) => {
+    await hub.admin.allowViewer({
+      viewer: `front:${identity}`,
+      repositories: [...granted],
+      capabilities: ["work.read"],
+      fleetScope: "none",
+      lifetimeMs: 60_000,
+      actor: "operator",
+    });
+    const viewer = await hub.viewers.auth.front(
+      { instanceId: hub.pin.instanceId, secret: FRONT_SECRET, identity },
+      signal,
+      0,
+    );
+    assert(viewer?.session);
+    return viewer.session.access;
+  };
+  const viaConnector = await readViewer("bob@example.com", [
+    SECRETS.repoId,
+    otherName,
+  ]);
+  const viaParent = await readViewer("alice@example.com", [
+    SECRETS.repoId,
+    WIDGETS.repoId,
+  ]);
+  const repositories = viewerRepositories(
+    {
+      repositories: [
+        { ...WIDGETS, sourceInstanceId: FORGE, name: WIDGETS.repoId },
+        { ...SECRETS, sourceInstanceId: FORGE, name: SECRETS.repoId },
+        {
+          repositoryId: WIDGETS.repositoryId,
+          sourceInstanceId: "forge.example",
+          name: otherName,
+        },
+      ].map(({ repositoryId, sourceInstanceId, name }) => ({
+        repositoryId,
+        sourceInstanceId,
+        name,
+        formerNames: [],
+      })),
+      snapshotKeys: [],
+    },
+    [WIDGETS, SECRETS],
+  );
+  const show = createRecoveredWorkProjection({
+    storage: hub.hub,
+    repositories,
+    now,
+  })["work.show"];
+  const rowFor = (access: typeof viaParent) => {
+    const shown = show({ workId: child }, { access, signal });
+    assert(shown.ok);
+    return shown.value.row;
+  };
+  expect(rowFor(viaConnector).workId).toBe(child);
+  expect(rowFor(viaConnector)).not.toHaveProperty("parentIssueRef");
+  expect(rowFor(viaParent)).toHaveProperty("parentIssueRef", parentIssueRef);
 });

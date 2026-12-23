@@ -400,6 +400,13 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
   );
   const nameOf = repositoryNameOf(repositories);
+  // A tracker parent names a native repository; a connector binding may share
+  // its numeric ID.
+  const parentNames = new Map(
+    repositories
+      .filter(({ trackerWork }) => trackerWork !== false)
+      .map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+  );
 
   const allowed = (access: ViewerAccess, among?: readonly string[]) =>
     repositories.filter(
@@ -456,7 +463,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       workId: work.workId,
       repoId,
       ...facts(item),
-      ...parentFacts(item, repoId, names, access.repositories),
+      ...parentFacts(item, repoId, parentNames, access.repositories),
       ...(work.pullJudgment
         ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
         : {}),
