@@ -280,7 +280,9 @@ function program(root: string, scenario: Scenario): string {
 
 for (const scenario of SCENARIOS)
   test.skipIf(
-    skipsOnWindows("git-bash", "the fixture remote uses shell scripts"),
+    skipsOnWindows("git-bash", "the fixture remote uses shell scripts") ||
+      // The unreadable holder uses the Linux /proc scan.
+      (scenario.unreadableHolder === true && process.platform !== "linux"),
   )(
     `a process-owned worktree Orca also lists: ${scenario.name}`,
     () => {
