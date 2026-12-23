@@ -135,6 +135,11 @@ function searchPathOf(env: Record<string, string | undefined>): string {
 export interface CredentialLaunch {
   cwd: string;
   program: string;
+  /**
+   * The selected path, when it differs from `program`, as the child's
+   * `argv[0]`. A native executable sees it; an interpreter script started by
+   * its `#!` line sees the canonical `program` as its script path instead.
+   */
   argv0?: string;
   env: Record<string, string | undefined>;
 }

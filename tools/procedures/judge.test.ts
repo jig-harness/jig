@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { delimiter, join } from "node:path";
 import { expectSpawnExited } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   ledgerReport,
@@ -124,6 +130,87 @@ const lowerLimit = (limits: Record<string, number>) => (doc: GrantsDoc) => {
 const copyOver = (from: string, to: string) => `cp '${from}' '${to}'`;
 
 describe("a judge session", () => {
+  test("finds a bare credential command outside the checkout it runs from", async () => {
+    const name = "jig-judge-credential";
+    const checkout = join(host.dir, "checkout");
+    const planted = join(checkout, "bin");
+    const trusted = join(host.dir, "trusted");
+    mkdirSync(join(checkout, ".git"), { recursive: true });
+    mkdirSync(join(checkout, "work"));
+    mkdirSync(planted);
+    mkdirSync(trusted);
+    const program = (dir: string, value: string) => {
+      writeFileSync(join(dir, name), `#!/bin/sh\nprintf '%s' '${value}'\n`);
+      chmodSync(join(dir, name), 0o700);
+    };
+    program(planted, "planted-in-the-checkout");
+    program(trusted, host.secret);
+    host.machine((doc) => Object.assign(doc, { credential_command: [name] }));
+    prepare();
+    // The session runs from inside the checkout, with the planted program first on its PATH.
+    const script = `
+      const [judgeTs, grantsTs, spendTs, fixturesTs, ledgerTs, timeTs, grantsFile, machineFile, store, ledger, request, binding] = process.argv.slice(-12);
+      const { runJudge } = await import(judgeTs);
+      const { preparedAuthority } = await import(grantsTs);
+      const { openAttempts } = await import(spendTs);
+      const { caseSnapshot, frozenCheck, INSTRUCTIONS, POLICY } = await import(fixturesTs);
+      const { withLedgerPath } = await import(ledgerTs);
+      const { currentMs } = await import(timeTs);
+      const attempts = openAttempts(store);
+      if (!attempts.ok) throw new Error(attempts.failure.reason);
+      const sources = { grantsFile, machineFile, now: currentMs };
+      const snapshot = caseSnapshot();
+      const outcome = await withLedgerPath(ledger, () =>
+        runJudge(
+          { instructions: INSTRUCTIONS, snapshot, check: frozenCheck(snapshot) },
+          {
+            authority: () => preparedAuthority(JSON.parse(request), sources, binding),
+            attempts: attempts.value,
+            policy: POLICY,
+            signal: new AbortController().signal,
+            deadline: performance.now() + 60_000,
+          },
+        ),
+      );
+      process.stdout.write(outcome.ok ? "complete" : outcome.failure.code);
+    `;
+    const here = import.meta.dir;
+    const session = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        script,
+        "--",
+        join(here, "judge.ts"),
+        join(here, "grants.ts"),
+        join(here, "spend.ts"),
+        join(here, "test-judge.ts"),
+        join(here, "../../plugin/shared/outbound/ledger.ts"),
+        join(here, "../../plugin/shared/time.ts"),
+        host.sources.grantsFile,
+        host.sources.machineFile,
+        host.store,
+        host.ledger,
+        JSON.stringify(host.request),
+        binding,
+      ],
+      {
+        cwd: join(checkout, "work"),
+        env: {
+          ...process.env,
+          PATH: [planted, trusted, process.env.PATH ?? ""].join(delimiter),
+        },
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    await expectSpawnExited(session, 0);
+    expect(await new Response(session.stdout).text()).toBe("complete");
+    expect(server.requests).toHaveLength(1);
+    expect(server.requests[0]?.headers["x-api-key"]).toBe(host.secret);
+  }, 30_000);
+
   test("sends one request and settles it at the reported usage", async () => {
     const result = await judge();
     expect(result.outcome.ok ? "complete" : result.outcome.failure).toBe(

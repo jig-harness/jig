@@ -50,7 +50,12 @@ import {
   type Outcome,
 } from "../../plugin/shared/outcome.ts";
 import type { CaseSnapshot, IncompleteReason, StagedFile } from "./contract.ts";
-import type { Authority, JudgeRoute, Limits } from "./grants.ts";
+import {
+  type Authority,
+  type JudgeRoute,
+  type Limits,
+  treeAbove,
+} from "./grants.ts";
 import {
   bodyRefusal,
   judgeBody,
@@ -124,9 +129,19 @@ function tooLate(until: number, deps: JudgeDeps): Refusal | null {
 }
 
 /**
+ * The checkout a procedure runs from: the Git working tree around the working
+ * directory, or the directory itself outside one. Its programs may not stand
+ * in for the host's credential command.
+ */
+function runCheckout(): string {
+  const cwd = process.cwd();
+  return treeAbove(cwd) ?? cwd;
+}
+
+/**
  * The account's credential, from the reference the machine file names, by
  * `until`, whose remaining time bounds the command exactly, and an abort of
- * the session stops it.
+ * the session stops it. The command is not looked up in the run's checkout.
  */
 async function credentialOf(
   authority: Authority,
@@ -145,7 +160,7 @@ async function credentialOf(
     settings,
     reference,
     credentialEnvOf(machine),
-    undefined,
+    runCheckout(),
     signal,
   );
   return resolved.ok

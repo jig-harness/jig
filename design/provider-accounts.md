@@ -524,7 +524,9 @@ The contract of the command:
     reads.
   - `tools/procedures/judge.ts` resolves the judge's provider account
     credential once per judge session before reserving spend, capping
-    `credential_timeout` to the remaining session time, and keeps it in memory
+    `credential_timeout` to the remaining session time, passing the Git
+    working tree around its working directory (or that directory outside one)
+    as the untrusted checkout boundary, and keeps it in memory
     for the request's authorization header (so the pre-send check rejects any
     request body carrying it). On resolution failure, nothing is reserved or
     sent and the session ends as `cancelled` or `timeout` if the run/session
