@@ -8,7 +8,13 @@
  * there is kept.
  */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
@@ -223,6 +229,24 @@ describe("history.ts --rates", () => {
     expect(
       readFileSync(`${forgeFile}.calls`, "utf8").trim().split("\n"),
     ).toHaveLength(21);
+  });
+
+  it("refuses a cohort cache that aliases the rates output", () => {
+    const [template] = history();
+    writeFileSync(forgeFile, JSON.stringify({ endless: true, template }));
+    const out = join(s.home, "rates.json");
+    writeFileSync(out, "previous\n");
+    const alias = join(s.root, "alias");
+    symlinkSync(s.home, alias, "junction");
+
+    const r = run(["--out", out, "--cohort-cache", "alias/rates.json"]);
+
+    expect(readFileSync(out, "utf8")).toBe("previous\n");
+    expectSpawnExit(r, 2, "aliased output and cohort cache");
+    expect(r.stderr).toContain(
+      "--out and --cohort-cache must name different files",
+    );
+    expect(existsSync(`${forgeFile}.calls`)).toBe(false);
   });
 
   it("continues a cut listing and includes new and moved pull requests in the rates", () => {

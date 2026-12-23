@@ -12,12 +12,13 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { hostname } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { errnoCode, swallow } from "../../../../../../plugin/shared/errors.ts";
 import { isoFromMs, parseMs } from "../../../../../../plugin/shared/time.ts";
 import {
@@ -44,7 +45,7 @@ const DAY_MS = 86_400_000;
  */
 const REPLAY_LOOKBACK_MS = 30 * DAY_MS;
 
-/** The exit of a cohort that did not read in full: nothing was written. */
+/** The exit of a cohort that did not read in full: no rates were written. */
 const COHORT_UNREAD_EXIT = 3;
 
 const OID = /^[0-9a-f]{40,64}$/;
@@ -313,8 +314,32 @@ export type RatesResult =
 const seconds = (ms: number | null) =>
   ms === null ? null : Math.ceil(ms / 1000);
 
-/** The rates of the window, written to `out` when it names a file; or why nothing was written. */
+/** Resolve aliases even when the destination or some of its directories do not exist yet. */
+function ratesDestination(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    if (errnoCode(error) !== "ENOENT") throw error;
+    const dir = dirname(path);
+    return dir === path
+      ? resolve(path)
+      : join(ratesDestination(dir), basename(path));
+  }
+}
+
+/** The rates of the window, written to `out` when it names a file; or why no rates were written. */
 export async function runRates(run: RatesRun): Promise<RatesResult> {
+  if (
+    run.out !== null &&
+    run.cachePath !== null &&
+    ratesDestination(run.out) === ratesDestination(run.cachePath)
+  ) {
+    return {
+      ok: false,
+      code: 2,
+      reason: "--out and --cohort-cache must name different files",
+    };
+  }
   const cohort = await readCohort({
     since: run.since,
     until: run.until,
@@ -332,7 +357,7 @@ export async function runRates(run: RatesRun): Promise<RatesResult> {
     return {
       ok: false,
       code: COHORT_UNREAD_EXIT,
-      reason: `the merged pull requests did not read in full (${cohort.failure.reason}); ${run.out === null ? "nothing was written" : `${run.out} is kept as it was`}`,
+      reason: `the merged pull requests did not read in full (${cohort.failure.reason}); ${run.out === null ? "no rates were written" : `${run.out} is kept as it was`}`,
     };
   }
   if (run.cachePath !== null)
