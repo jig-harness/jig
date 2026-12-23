@@ -23,7 +23,7 @@ import { countingReport } from "./delivered.ts";
 import { isPurged, purgedSince } from "./erased.ts";
 import { horizons } from "./periods.ts";
 
-export const RUN_RECORDS_SCHEMA = "jig-run-records/v1";
+const RUN_RECORDS_SCHEMA = "jig-run-records/v1";
 
 /** Why a value is null. */
 export type Unknown =
@@ -181,63 +181,72 @@ interface Scope {
   readonly charges: ReadonlyMap<string, readonly Amount[]>;
 }
 
+type Unknowns = Record<string, Unknown>;
+
+const UNPUBLISHED = {
+  firstAttemptPublished: null,
+  merge: null,
+  repairRounds: null,
+};
+
+/** The pull request a run opened, as the issue's run, or worked on. */
+function openingOf(row: LaunchRow, attempt: number, scope: Scope) {
+  return row.work_id === scope.issue
+    ? scope.openings.find((pull) => pull.attempt === attempt)
+    : scope.openings.find((pull) => pull.pullId === row.work_id);
+}
+
+/** How the pull request ended, as the forge said; a merge is never inferred. */
+function mergeOf(
+  db: Queries,
+  opening: OpenedPull,
+  pull: PullLink,
+  unknown: Unknowns,
+) {
+  const ref = sourceItemOf(opening.pullId);
+  const settled = ref ? settlementOf(db, ref) : undefined;
+  if (settled?.outcome === "merged")
+    return { ...pull, mergeSha: settled.mergeSha };
+  unknown.merge = settled?.outcome === "closed" ? "closed" : "not-settled";
+  return null;
+}
+
 /** Where the run's pull request ended, once, on the run that opened it. */
 function publication(
   db: Queries,
   row: LaunchRow,
   attempt: number,
   scope: Scope,
+  unknown: Unknowns,
 ) {
-  const unknown: Record<string, Unknown> = {};
-  const isIssueRun = row.work_id === scope.issue;
-  const opening = isIssueRun
-    ? scope.openings.find((pull) => pull.attempt === attempt)
-    : scope.openings.find((pull) => pull.pullId === row.work_id);
+  const opening = openingOf(row, attempt, scope);
   const pull = opening
     ? { repo: opening.repoId, number: pullNumber(opening.pullId) }
     : null;
-  if (!isIssueRun || !opening || !pull) {
-    const why = isIssueRun ? "no-pull" : "on-opening-run";
+  if (row.work_id !== scope.issue || !opening || !pull) {
+    const why = row.work_id === scope.issue ? "no-pull" : "on-opening-run";
     Object.assign(unknown, { merge: why, repairRounds: why });
-    return {
-      pull,
-      firstAttemptPublished: null,
-      merge: null,
-      repairRounds: null,
-      unknown,
-    };
+    return { pull, ...UNPUBLISHED };
   }
-  const ref = sourceItemOf(opening.pullId);
-  const settled = ref ? settlementOf(db, ref) : undefined;
-  if (settled?.outcome !== "merged")
-    unknown.merge = settled?.outcome === "closed" ? "closed" : "not-settled";
   return {
     pull,
     firstAttemptPublished: attempt === scope.firstAttempt,
-    merge:
-      settled?.outcome === "merged"
-        ? { ...pull, mergeSha: settled.mergeSha }
-        : null,
+    merge: mergeOf(db, opening, pull, unknown),
     repairRounds: startedRepairRounds(db, opening.pullId).count,
-    unknown,
   };
 }
 
-function recordOf(db: Queries, row: LaunchRow, scope: Scope): RunRecord {
-  const attempt = storedInteger(row.attempt_no, "attempt number", 1);
-  const target = parseStoredJson(row.target_body) as LaunchTarget;
-  const route = target.route;
-  const unknown: Record<string, Unknown> = {
-    issueType: "not-recorded",
-    issueSize: "not-recorded",
-    estimate: "no-price-source",
-  };
-  if (!route) unknown.route = "not-recorded";
-  if (row.terminal === null) unknown.failure = "running";
-  const startedAtMs = agentRunOf(db, row.work_id, attempt)?.startedAtMs;
+/** Each stream the counting report billed apart, or null without one. */
+function streamsOf(
+  db: Queries,
+  row: LaunchRow,
+  attempt: number,
+  scope: Scope,
+  unknown: Unknowns,
+) {
   const counted = countingReport(db, row.work_id, attempt);
-  const streams =
-    counted?.lines.map((line) => ({
+  if (counted)
+    return counted.lines.map((line) => ({
       provider: line.provider,
       model: line.model,
       inputTokens: line.inputTokens,
@@ -245,52 +254,84 @@ function recordOf(db: Queries, row: LaunchRow, scope: Scope): RunRecord {
       cacheReadTokens: line.cacheReadTokens,
       cacheWriteTokens: line.cacheWriteTokens,
       reasoningTokens: line.reasoningTokens,
-    })) ?? null;
-  if (!streams)
-    unknown.streams =
-      (startedAtMs ?? scope.keptFromMs) < scope.keptFromMs
-        ? "beyond-kept"
-        : "not-reported";
+    }));
+  const startedAtMs = agentRunOf(db, row.work_id, attempt)?.startedAtMs;
+  unknown.streams =
+    (startedAtMs ?? scope.keptFromMs) < scope.keptFromMs
+      ? "beyond-kept"
+      : "not-reported";
+  return null;
+}
+
+function observedOf(streams: readonly Stream[] | null): RunRecord["observed"] {
   const models = [...new Set(streams?.map(({ model }) => model))].sort();
-  const charged = scope.charges.get(row.work_id);
-  const isShared = (scope.runsOf.get(row.work_id) ?? 0) > 1;
+  const evidence =
+    models.length > 1 ? "mixed" : models.length === 1 ? "reported" : "none";
+  return { models, evidence };
+}
+
+function failureOf(terminal: string | null, unknown: Unknowns) {
+  if (terminal === null) {
+    unknown.failure = "running";
+    return null;
+  }
+  return terminal in FAILURES ? (FAILURES[terminal] ?? null) : "unclassified";
+}
+
+/** A confirmed charge belongs to a run only when no other run shares its work. */
+function costOf(
+  workId: string,
+  scope: Scope,
+  unknown: Unknowns,
+): RunRecord["cost"] {
+  const charged = scope.charges.get(workId);
+  const isShared = (scope.runsOf.get(workId) ?? 0) > 1;
   if (!charged) unknown.confirmed = "not-confirmed";
   else if (isShared) unknown.confirmed = "unapportioned";
-  const published = publication(db, row, attempt, scope);
+  unknown.estimate = "no-price-source";
+  return {
+    confirmed: charged && !isShared ? sumByCurrency(charged) : null,
+    estimate: null,
+  };
+}
+
+function appliedOf(
+  target: LaunchTarget,
+  unknown: Unknowns,
+): RunRecord["applied"] {
+  if (!target.route) unknown.route = "not-recorded";
+  const { runner, supplier, tier, effort } = target.route ?? {};
+  const known = (value: string | undefined) => value ?? null;
+  return {
+    runner: known(runner),
+    supplier: known(supplier),
+    tier: known(tier),
+    effort: known(effort),
+    model: target.model,
+  };
+}
+
+function recordOf(db: Queries, row: LaunchRow, scope: Scope): RunRecord {
+  const attempt = storedInteger(row.attempt_no, "attempt number", 1);
+  const target = parseStoredJson(row.target_body) as LaunchTarget;
+  const unknown: Unknowns = {
+    issueType: "not-recorded",
+    issueSize: "not-recorded",
+  };
+  const streams = streamsOf(db, row, attempt, scope, unknown);
   return {
     workId: row.work_id,
     attempt,
     kind: target.workflow,
-    applied: {
-      runner: route?.runner ?? null,
-      supplier: route?.supplier ?? null,
-      tier: route?.tier ?? null,
-      effort: route?.effort ?? null,
-      model: target.model,
-    },
-    observed: {
-      models,
-      evidence:
-        models.length > 1 ? "mixed" : models.length === 1 ? "reported" : "none",
-    },
+    applied: appliedOf(target, unknown),
+    observed: observedOf(streams),
     issueType: null,
     issueSize: null,
-    failure:
-      row.terminal === null
-        ? null
-        : row.terminal in FAILURES
-          ? (FAILURES[row.terminal] ?? null)
-          : "unclassified",
-    pull: published.pull,
-    firstAttemptPublished: published.firstAttemptPublished,
-    merge: published.merge,
-    repairRounds: published.repairRounds,
+    failure: failureOf(row.terminal, unknown),
+    ...publication(db, row, attempt, scope, unknown),
     streams,
-    cost: {
-      confirmed: charged && !isShared ? sumByCurrency(charged) : null,
-      estimate: null,
-    },
-    unknown: { ...unknown, ...published.unknown },
+    cost: costOf(row.work_id, scope, unknown),
+    unknown,
   };
 }
 
