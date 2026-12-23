@@ -402,7 +402,8 @@ async function sendOnce<T>(
   const admission = await admittedOnce(request, exchange, signal, deadlineAt);
   if (admission.refused !== null) return admission.refused;
   if (signal.aborted) return unsent(stoppedFirst(request));
-  const preSend = await beforeSend(request, signal);
+  const checking = beforeSend(request, signal);
+  const preSend = checking instanceof Promise ? await checking : checking;
   if (preSend !== null) return preSend;
   if (signal.aborted) return unsent(stoppedFirst(request));
   const began = currentMs();
@@ -465,28 +466,28 @@ async function admittedOnce(
   return { governor, key, at: admission.at, refused: null };
 }
 
-/**
- * Ask the pre-send hook, bounded by the request's signal: `null` sends, and a
- * refusal is unsent. The hook carries its own defect: one that throws or
- * rejects fails the request as `invalid` — with its name, never its message,
- * which may hold the address — instead of escaping as a cancellation.
- */
-async function beforeSend(
+/** A synchronous decision stays in the same turn as the send. */
+function beforeSend(
   request: HttpRequest,
   signal: AbortSignal,
-): Promise<HttpResult<never> | null> {
-  const hook = request.beforeSend;
-  if (hook === undefined) return null;
-  const answer = (async () => {
-    try {
-      return await hook(signal);
-    } catch (error) {
-      return outboundFailure(
-        "invalid",
-        `${request.destination} was not sent: its pre-send check failed (${errorName(error)})`,
+): HttpResult<never> | null | Promise<HttpResult<never> | null> {
+  try {
+    const answer = request.beforeSend?.(signal) ?? null;
+    if (answer !== null && "then" in answer)
+      return waitForBeforeSend(answer, signal).catch((error) =>
+        brokenBeforeSend(request, error),
       );
-    }
-  })();
+    return answer === null ? null : unsent(answer);
+  } catch (error) {
+    return brokenBeforeSend(request, error);
+  }
+}
+
+/** An asynchronous check can never keep the exchange past its abort. */
+async function waitForBeforeSend(
+  answer: Promise<OutboundFailure | null>,
+  signal: AbortSignal,
+): Promise<HttpResult<never> | null> {
   const stopped = whenAborted(signal);
   try {
     const refused = await Promise.race([answer, stopped]);
@@ -494,6 +495,19 @@ async function beforeSend(
   } finally {
     stopped.release();
   }
+}
+
+/** Report the error's name only. Its message may contain the address. */
+function brokenBeforeSend(
+  request: HttpRequest,
+  error: unknown,
+): HttpResult<never> {
+  return unsent(
+    outboundFailure(
+      "invalid",
+      `${request.destination} was not sent: its pre-send check failed (${errorName(error)})`,
+    ),
+  );
 }
 
 const STOPPED = Symbol("stopped");

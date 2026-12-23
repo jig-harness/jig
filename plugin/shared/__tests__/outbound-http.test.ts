@@ -353,6 +353,30 @@ describe("a request that never leaves", () => {
     expect(second.rows).toHaveLength(1);
   });
 
+  it("sends in the same turn as a synchronous pre-send check", async () => {
+    const url = serve(() => new Response(null, { status: 204 }));
+    let approved = true;
+    let approvedAtFetch = false;
+    const fetchImpl = Object.assign(
+      (...args: Parameters<typeof fetch>) => {
+        approvedAtFetch = approved;
+        return fetch(...args);
+      },
+      { preconnect: fetch.preconnect },
+    );
+    const { outcome } = await send(url, {
+      fetchImpl,
+      beforeSend: () => {
+        queueMicrotask(() => {
+          approved = false;
+        });
+        return null;
+      },
+    });
+    expect(outcome.ok).toBe(true);
+    expect(approvedAtFetch).toBe(true);
+  });
+
   it("fails unsent as invalid, not as a cancellation, when beforeSend throws or rejects", async () => {
     let hits = 0;
     const url = serve(() => {
