@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -11,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { withFileLock } from "../../file-lock.ts";
+import { fileLockPath, withFileLock } from "../../file-lock.ts";
 import { guarded, holdUnanswered, stopHolding } from "../../outbound/hold.ts";
 import type { CallRecord } from "../../outbound/ledger.ts";
 import { failed, ok } from "../../outcome.ts";
@@ -235,6 +236,51 @@ describe("a Linear application's token", () => {
       expect(requests).toBe(1);
     },
   );
+
+  it("stops resolving the client between its two credentials when every waiter cancels", async () => {
+    const dir = scratch();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const references: string[] = [];
+    const signals: Array<AbortSignal | undefined> = [];
+    const source = appTokenSource({
+      settings: SETTINGS,
+      dir,
+      resolve: async (reference, signal) => {
+        references.push(reference);
+        signals.push(signal);
+        if (reference === SETTINGS.clientId) {
+          entered.resolve();
+          await release.promise;
+          return ok(CLIENT_ID);
+        }
+        return ok(SECRET);
+      },
+      fetchImpl: (async () => {
+        throw new Error("no token request follows every caller giving up");
+      }) as unknown as typeof fetch,
+      record: () => undefined,
+    });
+    const caller = new AbortController();
+    const waiting = source.token(undefined, caller.signal);
+    await entered.promise;
+    caller.abort(new Error("reader stopped"));
+    release.resolve();
+    const result = await waiting;
+    expect(result.ok ? "" : result.failure.reason).toContain("cancelled");
+    // The renewal lets go of the cache lock only after it has stopped.
+    const lockFile = fileLockPath(
+      appCacheFile(dir, SETTINGS),
+      dir,
+      "linear-app",
+    );
+    const deadline = performance.now() + 5_000;
+    while (existsSync(lockFile) && performance.now() < deadline)
+      await Bun.sleep(10);
+    expect(existsSync(lockFile)).toBe(false);
+    expect(references).toEqual([SETTINGS.clientId]);
+    expect(signals[0]?.aborted).toBe(true);
+  });
 
   it("fails as a closed failure class when the request fails, recorded under the application", async () => {
     const cases: Array<[() => Response | Promise<Response>, string]> = [

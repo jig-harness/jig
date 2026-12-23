@@ -151,9 +151,10 @@ export interface AppTokenSource {
   ): Promise<TeamWrite>;
 }
 
-/** Resolves a credential reference to its value. */
+/** Resolves a credential reference to its value; an abort of `signal` stops the resolution. */
 export type ReferenceResolver = (
   reference: string,
+  signal?: AbortSignal,
 ) => Promise<Outcome<string, string>>;
 
 export interface AppTokenOptions {
@@ -364,16 +365,21 @@ async function requestToken(
 async function resolveClient(
   settings: LinearAppSettings,
   resolve: ReferenceResolver,
+  signal: AbortSignal | undefined,
 ): Promise<
   Outcome<{ clientId: string; clientSecret: string }, OutboundFailure["code"]>
 > {
-  const id = await resolve(settings.clientId);
+  signal?.throwIfAborted();
+  const id = await resolve(settings.clientId, signal);
   if (!id.ok)
     return tokenFailure(
       "unauthorized",
       `the client id could not be resolved: ${id.failure.reason}`,
     );
-  const secret = await resolve(settings.clientSecret);
+  // The renewal is shared: stop it between the two commands once every caller
+  // has given up, rather than holding the cache lock through the second one.
+  signal?.throwIfAborted();
+  const secret = await resolve(settings.clientSecret, signal);
   if (!secret.ok)
     return tokenFailure(
       "unauthorized",
@@ -388,7 +394,7 @@ async function obtain(
   options: AppTokenOptions,
   signal: AbortSignal | undefined,
 ): Promise<Outcome<AppToken, OutboundFailure["code"]>> {
-  const client = await resolveClient(options.settings, options.resolve);
+  const client = await resolveClient(options.settings, options.resolve, signal);
   if (!client.ok) return client;
   signal?.throwIfAborted();
   const credential = appCredential(client.value.clientId);

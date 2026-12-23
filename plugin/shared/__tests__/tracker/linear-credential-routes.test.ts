@@ -38,31 +38,54 @@ function sources(dir: string): string[] {
   return out;
 }
 
-/**
- * Include Linear's modules and consumers, as well as modules that just export
- * a Tracker document without importing the transport that sends it.
- */
-const linearFiles = [...sources(PLUGIN), ...sources(PACKAGES)].filter(
-  (file) => {
-    const text = readFileSync(file, "utf8");
-    return (
-      (file.startsWith(TRACKER) && /[/\\]linear[^/\\]*\.ts$/.test(file)) ||
-      text.includes("LinearTransport") ||
-      operationsIn(text).some((name) => name.startsWith("Tracker"))
-    );
-  },
-);
+/** A document's opening with a Tracker name, whatever valid syntax follows it. */
+const TRACKER_DOCUMENT = /\b(?:query|mutation|subscription)\s+Tracker\w*/;
+
+/** A document whose name is built at run time rather than written out. */
+const BUILT_NAME_DOCUMENT = /\b(?:query|mutation|subscription)\s+\$\{/;
+
+/** A string that names a Tracker operation, wherever the file writes one. */
+const TRACKER_NAME_LITERAL = /"Tracker\w*"/;
+
+/** Whether the text opens a document this scan must account for: one named `Tracker…`, or one whose name is built from a `Tracker` name in the same file. */
+function opensTrackerDocument(text: string): boolean {
+  return (
+    TRACKER_DOCUMENT.test(text) ||
+    (BUILT_NAME_DOCUMENT.test(text) && TRACKER_NAME_LITERAL.test(text))
+  );
+}
+
+/** A document's operation name, in any valid syntax: variables, a directive, or the selection set may follow it. */
+const NAMED_DOCUMENT = /\b(?:query|mutation)\s+([A-Z]\w*)\b/g;
 
 /** The operation names a file's documents carry, literally or through the queue's name builder. */
 function operationsIn(text: string): string[] {
-  const names = [
-    ...text.matchAll(/\b(?:query|mutation)\s+([A-Z]\w*)\s*[({]/g),
-  ].map((m) => m[1] as string);
+  const names = [...text.matchAll(NAMED_DOCUMENT)].map((m) => m[1] as string);
   const built = [...text.matchAll(/queueQueryOf\(\s*"(\w+)"/g)].map(
     (m) => m[1] as string,
   );
   return [...names, ...built];
 }
+
+/**
+ * Include Linear's modules and consumers, as well as modules that just export
+ * a Tracker document without importing the transport that sends it.
+ *
+ * The document is recognised from its opening rather than from a name the
+ * scan managed to read, so a valid directive after the name, or a name built
+ * at run time, cannot make the module drop out of the scan unseen.
+ */
+function isLinearFile(file: string, text: string): boolean {
+  return (
+    (file.startsWith(TRACKER) && /[/\\]linear[^/\\]*\.ts$/.test(file)) ||
+    text.includes("LinearTransport") ||
+    opensTrackerDocument(text)
+  );
+}
+
+const linearFiles = [...sources(PLUGIN), ...sources(PACKAGES)].filter((file) =>
+  isLinearFile(file, readFileSync(file, "utf8")),
+);
 
 /** A document whose name is not written out, which `operationsIn` cannot read. */
 function dynamicNames(text: string): number {
@@ -119,11 +142,26 @@ describe("the Linear credential map", () => {
         ...text.matchAll(/`\s*(?:query|mutation)\s+[^`\n]*[({]\s*$/gm),
       ].length;
       const named =
-        [...text.matchAll(/\b(?:query|mutation)\s+[A-Z]\w*\s*[({]/g)].length +
-        dynamicNames(text);
+        [...text.matchAll(NAMED_DOCUMENT)].length + dynamicNames(text);
       if (opened > named) unread.push(relative(REPO, file));
     }
     expect(unread).toEqual([]);
+  });
+
+  it("includes a module whose Tracker document the scan cannot name, and reads a directive after the name", () => {
+    // A valid document may carry a directive between its name and its body.
+    expect(
+      operationsIn(
+        "const q = `query TrackerNew @include(if: true) { viewer { id } }`;",
+      ),
+    ).toEqual(["TrackerNew"]);
+    // A module that opens a document named at run time is still a candidate:
+    // neither the missing-name nor the built-name check may lose it unseen.
+    const built = [
+      'const name = "TrackerNew";',
+      "const q = `query $" + "{name} { viewer { id } }`;",
+    ].join("\n");
+    expect(isLinearFile("/nowhere/consumer.ts", built)).toBe(true);
   });
 
   it("sends every mutation on the personal key", () => {

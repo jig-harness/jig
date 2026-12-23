@@ -307,7 +307,7 @@ function machineResolver(
   env: Record<string, string | undefined>,
   root?: string,
 ): ReferenceResolver {
-  return async (reference) => {
+  return async (reference, signal) => {
     const [{ machineFilePath, readMachineFile }, provider, credentialEnv] =
       await Promise.all([
         import("../machine-file/config.ts"),
@@ -330,6 +330,7 @@ function machineResolver(
       credentialEnv.credentialEnvOf(machine.value, env),
       // The repository's checkout is untrusted: the command is not looked up in it.
       root,
+      signal,
     );
   };
 }
