@@ -345,7 +345,8 @@ async function runWorkerOffOutage(
     }
     let loads = 0;
     page.on("domcontentloaded", () => {
-      loads += 1;
+      const { origin, pathname } = new URL(page.url());
+      if (origin === proxy.origin && pathname === "/") loads += 1;
     });
     const cached = await page.goto(`${proxy.origin}/`, {
       waitUntil: "domcontentloaded",
