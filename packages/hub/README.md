@@ -435,6 +435,15 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+## See releases waiting for a tag
+
+Run `bun main.js releases hub.json OWNER/REPOSITORY` on the Hub. The
+administration socket returns the managed base commit, changelog versions
+missing a tag on GitHub, and the configured release pull request when one is
+open. Its blockers name required checks, open review threads, conflicts or
+approval requirements when the forge reports them. Open the linked pull
+request to address its blockers.
+
 ## Compare models by kind of work
 
 Run `bun main.js model-performance hub.json` on the Hub. Its administration
