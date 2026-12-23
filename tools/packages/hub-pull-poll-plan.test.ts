@@ -37,8 +37,13 @@ test("the pull poll visits only pull keys and seeks each candidate by its full k
   expect(
     plans.find((line) => /^(SEARCH|SCAN) source_item\s/.test(line)),
   ).toMatch(/^SEARCH source_item .*\(p=\? AND item>\? AND item<\?\)/);
+  plans.length = 0;
   expect(polls.pullsToRead(REPO_PARTITION, "example/project", nowMs)).toEqual(
     [],
+  );
+  expect(plans).toContain("SCAN CONSTANT ROW");
+  expect(plans.some((line) => /^(SEARCH|SCAN) source_item\s/.test(line))).toBe(
+    false,
   );
   const emptyAuthors = db
     .all<{ detail: string }>(
