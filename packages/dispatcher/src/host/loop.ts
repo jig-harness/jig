@@ -211,9 +211,8 @@ export async function runHost(
       }
   }
 
-  /** Take back a claim that an earlier process left without an agent, or whose
-   * agent refused the work. Only while the Hub still counts the attempt as this
-   * host's: until it is released or lapses, no other attempt may take the issue.
+  /** Take back a claim that an earlier process left without a live agent.
+   * Until this host's lease is released or lapses, no other attempt may take it.
    * The lease of the earlier process is fenced and cannot be renewed, so the
    * Hub's answer to a renewal is what says so, and not the grant's first end. */
   async function giveBack(
@@ -231,14 +230,10 @@ export async function runHost(
     };
     const live = () => last !== undefined && stillOurs(last, clock.now());
     if (!(await holds())) return;
-    const isRefused = held.phase === "launched" && held.refused;
-    await linear.undoClaim(
-      grant,
-      claim,
-      ending,
-      isRefused ? holds : undefined,
-      isRefused ? live : undefined,
-    );
+    const workerEnd =
+      held.phase === "launched" && (held.refused ? "refusal" : "shutdown");
+    const afterLaunch = workerEnd || undefined;
+    await linear.undoClaim(grant, claim, ending, { holds, live, afterLaunch });
   }
 
   /** Finish what an earlier process left of an attempt, and say how its lease

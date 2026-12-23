@@ -188,7 +188,10 @@ test.each([
       if (ends) ended.abort(ends);
       return undefined;
     });
-    await linear?.undoClaim(grant, record, ended.signal, () => holds);
+    await linear?.undoClaim(grant, record, ended.signal, {
+      holds: () => holds,
+      live: () => holds,
+    });
     expect(world.issue.state.name).toBe(isUndone ? "Todo" : "In Progress");
     expect(logged(world, "claim-left")).toBe(!isUndone);
   },
@@ -234,10 +237,10 @@ test.each([
         signal: AbortSignal.abort("work-stopped"),
       },
       lease,
-      async (_ended, holds, live) => {
-        expect(await holds?.()).toBe(isHeld);
+      async (_ended, lease) => {
+        expect(await lease?.holds?.()).toBe(isHeld);
         time = endsAtMs;
-        expect(live?.()).toBe(false);
+        expect(lease?.live()).toBe(false);
       },
     );
   },

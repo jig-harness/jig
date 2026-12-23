@@ -113,7 +113,7 @@ interface Assignment {
   ) => Promise<Evidence>;
   /** Optional idempotent tracker claim before taking the initial snapshot. */
   readonly beforeRead?: (signal: AbortSignal) => Promise<void>;
-  /** Take that claim back, because no agent starts or the attempt was refused. */
+  /** Take that claim back if the attempt can give the issue back. */
   readonly undoClaim?: UndoClaim;
   readonly claim?: ClaimRecord;
   /** Its time starts when this is called. */
@@ -617,8 +617,7 @@ export function hostAttempts(
             return notLaunched(error.message);
           }
           const { name } = session;
-          if (name)
-            slot.write({ phase: "launched", offer, grant, process: name });
+          if (name) slot.write(launchedHeld(offer, grant, claim, name));
           const startedAtMs = clock.now();
           mismatch = await session.handshake(workflow);
           return {
@@ -753,8 +752,7 @@ export function hostAttempts(
         // never settled. The lease must still cover every tracker write.
         await assignment.undoClaim?.(
           error instanceof ReservationWaitEnded ? shutdown : signal,
-          undefined,
-          lease.live,
+          { live: lease.live },
         );
         throw error;
       }
@@ -763,7 +761,7 @@ export function hostAttempts(
       return undefined;
     });
     if (!started) {
-      await assignment.undoClaim?.(signal, undefined, lease.live);
+      await assignment.undoClaim?.(signal, { live: lease.live });
       // Only the Hub knows whether a launch was admitted, and then it counts.
       return assignment.undoClaim && signal.reason === "host-shutdown"
         ? "source-ineligible"
