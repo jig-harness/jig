@@ -7,13 +7,15 @@
  * (`bun --cwd <tree> …`).
  *
  * Usage:
- *   arm-drive.ts <PR> [--mode auto|tab|background|print] [--pass-model M]
+ *   arm-drive.ts <PR> [--mode auto|tab|background|print] [--detach] [--pass-model M]
  *                [--pass-args "WORDS"] [--max-rounds N] [--keep-draft]
  *                [--handoff-at V] [--rearm-budget] [--past-ceiling]
  *                [--targeted-checks | --no-targeted-checks]
  *
  *   --mode        overrides `do_item.arm_drive` (default `auto`) for this arm;
  *                 `print` where a human checkpoint withholds the drive
+ *   --detach      start a background drive in its own session. Dispatched
+ *                 passes keep their existing handoff when no tab opens.
  *   --pass-model  the model each pass runs on, for this drive: a model id, a
  *                 Claude Code alias or a routing tier; default
  *                 `drive.pass_model`, else `sonnet`. The model it resolves to
@@ -67,7 +69,9 @@
  * execution; `fallback` says why when `auto` meant a tab), `print` (emit
  * `command` only, for the `reason` given), `failed` (`reason` says why, and
  * `command` is still built where the tree is known).
- * `DRIVE_PR_ARM_CONFIRM_SEC` (default 45) bounds the wait for a tab's drive.
+ * With `--detach`, the background launch reports `armed`, `already-live`,
+ * `unconfirmed`, `finished` (exit 0 before confirmation) or `failed`.
+ * `DRIVE_PR_ARM_CONFIRM_SEC` (default 45) bounds the wait for a drive's claim.
  *
  * Exit codes: 0 decided (and, for a tab, opened); 1 `tab` could not be
  * honoured, or a setting (`drive.pass_args` and `drive.codex_pass_args`
@@ -88,6 +92,7 @@ import {
 } from "../../../../../plugin/shared/drive/cli.ts";
 import {
   arm,
+  armDetached,
   type ArmInputs,
   type ArmModel,
   type ArmReport,
@@ -142,13 +147,15 @@ import {
   recordRunTab,
 } from "../../shared/orca-tabs.ts";
 import { currentMs } from "../../../../../plugin/shared/time.ts";
+import { dispatchedFrom } from "../../../../../plugin/shared/launched-session.ts";
 
 const USAGE =
-  'usage: arm-drive.ts <PR> [--mode auto|tab|background|print] [--pass-model M] [--pass-args "WORDS"] [--max-rounds N] [--keep-draft] [--handoff-at V] [--rearm-budget] [--past-ceiling] [--targeted-checks | --no-targeted-checks]';
+  'usage: arm-drive.ts <PR> [--mode auto|tab|background|print] [--detach] [--pass-model M] [--pass-args "WORDS"] [--max-rounds N] [--keep-draft] [--handoff-at V] [--rearm-budget] [--past-ceiling] [--targeted-checks | --no-targeted-checks]';
 
 interface Args {
   pr: string;
   mode: ArmDriveMode | undefined;
+  detach: boolean;
   passModel: string | undefined;
   passArgs: string | undefined;
   forward: string[];
@@ -168,6 +175,7 @@ const DASHED_VALUES = new Set(["--pass-args"]);
 
 /** The flags of this command line, which a dashed value may not be mistaken for. */
 const SWITCHES = new Set([
+  "--detach",
   "--keep-draft",
   "--rearm-budget",
   "--past-ceiling",
@@ -232,6 +240,7 @@ function parseArgs(argv: string[]): Args {
   const args: Args = {
     pr: "",
     mode: undefined,
+    detach: false,
     passModel: undefined,
     passArgs: undefined,
     forward: [],
@@ -239,6 +248,7 @@ function parseArgs(argv: string[]): Args {
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i] as string;
     if (VALUE_FLAGS.has(flag)) takeValue(args, flag, value(argv, i++));
+    else if (flag === "--detach") args.detach = true;
     else if (SWITCHES.has(flag)) args.forward.push(flag);
     else if (flag.startsWith("-") || args.pr !== "") fail(2, USAGE);
     else args.pr = flag;
@@ -471,7 +481,7 @@ function targetedSummary(checks: ArmReport["targetedChecks"]): string {
 function answer({ report, exit }: { report: ArmReport; exit: number }): number {
   console.log(formatJson(report));
   console.error(
-    `arm-drive.ts: ${report.status}${report.way === null ? "" : ` (${report.way})`} — ${report.fallback ?? report.reason}; pass model ${report.model ?? "none named"} (${report.modelSource}); permission mode ${report.permissionMode}${targetedSummary(report.targetedChecks)}`,
+    `arm-drive.ts: ${report.status}${report.way === null ? "" : ` (${report.way})`} — ${report.reason}${report.fallback === null ? "" : `; ${report.fallback}`}; pass model ${report.model ?? "none named"} (${report.modelSource}); permission mode ${report.permissionMode}${targetedSummary(report.targetedChecks)}`,
   );
   return exit;
 }
@@ -520,7 +530,14 @@ export async function runArmDrive(): Promise<number> {
     pollMs: 1500,
     runTab: recordTab,
   };
-  return answer(await arm(inputs, deps));
+  const decided = await arm(inputs, deps);
+  return answer(
+    args.detach &&
+      decided.report.status === "spawn" &&
+      dispatchedFrom() === null
+      ? await armDetached(decided.report, inputs.request, deps)
+      : decided,
+  );
 }
 
 if (import.meta.main) runMain("arm-drive.ts", runArmDrive);

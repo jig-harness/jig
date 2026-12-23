@@ -159,9 +159,9 @@ export const DRIVE_STATE: RecordKind[] = [
   ),
   driveFile(
     "drive-arm-output",
-    `${STATE}artifacts.ts`,
+    `${DRIVE}lib/detached-drive.ts`,
     "drive-arm-<PR>.out",
-    "What a drive armed in the background printed while it started, for a person to read when an arm did not come up.",
+    "Console output from a drive or local loop launched in its own session, including failures before the driver log opens.",
     "arm-output",
   ),
   driveFile(

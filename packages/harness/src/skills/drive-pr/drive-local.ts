@@ -9,7 +9,7 @@
  *
  * Usage:
  *   drive-local.ts <PR> [--max-rounds N] [--model M] [--round-timeout-min N]
- *                  [--wait-min N] [--pass-args "W"] [--dry-run]
+ *                  [--wait-min N] [--pass-args "W"] [--dry-run | --detach]
  *
  *   --max-rounds N        the round budget (default `drive.max_rounds`, else 10)
  *   --model M             the model each round's agent runs on (default: the
@@ -21,6 +21,8 @@
  *                         this run (default `drive.pass_args`, else none)
  *   --dry-run             read the pull request once, print the next round
  *                         task, and change nothing
+ *   --detach              start the local loop in its own session and report
+ *                         the process ID and log path
  *
  * Exit codes, from the drive's vocabulary (`plugin/protocol/drive-exits.md`):
  *   0  CONVERGED: no conflict, failed or pending check, or unresolved review
@@ -57,9 +59,11 @@ import { claudeCommand, commandAgent } from "./lib/round-tasks/agent.ts";
 import { resolveActor, worktreeRoot } from "./lib/state/actor.ts";
 import { driverMailboxDir } from "./lib/state/mailbox-stop.ts";
 import { resolveStateDir } from "./lib/state/store.ts";
+import { startDetachedDrive } from "./lib/detached-drive.ts";
+import { driveScript, scriptArgv } from "./lib/scripts.ts";
 
 const USAGE = [
-  'usage: drive-local.ts <PR> [--max-rounds N] [--model M] [--round-timeout-min N] [--wait-min N] [--pass-args "W"] [--dry-run]',
+  'usage: drive-local.ts <PR> [--max-rounds N] [--model M] [--round-timeout-min N] [--wait-min N] [--pass-args "W"] [--dry-run | --detach]',
 ];
 
 interface Args {
@@ -70,7 +74,17 @@ interface Args {
   waitMin: number;
   passArgs: string | undefined;
   dryRun: boolean;
+  detachAt: number[];
 }
+
+const INTEGER_FLAGS = new Map<
+  string,
+  [keyof Pick<Args, "maxRounds" | "roundTimeoutMin" | "waitMin">, number]
+>([
+  ["--max-rounds", ["maxRounds", 1000]],
+  ["--round-timeout-min", ["roundTimeoutMin", 24 * 60]],
+  ["--wait-min", ["waitMin", 24 * 60]],
+]);
 
 function parseArgs(argv: string[]): Args {
   const args: Args = {
@@ -81,16 +95,15 @@ function parseArgs(argv: string[]): Args {
     waitMin: 30,
     passArgs: undefined,
     dryRun: false,
+    detachAt: [],
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string;
+    const integer = INTEGER_FLAGS.get(a);
     if (a === "--dry-run") args.dryRun = true;
-    else if (a === "--max-rounds")
-      args.maxRounds = positiveIntArg(a, argv[++i], 1000, USAGE);
-    else if (a === "--round-timeout-min")
-      args.roundTimeoutMin = positiveIntArg(a, argv[++i], 24 * 60, USAGE);
-    else if (a === "--wait-min")
-      args.waitMin = positiveIntArg(a, argv[++i], 24 * 60, USAGE);
+    else if (a === "--detach") args.detachAt.push(i);
+    else if (integer !== undefined)
+      args[integer[0]] = positiveIntArg(a, argv[++i], integer[1], USAGE);
     else if (a === "--pass-args") args.passArgs = flagValue(a, argv[++i], true);
     else if (a === "--model") args.model = flagValue(a, argv[++i], false);
     else if (/^\d+$/.test(a) && args.pr === 0)
@@ -122,9 +135,30 @@ function agentCommand(flag: string | undefined): string[] {
   }
 }
 
+async function detachLocal(pr: number, argv: string[]): Promise<number> {
+  const cwd = await worktreeRoot();
+  const started = await startDetachedDrive(
+    scriptArgv(driveScript("drive-local"), argv, cwd),
+    cwd,
+    String(pr),
+  );
+  if (!started.ok) fail(1, `drive-local: ${started.reason}`);
+  console.log(JSON.stringify({ pid: started.child.pid, log: started.output }));
+  return 0;
+}
+
 export async function main(): Promise<number> {
-  const args = parseArgs(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  const args = parseArgs(argv);
   const command = agentCommand(args.passArgs);
+  if (args.detachAt.length > 0) {
+    if (args.dryRun)
+      fail(2, "--detach and --dry-run cannot be combined", ...USAGE);
+    return detachLocal(
+      args.pr,
+      argv.filter((_, i) => !args.detachAt.includes(i)),
+    );
+  }
   const forge = await ghForge();
   if (args.dryRun) {
     const read = await forge.read(args.pr);

@@ -373,24 +373,22 @@ pre-flight.
 
 6. **exact** — **Capture intent chain and arm the drive**:
    Capture Step 3.5's `pickupId` with `capture-intent-chain.ts`, then run
-   drive-pr's arm script (add `--mode print` if an uncleared `hitl` checkpoint
-   remains):
+   drive-pr's arm script in the foreground (add `--mode print` if an
+   uncleared `hitl` checkpoint remains):
 
    ```bash
-   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR>
+   bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR> --detach
    ```
 
    Always emit `command`, model, permission mode, and verified observability
    handles (`handles.list`, `handles.stop`, verified driver log path) in the
-   status message and tracker comment. Act on `status` (`armed`,
-   `already-live`, `unconfirmed`, `spawn`, `print`, `failed`), checking a
-   spawned drive once a few seconds later:
-   - Exit `11` on the **per-PR** lock → already driven; report holder/doctor
-     verdict (or `--take-over` only if `WEDGED`), never retry.
-   - Exit `11` on the **worktree** lock → read diagnostics (same PR = already
-     armed; different PR = tree busy; legacy claim = report ambiguity).
-   - Exit `0` → the drive already reached a terminal state within the window:
-     report its outcome rather than assuming it is running.
+   status message and tracker comment. Report the arm status and follow the
+   dispatch handoff or the level-1 launch where it applies. A background
+   driver runs in its own session.
+   - Exit `11` on the **per-PR** lock → report the existing driver.
+   - Exit `11` on the **worktree** lock → report the holder and which PR it drives.
+   - Exit `0` → the drive already reached a terminal state if the arm reports
+     `finished`. Report the outcome.
 
    Full arm procedure, status handling, observability handles, post-merge
    status rule (`--post-merge`, `do_item.post_merge_state`), and `manual-ops`

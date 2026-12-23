@@ -456,15 +456,13 @@ Where it maps `pr_open` to `null`, skip this.
 
 Capture the intent chain with the `pickupId` from step 3 (or step 4's
 rewrite), then arm the drive exactly as `/jig:do-item`'s "Arm the drive"
-(Step 4a) says: run drive-pr's arm script, emit its `command`, act on its
-`status` as do-item's step 2 lists (a terminal tab, a background spawn
-under Claude Code, or the command only), never a second driver, and post
-the tracker comment with the arm outcome on every issue in the batch. One
+(Step 4a) says. Run the arm script in the foreground, report its `command`
+and `status`, and post the arm outcome on every issue in the batch. One
 drive covers every issue.
 
 ```bash
 bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr capture-intent-chain <PR> --pickup <pickupId>
-bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR>
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../runtime/bunfig.toml" "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR> --detach
 ```
 
 ## After the merge

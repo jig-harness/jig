@@ -389,12 +389,18 @@ part of opening the PR.
 If the issue carries an uncleared `hitl` checkpoint, use the print-only
 path in step 1 and stop after printing.
 
-With clearance or without a checkpoint, a level-1 pickup (a person runs `do-item` on work no dispatcher or hub
-manages) hands its PR to drive-pr's local loop instead of the steps below:
-`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-local <PR>`, started the way
-step 2's `spawn` starts a command, its exit and log reported as step 3
-reports the driver's. The loop runs the same round tasks a dispatcher would
-and keeps the same mailbox, ledger and lease
+With clearance or without a checkpoint, a level-1 pickup (a person runs
+`do-item` on work no dispatcher or hub manages) hands its PR to drive-pr's
+local loop. Run this launcher in the foreground:
+
+```bash
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-local <PR> --detach
+```
+
+Report the local loop's PID, its log once verified, and the stop command
+(`drives --stop <PR>`). The launcher's success reports process creation.
+The loop records admission and its outcome. It runs the same round tasks a
+dispatcher would and keeps the same mailbox, ledger and lease
 ([drive-pr's SKILL.md § The level-1 loop](../../drive-pr/SKILL.md#the-level-1-loop)).
 Otherwise:
 
@@ -405,12 +411,12 @@ Otherwise:
    carries `hitl` **and** this run did not receive explicit clearance.
 
    ```bash
-   bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR>
+   bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr arm-drive <PR> --detach
    ```
 
    It reads `do_item.arm_drive` (default `auto`: a terminal tab of this
    workspace where the session can open one, in Orca on a macOS or Linux host;
-   the session's background execution elsewhere, Windows hosts included),
+   a detached drive elsewhere),
    `drive.pass_model` (default `sonnet`) and, from the host's user file or
    environment, `drive.pass_args` (default none), and prints one JSON object:
    `command`, the drive's start command on one line
@@ -418,8 +424,9 @@ Otherwise:
    the `drive.pass_args` words before `-p` when it is set, the role telling
    the pass it is one round of the running drive); `status`, what to do next
    (step 2); `way`, `reason` and `fallback`, why; `model`; `tab`, `tail` and
-   `drive` for a tab; and `handles`. A tab is a fresh login shell of the
-   user's: `bun`, the agent's command (`claude` or `codex`) and the account or
+   `drive` for a confirmed or already live driver, `launchOutput` for a
+   detached launch's console output, and `handles`. A tab is a fresh login
+   shell of the user's: `bun`, the agent's command (`claude` or `codex`) and the account or
    profile the drive uses come from that shell, not from this session. Every
    failure prints the same JSON with `status: failed` and `reason`, with
    `command` built where the tree is known (on the default model when the
@@ -435,10 +442,9 @@ Otherwise:
    `drive.codex_pass_args` before its prompt), or OpenCode's
    (`opencode run … --format json … "Use the drive-pr skill: …"`, with the
    model selected by drive-pr and `--auto` only on a host that set
-   `drive.codex_bypass`). A Codex session that cannot open a tab gets `spawn`;
-   an OpenCode session never gets a tab, since its fresh shell would drop the
-   provider account's pin, and gets `spawn`. In any other agent tool the
-   script answers `print`. Do not guess one for another agent tool.
+   `drive.codex_bypass`). A Codex session without a tab and an OpenCode session
+   use the detached launcher. A tab's fresh shell would drop the OpenCode
+   provider account's pin. In any other agent tool the script answers `print`.
 
    **Always emit `command`**, the exact unattended drive command, in the
    end-of-run status message **and** in the tracker comment that links the PR,
@@ -449,7 +455,7 @@ Otherwise:
    Include the drive's **observability handles** in the same comment. Take the
    candidate log path from `drive.log` when the script found the drive listed
    (`armed`, `already-live`); otherwise from `drive.ts: driver log → ...` in
-   the arm output, the spawned task's or the tab's `tail` (a
+   `launchOutput`, the arm output or the tab's `tail` (a
    `drive.ts: driver log unavailable: <reason>` line instead means this driver
    keeps none: say so and include the reason), or, when the arm was refused,
    from the refusing driver's diagnostics or its row in
@@ -469,42 +475,19 @@ Otherwise:
    runs where they have no window into it.
 
 2. **exact** — **Act on the script's `status`:**
-   - `armed` → the drive runs in a terminal tab of its own (`tab.title`) in
-     the PR's workspace, and `drives.ts` lists it (`drive`). Report the tab,
-     the pass model and the handles. Spawn nothing: the session ends without a
-     background drive task, and step 3 has nothing to check.
-   - `already-live` → a drive already holds the PR (`drive`, with its `doctor`
-     verdict) and no tab was opened: report it as step 3 reports a per-PR lock
-     refusal.
-   - `unconfirmed` (only under `arm_drive: tab`) → the tab opened, but
-     `drives.ts` did not list the drive in time; `tail` is what the tab
-     printed. Read it once as step 3 reads a spawned task's output, and report
-     what it shows; do not open another tab or spawn the command as well.
-   - `spawn` → **spawn `command` in the background** (the harness's background
-     execution; Claude Code uses Bash `run_in_background`, Codex uses
-     `exec_command` with a short `yield_time_ms` and retains `session_id` for
-     `write_stdin`). If neither tool is exposed, treat this as `print` and
-     name the limitation. A [dispatched pass](dispatched-passes.md) runs with
-     background tasks off, so it cannot spawn: it first reads `drives.ts` for
-     a drive on this pull request (a fallback after a tab whose drive was not
-     listed in time may have one that started since), and when none holds it,
-     treats `spawn` as `print` and follows
-     [dispatched-passes.md](dispatched-passes.md) for the result. Otherwise
-     spawning is mandatory: an emitted but unspawned command reintroduces the
-     human-memory delay this step removes, and a `hitl` issue cleared this run
-     is no reason to withhold it. In Claude Code, pass the Bash call's
-     `timeout` of `28800000` (8 hours) with `run_in_background`: in an
-     unattended session Claude Code stops a background command after 30
-     minutes without it (10 in a `claude -p` run whose prompt is passed as
-     text), and after 2 hours unless `BASH_MAX_TIMEOUT_MS` is raised (see
-     [drive-pr's README](../../drive-pr/README.md#the-background-time-limit)).
-     Report the task handle. In Codex, poll it for the arm check; if the host
-     kills children when the session ends, keep the session alive until the
-     drive ends or use an external terminal. When `fallback` is set, `auto`
-     meant a tab and the drive goes to the background instead: say why (Orca
-     refused the tab, a Windows host, or a tab whose drive `drives.ts` did not
-     list in time, whose `tail` to report too; a drive that tab did start
-     holds the PR's lock, so this spawn then meets step 3's exit `11`).
+   - `armed` → `drives.ts` lists the drive (`drive`). Report the tab
+     (`tab.title`) or detached driver (`drive.pid`), the pass model and the
+     handles.
+   - `already-live` → a drive already holds the PR. Report `drive` and its
+     doctor verdict.
+   - `unconfirmed` → the tab or detached process started. Report the reason
+     and the tab's output (`tail`) when present. Leave the launch running.
+   - `finished` → the detached driver reached exit `0` during confirmation.
+     Report the finished outcome.
+   - `failed` → report the reason and any available diagnostics.
+   - `spawn` → a [dispatched pass](dispatched-passes.md) hands off the drive
+     when no tab starts. It first reads `drives.ts` for a drive on this pull
+     request, then follows the dispatched pass's handoff when none holds it.
    - `print` → emit the command only, with `reason`: for an uncleared `hitl`
      checkpoint, starting review rounds would pre-empt the human judgment; for
      an agent tool with no documented pass command, a guessed command is worse
@@ -523,10 +506,8 @@ Otherwise:
    its worktree and its log. Only a claim written by an older driver is
    pid/hostname-only (see
    `<skill-dir>/../drive-pr/references/terminal-states.md` § The
-   single-instance locks). Check the spawned task's output (or an
-   `unconfirmed` tab's `tail`) **once**, a few seconds after issuing it — not
-   immediately, and not in a poll loop, except to keep a Codex session alive
-   when its host kills children on session exit:
+   single-instance locks). Read any refusal from the arm report,
+   `launchOutput`, the driver log or the tab's `tail`:
    - Exit `11` on the **per-PR** lock → this PR is already being driven:
      report "a drive is already live on #<PR>" with the holder's details and
      the doctor verdict the refusal names; do not retry. Do not stop a driver
@@ -547,11 +528,6 @@ Otherwise:
      with the exit code and captured output.
    - Exit `0` → the drive already reached a terminal state within the window:
      report its outcome rather than assuming it is running.
-   - Still running → armed; move on to the tracker comment below. Only when
-     the Codex host requires this session to stay alive do you then keep
-     polling the same task until the drive ends, after that comment, so the
-     outcome and handles are published first; never launch it again, and
-     report the drive's terminal outcome afterward.
 
    Post the prepared tracker comment with the arm outcome and the
    observability handles. Report the log path's verified, unavailable or
