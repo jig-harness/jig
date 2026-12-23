@@ -52,7 +52,9 @@ a rename or a second clone keeps that ID:
    - **Each source has a `mode`.** Every source is in a registry then. Take
      those that are `managed`, with their `pinnedInstanceId` and
      `authorityGeneration`. Leave out one with a `drift` or an `archivedAt`
-     and repair it first.
+     and repair it first. A repository and its tracker need the same
+     generation there, because the Hub refuses to publish across two. Leave out
+     the one that is behind.
 
    For a tracker, also run `bind-source hub.json check` with the team and the
    repository. It only reads, and says when the binding is for another
@@ -79,7 +81,7 @@ a rename or a second clone keeps that ID:
    grant's `capabilities` and the repositories they chose to work on.
 
 `hub` is your Hub's instance ID, which `list` prints in its registry form and
-`hub.json` holds as `server.instanceId`. `bindingMaxAgeHours` is how long ago
+`hub.json` holds as `instanceId`. `bindingMaxAgeHours` is how long ago
 you may have read a binding when you compare; 24 is a good start.
 
 ## Compare
