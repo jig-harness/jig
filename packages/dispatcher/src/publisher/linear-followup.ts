@@ -1,7 +1,7 @@
-// Scope: filing a Linear follow-up issue and finding it again by its hidden
-// mark. The issue goes in the source issue's team, in triage or backlog,
-// unassigned and with no label, and is related to the source issue before the
-// filing counts as complete.
+// Scope: filing a Linear follow-up issue and finding it again by a stable
+// merge-derived ID or its hidden mark. The issue goes in the source issue's
+// team, in triage or backlog, unassigned and with no label, and is related to
+// the source issue before the filing counts as complete.
 import { ProgramFailed } from "../host/process.ts";
 import {
   type LinearGraphql,
@@ -9,6 +9,7 @@ import {
   linearEpochMs,
   linearNodes,
   linearObj,
+  linearRecordId,
   linearStr,
   sendLinearMutation,
   verifyLinearTeam,
@@ -45,6 +46,30 @@ interface FoundFollowup {
   readonly url: string;
   readonly revision: number;
   readonly related: boolean;
+  readonly title: string;
+  readonly description: string;
+}
+
+const FOLLOWUP_MARK_PREFIX = /^<!-- jig:followup ([0-9a-z]+) (?!->|-->)/;
+
+/** Normalize a full title-specific filing mark to the merge's shared prefix. */
+function followupSearchMark(mark: string): string {
+  const key = FOLLOWUP_MARK_PREFIX.exec(mark)?.[1];
+  return key ? `<!-- jig:followup ${key} ` : mark;
+}
+
+/** Deterministic UUID for the single follow-up issue of a merge. */
+const followupIssueId = (searchMark: string): string =>
+  linearRecordId(`followup-issue:${searchMark}`);
+
+/** Match a follow-up filing mark for the same merge, never a comment mark. */
+function matchesFollowupMark(description: string, mark: string): boolean {
+  const key = FOLLOWUP_MARK_PREFIX.exec(mark)?.[1];
+  if (!key) return description.includes(mark);
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`<!-- jig:followup ${escaped} [0-9a-z]+ -->`).test(
+    description,
+  );
 }
 
 const ISSUE_CREATE_MUTATION = `mutation JigLinearCreateFollowup($input: IssueCreateInput!) {
@@ -58,26 +83,30 @@ const RELATION_CREATE_MUTATION = `mutation JigLinearRelate($input: IssueRelation
   issueRelationCreate(input: $input) { success }
 }`;
 
-const FILED_QUERY = `query JigHostLinearFiled($team: String!, $mark: String!) {
+const FILED_ISSUE_FIELDS = `id
+  identifier
+  title
+  url
+  description
+  updatedAt
+  relations(first: 50) {
+    nodes { type relatedIssue { id } }
+    pageInfo { hasNextPage }
+  }
+  inverseRelations(first: 50) {
+    nodes { type issue { id } }
+    pageInfo { hasNextPage }
+  }`;
+
+const FILED_QUERY = `query JigHostLinearFiled($team: String!, $id: ID!, $mark: String!) {
   organization { id }
   team(id: $team) {
     id
-    issues(first: 50, includeArchived: true, filter: { description: { containsIgnoreCase: $mark } }) {
-      nodes {
-        id
-        identifier
-        url
-        description
-        updatedAt
-        relations(first: 50) {
-          nodes { type relatedIssue { id } }
-          pageInfo { hasNextPage }
-        }
-        inverseRelations(first: 50) {
-          nodes { type issue { id } }
-          pageInfo { hasNextPage }
-        }
-      }
+    byId: issues(first: 1, includeArchived: true, filter: { id: { eq: $id } }) {
+      nodes { ${FILED_ISSUE_FIELDS} }
+    }
+    byMark: issues(first: 50, includeArchived: true, filter: { description: { containsIgnoreCase: $mark } }) {
+      nodes { ${FILED_ISSUE_FIELDS} }
       pageInfo { hasNextPage }
     }
   }
@@ -137,9 +166,11 @@ export function linearFollowupOperations({
     mark: string,
     signal?: AbortSignal,
   ): Promise<FoundFollowup | undefined> {
+    const searchMark = followupSearchMark(mark);
+    const issueId = followupIssueId(searchMark);
     const answer = await graphql(
       FILED_QUERY,
-      { team: teamId, mark },
+      { team: teamId, id: issueId, mark: searchMark },
       signal && { signal },
     );
     const { team } = verifyLinearTeam(
@@ -148,11 +179,20 @@ export function linearFollowupOperations({
       teamId,
       `issues of team ${teamId}`,
     );
-    const matches = linearNodes(team.issues).filter((issue) =>
-      linearStr(issue.description).includes(mark),
+    const byId = linearNodes(team.byId).filter(
+      (node) => linearStr(node.id) === issueId,
     );
+    const seen = new Set(byId.map((node) => linearStr(node.id)));
+    const byMark = linearNodes(team.byMark).filter((node) => {
+      const id = linearStr(node.id);
+      return (
+        (!id || !seen.has(id)) &&
+        matchesFollowupMark(linearStr(node.description), mark)
+      );
+    });
+    const matches = [...byId, ...byMark];
     if (matches.length === 0) {
-      if (hasMorePages(team.issues))
+      if (hasMorePages(team.byMark))
         throw new Unanswered(
           "Linear returned more matching issues than one page",
         );
@@ -167,11 +207,13 @@ export function linearFollowupOperations({
         url: linearStr(node.url).trim(),
         revision: linearEpochMs(node.updatedAt),
         related: isRelatedTo(node, relatedIssueId),
+        title: linearStr(node.title),
+        description: linearStr(node.description),
       };
     });
     const related = evaluated.find((one) => one.related);
     if (related) return related;
-    if (hasMorePages(team.issues))
+    if (hasMorePages(team.byMark))
       throw new Unanswered(
         "Linear returned more matching issues than one page",
       );
@@ -187,6 +229,20 @@ export function linearFollowupOperations({
   ): Promise<ObservedWrite | undefined> {
     const found = await findFiled(teamId, relatedIssueId, mark, signal);
     return found?.related ? observedFollowup(found) : undefined;
+  }
+
+  async function incompleteFiling(
+    teamId: string,
+    relatedIssueId: string,
+    mark: string,
+    signal?: AbortSignal,
+  ): Promise<
+    { readonly title: string; readonly description: string } | undefined
+  > {
+    const found = await findFiled(teamId, relatedIssueId, mark, signal);
+    return found && !found.related
+      ? { title: found.title, description: found.description }
+      : undefined;
   }
 
   async function ensureIssue(
@@ -205,11 +261,13 @@ export function linearFollowupOperations({
     });
     const state = resolveFollowupState(read.teamStates);
     if (!state) return { refused: 400 };
+    const issueId = followupIssueId(followupSearchMark(mark));
     const made = await sendLinearMutation(
       graphql,
       ISSUE_CREATE_MUTATION,
       {
         input: {
+          id: issueId,
           teamId,
           title,
           description: body,
@@ -220,7 +278,11 @@ export function linearFollowupOperations({
       "issueCreate",
       signal,
     );
-    if ("refused" in made) return made;
+    if ("refused" in made) {
+      const rechecked = await findFiled(teamId, relatedIssueId, mark, signal);
+      if (rechecked) return rechecked;
+      return made;
+    }
     const issue = linearObj(made.result.issue);
     const id = linearStr(issue.id);
     const url = linearStr(issue.url).trim();
@@ -231,6 +293,8 @@ export function linearFollowupOperations({
       url,
       revision: linearEpochMs(issue.updatedAt),
       related: false,
+      title,
+      description: body,
     };
   }
 
@@ -275,5 +339,5 @@ export function linearFollowupOperations({
     return observedFollowup(target);
   }
 
-  return { filed, createFollowup };
+  return { filed, incompleteFiling, createFollowup };
 }

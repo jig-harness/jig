@@ -113,6 +113,9 @@ function linearFollowupTracker(
     filed: (mark: string, sinceMs: number, signal?: AbortSignal) =>
       client.filed(teamId, itemId, mark, sinceMs, signal),
 
+    incompleteFiling: (mark: string, _sinceMs: number, signal?: AbortSignal) =>
+      client.incompleteFiling(teamId, itemId, mark, signal),
+
     comment: (number: string, body: string, mark: string): Promise<Written> =>
       client.comment(teamId, number, body, mark),
 
@@ -236,6 +239,13 @@ export type FollowupTracker = Omit<
     sinceMs: number,
     signal?: AbortSignal,
   ) => Promise<ObservedWrite | undefined>;
+  readonly incompleteFiling?: (
+    mark: string,
+    sinceMs: number,
+    signal?: AbortSignal,
+  ) => Promise<
+    { readonly title: string; readonly description: string } | undefined
+  >;
   readonly file: (
     title: string,
     body: string,

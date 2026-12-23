@@ -158,15 +158,31 @@ async function filing(
 ) {
   const filings = asked.filter(isFiling);
   const [first, ...extra] = filings;
-  const prior = await tracker.filed(filingPrefix(marks), mergedAtMs);
+  const prefix = filingPrefix(marks);
+  const prior = await tracker.filed(prefix, mergedAtMs);
+  const incomplete = prior
+    ? undefined
+    : await tracker.incompleteFiling?.(prefix, mergedAtMs);
   const leftOut = filings
     .filter(({ assignee }) => assignee)
     .map(({ title }) => `create-followup: "${title}" has no assignee`);
-  if (!first) return { prior, leftOut };
-  if (prior)
+  if (first && (prior || incomplete))
     leftOut.push(
       `create-followup: an earlier follow-up of this merge already filed one, so this one files no ${filings.map(({ title }) => `"${title}"`).join(", ")}`,
     );
+  if (incomplete)
+    return {
+      prior,
+      incomplete,
+      leftOut,
+      write: {
+        action: "create-followup" as const,
+        title: incomplete.title,
+        body: incomplete.description,
+        mark: prefix,
+      },
+    };
+  if (!first) return { prior, leftOut };
   return {
     prior,
     leftOut,
@@ -537,7 +553,7 @@ function commentPlan(
   },
 ) {
   const notedDeferrals =
-    isLinear || filings.prior
+    isLinear || filings.prior || filings.incomplete
       ? found.updates.filter(
           (update): update is Filing =>
             isFiling(update) &&
@@ -553,7 +569,10 @@ function commentPlan(
     prUrl ? `${prUrl}${prNumber}` : undefined,
   );
   const filedLink: FiledLink | undefined =
-    isLinear && filings.write?.action === "create-followup" && comment.leftOver
+    isLinear &&
+    !filings.incomplete &&
+    filings.write?.action === "create-followup" &&
+    comment.leftOver
       ? { block: comment.leftOver, title: filings.write.title }
       : undefined;
   return { text: comment.text, filedLink };

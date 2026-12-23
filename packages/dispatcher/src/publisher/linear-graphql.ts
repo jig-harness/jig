@@ -1,7 +1,15 @@
 // Scope: shared Linear GraphQL response parsing, organization/team scope
-// checks, and mutation dispatch used by the Linear client and follow-up filing.
+// checks, deterministic record IDs, and mutation dispatch used by the Linear
+// client and follow-up filing.
+import { createHash } from "node:crypto";
 import { ProgramFailed } from "../host/process.ts";
 import { Unanswered } from "./problem.ts";
+
+/** Deterministic UUID-shaped ID derived from a host mark or merge key. */
+export function linearRecordId(value: string): string {
+  const hex = createHash("sha256").update(value).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
 
 export type LinearJson = Readonly<Record<string, unknown>>;
 

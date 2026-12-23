@@ -8,7 +8,6 @@ import {
 } from "@jig/protocol/publication-preview";
 import { MAX_SNAPSHOT_COMMENTS } from "@jig/protocol/snapshot-comments";
 import type { WorkerSnapshotFile } from "@jig/protocol/worker-files";
-import { createHash } from "node:crypto";
 import { clip, CUT, IssueIneligible } from "../host/issue.ts";
 import { ProgramFailed } from "../host/process.ts";
 import type {
@@ -23,6 +22,7 @@ import {
   linearEpochMs as epochMs,
   linearNodes as nodesOf,
   linearObj as obj,
+  linearRecordId,
   linearStr as str,
   sendLinearMutation,
   verifyLinearTeam,
@@ -123,10 +123,7 @@ export function claimRefusal(
 /** The ID a marked comment is created under. Linear takes the ID from its
  * caller and makes one comment for it, so the comment is found, and never made
  * twice, also when Linear does not keep the hidden mark in the text. */
-function commentIdOf(mark: string): string {
-  const hex = createHash("sha256").update(mark).digest("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
+const commentIdOf = (mark: string): string => linearRecordId(mark);
 
 export interface LinearRoute {
   readonly work: LinearWorkId;
@@ -712,6 +709,7 @@ export function linearClient(
   return {
     readIssue,
     filed: followup.filed,
+    incompleteFiling: followup.incompleteFiling,
     createFollowup: followup.createFollowup,
 
     async canPark(teamId: string, itemId: string, state: string) {

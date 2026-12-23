@@ -350,3 +350,129 @@ test("a Linear follow-up retry preserves newly discovered deferrals when a prior
   expect(comment).not.toContain(prior.url);
   expect(issue.state.name).toBe("Done");
 }, 60_000);
+
+test("a changed-title follow-up recovers an unrelated earlier filing without creating a second issue", async () => {
+  await using world = await openE2eWorld(false);
+  const { issue, pull, mergeSha, common } = await mergedPull(world);
+  const marks = marksOf(
+    publisherDirectory(world.stateDir),
+    REPO,
+    pull.number,
+    mergeSha,
+  );
+  const prior = makeLinearIssue("lin-900", {
+    identifier: "ENG-900",
+    title: "Earlier deferral",
+    description: `Earlier work.\n\n${marks.filed("Earlier deferral")}`,
+    relations: [],
+    inverseRelations: [],
+  });
+  world.linear.issues.set(prior.id, prior);
+  const outcome = await runChildHost({
+    ...common,
+    mode: "followup",
+    followupComment: "Merged retry.",
+  });
+  expectSpawnExit(outcome, 0, "followup retry with unrelated prior filing");
+  expect(world.linear.mutations.createIssues).toBe(0);
+  expect(world.linear.mutations.relationCreates).toBe(1);
+  expect(issue.relations).toContainEqual(
+    expect.objectContaining({ type: "related", issueId: prior.id }),
+  );
+  expect(world.linear.mutations.commentCreates).toBe(1);
+  const comment = issue.comments.at(-1)?.body ?? "";
+  expect(comment).toContain("Left for later, and not filed as an issue:");
+  expect(comment).toContain("### Deferred item\n\nLeft for later.");
+  expect(comment).not.toContain(prior.url);
+  expect(issue.state.name).toBe("Done");
+}, 60_000);
+
+test("a host killed between filing and commenting recovers when Linear strips description HTML", async () => {
+  await using world = await openE2eWorld(false);
+  world.linear.dropHiddenText();
+  const { issue, common } = await mergedPull(world);
+  let pid: number | undefined;
+  let killed = false;
+  world.linear.setOnAfterFollowupFile(() => {
+    if (killed || pid === undefined) return;
+    killed = true;
+    process.kill(pid, "SIGKILL");
+  });
+  const first = await runChildHost(
+    { ...common, mode: "followup", followupComment: "Merged." },
+    { onSpawn: (child) => (pid = child.pid) },
+  );
+  expect(killed).toBe(true);
+  expect(first.killed).toBe(true);
+  world.linear.setOnAfterFollowupFile(undefined);
+  const filed = [...world.linear.issues.values()].find(
+    (one) => one.title === "Deferred item",
+  );
+  expect(filed).toBeDefined();
+  expect(filed?.description).not.toContain("<!--");
+  const resumed = await runChildHost({ ...common, mode: "recover" });
+  expectSpawnExit(resumed, 0, "followup recovery without description HTML");
+  expect(world.linear.mutations.createIssues).toBe(1);
+  expect(world.linear.mutations.relationCreates).toBe(1);
+  expect(world.linear.mutations.commentCreates).toBe(1);
+  expect(world.linear.mutations.settleStateUpdates).toBe(1);
+  expect(issue.comments.at(-1)?.body).toContain(filed?.url ?? "");
+  expect(issue.state.name).toBe("Done");
+}, 60_000);
+
+test("a host killed after issueCreate reconciles the missing relation when Linear strips description HTML", async () => {
+  await using world = await openE2eWorld(false);
+  world.linear.dropHiddenText();
+  const { issue, common } = await mergedPull(world);
+  let pid: number | undefined;
+  let killed = false;
+  world.linear.setOnAfterIssueCreate(() => {
+    if (killed || pid === undefined) return;
+    killed = true;
+    process.kill(pid, "SIGKILL");
+  });
+  const first = await runChildHost(
+    { ...common, mode: "followup", followupComment: "Merged." },
+    { onSpawn: (child) => (pid = child.pid) },
+  );
+  expect(killed).toBe(true);
+  expect(first.killed).toBe(true);
+  world.linear.setOnAfterIssueCreate(undefined);
+  const filed = [...world.linear.issues.values()].find(
+    (one) => one.title === "Deferred item",
+  );
+  expect(filed).toBeDefined();
+  expect(filed?.description).not.toContain("<!--");
+
+  let child: Bun.Subprocess | undefined;
+  const resumed = runChildHost(
+    { ...common, mode: "recover", maxSleepMs: 25 },
+    { onSpawn: (proc) => (child = proc) },
+  );
+  try {
+    const reservationId = await waitForEscalated(world, resumed);
+    expect(world.linear.mutations.commentCreates).toBe(0);
+    expect(issue.relations).toEqual([]);
+
+    await resolveEscalatedAbsent(world, reservationId);
+    const outcome = await resumed;
+    expectSpawnExit(
+      outcome,
+      0,
+      "followup recovery after relation reconciliation without HTML",
+    );
+  } catch (error) {
+    child?.kill("SIGKILL");
+    await resumed.catch(() => undefined);
+    throw error;
+  }
+  expect(world.linear.mutations.createIssues).toBe(1);
+  expect(world.linear.mutations.relationCreates).toBe(1);
+  expect(world.linear.mutations.commentCreates).toBe(1);
+  expect(world.linear.mutations.settleStateUpdates).toBe(1);
+  expect(issue.relations).toContainEqual(
+    expect.objectContaining({ type: "related", issueId: filed?.id }),
+  );
+  expect(issue.comments.at(-1)?.body).toContain(filed?.url ?? "");
+  expect(issue.state.name).toBe("Done");
+}, 60_000);

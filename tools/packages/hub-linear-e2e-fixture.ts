@@ -446,7 +446,13 @@ export function startStandInLinearServer(
       [...issues.values()].some((one) => one.identifier === `ENG-${number}`)
     )
       number += 1;
-    const id = `lin-${number}`;
+    const id =
+      typeof input.id === "string" && input.id.length > 0
+        ? input.id
+        : `lin-${number}`;
+    if (issues.has(id))
+      return Response.json({ errors: [{ message: "The ID is taken" }] });
+    const rawDescription = String(input.description ?? "");
     const at = nextIso();
     const found: StandInLinearIssue = {
       id,
@@ -454,7 +460,9 @@ export function startStandInLinearServer(
       teamId,
       identifier: `ENG-${number}`,
       title: String(input.title ?? ""),
-      description: String(input.description ?? ""),
+      description: keepsHiddenText
+        ? rawDescription
+        : rawDescription.replaceAll(/<!--.*?-->/gs, ""),
       url: `https://linear.example/issue/ENG-${number}`,
       priority: 0,
       trashed: false,
@@ -462,8 +470,11 @@ export function startStandInLinearServer(
       completedAt: null,
       canceledAt: null,
       state,
-      assignee: null,
-      labels: [],
+      assignee:
+        typeof input.assigneeId === "string" || input.assigneeId === null
+          ? assigneeOf(org, input.assigneeId)
+          : null,
+      labels: Array.isArray(input.labelIds) ? input.labelIds.map(String) : [],
       comments: [],
       attachments: [],
       relations: [],
@@ -669,41 +680,52 @@ export function startStandInLinearServer(
       return Response.json({
         data: { organization: { id: org.orgId }, team: null },
       });
+    const toFiledNode = (issue: StandInLinearIssue) => ({
+      id: issue.id,
+      identifier: issue.identifier,
+      title: issue.title,
+      url: issue.url,
+      description: issue.description,
+      updatedAt: issue.updatedAt,
+      relations: {
+        nodes: issue.relations.map((r) => ({
+          type: r.type,
+          relatedIssue: { id: r.issueId },
+        })),
+        pageInfo: { hasNextPage: false },
+      },
+      inverseRelations: {
+        nodes: issue.inverseRelations.map((r) => ({
+          type: r.type,
+          issue: { id: r.issueId },
+        })),
+        pageInfo: { hasNextPage: false },
+      },
+    });
+    const id = typeof variables.id === "string" ? variables.id : "";
+    const idFound = id ? issues.get(id) : undefined;
+    const idMatches =
+      idFound && idFound.orgId === org.orgId && idFound.teamId === teamId
+        ? [idFound]
+        : [];
     const mark =
       typeof variables.mark === "string" ? variables.mark.toLowerCase() : "";
-    const matches = [...issues.values()].filter(
-      (issue) =>
-        issue.orgId === org.orgId &&
-        issue.teamId === teamId &&
-        issue.description.toLowerCase().includes(mark),
-    );
+    const markMatches = mark
+      ? [...issues.values()].filter(
+          (issue) =>
+            issue.orgId === org.orgId &&
+            issue.teamId === teamId &&
+            issue.description.toLowerCase().includes(mark),
+        )
+      : [];
     return Response.json({
       data: {
         organization: { id: org.orgId },
         team: {
           id: teamId,
-          issues: {
-            nodes: matches.map((issue) => ({
-              id: issue.id,
-              identifier: issue.identifier,
-              url: issue.url,
-              description: issue.description,
-              updatedAt: issue.updatedAt,
-              relations: {
-                nodes: issue.relations.map((r) => ({
-                  type: r.type,
-                  relatedIssue: { id: r.issueId },
-                })),
-                pageInfo: { hasNextPage: false },
-              },
-              inverseRelations: {
-                nodes: issue.inverseRelations.map((r) => ({
-                  type: r.type,
-                  issue: { id: r.issueId },
-                })),
-                pageInfo: { hasNextPage: false },
-              },
-            })),
+          byId: { nodes: idMatches.map(toFiledNode) },
+          byMark: {
+            nodes: markMatches.map(toFiledNode),
             pageInfo: { hasNextPage: false },
           },
         },
