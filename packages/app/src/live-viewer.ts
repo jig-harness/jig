@@ -215,9 +215,8 @@ export class LiveViewer {
     return page;
   }
 
-  keepWork(answer: WorkAnswer): void {
+  readonly keepWork = (answer: WorkAnswer) =>
     this.#start.keepWork(answer, this.state, this.#grantUntil);
-  }
 
   /** When the Hub takes the next read, in the state's clock. Outlives any view. */
   get capacityFrom(): number {
@@ -495,10 +494,8 @@ export class LiveViewer {
     return this.#call(kind, {}, signal);
   }
 
-  healthTotals(days: 7 | 14, signal: AbortSignal) {
-    return this.#call("health.totals", { days }, signal);
-  }
-
+  readonly healthTotals = (days: 7 | 14, signal: AbortSignal) =>
+    this.#call("health.totals", { days }, signal);
   readonly healthStall = (signal: AbortSignal) =>
     this.#call("health.stall", {}, signal);
   readonly healthUse = (signal: AbortSignal) =>
