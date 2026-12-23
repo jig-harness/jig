@@ -7,7 +7,6 @@ import {
   HubRefusal,
 } from "@jig/protocol/enrollment-failure";
 import { SettingsProblem } from "../publisher/settings.ts";
-import { atMost } from "../turns.ts";
 import type { Decline } from "./attempt-refusal.ts";
 import { type HostPorts, hostAttempts, type Taken } from "./attempt.ts";
 import type { HostConfig } from "./config.ts";
@@ -31,6 +30,7 @@ import { quotaPrivatePaths } from "./quotas.ts";
 import { openSeats } from "./seats.ts";
 import type { Held, Offer, Refused, Slot } from "./slot.ts";
 import { statusReport } from "./status.ts";
+import { hostPreparations } from "./workspace.ts";
 
 const RETRY_MS = 5_000;
 const RECOVER_MS = 60_000;
@@ -150,7 +150,7 @@ export async function runHost(
     blockedUntil,
     toolHolds: runners.toolHolds,
   });
-  const preparing = ports.preparing ?? atMost(config.preparations ?? 1);
+  const preparing = ports.preparing ?? hostPreparations(config);
   const openAttempts = () =>
     hostAttempts(
       {

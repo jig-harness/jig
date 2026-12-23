@@ -17,12 +17,17 @@ import { readOpenIssueWithLabels } from "./issue.ts";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
 import { readHoldLabels, readReviewSizeBounds, readSetup } from "./setup.ts";
 import type { Offer } from "./slot.ts";
-import { takeTurns } from "../turns.ts";
+import { atMost, takeTurns } from "../turns.ts";
 
 /** Waits for the turn to prepare a workspace, and gives it back when disposed. */
 export type PreparationTurns = (signal: AbortSignal) => Promise<Disposable>;
 const always: PreparationTurns = () =>
   Promise.resolve({ [Symbol.dispose]: () => undefined });
+
+/** The host's line of preparations, one at a time unless it says how many. */
+export const hostPreparations = ({
+  preparations = 1,
+}: Pick<HostConfig, "preparations">): PreparationTurns => atMost(preparations);
 
 const GIT_MS = 300_000;
 const inTurn = takeTurns();

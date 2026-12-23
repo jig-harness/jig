@@ -56,7 +56,7 @@ describe("turns of at most a number", () => {
       after = turn;
     });
     stop.abort(new Error("stopped"));
-    expect(stopped).rejects.toThrow("stopped");
+    await expect(stopped).rejects.toThrow("stopped");
     first[Symbol.dispose]();
     await next;
     expect(after).toBeDefined();
@@ -65,7 +65,9 @@ describe("turns of at most a number", () => {
   test("refuse one that is stopped already, when it would wait", async () => {
     const take = atMost(1);
     await take(never);
-    expect(take(AbortSignal.abort(new Error("late")))).rejects.toThrow("late");
+    await expect(take(AbortSignal.abort(new Error("late")))).rejects.toThrow(
+      "late",
+    );
   });
 
   test("give a turn back once, however often it is disposed", async () => {
