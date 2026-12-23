@@ -258,6 +258,7 @@ export async function openRelayStack(
   return {
     assets,
     feed,
+    hub,
     stopHub: () => hub[Symbol.asyncDispose](),
     close() {
       assets.close();

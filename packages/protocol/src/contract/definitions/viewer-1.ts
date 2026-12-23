@@ -1,7 +1,7 @@
 // Scope: the viewer definitions of the hosted hub contract, part 1 of
 // 2 of the TypeBox declaration of design/hub-protocol/schemas/viewer.schema.json.
 import { Type } from "typebox";
-import { OneOf, OpaqueMap } from "../portable.ts";
+import { AssigneeNames, OneOf, OpaqueMap } from "../portable.ts";
 import { capacityEntry } from "./viewer-capacity.ts";
 import { viewerRowParts } from "./viewer-holds.ts";
 
@@ -251,6 +251,10 @@ export const viewerPart1 = {
         Type.Ref("common.schema.json#/$defs/nullableString"),
       ),
       author: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+      assignees: Type.Optional(AssigneeNames),
+      assigneeId: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/nullableString"),
+      ),
       approval: Type.Optional(Type.Ref("#/$defs/viewerApproval")),
       requestedReviewers: Type.Optional(
         Type.Array(Type.String({ minLength: 1, maxLength: 128 }), {
@@ -646,6 +650,16 @@ export const viewerPart1 = {
     },
     { additionalProperties: false },
   ),
+  workIdentities: Type.Array(
+    Type.Object(
+      {
+        source: Type.Ref("common.schema.json#/$defs/subjectId"),
+        id: Type.Ref("common.schema.json#/$defs/subjectId"),
+      },
+      { additionalProperties: false },
+    ),
+    { maxItems: 32, uniqueItems: true },
+  ),
   viewerHelloReply: Type.Object(
     {
       kind: Type.Literal("viewer.hello"),
@@ -675,6 +689,7 @@ export const viewerPart1 = {
           csrfToken: Type.Optional(
             Type.Ref("common.schema.json#/$defs/base64UrlToken"),
           ),
+          workIdentities: Type.Optional(Type.Ref("#/$defs/workIdentities")),
           githubPickupLabel: Type.Optional(
             Type.String({ minLength: 1, maxLength: 64 }),
           ),
@@ -824,8 +839,17 @@ export const viewerPart1 = {
     },
     { additionalProperties: false },
   ),
+  // Outside is available only within a search. None of these groups extend
+  // a viewer's repositories or other access.
+  workGroup: Type.Enum(["active", "pulls", "queue", "outside"], {
+    type: "string",
+  }),
   workListFilter: Type.Object(
     {
+      group: Type.Optional(Type.Ref("#/$defs/workGroup")),
+      workScope: Type.Optional(
+        Type.Enum(["mine", "everyone"], { type: "string" }),
+      ),
       repoIds: Type.Optional(
         Type.Array(Type.Ref("common.schema.json#/$defs/repoSlug"), {
           minItems: 1,

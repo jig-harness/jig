@@ -189,6 +189,8 @@ function facts(item: SourceItemView): Partial<Row> {
     ...nullable("parentIssueId", item.parentId),
     ...nullable("closedAtMs", item.closedAtMs),
     ...nullable("assignee", item.assignee),
+    ...nullable("assigneeId", item.assigneeId),
+    ...list("assignees", item.assignees),
     ...known("author", item.author),
     ...known("isDraft", item.isDraft),
     ...known("commentCount", item.commentCount),

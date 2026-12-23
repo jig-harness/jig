@@ -77,6 +77,7 @@ const PASSED = [
   "x-jig-attempt-decline",
   "x-jig-work-ran-on",
   "x-jig-work-rounds",
+  "x-jig-work-identity",
   "x-jig-review-open-comments",
   "x-jig-partial-machine-metrics",
   "x-jig-work-run-facts",

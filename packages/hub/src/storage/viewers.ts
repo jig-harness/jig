@@ -6,10 +6,13 @@
 import { sql } from "drizzle-orm/sql";
 import {
   forgeLoginFor,
+  isWorkIdentities,
   type LiveViewerGrant,
   repositoryOwner,
   type ViewerProof,
   type ViewerTokenRecord,
+  WORK_ACCOUNTS_MAX,
+  workAccountsOf,
 } from "../core/viewer/ports.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import {
@@ -286,6 +289,13 @@ const isLogin = (value: unknown) =>
 function validViewerTerms(terms: ViewerTerms) {
   const { forgeLogin, forgeLogins, principalKind, capabilities } = terms;
   const owners = new Set(terms.repositories.map(repositoryOwner));
+  if (
+    terms.workIdentities !== undefined &&
+    (principalKind !== "human" ||
+      !isWorkIdentities(terms.workIdentities) ||
+      workAccountsOf(terms).length > WORK_ACCOUNTS_MAX)
+  )
+    return false;
   if (forgeLogin !== undefined && (forgeLogins || !isLogin(forgeLogin)))
     return false;
   if (

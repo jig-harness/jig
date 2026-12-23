@@ -18,6 +18,8 @@ import {
 } from "./dashboard-pwa-fixture.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
+import { terms } from "./hub-viewer-requests.ts";
+import { FORGE, ISSUE, keepIssue } from "./hub-work-fixture.ts";
 
 // Callbacks passed to `page.evaluate` run in Chromium, not Bun.
 declare const document: BrowserWindow["document"];
@@ -62,6 +64,34 @@ function storedViewExists(): Promise<boolean> {
       read.onsuccess = () => {
         db.close();
         resolve(read.result !== undefined);
+      };
+    };
+  });
+}
+
+function storedWorkChoices(): Promise<boolean> {
+  return new Promise((resolve) => {
+    const open = indexedDB.open("jig-relay-view");
+    open.onupgradeneeded = () => open.transaction?.abort();
+    open.onerror = () => resolve(false);
+    open.onsuccess = () => {
+      const db = open.result;
+      const read = db.transaction("head").objectStore("head").get("view");
+      read.onsuccess = () => {
+        db.close();
+        const head = read.result as
+          | {
+              work?: { pages: { group: string; scope: string }[] };
+            }
+          | undefined;
+        const pages = head?.work?.pages ?? [];
+        resolve(
+          ["mine", "everyone"].every((scope) =>
+            pages.some(
+              (page) => page.group === "active" && page.scope === scope,
+            ),
+          ),
+        );
       };
     };
   });
@@ -124,6 +154,21 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       return stack;
     };
     let stack = await serve(scratch, relay);
+    await stack.hub.admin.allowViewer({
+      ...terms,
+      workIdentities: [{ source: FORGE, id: "person-1" }],
+    });
+    const now = scratch.clock.now();
+    await keepIssue(stack.hub, ISSUE, now, {
+      title: "Fix the widget",
+      assignee: "person-1",
+      workflowState: "in-progress",
+    });
+    await keepIssue(stack.hub, `issue:${FORGE}:1001:99`, now + 1, {
+      title: "Teammate newest task",
+      assignee: "other",
+      workflowState: "in-progress",
+    });
     const replace = async (target: typeof scratch, build: typeof relay) => {
       await stack.stopHub();
       stack.close();
@@ -313,6 +358,22 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       expect(await page.evaluate(storedViewExists)).toBe(true);
       await page.goto(`${proxy.origin}/#work`);
       await page.getByText("Fix the widget", { exact: true }).waitFor();
+      const whose = page.getByRole("combobox", { name: "Whose work" });
+      await whose.selectOption("Everyone");
+      await page.getByText("Teammate newest task", { exact: true }).waitFor();
+      await whose.selectOption("Mine");
+      await page.getByRole("radio", { name: "Being worked on 1" }).waitFor();
+      expect(
+        await page.getByText("Teammate newest task", { exact: true }).count(),
+      ).toBe(0);
+      const choicesSavedBy = Date.now() + 15_000;
+      while (
+        Date.now() < choicesSavedBy &&
+        !(await page.evaluate(storedWorkChoices))
+      ) {
+        await Bun.sleep(50);
+      }
+      expect(await page.evaluate(storedWorkChoices)).toBe(true);
       await page.goto("about:blank");
       await page.setViewportSize({ width: 390, height: 844 });
       await context.setOffline(true);
@@ -324,6 +385,21 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       await page
         .getByText("Fix the widget", { exact: true })
         .waitFor({ timeout: 5_000 });
+      expect(
+        await page.getByText("Teammate newest task", { exact: true }).count(),
+      ).toBe(0);
+      await page.getByText(/Work saved .+ ago/).waitFor();
+      await whose.selectOption("Everyone");
+      await page.getByText("Teammate newest task", { exact: true }).waitFor();
+      await whose.selectOption("Mine");
+      await page.getByRole("radio", { name: /^Queue/ }).focus();
+      await page.keyboard.press("Space");
+      await page
+        .getByText("This Work choice can’t be shown offline.")
+        .waitFor();
+      await page.getByRole("radio", { name: /^Being worked on/ }).focus();
+      await page.keyboard.press("Space");
+      await page.getByText("Fix the widget", { exact: true }).waitFor();
       await page.getByText(/as of \d\d:\d\d/).waitFor();
       await page.getByText(/Can’t reach Jig/).waitFor();
       expect(

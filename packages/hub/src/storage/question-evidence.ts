@@ -13,7 +13,7 @@ import {
 /** What the work of a hosted attempt itself changes in an issue: its claim, the
  * label of its dispatch, and what its host sets back. */
 const MOVED_BY_WORK = [
-  ...["state", "workflowState", "assignee", "assigneeId"],
+  ...["state", "workflowState", "assignee", "assigneeId", "assignees"],
   ...["issueLabels", "priority"],
 ];
 

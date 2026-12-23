@@ -254,6 +254,7 @@ export function makeFacets(
     sort,
     merging ? "Suggested order" : namedOrders[0][0],
   );
+  if (!merging) order.control.title = "Sorting does not affect scheduling.";
   const limit = input("number");
   limit.min = "1";
   limit.max = "200";
@@ -320,6 +321,7 @@ export function makeFacets(
         "fieldset",
         "facet-group",
         h("legend", "", "Sort and page size"),
+        !merging && h("p", "", "Sorting does not affect scheduling."),
         ...sort.map(({ property, direction }) =>
           h("div", "sort-term", property, direction),
         ),

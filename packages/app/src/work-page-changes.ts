@@ -14,6 +14,16 @@ type Row = ViewerRowUpdate;
 /** Which visible facts can change the Hub's answer to an active filter.
  * Unclaimed work also depends on the Hub's attempt record. */
 const inputs: Record<keyof WorkListFilter, readonly (keyof Row)[] | null> = {
+  workScope: ["assigneeId", "assignee", "author", "assignees"],
+  group: [
+    "state",
+    "reason",
+    "attempt",
+    "workflowState",
+    "linkedPulls",
+    "blockerKinds",
+    "closedAtMs",
+  ],
   repoIds: ["repoId"],
   hostIds: ["hostId"],
   unclaimedOnly: null,
@@ -25,7 +35,7 @@ const inputs: Record<keyof WorkListFilter, readonly (keyof Row)[] | null> = {
   blockerKinds: ["blockerKinds"],
   mergeReadiness: ["mergeReadiness"],
   includeRecentlyDone: null,
-  assignees: ["assignee"],
+  assignees: ["assignee", "assignees"],
   unassigned: ["assignee"],
   authors: ["author"],
   requestedReviewers: ["requestedReviewers"],
@@ -101,7 +111,9 @@ export function applyWorkPageChanges(
     return { page: { ...page, items }, refresh: true };
   }
   const visible = new Set(page.items.map(({ workId }) => workId));
-  let refresh = change.removed.size > 0;
+  let refresh =
+    change.removed.size > 0 ||
+    (query.filter.group === "queue" && change.updated.size > 0);
   const items = page.items.flatMap((item) => {
     if (change.removed.has(item.workId)) return [];
     if (!change.updated.has(item.workId)) return [item];

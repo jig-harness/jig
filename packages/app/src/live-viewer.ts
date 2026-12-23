@@ -25,6 +25,7 @@ import {
   type Staged,
   stillStaged,
   type ViewKeep,
+  type WorkAnswer,
 } from "./kept-start.ts";
 import {
   lostAuthority,
@@ -139,6 +140,7 @@ export class LiveViewer {
       authority: expired ? undefined : this.#authority,
       view: expired ? undefined : this.#view,
       kept: this.#start.kept,
+      keptWork: expired ? undefined : this.#start.work,
       progress: this.#progress,
       confirmedAtMs: this.#confirmedAtMs,
       current: !expired && this.#current,
@@ -164,11 +166,8 @@ export class LiveViewer {
     // The device view can start while the browser is still off the network.
     if (!this.#view && !this.#authority) this.#restoring ??= this.#restore();
     if (active) {
-      if (this.#loop && !this.#loop.signal.aborted) {
-        this.#nudge.abort();
-        return;
-      }
-      this.#begin();
+      if (this.#loop && !this.#loop.signal.aborted) this.#nudge.abort();
+      else this.#begin();
       return;
     }
     this.#loop?.abort();
@@ -216,6 +215,9 @@ export class LiveViewer {
     checkPage(page.page, payload.pageCursor);
     return page;
   }
+
+  readonly keepWork = (answer: WorkAnswer) =>
+    this.#start.keepWork(answer, this.state, this.#grantUntil);
 
   /** When the Hub takes the next read, in the state's clock. Outlives any view. */
   get capacityFrom(): number {
@@ -492,10 +494,8 @@ export class LiveViewer {
     return this.#call(kind, {}, signal);
   }
 
-  healthTotals(days: 7 | 14, signal: AbortSignal) {
-    return this.#call("health.totals", { days }, signal);
-  }
-
+  readonly healthTotals = (days: 7 | 14, signal: AbortSignal) =>
+    this.#call("health.totals", { days }, signal);
   readonly healthStall = (signal: AbortSignal) =>
     this.#call("health.stall", {}, signal);
   readonly healthUse = (signal: AbortSignal) =>

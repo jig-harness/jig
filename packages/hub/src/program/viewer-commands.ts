@@ -1,7 +1,11 @@
 // Scope: the administrator's commands about viewers, as the administration
 // socket runs them: list, allow, issue a token, and revoke a viewer or a token.
 import type { ViewerCapability } from "@jig/protocol/contract";
-import { type ForgeLogins, repositoryOwner } from "../core/viewer/ports.ts";
+import {
+  type ForgeLogins,
+  isWorkIdentities,
+  repositoryOwner,
+} from "../core/viewer/ports.ts";
 import type { Administration } from "../identity/index.ts";
 import {
   type Input,
@@ -83,6 +87,7 @@ function viewerScope(value: unknown) {
     repositories,
     forgeLogin,
     forgeLogins,
+    workIdentities,
     fleetScope = "none",
     ...unknown
   } = scope as Record<string, unknown>;
@@ -101,7 +106,10 @@ function viewerScope(value: unknown) {
     throw new InvalidCommand("invalid scope repositories");
   if (fleetScope !== "none" && fleetScope !== "all")
     throw new InvalidCommand("invalid scope fleetScope");
+  if (workIdentities !== undefined && !isWorkIdentities(workIdentities))
+    throw new InvalidCommand("invalid scope workIdentities");
   return {
+    ...(workIdentities === undefined ? {} : { workIdentities }),
     ...scopeLogins(
       { forgeLogin, forgeLogins },
       repositories,
