@@ -179,9 +179,10 @@ if [[ "$query" == *"mutation DriveUpdatePullRequestBody"* ]]; then
   for a in "$@"; do
     case "$a" in
       body=*) new_body="\${a#body=}" ;;
-      pullRequestId=*) pr_id="\${a#pullRequestId=}" ;;
+      id=*) pr_id="\${a#id=}" ;;
     esac
   done
+  [ -n "$pr_id" ] || { echo 'gh-stub: the mutation declares $id but no id variable was sent' >&2; exit 1; }
   jq --arg b "$new_body" '.body = $b | .updatedAt = "2026-09-10T10:00:01Z"' "$F/pr-view.json" > "$F/pr-view.json.tmp" && mv "$F/pr-view.json.tmp" "$F/pr-view.json"
   printf '{"data":{"updatePullRequest":{"pullRequest":{"id":"%s","body":%s}}}}' "$pr_id" "$(printf '%s' "$new_body" | jq -Rs .)"
   exit 0

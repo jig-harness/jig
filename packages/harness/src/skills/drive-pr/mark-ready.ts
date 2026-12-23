@@ -468,7 +468,6 @@ async function main(
     return 5;
   }
   if (!snap.draft) {
-    await guardClosingReferences(pr);
     // Already Ready — a human got there first, or the PR was never a draft.
     // Recorded anyway, so the state reflects "this PR needs no transition from
     // us" rather than staying at 0 and re-asking `gh` on every future round.
@@ -505,6 +504,8 @@ async function main(
       writeCliStdout("claimed-by-other\n");
       return 0;
     }
+    // Checked after the record, so a forge blip here never leaves it at 0.
+    await guardClosingReferences(pr);
     printCliErr(
       `mark-ready.ts: PR #${pr} is already Ready for review — nothing to do.`,
     );

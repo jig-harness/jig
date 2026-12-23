@@ -88,7 +88,7 @@ const BATCH_SEPARATOR = /^\s*\|[\s:|-]+\|\s*$/;
 const lowerRepo = (repository: string): string => repository.toLowerCase();
 
 /** The repository's rules from the configuration, or why they cannot be read. */
-export function closingRulesFor(
+function closingRulesFor(
   repository: string,
 ): Outcome<ClosingRules, "rules-unreadable"> {
   try {
@@ -188,7 +188,7 @@ function branchKey(
 }
 
 /** The issue references the pull request delivers: its own item and a batch's items. */
-export function ownClosingReferences(
+function ownClosingReferences(
   state: Pick<PullClosingState, "body" | "headRefName" | "repository">,
   rules: ClosingRules,
 ): ClosingRef[] {
@@ -409,7 +409,7 @@ function lastLine(text: string): string {
 }
 
 /** Read the pull request's description, branch, id and forge closing references. */
-export async function readPullClosingState(
+async function readPullClosingState(
   pr: string,
   knownRepository?: string,
 ): Promise<
@@ -516,21 +516,27 @@ export async function readPullClosingState(
   });
 }
 
+/** The `gh` arguments that replace a pull request's description; the variables match the mutation's. */
+export function pullBodyWriteArgs(id: string, body: string): string[] {
+  const query = `query=${UPDATE_MUTATION}`;
+  return [
+    "api",
+    "graphql",
+    "-f",
+    query,
+    "-f",
+    `id=${id}`,
+    "-f",
+    `body=${body}`,
+  ];
+}
+
 /** Replace the pull request's description, confirming the answer carries the new body. */
 async function writePullBody(
   id: string,
   body: string,
 ): Promise<Outcome<void, "body-write-failed">> {
-  const r = await ghCall([
-    "api",
-    "graphql",
-    "-f",
-    `query=${UPDATE_MUTATION}`,
-    "-f",
-    `pullRequestId=${id}`,
-    "-f",
-    `body=${body}`,
-  ]);
+  const r = await ghCall(pullBodyWriteArgs(id, body));
   if (r.code !== 0)
     return failed(
       "body-write-failed",
@@ -585,6 +591,18 @@ export async function enforcePullClosingReferences(
   if (!rules.ok) return failed("rules-unreadable", rules.failure.reason);
   const extras = extraClosingReferences(first.value, rules.value);
   if (extras.length === 0) return ok({ extras: [], rewritten: false });
+  const named = closingReferencesInText(
+    first.value.body,
+    first.value.repository,
+  );
+  const unnamed = extras.filter(
+    (extra) => !named.some((ref) => sameRef(ref, extra)),
+  );
+  if (unnamed.length > 0)
+    return failed(
+      "description-unrewritable",
+      `PR #${pr}'s merge would close ${closingRefList(extras)}; ${closingRefList(unnamed)} ${unnamed.length === 1 ? "is" : "are"} not named after a closing keyword in its description (a commit, the title or a manual link closes ${unnamed.length === 1 ? "it" : "them"}), so rewriting the description cannot stop that; unlink ${unnamed.length === 1 ? "it" : "them"} by hand before marking it Ready`,
+    );
   const rewritten = rewriteExtraClosingKeywords(
     first.value.body,
     extras,
@@ -628,6 +646,10 @@ export async function enforcePullClosingReferences(
       )} after the rewrite; rewrite it by hand before marking it Ready`,
     );
   const written = await writePullBody(second.value.id, rewritten);
-  if (!written.ok) return failed("body-write-failed", written.failure.reason);
+  if (!written.ok)
+    return failed(
+      "body-write-failed",
+      `PR #${pr}'s merge would close ${closingRefList(extras)}, and rewriting its description failed: ${written.failure.reason}`,
+    );
   return ok({ extras, rewritten: true });
 }

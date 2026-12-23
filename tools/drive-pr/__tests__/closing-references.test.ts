@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   closingReferencesInText,
   extraClosingReferences,
+  pullBodyWriteArgs,
   rewriteExtraClosingKeywords,
   type ClosingRules,
   type PullClosingState,
@@ -15,11 +16,29 @@ import {
 import { numberKeys } from "../../../plugin/shared/tracker/keys.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
+  SCRIPTS,
   scratchClean,
   useDrivePrSuite,
   writeFixture as rawFixture,
 } from "./drive-pr-harness.ts";
 import { markReady } from "./mark-ready-harness.ts";
+import { commandPublication } from "../../../plugin/shared/outbound/publication.ts";
+import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
+
+async function readyMarked(stateDir: string): Promise<string> {
+  const env = { ...process.env, DRIVE_PR_STATE_DIR: stateDir };
+  const argv = scriptArgv(
+    join(SCRIPTS, "drive-state.ts"),
+    "ready-marked",
+    "999",
+  );
+  const proc = Bun.spawn(argv, { cwd: scratchClean.dir, env, stdout: "pipe" });
+  const [stdout] = await Promise.all([
+    new Response(proc.stdout).text(),
+    proc.exited,
+  ]);
+  return stdout.trim();
+}
 
 useDrivePrSuite();
 const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
@@ -139,6 +158,53 @@ describe("closing references", () => {
 });
 
 describe("mark-ready closing references", () => {
+  it("sends a description write the publication guard can prove: the mutation's own variables, its pull request node", () => {
+    const act = commandPublication(
+      ["gh", ...pullBodyWriteArgs("PR_kwDO1", "Refs #709")],
+      {},
+    );
+    expect(act?.unreadable).toBeUndefined();
+    expect(act?.nodes).toEqual(["PR_kwDO1"]);
+  });
+
+  it("refuses, naming it, an extra issue its description does not name after a closing keyword", async () => {
+    const body = "Closes #999\n\n- Then closes #709.\n";
+    const { dir, stateDir } = writeFixture({
+      threads: [],
+      isDraft: true,
+      headRefName: "999-probe",
+      body,
+      closingIssuesReferences: [
+        { number: 999 },
+        { number: 709 },
+        { number: 710 },
+      ],
+    });
+    const result = await markReady(dir, stateDir);
+    expectSpawnExit({ ...result, stdout: result.outcome }, 1);
+    expect(result.stderr).toContain(
+      "#710 is not named after a closing keyword",
+    );
+    const view = JSON.parse(
+      readFileSync(join(dir, "pr-view.json"), "utf8"),
+    ) as { body: string };
+    expect(view.body).toBe(body);
+    expect(existsSync(join(dir, "ready-calls"))).toBe(false);
+  });
+
+  it("records an already-Ready pull request before its closing references are judged", async () => {
+    const { dir, stateDir } = writeFixture({
+      threads: [],
+      headRefName: "999-probe",
+      body: "Closes #999\n",
+      closingIssuesReferences: [{ number: 999 }, { number: 709 }],
+    });
+    const result = await markReady(dir, stateDir, ["--record-only"]);
+    expectSpawnExit({ ...result, stdout: result.outcome }, 1);
+    expect(result.stderr).toContain("#709");
+    expect(await readyMarked(stateDir)).not.toBe("0");
+  });
+
   it("reports every extra issue and rewrites the description before marking Ready", async () => {
     const { dir, stateDir } = writeFixture({
       threads: [],
