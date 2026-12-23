@@ -45,12 +45,18 @@ test("trimming source reports reads dates only on superseded revisions", () => {
     partition,
     DAY_ONE + 40 * DAY,
   );
-  const remaining = fixture.db.query(`SELECT event_id,revision FROM observation
-    WHERE p=? AND event_id IN ('report-17','recent') ORDER BY event_id,revision`);
-  expect(remaining.all(partition)).toEqual([
-    { event_id: "recent", revision: 1 },
-    { event_id: "recent", revision: 2 },
-    { event_id: "report-17", revision: 2 },
-  ]);
+  const remaining = fixture.db.query<{ key: string }, [string]>(
+    `SELECT event_id || ':' || revision AS key FROM observation WHERE p=? AND source='forge'`,
+  );
+  const current = Array.from(
+    { length: 500 },
+    (_, item) => `report-${item}:${item === 17 ? 2 : 1}`,
+  );
+  expect(
+    remaining
+      .all(partition)
+      .map(({ key }) => key)
+      .sort(),
+  ).toEqual([...current, "recent:1", "recent:2"].sort());
   expect(dates).toBe(2);
 });
