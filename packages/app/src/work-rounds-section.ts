@@ -451,8 +451,8 @@ function roundsSizer(className: string): HTMLElement {
     h(
       "div",
       "wr-sizer-reading",
-      sized("wr-sizer-line", WORST_READING_TOP),
-      sized("wr-sizer-line", WORST_READING_BOTTOM),
+      sized("wr-sizer-reading-row", WORST_READING_TOP),
+      sized("wr-sizer-reading-row", WORST_READING_BOTTOM),
     ),
   );
   sizer.setAttribute("aria-hidden", "true");

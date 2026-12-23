@@ -14,8 +14,8 @@
 .wr-sizer-btn { flex: none; width: 44px; height: 44px; }
 .wr-sizer-label { font-weight: 600; text-align: center; }
 .wr-sizer-reading { padding: 11px 13px; border-radius: 9px; line-height: 1.8; font-weight: 600; }
-.wr-sizer-line { display: block; }
-:is(.wr-sizer-title, .wr-sizer-summary, .wr-sizer-note, .wr-sizer-caption, .wr-sizer-label, .wr-sizer-line)::before { content: attr(data-text); }
+.wr-sizer-reading-row { display: block; }
+:is(.wr-sizer-title, .wr-sizer-summary, .wr-sizer-note, .wr-sizer-caption, .wr-sizer-label, .wr-sizer-reading-row)::before { content: attr(data-text); }
 .detail-later:not(:empty) { margin-block-start: 14px; }
 .wr-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .wr-note { margin: 6px 0 0; font-size: 12px; }
