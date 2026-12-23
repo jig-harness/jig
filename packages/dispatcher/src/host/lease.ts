@@ -4,6 +4,7 @@
 // wait for the hub as long as it takes.
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { HostClock } from "@jig/protocol/hub-client";
+import { IssueIneligible } from "./issue.ts";
 import { type CancelReason, CLEANUP_MS } from "./harness.ts";
 import {
   type Grant,
@@ -139,36 +140,61 @@ const NOT_NOW = new Set([
 export const mayStartLater = ({ state, code }: Asked) =>
   state === "not-started" && NOT_NOW.has(code ?? "");
 
+/** An unanswered reservation can be looked up again before the lease ends. */
+const RESERVATION_PENDING = new Set([
+  "reserving",
+  "never-reserved",
+  "never-consumed",
+]);
+
+export class ReservationWaitEnded extends IssueIneligible {}
+
 /** How long an effect waits for the Hub to read a change of its issue. */
 const READ_WAIT_MS = 120_000;
 const READ_RETRY_MS = 2_000;
 const LONGEST_READ_RETRY_MS = 10_000;
 
-/** Ask for an effect until the Hub has read what was announced of its issue.
- * That may be this attempt's own write, or a person's change that ends it: the
- * Hub decides once it has read it, so nothing is assumed here. `again` runs
- * before each further try, for what may have changed meanwhile. */
+function retryCode(
+  { state, code }: Asked,
+  readUntil: number,
+  pickup: boolean,
+): string | undefined {
+  if (state !== "not-started" || !code) return undefined;
+  if (code === "hub-busy" && performance.now() < readUntil) return code;
+  return pickup && RESERVATION_PENDING.has(code) ? code : undefined;
+}
+
+function endReservationWait({ state, code = "" }: Asked, signal: AbortSignal) {
+  if (
+    signal.reason === "lease-expired" &&
+    state === "not-started" &&
+    (RESERVATION_PENDING.has(code) || code === "deadline-passed")
+  )
+    throw new ReservationWaitEnded(`The launch was not admitted: ${code}`);
+}
+
+/** Ask again while the Hub reads a change of the issue. `again` refreshes
+ * the issue for that retry. An unanswered pickup reservation can also be
+ * retried within the lease, using the claim and issue already read. */
 export async function untilRead<Outcome extends Asked>(
   ask: () => Promise<Outcome>,
   signal: AbortSignal,
   again?: () => Promise<void>,
+  retryReservation?: (code: string) => void,
 ): Promise<Outcome> {
-  const until = performance.now() + READ_WAIT_MS;
+  const readUntil = performance.now() + READ_WAIT_MS;
   for (
     let waitMs = READ_RETRY_MS;
     ;
     waitMs = Math.min(waitMs * 2, LONGEST_READ_RETRY_MS)
   ) {
     const outcome = await ask();
-    if (
-      outcome.state !== "not-started" ||
-      outcome.code !== "hub-busy" ||
-      signal.aborted ||
-      performance.now() >= until
-    )
-      return outcome;
-    await pause(waitMs, signal);
-    if (!signal.aborted) await again?.();
+    const code = retryCode(outcome, readUntil, retryReservation !== undefined);
+    if (code) await pause(waitMs, signal);
+    if (signal.aborted && retryReservation) endReservationWait(outcome, signal);
+    if (signal.aborted || !code) return outcome;
+    retryReservation?.(code);
+    if (code === "hub-busy") await again?.();
   }
 }
 

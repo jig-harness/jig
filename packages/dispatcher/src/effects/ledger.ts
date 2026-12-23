@@ -46,6 +46,8 @@ export interface AttemptLease {
   readonly leaseId: string;
   readonly grantRevision: number;
   readonly evidenceRevision: number;
+  /** Stop asking about a pickup launch reservation in time to undo its claim. */
+  readonly reservationSignal?: AbortSignal | undefined;
 }
 
 type Reserve = EffectReserveRequest["payload"];
@@ -232,15 +234,22 @@ export function effectLedger(options: LedgerOptions) {
     });
   }
 
-  async function abandon(effect: EffectTry, reservationId: string) {
+  async function abandon(
+    effect: EffectTry,
+    reservationId: string,
+    signal?: AbortSignal,
+  ) {
     const { workId, attempt } = effect.request;
-    await hub.abandon({
-      idempotencyKey: `abandon:${reservationId}`,
-      reservationId,
-      workId,
-      attempt,
-      reason: "superseded-before-consume",
-    });
+    await hub.abandon(
+      {
+        idempotencyKey: `abandon:${reservationId}`,
+        reservationId,
+        workId,
+        attempt,
+        reason: "superseded-before-consume",
+      },
+      signal,
+    );
     return journal.reported(effect);
   }
 
@@ -315,11 +324,15 @@ export function effectLedger(options: LedgerOptions) {
   }
 
   /** Free the targets of an effect this host knows it never handed over. */
-  async function settleUnstarted(effect: EffectTry): Promise<EffectTry> {
+  async function settleUnstarted(
+    effect: EffectTry,
+    signal?: AbortSignal,
+  ): Promise<EffectTry> {
     const { reservationId } = effect;
     if (!reservationId) return journal.reported(effect);
-    const status = await hub.status({ reservationId });
-    if (status.state === "reserved") return abandon(effect, reservationId);
+    const status = await hub.status({ reservationId }, signal);
+    if (status.state === "reserved")
+      return abandon(effect, reservationId, signal);
     if (status.state !== "possibly-started" && status.state !== "possibly-sent")
       return journal.reported(effect);
     const proof = attestation(effect, status);
@@ -353,7 +366,10 @@ export function effectLedger(options: LedgerOptions) {
 
   /** Tell the hub an outcome this host knows. Every key is fixed, so an answer
    * that was lost is simply asked for again. */
-  async function report(effect: EffectTry): Promise<EffectTry> {
+  async function report(
+    effect: EffectTry,
+    signal?: AbortSignal,
+  ): Promise<EffectTry> {
     switch (effect.step) {
       case "running":
       case "applied":
@@ -373,7 +389,7 @@ export function effectLedger(options: LedgerOptions) {
       case "uncertain":
         return await escalate(effect);
       default:
-        return await settleUnstarted(effect);
+        return await settleUnstarted(effect, signal);
     }
   }
 
@@ -440,12 +456,18 @@ export function effectLedger(options: LedgerOptions) {
 
   /** Give an effect that a crash or a lost answer left open its outcome. This
    * changes only the journal; `report` tells the hub. */
-  async function resolve(effect: EffectTry): Promise<EffectTry> {
+  async function resolve(
+    effect: EffectTry,
+    signal?: AbortSignal,
+  ): Promise<EffectTry> {
     switch (effect.step) {
       case "reserving": {
         const { idempotencyKey } = effect.request;
         try {
-          const { reservationId } = await hub.status({ idempotencyKey });
+          const { reservationId } = await hub.status(
+            { idempotencyKey },
+            signal,
+          );
           return journal.move(effect, "not-started", {
             reservation: reservationId,
             code: effect.code ?? "never-consumed",
@@ -480,12 +502,19 @@ export function effectLedger(options: LedgerOptions) {
   }
 
   /** Resolve and report, as far as the hub can be reached. */
-  async function close(effect: EffectTry): Promise<EffectTry> {
+  async function close(
+    effect: EffectTry,
+    signal?: AbortSignal,
+  ): Promise<EffectTry> {
     let latest = effect;
     try {
-      latest = await resolve(effect);
-      return await report(latest);
+      latest = await resolve(effect, signal);
+      return await report(latest, signal);
     } catch (error) {
+      // A refused lookup ends this pickup's wait. Keep the reservation in
+      // the journal so recovery can still settle it when the lease is released.
+      if (signal && effect.step === "reserving" && error instanceof HubRefusal)
+        return { ...latest, code: error.code };
       if (
         hubCode(error) !== "reconciliation-proof-invalid" ||
         !latest.proof ||
@@ -519,13 +548,17 @@ export function effectLedger(options: LedgerOptions) {
   async function admit(
     begun: EffectTry,
     digest: string,
+    signal?: AbortSignal,
   ): Promise<{ expiresAtMs?: number; effect: EffectTry }> {
     let effect = begun;
     try {
       const { request } = begun;
-      const { reservationId } = await hub.reserve(request);
+      const { reservationId } = await hub.reserve(request, signal);
       effect = journal.move(effect, "reserved", { reservation: reservationId });
-      const { lastAnchoredJournalSeq } = await hub.status({ reservationId });
+      const { lastAnchoredJournalSeq } = await hub.status(
+        { reservationId },
+        signal,
+      );
       const invocationId = hex();
       effect = journal.pending(effect, invocationId, now());
       const { incarnation } = effect;
@@ -574,13 +607,14 @@ export function effectLedger(options: LedgerOptions) {
   async function earlier(
     tries: readonly EffectTry[],
     digest: string,
+    signal?: AbortSignal,
   ): Promise<EffectOutcome | undefined> {
     const last = tries.at(-1);
     if (!last) return undefined;
     const closed =
       last.reported && (last.step !== "uncertain" || last.code === DECIDED)
         ? last
-        : await close(last);
+        : await close(last, signal);
     const result = outcome(closed);
     if (
       result.state === "running" ||
@@ -599,7 +633,10 @@ export function effectLedger(options: LedgerOptions) {
       return undefined;
     }
     const charged = [...tries.slice(0, -1), closed].filter(
-      (prior) => !costsNothing(prior),
+      (prior) =>
+        !costsNothing(prior) &&
+        // A pickup still waiting on its reservation has had no launch try.
+        !(signal && prior.code === "never-consumed"),
     ).length;
     return charged >= MAX_TRIES
       ? { state: "waiting-for-person", tries: charged }
@@ -613,12 +650,18 @@ export function effectLedger(options: LedgerOptions) {
     beforeHandOver?: () => Promise<void>,
     beforeReserve?: () => Promise<void>,
   ): Promise<EffectOutcome> {
-    const { workId, attempt } = lease;
+    const { workId, attempt, reservationSignal } = lease;
     const slot = slotOf(asked);
     const digest = effectDigest({ ...asked, workId, attempt });
-    const before = await earlier(journal.tries(workId, attempt, slot), digest);
+    const before = await earlier(
+      journal.tries(workId, attempt, slot),
+      digest,
+      reservationSignal,
+    );
     if (before) return before;
     if (beforeReserve) await beforeReserve();
+    if (reservationSignal?.aborted)
+      return { state: "not-started", code: "deadline-passed", reported: true };
     const request = {
       ...asked,
       workId,
@@ -633,8 +676,10 @@ export function effectLedger(options: LedgerOptions) {
     const { expiresAtMs, effect } = await admit(
       journal.begin(slot, incarnation, request),
       digest,
+      reservationSignal,
     );
-    if (expiresAtMs === undefined) return outcome(await close(effect));
+    if (expiresAtMs === undefined)
+      return outcome(await close(effect, reservationSignal));
     try {
       if (beforeHandOver) await beforeHandOver();
     } catch (error) {
