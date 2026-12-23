@@ -528,9 +528,9 @@ export class WorkRoundsSection {
       return;
     }
     // Only the first read holds the room: a later one keeps what is shown.
-    // A row that names no rounds is read without holding room for them.
-    const expected = this.#expected;
-    const first = this.#readFrom === 0 && (expected?.count ?? 0) > 0;
+    // The row's count may lag behind the rounds, so the first read holds
+    // their room even where the row named none; an empty answer releases it.
+    const first = this.#readFrom === 0;
     if (phase === "live" && !this.#problem && this.#inflight && first) {
       paint(this.root, [
         h(
@@ -539,7 +539,7 @@ export class WorkRoundsSection {
           h("h3", "wr-title", "Review rounds"),
           h("span", "muted", "Loading review rounds…"),
         ),
-        roundsHold(expected?.keptFromMs !== undefined),
+        roundsHold(this.#expected?.keptFromMs !== undefined),
       ]);
       return;
     }

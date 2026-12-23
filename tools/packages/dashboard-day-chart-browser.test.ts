@@ -76,30 +76,49 @@ async function build(directory: string) {
       openComments: { kind: "measured", count: 1 },
       failures: { kind: "measured", count: failed },
       conflicts: { kind: "measured", count: 0 } });
-    const payload = (rounds) => ({ covers: ["example/app"],
-      workId: "pull:github.com:123:7", prNumber: 7, totalRounds: rounds.length,
+    const payload = (rounds, workId = "pull:github.com:123:7", prNumber = 7) => ({
+      covers: ["example/app"], workId, prNumber, totalRounds: rounds.length,
       truncated: false, keptFromMs: null, rounds });
     window.answerRounds = () => {
       answers.with(payload([round(1, 1), round(2, 0), round(3, 0)]));
       answers.none(payload([]));
     };
-    const pending = {
-      workId: "pull:github.com:123:7", prNumber: 7, repoId: "example/app",
+    const head = "a".repeat(40);
+    const pendingRow = (workId, prNumber) => ({
+      workId, prNumber, repoId: "example/app",
       title: "Changes ready for approval", state: "waiting",
       hostId: null, updatedAtMs: NOW, evidenceRevision: 1,
-    };
+      mergeTarget: { forgeId: "github.com", repoId: "example/app",
+        pullId: workId, prNumber, headSha: head, baseSha: "b".repeat(40),
+        baseRef: "main", evidenceRevision: 1 },
+    });
+    const pending = pendingRow("pull:github.com:123:7", 7);
+    const pendingEmpty = pendingRow("pull:github.com:123:8", 8);
     state.view.rows.set(pending.workId, pending);
+    state.view.rows.set(pendingEmpty.workId, pendingEmpty);
     state.authority = { ...state.authority, principalKind: "human",
       capabilities: ["work.read", "work.operate"] };
     let publishCount = 0;
     const preview = { commit: "a".repeat(40), title: "Change a file", body: "",
       files: ["README.md"], protectedFiles: [] };
+    const history = {
+      baseRef: "main", forgeDecision: "review-required", coverage: "complete",
+      events: [
+        { eventId: "request-1", revision: 1, occurredAtMs: NOW - 60000,
+          reviewerId: "reviewer", reviewerKind: "human", actorId: "reviewer",
+          actorKind: "human", requestId: "request-1", action: "requested",
+          requestedHeadSha: head },
+        { eventId: "review-1", revision: 2, occurredAtMs: NOW - 30000,
+          reviewerId: "reviewer", reviewerKind: "human", actorId: "reviewer",
+          actorKind: "human", reviewId: "review-1", action: "approved",
+          reviewedHeadSha: head },
+      ],
+    };
     const review = {
       ...viewer,
-      show: async () => ({ row: pending, approvalHistory: {
-        baseRef: "main", forgeDecision: "review-required", coverage: "complete", events: [],
-      } }),
-      workRounds: () => new Promise((done) => (answers.pending = done)),
+      show: async (workId) => ({ row: state.view.rows.get(workId),
+        approvalHistory: history }),
+      workRounds: (workId) => new Promise((done) => (answers[workId] = done)),
       publication: async () => {
         const digest = new Uint8Array(await crypto.subtle.digest(
           "SHA-256", publicationPreviewBytes(preview)));
@@ -112,13 +131,20 @@ async function build(directory: string) {
           publishCount++;
       },
     };
-    const detail = new WorkDetail(review, {
-      root: document.createElement("div"), update() {}, dispose() {},
-    });
-    detail.root.id = "pending";
-    main.append(detail.root);
-    detail.update(state, { section: "work", workId: pending.workId });
-    window.answerPending = () => answers.pending(payload([round(1, 0)]));`,
+    const pendingDetail = (id, row) => {
+      const detail = new WorkDetail(review, {
+        root: document.createElement("div"), update() {}, dispose() {},
+      });
+      detail.root.id = id;
+      main.append(detail.root);
+      detail.update(state, { section: "work", workId: row.workId });
+    };
+    pendingDetail("pending", pending);
+    pendingDetail("pending-empty", pendingEmpty);
+    window.answerPending = () =>
+      answers[pending.workId](payload([round(1, 0)], pending.workId, pending.prNumber));
+    window.answerPendingEmpty = () =>
+      answers[pendingEmpty.workId](payload([], pendingEmpty.workId, pendingEmpty.prNumber));`,
   );
   const built = await Bun.build({
     entrypoints: [entry, join(source, "styles.css")],
@@ -319,6 +345,21 @@ async function checkFigures(
   }
 }
 
+/** The rounds stand before the approval history in reading order. */
+const roundsBeforeHistory = (page: Page, id: string) =>
+  page.$eval(`#${id}`, (root) => {
+    const rounds = root.querySelector(".wr-section");
+    const history = root.querySelector(".detail-later h3");
+    // DOCUMENT_POSITION_FOLLOWING: the history comes after the rounds.
+    return (
+      rounds !== null &&
+      history !== null &&
+      (rounds.compareDocumentPosition(history) & 4) !== 0
+    );
+  });
+
+const height = (found: Box) => found.bottom - found.top;
+
 async function checkPendingApproval(
   page: Page,
   name: string,
@@ -328,21 +369,33 @@ async function checkPendingApproval(
   fail: (message: string) => void,
 ) {
   const phone = width < 600;
-  const publish = page.getByRole("button", { name: "Publish", exact: true });
+  const publish = page.locator("#pending .publication-result button");
   await publish.scrollIntoViewIfNeeded();
   const target = await box(page, "#pending .publication-result button");
+  if (!(await page.$("#pending .wr-hold")))
+    fail("the pending row names no rounds and holds no room for them");
   const scrollY = () =>
     page.evaluate(() => (globalThis as unknown as Window).scrollY);
   const scrollBefore = await scrollY();
+  const historyBefore = await box(page, "#pending .detail-later");
   await page.evaluate(() =>
     (globalThis as unknown as { answerPending(): void }).answerPending(),
   );
   await page.waitForSelector("#pending .wr-bar");
   const after = await box(page, "#pending .publication-result button");
+  const historyAfter = await box(page, "#pending .detail-later");
   const scrollAfter = await scrollY();
   const moved = after.top + scrollAfter - (target.top + scrollBefore);
   if (Math.abs(moved) >= 0.5)
     fail(`Publish moved ${moved}px as unadvertised rounds arrived`);
+  const historyMoved =
+    historyAfter.top + scrollAfter - (historyBefore.top + scrollBefore);
+  if (Math.abs(historyMoved) >= 0.5)
+    fail(
+      `approval history moved ${historyMoved}px as unadvertised rounds arrived`,
+    );
+  if (!(await roundsBeforeHistory(page, "pending")))
+    fail("the pending item puts rounds after approval history");
   if (evidence)
     await page.screenshot({
       path: join(evidence, `${name}-${width}-${theme}-approval.png`),
@@ -360,6 +413,33 @@ async function checkPendingApproval(
     ))
   )
     fail("the original Publish target no longer approves");
+}
+
+async function checkPendingEmpty(page: Page, fail: (message: string) => void) {
+  const held = await page.$("#pending-empty .wr-hold");
+  if (!held) fail("the pending row without a count holds no room");
+  const loading = await box(page, "#pending-empty .wr-section");
+  await page.evaluate(() =>
+    (
+      globalThis as unknown as { answerPendingEmpty(): void }
+    ).answerPendingEmpty(),
+  );
+  await page.waitForFunction(() =>
+    (globalThis as unknown as Window).document
+      .querySelector("#pending-empty .wr-section")
+      ?.textContent?.includes("No review rounds"),
+  );
+  const compact = await box(page, "#pending-empty .wr-section");
+  if (height(compact) >= height(loading) / 2)
+    fail(
+      `an empty answer leaves the item panel ${height(compact)}px tall (held ${height(loading)}px)`,
+    );
+  if (await page.$("#pending-empty .wr-hold"))
+    fail("an empty answer keeps the held room");
+  if (await page.$("#pending-empty .wr-svg"))
+    fail("an empty answer shows a chart");
+  if (!(await roundsBeforeHistory(page, "pending-empty")))
+    fail("the empty pending item puts rounds after approval history");
 }
 
 async function check(
@@ -400,9 +480,12 @@ async function check(
     if (phone) await page.click(".act-toggle");
     if (await page.$(".act-day .act-key")) fail("the legend is still there");
 
-    // Rounds: what stands below does not move when they arrive.
-    const below = ["#with .detail-later", "#none .detail-later"];
-    const before = await Promise.all(below.map((at) => box(page, at)));
+    // Rounds: advertised rounds replace their held room without movement and
+    // unadvertised rounds are held while read, then collapsed when empty.
+    const before = await box(page, "#with .detail-later");
+    const noneHeld = await page.$("#none .wr-hold");
+    if (!noneHeld) fail("the row without a count holds no room");
+    const noneLoading = await box(page, "#none .wr-section");
     await page.evaluate(() =>
       (globalThis as unknown as { answerRounds(): void }).answerRounds(),
     );
@@ -412,15 +495,26 @@ async function check(
         .querySelector("#none .wr-section")
         ?.textContent?.includes("No review rounds"),
     );
-    for (const [index, at] of below.entries()) {
-      const moved = Math.abs(
-        (await box(page, at)).top - (before[index]?.top ?? 0),
+    const moved = Math.abs(
+      (await box(page, "#with .detail-later")).top - before.top,
+    );
+    if (moved >= 0.5)
+      fail(`#with .detail-later moved ${moved}px as rounds arrived`);
+    const noneCompact = await box(page, "#none .wr-section");
+    if (height(noneCompact) >= height(noneLoading) / 2)
+      fail(
+        `an empty answer leaves the item panel ${height(noneCompact)}px tall (held ${height(noneLoading)}px)`,
       );
-      if (moved >= 0.5) fail(`${at} moved ${moved}px as rounds arrived`);
+    if ((await page.$("#none .wr-hold")) || (await page.$("#none .wr-svg")))
+      fail("an empty answer keeps a chart or held room");
+    for (const id of ["with", "none"]) {
+      if (!(await roundsBeforeHistory(page, id)))
+        fail(`#${id} puts rounds after approval history`);
     }
 
     await checkFigures(page, name, width, theme, evidence, fail);
     await checkPendingApproval(page, name, width, theme, evidence, fail);
+    await checkPendingEmpty(page, fail);
     await checkBottomEdge(page, width, fail);
   } finally {
     await context.close();
