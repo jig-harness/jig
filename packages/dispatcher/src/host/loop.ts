@@ -491,7 +491,7 @@ export async function runHost(
       // A runner passed over can come back while the feed waits, as when its
       // sign-in appears. Looking again reports its room without an offer.
       const looking = setInterval(() => {
-        if (runners.skippedRunners().length) runners.lookAgain();
+        if (runners.needsSkipCheck()) runners.lookAgain();
       }, RETRY_MS);
       try {
         const batch = await hub.feed(cursor, signal).finally(() => {
@@ -515,6 +515,7 @@ export async function runHost(
 
   try {
     await recover();
+    runners.recovered();
     // It also ends what the last process said of its runners.
     runners.lookAgain();
     status.checkPause();

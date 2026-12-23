@@ -210,6 +210,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
         },
         unitSignIn: { [CLAUDE_SIGN_IN]: token },
         clock: { ...clock, now: () => atMs },
+        elapsed: () => atMs - nowMs,
         log: () => undefined,
         changed: (now) => {
           skipped = now;
@@ -249,7 +250,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
       expect(late.runners.canLaunch(provider)).toBe(true);
     });
 
-    test("says nothing of a sign-in that replaced the refused one", () => {
+    test("a renewed credential at the same sign-in retains its saved wait", () => {
       const untilMs = nowMs + 2 * HOUR_MS;
       const ofFile = refuse(provider, "budget-exhausted", untilMs);
       const ofUnit = refuse(unit, "budget-exhausted", untilMs);
@@ -259,8 +260,11 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
       const replaced = open("second");
       replaced.runners.learnSaved(ofFile);
       replaced.runners.learnSaved(ofUnit);
-      expect(replaced.skipped()).toEqual([]);
-      expect(replaced.runners.canLaunch(provider)).toBe(true);
+      expect(replaced.skipped()).toEqual([
+        { runner: "provider", why: "limit", untilMs },
+        { runner: "unit", why: "limit", untilMs },
+      ]);
+      expect(replaced.runners.canLaunch(provider)).toBe(false);
       const kept = open("first");
       kept.runners.learnSaved(ofUnit);
       expect(kept.skipped()).toEqual([
@@ -331,7 +335,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     });
     expect(revoked.isUsable(antigravity)).toBe(false);
     utimesSync(tokenFile, 3, 3);
-    expect(revoked.isUsable(antigravity)).toBe(true);
+    expect(revoked.isUsable(antigravity)).toBe(false);
   });
 
   test("isolates OpenCode key file and baseUrl, skips on limit or revoked key, and recovers when key changes", async () => {
@@ -510,7 +514,7 @@ describe("runner kinds sign-in isolation and skip recovery", () => {
     });
     expect(runners.isUsable(custom)).toBe(false);
     utimesSync(keyFile, 3, 3);
-    expect(runners.isUsable(custom)).toBe(true);
+    expect(runners.isUsable(custom)).toBe(false);
   });
 });
 

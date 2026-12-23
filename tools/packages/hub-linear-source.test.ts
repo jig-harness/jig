@@ -843,7 +843,7 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
             events.push({ event, ...(details ? { details } : {}) }),
         },
         seats,
-        stubRunners() as never,
+        stubRunners(),
         new AbortController().signal,
       );
       const result = await attempts.take({
