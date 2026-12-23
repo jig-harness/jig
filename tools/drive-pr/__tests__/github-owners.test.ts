@@ -136,6 +136,15 @@ describe("an Enterprise Managed User in a repository-owner position", () => {
           "/repo",
         ),
       ).toThrow("reflection.github.repository");
+    // The setting kept a login's single inner hyphens before managed users;
+    // only the short code is new, so a legacy hyphen form stays refused.
+    for (const owner of ["old--name", "name-", "old--name_acme"])
+      expect(() =>
+        parseReflection(
+          { store: "github", github: { repository: `${owner}/tools` } },
+          "/repo",
+        ),
+      ).toThrow("reflection.github.repository");
   });
 
   it("fits the audit schema's repository and board patterns", () => {
