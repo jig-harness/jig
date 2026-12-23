@@ -1,3 +1,7 @@
+import {
+  mergeabilityViews,
+  watchBaseMergeability,
+} from "../base-mergeability.ts";
 import { expect, test } from "bun:test";
 import {
   createScriptedClock,
@@ -259,5 +263,65 @@ test("a listing that stopped waits for the hold its source named, for an hour at
     await clock.advance(next * MINUTE_MS);
     expect(times("list busy")).toEqual([0, next * MINUTE_MS]);
     await schedule[Symbol.asyncDispose]();
+  }
+});
+
+test("nine busy repositories share one governed query per owner slot", async () => {
+  const clock = createScriptedClock();
+  const controller = new AbortController();
+  const repositories = Array.from({ length: 9 }, (_, i) => ({
+    partition: String(i),
+    repositoryId: String(i),
+    bound: () => true,
+  }));
+  const counts: number[] = [];
+  let due = false;
+  const watching = watchBaseMergeability(
+    {
+      clock,
+      views: mergeabilityViews(),
+      storage: {
+        reconcilePublishedBaseMoves: () => ({ ok: true, changed: false }),
+        captureMergeability: (partition) =>
+          Array.from({ length: 20 }, (_, i) => ({
+            partition,
+            target: String(i),
+            number: i + 1,
+            watermark: 1,
+            due,
+          })),
+        recordMergeability: () => ({ ok: true, changed: false }),
+      },
+      reader: {
+        async readMergeability(requests) {
+          counts.push(
+            requests.reduce((sum, { numbers }) => sum + numbers.length, 0),
+          );
+          return {
+            ok: true,
+            value: requests.map(({ numbers }) => numbers.map(() => null)),
+          };
+        },
+      },
+      onDefect: (defect) => {
+        throw new Error(JSON.stringify(defect));
+      },
+    },
+    repositories,
+    controller.signal,
+  );
+  try {
+    await clock.advance(0);
+    expect(counts).toEqual([]);
+    due = true;
+    await clock.advance(59_999);
+    expect(counts).toEqual([]);
+    await clock.advance(1);
+    expect(counts).toEqual([180]);
+    await clock.advance(59 * 60_000);
+    expect(counts).toEqual(Array(60).fill(180));
+  } finally {
+    controller.abort();
+    await watching;
   }
 });

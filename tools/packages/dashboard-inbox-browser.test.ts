@@ -184,33 +184,6 @@ test("Inbox displays real Hub items in priority order at 390 and 1280 px in ligh
     return claimed.value;
   };
 
-  // Merge-ready PR #7
-  await keepPull(
-    hub,
-    nowMs,
-    { coverage: "complete", events: [] },
-    {
-      facts: {
-        prNumber: 7,
-        headSha: HEAD_A,
-        baseSha: BASE_B,
-        mergeableState: "clean",
-        state: "open",
-        isDraft: false,
-        pullLabels: [],
-        unresolvedThreadCount: 0,
-        title: "Ship clean export",
-        approvalEvidence: {
-          baseRef: "main",
-          forgeDecision: "none",
-          coverage: "complete",
-          events: [],
-        },
-      },
-      readiness: BASE_READINESS,
-    },
-  );
-
   // Follow-up handed to a person on PR #24
   await keepPull(
     hub,
@@ -278,6 +251,34 @@ test("Inbox displays real Hub items in priority order at 390 and 1280 px in ligh
         mergeSha: MERGE_SHA,
         earlierLine: { followupUnproven: true },
       },
+    },
+  );
+
+  // Merge-ready PR #7 after the observed merge changes main.
+  scratch.advance(1);
+  await keepPull(
+    hub,
+    scratch.clock.now(),
+    { coverage: "complete", events: [] },
+    {
+      facts: {
+        prNumber: 7,
+        headSha: HEAD_A,
+        baseSha: MERGE_SHA,
+        mergeableState: "clean",
+        state: "open",
+        isDraft: false,
+        pullLabels: [],
+        unresolvedThreadCount: 0,
+        title: "Ship clean export",
+        approvalEvidence: {
+          baseRef: "main",
+          forgeDecision: "none",
+          coverage: "complete",
+          events: [],
+        },
+      },
+      readiness: BASE_READINESS,
     },
   );
 
