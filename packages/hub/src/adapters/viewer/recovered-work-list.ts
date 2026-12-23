@@ -112,7 +112,7 @@ function endedTally(ended: EndedWork | undefined, onCandidates: boolean) {
     counted.items++;
     counted.attempts += ended?.attempts.get(workId) ?? 0;
   };
-  const none = () => {};
+  const none = () => undefined;
   return {
     read: ended ? { refs: ended.refs } : {},
     candidate: ended && onCandidates ? count : none,
