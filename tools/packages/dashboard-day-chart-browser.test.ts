@@ -76,9 +76,12 @@ async function build(directory: string) {
       openComments: { kind: "measured", count: 1 },
       failures: { kind: "measured", count: failed },
       conflicts: { kind: "measured", count: 0 } });
-    const payload = (rounds, workId = "pull:github.com:123:7", prNumber = 7) => ({
-      covers: ["example/app"], workId, prNumber, totalRounds: rounds.length,
-      truncated: false, keptFromMs: null, rounds });
+    const payload = (rounds, workId = "pull:github.com:123:7", prNumber = 7, extra = {}) => ({
+      covers: ["example/app"], workId, prNumber,
+      totalRounds: extra.totalRounds ?? rounds.length,
+      truncated: extra.truncated ?? false,
+      keptFromMs: extra.keptFromMs ?? null,
+      rounds });
     window.answerRounds = () => {
       answers.with(payload([round(1, 1), round(2, 0), round(3, 0)]));
       answers.none(payload([]));
@@ -94,8 +97,10 @@ async function build(directory: string) {
     });
     const pending = pendingRow("pull:github.com:123:7", 7);
     const pendingEmpty = pendingRow("pull:github.com:123:8", 8);
+    const pendingFull = pendingRow("pull:github.com:123:9", 9);
     state.view.rows.set(pending.workId, pending);
     state.view.rows.set(pendingEmpty.workId, pendingEmpty);
+    state.view.rows.set(pendingFull.workId, pendingFull);
     state.authority = { ...state.authority, principalKind: "human",
       capabilities: ["work.read", "work.operate"] };
     let publishCount = 0;
@@ -141,10 +146,32 @@ async function build(directory: string) {
     };
     pendingDetail("pending", pending);
     pendingDetail("pending-empty", pendingEmpty);
+    pendingDetail("pending-full", pendingFull);
     window.answerPending = () =>
-      answers[pending.workId](payload([round(1, 0)], pending.workId, pending.prNumber));
+      answers[pending.workId](payload([round(1, 0)], pending.workId, pending.prNumber, {
+        keptFromMs: NOW - 86_400_000,
+      }));
     window.answerPendingEmpty = () =>
-      answers[pendingEmpty.workId](payload([], pendingEmpty.workId, pendingEmpty.prNumber));`,
+      answers[pendingEmpty.workId](payload([], pendingEmpty.workId, pendingEmpty.prNumber));
+    window.answerPendingFull = () =>
+      answers[pendingFull.workId](payload([
+        { ...round(1, 0), round: 499, headSha: "4".repeat(40) },
+        {
+          ...round(2, 0),
+          round: 500,
+          headSha: "5".repeat(40),
+          newComments: { kind: "measured", count: 4 },
+          openComments: undefined,
+          openThreads: { kind: "withheld" },
+          failures: { kind: "withdrawn", atMs: NOW - 10_000 },
+          conflicts: { kind: "measured", count: 1 },
+          readLater: true,
+        },
+      ], pendingFull.workId, pendingFull.prNumber, {
+        totalRounds: 501,
+        truncated: true,
+        keptFromMs: NOW - 86_400_000,
+      }));`,
   );
   const built = await Bun.build({
     entrypoints: [entry, join(source, "styles.css")],
@@ -360,6 +387,37 @@ const roundsBeforeHistory = (page: Page, id: string) =>
 
 const height = (found: Box) => found.bottom - found.top;
 
+/** The chart and its reading fit inside their section without clipping. */
+async function checkChartReadable(
+  page: Page,
+  id: string,
+  fail: (message: string) => void,
+) {
+  const readable = await page.$eval(`#${id}`, (root) => {
+    const section = root.querySelector(".wr-section");
+    const wrap = root.querySelector(".wr-plot-wrap");
+    const svg = root.querySelector(".wr-svg");
+    const reading = root.querySelector(".wr-reading");
+    if (!section || !wrap || !svg || !reading) return false;
+    const sRect = section.getBoundingClientRect();
+    const wRect = wrap.getBoundingClientRect();
+    const gRect = svg.getBoundingClientRect();
+    const rRect = reading.getBoundingClientRect();
+    const expectedH = (gRect.width * 186) / 390;
+    return (
+      gRect.width > 0 &&
+      Math.abs(gRect.height - expectedH) < 2 &&
+      wRect.height >= gRect.height - 0.5 &&
+      gRect.top >= sRect.top - 0.5 &&
+      gRect.bottom <= sRect.bottom + 0.5 &&
+      rRect.bottom <= sRect.bottom + 0.5 &&
+      wrap.scrollHeight <= wrap.clientHeight + 1 &&
+      section.scrollHeight <= section.clientHeight + 1
+    );
+  });
+  if (!readable) fail(`#${id} clips or shrinks the review rounds chart`);
+}
+
 async function checkPendingApproval(
   page: Page,
   name: string,
@@ -394,6 +452,15 @@ async function checkPendingApproval(
     fail(
       `approval history moved ${historyMoved}px as unadvertised rounds arrived`,
     );
+  const pendingNote = await page.$eval(
+    "#pending .wr-note",
+    (node) => node.textContent ?? "",
+  );
+  if (!pendingNote.includes("are no longer kept."))
+    fail("the retained pending item shows no retention note");
+  if (await page.$("#pending .wr-hold"))
+    fail("the retained pending item keeps the loading hold");
+  await checkChartReadable(page, "pending", fail);
   if (!(await roundsBeforeHistory(page, "pending")))
     fail("the pending item puts rounds after approval history");
   if (evidence)
@@ -440,6 +507,50 @@ async function checkPendingEmpty(page: Page, fail: (message: string) => void) {
     fail("an empty answer shows a chart");
   if (!(await roundsBeforeHistory(page, "pending-empty")))
     fail("the empty pending item puts rounds after approval history");
+}
+
+async function checkPendingFull(page: Page, fail: (message: string) => void) {
+  if (!(await page.$("#pending-full .wr-hold")))
+    fail("the combined pending row without a count holds no room");
+  const scrollY = () =>
+    page.evaluate(() => (globalThis as unknown as Window).scrollY);
+  const scrollBefore = await scrollY();
+  const historyBefore = await box(page, "#pending-full .detail-later");
+  await page.evaluate(() =>
+    (
+      globalThis as unknown as { answerPendingFull(): void }
+    ).answerPendingFull(),
+  );
+  await page.waitForSelector("#pending-full .wr-note");
+  const historyAfter = await box(page, "#pending-full .detail-later");
+  const scrollAfter = await scrollY();
+  const historyMoved =
+    historyAfter.top + scrollAfter - (historyBefore.top + scrollBefore);
+  if (Math.abs(historyMoved) >= 0.5)
+    fail(`approval history moved ${historyMoved}px as combined rounds arrived`);
+  const note = await page.$eval(
+    "#pending-full .wr-note",
+    (node) => node.textContent ?? "",
+  );
+  for (const part of [
+    "Showing latest 2 of 501 rounds.",
+    "are no longer kept.",
+    "withheld",
+    "withdrawn",
+    "read from GitHub after they ended",
+  ]) {
+    if (!note.includes(part)) fail(`combined note omits "${part}"`);
+  }
+  const keys = await page.$$eval(
+    "#pending-full .wr-key > span",
+    (nodes) => nodes.length,
+  );
+  if (keys !== 4) fail(`combined legend has ${keys} items (expected 4)`);
+  if (await page.$("#pending-full .wr-hold"))
+    fail("the combined pending item keeps the loading hold");
+  await checkChartReadable(page, "pending-full", fail);
+  if (!(await roundsBeforeHistory(page, "pending-full")))
+    fail("the combined pending item puts rounds after approval history");
 }
 
 async function check(
@@ -500,6 +611,7 @@ async function check(
     );
     if (moved >= 0.5)
       fail(`#with .detail-later moved ${moved}px as rounds arrived`);
+    await checkChartReadable(page, "with", fail);
     const noneCompact = await box(page, "#none .wr-section");
     if (height(noneCompact) >= height(noneLoading) / 2)
       fail(
@@ -515,6 +627,7 @@ async function check(
     await checkFigures(page, name, width, theme, evidence, fail);
     await checkPendingApproval(page, name, width, theme, evidence, fail);
     await checkPendingEmpty(page, fail);
+    await checkPendingFull(page, fail);
     await checkBottomEdge(page, width, fail);
   } finally {
     await context.close();

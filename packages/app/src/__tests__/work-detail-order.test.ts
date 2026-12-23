@@ -103,14 +103,19 @@ test("the review rounds stand above the approval history, before and after they 
 function roundsPayload(
   workId: string,
   rounds: readonly Record<string, unknown>[],
+  extra: Partial<{
+    totalRounds: number;
+    truncated: boolean;
+    keptFromMs: number | null;
+  }> = {},
 ) {
   return {
     covers: ["example/app"],
     workId,
     prNumber: 7,
-    totalRounds: rounds.length,
-    truncated: false,
-    keptFromMs: null,
+    totalRounds: extra.totalRounds ?? rounds.length,
+    truncated: extra.truncated ?? false,
+    keptFromMs: extra.keptFromMs ?? null,
     rounds,
   };
 }
@@ -188,13 +193,90 @@ test("an item whose row names no rounds keeps approval history when rounds arriv
   const { root, bare, answer, rounds, approval, dispose } = await bareDetail();
   try {
     expect(rounds?.querySelector(".wr-hold")).not.toBeNull();
+    // Loading reserves room for all possible notes, key items, and reading lines
+    // via CSS-generated text so hidden labels never leak into textContent.
+    expect(rounds?.querySelector(".wr-sizer-note")).not.toBeNull();
+    expect(rounds?.querySelector(".wr-sizer-key")?.children).toHaveLength(4);
+    expect(rounds?.textContent).not.toContain("no longer kept");
     answer(roundsPayload(bare.workId, [round]));
     await until(() => rounds?.querySelector("svg.wr-svg") !== null);
-    // The chart replaces the held room in place: approval history stays where
-    // it stands, after the rounds in reading order.
+    // The chart replaces the held room in place inside a shared sizing slot:
+    // approval history stays where it stands, after the rounds in reading order.
     expect(rounds?.querySelector(".wr-hold")).toBeNull();
+    expect(rounds?.querySelector(".wr-slot .wr-sizer")).not.toBeNull();
+    expect(rounds?.textContent).not.toContain("are no longer kept.");
+    expect(rounds?.textContent).not.toContain("outside your grant");
+    expect(rounds?.textContent).not.toContain("evidence retention or purge");
+    expect(rounds?.textContent).not.toContain("read from GitHub");
+    expect(rounds?.textContent).not.toContain("Showing latest");
     expect(approval?.isConnected).toBe(true);
     expect(order(root).slice(0, 2)).toEqual(["1 round", "Approval history"]);
+    expect(rounds?.compareDocumentPosition(approval as Node) ?? 0).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  } finally {
+    dispose();
+  }
+});
+
+test("a retained or combined rounds response stays inside the reserved slot", async () => {
+  const { root, bare, answer, rounds, approval, dispose } = await bareDetail();
+  try {
+    const reserved =
+      rounds?.querySelector<HTMLElement>(".wr-sizer-note")?.dataset.text ?? "";
+    const reservedKey = [
+      ...(rounds?.querySelectorAll<HTMLElement>(".wr-sizer-key > span") ?? []),
+    ].map((item) => item.dataset.text);
+    expect(reserved).toContain("Showing latest");
+    expect(reserved).toContain("are no longer kept.");
+    expect(reserved).toContain("withheld");
+    expect(reserved).toContain("withdrawn");
+    expect(reserved).toContain("read from GitHub after they ended");
+    expect(reservedKey).toEqual([
+      "New comments",
+      "Still open",
+      "Open status unknown",
+      "Open threads at round",
+    ]);
+
+    answer(
+      roundsPayload(
+        bare.workId,
+        [
+          {
+            ...round,
+            round: 499,
+            openComments: { kind: "measured", count: 1 },
+          },
+          {
+            ...round,
+            round: 500,
+            newComments: { kind: "measured", count: 4 },
+            openComments: undefined,
+            openThreads: { kind: "withheld" },
+            failures: { kind: "withdrawn", atMs: NOW - 10_000 },
+            conflicts: { kind: "measured", count: 1 },
+            readLater: true,
+          },
+        ],
+        { totalRounds: 501, truncated: true, keptFromMs: NOW - 86_400_000 },
+      ),
+    );
+    await until(() => rounds?.querySelector(".wr-note") !== null);
+    expect(rounds?.querySelector(".wr-hold")).toBeNull();
+    expect(rounds?.querySelector(".wr-slot .wr-sizer")).not.toBeNull();
+    const note = rounds?.querySelector(".wr-note")?.textContent ?? "";
+    expect(note).toContain("Showing latest 2 of 501 rounds.");
+    expect(note).toContain("are no longer kept.");
+    expect(note).toContain("withheld");
+    expect(note).toContain("withdrawn");
+    expect(note).toContain("read from GitHub after they ended");
+    expect(rounds?.querySelectorAll(".wr-key > span")).toHaveLength(4);
+    expect(reserved.length).toBeGreaterThanOrEqual(note.length);
+    expect(order(root).slice(0, 2)).toEqual([
+      "2 kept rounds",
+      "Approval history",
+    ]);
     expect(rounds?.compareDocumentPosition(approval as Node) ?? 0).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );

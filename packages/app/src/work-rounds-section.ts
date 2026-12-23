@@ -2,10 +2,11 @@
 // Calls the additive `work.rounds` read; degrades cleanly on older Hubs (404),
 // distinguishes measured zero from unread gaps, and names withheld/withdrawn
 // rounds without shrinking or fabricating values.
-import type {
-  RoundMeasuredCount,
-  WorkRound,
-  WorkRoundsPayload,
+import {
+  MAX_WORK_ROUNDS,
+  type RoundMeasuredCount,
+  type WorkRound,
+  type WorkRoundsPayload,
 } from "@jig/protocol/work-rounds";
 import { h, paint } from "./dom.ts";
 import { icon } from "./icons.ts";
@@ -20,6 +21,20 @@ const utcDate = new Intl.DateTimeFormat("en-US", {
 });
 const readMs = 60_000;
 const CAPTION = "× Failed  ◆ Conflict  · None  ? Unread, withheld or withdrawn";
+const KEY_COMMENTS = "New comments";
+const KEY_OPEN = "Still open";
+const KEY_UNKNOWN = "Open status unknown";
+const KEY_THREADS = "Open threads at round";
+const truncatedNote = (shown: number, total: number) =>
+  `Showing latest ${shown} of ${total} rounds.`;
+const keptNote = (keptFromMs: number) =>
+  `Rounds before ${utcDate.format(keptFromMs)} UTC are no longer kept.`;
+const WITHHELD_NOTE =
+  "Some rounds rest on work outside your grant and are withheld.";
+const WITHDRAWN_NOTE =
+  "Some rounds were withdrawn after evidence retention or purge.";
+const READ_LATER_NOTE =
+  "Some rounds were read from GitHub after they ended. Comments deleted before then are missing.";
 const unservedMs = 10 * readMs;
 
 function svgEl<K extends keyof SVGElementTagNameMap>(
@@ -366,47 +381,78 @@ function roundKey(rounds: readonly WorkRound[]): HTMLElement {
   return h(
     "div",
     "wr-key",
-    h("span", "wr-key-comments", "New comments"),
-    hasOpenComments && h("span", "wr-key-open", "Still open"),
-    rounds.some(openStatusUnknown) &&
-      h("span", "wr-key-unknown", "Open status unknown"),
-    h("span", "wr-key-threads", "Open threads at round"),
+    h("span", "wr-key-comments", KEY_COMMENTS),
+    hasOpenComments && h("span", "wr-key-open", KEY_OPEN),
+    rounds.some(openStatusUnknown) && h("span", "wr-key-unknown", KEY_UNKNOWN),
+    h("span", "wr-key-threads", KEY_THREADS),
   );
 }
 
-/** The room the plot and its reading take, held unseen while the rounds are
- * read, so that what stands below them does not move when they arrive. */
-function roundsHold(kept: boolean): HTMLElement {
-  // Plural counts, so that the held lines wrap as a usual round's do.
-  const some = { kind: "measured", count: 2 } as const;
-  const round: WorkRound = {
-    round: 1,
-    headSha: "0".repeat(40),
-    startedAtMs: 0,
-    endedAtMs: 0,
-    newComments: some,
-    openThreads: some,
-    openComments: some,
-    failures: some,
-    conflicts: some,
-  };
-  const hold = h(
+const WORST_HEAD_TITLE = `${MAX_WORK_ROUNDS} kept rounds`;
+const WORST_HEAD_SUMMARY = "9999 comments (partial)";
+// Aug 28 UTC is among the widest formatted month/day pairs in en-US.
+const WORST_NOTE = [
+  truncatedNote(MAX_WORK_ROUNDS, 99_999),
+  keptNote(Date.UTC(2026, 7, 28)),
+  WITHHELD_NOTE,
+  WITHDRAWN_NOTE,
+  READ_LATER_NOTE,
+].join(" ");
+const WORST_STEP = `Round ${MAX_WORK_ROUNDS} of ${MAX_WORK_ROUNDS} · 0000000`;
+const WORST_READING_TOP = `${formatCount({ kind: "measured", count: 999 }, "new comment")} (${KEY_UNKNOWN}) · ${formatCount({ kind: "withdrawn", atMs: 0 }, "open thread")}`;
+const WORST_READING_BOTTOM = `${formatBuild({ kind: "measured", count: 999 })} · ${formatConflict({ kind: "withdrawn", atMs: 0 })}`;
+
+function sized(className: string, text: string): HTMLElement {
+  const el = h("span", className);
+  el.dataset.text = text;
+  return el;
+}
+
+/** Reserves the tallest shape a nonempty rounds panel can take while loading
+ * and while nonempty rounds are shown, so notes, legends, and readings never
+ * move what stands below. Text lives in CSS `content` via `data-text` so
+ * hidden labels stay out of DOM queries, `textContent`, and screen readers. */
+function roundsSizer(className: string): HTMLElement {
+  const note = h("div", "wr-sizer-note");
+  note.dataset.text = WORST_NOTE;
+  const caption = h("div", "wr-sizer-caption");
+  caption.dataset.text = CAPTION;
+  const sizer = h(
     "div",
-    "wr-hold",
-    kept &&
-      h("p", "muted wr-note", "Rounds before Jan 1 UTC are no longer kept."),
-    roundKey([round]),
+    className,
     h(
       "div",
-      "wr-plot-wrap",
-      svgEl("svg", { viewBox: "0 0 390 186", class: "wr-svg" }),
+      "wr-sizer-head",
+      sized("wr-sizer-title", WORST_HEAD_TITLE),
+      sized("wr-sizer-summary", WORST_HEAD_SUMMARY),
     ),
-    h("p", "wr-caption", CAPTION),
-    h("div", "wr-step", h("span", "wr-step-btn")),
-    h("div", "wr-reading", ...readingNodes(round)),
+    note,
+    h(
+      "div",
+      "wr-sizer-key",
+      sized("", KEY_COMMENTS),
+      sized("", KEY_OPEN),
+      sized("", KEY_UNKNOWN),
+      sized("", KEY_THREADS),
+    ),
+    h("div", "wr-plot-wrap wr-sizer-plot"),
+    caption,
+    h(
+      "div",
+      "wr-sizer-step",
+      h("span", "wr-sizer-btn"),
+      sized("wr-sizer-label", WORST_STEP),
+      h("span", "wr-sizer-btn"),
+    ),
+    h(
+      "div",
+      "wr-sizer-reading",
+      sized("wr-sizer-line", WORST_READING_TOP),
+      sized("wr-sizer-line", WORST_READING_BOTTOM),
+    ),
   );
-  hold.setAttribute("aria-hidden", "true");
-  return hold;
+  sizer.setAttribute("aria-hidden", "true");
+  return sizer;
 }
 
 export class WorkRoundsSection {
@@ -421,9 +467,6 @@ export class WorkRoundsSection {
   #problem: string | undefined;
   #unserved = false;
   #readFrom = 0;
-  #expected:
-    | { readonly count: number; readonly keptFromMs?: number }
-    | undefined;
 
   constructor(viewer: LiveViewer) {
     this.#viewer = viewer;
@@ -433,13 +476,13 @@ export class WorkRoundsSection {
     this.root.hidden = true;
   }
 
-  /** `rounds` is what the item's row says of its rounds, if anything. */
+  /** `_rounds` is retained for callers that pass the row's summary; the first
+   * read reserves room for the tallest valid nonempty panel regardless. */
   update(
     state: LiveState,
     workId: string | undefined,
-    rounds?: { readonly count: number; readonly keptFromMs?: number },
+    _rounds?: { readonly count: number; readonly keptFromMs?: number },
   ): void {
-    this.#expected = rounds;
     this.root.hidden = !workId;
     if (!workId) {
       this.#forget();
@@ -535,11 +578,19 @@ export class WorkRoundsSection {
       paint(this.root, [
         h(
           "div",
-          "wr-head",
-          h("h3", "wr-title", "Review rounds"),
-          h("span", "muted", "Loading review rounds…"),
+          "wr-slot",
+          roundsSizer("wr-hold wr-sizer"),
+          h(
+            "div",
+            "wr-live",
+            h(
+              "div",
+              "wr-head",
+              h("h3", "wr-title", "Review rounds"),
+              h("span", "muted", "Loading review rounds…"),
+            ),
+          ),
         ),
-        roundsHold(this.#expected?.keptFromMs !== undefined),
       ]);
       return;
     }
@@ -591,21 +642,11 @@ export class WorkRoundsSection {
           r.conflicts.kind === kind,
       );
     const notes = [
-      payload.truncated
-        ? `Showing latest ${n} of ${payload.totalRounds} rounds.`
-        : undefined,
-      payload.keptFromMs === null
-        ? undefined
-        : `Rounds before ${utcDate.format(payload.keptFromMs)} UTC are no longer kept.`,
-      hasKind("withheld")
-        ? "Some rounds rest on work outside your grant and are withheld."
-        : undefined,
-      hasKind("withdrawn")
-        ? "Some rounds were withdrawn after evidence retention or purge."
-        : undefined,
-      rounds.some(({ readLater }) => readLater)
-        ? "Some rounds were read from GitHub after they ended. Comments deleted before then are missing."
-        : undefined,
+      payload.truncated ? truncatedNote(n, payload.totalRounds) : undefined,
+      payload.keptFromMs === null ? undefined : keptNote(payload.keptFromMs),
+      hasKind("withheld") ? WITHHELD_NOTE : undefined,
+      hasKind("withdrawn") ? WITHDRAWN_NOTE : undefined,
+      rounds.some(({ readLater }) => readLater) ? READ_LATER_NOTE : undefined,
     ].filter((line): line is string => line !== undefined);
     const note = notes.length > 0 ? notes.join(" ") : undefined;
 
@@ -614,38 +655,47 @@ export class WorkRoundsSection {
     paint(this.root, [
       h(
         "div",
-        "wr-head",
+        "wr-slot",
+        roundsSizer("wr-sizer"),
         h(
-          "h3",
-          "wr-title",
-          `${n} ${payload.keptFromMs === null ? "" : "kept "}${n === 1 ? "round" : "rounds"}`,
+          "div",
+          "wr-live",
+          h(
+            "div",
+            "wr-head",
+            h(
+              "h3",
+              "wr-title",
+              `${n} ${payload.keptFromMs === null ? "" : "kept "}${n === 1 ? "round" : "rounds"}`,
+            ),
+            h("span", "muted", commentSummary(rounds)),
+          ),
+          ...(this.#problem && phase === "live"
+            ? [h("p", "checking-text", this.#problem)]
+            : []),
+          ...(note ? [h("p", "muted wr-note", note)] : []),
+          roundKey(rounds),
+          h(
+            "div",
+            "wr-plot-wrap",
+            buildPlot(rounds, at, (i) => this.#step(i)),
+          ),
+          h("p", "wr-caption", CAPTION),
+          h(
+            "div",
+            "wr-step",
+            prevBtn,
+            h(
+              "strong",
+              "",
+              `Round ${current.round} of ${n} · `,
+              h("code", "", current.headSha.slice(0, 7)),
+            ),
+            nextBtn,
+          ),
+          this.#reading,
         ),
-        h("span", "muted", commentSummary(rounds)),
       ),
-      ...(this.#problem && phase === "live"
-        ? [h("p", "checking-text", this.#problem)]
-        : []),
-      ...(note ? [h("p", "muted wr-note", note)] : []),
-      roundKey(rounds),
-      h(
-        "div",
-        "wr-plot-wrap",
-        buildPlot(rounds, at, (i) => this.#step(i)),
-      ),
-      h("p", "wr-caption", CAPTION),
-      h(
-        "div",
-        "wr-step",
-        prevBtn,
-        h(
-          "strong",
-          "",
-          `Round ${current.round} of ${n} · `,
-          h("code", "", current.headSha.slice(0, 7)),
-        ),
-        nextBtn,
-      ),
-      this.#reading,
     ]);
   }
 }
