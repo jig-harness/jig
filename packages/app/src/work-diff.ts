@@ -132,7 +132,7 @@ export class WorkDiffSection {
     this.#button.textContent = "Hide changes";
     this.#message(
       truncated
-        ? "Diff preview is truncated. Some files or hunk lines may be omitted."
+        ? "This diff is truncated. Some files or parts of files may be omitted."
         : files.length
           ? ""
           : "No file changes.",

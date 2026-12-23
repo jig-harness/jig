@@ -56,7 +56,7 @@ test("Work loads only the selected pull's changes on demand and displays names a
     );
     expect(view.root.textContent).toContain("old.ts → <b>new</b>.ts");
     expect(view.root.textContent).toContain("Binary file");
-    expect(view.root.textContent).toContain("Diff preview is truncated");
+    expect(view.root.textContent).toContain("This diff is truncated");
     expect(view.root.querySelector(".work-diff .good")?.textContent).toBe(
       "+<img src=x>",
     );
