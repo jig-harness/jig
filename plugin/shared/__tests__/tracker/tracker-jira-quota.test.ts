@@ -246,6 +246,61 @@ describe("the Jira transport's budget record", () => {
     }
   });
 
+  it("enforces the legacy app hold even after the site reports a tenant quota", () => {
+    const result = runLegacyScenario(`
+      const until = now + 120000;
+      store.update(legacy, () => ({ ...record(), limitedUntil: until, why: "legacy hold" }));
+      store.update(keys.credential, () => record({ ...window(50, until), answeredAt: now }));
+      let refusedUntil = null;
+      try {
+        admitJira(governor, keys, false);
+      } catch (error) {
+        if (!(error instanceof TrackerRateLimited)) throw error;
+        refusedUntil = error.resetAt;
+      }
+      console.log(JSON.stringify({
+        refused: refusedUntil === until,
+        tenantRemaining: store.read(keys.credential)?.complexity.remaining,
+      }));
+    `);
+    expect(result).toEqual({ refused: true, tenantRemaining: 50 });
+  });
+
+  it("keeps the later reset when both app windows have the same balance", () => {
+    const result = runLegacyScenario(`
+      store.update(keys.app, () => record(window(0, now + 60000)));
+      store.update(legacy, () => record(window(0, now + 120000)));
+      admitJira(undefined, keys, false);
+      console.log(JSON.stringify(store.read(keys.app)?.complexity.resetAt - now));
+    `);
+    expect(result).toBe(120_000);
+  });
+
+  it("keeps identity reservations when migrating a tighter legacy balance", () => {
+    const result = runLegacyScenario(`
+      const pending = [now - 1000, now - 500];
+      const overflow = { count: 2, at: now - 1500 };
+      store.update(keys.app, () => record({
+        ...window(30, now + 60000), pending, overflow,
+      }));
+      store.update(legacy, () => record({
+        ...window(10, now + 120000), pending: [now - 250], overflow: { count: 1, at: now - 500 },
+      }));
+      admitJira(undefined, keys, false);
+      const migrated = store.read(keys.app)?.complexity;
+      console.log(JSON.stringify({
+        remaining: migrated?.remaining,
+        pendingKept: JSON.stringify(migrated?.pending) === JSON.stringify(pending),
+        overflowKept: JSON.stringify(migrated?.overflow) === JSON.stringify(overflow),
+      }));
+    `);
+    expect(result).toEqual({
+      remaining: 10,
+      pendingKept: true,
+      overflowKept: true,
+    });
+  });
+
   it("observes the hourly limit and holds a refused credential before its next search", async () => {
     const base = "https://example.atlassian.net";
     const token = "fixture-jira-hourly-key";
@@ -356,6 +411,44 @@ describe("the Jira transport's budget record", () => {
     );
   });
 });
+
+function runLegacyScenario(scenario: string): unknown {
+  const home = mkdtempSync(join(tmpdir(), "jira-legacy-quota-"));
+  const quota = import.meta.resolve(
+    "../../../../packages/harness/src/shared/tracker/jira/quota.ts",
+  );
+  const budget = import.meta.resolve("../../outbound/budget.ts");
+  const time = import.meta.resolve("../../time.ts");
+  const config = join(home, "bunfig.toml");
+  writeFileSync(config, "");
+  const script = `
+    const { budgetGovernor, credentialKey, sqliteBudgetStore, TrackerRateLimited } =
+      await import(${JSON.stringify(budget)});
+    const { currentMs } = await import(${JSON.stringify(time)});
+    const { admitJira, jiraBudgetKeys } = await import(${JSON.stringify(quota)});
+    const store = sqliteBudgetStore();
+    const governor = budgetGovernor(store);
+    const legacy = credentialKey("jira", "app quota");
+    const keys = jiraBudgetKeys("https://example.atlassian.net", "Bearer token");
+    const now = currentMs();
+    const empty = { limit: null, remaining: null, resetAt: null };
+    const window = (remaining, resetAt) => ({ limit: 100, remaining, resetAt });
+    const record = (complexity = empty) => ({
+      requests: empty, complexity, limitedUntil: null, why: null, observedAt: now,
+    });
+    ${scenario}
+  `;
+  try {
+    const run = Bun.spawnSync(
+      [process.execPath, "--no-env-file", `--config=${config}`, "-e", script],
+      { env: { ...process.env, HOME: home, USERPROFILE: home }, timeout: 5000 },
+    );
+    expectSpawnExit(run, 0);
+    return JSON.parse(run.stdout.toString());
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
 
 function runPool(policy: "global" | "tenant"): {
   calls: number;

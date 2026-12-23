@@ -17,6 +17,7 @@ const GLOBAL = "global-app-quota";
 const TENANT = "tenant-app-quota";
 const POINT_POLICIES = [GLOBAL, TENANT] as const;
 const budget = sqliteBudgetStore();
+const LEGACY_APP = credentialKey("jira", "app quota");
 
 export function jiraBudgetKey(base: string, header: string): string {
   return credentialKey("jira", `${base} ${header}`);
@@ -39,15 +40,25 @@ interface JiraBudgetKeys {
   app: string;
 }
 
-/** Carry the old, host-wide app hold into an identity-specific record once. */
+/** Carry live constraints forward while old and new processes share the store. */
 function migrateLegacyAppQuota(keys: JiraBudgetKeys): void {
-  const legacy = credentialKey("jira", "app quota");
-  if (keys.app === legacy) return;
-  const prior = budget.read(legacy);
+  if (keys.app === LEGACY_APP) return;
+  const prior = budget.read(LEGACY_APP);
   if (prior === null) return;
-  const current = budget.read(keys.app);
-  if (legacyQuotaAlreadyMigrated(current, prior)) return;
-  budget.update(keys.app, (existing) => mergeLegacyQuota(existing, prior));
+  const now = currentMs();
+  const complexity = activeWindow(prior.complexity, now);
+  const requests = activeWindow(prior.requests, now);
+  const hold = (prior.limitedUntil ?? 0) > now;
+  if (!complexity && !requests && !hold) return;
+  const active = {
+    requests: requests ? prior.requests : EMPTY_WINDOW,
+    complexity: complexity ? prior.complexity : EMPTY_WINDOW,
+    limitedUntil: hold ? prior.limitedUntil : null,
+    why: hold ? prior.why : null,
+    observedAt: prior.observedAt,
+  };
+  if (mergeLegacyQuota(budget.read(keys.app), active, now) === null) return;
+  budget.update(keys.app, (current) => mergeLegacyQuota(current, active, now));
 }
 
 const EMPTY_WINDOW: BudgetWindow = {
@@ -56,93 +67,53 @@ const EMPTY_WINDOW: BudgetWindow = {
   resetAt: null,
 };
 
-/** The legacy state that can still constrain a request: active windows and a live hold. */
-function activeLegacyQuota(prior: BudgetRecord): BudgetRecord | null {
-  const now = currentMs();
-  const complexity = activeWindow(prior.complexity);
-  const requests = activeWindow(prior.requests);
-  const limitedUntil =
-    prior.limitedUntil !== null && prior.limitedUntil > now
-      ? prior.limitedUntil
-      : null;
-  if (!complexity && !requests && limitedUntil === null) return null;
-  return {
-    requests: requests ? prior.requests : EMPTY_WINDOW,
-    complexity: complexity ? prior.complexity : EMPTY_WINDOW,
-    limitedUntil,
-    why: limitedUntil === null ? null : prior.why,
-    observedAt: prior.observedAt,
-  };
+function activeWindow(window: BudgetWindow, now: number): boolean {
+  return window.resetAt !== null && window.resetAt > now;
 }
 
-function legacyQuotaAlreadyMigrated(
-  current: BudgetRecord | null,
-  prior: BudgetRecord,
-): boolean {
-  const active = activeLegacyQuota(prior);
-  // An expired legacy window and hold can no longer constrain a new identity.
-  // Avoid a no-op write on every owner lookup after an upgrade left that row behind.
-  if (active === null) return true;
-  if (current === null) return false;
-  if (!coversLegacyHold(current, active)) return false;
-  return (
-    !activeWindow(prior.complexity) ||
-    (current.complexity.remaining ?? Infinity) <=
-      (prior.complexity.remaining ?? Infinity)
-  );
-}
-
-function coversLegacyHold(
-  current: BudgetRecord,
-  active: BudgetRecord,
-): boolean {
-  return (
-    active.limitedUntil === null ||
-    (current.limitedUntil ?? 0) >= active.limitedUntil
-  );
-}
-
-/** Keep a legacy hold while old and new plugin processes overlap during an upgrade. */
+/** A null result leaves the destination row untouched. */
 function mergeLegacyQuota(
   current: BudgetRecord | null,
   legacy: BudgetRecord,
+  now: number,
 ): BudgetRecord | null {
-  const active = activeLegacyQuota(legacy);
-  if (active === null) return current;
-  if (current === null) return active;
+  const prior = current?.complexity ?? EMPTY_WINDOW;
+  const complexity = restrictiveWindow(prior, legacy.complexity, now);
+  if (current === null) return { ...legacy, complexity };
+  const laterHold = (legacy.limitedUntil ?? 0) > (current.limitedUntil ?? 0);
+  if (!laterHold && complexity === prior) return null;
   return {
     ...current,
-    complexity: restrictiveWindow(current.complexity, legacy.complexity),
-    limitedUntil:
-      Math.max(current.limitedUntil ?? 0, active.limitedUntil ?? 0) || null,
+    complexity,
+    limitedUntil: laterHold ? legacy.limitedUntil : current.limitedUntil,
+    why: laterHold ? legacy.why : current.why,
   };
 }
 
 function restrictiveWindow(
   current: BudgetWindow,
   legacy: BudgetWindow,
+  now: number,
 ): BudgetWindow {
-  if (!hasLowerRemaining(current, legacy) || !activeWindow(legacy))
+  if (legacy.resetAt === null) return current;
+  if (legacy.remaining === null)
+    return current === EMPTY_WINDOW
+      ? { limit: legacy.limit, remaining: null, resetAt: legacy.resetAt }
+      : current;
+  const active = activeWindow(current, now);
+  const remaining = active
+    ? Math.min(current.remaining ?? legacy.remaining, legacy.remaining)
+    : legacy.remaining;
+  const resetAt = Math.max(legacy.resetAt, active ? (current.resetAt ?? 0) : 0);
+  if (remaining === current.remaining && resetAt === current.resetAt)
     return current;
+  // Only reservations made against this identity can be settled or released here.
   return {
-    ...legacy,
-    resetAt: Math.max(legacy.resetAt ?? 0, current.resetAt ?? 0) || null,
-    readAt: Math.max(legacy.readAt ?? 0, current.readAt ?? 0) || null,
+    ...current,
+    limit: legacy.limit ?? current.limit,
+    remaining,
+    resetAt,
   };
-}
-
-function activeWindow(window: BudgetWindow): boolean {
-  return window.resetAt !== null && window.resetAt > currentMs();
-}
-
-function hasLowerRemaining(
-  current: BudgetWindow,
-  legacy: BudgetWindow,
-): boolean {
-  return (
-    legacy.remaining !== null &&
-    (current.remaining === null || legacy.remaining < current.remaining)
-  );
 }
 
 export function jiraBudgetKeys(
@@ -176,9 +147,11 @@ function activeQuotaOwner(
   const globalAt = local?.windows?.[GLOBAL]?.answeredAt;
   if (tenantAt != null && (globalAt == null || tenantAt > globalAt))
     return keys.credential;
+  const app = budget.read(keys.app);
   if (
     globalAt != null ||
-    observedJiraQuota(keys.app) !== null ||
+    app?.complexity.limit != null ||
+    (app?.limitedUntil ?? 0) > currentMs() ||
     governor?.heldUntil?.(keys.app) != null
   )
     return keys.app;
@@ -290,7 +263,11 @@ function admitJiraProbe(
   );
 }
 
-function checkSiteHold(governor: BudgetGovernor, key: string): void {
+function checkHold(
+  governor: BudgetGovernor,
+  key: string,
+  fallback: string,
+): void {
   if (governor.heldUntil === undefined) {
     governor.admit("jira", key, { windows: [], reserve: null });
     return;
@@ -300,7 +277,7 @@ function checkSiteHold(governor: BudgetGovernor, key: string): void {
     throw new TrackerRateLimited(
       "jira",
       until,
-      budget.read(key)?.why ?? "Jira previously refused this site",
+      budget.read(key)?.why ?? fallback,
     );
 }
 
@@ -310,8 +287,17 @@ export function admitJira(
   probe: boolean,
 ): JiraAdmission {
   const owner = jiraQuotaOwner(keys, governor);
-  if (governor !== undefined && owner !== keys.credential)
-    checkSiteHold(governor, keys.credential);
+  if (governor !== undefined) {
+    if (owner !== keys.credential)
+      checkHold(governor, keys.credential, "Jira previously refused this site");
+    // A tenant window owns its reservations but still honors a pre-upgrade app hold.
+    else if (keys.app !== LEGACY_APP)
+      checkHold(
+        governor,
+        LEGACY_APP,
+        "Jira previously refused the legacy app pool",
+      );
+  }
   let reserved: string | null = null;
   const sentAt = governor?.admit("jira", owner, {
     windows: ["complexity"],
