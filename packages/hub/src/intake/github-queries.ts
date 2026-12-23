@@ -20,6 +20,12 @@ const THREAD_COMMENT =
 const ASSIGNEES =
   "assignees(first: 64) { nodes { login } pageInfo { hasNextPage } }";
 
+const RELATED_ISSUE = "number repository { databaseId }";
+const issueRelations = (limit: number) => `
+  parent { ${RELATED_ISSUE} }
+  blockedBy(first: ${limit}) { nodes { ${RELATED_ISSUE} } pageInfo { hasNextPage } }
+`;
+
 /** The branch and the text say which Hub opened the pull request. */
 export const PULL_QUERY = pullQuery(
   "JigPull",
@@ -63,8 +69,7 @@ export const ISSUE_QUERY = `query JigIssue($owner: String!, $name: String!, $num
       ${ASSIGNEES}
       labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
       ${ISSUE_FIELD_VALUES}
-      parent { number repository { databaseId } }
-      blockedBy(first: 64) { nodes { number repository { databaseId } } pageInfo { hasNextPage } }
+      ${issueRelations(64)}
     }
   }
 }`;
@@ -145,6 +150,7 @@ export const OPEN_ISSUES_QUERY = `query JigOpenIssues($owner: String!, $name: St
         number updatedAt
         labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
         ${ISSUE_FIELD_VALUES}
+        ${issueRelations(16)}
       }
       pageInfo { hasNextPage endCursor }
     }

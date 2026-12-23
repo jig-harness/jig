@@ -53,7 +53,7 @@ import { authorOf, readEarlierLine } from "./github-earlier-line.ts";
 import { hubMarkOf } from "./github-hub-mark.ts";
 import { readRepositoryIcon } from "./github-repo-icon.ts";
 import {
-  failedListedPriority,
+  failedListingField,
   issuePriority,
   issuePriorityError,
   listedIssue,
@@ -634,7 +634,7 @@ async function readTarget(
 }
 
 async function listOpenIssues(
-  { pages, repository, rememberHoldLabels, keepPriorities }: Session,
+  { forgeId, pages, repository, rememberHoldLabels, keepPriorities }: Session,
   cursor: string | null,
   onBase?: (base: ManagedBase) => void,
 ): Promise<ReadOutcome<ListedIssues>> {
@@ -664,21 +664,28 @@ async function listOpenIssues(
   if (base.ok) onBase?.({ ...base.value, ...withHolds });
   const nodes = nodesOf(enclosing.issues);
   const next = nextCursor(enclosing.issues);
-  const failed = new Set(errors.map(failedListedPriority));
+  const fields = errors
+    .filter((error) => !priorityPolicyError(error))
+    .map(failedListingField);
+  if (!fields.every((field) => field !== undefined))
+    return unread("incomplete-read");
+  const failed = Map.groupBy(fields, ({ index }) => index);
   const rank = issuePriority(
     errors.some(priorityPolicyError) ? null : enclosing.priorityPolicy,
   );
   const issues = nodes?.flatMap((node, index) =>
-    listedIssue(node, rank, failed.has(index)),
+    listedIssue(
+      node,
+      rank,
+      failed.get(index)?.map(({ field }) => field),
+      {
+        forgeId,
+        repositoryId: repository.repositoryId,
+      },
+    ),
   );
-  // A missing issue can look closed, but a missing priority leaves it visible.
-  return issues &&
-    issues.length === nodes?.length &&
-    next !== undefined &&
-    errors.every(
-      (error) =>
-        priorityPolicyError(error) || failedListedPriority(error) !== undefined,
-    )
+  // An unreadable issue can look closed. An unreadable field leaves it visible.
+  return issues && issues.length === nodes?.length && next !== undefined
     ? ok({ issues, next, ...withHolds })
     : unread("incomplete-read");
 }
