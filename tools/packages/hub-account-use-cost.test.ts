@@ -1,0 +1,251 @@
+// Scope: what one `health.use` read costs the Hub's event loop, counted in
+// rows and steps rather than milliseconds: launches read through each attempt's
+// own token lines, host reports read once and then only the new ones, slot time
+// found without walking every report per launch, and the work done in pieces
+// that one read shares among all pages asking at once.
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import type { SQL } from "drizzle-orm/sql";
+import {
+  type AccountUse,
+  accountUseOperations,
+  LAUNCH_PIECE,
+  type Launch,
+  launchesQuery,
+  periodOf,
+} from "../../packages/hub/src/storage/account-use.ts";
+import { healthUseHandler } from "../../packages/hub/src/viewer/health-use.ts";
+import { attemptOnHub } from "./hub-effects-fixture.ts";
+import { DAY, HOUR } from "./hub-viewer-requests.ts";
+
+const MINUTE = 60_000;
+
+/** Reads through `db`, counting the rows each statement returns by its text. */
+function counted(db: ReturnType<typeof drizzle>) {
+  const rows = new Map<string, number>();
+  const text = (query: SQL) =>
+    (
+      db as unknown as { dialect: { sqlToQuery(q: SQL): { sql: string } } }
+    ).dialect.sqlToQuery(query).sql;
+  return {
+    rows,
+    read: {
+      all<T>(query: SQL): T[] {
+        const found = db.all<T>(query);
+        const statement = text(query);
+        const key =
+          statement.includes("'host-status'") &&
+          statement.includes("o.sequence")
+            ? "status"
+            : "other";
+        rows.set(key, (rows.get(key) ?? 0) + found.length);
+        return found;
+      },
+      run: db.run.bind(db),
+    } as Parameters<typeof accountUseOperations>[0],
+  };
+}
+
+test("each launch reads its model through its attempt's own reports, never every token line", () => {
+  using db = new Database(":memory:");
+  const reader = drizzle(db);
+  // The plan, not the clock: SQLite must reach token_line by its whole key.
+  db.exec(`CREATE TABLE effect(p,reservation,work_id,attempt_no,effect_kind,target_body,status,evidence,consumed_ms,PRIMARY KEY(p,reservation));
+    CREATE TABLE attempt(p,work_id,attempt_no,host_id,boot,terminal,proposal,PRIMARY KEY(p,work_id,attempt_no));
+    CREATE TABLE observation(p,source,event_id,revision,work_id,attempt_no,observed_ms,details,PRIMARY KEY(p,source,event_id,revision));
+    CREATE INDEX work_history ON observation(p,work_id,attempt_no);
+    CREATE TABLE token_line(p,source,event_id,revision,ordinal,model,stage,input_tokens,output_tokens,PRIMARY KEY(p,source,event_id,revision,ordinal));
+    CREATE INDEX attempt_effects ON effect(p,work_id,attempt_no);`);
+  const { sql: text, params } = (
+    reader as unknown as {
+      dialect: { sqlToQuery(q: SQL): { sql: string; params: unknown[] } };
+    }
+  ).dialect.sqlToQuery(launchesQuery(0));
+  const plan = db
+    .query<{ detail: string }, never[]>(`EXPLAIN QUERY PLAN ${text}`)
+    .all(...(params as never[]))
+    .map(({ detail }) => detail);
+  const tokenSearches = plan.filter((step) => / t(?: |$)/.test(step));
+  expect(tokenSearches.length).toBeGreaterThan(0);
+  for (const step of tokenSearches)
+    expect(step).toContain("p=? AND source=? AND event_id=? AND revision=?");
+  // Pieces follow record order, so none sorts the whole window to find its start.
+  expect(plan[0]).toContain("rowid>?");
+});
+
+test("slot time per launch looks only at the reports around it", () => {
+  const nowMs = 30 * DAY;
+  const spans = Array.from({ length: 5_000 }, (_, index) => ({
+    boot: "boot",
+    start: nowMs - DAY + index * 17_000,
+    end: nowMs - DAY + (index + 1) * 17_000,
+    slots: 4,
+    busy: 1,
+  }));
+  let looked = 0;
+  const watched = new Proxy(spans, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/.test(key)) looked += 1;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const launches: Launch[] = Array.from({ length: 200 }, (_, index) => ({
+    hostId: "host",
+    boot: "boot",
+    model: "model",
+    kind: "pickup",
+    result: "completed",
+    startMs: nowMs - DAY / 2 + index * MINUTE,
+    endMs: nowMs - DAY / 2 + index * MINUTE + 2 * MINUTE,
+    tokens: undefined,
+  }));
+  const period = periodOf(launches, watched, nowMs - DAY, nowMs);
+  expect(period.launches).toBe(200);
+  // Walking from the first report cost about 200 × 2,500 looks.
+  expect(looked).toBeLessThan(200 * 100);
+});
+
+test("a later read takes only the host reports added since, and its figures match a whole read", async () => {
+  await using setup = await attemptOnHub();
+  const { hub, enrollment, scratch } = setup;
+  const nowMs = scratch.clock.now();
+  using db = new Database(hub.config.databasePath, { readwrite: true });
+  db.run("UPDATE event_record SET occurred_ms=? WHERE family='enrollment'", [
+    nowMs - 8 * DAY,
+  ]);
+  const record = db.prepare(`INSERT INTO observation
+    (p, source, event_id, revision, binding, observed_ms, coverage, details)
+    VALUES (?, 'host-status', ?, ?, ?, ?, 'complete', ?)`);
+  let revision = 0;
+  let seed = 7;
+  const random = () => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed / 2_147_483_648;
+  };
+  const put = (atMs: number, boot = enrollment.incarnation) =>
+    record.run(
+      `host:${enrollment.hostId}`,
+      boot,
+      ++revision,
+      boot,
+      Math.round(atMs),
+      JSON.stringify({
+        payload: {
+          totalSlots: 3 + Math.floor(random() * 3),
+          activeAttempts: Math.floor(random() * 4),
+          availableSlots: 1,
+        },
+      }),
+    );
+  // A week and a day of reports, two minutes apart, with gaps.
+  for (let at = nowMs - 8 * DAY; at < nowMs - HOUR; at += 2 * MINUTE)
+    if (random() > 0.01) put(at);
+  const reader = drizzle(new Database(hub.config.databasePath));
+  const kept = counted(reader);
+  const warm = accountUseOperations(kept.read);
+  const whole = (atMs: number): AccountUse =>
+    accountUseOperations(reader).accountUse(atMs);
+  let atMs = nowMs - HOUR;
+  expect(warm.accountUse(atMs)).toEqual(whole(atMs));
+  const first = kept.rows.get("status") ?? 0;
+  expect(first).toBeGreaterThan(4_000);
+  // Reports keep coming, some across a restart, the window moving on.
+  for (let step = 0; step < 12; step++) {
+    const added = 1 + Math.floor(random() * 3);
+    for (let n = 0; n < added; n++) {
+      atMs += MINUTE + random() * 3 * MINUTE;
+      put(atMs, step === 6 ? "restarted" : enrollment.incarnation);
+    }
+    kept.rows.set("status", 0);
+    expect(warm.accountUse(atMs)).toEqual(whole(atMs));
+    expect(kept.rows.get("status")).toBe(added);
+  }
+});
+
+test("pages asking at once share one read, done in pieces with the loop free between them", async () => {
+  const order: string[] = [];
+  let started = 0;
+  const use: AccountUse = {
+    hosts: [],
+    waitingForHost: 0,
+    waitingForApproval: 0,
+  };
+  const hub = {
+    ready: async () => true,
+    *accountUsePieces(): Generator<void, AccountUse> {
+      started += 1;
+      for (let piece = 1; piece <= 3; piece++) {
+        order.push(`piece ${piece}`);
+        yield;
+      }
+      return use;
+    },
+  };
+  const access = {
+    fleetScope: "all",
+    repositories: [],
+    visibleHostIds: [],
+    grantRevision: 1,
+    grantExpiresAtMs: 2 * DAY,
+    scopeDigest: "digest",
+  };
+  const { "health.use": ask } = healthUseHandler({
+    hub,
+    viewers: { verifyAccess: () => ({ ok: true, value: access }) },
+    repositories: [],
+    now: () => DAY,
+  } as unknown as Parameters<typeof healthUseHandler>[0]);
+  const request = (id: string) =>
+    ask({
+      principal: { session: { access } },
+      message: { id },
+      signal: new AbortController().signal,
+    } as unknown as Parameters<typeof ask>[0]);
+  const asked = [request("one"), request("two")];
+  setImmediate(() => order.push("other work"));
+  const replies = await Promise.all(asked);
+  expect(replies.map(({ status }) => status)).toEqual([200, 200]);
+  expect(started).toBe(1);
+  expect(order.indexOf("other work")).toBeGreaterThan(0);
+  expect(order.indexOf("other work")).toBeLessThan(order.length - 1);
+  await request("three");
+  expect(started).toBe(1);
+});
+
+test("launches are read a piece at a time", async () => {
+  await using setup = await attemptOnHub();
+  const { hub, lease, scratch } = setup;
+  const nowMs = scratch.clock.now();
+  {
+    using db = new Database(hub.config.databasePath, { readwrite: true });
+    const insert =
+      db.prepare(`INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+      VALUES ('work',?,?,?,?,'launch','{}','digest',?,'settled',?,?)`);
+    db.transaction(() => {
+      for (let index = 0; index < 2 * LAUNCH_PIECE + 3; index++)
+        insert.run(
+          `launch-${index}`,
+          lease.workId,
+          lease.attempt,
+          index.toString(16).padStart(32, "0"),
+          nowMs + HOUR,
+          JSON.stringify({
+            startedAtMs: nowMs - DAY + index * MINUTE,
+            appliedProof: { exitedAtMs: nowMs - DAY + index * MINUTE + 30_000 },
+          }),
+          nowMs - DAY + index * MINUTE,
+        );
+    })();
+  }
+  const reader = drizzle(new Database(hub.config.databasePath));
+  const pieces = accountUseOperations(reader).accountUsePieces(nowMs);
+  let count = 1;
+  let piece = pieces.next();
+  for (; !piece.done; piece = pieces.next()) count += 1;
+  // Three pieces of launches, one host, then the waiting work.
+  expect(count).toBe(5);
+  expect(
+    piece.value.hosts.reduce((sum, { week }) => sum + week.launches, 0),
+  ).toBe(2 * LAUNCH_PIECE + 3);
+});

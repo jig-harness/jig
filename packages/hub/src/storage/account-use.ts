@@ -54,6 +54,7 @@ export interface AccountUse {
 }
 
 interface LaunchRow {
+  readonly sequence: bigint | number;
   readonly host_id: string;
   readonly boot: string;
   readonly status: string;
@@ -127,6 +128,19 @@ interface CapacitySpan {
   readonly busy: number;
 }
 
+/** Spans join consecutive reports, so their ends rise with their starts: the
+ * spans that end by `fromMs` form a prefix, found by halving instead of walked. */
+function firstEndingAfter(spans: readonly CapacitySpan[], fromMs: number) {
+  let low = 0;
+  let high = spans.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if ((spans[middle] as CapacitySpan).end <= fromMs) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
 function observedTime(
   spans: readonly CapacitySpan[],
   fromMs: number,
@@ -135,7 +149,12 @@ function observedTime(
   boot?: string,
 ): number {
   let time = 0;
-  for (const span of spans) {
+  for (
+    let index = firstEndingAfter(spans, fromMs);
+    index < spans.length;
+    index++
+  ) {
+    const span = spans[index] as CapacitySpan;
     if (span.start >= toMs) break;
     if (boot !== undefined && span.boot !== boot) continue;
     time +=
@@ -241,16 +260,23 @@ export function modelsOf(
   ];
 }
 
-function launches(read: Queries, sinceMs: number, nowMs: number): Launch[] {
-  return read
-    .all<LaunchRow>(sql`
-    SELECT a.host_id, a.boot, a.terminal, a.proposal IS NOT NULL AS proposed,
+/** The most launches one piece reads. */
+export const LAUNCH_PIECE = 500;
+
+/** The launches that touch the window, with what each attempt reported, in
+ * record order after `afterSequence`, at most `LAUNCH_PIECE` of them. */
+export const launchesQuery = (sinceMs: number, afterSequence = 0) => sql`
+    SELECT e.rowid AS sequence, a.host_id, a.boot, a.terminal, a.proposal IS NOT NULL AS proposed,
       e.status, e.consumed_ms, e.evidence,
       json_extract(e.target_body,'$.model') AS launch_model,
-      (SELECT t.model FROM observation o JOIN token_line t USING(p,source,event_id,revision)
+      -- CROSS JOIN keeps SQLite on the attempt's own observations first: led by
+      -- token_line it walked every token line in the partition for each launch.
+      (SELECT t.model FROM observation o CROSS JOIN token_line t ON t.p=o.p
+          AND t.source=o.source AND t.event_id=o.event_id AND t.revision=o.revision
         WHERE o.p=e.p AND o.work_id=e.work_id AND o.attempt_no=e.attempt_no
         ORDER BY o.observed_ms DESC, t.ordinal LIMIT 1) AS line_model,
-      (SELECT t.stage FROM observation o JOIN token_line t USING(p,source,event_id,revision)
+      (SELECT t.stage FROM observation o CROSS JOIN token_line t ON t.p=o.p
+          AND t.source=o.source AND t.event_id=o.event_id AND t.revision=o.revision
         WHERE o.p=e.p AND o.work_id=e.work_id AND o.attempt_no=e.attempt_no
         ORDER BY o.observed_ms DESC, t.ordinal LIMIT 1) AS stage,
       (SELECT json_extract(o.details,'$.execution.model') FROM observation o
@@ -267,29 +293,75 @@ function launches(read: Queries, sinceMs: number, nowMs: number): Launch[] {
               AND EXISTS (SELECT 1 FROM token_line l WHERE l.p=o.p AND l.source=o.source
                 AND l.event_id=o.event_id AND l.revision=o.revision)
             ORDER BY o.observed_ms DESC, o.revision DESC LIMIT 1)) END AS tokens
-    FROM effect e JOIN attempt a ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
+    -- Record order, so a piece starts where the last one ended without a sort.
+    FROM effect e NOT INDEXED
+      JOIN attempt a ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
     WHERE e.p='work' AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL
       AND (e.consumed_ms>=${sinceMs} OR a.terminal IS NULL
-        OR CAST(json_extract(e.evidence,'$.appliedProof.exitedAtMs') AS INTEGER)>=${sinceMs})`)
-    .map((row) => launchOf(row, nowMs));
+        OR CAST(json_extract(e.evidence,'$.appliedProof.exitedAtMs') AS INTEGER)>=${sinceMs})
+      AND e.rowid>${afterSequence}
+    ORDER BY e.rowid LIMIT ${LAUNCH_PIECE}`;
+
+/** One piece of the launches: those read, and where the next piece starts. */
+function launchPiece(
+  read: Queries,
+  sinceMs: number,
+  afterSequence: number,
+  nowMs: number,
+) {
+  const rows = read.all<LaunchRow>(launchesQuery(sinceMs, afterSequence));
+  return {
+    launches: rows.map((row) => launchOf(row, nowMs)),
+    next:
+      rows.length < LAUNCH_PIECE
+        ? undefined
+        : storedInteger(rows.at(-1)?.sequence, "launch sequence"),
+  };
 }
 
 type Status = HostStatusRequest["payload"];
 
-/** Only adjacent reports from the same incarnation establish slot time. */
-function capacityHistory(
+interface StatusRow {
+  readonly sequence: number;
+  readonly at: number;
+  readonly boot: string;
+  readonly slots: bigint | null;
+  readonly busy: bigint | null;
+}
+
+/** A host's status reports since `fromMs`, as last read. Reports are only ever
+ * added, each with a later rowid, so a later read asks only for newer rows. */
+export interface KeptHistory {
+  readonly enrollment: string;
+  readonly fromMs: number;
+  readonly rows: readonly StatusRow[];
+}
+
+/** Changes the slots a stored report counts for: the host's enrollment records. */
+function enrollmentMark(read: Queries, hostId: string): string {
+  const row = first<{ n: bigint; top: bigint | null }>(
+    read,
+    sql`SELECT count(*) AS n, max(revision) AS top FROM event_record
+      WHERE p='directory' AND family='enrollment' AND entity=${hostId}`,
+  );
+  return `${row?.n ?? 0}:${row?.top ?? ""}`;
+}
+
+function statusRows(
   read: Queries,
   hostId: string,
-  since: number,
-  nowMs: number,
-) {
-  const rows = read.all<{
-    at: bigint;
-    boot: string;
-    slots: bigint | null;
-    busy: bigint;
-  }>(sql`
-    SELECT o.observed_ms AS at, o.event_id AS boot,
+  fromMs: number,
+  afterSequence: number,
+): StatusRow[] {
+  return read
+    .all<{
+      sequence: bigint;
+      at: bigint;
+      boot: string;
+      slots: bigint | null;
+      busy: bigint | null;
+    }>(sql`
+    SELECT o.sequence, o.observed_ms AS at, o.event_id AS boot,
       min(COALESCE(json_extract(o.details,'$.payload.totalSlots'), enrolled), enrolled) AS slots,
       json_extract(o.details,'$.payload.activeAttempts') AS busy
     FROM (SELECT o.*, o.rowid AS sequence,
@@ -297,13 +369,73 @@ function capacityHistory(
         WHERE e.p='directory' AND e.family='enrollment' AND e.entity=${hostId}
           AND e.occurred_ms<=o.observed_ms ORDER BY e.revision DESC LIMIT 1) AS enrolled
       FROM observation o WHERE o.p=${hostPartition(hostId)} AND o.source='host-status'
-        AND o.observed_ms BETWEEN ${since - FRESH_MS} AND ${nowMs}) o
-    ORDER BY o.observed_ms,o.sequence`);
+        AND o.rowid>${afterSequence} AND o.observed_ms>=${fromMs}) o
+    ORDER BY o.observed_ms,o.sequence`)
+    .map(({ sequence, at, boot, slots, busy }) => ({
+      sequence: Number(sequence),
+      at: Number(at),
+      boot,
+      slots,
+      busy,
+    }));
+}
+
+/** The host's reports since `fromMs`: the kept ones and those added since, or
+ * all of them again when the kept ones may no longer hold. */
+export function statusHistory(
+  read: Queries,
+  hostId: string,
+  fromMs: number,
+  kept: KeptHistory | undefined,
+): KeptHistory {
+  const enrollment = enrollmentMark(read, hostId);
+  if (kept && kept.enrollment === enrollment && kept.fromMs <= fromMs) {
+    const old = kept.rows;
+    const lastSequence = old.reduce(
+      (top, { sequence }) => Math.max(top, sequence),
+      0,
+    );
+    const added = statusRows(read, hostId, fromMs, lastSequence);
+    const lastAt = old.at(-1)?.at ?? -Infinity;
+    if ((added[0]?.at ?? Infinity) >= lastAt) {
+      const firstKept = firstAtOrAfter(old, fromMs);
+      return {
+        enrollment,
+        fromMs,
+        rows:
+          added.length || firstKept ? [...old.slice(firstKept), ...added] : old,
+      };
+    }
+  }
+  return { enrollment, fromMs, rows: statusRows(read, hostId, fromMs, 0) };
+}
+
+function firstWhere(rows: readonly StatusRow[], past: (at: number) => boolean) {
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (past((rows[middle] as StatusRow).at)) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+const firstAtOrAfter = (rows: readonly StatusRow[], ms: number) =>
+  firstWhere(rows, (at) => at < ms);
+const firstAfter = (rows: readonly StatusRow[], ms: number) =>
+  firstWhere(rows, (at) => at <= ms);
+
+/** Only adjacent reports from the same incarnation establish slot time. */
+function capacitySpans(history: KeptHistory, nowMs: number): CapacitySpan[] {
+  const rows = history.rows.slice(
+    firstAtOrAfter(history.rows, history.fromMs),
+    firstAfter(history.rows, nowMs),
+  );
   return rows.flatMap(({ at, boot, slots, busy }, index): CapacitySpan[] => {
     const next = rows[index + 1];
     if (!next || next.boot !== boot || slots === null) return [];
-    const start = Number(at);
-    const end = Number(next.at);
+    const start = at;
+    const end = next.at;
     return end > start && end - start <= FRESH_MS
       ? [{ boot, start, end, slots: Number(slots), busy: Number(busy) }]
       : [];
@@ -358,64 +490,117 @@ function waitingForApproval(read: Queries, nowMs: number): number {
     }).length;
 }
 
-export function accountUseOperations(read: Queries) {
+type Enrollment = ReturnType<typeof readEnrollments>[number];
+
+function hostUse(
+  read: Queries,
+  enrollment: Enrollment,
+  own: readonly Launch[],
+  history: KeptHistory,
+  nowMs: number,
+): HostUse {
+  const { hostId, boot, label, totalSlots } = enrollment;
+  const status = newestStatus(read, hostId, boot);
+  const fresh = status && nowMs - status.atMs <= FRESH_MS ? status : undefined;
+  const slots = Math.min(status?.totalSlots ?? totalSlots, totalSlots);
+  const since = {
+    dayMs: Math.max(0, nowMs - DAY_MS),
+    weekMs: Math.max(0, nowMs - WEEK_MS),
+  };
+  const spans = capacitySpans(history, nowMs);
+  const observed = (from: number) => ({
+    ...periodOf(own, spans, from, nowMs),
+    busyMs: observedTime(spans, from, nowMs, "busy"),
+  });
   return {
-    accountUse(nowMs: number): AccountUse {
-      return readQuery(() => {
-        const byHost = Map.groupBy(
-          launches(read, nowMs - WEEK_MS, nowMs),
-          (launch) => launch.hostId,
-        );
-        const hosts = readEnrollments(read)
-          .filter(
-            ({ status, role, grantExpiresAtMs }) =>
-              status === "active" &&
-              role === "dispatcher" &&
-              grantExpiresAtMs > nowMs,
-          )
-          .map(({ hostId, boot, label, totalSlots }): HostUse => {
-            const status = newestStatus(read, hostId, boot);
-            const fresh =
-              status && nowMs - status.atMs <= FRESH_MS ? status : undefined;
-            const slots = Math.min(
-              status?.totalSlots ?? totalSlots,
-              totalSlots,
-            );
-            const own = byHost.get(hostId) ?? [];
-            const since = {
-              dayMs: Math.max(0, nowMs - DAY_MS),
-              weekMs: Math.max(0, nowMs - WEEK_MS),
-            };
-            const history = capacityHistory(read, hostId, since.weekMs, nowMs);
-            const observed = (from: number) => ({
-              ...periodOf(own, history, from, nowMs),
-              busyMs: observedTime(history, from, nowMs, "busy"),
-            });
-            return {
-              hostId,
-              label,
-              slots,
-              busyNow: fresh?.busyNow ?? null,
-              usableSlots: fresh?.usableSlots ?? null,
-              availableSlots: fresh?.availableSlots ?? null,
-              limitedBy: fresh?.limitedBy ?? null,
-              reportedAtMs: status?.atMs ?? null,
-              day: observed(since.dayMs),
-              week: observed(since.weekMs),
-              models: modelsOf(own, history, since, nowMs),
-            };
-          });
-        return {
-          hosts,
-          waitingForHost: count(
+    hostId,
+    label,
+    slots,
+    busyNow: fresh?.busyNow ?? null,
+    usableSlots: fresh?.usableSlots ?? null,
+    availableSlots: fresh?.availableSlots ?? null,
+    limitedBy: fresh?.limitedBy ?? null,
+    reportedAtMs: status?.atMs ?? null,
+    day: observed(since.dayMs),
+    week: observed(since.weekMs),
+    models: modelsOf(own, spans, since, nowMs),
+  };
+}
+
+export function accountUseOperations(read: Queries) {
+  /** Each host's status reports as last read: a later read adds only new ones. */
+  const histories = new Map<string, KeptHistory>();
+  /** The figures in short pieces, each its own read: the launches, then one
+   * host at a time, then the waiting work. A caller may let other work run
+   * between pieces. */
+  function* accountUsePieces(nowMs: number): Generator<void, AccountUse> {
+    const weekMs = Math.max(0, nowMs - WEEK_MS);
+    const launched: Launch[] = [];
+    let next: number | undefined = 0;
+    while (next !== undefined) {
+      if (launched.length) yield;
+      const after: number = next;
+      const piece = readQuery(() =>
+        launchPiece(read, nowMs - WEEK_MS, after, nowMs),
+      );
+      launched.push(...piece.launches);
+      next = piece.next;
+    }
+    const byHost = Map.groupBy(launched, (launch) => launch.hostId);
+    yield;
+    const enrolled = readQuery(() =>
+      readEnrollments(read).filter(
+        ({ status, role, grantExpiresAtMs }) =>
+          status === "active" &&
+          role === "dispatcher" &&
+          grantExpiresAtMs > nowMs,
+      ),
+    );
+    for (const hostId of histories.keys())
+      if (!enrolled.some((host) => host.hostId === hostId))
+        histories.delete(hostId);
+    const hosts: HostUse[] = [];
+    for (const [index, enrollment] of enrolled.entries()) {
+      if (index) yield;
+      hosts.push(
+        readQuery(() => {
+          const history = statusHistory(
             read,
-            sql`SELECT count(*) AS n FROM work_order WHERE p='work'
-              AND json_extract(eligibility,'$.waitingForHost')=1`,
-            "work waiting for a host",
-          ),
-          waitingForApproval: waitingForApproval(read, nowMs),
-        };
-      });
+            enrollment.hostId,
+            weekMs - FRESH_MS,
+            histories.get(enrollment.hostId),
+          );
+          histories.set(enrollment.hostId, history);
+          return hostUse(
+            read,
+            enrollment,
+            byHost.get(enrollment.hostId) ?? [],
+            history,
+            nowMs,
+          );
+        }),
+      );
+    }
+    yield;
+    return readQuery(() => ({
+      hosts,
+      waitingForHost: count(
+        read,
+        sql`SELECT count(*) AS n FROM work_order WHERE p='work'
+          AND json_extract(eligibility,'$.waitingForHost')=1`,
+        "work waiting for a host",
+      ),
+      waitingForApproval: waitingForApproval(read, nowMs),
+    }));
+  }
+  return {
+    accountUsePieces,
+    accountUse(nowMs: number): AccountUse {
+      const pieces = accountUsePieces(nowMs);
+      for (;;) {
+        const piece = pieces.next();
+        if (piece.done) return piece.value;
+      }
     },
   };
 }
