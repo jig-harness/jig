@@ -5,6 +5,7 @@ import {
   ALPHA,
   BETA,
   DAY,
+  REPOSITORIES,
   type MeasuredHub,
   NOON,
   startedHub,
@@ -88,4 +89,34 @@ test("a machine's ended attempts name their items, and a narrower grant names fe
     attempts: {},
     partial: false,
   });
+});
+
+test("while a purge stands in the window, no item of the day is named", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f, { ms: NOON });
+  using hub = m.hub;
+  for (const [work, outcome] of [
+    [ALPHA, "completed"],
+    [BETA, "failed"],
+  ] as const)
+    expect(
+      await m.report(work, {
+        outcome,
+        runEvidence: undefined,
+      } as object as Report),
+    ).toMatchObject({ ok: true });
+  const [, other] = REPOSITORIES;
+  if (!other) throw new Error("expected a second repository");
+  expect(await hub.purgeMeasurements(other)).toMatchObject({ ok: true });
+  const reader = await m.grantReader(["owner/repository", "owner/other"]);
+  // The day's figures are withheld, and so are the items behind them, even
+  // before upkeep removes what the purge covers.
+  const day = hub.hostMetrics24h(reader, runner.hostId);
+  expect(day).toEqual({ ok: true, metrics: null });
+  for (const outcome of ["completed", "failed"] as const)
+    expect(named(hub.endedWork24h(reader, runner.hostId, outcome))).toEqual({
+      ok: true,
+      attempts: {},
+      partial: true,
+    });
 });

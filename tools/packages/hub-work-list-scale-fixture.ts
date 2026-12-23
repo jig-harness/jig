@@ -80,7 +80,7 @@ export function endAttempts(
           VALUES(?) UNION ALL SELECT n+1 FROM issues WHERE n<?
         ), tries(a) AS (VALUES(1) UNION ALL SELECT a+1 FROM tries WHERE a<?),
         work AS (SELECT n,a,'issue:github.com:1001:'||n AS id,
-          ${HOUR * 20}*(n*7+a)%${HOUR * 20} AS ago FROM issues,tries)`;
+          ${HOUR}*((n*7+a)%20) AS ago FROM issues,tries)`;
       db.run(
         `${ended}
         INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,

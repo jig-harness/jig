@@ -59,6 +59,8 @@ export interface RecoveredWorkListOptions {
   readonly now: () => number;
 }
 
+type ReadEnded = RecoveredHubStorage["endedWork24h"];
+
 interface EndedWork {
   /** Attempts of each item, as the day's figures count them. */
   readonly attempts: ReadonlyMap<string, number>;
@@ -108,8 +110,16 @@ function trackerState(item: WorkItem["item"]): string | undefined {
 }
 
 /** The attempts of a machine's day on the items listed, and on nothing else:
- * on every candidate when storage selects the page, else on each row kept. */
-function endedTally(ended: EndedWork | undefined, onCandidates: boolean) {
+ * on every candidate when storage selects the page, else on each row kept.
+ * Fewer items than the day names means some are hidden from the reader, unless
+ * another filter of the request left them out. */
+function endedTally(
+  ended: EndedWork | undefined,
+  onCandidates: boolean,
+  narrowed: boolean,
+) {
+  const short = (items: number) =>
+    !narrowed && ended !== undefined && items < ended.attempts.size;
   const counted = { attempts: 0, items: 0 };
   const count = ({ workId }: { readonly workId: string }) => {
     counted.items++;
@@ -124,13 +134,24 @@ function endedTally(ended: EndedWork | undefined, onCandidates: boolean) {
       ended && {
         endedAttempts: {
           ...counted,
-          ...(ended.partial || counted.items < ended.attempts.size
+          ...(ended.partial || short(counted.items)
             ? { partial: true as const }
             : {}),
         },
       },
   };
 }
+
+/** Whether a filter leaves out items beyond a machine's day. */
+const narrows = ({ repoIds, group, ...others }: Query["filter"] & object) =>
+  repoIds !== undefined ||
+  group !== undefined ||
+  Object.keys(others).some(
+    (field) =>
+      field !== "includeRecentlyDone" &&
+      field !== "endedOn" &&
+      field !== "workScope",
+  );
 
 function selectPage(
   order: readonly WorkOrderTerm[],
@@ -189,12 +210,13 @@ export function createRecoveredWorkList({
   function endedWork(
     endedOn: NonNullable<NonNullable<Query["filter"]>["endedOn"]>,
     access: ViewerAccess,
+    readEnded = storage.endedWork24h,
   ): ViewerResult<EndedWork> {
-    if (!storage.endedWork24h)
+    if (!readEnded)
       return refuse("invalid-request", "This Hub reads no machine's day.");
     if (!readsFleet(access) || access.fleetScope !== "all")
       return refuse("outside-scope", "This grant shows no machine's day.");
-    const read = storage.endedWork24h(
+    const read = readEnded(
       {
         subject: viewerSubject(access.principalId),
         grantRevision: access.grantRevision,
@@ -237,7 +259,7 @@ export function createRecoveredWorkList({
       order.every(
         ({ field }) => field !== "driveState" && field !== "pickupPosition",
       );
-    const tally = endedTally(ended, Boolean(canSelect));
+    const tally = endedTally(ended, Boolean(canSelect), narrows(filter));
     const page = selectPage(order, limit, after);
     const linkedRepositories = scope(access);
     const args: Parameters<RecoveredHubStorage["openWorkItems"]> = [
@@ -332,6 +354,7 @@ export function createRecoveredWorkList({
     access: ViewerAccess,
     nowMs: number,
     outsideProgress = false,
+    readEnded?: ReadEnded,
   ) {
     const { filter = {}, sort, pageCursor, limit = PAGE } = query;
     const order: readonly WorkOrderTerm[] =
@@ -345,7 +368,8 @@ export function createRecoveredWorkList({
       pageCursor === undefined ? undefined : opened(pageCursor, digest, access);
     if (cursor && !cursor.ok) return cursor;
     const after = cursor?.value.after;
-    const ended = filter.endedOn && endedWork(filter.endedOn, access);
+    const ended =
+      filter.endedOn && endedWork(filter.endedOn, access, readEnded);
     if (ended && !ended.ok) return ended;
     return succeed({
       work: planRows(
@@ -448,7 +472,14 @@ export function createRecoveredWorkList({
     return await readViewer(
       () => (nowMs = now()),
       async (read, turn) => {
-        const wanted = plan(query, access, nowMs, outsideProgress);
+        // The day is read at the snapshot and moment of the rows it names.
+        const wanted = plan(
+          query,
+          access,
+          nowMs,
+          outsideProgress,
+          storage.endedWork24h && read.endedWork,
+        );
         if (!wanted.ok) return wanted;
         const { work } = wanted.value;
         const position = read.feedPosition(nowMs, visible(access));

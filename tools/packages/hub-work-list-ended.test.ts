@@ -61,6 +61,11 @@ test("a figure's items are those a reader may see, and the count leaves nothing 
     ((await list(hub, failed("aborted"))).payload as unknown as Page)
       .endedAttempts,
   ).toEqual({ attempts: 0, items: 0 });
+  // Asking for one repository leaves the other out without hiding anything.
+  const asked1 = (await list(hub, { ...failed(), repoIds: [WIDGETS.repoId] }))
+    .payload as unknown as Page;
+  expect(listed(asked1)).toEqual(["4848", "4849"]);
+  expect(asked1.endedAttempts).toEqual({ attempts: 2, items: 2 });
 
   // Without the second repository its items and attempts are gone, and the
   // answer says only that it is partial.
@@ -123,7 +128,8 @@ test("at 12,000 attempts of a day a figure's page reads about what the whole lis
   };
   const whole = await measured({}, 50);
   const figure = await measured(failed(), 50);
-  // The Hub reads the day on a connection of its own; the same read here.
+  // The page reads the day at the snapshot of its rows; the same read here,
+  // apart, gives its share.
   using stored = new Database(hub.config.databasePath, {
     readonly: true,
     safeIntegers: true,
@@ -156,10 +162,12 @@ test("at 12,000 attempts of a day a figure's page reads about what the whole lis
       day: dayRows,
     }),
   );
-  // The day adds a row per item of the figure and a few statements.
-  expect(figure.runs + dayRows.runs).toBeLessThanOrEqual(whole.runs + 5);
+  // The day, within the page, adds a row per item of the figure and a few
+  // statements.
+  expect(figure.runs).toBeLessThanOrEqual(whole.runs + 5);
   // A row for each of the 4,000 items, and a few of the grant.
   expect(dayRows.rows).toBeLessThanOrEqual(4_000 + 8);
-  expect(figure.rows + dayRows.rows).toBeLessThanOrEqual(whole.rows * 1.5);
+  expect(figure.rows).toBeGreaterThan(dayRows.rows);
+  expect(figure.rows).toBeLessThanOrEqual(whole.rows * 1.5);
   expect(figure.bytes).toBeLessThanOrEqual(whole.bytes * 1.05);
 }, 120_000);
