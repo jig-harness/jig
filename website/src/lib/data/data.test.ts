@@ -8,12 +8,12 @@ import { FEATURE_PLATES, parseFeatures } from "./features.ts";
 import { parseFlywheel } from "./flywheel.ts";
 import {
   DESIGN_NOT_BUILT,
-  DISPATCHER_STARTS,
+  HUB_STARTS,
   HANDOFFS,
   NOT_BUILT,
   VERIFY_PHASES,
   VERIFY_WHEN,
-  dispatcherTaps,
+  hubTaps,
   jobsByModule,
   parseFactory,
 } from "./factory.ts";
@@ -338,7 +338,7 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
         .map((s) => s.title),
     ).toEqual([
       "The line",
-      "With nobody at the keyboard",
+      "With a hub",
       "Deciding what to build",
       "What it stands on",
       "The loop that sharpens it",
@@ -365,22 +365,22 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
     expect(f.platform.map((p) => p.lead)).toContain("Parallel workspaces");
   });
 
-  test("reads the dispatcher's section: its parts, what it starts and what it never does", () => {
+  test("reads the hub's section: its parts, what it starts and what it never does", () => {
     const u = f.unattended;
     expect(u.lead.length).toBeGreaterThan(0);
     expect(u.parts.map((p) => p.title)).toEqual([
       "What it starts",
       "What reaches a person",
-      "The outcome log and its dashboard",
+      "What the dashboard shows",
       "Accounts and their usage limits",
-      "Contended areas, one at a time",
+      "When contact is lost",
       "What it never does",
     ]);
     expect(new Set(u.parts.map((p) => p.id)).size).toBe(u.parts.length);
     // Every start the rail draws is an item of the list, and every item
     // starts a station of the line.
     expect(u.starts.map((s) => s.lead).sort()).toEqual(
-      Object.keys(DISPATCHER_STARTS).sort(),
+      Object.keys(HUB_STARTS).sort(),
     );
     const stations = new Set(f.line.map((s) => s.id));
     for (const s of u.starts)
@@ -388,15 +388,17 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
         lead: s.lead,
         at: true,
       });
-    expect([...dispatcherTaps(f).keys()]).toEqual(["b1", "b4", "b7"]);
+    expect([...hubTaps(f).keys()]).toEqual(["b1", "b4", "b5", "b7"]);
     // The figure's "reads" and "tells a person" lists, from the sentences
     // that open their parts, one phrase each.
     for (const list of [u.reads, u.tells]) {
       expect(list.length).toBeGreaterThanOrEqual(3);
       for (const phrase of list) expect(phrase).not.toMatch(/,| and | or /);
     }
-    expect(u.never.map((n) => n.lead)).toContain("Merge");
-    expect(u.never.map((n) => n.lead)).toContain("Answer a parked question");
+    expect(u.never.map((n) => n.lead)).toContain("Merge uninvited");
+    expect(u.never.map((n) => n.lead)).toContain(
+      "Answer a question for a person",
+    );
   });
 
   test("names no roadmap item by number in a sentence", () => {
@@ -439,13 +441,6 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
         note: "merges an eligible certified head under an approved opt-in policy",
         mode: "opt-in",
       },
-      {
-        kind: "tool",
-        name: "dispatcher",
-        note: "in release v0.442.6, merges an eligible certified head under an approved opt-in policy",
-        href: "/adopt/plugin/#the-dispatcher",
-        mode: "opt-in",
-      },
       ...(NOT_BUILT.b6 ?? []),
     ]);
     expect(
@@ -459,7 +454,7 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
     expect(actors.some((a) => "name" in a && a.name === "main")).toBe(false);
     expect(actors.filter((a) => a.kind === "tool").map((a) => a.name)).toEqual([
       "repository follow-up",
-      "dispatcher",
+      "hub",
     ]);
     expect(actors.some((a) => a.kind === "tool" && a.mode === "opt-in")).toBe(
       false,
@@ -469,15 +464,14 @@ describe.skipIf(!existsSync(join(root, "FACTORY.md")))("the factory", () => {
   test("opt-in mode does not bleed past its semicolon clause", () => {
     const sample = text.replace(
       /^(\|\s*6\s*\|[^|]*\|[^|]*\|)[^|]*\|$/m,
-      "$1 under an approved opt-in policy, the [hub](packages/hub/README.md); later, by the [dispatcher](plugin/README.md#the-dispatcher) |",
+      "$1 under an approved opt-in policy, a person; later, by the [hub](packages/hub/README.md) |",
     );
     const parsed = parseFactory(sample);
     const tools = (parsed.line.find((s) => s.id === "b6")?.actors ?? []).filter(
       (a) => a.kind === "tool",
     );
     expect(tools.map((t) => ({ name: t.name, mode: t.mode }))).toEqual([
-      { name: "hub", mode: "opt-in" },
-      { name: "dispatcher", mode: undefined },
+      { name: "hub", mode: undefined },
     ]);
   });
 
@@ -587,46 +581,39 @@ test("the configuration layers and the tracker interface's operations", () => {
 
 describe("the README", () => {
   const r = parseReadme(read("README.md"));
-  const factorySection = (body: string) =>
-    `# Jig Harness\n\nJig is this. It does that.\n\n**The tagline.**\n\n## Jig as a software factory\n\n${body}\n`;
+  const steps =
+    "\n\n## Two steps\n\n- **In your session.** You start it.\n- **With a hub.** A server starts it.\n";
+  const opening = (body: string) => `# Jig Harness\n\n${body}${steps}`;
 
-  test("opens with what Jig is in two or three sentences, then its tagline", () => {
-    expect(r.opening.statement.length).toBeGreaterThanOrEqual(2);
-    expect(r.opening.statement.length).toBeLessThanOrEqual(3);
-    expect(r.opening.statement[0]).toMatch(/^Jig is /);
-    expect(r.opening.tagline).toMatch(/^\*\*A jig for AI coding agents/);
+  test("opens with the headline, what a reader gets, then what Jig is", () => {
+    expect(r.opening.headline).toBe("From issue to merge.");
+    expect(r.opening.deck).toStartWith("Give a coding agent an issue.");
+    expect(r.opening.statement).toMatch(/^Jig is the rules a repository/);
   });
 
-  test("refuses a README whose title is followed by its tagline instead of the statement", () => {
+  test("refuses a README that opens in another shape", () => {
+    const good = "**Head.**\n\nGive it an issue.\n\nJig is this.";
+    expect(parseReadme(opening(good)).opening.headline).toBe("Head.");
     expect(() =>
-      parseReadme(
-        "# Jig Harness\n\n**The tagline.**\n\nJig is this.\n\n## Jig as a software factory\n\nThe line.\n\nIt stands on:\n\n- **Context**: c\n",
-      ),
+      parseReadme(opening("Jig is this.\n\n**Head.**\n\nGive it an issue.")),
+    ).toThrow(/bold headline/);
+    expect(() =>
+      parseReadme(opening("**Head.**\n\nJig is this.\n\nMore.")),
+    ).toThrow(/what a reader does/);
+    expect(() =>
+      parseReadme(opening("**Head.**\n\nGive it an issue.\n\nMore.")),
     ).toThrow(/what Jig is/);
-    expect(() =>
-      parseReadme(
-        factorySection("The line.\n\nIt stands on:\n\n- **Context**: c"),
-      ),
-    ).not.toThrow();
-    expect(() =>
-      parseReadme(factorySection("The line, with no jobs.")),
-    ).toThrow(/software factory/);
+    expect(() => parseReadme(`# Jig\n\n${good}\n`)).toThrow(/Two steps/);
   });
 
-  test("tells the line, then the scaffolding's jobs, with no roadmap number or configuration key", () => {
-    expect(r.factory.jobs.map((j) => j.lead)).toEqual([
-      "Context",
-      "Verification",
-      "Knowledge",
+  test("tells the two steps, with no roadmap number or configuration key", () => {
+    expect(r.steps.map((s) => s.lead)).toEqual([
+      "In your session",
+      "With a hub",
     ]);
-    expect(r.factory.line.join(" ")).toContain("A person merges.");
-    for (const text of [
-      ...r.factory.line,
-      r.factory.jobsLead,
-      ...r.factory.jobs.map((j) => j.body),
-    ]) {
-      expect(text, text).not.toMatch(/\bitem \d+\b/);
-      expect(text, text).not.toMatch(/`[a-z_]+(\.[a-z_]+)+`/);
+    for (const { body } of r.steps) {
+      expect(body, body).not.toMatch(/^\*\*|\bitem \d+\b/);
+      expect(body, body).not.toMatch(/`[a-z_]+(\.[a-z_]+)+`/);
     }
   });
 

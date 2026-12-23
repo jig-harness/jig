@@ -185,27 +185,6 @@ details > summary::-webkit-details-marker {
   padding-block: clamp(48px, 7vw, 96px);
 }
 
-.band-sunk {
-  background: var(--sunk);
-  border-block: 1px solid var(--line);
-  position: relative;
-  isolation: isolate;
-}
-
-/* The scaffolding lattice (public/plates/lattice.webp), faint behind a sunk
-   band, drawn in the ink token so it follows the theme. */
-.band-sunk::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: var(--ink);
-  -webkit-mask: url(/plates/lattice.webp) 0 0 / 640px repeat;
-  mask: url(/plates/lattice.webp) 0 0 / 640px repeat;
-  opacity: 0.08;
-  pointer-events: none;
-}
-
 /* A link to a skill, the agent or a tool whose text is the bare name draws
    the actor's glyph before it, as the chips in the figures do; hovering any
    actor link opens what it does (scripts/site.ts). */
@@ -576,19 +555,6 @@ a.out::after {
   font-size: 13px;
   line-height: 1.4;
   color: var(--muted);
-}
-
-.result-none,
-.result-keys {
-  margin: 0;
-  padding: 10px 12px;
-  font-size: 14px;
-}
-
-.result-keys {
-  font: 11px var(--mono);
-  color: var(--muted);
-  background: var(--sunk);
 }
 
 /* ---------- page layout and shared controls ---------- */
