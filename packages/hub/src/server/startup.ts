@@ -55,8 +55,28 @@ export function bindAddress(
   address: HubAddress | undefined,
   listener: HubListener,
 ): HubAddress {
+  if (!address || typeof address !== "object")
+    throw new HubStartupError(
+      "invalid-configuration",
+      `Invalid ${listener} address`,
+    );
+  if ("path" in address) {
+    if (
+      listener !== "feed" ||
+      typeof address.path !== "string" ||
+      !address.path.startsWith("/") ||
+      address.path.length < 2 ||
+      address.path.length > 4096 ||
+      /\0/.test(address.path)
+    ) {
+      throw new HubStartupError(
+        "invalid-configuration",
+        `Invalid ${listener} address`,
+      );
+    }
+    return { path: address.path };
+  }
   if (
-    !address ||
     typeof address.hostname !== "string" ||
     !/^[a-zA-Z0-9.:%_-]+$/.test(address.hostname) ||
     !isNonNegativeInteger(address.port) ||
@@ -67,7 +87,7 @@ export function bindAddress(
       `Invalid ${listener} address`,
     );
   }
-  return { ...address };
+  return { hostname: address.hostname, port: address.port };
 }
 
 function checkStorageEvidence(

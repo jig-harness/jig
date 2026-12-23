@@ -276,6 +276,8 @@ export class Activity {
   #state: LiveState;
   #epicId: string | undefined;
   #selected: string | undefined;
+  #visible = true;
+  readonly #alwaysOpen: () => boolean;
   #followSelection = false;
   #closed: readonly ViewerRowUpdate[] = [];
   /** Whether `#closed` is all that closed lately, as of its last read. */
@@ -293,7 +295,12 @@ export class Activity {
   #signal: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(viewer: LiveViewer, letters: { readonly on: boolean }) {
+  constructor(
+    viewer: LiveViewer,
+    letters: { readonly on: boolean },
+    alwaysOpen: () => boolean = () => true,
+  ) {
+    this.#alwaysOpen = alwaysOpen;
     this.#viewer = viewer;
     this.#letters = letters;
     this.#epic = new EpicPicker((id) => {
@@ -342,6 +349,8 @@ export class Activity {
   #open(open: boolean): void {
     this.#panels.dataset.open = String(open);
     this.#toggle.setAttribute("aria-expanded", String(open));
+    if (open) this.#refresh();
+    else if (!this.#alwaysOpen()) this.#stop();
   }
 
   /** Opens the menu of epics. Without an epic there is none. */
@@ -352,7 +361,8 @@ export class Activity {
     return true;
   }
 
-  update(state: LiveState, selected?: string): void {
+  update(state: LiveState, selected?: string, visible = true): void {
+    this.#visible = visible;
     if (selected !== this.#selected) {
       this.#selected = selected;
       this.#followSelection = selected !== undefined;
@@ -364,7 +374,7 @@ export class Activity {
     this.#unread ||= closes;
     this.#due ||= closes || state.now - this.#readAtMs >= AGAIN_MS;
     this.#state = state;
-    if (state.phase !== "live") this.#stop();
+    if (state.phase !== "live" || !this.#shown()) this.#stop();
     this.#refresh();
     this.#render();
   }
@@ -389,7 +399,15 @@ export class Activity {
     return view !== undefined && view.listed === undefined;
   }
 
+  #shown(): boolean {
+    return (
+      this.#visible &&
+      (this.#alwaysOpen() || this.#panels.dataset.open === "true")
+    );
+  }
+
   #refresh(): void {
+    if (!this.#shown()) return;
     if (!this.#due || this.#signal || this.#pausing || !this.#serves()) return;
     if (this.#state.phase !== "live") return;
     this.#due = false;

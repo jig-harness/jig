@@ -874,10 +874,11 @@ export function createRecoveredFeed({
 
   return {
     hostCapacity: fleet.page,
+    positionOf: (cursor: string | null) =>
+      cursor && opened<FeedCursor>("viewer.changes", cursor)?.position,
     snapshotInSlices,
     prepareChanges,
-    /** One page of a snapshot, read without waiting. Undefined asks the caller
-     * to `keep` the rows first and to come back with the watermark. */
+    /** Read a snapshot page. Undefined asks the caller to keep the rows first. */
     snapshot(
       payload: ViewerSnapshotRequest["payload"],
       access: ViewerAccess,
@@ -955,9 +956,7 @@ export function createRecoveredFeed({
       if (found?.deltas.length === 0) return found.position;
       return found?.canWait ? "can-wait" : undefined;
     },
-
-    /** What changed since the cursor, read without waiting. With nothing new
-     * the batch is empty and its cursor is further on. */
+    /** Read changes without waiting. An empty batch can advance the cursor. */
     changes(
       payload: ViewerChangesRequest["payload"],
       access: FeedAccess,

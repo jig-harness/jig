@@ -7,7 +7,7 @@ import {
   readFileSync,
   realpathSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 
 /** A start the front refuses. Its message never holds a secret. */
 export class FrontError extends Error {
@@ -41,4 +41,31 @@ export function refuseShared(directory: string): void {
       throw new FrontError(`${at} can be changed by another account`);
     if (at === dirname(at)) return;
   }
+}
+
+/** Verify an upstream Hub Unix socket's directory chain and (when present or
+ * required) the socket itself belong to this account or root and cannot be
+ * written or swapped by another account. */
+export function verifyHubSocket(
+  socketPath: string,
+  requireExisting: boolean,
+): void {
+  if (
+    !isAbsolute(socketPath) ||
+    socketPath.length < 2 ||
+    socketPath.endsWith("/")
+  )
+    throw new FrontError("hubSocketPath must be an absolute path");
+  refuseShared(dirname(socketPath));
+  const stat = lstatSync(socketPath, { throwIfNoEntry: false });
+  if (stat === undefined) {
+    if (requireExisting) throw new FrontError(`${socketPath} is not available`);
+    return;
+  }
+  if (stat.isSymbolicLink() || !stat.isSocket())
+    throw new FrontError(`${socketPath} must be a Unix socket`);
+  if ((stat.uid !== 0 && !ours(stat.uid)) || (stat.mode & 0o077) !== 0)
+    throw new FrontError(
+      `${socketPath} must be a private socket owned by this account or root`,
+    );
 }

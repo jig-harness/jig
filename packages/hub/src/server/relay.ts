@@ -119,7 +119,14 @@ function frame(
 }
 
 async function readiness(context: DispatchContext, peer: string | undefined) {
-  if (peer !== "127.0.0.1" && peer !== "::1" && peer !== "::ffff:127.0.0.1")
+  // Normalize IPv4-mapped IPv6 loopback peers; a Unix feed socket has no peer
+  // address and only the Hub's account can enter its private directory.
+  const normalized = peer?.replace(/^::ffff:(?=\d+\.)/i, "");
+  if (
+    normalized !== undefined &&
+    normalized !== "127.0.0.1" &&
+    normalized !== "::1"
+  )
     return;
   // A hub another start has fenced refuses every decision: not ready.
   const ready =
