@@ -17,6 +17,11 @@ import {
   type VerifiedCheckpoint,
   verifyCheckpointProgression,
 } from "./checkpoint.ts";
+import {
+  checkpointFiles,
+  readCheckpointFile,
+  readCheckpointDocument,
+} from "./checkpoint-files.ts";
 import { sha256Hex } from "./digest.ts";
 import {
   descendsFrom,
@@ -25,13 +30,7 @@ import {
   versionsOf,
 } from "./history.ts";
 import { isCount, type OrgDefault } from "./mode-record.ts";
-import {
-  checkStopped,
-  isPathList,
-  isTextOrNull,
-  type Pass,
-  read,
-} from "./reader.ts";
+import { checkStopped, isPathList, type Pass, read } from "./reader.ts";
 import { messageOf, refuse } from "./refusals.ts";
 import {
   ED25519_SIGNATURE_BYTES,
@@ -248,7 +247,7 @@ async function signAndVerify(
   payload: CheckpointPayload,
   signer: CheckpointInput["signer"],
   publicKey: string,
-): Promise<{ checkpoint: Checkpoint; text: string; digest: string }> {
+): Promise<{ checkpoint: Checkpoint; text: string }> {
   const bytes = checkpointSigningBytes(payload, signer.keyId, "ed25519");
   let rawSig: Uint8Array;
   try {
@@ -279,7 +278,7 @@ async function signAndVerify(
     authority: { keyId: signer.keyId, algorithm: "ed25519", signature },
   };
   const text = serializeCheckpoint(checkpoint);
-  return { checkpoint, text, digest: await sha256Hex(text) };
+  return { checkpoint, text };
 }
 
 function summarizeCheckpoint(
@@ -322,7 +321,7 @@ async function checkpointLanded(
   loadedHead: string,
   commit: string,
   checkpoint: Checkpoint,
-  text: string,
+  checkpointFile: string,
   digest: string,
   after: LoadedHead,
 ): Promise<boolean> {
@@ -336,14 +335,10 @@ async function checkpointLanded(
   )
     return true;
   if (after.checkpoint.checkpoint.sequence <= checkpoint.sequence) return false;
-  const committedText = await read(
-    pass,
-    `reading ${CHECKPOINT_PATH} at ${commit}`,
-    () => pass.store.readFile(commit, CHECKPOINT_PATH),
-    isTextOrNull,
-    "history-unreadable",
-  );
-  return committedText === text;
+  const committedText = await readCheckpointFile(pass, commit);
+  if (committedText !== checkpointFile) return false;
+  await readCheckpointDocument(pass, commit, committedText);
+  return true;
 }
 
 /** Creates, signs, commits, and verifies a registry checkpoint at the current verified head. */
@@ -376,16 +371,19 @@ export async function applyCheckpoint(
 
     const payload = await buildPayload(registry, pass, loaded);
     await continuity.record(pass, loaded.head, loaded.chain, loadedAtCommit);
-    const { checkpoint, text, digest } = await signAndVerify(
+    const { checkpoint, text } = await signAndVerify(
       payload,
       input.signer,
       trusted.publicKey,
     );
     await selfValidateCheckpoint(text, loaded);
+    const files = await checkpointFiles(text);
+    const checkpointFile = files[CHECKPOINT_PATH];
+    const digest = await sha256Hex(checkpointFile);
     const message = `checkpoint ${checkpoint.sequence}: at ${checkpoint.atCommit} (height ${checkpoint.commitHeight})\n\nAttempt: ${crypto.randomUUID()}`;
     const { commit, answer: outcome } = await swapFiles(registry, pass, {
       parent: loaded.head,
-      files: { [CHECKPOINT_PATH]: text },
+      files,
       message,
     });
     lastFailure = typeof outcome === "object" ? outcome : null;
@@ -407,7 +405,7 @@ export async function applyCheckpoint(
         loaded.head,
         commit,
         checkpoint,
-        text,
+        checkpointFile,
         digest,
         after,
       ));

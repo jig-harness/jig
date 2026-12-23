@@ -6,6 +6,7 @@
 import { RegistryOperationError } from "../../core/source-bindings/git-ref-store.ts";
 import { isOid } from "../../core/source-bindings/reader.ts";
 import {
+  CHECKPOINT_PART_PREFIX,
   CHECKPOINT_PATH,
   ORG_DEFAULT_PATH,
 } from "../../core/source-bindings/subjects.ts";
@@ -47,7 +48,9 @@ interface Wanted {
 
 /** A checkpoint states every subject and stays the same in each commit after it, so it is asked for by its content's ID and its text read once. */
 const partOf = (path: string): FilePart =>
-  path === CHECKPOINT_PATH ? "id" : "text";
+  path === CHECKPOINT_PATH || path.startsWith(CHECKPOINT_PART_PREFIX)
+    ? "id"
+    : "text";
 
 const fileKey = (oid: string, path: string) => `${oid}:${path}`;
 

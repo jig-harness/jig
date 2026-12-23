@@ -1,0 +1,119 @@
+// Scope: storing the canonical signed checkpoint in a single file or in
+// bounded UTF-8 fragments. The manifest binds each numbered file to its exact
+// bytes. The reassembled document still needs normal checkpoint verification.
+import { sha256Hex } from "./digest.ts";
+import { isDigest, objectFields } from "./mode-record.ts";
+import { isTextOrNull, type Pass, read } from "./reader.ts";
+import { refuse } from "./refusals.ts";
+import { CHECKPOINT_PART_PREFIX, CHECKPOINT_PATH } from "./subjects.ts";
+
+/** GitHub truncates larger blob texts. Keep the writer and adapter limits in step. */
+export const CHECKPOINT_FILE_BYTES = 500_000;
+const MAX_CHECKPOINT_PARTS = 32;
+const MANIFEST_PREFIX = '{"parts":';
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+const partPath = (index: number) => `${CHECKPOINT_PART_PREFIX}${index + 1}.txt`;
+const manifestText = (digests: readonly string[]) =>
+  `${JSON.stringify({ parts: digests })}\n`;
+
+/** The files to write together in one checkpoint commit. */
+export async function checkpointFiles(
+  text: string,
+): Promise<{ [CHECKPOINT_PATH]: string } & Record<string, string>> {
+  const bytes = encoder.encode(text);
+  if (bytes.length <= CHECKPOINT_FILE_BYTES) return { [CHECKPOINT_PATH]: text };
+
+  const files: Record<string, string> = {};
+  const digests: string[] = [];
+  for (let start = 0; start < bytes.length; ) {
+    if (digests.length === MAX_CHECKPOINT_PARTS)
+      refuse(
+        `checkpoint-too-large: the checkpoint exceeds ${MAX_CHECKPOINT_PARTS} parts of ${CHECKPOINT_FILE_BYTES} bytes`,
+      );
+    let end = Math.min(start + CHECKPOINT_FILE_BYTES, bytes.length);
+    // Keep every file valid UTF-8. A continuation byte belongs to the code
+    // point that began before it, so move the boundary back to that start.
+    while (((bytes[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+    const part = decoder.decode(bytes.subarray(start, end));
+    files[partPath(digests.length)] = part;
+    digests.push(await sha256Hex(part));
+    start = end;
+  }
+  return { ...files, [CHECKPOINT_PATH]: manifestText(digests) };
+}
+
+/** Reads the checkpoint's root file or one named part. */
+export function readCheckpointFile(
+  pass: Pass,
+  oid: string,
+  path = CHECKPOINT_PATH,
+): Promise<string | null> {
+  return read(
+    pass,
+    `reading ${path} at ${oid}`,
+    () => pass.store.readFile(oid, path),
+    isTextOrNull,
+    "history-unreadable",
+  );
+}
+
+function manifestDigests(text: string, oid: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    refuse(`checkpoint-corrupt: invalid checkpoint manifest at ${oid}`);
+  }
+  const digests: unknown = objectFields(parsed)?.parts;
+  if (
+    !Array.isArray(digests) ||
+    digests.length < 2 ||
+    digests.length > MAX_CHECKPOINT_PARTS ||
+    !digests.every(isDigest) ||
+    manifestText(digests) !== text
+  )
+    refuse(`checkpoint-corrupt: invalid checkpoint manifest at ${oid}`);
+  return digests;
+}
+
+/** Reassembles the signed document and retains the parts for history checks. */
+export async function readCheckpointDocument(
+  pass: Pass,
+  oid: string,
+  text: string,
+): Promise<{ text: string; parts: string[] }> {
+  if (!text.startsWith(MANIFEST_PREFIX)) return { text, parts: [] };
+  const parts: string[] = [];
+  for (const [index, digest] of manifestDigests(text, oid).entries()) {
+    const path = partPath(index);
+    const part = await readCheckpointFile(pass, oid, path);
+    if (
+      part === null ||
+      part.length === 0 ||
+      encoder.encode(part).length > CHECKPOINT_FILE_BYTES ||
+      (await sha256Hex(part)) !== digest
+    )
+      refuse(
+        `checkpoint-corrupt: ${path} at ${oid} is missing, oversized or differs from its manifest`,
+      );
+    parts.push(part);
+  }
+  return { text: parts.join(""), parts };
+}
+
+/** Proves the files a checkpoint names stayed identical along its walk. */
+export async function verifyCheckpointPartsAt(
+  pass: Pass,
+  oid: string,
+  parts: readonly string[],
+): Promise<void> {
+  for (const [index, part] of parts.entries()) {
+    const path = partPath(index);
+    if ((await readCheckpointFile(pass, oid, path)) !== part)
+      refuse(
+        `checkpoint-disputed: ${path} at ${oid} differs from its checkpoint`,
+      );
+  }
+}

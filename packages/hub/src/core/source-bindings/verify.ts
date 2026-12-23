@@ -12,6 +12,11 @@ import {
   verifyCheckpointAuthority,
   verifyCheckpointProgression,
 } from "./checkpoint.ts";
+import {
+  readCheckpointFile,
+  readCheckpointDocument,
+  verifyCheckpointPartsAt,
+} from "./checkpoint-files.ts";
 import { sha256Hex } from "./digest.ts";
 import type { GitRefStore } from "./git-ref-store.ts";
 import {
@@ -68,7 +73,6 @@ export interface Registry {
 /** A verified checkpoint loaded from the branch head. */
 export interface LoadedCheckpoint {
   checkpoint: Checkpoint;
-  text: string;
   digest: string;
   commitOid: string;
   /** The immediately preceding checkpoint verified by `verifyPriorLink`, or `null` on sequence 1. */
@@ -186,7 +190,12 @@ async function verifyPriorLink(
     refuse(
       `checkpoint-disputed: checkpoint ${checkpoint.sequence} priorCheckpoint digest disagrees with ${CHECKPOINT_PATH} at ${checkpoint.atCommit}`,
     );
-  const priorParsed = parseCheckpoint(prevText);
+  const priorDocument = await readCheckpointDocument(
+    pass,
+    checkpoint.atCommit,
+    prevText,
+  );
+  const priorParsed = parseCheckpoint(priorDocument.text);
   if (!priorParsed.ok)
     refuse(
       `checkpoint-corrupt: prior ${CHECKPOINT_PATH} at ${checkpoint.atCommit} ${priorParsed.problem}`,
@@ -213,18 +222,13 @@ async function verifyPriorLink(
     refuse(
       `checkpoint-disputed: prior checkpoint commit ${priorCommitOid} does not have ${prior.atCommit} as its sole parent`,
     );
-  const textAtPriorCommit = await read(
-    pass,
-    `reading ${CHECKPOINT_PATH} at ${priorCommitOid}`,
-    () => pass.store.readFile(priorCommitOid, CHECKPOINT_PATH),
-    isTextOrNull,
-    "history-unreadable",
-  );
+  const textAtPriorCommit = await readCheckpointFile(pass, priorCommitOid);
   if (textAtPriorCommit !== prevText)
     refuse(
       `checkpoint-disputed: ${CHECKPOINT_PATH} at prior commit ${priorCommitOid} disagrees with ${checkpoint.atCommit}`,
     );
   if (priorCommitOid !== checkpoint.atCommit) {
+    await verifyCheckpointPartsAt(pass, priorCommitOid, priorDocument.parts);
     const descends = await read(
       pass,
       `checking whether ${checkpoint.atCommit} descends from prior checkpoint ${priorCommitOid}`,
@@ -253,13 +257,7 @@ async function verifyNoDeletedCheckpoint(
   chain: readonly string[],
 ): Promise<void> {
   for (const oid of chain.slice(0, -1)) {
-    const earlier = await read(
-      pass,
-      `reading ${CHECKPOINT_PATH} at ${oid}`,
-      () => pass.store.readFile(oid, CHECKPOINT_PATH),
-      isTextOrNull,
-      "history-unreadable",
-    );
+    const earlier = await readCheckpointFile(pass, oid);
     if (earlier !== null)
       refuse(
         `history-disputed: ${CHECKPOINT_PATH} was deleted after commit ${oid}`,
@@ -346,28 +344,17 @@ async function verifyCheckpointAlongWalk(
   pass: Pass,
   checkpoint: Checkpoint,
   checkpointText: string,
+  parts: readonly string[],
   walkCommits: readonly string[],
   head: string,
 ): Promise<string | null> {
-  const prevText = await read(
-    pass,
-    `reading ${CHECKPOINT_PATH} at ${checkpoint.atCommit}`,
-    () => pass.store.readFile(checkpoint.atCommit, CHECKPOINT_PATH),
-    isTextOrNull,
-    "history-unreadable",
-  );
+  const prevText = await readCheckpointFile(pass, checkpoint.atCommit);
   if (prevText === checkpointText)
     refuse(
       `checkpoint-disputed: ${CHECKPOINT_PATH} already matched head at ${checkpoint.atCommit}`,
     );
   for (const oid of walkCommits.slice(0, -1)) {
-    const atOid = await read(
-      pass,
-      `reading ${CHECKPOINT_PATH} at ${oid}`,
-      () => pass.store.readFile(oid, CHECKPOINT_PATH),
-      isTextOrNull,
-      "history-unreadable",
-    );
+    const atOid = await readCheckpointFile(pass, oid);
     if (atOid === null)
       refuse(
         `history-disputed: ${CHECKPOINT_PATH} was deleted or absent at commit ${oid}`,
@@ -376,6 +363,7 @@ async function verifyCheckpointAlongWalk(
       refuse(
         `checkpoint-disputed: ${CHECKPOINT_PATH} at commit ${oid} disagrees with head ${head}`,
       );
+    await verifyCheckpointPartsAt(pass, oid, parts);
   }
   return prevText;
 }
@@ -389,20 +377,15 @@ export async function loadVerifiedHead(
   pass: Pass,
 ): Promise<LoadedHead> {
   const head = await protectedHead(pass);
-  const checkpointText = await read(
-    pass,
-    `reading ${CHECKPOINT_PATH} at ${head}`,
-    () => pass.store.readFile(head, CHECKPOINT_PATH),
-    isTextOrNull,
-    "history-unreadable",
-  );
+  const checkpointText = await readCheckpointFile(pass, head);
   if (checkpointText === null) {
     const chain = await firstParentSegment(pass, head, null);
     await verifyNoDeletedCheckpoint(pass, chain);
     return { head, chain, walkCommits: chain, checkpoint: null };
   }
 
-  const parsed = parseCheckpoint(checkpointText);
+  const document = await readCheckpointDocument(pass, head, checkpointText);
+  const parsed = parseCheckpoint(document.text);
   if (!parsed.ok)
     refuse(
       `checkpoint-corrupt: ${CHECKPOINT_PATH} at ${head} ${parsed.problem}`,
@@ -428,6 +411,7 @@ export async function loadVerifiedHead(
     pass,
     checkpoint,
     checkpointText,
+    document.parts,
     walkCommits,
     head,
   );
@@ -439,7 +423,6 @@ export async function loadVerifiedHead(
     walkCommits,
     checkpoint: {
       checkpoint,
-      text: checkpointText,
       digest: await sha256Hex(checkpointText),
       commitOid: checkpointCommit,
       prior,

@@ -10,6 +10,7 @@ import {
   unmanagedRecordText,
 } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { gitRefStoreContract } from "../../../packages/hub/src/core/source-bindings/__tests__/ref-store-contract.ts";
+import { sha256Hex } from "../../../packages/hub/src/core/source-bindings/digest.ts";
 import {
   type GitRefStore,
   RegistryDeniedError,
@@ -18,7 +19,10 @@ import {
 } from "../../../packages/hub/src/core/source-bindings/git-ref-store.ts";
 import { createSourceBindings } from "../../../packages/hub/src/core/source-bindings/service.ts";
 import { generateCheckpointKeyPair } from "../../../packages/hub/src/core/source-bindings/signing.ts";
-import type { RepositorySubject } from "../../../packages/hub/src/core/source-bindings/subjects.ts";
+import {
+  CHECKPOINT_PATH,
+  type RepositorySubject,
+} from "../../../packages/hub/src/core/source-bindings/subjects.ts";
 import {
   attested,
   type GitHubRegistry,
@@ -256,6 +260,7 @@ describe("a registry with checkpoints", () => {
       { ...README, repos: "a file\n" },
       { ...README, trackers: submodule },
       { ...README, "checkpoint.json": odd },
+      { ...README, "checkpoint-part-1.txt": odd },
     ]);
     const [fine, ...refusals] = oids as [string, ...string[]];
     expect(await store().listFiles(fine)).toEqual(["README.md"]);
@@ -264,6 +269,111 @@ describe("a registry with checkpoints", () => {
         RegistryOperationError,
       );
   });
+
+  test("checkpoints 5,000 subjects and preserves the verified binding", async () => {
+    const registry = githubRegistry();
+    const { signer, publicKey } = await generateCheckpointKeyPair("owner-k1");
+    const open = () =>
+      createSourceBindings({
+        store: registry.store(),
+        location: LOCATION,
+        nowMs: registry.clock.nowMs,
+        checkpointKeys: [publicKey],
+      });
+    const records = Object.fromEntries(
+      Array.from({ length: 5_000 }, (_, i) => [
+        `repos/${1001 + i}.json`,
+        recordText({ pinnedInstanceId: "hub-é" }),
+      ]),
+    );
+    const [root] = seed(registry.repository, [records]) as [string];
+    const before = await bindings(registry, registry.store()).verify(SUBJECT);
+    expect(before).toMatchObject({
+      mode: "managed",
+      pinnedInstanceId: "hub-é",
+    });
+    const first = await open().checkpoint({ signer });
+    expect(first).toMatchObject({ subjectCount: 5_000 });
+    if (!("commitOid" in first)) throw new Error(first.reason);
+    expect(await open().verify(SUBJECT)).toEqual({
+      ...before,
+      head: first.commitOid,
+    });
+
+    registry.clock.advance(1);
+    expect(
+      await open().transfer(OTHER, {
+        fromInstanceId: "hub-é",
+        toInstanceId: "hub-b",
+        drained: true,
+        expectedGeneration: 1,
+        unresolvedSends: 0,
+      }),
+    ).toMatchObject({ pinnedInstanceId: "hub-b", authorityGeneration: 2 });
+
+    // Superseding a split checkpoint must verify the old manifest and its parts.
+    const second = await open().checkpoint({ signer });
+    expect(second).toMatchObject({ sequence: 2, subjectCount: 5_000 });
+    if (!("commitOid" in second)) throw new Error(second.reason);
+    expect(await open().verify(SUBJECT)).toEqual({
+      ...before,
+      head: second.commitOid,
+      verifiedAtMs: registry.clock.nowMs(),
+    });
+
+    const store = registry.store();
+    const one = "checkpoint-part-1.txt";
+    const two = "checkpoint-part-2.txt";
+    const firstPart = (await store.readFile(first.commitOid, one)) as string;
+    const secondPart = (await store.readFile(first.commitOid, two)) as string;
+    const tree = registry.repository.tree(
+      registry.repository.commit(first.commitOid)?.tree as string,
+    );
+    const files = Object.fromEntries(tree ?? []);
+    const { [one]: _missing, ...missing } = files;
+    const replaced = (await store.readFile(second.commitOid, one)) as string;
+    expect(replaced).not.toBe(firstPart);
+    const damaged = [
+      missing,
+      { ...files, [one]: secondPart, [two]: firstPart },
+      { ...files, [one]: replaced },
+      { ...files, [one]: firstPart.replace("hub-é", "hub-ø") },
+    ];
+    for (const bad of damaged) {
+      seed(registry.repository, [bad], root);
+      expect(await open().verify(SUBJECT)).toMatchObject(
+        refused("checkpoint-corrupt:"),
+      );
+    }
+
+    // Replacing the unsigned manifest with one that matches the altered
+    // parts still cannot make the altered payload verify.
+    const manifest = JSON.parse(files[CHECKPOINT_PATH]?.text ?? "") as {
+      parts: string[];
+    };
+    const tampered = firstPart.replace("hub-é", "hub-ø");
+    manifest.parts[0] = await sha256Hex(tampered);
+    seed(
+      registry.repository,
+      [
+        {
+          ...files,
+          [one]: tampered,
+          [CHECKPOINT_PATH]: `${JSON.stringify(manifest)}\n`,
+        },
+      ],
+      root,
+    );
+    expect(await open().verify(SUBJECT)).toMatchObject(
+      refused("checkpoint-untrusted:"),
+    );
+
+    // Restoring intact parts at the head must not conceal an intervening deletion.
+    seed(registry.repository, [missing, files], first.commitOid);
+    expect(await open().verify(SUBJECT)).toMatchObject(
+      refused("checkpoint-disputed:"),
+    );
+  }, 30_000);
 
   test("a checkpoint's text is read once, however many commits follow it", async () => {
     const registry = githubRegistry();

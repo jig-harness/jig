@@ -3886,12 +3886,12 @@ make, use the entry's term instead.
   history can only grow, and it is outside every checkout and every hub, so a
   second hub or an old backup reads there that a source is not its own. It is
   optional. See [tighten security later](packages/hub/README.md#tighten-security-later).
-- <a id="checkpoint"></a>**Checkpoint** — a signed `checkpoint.json` at
-  the root of a protected [source-binding](#source-binding) registry. It
-  records every subject and the namespace declaration at `atCommit` in
-  canonical JSON and names the preceding checkpoint by its digest when
-  one exists. A verified checkpoint bounds the history a reader must walk
-  to the commits after it. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
+- <a id="checkpoint"></a>**Checkpoint** — a signed snapshot in a protected
+  [source-binding](#source-binding) registry. Its root file `checkpoint.json`
+  holds the snapshot or lists its parts. The snapshot records every subject
+  and the namespace declaration at `atCommit` in canonical JSON and names
+  the preceding checkpoint by its digest when one exists. A verified
+  checkpoint bounds the history a reader must walk to the commits after it. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
 - <a id="checkpoint-authority"></a>**Checkpoint authority** — the registry
   owner's trusted [Ed25519](#ed25519) keys for signing a [checkpoint](#checkpoint).
   The reader gets the public keys through its trusted `checkpointKeys`
