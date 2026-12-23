@@ -1,4 +1,5 @@
 import type { configuredReviewer } from "../core/reviewer-health.ts";
+import type { Json } from "./values.ts";
 import type {
   InvalidMergeability,
   MergeabilityRequest,
@@ -32,8 +33,16 @@ export interface GithubRepository {
   readonly takeOverAuthors?: readonly string[];
 }
 
+export type GithubEpicChildren = (
+  repositoryId: string,
+  numbers: readonly number[],
+  signal?: AbortSignal,
+  timeoutMs?: number,
+) => Promise<ReadOutcome<readonly Json[]>>;
+
 export interface GithubReaderOptions extends GovernedSource {
   readonly forgeId: string;
+  readonly readEpicChildFacts?: GithubEpicChildren;
   readonly repositories: readonly GithubRepository[];
   readonly comparisonFiles?: boolean;
   readonly budgetFor?: (repositoryId: string, priority: boolean) => string;
@@ -82,6 +91,7 @@ export interface ManagedBase {
 }
 
 export interface GithubReader extends SourceReader {
+  readonly readEpicChildFacts: GithubEpicChildren;
   releaseInventory(
     repositoryId: string,
     signal?: AbortSignal,

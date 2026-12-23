@@ -633,15 +633,18 @@ export async function run(command: "start" | "provision", args: string[]) {
     });
     using shutdownDeadline = createShutdownDeadline(config.shutdownMs);
     await using _flush = { [Symbol.asyncDispose]: () => logger.idle() };
-    using loopStalls = enableLoopStalls({
-      emit: (fields) =>
-        logger.log({
-          level: "warn",
-          event: "hub.loop-stall",
-          fields: { ...fields },
-        }),
-    });
-    await serve(config, clock, logger, shutdownDeadline.arm, loopStalls);
+    {
+      // Flush the last storage timings before reporting a clean stop.
+      using loopStalls = enableLoopStalls({
+        emit: (fields) =>
+          logger.log({
+            level: "warn",
+            event: "hub.loop-stall",
+            fields: { ...fields },
+          }),
+      });
+      await serve(config, clock, logger, shutdownDeadline.arm, loopStalls);
+    }
     logger.log({ level: "info", event: "hub.stopped" });
   } catch (error) {
     console.error(diagnostic(error));

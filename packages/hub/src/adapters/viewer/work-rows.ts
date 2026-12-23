@@ -239,6 +239,7 @@ function rowReason(
   hostVisible: boolean,
   fleetVisible: boolean,
   lastSentence: string,
+  epicWork: readonly string[],
 ) {
   if (work.pullJudgment?.unansweredSinceMs !== undefined) {
     const at = work.pullJudgment.unansweredAtMs;
@@ -247,9 +248,27 @@ function rowReason(
     return `The forge gave no answer. Last asked ${lastAsked} UTC.`;
   }
   return fitted(
-    reasonOf(work, nowMs, visibleHosts, hostVisible, fleetVisible),
+    [
+      ...epicWork,
+      ...reasonOf(work, nowMs, visibleHosts, hostVisible, fleetVisible),
+    ],
     [...failedReadText(work, nowMs), lastSentence].filter(Boolean).join(" "),
   );
+}
+
+/** A completion claim also reveals something about every child repository. */
+function epicWorkText(
+  item: SourceItemView,
+  names: ReadonlyMap<string, string>,
+  granted: readonly string[],
+): readonly string[] {
+  return item.state === "open" &&
+    item.verification === "current" &&
+    item.epicWorkCompleteIn?.every((id) =>
+      granted.includes(names.get(id) ?? ""),
+    )
+    ? ["Epic work is complete."]
+    : [];
 }
 
 /** What a pull request's row says about merging it. */
@@ -400,9 +419,9 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
   );
   const nameOf = repositoryNameOf(repositories);
-  // A tracker parent names a native repository; a connector binding may share
-  // its numeric ID.
-  const parentNames = new Map(
+  // Tracker relationships name native repositories. Connector bindings may
+  // share their numeric IDs.
+  const trackerNames = new Map(
     repositories
       .filter(({ trackerWork }) => trackerWork !== false)
       .map(({ repositoryId, repoId }) => [repositoryId, repoId]),
@@ -448,6 +467,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
         : []),
       ...blockersOf(work, nowMs),
     ];
+    const epicWork = epicWorkText(item, trackerNames, access.repositories);
     const reason = rowReason(
       work,
       nowMs,
@@ -455,6 +475,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       hostVisible,
       canSeeFleet(access),
       lastSentence,
+      epicWork,
     );
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
@@ -463,7 +484,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       workId: work.workId,
       repoId,
       ...facts(item),
-      ...parentFacts(item, repoId, parentNames, access.repositories),
+      ...parentFacts(item, repoId, trackerNames, access.repositories),
       ...(work.pullJudgment
         ? { ciStatus: work.pullJudgment.checks ?? "unknown" }
         : {}),
