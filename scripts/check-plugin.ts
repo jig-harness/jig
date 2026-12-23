@@ -27,7 +27,7 @@ import {
   reportFindings,
 } from "../lib/findings.ts";
 import { type Drained, drain, KEEP_BYTES } from "../lib/bounded-shell.ts";
-import { spawnRooted } from "../lib/tree-root.ts";
+import { settleRooted, spawnRooted } from "../lib/tree-root.ts";
 import {
   MARKETPLACE_FILES,
   PLUGIN_DIR,
@@ -246,19 +246,18 @@ async function spawnClaude(
     stderr: "pipe",
     timeoutSec: VALIDATE_TIMEOUT_SEC,
   });
+  const settled = settleRooted(tree);
   const output = Promise.all([
-    drain(tree.child.stdout, tree.ended),
-    drain(tree.child.stderr, tree.ended),
+    drain(tree.child.stdout, settled),
+    drain(tree.child.stderr, settled),
   ]);
   try {
-    const end = await tree.ended;
-    tree.end("SIGKILL");
-    const [stdout, stderr] = await output;
-    if (!(await tree.rootExited()))
+    const [{ end, rootGone, cleanupError, timedOut }, [stdout, stderr]] =
+      await Promise.all([settled, output]);
+    if (!rootGone)
       throw new PluginValidatorError(
         `claude ${args.join(" ")} kept running after it was ended`,
       );
-    const cleanupError = tree.cleanupError();
     if (cleanupError)
       throw new PluginValidatorError(
         `claude ${args.join(" ")} process tree cleanup failed: ${cleanupError}`,
@@ -269,7 +268,7 @@ async function spawnClaude(
         `claude ${args.join(" ")} could not start: ${end.startError.message}`,
       );
     }
-    if (tree.timedOut())
+    if (timedOut)
       throw new PluginValidatorError(
         `claude ${args.join(" ")} did not finish within ${VALIDATE_TIMEOUT_SEC} seconds`,
       );

@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expectSpawnExited } from "./test-helpers/expect-spawn-exit.ts";
@@ -10,6 +16,7 @@ import {
   GRACE_TURN_MS,
   ownedTreeCount,
   readBounded,
+  settleRooted,
   spawnRooted,
 } from "./tree-root.ts";
 
@@ -557,6 +564,187 @@ test.skipIf(process.platform === "win32")(
     } finally {
       tree.release();
       tree.child.kill("SIGKILL");
+      await tree.child.exited;
+    }
+  },
+  20_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "a later end reaches a root left alive after an earlier asynchronous cleanup settled",
+  async () => {
+    let calls = 0;
+    const tree = spawnRooted(sleeping, {
+      cwd,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeoutSec: 30,
+      endTree: async (pid) => {
+        calls += 1;
+        await Bun.sleep(10);
+        if (calls === 1) return "first cleanup left root alive";
+        process.kill(-pid, "SIGKILL");
+        return undefined;
+      },
+    });
+    try {
+      tree.end("SIGKILL");
+      expect(await tree.rootExited()).toBe(false);
+      expect(calls).toBe(1);
+      expect(tree.cleanupError()).toBe("first cleanup left root alive");
+      // The first asynchronous cleanup settled with the root still alive, so
+      // a subsequent end must still reach it.
+      tree.end("SIGKILL");
+      expect(await tree.rootExited()).toBe(true);
+      expect(calls).toBe(2);
+      expect(await goneWithin(tree.child.pid, 5_000)).toBe(true);
+    } finally {
+      tree.release();
+      if (tree.child.signalCode === null && tree.child.exitCode === null)
+        process.kill(-tree.child.pid, "SIGKILL");
+      await tree.child.exited;
+    }
+  },
+  20_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "a shutdown signal waits for asynchronous cleanup before re-raising",
+  async () => {
+    const dir = mkdtempSync(join(cwd, "jig-sigterm-async-"));
+    const readyFile = join(dir, "ready");
+    const markerFile = join(dir, "cleaned");
+    let rootPid = 0;
+    try {
+      const child = Bun.spawn(
+        bun(`
+          const fs = require("node:fs");
+          const { spawnRooted } = await import(${JSON.stringify(TREE_ROOT)});
+          const tree = spawnRooted(
+            [process.execPath, "-e", "setTimeout(() => {}, 30000)"],
+            {
+              cwd: ${JSON.stringify(dir)},
+              stdout: "pipe",
+              stderr: "pipe",
+              timeoutSec: 30,
+              endTree: async (pid) => {
+                await Bun.sleep(250);
+                fs.writeFileSync(${JSON.stringify(markerFile)}, "cleaned");
+                process.kill(-pid, "SIGKILL");
+                return undefined;
+              },
+            },
+          );
+          fs.writeFileSync(${JSON.stringify(readyFile)}, String(tree.child.pid));
+          setTimeout(() => {}, 30000);
+        `),
+        { cwd: dir, stdout: "pipe", stderr: "pipe" },
+      );
+      const deadline = Date.now() + 5_000;
+      while (!existsSync(readyFile) && Date.now() < deadline)
+        await Bun.sleep(10);
+      expect(existsSync(readyFile)).toBe(true);
+      rootPid = Number(readFileSync(readyFile, "utf8").trim());
+      expect(rootPid).toBeGreaterThan(0);
+
+      child.kill("SIGTERM");
+      await child.exited;
+
+      expect(child.signalCode).toBe("SIGTERM");
+      expect(existsSync(markerFile)).toBe(true);
+      expect(readFileSync(markerFile, "utf8")).toBe("cleaned");
+      expect(await goneWithin(rootPid, 5_000)).toBe(true);
+    } finally {
+      if (rootPid > 0) {
+        try {
+          process.kill(-rootPid, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  20_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "settleRooted keeps reading from spawn and starts the drain grace only after bounded cleanup",
+  async () => {
+    const payload = `${"x".repeat(128 * 1024)}123\n`;
+    const tree = spawnRooted(
+      bun(
+        "process.stdout.write('x'.repeat(128 * 1024) + '123\\n'); process.exitCode = 0",
+      ),
+      {
+        cwd,
+        stdout: "pipe",
+        stderr: "pipe",
+        timeoutSec: 1,
+        endTree: async (pid) => {
+          await Bun.sleep(DRAIN_GRACE_MS + 300);
+          process.kill(-pid, "SIGKILL");
+          return undefined;
+        },
+      },
+    );
+    const settled = settleRooted(tree);
+    const output = readBounded(tree.child.stdout, settled);
+    try {
+      const [result, stdout] = await Promise.all([settled, output]);
+      expect(result).toEqual({
+        end: { code: 0, reported: true },
+        rootGone: true,
+        cleanupError: undefined,
+        timedOut: false,
+      });
+      expect(stdout).toEqual({ text: payload, complete: true });
+    } finally {
+      tree.release();
+      if (tree.child.signalCode === null && tree.child.exitCode === null)
+        process.kill(-tree.child.pid, "SIGKILL");
+      await tree.child.exited;
+    }
+  },
+  20_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "settleRooted still bounds output when a detached descendant holds the pipe after slow cleanup",
+  async () => {
+    const started = Date.now();
+    const tree = spawnRooted(
+      bun(
+        "console.log('kept'); const c = Bun.spawn([process.execPath, '-e', 'setTimeout(() => {}, 15000)'], { stdout: 'inherit', stderr: 'inherit', detached: true }); c.unref(); process.exit(0)",
+      ),
+      {
+        cwd,
+        stdout: "pipe",
+        stderr: "pipe",
+        timeoutSec: 30,
+        endTree: async (pid) => {
+          await Bun.sleep(300);
+          process.kill(-pid, "SIGKILL");
+          return undefined;
+        },
+      },
+    );
+    const settled = settleRooted(tree);
+    const output = readBounded(tree.child.stdout, settled);
+    try {
+      const [result, stdout] = await Promise.all([settled, output]);
+      expect(result).toEqual({
+        end: { code: 0, reported: true },
+        rootGone: true,
+        cleanupError: undefined,
+        timedOut: false,
+      });
+      expect(stdout).toEqual({ text: "kept\n", complete: false });
+      expect(Date.now() - started).toBeLessThan(DRAIN_GRACE_MS + 8_000);
+    } finally {
+      tree.release();
+      if (tree.child.signalCode === null && tree.child.exitCode === null)
+        process.kill(-tree.child.pid, "SIGKILL");
       await tree.child.exited;
     }
   },
