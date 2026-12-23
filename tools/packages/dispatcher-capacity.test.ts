@@ -223,7 +223,9 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
       await using world = await openExecutionHost(suite, "paused-capacity");
       world.configure({}, THREE);
       writeFileSync(world.pauseFile, "");
-      const loop = world.start();
+      // This test launches no agents. Keep the idle account probe out of the
+      // capacity samples by omitting the suite's Claude sign-in.
+      const loop = world.start({ CLAUDE_CODE_OAUTH_TOKEN: "" });
       await loop.event("following");
       const newest = () => {
         const [row] = query(
@@ -252,14 +254,26 @@ describe.skipIf(noIsolation)("several attempts at once", () => {
         degraded: false,
       });
       expect(newest()).not.toHaveProperty("limitedBy");
-      const resumed = newest().hostSampleSeq;
-      const polls = world.feed.polls();
-      world.feed.push("repo.default-branch-moved", world.branchMoved());
-      await eventually(
-        "a poll after the unchanged status",
-        () => world.feed.polls() > polls,
+      const resumed = newest();
+      const push = world.feed.push(
+        "repo.default-branch-moved",
+        world.branchMoved(),
       );
-      expect(newest().hostSampleSeq).toBe(resumed);
+      await eventually(
+        "the dispatcher polling with the unchanged push's cursor",
+        () => world.feed.receivedThrough() >= push,
+      );
+      // The push does not warrant a report. A scheduled heartbeat still can.
+      const [next] = query(
+        world,
+        `SELECT details FROM observation WHERE source='host-status'
+          AND json_extract(details, '$.payload.hostSampleSeq') > ${Number(resumed.hostSampleSeq)}
+          ORDER BY revision LIMIT 1`,
+      );
+      if (next)
+        expect(
+          JSON.parse(String(next[0])).payload.sampledAtMs,
+        ).toBeGreaterThanOrEqual(resumed.sampledAtMs + 30_000);
     },
     SLOW,
   );

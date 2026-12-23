@@ -45,6 +45,7 @@ export type Call = Record<string, unknown> & { call: string };
 function scriptedFeed() {
   const events: { kind: string; payload: Record<string, unknown> }[] = [];
   let polls = 0;
+  let receivedThrough = 0;
   const handler: HubHandler = async ({ message, signal }) => {
     const { id, payload } = message as {
       id: string;
@@ -52,6 +53,7 @@ function scriptedFeed() {
     };
     polls += 1;
     const after = Number(payload.cursor ?? 0);
+    receivedThrough = Math.max(receivedThrough, after);
     const until = performance.now() + payload.waitMs;
     while (
       events.length <= after &&
@@ -85,6 +87,7 @@ function scriptedFeed() {
   return {
     handler,
     polls: () => polls,
+    receivedThrough: () => receivedThrough,
     push: (kind: string, payload: Record<string, unknown>) =>
       events.push({ kind, payload }),
     /** Serve the last event with these changes, at the position it has. */
