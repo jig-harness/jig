@@ -123,6 +123,7 @@ export class InboxMessages {
     this.#scopeEpoch = scopeEpoch;
     this.dispose();
     this.#messages = undefined;
+    this.#more = 0;
     this.#problem = undefined;
     this.#readFrom = 0;
   }

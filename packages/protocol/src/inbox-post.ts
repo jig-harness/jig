@@ -78,7 +78,7 @@ const STATED = {
   frees: nullable(note),
   /** Whether a phone is enough or a computer is needed. */
   device: nullable(oneOf(INBOX_DEVICES)),
-  /** Where the answer is given, such as "in the chat on majordomo". */
+  /** Where the answer is given, such as "in the chat on the build machine". */
   answerWhere: nullable(note),
 };
 

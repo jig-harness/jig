@@ -104,3 +104,28 @@ test("a Hub that does not serve messages leaves the Inbox without the section", 
   expect(section.root.childElementCount).toBe(0);
   section.dispose();
 });
+
+test("another grant shows nothing of what the previous grant read, even when its first read fails", async () => {
+  let reads = 0;
+  const viewer = reader(() => {
+    reads += 1;
+    return reads === 1
+      ? Promise.resolve({ messages: [question], more: 3 })
+      : Promise.reject(new ViewerError("hub-busy"));
+  });
+  const section = new InboxMessages(viewer);
+  section.update(viewer.state);
+  await until(() => !section.root.hidden);
+  expect(section.root.textContent).toContain("3 more are not shown here.");
+
+  const next = { ...viewer.state, scopeEpoch: 2 } as LiveState;
+  (viewer as { state: LiveState }).state = next;
+  section.update(next);
+  await until(() => reads === 2);
+  await until(() => section.root.querySelector(".notice") !== null);
+  expect(section.root.querySelector("h2")?.textContent).toBe(
+    "Messages and questions · 0",
+  );
+  expect(section.root.textContent).not.toContain("more are not shown");
+  section.dispose();
+});
