@@ -3318,9 +3318,12 @@ enabled grant is applied and that host settles or escalates it. When the host
 never returns, revoke it, also if it is revoked already. Its open effects are
 then escalated, and those that the Hub had let it begin go on holding
 admissions until you [decide them](#decide-an-effect-that-nothing-settles).
-Until admissions reopen, the Hub also refuses every other host operation that does not settle, release
-or report, including credential refresh and a leave. Do not edit the
-database to release an effect.
+Source intake, credential refresh and a host's leave stay open through a
+long hold. Intake records or reconciles observations. Refresh stages a
+replacement under the same enrollment, grant revision and scope. First use
+advances the grant revision for the same scope. Leaving revokes the
+enrollment and releases its leases. All three leave admissions closed.
+Use the effect decisions above to release a restored effect.
 
 `epoch.current` reports the same state. It gives no end time once only a
 restored effect holds admissions. During the quarantine the Hub answers
