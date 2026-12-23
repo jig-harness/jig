@@ -4,6 +4,7 @@ import { selectEvidence } from "../tools/packages/select.ts";
 import {
   cachedReader,
   jig,
+  leadsTo,
   pkgFile,
   planOf,
   testLegs,
@@ -65,13 +66,15 @@ test.each([
     const dirs = [...extraDirs, "./tools/design/", "./tools/packages/"].sort();
     const legs = testsOf(plan.matrix);
     expect(legs.length).toBeGreaterThan(0);
-    for (const leg of legs)
-      expect(
-        leg.paths
-          ?.split(" ")
-          .filter((path) => path.endsWith("/"))
-          .sort(),
-      ).toEqual(dirs);
+    // Every shard carries the same paths.
+    expect(new Set(legs.map((leg) => leg.paths)).size).toBe(1);
+    const paths = legs[0]?.paths?.split(" ") ?? [];
+    expect(paths.filter((path) => path.endsWith("/")).sort()).toEqual(dirs);
+    // A test file listed beside the directories must itself lead to the change.
+    const unrelated = paths
+      .filter((path) => !path.endsWith("/"))
+      .filter((path) => !leadsTo(path.slice(2), file, tracked, cachedReader));
+    expect(unrelated).toEqual([]);
   },
 );
 
@@ -89,12 +92,8 @@ test("a package change reaches indirect imports and split paths outside its pack
     [unrelated]: `const script = "${pkgFile("hub", "src/main-helper.ts")}";`,
     [pkgFile("hub", "src/main-helper.ts")]: "",
   };
-  const plan = planChange(
-    [file],
-    jig,
-    Object.keys(files),
-    (path) => files[path] ?? "",
-  );
+  const read = (path: string) => files[path] ?? "";
+  const plan = planChange([file], jig, Object.keys(files), read);
   const legs = testsOf(plan.matrix);
   expect(legs).toHaveLength(1);
   expect(
@@ -103,6 +102,12 @@ test("a package change reaches indirect imports and split paths outside its pack
       .filter((path) => !path.endsWith("/"))
       .sort(),
   ).toEqual([`./${indirect}`, `./${split}`]);
+  // The check on the real legs tells the same tests apart.
+  expect(
+    [indirect, split, unrelated].filter((path) =>
+      leadsTo(path, file, Object.keys(files), read),
+    ),
+  ).toEqual([indirect, split]);
 });
 
 test("on Jig's catalog a protocol change selects the areas of its workspace dependents", () => {
