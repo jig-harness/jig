@@ -606,9 +606,11 @@ host logs `hub-disconnected` when it loses contact and `hub-reconnected` when
 the Hub answers again.
 
 A finished proposal is saved under `unpublished/` in the host's state
-directory before it reports the agent's exit. If the attempt is still open
-when the Hub comes back, the host can hand in that proposal. If the Hub gave up
-the attempt, its files remain available on the host.
+directory before it reports the agent's exit. The same dispatcher process can
+hand in the proposal when the Hub comes back if the attempt is still open.
+After a dispatcher restart, resuming a pickup requires the Hub to have already
+recorded its proposal. The saved files remain available in either case if the
+attempt ends before publication.
 
 Every 30 seconds the Hub ends each
 attempt whose lease ran out more than a minute ago and that has no result

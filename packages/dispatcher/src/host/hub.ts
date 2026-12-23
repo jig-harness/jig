@@ -187,6 +187,33 @@ export interface HostHubOptions {
   readonly greet?: (incarnation: string) => Promise<void>;
 }
 
+export function trackHubConnectivity(changed: HostHubOptions["connectivity"]) {
+  let reachable = true;
+  let requests = 0;
+  let answeredThrough = 0;
+
+  function observe(connected: boolean) {
+    if (connected === reachable) return;
+    reachable = connected;
+    changed?.(reachable);
+  }
+
+  return () => {
+    const request = ++requests;
+    return {
+      answered() {
+        answeredThrough = requests;
+        observe(true);
+      },
+      failed() {
+        // A timeout from a request already in flight at the last verified
+        // reply does not show that contact was lost again.
+        if (request > answeredThrough) observe(false);
+      },
+    };
+  };
+}
+
 export function hostHub(
   state: EnrollmentState,
   clock: HostClock,
@@ -194,19 +221,7 @@ export function hostHub(
 ) {
   const opened = state.current();
   const raw = createHubClient(opened, clock, opened.recoveryEpoch);
-  let reachable = true;
-  let requests = 0;
-  let observed = 0;
-
-  function observe(request: number, connected: boolean) {
-    // A held feed request can fail after a newer request reached the Hub.
-    if (request < observed) return;
-    observed = request;
-    if (connected === reachable) return;
-    reachable = connected;
-    options?.connectivity?.(reachable);
-  }
-
+  const connectivity = trackHubConnectivity(options?.connectivity);
   const send: HubClient["signed"] = async (
     path,
     message,
@@ -214,15 +229,14 @@ export function hostHub(
     reply,
     limits,
   ) => {
-    const request = ++requests;
+    const request = connectivity();
     try {
       const answer = await raw.signed(path, message, signer, reply, limits);
-      observe(request, true);
+      request.answered();
       return answer;
     } catch (error) {
-      if (error instanceof HubRefusal) observe(request, true);
-      if (hubUnreachable(error) && !limits?.signal?.aborted)
-        observe(request, false);
+      if (error instanceof HubRefusal) request.answered();
+      if (hubUnreachable(error) && !limits?.signal?.aborted) request.failed();
       throw error;
     }
   };
