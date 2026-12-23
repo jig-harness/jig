@@ -4,6 +4,7 @@
 import { createHash, type KeyObject, randomBytes, verify } from "node:crypto";
 import {
   type EpochCurrentReply,
+  isEffectRefusedReply,
   isEpochCurrentReply,
   isErrorEnvelope,
 } from "./contract/entry.ts";
@@ -165,8 +166,15 @@ export function createHubClient(
     if (epoch < recoveryEpoch)
       throw unverified("it comes from before the hub's last recovery");
     const body = bytes.toString("utf8");
-    if (response.status !== 200 && !isErrorEnvelope(parsed(body)))
-      throw unverified(`HTTP ${response.status} cannot carry a success reply`);
+    const { status } = response;
+    if (status !== 200) {
+      const message = parsed(body);
+      if (
+        !isErrorEnvelope(message) &&
+        !((status === 403 || status === 409) && isEffectRefusedReply(message))
+      )
+        throw unverified(`HTTP ${status} cannot carry a success reply`);
+    }
     recoveryEpoch = epoch;
     hubKey = wireKey;
     return body;
