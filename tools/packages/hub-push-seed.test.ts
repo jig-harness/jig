@@ -22,11 +22,18 @@ import {
   type Scratch,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
-import { principalOfAlice } from "./hub-viewer-requests.ts";
+import {
+  ask,
+  browser,
+  frame,
+  principalOfAlice,
+} from "./hub-viewer-requests.ts";
 import {
   keepReadyPull,
   makeDevice,
   makeVapid,
+  PUBLIC_DNS,
+  pushOf,
 } from "./hub-web-push-fixture.ts";
 import {
   FORGE,
@@ -529,6 +536,97 @@ if (childCase) {
       expect(sealed).toEqual([boundary]);
     });
   }
+
+  test("subscriptions wait for a durable first Push boundary", async () => {
+    using scratch = enrollmentScratch();
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<void>();
+    let intercepted = false;
+    await using hub = await openWork(scratch, {
+      push: {
+        vapid: makeVapid(scratch.directory),
+        lookup: PUBLIC_DNS,
+        allowedHosts: ["push.example.test"],
+        coalesceMs: 60_000,
+      },
+      wrapLog: (log) =>
+        new Proxy(log, {
+          get(target, name: keyof typeof log) {
+            if (name !== "withCurrentFence")
+              return Reflect.get(target, name).bind(target);
+            return async (...args: Parameters<typeof log.withCurrentFence>) => {
+              if (
+                !intercepted &&
+                new Error("locate the first Push fence check").stack?.includes(
+                  "withPushSeedBoundary",
+                )
+              ) {
+                intercepted = true;
+                asked.resolve();
+                await answer.promise;
+              }
+              return target.withCurrentFence(...args);
+            };
+          },
+        }),
+    });
+    const now = scratch.clock.now;
+    const push = pushOf(hub);
+    const applying = Promise.withResolvers<void>();
+    let holdApplication = true;
+    const { applyBatch } = push.store.seed;
+    push.store.seed.applyBatch = (boundary, limit) => {
+      applying.resolve();
+      return holdApplication ? false : applyBatch(boundary, limit);
+    };
+    try {
+      const alice = await browser(hub);
+      const enroll = (device: string) =>
+        ask(
+          hub,
+          "feed",
+          "/feed/push/subscribe",
+          alice,
+          frame("push.subscribe", {
+            endpoint: `https://push.example.test/${device}`,
+            keys: makeDevice().keys,
+            eventKinds: ["pr-ready"],
+          }),
+        );
+
+      await asked.promise;
+      const before = await enroll("early");
+      await keepReadyPull(hub, now(), { prNumber: 10 });
+      expect(before).toMatchObject({
+        status: 503,
+        payload: { code: "hub-busy" },
+      });
+      expect(push.store.listSubscriptions()).toEqual([]);
+
+      answer.resolve();
+      await applying.promise;
+      expect(push.store.lastSerial()).toBeUndefined();
+      expect((await enroll("early")).status).toBe(200);
+      scratch.advance(1_000);
+      await keepReadyPull(hub, now());
+      expect((await enroll("late")).status).toBe(200);
+      for (const { subscriptionId } of push.store.listSubscriptions())
+        push.store.recordRateLimit(subscriptionId, 1, now() + 60_000);
+      await push.stop();
+      expect(push.store.lastSerial()).toBeUndefined();
+    } finally {
+      holdApplication = false;
+      answer.resolve();
+    }
+
+    await hub.restart();
+    const restarted = pushOf(hub);
+    for (let pass = 0; pass < 3; pass++) {
+      await restarted.flush();
+      expect(pendingOf(restarted.store, "early", now())).toEqual([PULL]);
+      expect(pendingOf(restarted.store, "late", now())).toEqual([]);
+    }
+  });
 
   test("a log that does not answer delays no decision for a seed", async () => {
     using scratch = enrollmentScratch();

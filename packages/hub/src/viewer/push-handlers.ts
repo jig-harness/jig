@@ -154,6 +154,20 @@ export function pushHandlers({
       // Re-verify cancellation, recovery authority, and grant after async DNS lookup.
       await checkAuthority(hub, request.signal);
       viewerValue(viewers.verifyAccess(access));
+      // Before the first durable boundary, a newly ready pull could still
+      // become backlog when capture starts or retries. Admit subscriptions
+      // once the seed is sealed or the delivery cursor is initialized.
+      if (
+        push.store.lastSerial() === undefined &&
+        push.store.seed.boundary() === undefined
+      ) {
+        throw new RequestRefusal(
+          "hub-busy",
+          1_000,
+          undefined,
+          "The Hub is still preparing Web Push notifications",
+        );
+      }
       const nowMs = now();
       const stored = push.store.upsertSubscription({
         viewer: access.principalId,
