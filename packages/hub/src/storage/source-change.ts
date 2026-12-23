@@ -14,10 +14,19 @@ const changedMs = sql`(SELECT MAX(COALESCE(NULLIF(json_extract(e.body,'$.sourceU
     AND e.family IN ${FAMILIES})`;
 
 const MAX_KEPT = 20_000;
-const kept = new Map<
-  string,
-  { readonly stamp: string; readonly at: bigint | null }
->();
+type Kept = Map<string, { readonly stamp: string; readonly at: bigint | null }>;
+
+/** Where a pinned reader finds the times kept for its database. One Hub keeps
+ * one map: the instance and generation in a key name a database's history
+ * only within one Hub, and a process may hold several of them. */
+export const KEPT_CHANGES = "kept-change-times";
+
+/** A new, empty store of kept times, for one Hub's readers to share. */
+export const keptChangeTimes = (): Kept => new Map();
+
+/** The times kept for this reader's database, or undefined when it keeps none. */
+const keptOf = (db: Queries) =>
+  db.pinned?.get(KEPT_CHANGES) as Kept | undefined;
 
 /** What the records of an item are now: how many, and the newest revision and
  * row. These records are only ever added, never rewritten, and a new row takes
@@ -52,7 +61,7 @@ function stampOf(db: Queries, partition: string, item: string) {
     : undefined;
 }
 
-/** The time `changedMs` gives for one item. A pinned reader keeps it; any
+/** The time `changedMs` gives for one item. A reader with kept times keeps it; any
  * other connection, which may write and roll back, reads it every time. */
 export function sourceChangedAt(
   db: Queries,
@@ -64,22 +73,24 @@ export function sourceChangedAt(
       db,
       sql`SELECT ${changedMs} AS changed FROM (SELECT ${partition} AS p,${item} AS item) AS i`,
     )?.changed ?? null;
-  if (!db.pinned) return read();
+  const kept = keptOf(db);
+  if (!kept) return read();
   const now = stampOf(db, partition, item);
   if (!now) return read();
   if (now.empty) return null;
   const known = kept.get(now.key);
   if (known?.stamp === now.stamp) {
-    keep(now.key, known);
+    keep(kept, now.key, known);
     return known.at;
   }
   const at = read();
-  keep(now.key, { stamp: now.stamp, at });
+  keep(kept, now.key, { stamp: now.stamp, at });
   return at;
 }
 
 /** Keep an item's time as the newest, letting go of the eldest beyond the cap. */
 function keep(
+  kept: Kept,
   key: string,
   entry: { readonly stamp: string; readonly at: bigint | null },
 ) {
@@ -101,7 +112,7 @@ const changeStamp = sql`(SELECT count(*)||':'||max(e.revision)||':'||max(e.rowid
  * pinned reader reads stamps and keeps the times; any other reads the times. */
 export function changeColumns(db: Queries, search: unknown): SQL {
   if (search !== undefined) return sql`NULL AS changed,NULL AS stamp`;
-  if (!db.pinned) return sql`${changedMs} AS changed,NULL AS stamp`;
+  if (!keptOf(db)) return sql`${changedMs} AS changed,NULL AS stamp`;
   return sql`NULL AS changed,${changeStamp} AS stamp`;
 }
 
@@ -120,12 +131,13 @@ export function changeReader(
 ): ((partition: string, item: string) => bigint | null) | undefined {
   if (search !== undefined)
     return (partition, item) => sourceChangedAt(db, partition, item);
-  return db.pinned ? keptChanges(db, rows) : undefined;
+  const kept = keptOf(db);
+  return kept ? keptChanges(db, kept, rows) : undefined;
 }
 
 /** The change times of a list's rows: kept where an item's stamp is as it
  * was, and read in one statement for all the others. */
-function keptChanges(db: Queries, rows: readonly StampedRow[]) {
+function keptChanges(db: Queries, kept: Kept, rows: readonly StampedRow[]) {
   const root = first<{ instance: string; generation: bigint }>(
     db,
     sql`SELECT instance_id AS instance,generation FROM instance_root WHERE singleton=1`,
@@ -135,11 +147,11 @@ function keptChanges(db: Queries, rows: readonly StampedRow[]) {
       sourceChangedAt(db, partition, item);
   const keyOf = (partition: string, item: string) =>
     JSON.stringify([root.instance, String(root.generation), partition, item]);
-  const { found, missing } = knownChanges(rows, keyOf);
+  const { found, missing } = knownChanges(kept, rows, keyOf);
   for (const { p, item, changed } of readChanges(db, [...missing.values()])) {
     const key = keyOf(p, item);
     found.set(key, changed);
-    keep(key, { stamp: missing.get(key)?.stamp ?? "", at: changed });
+    keep(kept, key, { stamp: missing.get(key)?.stamp ?? "", at: changed });
   }
   return (partition: string, item: string) =>
     found.get(keyOf(partition, item)) ?? null;
@@ -148,6 +160,7 @@ function keptChanges(db: Queries, rows: readonly StampedRow[]) {
 /** The rows whose stamp is as kept, with their times, and the others. A row
  * without records has no time and is in neither. */
 function knownChanges(
+  kept: Kept,
   rows: readonly StampedRow[],
   keyOf: (partition: string, item: string) => string,
 ) {
@@ -158,7 +171,7 @@ function knownChanges(
     const key = keyOf(row.p, row.item);
     const known = kept.get(key);
     if (known?.stamp === row.stamp) {
-      keep(key, known);
+      keep(kept, key, known);
       found.set(key, known.at);
     } else missing.set(key, row);
   }

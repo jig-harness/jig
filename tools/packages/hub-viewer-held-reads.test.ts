@@ -25,6 +25,8 @@ import { takenNumbers } from "../../packages/hub/src/storage/pull-takeover.ts";
 import {
   changeColumns,
   changeReader,
+  KEPT_CHANGES,
+  keptChangeTimes,
   sourceChangedAt,
 } from "../../packages/hub/src/storage/source-change.ts";
 import { HELD_READ_GAP_MS } from "../../packages/hub/src/viewer/feed-reads.ts";
@@ -32,6 +34,7 @@ import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
 import {
   FORGE,
+  keepIssue,
   keepPull,
   openWork,
   SECRETS,
@@ -287,13 +290,16 @@ function managedProofsOneByOne(db: Queries, repositoryIds: readonly string[]) {
   );
 }
 
+/** The kept times of the one database a test reads, as its Hub keeps them. */
+let kept = keptChangeTimes();
+
 function readers(path: string) {
   const stored = new Database(path, { readonly: true, safeIntegers: true });
   const plain: Queries = drizzle(stored);
   const pinned: Queries = {
     all: plain.all.bind(plain),
     run: plain.run.bind(plain),
-    pinned: new Map(),
+    pinned: new Map([[KEPT_CHANGES, kept]]),
   };
   return { plain, pinned, [Symbol.dispose]: () => stored.close() };
 }
@@ -346,6 +352,7 @@ test("one walk over the effects finds what one walk per repository found", async
 
 test("a kept change time is the one the history gives, over random histories", async () => {
   // A reader per check, as each viewer read pins its own position.
+  kept = keptChangeTimes();
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   const partition = "tracker:github.com";
@@ -403,6 +410,37 @@ test("a kept change time is the one the history gives, over random histories", a
       expect(sourceChangedAt(db.pinned, partition, each)).toEqual(direct);
     }
   }
+}, 60_000);
+
+test("two Hubs of one instance and generation in one process keep their own change times", async () => {
+  // Both test Hubs are instance "hub", generation 1, with records of the same
+  // count, revision and row; only the source's time differs.
+  using one = enrollmentScratch();
+  using two = enrollmentScratch();
+  await using first = await openWork(one);
+  await using second = await openWork(two);
+  const workId = `issue:${FORGE}:${WIDGETS.repositoryId}:7`;
+  const atMs = one.clock.now();
+  await keepIssue(first, workId, atMs);
+  await keepIssue(second, workId, atMs + 3_600_000);
+  const shown = async (hub: TestHub) => {
+    const reply = await ask(
+      hub,
+      "feed",
+      "/feed/work/list",
+      page,
+      frame("work.list", { filter: {}, limit: 50 }),
+    );
+    expect(reply.status).toBe(200);
+    return JSON.stringify(reply.payload);
+  };
+  const before = await shown(first);
+  expect(before).toContain(workId);
+  // The second Hub's item changed an hour later, so its answer differs.
+  const after = await shown(second);
+  expect(after).toContain(workId);
+  expect(after).not.toBe(before);
+  expect(await shown(first)).toBe(before);
 }, 60_000);
 
 /** The merges of a window read from the whole table, as before. */
