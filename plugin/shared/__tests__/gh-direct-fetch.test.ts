@@ -761,6 +761,114 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
     }
   });
 
+  it("stops waiting on a shared token probe when this caller's signal aborts", async () => {
+    let releaseAuth!: () => void;
+    const authGate = new Promise<void>((resolve) => {
+      releaseAuth = resolve;
+    });
+    const authStarted = Promise.withResolvers<void>();
+    const cliCalls: string[][] = [];
+    const wrapped = withDirectGhFetch<Run, Opts>(
+      async (argv) => {
+        if (argv[0] === "auth" && argv[1] === "token") {
+          authStarted.resolve();
+          await authGate;
+          return {
+            code: 0,
+            stdout: "shared-token\n",
+            stderr: "",
+            timedOut: false,
+          };
+        }
+        cliCalls.push(argv);
+        return { code: 0, stdout: "cli-fallback", stderr: "", timedOut: false };
+      },
+      (async () => Response.json({ ok: true })) as unknown as typeof fetch,
+    );
+    const configDir = mkdtempSync(join(tmpdir(), "gh-direct-abort-wait-"));
+    const env = {
+      GH_CONFIG_DIR: configDir,
+      JIG_GITHUB_TRANSPORT: "fetch",
+      JIG_GITHUB_API_URL: "http://127.0.0.1:4444",
+    };
+    const first = wrapped(["api", "repos/acme/widgets/pulls/1"], {
+      env,
+      timeoutSec: 5,
+    });
+    let second: Promise<Run> | undefined;
+    try {
+      await authStarted.promise;
+      const controller = new AbortController();
+      second = wrapped(["api", "repos/acme/widgets/pulls/2"], {
+        env,
+        timeoutSec: 5,
+        signal: controller.signal,
+      });
+      await Bun.sleep(20);
+      const started = performance.now();
+      controller.abort();
+      const settled = await Promise.race([
+        second,
+        Bun.sleep(400).then(() => null),
+      ]);
+      expect(performance.now() - started).toBeLessThan(400);
+      expect(settled).not.toBeNull();
+      expect(settled?.code).toBe(1);
+      expect(settled?.timedOut).toBe(false);
+      expect(cliCalls).toHaveLength(0);
+    } finally {
+      releaseAuth();
+      await first;
+      await second;
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it("reaches the CLI without a Git probe when a placeholder call is otherwise ineligible", async () => {
+    const root = mkdtempSync(
+      join(tmpdir(), "gh-direct-placeholder-ineligible-"),
+    );
+    const bin = join(root, "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFakeProgram(join(bin, "git"), "#!/usr/bin/env bash\nsleep 5\n");
+    const cliCalls: string[][] = [];
+    const wrapped = withDirectGhFetch<Run, Opts>(async (argv) => {
+      cliCalls.push(argv);
+      return { code: 0, stdout: "cli", stderr: "", timedOut: false };
+    }, fetch);
+    const env = {
+      JIG_GITHUB_TRANSPORT: "fetch",
+      JIG_GITHUB_API_URL: "http://127.0.0.1:4444",
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+    };
+    try {
+      for (const argv of [
+        [
+          "api",
+          "-X",
+          "POST",
+          "repos/{owner}/{repo}/issues/1/comments",
+          "-f",
+          "body=hi",
+        ],
+        ["api", "repos/{owner}/{repo}/pulls/7", "--jq", ".state"],
+      ]) {
+        const started = performance.now();
+        const result = await wrapped(argv, {
+          env,
+          cwd: root,
+          timeoutSec: 10,
+        });
+        expect(result.stdout).toBe("cli");
+        // A slow Git probe would have held either call for two seconds.
+        expect(performance.now() - started).toBeLessThan(1_000);
+      }
+      expect(cliCalls).toHaveLength(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("detects test mode, explicit transport flags, and fake gh binaries cleanly", () => {
     const dir = mkdtempSync(join(tmpdir(), "..gh-direct-detect-"));
     try {

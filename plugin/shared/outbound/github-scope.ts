@@ -35,6 +35,7 @@ import { gitConfigEnvOverride, gitIdentityEnv } from "../git-env.ts";
 import { swallow } from "../errors.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
 import { currentMs } from "../time.ts";
+import { signalProcessGroup } from "../posix-cancellation.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -256,16 +257,30 @@ function gitReadAsync(
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let child: ReturnType<typeof spawn>;
+    const detached = process.platform !== "win32";
     try {
       child = spawn(git, ["-C", dir, ...args], {
         env: gitIdentityEnv(env),
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
+        detached,
       });
     } catch (error) {
       swallow(error, "a directory whose remote cannot be read addresses none");
       return resolve(null);
     }
+    // A cancelled or timed-out probe kills the whole process group, not only
+    // the immediate `git` process: a wrapper shell's descendants survive a
+    // single-process kill and keep running after the read reports cancelled.
+    const killTree = (): void => {
+      if (
+        detached &&
+        child.pid !== undefined &&
+        signalProcessGroup(child.pid, "SIGKILL")
+      )
+        return;
+      child.kill("SIGKILL");
+    };
     const finish = (value: string | null): void => {
       if (settled) return;
       settled = true;
@@ -274,14 +289,14 @@ function gitReadAsync(
       resolve(value);
     };
     const onAbort = (): void => {
-      child.kill("SIGKILL");
+      killTree();
       finish(null);
     };
     const chunks: string[] = [];
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => void chunks.push(chunk));
     timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      killTree();
       finish(null);
     }, remainingMs);
     timer.unref?.();

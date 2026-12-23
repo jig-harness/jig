@@ -1,6 +1,12 @@
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -271,6 +277,99 @@ describe("repoScope memoisation and explicit repository scoping", () => {
     expect(gitCalls).toBe(4);
   });
 
+  it("recognizes an include section header followed by a comment", async () => {
+    const home = join(root, "home");
+    mkdirSync(join(home, ".config"), { recursive: true });
+    const included = join(root, "commented.gitconfig");
+    writeFileSync(included, '[remote "origin"]\n\tgh-resolved = base\n');
+    writeFileSync(
+      join(home, ".gitconfig"),
+      `[include] # shared settings\n\tpath = ${included}\n`,
+    );
+
+    let gitCalls = 0;
+    const cache = createConditionalCache({
+      cacheDir: () => cacheDir,
+      ghCall: async () => okResponse('"commented-v1"'),
+      git: async (args, opts) => {
+        gitCalls += 1;
+        return realGit(args, opts);
+      },
+    });
+    const env = {
+      ...CLEAN_GIT_ENV,
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, ".config"),
+    };
+
+    await cache.ghConditionalGet("repos/{owner}/{repo}/pulls/4", {
+      cwd: repo,
+      env,
+    });
+    expect(gitCalls).toBe(2);
+    await cache.ghConditionalGet("repos/{owner}/{repo}/pulls/4", {
+      cwd: repo,
+      env,
+    });
+    expect(gitCalls).toBe(2);
+
+    // Editing the included file changes nothing in the including file, yet
+    // the next call must probe again.
+    writeFileSync(included, '[remote "origin"]\n\tgh-resolved = other\n');
+    await cache.ghConditionalGet("repos/{owner}/{repo}/pulls/4", {
+      cwd: repo,
+      env,
+    });
+    expect(gitCalls).toBe(4);
+  });
+
+  it("fingerprints the current branch so an includeIf onbranch condition invalidates", async () => {
+    const home = join(root, "branch-home");
+    mkdirSync(join(home, ".config"), { recursive: true });
+    const included = join(root, "onbranch.gitconfig");
+    writeFileSync(included, '[remote "origin"]\n\tgh-resolved = base\n');
+    writeFileSync(
+      join(home, ".gitconfig"),
+      `[includeIf "onbranch:feature"]\n\tpath = ${included}\n`,
+    );
+    runGit(repo, ["branch", "feature"]);
+
+    let gitCalls = 0;
+    const cache = createConditionalCache({
+      cacheDir: () => cacheDir,
+      ghCall: async () => okResponse('"branch-v1"'),
+      git: async (args, opts) => {
+        gitCalls += 1;
+        return realGit(args, opts);
+      },
+    });
+    const env = {
+      ...CLEAN_GIT_ENV,
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, ".config"),
+    };
+
+    await cache.ghConditionalGet("repos/{owner}/{repo}/pulls/5", {
+      cwd: repo,
+      env,
+    });
+    expect(gitCalls).toBe(2);
+    await cache.ghConditionalGet("repos/{owner}/{repo}/pulls/5", {
+      cwd: repo,
+      env,
+    });
+    expect(gitCalls).toBe(2);
+
+    // Switching branches toggles the condition, changing the effective
+    // configuration without touching any config file.
+    runGit(repo, ["checkout", "-q", "feature"]);
+    await cache.ghConditionalGet("repos/{owner}/{repo}/pulls/5", {
+      cwd: repo,
+      env,
+    });
+    expect(gitCalls).toBe(4);
+  });
+
   it("reads placeholder expansion from this invocation's Git context, never a reused origin", async () => {
     // The memoized read keeps its answer for a short TTL; the direct
     // transport's expansion reads fresh, so a changed remote is seen at once.
@@ -336,6 +435,41 @@ describe("repoScope memoisation and explicit repository scoping", () => {
     expect(await pending).toBeNull();
     expect(performance.now() - started).toBeLessThan(1_500);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "kills a fresh origin read's descendant processes when cancelled",
+    async () => {
+      const binDir = join(root, "slow-tree-git");
+      mkdirSync(binDir, { recursive: true });
+      const started = join(root, "descendant-started");
+      const survived = join(root, "descendant-survived");
+      writeFakeProgram(
+        join(binDir, "git"),
+        `#!/usr/bin/env bash\n( : > ${JSON.stringify(started)}; sleep 0.5; : > ${JSON.stringify(survived)} ) &\nwait\n`,
+      );
+      const env = {
+        ...CLEAN_GIT_ENV,
+        PATH: `${binDir}${delimiter}${CLEAN_GIT_ENV.PATH ?? ""}`,
+      };
+      const controller = new AbortController();
+      const pending = originRepoFresh(repo, env, {
+        signal: controller.signal,
+      });
+      const startDeadline = performance.now() + 2_000;
+      while (!existsSync(started) && performance.now() < startDeadline) {
+        await Bun.sleep(10);
+      }
+      expect(existsSync(started)).toBe(true);
+      controller.abort();
+      expect(await pending).toBeNull();
+
+      const quietUntil = performance.now() + 1_500;
+      while (!existsSync(survived) && performance.now() < quietUntil) {
+        await Bun.sleep(20);
+      }
+      expect(existsSync(survived)).toBe(false);
+    },
+  );
 
   it("answers null for an already-aborted fresh origin read", async () => {
     const controller = new AbortController();
