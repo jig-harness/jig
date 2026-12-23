@@ -684,7 +684,7 @@ export function mergePublisherOperations(
         return decideSend(db, request, stored, { ...context, caller, epoch });
       });
       // Work and source decisions have separate recovery partitions. The
-      // settled wish already fences another merge if this second write stalls.
+      // pending branch invalidation fences another merge if this write stalls.
       if (
         decision.ok &&
         repositoryPartition &&

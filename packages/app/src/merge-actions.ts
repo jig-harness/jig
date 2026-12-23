@@ -706,7 +706,7 @@ export class MergeActions {
   }
 
   #askAgain(workId: string | undefined): HTMLElement[] {
-    if (!workId || !this.#allowed || this.#sending) return [];
+    if (!workId || !this.#allowed || this.#sending || this.#retry) return [];
     return [
       action("Ask again", () =>
         this.#run((signal) => this.#viewer.merge(workId, signal, true)),

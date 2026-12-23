@@ -83,7 +83,7 @@ export const EVENT_FAMILIES = {
     binding: "Repository",
     body: "The branch whose stored mergeability was retired",
     bodyFields: ["ref"],
-    writers: ["OP-SRC-01", "OP-SRC-03"],
+    writers: ["OP-SRC-01", "OP-SRC-03", "OP-EFF-10"],
     readers: ["OP-SRC-03"],
   },
   "mergeability-attempt": {

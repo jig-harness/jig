@@ -292,6 +292,20 @@ test("a publisher settlement survives a restart before repository invalidation",
   scratch.advance(1);
   await keep(hub, scratch.clock.now(), { paths: ["widget.ts"] });
   await keep(hub, scratch.clock.now(), { prNumber: 8, paths: ["widget.ts"] });
+  const peer = "pull:github.com:1001:8";
+  const [before] = (await show(hub, headers, [peer])).items;
+  assert(before?.button === "merge");
+  const stalePress = (idempotencyKey: string) =>
+    browserPost(
+      hub,
+      headers,
+      "wish",
+      wish(before.evidenceRevision, {
+        workId: peer,
+        prNumber: 8,
+        idempotencyKey,
+      }),
+    );
   const requestId = await newWish(hub, headers, "durable-base-move", "merge");
   expect(await signed(publisherPoll)).toMatchObject({
     payload: { step: "prepare", target: { requestId } },
@@ -320,9 +334,18 @@ test("a publisher settlement survives a restart before repository invalidation",
   interrupt = false;
   await hub.restart();
   expect(hub.hub.baseMoveRevision(partition)).toBe(0);
+  expect((await show(hub, headers, [peer])).items[0]).toMatchObject({
+    button: "none",
+    waitsFor: ["evidence"],
+  });
+  expect((await stalePress("press-before-reconciliation")).status).toBe(409);
   expect(await hub.hub.reconcilePublishedBaseMoves(partition)).toMatchObject({
     ok: true,
     changed: true,
+  });
+  expect(await stalePress("press-after-reconciliation")).toMatchObject({
+    status: 409,
+    payload: { code: "stale-revision" },
   });
   expect(
     hub.hub
