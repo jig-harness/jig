@@ -1,16 +1,26 @@
 // Scope: which entries of a Linear issue's history prove that a claim's own
-// write changed a field.
+// write changed a field, and which show a person's change.
 import { expect, test } from "bun:test";
 import { claimVerdict } from "./linear-claim-history.ts";
 
 const SINCE = 1_000_000;
-const intent = { toId: "st-progress", viewerId: "user-bot", sinceMs: SINCE };
-const entry = (createdAtMs: number, actorId: string | null) => ({
+const seen = { stateId: "st-todo", assigneeId: null };
+const intent = {
+  toId: "st-progress",
+  viewerId: "user-bot",
+  sinceMs: SINCE,
+  seen,
+};
+const entry = (
+  createdAtMs: number,
+  actorId: string | null,
+  toStateId = "st-progress",
+) => ({
   createdAtMs,
   actorId,
   touchesState: true,
   touchesAssignee: false,
-  toStateId: "st-progress",
+  toStateId,
   toAssigneeId: null,
 });
 const history = (...entries: ReturnType<typeof entry>[]) => ({
@@ -18,33 +28,45 @@ const history = (...entries: ReturnType<typeof entry>[]) => ({
   entries,
   hasNextPage: false,
 });
+const unanswered = (...entries: ReturnType<typeof entry>[]) =>
+  claimVerdict(
+    history(...entries),
+    { stateId: intent },
+    ["stateId"],
+    ["stateId"],
+  ).stateId;
 
 test("an entry of the host's user from before the claim's last read does not count", () => {
-  const intents = { stateId: intent };
-  expect(claimVerdict(history(entry(SINCE - 1, "user-bot")), intents)).toBe(
-    "unknown",
-  );
-  expect(claimVerdict(history(entry(SINCE, "user-bot")), intents)).toBe(
-    "unknown",
-  );
-  expect(claimVerdict(history(entry(SINCE + 1, "user-bot")), intents)).toBe(
-    "mine",
-  );
+  expect(unanswered(entry(SINCE - 1, "user-bot"))).toBe("unknown");
+  expect(unanswered(entry(SINCE, "user-bot"))).toBe("unknown");
+  expect(unanswered(entry(SINCE + 1, "user-bot"))).toBe("mine");
 });
 
-test("a later change of a claimed field by anybody else keeps the claim", () => {
-  const intents = { stateId: intent };
+test("a change of a claimed field by anybody else since the read keeps that field", () => {
   const person = { ...entry(SINCE + 2, "user-p"), touchesState: false };
+  const assigned = { ...person, touchesAssignee: true };
+  expect(unanswered(person, entry(SINCE + 1, "user-bot"))).toBe("mine");
   expect(
-    claimVerdict(
-      history(
-        { ...person, touchesAssignee: true },
-        entry(SINCE + 1, "user-bot"),
-      ),
-      intents,
-    ),
+    unanswered(entry(SINCE + 2, "user-p"), entry(SINCE + 1, "user-bot")),
   ).toBe("person");
+  const both = claimVerdict(
+    history(assigned, entry(SINCE + 1, "user-bot")),
+    { stateId: intent },
+    ["stateId", "assigneeId"],
+    ["stateId"],
+  );
+  expect(both).toEqual({ stateId: "mine", assigneeId: "person" });
+});
+
+test("a person's change in the same millisecond as the read counts unless the read showed it", () => {
+  const away = entry(SINCE, "user-p", "st-review");
+  const shown = entry(SINCE, "user-p", "st-todo");
+  expect(unanswered(away, entry(SINCE + 1, "user-bot"))).toBe("person");
+  expect(unanswered(shown, entry(SINCE + 1, "user-bot"))).toBe("mine");
+});
+
+test("a field with a mutation answer needs no entry of its own", () => {
   expect(
-    claimVerdict(history(person, entry(SINCE + 1, "user-bot")), intents),
+    claimVerdict(history(), { stateId: intent }, ["stateId"], []).stateId,
   ).toBe("mine");
 });

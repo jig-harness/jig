@@ -593,6 +593,60 @@ describe("recovery tells the claim's own write from a person's by the issue's hi
     expect(logged(world, "claim-left")).toBe(true);
   }, 40_000);
 
+  test("a state write settled by a read after its answer was lost is taken back with the assignment", async () => {
+    await using world = await openClaimWorld();
+    const { ports } = world.host;
+    const { offer, grant } = await world.host.claimNewest();
+    const slot = ports.slots.open();
+    const record: ClaimRecord = {};
+    const save = () =>
+      slot.write({ phase: "granted", offer, grant, claim: record });
+    save();
+    let lost = false;
+    world.linear.dropAnswer((query) => {
+      if (lost || !query.includes("mutation JigLinearUpdateState"))
+        return false;
+      lost = true;
+      return true;
+    });
+    const killed = new AbortController();
+    after(world, "claim-assign", () => killed.abort());
+    await Promise.allSettled([
+      ports.linear?.claim(offer, grant, killed.signal, record, save),
+    ]);
+    expect(world.issue).toMatchObject({ state: PROGRESS, assignee: VIEWER_A });
+    await restartClaimHost(world);
+    expect(world.issue).toMatchObject({ state: TODO, assignee: null });
+    expect(logged(world, "claim-undone")).toBe(true);
+  }, 40_000);
+
+  test("a person's state change after the assignment's read stays, and the assignment is taken back", async () => {
+    await using world = await openClaimWorld();
+    const { ports } = world.host;
+    const { offer, grant } = await world.host.claimNewest();
+    const slot = ports.slots.open();
+    const record: ClaimRecord = {};
+    const save = () =>
+      slot.write({ phase: "granted", offer, grant, claim: record });
+    save();
+    world.linear.answerEarly((query) => {
+      if (!query.includes("mutation JigLinearAssign")) return undefined;
+      world.linear.answerEarly(undefined);
+      // A person moves the issue away and back as the assignment is sent.
+      personEdit(world.issue, { state: TODO }, "2026-12-20T10:00:01.100Z");
+      personEdit(world.issue, { state: PROGRESS }, "2026-12-20T10:00:01.200Z");
+      return undefined;
+    });
+    const killed = new AbortController();
+    after(world, "claim-assign", () => killed.abort());
+    await Promise.allSettled([
+      ports.linear?.claim(offer, grant, killed.signal, record, save),
+    ]);
+    await restartClaimHost(world);
+    expect(world.issue).toMatchObject({ state: PROGRESS, assignee: null });
+    expect(world.linear.mutations.stateUpdates).toBe(1);
+  }, 40_000);
+
   test("a matching edit made as the host's own Linear user is taken back, as before", async () => {
     await using world = await openClaimWorld();
     await lostAnswer(world, "JigLinearUpdateState", {
