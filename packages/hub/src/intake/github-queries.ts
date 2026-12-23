@@ -52,6 +52,9 @@ const BASE_CHECKS = `baseChecksRef: baseRef { target { ... on Commit {
 export const PULL_READINESS_QUERY = pullReadinessQuery(
   THREAD_COMMENT,
   `${BASE_CHECKS}${MERGE_COMPARISON_FIELDS.replace("baseRefOid ", "")} ${ASSIGNEES} `,
+).replace(
+  "databaseId nameWithOwner",
+  "databaseId nameWithOwner defaultBranchRef { name }",
 );
 
 export const PULL_COMPARISON_QUERY = `query JigPullComparison($owner: String!, $name: String!, $number: Int!) {

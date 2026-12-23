@@ -92,6 +92,8 @@ const REASONS = {
   "grant-unavailable":
     "the host has not connected with its current grant; start it, then try again",
   "work-held": DISPATCH_HELD_REASON,
+  "reviewer-silent":
+    "The repository’s reviewer is silent. Work resumes after it reports.",
   "already-offered": "the issue is already offered to a host",
   "already-claimed": "a host already works on the issue",
   "work-completed": "an attempt has completed this issue",
